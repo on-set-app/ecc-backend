@@ -228,10 +228,10 @@ Goal: unblock mobile Phase 1 bring-up while closing the backend Phase 1 gap.
 4. ~~Review-finding fixes 7, 8, 9 (data races + timing-safe compare + log redaction)~~ **Done.**
 
 **Mobile (in progress):**
-5. Scaffold Expo project in `/mobile`
-6. Wire `@ecc/shared` as `workspace:*`
-7. Expo Router + AR/EN + RTL smoke screen
-8. Liquid Glass tokens imported from `packages/shared`
+5. ~~Scaffold Expo project in `~/ecc-mobile`~~ **Done** (Expo SDK 54 + Expo Router).
+6. ~~Wire shared DTOs~~ **Done** — local `src/shared/` with copied auth DTOs + UserRole enum (no cross-repo dependency; repos are fully independent per 2026-04-18 split).
+7. ~~Expo Router + AR/EN + RTL smoke screen~~ **Done** — i18next + expo-localization, language toggle flips `I18nManager` RTL.
+8. Liquid Glass tokens — still TODO (defer to Sprint 2 to unblock OTP screen first).
 
 ### Sprint 2
 
