@@ -1,0 +1,447 @@
+// Egyptian Casting Platform — Prisma schema
+// See docs/backend-architecture.md ADR-011 for indexing conventions.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// --- Enums ---------------------------------------------------------------
+
+enum UserRole {
+  TALENT
+  PRODUCER
+  ADMIN
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+}
+
+enum VerificationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  EXPIRED
+}
+
+enum ProjectStatus {
+  DRAFT
+  PENDING_REVIEW
+  PUBLISHED
+  CLOSED
+  REJECTED
+}
+
+enum ApplicationStatus {
+  SUBMITTED
+  SHORTLISTED
+  REJECTED
+  BOOKED
+  WITHDRAWN
+}
+
+enum TalentCategory {
+  ACTOR
+  MODEL
+  EXTRA
+  VOICE_OVER
+  DANCER
+  SINGER
+  PRESENTER
+  PROMOTER
+}
+
+enum Dialect {
+  EGYPTIAN
+  LEVANTINE
+  KHALEEJI
+  MSA
+  OTHER
+}
+
+enum ProjectType {
+  FILM
+  TV
+  COMMERCIAL
+  SOCIAL
+  EVENT
+  MUSIC_VIDEO
+  WEB
+}
+
+enum PayStatus {
+  PAID
+  UNPAID
+  DEFERRED
+}
+
+enum ProfileVisibility {
+  PUBLIC
+  APPLICATIONS_ONLY
+  HIDDEN
+}
+
+enum LocationPrecision {
+  CITY
+  GOVERNORATE
+}
+
+enum MediaKind {
+  IMAGE
+  VIDEO
+  AUDIO
+}
+
+enum BookingStatus {
+  ISSUED
+  ACCEPTED
+  DECLINED
+  COMPLETED
+}
+
+// --- User & Auth ---------------------------------------------------------
+
+model User {
+  id           String    @id @default(cuid())
+  phone        String?   @unique
+  email        String?   @unique
+  role         UserRole
+  locale       String    @default("ar")
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  deletedAt    DateTime?
+
+  talentProfile    TalentProfile?
+  producerProfile  ProducerProfile?
+  verifications    Verification[]
+  sentMessages     Message[]         @relation("from")
+  receivedMessages Message[]         @relation("to")
+  refreshTokens    RefreshToken[]
+  auditLogs        AuditLog[]        @relation("actor")
+
+  @@index([role, createdAt])
+  @@index([deletedAt])
+}
+
+model RefreshToken {
+  id            String    @id @default(cuid())
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  jtiHash       String    @unique
+  family        String
+  issuedAt      DateTime  @default(now())
+  expiresAt     DateTime
+  revokedAt     DateTime?
+  replacedById  String?
+  userAgent     String?
+  ip            String?
+
+  @@index([userId, family])
+  @@index([expiresAt])
+}
+
+// --- Talent --------------------------------------------------------------
+
+model TalentProfile {
+  id           String             @id @default(cuid())
+  userId       String             @unique
+  user         User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  displayName  String
+  bio          String?
+  categories   TalentCategory[]
+  gender       Gender
+  dob          DateTime
+  city         String
+  governorate  String
+  heightCm     Int?
+  languages    String[]
+  dialects     Dialect[]
+  skills       String[]
+  openToTravel Boolean            @default(false)
+
+  mediaAssets  MediaAsset[]
+  completeness Int                @default(0)
+  lastActiveAt DateTime           @default(now())
+
+  visibility         ProfileVisibility   @default(PUBLIC)
+  hideAge            Boolean             @default(false)
+  locationPrecision  LocationPrecision   @default(CITY)
+  blockedProducers   String[]
+
+  isMinor               Boolean             @default(false)
+  guardianName          String?
+  guardianPhone         String?
+  guardianConsentUrl    String?
+  guardianConsentStatus VerificationStatus?
+
+  applications Application[]
+  shortlists   Shortlist[]
+  bookings     Booking[]
+  ratings      Rating[]
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([gender, governorate, visibility])
+  @@index([lastActiveAt])
+  @@index([completeness])
+  @@index([isMinor, guardianConsentStatus])
+  @@index([deletedAt])
+}
+
+// --- Producer ------------------------------------------------------------
+
+model ProducerProfile {
+  id                      String    @id @default(cuid())
+  userId                  String    @unique
+  user                    User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  companyName             String
+  companyType             String
+  city                    String
+  governorate             String
+  website                 String?
+  verified                Boolean   @default(false)
+  firstProjectApprovedAt  DateTime?
+  canSearchTalent         Boolean   @default(false)
+
+  projects   Project[]
+  shortlists Shortlist[]
+  bookings   Booking[]
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([governorate])
+  @@index([deletedAt])
+}
+
+// --- Project & Role ------------------------------------------------------
+
+model Project {
+  id            String          @id @default(cuid())
+  producerId    String
+  producer      ProducerProfile @relation(fields: [producerId], references: [id], onDelete: Cascade)
+  titleAr       String
+  titleEn       String?
+  type          ProjectType
+  descriptionAr String
+  descriptionEn String?
+  shootStart    DateTime?
+  shootEnd      DateTime?
+  city          String
+  governorate   String
+  status        ProjectStatus   @default(DRAFT)
+  moderatedAt   DateTime?
+  moderatedBy   String?
+  rolesFrozen   Boolean         @default(false)
+
+  roles Role[]
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([status, createdAt])
+  @@index([producerId, status])
+  @@index([deletedAt])
+}
+
+model Role {
+  id             String          @id @default(cuid())
+  projectId      String
+  project        Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  titleAr        String
+  titleEn        String?
+  headcount      Int             @default(1)
+  gender         Gender?
+  ageMin         Int?
+  ageMax         Int?
+  category       TalentCategory
+  requiredSkills String[]
+  dialects       Dialect[]
+  payStatus      PayStatus
+  payAmountEgp   Int?
+  descriptionAr  String
+  descriptionEn  String?
+  closedAt       DateTime?
+
+  applications Application[]
+  shortlists   Shortlist[]
+  bookings     Booking[]
+
+  createdAt DateTime @default(now())
+
+  @@index([category, projectId])
+  @@index([createdAt])
+}
+
+// --- Applications --------------------------------------------------------
+
+model Application {
+  id               String            @id @default(cuid())
+  roleId           String
+  role             Role              @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  talentId         String
+  talent           TalentProfile     @relation(fields: [talentId], references: [id], onDelete: Cascade)
+  note             String?
+  selectedMediaIds String[]
+  status           ApplicationStatus @default(SUBMITTED)
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  @@unique([roleId, talentId])
+  @@index([talentId, status, createdAt])
+  @@index([roleId, status])
+}
+
+// --- Media ---------------------------------------------------------------
+
+model MediaAsset {
+  id         String        @id @default(cuid())
+  talentId   String
+  talent     TalentProfile @relation(fields: [talentId], references: [id], onDelete: Cascade)
+  kind       MediaKind
+  url        String
+  thumbUrl   String?
+  durationMs Int?
+  sizeBytes  Int?
+  mimeType   String?
+  isPrimary  Boolean       @default(false)
+
+  createdAt DateTime  @default(now())
+  deletedAt DateTime?
+
+  @@index([talentId, isPrimary])
+}
+
+// --- Messaging -----------------------------------------------------------
+
+model Message {
+  id        String   @id @default(cuid())
+  threadId  String
+  fromId    String
+  from      User     @relation("from", fields: [fromId], references: [id], onDelete: Cascade)
+  toId      String
+  to        User     @relation("to", fields: [toId], references: [id], onDelete: Cascade)
+  body      String
+  flagged   Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([threadId, createdAt])
+  @@index([toId, createdAt])
+}
+
+// --- Verification --------------------------------------------------------
+
+model Verification {
+  id          String             @id @default(cuid())
+  userId      String
+  user        User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind        String
+  documentUrl String
+  status      VerificationStatus @default(PENDING)
+  reviewedAt  DateTime?
+  reviewedBy  String?
+  expiresAt   DateTime?
+  createdAt   DateTime           @default(now())
+
+  @@index([userId, status])
+  @@index([status, createdAt])
+}
+
+// --- Shortlist & Booking -------------------------------------------------
+
+model Shortlist {
+  id         String          @id @default(cuid())
+  producerId String
+  producer   ProducerProfile @relation(fields: [producerId], references: [id], onDelete: Cascade)
+  roleId     String
+  role       Role            @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  talentId   String
+  talent     TalentProfile   @relation(fields: [talentId], references: [id], onDelete: Cascade)
+  note       String?
+  createdAt  DateTime        @default(now())
+
+  @@unique([producerId, roleId, talentId])
+  @@index([producerId, createdAt])
+  @@index([roleId])
+}
+
+model Booking {
+  id         String          @id @default(cuid())
+  roleId     String
+  role       Role            @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  talentId   String
+  talent     TalentProfile   @relation(fields: [talentId], references: [id], onDelete: Cascade)
+  producerId String
+  producer   ProducerProfile @relation(fields: [producerId], references: [id], onDelete: Cascade)
+  status     BookingStatus   @default(ISSUED)
+  note       String?
+  issuedAt   DateTime        @default(now())
+  acceptedAt DateTime?
+  declinedAt DateTime?
+  completedAt DateTime?
+
+  @@index([talentId, status])
+  @@index([producerId, status])
+}
+
+// --- Ratings -------------------------------------------------------------
+
+model Rating {
+  id         String        @id @default(cuid())
+  talentId   String
+  talent     TalentProfile @relation(fields: [talentId], references: [id], onDelete: Cascade)
+  raterId    String
+  score      Int
+  comment    String?
+  createdAt  DateTime      @default(now())
+
+  @@unique([talentId, raterId])
+  @@index([talentId])
+}
+
+// --- Reports -------------------------------------------------------------
+
+model Report {
+  id           String   @id @default(cuid())
+  reporterId   String
+  subjectType  String
+  subjectId    String
+  reason       String
+  notes        String?
+  status       String   @default("OPEN")
+  resolvedAt   DateTime?
+  resolvedBy   String?
+  createdAt    DateTime @default(now())
+
+  @@index([subjectType, subjectId])
+  @@index([status, createdAt])
+}
+
+// --- Audit log -----------------------------------------------------------
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  actorId     String?
+  actor       User?    @relation("actor", fields: [actorId], references: [id], onDelete: SetNull)
+  action      String
+  subjectType String?
+  subjectId   String?
+  params      Json?
+  ip          String?
+  userAgent   String?
+  createdAt   DateTime @default(now())
+
+  @@index([action, createdAt])
+  @@index([actorId, createdAt])
+}

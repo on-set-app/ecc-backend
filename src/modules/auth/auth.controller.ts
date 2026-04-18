@@ -1,0 +1,73 @@
+import {
+  Body,
+  Controller,
+  HttpCode,
+  HttpStatus,
+  Ip,
+  Post,
+  Req,
+  UsePipes,
+} from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
+import type { Request } from 'express';
+
+import {
+  OtpRequestInput as OtpRequestInputSchema,
+  OtpVerifyInput as OtpVerifyInputSchema,
+  RefreshInput as RefreshInputSchema,
+  type OtpRequestInput,
+  type OtpVerifyInput,
+  type RefreshInput,
+  type TokenPair,
+} from '@shared';
+
+import { Public } from '../../common/decorators/public.decorator';
+import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
+
+import { AuthService } from './auth.service';
+
+@Controller({ path: 'auth', version: '1' })
+export class AuthController {
+  constructor(private readonly auth: AuthService) {}
+
+  @Public()
+  @Post('otp/request')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Throttle({ default: { limit: 5, ttl: 3600_000 } })
+  @UsePipes(new ZodValidationPipe(OtpRequestInputSchema))
+  async requestOtp(@Body() body: OtpRequestInput): Promise<void> {
+    await this.auth.requestOtp(body);
+  }
+
+  @Public()
+  @Post('otp/verify')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 10, ttl: 3600_000 } })
+  @UsePipes(new ZodValidationPipe(OtpVerifyInputSchema))
+  async verifyOtp(
+    @Body() body: OtpVerifyInput,
+    @Req() req: Request,
+    @Ip() ip: string,
+  ): Promise<TokenPair> {
+    return this.auth.verifyOtp(body, {
+      userAgent: req.header('user-agent') ?? undefined,
+      ip,
+    });
+  }
+
+  @Public()
+  @Post('refresh')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 60, ttl: 3600_000 } })
+  @UsePipes(new ZodValidationPipe(RefreshInputSchema))
+  async refresh(
+    @Body() body: RefreshInput,
+    @Req() req: Request,
+    @Ip() ip: string,
+  ): Promise<TokenPair> {
+    return this.auth.refresh(body, {
+      userAgent: req.header('user-agent') ?? undefined,
+      ip,
+    });
+  }
+}

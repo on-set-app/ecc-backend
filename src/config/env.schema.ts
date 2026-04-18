@@ -1,0 +1,145 @@
+import { z } from 'zod';
+
+const PLACEHOLDER_RE = /(replace[_-]?me|placeholder|changeme|change[_-]?this|your[_-]?secret[_-]?here)/i;
+
+const Secret = z
+  .string()
+  .min(32, 'must be at least 32 characters')
+  .refine((v) => !PLACEHOLDER_RE.test(v), {
+    message: 'must not contain a placeholder value (replace_me, changeme, placeholder, …)',
+  });
+
+export const EnvSchema = z.object({
+  NODE_ENV: z.enum(['development', 'test', 'staging', 'production']).default('development'),
+  PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+
+  DATABASE_URL: z.string().url(),
+
+  REDIS_URL: z.string().url(),
+
+  JWT_ACCESS_SECRET: Secret,
+  JWT_REFRESH_SECRET: Secret,
+  JWT_ACCESS_TTL: z.string().default('15m'),
+  JWT_REFRESH_TTL: z.string().default('30d'),
+
+  OTP_HMAC_SECRET: Secret,
+
+  SMS_PROVIDER: z.enum(['twilio', 'unifonic', 'stub']).default('stub'),
+  SMS_API_KEY: z.string().optional(),
+  SMS_FROM: z.string().optional(),
+
+  R2_ACCOUNT_ID: z.string().min(1),
+  R2_ACCESS_KEY_ID: z.string().min(1),
+  R2_SECRET_ACCESS_KEY: z.string().min(1),
+  R2_BUCKET: z.string().min(1),
+  R2_PUBLIC_BASE_URL: z.string().url(),
+
+  SENTRY_DSN: z.string().url().optional(),
+  LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal']).default('info'),
+
+  OTP_TTL_SECONDS: z.coerce.number().int().positive().default(300),
+  OTP_MAX_PER_HOUR: z.coerce.number().int().positive().default(5),
+
+  RATE_LIMIT_SEARCH_PER_HOUR: z.coerce.number().int().positive().default(120),
+
+  CORS_ALLOWED_ORIGINS: z
+    .string()
+    .default('')
+    .transform((raw) =>
+      raw
+        .split(',')
+        .map((o) => o.trim())
+        .filter(Boolean),
+    ),
+});
+
+export type Env = z.infer<typeof EnvSchema>;
+
+export interface AppConfig {
+  readonly env: Env['NODE_ENV'];
+  readonly port: number;
+  readonly logLevel: Env['LOG_LEVEL'];
+  readonly corsOrigins: readonly string[];
+  readonly sentryDsn: string | undefined;
+  readonly db: {
+    readonly url: string;
+  };
+  readonly redis: {
+    readonly url: string;
+  };
+  readonly auth: {
+    readonly accessSecret: string;
+    readonly refreshSecret: string;
+    readonly accessTtl: string;
+    readonly refreshTtl: string;
+  };
+  readonly sms: {
+    readonly provider: Env['SMS_PROVIDER'];
+    readonly apiKey: string | undefined;
+    readonly from: string | undefined;
+  };
+  readonly media: {
+    readonly accountId: string;
+    readonly accessKeyId: string;
+    readonly secretAccessKey: string;
+    readonly bucket: string;
+    readonly publicBaseUrl: string;
+  };
+  readonly otp: {
+    readonly ttlSeconds: number;
+    readonly maxPerHour: number;
+    readonly hmacSecret: string;
+  };
+  readonly rateLimits: {
+    readonly searchPerHour: number;
+  };
+}
+
+export function buildAppConfig(env: Env): AppConfig {
+  return {
+    env: env.NODE_ENV,
+    port: env.PORT,
+    logLevel: env.LOG_LEVEL,
+    corsOrigins: Object.freeze([...env.CORS_ALLOWED_ORIGINS]),
+    sentryDsn: env.SENTRY_DSN,
+    db: { url: env.DATABASE_URL },
+    redis: { url: env.REDIS_URL },
+    auth: {
+      accessSecret: env.JWT_ACCESS_SECRET,
+      refreshSecret: env.JWT_REFRESH_SECRET,
+      accessTtl: env.JWT_ACCESS_TTL,
+      refreshTtl: env.JWT_REFRESH_TTL,
+    },
+    sms: {
+      provider: env.SMS_PROVIDER,
+      apiKey: env.SMS_API_KEY,
+      from: env.SMS_FROM,
+    },
+    media: {
+      accountId: env.R2_ACCOUNT_ID,
+      accessKeyId: env.R2_ACCESS_KEY_ID,
+      secretAccessKey: env.R2_SECRET_ACCESS_KEY,
+      bucket: env.R2_BUCKET,
+      publicBaseUrl: env.R2_PUBLIC_BASE_URL,
+    },
+    otp: {
+      ttlSeconds: env.OTP_TTL_SECONDS,
+      maxPerHour: env.OTP_MAX_PER_HOUR,
+      hmacSecret: env.OTP_HMAC_SECRET,
+    },
+    rateLimits: {
+      searchPerHour: env.RATE_LIMIT_SEARCH_PER_HOUR,
+    },
+  };
+}
+
+export function parseEnv(raw: NodeJS.ProcessEnv): AppConfig {
+  const parsed = EnvSchema.safeParse(raw);
+  if (!parsed.success) {
+    const details = parsed.error.issues
+      .map((i) => `  - ${i.path.join('.') || '(root)'}: ${i.message}`)
+      .join('\n');
+    throw new Error(`Invalid environment configuration:\n${details}`);
+  }
+  return buildAppConfig(parsed.data);
+}

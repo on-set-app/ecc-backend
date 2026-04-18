@@ -1,0 +1,51 @@
+import { Module } from '@nestjs/common';
+import { LoggerModule as PinoLoggerModule } from 'nestjs-pino';
+
+import { AppConfigModule } from '../../config/config.module';
+import { AppConfigService } from '../../config/config.service';
+import { REQUEST_ID_HEADER } from '../../common/interceptors/request-id.interceptor';
+
+@Module({
+  imports: [
+    PinoLoggerModule.forRootAsync({
+      imports: [AppConfigModule],
+      inject: [AppConfigService],
+      useFactory: (config: AppConfigService) => ({
+        pinoHttp: {
+          level: config.logLevel,
+          genReqId: (req) =>
+            (req.headers[REQUEST_ID_HEADER] as string | undefined) ?? '',
+          customProps: (req) => ({ requestId: (req as { id?: string }).id }),
+          redact: {
+            paths: [
+              'req.headers.authorization',
+              'req.headers.cookie',
+              'req.body.password',
+              'req.body.code',
+              'req.body.otp',
+              'req.body.phone',
+              'req.body.accessToken',
+              'req.body.refreshToken',
+              'res.headers["set-cookie"]',
+            ],
+            censor: '[REDACTED]',
+          },
+          transport: config.isProduction()
+            ? undefined
+            : {
+                target: 'pino-pretty',
+                options: { singleLine: true, translateTime: 'SYS:standard' },
+              },
+          serializers: {
+            req: (req: { id?: string; method?: string; url?: string }) => ({
+              id: req.id,
+              method: req.method,
+              url: req.url,
+            }),
+          },
+        },
+      }),
+    }),
+  ],
+})
+export class AppLoggerModule {}

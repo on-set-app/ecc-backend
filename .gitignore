@@ -1,0 +1,15 @@
+node_modules/
+dist/
+build/
+coverage/
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+.turbo
+.nest/
+*.tsbuildinfo
+.vscode/
+.idea/
+prisma/migrations/dev.db*

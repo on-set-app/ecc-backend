@@ -1,0 +1,109 @@
+import type { ProducerProfile } from '@prisma/client';
+
+import { NotFoundError } from '../../common/errors/app-error';
+import { ProducerProfileExistsError } from '../../common/errors/domain-errors';
+
+import { ProducerService } from './producer.service';
+import type { ProducerRepository } from './producer.repository';
+
+type RepoMock = {
+  findByUserId: jest.Mock;
+  findById: jest.Mock;
+  create: jest.Mock;
+  update: jest.Mock;
+};
+
+function makeRepo(): RepoMock {
+  return {
+    findByUserId: jest.fn(),
+    findById: jest.fn(),
+    create: jest.fn(),
+    update: jest.fn(),
+  };
+}
+
+function baseProfile(overrides: Partial<ProducerProfile> = {}): ProducerProfile {
+  const now = new Date('2026-04-18T00:00:00Z');
+  return {
+    id: 'p1',
+    userId: 'u1',
+    companyName: 'Acme',
+    companyType: 'studio',
+    city: 'Cairo',
+    governorate: 'Cairo',
+    website: null,
+    verified: false,
+    firstProjectApprovedAt: null,
+    canSearchTalent: false,
+    createdAt: now,
+    updatedAt: now,
+    deletedAt: null,
+    ...overrides,
+  };
+}
+
+describe('ProducerService', () => {
+  it('creates a producer profile', async () => {
+    const repo = makeRepo();
+    repo.findByUserId.mockResolvedValue(null);
+    repo.create.mockImplementation(async ({ data }) => ({ id: 'p1', ...data }));
+    const svc = new ProducerService(repo as unknown as ProducerRepository);
+
+    await svc.createForUser('u1', {
+      companyName: 'Acme',
+      companyType: 'studio',
+      city: 'Cairo',
+      governorate: 'Cairo',
+    });
+
+    expect(repo.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects duplicate creation', async () => {
+    const repo = makeRepo();
+    repo.findByUserId.mockResolvedValue(baseProfile());
+    const svc = new ProducerService(repo as unknown as ProducerRepository);
+    await expect(
+      svc.createForUser('u1', {
+        companyName: 'Acme',
+        companyType: 'studio',
+        city: 'Cairo',
+        governorate: 'Cairo',
+      }),
+    ).rejects.toBeInstanceOf(ProducerProfileExistsError);
+  });
+
+  it('updates only provided fields', async () => {
+    const repo = makeRepo();
+    repo.findByUserId.mockResolvedValue(baseProfile());
+    repo.update.mockImplementation(async (id, data) => ({ ...baseProfile(), id, ...data }));
+    const svc = new ProducerService(repo as unknown as ProducerRepository);
+
+    const updated = await svc.updateOwn('u1', { website: 'https://example.com' });
+
+    expect(repo.update).toHaveBeenCalledWith('p1', { website: 'https://example.com' });
+    expect(updated.website).toBe('https://example.com');
+  });
+
+  it('throws NotFound when updating without a profile', async () => {
+    const repo = makeRepo();
+    repo.findByUserId.mockResolvedValue(null);
+    const svc = new ProducerService(repo as unknown as ProducerRepository);
+    await expect(svc.updateOwn('u1', { companyName: 'x' })).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('returns public view without email/city', async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(baseProfile({ website: 'https://a.test' }));
+    const svc = new ProducerService(repo as unknown as ProducerRepository);
+    const view = await svc.getPublicView('p1');
+    expect(view).toMatchObject({
+      id: 'p1',
+      companyName: 'Acme',
+      governorate: 'Cairo',
+      verified: false,
+      website: 'https://a.test',
+    });
+    expect(view).not.toHaveProperty('city');
+  });
+});

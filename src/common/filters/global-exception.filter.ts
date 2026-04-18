@@ -1,0 +1,150 @@
+import {
+  ArgumentsHost,
+  Catch,
+  type ExceptionFilter,
+  HttpException,
+  Logger,
+} from '@nestjs/common';
+import { ErrorCodes } from '@shared';
+import { Prisma } from '@prisma/client';
+import type { Request, Response } from 'express';
+import { ZodError } from 'zod';
+
+import { AppError } from '../errors/app-error';
+
+export interface ErrorEnvelope {
+  type: string;
+  code: string;
+  status: number;
+  title: string;
+  detail?: string;
+  params?: Record<string, unknown>;
+  requestId: string;
+  timestamp: string;
+}
+
+const ERROR_BASE_URL = 'https://api.eccasting.com/errors/';
+
+@Catch()
+export class GlobalExceptionFilter implements ExceptionFilter {
+  private readonly logger = new Logger(GlobalExceptionFilter.name);
+
+  catch(exception: unknown, host: ArgumentsHost): void {
+    const http = host.switchToHttp();
+    const req = http.getRequest<Request>();
+    const res = http.getResponse<Response>();
+
+    const envelope = this.toEnvelope(exception, req);
+    this.logIfNeeded(exception, envelope);
+    res.status(envelope.status).json(envelope);
+  }
+
+  private toEnvelope(exception: unknown, req: Request): ErrorEnvelope {
+    const requestId = req.requestId ?? 'unknown';
+    const timestamp = new Date().toISOString();
+
+    if (exception instanceof AppError) {
+      return {
+        type: `${ERROR_BASE_URL}${exception.code}`,
+        code: exception.code,
+        status: exception.status,
+        title: exception.title,
+        detail: exception.message,
+        params: Object.keys(exception.params).length ? exception.params : undefined,
+        requestId,
+        timestamp,
+      };
+    }
+
+    if (exception instanceof ZodError) {
+      return {
+        type: `${ERROR_BASE_URL}${ErrorCodes.VALIDATION_FAILED}`,
+        code: ErrorCodes.VALIDATION_FAILED,
+        status: 400,
+        title: 'Request validation failed',
+        detail: exception.issues[0]?.message,
+        params: { issues: exception.issues },
+        requestId,
+        timestamp,
+      };
+    }
+
+    if (exception instanceof Prisma.PrismaClientKnownRequestError) {
+      return this.mapPrismaError(exception, requestId, timestamp);
+    }
+
+    if (exception instanceof HttpException) {
+      const status = exception.getStatus();
+      const body = exception.getResponse();
+      const title = typeof body === 'string' ? body : (body as { message?: string }).message ?? exception.message;
+      return {
+        type: `${ERROR_BASE_URL}HTTP_${status}`,
+        code: `HTTP_${status}`,
+        status,
+        title,
+        requestId,
+        timestamp,
+      };
+    }
+
+    return {
+      type: `${ERROR_BASE_URL}${ErrorCodes.INTERNAL_ERROR}`,
+      code: ErrorCodes.INTERNAL_ERROR,
+      status: 500,
+      title: 'Internal server error',
+      requestId,
+      timestamp,
+    };
+  }
+
+  private mapPrismaError(
+    exception: Prisma.PrismaClientKnownRequestError,
+    requestId: string,
+    timestamp: string,
+  ): ErrorEnvelope {
+    switch (exception.code) {
+      case 'P2002':
+        return {
+          type: `${ERROR_BASE_URL}${ErrorCodes.CONFLICT}`,
+          code: ErrorCodes.CONFLICT,
+          status: 409,
+          title: 'Unique constraint violation',
+          params: { target: exception.meta?.target },
+          requestId,
+          timestamp,
+        };
+      case 'P2025':
+        return {
+          type: `${ERROR_BASE_URL}${ErrorCodes.NOT_FOUND}`,
+          code: ErrorCodes.NOT_FOUND,
+          status: 404,
+          title: 'Resource not found',
+          requestId,
+          timestamp,
+        };
+      default:
+        return {
+          type: `${ERROR_BASE_URL}${ErrorCodes.INTERNAL_ERROR}`,
+          code: ErrorCodes.INTERNAL_ERROR,
+          status: 500,
+          title: 'Database error',
+          params: { prismaCode: exception.code },
+          requestId,
+          timestamp,
+        };
+    }
+  }
+
+  private logIfNeeded(exception: unknown, envelope: ErrorEnvelope): void {
+    if (envelope.status >= 500) {
+      this.logger.error(
+        `[${envelope.requestId}] ${envelope.code}: ${envelope.title}`,
+        exception instanceof Error ? exception.stack : String(exception),
+      );
+      return;
+    }
+    if (envelope.status >= 400) {
+      this.logger.debug(`[${envelope.requestId}] ${envelope.code}: ${envelope.title}`);
+    }
+  }
+}

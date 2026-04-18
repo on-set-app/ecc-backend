@@ -1,0 +1,54 @@
+import 'reflect-metadata';
+
+import { VersioningType } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import helmet from 'helmet';
+import { Logger } from 'nestjs-pino';
+
+import { AppModule } from './app.module';
+import { AppConfigService } from './config/config.service';
+import { parseEnv } from './config/env.schema';
+import { initSentry } from './infra/observability/sentry';
+
+async function bootstrap(): Promise<void> {
+  const bootConfig = parseEnv(process.env);
+  initSentry({ env: bootConfig.env, sentryDsn: bootConfig.sentryDsn });
+
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
+    bufferLogs: true,
+  });
+
+  app.useLogger(app.get(Logger));
+
+  const config = app.get(AppConfigService);
+
+  app.use(
+    helmet({
+      contentSecurityPolicy: false,
+      crossOriginResourcePolicy: { policy: 'same-site' },
+    }),
+  );
+
+  app.enableCors({
+    origin: config.corsOrigins.length ? [...config.corsOrigins] : false,
+    credentials: true,
+    methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+    exposedHeaders: ['x-request-id'],
+  });
+
+  app.setGlobalPrefix('', { exclude: [] });
+  app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
+
+  app.useBodyParser('json', { limit: '1mb' });
+  app.useBodyParser('urlencoded', { limit: '1mb', extended: true });
+
+  app.enableShutdownHooks();
+
+  await app.listen(config.port, '0.0.0.0');
+
+  const logger = app.get(Logger);
+  logger.log(`API listening on :${config.port} [${config.env}]`);
+}
+
+void bootstrap();
