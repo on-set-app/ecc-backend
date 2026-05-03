@@ -5,7 +5,6 @@ import {
   Param,
   Patch,
   Post,
-  UsePipes,
 } from '@nestjs/common';
 
 import {
@@ -32,10 +31,9 @@ export class ProducerController {
 
   @Post('me')
   @Roles('PRODUCER')
-  @UsePipes(new ZodValidationPipe(CreateProducerProfileInputSchema))
   async createOwn(
     @CurrentUser() user: AuthUser,
-    @Body() body: CreateProducerProfileInput,
+    @Body(new ZodValidationPipe(CreateProducerProfileInputSchema)) body: CreateProducerProfileInput,
   ): Promise<ProducerPublicView> {
     const profile = await this.producer.createForUser(user.userId, body);
     return toProducerPublicView(profile);
@@ -50,10 +48,9 @@ export class ProducerController {
 
   @Patch('me')
   @Roles('PRODUCER')
-  @UsePipes(new ZodValidationPipe(UpdateProducerProfileInputSchema))
   async updateOwn(
     @CurrentUser() user: AuthUser,
-    @Body() body: UpdateProducerProfileInput,
+    @Body(new ZodValidationPipe(UpdateProducerProfileInputSchema)) body: UpdateProducerProfileInput,
   ): Promise<ProducerPublicView> {
     const profile = await this.producer.updateOwn(user.userId, body);
     return toProducerPublicView(profile);

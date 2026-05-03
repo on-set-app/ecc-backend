@@ -6,7 +6,6 @@ import {
   HttpCode,
   Param,
   Post,
-  UsePipes,
 } from '@nestjs/common';
 
 import {
@@ -32,19 +31,17 @@ export class MediaController {
   constructor(private readonly media: MediaService) {}
 
   @Post('upload-url')
-  @UsePipes(new ZodValidationPipe(CreateUploadUrlInputSchema))
   createUploadUrl(
     @CurrentUser() user: AuthUser,
-    @Body() body: CreateUploadUrlInput,
+    @Body(new ZodValidationPipe(CreateUploadUrlInputSchema)) body: CreateUploadUrlInput,
   ): Promise<CreateUploadUrlResponse> {
     return this.media.createUploadUrl(user.userId, body);
   }
 
   @Post()
-  @UsePipes(new ZodValidationPipe(RegisterMediaInputSchema))
   register(
     @CurrentUser() user: AuthUser,
-    @Body() body: RegisterMediaInput,
+    @Body(new ZodValidationPipe(RegisterMediaInputSchema)) body: RegisterMediaInput,
   ): Promise<MediaAssetView> {
     return this.media.register(user.userId, body);
   }

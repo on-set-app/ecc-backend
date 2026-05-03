@@ -7,7 +7,6 @@ import {
   Param,
   Patch,
   Post,
-  UsePipes,
 } from '@nestjs/common';
 
 import {
@@ -38,10 +37,9 @@ export class TalentController {
 
   @Post('me')
   @Roles('TALENT')
-  @UsePipes(new ZodValidationPipe(CreateTalentProfileInputSchema))
   async createOwn(
     @CurrentUser() user: AuthUser,
-    @Body() body: CreateTalentProfileInput,
+    @Body(new ZodValidationPipe(CreateTalentProfileInputSchema)) body: CreateTalentProfileInput,
   ): Promise<TalentPublicView> {
     const profile = await this.talent.createForUser(user.userId, body);
     return toTalentPublicView(profile as TalentWithMedia);
@@ -56,10 +54,9 @@ export class TalentController {
 
   @Patch('me')
   @Roles('TALENT')
-  @UsePipes(new ZodValidationPipe(UpdateTalentProfileInputSchema))
   async updateOwn(
     @CurrentUser() user: AuthUser,
-    @Body() body: UpdateTalentProfileInput,
+    @Body(new ZodValidationPipe(UpdateTalentProfileInputSchema)) body: UpdateTalentProfileInput,
   ): Promise<TalentPublicView> {
     const profile = await this.talent.updateOwn(user.userId, body);
     return toTalentPublicView(profile as TalentWithMedia);
@@ -67,10 +64,9 @@ export class TalentController {
 
   @Patch('me/privacy')
   @Roles('TALENT')
-  @UsePipes(new ZodValidationPipe(UpdateTalentPrivacyInputSchema))
   async updatePrivacy(
     @CurrentUser() user: AuthUser,
-    @Body() body: UpdateTalentPrivacyInput,
+    @Body(new ZodValidationPipe(UpdateTalentPrivacyInputSchema)) body: UpdateTalentPrivacyInput,
   ): Promise<TalentPublicView> {
     const profile = await this.talent.updatePrivacy(user.userId, body);
     return toTalentPublicView(profile as TalentWithMedia);
@@ -79,10 +75,9 @@ export class TalentController {
   @Post('me/block')
   @Roles('TALENT')
   @HttpCode(204)
-  @UsePipes(new ZodValidationPipe(BlockProducerInputSchema))
   async block(
     @CurrentUser() user: AuthUser,
-    @Body() body: BlockProducerInput,
+    @Body(new ZodValidationPipe(BlockProducerInputSchema)) body: BlockProducerInput,
   ): Promise<void> {
     await this.talent.blockProducer(user.userId, body.producerId);
   }
