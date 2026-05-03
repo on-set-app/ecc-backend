@@ -2,6 +2,12 @@ import { z } from 'zod';
 
 export const ProducerCompanyTypeValues = ['studio', 'agency', 'freelance', 'brand'] as const;
 export type ProducerCompanyType = (typeof ProducerCompanyTypeValues)[number];
+export const ProducerCompanyTypes = {
+  STUDIO: 'studio',
+  AGENCY: 'agency',
+  FREELANCE: 'freelance',
+  BRAND: 'brand',
+} as const satisfies Record<string, ProducerCompanyType>;
 
 export const CreateProducerProfileInput = z.object({
   companyName: z.string().trim().min(2).max(120),

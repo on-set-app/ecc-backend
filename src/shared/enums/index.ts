@@ -1,5 +1,10 @@
 export const UserRoleValues = ['TALENT', 'PRODUCER', 'ADMIN'] as const;
 export type UserRole = (typeof UserRoleValues)[number];
+export const Roles = {
+  TALENT: 'TALENT',
+  PRODUCER: 'PRODUCER',
+  ADMIN: 'ADMIN',
+} as const satisfies Record<string, UserRole>;
 
 export const GenderValues = ['MALE', 'FEMALE', 'OTHER'] as const;
 export type Gender = (typeof GenderValues)[number];
