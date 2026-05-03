@@ -89,6 +89,7 @@ function makeConfig(overrides: Partial<AppConfig['otp']> = {}): AppConfigService
       ttlSeconds: 300,
       maxPerHour: 3,
       hmacSecret: 'o'.repeat(32),
+      devFixedCode: undefined,
       ...overrides,
     },
     rateLimits: { searchPerHour: 120 },

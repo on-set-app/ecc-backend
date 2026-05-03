@@ -1,6 +1,6 @@
 import { randomInt, createHmac, timingSafeEqual } from 'node:crypto';
 
-import { Inject, Injectable } from '@nestjs/common';
+import { Inject, Injectable, Logger } from '@nestjs/common';
 
 import { AppConfigService } from '../../../config/config.service';
 import {
@@ -20,6 +20,8 @@ interface StoredOtp {
 
 @Injectable()
 export class OtpService {
+  private readonly logger = new Logger(OtpService.name);
+
   constructor(
     private readonly redis: RedisService,
     private readonly config: AppConfigService,
@@ -29,12 +31,18 @@ export class OtpService {
   async request(phone: string): Promise<void> {
     await this.enforceHourlyRateLimit(phone);
 
-    const code = this.generateCode();
+    const devCode = this.config.otp.devFixedCode;
+    const code = devCode ?? this.generateCode();
     const payload: StoredOtp = { hash: this.hash(code), attempts: 0 };
 
     await this.redis
       .getClient()
       .set(this.codeKey(phone), JSON.stringify(payload), 'EX', this.config.otp.ttlSeconds);
+
+    if (devCode) {
+      this.logger.warn(`DEV OTP bypass active — fixed code ${devCode} accepted for ${phone}`);
+      return;
+    }
 
     await this.sms.sendOtp(phone, code);
   }

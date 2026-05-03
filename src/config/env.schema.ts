@@ -34,11 +34,14 @@ export const EnvSchema = z.object({
   R2_BUCKET: z.string().min(1),
   R2_PUBLIC_BASE_URL: z.string().url(),
 
-  SENTRY_DSN: z.string().url().optional(),
+  SENTRY_DSN: z
+    .preprocess((v) => (v === '' ? undefined : v), z.string().url().optional()),
   LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal']).default('info'),
 
   OTP_TTL_SECONDS: z.coerce.number().int().positive().default(300),
   OTP_MAX_PER_HOUR: z.coerce.number().int().positive().default(5),
+  OTP_DEV_FIXED_CODE: z
+    .preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^\d{6}$/).optional()),
 
   RATE_LIMIT_SEARCH_PER_HOUR: z.coerce.number().int().positive().default(120),
 
@@ -89,6 +92,7 @@ export interface AppConfig {
     readonly ttlSeconds: number;
     readonly maxPerHour: number;
     readonly hmacSecret: string;
+    readonly devFixedCode: string | undefined;
   };
   readonly rateLimits: {
     readonly searchPerHour: number;
@@ -126,6 +130,7 @@ export function buildAppConfig(env: Env): AppConfig {
       ttlSeconds: env.OTP_TTL_SECONDS,
       maxPerHour: env.OTP_MAX_PER_HOUR,
       hmacSecret: env.OTP_HMAC_SECRET,
+      devFixedCode: env.NODE_ENV === 'production' ? undefined : env.OTP_DEV_FIXED_CODE,
     },
     rateLimits: {
       searchPerHour: env.RATE_LIMIT_SEARCH_PER_HOUR,
