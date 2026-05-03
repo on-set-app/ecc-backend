@@ -237,7 +237,7 @@ Goal: unblock mobile Phase 1 bring-up while closing the backend Phase 1 gap.
 
 **Backend:**
 9. Review-finding fixes 10–15
-10. Integration tests (testcontainers): OTP → pair → refresh → reuse chain
+10. ~~Integration tests: OTP → pair → refresh → reuse chain~~ **Done 2026-04-18** (local Postgres + Redis, no Docker; `test/integration/auth-flow.spec.ts`, 5 tests green).
 
 **Mobile:**
 11. OTP request + verify screens (wire to real backend)

@@ -181,6 +181,13 @@ export class TokenService {
     });
   }
 
+  async revokeAllForUser(userId: string): Promise<void> {
+    await this.prisma.refreshToken.updateMany({
+      where: { userId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+  }
+
   private hashJti(jti: string): string {
     return createHash('sha256').update(jti).digest('hex');
   }

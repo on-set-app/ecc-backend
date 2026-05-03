@@ -24,6 +24,7 @@ export const TokenPair = z.object({
   user: z.object({
     id: z.string(),
     role: z.enum(UserRoleValues),
+    roleConfirmed: z.boolean(),
     locale: z.string(),
   }),
 });
@@ -33,3 +34,13 @@ export const RefreshInput = z.object({
   refreshToken: z.string().min(1),
 });
 export type RefreshInput = z.infer<typeof RefreshInput>;
+
+type SelectableRole = Exclude<(typeof UserRoleValues)[number], 'ADMIN'>;
+const SelectableRoleValues = UserRoleValues.filter(
+  (r): r is SelectableRole => r !== 'ADMIN',
+) as [SelectableRole, ...SelectableRole[]];
+
+export const SetRoleInput = z.object({
+  role: z.enum(SelectableRoleValues),
+});
+export type SetRoleInput = z.infer<typeof SetRoleInput>;

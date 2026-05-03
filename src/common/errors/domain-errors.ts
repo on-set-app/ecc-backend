@@ -27,6 +27,11 @@ export class RefreshTokenReusedError extends AppError {
   readonly status = 401;
 }
 
+export class ProfileLockedRoleSwitchError extends AppError {
+  readonly code = ErrorCodes.PROFILE_LOCKED_ROLE_SWITCH;
+  readonly status = 409;
+}
+
 export class CompletenessTooLowError extends AppError {
   readonly code = ErrorCodes.TALENT_COMPLETENESS_TOO_LOW;
   readonly status = 403;

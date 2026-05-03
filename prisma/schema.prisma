@@ -112,11 +112,12 @@ model User {
   id           String    @id @default(cuid())
   phone        String?   @unique
   email        String?   @unique
-  role         UserRole
-  locale       String    @default("ar")
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
-  deletedAt    DateTime?
+  role             UserRole
+  roleConfirmedAt  DateTime?
+  locale           String    @default("ar")
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  deletedAt        DateTime?
 
   talentProfile    TalentProfile?
   producerProfile  ProducerProfile?

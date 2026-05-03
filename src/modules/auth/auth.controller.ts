@@ -15,17 +15,22 @@ import {
   OtpRequestInput as OtpRequestInputSchema,
   OtpVerifyInput as OtpVerifyInputSchema,
   RefreshInput as RefreshInputSchema,
+  SetRoleInput as SetRoleInputSchema,
   type OtpRequestInput,
   type OtpVerifyInput,
   type RefreshInput,
+  type SetRoleInput,
   type TokenPair,
 } from '@shared';
 
+import { CurrentUser, type AuthUser } from '../../common/decorators/current-user.decorator';
 import { Public } from '../../common/decorators/public.decorator';
+import { RoleScope } from '../../common/decorators/role-scope.decorator';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 
 import { AuthService } from './auth.service';
 
+@RoleScope('AUTH')
 @Controller({ path: 'auth', version: '1' })
 export class AuthController {
   constructor(private readonly auth: AuthService) {}
@@ -50,6 +55,21 @@ export class AuthController {
     @Ip() ip: string,
   ): Promise<TokenPair> {
     return this.auth.verifyOtp(body, {
+      userAgent: req.header('user-agent') ?? undefined,
+      ip,
+    });
+  }
+
+  @Post('role')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 20, ttl: 3600_000 } })
+  async setRole(
+    @CurrentUser() user: AuthUser,
+    @Body(new ZodValidationPipe(SetRoleInputSchema)) body: SetRoleInput,
+    @Req() req: Request,
+    @Ip() ip: string,
+  ): Promise<TokenPair> {
+    return this.auth.setRole(user.userId, body, {
       userAgent: req.header('user-agent') ?? undefined,
       ip,
     });
