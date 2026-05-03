@@ -24,12 +24,14 @@ import {
 
 import { CurrentUser, type AuthUser } from '../../common/decorators/current-user.decorator';
 import { Public } from '../../common/decorators/public.decorator';
+import { RoleScope } from '../../common/decorators/role-scope.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 
 import { toTalentPublicView, type TalentWithMedia } from './talent.mapper';
 import { TalentService } from './talent.service';
 
+@RoleScope('TALENT')
 @Controller({ path: 'talents', version: '1' })
 export class TalentController {
   constructor(private readonly talent: TalentService) {}

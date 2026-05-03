@@ -7,6 +7,7 @@ import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis'
 
 import { GlobalExceptionFilter } from './common/filters/global-exception.filter';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
+import { RoleScopeGuard } from './common/guards/role-scope.guard';
 import { RolesGuard } from './common/guards/roles.guard';
 import { RequestIdInterceptor } from './common/interceptors/request-id.interceptor';
 import { AppConfigModule } from './config/config.module';
@@ -19,6 +20,7 @@ import { AuthModule } from './modules/auth/auth.module';
 import { HealthModule } from './modules/health/health.module';
 import { MediaModule } from './modules/media/media.module';
 import { ProducerModule } from './modules/producer/producer.module';
+import { PublicModule } from './modules/public/public.module';
 import { TalentModule } from './modules/talent/talent.module';
 import { UsersModule } from './modules/users/users.module';
 
@@ -42,6 +44,7 @@ import { UsersModule } from './modules/users/users.module';
     AuthModule,
     TalentModule,
     ProducerModule,
+    PublicModule,
     MediaModule,
     UsersModule,
     HealthModule,
@@ -52,6 +55,7 @@ import { UsersModule } from './modules/users/users.module';
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
+    { provide: APP_GUARD, useClass: RoleScopeGuard },
   ],
 })
 export class AppModule {}

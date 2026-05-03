@@ -7,9 +7,11 @@ import {
 } from '@nestjs/terminus';
 
 import { Public } from '../../common/decorators/public.decorator';
+import { RoleScope } from '../../common/decorators/role-scope.decorator';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { RedisService } from '../../infra/redis/redis.service';
 
+@RoleScope('PUBLIC')
 @Controller({ path: 'health', version: '1' })
 export class HealthController {
   constructor(

@@ -19,11 +19,13 @@ import {
 } from '@shared';
 
 import { CurrentUser, type AuthUser } from '../../common/decorators/current-user.decorator';
+import { RoleScope } from '../../common/decorators/role-scope.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 
 import { MediaService } from './media.service';
 
+@RoleScope('TALENT')
 @Controller({ path: 'media', version: '1' })
 @Roles('TALENT')
 export class MediaController {

@@ -18,12 +18,14 @@ import {
 
 import { CurrentUser, type AuthUser } from '../../common/decorators/current-user.decorator';
 import { Public } from '../../common/decorators/public.decorator';
+import { RoleScope } from '../../common/decorators/role-scope.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 
 import { toProducerPublicView } from './producer.mapper';
 import { ProducerService } from './producer.service';
 
+@RoleScope('PRODUCER')
 @Controller({ path: 'producers', version: '1' })
 export class ProducerController {
   constructor(private readonly producer: ProducerService) {}

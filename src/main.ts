@@ -7,6 +7,7 @@ import helmet from 'helmet';
 import { Logger } from 'nestjs-pino';
 
 import { AppModule } from './app.module';
+import { auditRoleScopes } from './common/bootstrap/role-scope-audit';
 import { AppConfigService } from './config/config.service';
 import { parseEnv } from './config/env.schema';
 import { initSentry } from './infra/observability/sentry';
@@ -44,6 +45,13 @@ async function bootstrap(): Promise<void> {
   app.useBodyParser('urlencoded', { limit: '1mb', extended: true });
 
   app.enableShutdownHooks();
+
+  const auditResult = auditRoleScopes(app);
+  if (process.env.ROLE_SCOPE_ENFORCEMENT === 'strict' && auditResult.missing.length > 0) {
+    throw new Error(
+      `Refusing to start: ${auditResult.missing.length} endpoints missing @RoleScope (strict mode)`,
+    );
+  }
 
   await app.listen(config.port, '0.0.0.0');
 
