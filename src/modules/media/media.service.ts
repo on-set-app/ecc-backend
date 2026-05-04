@@ -26,6 +26,7 @@ import {
 } from '../../common/errors/domain-errors';
 import { R2Service } from '../../infra/media/r2.service';
 import { TalentRepository } from '../talent/talent.repository';
+import { TalentService } from '../talent/talent.service';
 
 import { toMediaAssetView } from './media.mapper';
 import { MediaRepository } from './media.repository';
@@ -59,6 +60,7 @@ export class MediaService {
     private readonly repo: MediaRepository,
     private readonly talent: TalentRepository,
     private readonly r2: R2Service,
+    private readonly talentService: TalentService,
   ) {}
 
   async createUploadUrl(
@@ -128,6 +130,12 @@ export class MediaService {
       mimeType: input.mimeType,
     });
 
+    // Profile completeness depends on mediaCount + primaryPhotoPresent.
+    // Recompute now so /talents/me reflects the new state immediately —
+    // otherwise the home's progress ring stays stale until the next
+    // unrelated PATCH from the client.
+    await this.talentService.recomputeCompletenessForTalent(talent);
+
     return toMediaAssetView(asset);
   }
 
@@ -143,6 +151,8 @@ export class MediaService {
       // Best-effort; soft-delete in DB is authoritative. Orphaned R2 objects
       // are swept by a scheduled reaper (see next-steps.md Phase 5).
     });
+    // Same rationale as register() — completeness must reflect the loss.
+    await this.talentService.recomputeCompletenessForTalent(talentId);
   }
 
   async list(userId: string): Promise<MediaAssetView[]> {

@@ -10,6 +10,7 @@ import {
 } from '../../common/errors/domain-errors';
 import type { R2Service } from '../../infra/media/r2.service';
 import type { TalentRepository } from '../talent/talent.repository';
+import type { TalentService } from '../talent/talent.service';
 
 import { MediaService } from './media.service';
 import type { MediaRepository } from './media.repository';
@@ -65,17 +66,27 @@ function asset(overrides: Partial<MediaAsset> = {}): MediaAsset {
   };
 }
 
+function makeTalentService() {
+  // Stub — tests assert this is called the right number of times after
+  // register/remove. The real implementation is covered by talent.service.spec.
+  return {
+    recomputeCompletenessForTalent: jest.fn().mockResolvedValue(undefined),
+  };
+}
+
 describe('MediaService', () => {
   function make(profile: Partial<TalentProfile> | null = { id: 't1', userId: 'u1' }) {
     const repo = makeRepo();
     const talent = makeTalentRepo(profile);
     const r2 = makeR2();
+    const talentService = makeTalentService();
     const svc = new MediaService(
       repo as unknown as MediaRepository,
       talent as unknown as TalentRepository,
       r2 as unknown as R2Service,
+      talentService as unknown as TalentService,
     );
-    return { svc, repo, talent, r2 };
+    return { svc, repo, talent, r2, talentService };
   }
 
   describe('createUploadUrl', () => {

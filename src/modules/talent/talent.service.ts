@@ -144,6 +144,33 @@ export class TalentService {
     return profile;
   }
 
+  /**
+   * Recompute and persist the completeness score for a talent. Called after
+   * media-side changes (media registered or removed) so the home-screen
+   * progress ring and completenessHint reflect the new state without
+   * requiring an unrelated PATCH /talents/me from the client.
+   */
+  async recomputeCompletenessForTalent(talentId: string): Promise<TalentProfile> {
+    const talent = (await this.repo.findById(talentId)) as TalentWithMedia | null;
+    if (!talent) throw new NotFoundError('Talent profile not found');
+
+    // Filter out soft-deleted assets — they should not contribute to
+    // completeness or count as a primary photo.
+    const activeAssets = (talent.mediaAssets ?? []).filter((m) => m.deletedAt === null);
+    const completeness = computeCompleteness({
+      displayName: talent.displayName,
+      bio: talent.bio,
+      categories: talent.categories,
+      skills: talent.skills,
+      languages: talent.languages,
+      heightCm: talent.heightCm,
+      mediaCount: activeAssets.length,
+      primaryPhotoPresent: activeAssets.some((m) => m.isPrimary && m.kind === 'IMAGE'),
+    });
+
+    return this.repo.update(talent.id, { completeness });
+  }
+
   async getPublicView(id: string, viewerUserId?: string): Promise<TalentPublicView> {
     const talent = (await this.repo.findById(id)) as TalentWithMedia | null;
     if (!talent) throw new NotFoundError('Talent profile not found');
