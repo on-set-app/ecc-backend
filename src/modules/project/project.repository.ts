@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { Prisma, Project } from '@prisma/client';
+import type { Prisma, ProjectStatus } from '@prisma/client';
 
 import { PrismaService } from '../../infra/prisma/prisma.service';
 
@@ -20,7 +20,7 @@ export class ProjectRepository {
   /** Producer dashboard list. Newest first; optional status filter. */
   listForProducer(
     producerId: string,
-    filter: { status?: Prisma.ProjectWhereInput['status'] } = {},
+    filter: { status?: ProjectStatus } = {},
   ): Promise<ProjectWithRoles[]> {
     return this.prisma.project.findMany({
       where: {
@@ -33,10 +33,13 @@ export class ProjectRepository {
     });
   }
 
-  /** Admin moderation queue. Mirrors verification.repository.list signature. */
-  listForAdmin(
-    filter: { status?: Prisma.ProjectWhereInput['status'] } = {},
-  ): Promise<ProjectWithRoles[]> {
+  /**
+   * Admin moderation queue. Mirrors verification.repository.list signature.
+   * Status is constrained to a single ProjectStatus enum value (not the full
+   * Prisma filter dialect) so admin callers can't smuggle `notIn`/`in`
+   * filters that the API never advertises.
+   */
+  listForAdmin(filter: { status?: ProjectStatus } = {}): Promise<ProjectWithRoles[]> {
     return this.prisma.project.findMany({
       where: {
         deletedAt: null,
@@ -47,8 +50,17 @@ export class ProjectRepository {
     });
   }
 
-  create(data: Prisma.ProjectCreateInput): Promise<Project> {
-    return this.prisma.project.create({ data });
+  /**
+   * Create returns the eagerly-loaded ProjectWithRoles shape — keeps the
+   * mapper free of `as ProjectWithRoles` casts and matches what every other
+   * read returns. roles[] is empty by definition (cuid-generated id; nothing
+   * could have been attached yet).
+   */
+  create(data: Prisma.ProjectCreateInput): Promise<ProjectWithRoles> {
+    return this.prisma.project.create({
+      data,
+      include: { roles: { orderBy: { createdAt: 'asc' } } },
+    });
   }
 
   update(id: string, data: Prisma.ProjectUpdateInput): Promise<ProjectWithRoles> {

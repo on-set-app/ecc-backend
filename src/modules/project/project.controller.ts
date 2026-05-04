@@ -1,12 +1,15 @@
 import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
 
 import {
+  AddRoleInput as AddRoleInputSchema,
   CreateProjectInput as CreateProjectInputSchema,
   ListMyProjectsQuery as ListMyProjectsQuerySchema,
   UpdateProjectInput as UpdateProjectInputSchema,
+  type AddRoleInput,
   type CreateProjectInput,
   type ListMyProjectsQuery,
   type ProjectView,
+  type RoleView,
   type UpdateProjectInput,
 } from '@shared';
 
@@ -58,5 +61,20 @@ export class ProjectController {
     @Body(new ZodValidationPipe(UpdateProjectInputSchema)) body: UpdateProjectInput,
   ): Promise<ProjectView> {
     return this.projects.update(user.userId, id, body);
+  }
+
+  // ===========================================================================
+  // Nested role create — Sprint 2.
+  // The nested path keeps the project context explicit at write-time. Flat
+  // PATCH/DELETE endpoints live in RoleController so we don't need a path
+  // param for the parent on every role mutation.
+  // ===========================================================================
+  @Post(':projectId/roles')
+  async addRole(
+    @CurrentUser() user: AuthUser,
+    @Param('projectId') projectId: string,
+    @Body(new ZodValidationPipe(AddRoleInputSchema)) body: AddRoleInput,
+  ): Promise<RoleView> {
+    return this.projects.addRole(user.userId, projectId, body);
   }
 }

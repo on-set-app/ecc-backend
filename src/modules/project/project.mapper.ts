@@ -11,7 +11,11 @@ import type {
   TalentCategory,
 } from '@shared';
 
-export type ProjectWithRoles = Project & { roles?: Role[] };
+// Every query that returns this type eagerly includes roles (DRAFT projects
+// just have an empty array). Making the field non-optional surfaces any
+// future query that forgets the `include` as a tsc error rather than as a
+// silent runtime undefined.
+export type ProjectWithRoles = Project & { roles: Role[] };
 
 export function toRoleView(role: Role): RoleView {
   return {
@@ -53,7 +57,7 @@ export function toProjectView(project: ProjectWithRoles): ProjectView {
     moderatedAt: project.moderatedAt ? project.moderatedAt.toISOString() : null,
     moderatedBy: project.moderatedBy ?? null,
     rejectionReason: project.rejectionReason ?? null,
-    roles: (project.roles ?? []).map(toRoleView),
+    roles: project.roles.map(toRoleView),
     createdAt: project.createdAt.toISOString(),
     updatedAt: project.updatedAt.toISOString(),
   };

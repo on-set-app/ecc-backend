@@ -137,7 +137,9 @@ export type AddRoleInput = z.infer<typeof AddRoleInput>;
 
 // UpdateRoleInput is `AddRoleInput.partial()` minus the cross-field refinements
 // (Zod can't apply refines to partial schemas without re-stating them). We
-// re-state the two key refines so updates can't smuggle invalid combinations.
+// re-state the key refines so updates can't smuggle invalid combinations
+// within a single patch. Cross-state checks (patch vs DB) live in the
+// service layer — see ProjectService.updateRole.
 export const UpdateRoleInput = z
   .object({
     titleAr: TitleAr.optional(),
@@ -161,6 +163,24 @@ export const UpdateRoleInput = z
       return d.ageMin <= d.ageMax;
     },
     { path: ['ageMax'], message: 'ageMax must be on or after ageMin' },
+  )
+  // Within-patch payStatus/payAmountEgp consistency. Both checks fire only
+  // when the relevant fields appear in the SAME patch — drift between patch
+  // and DB state is reconciled in ProjectService.updateRole.
+  .refine(
+    (d) => {
+      // If the patch flips payStatus to non-PAID, payAmountEgp in the same
+      // patch must be cleared (null) or omitted. Setting a positive amount
+      // alongside a non-PAID status is contradictory.
+      if (d.payStatus !== undefined && d.payStatus !== 'PAID') {
+        return d.payAmountEgp === undefined || d.payAmountEgp === null;
+      }
+      return true;
+    },
+    {
+      path: ['payAmountEgp'],
+      message: 'payAmountEgp must be cleared when payStatus is not PAID',
+    },
   );
 export type UpdateRoleInput = z.infer<typeof UpdateRoleInput>;
 
