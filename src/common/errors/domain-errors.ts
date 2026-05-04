@@ -91,3 +91,61 @@ export class VerificationNotPendingError extends AppError {
   readonly code = ErrorCodes.VERIFICATION_NOT_PENDING;
   readonly status = 409;
 }
+
+// =============================================================================
+// Project / Role lifecycle errors (Phase 2)
+// =============================================================================
+
+/** PATCH attempted on a project in a status that doesn't allow edits. */
+export class ProjectNotEditableError extends AppError {
+  readonly code = ErrorCodes.PROJECT_NOT_EDITABLE;
+  readonly status = 409;
+}
+
+/** Submit / approve / reject called on the wrong status. */
+export class ProjectInvalidTransitionError extends AppError {
+  readonly code = ErrorCodes.PROJECT_INVALID_TRANSITION;
+  readonly status = 409;
+}
+
+/** Submit attempted on a project with no roles attached. */
+export class ProjectRequiresRoleError extends AppError {
+  readonly code = ErrorCodes.PROJECT_REQUIRES_ROLE;
+  readonly status = 409;
+}
+
+/** Non-owner GET on a project that's not yet PUBLISHED. */
+export class ProjectNotVisibleError extends AppError {
+  readonly code = ErrorCodes.PROJECT_NOT_VISIBLE;
+  readonly status = 403;
+}
+
+/** Submit attempted by a producer whose verification hasn't been approved. */
+export class ProducerNotVerifiedError extends AppError {
+  readonly code = ErrorCodes.PRODUCER_NOT_VERIFIED;
+  readonly status = 403;
+}
+
+/** Action attempted by a user without a producer profile. */
+export class ProducerProfileRequiredError extends AppError {
+  readonly code = ErrorCodes.PRODUCER_PROFILE_REQUIRED;
+  readonly status = 403;
+}
+
+/** PATCH role on a frozen (PUBLISHED) project — only closedAt is allowed. */
+export class RoleNotEditableError extends AppError {
+  readonly code = ErrorCodes.ROLE_NOT_EDITABLE;
+  readonly status = 409;
+}
+
+/** DELETE role outside DRAFT — must use close-role instead. */
+export class RoleNotDeletableError extends AppError {
+  readonly code = ErrorCodes.ROLE_NOT_DELETABLE;
+  readonly status = 409;
+}
+
+/** Close-role on an already-closed role. */
+export class RoleAlreadyClosedError extends AppError {
+  readonly code = ErrorCodes.ROLE_ALREADY_CLOSED;
+  readonly status = 409;
+}

@@ -243,6 +243,9 @@ model Project {
   status        ProjectStatus   @default(DRAFT)
   moderatedAt   DateTime?
   moderatedBy   String?
+  // Admin-supplied reason when rejecting — surfaced to the producer so they
+  // know what to fix. Mirrors Verification.rejectionReason.
+  rejectionReason String?
   rolesFrozen   Boolean         @default(false)
 
   roles Role[]

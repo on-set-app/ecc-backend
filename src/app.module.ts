@@ -20,6 +20,7 @@ import { AuthModule } from './modules/auth/auth.module';
 import { HealthModule } from './modules/health/health.module';
 import { MediaModule } from './modules/media/media.module';
 import { ProducerModule } from './modules/producer/producer.module';
+import { ProjectModule } from './modules/project/project.module';
 import { PublicModule } from './modules/public/public.module';
 import { TalentModule } from './modules/talent/talent.module';
 import { UsersModule } from './modules/users/users.module';
@@ -48,6 +49,7 @@ import { VerificationModule } from './modules/verification/verification.module';
     PublicModule,
     MediaModule,
     VerificationModule,
+    ProjectModule,
     UsersModule,
     HealthModule,
   ],
