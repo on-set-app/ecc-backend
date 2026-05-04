@@ -231,11 +231,9 @@ model Project {
   id            String          @id @default(cuid())
   producerId    String
   producer      ProducerProfile @relation(fields: [producerId], references: [id], onDelete: Cascade)
-  titleAr       String
-  titleEn       String?
+  title         String
   type          ProjectType
-  descriptionAr String
-  descriptionEn String?
+  description   String
   shootStart    DateTime?
   shootEnd      DateTime?
   city          String
@@ -263,8 +261,7 @@ model Role {
   id             String          @id @default(cuid())
   projectId      String
   project        Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  titleAr        String
-  titleEn        String?
+  title          String
   headcount      Int             @default(1)
   gender         Gender?
   ageMin         Int?
@@ -274,8 +271,7 @@ model Role {
   dialects       Dialect[]
   payStatus      PayStatus
   payAmountEgp   Int?
-  descriptionAr  String
-  descriptionEn  String?
+  description    String
   closedAt       DateTime?
 
   applications Application[]

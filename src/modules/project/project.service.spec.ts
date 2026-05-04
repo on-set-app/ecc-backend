@@ -53,11 +53,9 @@ function makeProjectRow(overrides: Partial<Project> = {}): Project {
   return {
     id: 'pr1',
     producerId: 'p1',
-    titleAr: 'تجربة أداء',
-    titleEn: null,
+    title: 'تجربة أداء',
     type: 'FILM',
-    descriptionAr: 'وصف للمشروع تجريبي للاختبار.',
-    descriptionEn: null,
+    description: 'وصف للمشروع تجريبي للاختبار.',
     shootStart: null,
     shootEnd: null,
     city: 'Cairo',
@@ -82,8 +80,7 @@ function makeRoleRow(overrides: Partial<Role> = {}): Role {
   return {
     id: 'r1',
     projectId: 'pr1',
-    titleAr: 'بطل أول',
-    titleEn: null,
+    title: 'بطل أول',
     headcount: 1,
     gender: 'MALE',
     ageMin: 25,
@@ -93,8 +90,7 @@ function makeRoleRow(overrides: Partial<Role> = {}): Role {
     dialects: ['EGYPTIAN'],
     payStatus: 'PAID',
     payAmountEgp: 50000,
-    descriptionAr: 'دور رئيسي محوري للقصة.',
-    descriptionEn: null,
+    description: 'دور رئيسي محوري للقصة.',
     closedAt: null,
     createdAt: new Date('2026-05-01T00:00:00Z'),
     ...overrides,
@@ -114,9 +110,9 @@ function makeService(profile: Partial<ProducerProfile> | null = { id: 'p1', user
 }
 
 const validInput = {
-  titleAr: 'تجربة أداء',
+  title: 'تجربة أداء',
   type: 'FILM' as const,
-  descriptionAr: 'وصف للمشروع تجريبي للاختبار.',
+  description: 'وصف للمشروع تجريبي للاختبار.',
   city: 'Cairo',
   governorate: 'Cairo',
 };
@@ -135,7 +131,7 @@ describe('ProjectService.createForUser', () => {
     expect(repo.create).toHaveBeenCalledWith(
       expect.objectContaining({
         producer: { connect: { id: 'p1' } },
-        titleAr: validInput.titleAr,
+        title: validInput.title,
         type: 'FILM',
       }),
     );
@@ -169,14 +165,14 @@ describe('ProjectService.update', () => {
     const { svc, repo, producers } = makeService();
     repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
     repo.update.mockResolvedValue(
-      withRoles(makeProjectRow({ titleAr: 'عنوان جديد' })),
+      withRoles(makeProjectRow({ title: 'عنوان جديد' })),
     );
 
-    const view = await svc.update('u1', 'pr1', { titleAr: 'عنوان جديد' });
+    const view = await svc.update('u1', 'pr1', { title: 'عنوان جديد' });
 
-    expect(view.titleAr).toBe('عنوان جديد');
+    expect(view.title).toBe('عنوان جديد');
     expect(producers.findByUserId).toHaveBeenCalled();
-    expect(repo.update).toHaveBeenCalledWith('pr1', { titleAr: 'عنوان جديد' });
+    expect(repo.update).toHaveBeenCalledWith('pr1', { title: 'عنوان جديد' });
   });
 
   it('throws PROJECT_NOT_EDITABLE on PENDING_REVIEW', async () => {
@@ -185,7 +181,7 @@ describe('ProjectService.update', () => {
       withRoles(makeProjectRow({ status: 'PENDING_REVIEW' })),
     );
 
-    await expect(svc.update('u1', 'pr1', { titleAr: 'late edit' })).rejects.toBeInstanceOf(
+    await expect(svc.update('u1', 'pr1', { title: 'late edit' })).rejects.toBeInstanceOf(
       ProjectNotEditableError,
     );
     expect(repo.update).not.toHaveBeenCalled();
@@ -197,7 +193,7 @@ describe('ProjectService.update', () => {
       withRoles(makeProjectRow({ status: 'PUBLISHED' })),
     );
 
-    await expect(svc.update('u1', 'pr1', { titleAr: 'late edit' })).rejects.toBeInstanceOf(
+    await expect(svc.update('u1', 'pr1', { title: 'late edit' })).rejects.toBeInstanceOf(
       ProjectNotEditableError,
     );
   });
@@ -208,7 +204,7 @@ describe('ProjectService.update', () => {
       withRoles(makeProjectRow({ status: 'CLOSED' })),
     );
 
-    await expect(svc.update('u1', 'pr1', { titleAr: 'late edit' })).rejects.toBeInstanceOf(
+    await expect(svc.update('u1', 'pr1', { title: 'late edit' })).rejects.toBeInstanceOf(
       ProjectNotEditableError,
     );
   });
@@ -222,7 +218,7 @@ describe('ProjectService.update', () => {
       withRoles(makeProjectRow({ status: 'REJECTED' })),
     );
 
-    await expect(svc.update('u1', 'pr1', { titleAr: 'fix and retry' })).rejects.toBeInstanceOf(
+    await expect(svc.update('u1', 'pr1', { title: 'fix and retry' })).rejects.toBeInstanceOf(
       ProjectNotEditableError,
     );
   });
@@ -231,7 +227,7 @@ describe('ProjectService.update', () => {
     const { svc, repo } = makeService();
     repo.findById.mockResolvedValue(null);
 
-    await expect(svc.update('u1', 'pr1', { titleAr: 'x' })).rejects.toBeInstanceOf(NotFoundError);
+    await expect(svc.update('u1', 'pr1', { title: 'x' })).rejects.toBeInstanceOf(NotFoundError);
   });
 
   it('throws NotFoundError when the project belongs to a different producer', async () => {
@@ -241,13 +237,13 @@ describe('ProjectService.update', () => {
       withRoles(makeProjectRow({ producerId: 'p-other' })),
     );
 
-    await expect(svc.update('u1', 'pr1', { titleAr: 'x' })).rejects.toBeInstanceOf(NotFoundError);
+    await expect(svc.update('u1', 'pr1', { title: 'x' })).rejects.toBeInstanceOf(NotFoundError);
   });
 
   it('throws ForbiddenError when the actor has no producer profile', async () => {
     const { svc } = makeService(null);
 
-    await expect(svc.update('u1', 'pr1', { titleAr: 'x' })).rejects.toBeInstanceOf(
+    await expect(svc.update('u1', 'pr1', { title: 'x' })).rejects.toBeInstanceOf(
       ForbiddenError,
     );
   });
@@ -416,14 +412,14 @@ describe('ProjectService.update — merged shoot-date validation', () => {
 // =============================================================================
 
 const validAddRoleInput: AddRoleInput = {
-  titleAr: 'بطل أول',
+  title: 'بطل أول',
   headcount: 1,
   category: 'ACTOR',
   requiredSkills: [],
   dialects: ['EGYPTIAN'],
   payStatus: 'PAID',
   payAmountEgp: 50000,
-  descriptionAr: 'دور رئيسي محوري للقصة.',
+  description: 'دور رئيسي محوري للقصة.',
 };
 
 describe('ProjectService.addRole', () => {
@@ -435,12 +431,12 @@ describe('ProjectService.addRole', () => {
     const view = await svc.addRole('u1', 'pr1', validAddRoleInput);
 
     expect(view.id).toBe('r1');
-    expect(view.titleAr).toBe('بطل أول');
+    expect(view.title).toBe('بطل أول');
     expect(producers.findByUserId).toHaveBeenCalledWith('u1');
     expect(roleRepo.create).toHaveBeenCalledWith(
       expect.objectContaining({
         project: { connect: { id: 'pr1' } },
-        titleAr: validAddRoleInput.titleAr,
+        title: validAddRoleInput.title,
         category: 'ACTOR',
         payStatus: 'PAID',
         payAmountEgp: 50000,
@@ -547,13 +543,13 @@ describe('ProjectService.updateRole', () => {
       project: makeProjectRow(),
     });
     roleRepo.update.mockResolvedValue(
-      makeRoleRow({ titleAr: 'بطل أول معدل' }),
+      makeRoleRow({ title: 'بطل أول معدل' }),
     );
 
-    const view = await svc.updateRole('u1', 'r1', { titleAr: 'بطل أول معدل' });
+    const view = await svc.updateRole('u1', 'r1', { title: 'بطل أول معدل' });
 
-    expect(view.titleAr).toBe('بطل أول معدل');
-    expect(roleRepo.update).toHaveBeenCalledWith('r1', { titleAr: 'بطل أول معدل' });
+    expect(view.title).toBe('بطل أول معدل');
+    expect(roleRepo.update).toHaveBeenCalledWith('r1', { title: 'بطل أول معدل' });
   });
 
   it('rejects PATCH on a role whose parent project is PUBLISHED', async () => {
@@ -564,7 +560,7 @@ describe('ProjectService.updateRole', () => {
     });
 
     await expect(
-      svc.updateRole('u1', 'r1', { titleAr: 'late edit' }),
+      svc.updateRole('u1', 'r1', { title: 'late edit' }),
     ).rejects.toBeInstanceOf(RoleNotEditableError);
     expect(roleRepo.update).not.toHaveBeenCalled();
   });
@@ -577,7 +573,7 @@ describe('ProjectService.updateRole', () => {
     });
 
     await expect(
-      svc.updateRole('u1', 'r1', { titleAr: 'late edit' }),
+      svc.updateRole('u1', 'r1', { title: 'late edit' }),
     ).rejects.toBeInstanceOf(RoleNotEditableError);
   });
 
@@ -591,7 +587,7 @@ describe('ProjectService.updateRole', () => {
     });
 
     await expect(
-      svc.updateRole('u1', 'r1', { titleAr: 'x' }),
+      svc.updateRole('u1', 'r1', { title: 'x' }),
     ).rejects.toBeInstanceOf(RoleNotEditableError);
   });
 
@@ -636,13 +632,13 @@ describe('ProjectService.updateRole', () => {
     });
 
     await expect(
-      svc.updateRole('u1', 'r1', { titleAr: 'x' }),
+      svc.updateRole('u1', 'r1', { title: 'x' }),
     ).rejects.toBeInstanceOf(NotFoundError);
   });
 
   it('throws ForbiddenError when actor has no producer profile', async () => {
     const { svc } = makeService(null);
-    await expect(svc.updateRole('u1', 'r1', { titleAr: 'x' })).rejects.toBeInstanceOf(
+    await expect(svc.updateRole('u1', 'r1', { title: 'x' })).rejects.toBeInstanceOf(
       ForbiddenError,
     );
   });
@@ -650,7 +646,7 @@ describe('ProjectService.updateRole', () => {
   it('throws NotFoundError when role does not exist', async () => {
     const { svc, roleRepo } = makeService();
     roleRepo.findByIdWithProject.mockResolvedValue(null);
-    await expect(svc.updateRole('u1', 'r1', { titleAr: 'x' })).rejects.toBeInstanceOf(
+    await expect(svc.updateRole('u1', 'r1', { title: 'x' })).rejects.toBeInstanceOf(
       NotFoundError,
     );
   });

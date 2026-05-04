@@ -215,17 +215,16 @@ async function seedSampleProjects(prisma: PrismaClient, producerId: string): Pro
   // stays predictable across reseeds. We tag them with a known title prefix.
   const E2E_TAG_PREFIX = '[E2E]';
   await prisma.project.deleteMany({
-    where: { producerId, titleAr: { startsWith: E2E_TAG_PREFIX } },
+    where: { producerId, title: { startsWith: E2E_TAG_PREFIX } },
   });
 
   // ── DRAFT, no roles — the empty-state path ────────────────────────────────
   await prisma.project.create({
     data: {
       producerId,
-      titleAr: `${E2E_TAG_PREFIX} مسلسل بدون أدوار`,
-      titleEn: `${E2E_TAG_PREFIX} Empty draft series`,
+      title: `${E2E_TAG_PREFIX} مسلسل بدون أدوار`,
       type: 'TV',
-      descriptionAr:
+      description:
         'مشروع تجريبي للاختبار: مسلسل تليفزيوني درامي قصير بدون أي أدوار مضافة بعد.',
       city: 'Cairo',
       governorate: 'Cairo',
@@ -238,10 +237,9 @@ async function seedSampleProjects(prisma: PrismaClient, producerId: string): Pro
   await prisma.project.create({
     data: {
       producerId,
-      titleAr: `${E2E_TAG_PREFIX} مسلسل رمضان ٢٠٢٧`,
-      titleEn: `${E2E_TAG_PREFIX} Ramadan Series 2027`,
+      title: `${E2E_TAG_PREFIX} مسلسل رمضان ٢٠٢٧`,
       type: 'TV',
-      descriptionAr:
+      description:
         'مسلسل تجريبي للاختبار، تصوير القاهرة والإسكندرية، يحتاج بطل وكومبارس.',
       shootStart: new Date('2027-04-01T00:00:00Z'),
       shootEnd: new Date('2027-04-30T00:00:00Z'),
@@ -252,8 +250,7 @@ async function seedSampleProjects(prisma: PrismaClient, producerId: string): Pro
       roles: {
         create: [
           {
-            titleAr: 'بطل',
-            titleEn: 'Lead',
+            title: 'بطل',
             headcount: 1,
             gender: 'MALE',
             ageMin: 28,
@@ -263,16 +260,16 @@ async function seedSampleProjects(prisma: PrismaClient, producerId: string): Pro
             dialects: ['EGYPTIAN'],
             payStatus: 'PAID',
             payAmountEgp: 80000,
-            descriptionAr: 'دور بطل القصة، يحتاج خبرة سابقة في الأدوار الرئيسية.',
+            description: 'دور بطل القصة، يحتاج خبرة سابقة في الأدوار الرئيسية.',
           },
           {
-            titleAr: 'كومبارس',
+            title: 'كومبارس',
             headcount: 20,
             category: 'EXTRA',
             requiredSkills: [],
             dialects: ['EGYPTIAN'],
             payStatus: 'UNPAID',
-            descriptionAr:
+            description:
               'كومبارس لمشاهد السوق، الالتزام بمواعيد التصوير ضروري.',
           },
         ],
@@ -284,10 +281,9 @@ async function seedSampleProjects(prisma: PrismaClient, producerId: string): Pro
   await prisma.project.create({
     data: {
       producerId,
-      titleAr: `${E2E_TAG_PREFIX} إعلان قهوة`,
-      titleEn: `${E2E_TAG_PREFIX} Coffee Commercial`,
+      title: `${E2E_TAG_PREFIX} إعلان قهوة`,
       type: 'COMMERCIAL',
-      descriptionAr: 'إعلان تجاري قصير لقهوة محلية، تصوير يوم واحد.',
+      description: 'إعلان تجاري قصير لقهوة محلية، تصوير يوم واحد.',
       shootStart: new Date('2027-05-15T00:00:00Z'),
       shootEnd: new Date('2027-05-15T00:00:00Z'),
       city: 'Cairo',
@@ -298,7 +294,7 @@ async function seedSampleProjects(prisma: PrismaClient, producerId: string): Pro
       roles: {
         create: [
           {
-            titleAr: 'وجه الإعلان',
+            title: 'وجه الإعلان',
             headcount: 1,
             gender: 'FEMALE',
             ageMin: 25,
@@ -308,7 +304,7 @@ async function seedSampleProjects(prisma: PrismaClient, producerId: string): Pro
             dialects: ['EGYPTIAN'],
             payStatus: 'PAID',
             payAmountEgp: 25000,
-            descriptionAr: 'وجه أنثى للظهور الرئيسي في الإعلان.',
+            description: 'وجه أنثى للظهور الرئيسي في الإعلان.',
           },
         ],
       },
@@ -319,10 +315,9 @@ async function seedSampleProjects(prisma: PrismaClient, producerId: string): Pro
   await prisma.project.create({
     data: {
       producerId,
-      titleAr: `${E2E_TAG_PREFIX} فيلم تجريبي مرفوض`,
-      titleEn: `${E2E_TAG_PREFIX} Rejected pilot film`,
+      title: `${E2E_TAG_PREFIX} فيلم تجريبي مرفوض`,
       type: 'FILM',
-      descriptionAr:
+      description:
         'فيلم تجريبي تم رفضه لاختبار عرض سبب الرفض في واجهة المنتج.',
       city: 'Giza',
       governorate: 'Giza',
@@ -337,10 +332,9 @@ async function seedSampleProjects(prisma: PrismaClient, producerId: string): Pro
   await prisma.project.create({
     data: {
       producerId,
-      titleAr: `${E2E_TAG_PREFIX} حملة سوشيال منتهية`,
-      titleEn: `${E2E_TAG_PREFIX} Closed social campaign`,
+      title: `${E2E_TAG_PREFIX} حملة سوشيال منتهية`,
       type: 'SOCIAL',
-      descriptionAr:
+      description:
         'حملة سوشيال ميديا اكتملت ودخلت حالة الإغلاق، لإختبار العرض.',
       city: 'Cairo',
       governorate: 'Cairo',

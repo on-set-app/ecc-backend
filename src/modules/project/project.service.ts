@@ -51,11 +51,9 @@ export class ProjectService {
     }
     const created = await this.repo.create({
       producer: { connect: { id: producer.id } },
-      titleAr: input.titleAr,
-      titleEn: input.titleEn ?? null,
+      title: input.title,
       type: input.type,
-      descriptionAr: input.descriptionAr,
-      descriptionEn: input.descriptionEn ?? null,
+      description: input.description,
       city: input.city,
       governorate: input.governorate,
       shootStart: input.shootStart ? new Date(input.shootStart) : null,
@@ -142,11 +140,9 @@ export class ProjectService {
 
   private toPatchData(input: UpdateProjectInput): Parameters<ProjectRepository['update']>[1] {
     const data: Parameters<ProjectRepository['update']>[1] = {};
-    if (input.titleAr !== undefined) data.titleAr = input.titleAr;
-    if (input.titleEn !== undefined) data.titleEn = input.titleEn ?? null;
+    if (input.title !== undefined) data.title = input.title;
     if (input.type !== undefined) data.type = input.type;
-    if (input.descriptionAr !== undefined) data.descriptionAr = input.descriptionAr;
-    if (input.descriptionEn !== undefined) data.descriptionEn = input.descriptionEn ?? null;
+    if (input.description !== undefined) data.description = input.description;
     if (input.city !== undefined) data.city = input.city;
     if (input.governorate !== undefined) data.governorate = input.governorate;
     if (input.shootStart !== undefined) {
@@ -218,8 +214,7 @@ export class ProjectService {
     }
     const created = await this.roles.create({
       project: { connect: { id: project.id } },
-      titleAr: input.titleAr,
-      titleEn: input.titleEn ?? null,
+      title: input.title,
       headcount: input.headcount,
       gender: input.gender ?? null,
       ageMin: input.ageMin ?? null,
@@ -229,8 +224,7 @@ export class ProjectService {
       dialects: input.dialects,
       payStatus: input.payStatus,
       payAmountEgp: input.payAmountEgp ?? null,
-      descriptionAr: input.descriptionAr,
-      descriptionEn: input.descriptionEn ?? null,
+      description: input.description,
     });
     return toRoleView(created);
   }
@@ -304,8 +298,7 @@ export class ProjectService {
    */
   private toRolePatchData(input: UpdateRoleInput): Parameters<RoleRepository['update']>[1] {
     const data: Parameters<RoleRepository['update']>[1] = {};
-    if (input.titleAr !== undefined) data.titleAr = input.titleAr;
-    if (input.titleEn !== undefined) data.titleEn = input.titleEn ?? null;
+    if (input.title !== undefined) data.title = input.title;
     if (input.headcount !== undefined) data.headcount = input.headcount;
     if (input.gender !== undefined) data.gender = input.gender;
     if (input.ageMin !== undefined) data.ageMin = input.ageMin;
@@ -315,8 +308,7 @@ export class ProjectService {
     if (input.dialects !== undefined) data.dialects = { set: input.dialects };
     if (input.payStatus !== undefined) data.payStatus = input.payStatus;
     if (input.payAmountEgp !== undefined) data.payAmountEgp = input.payAmountEgp;
-    if (input.descriptionAr !== undefined) data.descriptionAr = input.descriptionAr;
-    if (input.descriptionEn !== undefined) data.descriptionEn = input.descriptionEn ?? null;
+    if (input.description !== undefined) data.description = input.description;
     return data;
   }
 

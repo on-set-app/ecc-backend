@@ -17,27 +17,25 @@ import {
 // strings; nullable fields use .nullable() not .optional().
 // =============================================================================
 
-const TitleAr = z.string().trim().min(2).max(120);
-// Optional English variants accept null on PATCH so producers can clear them.
-const TitleEn = z.string().trim().min(2).max(120).nullable().optional();
-const DescriptionAr = z.string().trim().min(10).max(5000);
-const DescriptionEn = z.string().trim().min(10).max(5000).nullable().optional();
+// Single-language fields. Whatever the producer types is what we store —
+// Arabic, English, or mixed. RN's Text auto-detects writing direction from
+// the rendered string, so no extra tagging is needed at the data layer.
+const Title = z.string().trim().min(2).max(120);
+const Description = z.string().trim().min(10).max(5000);
 const City = z.string().trim().min(1).max(80);
 const Governorate = z.string().trim().min(1).max(80);
 
 // =============================================================================
 // CreateProjectInput — opens a DRAFT.
-// Title/description Arabic required; English optional. Shoot dates optional
-// at create-time so producers can scaffold a project before knowing the
-// schedule. .refine guarantees shootEnd >= shootStart when both are set.
+// Title + description required; shoot dates optional at create-time so
+// producers can scaffold a project before knowing the schedule. .refine
+// guarantees shootEnd >= shootStart when both are set.
 // =============================================================================
 export const CreateProjectInput = z
   .object({
-    titleAr: TitleAr,
-    titleEn: TitleEn,
+    title: Title,
     type: z.enum(ProjectTypeValues),
-    descriptionAr: DescriptionAr,
-    descriptionEn: DescriptionEn,
+    description: Description,
     city: City,
     governorate: Governorate,
     shootStart: z.string().datetime().optional(),
@@ -59,11 +57,9 @@ export type CreateProjectInput = z.infer<typeof CreateProjectInput>;
 // =============================================================================
 export const UpdateProjectInput = z
   .object({
-    titleAr: TitleAr.optional(),
-    titleEn: TitleEn,
+    title: Title.optional(),
     type: z.enum(ProjectTypeValues).optional(),
-    descriptionAr: DescriptionAr.optional(),
-    descriptionEn: DescriptionEn,
+    description: Description.optional(),
     city: City.optional(),
     governorate: Governorate.optional(),
     shootStart: z.string().datetime().nullable().optional(),
@@ -111,8 +107,7 @@ export type RejectProjectInput = z.infer<typeof RejectProjectInput>;
 // =============================================================================
 export const AddRoleInput = z
   .object({
-    titleAr: TitleAr,
-    titleEn: TitleEn,
+    title: Title,
     headcount: z.number().int().positive().max(99).default(1),
     gender: z.enum(GenderValues).optional(),
     ageMin: z.number().int().min(0).max(120).optional(),
@@ -122,8 +117,7 @@ export const AddRoleInput = z
     dialects: z.array(z.enum(DialectValues)).max(5).default([]),
     payStatus: z.enum(PayStatusValues),
     payAmountEgp: z.number().int().nonnegative().max(10_000_000).optional(),
-    descriptionAr: DescriptionAr,
-    descriptionEn: DescriptionEn,
+    description: Description,
   })
   .refine(
     (d) => d.ageMin === undefined || d.ageMax === undefined || d.ageMin <= d.ageMax,
@@ -142,8 +136,7 @@ export type AddRoleInput = z.infer<typeof AddRoleInput>;
 // service layer — see ProjectService.updateRole.
 export const UpdateRoleInput = z
   .object({
-    titleAr: TitleAr.optional(),
-    titleEn: TitleEn,
+    title: Title.optional(),
     headcount: z.number().int().positive().max(99).optional(),
     gender: z.enum(GenderValues).nullable().optional(),
     ageMin: z.number().int().min(0).max(120).nullable().optional(),
@@ -153,8 +146,7 @@ export const UpdateRoleInput = z
     dialects: z.array(z.enum(DialectValues)).max(5).optional(),
     payStatus: z.enum(PayStatusValues).optional(),
     payAmountEgp: z.number().int().nonnegative().max(10_000_000).nullable().optional(),
-    descriptionAr: DescriptionAr.optional(),
-    descriptionEn: DescriptionEn,
+    description: Description.optional(),
   })
   .refine(
     (d) => {
@@ -190,8 +182,7 @@ export type UpdateRoleInput = z.infer<typeof UpdateRoleInput>;
 export const RoleView = z.object({
   id: z.string(),
   projectId: z.string(),
-  titleAr: z.string(),
-  titleEn: z.string().nullable(),
+  title: z.string(),
   headcount: z.number().int(),
   gender: z.enum(GenderValues).nullable(),
   ageMin: z.number().int().nullable(),
@@ -201,8 +192,7 @@ export const RoleView = z.object({
   dialects: z.array(z.enum(DialectValues)),
   payStatus: z.enum(PayStatusValues),
   payAmountEgp: z.number().int().nullable(),
-  descriptionAr: z.string(),
-  descriptionEn: z.string().nullable(),
+  description: z.string(),
   closedAt: z.string().datetime().nullable(),
   createdAt: z.string().datetime(),
 });
@@ -216,11 +206,9 @@ export type RoleView = z.infer<typeof RoleView>;
 export const ProjectView = z.object({
   id: z.string(),
   producerId: z.string(),
-  titleAr: z.string(),
-  titleEn: z.string().nullable(),
+  title: z.string(),
   type: z.enum(ProjectTypeValues),
-  descriptionAr: z.string(),
-  descriptionEn: z.string().nullable(),
+  description: z.string(),
   city: z.string(),
   governorate: z.string(),
   shootStart: z.string().datetime().nullable(),

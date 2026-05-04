@@ -21,8 +21,7 @@ export function toRoleView(role: Role): RoleView {
   return {
     id: role.id,
     projectId: role.projectId,
-    titleAr: role.titleAr,
-    titleEn: role.titleEn ?? null,
+    title: role.title,
     headcount: role.headcount,
     gender: (role.gender as Gender | null) ?? null,
     ageMin: role.ageMin ?? null,
@@ -32,8 +31,7 @@ export function toRoleView(role: Role): RoleView {
     dialects: role.dialects as Dialect[],
     payStatus: role.payStatus as PayStatus,
     payAmountEgp: role.payAmountEgp ?? null,
-    descriptionAr: role.descriptionAr,
-    descriptionEn: role.descriptionEn ?? null,
+    description: role.description,
     closedAt: role.closedAt ? role.closedAt.toISOString() : null,
     createdAt: role.createdAt.toISOString(),
   };
@@ -43,11 +41,9 @@ export function toProjectView(project: ProjectWithRoles): ProjectView {
   return {
     id: project.id,
     producerId: project.producerId,
-    titleAr: project.titleAr,
-    titleEn: project.titleEn ?? null,
+    title: project.title,
     type: project.type as ProjectType,
-    descriptionAr: project.descriptionAr,
-    descriptionEn: project.descriptionEn ?? null,
+    description: project.description,
     city: project.city,
     governorate: project.governorate,
     shootStart: project.shootStart ? project.shootStart.toISOString() : null,
