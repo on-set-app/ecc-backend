@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { MediaKindValues } from '../enums';
+import { DialectValues, MediaKindValues } from '../enums';
 
 export const MEDIA_MAX_ASSETS_PER_TALENT = 10;
 export const MEDIA_MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB
@@ -27,14 +27,35 @@ export const CreateUploadUrlResponse = z.object({
 });
 export type CreateUploadUrlResponse = z.infer<typeof CreateUploadUrlResponse>;
 
-export const RegisterMediaInput = z.object({
-  key: z.string().trim().min(1),
-  kind: z.enum(MediaKindValues),
-  isPrimary: z.boolean().default(false),
-  durationMs: z.number().int().positive().max(MEDIA_MAX_VIDEO_DURATION_MS).optional(),
-  sizeBytes: z.number().int().positive().optional(),
-  mimeType: z.string().trim().min(1).max(120).optional(),
-});
+export const RegisterMediaInput = z
+  .object({
+    key: z.string().trim().min(1),
+    kind: z.enum(MediaKindValues),
+    isPrimary: z.boolean().default(false),
+    durationMs: z.number().int().positive().max(MEDIA_MAX_VIDEO_DURATION_MS).optional(),
+    sizeBytes: z.number().int().positive().optional(),
+    mimeType: z.string().trim().min(1).max(120).optional(),
+    // For AUDIO assets only: which dialect this voice sample demonstrates.
+    // Required when kind === 'AUDIO'; rejected for IMAGE/VIDEO so the
+    // dialect field stays meaningful.
+    dialect: z.enum(DialectValues).optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.kind === 'AUDIO' && !data.dialect) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['dialect'],
+        message: 'dialect is required for AUDIO assets',
+      });
+    }
+    if (data.kind !== 'AUDIO' && data.dialect) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['dialect'],
+        message: 'dialect only applies to AUDIO assets',
+      });
+    }
+  });
 export type RegisterMediaInput = z.infer<typeof RegisterMediaInput>;
 
 export const MediaAssetView = z.object({
@@ -46,6 +67,7 @@ export const MediaAssetView = z.object({
   sizeBytes: z.number().int().nullable(),
   mimeType: z.string().nullable(),
   isPrimary: z.boolean(),
+  dialect: z.enum(DialectValues).nullable(),
   createdAt: z.string().datetime(),
 });
 export type MediaAssetView = z.infer<typeof MediaAssetView>;

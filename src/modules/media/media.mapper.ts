@@ -1,6 +1,6 @@
 import type { MediaAsset } from '@prisma/client';
 
-import type { MediaAssetView, MediaKind } from '@shared';
+import type { Dialect, MediaAssetView, MediaKind } from '@shared';
 
 export function toMediaAssetView(asset: MediaAsset): MediaAssetView {
   return {
@@ -12,6 +12,7 @@ export function toMediaAssetView(asset: MediaAsset): MediaAssetView {
     sizeBytes: asset.sizeBytes ?? null,
     mimeType: asset.mimeType ?? null,
     isPrimary: asset.isPrimary,
+    dialect: (asset.dialect as Dialect | null) ?? null,
     createdAt: asset.createdAt.toISOString(),
   };
 }

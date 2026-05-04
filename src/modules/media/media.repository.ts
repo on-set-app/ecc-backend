@@ -35,6 +35,21 @@ export class MediaRepository {
           data: { isPrimary: false },
         });
       }
+      // One AUDIO sample per dialect — uploading a new sample for an
+      // existing dialect supersedes the old one (soft-delete it). This
+      // keeps the talent's voice library tidy and avoids duplicates
+      // showing up on the public profile.
+      if (data.kind === 'AUDIO' && data.dialect) {
+        await tx.mediaAsset.updateMany({
+          where: {
+            talentId,
+            kind: 'AUDIO',
+            dialect: data.dialect,
+            deletedAt: null,
+          },
+          data: { deletedAt: new Date() },
+        });
+      }
       return tx.mediaAsset.create({ data: { ...data, talentId } });
     });
   }

@@ -1,6 +1,6 @@
 import type { MediaAsset, TalentProfile } from '@prisma/client';
 
-import type { Dialect, TalentCategory, TalentPublicView } from '@shared';
+import type { Dialect, TalentCategory, TalentPublicView, VoiceSample } from '@shared';
 
 import { ageBucketOf, ageFromDob } from './helpers/age';
 import { lastActiveBucket } from './helpers/last-active';
@@ -14,8 +14,21 @@ export function toTalentPublicView(
   const hideAge = talent.hideAge || talent.isMinor;
   const age = hideAge ? null : ageFromDob(talent.dob);
   const ageBucket = age === null ? null : ageBucketOf(age);
-  const primary = (talent.mediaAssets ?? []).find((m) => m.isPrimary && m.kind === 'IMAGE');
+  const assets = (talent.mediaAssets ?? []).filter((m) => m.deletedAt === null);
+  const primary = assets.find((m) => m.isPrimary && m.kind === 'IMAGE');
   const city = talent.locationPrecision === 'GOVERNORATE' ? null : talent.city;
+
+  // Active AUDIO assets with a dialect tag become voiceSamples. Newest-first
+  // so the latest take wins if a dialect somehow has multiple active rows
+  // (the createAndEnforcePrimary trigger should keep this to one each).
+  const voiceSamples: VoiceSample[] = assets
+    .filter((m): m is MediaAsset & { dialect: string } => m.kind === 'AUDIO' && !!m.dialect)
+    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+    .map((m) => ({
+      dialect: m.dialect as Dialect,
+      url: m.url,
+      durationMs: m.durationMs ?? null,
+    }));
 
   return {
     id: talent.id,
@@ -25,6 +38,7 @@ export function toTalentPublicView(
     skills: talent.skills,
     languages: talent.languages,
     dialects: talent.dialects as Dialect[],
+    voiceSamples,
     heightCm: talent.heightCm ?? null,
     governorate: talent.governorate,
     city,

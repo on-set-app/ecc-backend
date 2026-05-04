@@ -128,6 +128,7 @@ export class MediaService {
       durationMs: input.durationMs,
       sizeBytes: input.sizeBytes,
       mimeType: input.mimeType,
+      dialect: input.dialect ?? null,
     });
 
     // Profile completeness depends on mediaCount + primaryPhotoPresent.

@@ -60,6 +60,7 @@ function asset(overrides: Partial<MediaAsset> = {}): MediaAsset {
     sizeBytes: 1024,
     mimeType: 'image/jpeg',
     isPrimary: true,
+    dialect: null,
     createdAt: now,
     deletedAt: null,
     ...overrides,

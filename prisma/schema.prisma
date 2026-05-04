@@ -317,11 +317,18 @@ model MediaAsset {
   sizeBytes  Int?
   mimeType   String?
   isPrimary  Boolean       @default(false)
+  // For AUDIO assets: which Arabic dialect the sample demonstrates. Drives
+  // the dialect-aware filter in talent search (Phase 3) and lets the
+  // talent profile expose tap-to-play per dialect. NULL for IMAGE/VIDEO.
+  // Stored as the same string union as the Dialect type in shared/enums
+  // (EGYPTIAN, LEVANTINE, KHALEEJI, MSA, OTHER).
+  dialect    String?
 
   createdAt DateTime  @default(now())
   deletedAt DateTime?
 
   @@index([talentId, isPrimary])
+  @@index([talentId, kind, dialect])
 }
 
 // --- Messaging -----------------------------------------------------------

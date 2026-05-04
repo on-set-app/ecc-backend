@@ -38,6 +38,15 @@ export const BlockProducerInput = z.object({
 });
 export type BlockProducerInput = z.infer<typeof BlockProducerInput>;
 
+// Voice sample exposed alongside dialects on the public view. One entry per
+// dialect the talent has uploaded a sample for; clients tap-to-play.
+export const VoiceSample = z.object({
+  dialect: z.enum(DialectValues),
+  url: z.string().url(),
+  durationMs: z.number().int().nullable(),
+});
+export type VoiceSample = z.infer<typeof VoiceSample>;
+
 export const TalentPublicView = z.object({
   id: z.string(),
   displayName: z.string(),
@@ -46,6 +55,8 @@ export const TalentPublicView = z.object({
   skills: z.array(z.string()),
   languages: z.array(z.string()),
   dialects: z.array(z.enum(DialectValues)),
+  // The talent's tap-to-play voice samples per dialect.
+  voiceSamples: z.array(VoiceSample),
   heightCm: z.number().int().nullable(),
   governorate: z.string(),
   city: z.string().nullable(),
