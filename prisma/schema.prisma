@@ -344,16 +344,22 @@ model Message {
 // --- Verification --------------------------------------------------------
 
 model Verification {
-  id          String             @id @default(cuid())
-  userId      String
-  user        User               @relation(fields: [userId], references: [id], onDelete: Cascade)
-  kind        String
-  documentUrl String
-  status      VerificationStatus @default(PENDING)
-  reviewedAt  DateTime?
-  reviewedBy  String?
-  expiresAt   DateTime?
-  createdAt   DateTime           @default(now())
+  id              String             @id @default(cuid())
+  userId          String
+  user            User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind            String
+  documentUrl     String
+  // Optional producer-supplied context, e.g. "IMDb credit ID" or
+  // "ask Tarek at Media International".
+  note            String?
+  status          VerificationStatus @default(PENDING)
+  // Admin-supplied reason when rejecting — surfaced to the producer so they
+  // know what to fix.
+  rejectionReason String?
+  reviewedAt      DateTime?
+  reviewedBy      String?
+  expiresAt       DateTime?
+  createdAt       DateTime           @default(now())
 
   @@index([userId, status])
   @@index([status, createdAt])

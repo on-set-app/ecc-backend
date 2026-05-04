@@ -23,6 +23,7 @@ import { ProducerModule } from './modules/producer/producer.module';
 import { PublicModule } from './modules/public/public.module';
 import { TalentModule } from './modules/talent/talent.module';
 import { UsersModule } from './modules/users/users.module';
+import { VerificationModule } from './modules/verification/verification.module';
 
 @Module({
   imports: [
@@ -46,6 +47,7 @@ import { UsersModule } from './modules/users/users.module';
     ProducerModule,
     PublicModule,
     MediaModule,
+    VerificationModule,
     UsersModule,
     HealthModule,
   ],

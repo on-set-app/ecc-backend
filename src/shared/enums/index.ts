@@ -12,6 +12,14 @@ export type Gender = (typeof GenderValues)[number];
 export const VerificationStatusValues = ['PENDING', 'APPROVED', 'REJECTED', 'EXPIRED'] as const;
 export type VerificationStatus = (typeof VerificationStatusValues)[number];
 
+export const VerificationKindValues = [
+  'FILM_SYNDICATE',     // Egyptian Film Syndicate license
+  'COMMERCIAL_REGISTRY', // Egyptian Commercial Registry number / scan
+  'PORTFOLIO_URL',      // IMDb, company website, Behance, etc.
+  'REFERENCE',          // Referral by an existing verified producer
+] as const;
+export type VerificationKind = (typeof VerificationKindValues)[number];
+
 export const ProjectStatusValues = [
   'DRAFT',
   'PENDING_REVIEW',

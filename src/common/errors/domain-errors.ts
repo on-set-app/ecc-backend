@@ -81,3 +81,13 @@ export class MediaUploadMismatchError extends AppError {
   readonly code = ErrorCodes.MEDIA_UPLOAD_MISMATCH;
   readonly status = 409;
 }
+
+export class VerificationPendingExistsError extends AppError {
+  readonly code = ErrorCodes.VERIFICATION_PENDING_EXISTS;
+  readonly status = 409;
+}
+
+export class VerificationNotPendingError extends AppError {
+  readonly code = ErrorCodes.VERIFICATION_NOT_PENDING;
+  readonly status = 409;
+}
