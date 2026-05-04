@@ -53,7 +53,10 @@ export class ProjectRepository {
 
   update(id: string, data: Prisma.ProjectUpdateInput): Promise<ProjectWithRoles> {
     return this.prisma.project.update({
-      where: { id },
+      // Soft-delete guard: never resurrect a deleted project. If the project
+      // was deleted between findById and update, Prisma throws P2025 which
+      // the global filter maps to 404.
+      where: { id, deletedAt: null },
       data,
       include: { roles: { orderBy: { createdAt: 'asc' } } },
     });

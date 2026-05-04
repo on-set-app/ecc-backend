@@ -11,7 +11,6 @@ import { ForbiddenError, NotFoundError } from '../../common/errors/app-error';
 import {
   ProducerProfileRequiredError,
   ProjectNotEditableError,
-  ProjectNotVisibleError,
 } from '../../common/errors/domain-errors';
 import { ProducerRepository } from '../producer/producer.repository';
 
@@ -88,19 +87,16 @@ export class ProjectService {
   }
 
   /**
-   * Read one. Owner sees any status; non-owner only sees PUBLISHED or
-   * CLOSED (CLOSED stays visible so applicants see what happened).
+   * Read one — Sprint 1 surface is producer-only. Owner sees any status.
+   *
+   * Non-owner reads of PUBLISHED projects are NOT exposed here. When Sprint 3
+   * adds a talent feed, a separate PublicProjectController will handle the
+   * "anyone can read PUBLISHED + CLOSED" path with its own dedicated service
+   * method so the visibility logic is exercised by real production traffic
+   * rather than living as dead branches behind a producer-only gate.
    */
-  async getOne(userId: string | undefined, projectId: string): Promise<ProjectView> {
-    const project = await this.repo.findById(projectId);
-    if (!project) throw new NotFoundError('Project not found');
-
-    const ownerProducer = userId ? await this.producers.findByUserId(userId) : null;
-    const isOwner = ownerProducer !== null && ownerProducer.id === project.producerId;
-
-    if (!isOwner && project.status !== 'PUBLISHED' && project.status !== 'CLOSED') {
-      throw new ProjectNotVisibleError('Project is not yet public');
-    }
+  async getOne(userId: string, projectId: string): Promise<ProjectView> {
+    const project = await this.expectOwnership(userId, projectId);
     return toProjectView(project);
   }
 

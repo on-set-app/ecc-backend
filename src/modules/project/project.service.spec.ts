@@ -4,7 +4,6 @@ import { ForbiddenError, NotFoundError } from '../../common/errors/app-error';
 import {
   ProducerProfileRequiredError,
   ProjectNotEditableError,
-  ProjectNotVisibleError,
 } from '../../common/errors/domain-errors';
 import type { ProducerRepository } from '../producer/producer.repository';
 
@@ -175,6 +174,20 @@ describe('ProjectService.update', () => {
     );
   });
 
+  it('throws PROJECT_NOT_EDITABLE on REJECTED — current behavior; Sprint 3 will auto-bump to DRAFT', async () => {
+    // Defensive anchor: when Sprint 3 wires the REJECTED → DRAFT auto-bump
+    // semantics, this spec must be flipped. Until then, REJECTED is locked
+    // alongside the other terminal/in-flight statuses.
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(
+      withRoles(makeProjectRow({ status: 'REJECTED' })),
+    );
+
+    await expect(svc.update('u1', 'pr1', { titleAr: 'fix and retry' })).rejects.toBeInstanceOf(
+      ProjectNotEditableError,
+    );
+  });
+
   it('throws NotFoundError when the project does not exist', async () => {
     const { svc, repo } = makeService();
     repo.findById.mockResolvedValue(null);
@@ -241,6 +254,10 @@ describe('ProjectService.listMine', () => {
 });
 
 describe('ProjectService.getOne', () => {
+  // Sprint 1 surface is owner-only. PublicProjectController in Sprint 3 will
+  // own the "anyone can read PUBLISHED + CLOSED" path with its own service
+  // method exercised by real production traffic.
+
   it('returns the project to its owner regardless of status', async () => {
     const { svc, repo } = makeService();
     repo.findById.mockResolvedValue(
@@ -250,30 +267,26 @@ describe('ProjectService.getOne', () => {
     expect(view.id).toBe('pr1');
   });
 
-  it('throws PROJECT_NOT_VISIBLE for a non-owner on a DRAFT', async () => {
+  it('returns the project to its owner even for terminal/locked statuses', async () => {
     const { svc, repo } = makeService();
     repo.findById.mockResolvedValue(
-      withRoles(makeProjectRow({ status: 'DRAFT', producerId: 'p-other' })),
-    );
-    await expect(svc.getOne('u1', 'pr1')).rejects.toBeInstanceOf(ProjectNotVisibleError);
-  });
-
-  it('returns the project to a non-owner once PUBLISHED', async () => {
-    const { svc, repo } = makeService();
-    repo.findById.mockResolvedValue(
-      withRoles(makeProjectRow({ status: 'PUBLISHED', producerId: 'p-other' })),
+      withRoles(makeProjectRow({ status: 'PUBLISHED' })),
     );
     const view = await svc.getOne('u1', 'pr1');
     expect(view.status).toBe('PUBLISHED');
   });
 
-  it('keeps CLOSED projects visible to non-owners (applicants need the history)', async () => {
+  it('throws NotFoundError when the project belongs to a different producer (no existence leak)', async () => {
     const { svc, repo } = makeService();
     repo.findById.mockResolvedValue(
-      withRoles(makeProjectRow({ status: 'CLOSED', producerId: 'p-other' })),
+      withRoles(makeProjectRow({ status: 'PUBLISHED', producerId: 'p-other' })),
     );
-    const view = await svc.getOne('u1', 'pr1');
-    expect(view.status).toBe('CLOSED');
+    await expect(svc.getOne('u1', 'pr1')).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('throws ForbiddenError when the actor has no producer profile', async () => {
+    const { svc } = makeService(null);
+    await expect(svc.getOne('u1', 'pr1')).rejects.toBeInstanceOf(ForbiddenError);
   });
 
   it('throws NotFoundError for a missing project', async () => {
