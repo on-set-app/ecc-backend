@@ -260,6 +260,7 @@ export class MessagingService {
     toId: string;
     body: string;
     systemEventType: string;
+    bookingId?: string;
   }): Promise<void> {
     await this.repo.appendSystemMessageInTransaction(args);
   }

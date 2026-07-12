@@ -141,6 +141,10 @@ export const MessageView = z.object({
   // For SYSTEM messages: the upstream domain event name, e.g.
   // 'booking.issued'. Mobile uses this to pick a SYSTEM bubble icon.
   systemEventType: z.string().nullable(),
+  // For booking-narration SYSTEM messages: the referenced booking id.
+  // Mobile renders the interactive offer card when this matches the
+  // thread's embedded booking. NULL otherwise.
+  bookingId: z.string().nullable(),
   createdAt: z.string().datetime(),
 });
 export type MessageView = z.infer<typeof MessageView>;

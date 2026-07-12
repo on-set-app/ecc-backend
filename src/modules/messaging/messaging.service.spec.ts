@@ -377,6 +377,30 @@ describe('MessagingService.sendMessage', () => {
 });
 
 // =============================================================================
+// appendSystemMessage — internal write path used by MessagingListener
+// =============================================================================
+
+describe('MessagingService.appendSystemMessage', () => {
+  it('persists bookingId on booking-narration system messages', async () => {
+    const repo = makeRepo();
+    repo.appendSystemMessageInTransaction.mockResolvedValueOnce(
+      makeMessageRow(),
+    );
+    const { service } = makeService({ repo });
+    await service.appendSystemMessage({
+      threadId: 'thread-1',
+      toId: 'user-1',
+      body: 'Booking offer sent',
+      systemEventType: 'booking.issued',
+      bookingId: 'booking-1',
+    });
+    expect(repo.appendSystemMessageInTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({ bookingId: 'booking-1' }),
+    );
+  });
+});
+
+// =============================================================================
 // markRead / unreadCount
 // =============================================================================
 

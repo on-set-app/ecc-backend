@@ -182,6 +182,7 @@ export class MessagingListener {
         toId: payload.recipientUserId,
         body,
         systemEventType: eventName,
+        bookingId: payload.bookingId,
       });
     } catch (err) {
       this.logger.error(

@@ -34,6 +34,11 @@ export interface CreateSystemMessageData {
   readonly toId: string;
   readonly body: string;
   readonly systemEventType: string;
+  // Booking-narration SYSTEM messages reference the booking they
+  // narrate — mobile uses this to render the interactive offer card.
+  // Undefined/absent for non-booking system messages (e.g. thread
+  // welcome message on shortlist).
+  readonly bookingId?: string;
 }
 
 @Injectable()
@@ -246,6 +251,9 @@ export class MessagingRepository {
           kind: 'SYSTEM',
           body: data.body,
           systemEventType: data.systemEventType,
+          booking: data.bookingId
+            ? { connect: { id: data.bookingId } }
+            : undefined,
         },
         include: this.messageFromInclude,
       });

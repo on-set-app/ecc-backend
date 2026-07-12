@@ -183,6 +183,7 @@ export function toMessageView(message: MessageWithFromUser): MessageView {
     fromDisplayName: senderDisplayName(message.from),
     flagged: message.flagged,
     systemEventType: message.systemEventType ?? null,
+    bookingId: message.bookingId ?? null,
     createdAt: message.createdAt.toISOString(),
   };
 }
