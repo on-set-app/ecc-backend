@@ -103,46 +103,119 @@ enum BookingStatus {
   ISSUED
   ACCEPTED
   DECLINED
+  CANCELLED
   COMPLETED
+}
+
+enum NotificationType {
+  APPLICATION_SHORTLISTED
+  APPLICATION_REJECTED
+  APPLICATION_WITHDRAWN
+  BOOKING_ISSUED
+  BOOKING_ACCEPTED
+  BOOKING_DECLINED
+  BOOKING_CANCELLED
+  BOOKING_COMPLETED
+  // Sprint 6: messaging
+  MESSAGE_RECEIVED
+  // Sprint 8: reviews
+  REVIEW_RECEIVED
+}
+
+// Sprint 7: push notifications.
+// Distinguishes the platform that issued the token, plus the build type
+// — Expo Go uses Expo's shared APNs/FCM credentials, standalone (EAS)
+// builds use the project's own. Mixing them in fan-out causes silent
+// delivery failures, so we tag every token at registration time and
+// the PushService can scope by build type later if needed.
+enum DevicePlatform {
+  IOS
+  ANDROID
+  WEB
+}
+
+enum DeviceBuildType {
+  EXPO_GO
+  STANDALONE
 }
 
 // --- User & Auth ---------------------------------------------------------
 
 model User {
-  id           String    @id @default(cuid())
-  phone        String?   @unique
-  email        String?   @unique
-  role             UserRole
-  roleConfirmedAt  DateTime?
-  locale           String    @default("ar")
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
-  deletedAt        DateTime?
+  id              String    @id @default(cuid())
+  phone           String?   @unique
+  email           String?   @unique
+  role            UserRole
+  roleConfirmedAt DateTime?
+  // Default 'en' since the mobile app is English-first; user-set
+  // language preference syncs back via PATCH /me/locale on session
+  // hydrate or on a manual locale toggle.
+  locale          String    @default("en")
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  deletedAt       DateTime?
 
   talentProfile    TalentProfile?
   producerProfile  ProducerProfile?
   verifications    Verification[]
-  sentMessages     Message[]         @relation("from")
-  receivedMessages Message[]         @relation("to")
+  sentMessages     Message[]        @relation("from")
+  receivedMessages Message[]        @relation("to")
   refreshTokens    RefreshToken[]
-  auditLogs        AuditLog[]        @relation("actor")
+  auditLogs        AuditLog[]       @relation("actor")
+  notifications    Notification[]
+  deviceTokens     DeviceToken[]
+  reportsFiled     Report[]         @relation("reporter")
+  reportsResolved  Report[]         @relation("resolver")
 
   @@index([role, createdAt])
   @@index([deletedAt])
 }
 
+// --- Sprint 7: Push notification device tokens --------------------------
+// One row per (user, device) pairing. Token is unique app-wide; we upsert
+// on token to handle a user switching apps then signing back in on the
+// same device. revokedAt nulls means "deliver to me"; non-null means
+// "Expo told us this token is dead, prune it on next fan-out cycle".
+//
+// Tokens scope by buildType because Expo Go uses Expo's shared experience
+// credentials while standalone builds use the project's own — mixing
+// them silently fails delivery. PushService scopes per build at fan-out.
+model DeviceToken {
+  id         String          @id @default(cuid())
+  userId     String
+  user       User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // Expo push token (e.g. "ExponentPushToken[xxxxx]"). Unique app-wide
+  // because Expo issues stable tokens per device-app pair.
+  token      String          @unique
+  platform   DevicePlatform
+  buildType  DeviceBuildType @default(EXPO_GO)
+  // Bumped on every token-register call — lets us prune dead devices
+  // by `lastSeenAt` after a long quiet period (deferred polish).
+  lastSeenAt DateTime        @default(now())
+  // Non-null when Expo's receipt API returns DeviceNotRegistered for
+  // this token. PushService skips revoked rows on fan-out.
+  revokedAt  DateTime?
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+
+  // Fan-out hot path: "all live tokens for this user". Index includes
+  // revokedAt so the WHERE clause uses index-only scans.
+  @@index([userId, revokedAt])
+  @@index([revokedAt])
+}
+
 model RefreshToken {
-  id            String    @id @default(cuid())
-  userId        String
-  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  jtiHash       String    @unique
-  family        String
-  issuedAt      DateTime  @default(now())
-  expiresAt     DateTime
-  revokedAt     DateTime?
-  replacedById  String?
-  userAgent     String?
-  ip            String?
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  jtiHash      String    @unique
+  family       String
+  issuedAt     DateTime  @default(now())
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  replacedById String?
+  userAgent    String?
+  ip           String?
 
   @@index([userId, family])
   @@index([expiresAt])
@@ -151,9 +224,9 @@ model RefreshToken {
 // --- Talent --------------------------------------------------------------
 
 model TalentProfile {
-  id           String             @id @default(cuid())
-  userId       String             @unique
-  user         User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id           String           @id @default(cuid())
+  userId       String           @unique
+  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   displayName  String
   bio          String?
   categories   TalentCategory[]
@@ -165,16 +238,16 @@ model TalentProfile {
   languages    String[]
   dialects     Dialect[]
   skills       String[]
-  openToTravel Boolean            @default(false)
+  openToTravel Boolean          @default(false)
 
   mediaAssets  MediaAsset[]
-  completeness Int                @default(0)
-  lastActiveAt DateTime           @default(now())
+  completeness Int          @default(0)
+  lastActiveAt DateTime     @default(now())
 
-  visibility         ProfileVisibility   @default(PUBLIC)
-  hideAge            Boolean             @default(false)
-  locationPrecision  LocationPrecision   @default(CITY)
-  blockedProducers   String[]
+  visibility        ProfileVisibility @default(PUBLIC)
+  hideAge           Boolean           @default(false)
+  locationPrecision LocationPrecision @default(CITY)
+  blockedProducers  String[]
 
   isMinor               Boolean             @default(false)
   guardianName          String?
@@ -183,9 +256,16 @@ model TalentProfile {
   guardianConsentStatus VerificationStatus?
 
   applications Application[]
-  shortlists   Shortlist[]
   bookings     Booking[]
+  threads      Thread[]
   ratings      Rating[]
+
+  // Sprint 8: cached reputation. Recomputed in the same transaction as
+  // every Rating insert/delete so high-fan-out reads (discovery feed,
+  // applications list) don't pay the aggregate cost per row. Avg is
+  // rounded to 1 decimal at write time; null = no reviews yet.
+  ratingAvg   Float? @default(0)
+  ratingCount Int    @default(0)
 
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
@@ -196,26 +276,36 @@ model TalentProfile {
   @@index([completeness])
   @@index([isMinor, guardianConsentStatus])
   @@index([deletedAt])
+  // Talent search uses (deletedAt IS NULL, lastActiveAt DESC, id DESC) as
+  // the dominant access path. Full B-tree index — the deletedAt leading
+  // column lets the planner skip soft-deleted rows.
+  @@index([deletedAt, lastActiveAt, id])
 }
 
 // --- Producer ------------------------------------------------------------
 
 model ProducerProfile {
-  id                      String    @id @default(cuid())
-  userId                  String    @unique
-  user                    User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  companyName             String
-  companyType             String
-  city                    String
-  governorate             String
-  website                 String?
-  verified                Boolean   @default(false)
-  firstProjectApprovedAt  DateTime?
-  canSearchTalent         Boolean   @default(false)
+  id                     String    @id @default(cuid())
+  userId                 String    @unique
+  user                   User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  companyName            String
+  companyType            String
+  city                   String
+  governorate            String
+  website                String?
+  verified               Boolean   @default(false)
+  firstProjectApprovedAt DateTime?
+  canSearchTalent        Boolean   @default(false)
 
-  projects   Project[]
-  shortlists Shortlist[]
-  bookings   Booking[]
+  projects Project[]
+  bookings Booking[]
+  threads  Thread[]
+  ratings  Rating[]
+
+  // Sprint 8: cached reputation (see TalentProfile.ratingAvg above for
+  // the same caching rationale + refresh strategy).
+  ratingAvg   Float? @default(0)
+  ratingCount Int    @default(0)
 
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
@@ -228,23 +318,23 @@ model ProducerProfile {
 // --- Project & Role ------------------------------------------------------
 
 model Project {
-  id            String          @id @default(cuid())
-  producerId    String
-  producer      ProducerProfile @relation(fields: [producerId], references: [id], onDelete: Cascade)
-  title         String
-  type          ProjectType
-  description   String
-  shootStart    DateTime?
-  shootEnd      DateTime?
-  city          String
-  governorate   String
-  status        ProjectStatus   @default(DRAFT)
-  moderatedAt   DateTime?
-  moderatedBy   String?
+  id              String          @id @default(cuid())
+  producerId      String
+  producer        ProducerProfile @relation(fields: [producerId], references: [id], onDelete: Cascade)
+  title           String
+  type            ProjectType
+  description     String
+  shootStart      DateTime?
+  shootEnd        DateTime?
+  city            String
+  governorate     String
+  status          ProjectStatus   @default(DRAFT)
+  moderatedAt     DateTime?
+  moderatedBy     String?
   // Admin-supplied reason when rejecting — surfaced to the producer so they
   // know what to fix. Mirrors Verification.rejectionReason.
   rejectionReason String?
-  rolesFrozen   Boolean         @default(false)
+  rolesFrozen     Boolean         @default(false)
 
   roles Role[]
 
@@ -258,11 +348,11 @@ model Project {
 }
 
 model Role {
-  id             String          @id @default(cuid())
+  id             String         @id @default(cuid())
   projectId      String
-  project        Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  project        Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
   title          String
-  headcount      Int             @default(1)
+  headcount      Int            @default(1)
   gender         Gender?
   ageMin         Int?
   ageMax         Int?
@@ -275,7 +365,6 @@ model Role {
   closedAt       DateTime?
 
   applications Application[]
-  shortlists   Shortlist[]
   bookings     Booking[]
 
   createdAt DateTime @default(now())
@@ -287,16 +376,30 @@ model Role {
 // --- Applications --------------------------------------------------------
 
 model Application {
-  id               String            @id @default(cuid())
-  roleId           String
-  role             Role              @relation(fields: [roleId], references: [id], onDelete: Cascade)
-  talentId         String
-  talent           TalentProfile     @relation(fields: [talentId], references: [id], onDelete: Cascade)
-  note             String?
-  selectedMediaIds String[]
-  status           ApplicationStatus @default(SUBMITTED)
-  createdAt        DateTime          @default(now())
-  updatedAt        DateTime          @updatedAt
+  id                    String            @id @default(cuid())
+  roleId                String
+  role                  Role              @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  talentId              String
+  talent                TalentProfile     @relation(fields: [talentId], references: [id], onDelete: Cascade)
+  note                  String?
+  selectedMediaIds      String[]
+  status                ApplicationStatus @default(SUBMITTED)
+  // Producer-side metric: how many bookings this application produced that
+  // ended up cancelled by the producer. Lets the producer's UI surface a
+  // quiet "previously cancelled · 2" badge so the next attempt at booking
+  // is informed. Talent-decline counts and producer-cancel counts are
+  // tracked separately so the producer can read past behaviour fairly.
+  cancelledBookingCount Int               @default(0)
+  declinedBookingCount  Int               @default(0)
+
+  bookings Booking[]
+  // Sprint 6: 0..1 thread per application. Auto-created when the
+  // producer shortlists. Optional because SUBMITTED / REJECTED /
+  // WITHDRAWN applications never get a thread.
+  thread   Thread?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@unique([roleId, talentId])
   @@index([talentId, status, createdAt])
@@ -330,18 +433,97 @@ model MediaAsset {
   @@index([talentId, kind, dialect])
 }
 
-// --- Messaging -----------------------------------------------------------
+// --- Messaging (Sprint 6) ------------------------------------------------
+// Per-application threaded chat. Thread auto-created on application
+// SHORTLISTED. Lifecycle:
+//   open (created on shortlist)
+//      ├── append USER messages from talent or producer
+//      ├── append SYSTEM messages on booking events (issued/accepted/etc)
+//      └── closedAt set when application becomes terminal (REJECTED|WITHDRAWN)
+//          or 30 days after BOOKED → COMPLETED
+// Read-state tracked per side via talentLastReadAt / producerLastReadAt
+// so the inbox can compute unread counts cheaply.
+
+enum MessageKind {
+  // Free-form user-typed message. Body is the raw text the user sent
+  // (already passed through the anti-leakage filter at write time).
+  USER
+  // Auto-generated narration of a booking lifecycle event (e.g. "Booking
+  // offered · 50,000 EGP"). Body is server-rendered + locale-baked at
+  // write time, so list rendering on mobile is a flat read like USER msgs.
+  SYSTEM
+}
+
+model Thread {
+  id                 String          @id @default(cuid())
+  // 1:1 with Application. The unique constraint is the natural dedup key
+  // for the "auto-create on shortlist" path — re-shortlisting after a
+  // declined booking won't double-create the thread.
+  applicationId      String          @unique
+  application        Application     @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  // Participant denormalization — both sides are derivable via
+  // application.talent.userId and application.role.project.producer.userId
+  // but caching them on the row makes inbox listing a single index seek
+  // (no 4-table join per row).
+  talentId           String
+  talent             TalentProfile   @relation(fields: [talentId], references: [id], onDelete: Cascade)
+  producerId         String
+  producer           ProducerProfile @relation(fields: [producerId], references: [id], onDelete: Cascade)
+  // Read-state per side. Compared against `messages.createdAt` to compute
+  // unreadCount in the inbox query — no per-message read receipts.
+  talentLastReadAt   DateTime?
+  producerLastReadAt DateTime?
+  // Soft-close marker. When set, the API rejects new USER messages but
+  // SYSTEM messages still land (so post-close booking events can still
+  // narrate). Closed threads remain readable indefinitely for paper trail.
+  closedAt           DateTime?
+  // Activity marker — bumped on every message append. Drives "newest
+  // thread first" inbox ordering without scanning the messages table.
+  lastMessageAt      DateTime        @default(now())
+
+  messages Message[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Inbox queries: "all my threads, newest first" — both sides hit this.
+  @@index([talentId, lastMessageAt])
+  @@index([producerId, lastMessageAt])
+  @@index([closedAt])
+}
 
 model Message {
-  id        String   @id @default(cuid())
-  threadId  String
-  fromId    String
-  from      User     @relation("from", fields: [fromId], references: [id], onDelete: Cascade)
-  toId      String
-  to        User     @relation("to", fields: [toId], references: [id], onDelete: Cascade)
-  body      String
-  flagged   Boolean  @default(false)
-  createdAt DateTime @default(now())
+  id              String      @id @default(cuid())
+  threadId        String
+  thread          Thread      @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  // For USER messages: the User who typed it (talent or producer).
+  // For SYSTEM messages: NULL — the system is the implicit author.
+  fromId          String?
+  from            User?       @relation("from", fields: [fromId], references: [id], onDelete: SetNull)
+  // Recipient — kept for fast "messages addressed to me" queries even
+  // though it is derivable from thread + fromId. SYSTEM messages go to
+  // BOTH participants conceptually; we store toId as the OTHER side
+  // (the one whose unread badge should bump) so the (toId, createdAt)
+  // index keeps doing useful work.
+  toId            String?
+  to              User?       @relation("to", fields: [toId], references: [id], onDelete: SetNull)
+  kind            MessageKind @default(USER)
+  body            String
+  // Anti-leakage flag — set true when the body contained phone/email/URL
+  // and was sanitized (or blocked outright depending on policy).
+  flagged         Boolean     @default(false)
+  // For SYSTEM messages: the domain event that triggered the narration
+  // (e.g. 'booking.issued', 'booking.cancelled'). NULL for USER messages.
+  // Used by mobile to render a distinct icon/style per system event kind.
+  systemEventType String?
+  // For SYSTEM messages narrating a booking event: the booking this
+  // message references. Lets mobile render an interactive offer card
+  // anchored to the real Booking aggregate. NULL for USER messages and
+  // non-booking SYSTEM messages. SetNull (not Cascade) so purging a
+  // booking leaves the narration paper-trail intact.
+  bookingId       String?
+  booking         Booking?    @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  createdAt       DateTime    @default(now())
 
   @@index([threadId, createdAt])
   @@index([toId, createdAt])
@@ -371,74 +553,208 @@ model Verification {
   @@index([status, createdAt])
 }
 
-// --- Shortlist & Booking -------------------------------------------------
-
-model Shortlist {
-  id         String          @id @default(cuid())
-  producerId String
-  producer   ProducerProfile @relation(fields: [producerId], references: [id], onDelete: Cascade)
-  roleId     String
-  role       Role            @relation(fields: [roleId], references: [id], onDelete: Cascade)
-  talentId   String
-  talent     TalentProfile   @relation(fields: [talentId], references: [id], onDelete: Cascade)
-  note       String?
-  createdAt  DateTime        @default(now())
-
-  @@unique([producerId, roleId, talentId])
-  @@index([producerId, createdAt])
-  @@index([roleId])
-}
+// --- Booking -------------------------------------------------------------
+// Sprint 5 aggregate. State machine:
+//   ISSUED ─► ACCEPTED ─► COMPLETED  (happy path)
+//   ISSUED ─► DECLINED                (talent declines)
+//   ISSUED|ACCEPTED ─► CANCELLED      (producer cancels)
+//
+// Pay snapshot is frozen at issuance: agreedPayStatus + agreedPayAmountEgp
+// capture the role's pay terms at the moment the producer made the offer,
+// so editing the role afterwards does not silently drift the deal.
+//
+// Note on Shortlist: the original schema placeholder for a Shortlist table
+// was removed in Sprint 5 — Sprint 4 already implemented "shortlist" as
+// Application.status = SHORTLISTED, which is the single source of truth.
 
 model Booking {
+  id                 String          @id @default(cuid())
+  applicationId      String
+  application        Application     @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  roleId             String
+  role               Role            @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  talentId           String
+  talent             TalentProfile   @relation(fields: [talentId], references: [id], onDelete: Cascade)
+  producerId         String
+  producer           ProducerProfile @relation(fields: [producerId], references: [id], onDelete: Cascade)
+  status             BookingStatus   @default(ISSUED)
+  // Contract snapshot — frozen at issuance. PayStatus is reused from the
+  // Role enum since the booking inherits the role's pay nature; PAID
+  // bookings carry agreedPayAmountEgp, UNPAID/DEFERRED carry NULL.
+  agreedPayStatus    PayStatus
+  agreedPayAmountEgp Int?
+  note               String?
+  cancellationReason String?
+  declineReason      String?
+  // Lifecycle timestamps — one column per terminal state for clean indexing
+  // and analytics. issuedAt is the canonical "when did this offer happen"
+  // timestamp; the others are NULL until that transition fires.
+  issuedAt           DateTime        @default(now())
+  acceptedAt         DateTime?
+  declinedAt         DateTime?
+  cancelledAt        DateTime?
+  completedAt        DateTime?
+
+  // Sprint 8: 0..2 reviews per booking (one per direction). Cascade
+  // delete so an admin purging a booking sweeps its reviews too — the
+  // cached avg on the profile is recomputed via the same service path.
+  ratings Rating[]
+  systemMessages Message[]
+
+  @@index([talentId, status, issuedAt])
+  @@index([producerId, status, issuedAt])
+  @@index([roleId, status])
+  @@index([applicationId])
+  // Credits/Productions panel sort: completed bookings, newest first.
+  // Used by GET /v1/public/talents/:id (credits) and GET /v1/public/producers/:id (productions).
+  @@index([talentId, status, completedAt])
+  @@index([producerId, status, completedAt])
+}
+
+// --- Notification --------------------------------------------------------
+// Pre-rendered persistence for in-app notifications. Title/body are baked
+// at write time using the recipient's locale so list-rendering on mobile
+// stays a flat read with zero i18n round-trips. Push delivery (Expo) is
+// deferred to Sprint 6 — this sprint only persists + lists + marks read.
+
+model Notification {
+  id          String           @id @default(cuid())
+  userId      String
+  user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type        NotificationType
+  title       String
+  body        String
+  // Subject = the domain object the notification points at. Stored as a
+  // (type, id) pair so we don't need a polymorphic FK. Mobile uses
+  // actionRoute for deep-linking when present, falls back to the
+  // applications/bookings list otherwise.
+  subjectType String
+  subjectId   String
+  actionRoute String?
+  readAt      DateTime?
+  createdAt   DateTime         @default(now())
+
+  // (userId, readAt) is a partial-unread fast path — Postgres indexes NULLs,
+  // so `WHERE userId = ? AND readAt IS NULL` uses this index. Followed by
+  // (userId, createdAt) for the full chronological list.
+  @@index([userId, readAt])
+  @@index([userId, createdAt])
+}
+
+// --- Ratings (Sprint 8 — Reviews + reputation) --------------------------
+// Bidirectional reviews tied to a specific COMPLETED booking. One rating
+// row per (booking, direction) pair: producer rates the talent, talent
+// rates the producer — independently, on their own schedules.
+//
+// Author is implied by `direction` + `bookingId`:
+//   PRODUCER_RATES_TALENT → producerId is author, talentId is subject
+//   TALENT_RATES_PRODUCER → talentId is author, producerId is subject
+// We keep both FK columns populated either way so the aggregate
+// queries can scope cleanly by subject without joining through booking.
+//
+// Caching strategy: TalentProfile.ratingAvg + ratingCount are
+// recomputed in the same transaction as the Rating insert so reads
+// across discovery / applications / threads can show stars without an
+// extra aggregate query per row.
+
+enum RatingDirection {
+  PRODUCER_RATES_TALENT
+  TALENT_RATES_PRODUCER
+}
+
+model Rating {
   id         String          @id @default(cuid())
-  roleId     String
-  role       Role            @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  bookingId  String
+  booking    Booking         @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  direction  RatingDirection
+  // Both FKs always populated. The `direction` field tells you which
+  // side is the author and which is the subject.
   talentId   String
   talent     TalentProfile   @relation(fields: [talentId], references: [id], onDelete: Cascade)
   producerId String
   producer   ProducerProfile @relation(fields: [producerId], references: [id], onDelete: Cascade)
-  status     BookingStatus   @default(ISSUED)
-  note       String?
-  issuedAt   DateTime        @default(now())
-  acceptedAt DateTime?
-  declinedAt DateTime?
-  completedAt DateTime?
-
-  @@index([talentId, status])
-  @@index([producerId, status])
-}
-
-// --- Ratings -------------------------------------------------------------
-
-model Rating {
-  id         String        @id @default(cuid())
-  talentId   String
-  talent     TalentProfile @relation(fields: [talentId], references: [id], onDelete: Cascade)
-  raterId    String
+  // Score is the integer 1-5; zod gates at write, this constraint is
+  // a defense-in-depth guard at the DB level for correctness against
+  // raw SQL writes (admin tools, future migrations, etc.).
   score      Int
+  // Optional free-text. Capped at 500 in the zod schema; runs through
+  // sanitizeMessageBody to strip phone/email/URL leakage same as
+  // chat messages.
   comment    String?
-  createdAt  DateTime      @default(now())
+  // True if the comment was sanitized (i.e. detected leakage). Lets
+  // moderation queries find suspicious reviews quickly.
+  flagged    Boolean         @default(false)
+  createdAt  DateTime        @default(now())
 
-  @@unique([talentId, raterId])
-  @@index([talentId])
+  @@unique([bookingId, direction])
+  @@index([talentId, direction])
+  @@index([producerId, direction])
+  @@index([bookingId])
 }
 
 // --- Reports -------------------------------------------------------------
+// User-submitted abuse / safety flags. Reporters can target a talent
+// profile, producer profile, project, or specific message. Admin queue
+// actions land on the same row (status + resolvedBy + resolvedAt).
+//
+// Priority is computed at insert time: MINOR_SAFETY → URGENT,
+// 3+ open reports against the same subject → HIGH, otherwise NORMAL.
+
+enum ReportSubjectType {
+  TALENT_PROFILE
+  PRODUCER_PROFILE
+  PROJECT
+  MESSAGE
+}
+
+enum ReportReason {
+  SPAM
+  HARASSMENT
+  FAKE_PROFILE
+  OFF_PLATFORM_CONTACT
+  INAPPROPRIATE_CONTENT
+  MINOR_SAFETY
+  OTHER
+}
+
+enum ReportStatus {
+  OPEN
+  REVIEWING
+  RESOLVED
+  DISMISSED
+}
+
+enum ReportPriority {
+  NORMAL
+  HIGH
+  URGENT
+}
 
 model Report {
-  id           String   @id @default(cuid())
-  reporterId   String
-  subjectType  String
-  subjectId    String
-  reason       String
-  notes        String?
-  status       String   @default("OPEN")
-  resolvedAt   DateTime?
-  resolvedBy   String?
-  createdAt    DateTime @default(now())
+  id          String            @id @default(cuid())
+  reporterId  String
+  reporter    User              @relation("reporter", fields: [reporterId], references: [id], onDelete: Cascade)
+  subjectType ReportSubjectType
+  subjectId   String
+  reason      ReportReason
+  notes       String?
+  // True when sanitizeMessageBody flagged phone/email/URL in the notes —
+  // gives the admin queue a "user typed off-platform contact in the
+  // complaint itself" signal worth surfacing.
+  flagged     Boolean           @default(false)
+  status      ReportStatus      @default(OPEN)
+  priority    ReportPriority    @default(NORMAL)
+  resolvedAt  DateTime?
+  resolvedBy  String?
+  resolver    User?             @relation("resolver", fields: [resolvedBy], references: [id], onDelete: SetNull)
+  // Admin-supplied note when resolving — surfaces in AuditLog and lets
+  // the next admin reading the queue understand the action taken.
+  resolutionNote String?
+  createdAt   DateTime          @default(now())
 
-  @@index([subjectType, subjectId])
-  @@index([status, createdAt])
+  @@index([subjectType, subjectId, status])
+  @@index([status, priority, createdAt])
+  @@index([reporterId, createdAt])
 }
 
 // --- Audit log -----------------------------------------------------------

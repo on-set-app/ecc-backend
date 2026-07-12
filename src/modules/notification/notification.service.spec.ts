@@ -1,0 +1,149 @@
+import type { Notification } from '@prisma/client';
+
+import { NotFoundError } from '../../common/errors/app-error';
+
+import type { NotificationRepository } from './notification.repository';
+import { NotificationService } from './notification.service';
+
+// =============================================================================
+// NotificationService spec — covers list pagination, ownership 404,
+// idempotent mark-as-read, and unread count round-trip.
+// =============================================================================
+
+function makeRepo() {
+  return {
+    findByIdForUser: jest.fn(),
+    listForUser: jest.fn(),
+    countUnread: jest.fn().mockResolvedValue(0),
+    create: jest.fn(),
+    markAsRead: jest.fn(),
+    markAllAsRead: jest.fn(),
+  };
+}
+
+function makeRow(overrides: Partial<Notification> = {}): Notification {
+  return {
+    id: 'n1',
+    userId: 'u1',
+    type: 'BOOKING_ISSUED',
+    title: 'New booking offer',
+    body: 'Mizan offered you Lead on Cairo Nights.',
+    subjectType: 'booking',
+    subjectId: 'b1',
+    actionRoute: '/bookings/b1',
+    readAt: null,
+    createdAt: new Date('2026-01-01T10:00:00Z'),
+    ...overrides,
+  };
+}
+
+function makeService() {
+  const repo = makeRepo();
+  const service = new NotificationService(
+    repo as unknown as NotificationRepository,
+  );
+  return { service, repo };
+}
+
+describe('NotificationService.list', () => {
+  it('returns items + unreadCount + null cursor for an empty feed', async () => {
+    const { service, repo } = makeService();
+    repo.listForUser.mockResolvedValueOnce([]);
+    repo.countUnread.mockResolvedValueOnce(0);
+    const result = await service.list('u1', { limit: 20 });
+    expect(result).toEqual({ items: [], unreadCount: 0, nextCursor: null });
+  });
+
+  it('paginates correctly when more rows exist', async () => {
+    const { service, repo } = makeService();
+    repo.listForUser.mockResolvedValueOnce([
+      makeRow({ id: 'n1' }),
+      makeRow({ id: 'n2' }),
+      makeRow({ id: 'n3' }),
+    ]);
+    repo.countUnread.mockResolvedValueOnce(7);
+    const result = await service.list('u1', { limit: 2 });
+    expect(result.items).toHaveLength(2);
+    expect(result.unreadCount).toBe(7);
+    expect(result.nextCursor).not.toBeNull();
+  });
+
+  it('always returns the canonical unread count even when unread=true filter is on', async () => {
+    const { service, repo } = makeService();
+    repo.listForUser.mockResolvedValueOnce([makeRow({ id: 'n1' })]);
+    repo.countUnread.mockResolvedValueOnce(12);
+    const result = await service.list('u1', { unread: true, limit: 20 });
+    expect(result.unreadCount).toBe(12);
+    expect(repo.listForUser).toHaveBeenCalledWith(
+      'u1',
+      expect.objectContaining({ unreadOnly: true }),
+    );
+  });
+});
+
+describe('NotificationService.markAsRead', () => {
+  it('throws NotFoundError when the notification belongs to another user', async () => {
+    const { service, repo } = makeService();
+    repo.findByIdForUser.mockResolvedValueOnce(null);
+    await expect(service.markAsRead('u1', 'n-foreign')).rejects.toThrow(
+      NotFoundError,
+    );
+  });
+
+  it('returns existing row idempotently when already read', async () => {
+    const { service, repo } = makeService();
+    const alreadyRead = makeRow({ readAt: new Date('2026-01-02') });
+    repo.findByIdForUser.mockResolvedValueOnce(alreadyRead);
+    const result = await service.markAsRead('u1', 'n1');
+    expect(result.readAt).toBe('2026-01-02T00:00:00.000Z');
+    expect(repo.markAsRead).not.toHaveBeenCalled();
+  });
+
+  it('flips unread → read and returns the updated row', async () => {
+    const { service, repo } = makeService();
+    repo.findByIdForUser.mockResolvedValueOnce(makeRow());
+    repo.markAsRead.mockResolvedValueOnce(
+      makeRow({ readAt: new Date('2026-01-02') }),
+    );
+    const result = await service.markAsRead('u1', 'n1');
+    expect(result.readAt).not.toBeNull();
+  });
+});
+
+describe('NotificationService.markAllAsRead', () => {
+  it('returns the count of flipped rows', async () => {
+    const { service, repo } = makeService();
+    repo.markAllAsRead.mockResolvedValueOnce(4);
+    const result = await service.markAllAsRead('u1');
+    expect(result.updatedCount).toBe(4);
+  });
+});
+
+describe('NotificationService.unreadCount', () => {
+  it('forwards the count from the repo as a result envelope', async () => {
+    const { service, repo } = makeService();
+    repo.countUnread.mockResolvedValueOnce(3);
+    const result = await service.unreadCount('u1');
+    expect(result).toEqual({ unreadCount: 3 });
+  });
+});
+
+describe('NotificationService.record', () => {
+  it('persists the notification and returns the projected view', async () => {
+    const { service, repo } = makeService();
+    repo.create.mockResolvedValueOnce(makeRow({ type: 'BOOKING_ACCEPTED' }));
+    const result = await service.record({
+      userId: 'u1',
+      type: 'BOOKING_ACCEPTED',
+      title: 'Booking accepted',
+      body: 'Mario accepted your booking for Lead.',
+      subjectType: 'booking',
+      subjectId: 'b1',
+      actionRoute: '/applications/a1',
+    });
+    expect(result.type).toBe('BOOKING_ACCEPTED');
+    expect(repo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'BOOKING_ACCEPTED' }),
+    );
+  });
+});

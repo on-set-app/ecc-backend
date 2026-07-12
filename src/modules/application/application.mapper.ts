@@ -1,0 +1,113 @@
+import type {
+  Application,
+  Booking,
+  MediaAsset,
+  Project,
+  Role,
+  TalentProfile,
+} from '@prisma/client';
+
+import type {
+  ApplicationRolePreview,
+  ApplicationTalentPreview,
+  ApplicationView,
+} from '@shared';
+
+// =============================================================================
+// Application read-model assembly.
+// -----------------------------------------------------------------------------
+// The Prisma row carries the full `role` + `talent` relations (loaded by the
+// repository in one query). We project them to the compact preview shapes
+// the API exposes — never returning the raw Prisma types — so the
+// transport schema is a pure function of @shared, not of the DB schema.
+// =============================================================================
+
+export type ApplicationWithEmbeds = Application & {
+  role: Role & { project: Project };
+  talent: TalentProfile & { mediaAssets: MediaAsset[] };
+  // Sprint 5: Optional. The repository's findById path includes the
+  // latest non-DECLINED booking so the wire view can expose
+  // `activeBookingId`. List paths intentionally omit it (cost) — those
+  // surfaces don't need to deep-link from a row to a single booking.
+  bookings?: Pick<Booking, 'id'>[];
+};
+
+function ageFrom(dob: Date | null): number | null {
+  if (!dob) return null;
+  const now = new Date();
+  let age = now.getUTCFullYear() - dob.getUTCFullYear();
+  const monthDiff = now.getUTCMonth() - dob.getUTCMonth();
+  if (
+    monthDiff < 0 ||
+    (monthDiff === 0 && now.getUTCDate() < dob.getUTCDate())
+  ) {
+    age -= 1;
+  }
+  return age;
+}
+
+function pickPrimaryPhoto(media: MediaAsset[]): string | null {
+  const primary = media.find(
+    (m) => m.isPrimary && m.kind === 'IMAGE' && m.deletedAt === null,
+  );
+  return primary?.url ?? null;
+}
+
+export function toTalentPreview(
+  talent: TalentProfile & { mediaAssets: MediaAsset[] },
+): ApplicationTalentPreview {
+  return {
+    id: talent.id,
+    displayName: talent.displayName,
+    primaryPhotoUrl: pickPrimaryPhoto(talent.mediaAssets ?? []),
+    city: talent.city,
+    governorate: talent.governorate,
+    ageYears: ageFrom(talent.dob),
+    gender: talent.gender ?? null,
+    categories: [...talent.categories],
+    // Highlight = first 3 skills. Sprint 4 schema uses bare strings; once
+    // SkillProficiencyChip ships with levels (Sprint 5), pick top by level.
+    highlightSkills: talent.skills.slice(0, 3),
+    isMinor: talent.isMinor,
+    // Talent profiles don't currently track an explicit verifiedAt
+    // timestamp (only producers do via the verification flow). We expose
+    // null until a future "talent verification" feature lands.
+    verifiedAt: null,
+  };
+}
+
+export function toRolePreview(
+  role: Role & { project: Project },
+): ApplicationRolePreview {
+  return {
+    id: role.id,
+    title: role.title,
+    projectId: role.projectId,
+    projectTitle: role.project.title,
+    category: role.category,
+  };
+}
+
+/**
+ * Project the full Application row to the wire shape. Embeds are optional —
+ * pass `'producer'` to embed the talent preview, `'talent'` to embed the
+ * role preview, or `'none'` for the bare write response.
+ */
+export function toApplicationView(
+  app: ApplicationWithEmbeds,
+  embed: 'none' | 'talent' | 'producer' = 'none',
+): ApplicationView {
+  return {
+    id: app.id,
+    roleId: app.roleId,
+    talentId: app.talentId,
+    status: app.status,
+    note: app.note ?? null,
+    selectedMediaIds: [...app.selectedMediaIds],
+    createdAt: app.createdAt.toISOString(),
+    updatedAt: app.updatedAt.toISOString(),
+    talent: embed === 'producer' ? toTalentPreview(app.talent) : null,
+    role: embed === 'talent' ? toRolePreview(app.role) : null,
+    activeBookingId: app.bookings && app.bookings.length > 0 ? app.bookings[0].id : null,
+  };
+}

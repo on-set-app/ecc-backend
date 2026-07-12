@@ -1,0 +1,174 @@
+import type { NotificationType } from '@shared';
+
+// =============================================================================
+// Notification rendering templates.
+// -----------------------------------------------------------------------------
+// Title/body strings are baked at write time using the recipient's locale.
+// Live for a long time in the database, so renames are breaking. Adding a
+// new locale: copy the `en` block to a new key and translate in place.
+//
+// Templates are deliberately short — they appear in a list row at ~16pt,
+// so anything past ~80 chars in the body wraps awkwardly on small phones.
+//
+// Tokens:
+//   {role}      role title (e.g. "Lead Actor")
+//   {project}   project title (e.g. "Cairo Nights")
+//   {producer}  producer company name (e.g. "Mizan Studios")
+//   {talent}    talent display name (e.g. "Mario Sobhy")
+//   {reason}    optional decline/cancel reason; templates that include it
+//               are only used when the reason is present.
+// =============================================================================
+
+export type SupportedLocale = 'en' | 'ar';
+
+interface Template {
+  readonly title: string;
+  readonly body: string;
+  // Optional body variant when a reason is present (BookingDeclined,
+  // BookingCancelled). Falls back to `body` when reason is null/empty.
+  readonly bodyWithReason?: string;
+}
+
+type TemplatesByLocale = Record<NotificationType, Template>;
+
+const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
+  en: {
+    APPLICATION_SHORTLISTED: {
+      title: 'You were shortlisted',
+      body: '{producer} shortlisted you for {role} on {project}.',
+    },
+    APPLICATION_REJECTED: {
+      title: 'Application update',
+      body: '{producer} passed on your application for {role} on {project}.',
+    },
+    APPLICATION_WITHDRAWN: {
+      title: 'Application withdrawn',
+      body: '{talent} withdrew their application for {role}.',
+    },
+    BOOKING_ISSUED: {
+      title: 'New booking offer',
+      body: '{producer} offered you {role} on {project}. Accept or decline to confirm.',
+    },
+    BOOKING_ACCEPTED: {
+      title: 'Booking accepted',
+      body: '{talent} accepted your booking for {role}.',
+    },
+    BOOKING_DECLINED: {
+      title: 'Booking declined',
+      body: '{talent} declined your booking for {role}.',
+      bodyWithReason: '{talent} declined your booking for {role}. Reason: {reason}',
+    },
+    BOOKING_CANCELLED: {
+      title: 'Booking cancelled',
+      body: '{producer} cancelled your booking for {role} on {project}.',
+      bodyWithReason:
+        '{producer} cancelled your booking for {role} on {project}. Reason: {reason}',
+    },
+    BOOKING_COMPLETED: {
+      title: 'Booking complete',
+      body: 'Your booking for {role} on {project} is now complete.',
+    },
+    MESSAGE_RECEIVED: {
+      title: 'New message',
+      body: '{talent} sent you a message about {role}.',
+    },
+    REVIEW_RECEIVED: {
+      title: 'New review',
+      body: '{talent} reviewed your work — tap to read.',
+    },
+  },
+  ar: {
+    APPLICATION_SHORTLISTED: {
+      title: 'تم اختيارك للقائمة المختصرة',
+      body: 'اختارتك {producer} في القائمة المختصرة لدور {role} في مشروع {project}.',
+    },
+    APPLICATION_REJECTED: {
+      title: 'تحديث التقديم',
+      body: 'اعتذرت {producer} عن تقديمك لدور {role} في مشروع {project}.',
+    },
+    APPLICATION_WITHDRAWN: {
+      title: 'تم سحب التقديم',
+      body: 'سحب/سحبت {talent} تقديمه/تقديمها لدور {role}.',
+    },
+    BOOKING_ISSUED: {
+      title: 'عرض حجز جديد',
+      body: 'عرضت عليك {producer} دور {role} في مشروع {project}. اقبل أو ارفض للتأكيد.',
+    },
+    BOOKING_ACCEPTED: {
+      title: 'تم قبول الحجز',
+      body: 'قبل/قبلت {talent} حجزك لدور {role}.',
+    },
+    BOOKING_DECLINED: {
+      title: 'تم رفض الحجز',
+      body: 'رفض/رفضت {talent} حجزك لدور {role}.',
+      bodyWithReason: 'رفض/رفضت {talent} حجزك لدور {role}. السبب: {reason}',
+    },
+    BOOKING_CANCELLED: {
+      title: 'تم إلغاء الحجز',
+      body: 'ألغت {producer} حجزك لدور {role} في مشروع {project}.',
+      bodyWithReason:
+        'ألغت {producer} حجزك لدور {role} في مشروع {project}. السبب: {reason}',
+    },
+    BOOKING_COMPLETED: {
+      title: 'انتهى الحجز',
+      body: 'حجزك لدور {role} في مشروع {project} اكتمل الآن.',
+    },
+    MESSAGE_RECEIVED: {
+      title: 'رسالة جديدة',
+      body: 'بعت/بعتت {talent} رسالة بخصوص دور {role}.',
+    },
+    REVIEW_RECEIVED: {
+      title: 'مراجعة جديدة',
+      body: 'قيّم/قيّمت {talent} شغلك — اضغط للقراءة.',
+    },
+  },
+};
+
+export interface RenderTokens {
+  role?: string;
+  project?: string;
+  producer?: string;
+  talent?: string;
+  reason?: string;
+}
+
+export interface RenderedNotification {
+  readonly title: string;
+  readonly body: string;
+}
+
+function applyTokens(template: string, tokens: RenderTokens): string {
+  // Naive {token} replacement; templates are static so no escaping needed.
+  // Missing tokens fall through as empty strings to avoid leaking the
+  // literal {token} placeholder if a payload is malformed.
+  return template.replace(/\{(\w+)\}/g, (_, key: string) => {
+    const value = tokens[key as keyof RenderTokens];
+    return value ?? '';
+  });
+}
+
+/**
+ * Resolve a (type, locale) → ({title, body}) pair, with token substitution.
+ * Falls back to the 'en' template when the requested locale is missing
+ * (for now, that's no-op since 'en' and 'ar' are both populated).
+ */
+export function renderNotification(
+  type: NotificationType,
+  locale: SupportedLocale,
+  tokens: RenderTokens,
+): RenderedNotification {
+  const localeTemplates = TEMPLATES[locale] ?? TEMPLATES.en;
+  const tpl = localeTemplates[type];
+  const body =
+    tokens.reason && tpl.bodyWithReason ? tpl.bodyWithReason : tpl.body;
+  return {
+    title: applyTokens(tpl.title, tokens),
+    body: applyTokens(body, tokens),
+  };
+}
+
+/** Narrow an arbitrary string to a supported locale, defaulting to 'en'. */
+export function coerceLocale(raw: string | null | undefined): SupportedLocale {
+  if (raw === 'ar' || raw === 'en') return raw;
+  return 'en';
+}

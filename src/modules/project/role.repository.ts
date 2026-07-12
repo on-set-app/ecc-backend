@@ -32,29 +32,65 @@ export class RoleRepository {
   }
 
   /**
-   * Update by id only. Soft-delete + ownership + state-machine checks are
-   * enforced upstream by the service via findByIdWithProject; this method
-   * is the mechanical write.
+   * Update by id, GUARDED against a concurrent project-status flip.
    *
-   * NOTE — Sprint-3 prerequisite. Sprint 2 has no submit/approve surface,
-   * so the parent project's status can't change between the service-layer
-   * guard (findByIdWithProject) and this write. When Sprint 3 adds those
-   * transitions, this method must be hardened against the read-then-write
-   * race. The recommended path is to wrap the read+write in a single
-   * `prisma.$transaction` and use `updateMany` with a relation-filter where
-   * predicate (`project: { status: 'DRAFT', rolesFrozen: false }`), so a
-   * concurrent admin approval that flips status to PENDING_REVIEW causes
-   * the role write to no-op rather than slip through.
+   * The race we close: the service reads role+project (findByIdWithProject),
+   * confirms the project is DRAFT + !rolesFrozen, then writes the patch. In
+   * Sprint 2 nothing could flip the status between read and write. In Sprint
+   * 3 the producer's own submit() call (or an admin approve()) can flip
+   * DRAFT → PENDING_REVIEW concurrently — without a row-level guard the
+   * role patch would slip through after the freeze should have applied.
+   *
+   * Implementation: `updateMany` with a relation-filter where predicate.
+   * If the parent project is no longer DRAFT-and-unfrozen at write time the
+   * UPDATE matches zero rows; we then re-read and throw RoleNotEditableError
+   * so the caller surfaces the same error a service-layer guard would have.
+   *
+   * Returns the freshly-read row (Prisma's updateMany doesn't return data).
+   * The extra read is cheap (PK lookup) and keeps the caller signature
+   * unchanged — they still receive a Role.
    */
-  update(id: string, data: Prisma.RoleUpdateInput): Promise<Role> {
-    return this.prisma.role.update({ where: { id }, data });
+  async update(id: string, data: Prisma.RoleUpdateInput): Promise<Role> {
+    const result = await this.prisma.role.updateMany({
+      where: {
+        id,
+        project: { deletedAt: null, status: 'DRAFT', rolesFrozen: false },
+      },
+      data: data as Prisma.RoleUpdateManyMutationInput,
+    });
+    if (result.count === 0) {
+      // Distinguish missing/already-deleted from "found but project locked":
+      // a fresh read tells us which. If the role still exists, the project
+      // was locked between read and write — surface that as a state error.
+      const fresh = await this.findByIdWithProject(id);
+      if (!fresh) {
+        // Re-throw via the service layer's NotFound path. We rely on the
+        // upstream findByIdWithProject result to be non-null; if a
+        // concurrent delete raced us, escalate a Prisma-style not-found.
+        throw new Error('ROLE_NOT_FOUND');
+      }
+      throw new Error('PROJECT_NOT_EDITABLE_RACE');
+    }
+    const fresh = await this.prisma.role.findUniqueOrThrow({ where: { id } });
+    return fresh;
   }
 
   /**
-   * Hard delete — Sprint 2 only allows DELETE on DRAFT projects. Same
-   * Sprint-3 race-condition note applies (see `update` JSDoc).
+   * Hard delete — same race-resistant pattern as update(). Producer must be
+   * acting on a DRAFT, unfrozen project; if that's no longer true at write
+   * time, deleteMany matches zero rows and we surface PROJECT_NOT_EDITABLE_RACE.
    */
   async delete(id: string): Promise<void> {
-    await this.prisma.role.delete({ where: { id } });
+    const result = await this.prisma.role.deleteMany({
+      where: {
+        id,
+        project: { deletedAt: null, status: 'DRAFT', rolesFrozen: false },
+      },
+    });
+    if (result.count === 0) {
+      const fresh = await this.findByIdWithProject(id);
+      if (!fresh) throw new Error('ROLE_NOT_FOUND');
+      throw new Error('PROJECT_NOT_EDITABLE_RACE');
+    }
   }
 }

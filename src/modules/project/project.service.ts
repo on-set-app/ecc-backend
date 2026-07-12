@@ -1,10 +1,13 @@
 import { Injectable } from '@nestjs/common';
+import type { ProjectStatus } from '@prisma/client';
 
 import type {
   AddRoleInput,
   CreateProjectInput,
   ListMyProjectsQuery,
+  ListProjectsAdminQuery,
   ProjectView,
+  RejectProjectInput,
   RoleView,
   UpdateProjectInput,
   UpdateRoleInput,
@@ -12,11 +15,15 @@ import type {
 
 import { ForbiddenError, NotFoundError } from '../../common/errors/app-error';
 import {
+  ProducerNotVerifiedError,
   ProducerProfileRequiredError,
+  ProjectInvalidTransitionError,
   ProjectNotEditableError,
+  ProjectRequiresRoleError,
   RoleNotDeletableError,
   RoleNotEditableError,
 } from '../../common/errors/domain-errors';
+import { PrismaService } from '../../infra/prisma/prisma.service';
 import { ProducerRepository } from '../producer/producer.repository';
 
 import { toProjectView, toRoleView, type ProjectWithRoles } from './project.mapper';
@@ -24,12 +31,14 @@ import { ProjectRepository } from './project.repository';
 import { RoleRepository, type RoleWithProject } from './role.repository';
 
 // =============================================================================
-// ProjectService — Sprint 1 + 2 scope.
+// ProjectService — Sprint 1 + 2 + 3 scope.
 //   Sprint 1: create / list / read / update DRAFT.
 //   Sprint 2: nested role CRUD with state-machine guards (DRAFT-only for
 //             ADD/PATCH/DELETE; close-role lands in Sprint 4).
-// State machine for submit / approve / reject / role-frozen lands in Sprint 3,
-// at which point we'll re-inject PrismaService for the transactional approve.
+//   Sprint 3: submit (producer) + approve / reject (admin) + REJECTED→DRAFT
+//             auto-bump on update. Approve atomically flips the producer's
+//             canSearchTalent + firstProjectApprovedAt flags inside the same
+//             transaction as the project status update.
 // =============================================================================
 @Injectable()
 export class ProjectService {
@@ -37,6 +46,10 @@ export class ProjectService {
     private readonly repo: ProjectRepository,
     private readonly roles: RoleRepository,
     private readonly producers: ProducerRepository,
+    // PrismaService is required for the approve() transaction — we need to
+    // atomically flip project.status AND producer.canSearchTalent so the gate
+    // never observes an inconsistent intermediate state.
+    private readonly prisma: PrismaService,
   ) {}
 
   /**
@@ -64,9 +77,16 @@ export class ProjectService {
   }
 
   /**
-   * Patch a project. Allowed only on DRAFT. PENDING_REVIEW is locked
-   * (admin must act); PUBLISHED freezes the body; CLOSED is terminal.
-   * REJECTED → DRAFT auto-bump + apply patch lands in Sprint 3.
+   * Patch a project body.
+   *   - DRAFT      → patch applied directly.
+   *   - REJECTED   → auto-bump to DRAFT, clear moderation metadata
+   *                  (moderatedAt/By, rejectionReason), unfreeze roles, then
+   *                  apply the patch in the same write. The producer can
+   *                  start fixing whatever the moderator flagged without
+   *                  needing a separate "resubmit" call.
+   *   - PENDING_REVIEW / PUBLISHED / CLOSED → 409 ProjectNotEditableError;
+   *                  the producer must wait for moderation, edit through
+   *                  close-role (Sprint 4), or open a fresh project.
    */
   async update(
     userId: string,
@@ -74,7 +94,8 @@ export class ProjectService {
     input: UpdateProjectInput,
   ): Promise<ProjectView> {
     const project = await this.expectOwnership(userId, projectId);
-    if (project.status !== 'DRAFT') {
+    const isResubmittingFromRejection = project.status === 'REJECTED';
+    if (project.status !== 'DRAFT' && !isResubmittingFromRejection) {
       throw new ProjectNotEditableError(
         `Project not editable while ${project.status.toLowerCase()}`,
       );
@@ -84,7 +105,18 @@ export class ProjectService {
     // the same patch. A producer could otherwise smuggle an invalid pair
     // across two patches (set start, then set end < existing start).
     this.assertMergedShootDates(project, input);
-    const updated = await this.repo.update(project.id, this.toPatchData(input));
+    const patch = this.toPatchData(input);
+    if (isResubmittingFromRejection) {
+      // Auto-bump: clear moderation metadata + return to DRAFT in the same
+      // write. Roles are also unfrozen so the producer can patch role
+      // composition before resubmitting.
+      patch.status = 'DRAFT';
+      patch.rolesFrozen = false;
+      patch.moderatedAt = null;
+      patch.moderatedBy = null;
+      patch.rejectionReason = null;
+    }
+    const updated = await this.repo.update(project.id, patch);
     return toProjectView(updated);
   }
 
@@ -110,6 +142,174 @@ export class ProjectService {
   async getOne(userId: string, projectId: string): Promise<ProjectView> {
     const project = await this.expectOwnership(userId, projectId);
     return toProjectView(project);
+  }
+
+  // ===========================================================================
+  // Sprint 3 — submit + admin moderation + auto-bump
+  // ---------------------------------------------------------------------------
+  // State machine (DRAFT is the only mutable state for the producer; all
+  // other transitions go through these methods):
+  //
+  //              ┌─── submit ────────►  PENDING_REVIEW
+  //              │                            │
+  //   DRAFT ────┤                          approve   reject
+  //     ▲       │                            │         │
+  //     │       │                            ▼         ▼
+  //     └─ update (REJECTED auto-bump) ◄ REJECTED ◄ PUBLISHED ─► CLOSED
+  //                                              ▲
+  //                                              └─ close-role (Sprint 4)
+  //
+  // The moderator never operates on DRAFT — every admin endpoint expects the
+  // project to be in PENDING_REVIEW.
+  // ===========================================================================
+
+  /**
+   * Producer-side: send a DRAFT project to the moderation queue.
+   *
+   * Invariants enforced (in order so the most actionable error surfaces first):
+   *   1. Producer profile exists + is verified (otherwise the producer should
+   *      finish verification first; we surface ProducerNotVerifiedError so the
+   *      mobile client can route to the verify screen).
+   *   2. Project is owned by the actor and is in DRAFT (other states are
+   *      already in / past moderation — ProjectInvalidTransitionError).
+   *   3. Project has at least one role (ProjectRequiresRoleError) — empty
+   *      submissions waste moderator time and never publish productively.
+   *
+   * Side effects:
+   *   - status: DRAFT → PENDING_REVIEW
+   *   - rolesFrozen: false → true   (no more role edits while in queue)
+   *
+   * Idempotency: the status guard makes a second submit on the same project
+   * a 409, which is the correct semantic — re-submitting the same body
+   * should not silently duplicate the queue entry.
+   */
+  async submit(userId: string, projectId: string): Promise<ProjectView> {
+    const project = await this.expectOwnership(userId, projectId);
+    // Verification check uses the producer profile already loaded by
+    // expectOwnership. We re-read here only to surface the explicit
+    // ProducerNotVerifiedError (not just ForbiddenError on the producer
+    // profile lookup) — gives the mobile client a code to route on.
+    const producer = await this.producers.findByUserId(userId);
+    if (!producer) {
+      throw new ProducerProfileRequiredError('Producer profile required to submit');
+    }
+    if (!producer.verified) {
+      throw new ProducerNotVerifiedError(
+        'Producer must be verified before submitting projects',
+      );
+    }
+    if (project.status !== 'DRAFT') {
+      throw new ProjectInvalidTransitionError(
+        `Cannot submit project in ${project.status.toLowerCase()} state`,
+      );
+    }
+    if (project.roles.length === 0) {
+      throw new ProjectRequiresRoleError('Project must have at least one role to submit');
+    }
+    const updated = await this.repo.update(project.id, {
+      status: 'PENDING_REVIEW',
+      rolesFrozen: true,
+    });
+    return toProjectView(updated);
+  }
+
+  /**
+   * Admin-only: approve a PENDING_REVIEW project. Atomically:
+   *   - Project: status → PUBLISHED, moderatedAt = now, moderatedBy = adminId
+   *   - Producer: canSearchTalent = true; firstProjectApprovedAt = now
+   *               (only if currently null — first approval is a one-way unlock)
+   *
+   * Wrapped in `prisma.$transaction` so the talent-search gate never observes
+   * a published project without the corresponding producer flag (and vice
+   * versa). Without the transaction a crash between the two writes would
+   * leave the system in an unrecoverable inconsistent state.
+   */
+  async approve(projectId: string, adminUserId: string): Promise<ProjectView> {
+    const project = await this.expectPendingReview(projectId);
+    const moderatedAt = new Date();
+    const result = await this.prisma.$transaction(async (tx) => {
+      const next = await tx.project.update({
+        where: { id: project.id, deletedAt: null },
+        data: {
+          status: 'PUBLISHED',
+          moderatedAt,
+          moderatedBy: adminUserId,
+          rejectionReason: null,
+        },
+        include: { roles: { orderBy: { createdAt: 'asc' } } },
+      });
+      // Read the producer's existing firstProjectApprovedAt so we only set
+      // it on the FIRST approval — the timestamp is meant to be a one-way
+      // unlock marker, not a per-approval audit trail. canSearchTalent is
+      // a true→true no-op on subsequent approvals.
+      const existing = await tx.producerProfile.findUnique({
+        where: { id: project.producerId },
+        select: { firstProjectApprovedAt: true },
+      });
+      await tx.producerProfile.update({
+        where: { id: project.producerId },
+        data: {
+          canSearchTalent: true,
+          ...(existing?.firstProjectApprovedAt === null
+            ? { firstProjectApprovedAt: moderatedAt }
+            : {}),
+        },
+      });
+      return next;
+    });
+    return toProjectView(result);
+  }
+
+  /**
+   * Admin-only: reject a PENDING_REVIEW project with a reason. Producer
+   * sees the reason on next read + can resubmit by patching (auto-bump in
+   * update()).
+   *
+   * No transaction needed — this is a single-row update; producer flags
+   * stay untouched (they only flip on approval).
+   */
+  async reject(
+    projectId: string,
+    adminUserId: string,
+    input: RejectProjectInput,
+  ): Promise<ProjectView> {
+    const project = await this.expectPendingReview(projectId);
+    const updated = await this.repo.update(project.id, {
+      status: 'REJECTED',
+      moderatedAt: new Date(),
+      moderatedBy: adminUserId,
+      rejectionReason: input.reason,
+      // Roles stay frozen until the producer resubmits via update() — the
+      // auto-bump in update() unfreezes them, see the body of update().
+    });
+    return toProjectView(updated);
+  }
+
+  /**
+   * Admin-only: read the moderation queue. Defaults to all statuses; pass
+   * `status: 'PENDING_REVIEW'` for the standard queue view.
+   */
+  async listForAdmin(query: ListProjectsAdminQuery): Promise<ProjectView[]> {
+    const rows = await this.repo.listForAdmin({
+      status: query.status as ProjectStatus | undefined,
+    });
+    return rows.map(toProjectView);
+  }
+
+  /**
+   * Loads a project + asserts it's in PENDING_REVIEW. 404 on missing/deleted,
+   * 409 on wrong status. Used by approve/reject — the actor is already
+   * known to be ADMIN at the controller layer.
+   */
+  private async expectPendingReview(projectId: string): Promise<ProjectWithRoles> {
+    const project = await this.repo.findById(projectId);
+    if (!project) throw new NotFoundError('Project not found');
+    if (project.status !== 'PENDING_REVIEW') {
+      throw new ProjectInvalidTransitionError(
+        `Project is ${project.status.toLowerCase()}, not pending review`,
+      );
+    }
+    return project;
   }
 
   // ===========================================================================

@@ -77,4 +77,20 @@ export class ProjectController {
   ): Promise<RoleView> {
     return this.projects.addRole(user.userId, projectId, body);
   }
+
+  // ===========================================================================
+  // Submit for review — Sprint 3.
+  // POST is correct REST semantics for a state transition: idempotency is
+  // enforced server-side (a second submit on the same DRAFT throws 409,
+  // a submit on PENDING_REVIEW throws 409 — clients never see a partial
+  // success). The path is verb-shaped because submit is an action, not a
+  // resource — same convention used by /verifications/:id/approve.
+  // ===========================================================================
+  @Post(':id/submit')
+  async submit(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+  ): Promise<ProjectView> {
+    return this.projects.submit(user.userId, id);
+  }
 }

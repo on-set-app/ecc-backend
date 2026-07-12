@@ -1,0 +1,464 @@
+import { Injectable } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import type { BookingStatus } from '@prisma/client';
+
+import {
+  Events,
+  type BookingEventPayload,
+  type BookingListResult,
+  type BookingView,
+  type CancelBookingInput,
+  type CompleteBookingInput,
+  type DeclineBookingInput,
+  type IssueBookingInput,
+  type ListBookingsForProducerQuery,
+  type ListBookingsForTalentQuery,
+} from '@shared';
+
+import { ForbiddenError, NotFoundError } from '../../common/errors/app-error';
+import {
+  BookingActiveConflictError,
+  BookingInvalidTransitionError,
+  BookingNotAllowedError,
+} from '../../common/errors/domain-errors';
+import { decodeCursor, encodeCursor } from '../../common/pagination/cursor';
+import { ProducerRepository } from '../producer/producer.repository';
+import { TalentRepository } from '../talent/talent.repository';
+
+import { toBookingView, type BookingWithEmbeds } from './booking.mapper';
+import { BookingRepository } from './booking.repository';
+
+// =============================================================================
+// BookingService — Sprint 5 aggregate root for the booking state machine.
+// -----------------------------------------------------------------------------
+// State machine:
+//
+//                            (producer)
+//   SHORTLISTED ─── issue ───► ISSUED
+//                                │ │
+//                  (talent) accept│ │decline (talent)
+//                                │ ▼
+//                                │ DECLINED  (terminal, app stays SHORTLISTED,
+//                                │             talent.declinedCount++)
+//                                ▼
+//                              ACCEPTED
+//                                │ │
+//                 (producer) complete│ │cancel (producer; also legal from ISSUED)
+//                                │ ▼
+//                                │ CANCELLED  (terminal, app reverts to
+//                                │              SHORTLISTED, app.cancelledCount++)
+//                                ▼
+//                              COMPLETED  (terminal)
+//
+// Pay terms (agreedPayStatus, agreedPayAmountEgp) are snapshotted at issue
+// time. Subsequent role edits don't affect the booking — what was offered
+// is what gets paid. This is the contract.
+//
+// Events emitted:
+//   booking.issued     → notifies talent of the offer
+//   booking.accepted   → notifies producer
+//   booking.declined   → notifies producer (with reason)
+//   booking.cancelled  → notifies talent (with reason)
+//   booking.completed  → notifies talent
+//
+// All transitions are atomic via BookingRepository's $transaction wrappers
+// so the Booking + Application pair stays consistent.
+// =============================================================================
+
+const FOLDER_TO_STATUSES: Record<
+  NonNullable<ListBookingsForProducerQuery['folder']>,
+  readonly BookingStatus[]
+> = {
+  active: ['ISSUED', 'ACCEPTED'],
+  completed: ['COMPLETED'],
+  cancelled: ['DECLINED', 'CANCELLED'],
+};
+
+@Injectable()
+export class BookingService {
+  constructor(
+    private readonly repo: BookingRepository,
+    private readonly talents: TalentRepository,
+    private readonly producers: ProducerRepository,
+    private readonly events: EventEmitter2,
+  ) {}
+
+  // ===========================================================================
+  // Producer surface
+  // ===========================================================================
+
+  /**
+   * Producer issues a booking offer. Invariants:
+   *   1. Producer owns the project the application's role belongs to
+   *   2. Application status is SHORTLISTED (no fast-track from SUBMITTED)
+   *   3. Role must still be open (closedAt === null, project PUBLISHED)
+   *   4. No active booking already in flight for this (role, talent) pair
+   * Pay terms snapshot from the role at issue time.
+   */
+  async issue(
+    userId: string,
+    applicationId: string,
+    input: IssueBookingInput,
+  ): Promise<BookingView> {
+    const producer = await this.producers.findByUserId(userId);
+    if (!producer) {
+      throw new ForbiddenError('Producer profile required to book');
+    }
+
+    const app = await this.repo.findApplicationForIssue(applicationId);
+    if (!app) {
+      throw new NotFoundError('Application not found');
+    }
+
+    // Ownership: producer must own the project
+    if (app.role.project.producerId !== producer.id) {
+      // 404 not 403 — don't leak existence of someone else's application
+      throw new NotFoundError('Application not found');
+    }
+
+    // Source application must be SHORTLISTED. SUBMITTED → must shortlist
+    // first (forces deliberate review). REJECTED/WITHDRAWN/BOOKED are
+    // terminal/active and don't make sense as booking sources.
+    if (app.status !== 'SHORTLISTED') {
+      throw new BookingNotAllowedError(
+        `Can only book from SHORTLISTED applications (current: ${app.status.toLowerCase()})`,
+      );
+    }
+
+    // Role must still be open. Editing the role itself doesn't void
+    // existing bookings (pay snapshot freezes terms), but offering a new
+    // booking on a closed role is wrong.
+    if (app.role.closedAt !== null) {
+      throw new BookingNotAllowedError('This role is closed');
+    }
+    if (app.role.project.status !== 'PUBLISHED') {
+      throw new BookingNotAllowedError('This role is not currently published');
+    }
+
+    // Active-booking dedup: producer must cancel the existing offer first.
+    const active = await this.repo.findActiveByRoleAndTalent(
+      app.roleId,
+      app.talentId,
+    );
+    if (active) {
+      throw new BookingActiveConflictError(
+        `An ${active.status.toLowerCase()} booking already exists for this talent on this role`,
+      );
+    }
+
+    // Create. Pay snapshot frozen on the booking row.
+    const created = await this.repo.issueInTransaction(applicationId, {
+      role: { connect: { id: app.roleId } },
+      talent: { connect: { id: app.talentId } },
+      producer: { connect: { id: producer.id } },
+      status: 'ISSUED',
+      agreedPayStatus: app.role.payStatus,
+      agreedPayAmountEgp: app.role.payAmountEgp,
+      note: input.note ?? null,
+    });
+
+    await this.emitBookingEvent(Events.BookingIssued, created, {
+      // Notify talent — they need to accept or decline
+      recipientUserId: await this.lookupTalentUserId(created.talentId),
+    });
+
+    return toBookingView(created, 'full');
+  }
+
+  /**
+   * Producer cancels a booking (ISSUED or ACCEPTED only). Application
+   * reverts to SHORTLISTED so the producer can re-shortlist or pick
+   * another candidate without the talent having to re-apply.
+   */
+  async cancel(
+    userId: string,
+    bookingId: string,
+    input: CancelBookingInput,
+  ): Promise<BookingView> {
+    const booking = await this.expectProducerOwnership(userId, bookingId);
+    if (booking.status !== 'ISSUED' && booking.status !== 'ACCEPTED') {
+      throw new BookingInvalidTransitionError(
+        `Cannot cancel booking in ${booking.status.toLowerCase()} state`,
+      );
+    }
+    const wasAccepted = booking.status === 'ACCEPTED';
+    const updated = await this.repo.cancelInTransaction(
+      booking.id,
+      booking.applicationId,
+      // Only revert application status if it was BOOKED (i.e. talent had
+      // accepted). If still ISSUED, application is already SHORTLISTED.
+      wasAccepted,
+      input.reason ?? null,
+    );
+
+    await this.emitBookingEvent(Events.BookingCancelled, updated, {
+      recipientUserId: await this.lookupTalentUserId(updated.talentId),
+      reason: input.reason,
+    });
+
+    return toBookingView(updated, 'full');
+  }
+
+  /**
+   * Producer marks the booking complete after the shoot. ACCEPTED → COMPLETED
+   * only. Application stays BOOKED (terminal happy state).
+   */
+  async complete(
+    userId: string,
+    bookingId: string,
+    _input: CompleteBookingInput,
+  ): Promise<BookingView> {
+    const booking = await this.expectProducerOwnership(userId, bookingId);
+    if (booking.status !== 'ACCEPTED') {
+      throw new BookingInvalidTransitionError(
+        `Can only complete ACCEPTED bookings (current: ${booking.status.toLowerCase()})`,
+      );
+    }
+    const updated = await this.repo.completeInTransaction(booking.id);
+
+    await this.emitBookingEvent(Events.BookingCompleted, updated, {
+      recipientUserId: await this.lookupTalentUserId(updated.talentId),
+    });
+
+    return toBookingView(updated, 'full');
+  }
+
+  /**
+   * Auto-complete sweep — flips ACCEPTED bookings to COMPLETED once the
+   * project's shoot has been over for the grace window (see
+   * BOOKING_AUTO_COMPLETE_GRACE_DAYS). Reuses the same `completeInTransaction`
+   * + BookingCompleted event path as manual completion so notifications and
+   * downstream Credits/Productions data populate identically.
+   *
+   * Returns the count of bookings transitioned. Logged by the cron caller.
+   * Intentionally does not throw on per-booking failures — one bad row
+   * shouldn't stall the entire daily sweep.
+   */
+  async autoCompleteEligibleBookings(
+    graceWindowDays: number,
+  ): Promise<{ count: number; failed: number }> {
+    const eligible = await this.repo.findEligibleForAutoComplete(graceWindowDays);
+    let count = 0;
+    let failed = 0;
+    for (const booking of eligible) {
+      try {
+        const updated = await this.repo.completeInTransaction(booking.id);
+        await this.emitBookingEvent(Events.BookingCompleted, updated, {
+          recipientUserId: await this.lookupTalentUserId(updated.talentId),
+        });
+        count += 1;
+      } catch {
+        // Per-booking failure isolates so the sweep continues. Operator
+        // alerted via the cron summary log.
+        failed += 1;
+      }
+    }
+    return { count, failed };
+  }
+
+  /** Producer-side single read (booking detail screen). */
+  async getOneForProducer(
+    userId: string,
+    bookingId: string,
+  ): Promise<BookingView> {
+    const booking = await this.expectProducerOwnership(userId, bookingId);
+    return toBookingView(booking, 'full');
+  }
+
+  /** Producer-side list with folder filter and optional projectId scope. */
+  async listForProducer(
+    userId: string,
+    query: ListBookingsForProducerQuery,
+  ): Promise<BookingListResult> {
+    const producer = await this.producers.findByUserId(userId);
+    if (!producer) {
+      throw new ForbiddenError('Producer profile required');
+    }
+    const cursorId = decodeCursor(query.cursor)?.id;
+    const statuses =
+      query.folder === undefined ? [] : FOLDER_TO_STATUSES[query.folder];
+    const rows = await this.repo.listForProducer(producer.id, {
+      statuses,
+      cursorId,
+      limit: query.limit,
+      projectId: query.projectId,
+    });
+    return this.paginate(rows, query.limit, 'producer');
+  }
+
+  // ===========================================================================
+  // Talent surface
+  // ===========================================================================
+
+  /** Talent accepts a booking offer. ISSUED → ACCEPTED. */
+  async accept(userId: string, bookingId: string): Promise<BookingView> {
+    const booking = await this.expectTalentOwnership(userId, bookingId);
+    if (booking.status !== 'ISSUED') {
+      throw new BookingInvalidTransitionError(
+        `Can only accept ISSUED bookings (current: ${booking.status.toLowerCase()})`,
+      );
+    }
+    const updated = await this.repo.acceptInTransaction(
+      booking.id,
+      booking.applicationId,
+    );
+
+    await this.emitBookingEvent(Events.BookingAccepted, updated, {
+      recipientUserId: await this.lookupProducerUserId(updated.producerId),
+    });
+
+    return toBookingView(updated, 'full');
+  }
+
+  /** Talent declines a booking offer. ISSUED → DECLINED. */
+  async decline(
+    userId: string,
+    bookingId: string,
+    input: DeclineBookingInput,
+  ): Promise<BookingView> {
+    const booking = await this.expectTalentOwnership(userId, bookingId);
+    if (booking.status !== 'ISSUED') {
+      throw new BookingInvalidTransitionError(
+        `Can only decline ISSUED bookings (current: ${booking.status.toLowerCase()})`,
+      );
+    }
+    const updated = await this.repo.declineInTransaction(
+      booking.id,
+      booking.applicationId,
+      input.reason ?? null,
+    );
+
+    await this.emitBookingEvent(Events.BookingDeclined, updated, {
+      recipientUserId: await this.lookupProducerUserId(updated.producerId),
+      reason: input.reason,
+    });
+
+    return toBookingView(updated, 'full');
+  }
+
+  /** Talent-side single read (booking detail screen). */
+  async getOneForTalent(
+    userId: string,
+    bookingId: string,
+  ): Promise<BookingView> {
+    const booking = await this.expectTalentOwnership(userId, bookingId);
+    return toBookingView(booking, 'full');
+  }
+
+  /** Talent-side list (used inside the applications screen + detail). */
+  async listForTalent(
+    userId: string,
+    query: ListBookingsForTalentQuery,
+  ): Promise<BookingListResult> {
+    const talent = await this.talents.findByUserId(userId);
+    if (!talent) {
+      throw new ForbiddenError('Talent profile required');
+    }
+    const cursorId = decodeCursor(query.cursor)?.id;
+    const statuses =
+      query.folder === undefined ? [] : FOLDER_TO_STATUSES[query.folder];
+    const rows = await this.repo.listForTalent(talent.id, {
+      statuses,
+      cursorId,
+      limit: query.limit,
+    });
+    return this.paginate(rows, query.limit, 'talent');
+  }
+
+  // ===========================================================================
+  // Helpers
+  // ===========================================================================
+
+  private paginate(
+    rows: BookingWithEmbeds[],
+    limit: number,
+    embed: 'talent' | 'producer',
+  ): BookingListResult {
+    const hasMore = rows.length > limit;
+    const items = (hasMore ? rows.slice(0, limit) : rows).map((r) =>
+      toBookingView(r, embed),
+    );
+    const nextCursor =
+      hasMore && items.length > 0
+        ? encodeCursor({ id: items[items.length - 1].id })
+        : null;
+    return { items, nextCursor };
+  }
+
+  private async expectProducerOwnership(
+    userId: string,
+    bookingId: string,
+  ): Promise<BookingWithEmbeds> {
+    const producer = await this.producers.findByUserId(userId);
+    if (!producer) {
+      throw new ForbiddenError('Producer profile required');
+    }
+    const booking = await this.repo.findById(bookingId);
+    if (!booking) throw new NotFoundError('Booking not found');
+    if (booking.producerId !== producer.id) {
+      throw new NotFoundError('Booking not found');
+    }
+    return booking;
+  }
+
+  private async expectTalentOwnership(
+    userId: string,
+    bookingId: string,
+  ): Promise<BookingWithEmbeds> {
+    const talent = await this.talents.findByUserId(userId);
+    if (!talent) {
+      throw new ForbiddenError('Talent profile required');
+    }
+    const booking = await this.repo.findById(bookingId);
+    if (!booking) throw new NotFoundError('Booking not found');
+    if (booking.talentId !== talent.id) {
+      throw new NotFoundError('Booking not found');
+    }
+    return booking;
+  }
+
+  /**
+   * Resolve the user id for a talent profile id. The notification listener
+   * needs the user id (not the talent profile id) since notifications hang
+   * off the User model. Done lazily per-event so we don't pollute the
+   * BookingWithEmbeds shape with a `talent.user` join just for events.
+   */
+  private async lookupTalentUserId(talentId: string): Promise<string> {
+    const talent = await this.talents.findById(talentId);
+    if (!talent) {
+      // This should never happen — the talent must exist for the booking
+      // to exist in the first place — but guard just in case.
+      throw new NotFoundError('Talent not found while emitting event');
+    }
+    return talent.userId;
+  }
+
+  private async lookupProducerUserId(producerId: string): Promise<string> {
+    const producer = await this.producers.findById(producerId);
+    if (!producer) {
+      throw new NotFoundError('Producer not found while emitting event');
+    }
+    return producer.userId;
+  }
+
+  private async emitBookingEvent(
+    event: (typeof Events)[keyof typeof Events],
+    booking: BookingWithEmbeds,
+    extras: { recipientUserId: string; reason?: string | undefined },
+  ): Promise<void> {
+    const payload: BookingEventPayload = {
+      bookingId: booking.id,
+      applicationId: booking.applicationId,
+      roleId: booking.roleId,
+      talentId: booking.talentId,
+      producerId: booking.producerId,
+      recipientUserId: extras.recipientUserId,
+      roleTitle: booking.role.title,
+      projectTitle: booking.role.project.title,
+      producerCompanyName: booking.producer.companyName,
+      talentDisplayName: booking.talent.displayName,
+      reason: extras.reason,
+    };
+    this.events.emit(event, payload);
+  }
+}

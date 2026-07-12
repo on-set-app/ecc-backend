@@ -1,10 +1,17 @@
-import { Controller, Get, Param } from '@nestjs/common';
+import { Controller, Get, Param, Query } from '@nestjs/common';
 
-import type { ProducerPublicView, TalentPublicView } from '@shared';
+import {
+  CreditListQuery,
+  type CreditList,
+  type ProducerPublicProfile,
+  type TalentPublicProfile,
+} from '@shared';
 
 import { CurrentUser, type AuthUser } from '../../common/decorators/current-user.decorator';
 import { Public } from '../../common/decorators/public.decorator';
 import { RoleScope } from '../../common/decorators/role-scope.decorator';
+import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
+import { CreditsService } from '../credits/credits.service';
 import { ProducerService } from '../producer/producer.service';
 import { TalentService } from '../talent/talent.service';
 
@@ -14,6 +21,7 @@ export class PublicController {
   constructor(
     private readonly talent: TalentService,
     private readonly producer: ProducerService,
+    private readonly credits: CreditsService,
   ) {}
 
   @Public()
@@ -21,13 +29,44 @@ export class PublicController {
   async getTalent(
     @Param('id') id: string,
     @CurrentUser() viewer: AuthUser | undefined,
-  ): Promise<TalentPublicView> {
-    return this.talent.getPublicView(id, viewer?.userId);
+  ): Promise<TalentPublicProfile> {
+    // Sequential: visibility check first (cheap PK lookup), then commit to
+    // the credits query. Avoids paying for credits I/O on HIDDEN profiles.
+    // APPLICATIONS_ONLY is intentionally permissive here — getPublicView only
+    // gates on HIDDEN, and that pre-existing visibility contract carries over
+    // to the embedded credits panel.
+    const bareView = await this.talent.getPublicView(id, viewer?.userId);
+    // Credits are additive to the profile — degrade gracefully on transient
+    // DB hiccups so the rest of the page still renders.
+    const embedded = await this.credits
+      .getEmbeddedCreditsForTalent(id)
+      .catch(() => ({ credits: [], creditsTotal: 0 }));
+    return { ...bareView, ...embedded };
+  }
+
+  @Public()
+  @Get('talents/:id/credits')
+  async listTalentCredits(
+    @Param('id') id: string,
+    @Query(new ZodValidationPipe(CreditListQuery)) query: CreditListQuery,
+    @CurrentUser() viewer: AuthUser | undefined,
+  ): Promise<CreditList> {
+    // Re-use getPublicView so visibility rules (HIDDEN profiles) still gate
+    // access to the talent's work history. If the bare view is forbidden,
+    // the credits drilldown is too — without us re-implementing the check.
+    await this.talent.getPublicView(id, viewer?.userId);
+    return this.credits.listCreditsForTalent(id, query);
   }
 
   @Public()
   @Get('producers/:id')
-  async getProducer(@Param('id') id: string): Promise<ProducerPublicView> {
-    return this.producer.getPublicView(id);
+  async getProducer(@Param('id') id: string): Promise<ProducerPublicProfile> {
+    // Sequential for the same reasons as getTalent: producer existence +
+    // soft-delete check first, then the productions query.
+    const base = await this.producer.getPublicProfile(id);
+    const embedded = await this.credits
+      .getEmbeddedProductionsForProducer(id)
+      .catch(() => ({ productions: [], productionsTotal: 0 }));
+    return { ...base, ...embedded };
   }
 }

@@ -149,3 +149,110 @@ export class RoleAlreadyClosedError extends AppError {
   readonly code = ErrorCodes.ROLE_ALREADY_CLOSED;
   readonly status = 409;
 }
+
+// =============================================================================
+// Application errors (Sprint 4)
+// =============================================================================
+
+/** Talent already applied to this role — unique key (roleId, talentId). */
+export class ApplicationExistsError extends AppError {
+  readonly code = ErrorCodes.APPLICATION_EXISTS;
+  readonly status = 409;
+}
+
+/**
+ * Apply attempted on a role that's not currently accepting applications.
+ * Reasons: parent project not PUBLISHED, role closedAt set, talent missing
+ * profile, talent profile HIDDEN. The 403 status keeps the rule recoverable
+ * (talent can fix on their side: publish profile, find another open role).
+ */
+export class ApplicationNotAllowedError extends AppError {
+  readonly code = ErrorCodes.APPLICATION_NOT_ALLOWED;
+  readonly status = 403;
+}
+
+// =============================================================================
+// Booking errors (Sprint 5)
+// =============================================================================
+
+/**
+ * Generic "you can't book this right now" — surface for prerequisites that
+ * the actor can resolve: source application not SHORTLISTED, role closed,
+ * project not PUBLISHED, etc. 403 keeps it recoverable.
+ */
+export class BookingNotAllowedError extends AppError {
+  readonly code = ErrorCodes.BOOKING_NOT_ALLOWED;
+  readonly status = 403;
+}
+
+/**
+ * State-machine violation: caller tried to transition a Booking from a
+ * state that does not allow the requested verb (e.g. accept on a CANCELLED
+ * booking, complete on a DECLINED booking). Mirrors
+ * ProjectInvalidTransitionError. 409 because the resource exists but the
+ * verb is wrong for its current state.
+ */
+export class BookingInvalidTransitionError extends AppError {
+  readonly code = ErrorCodes.BOOKING_INVALID_TRANSITION;
+  readonly status = 409;
+}
+
+/**
+ * Producer attempted to issue a second booking for a (role, talent) pair
+ * while an existing booking is still ACTIVE (ISSUED or ACCEPTED). They
+ * must cancel the existing one first. 409 because the conflict is on
+ * resource state, not on the input.
+ */
+export class BookingActiveConflictError extends AppError {
+  readonly code = ErrorCodes.BOOKING_ACTIVE_CONFLICT;
+  readonly status = 409;
+}
+
+// =============================================================================
+// Messaging errors (Sprint 6)
+// =============================================================================
+
+/**
+ * Caller tried to append a USER message to a closed thread. Threads
+ * close on application terminal state (REJECTED / WITHDRAWN) or
+ * 30 days post-COMPLETED. 409 because the thread exists but the verb
+ * is wrong for its current state.
+ */
+export class ThreadClosedError extends AppError {
+  readonly code = ErrorCodes.THREAD_CLOSED;
+  readonly status = 409;
+}
+
+/**
+ * Reserved for a future moderation policy that blocks instead of
+ * sanitizes. Not raised in Sprint 6 — sanitize-and-flag is the
+ * default. 422 because the body itself is the problem.
+ */
+export class MessageBlockedError extends AppError {
+  readonly code = ErrorCodes.MESSAGE_BLOCKED;
+  readonly status = 422;
+}
+
+// =============================================================================
+// Review errors (Sprint 8)
+// =============================================================================
+
+/**
+ * Review submission attempted on a booking that hasn't reached
+ * COMPLETED yet, or where the actor isn't a participant. 403 because
+ * it's a recoverable check the actor can resolve (waiting for the
+ * shoot to complete, or the actor isn't who they think they are).
+ */
+export class ReviewNotEligibleError extends AppError {
+  readonly code = ErrorCodes.REVIEW_NOT_ELIGIBLE;
+  readonly status = 403;
+}
+
+/**
+ * Actor's side has already reviewed this booking. 409 because the
+ * resource exists; the second submission is the conflict.
+ */
+export class ReviewAlreadyExistsError extends AppError {
+  readonly code = ErrorCodes.REVIEW_ALREADY_EXISTS;
+  readonly status = 409;
+}

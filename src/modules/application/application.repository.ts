@@ -1,0 +1,147 @@
+import { Injectable } from '@nestjs/common';
+import type { Application, ApplicationStatus, Prisma } from '@prisma/client';
+
+import { PrismaService } from '../../infra/prisma/prisma.service';
+
+import type { ApplicationWithEmbeds } from './application.mapper';
+
+export interface ListForProducerFilter {
+  readonly projectId: string;
+  readonly statuses: readonly ApplicationStatus[];
+  readonly cursorId?: string;
+  readonly limit: number;
+}
+
+@Injectable()
+export class ApplicationRepository {
+  constructor(private readonly prisma: PrismaService) {}
+
+  /**
+   * Find by id with both sides of the join already loaded — every consumer
+   * needs the role+project (for ownership/state checks) and the talent
+   * profile (for the producer-side preview). One query, no N+1 surprises.
+   *
+   * Sprint 5: also pulls the latest non-DECLINED booking so the mapper can
+   * surface `activeBookingId` to the wire view. Limit 1, ordered by
+   * issuedAt desc — DECLINED bookings are filtered because the talent
+   * declined that specific offer; producer can issue a new one and the
+   * application's "current booking" should point to that new offer.
+   */
+  findById(id: string): Promise<ApplicationWithEmbeds | null> {
+    return this.prisma.application.findUnique({
+      where: { id },
+      include: {
+        role: { include: { project: true } },
+        talent: { include: { mediaAssets: true } },
+        bookings: {
+          where: { status: { not: 'DECLINED' } },
+          orderBy: { issuedAt: 'desc' },
+          take: 1,
+        },
+      },
+    });
+  }
+
+  /** Existence check for the unique-pair guard before insert. */
+  findByRoleAndTalent(
+    roleId: string,
+    talentId: string,
+  ): Promise<Application | null> {
+    return this.prisma.application.findUnique({
+      where: { roleId_talentId: { roleId, talentId } },
+    });
+  }
+
+  /**
+   * Read the minimum role+project shape needed by ApplicationService.apply
+   * to decide if the role is open. Lives in this repo (vs the project
+   * module's RoleRepository) so the application module stays self-
+   * contained — no circular dep on ProjectModule, which would itself
+   * pull in RoleRepository's race-resistant updateMany guards we don't
+   * need here.
+   */
+  findRoleForApply(roleId: string): Promise<
+    | {
+        id: string;
+        closedAt: Date | null;
+        project: { status: string };
+      }
+    | null
+  > {
+    return this.prisma.role.findUnique({
+      where: { id: roleId },
+      select: {
+        id: true,
+        closedAt: true,
+        project: { select: { status: true } },
+      },
+    });
+  }
+
+  create(data: Prisma.ApplicationCreateInput): Promise<ApplicationWithEmbeds> {
+    return this.prisma.application.create({
+      data,
+      include: {
+        role: { include: { project: true } },
+        talent: { include: { mediaAssets: true } },
+      },
+    });
+  }
+
+  update(
+    id: string,
+    data: Prisma.ApplicationUpdateInput,
+  ): Promise<ApplicationWithEmbeds> {
+    return this.prisma.application.update({
+      where: { id },
+      data,
+      include: {
+        role: { include: { project: true } },
+        talent: { include: { mediaAssets: true } },
+      },
+    });
+  }
+
+  /**
+   * Talent-side: own applications, newest first. Cursor pagination via
+   * the compound index (talentId, status, createdAt). Returns +1 row so
+   * the service can derive a stable nextCursor without a count query.
+   */
+  listForTalent(
+    talentId: string,
+    cursorId: string | undefined,
+    limit: number,
+  ): Promise<ApplicationWithEmbeds[]> {
+    return this.prisma.application.findMany({
+      where: { talentId },
+      take: limit + 1,
+      ...(cursorId ? { cursor: { id: cursorId }, skip: 1 } : {}),
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      include: {
+        role: { include: { project: true } },
+        talent: { include: { mediaAssets: true } },
+      },
+    });
+  }
+
+  /**
+   * Producer-side: applications across every role of a single project,
+   * filtered by status (folder). Status filter is `in` so a single folder
+   * can map to multiple statuses ("No" = REJECTED + WITHDRAWN).
+   */
+  listForProducer(filter: ListForProducerFilter): Promise<ApplicationWithEmbeds[]> {
+    return this.prisma.application.findMany({
+      where: {
+        role: { projectId: filter.projectId },
+        ...(filter.statuses.length > 0 ? { status: { in: [...filter.statuses] } } : {}),
+      },
+      take: filter.limit + 1,
+      ...(filter.cursorId ? { cursor: { id: filter.cursorId }, skip: 1 } : {}),
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      include: {
+        role: { include: { project: true } },
+        talent: { include: { mediaAssets: true } },
+      },
+    });
+  }
+}

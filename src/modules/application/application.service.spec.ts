@@ -1,0 +1,479 @@
+import type {
+  Application,
+  Project,
+  Role,
+  TalentProfile,
+} from '@prisma/client';
+
+import { ForbiddenError, NotFoundError } from '../../common/errors/app-error';
+import {
+  ApplicationExistsError,
+  ApplicationNotAllowedError,
+} from '../../common/errors/domain-errors';
+import type { ProducerRepository } from '../producer/producer.repository';
+import type { TalentRepository } from '../talent/talent.repository';
+
+import { ApplicationService } from './application.service';
+import type { ApplicationWithEmbeds } from './application.mapper';
+import type { ApplicationRepository } from './application.repository';
+
+// =============================================================================
+// ApplicationService — covers the full state machine + invariants:
+//   apply()              ownership / open-role / unique-pair / media
+//   listForTalent()      cursor pagination + ownership
+//   withdraw()           transition source check
+//   listForProducer()    folder→statuses mapping + ownership leak guard
+//   getOneForProducer()  ownership 404
+//   shortlist() / reject()  source-status guards
+// =============================================================================
+
+function makeAppRepo() {
+  return {
+    findById: jest.fn(),
+    findByRoleAndTalent: jest.fn(),
+    findRoleForApply: jest.fn(),
+    create: jest.fn(),
+    update: jest.fn(),
+    listForTalent: jest.fn(),
+    listForProducer: jest.fn(),
+  };
+}
+
+function makeTalentRepo(profile: Partial<TalentProfile> | null = null) {
+  return {
+    findByUserId: jest
+      .fn()
+      .mockResolvedValue(
+        profile === null
+          ? null
+          : {
+              id: 't1',
+              userId: 'u-talent',
+              displayName: 'Test Talent',
+              visibility: 'PUBLIC',
+              mediaAssets: [],
+              ...profile,
+            },
+      ),
+    findById: jest.fn(),
+    create: jest.fn(),
+    update: jest.fn(),
+    search: jest.fn(),
+  };
+}
+
+function makeProducerRepo(
+  profile: { id: string; userId: string } | null = { id: 'p1', userId: 'u-prod' },
+) {
+  return {
+    findByUserId: jest.fn().mockResolvedValue(profile),
+    findById: jest.fn(),
+    create: jest.fn(),
+    update: jest.fn(),
+  };
+}
+
+function makeRow(overrides: Partial<Application> = {}): Application {
+  return {
+    id: 'a1',
+    roleId: 'r1',
+    talentId: 't1',
+    note: null,
+    selectedMediaIds: [],
+    status: 'SUBMITTED',
+    createdAt: new Date('2026-05-01T00:00:00Z'),
+    updatedAt: new Date('2026-05-01T00:00:00Z'),
+    ...overrides,
+  } as Application;
+}
+
+function makeEmbed(
+  overrides: Partial<Application> = {},
+  projectStatus = 'PUBLISHED',
+  ownerId = 'p1',
+): ApplicationWithEmbeds {
+  const row = makeRow(overrides);
+  return {
+    ...row,
+    role: {
+      id: row.roleId,
+      projectId: 'pr1',
+      title: 'Lead role',
+      headcount: 1,
+      gender: null,
+      ageMin: null,
+      ageMax: null,
+      category: 'ACTOR',
+      requiredSkills: [],
+      dialects: [],
+      payStatus: 'PAID',
+      payAmountEgp: 50000,
+      description: 'Role description',
+      closedAt: null,
+      createdAt: new Date(),
+      project: {
+        id: 'pr1',
+        producerId: ownerId,
+        title: 'Project',
+        type: 'FILM',
+        description: 'desc',
+        shootStart: null,
+        shootEnd: null,
+        city: 'Cairo',
+        governorate: 'Cairo',
+        status: projectStatus,
+        moderatedAt: null,
+        moderatedBy: null,
+        rejectionReason: null,
+        rolesFrozen: false,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        deletedAt: null,
+      } as unknown as Project,
+    } as unknown as Role & { project: Project },
+    talent: {
+      id: row.talentId,
+      userId: 'u-talent',
+      displayName: 'Test Talent',
+      bio: null,
+      categories: ['ACTOR'],
+      gender: 'FEMALE',
+      dob: new Date('1995-06-15'),
+      city: 'Cairo',
+      governorate: 'Cairo',
+      heightCm: null,
+      languages: [],
+      dialects: [],
+      skills: [],
+      openToTravel: false,
+      mediaAssets: [],
+      completeness: 0,
+      lastActiveAt: new Date(),
+      visibility: 'PUBLIC',
+      hideAge: false,
+      locationPrecision: 'CITY',
+      blockedProducers: [],
+      isMinor: false,
+      guardianName: null,
+      guardianPhone: null,
+      guardianConsentUrl: null,
+      guardianConsentStatus: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      deletedAt: null,
+    } as unknown as TalentProfile & { mediaAssets: [] },
+  };
+}
+
+function makeService(opts: {
+  talent?: Partial<TalentProfile> | null;
+  producer?: { id: string; userId: string } | null;
+} = {}) {
+  const repo = makeAppRepo();
+  const talents = makeTalentRepo(opts.talent === undefined ? { id: 't1', userId: 'u-talent' } : opts.talent);
+  const producers = makeProducerRepo(opts.producer === undefined ? { id: 'p1', userId: 'u-prod' } : opts.producer);
+  // Sprint 5: ApplicationService now also emits domain events on each
+  // status transition. The spec uses lightweight stand-ins because the
+  // notification side-effects are covered separately in the integration
+  // and notification specs.
+  const events = { emit: jest.fn() };
+  const svc = new ApplicationService(
+    repo as unknown as ApplicationRepository,
+    talents as unknown as TalentRepository,
+    producers as unknown as ProducerRepository,
+    events as unknown as import('@nestjs/event-emitter').EventEmitter2,
+  );
+  return { svc, repo, talents, producers, events };
+}
+
+// =============================================================================
+
+describe('ApplicationService.apply', () => {
+  it('throws ForbiddenError when actor has no talent profile', async () => {
+    const { svc, repo } = makeService({ talent: null });
+    await expect(
+      svc.apply('u-talent', 'r1', { selectedMediaIds: [] }),
+    ).rejects.toBeInstanceOf(ForbiddenError);
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it('throws ApplicationNotAllowedError when talent profile is HIDDEN', async () => {
+    const { svc, repo } = makeService({
+      talent: { id: 't1', userId: 'u-talent', visibility: 'HIDDEN' },
+    });
+    await expect(
+      svc.apply('u-talent', 'r1', { selectedMediaIds: [] }),
+    ).rejects.toBeInstanceOf(ApplicationNotAllowedError);
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it('throws ApplicationExistsError on duplicate (roleId, talentId)', async () => {
+    const { svc, repo } = makeService();
+    repo.findByRoleAndTalent.mockResolvedValue(makeRow());
+    await expect(
+      svc.apply('u-talent', 'r1', { selectedMediaIds: [] }),
+    ).rejects.toBeInstanceOf(ApplicationExistsError);
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it('throws NotFoundError when role does not exist', async () => {
+    const { svc, repo } = makeService();
+    repo.findByRoleAndTalent.mockResolvedValue(null);
+    repo.findRoleForApply.mockResolvedValue(null);
+    await expect(
+      svc.apply('u-talent', 'r1', { selectedMediaIds: [] }),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it('blocks apply when parent project is not PUBLISHED', async () => {
+    const { svc, repo } = makeService();
+    repo.findByRoleAndTalent.mockResolvedValue(null);
+    repo.findRoleForApply.mockResolvedValue({
+      id: 'r1',
+      closedAt: null,
+      project: { status: 'DRAFT' },
+    });
+    await expect(
+      svc.apply('u-talent', 'r1', { selectedMediaIds: [] }),
+    ).rejects.toBeInstanceOf(ApplicationNotAllowedError);
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it('blocks apply when role is closed', async () => {
+    const { svc, repo } = makeService();
+    repo.findByRoleAndTalent.mockResolvedValue(null);
+    repo.findRoleForApply.mockResolvedValue({
+      id: 'r1',
+      closedAt: new Date(),
+      project: { status: 'PUBLISHED' },
+    });
+    await expect(
+      svc.apply('u-talent', 'r1', { selectedMediaIds: [] }),
+    ).rejects.toBeInstanceOf(ApplicationNotAllowedError);
+  });
+
+  it('blocks apply when selected media are not owned by the talent', async () => {
+    const { svc, repo } = makeService({
+      talent: {
+        id: 't1',
+        userId: 'u-talent',
+        visibility: 'PUBLIC',
+        // mediaAssets: deliberately empty so the check fails
+      } as never,
+    });
+    repo.findByRoleAndTalent.mockResolvedValue(null);
+    repo.findRoleForApply.mockResolvedValue({
+      id: 'r1',
+      closedAt: null,
+      project: { status: 'PUBLISHED' },
+    });
+    await expect(
+      svc.apply('u-talent', 'r1', { selectedMediaIds: ['someone-elses-media'] }),
+    ).rejects.toBeInstanceOf(ApplicationNotAllowedError);
+  });
+
+  it('creates the application when all invariants hold', async () => {
+    const { svc, repo, talents } = makeService();
+    talents.findByUserId.mockResolvedValue({
+      id: 't1',
+      userId: 'u-talent',
+      visibility: 'PUBLIC',
+      mediaAssets: [{ id: 'm1', deletedAt: null }],
+    });
+    repo.findByRoleAndTalent.mockResolvedValue(null);
+    repo.findRoleForApply.mockResolvedValue({
+      id: 'r1',
+      closedAt: null,
+      project: { status: 'PUBLISHED' },
+    });
+    repo.create.mockResolvedValue(makeEmbed({ note: 'I am perfect for this' }));
+
+    const view = await svc.apply('u-talent', 'r1', {
+      note: 'I am perfect for this',
+      selectedMediaIds: ['m1'],
+    });
+
+    expect(repo.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        role: { connect: { id: 'r1' } },
+        talent: { connect: { id: 't1' } },
+        note: 'I am perfect for this',
+        selectedMediaIds: ['m1'],
+      }),
+    );
+    expect(view.status).toBe('SUBMITTED');
+    expect(view.note).toBe('I am perfect for this');
+  });
+});
+
+describe('ApplicationService.withdraw', () => {
+  it('flips SUBMITTED → WITHDRAWN for the owning talent', async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(makeEmbed({ status: 'SUBMITTED' }));
+    repo.update.mockImplementation(async (_id, data) =>
+      makeEmbed({ status: data.status as Application['status'] }),
+    );
+
+    const view = await svc.withdraw('u-talent', 'a1');
+
+    expect(repo.update).toHaveBeenCalledWith('a1', { status: 'WITHDRAWN' });
+    expect(view.status).toBe('WITHDRAWN');
+  });
+
+  it('blocks withdraw of a BOOKED application (must use booking flow)', async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(makeEmbed({ status: 'BOOKED' }));
+    await expect(svc.withdraw('u-talent', 'a1')).rejects.toBeInstanceOf(
+      ApplicationNotAllowedError,
+    );
+  });
+
+  it('throws NotFoundError when the application belongs to a different talent', async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(makeEmbed({ talentId: 't-other' }));
+    await expect(svc.withdraw('u-talent', 'a1')).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+  });
+});
+
+describe('ApplicationService.shortlist', () => {
+  it('flips SUBMITTED → SHORTLISTED for the owning producer', async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(makeEmbed({ status: 'SUBMITTED' }));
+    repo.update.mockImplementation(async (_id, data) =>
+      makeEmbed({ status: data.status as Application['status'] }),
+    );
+
+    const view = await svc.shortlist('u-prod', 'a1');
+
+    expect(repo.update).toHaveBeenCalledWith('a1', { status: 'SHORTLISTED' });
+    expect(view.status).toBe('SHORTLISTED');
+  });
+
+  it('blocks shortlist when status is not SUBMITTED', async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(makeEmbed({ status: 'SHORTLISTED' }));
+    await expect(svc.shortlist('u-prod', 'a1')).rejects.toBeInstanceOf(
+      ApplicationNotAllowedError,
+    );
+  });
+
+  it('throws NotFoundError when the producer does not own the project', async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(makeEmbed({}, 'PUBLISHED', 'p-other'));
+    await expect(svc.shortlist('u-prod', 'a1')).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+  });
+});
+
+describe('ApplicationService.reject', () => {
+  it.each(['SUBMITTED', 'SHORTLISTED'] as const)(
+    'flips %s → REJECTED',
+    async (status) => {
+      const { svc, repo } = makeService();
+      repo.findById.mockResolvedValue(makeEmbed({ status }));
+      repo.update.mockImplementation(async (_id, data) =>
+        makeEmbed({ status: data.status as Application['status'] }),
+      );
+
+      const view = await svc.reject('u-prod', 'a1');
+
+      expect(view.status).toBe('REJECTED');
+    },
+  );
+
+  it('blocks reject when status is BOOKED', async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(makeEmbed({ status: 'BOOKED' }));
+    await expect(svc.reject('u-prod', 'a1')).rejects.toBeInstanceOf(
+      ApplicationNotAllowedError,
+    );
+  });
+
+  it('blocks reject when status is WITHDRAWN', async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(makeEmbed({ status: 'WITHDRAWN' }));
+    await expect(svc.reject('u-prod', 'a1')).rejects.toBeInstanceOf(
+      ApplicationNotAllowedError,
+    );
+  });
+});
+
+describe('ApplicationService.listForTalent', () => {
+  it('returns paginated own applications with role embed', async () => {
+    const { svc, repo } = makeService();
+    repo.listForTalent.mockResolvedValue([makeEmbed(), makeEmbed({ id: 'a2' })]);
+
+    const result = await svc.listForTalent('u-talent', undefined, 20);
+
+    expect(repo.listForTalent).toHaveBeenCalledWith('t1', undefined, 20);
+    expect(result.items).toHaveLength(2);
+    expect(result.items[0].role).not.toBeNull();
+    expect(result.nextCursor).toBeNull();
+  });
+
+  it('emits nextCursor when repo returns limit + 1 rows', async () => {
+    const { svc, repo } = makeService();
+    const rows = Array.from({ length: 21 }, (_, i) => makeEmbed({ id: `a${i + 1}` }));
+    repo.listForTalent.mockResolvedValue(rows);
+
+    const result = await svc.listForTalent('u-talent', undefined, 20);
+
+    expect(result.items).toHaveLength(20);
+    expect(result.nextCursor).not.toBeNull();
+  });
+});
+
+describe('ApplicationService.listForProducer', () => {
+  it('maps folder=to_review → status filter SUBMITTED only', async () => {
+    const { svc, repo } = makeService();
+    repo.listForProducer.mockResolvedValue([]);
+
+    await svc.listForProducer('u-prod', 'pr1', { folder: 'to_review', limit: 20 });
+
+    expect(repo.listForProducer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        projectId: 'pr1',
+        statuses: ['SUBMITTED'],
+        limit: 20,
+      }),
+    );
+  });
+
+  it('maps folder=no → REJECTED + WITHDRAWN', async () => {
+    const { svc, repo } = makeService();
+    repo.listForProducer.mockResolvedValue([]);
+
+    await svc.listForProducer('u-prod', 'pr1', { folder: 'no', limit: 20 });
+
+    expect(repo.listForProducer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        statuses: ['REJECTED', 'WITHDRAWN'],
+      }),
+    );
+  });
+
+  it('maps no folder → empty status list (= no filter)', async () => {
+    const { svc, repo } = makeService();
+    repo.listForProducer.mockResolvedValue([]);
+
+    await svc.listForProducer('u-prod', 'pr1', { limit: 20 });
+
+    expect(repo.listForProducer).toHaveBeenCalledWith(
+      expect.objectContaining({ statuses: [] }),
+    );
+  });
+
+  it('throws NotFoundError when any returned row belongs to a different producer', async () => {
+    const { svc, repo } = makeService();
+    repo.listForProducer.mockResolvedValue([
+      makeEmbed({}, 'PUBLISHED', 'p-other'),
+    ]);
+    await expect(
+      svc.listForProducer('u-prod', 'pr1', { limit: 20 }),
+    ).rejects.toBeInstanceOf(NotFoundError);
+  });
+});

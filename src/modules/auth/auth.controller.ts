@@ -38,7 +38,11 @@ export class AuthController {
   @Public()
   @Post('otp/request')
   @HttpCode(HttpStatus.NO_CONTENT)
-  @Throttle({ default: { limit: 5, ttl: 3600_000 } })
+  // Dev: 60/hour to keep iteration fast. Prod: bring back to 5/hour as
+  // a baseline anti-abuse guard (the per-phone OTP_MAX_PER_HOUR=5 in
+  // OtpService still throttles abuse against a single number even at
+  // higher route-level limits).
+  @Throttle({ default: { limit: 60, ttl: 3600_000 } })
   @UsePipes(new ZodValidationPipe(OtpRequestInputSchema))
   async requestOtp(@Body() body: OtpRequestInput): Promise<void> {
     await this.auth.requestOtp(body);
@@ -47,7 +51,7 @@ export class AuthController {
   @Public()
   @Post('otp/verify')
   @HttpCode(HttpStatus.OK)
-  @Throttle({ default: { limit: 10, ttl: 3600_000 } })
+  @Throttle({ default: { limit: 60, ttl: 3600_000 } })
   @UsePipes(new ZodValidationPipe(OtpVerifyInputSchema))
   async verifyOtp(
     @Body() body: OtpVerifyInput,

@@ -1,0 +1,55 @@
+import { Controller, Get, Param, Query } from '@nestjs/common';
+
+import {
+  DiscoverRolesQuery as DiscoverRolesQuerySchema,
+  type DiscoverRoleView,
+  type DiscoverRolesQuery,
+  type DiscoverRolesResult,
+} from '@shared';
+
+import { CurrentUser, type AuthUser } from '../../common/decorators/current-user.decorator';
+import { RoleScope } from '../../common/decorators/role-scope.decorator';
+import { Roles } from '../../common/decorators/roles.decorator';
+import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
+
+import { DiscoveryService } from './discovery.service';
+
+// =============================================================================
+// DiscoveryController — talent-facing role discovery (Sprint 5).
+// -----------------------------------------------------------------------------
+// `GET /v1/discover/roles` — paginated feed of open roles. Talent-only: we
+// require an authenticated talent so the feed can be personalized in the
+// future (skill match, dialect rank, blocked-producers exclusion). For
+// Sprint 5 lite, the only personalization is the @Roles('TALENT') gate
+// itself — every signed-in talent sees the same chronological list.
+// =============================================================================
+@RoleScope('TALENT')
+@Controller({ path: 'discover', version: '1' })
+@Roles('TALENT')
+export class DiscoveryController {
+  constructor(private readonly discovery: DiscoveryService) {}
+
+  @Get('roles')
+  async listOpenRoles(
+    @CurrentUser() user: AuthUser,
+    @Query(new ZodValidationPipe(DiscoverRolesQuerySchema))
+    query: DiscoverRolesQuery,
+  ): Promise<DiscoverRolesResult> {
+    return this.discovery.listOpenRoles(user.userId, query);
+  }
+
+  /**
+   * Single-role read for the talent role detail screen. Returns the same
+   * shape as a list row + the full description body (which is already
+   * carried by DiscoverRoleView), plus the actor's `myApplicationStatus`
+   * so the UI can branch on "you applied" without a 2nd round-trip.
+   * 404 if the role isn't currently open.
+   */
+  @Get('roles/:id')
+  async getOpenRole(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+  ): Promise<DiscoverRoleView> {
+    return this.discovery.getOpenRole(user.userId, id);
+  }
+}

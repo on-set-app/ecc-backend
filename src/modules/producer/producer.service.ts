@@ -3,6 +3,7 @@ import type { ProducerProfile } from '@prisma/client';
 
 import type {
   CreateProducerProfileInput,
+  ProducerPublicProfile,
   ProducerPublicView,
   UpdateProducerProfileInput,
 } from '@shared';
@@ -12,6 +13,14 @@ import { ProducerProfileExistsError } from '../../common/errors/domain-errors';
 
 import { toProducerPublicView } from './producer.mapper';
 import { ProducerRepository } from './producer.repository';
+
+// Base shape for the public profile screen — bare view enriched with the
+// fields that aren't on ProducerPublicView (city, memberSince). The
+// productions[] + productionsTotal are added by the public controller.
+export type ProducerPublicProfileBase = Omit<
+  ProducerPublicProfile,
+  'productions' | 'productionsTotal'
+>;
 
 @Injectable()
 export class ProducerService {
@@ -60,5 +69,26 @@ export class ProducerService {
     const profile = await this.repo.findById(id);
     if (!profile) throw new NotFoundError('Producer profile not found');
     return toProducerPublicView(profile);
+  }
+
+  /**
+   * Rich public profile (Phase 1 of the Credits/Productions refactor).
+   * Returns the bare ProducerPublicView enriched with the fields the public
+   * profile screen needs: casting city + member-since timestamp. The
+   * productions[] panel is composed by the public controller from
+   * CreditsService — kept out of this layer so producer/credits stay
+   * decoupled and the bare view path doesn't pay for a production query.
+   */
+  async getPublicProfile(id: string): Promise<ProducerPublicProfileBase> {
+    const profile = await this.repo.findById(id);
+    // Soft-deleted producers should 404 on their own public profile page —
+    // unlike the talent-credits side, where a deleted producer's name is
+    // still allowed to appear as part of the talent's work history.
+    if (!profile || profile.deletedAt) throw new NotFoundError('Producer profile not found');
+    return {
+      ...toProducerPublicView(profile),
+      city: profile.city,
+      memberSince: profile.createdAt.toISOString(),
+    };
   }
 }

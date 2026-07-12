@@ -1,0 +1,264 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { OnEvent } from '@nestjs/event-emitter';
+
+import type {
+  ApplicationStatusChangedPayload,
+  BookingEventPayload,
+  MessageCreatedPayload,
+  NotificationType,
+} from '@shared';
+import {
+  Events,
+  NotificationSubjectTypes,
+  NotificationTypes,
+} from '@shared';
+
+import { PrismaService } from '../../infra/prisma/prisma.service';
+import { PushService } from '../push/push.service';
+
+import { NotificationService } from './notification.service';
+import {
+  coerceLocale,
+  renderNotification,
+  type RenderTokens,
+} from './notification.templates';
+
+// =============================================================================
+// NotificationListener — single subscriber for every domain event that
+// surfaces in the notification feed.
+// -----------------------------------------------------------------------------
+// All handlers share the same shape:
+//   1. Resolve recipient locale via PrismaService (cheap lookup on User)
+//   2. Render title/body from notification.templates using the locale
+//   3. Persist via NotificationService.record
+//
+// Errors inside a handler MUST NOT propagate — domain transactions have
+// already committed by the time the event fires. We log + swallow so a
+// bad render template can't break the original write.
+//
+// Push delivery (Expo) lands in Sprint 6 as an additional handler hooking
+// the same events. For now this listener is the only consumer.
+// =============================================================================
+
+@Injectable()
+export class NotificationListener {
+  private readonly logger = new Logger(NotificationListener.name);
+
+  constructor(
+    private readonly notifications: NotificationService,
+    private readonly prisma: PrismaService,
+    private readonly push: PushService,
+  ) {}
+
+  // ---------------------------------------------------------------------------
+  // Application events
+  // ---------------------------------------------------------------------------
+
+  @OnEvent(Events.ApplicationShortlisted)
+  async onShortlisted(payload: ApplicationStatusChangedPayload): Promise<void> {
+    await this.materializeApplication(
+      NotificationTypes.ApplicationShortlisted,
+      payload,
+    );
+  }
+
+  @OnEvent(Events.ApplicationRejected)
+  async onApplicationRejected(
+    payload: ApplicationStatusChangedPayload,
+  ): Promise<void> {
+    await this.materializeApplication(
+      NotificationTypes.ApplicationRejected,
+      payload,
+    );
+  }
+
+  @OnEvent(Events.ApplicationWithdrawn)
+  async onApplicationWithdrawn(
+    payload: ApplicationStatusChangedPayload,
+  ): Promise<void> {
+    await this.materializeApplication(
+      NotificationTypes.ApplicationWithdrawn,
+      payload,
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Booking events
+  // ---------------------------------------------------------------------------
+
+  @OnEvent(Events.BookingIssued)
+  async onBookingIssued(payload: BookingEventPayload): Promise<void> {
+    await this.materializeBooking(NotificationTypes.BookingIssued, payload);
+  }
+
+  @OnEvent(Events.BookingAccepted)
+  async onBookingAccepted(payload: BookingEventPayload): Promise<void> {
+    await this.materializeBooking(NotificationTypes.BookingAccepted, payload);
+  }
+
+  @OnEvent(Events.BookingDeclined)
+  async onBookingDeclined(payload: BookingEventPayload): Promise<void> {
+    await this.materializeBooking(NotificationTypes.BookingDeclined, payload);
+  }
+
+  @OnEvent(Events.BookingCancelled)
+  async onBookingCancelled(payload: BookingEventPayload): Promise<void> {
+    await this.materializeBooking(NotificationTypes.BookingCancelled, payload);
+  }
+
+  @OnEvent(Events.BookingCompleted)
+  async onBookingCompleted(payload: BookingEventPayload): Promise<void> {
+    await this.materializeBooking(NotificationTypes.BookingCompleted, payload);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Messaging events (Sprint 6)
+  // ---------------------------------------------------------------------------
+
+  @OnEvent(Events.MessageCreated)
+  async onMessageCreated(payload: MessageCreatedPayload): Promise<void> {
+    // We treat the {talent} token as a generic "sender" — the existing
+    // template uses {talent} for both directions because the recipient
+    // already knows which thread/role they're looking at, and the
+    // sender's display name (talent or producer) is the meaningful
+    // signal in the row.
+    await this.materialize({
+      type: NotificationTypes.MessageReceived,
+      recipientUserId: payload.recipientUserId,
+      tokens: {
+        talent: payload.senderDisplayName,
+        role: payload.roleTitle,
+        project: payload.projectTitle,
+      },
+      subjectType: NotificationSubjectTypes.Thread,
+      subjectId: payload.threadId,
+      actionRoute: `/threads/${payload.threadId}`,
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Materialization helpers
+  // ---------------------------------------------------------------------------
+
+  private async materializeApplication(
+    type: NotificationType,
+    payload: ApplicationStatusChangedPayload,
+  ): Promise<void> {
+    const tokens: RenderTokens = {
+      role: payload.roleTitle,
+      project: payload.projectTitle,
+      producer: payload.producerCompanyName,
+    };
+    await this.materialize({
+      type,
+      recipientUserId: payload.recipientUserId,
+      tokens,
+      subjectType: NotificationSubjectTypes.Application,
+      subjectId: payload.applicationId,
+      actionRoute: this.applicationActionRoute(type, payload.applicationId),
+    });
+  }
+
+  private async materializeBooking(
+    type: NotificationType,
+    payload: BookingEventPayload,
+  ): Promise<void> {
+    const tokens: RenderTokens = {
+      role: payload.roleTitle,
+      project: payload.projectTitle,
+      producer: payload.producerCompanyName,
+      talent: payload.talentDisplayName,
+      reason: payload.reason,
+    };
+    await this.materialize({
+      type,
+      recipientUserId: payload.recipientUserId,
+      tokens,
+      subjectType: NotificationSubjectTypes.Booking,
+      subjectId: payload.bookingId,
+      actionRoute: this.bookingActionRoute(type, payload),
+    });
+  }
+
+  private async materialize(args: {
+    type: NotificationType;
+    recipientUserId: string;
+    tokens: RenderTokens;
+    subjectType: 'application' | 'booking' | 'thread' | 'review';
+    subjectId: string;
+    actionRoute: string | null;
+  }): Promise<void> {
+    try {
+      const locale = await this.lookupLocale(args.recipientUserId);
+      const rendered = renderNotification(args.type, locale, args.tokens);
+      await this.notifications.record({
+        userId: args.recipientUserId,
+        type: args.type,
+        title: rendered.title,
+        body: rendered.body,
+        subjectType: args.subjectType,
+        subjectId: args.subjectId,
+        actionRoute: args.actionRoute,
+      });
+      // Sprint 7: fan out to every live device of the recipient. The
+      // bell row above is the source of truth — push delivery is a
+      // best-effort layer on top, errors are caught + logged inside
+      // PushService and never propagate to break this materialize().
+      await this.push.fanOut({
+        recipientUserId: args.recipientUserId,
+        title: rendered.title,
+        body: rendered.body,
+        actionRoute: args.actionRoute,
+        subjectType: args.subjectType,
+        subjectId: args.subjectId,
+      });
+    } catch (err) {
+      // Swallow to keep notification failures from masquerading as the
+      // original domain operation failing. Surface in logs for ops review.
+      this.logger.error(
+        `Failed to materialize ${args.type} notification for user ${args.recipientUserId}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+  }
+
+  private async lookupLocale(userId: string): Promise<'en' | 'ar'> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { locale: true },
+    });
+    return coerceLocale(user?.locale);
+  }
+
+  // Deep-link routes are mobile route paths. They keep the listener
+  // mobile-aware in one place — moving a route only requires a touch
+  // here, not in every emitter.
+  private applicationActionRoute(
+    type: NotificationType,
+    applicationId: string,
+  ): string {
+    // Talent's withdrawn → producer's perspective → projects/.../applications
+    // Producer-facing (no specific path back to a single application yet)
+    if (type === NotificationTypes.ApplicationWithdrawn) {
+      return `/applications/${applicationId}`;
+    }
+    // Talent perspective → "my applications" tab
+    return '/(tabs)/applications';
+  }
+
+  private bookingActionRoute(
+    type: NotificationType,
+    payload: BookingEventPayload,
+  ): string {
+    if (
+      type === NotificationTypes.BookingAccepted ||
+      type === NotificationTypes.BookingDeclined
+    ) {
+      // Producer side — drill into application detail to see the booking
+      return `/applications/${payload.applicationId}`;
+    }
+    // Talent side — drill into the booking
+    return `/bookings/${payload.bookingId}`;
+  }
+}

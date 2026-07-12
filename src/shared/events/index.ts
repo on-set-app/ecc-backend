@@ -1,3 +1,14 @@
+// =============================================================================
+// Domain events.
+// -----------------------------------------------------------------------------
+// All event names are namespaced (`<aggregate>.<event>`) so the in-process
+// EventEmitter can route by wildcard if needed. Adding a new event:
+//   1. add the constant here
+//   2. define a payload interface in this file
+//   3. emit via EventEmitter2 with the constant, never a raw string
+//   4. wire any subscribers (see modules/notification/notification.listener)
+// =============================================================================
+
 export const Events = {
   UserCreated: 'user.created',
   UserDeleted: 'user.deleted',
@@ -6,9 +17,18 @@ export const Events = {
   ProjectApproved: 'project.approved',
   ProjectRejected: 'project.rejected',
   ApplicationSubmitted: 'application.submitted',
+  ApplicationShortlisted: 'application.shortlisted',
+  ApplicationRejected: 'application.rejected',
+  ApplicationWithdrawn: 'application.withdrawn',
   ApplicationStatusChanged: 'application.status_changed',
   BookingIssued: 'booking.issued',
   BookingAccepted: 'booking.accepted',
+  BookingDeclined: 'booking.declined',
+  BookingCancelled: 'booking.cancelled',
+  BookingCompleted: 'booking.completed',
+  // Sprint 6: messaging — fired when a USER message lands. The notification
+  // listener wakes the recipient's bell badge; the messaging UI itself
+  // does not depend on this (it polls the thread directly while open).
   MessageCreated: 'message.created',
   MessageFlagged: 'message.flagged',
   VerificationApproved: 'verification.approved',
@@ -29,10 +49,74 @@ export interface ApplicationSubmittedPayload {
   producerId: string;
 }
 
+// Sprint 5: emitted whenever ApplicationService transitions an application
+// past SUBMITTED. The notification listener consumes this to write a row
+// into the talent's notification feed (or producer's, for withdrawn).
+//
+// Sprint 6: extended with talentUserId + producerUserId so the messaging
+// listener can auto-create a Thread on `application.shortlisted` without
+// re-querying the user join. recipientUserId stays for the notification
+// listener that doesn't care which side is which.
+export interface ApplicationStatusChangedPayload {
+  applicationId: string;
+  roleId: string;
+  talentId: string;
+  producerId: string;
+  // User-id pair for both participants — needed by the messaging listener
+  // for thread creation. The notification listener still uses
+  // recipientUserId for its single-target write.
+  talentUserId: string;
+  producerUserId: string;
+  // Recipient resolution: who should be notified. The producer is notified
+  // when the talent withdraws; the talent is notified for shortlist/reject.
+  // The listener could derive this from the event name, but passing it
+  // explicitly keeps the listener pure and testable.
+  recipientUserId: string;
+  // Snapshot of useful context for the notification body — saves a join
+  // when rendering the title/body string.
+  roleTitle: string;
+  projectTitle: string;
+  producerCompanyName: string;
+  talentDisplayName: string;
+}
+
+// Sprint 5: shared booking event payload. Every booking transition emits
+// the same shape so the listener can branch on event name only.
+export interface BookingEventPayload {
+  bookingId: string;
+  applicationId: string;
+  roleId: string;
+  talentId: string;
+  producerId: string;
+  recipientUserId: string;
+  // Context for notification body
+  roleTitle: string;
+  projectTitle: string;
+  producerCompanyName: string;
+  talentDisplayName: string;
+  // Optional human-readable reason — used in body text for declined / cancelled
+  reason?: string;
+}
+
+// Sprint 6: emitted whenever a USER message lands. The notification listener
+// fans out a "new message" bell row to the recipient. SYSTEM messages do
+// not emit this — they're already triggered by the upstream booking event
+// and don't deserve a duplicate notification.
 export interface MessageCreatedPayload {
   messageId: string;
   threadId: string;
+  applicationId: string;
+  // Sender + recipient — both required for USER messages. The recipient
+  // is the OTHER side of the thread (talent if producer sent, vice
+  // versa). The notification listener uses recipientUserId.
   fromId: string;
-  toId: string;
+  recipientUserId: string;
+  // Excerpt for notification body (first 60 chars, ellipsized).
+  bodyPreview: string;
   flagged: boolean;
+  // Context for notification rendering
+  senderDisplayName: string;
+  roleTitle: string;
+  projectTitle: string;
 }
+

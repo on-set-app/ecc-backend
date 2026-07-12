@@ -38,6 +38,9 @@ function baseProfile(overrides: Partial<ProducerProfile> = {}): ProducerProfile 
     createdAt: now,
     updatedAt: now,
     deletedAt: null,
+    // Sprint 8: rating cache columns
+    ratingAvg: null,
+    ratingCount: 0,
     ...overrides,
   };
 }
@@ -105,5 +108,39 @@ describe('ProducerService', () => {
       website: 'https://a.test',
     });
     expect(view).not.toHaveProperty('city');
+  });
+
+  describe('getPublicProfile (Credits/Productions refactor)', () => {
+    it('returns rich profile with city + memberSince', async () => {
+      const repo = makeRepo();
+      const created = new Date('2024-06-01T00:00:00Z');
+      repo.findById.mockResolvedValue(baseProfile({ createdAt: created }));
+      const svc = new ProducerService(repo as unknown as ProducerRepository);
+
+      const profile = await svc.getPublicProfile('p1');
+
+      expect(profile).toMatchObject({
+        id: 'p1',
+        companyName: 'Acme',
+        city: 'Cairo',
+        memberSince: created.toISOString(),
+      });
+    });
+
+    it('throws NotFound for a non-existent producer', async () => {
+      const repo = makeRepo();
+      repo.findById.mockResolvedValue(null);
+      const svc = new ProducerService(repo as unknown as ProducerRepository);
+      await expect(svc.getPublicProfile('p1')).rejects.toBeInstanceOf(NotFoundError);
+    });
+
+    it('throws NotFound for a soft-deleted producer (do not surface deleted profiles)', async () => {
+      const repo = makeRepo();
+      repo.findById.mockResolvedValue(
+        baseProfile({ deletedAt: new Date('2026-01-01T00:00:00Z') }),
+      );
+      const svc = new ProducerService(repo as unknown as ProducerRepository);
+      await expect(svc.getPublicProfile('p1')).rejects.toBeInstanceOf(NotFoundError);
+    });
   });
 });

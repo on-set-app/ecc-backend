@@ -4,6 +4,8 @@ import type { TalentProfile } from '@prisma/client';
 import type {
   CreateTalentProfileInput,
   TalentPublicView,
+  TalentSearchQuery,
+  TalentSearchResult,
   UpdateTalentPrivacyInput,
   UpdateTalentProfileInput,
 } from '@shared';
@@ -12,16 +14,31 @@ import {
   ForbiddenError,
   NotFoundError,
 } from '../../common/errors/app-error';
-import { TalentProfileExistsError } from '../../common/errors/domain-errors';
+import {
+  ProducerNotApprovedForSearchError,
+  ProducerProfileRequiredError,
+  TalentProfileExistsError,
+} from '../../common/errors/domain-errors';
+import { decodeCursor, encodeCursor } from '../../common/pagination/cursor';
+import { ProducerRepository } from '../producer/producer.repository';
 
 import { computeCompleteness } from './helpers/completeness';
 import { isMinor } from './helpers/age';
-import { toTalentPublicView, type TalentWithMedia } from './talent.mapper';
+import {
+  toTalentPublicView,
+  toTalentSearchRow,
+  type TalentWithMedia,
+} from './talent.mapper';
 import { TalentRepository } from './talent.repository';
 
 @Injectable()
 export class TalentService {
-  constructor(private readonly repo: TalentRepository) {}
+  constructor(
+    private readonly repo: TalentRepository,
+    // Producer repo is needed for the canSearchTalent gate on search().
+    // Cross-module dependency mirrors ProjectService → ProducerRepository.
+    private readonly producers: ProducerRepository,
+  ) {}
 
   async createForUser(userId: string, input: CreateTalentProfileInput): Promise<TalentProfile> {
     const existing = await this.repo.findByUserId(userId);
@@ -181,5 +198,61 @@ export class TalentService {
     }
 
     return toTalentPublicView(talent);
+  }
+
+  /**
+   * Producer-side talent search (Sprint 3). Gated by `canSearchTalent` —
+   * only producers with at least one PUBLISHED project can browse the
+   * talent directory. The flag is flipped atomically when ProjectService
+   * approves the producer's first project.
+   *
+   * Returns a cursor-paginated list of public views. The repo returns
+   * `limit + 1` rows so we can compute `nextCursor` without a count query;
+   * if fewer than `limit + 1` rows came back, we're at the end.
+   */
+  async search(userId: string, query: TalentSearchQuery): Promise<TalentSearchResult> {
+    const producer = await this.producers.findByUserId(userId);
+    if (!producer) {
+      throw new ProducerProfileRequiredError('Producer profile required to search talent');
+    }
+    if (!producer.canSearchTalent) {
+      throw new ProducerNotApprovedForSearchError(
+        'Publish your first project to unlock talent search',
+      );
+    }
+    const cursorPayload = decodeCursor(query.cursor);
+    // Age → dob bounds (year resolution is fine here; off-by-a-day on the
+    // boundary is an accepted UX trade for not introducing a clock-skew
+    // surface). dobMin = oldest allowed dob (= now - ageMax years), dobMax
+    // = youngest allowed dob (= now - ageMin years).
+    const now = new Date();
+    const dobMin =
+      query.ageMax !== undefined
+        ? new Date(now.getFullYear() - query.ageMax - 1, now.getMonth(), now.getDate())
+        : undefined;
+    const dobMax =
+      query.ageMin !== undefined
+        ? new Date(now.getFullYear() - query.ageMin, now.getMonth(), now.getDate())
+        : undefined;
+    const rows = await this.repo.search({
+      category: query.category,
+      gender: query.gender,
+      governorate: query.governorate,
+      dobMin,
+      dobMax,
+      openToTravel: query.openToTravel,
+      cursorId: cursorPayload?.id,
+      limit: query.limit,
+      requestingProducerId: producer.id,
+    });
+    const hasMore = rows.length > query.limit;
+    const items = (hasMore ? rows.slice(0, query.limit) : rows) as TalentWithMedia[];
+    const nextCursor = hasMore && items.length > 0
+      ? encodeCursor({ id: items[items.length - 1].id })
+      : null;
+    return {
+      items: items.map((t) => toTalentSearchRow(t)),
+      nextCursor,
+    };
   }
 }

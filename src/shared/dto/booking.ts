@@ -1,0 +1,173 @@
+import { z } from 'zod';
+
+import {
+  BookingStatusValues,
+  PayStatusValues,
+} from '../enums';
+
+// =============================================================================
+// Booking — Sprint 5 aggregate.
+// -----------------------------------------------------------------------------
+// State machine:
+//   ISSUED ─► ACCEPTED ─► COMPLETED
+//   ISSUED ─► DECLINED
+//   ISSUED|ACCEPTED ─► CANCELLED
+//
+// Pay snapshot (`agreedPayStatus`, `agreedPayAmountEgp`) is frozen at issue
+// time so role edits don't drift the contract. The talent has explicit
+// agency: producer ISSUEs an offer, talent ACCEPTs or DECLINES.
+//
+// No payment processing on this aggregate — money flows off-platform.
+// =============================================================================
+
+// ---------------------------------------------------------------------------
+// Write inputs
+// ---------------------------------------------------------------------------
+
+/**
+ * `POST /v1/applications/:id/book` — producer issues a booking offer for a
+ * shortlisted application. Pay terms snapshot from the role; producer can
+ * append an optional note (e.g. shoot date confirmation).
+ */
+export const IssueBookingInput = z.object({
+  note: z.string().trim().max(1000).optional(),
+});
+export type IssueBookingInput = z.infer<typeof IssueBookingInput>;
+
+/**
+ * `POST /v1/bookings/:id/accept` — talent accepts the booking. No body
+ * payload; the action is the verb. Returned BookingView reflects ACCEPTED.
+ */
+export const AcceptBookingInput = z.object({}).strict();
+export type AcceptBookingInput = z.infer<typeof AcceptBookingInput>;
+
+/**
+ * `POST /v1/bookings/:id/decline` — talent declines. Optional reason
+ * surfaces in the producer's notification body so they understand the
+ * decline (schedule conflict, pay too low, etc.).
+ */
+export const DeclineBookingInput = z.object({
+  reason: z.string().trim().max(500).optional(),
+});
+export type DeclineBookingInput = z.infer<typeof DeclineBookingInput>;
+
+/**
+ * `POST /v1/bookings/:id/cancel` — producer cancels (only legal from
+ * ISSUED or ACCEPTED). Reason is surfaced to the talent so they have a
+ * paper trail of why the gig fell through.
+ */
+export const CancelBookingInput = z.object({
+  reason: z.string().trim().max(500).optional(),
+});
+export type CancelBookingInput = z.infer<typeof CancelBookingInput>;
+
+/**
+ * `POST /v1/bookings/:id/complete` — producer marks the gig done after the
+ * shoot. Terminal transition; no further state changes allowed.
+ */
+export const CompleteBookingInput = z.object({}).strict();
+export type CompleteBookingInput = z.infer<typeof CompleteBookingInput>;
+
+// ---------------------------------------------------------------------------
+// Producer-side list query (mirrors ApplicationFolder shape from Sprint 4)
+// ---------------------------------------------------------------------------
+
+export const ListBookingsForProducerQuery = z.object({
+  // active = ISSUED + ACCEPTED, the producer's working set
+  // completed = COMPLETED, the historical archive
+  // cancelled = DECLINED + CANCELLED, the post-mortem bucket
+  folder: z.enum(['active', 'completed', 'cancelled']).optional(),
+  // Scope to a single project when provided — useful when drilling in
+  // from the producer's project detail screen.
+  projectId: z.string().optional(),
+  cursor: z.string().optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+export type ListBookingsForProducerQuery = z.infer<
+  typeof ListBookingsForProducerQuery
+>;
+
+// Talent's "my bookings" sits inline on the applications screen, so it
+// doesn't need a separate route — but for symmetry and future flexibility
+// we expose `GET /v1/bookings/me` with a similar folder filter.
+export const ListBookingsForTalentQuery = z.object({
+  folder: z.enum(['active', 'completed', 'cancelled']).optional(),
+  cursor: z.string().optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+export type ListBookingsForTalentQuery = z.infer<
+  typeof ListBookingsForTalentQuery
+>;
+
+// ---------------------------------------------------------------------------
+// Read views
+// ---------------------------------------------------------------------------
+
+/** Compact role + project + producer context for the booking card. */
+export const BookingRolePreview = z.object({
+  id: z.string(),
+  title: z.string(),
+  projectId: z.string(),
+  projectTitle: z.string(),
+  category: z.string(),
+  city: z.string(),
+  governorate: z.string(),
+  shootStart: z.string().datetime().nullable(),
+  shootEnd: z.string().datetime().nullable(),
+});
+export type BookingRolePreview = z.infer<typeof BookingRolePreview>;
+
+/** Talent preview shown on the producer-side booking row. */
+export const BookingTalentPreview = z.object({
+  id: z.string(),
+  displayName: z.string(),
+  primaryPhotoUrl: z.string().url().nullable(),
+  city: z.string(),
+  governorate: z.string(),
+});
+export type BookingTalentPreview = z.infer<typeof BookingTalentPreview>;
+
+/** Producer preview shown on the talent-side booking row. */
+export const BookingProducerPreview = z.object({
+  id: z.string(),
+  companyName: z.string(),
+  verified: z.boolean(),
+});
+export type BookingProducerPreview = z.infer<typeof BookingProducerPreview>;
+
+export const BookingView = z.object({
+  id: z.string(),
+  applicationId: z.string(),
+  roleId: z.string(),
+  talentId: z.string(),
+  producerId: z.string(),
+  status: z.enum(BookingStatusValues),
+  // Frozen contract terms
+  agreedPayStatus: z.enum(PayStatusValues),
+  agreedPayAmountEgp: z.number().int().nullable(),
+  note: z.string().nullable(),
+  // Reasons surfaced when the booking ends in a non-happy terminal state
+  declineReason: z.string().nullable(),
+  cancellationReason: z.string().nullable(),
+  // Lifecycle timestamps — only the relevant ones are populated based on
+  // status; the rest are null. Mobile uses these to render the timeline.
+  issuedAt: z.string().datetime(),
+  acceptedAt: z.string().datetime().nullable(),
+  declinedAt: z.string().datetime().nullable(),
+  cancelledAt: z.string().datetime().nullable(),
+  completedAt: z.string().datetime().nullable(),
+  // Embedded previews — populated based on the request context. The
+  // bare `POST /book` response embeds role + producer + talent so the
+  // mobile client can render the confirmation sheet without a follow-up
+  // fetch.
+  role: BookingRolePreview.nullable(),
+  talent: BookingTalentPreview.nullable(),
+  producer: BookingProducerPreview.nullable(),
+});
+export type BookingView = z.infer<typeof BookingView>;
+
+export const BookingListResult = z.object({
+  items: z.array(BookingView),
+  nextCursor: z.string().nullable(),
+});
+export type BookingListResult = z.infer<typeof BookingListResult>;

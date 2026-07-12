@@ -13,3 +13,4 @@ coverage/
 .vscode/
 .idea/
 prisma/migrations/dev.db*
+.superpowers/

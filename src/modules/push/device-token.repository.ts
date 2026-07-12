@@ -1,0 +1,77 @@
+import { Injectable } from '@nestjs/common';
+import type {
+  DeviceBuildType,
+  DevicePlatform,
+  DeviceToken,
+} from '@prisma/client';
+
+import { PrismaService } from '../../infra/prisma/prisma.service';
+
+@Injectable()
+export class DeviceTokenRepository {
+  constructor(private readonly prisma: PrismaService) {}
+
+  /**
+   * Idempotent register. Token is unique app-wide (Expo issues stable
+   * tokens per device-app pair), so a returning user on the same
+   * device hits the existing row and bumps lastSeenAt + reattaches
+   * to the new userId. revokedAt is reset to null on every register
+   * call — re-installing the app or re-granting permission produces
+   * a fresh registration.
+   */
+  upsert(data: {
+    userId: string;
+    token: string;
+    platform: DevicePlatform;
+    buildType: DeviceBuildType;
+  }): Promise<DeviceToken> {
+    return this.prisma.deviceToken.upsert({
+      where: { token: data.token },
+      update: {
+        userId: data.userId,
+        platform: data.platform,
+        buildType: data.buildType,
+        lastSeenAt: new Date(),
+        revokedAt: null,
+      },
+      create: {
+        userId: data.userId,
+        token: data.token,
+        platform: data.platform,
+        buildType: data.buildType,
+      },
+    });
+  }
+
+  /**
+   * List all live (non-revoked) tokens for a user. Used by PushService
+   * fan-out. We don't filter by buildType here — caller chunks by
+   * buildType because Expo's API expects per-credentials batches.
+   */
+  listLiveForUser(userId: string): Promise<DeviceToken[]> {
+    return this.prisma.deviceToken.findMany({
+      where: { userId, revokedAt: null },
+    });
+  }
+
+  /**
+   * Mark a token as revoked. Used both by the explicit DELETE
+   * /me/devices/:token endpoint (sign-out) and by PushService when
+   * Expo's receipt API returns DeviceNotRegistered for the token.
+   */
+  async revoke(token: string): Promise<void> {
+    await this.prisma.deviceToken.updateMany({
+      where: { token, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+  }
+
+  /** Bulk-revoke for sign-out (revokes every live token for a user). */
+  async revokeAllForUser(userId: string): Promise<number> {
+    const result = await this.prisma.deviceToken.updateMany({
+      where: { userId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    return result.count;
+  }
+}

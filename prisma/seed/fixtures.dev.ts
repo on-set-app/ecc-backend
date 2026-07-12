@@ -155,6 +155,9 @@ async function seedUnverifiedProducer(prisma: PrismaClient): Promise<void> {
 }
 
 async function seedTalents(prisma: PrismaClient): Promise<void> {
+  // Primary E2E talent — rich profile, completeness 95%, fits multiple
+  // PUBLISHED roles so the producer's "open castings" feed has natural
+  // matches for her on every search.
   await prisma.user.upsert({
     where: { phone: E2E_ACCOUNTS.TALENT_PRIMARY },
     update: {},
@@ -169,16 +172,29 @@ async function seedTalents(prisma: PrismaClient): Promise<void> {
           dob: new Date(1995, 5, 12),
           city: 'Cairo',
           governorate: 'Cairo',
-          categories: ['ACTOR', 'PRESENTER'],
-          languages: ['ar', 'en'],
+          categories: ['ACTOR', 'PRESENTER', 'MODEL'],
+          languages: ['ar', 'en', 'fr'],
           dialects: ['EGYPTIAN', 'MSA'],
-          skills: ['horseback riding', 'martial arts'],
+          skills: [
+            'تمثيل دراما',
+            'تمثيل كوميدي',
+            'ارتجال',
+            'ركوب خيل',
+            'فنون قتالية',
+            'سباحة',
+            'غناء',
+            'لغة فرنسية',
+            'تيمنج كوميدي',
+            'تعابير وجه',
+          ],
           completeness: 95,
         },
       },
     },
   });
 
+  // Secondary E2E talent — male, Alexandria, action-leaning skill set.
+  // Fits the "Mughtaez" + "Coffee ad male" + "TV adventure series" profiles.
   await prisma.user.upsert({
     where: { phone: E2E_ACCOUNTS.TALENT_SECONDARY },
     update: {},
@@ -194,10 +210,19 @@ async function seedTalents(prisma: PrismaClient): Promise<void> {
           city: 'Alexandria',
           governorate: 'Alexandria',
           categories: ['ACTOR', 'DANCER'],
-          languages: ['ar'],
-          dialects: ['EGYPTIAN'],
-          skills: ['stunts'],
-          completeness: 80,
+          languages: ['ar', 'en'],
+          dialects: ['EGYPTIAN', 'MSA'],
+          skills: [
+            'تمثيل أكشن',
+            'فنون قتالية',
+            'لياقة بدنية',
+            'سباحة',
+            'لهجة إسكندرانية',
+            'قيادة موتوسيكل',
+            'رقص شعبي',
+            'stunts',
+          ],
+          completeness: 88,
         },
       },
     },
@@ -277,13 +302,16 @@ async function seedSampleProjects(prisma: PrismaClient, producerId: string): Pro
     },
   });
 
-  // ── PUBLISHED — read view should NOT show DRAFT re-entry CTAs ─────────────
+  // ── PUBLISHED #1: short commercial — single role ──────────────────────────
   await prisma.project.create({
     data: {
       producerId,
       title: `${E2E_TAG_PREFIX} إعلان قهوة`,
       type: 'COMMERCIAL',
-      description: 'إعلان تجاري قصير لقهوة محلية، تصوير يوم واحد.',
+      description:
+        'إعلان تجاري قصير لقهوة محلية، يوم تصوير واحد، الموقع: مقهى في الزمالك. ' +
+        'الموهبة المطلوبة لها مشاهد قريبة (close-up) وارتجال خفيف مع منتج ' +
+        'القهوة في يدها — التصوير سيتم بالطبيعة بدون استوديو.',
       shootStart: new Date('2027-05-15T00:00:00Z'),
       shootEnd: new Date('2027-05-15T00:00:00Z'),
       city: 'Cairo',
@@ -300,11 +328,252 @@ async function seedSampleProjects(prisma: PrismaClient, producerId: string): Pro
             ageMin: 25,
             ageMax: 32,
             category: 'MODEL',
-            requiredSkills: [],
+            requiredSkills: ['ارتجال', 'تعابير وجه', 'صورة close-up'],
             dialects: ['EGYPTIAN'],
             payStatus: 'PAID',
             payAmountEgp: 25000,
-            description: 'وجه أنثى للظهور الرئيسي في الإعلان.',
+            description:
+              'وجه أنثى للظهور الرئيسي. مشاهد قصيرة بالقهوة، ارتجال بسيط مع ' +
+              'الكاميرا، لا حوار طويل. خبرة سابقة في إعلانات تجارية تفضّل لكن ' +
+              'غير ضرورية.',
+          },
+        ],
+      },
+    },
+  });
+
+  // ── PUBLISHED #2: feature film — 4 rich roles, varied skills + dialects ───
+  // This is the showcase project: producers reviewing it can see the full
+  // shape of a real casting call (lead + supporting + character + extras)
+  // with realistic skill requirements.
+  await prisma.project.create({
+    data: {
+      producerId,
+      title: `${E2E_TAG_PREFIX} فيلم القاهرة ٢٠٤٠`,
+      type: 'FILM',
+      description:
+        'فيلم درامي طويل ١٢٠ دقيقة بإنتاج مشترك مصري-فرنسي. القصة عن أسرة ' +
+        'تنتقل من الريف للقاهرة وتواجه التغيرات الاجتماعية. التصوير في ' +
+        'القاهرة (٤ أسابيع) ثم محافظة الشرقية (أسبوعان). نبحث عن أربعة أدوار ' +
+        'محورية بمهارات وخلفيات مختلفة. الأدوار مدفوعة بالكامل + إقامة ' +
+        'وانتقالات.',
+      shootStart: new Date('2027-06-01T00:00:00Z'),
+      shootEnd: new Date('2027-07-15T00:00:00Z'),
+      city: 'Cairo',
+      governorate: 'Cairo',
+      status: 'PUBLISHED',
+      rolesFrozen: true,
+      moderatedAt: new Date(),
+      roles: {
+        create: [
+          {
+            title: 'البطل (الأب)',
+            headcount: 1,
+            gender: 'MALE',
+            ageMin: 38,
+            ageMax: 50,
+            category: 'ACTOR',
+            requiredSkills: [
+              'تمثيل دراما',
+              'لهجة صعيدية',
+              'ركوب خيل',
+              'سباحة',
+              'قيادة سيارة',
+            ],
+            dialects: ['EGYPTIAN', 'MSA'],
+            payStatus: 'PAID',
+            payAmountEgp: 250000,
+            description:
+              'البطل الرئيسي للفيلم. الشخصية رجل من الصعيد ينتقل للعاصمة. ' +
+              'مطلوب أداء درامي عميق، مشاهد عاطفية، خبرة سابقة في فيلم سينمائي ' +
+              'لا تقل عن ثلاثة أعمال. مشاهد ركوب خيل في الشرقية. السباحة في ' +
+              'مشهدين رئيسيين بالنيل. الالتزام بالحضور كل أيام التصوير.',
+          },
+          {
+            title: 'الزوجة',
+            headcount: 1,
+            gender: 'FEMALE',
+            ageMin: 32,
+            ageMax: 42,
+            category: 'ACTOR',
+            requiredSkills: [
+              'تمثيل دراما',
+              'غناء',
+              'لغة فرنسية',
+              'تعابير وجه',
+            ],
+            dialects: ['EGYPTIAN', 'MSA'],
+            payStatus: 'PAID',
+            payAmountEgp: 200000,
+            description:
+              'دور الزوجة، شخصية قوية تتحدث مع جيرانها الفرنسيين في عدة ' +
+              'مشاهد. مطلوب مستوى تمثيل عال، إلمام باللغة الفرنسية المحادثة، ' +
+              'وأغنية واحدة في مشهد فلاش-باك (تسجيل صوت لاحق). مشاهد دراما ' +
+              'حادة مع البطل.',
+          },
+          {
+            title: 'الابن المراهق',
+            headcount: 1,
+            gender: 'MALE',
+            ageMin: 14,
+            ageMax: 17,
+            category: 'ACTOR',
+            requiredSkills: [
+              'تمثيل دراما',
+              'سكيت بورد',
+              'إنجليزية',
+            ],
+            dialects: ['EGYPTIAN'],
+            payStatus: 'PAID',
+            payAmountEgp: 80000,
+            description:
+              'دور الابن في سن المراهقة. تخلية والد مطلوبة (الموهبة أقل من ١٨). ' +
+              'مشاهد شارع كبيرة بالسكيت بورد. حوار ثنائي اللغة (عربي/إنجليزي) مع ' +
+              'أصدقائه في المدرسة الدولية. خبرة سينمائية سابقة مفضّلة.',
+          },
+          {
+            title: 'كومبارس مشاهد السوق',
+            headcount: 30,
+            category: 'EXTRA',
+            requiredSkills: [],
+            dialects: ['EGYPTIAN'],
+            payStatus: 'PAID',
+            payAmountEgp: 800,
+            description:
+              'كومبارس لمشاهد السوق الشعبي في الشرقية. الالتزام بمواعيد ' +
+              'التصوير الكاملة (يومين). يفضل سكان المنطقة. ملابس فلاحي صعيدية ' +
+              'يوفرها قسم الملابس.',
+          },
+        ],
+      },
+    },
+  });
+
+  // ── PUBLISHED #3: TV series with 3 mid-size roles ─────────────────────────
+  await prisma.project.create({
+    data: {
+      producerId,
+      title: `${E2E_TAG_PREFIX} مسلسل رمضان مغامرات`,
+      type: 'TV',
+      description:
+        'مسلسل ٣٠ حلقة بـ ٤٥ دقيقة لكل حلقة، يبث في رمضان ٢٠٢٧. القصة ' +
+        'تتمحور حول ثلاث شخصيات يكتشفون كنزًا أثريًا. تصوير: القاهرة، ' +
+        'الإسكندرية، أسوان (٣ أشهر). نبحث عن ثلاث أدوار رئيسية + ١٠ ضيوف ' +
+        'شرف لاحقًا.',
+      shootStart: new Date('2027-09-01T00:00:00Z'),
+      shootEnd: new Date('2027-12-15T00:00:00Z'),
+      city: 'Cairo',
+      governorate: 'Cairo',
+      status: 'PUBLISHED',
+      rolesFrozen: true,
+      moderatedAt: new Date(),
+      roles: {
+        create: [
+          {
+            title: 'البطل المغامر',
+            headcount: 1,
+            gender: 'MALE',
+            ageMin: 28,
+            ageMax: 38,
+            category: 'ACTOR',
+            requiredSkills: ['فنون قتالية', 'لياقة بدنية', 'تمثيل أكشن', 'إنجليزية'],
+            dialects: ['EGYPTIAN', 'MSA'],
+            payStatus: 'PAID',
+            payAmountEgp: 180000,
+            description:
+              'البطل، شخصية مغامر آثاري. مشاهد أكشن مكثفة، فنون قتالية حقيقية ' +
+              '(ليس wireworks فقط). حوار ثنائي اللغة في مشاهد مع أجانب. ' +
+              'الالتزام بتدريب أكشن لمدة شهر قبل بدء التصوير.',
+          },
+          {
+            title: 'الشريكة',
+            headcount: 1,
+            gender: 'FEMALE',
+            ageMin: 26,
+            ageMax: 34,
+            category: 'ACTOR',
+            requiredSkills: [
+              'تمثيل أكشن',
+              'لياقة بدنية',
+              'لهجة إسكندرانية',
+              'سباحة',
+            ],
+            dialects: ['EGYPTIAN'],
+            payStatus: 'PAID',
+            payAmountEgp: 150000,
+            description:
+              'شريكة البطل، دور رئيسي مكافئ. اللهجة الإسكندرانية مهمة (شخصية ' +
+              'من الإسكندرية). مشاهد سباحة وغطس في البحر، الالتزام بتدريب ' +
+              'سباحة قبل التصوير.',
+          },
+          {
+            title: 'الخصم',
+            headcount: 1,
+            gender: 'MALE',
+            ageMin: 45,
+            ageMax: 60,
+            category: 'ACTOR',
+            requiredSkills: ['تمثيل دراما', 'لهجة خليجية'],
+            dialects: ['KHALEEJI', 'MSA'],
+            payStatus: 'PAID',
+            payAmountEgp: 120000,
+            description:
+              'الشخصية الشريرة، تاجر آثار خليجي. اللهجة الخليجية الأصيلة ' +
+              'مهمة (لا نقبل تقليد). شخصية ذكية، حوار طويل، مشاهد دراما ' +
+              'بدون أكشن.',
+          },
+        ],
+      },
+    },
+  });
+
+  // ── PENDING_REVIEW — admin moderation queue test fixture ──────────────────
+  // Lets you sign in as admin (manual via API for now) + see the moderation
+  // queue surface. Also exercises the producer's "in review" notice.
+  await prisma.project.create({
+    data: {
+      producerId,
+      title: `${E2E_TAG_PREFIX} مسلسل قيد المراجعة`,
+      type: 'TV',
+      description:
+        'مسلسل ٢٠ حلقة كوميدية، تصوير صيف ٢٠٢٧، يحتاج ٥ أدوار رئيسية. ' +
+        'الموقع: القاهرة + الجونة. مرفق سيناريو مبدئي، نبحث عن أبطال خفيفي ' +
+        'الظل بقدرة على الارتجال.',
+      shootStart: new Date('2027-07-01T00:00:00Z'),
+      shootEnd: new Date('2027-09-30T00:00:00Z'),
+      city: 'Cairo',
+      governorate: 'Cairo',
+      status: 'PENDING_REVIEW',
+      rolesFrozen: true,
+      roles: {
+        create: [
+          {
+            title: 'البطل الكوميدي',
+            headcount: 1,
+            gender: 'MALE',
+            ageMin: 25,
+            ageMax: 35,
+            category: 'ACTOR',
+            requiredSkills: ['تمثيل كوميدي', 'ارتجال', 'تيمنج كوميدي'],
+            dialects: ['EGYPTIAN'],
+            payStatus: 'PAID',
+            payAmountEgp: 130000,
+            description:
+              'بطل كوميدي. الارتجال محوري، مشاهد عائلية + مشاهد عمل. خبرة ' +
+              'سابقة في الكوميديا التليفزيونية ضرورية.',
+          },
+          {
+            title: 'الزوجة',
+            headcount: 1,
+            gender: 'FEMALE',
+            ageMin: 24,
+            ageMax: 32,
+            category: 'ACTOR',
+            requiredSkills: ['تمثيل كوميدي', 'تيمنج كوميدي'],
+            dialects: ['EGYPTIAN'],
+            payStatus: 'PAID',
+            payAmountEgp: 100000,
+            description: 'دور الزوجة، حوار سريع، تيمنج كوميدي مهم.',
           },
         ],
       },

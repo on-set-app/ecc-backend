@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common';
 import { PrismaModule } from '../../infra/prisma/prisma.module';
 import { ProducerModule } from '../producer/producer.module';
 
+import { ProjectAdminController } from './project-admin.controller';
 import { ProjectController } from './project.controller';
 import { ProjectRepository } from './project.repository';
 import { ProjectService } from './project.service';
@@ -19,7 +20,7 @@ import { RoleRepository } from './role.repository';
 // a circular dependency between hypothetical ProjectModule + RoleModule.
 @Module({
   imports: [PrismaModule, ProducerModule],
-  controllers: [ProjectController, RoleController],
+  controllers: [ProjectController, ProjectAdminController, RoleController],
   providers: [ProjectService, ProjectRepository, RoleRepository],
   exports: [ProjectService],
 })
