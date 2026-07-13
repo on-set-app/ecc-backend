@@ -16,7 +16,7 @@ import type { TalentRepository } from '../talent/talent.repository';
 
 import type {
   MessageWithFromUser,
-  ThreadWithEmbeds,
+  ThreadWithApplicationStatus,
 } from './messaging.mapper';
 import type { MessagingRepository } from './messaging.repository';
 import { MessagingService } from './messaging.service';
@@ -127,7 +127,7 @@ function makeRole(): Role & { project: Project } {
 
 function makeThreadRow(
   overrides: Partial<Thread> = {},
-): ThreadWithEmbeds & { _count: { messages: number } } {
+): ThreadWithApplicationStatus & { _count: { messages: number } } {
   return {
     id: 'th1',
     applicationId: 'a1',
@@ -147,13 +147,13 @@ function makeThreadRow(
       mediaAssets: [],
       // unrelated TalentProfile fields cast away — the embed type only
       // requires the fields used by the mapper.
-    } as unknown as ThreadWithEmbeds['talent'],
+    } as unknown as ThreadWithApplicationStatus['talent'],
     producer: {
       id: 'p1',
       companyName: 'Mizan Studios',
       verified: true,
       user: { id: 'u-prod' },
-    } as unknown as ThreadWithEmbeds['producer'],
+    } as unknown as ThreadWithApplicationStatus['producer'],
     messages: [],
     _count: { messages: 0 },
     ...overrides,

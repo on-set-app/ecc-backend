@@ -3,7 +3,11 @@ import type { MessageKind, Prisma, Thread } from '@prisma/client';
 
 import { PrismaService } from '../../infra/prisma/prisma.service';
 
-import type { MessageWithFromUser, ThreadWithEmbeds } from './messaging.mapper';
+import type {
+  MessageWithFromUser,
+  ThreadWithApplicationStatus,
+  ThreadWithEmbeds,
+} from './messaging.mapper';
 
 export interface ListThreadsForUserFilter {
   readonly side: 'TALENT' | 'PRODUCER';
@@ -62,11 +66,13 @@ export class MessagingRepository {
   findById(
     id: string,
     viewer: 'TALENT' | 'PRODUCER',
-  ): Promise<(ThreadWithEmbeds & { _count: { messages: number } }) | null> {
+  ): Promise<(ThreadWithApplicationStatus & { _count: { messages: number } }) | null> {
     return this.prisma.thread.findUnique({
       where: { id },
-      include: this.threadInclude(viewer),
-    }) as Promise<(ThreadWithEmbeds & { _count: { messages: number } }) | null>;
+      include: this.threadDetailInclude(viewer),
+    }) as Promise<
+      (ThreadWithApplicationStatus & { _count: { messages: number } }) | null
+    >;
   }
 
   /** Resolve a thread by application id (the natural unique key). */
@@ -293,18 +299,12 @@ export class MessagingRepository {
   // hydrated rows.
   // ---------------------------------------------------------------------------
 
-  private threadInclude(viewer: 'TALENT' | 'PRODUCER') {
+  // Participant + preview + unread parts shared by both the inbox list and
+  // the single-thread read. Kept separate from the `application` select so
+  // the two callers can differ ONLY in whether they hydrate the
+  // application's lifecycle status — see threadInclude / threadDetailInclude.
+  private threadIncludeBase(viewer: 'TALENT' | 'PRODUCER') {
     return {
-      application: {
-        select: {
-          id: true,
-          // Lifecycle status — surfaced in ThreadDetailView so the thread
-          // screen can gate the "Send booking offer" affordance without a
-          // second round-trip.
-          status: true,
-          role: { include: { project: true } },
-        },
-      },
       talent: {
         include: {
           user: { select: { id: true } },
@@ -342,6 +342,37 @@ export class MessagingRepository {
           },
         },
       },
+    } as const;
+  }
+
+  // Inbox list include — application status is intentionally NOT hydrated
+  // here: the list projection never surfaces it, and keeping this query
+  // byte-for-byte minimal preserves the inbox hot path.
+  private threadInclude(viewer: 'TALENT' | 'PRODUCER') {
+    return {
+      application: {
+        select: {
+          id: true,
+          role: { include: { project: true } },
+        },
+      },
+      ...this.threadIncludeBase(viewer),
+    } as const;
+  }
+
+  // Single-thread read include — adds the application's lifecycle status,
+  // which ThreadDetailView surfaces so the thread screen can gate the
+  // "Send booking offer" affordance without a second round-trip.
+  private threadDetailInclude(viewer: 'TALENT' | 'PRODUCER') {
+    return {
+      application: {
+        select: {
+          id: true,
+          status: true,
+          role: { include: { project: true } },
+        },
+      },
+      ...this.threadIncludeBase(viewer),
     } as const;
   }
 

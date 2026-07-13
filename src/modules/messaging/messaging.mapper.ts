@@ -28,7 +28,6 @@ import type {
 export type ThreadWithEmbeds = Thread & {
   application: {
     id: string;
-    status: ApplicationStatus;
     role: Role & { project: Project };
   };
   talent: TalentProfile & {
@@ -39,6 +38,14 @@ export type ThreadWithEmbeds = Thread & {
   // Single most-recent message — pulled in the same query so the inbox
   // row preview is a flat read.
   messages: Pick<Message, 'id' | 'body' | 'kind' | 'createdAt'>[];
+};
+
+// Single-thread read shape — extends the base embed with the application's
+// lifecycle status. Only the `GET /threads/:id` path hydrates this (via the
+// repository's threadDetailInclude); the inbox list path uses the base type
+// and never pays for the extra column.
+export type ThreadWithApplicationStatus = ThreadWithEmbeds & {
+  application: ThreadWithEmbeds['application'] & { status: ApplicationStatus };
 };
 
 export type MessageWithFromUser = Message & {

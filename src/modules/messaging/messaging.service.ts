@@ -27,7 +27,7 @@ import { sanitizeMessageBody } from './anti-leakage';
 import {
   toMessageView,
   toThreadView,
-  type ThreadWithEmbeds,
+  type ThreadWithApplicationStatus,
 } from './messaging.mapper';
 import { MessagingRepository } from './messaging.repository';
 
@@ -321,7 +321,7 @@ export class MessagingService {
     userId: string,
     threadId: string,
   ): Promise<{
-    thread: ThreadWithEmbeds & { _count: { messages: number } };
+    thread: ThreadWithApplicationStatus & { _count: { messages: number } };
     side: ViewerSide;
   }> {
     const { side, profileId } = await this.resolveSide(userId);
