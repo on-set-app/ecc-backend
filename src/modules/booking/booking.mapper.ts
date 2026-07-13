@@ -79,11 +79,14 @@ export function toBookingProducerPreview(
  *   - 'talent'   → embeds role + producer (talent's bookings list)
  *   - 'producer' → embeds role + talent (producer's bookings list)
  *   - 'full'     → embeds everything (single-detail screen + write responses)
+ *   - 'role'     → embeds role only; talent + producer null. Used by the
+ *                  thread offer card, where the counterparty already lives
+ *                  in the thread header so the party previews are redundant.
  *   - 'none'     → no embeds (rare; mostly for listing tests)
  */
 export function toBookingView(
   booking: BookingWithEmbeds,
-  embed: 'none' | 'talent' | 'producer' | 'full' = 'full',
+  embed: 'none' | 'talent' | 'producer' | 'full' | 'role' = 'full',
 ): BookingView {
   const embedRole = embed !== 'none';
   const embedTalent = embed === 'producer' || embed === 'full';

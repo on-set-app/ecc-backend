@@ -375,7 +375,10 @@ export class BookingService {
     applicationId: string,
   ): Promise<BookingView | null> {
     const row = await this.repo.findLatestForApplication(applicationId);
-    return row ? toBookingView(row, 'full') : null;
+    // 'role' embed: the thread card needs role/pay/note only — the
+    // counterparty is already in the thread header, so talent/producer
+    // previews would be redundant payload on every thread-detail read.
+    return row ? toBookingView(row, 'role') : null;
   }
 
   // ===========================================================================
