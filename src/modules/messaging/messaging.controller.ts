@@ -19,6 +19,7 @@ import {
   type MessageListResult,
   type SendMessageInput,
   type SendMessageResult,
+  type ThreadDetailView,
   type ThreadListResult,
   type ThreadUnreadCountResult,
   type ThreadView,
@@ -73,7 +74,7 @@ export class MessagingController {
   async getOne(
     @CurrentUser() user: AuthUser,
     @Param('id') id: string,
-  ): Promise<ThreadView> {
+  ): Promise<ThreadDetailView> {
     return this.messaging.getThread(user.userId, id);
   }
 

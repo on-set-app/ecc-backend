@@ -115,6 +115,20 @@ export class BookingRepository {
     });
   }
 
+  /**
+   * Latest booking for an application (by `issuedAt` desc) — the source
+   * read for MessagingService's thread-detail offer card. Same
+   * `fullInclude` shape as every other read so `toBookingView` works
+   * unmodified.
+   */
+  findLatestForApplication(applicationId: string): Promise<BookingWithEmbeds | null> {
+    return this.prisma.booking.findFirst({
+      where: { applicationId },
+      orderBy: { issuedAt: 'desc' },
+      include: this.fullInclude,
+    });
+  }
+
   // ---------------------------------------------------------------------------
   // Lists
   // ---------------------------------------------------------------------------

@@ -1,4 +1,5 @@
 import type {
+  ApplicationStatus,
   Message,
   ProducerProfile,
   Project,
@@ -27,6 +28,7 @@ import type {
 export type ThreadWithEmbeds = Thread & {
   application: {
     id: string;
+    status: ApplicationStatus;
     role: Role & { project: Project };
   };
   talent: TalentProfile & {

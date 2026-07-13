@@ -50,6 +50,7 @@ function makeBookingRepo() {
     cancelInTransaction: jest.fn(),
     completeInTransaction: jest.fn(),
     findEligibleForAutoComplete: jest.fn(),
+    findLatestForApplication: jest.fn(),
   };
 }
 
@@ -700,5 +701,35 @@ describe('BookingService.autoCompleteEligibleBookings', () => {
 
     expect(result.count).toBe(2); // b1 + b3 succeeded
     expect(result.failed).toBe(1); // b2 failed
+  });
+});
+
+// =============================================================================
+// findLatestViewForApplication — MessagingService's only cross-module read
+// surface into booking (per ADR-003: services are the contact point).
+// =============================================================================
+
+describe('BookingService.findLatestViewForApplication', () => {
+  it('returns the newest booking as a view with role preview', async () => {
+    const bookings = makeBookingRepo();
+    const bookingRowWithRole = makeBookingRow({ id: 'b-latest', applicationId: 'app-1' });
+    bookings.findLatestForApplication.mockResolvedValue(bookingRowWithRole);
+    const { service } = makeService({ bookings });
+
+    const view = await service.findLatestViewForApplication('app-1');
+
+    expect(bookings.findLatestForApplication).toHaveBeenCalledWith('app-1');
+    expect(view?.id).toBe(bookingRowWithRole.id);
+    expect(view?.role?.title).toBeDefined();
+  });
+
+  it('returns null when the application has no bookings', async () => {
+    const bookings = makeBookingRepo();
+    bookings.findLatestForApplication.mockResolvedValue(null);
+    const { service } = makeService({ bookings });
+
+    await expect(
+      service.findLatestViewForApplication('app-1'),
+    ).resolves.toBeNull();
   });
 });

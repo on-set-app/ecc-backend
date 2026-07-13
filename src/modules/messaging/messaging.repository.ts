@@ -298,6 +298,10 @@ export class MessagingRepository {
       application: {
         select: {
           id: true,
+          // Lifecycle status — surfaced in ThreadDetailView so the thread
+          // screen can gate the "Send booking offer" affordance without a
+          // second round-trip.
+          status: true,
           role: { include: { project: true } },
         },
       },

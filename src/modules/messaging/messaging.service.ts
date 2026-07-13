@@ -10,6 +10,7 @@ import {
   type MessageListResult,
   type SendMessageInput,
   type SendMessageResult,
+  type ThreadDetailView,
   type ThreadListResult,
   type ThreadUnreadCountResult,
   type ThreadView,
@@ -18,6 +19,7 @@ import {
 import { ForbiddenError, NotFoundError } from '../../common/errors/app-error';
 import { ThreadClosedError } from '../../common/errors/domain-errors';
 import { decodeCursor, encodeCursor } from '../../common/pagination/cursor';
+import { BookingService } from '../booking/booking.service';
 import { ProducerRepository } from '../producer/producer.repository';
 import { TalentRepository } from '../talent/talent.repository';
 
@@ -62,6 +64,7 @@ export class MessagingService {
     private readonly talents: TalentRepository,
     private readonly producers: ProducerRepository,
     private readonly events: EventEmitter2,
+    private readonly bookingService: BookingService,
   ) {}
 
   // ===========================================================================
@@ -94,10 +97,27 @@ export class MessagingService {
     return { items, totalUnreadCount, nextCursor };
   }
 
-  /** Single thread read — header + counterparty preview. */
-  async getThread(userId: string, threadId: string): Promise<ThreadView> {
+  /**
+   * Single thread read — header + counterparty preview, plus the two
+   * pieces the thread screen needs to render inline booking actions:
+   * the application's lifecycle status (gates the "Send booking offer"
+   * affordance) and the application's latest booking (drives the offer
+   * card). One extra indexed query via the booking service — the inbox
+   * list path deliberately does NOT carry this.
+   */
+  async getThread(
+    userId: string,
+    threadId: string,
+  ): Promise<ThreadDetailView> {
     const { thread, side } = await this.expectViewerSide(userId, threadId);
-    return toThreadView(thread, side);
+    const booking = await this.bookingService.findLatestViewForApplication(
+      thread.applicationId,
+    );
+    return {
+      ...toThreadView(thread, side),
+      applicationStatus: thread.application.status,
+      booking,
+    };
   }
 
   /** Paginated message list within a thread (newest first). */

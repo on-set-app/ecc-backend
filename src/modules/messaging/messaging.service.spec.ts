@@ -10,6 +10,7 @@ import type {
 
 import { ForbiddenError, NotFoundError } from '../../common/errors/app-error';
 import { ThreadClosedError } from '../../common/errors/domain-errors';
+import type { BookingService } from '../booking/booking.service';
 import type { ProducerRepository } from '../producer/producer.repository';
 import type { TalentRepository } from '../talent/talent.repository';
 
@@ -138,7 +139,7 @@ function makeThreadRow(
     lastMessageAt: new Date('2026-05-05'),
     createdAt: new Date(),
     updatedAt: new Date(),
-    application: { id: 'a1', role: makeRole() },
+    application: { id: 'a1', status: 'SHORTLISTED', role: makeRole() },
     talent: {
       id: 't1',
       displayName: 'Sara Test',
@@ -183,23 +184,34 @@ function makeMessageRow(
   };
 }
 
+function makeBookingService() {
+  return {
+    // Default: the application has no booking yet. Tests that exercise
+    // the embed override this per-case.
+    findLatestViewForApplication: jest.fn().mockResolvedValue(null),
+  };
+}
+
 function makeService(opts: {
   repo?: ReturnType<typeof makeRepo>;
   talents?: ReturnType<typeof makeTalentRepo>;
   producers?: ReturnType<typeof makeProducerRepo>;
   events?: { emit: jest.Mock };
+  bookingService?: ReturnType<typeof makeBookingService>;
 } = {}) {
   const repo = opts.repo ?? makeRepo();
   const talents = opts.talents ?? makeTalentRepo();
   const producers = opts.producers ?? makeProducerRepo();
   const events = opts.events ?? { emit: jest.fn() };
+  const bookingService = opts.bookingService ?? makeBookingService();
   const service = new MessagingService(
     repo as unknown as MessagingRepository,
     talents as unknown as TalentRepository,
     producers as unknown as ProducerRepository,
     events as unknown as EventEmitter2,
+    bookingService as unknown as BookingService,
   );
-  return { service, repo, talents, producers, events };
+  return { service, repo, talents, producers, events, bookingService };
 }
 
 // =============================================================================
@@ -284,6 +296,33 @@ describe('MessagingService.getThread', () => {
     const result = await service.getThread('u-talent', 'th1');
     expect(result.id).toBe('th1');
     expect(result.counterparty.role).toBe('PRODUCER');
+  });
+
+  it('embeds the application status and the latest booking', async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValueOnce(
+      makeThreadRow({ application: { id: 'a1', status: 'BOOKED', role: makeRole() } } as Partial<Thread>),
+    );
+    const bookingService = makeBookingService();
+    bookingService.findLatestViewForApplication.mockResolvedValueOnce({
+      id: 'bk1',
+    } as unknown);
+    const { service } = makeService({ repo, bookingService });
+
+    const detail = await service.getThread('u-talent', 'th1');
+
+    expect(bookingService.findLatestViewForApplication).toHaveBeenCalledWith('a1');
+    expect(detail.applicationStatus).toBe('BOOKED');
+    expect(detail.booking?.id).toBe('bk1');
+  });
+
+  it('embeds a null booking when the application has none', async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValueOnce(makeThreadRow());
+    const { service } = makeService({ repo }); // booking service defaults to null
+    const detail = await service.getThread('u-talent', 'th1');
+    expect(detail.booking).toBeNull();
+    expect(detail.applicationStatus).toBe('SHORTLISTED');
   });
 });
 

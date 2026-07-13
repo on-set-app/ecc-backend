@@ -365,6 +365,19 @@ export class BookingService {
     return this.paginate(rows, query.limit, 'talent');
   }
 
+  /**
+   * Latest booking for an application, as a wire view with the role
+   * preview embedded. Consumed by MessagingService to hydrate the
+   * thread-detail offer card — the ONLY cross-module read surface
+   * messaging gets (per ADR-003, services are the contact point).
+   */
+  async findLatestViewForApplication(
+    applicationId: string,
+  ): Promise<BookingView | null> {
+    const row = await this.repo.findLatestForApplication(applicationId);
+    return row ? toBookingView(row, 'full') : null;
+  }
+
   // ===========================================================================
   // Helpers
   // ===========================================================================
