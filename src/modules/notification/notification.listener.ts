@@ -170,13 +170,24 @@ export class NotificationListener {
       talent: payload.talentDisplayName,
       reason: payload.reason,
     };
+    // Prefer deep-linking straight into the conversation thread — the
+    // thread now embeds the booking + application status, so it's the
+    // single place both sides can see and act on a booking. Fall back to
+    // the legacy app/booking routes only when no thread exists yet.
+    const thread = await this.prisma.thread.findUnique({
+      where: { applicationId: payload.applicationId },
+      select: { id: true },
+    });
+    const actionRoute = thread
+      ? `/threads/${thread.id}`
+      : this.bookingActionRoute(type, payload);
     await this.materialize({
       type,
       recipientUserId: payload.recipientUserId,
       tokens,
       subjectType: NotificationSubjectTypes.Booking,
       subjectId: payload.bookingId,
-      actionRoute: this.bookingActionRoute(type, payload),
+      actionRoute,
     });
   }
 
