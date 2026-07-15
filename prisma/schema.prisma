@@ -247,7 +247,7 @@ model TalentProfile {
   visibility        ProfileVisibility @default(PUBLIC)
   hideAge           Boolean           @default(false)
   locationPrecision LocationPrecision @default(CITY)
-  blockedProducers  String[]
+  blockedProducers  String[]          @default([])
 
   isMinor               Boolean             @default(false)
   guardianName          String?
