@@ -248,6 +248,10 @@ model TalentProfile {
   hideAge           Boolean           @default(false)
   locationPrecision LocationPrecision @default(CITY)
   blockedProducers  String[]          @default([])
+  // Ordered array of { platform, url } objects validated by the shared
+  // SocialLinksInput Zod schema at the write boundary and safeParse'd in
+  // the mapper on read (bad historical rows degrade to []).
+  socialLinks       Json              @default("[]")
 
   isMinor               Boolean             @default(false)
   guardianName          String?
@@ -419,6 +423,10 @@ model MediaAsset {
   sizeBytes  Int?
   mimeType   String?
   isPrimary  Boolean       @default(false)
+  // Talent-controlled gallery order (IMAGE/VIDEO only; AUDIO stays 0 —
+  // voice samples are keyed by dialect, never by position). Assigned
+  // max+1 on register, rewritten wholesale by the reorder endpoint.
+  position   Int           @default(0)
   // For AUDIO assets: which Arabic dialect the sample demonstrates. Drives
   // the dialect-aware filter in talent search (Phase 3) and lets the
   // talent profile expose tap-to-play per dialect. NULL for IMAGE/VIDEO.
@@ -431,6 +439,7 @@ model MediaAsset {
 
   @@index([talentId, isPrimary])
   @@index([talentId, kind, dialect])
+  @@index([talentId, position])
 }
 
 // --- Messaging (Sprint 6) ------------------------------------------------
