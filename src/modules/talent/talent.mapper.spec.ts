@@ -122,6 +122,89 @@ describe('toTalentPublicView — voiceSamples', () => {
   });
 });
 
+describe('toTalentPublicView — media gallery', () => {
+  it('orders media by position, tie-broken by createdAt', () => {
+    const view = toTalentPublicView(
+      talent([
+        image({ id: 'b', position: 1 }),
+        image({ id: 'a', position: 0 }),
+        image({
+          id: 'c',
+          position: 1,
+          createdAt: new Date('2026-04-17T00:00:00Z'), // older than b
+        }),
+      ]),
+    );
+    expect(view.media.map((m) => m.id)).toEqual(['a', 'c', 'b']);
+  });
+
+  it('excludes AUDIO and soft-deleted assets from media', () => {
+    const view = toTalentPublicView(
+      talent([
+        image({ id: 'img' }),
+        audio('EGYPTIAN'),
+        image({ id: 'gone', deletedAt: new Date() }),
+      ]),
+    );
+    expect(view.media.map((m) => m.id)).toEqual(['img']);
+  });
+
+  it('includes VIDEO assets with their thumbUrl and duration', () => {
+    const view = toTalentPublicView(
+      talent([
+        image({
+          id: 'v1',
+          kind: 'VIDEO',
+          url: 'https://media/tape.mp4',
+          thumbUrl: 'https://media/tape-poster.jpg',
+          durationMs: 30_000,
+          isPrimary: false,
+          position: 1,
+        }),
+      ]),
+    );
+    expect(view.media[0]).toMatchObject({
+      kind: 'VIDEO',
+      thumbUrl: 'https://media/tape-poster.jpg',
+      durationMs: 30_000,
+    });
+  });
+
+  it('returns media: [] when mediaAssets is undefined (create path)', () => {
+    const t = talent([]);
+    const bare = { ...t, mediaAssets: undefined } as TalentWithMedia;
+    const view = toTalentPublicView(bare);
+    expect(view.media).toEqual([]);
+  });
+});
+
+describe('toTalentPublicView — socialLinks + openToTravel', () => {
+  it('surfaces openToTravel', () => {
+    const t = talent([]);
+    const traveller = { ...t, openToTravel: true } as TalentWithMedia;
+    expect(toTalentPublicView(traveller).openToTravel).toBe(true);
+    expect(toTalentPublicView(t).openToTravel).toBe(false);
+  });
+
+  it('passes through a valid socialLinks jsonb array in stored order', () => {
+    const t = talent([]);
+    const links = [
+      { platform: 'TIKTOK', url: 'https://tiktok.com/@mario' },
+      { platform: 'INSTAGRAM', url: 'https://instagram.com/mario' },
+    ];
+    const withLinks = { ...t, socialLinks: links } as unknown as TalentWithMedia;
+    expect(toTalentPublicView(withLinks).socialLinks).toEqual(links);
+  });
+
+  it('degrades malformed socialLinks jsonb to [] instead of throwing', () => {
+    const t = talent([]);
+    for (const bad of ['not-an-array', [{ platform: 'MYSPACE', url: 'x' }], 42]) {
+      const broken = { ...t, socialLinks: bad } as unknown as TalentWithMedia;
+      expect(toTalentPublicView(broken).socialLinks).toEqual([]);
+    }
+  });
+});
+
 describe('toTalentSearchRow', () => {
   it('returns the compact projection with privacy invariants applied', () => {
     const row = toTalentSearchRow(talent([image()]));
