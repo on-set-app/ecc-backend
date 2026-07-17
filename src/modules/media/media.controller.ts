@@ -5,16 +5,19 @@ import {
   Get,
   HttpCode,
   Param,
+  Patch,
   Post,
 } from '@nestjs/common';
 
 import {
   CreateUploadUrlInput as CreateUploadUrlInputSchema,
   RegisterMediaInput as RegisterMediaInputSchema,
+  ReorderMediaInput as ReorderMediaInputSchema,
   type CreateUploadUrlInput,
   type CreateUploadUrlResponse,
   type MediaAssetView,
   type RegisterMediaInput,
+  type ReorderMediaInput,
 } from '@shared';
 
 import { CurrentUser, type AuthUser } from '../../common/decorators/current-user.decorator';
@@ -49,6 +52,20 @@ export class MediaController {
   @Get()
   list(@CurrentUser() user: AuthUser): Promise<MediaAssetView[]> {
     return this.media.list(user.userId);
+  }
+
+  @Patch('order')
+  reorder(
+    @CurrentUser() user: AuthUser,
+    @Body(new ZodValidationPipe(ReorderMediaInputSchema)) body: ReorderMediaInput,
+  ): Promise<MediaAssetView[]> {
+    return this.media.reorder(user.userId, body);
+  }
+
+  @Post(':id/primary')
+  @HttpCode(204)
+  async setPrimary(@CurrentUser() user: AuthUser, @Param('id') id: string): Promise<void> {
+    await this.media.setPrimary(user.userId, id);
   }
 
   @Delete(':id')

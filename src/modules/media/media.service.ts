@@ -8,12 +8,15 @@ import {
   MEDIA_MAX_GALLERY_ASSETS_PER_TALENT,
   MEDIA_MAX_AUDIO_BYTES,
   MEDIA_MAX_IMAGE_BYTES,
+  MEDIA_MAX_THUMB_BYTES,
   MEDIA_MAX_VIDEO_BYTES,
+  MEDIA_THUMB_KEY_SEGMENT,
   type CreateUploadUrlInput,
   type CreateUploadUrlResponse,
   type MediaAssetView,
   type MediaKind,
   type RegisterMediaInput,
+  type ReorderMediaInput,
 } from '@shared';
 
 import { NotFoundError } from '../../common/errors/app-error';
@@ -21,6 +24,8 @@ import {
   MediaContentTypeUnsupportedError,
   MediaLimitReachedError,
   MediaNotOwnedError,
+  MediaOrderInvalidError,
+  MediaPrimaryInvalidKindError,
   MediaTooLargeError,
   MediaUploadMismatchError,
 } from '../../common/errors/domain-errors';
@@ -69,18 +74,26 @@ export class MediaService {
   ): Promise<CreateUploadUrlResponse> {
     const talent = await this.loadTalentId(userId);
     this.assertContentType(input.kind, input.contentType);
-    this.assertSize(input.kind, input.sizeBytes);
 
-    const count = await this.repo.countActiveByTalent(talent);
-    if (count >= MEDIA_MAX_GALLERY_ASSETS_PER_TALENT) {
-      throw new MediaLimitReachedError(
-        'Media limit reached',
-        `Maximum ${MEDIA_MAX_GALLERY_ASSETS_PER_TALENT} assets per talent.`,
-      );
+    const isThumb = input.purpose === 'THUMBNAIL';
+    if (isThumb) {
+      // Thumbnails never become MediaAsset rows, so they don't count
+      // toward the gallery cap. The DTO already constrains kind=IMAGE;
+      // the 1MB cap is enforced here as well for defense in depth.
+      if (input.sizeBytes > MEDIA_MAX_THUMB_BYTES) {
+        throw new MediaTooLargeError(
+          'Media too large',
+          `THUMBNAIL size ${input.sizeBytes} exceeds limit ${MEDIA_MAX_THUMB_BYTES}.`,
+        );
+      }
+    } else {
+      this.assertSize(input.kind, input.sizeBytes);
+      await this.assertGalleryCapacity(talent, input.kind);
     }
 
     const ext = EXTENSIONS[input.contentType] ?? 'bin';
-    const key = `talent/${talent}/${input.kind.toLowerCase()}/${ulid()}.${ext}`;
+    const segment = isThumb ? MEDIA_THUMB_KEY_SEGMENT : input.kind.toLowerCase();
+    const key = `talent/${talent}/${segment}/${ulid()}.${ext}`;
 
     const presigned = await this.r2.createPresignedPut({
       key,
@@ -114,9 +127,18 @@ export class MediaService {
       this.assertSize(input.kind, input.sizeBytes);
     }
 
-    const count = await this.repo.countActiveByTalent(talent);
-    if (count >= MEDIA_MAX_GALLERY_ASSETS_PER_TALENT) {
-      throw new MediaLimitReachedError('Media limit reached');
+    await this.assertGalleryCapacity(talent, input.kind);
+
+    // Poster thumbnails are uploaded under the talent's thumb/ segment;
+    // the same prefix-ownership rule as the main key applies.
+    if (
+      input.thumbKey &&
+      !input.thumbKey.startsWith(`talent/${talent}/${MEDIA_THUMB_KEY_SEGMENT}/`)
+    ) {
+      throw new MediaUploadMismatchError(
+        'Upload key mismatch',
+        'Thumbnail key does not belong to this talent.',
+      );
     }
 
     const url = this.r2.publicUrlFor(input.key);
@@ -124,6 +146,7 @@ export class MediaService {
     const asset = await this.repo.createAndEnforcePrimary(talent, {
       kind: input.kind,
       url,
+      thumbUrl: input.thumbKey ? this.r2.publicUrlFor(input.thumbKey) : null,
       isPrimary: input.isPrimary,
       durationMs: input.durationMs,
       sizeBytes: input.sizeBytes,
@@ -152,7 +175,59 @@ export class MediaService {
       // Best-effort; soft-delete in DB is authoritative. Orphaned R2 objects
       // are swept by a scheduled reaper (see next-steps.md Phase 5).
     });
+    if (asset.thumbUrl) {
+      // Poster thumbnails have no DB row of their own — same best-effort
+      // cleanup as the main object.
+      await this.r2.deleteObject(this.keyFromUrl(asset.thumbUrl)).catch(() => undefined);
+    }
     // Same rationale as register() — completeness must reflect the loss.
+    await this.talentService.recomputeCompletenessForTalent(talentId);
+  }
+
+  /**
+   * Full-array replace of the talent's gallery order. `input.ids` must be
+   * exactly the set of active IMAGE+VIDEO asset ids — anything else
+   * (missing, foreign, duplicate, AUDIO, deleted) is rejected so a stale
+   * client refetches instead of silently corrupting the order.
+   */
+  async reorder(userId: string, input: ReorderMediaInput): Promise<MediaAssetView[]> {
+    const talentId = await this.loadTalentId(userId);
+    const current = await this.repo.listActiveGalleryByTalent(talentId);
+
+    const currentIds = new Set(current.map((a) => a.id));
+    const proposed = new Set(input.ids);
+    const setsMatch =
+      input.ids.length === current.length &&
+      proposed.size === input.ids.length &&
+      [...currentIds].every((id) => proposed.has(id));
+    if (!setsMatch) {
+      throw new MediaOrderInvalidError(
+        'Gallery order rejected',
+        'ids must be exactly the set of your active gallery assets.',
+      );
+    }
+
+    await this.repo.reorder(talentId, input.ids);
+    const reordered = await this.repo.listActiveGalleryByTalent(talentId);
+    return reordered.map(toMediaAssetView);
+  }
+
+  /** Set an IMAGE asset as the profile cover (primary photo). */
+  async setPrimary(userId: string, id: string): Promise<void> {
+    const talentId = await this.loadTalentId(userId);
+    const asset = await this.repo.findById(id);
+    if (!asset || asset.deletedAt) throw new NotFoundError('Media asset not found');
+    if (asset.talentId !== talentId) {
+      throw new MediaNotOwnedError('You do not own this media asset');
+    }
+    if (asset.kind !== 'IMAGE') {
+      throw new MediaPrimaryInvalidKindError(
+        'Cover must be a photo',
+        'Only IMAGE assets can be set as the profile cover.',
+      );
+    }
+    await this.repo.setPrimary(talentId, id);
+    // primaryPhotoPresent feeds the completeness score.
     await this.talentService.recomputeCompletenessForTalent(talentId);
   }
 
@@ -166,6 +241,21 @@ export class MediaService {
     const profile = await this.talent.findByUserId(userId);
     if (!profile) throw new NotFoundError('Talent profile not found');
     return profile.id;
+  }
+
+  /**
+   * The gallery cap applies to IMAGE + VIDEO only — AUDIO voice samples
+   * are bounded by the one-per-dialect supersede rule instead.
+   */
+  private async assertGalleryCapacity(talentId: string, kind: MediaKind): Promise<void> {
+    if (kind === 'AUDIO') return;
+    const count = await this.repo.countActiveGalleryByTalent(talentId);
+    if (count >= MEDIA_MAX_GALLERY_ASSETS_PER_TALENT) {
+      throw new MediaLimitReachedError(
+        'Media limit reached',
+        `Maximum ${MEDIA_MAX_GALLERY_ASSETS_PER_TALENT} gallery assets per talent.`,
+      );
+    }
   }
 
   private assertContentType(kind: MediaKind, contentType: string): void {

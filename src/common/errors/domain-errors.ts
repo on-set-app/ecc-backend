@@ -82,6 +82,21 @@ export class MediaUploadMismatchError extends AppError {
   readonly status = 409;
 }
 
+// Reorder payload didn't match the talent's active gallery id set exactly
+// (missing/foreign/duplicate/AUDIO ids). Client recovers by refetching the
+// list and reapplying its order.
+export class MediaOrderInvalidError extends AppError {
+  readonly code = ErrorCodes.MEDIA_ORDER_INVALID;
+  readonly status = 409;
+}
+
+// Set-as-cover only applies to IMAGE assets — the hero/primaryPhotoUrl
+// contract expects a photo.
+export class MediaPrimaryInvalidKindError extends AppError {
+  readonly code = ErrorCodes.MEDIA_PRIMARY_INVALID_KIND;
+  readonly status = 422;
+}
+
 export class VerificationPendingExistsError extends AppError {
   readonly code = ErrorCodes.VERIFICATION_PENDING_EXISTS;
   readonly status = 409;

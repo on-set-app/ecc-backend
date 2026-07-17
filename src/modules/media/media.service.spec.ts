@@ -5,6 +5,8 @@ import {
   MediaContentTypeUnsupportedError,
   MediaLimitReachedError,
   MediaNotOwnedError,
+  MediaOrderInvalidError,
+  MediaPrimaryInvalidKindError,
   MediaTooLargeError,
   MediaUploadMismatchError,
 } from '../../common/errors/domain-errors';
@@ -18,9 +20,12 @@ import type { MediaRepository } from './media.repository';
 function makeRepo() {
   return {
     listActiveByTalent: jest.fn(),
-    countActiveByTalent: jest.fn(),
+    listActiveGalleryByTalent: jest.fn(),
+    countActiveGalleryByTalent: jest.fn(),
     findById: jest.fn(),
     createAndEnforcePrimary: jest.fn(),
+    reorder: jest.fn().mockResolvedValue(undefined),
+    setPrimary: jest.fn().mockResolvedValue(undefined),
     softDelete: jest.fn(),
   };
 }
@@ -94,7 +99,7 @@ describe('MediaService', () => {
   describe('createUploadUrl', () => {
     it('returns a presigned URL for an image', async () => {
       const { svc, repo, r2 } = make();
-      repo.countActiveByTalent.mockResolvedValue(0);
+      repo.countActiveGalleryByTalent.mockResolvedValue(0);
 
       const res = await svc.createUploadUrl('u1', {
         kind: 'IMAGE',
@@ -115,7 +120,7 @@ describe('MediaService', () => {
 
     it('rejects disallowed content types', async () => {
       const { svc, repo } = make();
-      repo.countActiveByTalent.mockResolvedValue(0);
+      repo.countActiveGalleryByTalent.mockResolvedValue(0);
       await expect(
         svc.createUploadUrl('u1', {
           kind: 'IMAGE',
@@ -128,7 +133,7 @@ describe('MediaService', () => {
 
     it('rejects oversized uploads', async () => {
       const { svc, repo } = make();
-      repo.countActiveByTalent.mockResolvedValue(0);
+      repo.countActiveGalleryByTalent.mockResolvedValue(0);
       await expect(
         svc.createUploadUrl('u1', {
           kind: 'IMAGE',
@@ -141,7 +146,7 @@ describe('MediaService', () => {
 
     it('rejects when the asset limit is reached', async () => {
       const { svc, repo } = make();
-      repo.countActiveByTalent.mockResolvedValue(15);
+      repo.countActiveGalleryByTalent.mockResolvedValue(15);
       await expect(
         svc.createUploadUrl('u1', {
           kind: 'IMAGE',
@@ -163,12 +168,54 @@ describe('MediaService', () => {
         }),
       ).rejects.toBeInstanceOf(NotFoundError);
     });
+
+    it('allows AUDIO uploads even when the gallery is full (cap is gallery-only)', async () => {
+      const { svc, repo } = make();
+      repo.countActiveGalleryByTalent.mockResolvedValue(15);
+      const res = await svc.createUploadUrl('u1', {
+        kind: 'AUDIO',
+        contentType: 'audio/mpeg',
+        sizeBytes: 100_000,
+        purpose: 'ASSET' as const,
+      });
+      expect(res.uploadUrl).toBe('https://upload.example/put');
+      expect(repo.countActiveGalleryByTalent).not.toHaveBeenCalled();
+    });
+
+    it('THUMBNAIL presign skips the gallery cap and keys under thumb/', async () => {
+      const { svc, repo, r2 } = make();
+      repo.countActiveGalleryByTalent.mockResolvedValue(15); // full gallery
+      await svc.createUploadUrl('u1', {
+        kind: 'IMAGE',
+        contentType: 'image/jpeg',
+        sizeBytes: 200_000,
+        purpose: 'THUMBNAIL' as const,
+      });
+      expect(repo.countActiveGalleryByTalent).not.toHaveBeenCalled();
+      expect(r2.createPresignedPut).toHaveBeenCalledWith(
+        expect.objectContaining({
+          key: expect.stringMatching(/^talent\/t1\/thumb\/[0-9A-HJKMNP-TV-Z]{26}\.jpg$/),
+        }),
+      );
+    });
+
+    it('rejects THUMBNAIL presigns above the 1MB thumb cap', async () => {
+      const { svc } = make();
+      await expect(
+        svc.createUploadUrl('u1', {
+          kind: 'IMAGE',
+          contentType: 'image/jpeg',
+          sizeBytes: 2_000_000,
+          purpose: 'THUMBNAIL' as const,
+        }),
+      ).rejects.toBeInstanceOf(MediaTooLargeError);
+    });
   });
 
   describe('register', () => {
     it('registers a new asset and returns a public view', async () => {
       const { svc, repo } = make();
-      repo.countActiveByTalent.mockResolvedValue(1);
+      repo.countActiveGalleryByTalent.mockResolvedValue(1);
       repo.createAndEnforcePrimary.mockResolvedValue(asset({ isPrimary: false }));
 
       const view = await svc.register('u1', {
@@ -194,6 +241,111 @@ describe('MediaService', () => {
         }),
       ).rejects.toBeInstanceOf(MediaUploadMismatchError);
     });
+
+    it('persists thumbUrl when a valid thumbKey is provided for VIDEO', async () => {
+      const { svc, repo } = make();
+      repo.countActiveGalleryByTalent.mockResolvedValue(1);
+      repo.createAndEnforcePrimary.mockResolvedValue(
+        asset({ kind: 'VIDEO', isPrimary: false }),
+      );
+      await svc.register('u1', {
+        key: 'talent/t1/video/xyz.mp4',
+        kind: 'VIDEO',
+        isPrimary: false,
+        durationMs: 30_000,
+        thumbKey: 'talent/t1/thumb/xyz.jpg',
+      });
+      expect(repo.createAndEnforcePrimary).toHaveBeenCalledWith(
+        't1',
+        expect.objectContaining({
+          thumbUrl: 'https://media.dev.example.com/talent/t1/thumb/xyz.jpg',
+        }),
+      );
+    });
+
+    it('rejects thumbKeys outside the caller thumb/ prefix', async () => {
+      const { svc, repo } = make();
+      repo.countActiveGalleryByTalent.mockResolvedValue(1);
+      await expect(
+        svc.register('u1', {
+          key: 'talent/t1/video/xyz.mp4',
+          kind: 'VIDEO',
+          isPrimary: false,
+          thumbKey: 'talent/OTHER/thumb/xyz.jpg',
+        }),
+      ).rejects.toBeInstanceOf(MediaUploadMismatchError);
+    });
+
+    it('allows AUDIO register when the gallery is full', async () => {
+      const { svc, repo } = make();
+      repo.countActiveGalleryByTalent.mockResolvedValue(15);
+      repo.createAndEnforcePrimary.mockResolvedValue(
+        asset({ kind: 'AUDIO', dialect: 'EGYPTIAN', isPrimary: false }),
+      );
+      const view = await svc.register('u1', {
+        key: 'talent/t1/audio/xyz.mp3',
+        kind: 'AUDIO',
+        isPrimary: false,
+        dialect: 'EGYPTIAN',
+      });
+      expect(view.kind).toBe('AUDIO');
+      expect(repo.countActiveGalleryByTalent).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('reorder', () => {
+    const gallery = [
+      asset({ id: 'a', position: 0 }),
+      asset({ id: 'b', position: 1, isPrimary: false }),
+      asset({ id: 'c', position: 2, isPrimary: false }),
+    ];
+
+    it('rewrites positions for a complete id set and returns the new order', async () => {
+      const { svc, repo } = make();
+      repo.listActiveGalleryByTalent
+        .mockResolvedValueOnce(gallery)
+        .mockResolvedValueOnce([gallery[2], gallery[0], gallery[1]]);
+      const result = await svc.reorder('u1', { ids: ['c', 'a', 'b'] });
+      expect(repo.reorder).toHaveBeenCalledWith('t1', ['c', 'a', 'b']);
+      expect(result.map((m) => m.id)).toEqual(['c', 'a', 'b']);
+    });
+
+    it.each([
+      [['a', 'b'], 'missing an id'],
+      [['a', 'b', 'c', 'zzz'], 'foreign id'],
+      [['a', 'a', 'b'], 'duplicate id'],
+    ])('rejects %j (%s)', async (ids) => {
+      const { svc, repo } = make();
+      repo.listActiveGalleryByTalent.mockResolvedValue(gallery);
+      await expect(svc.reorder('u1', { ids: ids as string[] })).rejects.toBeInstanceOf(
+        MediaOrderInvalidError,
+      );
+      expect(repo.reorder).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('setPrimary', () => {
+    it('promotes an owned IMAGE and recomputes completeness', async () => {
+      const { svc, repo, talentService } = make();
+      repo.findById.mockResolvedValue(asset({ isPrimary: false }));
+      await svc.setPrimary('u1', 'm1');
+      expect(repo.setPrimary).toHaveBeenCalledWith('t1', 'm1');
+      expect(talentService.recomputeCompletenessForTalent).toHaveBeenCalledWith('t1');
+    });
+
+    it('rejects VIDEO assets as cover', async () => {
+      const { svc, repo } = make();
+      repo.findById.mockResolvedValue(asset({ kind: 'VIDEO', isPrimary: false }));
+      await expect(svc.setPrimary('u1', 'm1')).rejects.toBeInstanceOf(
+        MediaPrimaryInvalidKindError,
+      );
+    });
+
+    it('rejects another talent\'s asset', async () => {
+      const { svc, repo } = make();
+      repo.findById.mockResolvedValue(asset({ talentId: 'other' }));
+      await expect(svc.setPrimary('u1', 'm1')).rejects.toBeInstanceOf(MediaNotOwnedError);
+    });
   });
 
   describe('remove', () => {
@@ -216,6 +368,21 @@ describe('MediaService', () => {
       const { svc, repo } = make();
       repo.findById.mockResolvedValue(asset({ deletedAt: new Date() }));
       await expect(svc.remove('u1', 'm1')).rejects.toBeInstanceOf(NotFoundError);
+    });
+
+    it('also deletes the poster thumbnail object when present', async () => {
+      const { svc, repo, r2 } = make();
+      repo.findById.mockResolvedValue(
+        asset({
+          kind: 'VIDEO',
+          url: 'https://media.dev.example.com/talent/t1/video/01.mp4',
+          thumbUrl: 'https://media.dev.example.com/talent/t1/thumb/01.jpg',
+        }),
+      );
+      repo.softDelete.mockResolvedValue(asset({ deletedAt: new Date() }));
+      await svc.remove('u1', 'm1');
+      expect(r2.deleteObject).toHaveBeenCalledWith('talent/t1/video/01.mp4');
+      expect(r2.deleteObject).toHaveBeenCalledWith('talent/t1/thumb/01.jpg');
     });
   });
 });
