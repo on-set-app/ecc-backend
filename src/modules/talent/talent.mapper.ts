@@ -2,11 +2,14 @@ import type { MediaAsset, TalentProfile } from '@prisma/client';
 
 import type {
   Dialect,
+  MediaAssetView,
+  MediaKind,
   TalentCategory,
   TalentPublicView,
   TalentSearchRow,
   VoiceSample,
 } from '@shared';
+import { SocialLink } from '@shared';
 
 import { ageBucketOf, ageFromDob } from './helpers/age';
 import { lastActiveBucket } from './helpers/last-active';
@@ -36,6 +39,32 @@ export function toTalentPublicView(
       durationMs: m.durationMs ?? null,
     }));
 
+  // Public gallery: IMAGE + VIDEO in talent-controlled order. Explicit
+  // field mapping (never spread the Prisma row); AUDIO stays out — it is
+  // exposed via voiceSamples above.
+  const media: MediaAssetView[] = assets
+    .filter((m) => m.kind === 'IMAGE' || m.kind === 'VIDEO')
+    .sort(
+      (a, b) =>
+        a.position - b.position || a.createdAt.getTime() - b.createdAt.getTime(),
+    )
+    .map((m) => ({
+      id: m.id,
+      kind: m.kind as MediaKind,
+      url: m.url,
+      thumbUrl: m.thumbUrl ?? null,
+      durationMs: m.durationMs ?? null,
+      sizeBytes: m.sizeBytes ?? null,
+      mimeType: m.mimeType ?? null,
+      isPrimary: m.isPrimary,
+      dialect: null,
+      createdAt: m.createdAt.toISOString(),
+    }));
+
+  // socialLinks is a jsonb column — validate on read so a malformed
+  // historical row degrades to an empty icon row instead of a 500.
+  const socialLinks = SocialLink.array().safeParse(talent.socialLinks);
+
   return {
     id: talent.id,
     displayName: talent.displayName,
@@ -54,6 +83,9 @@ export function toTalentPublicView(
     verified: opts.verified ?? false,
     completeness: talent.completeness,
     lastActiveBucket: lastActiveBucket(talent.lastActiveAt),
+    openToTravel: talent.openToTravel,
+    media,
+    socialLinks: socialLinks.success ? socialLinks.data : [],
   };
 }
 

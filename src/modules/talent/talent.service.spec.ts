@@ -64,6 +64,7 @@ function baseProfile(overrides: Partial<TalentProfile> = {}): TalentProfile {
     hideAge: false,
     locationPrecision: 'CITY',
     blockedProducers: [],
+    socialLinks: [],
     isMinor: false,
     guardianName: null,
     guardianPhone: null,

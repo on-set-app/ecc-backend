@@ -74,6 +74,7 @@ export class TalentService {
       skills: input.skills,
       openToTravel: input.openToTravel,
       bio: input.bio,
+      ...(input.socialLinks !== undefined && { socialLinks: input.socialLinks }),
       isMinor: minor,
       completeness,
     });
@@ -122,6 +123,8 @@ export class TalentService {
       ...(input.governorate !== undefined && { governorate: input.governorate }),
       ...(input.gender !== undefined && { gender: input.gender }),
       ...(input.openToTravel !== undefined && { openToTravel: input.openToTravel }),
+      // Full-array replace, same semantics as skills/languages.
+      ...(input.socialLinks !== undefined && { socialLinks: input.socialLinks }),
       completeness,
     });
   }
