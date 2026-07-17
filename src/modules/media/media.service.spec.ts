@@ -61,6 +61,7 @@ function asset(overrides: Partial<MediaAsset> = {}): MediaAsset {
     mimeType: 'image/jpeg',
     isPrimary: true,
     dialect: null,
+    position: 0,
     createdAt: now,
     deletedAt: null,
     ...overrides,
@@ -99,6 +100,7 @@ describe('MediaService', () => {
         kind: 'IMAGE',
         contentType: 'image/jpeg',
         sizeBytes: 2_000_000,
+        purpose: 'ASSET' as const,
       });
 
       expect(res.uploadUrl).toBe('https://upload.example/put');
@@ -119,6 +121,7 @@ describe('MediaService', () => {
           kind: 'IMAGE',
           contentType: 'image/gif',
           sizeBytes: 1_000,
+          purpose: 'ASSET' as const,
         }),
       ).rejects.toBeInstanceOf(MediaContentTypeUnsupportedError);
     });
@@ -131,18 +134,20 @@ describe('MediaService', () => {
           kind: 'IMAGE',
           contentType: 'image/jpeg',
           sizeBytes: 50_000_000,
+          purpose: 'ASSET' as const,
         }),
       ).rejects.toBeInstanceOf(MediaTooLargeError);
     });
 
     it('rejects when the asset limit is reached', async () => {
       const { svc, repo } = make();
-      repo.countActiveByTalent.mockResolvedValue(10);
+      repo.countActiveByTalent.mockResolvedValue(15);
       await expect(
         svc.createUploadUrl('u1', {
           kind: 'IMAGE',
           contentType: 'image/jpeg',
           sizeBytes: 100,
+          purpose: 'ASSET' as const,
         }),
       ).rejects.toBeInstanceOf(MediaLimitReachedError);
     });
@@ -154,6 +159,7 @@ describe('MediaService', () => {
           kind: 'IMAGE',
           contentType: 'image/jpeg',
           sizeBytes: 100,
+          purpose: 'ASSET' as const,
         }),
       ).rejects.toBeInstanceOf(NotFoundError);
     });

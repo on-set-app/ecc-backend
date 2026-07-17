@@ -4,8 +4,81 @@ import {
   GenderValues,
   LocationPrecisionValues,
   ProfileVisibilityValues,
+  SocialPlatformValues,
   TalentCategoryValues,
+  type SocialPlatform,
 } from '../enums';
+import { MediaAssetView } from './media';
+
+// =============================================================================
+// Social links — talent-managed row of external profiles, shown as an icon
+// row on the public profile. Stored as an ordered jsonb array; PATCH
+// semantics are full-array replace (same as skills/languages).
+// =============================================================================
+
+export const SOCIAL_LINKS_MAX = SocialPlatformValues.length;
+export const SOCIAL_URL_MAX_LENGTH = 300;
+
+// Host allowlist per platform (leading "www." is stripped before matching;
+// subdomains of an allowed host also pass). WEBSITE accepts any https host.
+export const SOCIAL_PLATFORM_HOSTS: Readonly<Record<SocialPlatform, readonly string[]>> = {
+  INSTAGRAM: ['instagram.com'],
+  TIKTOK: ['tiktok.com'],
+  YOUTUBE: ['youtube.com', 'youtu.be'],
+  FACEBOOK: ['facebook.com', 'fb.com'],
+  X: ['x.com', 'twitter.com'],
+  IMDB: ['imdb.com'],
+  WEBSITE: [],
+};
+
+export const SocialLink = z.object({
+  platform: z.enum(SocialPlatformValues),
+  url: z
+    .string()
+    .trim()
+    .url()
+    .max(SOCIAL_URL_MAX_LENGTH)
+    .startsWith('https://'),
+});
+export type SocialLink = z.infer<typeof SocialLink>;
+
+function socialHostAllowed(platform: SocialPlatform, url: string): boolean {
+  const allowed = SOCIAL_PLATFORM_HOSTS[platform];
+  if (allowed.length === 0) return true; // WEBSITE: any https host
+  let hostname: string;
+  try {
+    hostname = new URL(url).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+  const host = hostname.startsWith('www.') ? hostname.slice(4) : hostname;
+  return allowed.some((h) => host === h || host.endsWith(`.${h}`));
+}
+
+export const SocialLinksInput = z
+  .array(SocialLink)
+  .max(SOCIAL_LINKS_MAX)
+  .superRefine((links, ctx) => {
+    const seen = new Set<SocialPlatform>();
+    links.forEach((link, index) => {
+      if (seen.has(link.platform)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [index, 'platform'],
+          message: `duplicate platform ${link.platform}`,
+        });
+      }
+      seen.add(link.platform);
+      if (!socialHostAllowed(link.platform, link.url)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [index, 'url'],
+          message: `url host is not valid for ${link.platform}`,
+        });
+      }
+    });
+  });
+export type SocialLinksInput = z.infer<typeof SocialLinksInput>;
 
 export const CreateTalentProfileInput = z.object({
   displayName: z.string().trim().min(2).max(80),
@@ -20,6 +93,7 @@ export const CreateTalentProfileInput = z.object({
   skills: z.array(z.string()).max(30).default([]),
   openToTravel: z.boolean().default(false),
   bio: z.string().max(500).optional(),
+  socialLinks: SocialLinksInput.optional(),
 });
 export type CreateTalentProfileInput = z.infer<typeof CreateTalentProfileInput>;
 
@@ -125,5 +199,12 @@ export const TalentPublicView = z.object({
   verified: z.boolean(),
   completeness: z.number().int().min(0).max(100),
   lastActiveBucket: z.enum(['today', 'this_week', 'this_month', 'older']),
+  openToTravel: z.boolean(),
+  // Ordered public gallery (IMAGE + VIDEO only; AUDIO surfaces as
+  // voiceSamples). Sorted by talent-controlled position. Only present on
+  // single-profile reads — search rows never carry it.
+  media: z.array(MediaAssetView),
+  // Ordered external profiles rendered as an icon row.
+  socialLinks: z.array(SocialLink),
 });
 export type TalentPublicView = z.infer<typeof TalentPublicView>;

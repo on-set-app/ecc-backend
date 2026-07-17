@@ -5,7 +5,7 @@ import {
   MEDIA_ALLOWED_AUDIO_TYPES,
   MEDIA_ALLOWED_IMAGE_TYPES,
   MEDIA_ALLOWED_VIDEO_TYPES,
-  MEDIA_MAX_ASSETS_PER_TALENT,
+  MEDIA_MAX_GALLERY_ASSETS_PER_TALENT,
   MEDIA_MAX_AUDIO_BYTES,
   MEDIA_MAX_IMAGE_BYTES,
   MEDIA_MAX_VIDEO_BYTES,
@@ -72,10 +72,10 @@ export class MediaService {
     this.assertSize(input.kind, input.sizeBytes);
 
     const count = await this.repo.countActiveByTalent(talent);
-    if (count >= MEDIA_MAX_ASSETS_PER_TALENT) {
+    if (count >= MEDIA_MAX_GALLERY_ASSETS_PER_TALENT) {
       throw new MediaLimitReachedError(
         'Media limit reached',
-        `Maximum ${MEDIA_MAX_ASSETS_PER_TALENT} assets per talent.`,
+        `Maximum ${MEDIA_MAX_GALLERY_ASSETS_PER_TALENT} assets per talent.`,
       );
     }
 
@@ -115,7 +115,7 @@ export class MediaService {
     }
 
     const count = await this.repo.countActiveByTalent(talent);
-    if (count >= MEDIA_MAX_ASSETS_PER_TALENT) {
+    if (count >= MEDIA_MAX_GALLERY_ASSETS_PER_TALENT) {
       throw new MediaLimitReachedError('Media limit reached');
     }
 

@@ -76,6 +76,22 @@ export type LocationPrecision = (typeof LocationPrecisionValues)[number];
 export const MediaKindValues = ['IMAGE', 'VIDEO', 'AUDIO'] as const;
 export type MediaKind = (typeof MediaKindValues)[number];
 
+// Social platforms a talent may link on their public profile. Rendered as
+// an icon row; order of THIS array is the canonical display order offered
+// in the editor. Adding a platform requires: new value here, a host
+// allowlist entry in dto/talent.ts, an icon in the mobile social-icons
+// file, and the mobile enums mirror.
+export const SocialPlatformValues = [
+  'INSTAGRAM',
+  'TIKTOK',
+  'YOUTUBE',
+  'FACEBOOK',
+  'X',
+  'IMDB',
+  'WEBSITE',
+] as const;
+export type SocialPlatform = (typeof SocialPlatformValues)[number];
+
 // --- Sprint 5: Booking aggregate ---------------------------------------------
 // State machine documentation lives on the Prisma schema's Booking block;
 // the values are mirrored here so the DTO layer + mobile copy stay in sync

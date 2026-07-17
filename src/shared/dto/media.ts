@@ -1,7 +1,10 @@
 import { z } from 'zod';
 import { DialectValues, MediaKindValues } from '../enums';
 
-export const MEDIA_MAX_ASSETS_PER_TALENT = 10;
+// Gallery cap counts IMAGE + VIDEO only. AUDIO (voice samples) is bounded
+// naturally by the one-sample-per-dialect supersede rule and never competes
+// for gallery slots.
+export const MEDIA_MAX_GALLERY_ASSETS_PER_TALENT = 15;
 export const MEDIA_MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB
 export const MEDIA_MAX_VIDEO_BYTES = 100 * 1024 * 1024; // 100 MB
 export const MEDIA_MAX_AUDIO_BYTES = 20 * 1024 * 1024; // 20 MB
@@ -11,11 +14,40 @@ export const MEDIA_ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp
 export const MEDIA_ALLOWED_VIDEO_TYPES = ['video/mp4', 'video/quicktime'] as const;
 export const MEDIA_ALLOWED_AUDIO_TYPES = ['audio/mpeg', 'audio/mp4', 'audio/aac'] as const;
 
-export const CreateUploadUrlInput = z.object({
-  kind: z.enum(MediaKindValues),
-  contentType: z.string().trim().min(1).max(120),
-  sizeBytes: z.number().int().positive().max(MEDIA_MAX_VIDEO_BYTES),
-});
+// Video poster thumbnails: client-generated JPEG uploaded alongside the
+// video. Never becomes a MediaAsset row (doesn't count toward the gallery
+// cap); its key lives under the `thumb/` segment and is referenced via
+// RegisterMediaInput.thumbKey.
+export const MEDIA_THUMB_KEY_SEGMENT = 'thumb';
+export const MEDIA_MAX_THUMB_BYTES = 1 * 1024 * 1024; // 1 MB
+
+export const MediaUploadPurposeValues = ['ASSET', 'THUMBNAIL'] as const;
+export type MediaUploadPurpose = (typeof MediaUploadPurposeValues)[number];
+
+export const CreateUploadUrlInput = z
+  .object({
+    kind: z.enum(MediaKindValues),
+    contentType: z.string().trim().min(1).max(120),
+    sizeBytes: z.number().int().positive().max(MEDIA_MAX_VIDEO_BYTES),
+    purpose: z.enum(MediaUploadPurposeValues).default('ASSET'),
+  })
+  .superRefine((data, ctx) => {
+    if (data.purpose !== 'THUMBNAIL') return;
+    if (data.kind !== 'IMAGE') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['kind'],
+        message: 'thumbnails must be IMAGE kind',
+      });
+    }
+    if (data.sizeBytes > MEDIA_MAX_THUMB_BYTES) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['sizeBytes'],
+        message: `thumbnails are capped at ${MEDIA_MAX_THUMB_BYTES} bytes`,
+      });
+    }
+  });
 export type CreateUploadUrlInput = z.infer<typeof CreateUploadUrlInput>;
 
 export const CreateUploadUrlResponse = z.object({
@@ -39,6 +71,9 @@ export const RegisterMediaInput = z
     // Required when kind === 'AUDIO'; rejected for IMAGE/VIDEO so the
     // dialect field stays meaningful.
     dialect: z.enum(DialectValues).optional(),
+    // For VIDEO assets only: key of a previously-uploaded poster thumbnail
+    // (uploaded with purpose THUMBNAIL). Resolved to thumbUrl on register.
+    thumbKey: z.string().trim().min(1).optional(),
   })
   .superRefine((data, ctx) => {
     if (data.kind === 'AUDIO' && !data.dialect) {
@@ -55,8 +90,26 @@ export const RegisterMediaInput = z
         message: 'dialect only applies to AUDIO assets',
       });
     }
+    if (data.kind !== 'VIDEO' && data.thumbKey) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['thumbKey'],
+        message: 'thumbKey only applies to VIDEO assets',
+      });
+    }
   });
 export type RegisterMediaInput = z.infer<typeof RegisterMediaInput>;
+
+// Full-array replace of the caller's gallery order. `ids` must be exactly
+// the set of the talent's active IMAGE+VIDEO asset ids — index in the
+// array becomes the asset's position.
+export const ReorderMediaInput = z.object({
+  ids: z
+    .array(z.string().trim().min(1))
+    .min(1)
+    .max(MEDIA_MAX_GALLERY_ASSETS_PER_TALENT),
+});
+export type ReorderMediaInput = z.infer<typeof ReorderMediaInput>;
 
 export const MediaAssetView = z.object({
   id: z.string(),
