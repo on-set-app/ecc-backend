@@ -19,6 +19,8 @@ import {
 import { ForbiddenError, NotFoundError } from '../../common/errors/app-error';
 import { ThreadClosedError } from '../../common/errors/domain-errors';
 import { decodeCursor, encodeCursor } from '../../common/pagination/cursor';
+import { cacheKeys, UNREAD_CACHE_TTL_SECONDS } from '../../infra/redis/cache-keys';
+import { CacheService } from '../../infra/redis/cache.service';
 import { BookingService } from '../booking/booking.service';
 import { ProducerRepository } from '../producer/producer.repository';
 import { TalentRepository } from '../talent/talent.repository';
@@ -65,6 +67,7 @@ export class MessagingService {
     private readonly producers: ProducerRepository,
     private readonly events: EventEmitter2,
     private readonly bookingService: BookingService,
+    private readonly cache: CacheService,
   ) {}
 
   // ===========================================================================
@@ -93,7 +96,7 @@ export class MessagingService {
       hasMore && items.length > 0
         ? encodeCursor({ id: items[items.length - 1].id })
         : null;
-    const totalUnreadCount = await this.repo.countUnreadForUser(side, profileId);
+    const totalUnreadCount = await this.cachedUnreadCount(side, profileId);
     return { items, totalUnreadCount, nextCursor };
   }
 
@@ -186,6 +189,7 @@ export class MessagingService {
       body: sanitization.body,
       flagged: sanitization.detected.length > 0,
     });
+    await this.invalidateThreadUnread(thread.talentId, thread.producerId);
 
     // Emit message.created so the notification listener writes a bell row
     // for the recipient. Self-messages would self-notify, so skip when
@@ -225,8 +229,11 @@ export class MessagingService {
 
   /** Mark caller's side as read up to NOW. Idempotent. */
   async markRead(userId: string, threadId: string): Promise<ThreadView> {
-    const { side } = await this.expectViewerSide(userId, threadId);
+    const { thread, side } = await this.expectViewerSide(userId, threadId);
     await this.repo.markRead(threadId, side);
+    const readerProfileId =
+      side === 'TALENT' ? thread.talentId : thread.producerId;
+    await this.cache.invalidate(cacheKeys.threadUnread(side, readerProfileId));
     // Re-read so the unread count + lastReadAt-derived state are fresh.
     const refreshed = await this.repo.findById(threadId, side);
     if (!refreshed) throw new NotFoundError('Thread not found');
@@ -236,7 +243,7 @@ export class MessagingService {
   /** Total unread across all open threads — drives the messages-tab badge. */
   async unreadCount(userId: string): Promise<ThreadUnreadCountResult> {
     const { side, profileId } = await this.resolveSide(userId);
-    const totalUnreadCount = await this.repo.countUnreadForUser(side, profileId);
+    const totalUnreadCount = await this.cachedUnreadCount(side, profileId);
     return { totalUnreadCount };
   }
 
@@ -283,6 +290,13 @@ export class MessagingService {
     bookingId?: string;
   }): Promise<void> {
     await this.repo.appendSystemMessageInTransaction(args);
+    const participants = await this.repo.findParticipants(args.threadId);
+    if (participants) {
+      await this.invalidateThreadUnread(
+        participants.talentId,
+        participants.producerId,
+      );
+    }
   }
 
   /** Soft-close a thread — listener calls on application terminal events. */
@@ -295,6 +309,36 @@ export class MessagingService {
   // ===========================================================================
   // Helpers
   // ===========================================================================
+
+  /**
+   * Unread badge served cache-aside — polled by the messages tab and
+   * inbox on every focus, so a 30s cache absorbs almost all of it.
+   * Every message append / mark-read above invalidates both sides.
+   */
+  private cachedUnreadCount(
+    side: ViewerSide,
+    profileId: string,
+  ): Promise<number> {
+    return this.cache.getOrSet(
+      cacheKeys.threadUnread(side, profileId),
+      UNREAD_CACHE_TTL_SECONDS,
+      () => this.repo.countUnreadForUser(side, profileId),
+    );
+  }
+
+  /**
+   * A message append changes the recipient's count; invalidating both
+   * sides is one DEL and saves callers from tracking message direction.
+   */
+  private invalidateThreadUnread(
+    talentId: string,
+    producerId: string,
+  ): Promise<void> {
+    return this.cache.invalidate(
+      cacheKeys.threadUnread('TALENT', talentId),
+      cacheKeys.threadUnread('PRODUCER', producerId),
+    );
+  }
 
   /**
    * Resolve the actor's role + profile id. Talents resolve via

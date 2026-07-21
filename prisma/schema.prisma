@@ -284,6 +284,9 @@ model TalentProfile {
   // the dominant access path. Full B-tree index — the deletedAt leading
   // column lets the planner skip soft-deleted rows.
   @@index([deletedAt, lastActiveAt, id])
+  // Producer search filters `categories: { has: ... }` — array containment
+  // needs GIN; the existing B-tree indexes cannot serve it.
+  @@index([categories], type: Gin)
 }
 
 // --- Producer ------------------------------------------------------------
@@ -375,6 +378,9 @@ model Role {
 
   @@index([category, projectId])
   @@index([createdAt])
+  // Discovery feed access path: closedAt IS NULL ORDER BY createdAt DESC,
+  // id DESC — served by a backward scan of this composite index.
+  @@index([closedAt, createdAt, id])
 }
 
 // --- Applications --------------------------------------------------------

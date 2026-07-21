@@ -109,7 +109,9 @@ export function toTalentSearchRow(
   return {
     id: talent.id,
     displayName: talent.displayName,
-    primaryPhotoUrl: primary?.url ?? null,
+    // Grid tiles render small — serve the thumbnail when one exists and
+    // keep the full-size URL as fallback for legacy rows without thumbs.
+    primaryPhotoUrl: primary?.thumbUrl ?? primary?.url ?? null,
     categories: talent.categories as TalentCategory[],
     ageBucket,
     governorate: talent.governorate,

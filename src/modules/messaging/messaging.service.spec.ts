@@ -10,6 +10,7 @@ import type {
 
 import { ForbiddenError, NotFoundError } from '../../common/errors/app-error';
 import { ThreadClosedError } from '../../common/errors/domain-errors';
+import type { CacheService } from '../../infra/redis/cache.service';
 import type { BookingService } from '../booking/booking.service';
 import type { ProducerRepository } from '../producer/producer.repository';
 import type { TalentRepository } from '../talent/talent.repository';
@@ -38,6 +39,9 @@ function makeRepo() {
   return {
     findById: jest.fn(),
     findByApplicationId: jest.fn(),
+    findParticipants: jest
+      .fn()
+      .mockResolvedValue({ talentId: 't1', producerId: 'p1' }),
     listForUser: jest.fn(),
     countUnreadForUser: jest.fn().mockResolvedValue(0),
     listMessages: jest.fn(),
@@ -46,6 +50,17 @@ function makeRepo() {
     appendSystemMessageInTransaction: jest.fn(),
     markRead: jest.fn(),
     closeThread: jest.fn(),
+  };
+}
+
+// Pass-through cache: getOrSet always misses (invokes the loader) so the
+// existing repo expectations keep holding; invalidations stay observable.
+function makeCache() {
+  return {
+    getOrSet: jest.fn(
+      (_key: string, _ttl: number, loader: () => Promise<unknown>) => loader(),
+    ),
+    invalidate: jest.fn().mockResolvedValue(undefined),
   };
 }
 
@@ -204,14 +219,16 @@ function makeService(opts: {
   const producers = opts.producers ?? makeProducerRepo();
   const events = opts.events ?? { emit: jest.fn() };
   const bookingService = opts.bookingService ?? makeBookingService();
+  const cache = makeCache();
   const service = new MessagingService(
     repo as unknown as MessagingRepository,
     talents as unknown as TalentRepository,
     producers as unknown as ProducerRepository,
     events as unknown as EventEmitter2,
     bookingService as unknown as BookingService,
+    cache as unknown as CacheService,
   );
-  return { service, repo, talents, producers, events, bookingService };
+  return { service, repo, talents, producers, events, bookingService, cache };
 }
 
 // =============================================================================

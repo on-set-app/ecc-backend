@@ -1,6 +1,7 @@
 import type { Notification } from '@prisma/client';
 
 import { NotFoundError } from '../../common/errors/app-error';
+import type { CacheService } from '../../infra/redis/cache.service';
 
 import type { NotificationRepository } from './notification.repository';
 import { NotificationService } from './notification.service';
@@ -37,12 +38,25 @@ function makeRow(overrides: Partial<Notification> = {}): Notification {
   };
 }
 
+// Pass-through cache: getOrSet always misses (invokes the loader) so the
+// existing repo expectations keep holding; invalidations stay observable.
+function makeCache() {
+  return {
+    getOrSet: jest.fn(
+      (_key: string, _ttl: number, loader: () => Promise<unknown>) => loader(),
+    ),
+    invalidate: jest.fn().mockResolvedValue(undefined),
+  };
+}
+
 function makeService() {
   const repo = makeRepo();
+  const cache = makeCache();
   const service = new NotificationService(
     repo as unknown as NotificationRepository,
+    cache as unknown as CacheService,
   );
-  return { service, repo };
+  return { service, repo, cache };
 }
 
 describe('NotificationService.list', () => {

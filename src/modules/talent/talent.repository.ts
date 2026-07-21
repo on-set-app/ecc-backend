@@ -104,7 +104,15 @@ export class TalentRepository {
       // profiles waste producer time. id DESC tie-break keeps cursor
       // pagination stable when many talents share the same lastActiveAt.
       orderBy: [{ lastActiveAt: 'desc' }, { id: 'desc' }],
-      include: { mediaAssets: true },
+      // The search row only ever projects the primary headshot — loading
+      // the full gallery (every image/video/audio row) per result was the
+      // most expensive part of this query at scale.
+      include: {
+        mediaAssets: {
+          where: { deletedAt: null, isPrimary: true, kind: 'IMAGE' },
+          take: 1,
+        },
+      },
     });
   }
 }

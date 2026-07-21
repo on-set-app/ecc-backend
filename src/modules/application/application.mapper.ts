@@ -50,7 +50,9 @@ function pickPrimaryPhoto(media: MediaAsset[]): string | null {
   const primary = media.find(
     (m) => m.isPrimary && m.kind === 'IMAGE' && m.deletedAt === null,
   );
-  return primary?.url ?? null;
+  // Application rows render the photo as a small avatar — prefer the
+  // thumbnail; fall back to full-size for legacy rows without one.
+  return primary?.thumbUrl ?? primary?.url ?? null;
 }
 
 export function toTalentPreview(

@@ -10,6 +10,8 @@ import { NotificationSubjectTypeValues } from '@shared';
 
 import { NotFoundError } from '../../common/errors/app-error';
 import { decodeCursor, encodeCursor } from '../../common/pagination/cursor';
+import { cacheKeys, UNREAD_CACHE_TTL_SECONDS } from '../../infra/redis/cache-keys';
+import { CacheService } from '../../infra/redis/cache.service';
 
 import {
   NotificationRepository,
@@ -35,7 +37,10 @@ import type { Notification } from '@prisma/client';
 
 @Injectable()
 export class NotificationService {
-  constructor(private readonly repo: NotificationRepository) {}
+  constructor(
+    private readonly repo: NotificationRepository,
+    private readonly cache: CacheService,
+  ) {}
 
   // ===========================================================================
   // REST surface (called by NotificationController)
@@ -61,12 +66,12 @@ export class NotificationService {
     // unread=true filter — the bell badge reads from this field on every
     // list response so the bullet stays in sync without a second round-
     // trip.
-    const unreadCount = await this.repo.countUnread(userId);
+    const unreadCount = await this.cachedUnreadCount(userId);
     return { items, unreadCount, nextCursor };
   }
 
   async unreadCount(userId: string): Promise<UnreadCountResult> {
-    const unreadCount = await this.repo.countUnread(userId);
+    const unreadCount = await this.cachedUnreadCount(userId);
     return { unreadCount };
   }
 
@@ -86,11 +91,13 @@ export class NotificationService {
       if (!refetched) throw new NotFoundError('Notification not found');
       return toNotificationView(refetched);
     }
+    await this.cache.invalidate(cacheKeys.notificationUnread(userId));
     return toNotificationView(updated);
   }
 
   async markAllAsRead(userId: string): Promise<{ updatedCount: number }> {
     const updatedCount = await this.repo.markAllAsRead(userId);
+    await this.cache.invalidate(cacheKeys.notificationUnread(userId));
     return { updatedCount };
   }
 
@@ -100,7 +107,21 @@ export class NotificationService {
 
   async record(data: CreateNotificationData): Promise<NotificationView> {
     const created = await this.repo.create(data);
+    await this.cache.invalidate(cacheKeys.notificationUnread(data.userId));
     return toNotificationView(created);
+  }
+
+  /**
+   * The bell badge is polled by every active client; the count is served
+   * from a short-TTL cache and invalidated on every write above so the
+   * badge stays fresh without a per-poll DB hit.
+   */
+  private cachedUnreadCount(userId: string): Promise<number> {
+    return this.cache.getOrSet(
+      cacheKeys.notificationUnread(userId),
+      UNREAD_CACHE_TTL_SECONDS,
+      () => this.repo.countUnread(userId),
+    );
   }
 }
 

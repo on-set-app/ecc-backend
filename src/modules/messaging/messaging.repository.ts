@@ -54,6 +54,19 @@ export class MessagingRepository {
   // ---------------------------------------------------------------------------
 
   /**
+   * Minimal participant lookup — used by cache invalidation after a
+   * SYSTEM message append, where the caller only holds the threadId.
+   */
+  findParticipants(
+    threadId: string,
+  ): Promise<{ talentId: string; producerId: string } | null> {
+    return this.prisma.thread.findUnique({
+      where: { id: threadId },
+      select: { talentId: true, producerId: true },
+    });
+  }
+
+  /**
    * Look up a thread with every embed needed for the wire view: the
    * application + role + project context, both participant profiles,
    * and the most-recent message for the inbox preview.
@@ -308,9 +321,18 @@ export class MessagingRepository {
       talent: {
         include: {
           user: { select: { id: true } },
+          // Inbox rows only render the primary headshot avatar — narrow
+          // to that single row instead of hydrating the whole gallery.
           mediaAssets: {
+            where: {
+              deletedAt: null,
+              isPrimary: true,
+              kind: 'IMAGE' as const,
+            },
+            take: 1,
             select: {
               url: true,
+              thumbUrl: true,
               isPrimary: true,
               kind: true,
               deletedAt: true,

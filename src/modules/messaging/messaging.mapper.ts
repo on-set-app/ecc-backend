@@ -60,12 +60,19 @@ export type MessageWithFromUser = Message & {
 // ---------------------------------------------------------------------------
 
 function pickPrimaryPhoto(
-  media: Array<{ url: string; isPrimary: boolean; kind: string; deletedAt: Date | null }>,
+  media: Array<{
+    url: string;
+    thumbUrl?: string | null;
+    isPrimary: boolean;
+    kind: string;
+    deletedAt: Date | null;
+  }>,
 ): string | null {
   const primary = media.find(
     (m) => m.isPrimary && m.kind === 'IMAGE' && m.deletedAt === null,
   );
-  return primary?.url ?? null;
+  // Inbox avatars are tiny — serve the thumbnail when one exists.
+  return primary?.thumbUrl ?? primary?.url ?? null;
 }
 
 function senderDisplayName(from: MessageWithFromUser['from']): string | null {

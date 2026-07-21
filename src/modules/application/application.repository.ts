@@ -12,6 +12,24 @@ export interface ListForProducerFilter {
   readonly limit: number;
 }
 
+/**
+ * Shared embed shape for every read that feeds toApplicationView. The
+ * talent preview only ever projects the primary headshot, so the media
+ * include is narrowed to that single row — including the full gallery
+ * per application was the hottest part of the list queries.
+ */
+const APPLICATION_EMBEDS = {
+  role: { include: { project: true } },
+  talent: {
+    include: {
+      mediaAssets: {
+        where: { deletedAt: null, isPrimary: true, kind: 'IMAGE' },
+        take: 1,
+      },
+    },
+  },
+} satisfies Prisma.ApplicationInclude;
+
 @Injectable()
 export class ApplicationRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -31,8 +49,7 @@ export class ApplicationRepository {
     return this.prisma.application.findUnique({
       where: { id },
       include: {
-        role: { include: { project: true } },
-        talent: { include: { mediaAssets: true } },
+        ...APPLICATION_EMBEDS,
         bookings: {
           where: { status: { not: 'DECLINED' } },
           orderBy: { issuedAt: 'desc' },
@@ -81,10 +98,7 @@ export class ApplicationRepository {
   create(data: Prisma.ApplicationCreateInput): Promise<ApplicationWithEmbeds> {
     return this.prisma.application.create({
       data,
-      include: {
-        role: { include: { project: true } },
-        talent: { include: { mediaAssets: true } },
-      },
+      include: APPLICATION_EMBEDS,
     });
   }
 
@@ -95,10 +109,7 @@ export class ApplicationRepository {
     return this.prisma.application.update({
       where: { id },
       data,
-      include: {
-        role: { include: { project: true } },
-        talent: { include: { mediaAssets: true } },
-      },
+      include: APPLICATION_EMBEDS,
     });
   }
 
@@ -117,10 +128,7 @@ export class ApplicationRepository {
       take: limit + 1,
       ...(cursorId ? { cursor: { id: cursorId }, skip: 1 } : {}),
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      include: {
-        role: { include: { project: true } },
-        talent: { include: { mediaAssets: true } },
-      },
+      include: APPLICATION_EMBEDS,
     });
   }
 
@@ -138,10 +146,7 @@ export class ApplicationRepository {
       take: filter.limit + 1,
       ...(filter.cursorId ? { cursor: { id: filter.cursorId }, skip: 1 } : {}),
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-      include: {
-        role: { include: { project: true } },
-        talent: { include: { mediaAssets: true } },
-      },
+      include: APPLICATION_EMBEDS,
     });
   }
 }
