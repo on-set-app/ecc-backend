@@ -80,6 +80,10 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
       title: "You're invited to apply",
       body: '{producer} invited you to apply for {role} on {project}.',
     },
+    ROLE_MATCHED: {
+      title: 'New role for you',
+      body: '{producer} is casting {role} on {project} — a match for your profile.',
+    },
   },
   ar: {
     APPLICATION_SHORTLISTED: {
@@ -128,6 +132,10 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
     INVITE_RECEIVED: {
       title: 'دعوة للتقديم',
       body: 'دعتك {producer} للتقديم على دور {role} في مشروع {project}.',
+    },
+    ROLE_MATCHED: {
+      title: 'دور جديد يناسبك',
+      body: '{producer} بتبحث عن {role} في مشروع {project} — مناسب لملفك.',
     },
   },
 };

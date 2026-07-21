@@ -125,11 +125,13 @@ function makeService(profile: Partial<ProducerProfile> | null = { id: 'p1', user
   const roleRepo = makeRoleRepo();
   const producers = makeProducerRepo(profile);
   const prisma = makePrismaStub();
+  const events = { emit: jest.fn() };
   const svc = new ProjectService(
     repo as unknown as ProjectRepository,
     roleRepo as unknown as RoleRepository,
     producers as unknown as ProducerRepository,
     prisma as unknown as ConstructorParameters<typeof ProjectService>[3],
+    events as unknown as ConstructorParameters<typeof ProjectService>[4],
   );
   return { svc, repo, roleRepo, producers, prisma };
 }

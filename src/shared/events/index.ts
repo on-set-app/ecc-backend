@@ -37,6 +37,8 @@ export const Events = {
   RatingCreated: 'rating.created',
   // Sprint 10: invite-to-apply — producer invited a talent to a role.
   InvitationCreated: 'invitation.created',
+  // Sprint 10: per-recipient role-match alert fanned out on project approval.
+  RoleMatched: 'role.matched',
 } as const;
 
 export type EventName = (typeof Events)[keyof typeof Events];
@@ -150,4 +152,21 @@ export interface InvitationCreatedPayload {
   producerCompanyName: string;
   roleTitle: string;
   projectTitle: string;
+}
+
+// Sprint 10: emitted by ProjectService.approve after the publish commit.
+export interface ProjectApprovedPayload {
+  projectId: string;
+  producerId: string;
+}
+
+// Sprint 10: one event per matched talent, emitted by the discovery
+// role-match listener. The notification listener renders ROLE_MATCHED.
+export interface RoleMatchedPayload {
+  recipientUserId: string;
+  projectId: string;
+  projectTitle: string;
+  roleId: string;
+  roleTitle: string;
+  producerCompanyName: string;
 }

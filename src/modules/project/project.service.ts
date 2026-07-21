@@ -1,7 +1,10 @@
 import { Injectable } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import type { ProjectStatus } from '@prisma/client';
 
-import type {
+import {
+  Events,
+  type ProjectApprovedPayload,
   AddRoleInput,
   CreateProjectInput,
   ListMyProjectsQuery,
@@ -50,6 +53,7 @@ export class ProjectService {
     // atomically flip project.status AND producer.canSearchTalent so the gate
     // never observes an inconsistent intermediate state.
     private readonly prisma: PrismaService,
+    private readonly events: EventEmitter2,
   ) {}
 
   /**
@@ -257,6 +261,14 @@ export class ProjectService {
       });
       return next;
     });
+    // Sprint 10: the discovery listener fans out ROLE_MATCHED alerts to
+    // talents whose profile matches the newly-published roles. Emitted
+    // after the transaction commits so subscribers always see PUBLISHED.
+    const approvedPayload: ProjectApprovedPayload = {
+      projectId: result.id,
+      producerId: result.producerId,
+    };
+    this.events.emit(Events.ProjectApproved, approvedPayload);
     return toProjectView(result);
   }
 

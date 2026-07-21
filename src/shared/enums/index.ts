@@ -144,6 +144,8 @@ export const NotificationTypeValues = [
   'REVIEW_RECEIVED',
   // Sprint 10: producer invited talent to apply to a role.
   'INVITE_RECEIVED',
+  // Sprint 10: a newly-published role matches the talent's categories.
+  'ROLE_MATCHED',
 ] as const;
 export type NotificationType = (typeof NotificationTypeValues)[number];
 
@@ -159,6 +161,7 @@ export const NotificationTypes = {
   MessageReceived: 'MESSAGE_RECEIVED',
   ReviewReceived: 'REVIEW_RECEIVED',
   InviteReceived: 'INVITE_RECEIVED',
+  RoleMatched: 'ROLE_MATCHED',
 } as const satisfies Record<string, NotificationType>;
 
 // Subject-type keys for the polymorphic `Notification.subjectType` column.

@@ -118,4 +118,57 @@ export class DiscoveryRepository {
       include: { project: { include: { producer: true } } },
     });
   }
+  /**
+   * Open roles of one project with the fields the role-match fan-out
+   * needs (category for matching, title + producer name for rendering).
+   */
+  listOpenRolesForProject(projectId: string): Promise<
+    Array<{
+      id: string;
+      title: string;
+      category: string;
+      project: { id: string; title: string; producer: { companyName: string } };
+    }>
+  > {
+    return this.prisma.role.findMany({
+      where: { projectId, closedAt: null, project: { status: 'PUBLISHED' } },
+      select: {
+        id: true,
+        title: true,
+        category: true,
+        project: {
+          select: {
+            id: true,
+            title: true,
+            producer: { select: { companyName: true } },
+          },
+        },
+      },
+    });
+  }
+
+  /**
+   * Talents eligible for a role-match alert: search-visible profiles whose
+   * categories overlap the published roles'. Most-recently-active first so
+   * the fan-out cap keeps the engaged users when a match set is huge.
+   */
+  findMatchingTalentUsers(
+    categories: TalentCategory[],
+    cap: number,
+  ): Promise<Array<{ userId: string; categories: TalentCategory[] }>> {
+    return this.prisma.talentProfile.findMany({
+      where: {
+        deletedAt: null,
+        visibility: 'PUBLIC',
+        categories: { hasSome: categories },
+        OR: [
+          { isMinor: false },
+          { AND: [{ isMinor: true }, { guardianConsentStatus: 'APPROVED' }] },
+        ],
+      },
+      select: { userId: true, categories: true },
+      orderBy: { lastActiveAt: 'desc' },
+      take: cap,
+    });
+  }
 }

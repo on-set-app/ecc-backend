@@ -6,6 +6,7 @@ import { TalentModule } from '../talent/talent.module';
 import { DiscoveryController } from './discovery.controller';
 import { DiscoveryRepository } from './discovery.repository';
 import { DiscoveryService } from './discovery.service';
+import { RoleMatchListener } from './role-match.listener';
 
 // =============================================================================
 // DiscoveryModule — talent-side role browse (Sprint 5).
@@ -17,7 +18,7 @@ import { DiscoveryService } from './discovery.service';
 @Module({
   imports: [PrismaModule, TalentModule],
   controllers: [DiscoveryController],
-  providers: [DiscoveryService, DiscoveryRepository],
+  providers: [DiscoveryService, DiscoveryRepository, RoleMatchListener],
   exports: [DiscoveryService],
 })
 export class DiscoveryModule {}

@@ -8,6 +8,7 @@ import type {
   InvitationCreatedPayload,
   NotificationType,
   RatingCreatedPayload,
+  RoleMatchedPayload,
 } from '@shared';
 import {
   Events,
@@ -135,6 +136,26 @@ export class NotificationListener {
       subjectType: NotificationSubjectTypes.Thread,
       subjectId: payload.threadId,
       actionRoute: `/threads/${payload.threadId}`,
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Role-match alerts (Sprint 10)
+  // ---------------------------------------------------------------------------
+
+  @OnEvent(Events.RoleMatched)
+  async onRoleMatched(payload: RoleMatchedPayload): Promise<void> {
+    await this.materialize({
+      type: NotificationTypes.RoleMatched,
+      recipientUserId: payload.recipientUserId,
+      tokens: {
+        producer: payload.producerCompanyName,
+        role: payload.roleTitle,
+        project: payload.projectTitle,
+      },
+      subjectType: NotificationSubjectTypes.Application,
+      subjectId: payload.roleId,
+      actionRoute: `/roles/${payload.roleId}`,
     });
   }
 

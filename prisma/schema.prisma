@@ -122,6 +122,8 @@ enum NotificationType {
   REVIEW_RECEIVED
   // Sprint 10: producer invited talent to apply to a role
   INVITE_RECEIVED
+  // Sprint 10: new published role matches the talent's categories
+  ROLE_MATCHED
 }
 
 // Sprint 7: push notifications.
