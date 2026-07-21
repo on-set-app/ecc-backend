@@ -28,5 +28,9 @@ export const ProducerPublicView = z.object({
   governorate: z.string(),
   website: z.string().url().nullable(),
   verified: z.boolean(),
+  // Cached reputation. Null avg until the first rating lands (count 0)
+  // so clients can hide the stars instead of showing a fake 0.0.
+  ratingAvg: z.number().nullable(),
+  ratingCount: z.number().int(),
 });
 export type ProducerPublicView = z.infer<typeof ProducerPublicView>;

@@ -6,6 +6,7 @@ import type {
   BookingEventPayload,
   MessageCreatedPayload,
   NotificationType,
+  RatingCreatedPayload,
 } from '@shared';
 import {
   Events,
@@ -133,6 +134,28 @@ export class NotificationListener {
       subjectType: NotificationSubjectTypes.Thread,
       subjectId: payload.threadId,
       actionRoute: `/threads/${payload.threadId}`,
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Rating events (Sprint 10)
+  // ---------------------------------------------------------------------------
+
+  @OnEvent(Events.RatingCreated)
+  async onRatingCreated(payload: RatingCreatedPayload): Promise<void> {
+    // Same {talent}-as-generic-sender convention as MessageReceived: the
+    // token renders the RATER's display name whichever side they are.
+    await this.materialize({
+      type: NotificationTypes.ReviewReceived,
+      recipientUserId: payload.recipientUserId,
+      tokens: {
+        talent: payload.raterDisplayName,
+        role: payload.roleTitle,
+        project: payload.projectTitle,
+      },
+      subjectType: NotificationSubjectTypes.Review,
+      subjectId: payload.ratingId,
+      actionRoute: `/bookings/${payload.bookingId}`,
     });
   }
 

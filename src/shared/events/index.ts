@@ -32,6 +32,9 @@ export const Events = {
   MessageCreated: 'message.created',
   MessageFlagged: 'message.flagged',
   VerificationApproved: 'verification.approved',
+  // Sprint 10: ratings — fired after a rating row + cached aggregates
+  // commit. The notification listener notifies the ratee.
+  RatingCreated: 'rating.created',
 } as const;
 
 export type EventName = (typeof Events)[keyof typeof Events];
@@ -120,3 +123,17 @@ export interface MessageCreatedPayload {
   projectTitle: string;
 }
 
+
+// Sprint 10: emitted after a rating is persisted and the subject's cached
+// aggregates are updated. recipientUserId is the RATEE; raterDisplayName
+// renders into the REVIEW_RECEIVED template's {talent} token (generic
+// "sender" semantics, same convention as MessageCreatedPayload).
+export interface RatingCreatedPayload {
+  ratingId: string;
+  bookingId: string;
+  applicationId: string;
+  recipientUserId: string;
+  raterDisplayName: string;
+  roleTitle: string;
+  projectTitle: string;
+}

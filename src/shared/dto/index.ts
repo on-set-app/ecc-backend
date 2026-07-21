@@ -6,6 +6,7 @@ export * from './device';
 export * from './discovery';
 export * from './messaging';
 export * from './notification';
+export * from './rating';
 export * from './report';
 export * from './talent';
 export * from './producer';

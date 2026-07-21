@@ -86,6 +86,9 @@ export function toTalentPublicView(
     openToTravel: talent.openToTravel,
     media,
     socialLinks: socialLinks.success ? socialLinks.data : [],
+    // Null until the first rating so clients hide stars, not show 0.0.
+    ratingAvg: talent.ratingCount > 0 ? talent.ratingAvg : null,
+    ratingCount: talent.ratingCount,
   };
 }
 
@@ -119,5 +122,7 @@ export function toTalentSearchRow(
     heightCm: talent.heightCm ?? null,
     lastActiveBucket: lastActiveBucket(talent.lastActiveAt),
     verified: opts.verified ?? false,
+    ratingAvg: talent.ratingCount > 0 ? talent.ratingAvg : null,
+    ratingCount: talent.ratingCount,
   };
 }

@@ -159,6 +159,10 @@ export const TalentSearchRow = z.object({
   heightCm: z.number().int().nullable(),
   lastActiveBucket: z.enum(['today', 'this_week', 'this_month', 'older']),
   verified: z.boolean(),
+  // Cached reputation. Null avg until the first rating lands (count 0)
+  // so clients can hide the stars instead of showing a fake 0.0.
+  ratingAvg: z.number().nullable(),
+  ratingCount: z.number().int(),
 });
 export type TalentSearchRow = z.infer<typeof TalentSearchRow>;
 
@@ -200,6 +204,9 @@ export const TalentPublicView = z.object({
   completeness: z.number().int().min(0).max(100),
   lastActiveBucket: z.enum(['today', 'this_week', 'this_month', 'older']),
   openToTravel: z.boolean(),
+  // Cached reputation (see TalentSearchRow note on null semantics).
+  ratingAvg: z.number().nullable(),
+  ratingCount: z.number().int(),
   // Ordered public gallery (IMAGE + VIDEO only; AUDIO surfaces as
   // voiceSamples). Sorted by talent-controlled position. Only present on
   // single-profile reads — search rows never carry it.

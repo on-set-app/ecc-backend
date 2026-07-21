@@ -27,6 +27,7 @@ import { MessagingModule } from './modules/messaging/messaging.module';
 import { NotificationModule } from './modules/notification/notification.module';
 import { ProducerModule } from './modules/producer/producer.module';
 import { PushModule } from './modules/push/push.module';
+import { RatingModule } from './modules/rating/rating.module';
 import { ReportModule } from './modules/report/report.module';
 import { ProjectModule } from './modules/project/project.module';
 import { PublicModule } from './modules/public/public.module';
@@ -75,6 +76,7 @@ import { VerificationModule } from './modules/verification/verification.module';
     DiscoveryModule,
     MessagingModule,
     PushModule,
+    RatingModule,
     ReportModule,
     NotificationModule,
     UsersModule,

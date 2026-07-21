@@ -10,5 +10,8 @@ export function toProducerPublicView(p: ProducerProfile): ProducerPublicView {
     governorate: p.governorate,
     website: p.website ?? null,
     verified: p.verified,
+    // Null until the first rating so clients hide stars, not show 0.0.
+    ratingAvg: p.ratingCount > 0 ? p.ratingAvg : null,
+    ratingCount: p.ratingCount,
   };
 }
