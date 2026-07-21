@@ -120,6 +120,8 @@ enum NotificationType {
   MESSAGE_RECEIVED
   // Sprint 8: reviews
   REVIEW_RECEIVED
+  // Sprint 10: producer invited talent to apply to a role
+  INVITE_RECEIVED
 }
 
 // Sprint 7: push notifications.
@@ -263,6 +265,7 @@ model TalentProfile {
   bookings     Booking[]
   threads      Thread[]
   ratings      Rating[]
+  invitations  Invitation[]
 
   // Sprint 8: cached reputation. Recomputed in the same transaction as
   // every Rating insert/delete so high-fan-out reads (discovery feed,
@@ -308,6 +311,7 @@ model ProducerProfile {
   bookings Booking[]
   threads  Thread[]
   ratings  Rating[]
+  invitations  Invitation[]
 
   // Sprint 8: cached reputation (see TalentProfile.ratingAvg above for
   // the same caching rationale + refresh strategy).
@@ -373,6 +377,7 @@ model Role {
 
   applications Application[]
   bookings     Booking[]
+  invitations  Invitation[]
 
   createdAt DateTime @default(now())
 
@@ -788,4 +793,34 @@ model AuditLog {
 
   @@index([action, createdAt])
   @@index([actorId, createdAt])
+}
+
+// --- Sprint 10: Invite-to-apply -------------------------------------------
+// A producer invites a talent (found via search) to apply to one of their
+// open roles. Acceptance is implicit: when the talent applies to the role,
+// the application listener marks the invitation ACCEPTED. One invitation
+// ever per (role, talent) pair.
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+}
+
+model Invitation {
+  id          String           @id @default(cuid())
+  roleId      String
+  role        Role             @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  talentId    String
+  talent      TalentProfile    @relation(fields: [talentId], references: [id], onDelete: Cascade)
+  producerId  String
+  producer    ProducerProfile  @relation(fields: [producerId], references: [id], onDelete: Cascade)
+  note        String?
+  status      InvitationStatus @default(PENDING)
+  createdAt   DateTime         @default(now())
+  respondedAt DateTime?
+
+  @@unique([roleId, talentId])
+  @@index([talentId, status, createdAt])
+  @@index([producerId, createdAt])
 }

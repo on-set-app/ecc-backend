@@ -5,6 +5,7 @@ import type {
   ApplicationStatusChangedPayload,
   BookingEventPayload,
   MessageCreatedPayload,
+  InvitationCreatedPayload,
   NotificationType,
   RatingCreatedPayload,
 } from '@shared';
@@ -138,6 +139,28 @@ export class NotificationListener {
   }
 
   // ---------------------------------------------------------------------------
+  // Invitation events (Sprint 10)
+  // ---------------------------------------------------------------------------
+
+  @OnEvent(Events.InvitationCreated)
+  async onInvitationCreated(payload: InvitationCreatedPayload): Promise<void> {
+    await this.materialize({
+      type: NotificationTypes.InviteReceived,
+      recipientUserId: payload.recipientUserId,
+      tokens: {
+        producer: payload.producerCompanyName,
+        role: payload.roleTitle,
+        project: payload.projectTitle,
+      },
+      subjectType: NotificationSubjectTypes.Invitation,
+      subjectId: payload.invitationId,
+      // Deep-link to the role — the talent applies from there, which
+      // implicitly accepts the invitation.
+      actionRoute: `/roles/${payload.roleId}`,
+    });
+  }
+
+  // ---------------------------------------------------------------------------
   // Rating events (Sprint 10)
   // ---------------------------------------------------------------------------
 
@@ -218,7 +241,7 @@ export class NotificationListener {
     type: NotificationType;
     recipientUserId: string;
     tokens: RenderTokens;
-    subjectType: 'application' | 'booking' | 'thread' | 'review';
+    subjectType: 'application' | 'booking' | 'thread' | 'review' | 'invitation';
     subjectId: string;
     actionRoute: string | null;
   }): Promise<void> {

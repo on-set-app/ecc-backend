@@ -35,6 +35,8 @@ export const Events = {
   // Sprint 10: ratings — fired after a rating row + cached aggregates
   // commit. The notification listener notifies the ratee.
   RatingCreated: 'rating.created',
+  // Sprint 10: invite-to-apply — producer invited a talent to a role.
+  InvitationCreated: 'invitation.created',
 } as const;
 
 export type EventName = (typeof Events)[keyof typeof Events];
@@ -134,6 +136,18 @@ export interface RatingCreatedPayload {
   applicationId: string;
   recipientUserId: string;
   raterDisplayName: string;
+  roleTitle: string;
+  projectTitle: string;
+}
+
+// Sprint 10: emitted after an invitation row commits. The notification
+// listener writes an INVITE_RECEIVED row + push for the invited talent.
+export interface InvitationCreatedPayload {
+  invitationId: string;
+  roleId: string;
+  talentId: string;
+  recipientUserId: string;
+  producerCompanyName: string;
   roleTitle: string;
   projectTitle: string;
 }

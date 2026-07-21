@@ -76,6 +76,10 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
       title: 'New review',
       body: '{talent} reviewed your work — tap to read.',
     },
+    INVITE_RECEIVED: {
+      title: "You're invited to apply",
+      body: '{producer} invited you to apply for {role} on {project}.',
+    },
   },
   ar: {
     APPLICATION_SHORTLISTED: {
@@ -120,6 +124,10 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
     REVIEW_RECEIVED: {
       title: 'مراجعة جديدة',
       body: 'قيّم/قيّمت {talent} شغلك — اضغط للقراءة.',
+    },
+    INVITE_RECEIVED: {
+      title: 'دعوة للتقديم',
+      body: 'دعتك {producer} للتقديم على دور {role} في مشروع {project}.',
     },
   },
 };

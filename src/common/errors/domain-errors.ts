@@ -271,3 +271,28 @@ export class ReviewAlreadyExistsError extends AppError {
   readonly code = ErrorCodes.REVIEW_ALREADY_EXISTS;
   readonly status = 409;
 }
+
+// =============================================================================
+// Invitation errors (Sprint 10)
+// =============================================================================
+
+/** One invitation ever per (role, talent) pair — repeat invites conflict. */
+export class InvitationExistsError extends AppError {
+  readonly code = ErrorCodes.INVITATION_EXISTS;
+  readonly status = 409;
+}
+
+/**
+ * Invite blocked by a recoverable precondition: role closed / project not
+ * PUBLISHED / talent already applied. 403 keeps it actionable.
+ */
+export class InvitationNotAllowedError extends AppError {
+  readonly code = ErrorCodes.INVITATION_NOT_ALLOWED;
+  readonly status = 403;
+}
+
+/** Decline attempted on an invitation that already left PENDING. */
+export class InvitationNotPendingError extends AppError {
+  readonly code = ErrorCodes.INVITATION_NOT_PENDING;
+  readonly status = 409;
+}

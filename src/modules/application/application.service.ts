@@ -6,6 +6,7 @@ import {
   Events,
   type ApplicationListResult,
   type ApplicationStatusChangedPayload,
+  type ApplicationSubmittedPayload,
   type ApplicationView,
   type CreateApplicationInput,
   type ListProjectApplicationsQuery,
@@ -145,6 +146,17 @@ export class ApplicationService {
       note: input.note ?? null,
       selectedMediaIds: input.selectedMediaIds,
     });
+
+    // Sprint 10: lets the invitation listener flip a PENDING invite for
+    // this (role, talent) pair to ACCEPTED without coupling the modules.
+    const submittedPayload: ApplicationSubmittedPayload = {
+      applicationId: created.id,
+      roleId: created.roleId,
+      talentId: created.talentId,
+      producerId: created.role.project.producerId,
+    };
+    this.events.emit(Events.ApplicationSubmitted, submittedPayload);
+
     return toApplicationView(created, 'talent');
   }
 

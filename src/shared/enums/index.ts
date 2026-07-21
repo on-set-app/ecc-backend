@@ -142,6 +142,8 @@ export const NotificationTypeValues = [
   // Sprint 8: review received — counterparty submitted a rating on a
   // completed booking shared by the recipient.
   'REVIEW_RECEIVED',
+  // Sprint 10: producer invited talent to apply to a role.
+  'INVITE_RECEIVED',
 ] as const;
 export type NotificationType = (typeof NotificationTypeValues)[number];
 
@@ -156,6 +158,7 @@ export const NotificationTypes = {
   BookingCompleted: 'BOOKING_COMPLETED',
   MessageReceived: 'MESSAGE_RECEIVED',
   ReviewReceived: 'REVIEW_RECEIVED',
+  InviteReceived: 'INVITE_RECEIVED',
 } as const satisfies Record<string, NotificationType>;
 
 // Subject-type keys for the polymorphic `Notification.subjectType` column.
@@ -166,6 +169,7 @@ export const NotificationSubjectTypeValues = [
   'booking',
   'thread',
   'review',
+  'invitation',
 ] as const;
 export type NotificationSubjectType = (typeof NotificationSubjectTypeValues)[number];
 
@@ -174,6 +178,7 @@ export const NotificationSubjectTypes = {
   Booking: 'booking',
   Thread: 'thread',
   Review: 'review',
+  Invitation: 'invitation',
 } as const satisfies Record<string, NotificationSubjectType>;
 
 // --- Sprint 6: Messaging module ----------------------------------------------
@@ -237,3 +242,13 @@ export const RatingDirections = {
   ProducerRatesTalent: 'PRODUCER_RATES_TALENT',
   TalentRatesProducer: 'TALENT_RATES_PRODUCER',
 } as const satisfies Record<string, RatingDirection>;
+
+// --- Sprint 10: Invite-to-apply ----------------------------------------------
+export const InvitationStatusValues = ['PENDING', 'ACCEPTED', 'DECLINED'] as const;
+export type InvitationStatus = (typeof InvitationStatusValues)[number];
+
+export const InvitationStatuses = {
+  Pending: 'PENDING',
+  Accepted: 'ACCEPTED',
+  Declined: 'DECLINED',
+} as const satisfies Record<string, InvitationStatus>;

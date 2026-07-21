@@ -26,6 +26,6 @@ import { ApplicationService } from './application.service';
   imports: [PrismaModule, TalentModule, ProducerModule],
   controllers: [ApplicationController, ApplicationProducerController],
   providers: [ApplicationService, ApplicationRepository],
-  exports: [ApplicationService],
+  exports: [ApplicationService, ApplicationRepository],
 })
 export class ApplicationModule {}
