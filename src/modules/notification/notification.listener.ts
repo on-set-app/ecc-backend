@@ -9,6 +9,7 @@ import type {
   NotificationType,
   RatingCreatedPayload,
   RoleMatchedPayload,
+  TapeRequestEventPayload,
 } from '@shared';
 import {
   Events,
@@ -182,6 +183,33 @@ export class NotificationListener {
   }
 
   // ---------------------------------------------------------------------------
+  // Self-tape request events (Sprint 11)
+  // ---------------------------------------------------------------------------
+  // All four land on the application detail screen — it exists on both
+  // sides and embeds the tape-request state, so one consistent deep link
+  // beats per-side routes.
+
+  @OnEvent(Events.TapeRequestCreated)
+  async onTapeRequestCreated(payload: TapeRequestEventPayload): Promise<void> {
+    await this.materializeTapeRequest(NotificationTypes.TapeRequested, payload);
+  }
+
+  @OnEvent(Events.TapeRequestSubmitted)
+  async onTapeRequestSubmitted(payload: TapeRequestEventPayload): Promise<void> {
+    await this.materializeTapeRequest(NotificationTypes.TapeSubmitted, payload);
+  }
+
+  @OnEvent(Events.TapeRequestDeclined)
+  async onTapeRequestDeclined(payload: TapeRequestEventPayload): Promise<void> {
+    await this.materializeTapeRequest(NotificationTypes.TapeDeclined, payload);
+  }
+
+  @OnEvent(Events.TapeRequestCancelled)
+  async onTapeRequestCancelled(payload: TapeRequestEventPayload): Promise<void> {
+    await this.materializeTapeRequest(NotificationTypes.TapeCancelled, payload);
+  }
+
+  // ---------------------------------------------------------------------------
   // Rating events (Sprint 10)
   // ---------------------------------------------------------------------------
 
@@ -223,6 +251,26 @@ export class NotificationListener {
       subjectType: NotificationSubjectTypes.Application,
       subjectId: payload.applicationId,
       actionRoute: this.applicationActionRoute(type, payload.applicationId),
+    });
+  }
+
+  private async materializeTapeRequest(
+    type: NotificationType,
+    payload: TapeRequestEventPayload,
+  ): Promise<void> {
+    await this.materialize({
+      type,
+      recipientUserId: payload.recipientUserId,
+      tokens: {
+        role: payload.roleTitle,
+        project: payload.projectTitle,
+        producer: payload.producerCompanyName,
+        talent: payload.talentDisplayName,
+        reason: payload.reason,
+      },
+      subjectType: NotificationSubjectTypes.Application,
+      subjectId: payload.applicationId,
+      actionRoute: `/applications/${payload.applicationId}`,
     });
   }
 

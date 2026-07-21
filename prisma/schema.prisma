@@ -124,6 +124,11 @@ enum NotificationType {
   INVITE_RECEIVED
   // Sprint 10: new published role matches the talent's categories
   ROLE_MATCHED
+  // Sprint 11: self-tape (audition tape) request lifecycle
+  TAPE_REQUESTED
+  TAPE_SUBMITTED
+  TAPE_DECLINED
+  TAPE_CANCELLED
 }
 
 // Sprint 7: push notifications.
@@ -268,6 +273,7 @@ model TalentProfile {
   threads      Thread[]
   ratings      Rating[]
   invitations  Invitation[]
+  tapeRequests TapeRequest[]
 
   // Sprint 8: cached reputation. Recomputed in the same transaction as
   // every Rating insert/delete so high-fan-out reads (discovery feed,
@@ -314,6 +320,7 @@ model ProducerProfile {
   threads  Thread[]
   ratings  Rating[]
   invitations  Invitation[]
+  tapeRequests TapeRequest[]
 
   // Sprint 8: cached reputation (see TalentProfile.ratingAvg above for
   // the same caching rationale + refresh strategy).
@@ -414,6 +421,8 @@ model Application {
   // producer shortlists. Optional because SUBMITTED / REJECTED /
   // WITHDRAWN applications never get a thread.
   thread   Thread?
+  // Sprint 11: self-tape requests (0..1 REQUESTED at a time; history kept).
+  tapeRequests TapeRequest[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -823,6 +832,50 @@ model Invitation {
   respondedAt DateTime?
 
   @@unique([roleId, talentId])
+  @@index([talentId, status, createdAt])
+  @@index([producerId, createdAt])
+}
+
+// --- Sprint 11: Self-tape requests -----------------------------------------
+// A producer asks an applicant for an audition tape ("self-tape") with a
+// brief (instructions), optional scene text (sides) and an optional due
+// date. The talent uploads a video (never a MediaAsset row — the tape
+// lives only on this request) and submits, or declines with an optional
+// reason. The producer can cancel while still REQUESTED. One REQUESTED
+// tape request at a time per application; history is kept.
+
+enum TapeRequestStatus {
+  REQUESTED
+  SUBMITTED
+  DECLINED
+  CANCELLED
+}
+
+model TapeRequest {
+  id            String            @id @default(cuid())
+  applicationId String
+  application   Application       @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  // Denormalized like Booking — both sides are hot lookup paths.
+  talentId      String
+  talent        TalentProfile     @relation(fields: [talentId], references: [id], onDelete: Cascade)
+  producerId    String
+  producer      ProducerProfile   @relation(fields: [producerId], references: [id], onDelete: Cascade)
+  // Producer's brief: what to perform, framing, wardrobe, etc.
+  instructions  String
+  // Optional scene text / lines to read.
+  sides         String?
+  dueAt         DateTime?
+  status        TapeRequestStatus @default(REQUESTED)
+  videoUrl      String?
+  thumbUrl      String?
+  durationMs    Int?
+  declineReason String?
+  createdAt     DateTime          @default(now())
+  submittedAt   DateTime?
+  declinedAt    DateTime?
+  cancelledAt   DateTime?
+
+  @@index([applicationId, status])
   @@index([talentId, status, createdAt])
   @@index([producerId, createdAt])
 }

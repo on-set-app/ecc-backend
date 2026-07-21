@@ -8,6 +8,7 @@ export * from './messaging';
 export * from './notification';
 export * from './invitation';
 export * from './rating';
+export * from './tape-request';
 export * from './report';
 export * from './talent';
 export * from './producer';

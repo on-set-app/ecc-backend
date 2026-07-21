@@ -39,6 +39,13 @@ export const Events = {
   InvitationCreated: 'invitation.created',
   // Sprint 10: per-recipient role-match alert fanned out on project approval.
   RoleMatched: 'role.matched',
+  // Sprint 11: self-tape request lifecycle. Every transition emits the
+  // same TapeRequestEventPayload shape so the notification listener can
+  // branch on event name only (same convention as bookings).
+  TapeRequestCreated: 'tape_request.created',
+  TapeRequestSubmitted: 'tape_request.submitted',
+  TapeRequestDeclined: 'tape_request.declined',
+  TapeRequestCancelled: 'tape_request.cancelled',
 } as const;
 
 export type EventName = (typeof Events)[keyof typeof Events];
@@ -169,4 +176,25 @@ export interface RoleMatchedPayload {
   roleId: string;
   roleTitle: string;
   producerCompanyName: string;
+}
+
+// Sprint 11: shared self-tape request event payload. Every tape-request
+// transition emits the same shape (see BookingEventPayload for the same
+// pattern). recipientUserId is the OTHER side of the transition:
+//   created   → talent      submitted → producer
+//   declined  → producer    cancelled → talent
+export interface TapeRequestEventPayload {
+  tapeRequestId: string;
+  applicationId: string;
+  roleId: string;
+  talentId: string;
+  producerId: string;
+  recipientUserId: string;
+  // Context for notification body
+  roleTitle: string;
+  projectTitle: string;
+  producerCompanyName: string;
+  talentDisplayName: string;
+  // Optional human-readable decline reason (already sanitized).
+  reason?: string;
 }

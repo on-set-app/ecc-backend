@@ -29,6 +29,7 @@ import { ProducerModule } from './modules/producer/producer.module';
 import { PushModule } from './modules/push/push.module';
 import { InvitationModule } from './modules/invitation/invitation.module';
 import { RatingModule } from './modules/rating/rating.module';
+import { TapeModule } from './modules/tape/tape.module';
 import { ReportModule } from './modules/report/report.module';
 import { ProjectModule } from './modules/project/project.module';
 import { PublicModule } from './modules/public/public.module';
@@ -79,6 +80,7 @@ import { VerificationModule } from './modules/verification/verification.module';
     PushModule,
     InvitationModule,
     RatingModule,
+    TapeModule,
     ReportModule,
     NotificationModule,
     UsersModule,

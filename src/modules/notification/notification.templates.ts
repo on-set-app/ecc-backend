@@ -84,6 +84,24 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
       title: 'New role for you',
       body: '{producer} is casting {role} on {project} — a match for your profile.',
     },
+    TAPE_REQUESTED: {
+      title: 'Self-tape requested',
+      body: '{producer} asked for a self-tape for {role} on {project}.',
+    },
+    TAPE_SUBMITTED: {
+      title: 'Self-tape received',
+      body: '{talent} submitted their self-tape for {role}.',
+    },
+    TAPE_DECLINED: {
+      title: 'Self-tape declined',
+      body: '{talent} declined the self-tape request for {role}.',
+      bodyWithReason:
+        '{talent} declined the self-tape request for {role}. Reason: {reason}',
+    },
+    TAPE_CANCELLED: {
+      title: 'Self-tape cancelled',
+      body: '{producer} cancelled the self-tape request for {role}.',
+    },
   },
   ar: {
     APPLICATION_SHORTLISTED: {
@@ -136,6 +154,24 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
     ROLE_MATCHED: {
       title: 'دور جديد يناسبك',
       body: '{producer} بتبحث عن {role} في مشروع {project} — مناسب لملفك.',
+    },
+    TAPE_REQUESTED: {
+      title: 'مطلوب سيلف تيب',
+      body: 'طلبت منك {producer} سيلف تيب لدور {role} في مشروع {project}.',
+    },
+    TAPE_SUBMITTED: {
+      title: 'وصل السيلف تيب',
+      body: 'بعت/بعتت {talent} السيلف تيب لدور {role}.',
+    },
+    TAPE_DECLINED: {
+      title: 'تم رفض طلب السيلف تيب',
+      body: 'اعتذر/اعتذرت {talent} عن طلب السيلف تيب لدور {role}.',
+      bodyWithReason:
+        'اعتذر/اعتذرت {talent} عن طلب السيلف تيب لدور {role}. السبب: {reason}',
+    },
+    TAPE_CANCELLED: {
+      title: 'تم إلغاء طلب السيلف تيب',
+      body: 'ألغت {producer} طلب السيلف تيب لدور {role}.',
     },
   },
 };

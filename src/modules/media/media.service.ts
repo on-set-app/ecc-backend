@@ -11,6 +11,7 @@ import {
   MEDIA_MAX_THUMB_BYTES,
   MEDIA_MAX_VIDEO_BYTES,
   MEDIA_THUMB_KEY_SEGMENT,
+  TAPE_KEY_SEGMENT,
   type CreateUploadUrlInput,
   type CreateUploadUrlResponse,
   type MediaAssetView,
@@ -76,6 +77,7 @@ export class MediaService {
     this.assertContentType(input.kind, input.contentType);
 
     const isThumb = input.purpose === 'THUMBNAIL';
+    const isTape = input.purpose === 'TAPE';
     if (isThumb) {
       // Thumbnails never become MediaAsset rows, so they don't count
       // toward the gallery cap. The DTO already constrains kind=IMAGE;
@@ -88,11 +90,17 @@ export class MediaService {
       }
     } else {
       this.assertSize(input.kind, input.sizeBytes);
-      await this.assertGalleryCapacity(talent, input.kind);
+      // Tapes never become MediaAsset rows either (they live on the
+      // TapeRequest), so — like thumbnails — they skip the gallery cap.
+      if (!isTape) await this.assertGalleryCapacity(talent, input.kind);
     }
 
     const ext = EXTENSIONS[input.contentType] ?? 'bin';
-    const segment = isThumb ? MEDIA_THUMB_KEY_SEGMENT : input.kind.toLowerCase();
+    const segment = isThumb
+      ? MEDIA_THUMB_KEY_SEGMENT
+      : isTape
+        ? TAPE_KEY_SEGMENT
+        : input.kind.toLowerCase();
     const key = `talent/${talent}/${segment}/${ulid()}.${ext}`;
 
     const presigned = await this.r2.createPresignedPut({
