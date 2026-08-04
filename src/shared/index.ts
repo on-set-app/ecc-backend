@@ -1,3 +1,4 @@
+export * from './constants/legal';
 export * from './enums/index';
 export * from './errors/codes';
 export * from './events/index';

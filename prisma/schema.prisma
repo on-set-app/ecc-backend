@@ -383,6 +383,11 @@ model TalentProfile {
   // shared/taxonomy/skills.ts). Values outside the taxonomy are the
   // legacy free-text bucket — valid, rendered as stored.
   skills       String[]
+  // ON-SET Phase 3: structured picks [{skill, level?}] — canonical Arabic
+  // values + optional proficiency level. The bare skill values are
+  // mirrored into `skills` on every skillsDetailed write so search and
+  // matching keep reading one column.
+  skillsDetailed Json           @default("[]")
   // Deprecated in favor of travelReadiness (Phase 4 wires the mapping);
   // kept for shipped clients.
   openToTravel Boolean          @default(false)

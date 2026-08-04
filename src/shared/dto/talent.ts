@@ -10,8 +10,67 @@ import {
   TalentCategoryValues,
   type SocialPlatform,
 } from '../enums';
+import { SKILL_LEVELS, skillMeta } from '../taxonomy/skills';
 import { TalentCategoryField } from './category';
 import { MediaAssetView } from './media';
+
+// =============================================================================
+// Structured skills (ON-SET Phase 3) — canonical Arabic values from
+// shared/taxonomy/skills.ts, optional per-skill proficiency level where the
+// skill's subgroup defines a scale. Stored in TalentProfile.skillsDetailed
+// (jsonb); the service mirrors the bare skill values into the legacy
+// `skills` String[] on every write so search/matching keep working
+// unchanged. Free-form `skills` input remains accepted for old clients.
+// =============================================================================
+
+export const TALENT_SKILLS_DETAILED_MAX = 40;
+
+export const SkillPick = z.object({
+  skill: z.string().trim().min(1),
+  level: z.string().trim().min(1).optional(),
+});
+export type SkillPick = z.infer<typeof SkillPick>;
+
+export const SkillsDetailedInput = z
+  .array(SkillPick)
+  .max(TALENT_SKILLS_DETAILED_MAX)
+  .superRefine((picks, ctx) => {
+    const seen = new Set<string>();
+    picks.forEach((pick, index) => {
+      if (seen.has(pick.skill)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [index, 'skill'],
+          message: `duplicate skill ${pick.skill}`,
+        });
+      }
+      seen.add(pick.skill);
+      const meta = skillMeta(pick.skill);
+      if (!meta) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [index, 'skill'],
+          message: `unknown skill ${pick.skill}`,
+        });
+        return;
+      }
+      if (pick.level === undefined) return;
+      if (!meta.levels) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [index, 'level'],
+          message: 'this skill does not take a proficiency level',
+        });
+      } else if (!SKILL_LEVELS[meta.levels].ar.includes(pick.level)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [index, 'level'],
+          message: `level is not part of the ${meta.levels} scale`,
+        });
+      }
+    });
+  });
+export type SkillsDetailedInput = z.infer<typeof SkillsDetailedInput>;
 
 // =============================================================================
 // Social links — talent-managed row of external profiles, shown as an icon
@@ -85,22 +144,31 @@ export type SocialLinksInput = z.infer<typeof SocialLinksInput>;
 
 export const CreateTalentProfileInput = z.object({
   displayName: z.string().trim().min(2).max(80),
+  // Phase 3 funnel: stage name collected at signup, distinct from the
+  // User.fullName legal name. Display precedence (stageName || fullName)
+  // is applied client-side when composing displayName.
+  stageName: z.string().trim().min(2).max(80).optional(),
   dob: z.string().datetime(),
   gender: z.enum(GenderValues),
-  city: z.string().trim().min(1),
+  // Phase 3 wizard asks governorate only; city stays optional (stored as
+  // '' when absent — the column is NOT NULL and views render it as-is).
+  city: z.string().trim().min(1).optional(),
   governorate: z.string().trim().min(1),
   // Accepts legacy category values from shipped clients; always stores
   // canonical (min/max bound the RAW input — normalization may dedupe
-  // two legacy values into one canonical, which is fine).
+  // two legacy values into one canonical, which is fine). Max 6 = the
+  // full ON-SET taxonomy (prototype allows selecting everything).
   categories: z
     .array(z.enum(TalentCategoryInputValues))
     .min(1)
-    .max(4)
+    .max(6)
     .transform((values) => normalizeTalentCategories(values)),
   heightCm: z.number().int().min(100).max(230).optional(),
+  weightKg: z.number().int().min(30).max(200).optional(),
   languages: z.array(z.string()).default([]),
   dialects: z.array(z.enum(DialectValues)).default([]),
   skills: z.array(z.string()).max(30).default([]),
+  skillsDetailed: SkillsDetailedInput.optional(),
   openToTravel: z.boolean().default(false),
   bio: z.string().max(500).optional(),
   socialLinks: SocialLinksInput.optional(),
@@ -197,6 +265,7 @@ export type VoiceSample = z.infer<typeof VoiceSample>;
 export const TalentPublicView = z.object({
   id: z.string(),
   displayName: z.string(),
+  stageName: z.string().nullable(),
   bio: z.string().nullable(),
   categories: z.array(z.enum(TalentCategoryValues)),
   skills: z.array(z.string()),

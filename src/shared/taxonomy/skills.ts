@@ -288,6 +288,42 @@ export function skillLabel(value: string, lang: 'ar' | 'en'): string {
   return SKILL_EN_BY_VALUE.get(value) ?? value;
 }
 
+export interface SkillMeta {
+  groupId: string;
+  /** Present when the skill's subgroup offers a proficiency level. */
+  levels?: SkillLevelScale;
+  warn: boolean;
+  kidHide: boolean;
+  kidOnly: boolean;
+}
+
+const SKILL_META_BY_VALUE: ReadonlyMap<string, SkillMeta> = (() => {
+  const map = new Map<string, SkillMeta>();
+  for (const group of SKILL_GROUPS) {
+    for (const sub of group.subs) {
+      for (const item of sub.items) {
+        map.set(item.value, {
+          groupId: group.id,
+          levels: sub.levels,
+          warn: item.warn === true,
+          kidHide: group.kidHide === true || item.kidHide === true,
+          kidOnly: group.kidOnly === true,
+        });
+      }
+    }
+  }
+  return map;
+})();
+
+/**
+ * Per-skill metadata for validation + UI (level scale, warn tooltip, kid
+ * visibility). Undefined for legacy-bucket values — callers treat those as
+ * unleveled free text.
+ */
+export function skillMeta(value: string): SkillMeta | undefined {
+  return SKILL_META_BY_VALUE.get(value);
+}
+
 /**
  * Skill tag appended by the Phase 2 migration to preserve a talent's
  * pre-ON-SET category identity when their category is remapped
