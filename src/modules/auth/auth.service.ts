@@ -9,9 +9,14 @@ import type {
   TokenPair,
   UserRole,
 } from '@shared';
+import { isKnownLegalVersion } from '@shared';
 
-import { ProfileLockedRoleSwitchError } from '../../common/errors/domain-errors';
+import {
+  ConsentVersionUnknownError,
+  ProfileLockedRoleSwitchError,
+} from '../../common/errors/domain-errors';
 import { PrismaService } from '../../infra/prisma/prisma.service';
+import { UsersService } from '../users/users.service';
 
 import { OtpService } from './otp/otp.service';
 import { TokenService } from './tokens/token.service';
@@ -28,6 +33,7 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly otp: OtpService,
     private readonly tokens: TokenService,
+    private readonly users: UsersService,
   ) {}
 
   async requestOtp(input: OtpRequestInput): Promise<void> {
@@ -37,9 +43,21 @@ export class AuthService {
 
   async verifyOtp(input: OtpVerifyInput, ctx: AuthContext = {}): Promise<TokenPair> {
     const phone = normalizeEgyptPhone(input.phone);
+
+    // Consent versions are validated BEFORE the OTP is consumed — a stale
+    // client with an unknown legal version gets a clean 400 and can retry
+    // with the same code instead of burning it.
+    if (input.signup) {
+      this.assertKnownConsentVersions(input.signup.consent);
+    }
+
     await this.otp.verify(phone, input.code);
 
     const user = await this.findOrCreateUserByPhone(phone);
+
+    if (input.signup) {
+      await this.applySignup(user, input.signup);
+    }
 
     const pair = await this.tokens.issuePair({
       userId: user.id,
@@ -71,6 +89,16 @@ export class AuthService {
     }
 
     if (user.role === input.role && user.roleConfirmedAt !== null) {
+      // Already confirmed: accountType is immutable once set, but a
+      // pre-backfill NULL may be filled in by a re-confirm from the new
+      // funnel (zod already guarantees role/accountType consistency).
+      if (input.accountType !== undefined && user.accountType === null) {
+        const filled = await this.prisma.user.update({
+          where: { id: userId },
+          data: { accountType: input.accountType },
+        });
+        return this.reissueFor(filled, ctx);
+      }
       return this.reissueFor(user, ctx);
     }
 
@@ -93,6 +121,10 @@ export class AuthService {
       data: {
         role: input.role as UserRole,
         roleConfirmedAt: user.roleConfirmedAt ?? new Date(),
+        // On an actual role change the account type must follow the role
+        // (consistency enforced by the input schema) — a TALENT→PRODUCER
+        // switch cannot keep ADULT_TALENT.
+        ...(input.accountType !== undefined && { accountType: input.accountType }),
       },
     });
 
@@ -133,6 +165,47 @@ export class AuthService {
       update: {},
       create: { phone, role: 'TALENT', locale: 'ar' },
     });
+  }
+
+  private assertKnownConsentVersions(consent: {
+    termsVersion: string;
+    privacyVersion: string;
+  }): void {
+    for (const version of [consent.termsVersion, consent.privacyVersion]) {
+      if (!isKnownLegalVersion(version)) {
+        throw new ConsentVersionUnknownError(
+          'Unknown legal document version',
+          `Version ${version} is not an accepted legal document version.`,
+        );
+      }
+    }
+  }
+
+  /**
+   * Signup-funnel side effects, in the same request as account creation.
+   * Consent rows are append-only — a re-signup by an existing phone
+   * records a fresh acceptance. fullName is set only when the account has
+   * none: an existing user tapping "Sign up" must not have their legal
+   * name silently overwritten by whatever they typed this time.
+   */
+  private async applySignup(
+    user: User,
+    signup: NonNullable<OtpVerifyInput['signup']>,
+  ): Promise<void> {
+    await this.users.recordConsent(
+      user.id,
+      [
+        { doc: 'TERMS', version: signup.consent.termsVersion },
+        { doc: 'PRIVACY', version: signup.consent.privacyVersion },
+      ],
+      signup.consent.locale,
+    );
+    if (user.fullName === null) {
+      await this.prisma.user.update({
+        where: { id: user.id },
+        data: { fullName: signup.fullName },
+      });
+    }
   }
 }
 

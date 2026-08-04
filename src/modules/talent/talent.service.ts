@@ -49,11 +49,19 @@ export class TalentService {
     const dob = new Date(input.dob);
     const minor = isMinor(dob);
 
+    // skillsDetailed is the source of truth when provided: bare skill
+    // values are mirrored into the legacy skills column in the same write
+    // so search/matching keep reading one column.
+    const skills =
+      input.skillsDetailed !== undefined
+        ? input.skillsDetailed.map((pick) => pick.skill)
+        : input.skills;
+
     const completeness = computeCompleteness({
       displayName: input.displayName,
       bio: input.bio,
       categories: input.categories,
-      skills: input.skills,
+      skills,
       languages: input.languages,
       heightCm: input.heightCm,
       mediaCount: 0,
@@ -65,13 +73,19 @@ export class TalentService {
       displayName: input.displayName,
       dob,
       gender: input.gender,
-      city: input.city,
+      // Phase 3 wizard asks governorate only; the column stays NOT NULL,
+      // so an omitted city is stored as '' (views render it as-is and
+      // clients hide empty cities).
+      city: input.city ?? '',
       governorate: input.governorate,
       categories: input.categories,
       heightCm: input.heightCm,
       languages: input.languages,
       dialects: input.dialects,
-      skills: input.skills,
+      skills,
+      ...(input.skillsDetailed !== undefined && { skillsDetailed: input.skillsDetailed }),
+      ...(input.stageName !== undefined && { stageName: input.stageName }),
+      ...(input.weightKg !== undefined && { weightKg: input.weightKg }),
       openToTravel: input.openToTravel,
       bio: input.bio,
       ...(input.socialLinks !== undefined && { socialLinks: input.socialLinks }),
@@ -84,12 +98,19 @@ export class TalentService {
     const current = await this.repo.findByUserId(userId);
     if (!current) throw new NotFoundError('Talent profile not found');
 
+    // Same mirror rule as createForUser: a skillsDetailed write also
+    // rewrites the legacy skills column.
+    const skills =
+      input.skillsDetailed !== undefined
+        ? input.skillsDetailed.map((pick) => pick.skill)
+        : input.skills;
+
     const merged: TalentWithMedia = {
       ...current,
       ...(input.displayName !== undefined && { displayName: input.displayName }),
       ...(input.bio !== undefined && { bio: input.bio ?? null }),
       ...(input.categories !== undefined && { categories: input.categories }),
-      ...(input.skills !== undefined && { skills: input.skills }),
+      ...(skills !== undefined && { skills }),
       ...(input.languages !== undefined && { languages: input.languages }),
       ...(input.dialects !== undefined && { dialects: input.dialects }),
       ...(input.heightCm !== undefined && { heightCm: input.heightCm ?? null }),
@@ -115,7 +136,10 @@ export class TalentService {
       ...(input.displayName !== undefined && { displayName: input.displayName }),
       ...(input.bio !== undefined && { bio: input.bio }),
       ...(input.categories !== undefined && { categories: input.categories }),
-      ...(input.skills !== undefined && { skills: input.skills }),
+      ...(skills !== undefined && { skills }),
+      ...(input.skillsDetailed !== undefined && { skillsDetailed: input.skillsDetailed }),
+      ...(input.stageName !== undefined && { stageName: input.stageName }),
+      ...(input.weightKg !== undefined && { weightKg: input.weightKg }),
       ...(input.languages !== undefined && { languages: input.languages }),
       ...(input.dialects !== undefined && { dialects: input.dialects }),
       ...(input.heightCm !== undefined && { heightCm: input.heightCm }),

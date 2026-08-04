@@ -25,6 +25,7 @@ import {
   MediaContentTypeUnsupportedError,
   MediaLimitReachedError,
   MediaNotOwnedError,
+  MediaCapturedAtInvalidError,
   MediaOrderInvalidError,
   MediaPrimaryInvalidKindError,
   MediaTooLargeError,
@@ -149,6 +150,15 @@ export class MediaService {
       );
     }
 
+    // capturedAt is self-declared (month precision in the UI) but a photo
+    // cannot have been taken in the future.
+    if (input.capturedAt && new Date(input.capturedAt).getTime() > Date.now()) {
+      throw new MediaCapturedAtInvalidError(
+        'Invalid capture date',
+        'capturedAt cannot be in the future.',
+      );
+    }
+
     const url = this.r2.publicUrlFor(input.key);
 
     const asset = await this.repo.createAndEnforcePrimary(talent, {
@@ -160,6 +170,8 @@ export class MediaService {
       sizeBytes: input.sizeBytes,
       mimeType: input.mimeType,
       dialect: input.dialect ?? null,
+      shotType: input.shotType ?? null,
+      capturedAt: input.capturedAt ? new Date(input.capturedAt) : null,
     });
 
     // Profile completeness depends on mediaCount + primaryPhotoPresent.

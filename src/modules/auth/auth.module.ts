@@ -4,6 +4,7 @@ import { JwtModule } from '@nestjs/jwt';
 import { AppConfigModule } from '../../config/config.module';
 import { PrismaModule } from '../../infra/prisma/prisma.module';
 import { RedisModule } from '../../infra/redis/redis.module';
+import { UsersModule } from '../users/users.module';
 
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
@@ -13,7 +14,7 @@ import { StubSmsService } from './sms/stub-sms.service';
 import { TokenService } from './tokens/token.service';
 
 @Module({
-  imports: [AppConfigModule, PrismaModule, RedisModule, JwtModule.register({})],
+  imports: [AppConfigModule, PrismaModule, RedisModule, JwtModule.register({}), UsersModule],
   controllers: [AuthController],
   providers: [
     AuthService,

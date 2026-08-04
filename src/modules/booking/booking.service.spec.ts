@@ -144,6 +144,7 @@ function makeTalent(overrides: Partial<TalentProfile> = {}): TalentProfile & {
     languages: ['ar'],
     dialects: ['EGYPTIAN'],
     skills: [],
+    skillsDetailed: [],
     openToTravel: false,
     completeness: 80,
     lastActiveAt: new Date(),

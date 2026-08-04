@@ -4,6 +4,7 @@ import type {
   Dialect,
   MediaAssetView,
   MediaKind,
+  ShotType,
   TalentPublicView,
   TalentSearchRow,
   VoiceSample,
@@ -57,6 +58,8 @@ export function toTalentPublicView(
       mimeType: m.mimeType ?? null,
       isPrimary: m.isPrimary,
       dialect: null,
+      shotType: (m.shotType as ShotType | null) ?? null,
+      capturedAt: m.capturedAt?.toISOString() ?? null,
       createdAt: m.createdAt.toISOString(),
     }));
 
@@ -67,6 +70,7 @@ export function toTalentPublicView(
   return {
     id: talent.id,
     displayName: talent.displayName,
+    stageName: talent.stageName ?? null,
     bio: talent.bio ?? null,
     // Defensive canonical mapping (legacy PG values → ON-SET six).
     categories: normalizeTalentCategories(talent.categories),

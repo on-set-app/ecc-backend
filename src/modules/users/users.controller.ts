@@ -1,11 +1,13 @@
-import { Body, Controller, Delete, HttpCode, Patch } from '@nestjs/common';
+import { Body, Controller, Delete, HttpCode, Patch, Post } from '@nestjs/common';
 import { z } from 'zod';
+
+import { RecordConsentInput } from '@shared';
 
 import { CurrentUser, type AuthUser } from '../../common/decorators/current-user.decorator';
 import { RoleScope } from '../../common/decorators/role-scope.decorator';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 
-import { UsersService } from './users.service';
+import { UsersService, type ConsentDocAcceptance } from './users.service';
 
 // Sprint 6 polish: Mobile syncs the active i18n language so notifications
 // + system messages render in the user's actual app language. Default
@@ -25,6 +27,25 @@ export class UsersController {
   @HttpCode(204)
   async deleteOwnAccount(@CurrentUser() user: AuthUser): Promise<void> {
     await this.users.softDeleteAccount(user.userId);
+  }
+
+  // Re-consent / legal-screen accept path (ON-SET Phase 3). The signup
+  // funnel itself writes consent atomically inside POST /auth/otp/verify;
+  // this endpoint covers version-bump re-acceptance for signed-in users.
+  @Post('consents')
+  @HttpCode(204)
+  async recordConsent(
+    @CurrentUser() user: AuthUser,
+    @Body(new ZodValidationPipe(RecordConsentInput)) body: RecordConsentInput,
+  ): Promise<void> {
+    const docs: ConsentDocAcceptance[] = [];
+    if (body.termsVersion !== undefined) {
+      docs.push({ doc: 'TERMS', version: body.termsVersion });
+    }
+    if (body.privacyVersion !== undefined) {
+      docs.push({ doc: 'PRIVACY', version: body.privacyVersion });
+    }
+    await this.users.recordConsent(user.userId, docs, body.locale);
   }
 
   @Patch('locale')

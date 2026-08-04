@@ -57,6 +57,7 @@ function baseProfile(overrides: Partial<TalentProfile> = {}): TalentProfile {
     languages: [],
     dialects: [],
     skills: [],
+    skillsDetailed: [],
     openToTravel: false,
     completeness: 0,
     lastActiveAt: now,
@@ -128,6 +129,63 @@ describe('TalentService', () => {
 
     expect(repo.create).toHaveBeenCalledTimes(1);
     expect((created as unknown as { isMinor: boolean }).isMinor).toBe(true);
+  });
+
+  it('mirrors skillsDetailed into the legacy skills column and defaults city (Phase 3 funnel)', async () => {
+    const repo = makeRepo();
+    repo.findByUserId.mockResolvedValue(null);
+    repo.create.mockImplementation(async (data) => ({ id: 't1', ...data }));
+
+    const svc = new TalentService(
+      repo as unknown as TalentRepository,
+      makeProducerStub() as unknown as ProducerRepository,
+    );
+    // Canonical taxonomy values: 'جيتار' takes a PRO level; 'طبخ' is
+    // unleveled (Practical group).
+    await svc.createForUser('u1', {
+      displayName: 'Sara',
+      dob: '1994-03-18T00:00:00Z',
+      gender: 'FEMALE',
+      governorate: 'Cairo',
+      categories: ['ACTOR'],
+      languages: ['ar'],
+      dialects: [],
+      skills: [],
+      skillsDetailed: [{ skill: 'جيتار', level: 'احترافي' }, { skill: 'طبخ' }],
+      stageName: 'Sara Star',
+      weightKg: 60,
+      openToTravel: false,
+    });
+
+    const data = repo.create.mock.calls[0][0];
+    expect(data.skills).toEqual(['جيتار', 'طبخ']);
+    expect(data.skillsDetailed).toEqual([
+      { skill: 'جيتار', level: 'احترافي' },
+      { skill: 'طبخ' },
+    ]);
+    expect(data.city).toBe('');
+    expect(data.stageName).toBe('Sara Star');
+    expect(data.weightKg).toBe(60);
+  });
+
+  it('mirrors skillsDetailed on update too', async () => {
+    const repo = makeRepo();
+    repo.findByUserId.mockResolvedValue(
+      baseProfile({ mediaAssets: [] } as unknown as TalentProfile),
+    );
+    repo.update.mockImplementation(async (id, data) => ({ ...baseProfile(), ...data, id }));
+
+    const svc = new TalentService(
+      repo as unknown as TalentRepository,
+      makeProducerStub() as unknown as ProducerRepository,
+    );
+    await svc.updateOwn('u1', {
+      skillsDetailed: [{ skill: 'بيانو', level: 'هوبي' }],
+    });
+
+    const data = repo.update.mock.calls[0][1];
+    expect(data.skills).toEqual(['بيانو']);
+    expect(data.skillsDetailed).toEqual([{ skill: 'بيانو', level: 'هوبي' }]);
   });
 
   it('rejects duplicate profile creation', async () => {

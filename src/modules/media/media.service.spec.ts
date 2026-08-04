@@ -2,6 +2,7 @@ import type { MediaAsset, TalentProfile } from '@prisma/client';
 
 import { NotFoundError } from '../../common/errors/app-error';
 import {
+  MediaCapturedAtInvalidError,
   MediaContentTypeUnsupportedError,
   MediaLimitReachedError,
   MediaNotOwnedError,
@@ -231,6 +232,48 @@ describe('MediaService', () => {
         't1',
         expect.objectContaining({ kind: 'IMAGE', url: expect.stringContaining('talent/t1/image/xyz.jpg') }),
       );
+    });
+
+    it('persists shotType + capturedAt for wizard photo slots (Phase 3)', async () => {
+      const { svc, repo } = make();
+      repo.countActiveGalleryByTalent.mockResolvedValue(0);
+      repo.createAndEnforcePrimary.mockResolvedValue(
+        asset({ shotType: 'HEADSHOT', capturedAt: new Date('2026-03-01T00:00:00Z') }),
+      );
+
+      const view = await svc.register('u1', {
+        key: 'talent/t1/image/head.jpg',
+        kind: 'IMAGE',
+        isPrimary: true,
+        shotType: 'HEADSHOT',
+        capturedAt: '2026-03-01T00:00:00.000Z',
+      });
+
+      expect(repo.createAndEnforcePrimary).toHaveBeenCalledWith(
+        't1',
+        expect.objectContaining({
+          shotType: 'HEADSHOT',
+          capturedAt: new Date('2026-03-01T00:00:00.000Z'),
+        }),
+      );
+      expect(view.shotType).toBe('HEADSHOT');
+      expect(view.capturedAt).toBe('2026-03-01T00:00:00.000Z');
+    });
+
+    it('rejects a capturedAt in the future', async () => {
+      const { svc, repo } = make();
+      repo.countActiveGalleryByTalent.mockResolvedValue(0);
+
+      const nextYear = new Date(Date.now() + 365 * 24 * 3600 * 1000).toISOString();
+      await expect(
+        svc.register('u1', {
+          key: 'talent/t1/image/head.jpg',
+          kind: 'IMAGE',
+          isPrimary: false,
+          capturedAt: nextYear,
+        }),
+      ).rejects.toBeInstanceOf(MediaCapturedAtInvalidError);
+      expect(repo.createAndEnforcePrimary).not.toHaveBeenCalled();
     });
 
     it('rejects keys that do not belong to the caller', async () => {

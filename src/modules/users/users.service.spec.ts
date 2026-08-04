@@ -1,10 +1,14 @@
+import { LEGAL_DOC_VERSIONS } from '@shared';
+
 import { NotFoundError } from '../../common/errors/app-error';
+import { ConsentVersionUnknownError } from '../../common/errors/domain-errors';
 import type { PrismaService } from '../../infra/prisma/prisma.service';
 
 import { UsersService } from './users.service';
 
 type PrismaMock = {
   user: { findUnique: jest.Mock; update: jest.Mock };
+  userConsent: { createMany: jest.Mock };
   talentProfile: { updateMany: jest.Mock };
   producerProfile: { updateMany: jest.Mock };
   refreshToken: { updateMany: jest.Mock };
@@ -14,12 +18,54 @@ type PrismaMock = {
 function makePrisma(): PrismaMock {
   return {
     user: { findUnique: jest.fn(), update: jest.fn() },
+    userConsent: { createMany: jest.fn().mockResolvedValue({ count: 0 }) },
     talentProfile: { updateMany: jest.fn() },
     producerProfile: { updateMany: jest.fn() },
     refreshToken: { updateMany: jest.fn() },
     $transaction: jest.fn().mockResolvedValue([]),
   };
 }
+
+describe('UsersService.recordConsent', () => {
+  it('appends one row per accepted document with the client-declared locale', async () => {
+    const prisma = makePrisma();
+    const svc = new UsersService(prisma as unknown as PrismaService);
+
+    await svc.recordConsent(
+      'u1',
+      [
+        { doc: 'TERMS', version: LEGAL_DOC_VERSIONS.TERMS },
+        { doc: 'PRIVACY', version: LEGAL_DOC_VERSIONS.PRIVACY },
+      ],
+      'en',
+    );
+
+    expect(prisma.userConsent.createMany).toHaveBeenCalledWith({
+      data: [
+        { userId: 'u1', doc: 'TERMS', version: LEGAL_DOC_VERSIONS.TERMS, locale: 'en' },
+        { userId: 'u1', doc: 'PRIVACY', version: LEGAL_DOC_VERSIONS.PRIVACY, locale: 'en' },
+      ],
+    });
+  });
+
+  it('rejects unknown versions before writing anything', async () => {
+    const prisma = makePrisma();
+    const svc = new UsersService(prisma as unknown as PrismaService);
+
+    await expect(
+      svc.recordConsent(
+        'u1',
+        [
+          { doc: 'TERMS', version: LEGAL_DOC_VERSIONS.TERMS },
+          { doc: 'PRIVACY', version: 'v99-forged' },
+        ],
+        'ar',
+      ),
+    ).rejects.toBeInstanceOf(ConsentVersionUnknownError);
+
+    expect(prisma.userConsent.createMany).not.toHaveBeenCalled();
+  });
+});
 
 describe('UsersService.softDeleteAccount', () => {
   it('soft-deletes user, profiles, and revokes refresh tokens in a single transaction', async () => {

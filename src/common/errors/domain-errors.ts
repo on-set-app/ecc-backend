@@ -97,6 +97,21 @@ export class MediaPrimaryInvalidKindError extends AppError {
   readonly status = 422;
 }
 
+// capturedAt is self-declared but a photo cannot have been taken in the
+// future — reject instead of silently clamping.
+export class MediaCapturedAtInvalidError extends AppError {
+  readonly code = ErrorCodes.MEDIA_CAPTURED_AT_INVALID;
+  readonly status = 400;
+}
+
+// Consent write referenced a legal-document version outside the
+// KNOWN_LEGAL_VERSIONS whitelist (stale or tampered client). Thrown before
+// any write — and before the OTP is consumed on the signup path.
+export class ConsentVersionUnknownError extends AppError {
+  readonly code = ErrorCodes.CONSENT_VERSION_UNKNOWN;
+  readonly status = 400;
+}
+
 export class VerificationPendingExistsError extends AppError {
   readonly code = ErrorCodes.VERIFICATION_PENDING_EXISTS;
   readonly status = 409;
