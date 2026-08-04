@@ -98,6 +98,13 @@ export function toThreadContext(thread: ThreadWithEmbeds): ThreadContextPreview 
     roleTitle: role.title,
     projectId: role.project.id,
     projectTitle: role.project.title,
+    // ON-SET Phase 2: shoot logistics for the thread context strip.
+    // Dates are nullable on Project (not locked at posting time); city
+    // is required by the schema but wired nullable so the DTO can
+    // survive a future optional-city migration without a wire break.
+    shootStart: role.project.shootStart?.toISOString() ?? null,
+    shootEnd: role.project.shootEnd?.toISOString() ?? null,
+    projectCity: role.project.city ?? null,
   };
 }
 
@@ -175,6 +182,10 @@ export function toThreadView(
   return {
     id: thread.id,
     state: thread.closedAt === null ? 'OPEN' : 'CLOSED',
+    // Denormalized lifecycle column — read verbatim, never re-derived
+    // (the listener is the single writer; see shared/enums
+    // ConversationStatus for the state semantics).
+    conversationStatus: thread.conversationStatus,
     closedAt: thread.closedAt?.toISOString() ?? null,
     lastMessageAt: thread.lastMessageAt.toISOString(),
     unreadCount: computeUnreadCount(thread, viewer),

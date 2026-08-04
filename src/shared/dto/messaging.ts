@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import {
   ApplicationStatusValues,
+  ConversationStatusValues,
   LeakageKindValues,
   MessageKindValues,
   ThreadStateValues,
@@ -50,6 +51,12 @@ export const ListThreadsQuery = z.object({
   // closed threads (for paper-trail review). Default 'open' since the
   // closed bucket bloats over time.
   state: z.enum(['open', 'all']).optional(),
+  // ON-SET Phase 2: filter the inbox by conversation status (the mobile
+  // inbox segments: All / Pending / Confirmed / Archived). Omitted =
+  // no status filter. Served by the composite
+  // (talentId|producerId, conversationStatus, lastMessageAt) indexes so
+  // a filtered inbox stays a single index scan.
+  status: z.enum(ConversationStatusValues).optional(),
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });
@@ -89,12 +96,25 @@ export const ThreadContextPreview = z.object({
   roleTitle: z.string(),
   projectId: z.string(),
   projectTitle: z.string(),
+  // ON-SET Phase 2: shoot logistics for the thread-screen context strip.
+  // Nullable — projects may not have locked dates when the conversation
+  // starts. Sourced from the same role→project include the thread read
+  // already hydrates (no extra query).
+  shootStart: z.string().datetime().nullable(),
+  shootEnd: z.string().datetime().nullable(),
+  projectCity: z.string().nullable(),
 });
 export type ThreadContextPreview = z.infer<typeof ThreadContextPreview>;
 
 export const ThreadView = z.object({
   id: z.string(),
   state: z.enum(ThreadStateValues),
+  // ON-SET Phase 2: denormalized conversation lifecycle — PENDING
+  // (redaction on) | CONFIRMED (contact details allowed) | ARCHIVED
+  // (read-only). Maintained exclusively by the messaging listener on
+  // booking/application transitions; clients render it as an inbox tag
+  // and gate the composer on it.
+  conversationStatus: z.enum(ConversationStatusValues),
   closedAt: z.string().datetime().nullable(),
   lastMessageAt: z.string().datetime(),
   // Unread count for the *requesting* user (computed server-side from

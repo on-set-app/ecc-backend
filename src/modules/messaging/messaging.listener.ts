@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 
 import {
+  ConversationStatuses,
   Events,
   type ApplicationStatusChangedPayload,
   type BookingEventPayload,
@@ -11,6 +12,7 @@ import { PrismaService } from '../../infra/prisma/prisma.service';
 
 import { MessagingService } from './messaging.service';
 import {
+  CONTACT_REVEALED_KEY,
   type SupportedLocale,
   coerceLocale,
   renderSystemMessageBody,
@@ -19,15 +21,20 @@ import {
 // =============================================================================
 // MessagingListener — Sprint 6 cross-cutting writer.
 // -----------------------------------------------------------------------------
-// Subscriptions:
+// Subscriptions (narration + ON-SET Phase 2 conversation-status writes —
+// this listener is the ONLY writer of Thread.conversationStatus):
 //   application.shortlisted   → ensure thread exists (idempotent)
-//   application.rejected      → close thread
-//   application.withdrawn     → close thread
+//   application.rejected      → close thread (→ ARCHIVED)
+//   application.withdrawn     → close thread (→ ARCHIVED)
 //   booking.issued            → append SYSTEM message to the thread
-//   booking.accepted          → append SYSTEM message
-//   booking.declined          → append SYSTEM message (with reason)
-//   booking.cancelled         → append SYSTEM message (with reason)
-//   booking.completed         → append SYSTEM message
+//   booking.accepted          → append SYSTEM message · → CONFIRMED ·
+//                               append contact.revealed SYSTEM message
+//   booking.declined          → append SYSTEM message (with reason) ·
+//                               → PENDING (only while the thread is open —
+//                               redaction resumes)
+//   booking.cancelled         → append SYSTEM message (with reason) ·
+//                               → ARCHIVED + close
+//   booking.completed         → append SYSTEM message · → ARCHIVED + close
 //
 // All handlers swallow + log errors so a malformed payload or template
 // can't break the original domain transaction (which has already
@@ -184,12 +191,92 @@ export class MessagingListener {
         systemEventType: eventName,
         bookingId: payload.bookingId,
       });
+      // Conversation-status transition rides the same swallow-and-log
+      // scope: the narration has landed by now, and a failed transition
+      // must not break the (already committed) booking transaction.
+      await this.applyConversationTransition(
+        eventName,
+        payload,
+        thread.id,
+        locale,
+      );
     } catch (err) {
       this.logger.error(
         `narrateBooking ${eventName} failed for application ${payload.applicationId}: ${
           err instanceof Error ? err.message : String(err)
         }`,
       );
+    }
+  }
+
+  /**
+   * ON-SET Phase 2 — the single table of truth for how booking events
+   * move Thread.conversationStatus (invariants enforced by
+   * MessagingService.setConversationStatus, never re-derived at read
+   * time):
+   *
+   *   accepted  → CONFIRMED, then a second `contact.revealed` SYSTEM
+   *               message (same recipient + locale as the narration)
+   *               telling both parties the redaction gate dropped.
+   *   declined  → PENDING — redaction resumes. The service refuses the
+   *               transition when the thread is already closed, so a
+   *               late decline can never resurrect an archived thread.
+   *   cancelled → ARCHIVED + close: cancel-after-accept must NOT
+   *               return to PENDING (messages sent while CONFIRMED
+   *               carry raw contact details; re-redaction is
+   *               impossible, so the thread goes read-only instead).
+   *   completed → ARCHIVED + close: the engagement is over.
+   *   issued    → no transition (thread stays PENDING).
+   */
+  private async applyConversationTransition(
+    eventName:
+      | typeof Events.BookingIssued
+      | typeof Events.BookingAccepted
+      | typeof Events.BookingDeclined
+      | typeof Events.BookingCancelled
+      | typeof Events.BookingCompleted,
+    payload: BookingEventPayload,
+    threadId: string,
+    locale: SupportedLocale,
+  ): Promise<void> {
+    switch (eventName) {
+      case Events.BookingAccepted: {
+        await this.messaging.setConversationStatus(
+          payload.applicationId,
+          ConversationStatuses.Confirmed,
+        );
+        const body = renderSystemMessageBody(CONTACT_REVEALED_KEY, locale, {
+          role: payload.roleTitle,
+          project: payload.projectTitle,
+          producer: payload.producerCompanyName,
+          talent: payload.talentDisplayName,
+        });
+        await this.messaging.appendSystemMessage({
+          threadId,
+          toId: payload.recipientUserId,
+          body,
+          systemEventType: CONTACT_REVEALED_KEY,
+          bookingId: payload.bookingId,
+        });
+        break;
+      }
+      case Events.BookingDeclined:
+        await this.messaging.setConversationStatus(
+          payload.applicationId,
+          ConversationStatuses.Pending,
+        );
+        break;
+      case Events.BookingCancelled:
+      case Events.BookingCompleted:
+        await this.messaging.setConversationStatus(
+          payload.applicationId,
+          ConversationStatuses.Archived,
+          { close: true },
+        );
+        break;
+      default:
+        // BookingIssued — narration only, no status change.
+        break;
     }
   }
 

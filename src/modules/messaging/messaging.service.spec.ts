@@ -28,11 +28,14 @@ import { MessagingService } from './messaging.service';
 //   getThread()         ownership 404 leak guard
 //   listMessages()      ownership · pagination
 //   sendMessage()       sanitization + flag · closed-thread guard ·
-//                       message.created event emission
+//                       message.created event emission ·
+//                       CONFIRMED bypass (raw body, no flag, no report)
 //   markRead()          per-side write
 //   unreadCount()       total across threads
 //   ensureThreadForApplication()  idempotency on re-shortlist
 //   closeThreadForApplication()   no-op on already closed
+//   setConversationStatus()       reopen guard · ARCHIVED idempotence ·
+//                                 close stamping
 // =============================================================================
 
 function makeRepo() {
@@ -50,6 +53,7 @@ function makeRepo() {
     appendSystemMessageInTransaction: jest.fn(),
     markRead: jest.fn(),
     closeThread: jest.fn(),
+    setConversationStatus: jest.fn(),
   };
 }
 
@@ -296,6 +300,30 @@ describe('MessagingService.listThreads', () => {
       expect.objectContaining({ state: 'all' }),
     );
   });
+
+  it('forwards the conversation-status filter to the repository', async () => {
+    const repo = makeRepo();
+    repo.listForUser.mockResolvedValueOnce([]);
+    const { service } = makeService({ repo });
+    await service.listThreads('u-talent', { status: 'CONFIRMED', limit: 20 });
+    expect(repo.listForUser).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'CONFIRMED' }),
+    );
+  });
+
+  it('projects conversationStatus + shoot context onto ThreadView', async () => {
+    const repo = makeRepo();
+    repo.listForUser.mockResolvedValueOnce([
+      makeThreadRow({ conversationStatus: 'CONFIRMED' }),
+    ]);
+    const { service } = makeService({ repo });
+    const result = await service.listThreads('u-talent', { limit: 20 });
+    expect(result.items[0].conversationStatus).toBe('CONFIRMED');
+    // makeProject fixture: shoot dates unset, city Cairo.
+    expect(result.items[0].context.shootStart).toBeNull();
+    expect(result.items[0].context.shootEnd).toBeNull();
+    expect(result.items[0].context.projectCity).toBe('Cairo');
+  });
 });
 
 // =============================================================================
@@ -436,6 +464,69 @@ describe('MessagingService.sendMessage', () => {
       }),
     );
   });
+
+  // --- ON-SET Phase 2: CONFIRMED threads skip sanitization entirely ---------
+
+  it('stores a phone number verbatim on a CONFIRMED thread (no flag, no report)', async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValueOnce(
+      makeThreadRow({ conversationStatus: 'CONFIRMED' }),
+    );
+    repo.appendUserMessageInTransaction.mockResolvedValueOnce(
+      makeMessageRow({ body: 'call me 01012345678' }),
+    );
+    const { service } = makeService({ repo });
+    const result = await service.sendMessage('u-talent', 'th1', {
+      body: 'call me 01012345678',
+    });
+    expect(repo.appendUserMessageInTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: 'call me 01012345678',
+        flagged: false,
+      }),
+    );
+    expect(result.sanitization).toBeNull();
+  });
+
+  it('accepts an all-leakage body on a CONFIRMED thread (empty-residual check skipped)', async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValueOnce(
+      makeThreadRow({ conversationStatus: 'CONFIRMED' }),
+    );
+    repo.appendUserMessageInTransaction.mockResolvedValueOnce(
+      makeMessageRow({ body: '+201012345678' }),
+    );
+    const { service } = makeService({ repo });
+    const result = await service.sendMessage('u-talent', 'th1', {
+      body: '+201012345678',
+    });
+    expect(repo.appendUserMessageInTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({ body: '+201012345678', flagged: false }),
+    );
+    expect(result.sanitization).toBeNull();
+  });
+
+  it('still redacts + flags on a PENDING thread', async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValueOnce(
+      makeThreadRow({ conversationStatus: 'PENDING' }),
+    );
+    repo.appendUserMessageInTransaction.mockResolvedValueOnce(
+      makeMessageRow({ body: 'call me [hidden]', flagged: true }),
+    );
+    const { service } = makeService({ repo });
+    const result = await service.sendMessage('u-talent', 'th1', {
+      body: 'call me 01012345678',
+    });
+    const sentBody = (
+      repo.appendUserMessageInTransaction.mock.calls[0]?.[0] as {
+        body: string;
+      }
+    ).body;
+    expect(sentBody).toContain('[hidden]');
+    expect(sentBody).not.toContain('01012345678');
+    expect(result.sanitization?.detected).toContain('PHONE');
+  });
 });
 
 // =============================================================================
@@ -564,6 +655,72 @@ describe('MessagingService.closeThreadForApplication', () => {
     const { service } = makeService({ repo });
     await service.closeThreadForApplication('a1');
     expect(repo.closeThread).toHaveBeenCalledWith('th1');
+  });
+});
+
+// =============================================================================
+// setConversationStatus — ON-SET Phase 2 listener write path
+// =============================================================================
+
+describe('MessagingService.setConversationStatus', () => {
+  it('no-ops when no thread exists for the application', async () => {
+    const repo = makeRepo();
+    repo.findByApplicationId.mockResolvedValueOnce(null);
+    const { service } = makeService({ repo });
+    await service.setConversationStatus('a-missing', 'CONFIRMED');
+    expect(repo.setConversationStatus).not.toHaveBeenCalled();
+  });
+
+  it('stamps CONFIRMED on an open thread without closing it', async () => {
+    const repo = makeRepo();
+    repo.findByApplicationId.mockResolvedValueOnce({
+      id: 'th1',
+      closedAt: null,
+    } as Thread);
+    const { service } = makeService({ repo });
+    await service.setConversationStatus('a1', 'CONFIRMED');
+    expect(repo.setConversationStatus).toHaveBeenCalledWith('th1', 'CONFIRMED', {
+      close: false,
+    });
+  });
+
+  it('refuses to move a closed thread back to PENDING (declined after archive)', async () => {
+    const repo = makeRepo();
+    repo.findByApplicationId.mockResolvedValueOnce({
+      id: 'th1',
+      closedAt: new Date(),
+    } as Thread);
+    const { service } = makeService({ repo });
+    await service.setConversationStatus('a1', 'PENDING');
+    expect(repo.setConversationStatus).not.toHaveBeenCalled();
+  });
+
+  it('still stamps ARCHIVED on an already-closed thread (idempotent, no re-close)', async () => {
+    const repo = makeRepo();
+    repo.findByApplicationId.mockResolvedValueOnce({
+      id: 'th1',
+      closedAt: new Date(),
+    } as Thread);
+    const { service } = makeService({ repo });
+    await service.setConversationStatus('a1', 'ARCHIVED', { close: true });
+    // Status write still lands, but closedAt is NOT re-stamped — the
+    // paper trail keeps the original closure time.
+    expect(repo.setConversationStatus).toHaveBeenCalledWith('th1', 'ARCHIVED', {
+      close: false,
+    });
+  });
+
+  it('closes in the same write when close is requested on an open thread', async () => {
+    const repo = makeRepo();
+    repo.findByApplicationId.mockResolvedValueOnce({
+      id: 'th1',
+      closedAt: null,
+    } as Thread);
+    const { service } = makeService({ repo });
+    await service.setConversationStatus('a1', 'ARCHIVED', { close: true });
+    expect(repo.setConversationStatus).toHaveBeenCalledWith('th1', 'ARCHIVED', {
+      close: true,
+    });
   });
 });
 

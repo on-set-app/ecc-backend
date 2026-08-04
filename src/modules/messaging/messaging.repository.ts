@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import type { MessageKind, Prisma, Thread } from '@prisma/client';
 
+import { ConversationStatuses, type ConversationStatus } from '@shared';
+
 import { PrismaService } from '../../infra/prisma/prisma.service';
 
 import type {
@@ -13,6 +15,11 @@ export interface ListThreadsForUserFilter {
   readonly side: 'TALENT' | 'PRODUCER';
   readonly profileId: string;
   readonly state?: 'open' | 'all';
+  // ON-SET Phase 2: optional conversation-status filter (inbox
+  // segments). Rides the composite
+  // (talentId|producerId, conversationStatus, lastMessageAt) indexes so
+  // the filtered inbox stays a single index scan.
+  readonly status?: ConversationStatus;
   readonly cursorId?: string;
   readonly limit: number;
 }
@@ -108,8 +115,19 @@ export class MessagingRepository {
       filter.side === 'TALENT'
         ? { talentId: filter.profileId }
         : { producerId: filter.profileId };
-    if (filter.state !== 'all') {
+    // ARCHIVED threads are, by invariant, always closed — applying the
+    // default open-only filter alongside status=ARCHIVED would return an
+    // always-empty page. The explicit status filter subsumes the
+    // open/closed distinction, so the closedAt narrowing only applies to
+    // the non-archived statuses.
+    if (
+      filter.state !== 'all' &&
+      filter.status !== ConversationStatuses.Archived
+    ) {
       where.closedAt = null;
+    }
+    if (filter.status) {
+      where.conversationStatus = filter.status;
     }
 
     return this.prisma.thread.findMany({
@@ -298,11 +316,35 @@ export class MessagingRepository {
     });
   }
 
-  /** Soft-close a thread (no more USER messages allowed). */
-  closeThread(threadId: string): Promise<Thread> {
+  /**
+   * Update the denormalized conversation status; optionally stamp
+   * closedAt in the same write. Single write path for every
+   * listener-driven transition — callers (MessagingService) own the
+   * guard logic (never reopen, ARCHIVED-idempotence); this method just
+   * persists.
+   */
+  setConversationStatus(
+    threadId: string,
+    status: ConversationStatus,
+    opts?: { close?: boolean },
+  ): Promise<Thread> {
     return this.prisma.thread.update({
       where: { id: threadId },
-      data: { closedAt: new Date() },
+      data: {
+        conversationStatus: status,
+        ...(opts?.close ? { closedAt: new Date() } : {}),
+      },
+    });
+  }
+
+  /**
+   * Soft-close a thread (no more USER messages allowed). A closed
+   * thread is by definition ARCHIVED — the two stamps always travel
+   * together, so this delegates to the single status write path.
+   */
+  closeThread(threadId: string): Promise<Thread> {
+    return this.setConversationStatus(threadId, ConversationStatuses.Archived, {
+      close: true,
     });
   }
 
@@ -370,6 +412,10 @@ export class MessagingRepository {
   // Inbox list include — application status is intentionally NOT hydrated
   // here: the list projection never surfaces it, and keeping this query
   // byte-for-byte minimal preserves the inbox hot path.
+  //
+  // The full `project: true` include below deliberately carries
+  // shootStart/shootEnd/city — ThreadContextPreview surfaces them for
+  // the thread-screen context strip, at zero extra query cost.
   private threadInclude(viewer: 'TALENT' | 'PRODUCER') {
     return {
       application: {

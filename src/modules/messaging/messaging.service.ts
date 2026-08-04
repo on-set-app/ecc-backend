@@ -2,8 +2,10 @@ import { Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 
 import {
+  ConversationStatuses,
   Events,
   MessageKinds,
+  type ConversationStatus,
   type ListMessagesQuery,
   type ListThreadsQuery,
   type MessageCreatedPayload,
@@ -44,6 +46,8 @@ import { MessagingRepository } from './messaging.repository';
 //      - upsertThread (called on application.shortlisted)
 //      - appendSystemMessage (called on every booking event)
 //      - closeThread (called on application.rejected/withdrawn)
+//      - setConversationStatus (called on booking transitions —
+//        maintains the denormalized Thread.conversationStatus column)
 //
 // Ownership rule: a thread is visible to exactly two users — the
 // application's talent and the application's project's producer. Every
@@ -85,6 +89,7 @@ export class MessagingService {
       side,
       profileId,
       state: query.state,
+      status: query.status,
       cursorId,
       limit: query.limit,
     });
@@ -164,18 +169,39 @@ export class MessagingService {
       );
     }
 
-    const sanitization = sanitizeMessageBody(input.body);
-    // Edge case: the entire body was leakage. After sanitization the
-    // body is just placeholder(s); sending it would render as
-    // "[hidden]" alone with no actual content. Reject so the user
-    // gets a clear "type something else" signal instead of a
-    // mysterious empty bubble.
-    const residual = sanitization.body.replace(/\[hidden\]/g, '').trim();
-    if (residual.length === 0) {
-      throw new ThreadClosedError(
-        'Message has no content after removing contact details.',
-      );
+    // Redaction policy — conversationStatus is the single gate:
+    //   PENDING   → sanitize + flag: contact details stay
+    //               platform-mediated until a booking is accepted.
+    //   CONFIRMED → skip sanitization entirely: store the raw body,
+    //               never flag, return no sanitization report. The
+    //               accepted booking already revealed contact details
+    //               (see the contact.revealed SYSTEM message), so
+    //               masking here would only sabotage coordination.
+    //   ARCHIVED  → unreachable: archiving always sets closedAt, and
+    //               the closed-thread guard above rejects first.
+    // Cancel-after-accept archives the thread (read-only), so
+    // re-redaction is structurally impossible; a declined offer returns
+    // the thread to PENDING and redaction resumes on the next send.
+    const sanitization =
+      thread.conversationStatus === ConversationStatuses.Confirmed
+        ? null
+        : sanitizeMessageBody(input.body);
+    if (sanitization) {
+      // Edge case: the entire body was leakage. After sanitization the
+      // body is just placeholder(s); sending it would render as
+      // "[hidden]" alone with no actual content. Reject so the user
+      // gets a clear "type something else" signal instead of a
+      // mysterious empty bubble. (Skipped on CONFIRMED — the raw body
+      // already passed the schema's non-empty check.)
+      const residual = sanitization.body.replace(/\[hidden\]/g, '').trim();
+      if (residual.length === 0) {
+        throw new ThreadClosedError(
+          'Message has no content after removing contact details.',
+        );
+      }
     }
+    const body = sanitization ? sanitization.body : input.body;
+    const flagged = sanitization ? sanitization.detected.length > 0 : false;
 
     // Resolve the recipient userId: the OTHER side of the thread.
     const fromId = userId;
@@ -186,8 +212,8 @@ export class MessagingService {
       threadId,
       fromId,
       toId,
-      body: sanitization.body,
-      flagged: sanitization.detected.length > 0,
+      body,
+      flagged,
     });
     await this.invalidateThreadUnread(thread.talentId, thread.producerId);
 
@@ -206,8 +232,8 @@ export class MessagingService {
         applicationId: thread.applicationId,
         fromId,
         recipientUserId: toId,
-        bodyPreview: previewOf(sanitization.body),
-        flagged: sanitization.detected.length > 0,
+        bodyPreview: previewOf(body),
+        flagged,
         senderDisplayName,
         roleTitle: thread.application.role.title,
         projectTitle: thread.application.role.project.title,
@@ -218,7 +244,7 @@ export class MessagingService {
     return {
       message: toMessageView(message),
       sanitization:
-        sanitization.detected.length > 0
+        sanitization && sanitization.detected.length > 0
           ? {
               detected: [...sanitization.detected],
               blocked: sanitization.blocked,
@@ -299,11 +325,46 @@ export class MessagingService {
     }
   }
 
-  /** Soft-close a thread — listener calls on application terminal events. */
+  /**
+   * Soft-close a thread — listener calls on application terminal
+   * events (rejected/withdrawn). The repository stamps
+   * conversationStatus = ARCHIVED in the same write: a closed thread is
+   * by definition archived, the two markers never diverge.
+   */
   async closeThreadForApplication(applicationId: string): Promise<void> {
     const thread = await this.repo.findByApplicationId(applicationId);
     if (!thread || thread.closedAt !== null) return;
     await this.repo.closeThread(thread.id);
+  }
+
+  /**
+   * Conversation-status transition — listener calls on booking events.
+   * Guard rules (the repository persists blindly; policy lives here):
+   *
+   *   - No thread for the application → no-op (booking without a
+   *     shortlist thread shouldn't happen; stay silent like the
+   *     narration path).
+   *   - Thread already closed → only ARCHIVED may still be stamped
+   *     (idempotent re-archive, e.g. cancelled fired after the
+   *     application close path already ran). PENDING/CONFIRMED must
+   *     NOT land on a closed thread — a closed conversation never
+   *     returns to an active status.
+   *   - `opts.close` stamps closedAt in the same write, but never
+   *     re-stamps an existing closedAt (first close wins — the paper
+   *     trail keeps the original closure time).
+   */
+  async setConversationStatus(
+    applicationId: string,
+    status: ConversationStatus,
+    opts?: { close?: boolean },
+  ): Promise<void> {
+    const thread = await this.repo.findByApplicationId(applicationId);
+    if (!thread) return;
+    const isClosed = thread.closedAt !== null;
+    if (isClosed && status !== ConversationStatuses.Archived) return;
+    await this.repo.setConversationStatus(thread.id, status, {
+      close: opts?.close === true && !isClosed,
+    });
   }
 
   // ===========================================================================

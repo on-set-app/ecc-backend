@@ -20,9 +20,17 @@ interface Template {
   readonly bodyWithReason?: string;
 }
 
+// ON-SET Phase 2: synthetic template key — NOT a domain event. The
+// messaging listener appends this as a follow-up to the booking.accepted
+// narration so both parties learn the contact-detail redaction gate
+// dropped. Stored verbatim in Message.systemEventType (mobile maps it to
+// a phone icon on the SYSTEM bubble).
+export const CONTACT_REVEALED_KEY = 'contact.revealed' as const;
+
 // Only events that produce a thread-internal system message are
 // templated here. Other events (e.g. application.rejected) close the
-// thread without writing a message.
+// thread without writing a message. CONTACT_REVEALED_KEY is the one
+// non-event entry — see its doc above.
 const SYSTEM_EVENT_KEYS = [
   'application.shortlisted',
   'booking.issued',
@@ -30,6 +38,7 @@ const SYSTEM_EVENT_KEYS = [
   'booking.declined',
   'booking.cancelled',
   'booking.completed',
+  CONTACT_REVEALED_KEY,
 ] as const;
 
 type SystemEventKey = (typeof SYSTEM_EVENT_KEYS)[number];
@@ -57,6 +66,10 @@ const TEMPLATES: Record<SupportedLocale, Record<SystemEventKey, Template>> = {
     'booking.completed': {
       body: 'Booking marked complete.',
     },
+    'contact.revealed': {
+      body:
+        'Booking confirmed — you can now share phone numbers and contact details in this chat.',
+    },
   },
   ar: {
     'application.shortlisted': {
@@ -79,6 +92,10 @@ const TEMPLATES: Record<SupportedLocale, Record<SystemEventKey, Template>> = {
     },
     'booking.completed': {
       body: 'تم تأكيد اكتمال الحجز.',
+    },
+    'contact.revealed': {
+      body:
+        'تم تأكيد الحجز — تقدروا دلوقتي تتبادلوا أرقام التليفون وبيانات التواصل هنا.',
     },
   },
 };
@@ -103,9 +120,12 @@ function applyTokens(template: string, tokens: SystemTokens): string {
  * recipient's locale. Returns null if the event has no template
  * (caller should skip writing a message rather than persist a generic
  * fallback that could ship as the wrong-language string in prod).
+ *
+ * Accepts either a domain event name or the synthetic
+ * CONTACT_REVEALED_KEY (the only template with no backing domain event).
  */
 export function renderSystemMessageBody(
-  eventName: EventName,
+  eventName: EventName | typeof CONTACT_REVEALED_KEY,
   locale: SupportedLocale,
   tokens: SystemTokens,
 ): string {
