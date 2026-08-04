@@ -1,5 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import type { MessageKind, Prisma, Thread } from '@prisma/client';
+import type {
+  ApplicationStatus,
+  MessageKind,
+  Prisma,
+  Thread,
+} from '@prisma/client';
 
 import { ConversationStatuses, type ConversationStatus } from '@shared';
 
@@ -96,9 +101,15 @@ export class MessagingRepository {
   }
 
   /** Resolve a thread by application id (the natural unique key). */
-  findByApplicationId(applicationId: string): Promise<Thread | null> {
+  // Application status rides along so the service can distinguish
+  // booking-lifecycle closes (reopenable while SHORTLISTED) from
+  // application-terminal closes (never reopened).
+  findByApplicationId(
+    applicationId: string,
+  ): Promise<(Thread & { application: { status: ApplicationStatus } }) | null> {
     return this.prisma.thread.findUnique({
       where: { applicationId },
+      include: { application: { select: { status: true } } },
     });
   }
 
@@ -345,6 +356,21 @@ export class MessagingRepository {
   closeThread(threadId: string): Promise<Thread> {
     return this.setConversationStatus(threadId, ConversationStatuses.Archived, {
       close: true,
+    });
+  }
+
+  /**
+   * Reopen a booking-archived thread for a fresh offer: back to PENDING
+   * with closedAt cleared. Guarded by the service (application must
+   * still be SHORTLISTED) — this method just persists.
+   */
+  reopenThread(threadId: string): Promise<Thread> {
+    return this.prisma.thread.update({
+      where: { id: threadId },
+      data: {
+        conversationStatus: ConversationStatuses.Pending,
+        closedAt: null,
+      },
     });
   }
 

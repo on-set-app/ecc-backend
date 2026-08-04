@@ -42,7 +42,10 @@ function makeMessaging() {
       .mockResolvedValue({ id: 'thread-1', created: false }),
     appendSystemMessage: jest.fn().mockResolvedValue(undefined),
     closeThreadForApplication: jest.fn().mockResolvedValue(undefined),
-    setConversationStatus: jest.fn().mockResolvedValue(undefined),
+    // Resolves TRUE = "a write happened" — the accepted branch gates the
+    // contact.revealed follow-up on this.
+    setConversationStatus: jest.fn().mockResolvedValue(true),
+    reopenForNewOffer: jest.fn().mockResolvedValue(undefined),
   };
 }
 
@@ -158,16 +161,31 @@ describe('MessagingListener booking.declined', () => {
 });
 
 describe('MessagingListener booking.cancelled / booking.completed', () => {
-  it.each([
-    ['onBookingCancelled', 'booking.cancelled'],
-    ['onBookingCompleted', 'booking.completed'],
-  ] as const)('%s archives and closes the thread after the narration', async (method, eventType) => {
+  it('onBookingCancelled archives ONLY a confirmed thread (cancel-after-accept)', async () => {
     const { listener, messaging } = makeListener();
 
-    await listener[method](bookingPayload);
+    await listener.onBookingCancelled(bookingPayload);
 
     expect(messaging.appendSystemMessage).toHaveBeenCalledWith(
-      expect.objectContaining({ systemEventType: eventType }),
+      expect.objectContaining({ systemEventType: 'booking.cancelled' }),
+    );
+    // onlyIfConfirmed: cancel-from-ISSUED (thread still PENDING) is the
+    // prescribed correct-and-reissue step — the service leaves those
+    // threads open; only cancel-after-accept archives.
+    expect(messaging.setConversationStatus).toHaveBeenCalledWith(
+      'application-1',
+      'ARCHIVED',
+      { close: true, onlyIfConfirmed: true },
+    );
+  });
+
+  it('onBookingCompleted archives and closes the thread unconditionally', async () => {
+    const { listener, messaging } = makeListener();
+
+    await listener.onBookingCompleted(bookingPayload);
+
+    expect(messaging.appendSystemMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ systemEventType: 'booking.completed' }),
     );
     expect(messaging.setConversationStatus).toHaveBeenCalledWith(
       'application-1',
@@ -178,13 +196,51 @@ describe('MessagingListener booking.cancelled / booking.completed', () => {
 });
 
 describe('MessagingListener booking.issued', () => {
-  it('narrates without any conversation-status transition', async () => {
+  it('narrates and offers a booking-archived thread the reopen path', async () => {
     const { listener, messaging } = makeListener();
 
     await listener.onBookingIssued(bookingPayload);
 
     expect(messaging.appendSystemMessage).toHaveBeenCalledTimes(1);
     expect(messaging.setConversationStatus).not.toHaveBeenCalled();
+    // The reopen guard (thread closed + application still SHORTLISTED)
+    // lives in the service — the listener always offers the chance.
+    expect(messaging.reopenForNewOffer).toHaveBeenCalledWith('application-1');
+  });
+});
+
+describe('MessagingListener transition independence (review findings)', () => {
+  it('still applies the status transition when the narration append fails', async () => {
+    const { listener, messaging } = makeListener();
+    // First append (the narration) blows up; the correctness-critical
+    // transition must run anyway — a dropped write would be permanent,
+    // invisible drift on the redaction gate.
+    messaging.appendSystemMessage.mockRejectedValueOnce(new Error('db blip'));
+
+    await expect(
+      listener.onBookingCancelled(bookingPayload),
+    ).resolves.toBeUndefined();
+
+    expect(messaging.setConversationStatus).toHaveBeenCalledWith(
+      'application-1',
+      'ARCHIVED',
+      { close: true, onlyIfConfirmed: true },
+    );
+  });
+
+  it('skips the contact.revealed notice when the CONFIRMED transition was refused', async () => {
+    const { listener, messaging } = makeListener();
+    // Closed thread: the service refuses CONFIRMED and reports false.
+    messaging.setConversationStatus.mockResolvedValue(false);
+
+    await listener.onBookingAccepted(bookingPayload);
+
+    // Narration only — no "share your numbers here" bubble in a chat
+    // neither side can type in.
+    expect(messaging.appendSystemMessage).toHaveBeenCalledTimes(1);
+    expect(messaging.appendSystemMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ systemEventType: 'booking.accepted' }),
+    );
   });
 });
 

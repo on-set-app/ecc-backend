@@ -177,29 +177,47 @@ export class MessagingListener {
       // talent-driven events (accepted/declined). We use the payload's
       // recipientUserId which BookingService already resolved.
       const locale = await this.lookupLocale(payload.recipientUserId);
-      const body = renderSystemMessageBody(eventName, locale, {
-        role: payload.roleTitle,
-        project: payload.projectTitle,
-        producer: payload.producerCompanyName,
-        talent: payload.talentDisplayName,
-        reason: payload.reason,
-      });
-      await this.messaging.appendSystemMessage({
-        threadId: thread.id,
-        toId: payload.recipientUserId,
-        body,
-        systemEventType: eventName,
-        bookingId: payload.bookingId,
-      });
-      // Conversation-status transition rides the same swallow-and-log
-      // scope: the narration has landed by now, and a failed transition
-      // must not break the (already committed) booking transaction.
-      await this.applyConversationTransition(
-        eventName,
-        payload,
-        thread.id,
-        locale,
-      );
+      // The cosmetic narration and the correctness-critical status
+      // transition fail INDEPENDENTLY: a transient error on the
+      // narration append must never drop the transition (the status is
+      // never re-derived at read time, so a dropped write would be
+      // permanent, invisible drift on the redaction gate).
+      try {
+        const body = renderSystemMessageBody(eventName, locale, {
+          role: payload.roleTitle,
+          project: payload.projectTitle,
+          producer: payload.producerCompanyName,
+          talent: payload.talentDisplayName,
+          reason: payload.reason,
+        });
+        await this.messaging.appendSystemMessage({
+          threadId: thread.id,
+          toId: payload.recipientUserId,
+          body,
+          systemEventType: eventName,
+          bookingId: payload.bookingId,
+        });
+      } catch (err) {
+        this.logger.error(
+          `narrateBooking ${eventName} narration failed for application ${payload.applicationId}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+      try {
+        await this.applyConversationTransition(
+          eventName,
+          payload,
+          thread.id,
+          locale,
+        );
+      } catch (err) {
+        this.logger.error(
+          `narrateBooking ${eventName} status transition failed for application ${payload.applicationId}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
     } catch (err) {
       this.logger.error(
         `narrateBooking ${eventName} failed for application ${payload.applicationId}: ${
@@ -217,16 +235,23 @@ export class MessagingListener {
    *
    *   accepted  → CONFIRMED, then a second `contact.revealed` SYSTEM
    *               message (same recipient + locale as the narration)
-   *               telling both parties the redaction gate dropped.
+   *               telling both parties the redaction gate dropped. The
+   *               notice is GATED on the transition actually applying —
+   *               a closed thread must never carry a "share your
+   *               numbers here" bubble it can't act on.
    *   declined  → PENDING — redaction resumes. The service refuses the
    *               transition when the thread is already closed, so a
    *               late decline can never resurrect an archived thread.
-   *   cancelled → ARCHIVED + close: cancel-after-accept must NOT
-   *               return to PENDING (messages sent while CONFIRMED
-   *               carry raw contact details; re-redaction is
-   *               impossible, so the thread goes read-only instead).
+   *   cancelled → ARCHIVED + close, but ONLY when the thread is
+   *               currently CONFIRMED (cancel-after-accept: messages
+   *               sent while CONFIRMED carry raw contact details, so
+   *               the thread goes read-only). Cancel-from-ISSUED is the
+   *               booking module's prescribed correct-and-reissue step
+   *               — the thread stays open and PENDING, like a decline.
    *   completed → ARCHIVED + close: the engagement is over.
-   *   issued    → no transition (thread stays PENDING).
+   *   issued    → reopens a booking-archived thread when the
+   *               application is still SHORTLISTED (fresh offer after
+   *               cancel-after-accept); otherwise no transition.
    */
   private async applyConversationTransition(
     eventName:
@@ -241,10 +266,14 @@ export class MessagingListener {
   ): Promise<void> {
     switch (eventName) {
       case Events.BookingAccepted: {
-        await this.messaging.setConversationStatus(
+        const applied = await this.messaging.setConversationStatus(
           payload.applicationId,
           ConversationStatuses.Confirmed,
         );
+        // Refused transition (thread already closed — e.g. the talent
+        // withdrew while the offer was in flight): no reveal notice in
+        // a chat neither side can type in.
+        if (!applied) break;
         const body = renderSystemMessageBody(CONTACT_REVEALED_KEY, locale, {
           role: payload.roleTitle,
           project: payload.projectTitle,
@@ -267,6 +296,15 @@ export class MessagingListener {
         );
         break;
       case Events.BookingCancelled:
+        // onlyIfConfirmed: archive is the cancel-after-accept penalty
+        // only. Cancel-from-ISSUED keeps the thread open + PENDING so
+        // the prescribed cancel-and-reissue flow keeps its chat.
+        await this.messaging.setConversationStatus(
+          payload.applicationId,
+          ConversationStatuses.Archived,
+          { close: true, onlyIfConfirmed: true },
+        );
+        break;
       case Events.BookingCompleted:
         await this.messaging.setConversationStatus(
           payload.applicationId,
@@ -275,7 +313,10 @@ export class MessagingListener {
         );
         break;
       default:
-        // BookingIssued — narration only, no status change.
+        // BookingIssued — a fresh offer reopens a booking-archived
+        // thread while the application is still SHORTLISTED (the
+        // service guard filters application-terminal closes).
+        await this.messaging.reopenForNewOffer(payload.applicationId);
         break;
     }
   }

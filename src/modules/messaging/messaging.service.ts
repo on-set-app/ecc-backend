@@ -329,16 +329,23 @@ export class MessagingService {
    * Soft-close a thread — listener calls on application terminal
    * events (rejected/withdrawn). The repository stamps
    * conversationStatus = ARCHIVED in the same write: a closed thread is
-   * by definition archived, the two markers never diverge.
+   * by definition archived, the two markers never diverge. Closing
+   * removes the thread's messages from the unread total (the count
+   * query only scans open threads), so both badges are invalidated.
    */
   async closeThreadForApplication(applicationId: string): Promise<void> {
     const thread = await this.repo.findByApplicationId(applicationId);
     if (!thread || thread.closedAt !== null) return;
     await this.repo.closeThread(thread.id);
+    await this.invalidateThreadUnread(thread.talentId, thread.producerId);
   }
 
   /**
    * Conversation-status transition — listener calls on booking events.
+   * Returns TRUE only when a write actually happened, so callers can
+   * gate follow-up effects (the `contact.revealed` notice must never
+   * land on a thread whose CONFIRMED transition was refused).
+   *
    * Guard rules (the repository persists blindly; policy lives here):
    *
    *   - No thread for the application → no-op (booking without a
@@ -348,23 +355,57 @@ export class MessagingService {
    *     (idempotent re-archive, e.g. cancelled fired after the
    *     application close path already ran). PENDING/CONFIRMED must
    *     NOT land on a closed thread — a closed conversation never
-   *     returns to an active status.
+   *     returns to an active status (reopening is its own explicit
+   *     path, see reopenForNewOffer).
+   *   - `opts.onlyIfConfirmed` applies the transition only when the
+   *     thread is currently CONFIRMED. Used by booking.cancelled:
+   *     cancel-after-accept archives (raw contact details already
+   *     flowed), but cancel-from-ISSUED is the booking module's
+   *     prescribed correct-and-reissue step — the thread stays open
+   *     and PENDING, exactly like a decline.
    *   - `opts.close` stamps closedAt in the same write, but never
    *     re-stamps an existing closedAt (first close wins — the paper
-   *     trail keeps the original closure time).
+   *     trail keeps the original closure time). Closing invalidates
+   *     both unread badges (closed threads leave the count query).
    */
   async setConversationStatus(
     applicationId: string,
     status: ConversationStatus,
-    opts?: { close?: boolean },
-  ): Promise<void> {
+    opts?: { close?: boolean; onlyIfConfirmed?: boolean },
+  ): Promise<boolean> {
     const thread = await this.repo.findByApplicationId(applicationId);
-    if (!thread) return;
+    if (!thread) return false;
     const isClosed = thread.closedAt !== null;
-    if (isClosed && status !== ConversationStatuses.Archived) return;
-    await this.repo.setConversationStatus(thread.id, status, {
-      close: opts?.close === true && !isClosed,
-    });
+    if (isClosed && status !== ConversationStatuses.Archived) return false;
+    if (
+      opts?.onlyIfConfirmed === true &&
+      thread.conversationStatus !== ConversationStatuses.Confirmed
+    ) {
+      return false;
+    }
+    const close = opts?.close === true && !isClosed;
+    await this.repo.setConversationStatus(thread.id, status, { close });
+    if (close) {
+      await this.invalidateThreadUnread(thread.talentId, thread.producerId);
+    }
+    return true;
+  }
+
+  /**
+   * A fresh offer (booking.issued) on a still-SHORTLISTED application
+   * reopens a thread that was archived by BOOKING lifecycle — i.e. a
+   * cancel-after-accept whose producer then re-issues. Application-
+   * terminal closes never reopen: rejected/withdrawn applications are
+   * no longer SHORTLISTED, so the guard filters them structurally.
+   * Reopening returns the thread to PENDING — redaction resumes for
+   * all new messages (historical bubbles are immutable either way).
+   */
+  async reopenForNewOffer(applicationId: string): Promise<void> {
+    const thread = await this.repo.findByApplicationId(applicationId);
+    if (!thread || thread.closedAt === null) return;
+    if (thread.application.status !== 'SHORTLISTED') return;
+    await this.repo.reopenThread(thread.id);
+    await this.invalidateThreadUnread(thread.talentId, thread.producerId);
   }
 
   // ===========================================================================

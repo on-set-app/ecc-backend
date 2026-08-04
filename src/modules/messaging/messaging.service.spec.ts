@@ -54,6 +54,7 @@ function makeRepo() {
     markRead: jest.fn(),
     closeThread: jest.fn(),
     setConversationStatus: jest.fn(),
+    reopenThread: jest.fn(),
   };
 }
 
@@ -721,6 +722,98 @@ describe('MessagingService.setConversationStatus', () => {
     expect(repo.setConversationStatus).toHaveBeenCalledWith('th1', 'ARCHIVED', {
       close: true,
     });
+  });
+
+  it('reports whether a write happened (true applied / false refused)', async () => {
+    const repo = makeRepo();
+    repo.findByApplicationId
+      .mockResolvedValueOnce({ id: 'th1', closedAt: null } as Thread)
+      .mockResolvedValueOnce({ id: 'th1', closedAt: new Date() } as Thread);
+    const { service } = makeService({ repo });
+    await expect(service.setConversationStatus('a1', 'CONFIRMED')).resolves.toBe(
+      true,
+    );
+    await expect(service.setConversationStatus('a1', 'CONFIRMED')).resolves.toBe(
+      false,
+    );
+  });
+
+  it('onlyIfConfirmed skips a PENDING thread (cancel-from-ISSUED keeps the chat open)', async () => {
+    const repo = makeRepo();
+    repo.findByApplicationId.mockResolvedValueOnce({
+      id: 'th1',
+      closedAt: null,
+      conversationStatus: 'PENDING',
+    } as Thread);
+    const { service } = makeService({ repo });
+    const applied = await service.setConversationStatus('a1', 'ARCHIVED', {
+      close: true,
+      onlyIfConfirmed: true,
+    });
+    expect(applied).toBe(false);
+    expect(repo.setConversationStatus).not.toHaveBeenCalled();
+  });
+
+  it('onlyIfConfirmed archives a CONFIRMED thread (cancel-after-accept)', async () => {
+    const repo = makeRepo();
+    repo.findByApplicationId.mockResolvedValueOnce({
+      id: 'th1',
+      closedAt: null,
+      conversationStatus: 'CONFIRMED',
+    } as Thread);
+    const { service } = makeService({ repo });
+    const applied = await service.setConversationStatus('a1', 'ARCHIVED', {
+      close: true,
+      onlyIfConfirmed: true,
+    });
+    expect(applied).toBe(true);
+    expect(repo.setConversationStatus).toHaveBeenCalledWith('th1', 'ARCHIVED', {
+      close: true,
+    });
+  });
+});
+
+// =============================================================================
+// reopenForNewOffer — fresh offer on a booking-archived thread
+// =============================================================================
+
+describe('MessagingService.reopenForNewOffer', () => {
+  it('reopens a closed thread whose application is still SHORTLISTED', async () => {
+    const repo = makeRepo();
+    repo.findByApplicationId.mockResolvedValueOnce({
+      id: 'th1',
+      closedAt: new Date(),
+      talentId: 't1',
+      producerId: 'p1',
+      application: { status: 'SHORTLISTED' },
+    } as unknown as Thread);
+    const { service } = makeService({ repo });
+    await service.reopenForNewOffer('a1');
+    expect(repo.reopenThread).toHaveBeenCalledWith('th1');
+  });
+
+  it('never reopens an application-terminal close (withdrawn)', async () => {
+    const repo = makeRepo();
+    repo.findByApplicationId.mockResolvedValueOnce({
+      id: 'th1',
+      closedAt: new Date(),
+      application: { status: 'WITHDRAWN' },
+    } as unknown as Thread);
+    const { service } = makeService({ repo });
+    await service.reopenForNewOffer('a1');
+    expect(repo.reopenThread).not.toHaveBeenCalled();
+  });
+
+  it('no-ops on an open thread', async () => {
+    const repo = makeRepo();
+    repo.findByApplicationId.mockResolvedValueOnce({
+      id: 'th1',
+      closedAt: null,
+      application: { status: 'SHORTLISTED' },
+    } as unknown as Thread);
+    const { service } = makeService({ repo });
+    await service.reopenForNewOffer('a1');
+    expect(repo.reopenThread).not.toHaveBeenCalled();
   });
 });
 
