@@ -47,11 +47,20 @@ enum ApplicationStatus {
   WITHDRAWN
 }
 
+// ON-SET Phase 2: the canonical set is the first six values. DANCER,
+// SINGER, PRESENTER and PROMOTER are legacy — remapped by the Phase 2
+// backfill (DANCER/SINGER → COMMERCIAL_TALENT, PRESENTER/PROMOTER →
+// CONTENT_CREATOR) and kept in the PG type only because dropping enum
+// values requires a type rebuild. The shared TS union
+// (src/shared/enums TalentCategoryValues) exposes ONLY the six; input
+// boundaries coerce legacy values, so no new rows ever store them.
 enum TalentCategory {
   ACTOR
   MODEL
   EXTRA
+  CONTENT_CREATOR
   VOICE_OVER
+  COMMERCIAL_TALENT
   DANCER
   SINGER
   PRESENTER
@@ -148,6 +157,122 @@ enum DeviceBuildType {
   STANDALONE
 }
 
+// --- ON-SET Phase 2 enums -------------------------------------------------
+// Wire-stable identifiers; display strings live in mobile i18n. Mirrored in
+// src/shared/enums/index.ts (backend) and ecc-mobile/src/shared/enums.
+
+// Denormalized inbox state on Thread — maintained by MessagingListener on
+// booking/application transitions, never derived at read time.
+enum ConversationStatus {
+  PENDING
+  CONFIRMED
+  ARCHIVED
+}
+
+// Finer-grained than UserRole. Backfilled from role + TalentProfile.isMinor;
+// ADMIN users stay NULL.
+enum AccountType {
+  ADULT_TALENT
+  KID_TALENT
+  AGENT_CLIENT
+}
+
+// Industry comp-card gallery slots (Phase 4 UX; column lands Phase 2).
+enum ShotType {
+  HEADSHOT
+  FULL_BODY
+  PROFILE
+  THREE_QUARTER
+  DIGITALS
+  OTHER
+}
+
+enum TravelReadiness {
+  OWN_GOVERNORATE
+  ALL_EGYPT
+  INTERNATIONAL
+}
+
+enum ClothingSize {
+  XS
+  S
+  M
+  L
+  XL
+  XXL
+}
+
+enum HairColor {
+  BLACK
+  BROWN
+  BLONDE
+  RED
+  GREY
+}
+
+enum HairTexture {
+  STRAIGHT
+  WAVY
+  CURLY
+  COARSE
+}
+
+enum HairLength {
+  SHORT
+  MEDIUM
+  LONG
+}
+
+enum EyeColor {
+  BROWN
+  HAZEL
+  GREEN
+  BLUE
+  GREY
+}
+
+enum Eyewear {
+  GLASSES
+  LENSES
+  NONE
+}
+
+enum BloodType {
+  A_POS
+  A_NEG
+  B_POS
+  B_NEG
+  AB_POS
+  AB_NEG
+  O_POS
+  O_NEG
+}
+
+enum MaritalStatus {
+  SINGLE
+  MARRIED
+  DIVORCED
+}
+
+enum EducationLevel {
+  STUDENT
+  DIPLOMA
+  BACHELORS
+  POSTGRADUATE
+}
+
+// Adult vs kid casting split on roles (KID gated until Phase 10).
+enum RoleAgeGroup {
+  ADULT
+  KID
+}
+
+// Versioned legal-consent records (UserConsent).
+enum ConsentDoc {
+  TERMS
+  PRIVACY
+}
+
 // --- User & Auth ---------------------------------------------------------
 
 model User {
@@ -156,10 +281,17 @@ model User {
   email           String?   @unique
   role            UserRole
   roleConfirmedAt DateTime?
-  // Default 'en' since the mobile app is English-first; user-set
+  // ON-SET Phase 2: finer-grained account identity than UserRole. NULL for
+  // ADMIN and for rows created before the backfill ran (defensive reads).
+  accountType     AccountType?
+  // ON-SET Phase 2: legal/full name captured at signup (Phase 3 funnel).
+  // Distinct from TalentProfile.displayName / stageName.
+  fullName        String?
+  // ON-SET is Arabic-first: fresh accounts default to 'ar'. User-set
   // language preference syncs back via PATCH /me/locale on session
-  // hydrate or on a manual locale toggle.
-  locale          String    @default("en")
+  // hydrate or on a manual locale toggle. (Pre-Phase-2 rows keep whatever
+  // they had — the default flip is not backfilled.)
+  locale          String    @default("ar")
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
   deletedAt       DateTime?
@@ -175,6 +307,7 @@ model User {
   deviceTokens     DeviceToken[]
   reportsFiled     Report[]         @relation("reporter")
   reportsResolved  Report[]         @relation("resolver")
+  consents         UserConsent[]
 
   @@index([role, createdAt])
   @@index([deletedAt])
@@ -246,8 +379,44 @@ model TalentProfile {
   heightCm     Int?
   languages    String[]
   dialects     Dialect[]
+  // Canonical ON-SET skill values (Arabic strings from
+  // shared/taxonomy/skills.ts). Values outside the taxonomy are the
+  // legacy free-text bucket — valid, rendered as stored.
   skills       String[]
+  // Deprecated in favor of travelReadiness (Phase 4 wires the mapping);
+  // kept for shipped clients.
   openToTravel Boolean          @default(false)
+
+  // --- ON-SET Phase 2: comp-card attributes (all optional — the
+  // complete-profile hub in Phase 4 drives fill-in; NULL = not provided).
+  stageName       String?
+  // Public share slug (Phase 4 by-slug endpoint). Reserved now so the
+  // unique constraint exists before any slug write path ships.
+  slug            String?          @unique
+  weightKg        Int?
+  clothingSize    ClothingSize?
+  shoeSizeEu      Int?
+  hairColor       HairColor?
+  hairTexture     HairTexture?
+  hairLength      HairLength?
+  eyeColor        EyeColor?
+  hasTattoo       Boolean?
+  // Free text, only meaningful when hasTattoo = true (conditional field).
+  tattooLocation  String?
+  eyewear         Eyewear?
+  hasBraces       Boolean?
+  isUnionMember   Boolean?
+  hasPassport     Boolean?
+  travelReadiness TravelReadiness?
+  // Chip selections from the prototype's fixed lists (FEARS / LOOK) —
+  // stored as the canonical Arabic chip values, same policy as skills.
+  fears           String[]         @default([])
+  lookChanges     String[]         @default([])
+  bloodType       BloodType?
+  maritalStatus   MaritalStatus?
+  educationLevel  EducationLevel?
+  allergies       String?
+  scars           String?
 
   mediaAssets  MediaAsset[]
   completeness Int          @default(0)
@@ -274,6 +443,10 @@ model TalentProfile {
   ratings      Rating[]
   invitations  Invitation[]
   tapeRequests TapeRequest[]
+  // ON-SET Phase 2 satellites (write paths arrive in Phases 4/7/8).
+  savedRoles      SavedRole[]
+  unavailableDays TalentUnavailableDay[]
+  externalCredits ExternalCredit[]
 
   // Sprint 8: cached reputation. Recomputed in the same transaction as
   // every Rating insert/delete so high-fan-out reads (discovery feed,
@@ -349,6 +522,11 @@ model Project {
   city            String
   governorate     String
   status          ProjectStatus   @default(DRAFT)
+  // ON-SET Phase 2: application deadline (Phase 7 wires countdown chips +
+  // auto-close cron). NULL = no deadline.
+  applyDeadline   DateTime?
+  // ON-SET Phase 2: producer-uploaded cover image URL (Phase 9 dashboard).
+  coverUrl        String?
   moderatedAt     DateTime?
   moderatedBy     String?
   // Admin-supplied reason when rejecting — surfaced to the producer so they
@@ -376,8 +554,20 @@ model Role {
   gender         Gender?
   ageMin         Int?
   ageMax         Int?
+  // Deprecated scalar — kept in lockstep with categories[0] for shipped
+  // clients. New reads/filters use categories[].
   category       TalentCategory
+  // ON-SET Phase 2: multi-category targeting. Backfilled = ARRAY[category].
+  categories     TalentCategory[] @default([])
   requiredSkills String[]
+  // ON-SET Phase 2: structured skill requirements
+  // ({ required: string[], preferred: string[] } — canonical Arabic skill
+  // values, validated by the shared RoleSkillRequirements zod schema).
+  // REQUIRED hard-filters applications, PREFERRED boosts ranking (Phase 9).
+  skillRequirements Json?
+  // Adult vs kid casting (KID gated until Phase 10). NULL = unspecified
+  // (pre-Phase-2 roles).
+  ageGroup       RoleAgeGroup?
   dialects       Dialect[]
   payStatus      PayStatus
   payAmountEgp   Int?
@@ -387,6 +577,7 @@ model Role {
   applications Application[]
   bookings     Booking[]
   invitations  Invitation[]
+  savedBy      SavedRole[]
 
   createdAt DateTime @default(now())
 
@@ -395,6 +586,8 @@ model Role {
   // Discovery feed access path: closedAt IS NULL ORDER BY createdAt DESC,
   // id DESC — served by a backward scan of this composite index.
   @@index([closedAt, createdAt, id])
+  // Category filters target the array (has/hasSome) — needs GIN.
+  @@index([categories], type: Gin)
 }
 
 // --- Applications --------------------------------------------------------
@@ -455,6 +648,12 @@ model MediaAsset {
   // Stored as the same string union as the Dialect type in shared/enums
   // (EGYPTIAN, LEVANTINE, KHALEEJI, MSA, OTHER).
   dialect    String?
+  // ON-SET Phase 2: comp-card slot type (IMAGE only; Phase 4 backfills
+  // existing photos to OTHER and ships the typed-slot upload UX).
+  shotType   ShotType?
+  // ON-SET Phase 2: when the photo/video was actually taken (talent-declared
+  // month precision) — drives the freshness badges in Phase 4.
+  capturedAt DateTime?
 
   createdAt DateTime  @default(now())
   deletedAt DateTime?
@@ -508,6 +707,11 @@ model Thread {
   // SYSTEM messages still land (so post-close booking events can still
   // narrate). Closed threads remain readable indefinitely for paper trail.
   closedAt           DateTime?
+  // ON-SET Phase 2: denormalized inbox state, maintained ONLY by
+  // MessagingListener on booking/application transitions (see
+  // shared/enums ConversationStatus for semantics). Read paths must
+  // never re-derive it — the inbox stays a single index scan.
+  conversationStatus ConversationStatus @default(PENDING)
   // Activity marker — bumped on every message append. Drives "newest
   // thread first" inbox ordering without scanning the messages table.
   lastMessageAt      DateTime        @default(now())
@@ -521,6 +725,9 @@ model Thread {
   @@index([talentId, lastMessageAt])
   @@index([producerId, lastMessageAt])
   @@index([closedAt])
+  // Inbox ?status= filter paths (Phase 2 comms batch).
+  @@index([talentId, conversationStatus, lastMessageAt])
+  @@index([producerId, conversationStatus, lastMessageAt])
 }
 
 model Message {
@@ -866,6 +1073,16 @@ model TapeRequest {
   sides         String?
   dueAt         DateTime?
   status        TapeRequestStatus @default(REQUESTED)
+  // ON-SET Phase 2: per-request tape length cap in seconds (NULL = the
+  // service default, 60). Phase 5 studio enforces it at record time.
+  tapeLimitSec  Int?
+  // ON-SET Phase 2: auto-slate card frozen at submit time
+  // ({ name, heightCm, age, city, verifiedCount, credits } — rendered
+  // above the player, Phase 5). NULL until the slate flow ships.
+  slateSnapshot Json?
+  // ON-SET Phase 2: set on first producer playback of the submitted tape
+  // — drives the "watched" receipt on the talent's Sent tab (Phase 5).
+  watchedAt     DateTime?
   videoUrl      String?
   thumbUrl      String?
   durationMs    Int?
@@ -878,4 +1095,64 @@ model TapeRequest {
   @@index([applicationId, status])
   @@index([talentId, status, createdAt])
   @@index([producerId, createdAt])
+}
+
+// --- ON-SET Phase 2 satellites -------------------------------------------
+// Columns land now so later phases ship pure behavior; no write paths yet.
+
+// Versioned legal consent (Phase 3 signup funnel writes these). One row per
+// acceptance — accepting a newer doc version APPENDS, never updates, so the
+// paper trail survives (PDPL). `version` is the doc's semantic version
+// string, `locale` the language the user read it in.
+model UserConsent {
+  id         String     @id @default(cuid())
+  userId     String
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  doc        ConsentDoc
+  version    String
+  locale     String
+  acceptedAt DateTime   @default(now())
+
+  @@index([userId, doc, acceptedAt])
+}
+
+// Bookmarked roles ("Saved drafts", Phase 7 Discover). Unique pair makes
+// the bookmark toggle a natural upsert/delete.
+model SavedRole {
+  id        String        @id @default(cuid())
+  talentId  String
+  talent    TalentProfile @relation(fields: [talentId], references: [id], onDelete: Cascade)
+  roleId    String
+  role      Role          @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  createdAt DateTime      @default(now())
+
+  @@unique([talentId, roleId])
+  @@index([roleId])
+}
+
+// Availability calendar blocked days (Phase 8). One row per blocked date;
+// date-only precision (shoots are day-granular).
+model TalentUnavailableDay {
+  id        String        @id @default(cuid())
+  talentId  String
+  talent    TalentProfile @relation(fields: [talentId], references: [id], onDelete: Cascade)
+  date      DateTime      @db.Date
+  createdAt DateTime      @default(now())
+
+  @@unique([talentId, date])
+}
+
+// Self-reported off-platform work (Phase 4 "External work" section —
+// rendered with a "not verified by ON-SET" disclaimer).
+model ExternalCredit {
+  id        String        @id @default(cuid())
+  talentId  String
+  talent    TalentProfile @relation(fields: [talentId], references: [id], onDelete: Cascade)
+  title     String
+  url       String?
+  year      Int?
+  note      String?
+  createdAt DateTime      @default(now())
+
+  @@index([talentId])
 }

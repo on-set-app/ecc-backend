@@ -38,17 +38,72 @@ export const ApplicationStatusValues = [
 ] as const;
 export type ApplicationStatus = (typeof ApplicationStatusValues)[number];
 
+// --- ON-SET Phase 2: canonical talent categories -----------------------------
+// The ON-SET taxonomy collapses the original eight categories to six.
+// These are the ONLY values the API emits and the only values new writes
+// may persist. The four legacy values below survive on old DB rows and in
+// shipped mobile clients, so every INPUT boundary must accept them and
+// coerce via coerceTalentCategory/normalizeTalentCategories — never add a
+// legacy value back to this list.
 export const TalentCategoryValues = [
   'ACTOR',
   'MODEL',
   'EXTRA',
+  'CONTENT_CREATOR',
   'VOICE_OVER',
+  'COMMERCIAL_TALENT',
+] as const;
+export type TalentCategory = (typeof TalentCategoryValues)[number];
+
+// Pre-ON-SET categories. Locked mapping (user decision 2026-08-02):
+// DANCER/SINGER → COMMERCIAL_TALENT, PRESENTER/PROMOTER → CONTENT_CREATOR;
+// the migration preserves the old identity as a skill tag (see
+// taxonomy/skills.ts LEGACY_CATEGORY_SKILL_TAGS).
+export const LegacyTalentCategoryValues = [
   'DANCER',
   'SINGER',
   'PRESENTER',
   'PROMOTER',
 ] as const;
-export type TalentCategory = (typeof TalentCategoryValues)[number];
+export type LegacyTalentCategory = (typeof LegacyTalentCategoryValues)[number];
+
+export const LEGACY_TALENT_CATEGORY_MAP = {
+  DANCER: 'COMMERCIAL_TALENT',
+  SINGER: 'COMMERCIAL_TALENT',
+  PRESENTER: 'CONTENT_CREATOR',
+  PROMOTER: 'CONTENT_CREATOR',
+} as const satisfies Record<LegacyTalentCategory, TalentCategory>;
+
+// Union accepted at input boundaries (zod: z.enum(TalentCategoryInputValues)).
+export const TalentCategoryInputValues = [
+  ...TalentCategoryValues,
+  ...LegacyTalentCategoryValues,
+] as const;
+export type TalentCategoryInput = (typeof TalentCategoryInputValues)[number];
+
+export function coerceTalentCategory(
+  value: string,
+): TalentCategory | undefined {
+  if ((TalentCategoryValues as readonly string[]).includes(value)) {
+    return value as TalentCategory;
+  }
+  if ((LegacyTalentCategoryValues as readonly string[]).includes(value)) {
+    return LEGACY_TALENT_CATEGORY_MAP[value as LegacyTalentCategory];
+  }
+  return undefined;
+}
+
+/** Coerce + drop unknowns + dedupe, preserving first-seen order. */
+export function normalizeTalentCategories(
+  values: readonly string[],
+): TalentCategory[] {
+  const out: TalentCategory[] = [];
+  for (const value of values) {
+    const canonical = coerceTalentCategory(value);
+    if (canonical && !out.includes(canonical)) out.push(canonical);
+  }
+  return out;
+}
 
 export const DialectValues = ['EGYPTIAN', 'LEVANTINE', 'KHALEEJI', 'MSA', 'OTHER'] as const;
 export type Dialect = (typeof DialectValues)[number];
@@ -288,3 +343,119 @@ export const TapeRequestStatuses = {
   Declined: 'DECLINED',
   Cancelled: 'CANCELLED',
 } as const satisfies Record<string, TapeRequestStatus>;
+
+// --- ON-SET Phase 2: conversation status ---------------------------------------
+// Denormalized inbox state stored on Thread and maintained exclusively by
+// MessagingListener on booking/application transitions — NEVER derived at
+// read time (the inbox list must stay a single index scan, no per-row
+// booking join).
+//   PENDING   — thread open, no accepted booking yet: anti-leakage redaction ON
+//   CONFIRMED — latest booking ACCEPTED: contact details may be exchanged
+//   ARCHIVED  — booking completed/cancelled or application terminal:
+//               thread is read-only (closedAt set)
+export const ConversationStatusValues = [
+  'PENDING',
+  'CONFIRMED',
+  'ARCHIVED',
+] as const;
+export type ConversationStatus = (typeof ConversationStatusValues)[number];
+
+export const ConversationStatuses = {
+  Pending: 'PENDING',
+  Confirmed: 'CONFIRMED',
+  Archived: 'ARCHIVED',
+} as const satisfies Record<string, ConversationStatus>;
+
+// --- ON-SET Phase 2: account types ---------------------------------------------
+// Finer-grained than UserRole: distinguishes adult talent, kid talent
+// (guardian-managed, Phase 10) and agent/client (producer-side). Backfilled
+// from UserRole + TalentProfile.isMinor; ADMIN users stay NULL.
+export const AccountTypeValues = [
+  'ADULT_TALENT',
+  'KID_TALENT',
+  'AGENT_CLIENT',
+] as const;
+export type AccountType = (typeof AccountTypeValues)[number];
+
+export const AccountTypes = {
+  AdultTalent: 'ADULT_TALENT',
+  KidTalent: 'KID_TALENT',
+  AgentClient: 'AGENT_CLIENT',
+} as const satisfies Record<string, AccountType>;
+
+// --- ON-SET Phase 2: typed gallery shots ---------------------------------------
+// Industry comp-card slot types. Existing assets backfill to OTHER; the
+// typed-slot upload UX arrives in Phase 4.
+export const ShotTypeValues = [
+  'HEADSHOT',
+  'FULL_BODY',
+  'PROFILE',
+  'THREE_QUARTER',
+  'DIGITALS',
+  'OTHER',
+] as const;
+export type ShotType = (typeof ShotTypeValues)[number];
+
+// --- ON-SET Phase 2: comp-card attribute enums ---------------------------------
+// Wire identifiers for the ~20 structured profile attributes from the
+// ON-SET prototype (dc-source.jsx OPTS). Display strings live in mobile
+// i18n — these values are stable API/DB identifiers, not copy.
+export const TravelReadinessValues = [
+  'OWN_GOVERNORATE',
+  'ALL_EGYPT',
+  'INTERNATIONAL',
+] as const;
+export type TravelReadiness = (typeof TravelReadinessValues)[number];
+
+export const ClothingSizeValues = ['XS', 'S', 'M', 'L', 'XL', 'XXL'] as const;
+export type ClothingSize = (typeof ClothingSizeValues)[number];
+
+export const HairColorValues = ['BLACK', 'BROWN', 'BLONDE', 'RED', 'GREY'] as const;
+export type HairColor = (typeof HairColorValues)[number];
+
+export const HairTextureValues = ['STRAIGHT', 'WAVY', 'CURLY', 'COARSE'] as const;
+export type HairTexture = (typeof HairTextureValues)[number];
+
+export const HairLengthValues = ['SHORT', 'MEDIUM', 'LONG'] as const;
+export type HairLength = (typeof HairLengthValues)[number];
+
+export const EyeColorValues = ['BROWN', 'HAZEL', 'GREEN', 'BLUE', 'GREY'] as const;
+export type EyeColor = (typeof EyeColorValues)[number];
+
+export const EyewearValues = ['GLASSES', 'LENSES', 'NONE'] as const;
+export type Eyewear = (typeof EyewearValues)[number];
+
+export const BloodTypeValues = [
+  'A_POS',
+  'A_NEG',
+  'B_POS',
+  'B_NEG',
+  'AB_POS',
+  'AB_NEG',
+  'O_POS',
+  'O_NEG',
+] as const;
+export type BloodType = (typeof BloodTypeValues)[number];
+
+export const MaritalStatusValues = ['SINGLE', 'MARRIED', 'DIVORCED'] as const;
+export type MaritalStatus = (typeof MaritalStatusValues)[number];
+
+export const EducationLevelValues = [
+  'STUDENT',
+  'DIPLOMA',
+  'BACHELORS',
+  'POSTGRADUATE',
+] as const;
+export type EducationLevel = (typeof EducationLevelValues)[number];
+
+// --- ON-SET Phase 2: role targeting --------------------------------------------
+// Adult vs kid casting split on roles. KID stays disabled in the composer
+// until kid accounts ship (Phase 10) but the column lands now.
+export const RoleAgeGroupValues = ['ADULT', 'KID'] as const;
+export type RoleAgeGroup = (typeof RoleAgeGroupValues)[number];
+
+// --- ON-SET Phase 2: legal consent ---------------------------------------------
+// Versioned consent records (UserConsent model). One row per acceptance —
+// re-accepting a new version appends, never updates.
+export const ConsentDocValues = ['TERMS', 'PRIVACY'] as const;
+export type ConsentDoc = (typeof ConsentDocValues)[number];
