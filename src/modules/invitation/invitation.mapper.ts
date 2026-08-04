@@ -1,10 +1,10 @@
 import type { Invitation } from '@prisma/client';
 
-import type {
-  InvitationStatus,
-  InvitationView,
-  PayStatus,
-  TalentCategory,
+import {
+  normalizeTalentCategories,
+  type InvitationStatus,
+  type InvitationView,
+  type PayStatus,
 } from '@shared';
 
 import type { InvitationWithEmbeds } from './invitation.repository';
@@ -28,7 +28,9 @@ export function toInvitationView(
           title: embeds.role.title,
           projectId: embeds.role.projectId,
           projectTitle: embeds.role.project.title,
-          category: embeds.role.category as TalentCategory,
+          // Defensive canonical mapping (legacy PG values → ON-SET six).
+          category:
+            normalizeTalentCategories([embeds.role.category])[0] ?? 'ACTOR',
           payStatus: embeds.role.payStatus as PayStatus,
           payAmountEgp: embeds.role.payAmountEgp ?? null,
         }

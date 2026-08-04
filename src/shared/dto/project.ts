@@ -9,6 +9,8 @@ import {
   TalentCategoryValues,
 } from '../enums';
 
+import { TalentCategoryField } from './category';
+
 // =============================================================================
 // Phase 2 — Projects & Roles DTOs.
 // -----------------------------------------------------------------------------
@@ -112,7 +114,8 @@ export const AddRoleInput = z
     gender: z.enum(GenderValues).optional(),
     ageMin: z.number().int().min(0).max(120).optional(),
     ageMax: z.number().int().min(0).max(120).optional(),
-    category: z.enum(TalentCategoryValues),
+    // Accepts legacy values from shipped clients; stored canonical.
+    category: TalentCategoryField,
     requiredSkills: z.array(z.string().trim().min(1).max(60)).max(20).default([]),
     dialects: z.array(z.enum(DialectValues)).max(5).default([]),
     payStatus: z.enum(PayStatusValues),
@@ -141,7 +144,7 @@ export const UpdateRoleInput = z
     gender: z.enum(GenderValues).nullable().optional(),
     ageMin: z.number().int().min(0).max(120).nullable().optional(),
     ageMax: z.number().int().min(0).max(120).nullable().optional(),
-    category: z.enum(TalentCategoryValues).optional(),
+    category: TalentCategoryField.optional(),
     requiredSkills: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
     dialects: z.array(z.enum(DialectValues)).max(5).optional(),
     payStatus: z.enum(PayStatusValues).optional(),
@@ -187,7 +190,10 @@ export const RoleView = z.object({
   gender: z.enum(GenderValues).nullable(),
   ageMin: z.number().int().nullable(),
   ageMax: z.number().int().nullable(),
+  // Deprecated scalar (= categories[0]) kept for shipped clients.
   category: z.enum(TalentCategoryValues),
+  // ON-SET Phase 2: multi-category targeting — always canonical.
+  categories: z.array(z.enum(TalentCategoryValues)),
   requiredSkills: z.array(z.string()),
   dialects: z.array(z.enum(DialectValues)),
   payStatus: z.enum(PayStatusValues),

@@ -1,6 +1,7 @@
 export * from './application';
 export * from './auth';
 export * from './booking';
+export * from './category';
 export * from './credits';
 export * from './device';
 export * from './discovery';

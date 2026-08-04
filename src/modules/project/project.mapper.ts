@@ -1,14 +1,14 @@
 import type { Project, Role } from '@prisma/client';
 
-import type {
-  Dialect,
-  Gender,
-  PayStatus,
-  ProjectStatus,
-  ProjectType,
-  ProjectView,
-  RoleView,
-  TalentCategory,
+import {
+  normalizeTalentCategories,
+  type Dialect,
+  type Gender,
+  type PayStatus,
+  type ProjectStatus,
+  type ProjectType,
+  type ProjectView,
+  type RoleView,
 } from '@shared';
 
 // Every query that returns this type eagerly includes roles (DRAFT projects
@@ -18,6 +18,12 @@ import type {
 export type ProjectWithRoles = Project & { roles: Role[] };
 
 export function toRoleView(role: Role): RoleView {
+  // Normalize at the read boundary: the PG enum still holds the four
+  // legacy values on paper, so map defensively to canonical (post-backfill
+  // this is a no-op). The scalar stays = categories[0] for shipped clients.
+  const categories = normalizeTalentCategories(
+    role.categories?.length ? role.categories : [role.category],
+  );
   return {
     id: role.id,
     projectId: role.projectId,
@@ -26,7 +32,8 @@ export function toRoleView(role: Role): RoleView {
     gender: (role.gender as Gender | null) ?? null,
     ageMin: role.ageMin ?? null,
     ageMax: role.ageMax ?? null,
-    category: role.category as TalentCategory,
+    category: categories[0],
+    categories,
     requiredSkills: role.requiredSkills,
     dialects: role.dialects as Dialect[],
     payStatus: role.payStatus as PayStatus,

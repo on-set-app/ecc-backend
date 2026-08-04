@@ -67,6 +67,8 @@ function asset(overrides: Partial<MediaAsset> = {}): MediaAsset {
     isPrimary: true,
     dialect: null,
     position: 0,
+    shotType: null,
+    capturedAt: null,
     createdAt: now,
     deletedAt: null,
     ...overrides,

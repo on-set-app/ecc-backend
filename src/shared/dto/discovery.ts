@@ -8,6 +8,8 @@ import {
   TalentCategoryValues,
 } from '../enums';
 
+import { TalentCategoryField } from './category';
+
 // =============================================================================
 // Discovery — Sprint 5 talent-side role browse.
 // -----------------------------------------------------------------------------
@@ -18,7 +20,8 @@ import {
 // =============================================================================
 
 export const DiscoverRolesQuery = z.object({
-  category: z.enum(TalentCategoryValues).optional(),
+  // Accepts legacy values from shipped clients; normalized to canonical.
+  category: TalentCategoryField.optional(),
   gender: z.enum(GenderValues).optional(),
   governorate: z.string().trim().min(1).max(80).optional(),
   cursor: z.string().optional(),
@@ -56,7 +59,10 @@ export type DiscoverRoleProject = z.infer<typeof DiscoverRoleProject>;
 export const DiscoverRoleView = z.object({
   id: z.string(),
   title: z.string(),
+  // Deprecated scalar (= categories[0]) kept for shipped clients.
   category: z.enum(TalentCategoryValues),
+  // ON-SET Phase 2: multi-category targeting — always canonical.
+  categories: z.array(z.enum(TalentCategoryValues)),
   gender: z.enum(GenderValues).nullable(),
   ageMin: z.number().int().nullable(),
   ageMax: z.number().int().nullable(),

@@ -432,6 +432,10 @@ export class ProjectService {
       ageMin: input.ageMin ?? null,
       ageMax: input.ageMax ?? null,
       category: input.category,
+      // ON-SET Phase 2: categories[] is the canonical targeting field; the
+      // scalar stays in lockstep (= categories[0]) for shipped clients.
+      // Multi-category role composition arrives in Phase 9.
+      categories: [input.category],
       requiredSkills: input.requiredSkills,
       dialects: input.dialects,
       payStatus: input.payStatus,
@@ -515,7 +519,11 @@ export class ProjectService {
     if (input.gender !== undefined) data.gender = input.gender;
     if (input.ageMin !== undefined) data.ageMin = input.ageMin;
     if (input.ageMax !== undefined) data.ageMax = input.ageMax;
-    if (input.category !== undefined) data.category = input.category;
+    if (input.category !== undefined) {
+      data.category = input.category;
+      // Keep categories[] in lockstep with the scalar (see addRole).
+      data.categories = { set: [input.category] };
+    }
     if (input.requiredSkills !== undefined) data.requiredSkills = { set: input.requiredSkills };
     if (input.dialects !== undefined) data.dialects = { set: input.dialects };
     if (input.payStatus !== undefined) data.payStatus = input.payStatus;

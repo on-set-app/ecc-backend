@@ -1,10 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import type { ApplicationStatus } from '@prisma/client';
 
-import type {
-  DiscoverRoleView,
-  DiscoverRolesQuery,
-  DiscoverRolesResult,
+import {
+  normalizeTalentCategories,
+  type DiscoverRoleView,
+  type DiscoverRolesQuery,
+  type DiscoverRolesResult,
 } from '@shared';
 
 import { NotFoundError } from '../../common/errors/app-error';
@@ -114,10 +115,16 @@ function toDiscoverRoleView(
   row: DiscoverableRoleRow,
   myStatus: ApplicationStatus | null,
 ): DiscoverRoleView {
+  // Read-boundary normalization: the PG enum still carries the legacy
+  // values on paper, so map to canonical defensively (no-op post-backfill).
+  const categories = normalizeTalentCategories(
+    row.categories?.length ? row.categories : [row.category],
+  );
   return {
     id: row.id,
     title: row.title,
-    category: row.category,
+    category: categories[0],
+    categories,
     gender: row.gender ?? null,
     ageMin: row.ageMin ?? null,
     ageMax: row.ageMax ?? null,

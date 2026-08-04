@@ -105,7 +105,10 @@ export class DiscoveryRepository {
         status: 'PUBLISHED',
         ...(filter.governorate ? { governorate: filter.governorate } : {}),
       },
-      ...(filter.category ? { category: filter.category } : {}),
+      // ON-SET Phase 2: filter targets categories[] (GIN-indexed). The
+      // backfill guarantees categories ⊇ {category} on every row, so this
+      // strictly widens the old scalar match once multi-category roles ship.
+      ...(filter.category ? { categories: { has: filter.category } } : {}),
       ...(filter.gender ? { gender: filter.gender } : {}),
     };
     return this.prisma.role.findMany({

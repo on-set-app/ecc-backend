@@ -4,12 +4,11 @@ import type {
   Dialect,
   MediaAssetView,
   MediaKind,
-  TalentCategory,
   TalentPublicView,
   TalentSearchRow,
   VoiceSample,
 } from '@shared';
-import { SocialLink } from '@shared';
+import { normalizeTalentCategories, SocialLink } from '@shared';
 
 import { ageBucketOf, ageFromDob } from './helpers/age';
 import { lastActiveBucket } from './helpers/last-active';
@@ -69,7 +68,8 @@ export function toTalentPublicView(
     id: talent.id,
     displayName: talent.displayName,
     bio: talent.bio ?? null,
-    categories: talent.categories as TalentCategory[],
+    // Defensive canonical mapping (legacy PG values → ON-SET six).
+    categories: normalizeTalentCategories(talent.categories),
     skills: talent.skills,
     languages: talent.languages,
     dialects: talent.dialects as Dialect[],
@@ -115,7 +115,8 @@ export function toTalentSearchRow(
     // Grid tiles render small — serve the thumbnail when one exists and
     // keep the full-size URL as fallback for legacy rows without thumbs.
     primaryPhotoUrl: primary?.thumbUrl ?? primary?.url ?? null,
-    categories: talent.categories as TalentCategory[],
+    // Defensive canonical mapping (legacy PG values → ON-SET six).
+    categories: normalizeTalentCategories(talent.categories),
     ageBucket,
     governorate: talent.governorate,
     city,

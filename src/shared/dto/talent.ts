@@ -3,11 +3,14 @@ import {
   DialectValues,
   GenderValues,
   LocationPrecisionValues,
+  normalizeTalentCategories,
   ProfileVisibilityValues,
   SocialPlatformValues,
+  TalentCategoryInputValues,
   TalentCategoryValues,
   type SocialPlatform,
 } from '../enums';
+import { TalentCategoryField } from './category';
 import { MediaAssetView } from './media';
 
 // =============================================================================
@@ -86,7 +89,14 @@ export const CreateTalentProfileInput = z.object({
   gender: z.enum(GenderValues),
   city: z.string().trim().min(1),
   governorate: z.string().trim().min(1),
-  categories: z.array(z.enum(TalentCategoryValues)).min(1).max(4),
+  // Accepts legacy category values from shipped clients; always stores
+  // canonical (min/max bound the RAW input — normalization may dedupe
+  // two legacy values into one canonical, which is fine).
+  categories: z
+    .array(z.enum(TalentCategoryInputValues))
+    .min(1)
+    .max(4)
+    .transform((values) => normalizeTalentCategories(values)),
   heightCm: z.number().int().min(100).max(230).optional(),
   languages: z.array(z.string()).default([]),
   dialects: z.array(z.enum(DialectValues)).default([]),
@@ -121,7 +131,7 @@ export type BlockProducerInput = z.infer<typeof BlockProducerInput>;
 // =============================================================================
 export const TalentSearchQuery = z
   .object({
-    category: z.enum(TalentCategoryValues).optional(),
+    category: TalentCategoryField.optional(),
     gender: z.enum(GenderValues).optional(),
     governorate: z.string().trim().min(1).max(80).optional(),
     // Inclusive age range (years). The repo converts these to dob bounds
