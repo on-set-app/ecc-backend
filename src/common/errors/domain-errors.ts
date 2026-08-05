@@ -104,6 +104,20 @@ export class MediaCapturedAtInvalidError extends AppError {
   readonly status = 400;
 }
 
+// Set-as-showreel only applies to VIDEO assets — the profile showreel row
+// plays a video inline.
+export class MediaShowreelInvalidKindError extends AppError {
+  readonly code = ErrorCodes.MEDIA_SHOWREEL_INVALID_KIND;
+  readonly status = 422;
+}
+
+// External-credit cap reached (EXTERNAL_CREDITS_MAX). Client shows the
+// limit toast; talent deletes an entry to add another.
+export class TalentExternalCreditLimitError extends AppError {
+  readonly code = ErrorCodes.TALENT_EXTERNAL_CREDIT_LIMIT;
+  readonly status = 409;
+}
+
 // Consent write referenced a legal-document version outside the
 // KNOWN_LEGAL_VERSIONS whitelist (stale or tampered client). Thrown before
 // any write — and before the OTP is consumed on the signup path.

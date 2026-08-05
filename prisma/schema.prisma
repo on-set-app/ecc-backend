@@ -261,6 +261,15 @@ enum EducationLevel {
   POSTGRADUATE
 }
 
+// ON-SET Phase 4: spec-grid skin tone (Egyptian casting register).
+enum SkinTone {
+  FAIR
+  WHEAT
+  TAN
+  BROWN
+  DEEP
+}
+
 // Adult vs kid casting split on roles (KID gated until Phase 10).
 enum RoleAgeGroup {
   ADULT
@@ -422,6 +431,9 @@ model TalentProfile {
   educationLevel  EducationLevel?
   allergies       String?
   scars           String?
+  // Phase 4: closes the prototype gap where the spec grid shows skin tone
+  // but nothing collects it.
+  skinTone        SkinTone?
 
   mediaAssets  MediaAsset[]
   completeness Int          @default(0)
@@ -459,6 +471,10 @@ model TalentProfile {
   // rounded to 1 decimal at write time; null = no reviews yet.
   ratingAvg   Float? @default(0)
   ratingCount Int    @default(0)
+  // Phase 4: share of ratings scoring ≥4 (0–100), recomputed in the same
+  // transaction as ratingAvg/ratingCount. Null until the sample reaches
+  // RATING_RECOMMEND_MIN_COUNT so one review can't read "100%".
+  ratingRecommendPct Int?
 
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
@@ -643,6 +659,10 @@ model MediaAsset {
   sizeBytes  Int?
   mimeType   String?
   isPrimary  Boolean       @default(false)
+  // ON-SET Phase 4: designated profile showreel (VIDEO only, at most one
+  // active per talent). First registered video auto-designates; the
+  // showreel endpoint moves it explicitly.
+  isShowreel Boolean       @default(false)
   // Talent-controlled gallery order (IMAGE/VIDEO only; AUDIO stays 0 —
   // voice samples are keyed by dialect, never by position). Assigned
   // max+1 on register, rewritten wholesale by the reorder endpoint.
@@ -1156,6 +1176,8 @@ model ExternalCredit {
   title     String
   url       String?
   year      Int?
+  // Phase 4: "Client: {name}" line on the external-work card.
+  client    String?
   note      String?
   createdAt DateTime      @default(now())
 

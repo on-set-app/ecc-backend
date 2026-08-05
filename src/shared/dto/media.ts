@@ -163,6 +163,9 @@ export const MediaAssetView = z.object({
   sizeBytes: z.number().int().nullable(),
   mimeType: z.string().nullable(),
   isPrimary: z.boolean(),
+  // ON-SET Phase 4: the profile's designated showreel (VIDEO only, at most
+  // one active per talent — first registered video auto-designates).
+  isShowreel: z.boolean(),
   dialect: z.enum(DialectValues).nullable(),
   shotType: z.enum(ShotTypeValues).nullable(),
   capturedAt: z.string().datetime().nullable(),

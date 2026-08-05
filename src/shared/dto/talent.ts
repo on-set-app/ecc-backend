@@ -1,15 +1,27 @@
 import { z } from 'zod';
 import {
+  BloodTypeValues,
+  ClothingSizeValues,
   DialectValues,
+  EducationLevelValues,
+  EyeColorValues,
+  EyewearValues,
   GenderValues,
+  HairColorValues,
+  HairLengthValues,
+  HairTextureValues,
   LocationPrecisionValues,
+  MaritalStatusValues,
   normalizeTalentCategories,
   ProfileVisibilityValues,
+  SkinToneValues,
   SocialPlatformValues,
   TalentCategoryInputValues,
   TalentCategoryValues,
+  TravelReadinessValues,
   type SocialPlatform,
 } from '../enums';
+import { FEAR_CHIPS, LOOK_CHANGE_CHIPS } from '../taxonomy/attributes';
 import { SKILL_LEVELS, skillMeta } from '../taxonomy/skills';
 import { TalentCategoryField } from './category';
 import { MediaAssetView } from './media';
@@ -143,6 +155,77 @@ export const SocialLinksInput = z
   });
 export type SocialLinksInput = z.infer<typeof SocialLinksInput>;
 
+// =============================================================================
+// Comp-card attributes (ON-SET Phase 4) — the complete-profile hub's ~22
+// structured fields. All optional; NULL means "not provided". Enum values
+// are stable wire identifiers (display strings live in mobile i18n);
+// fears / lookChanges store canonical Arabic chip values from
+// shared/taxonomy/attributes.ts (same policy as skills).
+// =============================================================================
+
+const dedupe = <T>(values: readonly T[]): T[] => Array.from(new Set(values));
+
+export const CompCardAttributeFields = {
+  skinTone: z.enum(SkinToneValues).optional(),
+  clothingSize: z.enum(ClothingSizeValues).optional(),
+  shoeSizeEu: z.number().int().min(20).max(60).optional(),
+  hairColor: z.enum(HairColorValues).optional(),
+  hairTexture: z.enum(HairTextureValues).optional(),
+  hairLength: z.enum(HairLengthValues).optional(),
+  eyeColor: z.enum(EyeColorValues).optional(),
+  hasTattoo: z.boolean().optional(),
+  // Free text; only meaningful alongside hasTattoo = true (conditional
+  // field in the hub — server stores whatever pair the client sends).
+  tattooLocation: z.string().trim().min(1).max(80).optional(),
+  eyewear: z.enum(EyewearValues).optional(),
+  hasBraces: z.boolean().optional(),
+  isUnionMember: z.boolean().optional(),
+  hasPassport: z.boolean().optional(),
+  travelReadiness: z.enum(TravelReadinessValues).optional(),
+  fears: z
+    .array(z.enum(FEAR_CHIPS))
+    .max(FEAR_CHIPS.length)
+    .transform(dedupe)
+    .optional(),
+  lookChanges: z
+    .array(z.enum(LOOK_CHANGE_CHIPS))
+    .max(LOOK_CHANGE_CHIPS.length)
+    .transform(dedupe)
+    .optional(),
+  bloodType: z.enum(BloodTypeValues).optional(),
+  maritalStatus: z.enum(MaritalStatusValues).optional(),
+  educationLevel: z.enum(EducationLevelValues).optional(),
+  allergies: z.string().trim().min(1).max(200).optional(),
+  scars: z.string().trim().min(1).max(200).optional(),
+} as const;
+
+// =============================================================================
+// External work (ON-SET Phase 4) — self-added credits, disclaimered on the
+// profile as "links you add yourself" vs the platform-verified Work
+// history. Wire-up of the Phase 2 ExternalCredit model.
+// =============================================================================
+
+export const EXTERNAL_CREDITS_MAX = 10;
+
+export const ExternalCreditInput = z.object({
+  title: z.string().trim().min(2).max(120),
+  url: z.string().trim().url().max(300).startsWith('https://').optional(),
+  year: z.number().int().min(1950).max(2100).optional(),
+  client: z.string().trim().min(1).max(80).optional(),
+  note: z.string().trim().min(1).max(200).optional(),
+});
+export type ExternalCreditInput = z.infer<typeof ExternalCreditInput>;
+
+export const ExternalCreditView = z.object({
+  id: z.string(),
+  title: z.string(),
+  url: z.string().nullable(),
+  year: z.number().int().nullable(),
+  client: z.string().nullable(),
+  note: z.string().nullable(),
+});
+export type ExternalCreditView = z.infer<typeof ExternalCreditView>;
+
 export const CreateTalentProfileInput = z.object({
   displayName: z.string().trim().min(2).max(80),
   // Phase 3 funnel: stage name collected at signup, distinct from the
@@ -173,6 +256,11 @@ export const CreateTalentProfileInput = z.object({
   openToTravel: z.boolean().default(false),
   bio: z.string().max(500).optional(),
   socialLinks: SocialLinksInput.optional(),
+  // Phase 4 comp-card attributes (complete-profile hub). Writing
+  // travelReadiness also derives openToTravel server-side (readiness
+  // beyond OWN_GOVERNORATE ⇒ open to travel) — old clients keep writing
+  // openToTravel directly.
+  ...CompCardAttributeFields,
 });
 export type CreateTalentProfileInput = z.infer<typeof CreateTalentProfileInput>;
 
@@ -267,9 +355,15 @@ export const TalentPublicView = z.object({
   id: z.string(),
   displayName: z.string(),
   stageName: z.string().nullable(),
+  // Public share slug (onset.app/p/{slug}); null only for rows created
+  // before the Phase 4 backfill ran (should not happen in practice).
+  slug: z.string().nullable(),
   bio: z.string().nullable(),
   categories: z.array(z.enum(TalentCategoryValues)),
   skills: z.array(z.string()),
+  // Structured picks [{skill, level?}] — canonical Arabic values. Bad
+  // historical jsonb degrades to [] in the mapper, never 500s a profile.
+  skillsDetailed: z.array(SkillPick),
   languages: z.array(z.string()),
   dialects: z.array(z.enum(DialectValues)),
   // The talent's tap-to-play voice samples per dialect.
@@ -287,11 +381,44 @@ export const TalentPublicView = z.object({
   // Cached reputation (see TalentSearchRow note on null semantics).
   ratingAvg: z.number().nullable(),
   ratingCount: z.number().int(),
+  // Share of ratings scoring ≥4, 0–100. Null until ratingCount reaches
+  // RATING_RECOMMEND_MIN_COUNT (a single 5-star must not read "100%").
+  recommendPct: z.number().int().nullable(),
   // Ordered public gallery (IMAGE + VIDEO only; AUDIO surfaces as
   // voiceSamples). Sorted by talent-controlled position. Only present on
   // single-profile reads — search rows never carry it.
   media: z.array(MediaAssetView),
   // Ordered external profiles rendered as an icon row.
   socialLinks: z.array(SocialLink),
+  // Self-added external credits (disclaimered section, newest first).
+  externalCredits: z.array(ExternalCreditView),
+  // Completeness v2: stable keys (shared/constants/completeness.ts) for
+  // whatever the profile is still missing, ordered by weight desc.
+  // Clients localize; unknown keys must be tolerated (forward-compat).
+  missingItems: z.array(z.string()),
+  // Phase 4 comp-card attributes — self-declared, public by product
+  // decision (mirrors the prototype's public comp-card + spec grid).
+  weightKg: z.number().int().nullable(),
+  skinTone: z.enum(SkinToneValues).nullable(),
+  clothingSize: z.enum(ClothingSizeValues).nullable(),
+  shoeSizeEu: z.number().int().nullable(),
+  hairColor: z.enum(HairColorValues).nullable(),
+  hairTexture: z.enum(HairTextureValues).nullable(),
+  hairLength: z.enum(HairLengthValues).nullable(),
+  eyeColor: z.enum(EyeColorValues).nullable(),
+  hasTattoo: z.boolean().nullable(),
+  tattooLocation: z.string().nullable(),
+  eyewear: z.enum(EyewearValues).nullable(),
+  hasBraces: z.boolean().nullable(),
+  isUnionMember: z.boolean().nullable(),
+  hasPassport: z.boolean().nullable(),
+  travelReadiness: z.enum(TravelReadinessValues).nullable(),
+  fears: z.array(z.string()),
+  lookChanges: z.array(z.string()),
+  bloodType: z.enum(BloodTypeValues).nullable(),
+  maritalStatus: z.enum(MaritalStatusValues).nullable(),
+  educationLevel: z.enum(EducationLevelValues).nullable(),
+  allergies: z.string().nullable(),
+  scars: z.string().nullable(),
 });
 export type TalentPublicView = z.infer<typeof TalentPublicView>;

@@ -9,7 +9,7 @@ import type {
   TalentSearchRow,
   VoiceSample,
 } from '@shared';
-import { normalizeTalentCategories, SocialLink } from '@shared';
+import { normalizeTalentCategories, SkillPick, SocialLink } from '@shared';
 
 import { ageBucketOf, ageFromDob } from './helpers/age';
 import { lastActiveBucket } from './helpers/last-active';
@@ -57,6 +57,7 @@ export function toTalentPublicView(
       sizeBytes: m.sizeBytes ?? null,
       mimeType: m.mimeType ?? null,
       isPrimary: m.isPrimary,
+      isShowreel: m.isShowreel,
       dialect: null,
       shotType: (m.shotType as ShotType | null) ?? null,
       capturedAt: m.capturedAt?.toISOString() ?? null,
@@ -67,14 +68,20 @@ export function toTalentPublicView(
   // historical row degrades to an empty icon row instead of a 500.
   const socialLinks = SocialLink.array().safeParse(talent.socialLinks);
 
+  // skillsDetailed is a jsonb column — same degrade-to-empty policy as
+  // socialLinks (bad historical rows must never 500 a profile read).
+  const skillsDetailed = SkillPick.array().safeParse(talent.skillsDetailed);
+
   return {
     id: talent.id,
     displayName: talent.displayName,
     stageName: talent.stageName ?? null,
+    slug: talent.slug ?? null,
     bio: talent.bio ?? null,
     // Defensive canonical mapping (legacy PG values → ON-SET six).
     categories: normalizeTalentCategories(talent.categories),
     skills: talent.skills,
+    skillsDetailed: skillsDetailed.success ? skillsDetailed.data : [],
     languages: talent.languages,
     dialects: talent.dialects as Dialect[],
     voiceSamples,
@@ -93,6 +100,34 @@ export function toTalentPublicView(
     // Null until the first rating so clients hide stars, not show 0.0.
     ratingAvg: talent.ratingCount > 0 ? talent.ratingAvg : null,
     ratingCount: talent.ratingCount,
+    recommendPct: talent.ratingRecommendPct ?? null,
+    // Wave 1 stubs — Phase 4 Agent B wires the ExternalCredit include and
+    // the completeness v2 helper into these two.
+    externalCredits: [],
+    missingItems: [],
+    // Comp-card attributes (self-declared, public by product decision).
+    weightKg: talent.weightKg ?? null,
+    skinTone: talent.skinTone ?? null,
+    clothingSize: talent.clothingSize ?? null,
+    shoeSizeEu: talent.shoeSizeEu ?? null,
+    hairColor: talent.hairColor ?? null,
+    hairTexture: talent.hairTexture ?? null,
+    hairLength: talent.hairLength ?? null,
+    eyeColor: talent.eyeColor ?? null,
+    hasTattoo: talent.hasTattoo ?? null,
+    tattooLocation: talent.tattooLocation ?? null,
+    eyewear: talent.eyewear ?? null,
+    hasBraces: talent.hasBraces ?? null,
+    isUnionMember: talent.isUnionMember ?? null,
+    hasPassport: talent.hasPassport ?? null,
+    travelReadiness: talent.travelReadiness ?? null,
+    fears: talent.fears,
+    lookChanges: talent.lookChanges,
+    bloodType: talent.bloodType ?? null,
+    maritalStatus: talent.maritalStatus ?? null,
+    educationLevel: talent.educationLevel ?? null,
+    allergies: talent.allergies ?? null,
+    scars: talent.scars ?? null,
   };
 }
 

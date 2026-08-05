@@ -181,12 +181,14 @@ function makeTalent(overrides: Partial<TalentProfile> = {}): TalentProfile & {
     educationLevel: null,
     allergies: null,
     scars: null,
+    skinTone: null,
     createdAt: new Date(),
     updatedAt: new Date(),
     deletedAt: null,
     // Sprint 8: rating cache columns
     ratingAvg: null,
     ratingCount: 0,
+    ratingRecommendPct: null,
     mediaAssets: [],
     ...overrides,
   };

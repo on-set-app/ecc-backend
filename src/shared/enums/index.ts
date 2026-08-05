@@ -448,6 +448,12 @@ export const EducationLevelValues = [
 ] as const;
 export type EducationLevel = (typeof EducationLevelValues)[number];
 
+// ON-SET Phase 4: the prototype's spec grid shows skin tone but its hub
+// never collects it — this column closes that gap. Egyptian casting
+// register; display strings live in mobile i18n.
+export const SkinToneValues = ['FAIR', 'WHEAT', 'TAN', 'BROWN', 'DEEP'] as const;
+export type SkinTone = (typeof SkinToneValues)[number];
+
 // --- ON-SET Phase 2: role targeting --------------------------------------------
 // Adult vs kid casting split on roles. KID stays disabled in the composer
 // until kid accounts ship (Phase 10) but the column lands now.

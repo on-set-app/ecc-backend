@@ -94,12 +94,14 @@ function baseProfile(overrides: Partial<TalentProfile> = {}): TalentProfile {
     educationLevel: null,
     allergies: null,
     scars: null,
+    skinTone: null,
     createdAt: now,
     updatedAt: now,
     deletedAt: null,
     // Sprint 8: rating cache columns
     ratingAvg: null,
     ratingCount: 0,
+    ratingRecommendPct: null,
     ...overrides,
   };
 }
