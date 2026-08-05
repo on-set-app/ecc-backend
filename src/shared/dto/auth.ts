@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { UserRoleValues } from '../enums';
+import { SafeNameField } from './name';
 
 const EgyptPhone = z
   .string()
@@ -33,7 +34,7 @@ export const OtpVerifyInput = z.object({
   code: z.string().regex(/^\d{6}$/),
   signup: z
     .object({
-      fullName: z.string().trim().min(2).max(120),
+      fullName: SafeNameField(2, 120),
       consent: SignupConsentInput,
     })
     .optional(),

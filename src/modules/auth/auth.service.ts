@@ -121,10 +121,12 @@ export class AuthService {
       data: {
         role: input.role as UserRole,
         roleConfirmedAt: user.roleConfirmedAt ?? new Date(),
-        // On an actual role change the account type must follow the role
-        // (consistency enforced by the input schema) — a TALENT→PRODUCER
-        // switch cannot keep ADULT_TALENT.
-        ...(input.accountType !== undefined && { accountType: input.accountType }),
+        // The account type must follow the role — a TALENT→PRODUCER switch
+        // cannot keep ADULT_TALENT. When an old client omits the field,
+        // write NULL rather than let the previous role's value survive;
+        // NULL keeps the "repairable later" semantics of the backfill and
+        // the fill-on-reconfirm branch above.
+        accountType: input.accountType ?? null,
       },
     });
 

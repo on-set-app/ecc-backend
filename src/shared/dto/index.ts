@@ -14,6 +14,7 @@ export * from './report';
 export * from './talent';
 export * from './producer';
 export * from './media';
+export * from './name';
 export * from './verification';
 export * from './project';
 export * from './common';

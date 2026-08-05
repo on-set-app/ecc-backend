@@ -180,7 +180,7 @@ describe('AuthService.setRole accountType', () => {
     expect(prisma.user.update).not.toHaveBeenCalled();
   });
 
-  it('confirms role without accountType exactly as before (old clients)', async () => {
+  it('confirms role without accountType by writing NULL (old clients)', async () => {
     const { service, prisma } = makeDeps();
     prisma.user.findUniqueOrThrow.mockResolvedValue({
       ...makeUser(),
@@ -192,6 +192,24 @@ describe('AuthService.setRole accountType', () => {
 
     const data = prisma.user.update.mock.calls[0][0].data;
     expect(data.role).toBe('PRODUCER');
-    expect('accountType' in data).toBe(false);
+    expect(data.accountType).toBeNull();
+  });
+
+  it('never lets a role switch keep the previous role\'s accountType (review finding)', async () => {
+    const { service, prisma } = makeDeps();
+    // Backfilled TALENT/ADULT_TALENT, never created a talent profile, then
+    // switches to PRODUCER from an old client that omits accountType — the
+    // stale ADULT_TALENT must not survive on a PRODUCER row.
+    prisma.user.findUniqueOrThrow.mockResolvedValue({
+      ...makeUser({ roleConfirmedAt: new Date(), accountType: 'ADULT_TALENT' }),
+      talentProfile: null,
+      producerProfile: null,
+    });
+
+    await service.setRole('user-1', { role: 'PRODUCER' });
+
+    const data = prisma.user.update.mock.calls[0][0].data;
+    expect(data.role).toBe('PRODUCER');
+    expect(data.accountType).toBeNull();
   });
 });

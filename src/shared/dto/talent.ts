@@ -13,6 +13,7 @@ import {
 import { SKILL_LEVELS, skillMeta } from '../taxonomy/skills';
 import { TalentCategoryField } from './category';
 import { MediaAssetView } from './media';
+import { SafeNameField } from './name';
 
 // =============================================================================
 // Structured skills (ON-SET Phase 3) — canonical Arabic values from
@@ -147,7 +148,7 @@ export const CreateTalentProfileInput = z.object({
   // Phase 3 funnel: stage name collected at signup, distinct from the
   // User.fullName legal name. Display precedence (stageName || fullName)
   // is applied client-side when composing displayName.
-  stageName: z.string().trim().min(2).max(80).optional(),
+  stageName: SafeNameField(2, 80).optional(),
   dob: z.string().datetime(),
   gender: z.enum(GenderValues),
   // Phase 3 wizard asks governorate only; city stays optional (stored as
