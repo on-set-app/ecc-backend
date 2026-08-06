@@ -206,6 +206,7 @@ export class TapeService {
       talentId: talent.id,
       cursorId,
       limit: query.limit,
+      ...(query.status ? { status: query.status } : {}),
     });
     const hasMore = rows.length > query.limit;
     // Every row belongs to the calling talent — they may stream their own.
@@ -380,12 +381,17 @@ export class TapeService {
    * more than TAPE_RETENTION_DAYS ago and stamps `expiredAt`. The request
    * row survives — history stays readable, only the bytes go.
    *
-   * Per-row isolation is the whole point: one object that refuses to delete
-   * (already gone, transient R2 error) must not stall the sweep or leave
-   * every later row un-expired forever. We stamp `expiredAt` even when the
-   * delete failed, because the alternative is retrying the same bad row
-   * every night while newer tapes pile up behind it — and the row is
-   * already unreadable to clients once the keys are nulled.
+   * Per-row isolation: one object that refuses to delete must not stall the
+   * sweep for every row behind it.
+   *
+   * A row is marked expired ONLY when its objects actually went away. It is
+   * tempting to stamp `expiredAt` regardless — it keeps the sweep tidy and
+   * the row stops being readable either way — but that would record a
+   * deletion that did not happen and leave the bytes in storage with
+   * nothing left pointing at them to retry. The retention promise is about
+   * the bytes, not the flag. A failed row simply reappears in the next
+   * run; object deletes are idempotent, so a key that is already gone
+   * succeeds rather than looping forever.
    */
   async sweepExpiredTapes(
     batchLimit: number,
@@ -400,11 +406,13 @@ export class TapeService {
     let deleteFailures = 0;
 
     for (const row of rows) {
+      let allDeleted = true;
       for (const key of [row.videoKey, row.thumbKey]) {
         if (!key) continue;
         try {
           await this.r2.deleteObject(key);
         } catch (err) {
+          allDeleted = false;
           deleteFailures += 1;
           this.logger.warn(
             `Retention: failed to delete ${key} for tape ${row.id}: ${
@@ -413,6 +421,13 @@ export class TapeService {
           );
         }
       }
+
+      if (!allDeleted) {
+        // Leave the row untouched so the next run retries. Recording an
+        // expiry we did not carry out would strand the bytes permanently.
+        continue;
+      }
+
       try {
         await this.repo.markExpired(row.id, now);
         expired += 1;

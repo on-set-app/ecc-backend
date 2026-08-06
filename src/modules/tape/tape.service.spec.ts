@@ -613,18 +613,32 @@ describe('TapeService.sweepExpiredTapes', () => {
     expect(result).toEqual({ expired: 1, deleteFailures: 0 });
   });
 
-  it('keeps sweeping when one object refuses to delete', async () => {
+  it('keeps sweeping later rows when one object refuses to delete', async () => {
     const { service, repo, r2 } = makeService();
     repo.listExpirable.mockResolvedValueOnce([
-      { id: 'tr1', videoKey: 'gone.mp4', thumbKey: null },
+      { id: 'tr1', videoKey: 'stuck.mp4', thumbKey: null },
       { id: 'tr2', videoKey: 'fine.mp4', thumbKey: null },
     ]);
-    r2.deleteObject.mockRejectedValueOnce(new Error('NoSuchKey'));
+    r2.deleteObject.mockRejectedValueOnce(new Error('ServiceUnavailable'));
     const result = await service.sweepExpiredTapes(200);
-    // One stubborn object must not strand every later row forever.
-    expect(result.expired).toBe(2);
+    // The failure must not stall the rows behind it...
+    expect(result.expired).toBe(1);
     expect(result.deleteFailures).toBe(1);
-    expect(repo.markExpired).toHaveBeenCalledTimes(2);
+    expect(repo.markExpired).toHaveBeenCalledTimes(1);
+    expect(repo.markExpired).toHaveBeenCalledWith('tr2', expect.any(Date));
+  });
+
+  it('does NOT record an expiry it did not carry out', async () => {
+    const { service, repo, r2 } = makeService();
+    repo.listExpirable.mockResolvedValueOnce([
+      { id: 'tr1', videoKey: 'stuck.mp4', thumbKey: null },
+    ]);
+    r2.deleteObject.mockRejectedValueOnce(new Error('ServiceUnavailable'));
+    await service.sweepExpiredTapes(200);
+    // Stamping expiredAt here would claim a deletion that never happened
+    // and null the only key left to retry with — the bytes would survive
+    // forever with nothing pointing at them. The row must stay eligible.
+    expect(repo.markExpired).not.toHaveBeenCalled();
   });
 
   it('asks only for rows past the retention cutoff', async () => {

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import type { Prisma, TapeRequest } from '@prisma/client';
+import type { Prisma, TapeRequest, TapeRequestStatus } from '@prisma/client';
 
 import { PrismaService } from '../../infra/prisma/prisma.service';
 
@@ -48,6 +48,8 @@ export interface ListForTalentFilter {
   readonly talentId: string;
   readonly cursorId?: string;
   readonly limit: number;
+  /** Omitted = the open inbox (REQUESTED), the Sprint 11 default. */
+  readonly status?: TapeRequestStatus;
 }
 
 export type SlateTalentRow = Prisma.TalentProfileGetPayload<{
@@ -235,12 +237,12 @@ export class TapeRequestRepository {
     });
   }
 
-  /** Talent-side inbox: open (REQUESTED) requests, newest first, cursor + 1 row. */
+  /** Talent-side inbox, newest first, cursor + 1 row. */
   listRequestedForTalent(
     filter: ListForTalentFilter,
   ): Promise<TapeRequestWithEmbeds[]> {
     return this.prisma.tapeRequest.findMany({
-      where: { talentId: filter.talentId, status: 'REQUESTED' },
+      where: { talentId: filter.talentId, status: filter.status ?? 'REQUESTED' },
       take: filter.limit + 1,
       ...(filter.cursorId ? { cursor: { id: filter.cursorId }, skip: 1 } : {}),
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],

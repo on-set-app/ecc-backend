@@ -68,6 +68,10 @@ export const DeclineTapeInput = z.object({
 export type DeclineTapeInput = z.infer<typeof DeclineTapeInput>;
 
 export const ListTapeRequestsQuery = z.object({
+  // ON-SET Phase 5: the Tapes hub needs a "Sent" list as well as the open
+  // inbox. Omitted keeps the Sprint 11 behaviour (REQUESTED only) so every
+  // existing caller is unaffected.
+  status: z.enum(TapeRequestStatusValues).optional(),
   cursor: z.string().optional(),
   limit: z.coerce
     .number()
