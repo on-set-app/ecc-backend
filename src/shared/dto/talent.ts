@@ -157,7 +157,9 @@ export type SocialLinksInput = z.infer<typeof SocialLinksInput>;
 
 // =============================================================================
 // Comp-card attributes (ON-SET Phase 4) — the complete-profile hub's ~22
-// structured fields. All optional; NULL means "not provided". Enum values
+// structured fields. Optional and NULLABLE: absent means "leave as is",
+// explicit null means "erase this value" (the hub must be able to take
+// back a sensitive answer — review finding). Enum values
 // are stable wire identifiers (display strings live in mobile i18n);
 // fears / lookChanges store canonical Arabic chip values from
 // shared/taxonomy/attributes.ts (same policy as skills).
@@ -166,37 +168,37 @@ export type SocialLinksInput = z.infer<typeof SocialLinksInput>;
 const dedupe = <T>(values: readonly T[]): T[] => Array.from(new Set(values));
 
 export const CompCardAttributeFields = {
-  skinTone: z.enum(SkinToneValues).optional(),
-  clothingSize: z.enum(ClothingSizeValues).optional(),
-  shoeSizeEu: z.number().int().min(20).max(60).optional(),
-  hairColor: z.enum(HairColorValues).optional(),
-  hairTexture: z.enum(HairTextureValues).optional(),
-  hairLength: z.enum(HairLengthValues).optional(),
-  eyeColor: z.enum(EyeColorValues).optional(),
-  hasTattoo: z.boolean().optional(),
+  skinTone: z.enum(SkinToneValues).nullish(),
+  clothingSize: z.enum(ClothingSizeValues).nullish(),
+  shoeSizeEu: z.number().int().min(20).max(60).nullish(),
+  hairColor: z.enum(HairColorValues).nullish(),
+  hairTexture: z.enum(HairTextureValues).nullish(),
+  hairLength: z.enum(HairLengthValues).nullish(),
+  eyeColor: z.enum(EyeColorValues).nullish(),
+  hasTattoo: z.boolean().nullish(),
   // Free text; only meaningful alongside hasTattoo = true (conditional
   // field in the hub — server stores whatever pair the client sends).
-  tattooLocation: z.string().trim().min(1).max(80).optional(),
-  eyewear: z.enum(EyewearValues).optional(),
-  hasBraces: z.boolean().optional(),
-  isUnionMember: z.boolean().optional(),
-  hasPassport: z.boolean().optional(),
-  travelReadiness: z.enum(TravelReadinessValues).optional(),
+  tattooLocation: z.string().trim().min(1).max(80).nullish(),
+  eyewear: z.enum(EyewearValues).nullish(),
+  hasBraces: z.boolean().nullish(),
+  isUnionMember: z.boolean().nullish(),
+  hasPassport: z.boolean().nullish(),
+  travelReadiness: z.enum(TravelReadinessValues).nullish(),
   fears: z
     .array(z.enum(FEAR_CHIPS))
     .max(FEAR_CHIPS.length)
     .transform(dedupe)
-    .optional(),
+    .nullish(),
   lookChanges: z
     .array(z.enum(LOOK_CHANGE_CHIPS))
     .max(LOOK_CHANGE_CHIPS.length)
     .transform(dedupe)
-    .optional(),
-  bloodType: z.enum(BloodTypeValues).optional(),
-  maritalStatus: z.enum(MaritalStatusValues).optional(),
-  educationLevel: z.enum(EducationLevelValues).optional(),
-  allergies: z.string().trim().min(1).max(200).optional(),
-  scars: z.string().trim().min(1).max(200).optional(),
+    .nullish(),
+  bloodType: z.enum(BloodTypeValues).nullish(),
+  maritalStatus: z.enum(MaritalStatusValues).nullish(),
+  educationLevel: z.enum(EducationLevelValues).nullish(),
+  allergies: z.string().trim().min(1).max(200).nullish(),
+  scars: z.string().trim().min(1).max(200).nullish(),
 } as const;
 
 // =============================================================================
@@ -254,7 +256,9 @@ export const CreateTalentProfileInput = z.object({
   skills: z.array(z.string()).max(30).default([]),
   skillsDetailed: SkillsDetailedInput.optional(),
   openToTravel: z.boolean().default(false),
-  bio: z.string().max(500).optional(),
+  // Nullable like the comp-card fields: a cleared bio must erase, not
+  // round-trip as an empty string.
+  bio: z.string().max(500).nullish(),
   socialLinks: SocialLinksInput.optional(),
   // Phase 4 comp-card attributes (complete-profile hub). Writing
   // travelReadiness also derives openToTravel server-side (readiness
@@ -264,7 +268,19 @@ export const CreateTalentProfileInput = z.object({
 });
 export type CreateTalentProfileInput = z.infer<typeof CreateTalentProfileInput>;
 
-export const UpdateTalentProfileInput = CreateTalentProfileInput.partial();
+// `.partial()` alone is NOT safe here: zod v4 keeps a field's `.default()`
+// through `.partial()`, so parsing `{bio}` on the mobile side emitted
+// `{bio, skills: [], languages: [], dialects: [], openToTravel: false}` and
+// a PATCH that touched one field silently WIPED the others (the backend
+// applies every present key). zod v3 does not do this, so the backend
+// contract looked fine in isolation. Re-declaring the four defaulted
+// fields as plain optionals makes absence mean absence in both majors.
+export const UpdateTalentProfileInput = CreateTalentProfileInput.partial().extend({
+  languages: z.array(z.string()).optional(),
+  dialects: z.array(z.enum(DialectValues)).optional(),
+  skills: z.array(z.string()).max(30).optional(),
+  openToTravel: z.boolean().optional(),
+});
 export type UpdateTalentProfileInput = z.infer<typeof UpdateTalentProfileInput>;
 
 export const UpdateTalentPrivacyInput = z.object({

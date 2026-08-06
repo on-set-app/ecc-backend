@@ -74,12 +74,22 @@ export class TalentRepository {
       return tx.talentProfile.update({
         where: { id: created.id },
         data: { slug: `${slugBase}-${created.id.slice(-6)}` },
+        include: PROFILE_INCLUDE,
       });
     });
   }
 
+  // Writes hydrate the relations the public view maps: without them the
+  // mapper computes missingItems from an EMPTY media list and reports every
+  // photo as missing while emitting the stored completeness — so a PATCH on
+  // a finished profile answered "100% complete" and "you're missing a
+  // headshot" in the same body (review finding).
   update(id: string, data: Prisma.TalentProfileUpdateInput): Promise<TalentProfile> {
-    return this.prisma.talentProfile.update({ where: { id }, data });
+    return this.prisma.talentProfile.update({
+      where: { id },
+      data,
+      include: PROFILE_INCLUDE,
+    });
   }
 
   /**

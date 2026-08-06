@@ -24,6 +24,7 @@ function makeRepo() {
     listActiveByTalent: jest.fn(),
     listActiveGalleryByTalent: jest.fn(),
     countActiveGalleryByTalent: jest.fn(),
+    countActiveBySlot: jest.fn().mockResolvedValue(0),
     findById: jest.fn(),
     createAndEnforcePrimary: jest.fn(),
     reorder: jest.fn().mockResolvedValue(undefined),
@@ -160,6 +161,55 @@ describe('MediaService', () => {
           contentType: 'image/jpeg',
           sizeBytes: 100,
           purpose: 'ASSET' as const,
+        }),
+      ).rejects.toBeInstanceOf(MediaLimitReachedError);
+    });
+
+    it('lets a talent at the cap replace an occupied typed slot', async () => {
+      const { svc, repo } = make();
+      repo.countActiveGalleryByTalent.mockResolvedValue(15);
+      // The HEADSHOT slot already holds a photo, so this upload supersedes
+      // rather than adds — the active count is unchanged and the cap must
+      // not refuse it. Otherwise refreshing a headshot is a dead end until
+      // the talent deletes an unrelated portfolio photo.
+      repo.countActiveBySlot.mockResolvedValue(1);
+      await expect(
+        svc.createUploadUrl('u1', {
+          kind: 'IMAGE',
+          contentType: 'image/jpeg',
+          sizeBytes: 100,
+          purpose: 'ASSET' as const,
+          shotType: 'HEADSHOT' as const,
+        }),
+      ).resolves.toBeDefined();
+    });
+
+    it('still refuses a NEW typed slot at the cap', async () => {
+      const { svc, repo } = make();
+      repo.countActiveGalleryByTalent.mockResolvedValue(15);
+      repo.countActiveBySlot.mockResolvedValue(0);
+      await expect(
+        svc.createUploadUrl('u1', {
+          kind: 'IMAGE',
+          contentType: 'image/jpeg',
+          sizeBytes: 100,
+          purpose: 'ASSET' as const,
+          shotType: 'DIGITALS' as const,
+        }),
+      ).rejects.toBeInstanceOf(MediaLimitReachedError);
+    });
+
+    it('still refuses an untyped portfolio upload at the cap', async () => {
+      const { svc, repo } = make();
+      repo.countActiveGalleryByTalent.mockResolvedValue(15);
+      repo.countActiveBySlot.mockResolvedValue(1);
+      await expect(
+        svc.createUploadUrl('u1', {
+          kind: 'IMAGE',
+          contentType: 'image/jpeg',
+          sizeBytes: 100,
+          purpose: 'ASSET' as const,
+          shotType: 'OTHER' as const,
         }),
       ).rejects.toBeInstanceOf(MediaLimitReachedError);
     });

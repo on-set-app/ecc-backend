@@ -1,22 +1,16 @@
 import { Injectable } from '@nestjs/common';
 import type { MediaAsset, Prisma } from '@prisma/client';
 
+import { isTypedShotType, type ShotType } from '@shared';
+
 import { PrismaService } from '../../infra/prisma/prisma.service';
 
 // The public gallery is IMAGE + VIDEO; AUDIO (voice samples) is keyed by
 // dialect and never competes for gallery slots or ordering.
 const GALLERY_KINDS = ['IMAGE', 'VIDEO'] as const;
 
-// Typed comp-card slots are one-per-slot: registering a new IMAGE with one
-// of these shotTypes supersedes (soft-deletes) the previous active asset of
-// the same slot. OTHER stays unlimited within the gallery cap.
-const TYPED_SHOT_TYPES = [
-  'HEADSHOT',
-  'FULL_BODY',
-  'PROFILE',
-  'THREE_QUARTER',
-  'DIGITALS',
-] as const;
+// Typed comp-card slot list is shared (shared/dto/media.ts) — the service
+// needs the same set to exempt slot replacement from the gallery cap.
 
 @Injectable()
 export class MediaRepository {
@@ -42,6 +36,17 @@ export class MediaRepository {
   countActiveGalleryByTalent(talentId: string): Promise<number> {
     return this.prisma.mediaAsset.count({
       where: { talentId, deletedAt: null, kind: { in: [...GALLERY_KINDS] } },
+    });
+  }
+
+  /**
+   * Active photos occupying one typed comp-card slot. Non-zero means an
+   * upload into that slot will supersede rather than add, so the gallery
+   * cap must not refuse it.
+   */
+  countActiveBySlot(talentId: string, shotType: ShotType): Promise<number> {
+    return this.prisma.mediaAsset.count({
+      where: { talentId, deletedAt: null, kind: 'IMAGE', shotType },
     });
   }
 
@@ -78,11 +83,22 @@ export class MediaRepository {
       // One IMAGE per typed comp-card slot — same supersede pattern as
       // AUDIO per-dialect. OTHER (portfolio) and untyped legacy images
       // are exempt and only bounded by the gallery cap.
-      if (
-        data.kind === 'IMAGE' &&
-        data.shotType &&
-        (TYPED_SHOT_TYPES as readonly string[]).includes(data.shotType)
-      ) {
+      let inheritPrimary = false;
+      if (data.kind === 'IMAGE' && isTypedShotType(data.shotType)) {
+        const superseded = await tx.mediaAsset.findMany({
+          where: {
+            talentId,
+            kind: 'IMAGE',
+            shotType: data.shotType,
+            deletedAt: null,
+          },
+          select: { isPrimary: true },
+        });
+        // Replacing the slot that happened to be the cover photo must not
+        // leave the profile with no cover at all — the flag rides across to
+        // the replacement. Without this, refreshing your headshot silently
+        // blanked primaryPhotoUrl everywhere (review finding).
+        inheritPrimary = superseded.some((asset) => asset.isPrimary);
         await tx.mediaAsset.updateMany({
           where: {
             talentId,
@@ -114,7 +130,13 @@ export class MediaRepository {
         position = (max._max.position ?? -1) + 1;
       }
       return tx.mediaAsset.create({
-        data: { ...data, talentId, position, isShowreel },
+        data: {
+          ...data,
+          talentId,
+          position,
+          isShowreel,
+          isPrimary: data.isPrimary === true || inheritPrimary,
+        },
       });
     });
   }

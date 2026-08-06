@@ -14,7 +14,6 @@ import type {
 import { EXTERNAL_CREDITS_MAX } from '@shared';
 
 import {
-  ForbiddenError,
   NotFoundError,
 } from '../../common/errors/app-error';
 import {
@@ -112,14 +111,16 @@ export class TalentService {
         ...(input.hairLength !== undefined && { hairLength: input.hairLength }),
         ...(input.eyeColor !== undefined && { eyeColor: input.eyeColor }),
         ...(input.hasTattoo !== undefined && { hasTattoo: input.hasTattoo }),
-        ...(input.tattooLocation !== undefined && { tattooLocation: input.tattooLocation }),
+        ...(input.hasTattoo === false
+        ? { tattooLocation: null }
+        : input.tattooLocation !== undefined && { tattooLocation: input.tattooLocation }),
         ...(input.eyewear !== undefined && { eyewear: input.eyewear }),
         ...(input.hasBraces !== undefined && { hasBraces: input.hasBraces }),
         ...(input.isUnionMember !== undefined && { isUnionMember: input.isUnionMember }),
         ...(input.hasPassport !== undefined && { hasPassport: input.hasPassport }),
         ...(input.travelReadiness !== undefined && { travelReadiness: input.travelReadiness }),
-        ...(input.fears !== undefined && { fears: input.fears }),
-        ...(input.lookChanges !== undefined && { lookChanges: input.lookChanges }),
+        ...(input.fears !== undefined && { fears: input.fears ?? [] }),
+        ...(input.lookChanges !== undefined && { lookChanges: input.lookChanges ?? [] }),
         ...(input.bloodType !== undefined && { bloodType: input.bloodType }),
         ...(input.maritalStatus !== undefined && { maritalStatus: input.maritalStatus }),
         ...(input.educationLevel !== undefined && { educationLevel: input.educationLevel }),
@@ -207,13 +208,15 @@ export class TalentService {
       ...(input.hairLength !== undefined && { hairLength: input.hairLength }),
       ...(input.eyeColor !== undefined && { eyeColor: input.eyeColor }),
       ...(input.hasTattoo !== undefined && { hasTattoo: input.hasTattoo }),
-      ...(input.tattooLocation !== undefined && { tattooLocation: input.tattooLocation }),
+      ...(input.hasTattoo === false
+        ? { tattooLocation: null }
+        : input.tattooLocation !== undefined && { tattooLocation: input.tattooLocation }),
       ...(input.eyewear !== undefined && { eyewear: input.eyewear }),
       ...(input.hasBraces !== undefined && { hasBraces: input.hasBraces }),
       ...(input.isUnionMember !== undefined && { isUnionMember: input.isUnionMember }),
       ...(input.hasPassport !== undefined && { hasPassport: input.hasPassport }),
-      ...(input.fears !== undefined && { fears: input.fears }),
-      ...(input.lookChanges !== undefined && { lookChanges: input.lookChanges }),
+      ...(input.fears !== undefined && { fears: input.fears ?? [] }),
+      ...(input.lookChanges !== undefined && { lookChanges: input.lookChanges ?? [] }),
       ...(input.bloodType !== undefined && { bloodType: input.bloodType }),
       ...(input.maritalStatus !== undefined && { maritalStatus: input.maritalStatus }),
       ...(input.educationLevel !== undefined && { educationLevel: input.educationLevel }),
@@ -319,16 +322,35 @@ export class TalentService {
     if (deleted === 0) throw new NotFoundError('External credit not found');
   }
 
+  /**
+   * Gate a single-profile read for a non-owner. Mirrors the four predicates
+   * producer search already enforces (talent.repository.ts search()) — before
+   * Phase 4 these reads only checked HIDDEN, so a soft-deleted account, an
+   * APPLICATIONS_ONLY profile, or a minor without approved guardian consent
+   * was fully readable to anyone holding the id. The share slug turns that
+   * id into a human-readable URL people paste into chats, so the two paths
+   * have to agree.
+   *
+   * Everything answers 404, never 403: a distinguishable "hidden" status is
+   * an existence oracle that confirms "this person had an account here".
+   */
+  private assertReadableByViewer(talent: TalentWithMedia, isOwner: boolean): void {
+    if (isOwner) return;
+    if (talent.deletedAt !== null) throw new NotFoundError('Talent profile not found');
+    if (talent.visibility !== 'PUBLIC') throw new NotFoundError('Talent profile not found');
+    if (talent.isMinor && talent.guardianConsentStatus !== 'APPROVED') {
+      throw new NotFoundError('Talent profile not found');
+    }
+  }
+
   async getPublicView(id: string, viewerUserId?: string): Promise<TalentPublicView> {
     const talent = (await this.repo.findById(id)) as TalentWithMedia | null;
     if (!talent) throw new NotFoundError('Talent profile not found');
 
     const isOwner = viewerUserId === talent.userId;
-    if (!isOwner && talent.visibility === 'HIDDEN') {
-      throw new ForbiddenError('Profile is hidden');
-    }
+    this.assertReadableByViewer(talent, isOwner);
 
-    return toTalentPublicView(talent);
+    return toTalentPublicView(talent, { viewerIsOwner: isOwner });
   }
 
   /**
@@ -340,11 +362,9 @@ export class TalentService {
     if (!talent) throw new NotFoundError('Talent profile not found');
 
     const isOwner = viewerUserId === talent.userId;
-    if (!isOwner && talent.visibility === 'HIDDEN') {
-      throw new ForbiddenError('Profile is hidden');
-    }
+    this.assertReadableByViewer(talent, isOwner);
 
-    return toTalentPublicView(talent);
+    return toTalentPublicView(talent, { viewerIsOwner: isOwner });
   }
 
   /**

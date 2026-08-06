@@ -45,14 +45,14 @@ export class TalentController {
     @Body(new ZodValidationPipe(CreateTalentProfileInputSchema)) body: CreateTalentProfileInput,
   ): Promise<TalentPublicView> {
     const profile = await this.talent.createForUser(user.userId, body);
-    return toTalentPublicView(profile as TalentWithMedia);
+    return toTalentPublicView(profile as TalentWithMedia, { viewerIsOwner: true });
   }
 
   @Get('me')
   @Roles('TALENT')
   async getOwn(@CurrentUser() user: AuthUser): Promise<TalentPublicView> {
     const profile = await this.talent.getOwn(user.userId);
-    return toTalentPublicView(profile as TalentWithMedia);
+    return toTalentPublicView(profile as TalentWithMedia, { viewerIsOwner: true });
   }
 
   @Patch('me')
@@ -62,7 +62,7 @@ export class TalentController {
     @Body(new ZodValidationPipe(UpdateTalentProfileInputSchema)) body: UpdateTalentProfileInput,
   ): Promise<TalentPublicView> {
     const profile = await this.talent.updateOwn(user.userId, body);
-    return toTalentPublicView(profile as TalentWithMedia);
+    return toTalentPublicView(profile as TalentWithMedia, { viewerIsOwner: true });
   }
 
   @Patch('me/privacy')
@@ -72,7 +72,7 @@ export class TalentController {
     @Body(new ZodValidationPipe(UpdateTalentPrivacyInputSchema)) body: UpdateTalentPrivacyInput,
   ): Promise<TalentPublicView> {
     const profile = await this.talent.updatePrivacy(user.userId, body);
-    return toTalentPublicView(profile as TalentWithMedia);
+    return toTalentPublicView(profile as TalentWithMedia, { viewerIsOwner: true });
   }
 
   @Post('me/block')

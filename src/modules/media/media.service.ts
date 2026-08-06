@@ -12,12 +12,14 @@ import {
   MEDIA_MAX_VIDEO_BYTES,
   MEDIA_THUMB_KEY_SEGMENT,
   TAPE_KEY_SEGMENT,
+  isTypedShotType,
   type CreateUploadUrlInput,
   type CreateUploadUrlResponse,
   type MediaAssetView,
   type MediaKind,
   type RegisterMediaInput,
   type ReorderMediaInput,
+  type ShotType,
 } from '@shared';
 
 import { NotFoundError } from '../../common/errors/app-error';
@@ -94,7 +96,7 @@ export class MediaService {
       this.assertSize(input.kind, input.sizeBytes);
       // Tapes never become MediaAsset rows either (they live on the
       // TapeRequest), so — like thumbnails — they skip the gallery cap.
-      if (!isTape) await this.assertGalleryCapacity(talent, input.kind);
+      if (!isTape) await this.assertGalleryCapacity(talent, input.kind, input.shotType);
     }
 
     const ext = EXTENSIONS[input.contentType] ?? 'bin';
@@ -137,7 +139,7 @@ export class MediaService {
       this.assertSize(input.kind, input.sizeBytes);
     }
 
-    await this.assertGalleryCapacity(talent, input.kind);
+    await this.assertGalleryCapacity(talent, input.kind, input.shotType);
 
     // Poster thumbnails are uploaded under the talent's thumb/ segment;
     // the same prefix-ownership rule as the main key applies.
@@ -297,8 +299,23 @@ export class MediaService {
    * The gallery cap applies to IMAGE + VIDEO only — AUDIO voice samples
    * are bounded by the one-per-dialect supersede rule instead.
    */
-  private async assertGalleryCapacity(talentId: string, kind: MediaKind): Promise<void> {
+  private async assertGalleryCapacity(
+    talentId: string,
+    kind: MediaKind,
+    shotType?: ShotType,
+  ): Promise<void> {
     if (kind === 'AUDIO') return;
+    // Refreshing an occupied typed slot supersedes the asset already in it,
+    // so the active count is unchanged — a talent sitting at the cap must
+    // still be able to update their headshot instead of being told to
+    // delete an unrelated portfolio photo first (review finding).
+    if (
+      isTypedShotType(shotType) &&
+      kind === 'IMAGE' &&
+      (await this.repo.countActiveBySlot(talentId, shotType)) > 0
+    ) {
+      return;
+    }
     const count = await this.repo.countActiveGalleryByTalent(talentId);
     if (count >= MEDIA_MAX_GALLERY_ASSETS_PER_TALENT) {
       throw new MediaLimitReachedError(

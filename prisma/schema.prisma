@@ -686,6 +686,10 @@ model MediaAsset {
   @@index([talentId, isPrimary])
   @@index([talentId, kind, dialect])
   @@index([talentId, position])
+  // A partial unique index enforcing one active showreel per talent lives in
+  // migration 20260806090000_media_showreel_unique — Prisma's schema language
+  // cannot express `WHERE "isShowreel" AND "deletedAt" IS NULL`, so it is
+  // intentionally absent here and must not be "cleaned up" by a db pull.
 }
 
 // --- Messaging (Sprint 6) ------------------------------------------------

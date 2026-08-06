@@ -33,9 +33,26 @@ export function toExternalCreditView(credit: ExternalCredit): ExternalCreditView
   };
 }
 
+// Comp-card fields that are NOT safe to hand an unauthenticated caller.
+// Health data (bloodType, allergies) is special-category under Egypt's PDPL
+// 151/2020; scars + tattooLocation are body-identifying marks; fears,
+// maritalStatus and educationLevel are personal circumstances the casting
+// use case does not need in public. All of them stay fully readable and
+// editable by the owner (the hub sends `viewerIsOwner`), and nothing here
+// changes the view's SHAPE — the fields are emitted as null/[] so existing
+// clients keep parsing the same schema.
+const PRIVATE_ATTRIBUTE_NULLS = {
+  bloodType: null,
+  allergies: null,
+  scars: null,
+  tattooLocation: null,
+  maritalStatus: null,
+  educationLevel: null,
+} as const;
+
 export function toTalentPublicView(
   talent: TalentWithMedia,
-  opts: { verified?: boolean } = {},
+  opts: { verified?: boolean; viewerIsOwner?: boolean } = {},
 ): TalentPublicView {
   const hideAge = talent.hideAge || talent.isMinor;
   const age = hideAge ? null : ageFromDob(talent.dob);
@@ -144,19 +161,26 @@ export function toTalentPublicView(
     hairLength: talent.hairLength ?? null,
     eyeColor: talent.eyeColor ?? null,
     hasTattoo: talent.hasTattoo ?? null,
-    tattooLocation: talent.tattooLocation ?? null,
     eyewear: talent.eyewear ?? null,
     hasBraces: talent.hasBraces ?? null,
     isUnionMember: talent.isUnionMember ?? null,
     hasPassport: talent.hasPassport ?? null,
     travelReadiness: talent.travelReadiness ?? null,
-    fears: talent.fears,
     lookChanges: talent.lookChanges,
-    bloodType: talent.bloodType ?? null,
-    maritalStatus: talent.maritalStatus ?? null,
-    educationLevel: talent.educationLevel ?? null,
-    allergies: talent.allergies ?? null,
-    scars: talent.scars ?? null,
+    // Owner sees everything; everyone else gets the redacted shape.
+    ...(opts.viewerIsOwner
+      ? {
+          bloodType: talent.bloodType ?? null,
+          allergies: talent.allergies ?? null,
+          scars: talent.scars ?? null,
+          // Body location is only meaningful with the tattoo flag on —
+          // a retracted tattoo must not leave its location behind.
+          tattooLocation: talent.hasTattoo ? (talent.tattooLocation ?? null) : null,
+          maritalStatus: talent.maritalStatus ?? null,
+          educationLevel: talent.educationLevel ?? null,
+          fears: talent.fears,
+        }
+      : { ...PRIVATE_ATTRIBUTE_NULLS, fears: [] }),
   };
 }
 

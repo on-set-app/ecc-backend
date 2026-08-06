@@ -1,6 +1,6 @@
 import type { TalentProfile } from '@prisma/client';
 
-import { ForbiddenError, NotFoundError } from '../../common/errors/app-error';
+import { NotFoundError } from '../../common/errors/app-error';
 import {
   TalentExternalCreditLimitError,
   TalentProfileExistsError,
@@ -254,7 +254,12 @@ describe('TalentService', () => {
 
   it('public view hides age for minors', async () => {
     const repo = makeRepo();
-    repo.findById.mockResolvedValue(baseProfile({ isMinor: true }));
+    // Guardian consent on file — the profile is publicly readable and the
+    // age is still suppressed. (An UNCONSENTED minor is not readable at
+    // all; that is asserted separately below.)
+    repo.findById.mockResolvedValue(
+      baseProfile({ isMinor: true, guardianConsentStatus: 'APPROVED' }),
+    );
     const svc = new TalentService(
     repo as unknown as TalentRepository,
     makeProducerStub() as unknown as ProducerRepository,
@@ -275,14 +280,76 @@ describe('TalentService', () => {
     expect(view.city).toBeNull();
   });
 
-  it('forbids public view when profile is HIDDEN and viewer is not owner', async () => {
+  it('hides (404s) the public view when profile is HIDDEN and viewer is not owner', async () => {
     const repo = makeRepo();
     repo.findById.mockResolvedValue(baseProfile({ visibility: 'HIDDEN' }));
     const svc = new TalentService(
     repo as unknown as TalentRepository,
     makeProducerStub() as unknown as ProducerRepository,
   );
-    await expect(svc.getPublicView('t1', 'otherUser')).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(svc.getPublicView('t1', 'otherUser')).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('hides the public view from non-owners for every non-PUBLIC state', async () => {
+    // Parity with producer search (talent.repository search()): soft-deleted,
+    // APPLICATIONS_ONLY and unconsented-minor profiles are all unreadable to
+    // a non-owner. The share slug turns the id into a URL people paste into
+    // chats, so these two paths have to agree.
+    const cases = [
+      { deletedAt: new Date('2026-01-01T00:00:00Z') },
+      { visibility: 'APPLICATIONS_ONLY' as const },
+      { isMinor: true, guardianConsentStatus: null },
+      { isMinor: true, guardianConsentStatus: 'PENDING' as const },
+    ];
+    for (const overrides of cases) {
+      const repo = makeRepo();
+      repo.findById.mockResolvedValue(baseProfile(overrides));
+      repo.findBySlug.mockResolvedValue(baseProfile(overrides));
+      const svc = new TalentService(
+        repo as unknown as TalentRepository,
+        makeProducerStub() as unknown as ProducerRepository,
+      );
+      await expect(svc.getPublicView('t1', 'otherUser')).rejects.toBeInstanceOf(NotFoundError);
+      await expect(
+        svc.getPublicViewBySlug('some-slug', 'otherUser'),
+      ).rejects.toBeInstanceOf(NotFoundError);
+    }
+  });
+
+  it('redacts sensitive comp-card attributes from non-owners', async () => {
+    const sensitive = {
+      bloodType: 'O_POS' as const,
+      allergies: 'peanuts',
+      scars: 'left forearm',
+      hasTattoo: true,
+      tattooLocation: 'inner wrist',
+      maritalStatus: 'SINGLE' as const,
+      educationLevel: 'BACHELORS' as const,
+      fears: ['مرتفعات'],
+    };
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(baseProfile(sensitive));
+    const svc = new TalentService(
+      repo as unknown as TalentRepository,
+      makeProducerStub() as unknown as ProducerRepository,
+    );
+
+    const stranger = await svc.getPublicView('t1', 'otherUser');
+    expect(stranger.bloodType).toBeNull();
+    expect(stranger.allergies).toBeNull();
+    expect(stranger.scars).toBeNull();
+    expect(stranger.tattooLocation).toBeNull();
+    expect(stranger.maritalStatus).toBeNull();
+    expect(stranger.educationLevel).toBeNull();
+    expect(stranger.fears).toEqual([]);
+    // Casting-relevant attributes stay public.
+    expect(stranger.hasTattoo).toBe(true);
+
+    const owner = await svc.getPublicView('t1', 'u1');
+    expect(owner.bloodType).toBe('O_POS');
+    expect(owner.allergies).toBe('peanuts');
+    expect(owner.fears).toEqual(['مرتفعات']);
+    expect(owner.tattooLocation).toBe('inner wrist');
   });
 
   it('allows owner to view a HIDDEN profile', async () => {
@@ -487,16 +554,18 @@ describe('TalentService — Phase 4 comp-card', () => {
     expect(data.completeness).toBe(20);
   });
 
-  it('getPublicViewBySlug mirrors by-id branching (404 miss, 403 hidden, owner allowed)', async () => {
+  it('getPublicViewBySlug mirrors by-id branching (404 miss, 404 hidden, owner allowed)', async () => {
     const repo = makeRepo();
     repo.findBySlug.mockResolvedValue(null);
     const svc = makeSvc(repo);
     await expect(svc.getPublicViewBySlug('nope')).rejects.toBeInstanceOf(NotFoundError);
 
     repo.findBySlug.mockResolvedValue(baseProfile({ visibility: 'HIDDEN' }));
+    // 404, not 403: a distinguishable "hidden" status confirms the slug
+    // belongs to a real account to anyone holding a stale share link.
     await expect(
       svc.getPublicViewBySlug('layla-abc123', 'otherUser'),
-    ).rejects.toBeInstanceOf(ForbiddenError);
+    ).rejects.toBeInstanceOf(NotFoundError);
 
     const view = await svc.getPublicViewBySlug('layla-abc123', 'u1');
     expect(view.id).toBe('t1');

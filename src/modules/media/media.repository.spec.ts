@@ -18,6 +18,7 @@ function makePrisma() {
     count: jest.fn().mockResolvedValue(0),
     aggregate: jest.fn().mockResolvedValue({ _max: { position: null } }),
     findFirst: jest.fn().mockResolvedValue(null),
+    findMany: jest.fn().mockResolvedValue([]),
   };
   const prisma = {
     mediaAsset,
@@ -151,5 +152,38 @@ describe('MediaRepository.promoteOldestVideoToShowreel', () => {
     mediaAsset.findFirst.mockResolvedValue(null);
     await repo.promoteOldestVideoToShowreel('t1');
     expect(mediaAsset.update).not.toHaveBeenCalled();
+  });
+});
+
+describe('MediaRepository.createAndEnforcePrimary — cover photo across a slot replace', () => {
+  it('carries isPrimary to the replacement when the superseded slot held the cover', async () => {
+    const { repo, mediaAsset } = makeRepo();
+    // The outgoing HEADSHOT was the profile's cover photo.
+    mediaAsset.findMany.mockResolvedValue([{ isPrimary: true }]);
+
+    const created = (await repo.createAndEnforcePrimary('t1', {
+      kind: 'IMAGE',
+      url: 'https://media/new-headshot.jpg',
+      shotType: 'HEADSHOT',
+      isPrimary: false,
+    } as never)) as { isPrimary: boolean };
+
+    // Without this the talent's cover silently became null everywhere:
+    // primaryPhotoUrl on the public profile AND their tile in producer search.
+    expect(created.isPrimary).toBe(true);
+  });
+
+  it('leaves isPrimary false when the superseded slot was not the cover', async () => {
+    const { repo, mediaAsset } = makeRepo();
+    mediaAsset.findMany.mockResolvedValue([{ isPrimary: false }]);
+
+    const created = (await repo.createAndEnforcePrimary('t1', {
+      kind: 'IMAGE',
+      url: 'https://media/new-headshot.jpg',
+      shotType: 'HEADSHOT',
+      isPrimary: false,
+    } as never)) as { isPrimary: boolean };
+
+    expect(created.isPrimary).toBe(false);
   });
 });

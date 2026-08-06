@@ -26,17 +26,26 @@ ALTER TABLE "ProducerProfile" ADD COLUMN IF NOT EXISTS "ratingAvg" DOUBLE PRECIS
 ALTER TABLE "ProducerProfile" ADD COLUMN IF NOT EXISTS "ratingCount" INTEGER NOT NULL DEFAULT 0;
 
 -- Rating table: one-way (raterId) → two-way (booking + direction) -----------
--- Legacy one-way rows cannot be carried forward: the two-way model keys on
--- bookingId, and the old shape stored no booking reference to derive it
--- from. Only rows predating the Sprint 8 rework are affected, and on the
--- only database that ever held them the rework already ran — so in practice
--- this clears an empty table.
-DO $$ BEGIN
+-- Legacy one-way rows cannot be carried forward automatically: the two-way
+-- model keys on bookingId, and the old shape stored no booking reference to
+-- derive it from. An empty legacy table converts cleanly; a populated one
+-- ABORTS rather than destroying reviews silently. Every database we know of
+-- reached the new shape via `db push` long ago, so this is expected to be a
+-- no-op — but "expected" is not a guarantee the SQL can make, and the
+-- NOT NULL columns added below cannot be applied over legacy rows anyway.
+DO $$
+DECLARE
+  legacy_rows bigint;
+BEGIN
   IF EXISTS (
     SELECT 1 FROM information_schema.columns
-    WHERE table_name = 'Rating' AND column_name = 'raterId'
+    WHERE table_schema = 'public' AND table_name = 'Rating' AND column_name = 'raterId'
   ) THEN
-    DELETE FROM "Rating";
+    EXECUTE 'SELECT count(*) FROM "Rating"' INTO legacy_rows;
+    IF legacy_rows > 0 THEN
+      RAISE EXCEPTION
+        'Rating holds % legacy one-way row(s) that this migration cannot convert. Archive or migrate them to the two-way (bookingId, direction) shape, then re-run.', legacy_rows;
+    END IF;
     ALTER TABLE "Rating" DROP COLUMN "raterId";
   END IF;
 END $$;
@@ -85,13 +94,13 @@ END $$;
 -- A missing index raises undefined_table (42P01), not undefined_object, so
 -- these rename only when the old name is actually present.
 DO $$ BEGIN
-  IF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'Report_reporter_createdAt_idx') THEN
+  IF EXISTS (SELECT 1 FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relname = 'Report_reporter_createdAt_idx') THEN
     ALTER INDEX "Report_reporter_createdAt_idx" RENAME TO "Report_reporterId_createdAt_idx";
   END IF;
 END $$;
 
 DO $$ BEGIN
-  IF EXISTS (SELECT 1 FROM pg_class WHERE relname = 'Report_subject_status_idx') THEN
+  IF EXISTS (SELECT 1 FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relname = 'Report_subject_status_idx') THEN
     ALTER INDEX "Report_subject_status_idx" RENAME TO "Report_subjectType_subjectId_status_idx";
   END IF;
 END $$;

@@ -25,6 +25,25 @@ export const MEDIA_MAX_THUMB_BYTES = 1 * 1024 * 1024; // 1 MB
 // Uploaded under talent/{talentId}/tape/ and referenced from a
 // TapeRequest row — never becomes a MediaAsset, never counts toward the
 // gallery cap (same carve-out as THUMBNAIL).
+// Typed comp-card slots are one-per-slot: registering a new IMAGE with one
+// of these shotTypes supersedes (soft-deletes) the previous active asset of
+// the same slot, so a replacement is net-zero against the gallery cap.
+// OTHER (portfolio) stays unlimited within the cap.
+export const TYPED_SHOT_TYPES = [
+  'HEADSHOT',
+  'FULL_BODY',
+  'PROFILE',
+  'THREE_QUARTER',
+  'DIGITALS',
+] as const;
+export type TypedShotType = (typeof TYPED_SHOT_TYPES)[number];
+
+export function isTypedShotType(value: unknown): value is TypedShotType {
+  return (
+    typeof value === 'string' && (TYPED_SHOT_TYPES as readonly string[]).includes(value)
+  );
+}
+
 export const MediaUploadPurposeValues = ['ASSET', 'THUMBNAIL', 'TAPE'] as const;
 export type MediaUploadPurpose = (typeof MediaUploadPurposeValues)[number];
 
@@ -34,6 +53,11 @@ export const CreateUploadUrlInput = z
     contentType: z.string().trim().min(1).max(120),
     sizeBytes: z.number().int().positive().max(MEDIA_MAX_VIDEO_BYTES),
     purpose: z.enum(MediaUploadPurposeValues).default('ASSET'),
+    // Phase 4: the typed comp-card slot this upload is destined for, so the
+    // presign can apply the same gallery-cap exemption `register` does —
+    // replacing an occupied slot supersedes the old asset, so it is
+    // net-zero and must not be refused at the cap (review finding).
+    shotType: z.enum(ShotTypeValues).optional(),
   })
   .superRefine((data, ctx) => {
     if (data.purpose === 'TAPE') {
