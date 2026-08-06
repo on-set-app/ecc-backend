@@ -50,6 +50,26 @@ export interface ListForTalentFilter {
   readonly limit: number;
 }
 
+export type SlateTalentRow = Prisma.TalentProfileGetPayload<{
+  select: {
+    displayName: true;
+    dob: true;
+    city: true;
+    heightCm: true;
+    hideAge: true;
+    isMinor: true;
+    locationPrecision: true;
+    completeness: true;
+    guardianConsentStatus: true;
+  };
+}>;
+
+export interface ExpirableTapeRow {
+  readonly id: string;
+  readonly videoKey: string | null;
+  readonly thumbKey: string | null;
+}
+
 @Injectable()
 export class TapeRequestRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -130,10 +150,77 @@ export class TapeRequestRepository {
     instructions: string;
     sides: string | null;
     dueAt: Date | null;
+    tapeLimitSec: number | null;
   }): Promise<TapeRequestWithEmbeds> {
     return this.prisma.tapeRequest.create({
       data,
       include: TAPE_REQUEST_EMBEDS,
+    });
+  }
+
+  /**
+   * Talent fields the auto-slate needs. Deliberately its own read rather
+   * than a widening of TAPE_REQUEST_EMBEDS: the slate is built once, at
+   * submit, and every list path would otherwise pay for these columns.
+   */
+  findTalentForSlate(talentId: string): Promise<SlateTalentRow | null> {
+    return this.prisma.talentProfile.findUnique({
+      where: { id: talentId },
+      select: {
+        displayName: true,
+        dob: true,
+        city: true,
+        heightCm: true,
+        hideAge: true,
+        isMinor: true,
+        locationPrecision: true,
+        completeness: true,
+        guardianConsentStatus: true,
+      },
+    });
+  }
+
+  /**
+   * Completed bookings — the platform-vouched credit count on the slate.
+   * NOT ExternalCredit rows: those are self-declared and ship with a "not
+   * verified by ON-SET" disclaimer, so counting them on a slate would
+   * launder them into something the platform appears to stand behind.
+   */
+  countCompletedBookings(talentId: string): Promise<number> {
+    return this.prisma.booking.count({
+      where: { talentId, status: 'COMPLETED' },
+    });
+  }
+
+  /**
+   * Retention sweep candidates: submitted before the cutoff and not yet
+   * expired. Bounded per run so one sweep cannot hold a connection open
+   * over an unbounded backlog.
+   */
+  listExpirable(cutoff: Date, limit: number): Promise<ExpirableTapeRow[]> {
+    return this.prisma.tapeRequest.findMany({
+      where: {
+        status: 'SUBMITTED',
+        submittedAt: { lt: cutoff },
+        expiredAt: null,
+      },
+      take: limit,
+      orderBy: { submittedAt: 'asc' },
+      select: { id: true, videoKey: true, thumbKey: true },
+    });
+  }
+
+  /** Media is gone; the request row survives so history stays readable. */
+  markExpired(id: string, now: Date): Promise<TapeRequest> {
+    return this.prisma.tapeRequest.update({
+      where: { id },
+      data: {
+        expiredAt: now,
+        videoKey: null,
+        thumbKey: null,
+        videoUrl: null,
+        thumbUrl: null,
+      },
     });
   }
 

@@ -36,6 +36,7 @@ import { TapeService } from './tape.service';
 //   POST /v1/tape-requests/:id/submit       (TALENT)   attach uploaded tape
 //   POST /v1/tape-requests/:id/decline      (TALENT)   opt out (optional reason)
 //   POST /v1/tape-requests/:id/cancel       (PRODUCER) withdraw the request
+//   POST /v1/tape-requests/:id/watched      (PRODUCER) first-playback receipt
 // =============================================================================
 @RoleScope('AUTH')
 @Controller({ version: '1' })
@@ -102,5 +103,19 @@ export class TapeController {
     @Param('id') id: string,
   ): Promise<TapeRequestView> {
     return this.tapes.cancel(user.userId, id);
+  }
+
+  /**
+   * ON-SET Phase 5: first-playback receipt. Idempotent and write-once, so
+   * the client may fire it on every play without guarding.
+   */
+  @Post('tape-requests/:id/watched')
+  @Roles('PRODUCER')
+  @HttpCode(204)
+  watched(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+  ): Promise<void> {
+    return this.tapes.markWatched(user.userId, id);
   }
 }

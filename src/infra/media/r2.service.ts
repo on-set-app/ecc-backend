@@ -1,5 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { PutObjectCommand, DeleteObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+  PutObjectCommand,
+  DeleteObjectCommand,
+  GetObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -88,6 +93,33 @@ export class R2Service {
       expiresAt,
       headers: { 'Content-Type': params.contentType },
     };
+  }
+
+  /**
+   * Short-lived read URL for a private object (ON-SET Phase 5 self-tapes).
+   *
+   * Unlike `publicUrlFor`, the result EXPIRES. Callers must mint one per
+   * response and must never persist it — a stored signed URL decays into
+   * exactly the durable-public-link problem this replaced.
+   *
+   * In dev-stub mode there is no signing authority, so this returns the
+   * same stub URL the local MediaDevStubController serves. Local dev keeps
+   * working; the access-control guarantee only exists against real R2.
+   */
+  async createPresignedGet(params: {
+    key: string;
+    ttlSeconds: number;
+  }): Promise<string> {
+    if (this.devStub) {
+      return this.publicUrlFor(params.key);
+    }
+    const command = new GetObjectCommand({
+      Bucket: this.config.media.bucket,
+      Key: params.key,
+    });
+    return getSignedUrl(this.client!, command, {
+      expiresIn: params.ttlSeconds,
+    });
   }
 
   async deleteObject(key: string): Promise<void> {

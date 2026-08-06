@@ -1112,6 +1112,15 @@ model TapeRequest {
   // ON-SET Phase 2: set on first producer playback of the submitted tape
   // — drives the "watched" receipt on the talent's Sent tab (Phase 5).
   watchedAt     DateTime?
+  // ON-SET Phase 5: object-storage KEYS are the source of truth. Streaming
+  // URLs are signed per read (TAPE_STREAM_TTL_SECONDS) and never persisted —
+  // a stored durable URL is an unauthenticated permanent copy of someone's
+  // audition, which is exactly what Phase 5 removed.
+  videoKey      String?
+  thumbKey      String?
+  // Legacy Sprint 11 durable public URLs. Read-only fallback for rows the
+  // key backfill could not parse; new writes leave these NULL. Remove once
+  // the fallback counter stays at zero.
   videoUrl      String?
   thumbUrl      String?
   durationMs    Int?
@@ -1120,8 +1129,13 @@ model TapeRequest {
   submittedAt   DateTime?
   declinedAt    DateTime?
   cancelledAt   DateTime?
+  // ON-SET Phase 5: set by the retention sweep once the media is deleted.
+  // The request row survives expiry — only the bytes go.
+  expiredAt     DateTime?
 
   @@index([applicationId, status])
+  // Retention sweep: submitted, not yet expired, older than the cutoff.
+  @@index([status, submittedAt, expiredAt])
   @@index([talentId, status, createdAt])
   @@index([producerId, createdAt])
 }

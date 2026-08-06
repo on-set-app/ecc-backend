@@ -1,6 +1,6 @@
 import type { EventEmitter2 } from '@nestjs/event-emitter';
 
-import { Events } from '@shared';
+import { Events, TAPE_LIMIT_SEC_DEFAULT } from '@shared';
 
 import { ForbiddenError, NotFoundError } from '../../common/errors/app-error';
 import {
@@ -27,6 +27,21 @@ import { TapeService } from './tape.service';
 
 const PRODUCER = { id: 'p1', userId: 'u-prod', companyName: 'Mizan Studios' };
 const TALENT = { id: 't1', userId: 'u-talent', displayName: 'Sara Test' };
+
+// Talent columns the auto-slate reads. Adult, city-precision, fully
+// complete — the "everything fills that can fill" baseline, so tests that
+// care about a redaction override exactly one field.
+const SLATE_TALENT = {
+  displayName: 'Sara Test',
+  dob: new Date('1995-03-01T00:00:00.000Z'),
+  city: 'Cairo',
+  heightCm: 170,
+  hideAge: false,
+  isMinor: false,
+  locationPrecision: 'CITY',
+  completeness: 90,
+  guardianConsentStatus: null,
+};
 
 const APPLICATION = {
   id: 'app1',
@@ -58,6 +73,9 @@ function makeTapeRow(
     sides: null,
     dueAt: null,
     status: 'REQUESTED',
+    tapeLimitSec: null,
+    videoKey: null,
+    thumbKey: null,
     videoUrl: null,
     thumbUrl: null,
     durationMs: null,
@@ -66,6 +84,9 @@ function makeTapeRow(
     submittedAt: null,
     declinedAt: null,
     cancelledAt: null,
+    expiredAt: null,
+    slateSnapshot: null,
+    watchedAt: null,
     application: {
       role: {
         id: 'r1',
@@ -113,11 +134,19 @@ function makeService(overrides: {
     ),
     listRequestedForTalent: jest.fn().mockResolvedValue([]),
     listByApplication: jest.fn().mockResolvedValue([makeTapeRow()]),
+    findTalentForSlate: jest.fn().mockResolvedValue(SLATE_TALENT),
+    countCompletedBookings: jest.fn().mockResolvedValue(3),
+    listExpirable: jest.fn().mockResolvedValue([]),
+    markExpired: jest.fn().mockResolvedValue(undefined),
   };
   const producers = { findByUserId: jest.fn().mockResolvedValue(PRODUCER) };
   const talents = { findByUserId: jest.fn().mockResolvedValue(TALENT) };
   const r2 = {
     publicUrlFor: jest.fn((key: string) => `https://cdn.test/${key}`),
+    createPresignedGet: jest.fn(({ key }: { key: string }) =>
+      Promise.resolve(`https://cdn.test/${key}?sig=abc`),
+    ),
+    deleteObject: jest.fn().mockResolvedValue(undefined),
   };
   const events = { emit: jest.fn() };
   const service = new TapeService(
@@ -211,15 +240,19 @@ describe('TapeService.submit', () => {
     durationMs: 45_000,
   };
 
-  it('persists public URLs + duration and notifies the producer', async () => {
+  it('persists object KEYS (never durable URLs) and notifies the producer', async () => {
     const { service, repo, events } = makeService();
     const view = await service.submit('u-talent', 'tr1', SUBMIT_INPUT);
     expect(repo.update).toHaveBeenCalledWith(
       'tr1',
       expect.objectContaining({
         status: 'SUBMITTED',
-        videoUrl: 'https://cdn.test/talent/t1/tape/01ABC.mp4',
-        thumbUrl: 'https://cdn.test/talent/t1/thumb/01DEF.jpg',
+        videoKey: 'talent/t1/tape/01ABC.mp4',
+        thumbKey: 'talent/t1/thumb/01DEF.jpg',
+        // Phase 5: a stored durable URL is a permanent unauthenticated
+        // copy of someone's audition. Submitting must actively clear it.
+        videoUrl: null,
+        thumbUrl: null,
         durationMs: 45_000,
         submittedAt: expect.any(Date),
       }),
@@ -229,6 +262,53 @@ describe('TapeService.submit', () => {
       Events.TapeRequestSubmitted,
       expect.objectContaining({ recipientUserId: 'u-prod' }),
     );
+  });
+
+  it('freezes a slate at submit time', async () => {
+    const { service, repo } = makeService();
+    await service.submit('u-talent', 'tr1', SUBMIT_INPUT);
+    const [, data] = repo.update.mock.calls[0] as [string, Record<string, unknown>];
+    expect(data.slateSnapshot).toEqual(
+      expect.objectContaining({
+        name: 'Sara Test',
+        heightCm: 170,
+        city: 'Cairo',
+        creditsCount: 3,
+      }),
+    );
+  });
+
+  it('hides a minor age and a governorate-precision city on the slate', async () => {
+    const { service, repo } = makeService();
+    repo.findTalentForSlate.mockResolvedValueOnce({
+      ...SLATE_TALENT,
+      isMinor: true,
+      guardianConsentStatus: 'APPROVED',
+      locationPrecision: 'GOVERNORATE',
+    });
+    await service.submit('u-talent', 'tr1', SUBMIT_INPUT);
+    const [, data] = repo.update.mock.calls[0] as [string, Record<string, unknown>];
+    expect(data.slateSnapshot).toEqual(
+      expect.objectContaining({ age: null, city: null }),
+    );
+  });
+
+  it('never fills the Phase 6 government-ID slot', async () => {
+    const { service, repo } = makeService();
+    await service.submit('u-talent', 'tr1', SUBMIT_INPUT);
+    const [, data] = repo.update.mock.calls[0] as [string, Record<string, unknown>];
+    // Phone + completeness + guardian = 3. Slot 4 is unreachable until
+    // talent ID verification ships; a 4 here means someone widened the
+    // ladder without the verification behind it.
+    expect((data.slateSnapshot as { verifiedCount: number }).verifiedCount).toBe(3);
+  });
+
+  it('returns a SIGNED url to the owning talent, not a durable one', async () => {
+    const { service, r2 } = makeService();
+    const view = await service.submit('u-talent', 'tr1', SUBMIT_INPUT);
+    expect(r2.createPresignedGet).toHaveBeenCalled();
+    expect(view.videoUrl).toContain('sig=');
+    expect(r2.publicUrlFor).not.toHaveBeenCalled();
   });
 
   it("rejects a tape key outside the talent's tape/ prefix", async () => {
@@ -401,5 +481,158 @@ describe('TapeService.listMine', () => {
     expect(result.items).toHaveLength(1);
     expect(result.items[0].id).toBe('tr2');
     expect(result.nextCursor).not.toBeNull();
+  });
+});
+
+// =============================================================================
+// ON-SET Phase 5 — tape privacy.
+//
+// These tests exist to FAIL if the privacy rules are quietly removed. Each
+// one pins a rule that has no other enforcement: the type system is happy
+// either way, and the feature still "works" from the outside if any of them
+// regresses. That is exactly why they are here.
+// =============================================================================
+
+describe('TapeService — Phase 5 streaming privacy', () => {
+  const SUBMITTED_ROW = () =>
+    makeTapeRow({
+      status: 'SUBMITTED',
+      submittedAt: new Date('2026-02-01T10:00:00Z'),
+      videoKey: 'talent/t1/tape/01ABC.mp4',
+      thumbKey: 'talent/t1/thumb/01DEF.jpg',
+    });
+
+  it('signs urls for a participant on the application-scoped list', async () => {
+    const { service, repo, r2 } = makeService();
+    repo.listByApplication.mockResolvedValueOnce([SUBMITTED_ROW()]);
+    const [view] = await service.listForApplication('u-prod', 'app1');
+    expect(view.videoUrl).toContain('sig=');
+    expect(r2.createPresignedGet).toHaveBeenCalledWith(
+      expect.objectContaining({ key: 'talent/t1/tape/01ABC.mp4' }),
+    );
+  });
+
+  it('404s a non-participant instead of leaking that the application exists', async () => {
+    const { service, repo } = makeService();
+    repo.findApplicationParticipants.mockResolvedValueOnce({
+      id: 'app1',
+      talent: { userId: 'someone-else' },
+      role: { project: { producer: { userId: 'another-producer' } } },
+    });
+    await expect(
+      service.listForApplication('u-prod', 'app1'),
+    ).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('falls back to the legacy durable url only when no key exists', async () => {
+    const { service, repo, r2 } = makeService();
+    repo.listByApplication.mockResolvedValueOnce([
+      makeTapeRow({
+        status: 'SUBMITTED',
+        submittedAt: new Date('2026-02-01T10:00:00Z'),
+        videoKey: null,
+        videoUrl: 'https://cdn.test/talent/t1/tape/legacy.mp4',
+      }),
+    ]);
+    const [view] = await service.listForApplication('u-prod', 'app1');
+    expect(view.videoUrl).toBe('https://cdn.test/talent/t1/tape/legacy.mp4');
+    expect(r2.createPresignedGet).not.toHaveBeenCalled();
+  });
+
+  it('reports a forward-looking expiry, not the past-tense expiredAt', async () => {
+    const { service, repo } = makeService();
+    repo.listByApplication.mockResolvedValueOnce([SUBMITTED_ROW()]);
+    const [view] = await service.listForApplication('u-prod', 'app1');
+    // submittedAt 2026-02-01 + 30d retention.
+    expect(view.expiresAt).toBe('2026-03-03T10:00:00.000Z');
+  });
+
+  it('resolves tapeLimitSec to the default rather than emitting null', async () => {
+    const { service, repo } = makeService();
+    repo.listByApplication.mockResolvedValueOnce([makeTapeRow()]);
+    const [view] = await service.listForApplication('u-prod', 'app1');
+    expect(view.tapeLimitSec).toBe(TAPE_LIMIT_SEC_DEFAULT);
+  });
+
+  it('stores a producer-chosen tapeLimitSec', async () => {
+    const { service, repo } = makeService();
+    await service.create('u-prod', 'app1', { ...CREATE_INPUT, tapeLimitSec: 30 });
+    expect(repo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ tapeLimitSec: 30 }),
+    );
+  });
+});
+
+describe('TapeService.markWatched', () => {
+  const WATCHABLE = () =>
+    makeTapeRow({ status: 'SUBMITTED', submittedAt: new Date(), watchedAt: null });
+
+  it('stamps watchedAt on first playback', async () => {
+    const { service, repo } = makeService();
+    repo.findById.mockResolvedValueOnce(WATCHABLE());
+    await service.markWatched('u-prod', 'tr1');
+    expect(repo.update).toHaveBeenCalledWith(
+      'tr1',
+      expect.objectContaining({ watchedAt: expect.any(Date) }),
+    );
+  });
+
+  it('is idempotent — a rewatch must not move the timestamp', async () => {
+    const { service, repo } = makeService();
+    repo.findById.mockResolvedValueOnce(
+      makeTapeRow({
+        status: 'SUBMITTED',
+        watchedAt: new Date('2026-02-02T10:00:00Z'),
+      }),
+    );
+    await service.markWatched('u-prod', 'tr1');
+    expect(repo.update).not.toHaveBeenCalled();
+  });
+
+  it('404s a producer who does not own the request', async () => {
+    const { service, repo } = makeService();
+    repo.findById.mockResolvedValueOnce(
+      makeTapeRow({ producerId: 'p-other', status: 'SUBMITTED' }),
+    );
+    await expect(service.markWatched('u-prod', 'tr1')).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+  });
+});
+
+describe('TapeService.sweepExpiredTapes', () => {
+  it('deletes both objects and marks the row expired', async () => {
+    const { service, repo, r2 } = makeService();
+    repo.listExpirable.mockResolvedValueOnce([
+      { id: 'tr1', videoKey: 'talent/t1/tape/a.mp4', thumbKey: 'talent/t1/thumb/a.jpg' },
+    ]);
+    const result = await service.sweepExpiredTapes(200);
+    expect(r2.deleteObject).toHaveBeenCalledWith('talent/t1/tape/a.mp4');
+    expect(r2.deleteObject).toHaveBeenCalledWith('talent/t1/thumb/a.jpg');
+    expect(repo.markExpired).toHaveBeenCalledWith('tr1', expect.any(Date));
+    expect(result).toEqual({ expired: 1, deleteFailures: 0 });
+  });
+
+  it('keeps sweeping when one object refuses to delete', async () => {
+    const { service, repo, r2 } = makeService();
+    repo.listExpirable.mockResolvedValueOnce([
+      { id: 'tr1', videoKey: 'gone.mp4', thumbKey: null },
+      { id: 'tr2', videoKey: 'fine.mp4', thumbKey: null },
+    ]);
+    r2.deleteObject.mockRejectedValueOnce(new Error('NoSuchKey'));
+    const result = await service.sweepExpiredTapes(200);
+    // One stubborn object must not strand every later row forever.
+    expect(result.expired).toBe(2);
+    expect(result.deleteFailures).toBe(1);
+    expect(repo.markExpired).toHaveBeenCalledTimes(2);
+  });
+
+  it('asks only for rows past the retention cutoff', async () => {
+    const { service, repo } = makeService();
+    await service.sweepExpiredTapes(200, new Date('2026-03-31T00:00:00Z'));
+    expect(repo.listExpirable).toHaveBeenCalledWith(
+      new Date('2026-03-01T00:00:00Z'),
+      200,
+    );
   });
 });

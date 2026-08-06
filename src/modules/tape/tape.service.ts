@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 
 import type {
@@ -10,7 +10,13 @@ import type {
   TapeRequestListResult,
   TapeRequestView,
 } from '@shared';
-import { Events, MEDIA_THUMB_KEY_SEGMENT, TAPE_KEY_SEGMENT } from '@shared';
+import {
+  Events,
+  MEDIA_THUMB_KEY_SEGMENT,
+  TAPE_KEY_SEGMENT,
+  TAPE_RETENTION_DAYS,
+  TAPE_STREAM_TTL_SECONDS,
+} from '@shared';
 
 import { ForbiddenError, NotFoundError } from '../../common/errors/app-error';
 import {
@@ -25,7 +31,12 @@ import { sanitizeMessageBody } from '../messaging/anti-leakage';
 import { ProducerRepository } from '../producer/producer.repository';
 import { TalentRepository } from '../talent/talent.repository';
 
-import { toTapeRequestView } from './tape.mapper';
+import { buildSlateSnapshot } from './helpers/slate';
+import {
+  NO_TAPE_STREAM,
+  toTapeRequestView,
+  type TapeStreamUrls,
+} from './tape.mapper';
 import {
   TapeRequestRepository,
   type TapeRequestWithEmbeds,
@@ -55,8 +66,17 @@ const TAPEABLE_APPLICATION_STATUSES: readonly string[] = [
   'SHORTLISTED',
 ];
 
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+// Rows per retention run. Bounded so one sweep cannot hold a connection
+// open over an unbounded backlog; the next run picks up the remainder.
+export const TAPE_RETENTION_BATCH_LIMIT = 200;
+export const TAPE_RETENTION_CRON = '0 4 * * *';
+
 @Injectable()
 export class TapeService {
+  private readonly logger = new Logger(TapeService.name);
+
   constructor(
     private readonly repo: TapeRequestRepository,
     private readonly producers: ProducerRepository,
@@ -64,6 +84,71 @@ export class TapeService {
     private readonly r2: R2Service,
     private readonly events: EventEmitter2,
   ) {}
+
+  // ---------------------------------------------------------------------
+  // Streaming URLs (ON-SET Phase 5).
+  //
+  // Tapes are private. A streaming URL is minted per response, expires
+  // after TAPE_STREAM_TTL_SECONDS, and is handed ONLY to the two parties
+  // to the request: the talent who taped and the producer who asked.
+  //
+  // Every call site must pass `canStream` explicitly. That is deliberate
+  // friction — a new read path should have to state its entitlement rather
+  // than inherit streaming access by forgetting a parameter.
+  // ---------------------------------------------------------------------
+  private async resolveStreamUrls(
+    request: Pick<
+      TapeRequestWithEmbeds,
+      'videoKey' | 'thumbKey' | 'videoUrl' | 'thumbUrl' | 'id'
+    >,
+    canStream: boolean,
+  ): Promise<TapeStreamUrls> {
+    if (!canStream) return NO_TAPE_STREAM;
+    const [videoUrl, thumbUrl] = await Promise.all([
+      this.signOrFallback(request.videoKey, request.videoUrl, request.id),
+      this.signOrFallback(request.thumbKey, request.thumbUrl, request.id),
+    ]);
+    return { videoUrl, thumbUrl };
+  }
+
+  /**
+   * Sign the key when we have one. Rows whose key the Phase 5 backfill
+   * could not parse still carry a legacy Sprint 11 durable public URL —
+   * serving it beats serving nothing, but it is logged so the tail is
+   * visible and the fallback can eventually be deleted.
+   */
+  private async signOrFallback(
+    key: string | null,
+    legacyUrl: string | null,
+    requestId: string,
+  ): Promise<string | null> {
+    if (key) {
+      return this.r2.createPresignedGet({
+        key,
+        ttlSeconds: TAPE_STREAM_TTL_SECONDS,
+      });
+    }
+    if (legacyUrl) {
+      this.logger.warn(
+        `Tape ${requestId} has no object key; serving legacy durable URL. ` +
+          `This row predates the Phase 5 key backfill.`,
+      );
+      return legacyUrl;
+    }
+    return null;
+  }
+
+  /** Batch-resolve a page. Signing is a local HMAC, so this is cheap. */
+  private mapWithStreams(
+    rows: TapeRequestWithEmbeds[],
+    canStream: boolean,
+  ): Promise<TapeRequestView[]> {
+    return Promise.all(
+      rows.map(async (row) =>
+        toTapeRequestView(row, await this.resolveStreamUrls(row, canStream)),
+      ),
+    );
+  }
 
   async create(
     userId: string,
@@ -97,6 +182,8 @@ export class TapeService {
       instructions: input.instructions,
       sides: input.sides ?? null,
       dueAt: input.dueAt ? new Date(input.dueAt) : null,
+      // NULL means "service default"; the view resolves it on the way out.
+      tapeLimitSec: input.tapeLimitSec ?? null,
     });
 
     this.events.emit(
@@ -104,7 +191,8 @@ export class TapeService {
       this.eventPayload(created, application.talent.userId),
     );
 
-    return toTapeRequestView(created);
+    // Nothing has been taped yet — there is no media to stream.
+    return toTapeRequestView(created, NO_TAPE_STREAM);
   }
 
   async listMine(
@@ -120,8 +208,10 @@ export class TapeService {
       limit: query.limit,
     });
     const hasMore = rows.length > query.limit;
-    const items = (hasMore ? rows.slice(0, query.limit) : rows).map(
-      toTapeRequestView,
+    // Every row belongs to the calling talent — they may stream their own.
+    const items = await this.mapWithStreams(
+      hasMore ? rows.slice(0, query.limit) : rows,
+      true,
     );
     const nextCursor =
       hasMore && items.length > 0
@@ -143,7 +233,9 @@ export class TapeService {
         application.role.project.producer.userId === userId);
     if (!isParticipant) throw new NotFoundError('Application not found');
     const rows = await this.repo.listByApplication(applicationId);
-    return rows.map(toTapeRequestView);
+    // Participation was just proven above: this caller is either the talent
+    // who taped or the producer who asked, and no one else reaches here.
+    return this.mapWithStreams(rows, true);
   }
 
   async submit(
@@ -175,12 +267,29 @@ export class TapeService {
       );
     }
 
+    // Freeze the slate as of RIGHT NOW. It is a record of who this talent
+    // was on the day they taped — later profile edits must not rewrite a
+    // card a producer has already watched.
+    const now = new Date();
+    const [slateTalent, creditsCount] = await Promise.all([
+      this.repo.findTalentForSlate(talentId),
+      this.repo.countCompletedBookings(talentId),
+    ]);
+
     const updated = await this.repo.update(tapeRequestId, {
       status: 'SUBMITTED',
-      submittedAt: new Date(),
-      videoUrl: this.r2.publicUrlFor(input.tapeKey),
-      thumbUrl: input.thumbKey ? this.r2.publicUrlFor(input.thumbKey) : null,
+      submittedAt: now,
+      // Keys, not URLs. The read path signs these per response; a stored
+      // durable URL would be a permanent unauthenticated copy of someone's
+      // audition, which is exactly what Phase 5 removed.
+      videoKey: input.tapeKey,
+      thumbKey: input.thumbKey ?? null,
+      videoUrl: null,
+      thumbUrl: null,
       durationMs: input.durationMs ?? null,
+      slateSnapshot: slateTalent
+        ? buildSlateSnapshot(slateTalent, creditsCount, now)
+        : undefined,
     });
 
     this.events.emit(
@@ -188,7 +297,32 @@ export class TapeService {
       this.eventPayload(updated, updated.producer.userId),
     );
 
-    return toTapeRequestView(updated);
+    // The submitting talent owns this tape.
+    return toTapeRequestView(
+      updated,
+      await this.resolveStreamUrls(updated, true),
+    );
+  }
+
+  /**
+   * First producer playback. Write-once: a rewatch must not move the
+   * timestamp, because the talent's Sent tab reads it as "when they saw
+   * it", not "when they last saw it".
+   *
+   * 404 (not 403) for anyone who is not the owning producer, so tape ids
+   * do not leak by probing.
+   */
+  async markWatched(userId: string, tapeRequestId: string): Promise<void> {
+    const producer = await this.producers.findByUserId(userId);
+    if (!producer) throw new ForbiddenError('Producer profile required');
+    const request = await this.repo.findById(tapeRequestId);
+    if (!request || request.producerId !== producer.id) {
+      throw new NotFoundError('Tape request not found');
+    }
+    // Idempotent, and never on an unsubmitted request.
+    if (request.status !== 'SUBMITTED' || request.watchedAt !== null) return;
+
+    await this.repo.update(tapeRequestId, { watchedAt: new Date() });
   }
 
   async decline(
@@ -214,7 +348,8 @@ export class TapeService {
       this.eventPayload(updated, updated.producer.userId, sanitized?.body),
     );
 
-    return toTapeRequestView(updated);
+    // Terminal without media — a declined or cancelled request has no tape.
+    return toTapeRequestView(updated, NO_TAPE_STREAM);
   }
 
   async cancel(userId: string, tapeRequestId: string): Promise<TapeRequestView> {
@@ -236,7 +371,60 @@ export class TapeService {
       this.eventPayload(updated, updated.talent.userId),
     );
 
-    return toTapeRequestView(updated);
+    // Terminal without media — a declined or cancelled request has no tape.
+    return toTapeRequestView(updated, NO_TAPE_STREAM);
+  }
+
+  /**
+   * Retention sweep (ON-SET Phase 5). Deletes the media of tapes submitted
+   * more than TAPE_RETENTION_DAYS ago and stamps `expiredAt`. The request
+   * row survives — history stays readable, only the bytes go.
+   *
+   * Per-row isolation is the whole point: one object that refuses to delete
+   * (already gone, transient R2 error) must not stall the sweep or leave
+   * every later row un-expired forever. We stamp `expiredAt` even when the
+   * delete failed, because the alternative is retrying the same bad row
+   * every night while newer tapes pile up behind it — and the row is
+   * already unreadable to clients once the keys are nulled.
+   */
+  async sweepExpiredTapes(
+    batchLimit: number,
+    now: Date = new Date(),
+  ): Promise<{ expired: number; deleteFailures: number }> {
+    const cutoff = new Date(
+      now.getTime() - TAPE_RETENTION_DAYS * MS_PER_DAY,
+    );
+    const rows = await this.repo.listExpirable(cutoff, batchLimit);
+
+    let expired = 0;
+    let deleteFailures = 0;
+
+    for (const row of rows) {
+      for (const key of [row.videoKey, row.thumbKey]) {
+        if (!key) continue;
+        try {
+          await this.r2.deleteObject(key);
+        } catch (err) {
+          deleteFailures += 1;
+          this.logger.warn(
+            `Retention: failed to delete ${key} for tape ${row.id}: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          );
+        }
+      }
+      try {
+        await this.repo.markExpired(row.id, now);
+        expired += 1;
+      } catch (err) {
+        this.logger.error(
+          `Retention: failed to mark tape ${row.id} expired`,
+          err as Error,
+        );
+      }
+    }
+
+    return { expired, deleteFailures };
   }
 
   /** 404 (not 403) on non-owners so tape-request ids don't leak. */
