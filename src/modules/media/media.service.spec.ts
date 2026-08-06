@@ -8,6 +8,7 @@ import {
   MediaNotOwnedError,
   MediaOrderInvalidError,
   MediaPrimaryInvalidKindError,
+  MediaShowreelInvalidKindError,
   MediaTooLargeError,
   MediaUploadMismatchError,
 } from '../../common/errors/domain-errors';
@@ -27,6 +28,8 @@ function makeRepo() {
     createAndEnforcePrimary: jest.fn(),
     reorder: jest.fn().mockResolvedValue(undefined),
     setPrimary: jest.fn().mockResolvedValue(undefined),
+    setShowreel: jest.fn().mockResolvedValue(undefined),
+    promoteOldestVideoToShowreel: jest.fn().mockResolvedValue(undefined),
     softDelete: jest.fn(),
   };
 }
@@ -394,6 +397,37 @@ describe('MediaService', () => {
     });
   });
 
+  describe('setShowreel', () => {
+    it('promotes an owned VIDEO and recomputes completeness', async () => {
+      const { svc, repo, talentService } = make();
+      repo.findById.mockResolvedValue(asset({ kind: 'VIDEO', isPrimary: false }));
+      await svc.setShowreel('u1', 'm1');
+      expect(repo.setShowreel).toHaveBeenCalledWith('t1', 'm1');
+      expect(talentService.recomputeCompletenessForTalent).toHaveBeenCalledWith('t1');
+    });
+
+    it('rejects non-VIDEO assets', async () => {
+      const { svc, repo } = make();
+      repo.findById.mockResolvedValue(asset({ kind: 'IMAGE', isPrimary: false }));
+      await expect(svc.setShowreel('u1', 'm1')).rejects.toBeInstanceOf(
+        MediaShowreelInvalidKindError,
+      );
+      expect(repo.setShowreel).not.toHaveBeenCalled();
+    });
+
+    it("rejects another talent's asset", async () => {
+      const { svc, repo } = make();
+      repo.findById.mockResolvedValue(asset({ kind: 'VIDEO', talentId: 'other' }));
+      await expect(svc.setShowreel('u1', 'm1')).rejects.toBeInstanceOf(MediaNotOwnedError);
+    });
+
+    it('404s on missing or soft-deleted assets', async () => {
+      const { svc, repo } = make();
+      repo.findById.mockResolvedValue(asset({ kind: 'VIDEO', deletedAt: new Date() }));
+      await expect(svc.setShowreel('u1', 'm1')).rejects.toBeInstanceOf(NotFoundError);
+    });
+  });
+
   describe('remove', () => {
     it('soft-deletes an owned asset', async () => {
       const { svc, repo, r2 } = make();
@@ -414,6 +448,24 @@ describe('MediaService', () => {
       const { svc, repo } = make();
       repo.findById.mockResolvedValue(asset({ deletedAt: new Date() }));
       await expect(svc.remove('u1', 'm1')).rejects.toBeInstanceOf(NotFoundError);
+    });
+
+    it('promotes the oldest remaining VIDEO when the deleted asset was the showreel', async () => {
+      const { svc, repo } = make();
+      repo.findById.mockResolvedValue(
+        asset({ kind: 'VIDEO', isShowreel: true, isPrimary: false }),
+      );
+      repo.softDelete.mockResolvedValue(asset({ deletedAt: new Date() }));
+      await svc.remove('u1', 'm1');
+      expect(repo.promoteOldestVideoToShowreel).toHaveBeenCalledWith('t1');
+    });
+
+    it('does not touch the showreel flag when deleting a non-showreel asset', async () => {
+      const { svc, repo } = make();
+      repo.findById.mockResolvedValue(asset());
+      repo.softDelete.mockResolvedValue(asset({ deletedAt: new Date() }));
+      await svc.remove('u1', 'm1');
+      expect(repo.promoteOldestVideoToShowreel).not.toHaveBeenCalled();
     });
 
     it('also deletes the poster thumbnail object when present', async () => {

@@ -1,7 +1,22 @@
 import { Injectable } from '@nestjs/common';
-import type { Gender, Prisma, TalentCategory, TalentProfile } from '@prisma/client';
+import type {
+  ExternalCredit,
+  Gender,
+  Prisma,
+  TalentCategory,
+  TalentProfile,
+} from '@prisma/client';
 
 import { PrismaService } from '../../infra/prisma/prisma.service';
+
+// Single-profile reads carry the full media gallery plus the self-added
+// external credits (newest first — the emission order on the public view).
+// Search rows must NOT use this include: they only ever project the
+// primary headshot (see search()).
+const PROFILE_INCLUDE = {
+  mediaAssets: true,
+  externalCredits: { orderBy: { createdAt: 'desc' } },
+} as const satisfies Prisma.TalentProfileInclude;
 
 export interface TalentSearchFilter {
   readonly category?: TalentCategory;
@@ -25,23 +40,76 @@ export class TalentRepository {
   findByUserId(userId: string): Promise<TalentProfile | null> {
     return this.prisma.talentProfile.findUnique({
       where: { userId },
-      include: { mediaAssets: true },
+      include: PROFILE_INCLUDE,
     });
   }
 
   findById(id: string): Promise<TalentProfile | null> {
     return this.prisma.talentProfile.findUnique({
       where: { id },
-      include: { mediaAssets: true },
+      include: PROFILE_INCLUDE,
     });
   }
 
-  create(data: Prisma.TalentProfileCreateInput): Promise<TalentProfile> {
-    return this.prisma.talentProfile.create({ data });
+  /** Share-slug lookup for GET /v1/public/talents/by-slug/:slug. */
+  findBySlug(slug: string): Promise<TalentProfile | null> {
+    return this.prisma.talentProfile.findUnique({
+      where: { slug },
+      include: PROFILE_INCLUDE,
+    });
+  }
+
+  /**
+   * Create the profile and stamp its share slug in one transaction. The
+   * slug suffix is the last 6 chars of the generated cuid, so the row must
+   * exist before the final slug can be composed — same
+   * `{base}-{right(id,6)}` shape as the migration backfill.
+   */
+  create(
+    data: Prisma.TalentProfileCreateInput,
+    slugBase: string,
+  ): Promise<TalentProfile> {
+    return this.prisma.$transaction(async (tx) => {
+      const created = await tx.talentProfile.create({ data });
+      return tx.talentProfile.update({
+        where: { id: created.id },
+        data: { slug: `${slugBase}-${created.id.slice(-6)}` },
+      });
+    });
   }
 
   update(id: string, data: Prisma.TalentProfileUpdateInput): Promise<TalentProfile> {
     return this.prisma.talentProfile.update({ where: { id }, data });
+  }
+
+  /**
+   * Create an external credit unless the talent is already at `max`.
+   * Count + create run in one transaction so concurrent adds cannot
+   * overshoot the cap. Returns null when the cap is hit — the service
+   * translates that into TalentExternalCreditLimitError.
+   */
+  createExternalCredit(
+    talentId: string,
+    data: Omit<Prisma.ExternalCreditUncheckedCreateInput, 'talentId'>,
+    max: number,
+  ): Promise<ExternalCredit | null> {
+    return this.prisma.$transaction(async (tx) => {
+      const count = await tx.externalCredit.count({ where: { talentId } });
+      if (count >= max) return null;
+      return tx.externalCredit.create({ data: { ...data, talentId } });
+    });
+  }
+
+  /**
+   * Delete an external credit scoped to its owner. Returns the number of
+   * rows removed — 0 means "not found or not owned" and the service 404s
+   * without leaking which of the two it was.
+   */
+  async deleteExternalCredit(talentId: string, creditId: string): Promise<number> {
+    const result = await this.prisma.externalCredit.deleteMany({
+      where: { id: creditId, talentId },
+    });
+    return result.count;
   }
 
   /**

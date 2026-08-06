@@ -28,6 +28,7 @@ import {
   MediaCapturedAtInvalidError,
   MediaOrderInvalidError,
   MediaPrimaryInvalidKindError,
+  MediaShowreelInvalidKindError,
   MediaTooLargeError,
   MediaUploadMismatchError,
 } from '../../common/errors/domain-errors';
@@ -191,6 +192,12 @@ export class MediaService {
       throw new MediaNotOwnedError('You do not own this media asset');
     }
     await this.repo.softDelete(id);
+    // Deleting the showreel must not leave the profile reel-less while
+    // other videos exist — promote the oldest remaining active VIDEO so
+    // the flag self-heals (no-op when none are left).
+    if (asset.isShowreel) {
+      await this.repo.promoteOldestVideoToShowreel(talentId);
+    }
     await this.r2.deleteObject(this.keyFromUrl(asset.url)).catch(() => {
       // Best-effort; soft-delete in DB is authoritative. Orphaned R2 objects
       // are swept by a scheduled reaper (see next-steps.md Phase 5).
@@ -248,6 +255,29 @@ export class MediaService {
     }
     await this.repo.setPrimary(talentId, id);
     // primaryPhotoPresent feeds the completeness score.
+    await this.talentService.recomputeCompletenessForTalent(talentId);
+  }
+
+  /**
+   * Designate a VIDEO asset as the profile showreel. Demotes the talent's
+   * other active assets in the same transaction so exactly one showreel
+   * exists at a time.
+   */
+  async setShowreel(userId: string, id: string): Promise<void> {
+    const talentId = await this.loadTalentId(userId);
+    const asset = await this.repo.findById(id);
+    if (!asset || asset.deletedAt) throw new NotFoundError('Media asset not found');
+    if (asset.talentId !== talentId) {
+      throw new MediaNotOwnedError('You do not own this media asset');
+    }
+    if (asset.kind !== 'VIDEO') {
+      throw new MediaShowreelInvalidKindError(
+        'Showreel must be a video',
+        'Only VIDEO assets can be set as the profile showreel.',
+      );
+    }
+    await this.repo.setShowreel(talentId, id);
+    // The showreel item feeds the completeness score.
     await this.talentService.recomputeCompletenessForTalent(talentId);
   }
 

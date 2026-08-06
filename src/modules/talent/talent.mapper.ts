@@ -1,7 +1,8 @@
-import type { MediaAsset, TalentProfile } from '@prisma/client';
+import type { ExternalCredit, MediaAsset, TalentProfile } from '@prisma/client';
 
 import type {
   Dialect,
+  ExternalCreditView,
   MediaAssetView,
   MediaKind,
   ShotType,
@@ -12,9 +13,25 @@ import type {
 import { normalizeTalentCategories, SkillPick, SocialLink } from '@shared';
 
 import { ageBucketOf, ageFromDob } from './helpers/age';
+import { computeCompleteness } from './helpers/completeness';
 import { lastActiveBucket } from './helpers/last-active';
 
-export type TalentWithMedia = TalentProfile & { mediaAssets?: MediaAsset[] };
+export type TalentWithMedia = TalentProfile & {
+  mediaAssets?: MediaAsset[];
+  externalCredits?: ExternalCredit[];
+};
+
+/** Explicit field mapping — never spread the Prisma row into the view. */
+export function toExternalCreditView(credit: ExternalCredit): ExternalCreditView {
+  return {
+    id: credit.id,
+    title: credit.title,
+    url: credit.url ?? null,
+    year: credit.year ?? null,
+    client: credit.client ?? null,
+    note: credit.note ?? null,
+  };
+}
 
 export function toTalentPublicView(
   talent: TalentWithMedia,
@@ -72,6 +89,20 @@ export function toTalentPublicView(
   // socialLinks (bad historical rows must never 500 a profile read).
   const skillsDetailed = SkillPick.array().safeParse(talent.skillsDetailed);
 
+  // missingItems is computed fresh at read time from the same talent +
+  // assets this mapper already received (the stored `completeness` score
+  // is what the write paths persisted — the two can briefly drift until
+  // the next write, which is the accepted Phase 4 trade).
+  const { missingItems } = computeCompleteness(talent, talent.mediaAssets ?? []);
+
+  // Self-added external credits, newest first. The relation is only
+  // loaded on single-profile reads — tolerate undefined (create path,
+  // search rows) as an empty list.
+  const externalCredits = (talent.externalCredits ?? [])
+    .slice()
+    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+    .map(toExternalCreditView);
+
   return {
     id: talent.id,
     displayName: talent.displayName,
@@ -101,10 +132,8 @@ export function toTalentPublicView(
     ratingAvg: talent.ratingCount > 0 ? talent.ratingAvg : null,
     ratingCount: talent.ratingCount,
     recommendPct: talent.ratingRecommendPct ?? null,
-    // Wave 1 stubs — Phase 4 Agent B wires the ExternalCredit include and
-    // the completeness v2 helper into these two.
-    externalCredits: [],
-    missingItems: [],
+    externalCredits,
+    missingItems,
     // Comp-card attributes (self-declared, public by product decision).
     weightKg: talent.weightKg ?? null,
     skinTone: talent.skinTone ?? null,

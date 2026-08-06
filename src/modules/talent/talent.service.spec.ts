@@ -1,7 +1,10 @@
 import type { TalentProfile } from '@prisma/client';
 
 import { ForbiddenError, NotFoundError } from '../../common/errors/app-error';
-import { TalentProfileExistsError } from '../../common/errors/domain-errors';
+import {
+  TalentExternalCreditLimitError,
+  TalentProfileExistsError,
+} from '../../common/errors/domain-errors';
 import type { ProducerRepository } from '../producer/producer.repository';
 
 import { TalentService } from './talent.service';
@@ -10,9 +13,12 @@ import type { TalentRepository } from './talent.repository';
 type RepoMock = {
   findByUserId: jest.Mock;
   findById: jest.Mock;
+  findBySlug: jest.Mock;
   create: jest.Mock;
   update: jest.Mock;
   search: jest.Mock;
+  createExternalCredit: jest.Mock;
+  deleteExternalCredit: jest.Mock;
 };
 
 // Sprint 3: TalentService now requires ProducerRepository for the
@@ -35,9 +41,12 @@ function makeRepo(): RepoMock {
   return {
     findByUserId: jest.fn(),
     findById: jest.fn(),
+    findBySlug: jest.fn(),
     create: jest.fn(),
     update: jest.fn(),
     search: jest.fn(),
+    createExternalCredit: jest.fn(),
+    deleteExternalCredit: jest.fn(),
   };
 }
 
@@ -350,6 +359,236 @@ describe('TalentService', () => {
   );
     await expect(svc.blockProducer('u1', 'p1')).rejects.toBeInstanceOf(NotFoundError);
     await expect(svc.unblockProducer('u1', 'p1')).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+// =============================================================================
+// ON-SET Phase 4 — slug generation, travelReadiness→openToTravel derivation,
+// comp-card passthrough, by-slug reads, external credits.
+// =============================================================================
+describe('TalentService — Phase 4 comp-card', () => {
+  function makeSvc(repo: RepoMock) {
+    return new TalentService(
+      repo as unknown as TalentRepository,
+      makeProducerStub() as unknown as ProducerRepository,
+    );
+  }
+
+  function createInput(overrides: Record<string, unknown> = {}) {
+    return {
+      displayName: 'Layla Hassan',
+      dob: '1994-03-18T00:00:00Z',
+      gender: 'FEMALE',
+      governorate: 'Cairo',
+      categories: ['ACTOR'],
+      languages: ['ar'],
+      dialects: [],
+      skills: [],
+      openToTravel: false,
+      ...overrides,
+    } as never;
+  }
+
+  it('passes the slug base derived from displayName to the repository create', async () => {
+    const repo = makeRepo();
+    repo.findByUserId.mockResolvedValue(null);
+    repo.create.mockImplementation(async (data) => ({ id: 't1', ...data }));
+    const svc = makeSvc(repo);
+
+    await svc.createForUser('u1', createInput());
+
+    expect(repo.create.mock.calls[0][1]).toBe('layla-hassan');
+  });
+
+  it('derives an Arabic slug base and the talent fallback for degenerate names', async () => {
+    const repo = makeRepo();
+    repo.findByUserId.mockResolvedValue(null);
+    repo.create.mockImplementation(async (data) => ({ id: 't1', ...data }));
+    const svc = makeSvc(repo);
+
+    await svc.createForUser('u1', createInput({ displayName: 'ليلى حسن' }));
+    expect(repo.create.mock.calls[0][1]).toBe('ليلى-حسن');
+
+    await svc.createForUser('u2', createInput({ displayName: '@#' }));
+    expect(repo.create.mock.calls[1][1]).toBe('talent');
+  });
+
+  it('derives openToTravel from travelReadiness on create', async () => {
+    const repo = makeRepo();
+    repo.findByUserId.mockResolvedValue(null);
+    repo.create.mockImplementation(async (data) => ({ id: 't1', ...data }));
+    const svc = makeSvc(repo);
+
+    await svc.createForUser(
+      'u1',
+      createInput({ travelReadiness: 'ALL_EGYPT', openToTravel: false }),
+    );
+    expect(repo.create.mock.calls[0][0]).toMatchObject({
+      travelReadiness: 'ALL_EGYPT',
+      openToTravel: true,
+    });
+
+    await svc.createForUser(
+      'u2',
+      createInput({ travelReadiness: 'OWN_GOVERNORATE', openToTravel: true }),
+    );
+    expect(repo.create.mock.calls[1][0]).toMatchObject({
+      travelReadiness: 'OWN_GOVERNORATE',
+      openToTravel: false,
+    });
+  });
+
+  it('derives openToTravel from travelReadiness on update (derived wins over the legacy boolean)', async () => {
+    const repo = makeRepo();
+    repo.findByUserId.mockResolvedValue(
+      baseProfile({ mediaAssets: [] } as unknown as TalentProfile),
+    );
+    repo.update.mockImplementation(async (id, data) => ({ ...baseProfile(), ...data, id }));
+    const svc = makeSvc(repo);
+
+    await svc.updateOwn('u1', {
+      travelReadiness: 'INTERNATIONAL',
+      openToTravel: false,
+    } as never);
+
+    expect(repo.update.mock.calls[0][1]).toMatchObject({
+      travelReadiness: 'INTERNATIONAL',
+      openToTravel: true,
+    });
+  });
+
+  it('passes comp-card attributes through on update and scores the attributes item at ≥8 fields', async () => {
+    const repo = makeRepo();
+    repo.findByUserId.mockResolvedValue(
+      baseProfile({ mediaAssets: [] } as unknown as TalentProfile),
+    );
+    repo.update.mockImplementation(async (id, data) => ({ ...baseProfile(), ...data, id }));
+    const svc = makeSvc(repo);
+
+    await svc.updateOwn('u1', {
+      skinTone: 'WHEAT',
+      clothingSize: 'M',
+      shoeSizeEu: 42,
+      hairColor: 'BLACK',
+      hairTexture: 'WAVY',
+      hairLength: 'SHORT',
+      eyeColor: 'BROWN',
+      hasTattoo: false,
+    } as never);
+
+    const data = repo.update.mock.calls[0][1];
+    expect(data).toMatchObject({
+      skinTone: 'WHEAT',
+      shoeSizeEu: 42,
+      hasTattoo: false,
+    });
+    // baseProfile fills display_name (5) + categories (5); the 8 attribute
+    // fields add the attributes item (10) → 20.
+    expect(data.completeness).toBe(20);
+  });
+
+  it('getPublicViewBySlug mirrors by-id branching (404 miss, 403 hidden, owner allowed)', async () => {
+    const repo = makeRepo();
+    repo.findBySlug.mockResolvedValue(null);
+    const svc = makeSvc(repo);
+    await expect(svc.getPublicViewBySlug('nope')).rejects.toBeInstanceOf(NotFoundError);
+
+    repo.findBySlug.mockResolvedValue(baseProfile({ visibility: 'HIDDEN' }));
+    await expect(
+      svc.getPublicViewBySlug('layla-abc123', 'otherUser'),
+    ).rejects.toBeInstanceOf(ForbiddenError);
+
+    const view = await svc.getPublicViewBySlug('layla-abc123', 'u1');
+    expect(view.id).toBe('t1');
+  });
+});
+
+describe('TalentService — external credits', () => {
+  function makeSvc(repo: RepoMock) {
+    return new TalentService(
+      repo as unknown as TalentRepository,
+      makeProducerStub() as unknown as ProducerRepository,
+    );
+  }
+
+  it('creates a credit under the cap and returns the mapped view', async () => {
+    const repo = makeRepo();
+    repo.findByUserId.mockResolvedValue(baseProfile());
+    repo.createExternalCredit.mockResolvedValue({
+      id: 'ec1',
+      talentId: 't1',
+      title: 'Feature film',
+      url: 'https://vimeo.com/x',
+      year: 2024,
+      client: null,
+      note: null,
+      createdAt: new Date('2026-08-01T00:00:00Z'),
+    });
+    const svc = makeSvc(repo);
+
+    const view = await svc.addExternalCredit('u1', {
+      title: 'Feature film',
+      url: 'https://vimeo.com/x',
+      year: 2024,
+    });
+
+    expect(repo.createExternalCredit).toHaveBeenCalledWith(
+      't1',
+      {
+        title: 'Feature film',
+        url: 'https://vimeo.com/x',
+        year: 2024,
+        client: null,
+        note: null,
+      },
+      10,
+    );
+    expect(view).toEqual({
+      id: 'ec1',
+      title: 'Feature film',
+      url: 'https://vimeo.com/x',
+      year: 2024,
+      client: null,
+      note: null,
+    });
+  });
+
+  it('throws TalentExternalCreditLimitError when the cap is reached', async () => {
+    const repo = makeRepo();
+    repo.findByUserId.mockResolvedValue(baseProfile());
+    repo.createExternalCredit.mockResolvedValue(null); // repo signals cap hit
+    const svc = makeSvc(repo);
+
+    await expect(
+      svc.addExternalCredit('u1', { title: 'One too many' }),
+    ).rejects.toBeInstanceOf(TalentExternalCreditLimitError);
+  });
+
+  it('deletes an owned credit and 404s on not-found-or-not-owned', async () => {
+    const repo = makeRepo();
+    repo.findByUserId.mockResolvedValue(baseProfile());
+    repo.deleteExternalCredit.mockResolvedValueOnce(1);
+    const svc = makeSvc(repo);
+
+    await expect(svc.deleteExternalCredit('u1', 'ec1')).resolves.toBeUndefined();
+    expect(repo.deleteExternalCredit).toHaveBeenCalledWith('t1', 'ec1');
+
+    repo.deleteExternalCredit.mockResolvedValueOnce(0);
+    await expect(svc.deleteExternalCredit('u1', 'ec-foreign')).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+  });
+
+  it('404s when the caller has no talent profile', async () => {
+    const repo = makeRepo();
+    repo.findByUserId.mockResolvedValue(null);
+    const svc = makeSvc(repo);
+    await expect(
+      svc.addExternalCredit('u1', { title: 'No profile' }),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    await expect(svc.deleteExternalCredit('u1', 'ec1')).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
   });
 });
 

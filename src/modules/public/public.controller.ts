@@ -45,6 +45,21 @@ export class PublicController {
   }
 
   @Public()
+  @Get('talents/by-slug/:slug')
+  async getTalentBySlug(
+    @Param('slug') slug: string,
+    @CurrentUser() viewer: AuthUser | undefined,
+  ): Promise<TalentPublicProfile> {
+    // Same payload + branching as the by-id read — only the lookup key
+    // differs (share links carry the slug, not the cuid).
+    const bareView = await this.talent.getPublicViewBySlug(slug, viewer?.userId);
+    const embedded = await this.credits
+      .getEmbeddedCreditsForTalent(bareView.id)
+      .catch(() => ({ credits: [], creditsTotal: 0 }));
+    return { ...bareView, ...embedded };
+  }
+
+  @Public()
   @Get('talents/:id/credits')
   async listTalentCredits(
     @Param('id') id: string,

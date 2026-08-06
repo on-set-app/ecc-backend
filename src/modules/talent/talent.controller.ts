@@ -12,10 +12,13 @@ import {
 import {
   BlockProducerInput as BlockProducerInputSchema,
   CreateTalentProfileInput as CreateTalentProfileInputSchema,
+  ExternalCreditInput as ExternalCreditInputSchema,
   UpdateTalentPrivacyInput as UpdateTalentPrivacyInputSchema,
   UpdateTalentProfileInput as UpdateTalentProfileInputSchema,
   type BlockProducerInput,
   type CreateTalentProfileInput,
+  type ExternalCreditInput,
+  type ExternalCreditView,
   type TalentPublicView,
   type UpdateTalentPrivacyInput,
   type UpdateTalentProfileInput,
@@ -80,6 +83,25 @@ export class TalentController {
     @Body(new ZodValidationPipe(BlockProducerInputSchema)) body: BlockProducerInput,
   ): Promise<void> {
     await this.talent.blockProducer(user.userId, body.producerId);
+  }
+
+  @Post('me/external-credits')
+  @Roles('TALENT')
+  async addExternalCredit(
+    @CurrentUser() user: AuthUser,
+    @Body(new ZodValidationPipe(ExternalCreditInputSchema)) body: ExternalCreditInput,
+  ): Promise<ExternalCreditView> {
+    return this.talent.addExternalCredit(user.userId, body);
+  }
+
+  @Delete('me/external-credits/:id')
+  @Roles('TALENT')
+  @HttpCode(204)
+  async deleteExternalCredit(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+  ): Promise<void> {
+    await this.talent.deleteExternalCredit(user.userId, id);
   }
 
   @Delete('me/block/:producerId')

@@ -68,6 +68,12 @@ export class MediaController {
     await this.media.setPrimary(user.userId, id);
   }
 
+  @Post(':id/showreel')
+  @HttpCode(204)
+  async setShowreel(@CurrentUser() user: AuthUser, @Param('id') id: string): Promise<void> {
+    await this.media.setShowreel(user.userId, id);
+  }
+
   @Delete(':id')
   @HttpCode(204)
   async remove(@CurrentUser() user: AuthUser, @Param('id') id: string): Promise<void> {

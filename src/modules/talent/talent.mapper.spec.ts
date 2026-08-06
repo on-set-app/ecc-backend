@@ -211,6 +211,103 @@ describe('toTalentPublicView — socialLinks + openToTravel', () => {
   });
 });
 
+describe('toTalentPublicView — missingItems (completeness v2)', () => {
+  it('emits unfilled keys ordered weight desc then table order', () => {
+    // Fixture fills: display_name, categories, languages; media adds a
+    // primary IMAGE (untyped) → primary_photo. Everything else is missing.
+    const view = toTalentPublicView(talent([image()]));
+    expect(view.missingItems).toEqual([
+      'bio',
+      'skills',
+      'headshot',
+      'attributes',
+      'height',
+      'full_body',
+      'profile_shot',
+      'three_quarter',
+      'digitals',
+      'showreel',
+      'voice_sample',
+      'social_links',
+    ]);
+  });
+
+  it('drops typed-slot keys as matching active images arrive and showreel with a flagged video', () => {
+    const view = toTalentPublicView(
+      talent([
+        image({ id: 'h', shotType: 'HEADSHOT' }),
+        image({
+          id: 'reel',
+          kind: 'VIDEO',
+          isPrimary: false,
+          isShowreel: true,
+          position: 1,
+        }),
+      ]),
+    );
+    expect(view.missingItems).not.toContain('headshot');
+    expect(view.missingItems).not.toContain('showreel');
+    expect(view.missingItems).not.toContain('primary_photo');
+  });
+
+  it('ignores soft-deleted assets when computing missingItems', () => {
+    const view = toTalentPublicView(
+      talent([image({ shotType: 'HEADSHOT', deletedAt: new Date() })]),
+    );
+    expect(view.missingItems).toContain('headshot');
+    expect(view.missingItems).toContain('primary_photo');
+  });
+});
+
+describe('toTalentPublicView — externalCredits', () => {
+  function credit(id: string, createdAt: string, overrides: Record<string, unknown> = {}) {
+    return {
+      id,
+      talentId: 't1',
+      title: `Credit ${id}`,
+      url: null,
+      year: null,
+      client: null,
+      note: null,
+      createdAt: new Date(createdAt),
+      ...overrides,
+    };
+  }
+
+  it('tolerates an unloaded relation as []', () => {
+    const view = toTalentPublicView(talent([]));
+    expect(view.externalCredits).toEqual([]);
+  });
+
+  it('maps loaded credits newest-first with explicit fields only', () => {
+    const t = {
+      ...talent([]),
+      externalCredits: [
+        credit('old', '2026-07-01T00:00:00Z'),
+        credit('new', '2026-08-01T00:00:00Z', {
+          url: 'https://vimeo.com/x',
+          year: 2025,
+          client: 'Studio Misr',
+          note: 'Lead role',
+        }),
+      ],
+    } as unknown as TalentWithMedia;
+    const view = toTalentPublicView(t);
+    expect(view.externalCredits.map((c) => c.id)).toEqual(['new', 'old']);
+    expect(view.externalCredits[0]).toEqual({
+      id: 'new',
+      title: 'Credit new',
+      url: 'https://vimeo.com/x',
+      year: 2025,
+      client: 'Studio Misr',
+      note: 'Lead role',
+    });
+    // Prisma-only columns must not leak into the view.
+    expect(view.externalCredits[0]).not.toHaveProperty('talentId');
+    expect(view.externalCredits[0]).not.toHaveProperty('createdAt');
+  });
+});
+
 describe('toTalentSearchRow', () => {
   it('returns the compact projection with privacy invariants applied', () => {
     const row = toTalentSearchRow(talent([image()]));

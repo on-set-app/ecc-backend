@@ -3,12 +3,15 @@ import type { TalentProfile } from '@prisma/client';
 
 import type {
   CreateTalentProfileInput,
+  ExternalCreditInput,
+  ExternalCreditView,
   TalentPublicView,
   TalentSearchQuery,
   TalentSearchResult,
   UpdateTalentPrivacyInput,
   UpdateTalentProfileInput,
 } from '@shared';
+import { EXTERNAL_CREDITS_MAX } from '@shared';
 
 import {
   ForbiddenError,
@@ -17,6 +20,7 @@ import {
 import {
   ProducerNotApprovedForSearchError,
   ProducerProfileRequiredError,
+  TalentExternalCreditLimitError,
   TalentProfileExistsError,
 } from '../../common/errors/domain-errors';
 import { decodeCursor, encodeCursor } from '../../common/pagination/cursor';
@@ -24,12 +28,19 @@ import { ProducerRepository } from '../producer/producer.repository';
 
 import { computeCompleteness } from './helpers/completeness';
 import { isMinor } from './helpers/age';
+import { slugBaseFromDisplayName } from './helpers/slug';
 import {
+  toExternalCreditView,
   toTalentPublicView,
   toTalentSearchRow,
   type TalentWithMedia,
 } from './talent.mapper';
 import { TalentRepository } from './talent.repository';
+
+// Comp-card write of travelReadiness also derives the legacy boolean so
+// old clients filtering on openToTravel keep working (schema comment
+// mandates Phase 4 wires this).
+const TRAVEL_READINESS_HOME_ONLY = 'OWN_GOVERNORATE';
 
 @Injectable()
 export class TalentService {
@@ -57,41 +68,68 @@ export class TalentService {
         ? input.skillsDetailed.map((pick) => pick.skill)
         : input.skills;
 
-    const completeness = computeCompleteness({
-      displayName: input.displayName,
-      bio: input.bio,
-      categories: input.categories,
-      skills,
-      languages: input.languages,
-      heightCm: input.heightCm,
-      mediaCount: 0,
-      primaryPhotoPresent: false,
-    });
+    // A profile is created with zero media, so only profile-side items can
+    // score. The computed `skills` mirror (not input.skills) is what gets
+    // stored — score it, too.
+    const { score: completeness } = computeCompleteness({ ...input, skills }, []);
 
-    return this.repo.create({
-      user: { connect: { id: userId } },
-      displayName: input.displayName,
-      dob,
-      gender: input.gender,
-      // Phase 3 wizard asks governorate only; the column stays NOT NULL,
-      // so an omitted city is stored as '' (views render it as-is and
-      // clients hide empty cities).
-      city: input.city ?? '',
-      governorate: input.governorate,
-      categories: input.categories,
-      heightCm: input.heightCm,
-      languages: input.languages,
-      dialects: input.dialects,
-      skills,
-      ...(input.skillsDetailed !== undefined && { skillsDetailed: input.skillsDetailed }),
-      ...(input.stageName !== undefined && { stageName: input.stageName }),
-      ...(input.weightKg !== undefined && { weightKg: input.weightKg }),
-      openToTravel: input.openToTravel,
-      bio: input.bio,
-      ...(input.socialLinks !== undefined && { socialLinks: input.socialLinks }),
-      isMinor: minor,
-      completeness,
-    });
+    // travelReadiness is the new source of truth for travel intent; the
+    // legacy boolean is derived on every write of it.
+    const openToTravel =
+      input.travelReadiness !== undefined
+        ? input.travelReadiness !== TRAVEL_READINESS_HOME_ONLY
+        : input.openToTravel;
+
+    return this.repo.create(
+      {
+        user: { connect: { id: userId } },
+        displayName: input.displayName,
+        dob,
+        gender: input.gender,
+        // Phase 3 wizard asks governorate only; the column stays NOT NULL,
+        // so an omitted city is stored as '' (views render it as-is and
+        // clients hide empty cities).
+        city: input.city ?? '',
+        governorate: input.governorate,
+        categories: input.categories,
+        heightCm: input.heightCm,
+        languages: input.languages,
+        dialects: input.dialects,
+        skills,
+        ...(input.skillsDetailed !== undefined && { skillsDetailed: input.skillsDetailed }),
+        ...(input.stageName !== undefined && { stageName: input.stageName }),
+        ...(input.weightKg !== undefined && { weightKg: input.weightKg }),
+        openToTravel,
+        bio: input.bio,
+        ...(input.socialLinks !== undefined && { socialLinks: input.socialLinks }),
+        // Comp-card attributes (Phase 4) — explicit spreads, never a blind
+        // spread of the input.
+        ...(input.skinTone !== undefined && { skinTone: input.skinTone }),
+        ...(input.clothingSize !== undefined && { clothingSize: input.clothingSize }),
+        ...(input.shoeSizeEu !== undefined && { shoeSizeEu: input.shoeSizeEu }),
+        ...(input.hairColor !== undefined && { hairColor: input.hairColor }),
+        ...(input.hairTexture !== undefined && { hairTexture: input.hairTexture }),
+        ...(input.hairLength !== undefined && { hairLength: input.hairLength }),
+        ...(input.eyeColor !== undefined && { eyeColor: input.eyeColor }),
+        ...(input.hasTattoo !== undefined && { hasTattoo: input.hasTattoo }),
+        ...(input.tattooLocation !== undefined && { tattooLocation: input.tattooLocation }),
+        ...(input.eyewear !== undefined && { eyewear: input.eyewear }),
+        ...(input.hasBraces !== undefined && { hasBraces: input.hasBraces }),
+        ...(input.isUnionMember !== undefined && { isUnionMember: input.isUnionMember }),
+        ...(input.hasPassport !== undefined && { hasPassport: input.hasPassport }),
+        ...(input.travelReadiness !== undefined && { travelReadiness: input.travelReadiness }),
+        ...(input.fears !== undefined && { fears: input.fears }),
+        ...(input.lookChanges !== undefined && { lookChanges: input.lookChanges }),
+        ...(input.bloodType !== undefined && { bloodType: input.bloodType }),
+        ...(input.maritalStatus !== undefined && { maritalStatus: input.maritalStatus }),
+        ...(input.educationLevel !== undefined && { educationLevel: input.educationLevel }),
+        ...(input.allergies !== undefined && { allergies: input.allergies }),
+        ...(input.scars !== undefined && { scars: input.scars }),
+        isMinor: minor,
+        completeness,
+      },
+      slugBaseFromDisplayName(input.displayName),
+    );
   }
 
   async updateOwn(userId: string, input: UpdateTalentProfileInput): Promise<TalentProfile> {
@@ -105,6 +143,8 @@ export class TalentService {
         ? input.skillsDetailed.map((pick) => pick.skill)
         : input.skills;
 
+    // Merge the incoming patch over the stored row so completeness v2 sees
+    // the post-write state — including every comp-card attribute it counts.
     const merged: TalentWithMedia = {
       ...current,
       ...(input.displayName !== undefined && { displayName: input.displayName }),
@@ -114,23 +154,31 @@ export class TalentService {
       ...(input.languages !== undefined && { languages: input.languages }),
       ...(input.dialects !== undefined && { dialects: input.dialects }),
       ...(input.heightCm !== undefined && { heightCm: input.heightCm ?? null }),
+      ...(input.socialLinks !== undefined && { socialLinks: input.socialLinks }),
+      ...(input.skinTone !== undefined && { skinTone: input.skinTone }),
+      ...(input.clothingSize !== undefined && { clothingSize: input.clothingSize }),
+      ...(input.shoeSizeEu !== undefined && { shoeSizeEu: input.shoeSizeEu }),
+      ...(input.hairColor !== undefined && { hairColor: input.hairColor }),
+      ...(input.hairTexture !== undefined && { hairTexture: input.hairTexture }),
+      ...(input.hairLength !== undefined && { hairLength: input.hairLength }),
+      ...(input.eyeColor !== undefined && { eyeColor: input.eyeColor }),
+      ...(input.hasTattoo !== undefined && { hasTattoo: input.hasTattoo }),
+      ...(input.eyewear !== undefined && { eyewear: input.eyewear }),
+      ...(input.hasBraces !== undefined && { hasBraces: input.hasBraces }),
+      ...(input.isUnionMember !== undefined && { isUnionMember: input.isUnionMember }),
+      ...(input.hasPassport !== undefined && { hasPassport: input.hasPassport }),
+      ...(input.travelReadiness !== undefined && { travelReadiness: input.travelReadiness }),
+      ...(input.bloodType !== undefined && { bloodType: input.bloodType }),
+      ...(input.maritalStatus !== undefined && { maritalStatus: input.maritalStatus }),
+      ...(input.educationLevel !== undefined && { educationLevel: input.educationLevel }),
+      ...(input.allergies !== undefined && { allergies: input.allergies }),
+      ...(input.scars !== undefined && { scars: input.scars }),
     };
 
-    const mediaCount = merged.mediaAssets?.length ?? 0;
-    const primaryPhotoPresent = (merged.mediaAssets ?? []).some(
-      (m) => m.isPrimary && m.kind === 'IMAGE',
+    const { score: completeness } = computeCompleteness(
+      merged,
+      merged.mediaAssets ?? [],
     );
-
-    const completeness = computeCompleteness({
-      displayName: merged.displayName,
-      bio: merged.bio,
-      categories: merged.categories,
-      skills: merged.skills,
-      languages: merged.languages,
-      heightCm: merged.heightCm,
-      mediaCount,
-      primaryPhotoPresent,
-    });
 
     return this.repo.update(current.id, {
       ...(input.displayName !== undefined && { displayName: input.displayName }),
@@ -149,6 +197,34 @@ export class TalentService {
       ...(input.openToTravel !== undefined && { openToTravel: input.openToTravel }),
       // Full-array replace, same semantics as skills/languages.
       ...(input.socialLinks !== undefined && { socialLinks: input.socialLinks }),
+      // Comp-card attributes (Phase 4) — explicit spreads, never a blind
+      // spread of the input.
+      ...(input.skinTone !== undefined && { skinTone: input.skinTone }),
+      ...(input.clothingSize !== undefined && { clothingSize: input.clothingSize }),
+      ...(input.shoeSizeEu !== undefined && { shoeSizeEu: input.shoeSizeEu }),
+      ...(input.hairColor !== undefined && { hairColor: input.hairColor }),
+      ...(input.hairTexture !== undefined && { hairTexture: input.hairTexture }),
+      ...(input.hairLength !== undefined && { hairLength: input.hairLength }),
+      ...(input.eyeColor !== undefined && { eyeColor: input.eyeColor }),
+      ...(input.hasTattoo !== undefined && { hasTattoo: input.hasTattoo }),
+      ...(input.tattooLocation !== undefined && { tattooLocation: input.tattooLocation }),
+      ...(input.eyewear !== undefined && { eyewear: input.eyewear }),
+      ...(input.hasBraces !== undefined && { hasBraces: input.hasBraces }),
+      ...(input.isUnionMember !== undefined && { isUnionMember: input.isUnionMember }),
+      ...(input.hasPassport !== undefined && { hasPassport: input.hasPassport }),
+      ...(input.fears !== undefined && { fears: input.fears }),
+      ...(input.lookChanges !== undefined && { lookChanges: input.lookChanges }),
+      ...(input.bloodType !== undefined && { bloodType: input.bloodType }),
+      ...(input.maritalStatus !== undefined && { maritalStatus: input.maritalStatus }),
+      ...(input.educationLevel !== undefined && { educationLevel: input.educationLevel }),
+      ...(input.allergies !== undefined && { allergies: input.allergies }),
+      ...(input.scars !== undefined && { scars: input.scars }),
+      // travelReadiness last so its derived openToTravel wins over any
+      // stale legacy boolean the same PATCH may carry.
+      ...(input.travelReadiness !== undefined && {
+        travelReadiness: input.travelReadiness,
+        openToTravel: input.travelReadiness !== TRAVEL_READINESS_HOME_ONLY,
+      }),
       completeness,
     });
   }
@@ -198,25 +274,69 @@ export class TalentService {
     const talent = (await this.repo.findById(talentId)) as TalentWithMedia | null;
     if (!talent) throw new NotFoundError('Talent profile not found');
 
-    // Filter out soft-deleted assets — they should not contribute to
-    // completeness or count as a primary photo.
-    const activeAssets = (talent.mediaAssets ?? []).filter((m) => m.deletedAt === null);
-    const completeness = computeCompleteness({
-      displayName: talent.displayName,
-      bio: talent.bio,
-      categories: talent.categories,
-      skills: talent.skills,
-      languages: talent.languages,
-      heightCm: talent.heightCm,
-      mediaCount: activeAssets.length,
-      primaryPhotoPresent: activeAssets.some((m) => m.isPrimary && m.kind === 'IMAGE'),
-    });
+    // The v2 helper filters soft-deleted assets itself — pass the raw rows.
+    const { score: completeness } = computeCompleteness(
+      talent,
+      talent.mediaAssets ?? [],
+    );
 
     return this.repo.update(talent.id, { completeness });
   }
 
+  /** Cap-guarded add; emitted newest-first on TalentPublicView.externalCredits. */
+  async addExternalCredit(
+    userId: string,
+    input: ExternalCreditInput,
+  ): Promise<ExternalCreditView> {
+    const current = await this.repo.findByUserId(userId);
+    if (!current) throw new NotFoundError('Talent profile not found');
+
+    const created = await this.repo.createExternalCredit(
+      current.id,
+      {
+        title: input.title,
+        url: input.url ?? null,
+        year: input.year ?? null,
+        client: input.client ?? null,
+        note: input.note ?? null,
+      },
+      EXTERNAL_CREDITS_MAX,
+    );
+    if (!created) {
+      throw new TalentExternalCreditLimitError(
+        'External credit limit reached',
+        `Maximum ${EXTERNAL_CREDITS_MAX} external credits per talent.`,
+      );
+    }
+    return toExternalCreditView(created);
+  }
+
+  /** 404 on both "not found" and "not owned" — no ownership leak. */
+  async deleteExternalCredit(userId: string, creditId: string): Promise<void> {
+    const current = await this.repo.findByUserId(userId);
+    if (!current) throw new NotFoundError('Talent profile not found');
+    const deleted = await this.repo.deleteExternalCredit(current.id, creditId);
+    if (deleted === 0) throw new NotFoundError('External credit not found');
+  }
+
   async getPublicView(id: string, viewerUserId?: string): Promise<TalentPublicView> {
     const talent = (await this.repo.findById(id)) as TalentWithMedia | null;
+    if (!talent) throw new NotFoundError('Talent profile not found');
+
+    const isOwner = viewerUserId === talent.userId;
+    if (!isOwner && talent.visibility === 'HIDDEN') {
+      throw new ForbiddenError('Profile is hidden');
+    }
+
+    return toTalentPublicView(talent);
+  }
+
+  /**
+   * Share-slug read (Phase 4). Identical payload + visibility branching as
+   * getPublicView — only the lookup key differs.
+   */
+  async getPublicViewBySlug(slug: string, viewerUserId?: string): Promise<TalentPublicView> {
+    const talent = (await this.repo.findBySlug(slug)) as TalentWithMedia | null;
     if (!talent) throw new NotFoundError('Talent profile not found');
 
     const isOwner = viewerUserId === talent.userId;

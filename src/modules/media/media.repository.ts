@@ -7,6 +7,17 @@ import { PrismaService } from '../../infra/prisma/prisma.service';
 // dialect and never competes for gallery slots or ordering.
 const GALLERY_KINDS = ['IMAGE', 'VIDEO'] as const;
 
+// Typed comp-card slots are one-per-slot: registering a new IMAGE with one
+// of these shotTypes supersedes (soft-deletes) the previous active asset of
+// the same slot. OTHER stays unlimited within the gallery cap.
+const TYPED_SHOT_TYPES = [
+  'HEADSHOT',
+  'FULL_BODY',
+  'PROFILE',
+  'THREE_QUARTER',
+  'DIGITALS',
+] as const;
+
 @Injectable()
 export class MediaRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -64,6 +75,34 @@ export class MediaRepository {
           data: { deletedAt: new Date() },
         });
       }
+      // One IMAGE per typed comp-card slot — same supersede pattern as
+      // AUDIO per-dialect. OTHER (portfolio) and untyped legacy images
+      // are exempt and only bounded by the gallery cap.
+      if (
+        data.kind === 'IMAGE' &&
+        data.shotType &&
+        (TYPED_SHOT_TYPES as readonly string[]).includes(data.shotType)
+      ) {
+        await tx.mediaAsset.updateMany({
+          where: {
+            talentId,
+            kind: 'IMAGE',
+            shotType: data.shotType,
+            deletedAt: null,
+          },
+          data: { deletedAt: new Date() },
+        });
+      }
+      // Auto-designate the showreel: the talent's first active VIDEO
+      // becomes the showreel without an extra tap. Later videos leave the
+      // flag alone (POST /media/:id/showreel reassigns it explicitly).
+      let isShowreel = data.isShowreel === true;
+      if (data.kind === 'VIDEO' && !isShowreel) {
+        const activeShowreels = await tx.mediaAsset.count({
+          where: { talentId, isShowreel: true, deletedAt: null },
+        });
+        isShowreel = activeShowreels === 0;
+      }
       // New gallery assets append at the end of the talent's order.
       // AUDIO keeps position 0 — it's never rendered by position.
       let position = 0;
@@ -74,7 +113,9 @@ export class MediaRepository {
         });
         position = (max._max.position ?? -1) + 1;
       }
-      return tx.mediaAsset.create({ data: { ...data, talentId, position } });
+      return tx.mediaAsset.create({
+        data: { ...data, talentId, position, isShowreel },
+      });
     });
   }
 
@@ -107,6 +148,44 @@ export class MediaRepository {
         data: { isPrimary: true },
       }),
     ]);
+  }
+
+  /** Demote any current showreel and promote `id`, atomically. */
+  async setShowreel(talentId: string, id: string): Promise<void> {
+    await this.prisma.$transaction([
+      this.prisma.mediaAsset.updateMany({
+        where: { talentId, isShowreel: true, deletedAt: null, NOT: { id } },
+        data: { isShowreel: false },
+      }),
+      this.prisma.mediaAsset.updateMany({
+        where: { id, talentId, deletedAt: null },
+        data: { isShowreel: true },
+      }),
+    ]);
+  }
+
+  /**
+   * Self-heal after a showreel video is removed: if no active showreel is
+   * left, promote the talent's oldest remaining active VIDEO (mirrors the
+   * migration's auto-designation of the oldest video). No-op when a
+   * showreel still exists or the talent has no videos left.
+   */
+  async promoteOldestVideoToShowreel(talentId: string): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const activeShowreels = await tx.mediaAsset.count({
+        where: { talentId, isShowreel: true, deletedAt: null },
+      });
+      if (activeShowreels > 0) return;
+      const oldest = await tx.mediaAsset.findFirst({
+        where: { talentId, kind: 'VIDEO', deletedAt: null },
+        orderBy: { createdAt: 'asc' },
+      });
+      if (!oldest) return;
+      await tx.mediaAsset.update({
+        where: { id: oldest.id },
+        data: { isShowreel: true },
+      });
+    });
   }
 
   softDelete(id: string): Promise<MediaAsset> {

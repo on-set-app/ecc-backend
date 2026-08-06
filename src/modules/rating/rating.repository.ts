@@ -1,6 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import type { Prisma, Rating, RatingDirection } from '@prisma/client';
 
+import { RATING_RECOMMEND_MIN_COUNT, RATING_RECOMMEND_THRESHOLD } from '@shared';
+
 import { PrismaService } from '../../infra/prisma/prisma.service';
 
 // =============================================================================
@@ -74,9 +76,27 @@ export class RatingRepository {
           _avg: { score: true },
           _count: true,
         });
+        // Recommendation % = share of ratings scoring ≥ threshold. Stays
+        // null below the minimum sample size so a single 5-star review
+        // never renders "100% recommended".
+        const recommendCount = await tx.rating.count({
+          where: {
+            talentId: data.talentId,
+            direction: 'PRODUCER_RATES_TALENT',
+            score: { gte: RATING_RECOMMEND_THRESHOLD },
+          },
+        });
+        const ratingRecommendPct =
+          agg._count >= RATING_RECOMMEND_MIN_COUNT
+            ? Math.round((100 * recommendCount) / agg._count)
+            : null;
         await tx.talentProfile.update({
           where: { id: data.talentId },
-          data: { ratingAvg: agg._avg.score, ratingCount: agg._count },
+          data: {
+            ratingAvg: agg._avg.score,
+            ratingCount: agg._count,
+            ratingRecommendPct,
+          },
         });
       } else {
         const agg = await tx.rating.aggregate({
