@@ -104,3 +104,64 @@ describe('NotificationListener booking deep-links', () => {
     );
   });
 });
+
+// =============================================================================
+// Verification decisions (ON-SET Phase 6)
+// =============================================================================
+
+describe('NotificationListener verification deep-links', () => {
+  const base = {
+    verificationId: 'v1',
+    recipientUserId: 'user-1',
+  };
+
+  it('routes a talent identity decision to the identity screen', async () => {
+    const { listener, notifications } = makeListener();
+
+    await listener.onVerificationApproved({ ...base, kind: 'NATIONAL_ID' });
+
+    expect(notifications.record).toHaveBeenCalledWith(
+      expect.objectContaining({ actionRoute: '/verify-identity' }),
+    );
+  });
+
+  it('routes a producer licence decision to the producer form', async () => {
+    // Regression guard: this was hardcoded to /verify-identity, which sent a
+    // producer to a national-ID capture they have no way to file.
+    const { listener, notifications } = makeListener();
+
+    await listener.onVerificationRejected({
+      ...base,
+      kind: 'FILM_SYNDICATE',
+      reason: 'Illegible',
+    });
+
+    expect(notifications.record).toHaveBeenCalledWith(
+      expect.objectContaining({ actionRoute: '/verify-producer' }),
+    );
+  });
+
+  it('never names the document type in the rendered notification', async () => {
+    // Asserted on the RENDERED title/body, because that is what reaches a
+    // lock screen. "National ID rejected" tells anyone glancing at the phone
+    // that this person submitted one.
+    const { listener, notifications } = makeListener();
+
+    await listener.onVerificationRejected({
+      ...base,
+      kind: 'NATIONAL_ID',
+      reason: 'Blurry',
+    });
+
+    const [args] = notifications.record.mock.calls[0] as [
+      { title: string; body: string },
+    ];
+    const rendered = `${args.title} ${args.body}`;
+    expect(rendered).not.toMatch(/NATIONAL_ID/i);
+    expect(rendered).not.toMatch(/national id/i);
+    expect(rendered).not.toMatch(/passport/i);
+    // The reviewer's reason still gets through — it's what makes a
+    // re-submission actionable after the original was deleted.
+    expect(rendered).toContain('Blurry');
+  });
+});

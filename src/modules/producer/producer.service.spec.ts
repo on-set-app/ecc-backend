@@ -121,6 +121,30 @@ describe('ProducerService', () => {
     expect(view).not.toHaveProperty('city');
   });
 
+  it('gives the owner the SAME trust facts the public read shows', async () => {
+    // Regression guard: /producers/me used the bare mapper and reported
+    // projectsCount 0 with null licence details, while the public route
+    // reported the real ones — the same DTO telling two different stories.
+    const repo = makeRepo();
+    const checked = new Date('2026-06-12T00:00:00Z');
+    repo.findByUserId.mockResolvedValue(baseProfile());
+    repo.findById.mockResolvedValue(baseProfile());
+    repo.findTrustFacts.mockResolvedValue({
+      referenceNumber: '4471',
+      verifiedAt: checked,
+      projectsCount: 7,
+    });
+    const svc = new ProducerService(repo as unknown as ProducerRepository);
+
+    const own = await svc.getOwnPublicView('u1');
+    const pub = await svc.getPublicView('p1');
+
+    expect(own.referenceNumber).toBe('4471');
+    expect(own.projectsCount).toBe(7);
+    expect(own.verifiedAt).toBe(checked.toISOString());
+    expect(own).toEqual(pub);
+  });
+
   describe('getPublicProfile (Credits/Productions refactor)', () => {
     it('returns rich profile with city + memberSince', async () => {
       const repo = makeRepo();

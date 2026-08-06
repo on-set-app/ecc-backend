@@ -14,7 +14,10 @@ import {
 import type { R2Service } from '../../infra/media/r2.service';
 import type { PrismaService } from '../../infra/prisma/prisma.service';
 
-import { VerificationService } from './verification.service';
+import {
+  VerificationService,
+  VERIFICATION_RETENTION_BATCH_LIMIT,
+} from './verification.service';
 import type { VerificationRepository } from './verification.repository';
 
 function makeRepo() {
@@ -428,6 +431,16 @@ describe('VerificationService', () => {
 
       expect(swept).toBe(0);
       expect(repo.update).not.toHaveBeenCalled();
+    });
+
+    it('bounds each tick so a backlog cannot turn one run unbounded', async () => {
+      const { svc, repo } = make();
+
+      await svc.sweepDecidedDocuments(new Date('2026-05-02T00:00:00Z'));
+
+      expect(repo.listDecidedWithDocuments).toHaveBeenCalledWith(
+        VERIFICATION_RETENTION_BATCH_LIMIT,
+      );
     });
 
     it('leaves the row retryable when only ONE side fails to delete', async () => {

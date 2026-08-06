@@ -65,6 +65,22 @@ export class ProducerService {
     return profile;
   }
 
+  /**
+   * The producer's own profile as the wire view, with the same trust facts
+   * the public read carries.
+   *
+   * Without this, `GET /producers/me` returned projectsCount 0 and null
+   * licence details while `GET /public/producers/:id` returned the real
+   * ones — the same DTO reporting two different truths depending on which
+   * route you asked. A producer checking how their trust card looks would
+   * have been shown a worse profile than everyone else sees.
+   */
+  async getOwnPublicView(userId: string): Promise<ProducerPublicView> {
+    const profile = await this.getOwn(userId);
+    const trust = await this.repo.findTrustFacts(profile);
+    return toProducerPublicView(profile, trust);
+  }
+
   async getPublicView(id: string): Promise<ProducerPublicView> {
     const profile = await this.repo.findById(id);
     if (!profile) throw new NotFoundError('Producer profile not found');

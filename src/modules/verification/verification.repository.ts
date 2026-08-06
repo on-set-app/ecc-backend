@@ -49,14 +49,18 @@ export class VerificationRepository {
    * PENDING rows are excluded — deleting a document before it is reviewed
    * would destroy the evidence the reviewer is waiting to look at.
    */
-  listDecidedWithDocuments(): Promise<Verification[]> {
+  listDecidedWithDocuments(limit: number): Promise<Verification[]> {
     return this.prisma.verification.findMany({
       where: {
         status: { in: ['APPROVED', 'REJECTED', 'EXPIRED'] },
         documentDeletedAt: null,
         OR: [{ documentKey: { not: null } }, { backKey: { not: null } }],
       },
+      // Oldest decision first, so a backlog drains in the order the
+      // documents became deletable rather than leaving the earliest
+      // reviewed ones sitting longest.
       orderBy: { reviewedAt: 'asc' },
+      take: limit,
     });
   }
 }

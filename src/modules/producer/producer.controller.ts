@@ -42,8 +42,7 @@ export class ProducerController {
   @Get('me')
   @Roles('PRODUCER')
   async getOwn(@CurrentUser() user: AuthUser): Promise<ProducerPublicView> {
-    const profile = await this.producer.getOwn(user.userId);
-    return toProducerPublicView(profile);
+    return this.producer.getOwnPublicView(user.userId);
   }
 
   @Patch('me')

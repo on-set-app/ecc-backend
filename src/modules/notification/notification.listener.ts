@@ -15,8 +15,10 @@ import type {
 } from '@shared';
 import {
   Events,
+  isVerificationTalentKind,
   NotificationSubjectTypes,
   NotificationTypes,
+  type VerificationKind,
 } from '@shared';
 
 import { PrismaService } from '../../infra/prisma/prisma.service';
@@ -287,7 +289,13 @@ export class NotificationListener {
       tokens: { reason: payload.reason },
       subjectType: NotificationSubjectTypes.Verification,
       subjectId: payload.verificationId,
-      actionRoute: '/verify-identity',
+      // Route by KIND, not by a fixed path. A producer whose Film Syndicate
+      // licence was rejected must land on the producer form — sending them
+      // to the talent identity screen would offer them a national-ID
+      // capture they have no way to file.
+      actionRoute: isVerificationTalentKind(payload.kind as VerificationKind)
+        ? '/verify-identity'
+        : '/verify-producer',
     });
   }
 
