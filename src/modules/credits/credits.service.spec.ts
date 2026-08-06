@@ -39,6 +39,9 @@ function makeProducer(overrides: Partial<ProducerProfile> = {}): ProducerProfile
     canSearchTalent: true,
     ratingAvg: null,
     ratingCount: 0,
+    // ON-SET Phase 6: paid-on-time attestation cache
+    paidOnTimeCount: 0,
+    paidAttestationCount: 0,
     createdAt: now,
     updatedAt: now,
     deletedAt: null,
@@ -119,6 +122,8 @@ function makeCreditRow(overrides: Partial<Booking> = {}): CreditRow {
     declinedAt: null,
     cancelledAt: null,
     completedAt: now,
+    paidOnTime: null,
+    paidOnTimeAt: null,
     ...overrides,
   };
   // Cast: the runtime-guard test deliberately passes completedAt:null to

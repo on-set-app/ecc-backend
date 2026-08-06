@@ -11,6 +11,7 @@ type RepoMock = {
   findById: jest.Mock;
   create: jest.Mock;
   update: jest.Mock;
+  findTrustFacts: jest.Mock;
 };
 
 function makeRepo(): RepoMock {
@@ -19,6 +20,13 @@ function makeRepo(): RepoMock {
     findById: jest.fn(),
     create: jest.fn(),
     update: jest.fn(),
+    // ON-SET Phase 6 trust card inputs. Default to "nothing checked, nothing
+    // published" so existing assertions read the honest empty state.
+    findTrustFacts: jest.fn().mockResolvedValue({
+      referenceNumber: null,
+      verifiedAt: null,
+      projectsCount: 0,
+    }),
   };
 }
 
@@ -41,6 +49,9 @@ function baseProfile(overrides: Partial<ProducerProfile> = {}): ProducerProfile 
     // Sprint 8: rating cache columns
     ratingAvg: null,
     ratingCount: 0,
+    // ON-SET Phase 6: paid-on-time attestation cache
+    paidOnTimeCount: 0,
+    paidAttestationCount: 0,
     ...overrides,
   };
 }

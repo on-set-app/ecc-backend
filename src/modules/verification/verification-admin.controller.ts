@@ -1,10 +1,15 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
 
 import {
+  ApproveVerificationInput as ApproveVerificationInputSchema,
   ListVerificationsQuery as ListVerificationsQuerySchema,
+  ReadVerificationDocumentQuery as ReadVerificationDocumentQuerySchema,
   RejectVerificationInput as RejectVerificationInputSchema,
+  type ApproveVerificationInput,
   type ListVerificationsQuery,
+  type ReadVerificationDocumentQuery,
   type RejectVerificationInput,
+  type VerificationDocumentView,
   type VerificationView,
 } from '@shared';
 
@@ -28,13 +33,30 @@ export class VerificationAdminController {
     return this.verifications.listForAdmin({ status: query.status });
   }
 
+  /**
+   * The only path to a stored identity document. Returns a signed URL that
+   * expires in VERIFICATION_DOC_TTL_SECONDS — long enough to review, short
+   * enough that a URL pasted into a ticket is dead before anyone else opens
+   * it. 410 once retention has destroyed the object.
+   */
+  @Get(':id/document')
+  async readDocument(
+    @Param('id') id: string,
+    @Query(new ZodValidationPipe(ReadVerificationDocumentQuerySchema))
+    query: ReadVerificationDocumentQuery,
+  ): Promise<VerificationDocumentView> {
+    return this.verifications.readDocument(id, query.side);
+  }
+
   @Post(':id/approve')
   @HttpCode(200)
   async approve(
     @Param('id') id: string,
     @CurrentUser() admin: AuthUser,
+    @Body(new ZodValidationPipe(ApproveVerificationInputSchema))
+    body: ApproveVerificationInput,
   ): Promise<VerificationView> {
-    return this.verifications.approve(id, admin.userId);
+    return this.verifications.approve(id, admin.userId, body);
   }
 
   @Post(':id/reject')

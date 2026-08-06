@@ -10,6 +10,8 @@ import type {
 import { ForbiddenError, NotFoundError } from '../../common/errors/app-error';
 import {
   BookingActiveConflictError,
+  BookingAttestationExistsError,
+  BookingAttestationNotAllowedError,
   BookingInvalidTransitionError,
   BookingNotAllowedError,
 } from '../../common/errors/domain-errors';
@@ -51,6 +53,7 @@ function makeBookingRepo() {
     completeInTransaction: jest.fn(),
     findEligibleForAutoComplete: jest.fn(),
     findLatestForApplication: jest.fn(),
+    attestPaymentInTransaction: jest.fn(),
   };
 }
 
@@ -189,6 +192,8 @@ function makeTalent(overrides: Partial<TalentProfile> = {}): TalentProfile & {
     ratingAvg: null,
     ratingCount: 0,
     ratingRecommendPct: null,
+    // ON-SET Phase 6: government-ID verification timestamp.
+    idVerifiedAt: null,
     mediaAssets: [],
     ...overrides,
   };
@@ -212,6 +217,9 @@ function makeProducer(overrides: Partial<ProducerProfile> = {}): ProducerProfile
     // Sprint 8: rating cache columns
     ratingAvg: null,
     ratingCount: 0,
+    // ON-SET Phase 6: paid-on-time attestation cache
+    paidOnTimeCount: 0,
+    paidAttestationCount: 0,
     ...overrides,
   };
 }
@@ -234,6 +242,9 @@ function makeBookingRow(overrides: Partial<Booking> = {}): BookingWithEmbeds {
     declinedAt: null,
     cancelledAt: null,
     completedAt: null,
+    // ON-SET Phase 6: unanswered paid-on-time attestation.
+    paidOnTime: null,
+    paidOnTimeAt: null,
     role: makeRole(),
     talent: makeTalent(),
     producer: makeProducer(),
@@ -763,5 +774,80 @@ describe('BookingService.findLatestViewForApplication', () => {
     await expect(
       service.findLatestViewForApplication('app-1'),
     ).resolves.toBeNull();
+  });
+});
+
+// =============================================================================
+// attestPayment() — ON-SET Phase 6 paid-on-time attestation
+// =============================================================================
+
+describe('BookingService.attestPayment', () => {
+  function completedPaid(overrides: Partial<Booking> = {}) {
+    return makeBookingRow({
+      status: 'COMPLETED',
+      agreedPayStatus: 'PAID',
+      completedAt: new Date('2026-07-01'),
+      ...overrides,
+    });
+  }
+
+  it('records the answer and returns the updated booking', async () => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValue(completedPaid());
+    bookings.attestPaymentInTransaction.mockResolvedValue(
+      completedPaid({ paidOnTime: true, paidOnTimeAt: new Date('2026-07-02') }),
+    );
+    const { service } = makeService({ bookings });
+
+    const view = await service.attestPayment('u-talent', 'b1', { paidOnTime: true });
+
+    expect(view.paidOnTime).toBe(true);
+    expect(bookings.attestPaymentInTransaction).toHaveBeenCalledWith('b1', 'p1', true);
+  });
+
+  it('refuses an unpaid booking — "paid on time" has no meaning there', async () => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValue(
+      completedPaid({ agreedPayStatus: 'UNPAID', agreedPayAmountEgp: null }),
+    );
+    const { service } = makeService({ bookings });
+
+    await expect(
+      service.attestPayment('u-talent', 'b1', { paidOnTime: false }),
+    ).rejects.toBeInstanceOf(BookingAttestationNotAllowedError);
+    expect(bookings.attestPaymentInTransaction).not.toHaveBeenCalled();
+  });
+
+  it('refuses a booking that has not completed yet', async () => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValue(
+      completedPaid({ status: 'ACCEPTED', completedAt: null }),
+    );
+    const { service } = makeService({ bookings });
+
+    await expect(
+      service.attestPayment('u-talent', 'b1', { paidOnTime: true }),
+    ).rejects.toBeInstanceOf(BookingAttestationNotAllowedError);
+  });
+
+  it('is write-once — a producer cannot lobby for a revised answer', async () => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValue(completedPaid({ paidOnTime: false }));
+    const { service } = makeService({ bookings });
+
+    await expect(
+      service.attestPayment('u-talent', 'b1', { paidOnTime: true }),
+    ).rejects.toBeInstanceOf(BookingAttestationExistsError);
+    expect(bookings.attestPaymentInTransaction).not.toHaveBeenCalled();
+  });
+
+  it("refuses another talent's booking", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValue(completedPaid({ talentId: 't-other' }));
+    const { service } = makeService({ bookings });
+
+    await expect(
+      service.attestPayment('u-talent', 'b1', { paidOnTime: true }),
+    ).rejects.toBeInstanceOf(NotFoundError);
   });
 });

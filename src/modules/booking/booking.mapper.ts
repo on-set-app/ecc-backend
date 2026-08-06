@@ -112,5 +112,9 @@ export function toBookingView(
     role: embedRole ? toBookingRolePreview(booking.role) : null,
     talent: embedTalent ? toBookingTalentPreview(booking.talent) : null,
     producer: embedProducer ? toBookingProducerPreview(booking.producer) : null,
+    // ON-SET Phase 6. `null` means unanswered — it is NOT a claim that the
+    // talent went unpaid, and no read path may render it as one.
+    paidOnTime: booking.paidOnTime ?? null,
+    paidOnTimeAt: booking.paidOnTimeAt?.toISOString() ?? null,
   };
 }

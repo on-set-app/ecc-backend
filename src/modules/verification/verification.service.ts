@@ -1,52 +1,151 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import type { Verification, VerificationStatus as PrismaStatus } from '@prisma/client';
+import { ulid } from 'ulid';
 
-import type {
-  CreateVerificationInput,
-  RejectVerificationInput,
-  VerificationStatus,
-  VerificationView,
+import {
+  Events,
+  isVerificationTalentKind,
+  VERIFICATION_DOC_KEY_PREFIX,
+  VERIFICATION_DOC_TTL_SECONDS,
+  type ApproveVerificationInput,
+  type CreateVerificationDocUrlInput,
+  type CreateVerificationInput,
+  type RejectVerificationInput,
+  type VerificationDocumentSide,
+  type VerificationDocumentView,
+  type VerificationDocUrlView,
+  type VerificationKind,
+  type VerificationStatus,
+  type VerificationView,
 } from '@shared';
 
 import { NotFoundError } from '../../common/errors/app-error';
 import {
+  VerificationDocumentGoneError,
+  VerificationDocumentMismatchError,
+  VerificationKindNotAllowedError,
   VerificationNotPendingError,
   VerificationPendingExistsError,
 } from '../../common/errors/domain-errors';
 import { PrismaService } from '../../infra/prisma/prisma.service';
+import { R2Service } from '../../infra/media/r2.service';
 
 import { toVerificationView } from './verification.mapper';
 import { VerificationRepository } from './verification.repository';
 
+// =============================================================================
+// Verification service (ON-SET Phase 6).
+// -----------------------------------------------------------------------------
+// Two evidence channels that must never mix — see shared/dto/verification.ts
+// for the full rationale. This service is the enforcement point for three
+// invariants the DTO alone cannot guarantee:
+//
+//   1. A document key belongs to the caller. The DTO sees a string; only
+//      here do we know whose prefix it must sit under.
+//   2. A kind matches the caller's account type. Talents file identity
+//      documents, producers file licences; neither may file the other's.
+//   3. An identity document never acquires a public URL. `createPresignedPut`
+//      hands back a `publicUrl` field and nothing in the type system stops
+//      it being forwarded — so it is destructured away at the call site,
+//      deliberately and visibly.
+// =============================================================================
+
+const EXTENSIONS: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'application/pdf': 'pdf',
+};
+
 @Injectable()
 export class VerificationService {
+  private readonly logger = new Logger(VerificationService.name);
+
   constructor(
     private readonly repo: VerificationRepository,
     private readonly prisma: PrismaService,
+    private readonly r2: R2Service,
+    private readonly events: EventEmitter2,
   ) {}
 
   /**
-   * Producer-side: submit a new verification request. Rejects if the user
-   * already has one in PENDING — they should wait for the admin to act,
-   * not pile up requests.
+   * Presign a PUT into the caller's private identity prefix.
+   *
+   * Not the media pipeline: identity documents are not MediaAssets, are never
+   * public, and belong to a USER rather than a talent profile — producers
+   * file them too, and a producer has no talent id to key on.
    */
-  async create(userId: string, input: CreateVerificationInput): Promise<VerificationView> {
+  async createDocUploadUrl(
+    userId: string,
+    input: CreateVerificationDocUrlInput,
+  ): Promise<VerificationDocUrlView> {
+    const ext = EXTENSIONS[input.contentType] ?? 'bin';
+    const key = `${VERIFICATION_DOC_KEY_PREFIX}/${userId}/${ulid()}.${ext}`;
+
+    const presigned = await this.r2.createPresignedPut({
+      key,
+      contentType: input.contentType,
+      contentLength: input.sizeBytes,
+    });
+
+    // `publicUrl` is destructured out and dropped ON PURPOSE. It exists on
+    // the R2 return type and forwarding it — even into a field a client
+    // ignores — would mint a permanent, unauthenticated link to a national
+    // ID. Do not "restore for symmetry" with the media pipeline.
+    const { publicUrl: _discarded, ...rest } = presigned;
+    void _discarded;
+
+    return {
+      key: rest.key,
+      uploadUrl: rest.uploadUrl,
+      expiresAt: rest.expiresAt.toISOString(),
+      headers: rest.headers,
+    };
+  }
+
+  /**
+   * Submit a new verification request. Rejects if the user already has one
+   * PENDING — they should wait for the reviewer, not pile up requests.
+   */
+  async create(
+    userId: string,
+    input: CreateVerificationInput,
+  ): Promise<VerificationView> {
+    await this.assertKindAllowed(userId, input.kind);
+
     const existing = await this.repo.findPendingForUser(userId);
     if (existing) {
       throw new VerificationPendingExistsError(
         'A verification request is already pending review',
       );
     }
+
+    // Prefix ownership. The DTO guarantees a key is present for document
+    // kinds; only here do we know it must be the CALLER's key — without this
+    // check a user could submit someone else's uploaded document as their
+    // own and inherit their verification.
+    const prefix = `${VERIFICATION_DOC_KEY_PREFIX}/${userId}/`;
+    for (const key of [input.documentKey, input.backKey]) {
+      if (key && !key.startsWith(prefix)) {
+        throw new VerificationDocumentMismatchError(
+          'Document key mismatch',
+          'Submitted document does not belong to this user.',
+        );
+      }
+    }
+
     const created = await this.repo.create({
       user: { connect: { id: userId } },
       kind: input.kind,
-      documentUrl: input.documentUrl,
+      documentUrl: input.documentUrl ?? null,
+      documentKey: input.documentKey ?? null,
+      backKey: input.backKey ?? null,
       note: input.note ?? null,
     });
     return toVerificationView(created);
   }
 
-  /** Producer-side: read all my verification requests, latest-first. */
+  /** All of the caller's verification requests, latest-first. */
   async listForUser(userId: string): Promise<VerificationView[]> {
     const rows = await this.repo.listForUser(userId);
     return rows.map(toVerificationView);
@@ -59,56 +158,212 @@ export class VerificationService {
   }
 
   /**
-   * Admin-only: approve a pending verification. Side effect: flips the
-   * producer's `verified` flag to true (if the user has a producer
-   * profile). Wrapped in a transaction so the verification + flag flip
-   * land atomically.
+   * Admin-only: mint a short-lived signed URL for one side of a stored
+   * document. This is the ONLY path to the bytes, and it exists solely so a
+   * reviewer can look at them. The URL expires; it is not a link to share.
    */
-  async approve(verificationId: string, adminUserId: string): Promise<VerificationView> {
+  async readDocument(
+    verificationId: string,
+    side: VerificationDocumentSide,
+  ): Promise<VerificationDocumentView> {
+    const v = await this.repo.findById(verificationId);
+    if (!v) throw new NotFoundError('Verification not found');
+
+    const key = side === 'back' ? v.backKey : v.documentKey;
+    if (!key) {
+      // Either this kind never had a document, or retention destroyed it.
+      // 410 for the second case is the honest answer — it existed and we
+      // deleted it on purpose. The mapper's `documentDeletedAt` tells the
+      // reviewer which of the two happened.
+      throw new VerificationDocumentGoneError(
+        'Document unavailable',
+        v.documentDeletedAt
+          ? 'The document was deleted after review.'
+          : 'This verification has no stored document.',
+      );
+    }
+
+    const url = await this.r2.createPresignedGet({
+      key,
+      ttlSeconds: VERIFICATION_DOC_TTL_SECONDS,
+    });
+    return {
+      url,
+      expiresAt: new Date(
+        Date.now() + VERIFICATION_DOC_TTL_SECONDS * 1000,
+      ).toISOString(),
+    };
+  }
+
+  /**
+   * Admin-only: approve a pending verification.
+   *
+   * Side effects depend on who filed it. A producer kind flips
+   * `producerProfile.verified`; a talent kind stamps
+   * `talentProfile.idVerifiedAt`, which is what fills slot 4 of the trust
+   * ladder and puts the applicant at the top of a trust-sorted list. Both
+   * land in the same transaction as the status change so a half-applied
+   * approval cannot exist.
+   */
+  async approve(
+    verificationId: string,
+    adminUserId: string,
+    input: ApproveVerificationInput = {},
+  ): Promise<VerificationView> {
     const v = await this.expectPending(verificationId);
+    const now = new Date();
+
     const updated = await this.prisma.$transaction(async (tx) => {
       const next = await tx.verification.update({
         where: { id: verificationId },
         data: {
           status: 'APPROVED',
-          reviewedAt: new Date(),
+          reviewedAt: now,
           reviewedBy: adminUserId,
           rejectionReason: null,
+          referenceNumber: input.referenceNumber ?? null,
         },
       });
-      // Best-effort: if the user has a producer profile, mark it verified.
-      // (User might be a talent applying for a different verification kind
-      // in the future; for now, only producer flag exists.)
-      await tx.producerProfile
-        .updateMany({
+
+      if (isVerificationTalentKind(v.kind as VerificationKind)) {
+        // updateMany, not update: a user without a talent profile is a
+        // no-op rather than a thrown transaction. The kind assertion at
+        // submit already made this the expected shape.
+        await tx.talentProfile.updateMany({
+          where: { userId: v.userId, deletedAt: null },
+          data: { idVerifiedAt: now },
+        });
+      } else {
+        await tx.producerProfile.updateMany({
           where: { userId: v.userId, deletedAt: null },
           data: { verified: true },
-        })
-        .catch(() => {
-          /* no producer profile — fine, the verification stands on its own */
         });
+      }
+
       return next;
     });
+
+    this.events.emit(Events.VerificationApproved, {
+      verificationId: updated.id,
+      recipientUserId: v.userId,
+      kind: v.kind,
+    });
+
     return toVerificationView(updated);
   }
 
   /**
-   * Admin-only: reject a pending verification with a reason. Producer sees
-   * the reason on their next /verifications/me read.
+   * Admin-only: reject a pending verification with a reason.
+   *
+   * The reason matters more since Phase 6 than it did before: retention
+   * destroys the document on decision, so a re-submission is a fresh
+   * capture. "Rejected" with a vague reason means the user re-photographs
+   * the same document the same wrong way.
    */
   async reject(
     verificationId: string,
     adminUserId: string,
     input: RejectVerificationInput,
   ): Promise<VerificationView> {
-    await this.expectPending(verificationId);
+    const v = await this.expectPending(verificationId);
     const updated = await this.repo.update(verificationId, {
       status: 'REJECTED',
       reviewedAt: new Date(),
       reviewedBy: adminUserId,
       rejectionReason: input.reason,
     });
+
+    this.events.emit(Events.VerificationRejected, {
+      verificationId: updated.id,
+      recipientUserId: v.userId,
+      kind: v.kind,
+      reason: input.reason,
+    });
+
     return toVerificationView(updated);
+  }
+
+  /**
+   * Retention sweep — destroy the stored document once a decision exists.
+   *
+   * PDPL 151/2020 minimum-necessary: we keep the verdict (status, kind,
+   * reviewer, timestamps) and destroy the identity document. Returns the
+   * number of rows whose bytes are genuinely gone.
+   *
+   * The failure rule is the Phase 5 lesson, restated because it is easy to
+   * get backwards: if ANY delete fails, leave the row untouched so the next
+   * run retries. Stamping `documentDeletedAt` also nulls the keys — so
+   * recording a deletion that did not happen strands the bytes in storage
+   * with nothing left pointing at them.
+   */
+  async sweepDecidedDocuments(now: Date = new Date()): Promise<number> {
+    const rows = await this.repo.listDecidedWithDocuments();
+    let swept = 0;
+
+    for (const row of rows) {
+      const keys = [row.documentKey, row.backKey].filter(
+        (k): k is string => Boolean(k),
+      );
+
+      let allDeleted = true;
+      for (const key of keys) {
+        try {
+          await this.r2.deleteObject(key);
+        } catch (error) {
+          allDeleted = false;
+          this.logger.error(
+            `Failed to delete verification document ${key} for ${row.id}`,
+            error instanceof Error ? error.stack : String(error),
+          );
+        }
+      }
+
+      if (!allDeleted) continue;
+
+      await this.repo.update(row.id, {
+        documentKey: null,
+        backKey: null,
+        documentDeletedAt: now,
+      });
+      swept += 1;
+    }
+
+    return swept;
+  }
+
+  /**
+   * A talent may only file identity kinds; a producer may only file licence
+   * and portfolio kinds.
+   *
+   * Asserted here rather than in the controller because the controller
+   * cannot see which profiles the user has — and since Phase 6 widened the
+   * endpoints from `@Roles('PRODUCER')` to any authenticated user, this
+   * method IS the access control that the decorator used to provide.
+   */
+  private async assertKindAllowed(
+    userId: string,
+    kind: VerificationKind,
+  ): Promise<void> {
+    const wantsTalent = isVerificationTalentKind(kind);
+
+    const profile = wantsTalent
+      ? await this.prisma.talentProfile.findFirst({
+          where: { userId, deletedAt: null },
+          select: { id: true },
+        })
+      : await this.prisma.producerProfile.findFirst({
+          where: { userId, deletedAt: null },
+          select: { id: true },
+        });
+
+    if (!profile) {
+      throw new VerificationKindNotAllowedError(
+        'Verification kind not allowed',
+        wantsTalent
+          ? `${kind} may only be filed by a talent.`
+          : `${kind} may only be filed by a producer.`,
+      );
+    }
   }
 
   private async expectPending(id: string): Promise<Verification> {

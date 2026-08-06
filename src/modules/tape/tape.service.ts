@@ -291,6 +291,12 @@ export class TapeService {
       slateSnapshot: slateTalent
         ? buildSlateSnapshot(slateTalent, creditsCount, now)
         : undefined,
+      // ON-SET Phase 6: denormalised onto the application because it is a
+      // sort key on the producer's trust-first applicant list. Set here
+      // rather than derived on read — this is the moment bytes arrived, and
+      // it is never unset: a submitted tape stays submitted even if the
+      // request is later cancelled.
+      application: { update: { hasTape: true } },
     });
 
     this.events.emit(

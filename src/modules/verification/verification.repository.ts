@@ -41,4 +41,22 @@ export class VerificationRepository {
   update(id: string, data: Prisma.VerificationUpdateInput): Promise<Verification> {
     return this.prisma.verification.update({ where: { id }, data });
   }
+
+  /**
+   * Retention sweep input (ON-SET Phase 6): rows a reviewer has decided
+   * that still hold a stored document.
+   *
+   * PENDING rows are excluded — deleting a document before it is reviewed
+   * would destroy the evidence the reviewer is waiting to look at.
+   */
+  listDecidedWithDocuments(): Promise<Verification[]> {
+    return this.prisma.verification.findMany({
+      where: {
+        status: { in: ['APPROVED', 'REJECTED', 'EXPIRED'] },
+        documentDeletedAt: null,
+        OR: [{ documentKey: { not: null } }, { backKey: { not: null } }],
+      },
+      orderBy: { reviewedAt: 'asc' },
+    });
+  }
 }

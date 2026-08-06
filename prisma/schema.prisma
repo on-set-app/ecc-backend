@@ -138,6 +138,9 @@ enum NotificationType {
   TAPE_SUBMITTED
   TAPE_DECLINED
   TAPE_CANCELLED
+  // ON-SET Phase 6: a human reviewer decided an identity / licence check.
+  VERIFICATION_APPROVED
+  VERIFICATION_REJECTED
 }
 
 // Sprint 7: push notifications.
@@ -454,6 +457,12 @@ model TalentProfile {
   guardianConsentUrl    String?
   guardianConsentStatus VerificationStatus?
 
+  // ON-SET Phase 6 — government-ID verification. Denormalised from the
+  // approved Verification row because it is a SORT KEY on the producer's
+  // applicant list; ordering through a relation subquery is not indexable.
+  // Written only by VerificationService.approve.
+  idVerifiedAt DateTime?
+
   applications Application[]
   bookings     Booking[]
   threads      Thread[]
@@ -484,6 +493,8 @@ model TalentProfile {
   @@index([lastActiveAt])
   @@index([completeness])
   @@index([isMinor, guardianConsentStatus])
+  // ON-SET Phase 6: trust-first applicant order, primary sort key.
+  @@index([idVerifiedAt])
   @@index([deletedAt])
   // Talent search uses (deletedAt IS NULL, lastActiveAt DESC, id DESC) as
   // the dominant access path. Full B-tree index — the deletedAt leading
@@ -520,6 +531,14 @@ model ProducerProfile {
   // the same caching rationale + refresh strategy).
   ratingAvg   Float? @default(0)
   ratingCount Int    @default(0)
+
+  // ON-SET Phase 6: cached paid-on-time attestations. Same caching rationale
+  // as ratingAvg/ratingCount. Displayed only at or above
+  // TRUST_PAID_ATTESTATION_MIN_SAMPLE — below that the API returns null
+  // rather than a percentage that would both be noise and re-identify the
+  // single talent who answered.
+  paidOnTimeCount      Int @default(0)
+  paidAttestationCount Int @default(0)
 
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
@@ -629,6 +648,10 @@ model Application {
   // tracked separately so the producer can read past behaviour fairly.
   cancelledBookingCount Int               @default(0)
   declinedBookingCount  Int               @default(0)
+  // ON-SET Phase 6: has this applicant submitted a self-tape? Denormalised
+  // for the same reason as TalentProfile.idVerifiedAt — it is a sort key on
+  // the trust-first applicant order. Written by TapeService.submit.
+  hasTape               Boolean           @default(false)
 
   bookings Booking[]
   // Sprint 6: 0..1 thread per application. Auto-created when the
@@ -644,6 +667,8 @@ model Application {
   @@unique([roleId, talentId])
   @@index([talentId, status, createdAt])
   @@index([roleId, status])
+  // ON-SET Phase 6: trust-first applicant order, secondary sort key.
+  @@index([roleId, hasTape])
 }
 
 // --- Media ---------------------------------------------------------------
@@ -803,13 +828,34 @@ model Verification {
   userId          String
   user            User               @relation(fields: [userId], references: [id], onDelete: Cascade)
   kind            String
-  documentUrl     String
+  // ON-SET Phase 6 split the evidence into two mutually exclusive channels.
+  //
+  // documentUrl — LINK kinds only (PORTFOLIO_URL, REFERENCE): a page the
+  //   user already publishes. Nullable since Phase 6; rows written before it
+  //   are document kinds carrying a pasted URL, and the mapper tolerates
+  //   that legacy shape rather than inventing a key with no bytes behind it.
+  //
+  // documentKey / backKey — DOCUMENT kinds: an object key under
+  //   `private/identity/{userId}/`. NEVER a public URL, never on the wire.
+  //   Both are nulled once retention destroys the object.
+  documentUrl     String?
+  documentKey     String?
+  backKey         String?
+  // Set when the retention job has actually deleted the stored object(s).
+  // Written ONLY after every delete succeeded — stamping it on a failed
+  // delete would record a destruction that never happened and strand the
+  // bytes with nothing pointing at them to retry.
+  documentDeletedAt DateTime?
+  // Reviewer-entered licence / registry number, published on the producer's
+  // trust card. Must never hold a national ID number — this field is public.
+  referenceNumber String?
   // Optional producer-supplied context, e.g. "IMDb credit ID" or
   // "ask Tarek at Media International".
   note            String?
   status          VerificationStatus @default(PENDING)
   // Admin-supplied reason when rejecting — surfaced to the producer so they
-  // know what to fix.
+  // know what to fix. Since Phase 6 destroys the document on decision, a
+  // re-submission is a fresh capture: the reason must be actionable blind.
   rejectionReason String?
   reviewedAt      DateTime?
   reviewedBy      String?
@@ -818,6 +864,8 @@ model Verification {
 
   @@index([userId, status])
   @@index([status, createdAt])
+  // Retention sweep: decided rows whose document is still stored.
+  @@index([status, documentDeletedAt])
 }
 
 // --- Booking -------------------------------------------------------------
@@ -861,6 +909,12 @@ model Booking {
   declinedAt         DateTime?
   cancelledAt        DateTime?
   completedAt        DateTime?
+
+  // ON-SET Phase 6 — talent's answer to "were you paid on time?".
+  // NULL means unanswered, NOT "unpaid". Write-once, talent-only, and only
+  // on a COMPLETED booking whose agreedPayStatus was PAID.
+  paidOnTime         Boolean?
+  paidOnTimeAt       DateTime?
 
   // Sprint 8: 0..2 reviews per booking (one per direction). Cascade
   // delete so an admin purging a booking sweeps its reviews too — the

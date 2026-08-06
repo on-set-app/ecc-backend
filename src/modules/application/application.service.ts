@@ -237,6 +237,7 @@ export class ApplicationService {
       statuses,
       cursorId,
       limit: query.limit,
+      sort: query.sort,
     });
     // Ownership: every row's role.project.producerId must match the
     // producer. If it doesn't (shouldn't happen if the producer didn't

@@ -6,7 +6,7 @@ import type {
   NotificationView,
   UnreadCountResult,
 } from '@shared';
-import { NotificationSubjectTypeValues } from '@shared';
+import { NotificationSubjectTypeValues, type NotificationSubjectType } from '@shared';
 
 import { NotFoundError } from '../../common/errors/app-error';
 import { decodeCursor, encodeCursor } from '../../common/pagination/cursor';
@@ -137,7 +137,7 @@ function toNotificationView(row: Notification): NotificationView {
   const subjectType = (NotificationSubjectTypeValues as readonly string[]).includes(
     row.subjectType,
   )
-    ? (row.subjectType as 'application' | 'booking')
+    ? (row.subjectType as NotificationSubjectType)
     : 'application';
 
   return {

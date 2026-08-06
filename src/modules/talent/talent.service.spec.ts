@@ -111,6 +111,8 @@ function baseProfile(overrides: Partial<TalentProfile> = {}): TalentProfile {
     ratingAvg: null,
     ratingCount: 0,
     ratingRecommendPct: null,
+    // ON-SET Phase 6: government-ID verification timestamp.
+    idVerifiedAt: null,
     ...overrides,
   };
 }

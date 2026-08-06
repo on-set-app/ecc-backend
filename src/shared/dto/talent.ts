@@ -21,6 +21,7 @@ import {
   TravelReadinessValues,
   type SocialPlatform,
 } from '../enums';
+import { TRUST_LADDER_MAX } from '../constants/trust';
 import { FEAR_CHIPS, LOOK_CHANGE_CHIPS } from '../taxonomy/attributes';
 import { SKILL_LEVELS, skillMeta } from '../taxonomy/skills';
 import { TalentCategoryField } from './category';
@@ -391,6 +392,14 @@ export const TalentPublicView = z.object({
   ageBucket: z.string().nullable(),
   primaryPhotoUrl: z.string().url().nullable(),
   verified: z.boolean(),
+  // ON-SET Phase 6 — government-ID verification. Non-null once a human
+  // reviewer approved a NATIONAL_ID or PASSPORT submission.
+  idVerifiedAt: z.string().datetime().nullable(),
+  // Filled trust slots out of TRUST_LADDER_MAX (phone, completeness,
+  // guardian consent, government ID). Computed server-side by
+  // buildVerifiedCount so this badge and a self-tape slate can never
+  // disagree about the same talent.
+  verifiedCount: z.number().int().min(0).max(TRUST_LADDER_MAX),
   completeness: z.number().int().min(0).max(100),
   lastActiveBucket: z.enum(['today', 'this_week', 'this_month', 'older']),
   openToTravel: z.boolean(),

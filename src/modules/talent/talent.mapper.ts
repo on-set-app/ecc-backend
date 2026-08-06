@@ -15,6 +15,7 @@ import { normalizeTalentCategories, SkillPick, SocialLink } from '@shared';
 import { ageBucketOf, ageFromDob } from './helpers/age';
 import { computeCompleteness } from './helpers/completeness';
 import { lastActiveBucket } from './helpers/last-active';
+import { buildVerifiedCount } from './helpers/verified-count';
 
 export type TalentWithMedia = TalentProfile & {
   mediaAssets?: MediaAsset[];
@@ -140,6 +141,16 @@ export function toTalentPublicView(
     ageBucket,
     primaryPhotoUrl: primary?.url ?? null,
     verified: opts.verified ?? false,
+    idVerifiedAt: talent.idVerifiedAt ? talent.idVerifiedAt.toISOString() : null,
+    // Computed, never stored: the ladder must reflect the profile as it is
+    // right now. The frozen copy on a self-tape slate is the deliberate
+    // exception — see tape/helpers/slate.ts.
+    verifiedCount: buildVerifiedCount({
+      completeness: talent.completeness,
+      isMinor: talent.isMinor,
+      guardianConsentStatus: talent.guardianConsentStatus,
+      idVerifiedAt: talent.idVerifiedAt,
+    }),
     completeness: talent.completeness,
     lastActiveBucket: lastActiveBucket(talent.lastActiveAt),
     openToTravel: talent.openToTravel,

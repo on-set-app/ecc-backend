@@ -136,6 +136,41 @@ export class VerificationNotPendingError extends AppError {
   readonly status = 409;
 }
 
+/** Filing a kind your account type has no standing to file. */
+export class VerificationKindNotAllowedError extends AppError {
+  readonly code = ErrorCodes.VERIFICATION_KIND_NOT_ALLOWED;
+  readonly status = 403;
+}
+
+/** A submitted document key does not live under the caller's private prefix. */
+export class VerificationDocumentMismatchError extends AppError {
+  readonly code = ErrorCodes.VERIFICATION_DOCUMENT_MISMATCH;
+  readonly status = 409;
+}
+
+/**
+ * The reviewer asked for a document that retention already destroyed. 410,
+ * not 404: it existed, we deleted it on purpose, and that is the answer.
+ */
+export class VerificationDocumentGoneError extends AppError {
+  readonly code = ErrorCodes.VERIFICATION_DOCUMENT_GONE;
+  readonly status = 410;
+}
+
+// --- Trust attestations (ON-SET Phase 6) -------------------------------------
+
+/** Attesting on a booking that was never a paid, completed engagement. */
+export class BookingAttestationNotAllowedError extends AppError {
+  readonly code = ErrorCodes.BOOKING_ATTESTATION_NOT_ALLOWED;
+  readonly status = 409;
+}
+
+/** Attestations are write-once — a talent cannot revise the payment record. */
+export class BookingAttestationExistsError extends AppError {
+  readonly code = ErrorCodes.BOOKING_ATTESTATION_EXISTS;
+  readonly status = 409;
+}
+
 // =============================================================================
 // Project / Role lifecycle errors (Phase 2)
 // =============================================================================

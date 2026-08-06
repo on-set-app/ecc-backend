@@ -17,8 +17,61 @@ export const VerificationKindValues = [
   'COMMERCIAL_REGISTRY', // Egyptian Commercial Registry number / scan
   'PORTFOLIO_URL',      // IMDb, company website, Behance, etc.
   'REFERENCE',          // Referral by an existing verified producer
+  // ON-SET Phase 6 — talent identity. These two are the only kinds that
+  // put a government identity document in our storage, and the reason the
+  // private pipeline exists at all.
+  'NATIONAL_ID',
+  'PASSPORT',
 ] as const;
 export type VerificationKind = (typeof VerificationKindValues)[number];
+
+// --- ON-SET Phase 6: verification kind taxonomy ------------------------------
+// Every kind answers "what evidence did the user hand us", and there are
+// exactly two answers. Getting this split wrong is how an identity document
+// ends up in a public URL column, so the taxonomy is data, not convention.
+
+/**
+ * Evidence is a link the user already publishes to the world — an IMDb page,
+ * a company site. Nothing is uploaded and nothing is ours to delete.
+ */
+export const VERIFICATION_LINK_KINDS = ['PORTFOLIO_URL', 'REFERENCE'] as const;
+
+/**
+ * Evidence is a scan we store privately, show to one reviewer, and destroy.
+ * These kinds must NEVER carry a `documentUrl`.
+ */
+export const VERIFICATION_DOCUMENT_KINDS = [
+  'FILM_SYNDICATE',
+  'COMMERCIAL_REGISTRY',
+  'NATIONAL_ID',
+  'PASSPORT',
+] as const;
+
+/** Kinds only a talent may file. */
+export const VERIFICATION_TALENT_KINDS = ['NATIONAL_ID', 'PASSPORT'] as const;
+
+/** Kinds only a producer may file. */
+export const VERIFICATION_PRODUCER_KINDS = [
+  'FILM_SYNDICATE',
+  'COMMERCIAL_REGISTRY',
+  'PORTFOLIO_URL',
+  'REFERENCE',
+] as const;
+
+/** Only the Egyptian national ID has a reverse side worth capturing. */
+export const VERIFICATION_TWO_SIDED_KINDS = ['NATIONAL_ID'] as const;
+
+export function isVerificationLinkKind(kind: VerificationKind): boolean {
+  return (VERIFICATION_LINK_KINDS as readonly string[]).includes(kind);
+}
+
+export function isVerificationTalentKind(kind: VerificationKind): boolean {
+  return (VERIFICATION_TALENT_KINDS as readonly string[]).includes(kind);
+}
+
+export function isVerificationTwoSidedKind(kind: VerificationKind): boolean {
+  return (VERIFICATION_TWO_SIDED_KINDS as readonly string[]).includes(kind);
+}
 
 export const ProjectStatusValues = [
   'DRAFT',
@@ -209,6 +262,9 @@ export const NotificationTypeValues = [
   'TAPE_DECLINED',
   // Sprint 11: producer cancelled a pending self-tape request.
   'TAPE_CANCELLED',
+  // ON-SET Phase 6: a human reviewer decided an identity/licence check.
+  'VERIFICATION_APPROVED',
+  'VERIFICATION_REJECTED',
 ] as const;
 export type NotificationType = (typeof NotificationTypeValues)[number];
 
@@ -229,6 +285,8 @@ export const NotificationTypes = {
   TapeSubmitted: 'TAPE_SUBMITTED',
   TapeDeclined: 'TAPE_DECLINED',
   TapeCancelled: 'TAPE_CANCELLED',
+  VerificationApproved: 'VERIFICATION_APPROVED',
+  VerificationRejected: 'VERIFICATION_REJECTED',
 } as const satisfies Record<string, NotificationType>;
 
 // Subject-type keys for the polymorphic `Notification.subjectType` column.
@@ -240,6 +298,8 @@ export const NotificationSubjectTypeValues = [
   'thread',
   'review',
   'invitation',
+  // ON-SET Phase 6 — identity / licence review decision.
+  'verification',
 ] as const;
 export type NotificationSubjectType = (typeof NotificationSubjectTypeValues)[number];
 
@@ -249,6 +309,7 @@ export const NotificationSubjectTypes = {
   Thread: 'thread',
   Review: 'review',
   Invitation: 'invitation',
+  Verification: 'verification',
 } as const satisfies Record<string, NotificationSubjectType>;
 
 // --- Sprint 6: Messaging module ----------------------------------------------

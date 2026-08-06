@@ -26,8 +26,21 @@ export type CreateApplicationInput = z.infer<typeof CreateApplicationInput>;
 // Producer-side query for `GET /v1/projects/:id/applications`. Folder is a
 // stable mnemonic that maps to one or more underlying ApplicationStatus
 // values; see ApplicationService.listForProducer for the mapping.
+export const ApplicantSortValues = ['TRUST', 'NEWEST'] as const;
+export type ApplicantSort = (typeof ApplicantSortValues)[number];
+
 export const ListProjectApplicationsQuery = z.object({
   folder: z.enum(['to_review', 'shortlist', 'booked', 'no']).optional(),
+  // ON-SET Phase 6 — anti-pay-to-win ordering.
+  //
+  // TRUST (the default) ranks by identity verification, then whether a
+  // self-tape was submitted, then oldest-first so a patient applicant is
+  // rewarded rather than buried. NEWEST preserves the pre-Phase-6 recency
+  // order for producers mid-casting who rely on it.
+  //
+  // Defaulting to TRUST is the product decision: the fair order is what a
+  // producer sees unless they deliberately choose otherwise.
+  sort: z.enum(ApplicantSortValues).default('TRUST'),
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });
@@ -93,6 +106,10 @@ export const ApplicationView = z.object({
   // booking" to view the contract paper trail. CANCELLED also stays
   // visible until a new booking is issued.
   activeBookingId: z.string().nullable(),
+  // ON-SET Phase 6: denormalised "has this applicant submitted a self-tape".
+  // Denormalised rather than derived because it is a sort key — ordering
+  // through a relation subquery is not indexable. Written by tape submit.
+  hasTape: z.boolean(),
 });
 export type ApplicationView = z.infer<typeof ApplicationView>;
 

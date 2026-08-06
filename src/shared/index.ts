@@ -1,6 +1,7 @@
 export * from './constants/completeness';
 export * from './constants/legal';
 export * from './constants/tape';
+export * from './constants/trust';
 export * from './enums/index';
 export * from './errors/codes';
 export * from './events/index';

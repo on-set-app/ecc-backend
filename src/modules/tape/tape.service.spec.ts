@@ -41,6 +41,7 @@ const SLATE_TALENT = {
   locationPrecision: 'CITY',
   completeness: 90,
   guardianConsentStatus: null,
+  idVerifiedAt: null,
 };
 
 const APPLICATION = {
@@ -129,9 +130,16 @@ function makeService(overrides: {
         overrides.request === undefined ? makeTapeRow() : overrides.request,
       ),
     create: jest.fn().mockResolvedValue(makeTapeRow()),
-    update: jest.fn().mockImplementation((_id: string, data: object) =>
-      Promise.resolve(makeTapeRow(data as Partial<TapeRequestWithEmbeds>)),
-    ),
+    update: jest.fn().mockImplementation((_id: string, data: object) => {
+      // Strip nested relation-write fragments before folding the payload into
+      // the fixture. Prisma returns the HYDRATED relation on a nested write,
+      // not the `{ update: {...} }` instruction — letting the instruction
+      // through would replace the row's embeds with a write payload and make
+      // the fixture lie about what the service sees back.
+      const { application: _nestedWrite, ...scalars } = data as Record<string, unknown>;
+      void _nestedWrite;
+      return Promise.resolve(makeTapeRow(scalars as Partial<TapeRequestWithEmbeds>));
+    }),
     listRequestedForTalent: jest.fn().mockResolvedValue([]),
     listByApplication: jest.fn().mockResolvedValue([makeTapeRow()]),
     findTalentForSlate: jest.fn().mockResolvedValue(SLATE_TALENT),
@@ -293,14 +301,33 @@ describe('TapeService.submit', () => {
     );
   });
 
-  it('never fills the Phase 6 government-ID slot', async () => {
+  it('leaves the government-ID slot empty for an unverified talent', async () => {
     const { service, repo } = makeService();
     await service.submit('u-talent', 'tr1', SUBMIT_INPUT);
     const [, data] = repo.update.mock.calls[0] as [string, Record<string, unknown>];
-    // Phone + completeness + guardian = 3. Slot 4 is unreachable until
-    // talent ID verification ships; a 4 here means someone widened the
-    // ladder without the verification behind it.
+    // Phone + completeness + guardian = 3. A 4 here without an approved
+    // identity check means the ladder is claiming something nobody verified.
     expect((data.slateSnapshot as { verifiedCount: number }).verifiedCount).toBe(3);
+  });
+
+  it('fills the government-ID slot once a reviewer approved an identity check', async () => {
+    const { service, repo } = makeService();
+    repo.findTalentForSlate.mockResolvedValue({
+      ...SLATE_TALENT,
+      idVerifiedAt: new Date('2026-08-01T00:00:00.000Z'),
+    });
+
+    await service.submit('u-talent', 'tr1', SUBMIT_INPUT);
+
+    const [, data] = repo.update.mock.calls[0] as [string, Record<string, unknown>];
+    expect((data.slateSnapshot as { verifiedCount: number }).verifiedCount).toBe(4);
+  });
+
+  it('marks the application as having a tape so trust-first ordering can see it', async () => {
+    const { service, repo } = makeService();
+    await service.submit('u-talent', 'tr1', SUBMIT_INPUT);
+    const [, data] = repo.update.mock.calls[0] as [string, Record<string, unknown>];
+    expect(data.application).toEqual({ update: { hasTape: true } });
   });
 
   it('returns a SIGNED url to the owning talent, not a durable one', async () => {

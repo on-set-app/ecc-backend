@@ -32,5 +32,22 @@ export const ProducerPublicView = z.object({
   // so clients can hide the stars instead of showing a fake 0.0.
   ratingAvg: z.number().nullable(),
   ratingCount: z.number().int(),
+
+  // --- Trust surfaces (ON-SET Phase 6) ---------------------------------
+  // What the platform actually checked, and when. Renders as
+  // "Film Syndicate licence #4471 · checked 12 Jun 2026". Both null for a
+  // producer who was verified before Phase 6 recorded reference numbers —
+  // the `verified` flag still stands on its own.
+  referenceNumber: z.string().nullable(),
+  verifiedAt: z.string().datetime().nullable(),
+  // Published projects. A cheap, honest proxy for "have they actually cast
+  // anything" that cannot be inflated by spending.
+  projectsCount: z.number().int(),
+  // Percentage of completed PAID bookings the talent reported as paid on
+  // time. **Null below TRUST_PAID_ATTESTATION_MIN_SAMPLE** — never 0.
+  // Returning 0 for "nobody has answered yet" would libel a producer who
+  // has simply never been asked. This number is talent-reported, not
+  // verified; UI copy must say so.
+  paidOnTimePct: z.number().int().min(0).max(100).nullable(),
 });
 export type ProducerPublicView = z.infer<typeof ProducerPublicView>;

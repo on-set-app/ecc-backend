@@ -9,6 +9,7 @@ import {
   type BookingView,
   type CancelBookingInput,
   type CompleteBookingInput,
+  type CreatePaidAttestationInput,
   type DeclineBookingInput,
   type IssueBookingInput,
   type ListBookingsForProducerQuery,
@@ -18,6 +19,8 @@ import {
 import { ForbiddenError, NotFoundError } from '../../common/errors/app-error';
 import {
   BookingActiveConflictError,
+  BookingAttestationExistsError,
+  BookingAttestationNotAllowedError,
   BookingInvalidTransitionError,
   BookingNotAllowedError,
 } from '../../common/errors/domain-errors';
@@ -332,6 +335,46 @@ export class BookingService {
       recipientUserId: await this.lookupProducerUserId(updated.producerId),
       reason: input.reason,
     });
+
+    return toBookingView(updated, 'full');
+  }
+
+  /**
+   * Talent answers "were you paid on time?" on a completed paid booking.
+   *
+   * Write-once by design. A talent revising the answer after a follow-up
+   * conversation with the producer is exactly the pressure this signal has
+   * to be immune to — an editable answer is one a producer can lobby to
+   * change. The counters on the producer are bumped in the same transaction
+   * so the cached aggregate can never disagree with the rows.
+   *
+   * Restricted to PAID bookings: "paid on time" has no meaning for an unpaid
+   * or deferred engagement, and letting one be attested would put a
+   * meaningless data point into a public percentage.
+   */
+  async attestPayment(
+    userId: string,
+    bookingId: string,
+    input: CreatePaidAttestationInput,
+  ): Promise<BookingView> {
+    const booking = await this.expectTalentOwnership(userId, bookingId);
+
+    if (booking.status !== 'COMPLETED' || booking.agreedPayStatus !== 'PAID') {
+      throw new BookingAttestationNotAllowedError(
+        'Payment attestation is only available on completed paid bookings',
+      );
+    }
+    if (booking.paidOnTime !== null) {
+      throw new BookingAttestationExistsError(
+        'This booking has already been attested',
+      );
+    }
+
+    const updated = await this.repo.attestPaymentInTransaction(
+      booking.id,
+      booking.producerId,
+      input.paidOnTime,
+    );
 
     return toBookingView(updated, 'full');
   }

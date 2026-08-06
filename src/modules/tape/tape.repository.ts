@@ -63,6 +63,7 @@ export type SlateTalentRow = Prisma.TalentProfileGetPayload<{
     locationPrecision: true;
     completeness: true;
     guardianConsentStatus: true;
+    idVerifiedAt: true;
   };
 }>;
 
@@ -178,6 +179,8 @@ export class TapeRequestRepository {
         locationPrecision: true,
         completeness: true,
         guardianConsentStatus: true,
+        // ON-SET Phase 6 — fills slot 4 of the ladder printed on the slate.
+        idVerifiedAt: true,
       },
     });
   }

@@ -10,11 +10,13 @@ import {
 
 import {
   AcceptBookingInput as AcceptBookingInputSchema,
+  CreatePaidAttestationInput as CreatePaidAttestationInputSchema,
   DeclineBookingInput as DeclineBookingInputSchema,
   ListBookingsForTalentQuery as ListBookingsForTalentQuerySchema,
   type AcceptBookingInput,
   type BookingListResult,
   type BookingView,
+  type CreatePaidAttestationInput,
   type DeclineBookingInput,
   type ListBookingsForTalentQuery,
 } from '@shared';
@@ -85,5 +87,20 @@ export class BookingController {
     body: DeclineBookingInput,
   ): Promise<BookingView> {
     return this.bookings.decline(user.userId, bookingId, body);
+  }
+
+  /**
+   * ON-SET Phase 6 — "were you paid on time?". Talent-only, write-once, and
+   * only on a COMPLETED booking whose agreed pay status was PAID.
+   */
+  @Post('bookings/:id/paid-attestation')
+  @HttpCode(200)
+  async attestPayment(
+    @CurrentUser() user: AuthUser,
+    @Param('id') bookingId: string,
+    @Body(new ZodValidationPipe(CreatePaidAttestationInputSchema))
+    body: CreatePaidAttestationInput,
+  ): Promise<BookingView> {
+    return this.bookings.attestPayment(user.userId, bookingId, body);
   }
 }

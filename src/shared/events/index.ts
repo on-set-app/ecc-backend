@@ -31,7 +31,12 @@ export const Events = {
   // does not depend on this (it polls the thread directly while open).
   MessageCreated: 'message.created',
   MessageFlagged: 'message.flagged',
+  // Verification review decisions. `VerificationApproved` was declared back
+  // in Sprint 6 and never emitted or listened to; ON-SET Phase 6 is what
+  // finally wired it up and added its rejection counterpart. Both carry
+  // VerificationDecidedPayload, so the listener branches on event name.
   VerificationApproved: 'verification.approved',
+  VerificationRejected: 'verification.rejected',
   // Sprint 10: ratings — fired after a rating row + cached aggregates
   // commit. The notification listener notifies the ratee.
   RatingCreated: 'rating.created',
@@ -196,5 +201,20 @@ export interface TapeRequestEventPayload {
   producerCompanyName: string;
   talentDisplayName: string;
   // Optional human-readable decline reason (already sanitized).
+  reason?: string;
+}
+
+/**
+ * ON-SET Phase 6 — a reviewer approved or rejected a verification.
+ *
+ * Deliberately carries no document reference of any kind. A notification row
+ * is long-lived, readable by push infrastructure, and rendered on a lock
+ * screen; nothing about the identity document belongs in it.
+ */
+export interface VerificationDecidedPayload {
+  verificationId: string;
+  recipientUserId: string;
+  kind: string;
+  /** Reviewer's rejection reason on the rejected event. */
   reason?: string;
 }

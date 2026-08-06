@@ -163,8 +163,29 @@ export const BookingView = z.object({
   role: BookingRolePreview.nullable(),
   talent: BookingTalentPreview.nullable(),
   producer: BookingProducerPreview.nullable(),
+  // ON-SET Phase 6 — paid-on-time attestation. Null means "not answered";
+  // it does NOT mean "not paid". Only the talent on a COMPLETED, PAID
+  // booking can write it, and only once.
+  paidOnTime: z.boolean().nullable(),
+  paidOnTimeAt: z.string().datetime().nullable(),
 });
 export type BookingView = z.infer<typeof BookingView>;
+
+/**
+ * Talent answer to "were you paid on time?".
+ *
+ * Deliberately a bare boolean with no free text: the aggregate is a
+ * self-reported signal shown in a producer's trust card, and a comment
+ * field would turn it into an unmoderated public review under a different
+ * name. Ratings already exist for that, with double-blind rules this does
+ * not have.
+ */
+export const CreatePaidAttestationInput = z.object({
+  paidOnTime: z.boolean(),
+});
+export type CreatePaidAttestationInput = z.infer<
+  typeof CreatePaidAttestationInput
+>;
 
 export const BookingListResult = z.object({
   items: z.array(BookingView),

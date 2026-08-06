@@ -102,6 +102,18 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
       title: 'Self-tape cancelled',
       body: '{producer} cancelled the self-tape request for {role}.',
     },
+    // ON-SET Phase 6. No {kind} token: naming the document type on a lock
+    // screen tells anyone glancing at the phone that this person submitted
+    // a national ID.
+    VERIFICATION_APPROVED: {
+      title: 'Verification approved',
+      body: 'Your verification was approved. Your document has been deleted.',
+    },
+    VERIFICATION_REJECTED: {
+      title: 'Verification needs another look',
+      body: 'We could not verify your submission. Open the app to try again.',
+      bodyWithReason: 'We could not verify your submission. {reason}',
+    },
   },
   ar: {
     APPLICATION_SHORTLISTED: {
@@ -172,6 +184,15 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
     TAPE_CANCELLED: {
       title: 'تم إلغاء طلب السيلف تيب',
       body: 'ألغت {producer} طلب السيلف تيب لدور {role}.',
+    },
+    VERIFICATION_APPROVED: {
+      title: 'تم توثيق حسابك',
+      body: 'تمت الموافقة على التوثيق، واتمسحت صورة المستند.',
+    },
+    VERIFICATION_REJECTED: {
+      title: 'التوثيق محتاج مراجعة',
+      body: 'ماقدرناش نأكد المستند. افتح التطبيق وجرب تاني.',
+      bodyWithReason: 'ماقدرناش نأكد المستند. {reason}',
     },
   },
 };

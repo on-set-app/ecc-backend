@@ -68,7 +68,8 @@ export class ProducerService {
   async getPublicView(id: string): Promise<ProducerPublicView> {
     const profile = await this.repo.findById(id);
     if (!profile) throw new NotFoundError('Producer profile not found');
-    return toProducerPublicView(profile);
+    const trust = await this.repo.findTrustFacts(profile);
+    return toProducerPublicView(profile, trust);
   }
 
   /**
@@ -85,8 +86,9 @@ export class ProducerService {
     // unlike the talent-credits side, where a deleted producer's name is
     // still allowed to appear as part of the talent's work history.
     if (!profile || profile.deletedAt) throw new NotFoundError('Producer profile not found');
+    const trust = await this.repo.findTrustFacts(profile);
     return {
-      ...toProducerPublicView(profile),
+      ...toProducerPublicView(profile, trust),
       city: profile.city,
       memberSince: profile.createdAt.toISOString(),
     };

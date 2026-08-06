@@ -5,12 +5,45 @@ import { PrismaService } from '../../infra/prisma/prisma.service';
 
 import type { ApplicationWithEmbeds } from './application.mapper';
 
+import type { ApplicantSort } from '@shared';
+
 export interface ListForProducerFilter {
   readonly projectId: string;
   readonly statuses: readonly ApplicationStatus[];
   readonly cursorId?: string;
   readonly limit: number;
+  readonly sort: ApplicantSort;
 }
+
+// =============================================================================
+// Applicant ordering (ON-SET Phase 6) — anti-pay-to-win.
+// -----------------------------------------------------------------------------
+// ⚠️ The ranking inputs are, exhaustively:
+//
+//      1. identity verification   (has a human checked who this person is)
+//      2. self-tape submitted     (did they do the work asked of them)
+//      3. application recency, OLDEST first
+//
+// No payment, plan tier, promotion or spend signal may be added to this
+// array — not "as a tiebreak", not "behind a flag". If a future phase sells
+// placement, it belongs in a separately labelled surface that a producer can
+// see is paid for, not blended into the order they believe is merit-based.
+//
+// Oldest-first is the deliberate part: it rewards the applicant who has been
+// waiting rather than burying them under whoever applied this morning.
+// =============================================================================
+const TRUST_ORDER: Prisma.ApplicationOrderByWithRelationInput[] = [
+  { talent: { idVerifiedAt: { sort: 'desc', nulls: 'last' } } },
+  { hasTape: 'desc' },
+  { createdAt: 'asc' },
+  { id: 'asc' },
+];
+
+/** Pre-Phase-6 recency order, kept so producers mid-casting can switch back. */
+const NEWEST_ORDER: Prisma.ApplicationOrderByWithRelationInput[] = [
+  { createdAt: 'desc' },
+  { id: 'desc' },
+];
 
 /**
  * Shared embed shape for every read that feeds toApplicationView. The
@@ -145,7 +178,10 @@ export class ApplicationRepository {
       },
       take: filter.limit + 1,
       ...(filter.cursorId ? { cursor: { id: filter.cursorId }, skip: 1 } : {}),
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      // Both orders end in a unique tiebreak on id, which is what makes
+      // cursor pagination stable — without it, ties would let a row appear
+      // on two consecutive pages or on neither.
+      orderBy: filter.sort === 'NEWEST' ? NEWEST_ORDER : TRUST_ORDER,
       include: APPLICATION_EMBEDS,
     });
   }

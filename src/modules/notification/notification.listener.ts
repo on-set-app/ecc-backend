@@ -6,10 +6,12 @@ import type {
   BookingEventPayload,
   MessageCreatedPayload,
   InvitationCreatedPayload,
+  NotificationSubjectType,
   NotificationType,
   RatingCreatedPayload,
   RoleMatchedPayload,
   TapeRequestEventPayload,
+  VerificationDecidedPayload,
 } from '@shared';
 import {
   Events,
@@ -254,6 +256,41 @@ export class NotificationListener {
     });
   }
 
+  // --- Verification decisions (ON-SET Phase 6) -----------------------------
+
+  @OnEvent(Events.VerificationApproved)
+  async onVerificationApproved(payload: VerificationDecidedPayload): Promise<void> {
+    await this.materializeVerification(
+      NotificationTypes.VerificationApproved,
+      payload,
+    );
+  }
+
+  @OnEvent(Events.VerificationRejected)
+  async onVerificationRejected(payload: VerificationDecidedPayload): Promise<void> {
+    await this.materializeVerification(
+      NotificationTypes.VerificationRejected,
+      payload,
+    );
+  }
+
+  private async materializeVerification(
+    type: NotificationType,
+    payload: VerificationDecidedPayload,
+  ): Promise<void> {
+    await this.materialize({
+      type,
+      recipientUserId: payload.recipientUserId,
+      // Only `reason` is passed. `kind` is deliberately withheld: this row is
+      // rendered on a lock screen, and "National ID rejected" tells whoever
+      // is looking at the phone that this person submitted one.
+      tokens: { reason: payload.reason },
+      subjectType: NotificationSubjectTypes.Verification,
+      subjectId: payload.verificationId,
+      actionRoute: '/verify-identity',
+    });
+  }
+
   private async materializeTapeRequest(
     type: NotificationType,
     payload: TapeRequestEventPayload,
@@ -310,7 +347,9 @@ export class NotificationListener {
     type: NotificationType;
     recipientUserId: string;
     tokens: RenderTokens;
-    subjectType: 'application' | 'booking' | 'thread' | 'review' | 'invitation';
+    // Derived from the shared enum rather than re-listed by hand — the
+    // hand-written union that used to sit here had already drifted.
+    subjectType: NotificationSubjectType;
     subjectId: string;
     actionRoute: string | null;
   }): Promise<void> {

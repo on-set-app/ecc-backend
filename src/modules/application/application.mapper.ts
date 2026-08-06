@@ -71,10 +71,10 @@ export function toTalentPreview(
     // SkillProficiencyChip ships with levels (Sprint 5), pick top by level.
     highlightSkills: talent.skills.slice(0, 3),
     isMinor: talent.isMinor,
-    // Talent profiles don't currently track an explicit verifiedAt
-    // timestamp (only producers do via the verification flow). We expose
-    // null until a future "talent verification" feature lands.
-    verifiedAt: null,
+    // ON-SET Phase 6 filled this in. It was hardcoded null from Sprint 4
+    // until talent identity verification existed; it is now the government-ID
+    // approval timestamp, and the primary key of the trust-first sort.
+    verifiedAt: talent.idVerifiedAt ? talent.idVerifiedAt.toISOString() : null,
   };
 }
 
@@ -111,5 +111,6 @@ export function toApplicationView(
     talent: embed === 'producer' ? toTalentPreview(app.talent) : null,
     role: embed === 'talent' ? toRolePreview(app.role) : null,
     activeBookingId: app.bookings && app.bookings.length > 0 ? app.bookings[0].id : null,
+    hasTape: app.hasTape,
   };
 }

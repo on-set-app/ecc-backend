@@ -219,6 +219,38 @@ export class BookingRepository {
   }
 
   /**
+   * ON-SET Phase 6: record the talent's paid-on-time answer and bump the
+   * producer's cached counters in one transaction.
+   *
+   * The `paidOnTime: null` guard in the WHERE clause is the real write-once
+   * enforcement — the service's read-then-check is racy on its own, and two
+   * concurrent submits would otherwise double-count the aggregate. If the
+   * guard matches nothing, `update` throws and the counters never move.
+   */
+  async attestPaymentInTransaction(
+    bookingId: string,
+    producerId: string,
+    paidOnTime: boolean,
+  ): Promise<BookingWithEmbeds> {
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.booking.update({
+        where: { id: bookingId, paidOnTime: null },
+        data: { paidOnTime, paidOnTimeAt: new Date() },
+        include: this.fullInclude,
+      });
+      await tx.producerProfile.update({
+        where: { id: producerId },
+        data: {
+          paidAttestationCount: { increment: 1 },
+          // Only the numerator moves on a "yes"; the denominator always does.
+          ...(paidOnTime ? { paidOnTimeCount: { increment: 1 } } : {}),
+        },
+      });
+      return updated;
+    });
+  }
+
+  /**
    * Talent declines: Booking → DECLINED. Application stays SHORTLISTED so
    * the producer can re-shortlist or pick another candidate. The decline
    * counter on Application bumps so future producers see "this talent

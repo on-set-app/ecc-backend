@@ -432,7 +432,7 @@ describe('ApplicationService.listForProducer', () => {
     const { svc, repo } = makeService();
     repo.listForProducer.mockResolvedValue([]);
 
-    await svc.listForProducer('u-prod', 'pr1', { folder: 'to_review', limit: 20 });
+    await svc.listForProducer('u-prod', 'pr1', { folder: 'to_review', limit: 20, sort: 'TRUST' });
 
     expect(repo.listForProducer).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -447,7 +447,7 @@ describe('ApplicationService.listForProducer', () => {
     const { svc, repo } = makeService();
     repo.listForProducer.mockResolvedValue([]);
 
-    await svc.listForProducer('u-prod', 'pr1', { folder: 'no', limit: 20 });
+    await svc.listForProducer('u-prod', 'pr1', { folder: 'no', limit: 20, sort: 'TRUST' });
 
     expect(repo.listForProducer).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -460,7 +460,7 @@ describe('ApplicationService.listForProducer', () => {
     const { svc, repo } = makeService();
     repo.listForProducer.mockResolvedValue([]);
 
-    await svc.listForProducer('u-prod', 'pr1', { limit: 20 });
+    await svc.listForProducer('u-prod', 'pr1', { limit: 20, sort: 'TRUST' });
 
     expect(repo.listForProducer).toHaveBeenCalledWith(
       expect.objectContaining({ statuses: [] }),
@@ -473,7 +473,52 @@ describe('ApplicationService.listForProducer', () => {
       makeEmbed({}, 'PUBLISHED', 'p-other'),
     ]);
     await expect(
-      svc.listForProducer('u-prod', 'pr1', { limit: 20 }),
+      svc.listForProducer('u-prod', 'pr1', { limit: 20, sort: 'TRUST' }),
     ).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+// =============================================================================
+// Anti-pay-to-win ordering (ON-SET Phase 6)
+// =============================================================================
+
+describe('ApplicationService.listForProducer ordering', () => {
+  it('defaults to the trust-first order', async () => {
+    const { svc, repo } = makeService();
+    repo.listForProducer.mockResolvedValue([]);
+
+    await svc.listForProducer('u-prod', 'pr1', { limit: 20, sort: 'TRUST' });
+
+    expect(repo.listForProducer).toHaveBeenCalledWith(
+      expect.objectContaining({ sort: 'TRUST' }),
+    );
+  });
+
+  it('passes NEWEST through when a producer opts out', async () => {
+    const { svc, repo } = makeService();
+    repo.listForProducer.mockResolvedValue([]);
+
+    await svc.listForProducer('u-prod', 'pr1', { limit: 20, sort: 'NEWEST' });
+
+    expect(repo.listForProducer).toHaveBeenCalledWith(
+      expect.objectContaining({ sort: 'NEWEST' }),
+    );
+  });
+
+  it('never forwards a payment-shaped signal to the repository', async () => {
+    // The codified half of "ranking inputs never include payment". If a
+    // future change starts threading a plan tier or spend figure into the
+    // sort, this fails before it reaches an ORDER BY.
+    const { svc, repo } = makeService();
+    repo.listForProducer.mockResolvedValue([]);
+
+    await svc.listForProducer('u-prod', 'pr1', { limit: 20, sort: 'TRUST' });
+
+    const [filter] = repo.listForProducer.mock.calls[0] as [Record<string, unknown>];
+    const forbidden = ['plan', 'tier', 'paid', 'payment', 'spend', 'boost', 'promoted'];
+    const keys = Object.keys(filter).map((k) => k.toLowerCase());
+    for (const word of forbidden) {
+      expect(keys.some((k) => k.includes(word))).toBe(false);
+    }
   });
 });
