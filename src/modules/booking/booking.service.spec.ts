@@ -257,23 +257,39 @@ function makeBookingRow(overrides: Partial<Booking> = {}): BookingWithEmbeds {
   };
 }
 
+
+/**
+ * ON-SET Phase 8 conflict checker. Defaults to a clean calendar so existing
+ * tests are unaffected; the conflict-specific tests below override it.
+ */
+function makeConflicts() {
+  return {
+    loadSchedule: jest.fn().mockResolvedValue({ commitments: [] }),
+    check: jest.fn().mockReturnValue({ status: 'NONE', items: [] }),
+    checkOne: jest.fn().mockResolvedValue({ status: 'NONE', items: [] }),
+  };
+}
+
 function makeService(overrides: {
   bookings?: ReturnType<typeof makeBookingRepo>;
   talents?: ReturnType<typeof makeTalentRepo>;
   producers?: ReturnType<typeof makeProducerRepo>;
   events?: { emit: jest.Mock };
+  conflicts?: ReturnType<typeof makeConflicts>;
 } = {}) {
   const bookings = overrides.bookings ?? makeBookingRepo();
   const talents = overrides.talents ?? makeTalentRepo();
   const producers = overrides.producers ?? makeProducerRepo();
   const events = overrides.events ?? { emit: jest.fn() };
+  const conflicts = overrides.conflicts ?? makeConflicts();
   const service = new BookingService(
     bookings as unknown as BookingRepository,
     talents as unknown as TalentRepository,
     producers as unknown as ProducerRepository,
     events as unknown as EventEmitter2,
+    conflicts as unknown as ConstructorParameters<typeof BookingService>[4],
   );
-  return { service, bookings, talents, producers, events };
+  return { service, bookings, talents, producers, events, conflicts };
 }
 
 // =============================================================================
@@ -854,5 +870,171 @@ describe('BookingService.attestPayment', () => {
     await expect(
       service.attestPayment('u-talent', 'b1', { paidOnTime: true }),
     ).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+// =============================================================================
+// ON-SET Phase 8 — the shoot address reveal (D3) and the conflict check.
+//
+// The address rule is a disclosure rule, so the tests that matter are the
+// ones asserting it stays CLOSED: an address is where a named person will
+// physically be on a known date, and every path that must not emit it is
+// worth a test of its own.
+// =============================================================================
+
+const ADDRESSED_PROJECT = { addressLine: '12 Zamalek St, Cairo' };
+
+function addressedBooking(status: Booking['status']): BookingWithEmbeds {
+  return {
+    ...makeBookingRow({ status }),
+    role: { ...makeRole(), project: makeProject(ADDRESSED_PROJECT) },
+  };
+}
+
+describe('shoot address reveal', () => {
+  it('reveals the address to the booked talent once ACCEPTED', async () => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValue(addressedBooking('ACCEPTED'));
+    const { service } = makeService({ bookings });
+
+    const view = await service.getOneForTalent('u-t', 'b1');
+
+    expect(view.role?.addressLine).toBe('12 Zamalek St, Cairo');
+  });
+
+  it('still reveals it after the booking COMPLETES', async () => {
+    // They were already there. Withdrawing it afterwards would break the
+    // record of a job they did.
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValue(addressedBooking('COMPLETED'));
+    const { service } = makeService({ bookings });
+
+    expect((await service.getOneForTalent('u-t', 'b1')).role?.addressLine).toBe(
+      '12 Zamalek St, Cairo',
+    );
+  });
+
+  it('withholds it on an ISSUED offer the talent has not accepted', async () => {
+    // Nobody has established a reason to hand out a location yet.
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValue(addressedBooking('ISSUED'));
+    const { service } = makeService({ bookings });
+
+    expect(
+      (await service.getOneForTalent('u-t', 'b1')).role?.addressLine,
+    ).toBeNull();
+  });
+
+  it('withholds it once the talent has DECLINED', async () => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValue(addressedBooking('DECLINED'));
+    const { service } = makeService({ bookings });
+
+    expect(
+      (await service.getOneForTalent('u-t', 'b1')).role?.addressLine,
+    ).toBeNull();
+  });
+
+  it('withholds it once the producer has CANCELLED', async () => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValue(addressedBooking('CANCELLED'));
+    const { service } = makeService({ bookings });
+
+    expect(
+      (await service.getOneForTalent('u-t', 'b1')).role?.addressLine,
+    ).toBeNull();
+  });
+
+  it('withholds it from the producer-side read even when ACCEPTED', async () => {
+    // Not a leak so much as a boundary: the producer reads their own shoot
+    // address from ProjectView, and this preview has one reveal rule.
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValue(addressedBooking('ACCEPTED'));
+    const { service } = makeService({ bookings });
+
+    expect(
+      (await service.getOneForProducer('u-p', 'b1')).role?.addressLine,
+    ).toBeNull();
+  });
+
+  it('withholds it from the thread offer card, which both parties read', async () => {
+    const bookings = makeBookingRepo();
+    bookings.findLatestForApplication.mockResolvedValue(
+      addressedBooking('ACCEPTED'),
+    );
+    const { service } = makeService({ bookings });
+
+    const view = await service.findLatestViewForApplication('a1');
+
+    expect(view?.role?.addressLine).toBeNull();
+  });
+
+  it('reveals it in a talent-side LIST of accepted bookings', async () => {
+    const bookings = makeBookingRepo();
+    bookings.listForTalent.mockResolvedValue([addressedBooking('ACCEPTED')]);
+    const { service } = makeService({ bookings });
+
+    const result = await service.listForTalent('u-t', { limit: 20 } as never);
+
+    expect(result.items[0].role?.addressLine).toBe('12 Zamalek St, Cairo');
+  });
+
+  it('withholds it in a producer-side LIST of accepted bookings', async () => {
+    const bookings = makeBookingRepo();
+    bookings.listForProducer.mockResolvedValue([addressedBooking('ACCEPTED')]);
+    const { service } = makeService({ bookings });
+
+    const result = await service.listForProducer('u-p', { limit: 20 } as never);
+
+    expect(result.items[0].role?.addressLine).toBeNull();
+  });
+});
+
+describe('booking conflict check', () => {
+  it('checks an ISSUED offer, because that is where Accept lives', async () => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValue(makeBookingRow({ status: 'ISSUED' }));
+    const conflicts = makeConflicts();
+    conflicts.checkOne.mockResolvedValue({
+      status: 'CONFLICT',
+      items: [
+        {
+          kind: 'BOOKING',
+          bookingId: 'other',
+          projectId: 'p9',
+          projectTitle: 'Ramadan Ad',
+          start: '2026-09-12',
+          end: '2026-09-14',
+        },
+      ],
+    });
+    const { service } = makeService({ bookings, conflicts });
+
+    const view = await service.getOneForTalent('u-t', 'b1');
+
+    expect(view.conflict?.status).toBe('CONFLICT');
+    expect(view.conflict?.items[0].projectTitle).toBe('Ramadan Ad');
+  });
+
+  it('does not check an ACCEPTED booking', async () => {
+    // The decision has been made. Warning about a clash they committed to
+    // would be a warning about their own past choice.
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValue(makeBookingRow({ status: 'ACCEPTED' }));
+    const conflicts = makeConflicts();
+    const { service } = makeService({ bookings, conflicts });
+
+    const view = await service.getOneForTalent('u-t', 'b1');
+
+    expect(conflicts.checkOne).not.toHaveBeenCalled();
+    expect(view.conflict).toBeNull();
+  });
+
+  it('leaves conflict null on the producer-side read', async () => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValue(makeBookingRow({ status: 'ISSUED' }));
+    const { service } = makeService({ bookings });
+
+    expect((await service.getOneForProducer('u-p', 'b1')).conflict).toBeNull();
   });
 });

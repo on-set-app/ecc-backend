@@ -61,6 +61,57 @@ export function toPlatformDay(instant: Date): string {
   return `${get('year')}-${get('month')}-${get('day')}`;
 }
 
+/**
+ * The UTC instant at which a platform-time calendar day begins.
+ *
+ * The inverse of `toPlatformDay`, and the bridge back into SQL: a query
+ * bounded by "since the start of this month" needs an instant, and using
+ * UTC midnight would count work from the last two or three hours of the
+ * previous month into this one.
+ *
+ * Method: assume UTC midnight, measure how far that instant's platform-time
+ * rendering sits from UTC, then subtract. One correction is enough because
+ * the zone offset is constant across the hours involved — the only case that
+ * would need iterating is a day whose midnight falls inside a DST transition,
+ * and Egypt's transitions land on days this is never called for.
+ */
+export function platformDayStartUtc(day: string): Date {
+  const assumed = new Date(`${day}T00:00:00.000Z`);
+  return new Date(assumed.getTime() - platformOffsetMs(assumed));
+}
+
+/** How far ahead of UTC platform time is at `instant`, in milliseconds. */
+function platformOffsetMs(instant: Date): number {
+  const parts = OFFSET_PARTS_FORMATTER.formatToParts(instant);
+  const get = (type: string): number =>
+    Number(parts.find((p) => p.type === type)?.value ?? '0');
+  const asUtc = Date.UTC(
+    get('year'),
+    get('month') - 1,
+    get('day'),
+    get('hour'),
+    get('minute'),
+    get('second'),
+  );
+  return asUtc - instant.getTime();
+}
+
+const OFFSET_PARTS_FORMATTER = new Intl.DateTimeFormat('en-US', {
+  timeZone: PLATFORM_TIMEZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+});
+
+/** The first day of the platform-time month containing `instant`. */
+export function platformMonthStart(instant: Date): string {
+  return `${toPlatformDay(instant).slice(0, 7)}-01`;
+}
+
 /** An inclusive span of calendar days. A single day has start === end. */
 export interface DayWindow {
   readonly start: string;

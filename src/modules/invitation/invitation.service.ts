@@ -18,6 +18,7 @@ import {
 } from '../../common/errors/domain-errors';
 import { decodeCursor, encodeCursor } from '../../common/pagination/cursor';
 import { ApplicationRepository } from '../application/application.repository';
+import { ConflictService } from '../availability/conflict.service';
 import { ProducerRepository } from '../producer/producer.repository';
 import { TalentRepository } from '../talent/talent.repository';
 
@@ -48,6 +49,8 @@ export class InvitationService {
     private readonly talents: TalentRepository,
     private readonly applications: ApplicationRepository,
     private readonly events: EventEmitter2,
+    // ON-SET Phase 8: the conflict flag on each invitation card.
+    private readonly conflicts: ConflictService,
   ) {}
 
   async invite(
@@ -132,11 +135,23 @@ export class InvitationService {
       limit: query.limit,
     });
     const hasMore = rows.length > query.limit;
+    const visible = hasMore ? rows.slice(0, query.limit) : rows;
+    // ON-SET Phase 8: ONE schedule load for the whole page. An invitation the
+    // talent cannot honour is precisely what they should learn before tapping
+    // in, and this list is where a per-card lookup would be an N+1.
+    const schedule = await this.conflicts.loadSchedule(talent.id);
     // Explicit arrow, not a bare reference: toInvitationView's second
     // parameter is the conflict info, and a point-free .map would hand it
     // the array index.
-    const items = (hasMore ? rows.slice(0, query.limit) : rows).map((inv) =>
-      toInvitationView(inv),
+    const items = visible.map((inv) =>
+      toInvitationView(
+        inv,
+        this.conflicts.check(schedule, {
+          id: inv.role.project.id,
+          shootStart: inv.role.project.shootStart,
+          shootEnd: inv.role.project.shootEnd,
+        }),
+      ),
     );
     const nextCursor =
       hasMore && items.length > 0

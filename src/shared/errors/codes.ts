@@ -100,6 +100,9 @@ export const ErrorCodes = {
   // Apply deadlines (ON-SET Phase 7)
   PROJECT_DEADLINE_PASSED: 'PROJECT_DEADLINE_PASSED',
   PROJECT_NOTHING_TO_REOPEN: 'PROJECT_NOTHING_TO_REOPEN',
+
+  // Shoot dates (ON-SET Phase 8) — required at submit, not at create.
+  PROJECT_SHOOT_DATES_REQUIRED: 'PROJECT_SHOOT_DATES_REQUIRED',
 } as const;
 
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];

@@ -17,7 +17,17 @@ export type InvitationWithEmbeds = Prisma.InvitationGetPayload<{
         category: true;
         payStatus: true;
         payAmountEgp: true;
-        project: { select: { title: true } };
+        // ON-SET Phase 8: the project window the conflict check compares
+        // against. Selected here rather than re-fetched per card — the
+        // invitation list is exactly where an N+1 would land.
+        project: {
+          select: {
+            id: true;
+            title: true;
+            shootStart: true;
+            shootEnd: true;
+          };
+        };
       };
     };
     producer: { select: { id: true; companyName: true; verified: true } };
@@ -33,7 +43,9 @@ const INVITATION_EMBEDS = {
       category: true,
       payStatus: true,
       payAmountEgp: true,
-      project: { select: { title: true } },
+      project: {
+        select: { id: true, title: true, shootStart: true, shootEnd: true },
+      },
     },
   },
   producer: { select: { id: true, companyName: true, verified: true } },

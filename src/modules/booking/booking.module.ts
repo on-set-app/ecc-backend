@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 
 import { PrismaModule } from '../../infra/prisma/prisma.module';
+import { AvailabilityModule } from '../availability/availability.module';
 import { ProducerModule } from '../producer/producer.module';
 import { TalentModule } from '../talent/talent.module';
 
@@ -30,7 +31,7 @@ import { BookingService } from './booking.service';
 // =============================================================================
 
 @Module({
-  imports: [PrismaModule, TalentModule, ProducerModule],
+  imports: [PrismaModule, TalentModule, ProducerModule, AvailabilityModule],
   controllers: [BookingController, BookingProducerController],
   providers: [BookingService, BookingRepository, BookingAutoCompleteCron],
   exports: [BookingService],

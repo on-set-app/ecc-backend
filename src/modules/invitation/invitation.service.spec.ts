@@ -60,11 +60,29 @@ function makeInvitationRow(
       category: 'ACTOR',
       payStatus: 'PAID',
       payAmountEgp: 5000,
-      project: { title: 'Cairo Nights' },
+      // ON-SET Phase 8: the project window the conflict check reads.
+      project: {
+        id: 'proj1',
+        title: 'Cairo Nights',
+        shootStart: null,
+        shootEnd: null,
+      },
     },
     producer: { id: 'p1', companyName: 'Mizan Studios', verified: true },
     ...overrides,
   } as InvitationWithEmbeds;
+}
+
+/**
+ * ON-SET Phase 8 conflict checker. Defaults to a clean calendar so existing
+ * tests are unaffected; the conflict-specific tests below override it.
+ */
+function makeConflicts() {
+  return {
+    loadSchedule: jest.fn().mockResolvedValue({ commitments: [] }),
+    check: jest.fn().mockReturnValue({ status: 'NONE', items: [] }),
+    checkOne: jest.fn().mockResolvedValue({ status: 'NONE', items: [] }),
+  };
 }
 
 function makeService(overrides: {
@@ -93,14 +111,16 @@ function makeService(overrides: {
     findByRoleAndTalent: jest.fn().mockResolvedValue(null),
   };
   const events = { emit: jest.fn() };
+  const conflicts = makeConflicts();
   const service = new InvitationService(
     repo as unknown as InvitationRepository,
     producers as unknown as ProducerRepository,
     talents as unknown as TalentRepository,
     applications as unknown as ApplicationRepository,
     events as unknown as EventEmitter2,
+    conflicts as unknown as ConstructorParameters<typeof InvitationService>[5],
   );
-  return { service, repo, producers, talents, applications, events };
+  return { service, repo, producers, talents, applications, events, conflicts };
 }
 
 const INPUT = { roleId: 'r1', talentId: 't1' };
@@ -203,5 +223,64 @@ describe('InvitationService.decline', () => {
     await expect(service.decline('u-talent', 'inv1')).rejects.toBeInstanceOf(
       InvitationNotPendingError,
     );
+  });
+});
+
+// =============================================================================
+// ON-SET Phase 8 — the conflict flag on invitation cards.
+// =============================================================================
+
+describe('invitation conflict flag', () => {
+  it('loads the schedule ONCE for the page, not once per invitation', async () => {
+    const { service, repo, talents, conflicts } = makeService();
+    talents.findByUserId.mockResolvedValue({ id: 't1', userId: 'u1' });
+    repo.listPendingForTalent.mockResolvedValue([
+      makeInvitationRow({ id: 'i1' }),
+      makeInvitationRow({ id: 'i2' }),
+    ]);
+
+    await service.listMine('u1', { limit: 20 } as never);
+
+    expect(conflicts.loadSchedule).toHaveBeenCalledTimes(1);
+    expect(conflicts.check).toHaveBeenCalledTimes(2);
+  });
+
+  it('carries the verdict onto each card', async () => {
+    const { service, repo, talents, conflicts } = makeService();
+    talents.findByUserId.mockResolvedValue({ id: 't1', userId: 'u1' });
+    repo.listPendingForTalent.mockResolvedValue([makeInvitationRow({ id: 'i1' })]);
+    conflicts.check.mockReturnValue({ status: 'CONFLICT', items: [] });
+
+    const result = await service.listMine('u1', { limit: 20 } as never);
+
+    expect(result.items[0].conflict?.status).toBe('CONFLICT');
+  });
+
+  it('leaves conflict null on the producer-side create response', async () => {
+    // The producer has no calendar for this to be about.
+    const { service, repo, producers, talents, applications } = makeService();
+    producers.findByUserId.mockResolvedValue({ id: 'p1', companyName: 'Mizan' });
+    repo.findRoleForInvite.mockResolvedValue({
+      id: 'r1',
+      title: 'Lead',
+      closedAt: null,
+      project: { producerId: 'p1', status: 'PUBLISHED', title: 'Cairo Nights' },
+    });
+    talents.findById.mockResolvedValue({
+      id: 't1',
+      userId: 'u-t',
+      deletedAt: null,
+      visibility: 'PUBLIC',
+      blockedProducers: [],
+      isMinor: false,
+      guardianConsentStatus: null,
+    });
+    applications.findByRoleAndTalent.mockResolvedValue(null);
+    repo.findByRoleAndTalent.mockResolvedValue(null);
+    repo.create.mockResolvedValue(makeInvitationRow({ id: 'i1' }));
+
+    const view = await service.invite('u-p', { roleId: 'r1', talentId: 't1' });
+
+    expect(view.conflict).toBeNull();
   });
 });

@@ -240,6 +240,21 @@ export class ProjectDeadlinePassedError extends AppError {
 }
 
 /**
+ * ON-SET Phase 8 — submit attempted on a project with no shoot start date.
+ *
+ * Checked at submit and nowhere else, for the same reason as the deadline
+ * above: a producer scaffolds a project before they know the schedule, and
+ * fighting them on every intermediate save would push them to invent a date.
+ * At submit the dates stop being planning and become the thing a talent
+ * checks their calendar against — every conflict warning in the app is only
+ * as good as this field.
+ */
+export class ProjectShootDatesRequiredError extends AppError {
+  readonly code = ErrorCodes.PROJECT_SHOOT_DATES_REQUIRED;
+  readonly status = 409;
+}
+
+/**
  * ON-SET Phase 7 — reopen called on a project with no auto-closed roles.
  * Silently succeeding would tell the producer their casting call is live
  * again when nothing changed.

@@ -26,6 +26,7 @@ import {
   ProducerNotVerifiedError,
   ProducerProfileRequiredError,
   ProjectDeadlinePassedError,
+  ProjectShootDatesRequiredError,
   ProjectInvalidTransitionError,
   ProjectNotEditableError,
   ProjectNothingToReopenError,
@@ -223,6 +224,20 @@ export class ProjectService {
     // submit; rejecting every intermediate save because a date drifted into
     // the past would fight the producer instead of helping them. At submit
     // the date becomes a promise to talent, so that is where it has to hold.
+    // ON-SET Phase 8 (D2): shoot dates required at SUBMIT, not at create.
+    // Conflict detection, the T-2 reminder and the shoot-day notification all
+    // key off Project.shootStart; a published project without one is
+    // invisible to every one of them, and the talent-facing warning silently
+    // degrades to "we could not check" (ConflictCheck.UNKNOWN).
+    //
+    // Existing PUBLISHED projects are deliberately NOT backfilled — inventing
+    // dates for live casting calls would be worse than the gap. From here on
+    // new submits carry them.
+    if (!project.shootStart) {
+      throw new ProjectShootDatesRequiredError(
+        'Set a shoot start date before submitting — talent check it against their calendar',
+      );
+    }
     if (project.applyDeadline && project.applyDeadline.getTime() <= Date.now()) {
       throw new ProjectDeadlinePassedError(
         'Application deadline has already passed — set a future date before submitting',

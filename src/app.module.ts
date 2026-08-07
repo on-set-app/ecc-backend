@@ -21,6 +21,7 @@ import { ApplicationModule } from './modules/application/application.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { BookingModule } from './modules/booking/booking.module';
 import { AvailabilityModule } from './modules/availability/availability.module';
+import { HubModule } from './modules/hub/hub.module';
 import { DiscoveryModule } from './modules/discovery/discovery.module';
 import { HealthModule } from './modules/health/health.module';
 import { MediaModule } from './modules/media/media.module';
@@ -77,6 +78,7 @@ import { VerificationModule } from './modules/verification/verification.module';
     ApplicationModule,
     BookingModule,
     AvailabilityModule,
+    HubModule,
     DiscoveryModule,
     MessagingModule,
     PushModule,

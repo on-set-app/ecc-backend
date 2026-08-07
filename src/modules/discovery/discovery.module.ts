@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 
 import { PrismaModule } from '../../infra/prisma/prisma.module';
+import { AvailabilityModule } from '../availability/availability.module';
 import { TalentModule } from '../talent/talent.module';
 
 import { DiscoveryController } from './discovery.controller';
@@ -17,7 +18,7 @@ import { SavedRoleDeadlineCron } from './saved-role-deadline.cron';
 // onto each DiscoverRoleView).
 // =============================================================================
 @Module({
-  imports: [PrismaModule, TalentModule],
+  imports: [PrismaModule, TalentModule, AvailabilityModule],
   controllers: [DiscoveryController],
   providers: [
     DiscoveryService,

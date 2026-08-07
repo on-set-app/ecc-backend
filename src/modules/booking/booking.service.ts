@@ -25,6 +25,7 @@ import {
   BookingNotAllowedError,
 } from '../../common/errors/domain-errors';
 import { decodeCursor, encodeCursor } from '../../common/pagination/cursor';
+import { ConflictService } from '../availability/conflict.service';
 import { ProducerRepository } from '../producer/producer.repository';
 import { TalentRepository } from '../talent/talent.repository';
 
@@ -84,6 +85,8 @@ export class BookingService {
     private readonly talents: TalentRepository,
     private readonly producers: ProducerRepository,
     private readonly events: EventEmitter2,
+    // ON-SET Phase 8: the conflict check shown beside the Accept button.
+    private readonly conflicts: ConflictService,
   ) {}
 
   // ===========================================================================
@@ -165,7 +168,7 @@ export class BookingService {
       recipientUserId: await this.lookupTalentUserId(created.talentId),
     });
 
-    return toBookingView(created, 'full');
+    return toBookingView(created, 'full', { viewer: 'producer' });
   }
 
   /**
@@ -199,7 +202,7 @@ export class BookingService {
       reason: input.reason,
     });
 
-    return toBookingView(updated, 'full');
+    return toBookingView(updated, 'full', { viewer: 'producer' });
   }
 
   /**
@@ -223,7 +226,7 @@ export class BookingService {
       recipientUserId: await this.lookupTalentUserId(updated.talentId),
     });
 
-    return toBookingView(updated, 'full');
+    return toBookingView(updated, 'full', { viewer: 'producer' });
   }
 
   /**
@@ -265,7 +268,7 @@ export class BookingService {
     bookingId: string,
   ): Promise<BookingView> {
     const booking = await this.expectProducerOwnership(userId, bookingId);
-    return toBookingView(booking, 'full');
+    return toBookingView(booking, 'full', { viewer: 'producer' });
   }
 
   /** Producer-side list with folder filter and optional projectId scope. */
@@ -310,7 +313,7 @@ export class BookingService {
       recipientUserId: await this.lookupProducerUserId(updated.producerId),
     });
 
-    return toBookingView(updated, 'full');
+    return toBookingView(updated, 'full', { viewer: 'talent' });
   }
 
   /** Talent declines a booking offer. ISSUED → DECLINED. */
@@ -336,7 +339,7 @@ export class BookingService {
       reason: input.reason,
     });
 
-    return toBookingView(updated, 'full');
+    return toBookingView(updated, 'full', { viewer: 'talent' });
   }
 
   /**
@@ -376,16 +379,34 @@ export class BookingService {
       input.paidOnTime,
     );
 
-    return toBookingView(updated, 'full');
+    return toBookingView(updated, 'full', { viewer: 'talent' });
   }
 
-  /** Talent-side single read (booking detail screen). */
+  /**
+   * Talent-side single read (booking detail screen).
+   *
+   * This is where the Accept button lives, so it is the one booking read
+   * that carries a conflict check. Only for an ISSUED offer: on an already
+   * accepted booking the decision has been made, and reporting a clash the
+   * talent has committed to would be a warning about their own past choice.
+   * The check is loaded here rather than in the list because the list is
+   * where a per-row schedule load would cost the most and change nothing —
+   * nobody accepts an offer from a list row.
+   */
   async getOneForTalent(
     userId: string,
     bookingId: string,
   ): Promise<BookingView> {
     const booking = await this.expectTalentOwnership(userId, bookingId);
-    return toBookingView(booking, 'full');
+    const conflict =
+      booking.status === 'ISSUED'
+        ? await this.conflicts.checkOne(booking.talentId, {
+            id: booking.role.projectId,
+            shootStart: booking.role.project.shootStart,
+            shootEnd: booking.role.project.shootEnd,
+          })
+        : null;
+    return toBookingView(booking, 'full', { viewer: 'talent', conflict });
   }
 
   /** Talent-side list (used inside the applications screen + detail). */
@@ -421,6 +442,9 @@ export class BookingService {
     // 'role' embed: the thread card needs role/pay/note only — the
     // counterparty is already in the thread header, so talent/producer
     // previews would be redundant payload on every thread-detail read.
+    // Viewer deliberately left 'unknown': this card renders inside a thread
+    // that BOTH parties read, so there is no single audience to reveal the
+    // shoot address to. The talent sees it on their booking detail instead.
     return row ? toBookingView(row, 'role') : null;
   }
 
@@ -434,8 +458,12 @@ export class BookingService {
     embed: 'talent' | 'producer',
   ): BookingListResult {
     const hasMore = rows.length > limit;
+    // The embed axis and the viewer axis coincide on the list reads — a
+    // talent's list embeds the producer and vice versa — so the reveal is
+    // safe to derive here. The 'full' reads above cannot do this, which is
+    // why they pass `viewer` by hand.
     const items = (hasMore ? rows.slice(0, limit) : rows).map((r) =>
-      toBookingView(r, embed),
+      toBookingView(r, embed, { viewer: embed }),
     );
     const nextCursor =
       hasMore && items.length > 0

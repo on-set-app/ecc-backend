@@ -804,7 +804,14 @@ describe('ProjectService.submit', () => {
   it('flips DRAFT → PENDING_REVIEW + freezes roles when producer is verified and project has a role', async () => {
     const { svc, repo } = makeService({ id: 'p1', userId: 'u1', verified: true });
     repo.findById.mockResolvedValue(
-      withRoles(makeProjectRow({ status: 'DRAFT' }), [makeRoleRow()]),
+      withRoles(
+        // ON-SET Phase 8 (D2): a submit needs a shoot start date.
+        makeProjectRow({
+          status: 'DRAFT',
+          shootStart: new Date('2030-06-01T08:00:00Z'),
+        }),
+        [makeRoleRow()],
+      ),
     );
     repo.update.mockImplementation(async (_id, data) =>
       withRoles(makeProjectRow({ status: 'DRAFT', ...data }), [makeRoleRow()]),
@@ -1018,6 +1025,9 @@ describe('ProjectService.listForAdmin', () => {
 // ON-SET Phase 7 — apply deadlines.
 // =============================================================================
 
+/** ON-SET Phase 8 (D2): every successful submit needs a shoot start date. */
+const FUTURE_SHOOT = new Date('2030-06-01T08:00:00Z');
+
 describe('ProjectService — apply deadline at submit', () => {
   const verified = { id: 'p1', userId: 'u1', verified: true };
 
@@ -1027,7 +1037,12 @@ describe('ProjectService — apply deadline at submit', () => {
     const { svc, repo } = makeService(verified);
     repo.findById.mockResolvedValue(
       withRoles(
-        makeProjectRow({ applyDeadline: new Date('2020-01-01T00:00:00Z') }),
+        makeProjectRow({
+          applyDeadline: new Date('2020-01-01T00:00:00Z'),
+          // ON-SET Phase 8 requires a shoot start at submit; this test is
+          // about the deadline, so give it a valid one.
+          shootStart: new Date('2030-01-01T00:00:00Z'),
+        }),
         [makeRoleRow()],
       ),
     );
@@ -1042,7 +1057,10 @@ describe('ProjectService — apply deadline at submit', () => {
     const future = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
     const { svc, repo } = makeService(verified);
     repo.findById.mockResolvedValue(
-      withRoles(makeProjectRow({ applyDeadline: future }), [makeRoleRow()]),
+      withRoles(
+        makeProjectRow({ applyDeadline: future, shootStart: FUTURE_SHOOT }),
+        [makeRoleRow()],
+      ),
     );
     repo.update.mockResolvedValue(
       withRoles(makeProjectRow({ status: 'PENDING_REVIEW' })),
@@ -1056,7 +1074,10 @@ describe('ProjectService — apply deadline at submit', () => {
   it('accepts a submit with no deadline at all', async () => {
     const { svc, repo } = makeService(verified);
     repo.findById.mockResolvedValue(
-      withRoles(makeProjectRow({ applyDeadline: null }), [makeRoleRow()]),
+      withRoles(
+        makeProjectRow({ applyDeadline: null, shootStart: FUTURE_SHOOT }),
+        [makeRoleRow()],
+      ),
     );
     repo.update.mockResolvedValue(
       withRoles(makeProjectRow({ status: 'PENDING_REVIEW' })),
@@ -1169,5 +1190,77 @@ describe('ProjectService.reopenApplications', () => {
     await expect(
       svc.reopenApplications('u1', 'pr1', { applyDeadline: future }),
     ).rejects.toMatchObject({ code: 'PROJECT_NOTHING_TO_REOPEN' });
+  });
+});
+
+// =============================================================================
+// ON-SET Phase 8 (D2) — shoot dates required at submit, not at create.
+// =============================================================================
+
+describe('ProjectService — shoot dates at submit', () => {
+  const verified = { id: 'p1', userId: 'u1', verified: true };
+
+  it('rejects a submit with no shoot start date', async () => {
+    // Conflict detection, the T-2 reminder and the shoot-day notification
+    // all key off this field. A published project without one is invisible
+    // to every one of them.
+    const { svc, repo } = makeService(verified);
+    repo.findById.mockResolvedValue(
+      withRoles(makeProjectRow({ shootStart: null }), [makeRoleRow()]),
+    );
+
+    await expect(svc.submit('u1', 'pr1')).rejects.toMatchObject({
+      code: 'PROJECT_SHOOT_DATES_REQUIRED',
+    });
+    expect(repo.update).not.toHaveBeenCalled();
+  });
+
+  it('accepts a submit with a start but no end — a one-day shoot', async () => {
+    const { svc, repo } = makeService(verified);
+    repo.findById.mockResolvedValue(
+      withRoles(
+        makeProjectRow({ shootStart: FUTURE_SHOOT, shootEnd: null }),
+        [makeRoleRow()],
+      ),
+    );
+    repo.update.mockResolvedValue(
+      withRoles(makeProjectRow({ status: 'PENDING_REVIEW' })),
+    );
+
+    await svc.submit('u1', 'pr1');
+
+    expect(repo.update).toHaveBeenCalled();
+  });
+
+  it('still lets a DRAFT be created and patched without dates', async () => {
+    // The whole point of checking at submit: a producer scaffolds a project
+    // before they know the schedule, and fighting them on every intermediate
+    // save would push them to invent a date.
+    const { svc, repo } = makeService(verified);
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow({ shootStart: null })));
+    repo.update.mockResolvedValue(withRoles(makeProjectRow()));
+
+    await svc.update('u1', 'pr1', { title: 'Renamed' });
+
+    expect(repo.update).toHaveBeenCalledWith('pr1', { title: 'Renamed' });
+  });
+
+  it('reports the missing dates before validating the deadline', async () => {
+    // With neither present, the shoot date is the more fundamental gap — a
+    // deadline cannot be judged against a schedule that does not exist yet.
+    const { svc, repo } = makeService(verified);
+    repo.findById.mockResolvedValue(
+      withRoles(
+        makeProjectRow({
+          shootStart: null,
+          applyDeadline: new Date('2020-01-01T00:00:00Z'),
+        }),
+        [makeRoleRow()],
+      ),
+    );
+
+    await expect(svc.submit('u1', 'pr1')).rejects.toMatchObject({
+      code: 'PROJECT_SHOOT_DATES_REQUIRED',
+    });
   });
 });
