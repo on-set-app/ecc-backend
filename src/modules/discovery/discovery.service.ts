@@ -123,6 +123,7 @@ export class DiscoveryService {
           ? encodeCursor({ id: items[items.length - 1].id })
           : null,
       truncated: false,
+      total: null,
     };
   }
 
@@ -174,6 +175,7 @@ export class DiscoveryService {
             })
           : null,
       truncated,
+      total: null,
     };
   }
 
@@ -189,7 +191,10 @@ export class DiscoveryService {
     const actor = await this.resolveActor(userId);
     if (!actor.talentId) throw new NotFoundError('Talent profile not found');
     const decoded = decodeCursor(cursor);
-    const rows = await this.repo.listSaved(actor.talentId, limit, decoded?.id);
+    const [rows, total] = await Promise.all([
+      this.repo.listSaved(actor.talentId, limit, decoded?.id),
+      this.repo.countSaved(actor.talentId),
+    ]);
     const hasMore = rows.length > limit;
     const visible = (hasMore ? rows.slice(0, limit) : rows).map((r) => r.role);
     // Every row here is saved by definition — skip the batch lookup and
@@ -202,6 +207,7 @@ export class DiscoveryService {
           ? encodeCursor({ id: items[items.length - 1].id })
           : null,
       truncated: false,
+      total,
     };
   }
 

@@ -250,6 +250,13 @@ export class DiscoveryRepository {
     });
   }
 
+  /** Total saved roles for the Drafts badge. Same predicate as listSaved. */
+  countSaved(talentId: string): Promise<number> {
+    return this.prisma.savedRole.count({
+      where: { talentId, role: { project: { deletedAt: null } } },
+    });
+  }
+
   /**
    * Saved roles whose apply deadline falls inside `(now, until]` and which
    * have not been reminded yet.

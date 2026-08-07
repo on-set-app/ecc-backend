@@ -135,5 +135,14 @@ export const DiscoverRolesResult = z.object({
    * Always false for sort=NEWEST, which paginates the whole table.
    */
   truncated: z.boolean(),
+  /**
+   * ON-SET Phase 7 — total saved roles, for the Drafts badge.
+   *
+   * **Null on the feed reads, a real count only on GET /discover/saved.**
+   * Putting a COUNT(*) on every page of an infinite scroll to feed a badge
+   * nobody looks at while scrolling would be a real query for a decorative
+   * number. Null means "not computed here", which is the truth.
+   */
+  total: z.number().int().nonnegative().nullable(),
 });
 export type DiscoverRolesResult = z.infer<typeof DiscoverRolesResult>;

@@ -25,6 +25,7 @@ function makeRepo() {
     saveRole: jest.fn().mockResolvedValue(undefined),
     unsaveRole: jest.fn().mockResolvedValue(undefined),
     listSaved: jest.fn().mockResolvedValue([]),
+    countSaved: jest.fn().mockResolvedValue(0),
     findSavedRolesDueForReminder: jest.fn().mockResolvedValue([]),
     markDeadlineNotified: jest.fn().mockResolvedValue(undefined),
   };
@@ -402,6 +403,22 @@ describe('DiscoveryService — saved drafts', () => {
 
     expect(result.items.find((i) => i.id === 'r1')!.savedByMe).toBe(false);
     expect(result.items.find((i) => i.id === 'r2')!.savedByMe).toBe(true);
+  });
+
+  it('reports the saved total on the drafts read and never on the feed', async () => {
+    // The Drafts badge needs a count; the feed does not. Running a COUNT(*)
+    // on every page of an infinite scroll to feed a badge nobody sees while
+    // scrolling would be a real query for a decorative number.
+    const { svc, repo } = makeService(makeProfile());
+    repo.countSaved.mockResolvedValue(7);
+    repo.listSaved.mockResolvedValue([{ role: makeRow({ id: 'r1' }) }]);
+    repo.listOpen.mockResolvedValue([makeRow({ id: 'r1' })]);
+
+    const drafts = await svc.listSavedRoles('u1', 20, undefined);
+    const feed = await svc.listOpenRoles('u1', { limit: 20, sort: 'NEWEST' });
+
+    expect(drafts.total).toBe(7);
+    expect(feed.total).toBeNull();
   });
 
   it('keeps a closed role in the drafts list, marked closed', async () => {
