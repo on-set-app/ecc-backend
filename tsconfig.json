@@ -32,7 +32,11 @@
     "rootDir": "./",
     "outDir": "dist",
     "paths": {
-      "@shared": ["src/shared/index.ts"],
+      // No `.ts` extension. TypeScript resolves either form, but tsc-alias
+      // rewrites the mapping verbatim into the emitted JS — with the
+      // extension, `dist/**` requires '../../shared/index.ts', which Node
+      // cannot load. The compiled build has never started because of it.
+      "@shared": ["src/shared/index"],
       "@shared/*": ["src/shared/*"],
       "@common/*": ["src/common/*"],
       "@config/*": ["src/config/*"],
