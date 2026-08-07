@@ -9,8 +9,10 @@ import type {
   NotificationSubjectType,
   NotificationType,
   RatingCreatedPayload,
+  RatingReminderPayload,
   RoleMatchedPayload,
   SavedRoleDeadlinePayload,
+  ShootEventPayload,
   TapeRequestEventPayload,
   VerificationDecidedPayload,
 } from '@shared';
@@ -26,6 +28,7 @@ import { PrismaService } from '../../infra/prisma/prisma.service';
 import { PushService } from '../push/push.service';
 
 import { NotificationService } from './notification.service';
+import { classifyPriority, shouldPush } from './notification.priority';
 import {
   coerceLocale,
   renderNotification,
@@ -318,6 +321,71 @@ export class NotificationListener {
     });
   }
 
+  // --- Scheduled notifications (ON-SET Phase 8) ----------------------------
+  // These three are the only notifications nobody triggered, which is exactly
+  // why they route through the same materialize() as everything else: one
+  // place decides the locale, the copy and the delivery tier.
+
+  @OnEvent(Events.ShootReminder)
+  async onShootReminder(payload: ShootEventPayload): Promise<void> {
+    await this.materialize({
+      type: NotificationTypes.ShootReminder,
+      recipientUserId: payload.recipientUserId,
+      tokens: {
+        role: payload.roleTitle,
+        project: payload.projectTitle,
+        producer: payload.producerCompanyName,
+        // Rendered from the constant rather than written into the copy, so
+        // changing the lead time cannot leave the message saying "2 days"
+        // while the sweep fires at three.
+        days: String(payload.leadDays),
+      },
+      subjectType: NotificationSubjectTypes.Booking,
+      subjectId: payload.bookingId,
+      actionRoute: `/bookings/${payload.bookingId}`,
+    });
+  }
+
+  @OnEvent(Events.ShootToday)
+  async onShootToday(payload: ShootEventPayload): Promise<void> {
+    await this.materialize({
+      type: NotificationTypes.ShootToday,
+      recipientUserId: payload.recipientUserId,
+      tokens: {
+        role: payload.roleTitle,
+        project: payload.projectTitle,
+        producer: payload.producerCompanyName,
+        city: payload.city,
+        // Empty rather than absent when the producer left it blank: the
+        // template picks its variant on truthiness, and an empty string
+        // correctly selects the city-naming body.
+        address: payload.addressLine ?? '',
+      },
+      subjectType: NotificationSubjectTypes.Booking,
+      subjectId: payload.bookingId,
+      actionRoute: `/bookings/${payload.bookingId}`,
+    });
+  }
+
+  @OnEvent(Events.RatingReminder)
+  async onRatingReminder(payload: RatingReminderPayload): Promise<void> {
+    await this.materialize({
+      type: NotificationTypes.RatingReminder,
+      recipientUserId: payload.recipientUserId,
+      tokens: {
+        role: payload.roleTitle,
+        project: payload.projectTitle,
+        producer: payload.producerCompanyName,
+      },
+      subjectType: NotificationSubjectTypes.Booking,
+      subjectId: payload.bookingId,
+      // Straight to the booking, where the rating form lives. A nudge that
+      // lands on a list and asks the user to find the right row is a nudge
+      // that gets dismissed.
+      actionRoute: `/bookings/${payload.bookingId}`,
+    });
+  }
+
   private async materializeTapeRequest(
     type: NotificationType,
     payload: TapeRequestEventPayload,
@@ -383,9 +451,14 @@ export class NotificationListener {
     try {
       const locale = await this.lookupLocale(args.recipientUserId);
       const rendered = renderNotification(args.type, locale, args.tokens);
+      // ON-SET Phase 8: classified ONCE, here, and used for both the stored
+      // row and the push. Deriving it twice would let the bell row claim a
+      // tier the delivery did not honour.
+      const priority = classifyPriority(args.type);
       await this.notifications.record({
         userId: args.recipientUserId,
         type: args.type,
+        priority,
         title: rendered.title,
         body: rendered.body,
         subjectType: args.subjectType,
@@ -396,8 +469,16 @@ export class NotificationListener {
       // bell row above is the source of truth — push delivery is a
       // best-effort layer on top, errors are caught + logged inside
       // PushService and never propagate to break this materialize().
+      //
+      // ON-SET Phase 8: SILENT stops here. The row above already landed, so
+      // the user finds it the next time they open the bell — which is the
+      // entire point of the tier. Returning early rather than sending a
+      // muted push also saves the fan-out for the notifications that are
+      // highest-volume and least urgent.
+      if (!shouldPush(priority)) return;
       await this.push.fanOut({
         recipientUserId: args.recipientUserId,
+        priority,
         title: rendered.title,
         body: rendered.body,
         actionRoute: args.actionRoute,

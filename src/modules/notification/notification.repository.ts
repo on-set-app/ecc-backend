@@ -1,5 +1,10 @@
 import { Injectable } from '@nestjs/common';
-import type { Notification, NotificationType, Prisma } from '@prisma/client';
+import type {
+  Notification,
+  NotificationPriority,
+  NotificationType,
+  Prisma,
+} from '@prisma/client';
 
 import { PrismaService } from '../../infra/prisma/prisma.service';
 
@@ -17,6 +22,12 @@ export interface CreateNotificationData {
   readonly subjectType: string;
   readonly subjectId: string;
   readonly actionRoute?: string | null;
+  /**
+   * ON-SET Phase 8 delivery tier. Required, not optional: a caller that
+   * forgets it would silently take the column default, which is the one way
+   * a classification decision could go unmade without anyone noticing.
+   */
+  readonly priority: NotificationPriority;
 }
 
 @Injectable()
@@ -72,6 +83,7 @@ export class NotificationRepository {
       data: {
         userId: data.userId,
         type: data.type,
+        priority: data.priority,
         title: data.title,
         body: data.body,
         subjectType: data.subjectType,

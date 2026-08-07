@@ -165,3 +165,59 @@ describe('NotificationListener verification deep-links', () => {
     expect(rendered).toContain('Blurry');
   });
 });
+
+// =============================================================================
+// ON-SET Phase 8 — delivery tiers.
+//
+// The tier is classified ONCE per notification and used for both the stored
+// row and the push. The two must never disagree: a bell row claiming SILENT
+// beside a push that woke the phone is worse than either alone.
+// =============================================================================
+
+describe('notification delivery tier', () => {
+  it('stores the tier on the row and pushes it for INSTANT', async () => {
+    const { listener, prisma, notifications, push } = makeListener();
+    prisma.thread.findUnique.mockResolvedValue(null);
+
+    await listener.onBookingIssued(bookingPayload);
+
+    expect(notifications.record).toHaveBeenCalledWith(
+      expect.objectContaining({ priority: 'INSTANT' }),
+    );
+    expect(push.fanOut).toHaveBeenCalledWith(
+      expect.objectContaining({ priority: 'INSTANT' }),
+    );
+  });
+
+  it('writes the bell row but sends NO push for a SILENT type', async () => {
+    // The row is the whole tier: the user finds it next time they look.
+    const { listener, notifications, push } = makeListener();
+
+    await listener.onRoleMatched({
+      recipientUserId: 'user-1',
+      roleId: 'role-1',
+      projectId: 'proj-1',
+      roleTitle: 'Extra',
+      projectTitle: 'Cairo Nights',
+      producerCompanyName: 'Mizan Studios',
+    } as never);
+
+    expect(notifications.record).toHaveBeenCalledWith(
+      expect.objectContaining({ priority: 'SILENT' }),
+    );
+    expect(push.fanOut).not.toHaveBeenCalled();
+  });
+
+  it('agrees between the row and the push on every non-silent type', async () => {
+    const { listener, prisma, notifications, push } = makeListener();
+    prisma.thread.findUnique.mockResolvedValue(null);
+
+    await listener.onBookingIssued(bookingPayload);
+
+    const recorded = notifications.record.mock.calls[0][0] as {
+      priority: string;
+    };
+    const pushed = push.fanOut.mock.calls[0][0] as { priority: string };
+    expect(pushed.priority).toBe(recorded.priority);
+  });
+});

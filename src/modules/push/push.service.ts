@@ -6,6 +6,13 @@ import {
   type ExpoPushTicket,
 } from 'expo-server-sdk';
 
+import {
+  ANDROID_CHANNEL_IDS,
+  IOS_NOTIFICATION_SOUNDS,
+  NotificationPriorities,
+  type NotificationPriority,
+} from '@shared';
+
 import { DeviceTokenRepository } from './device-token.repository';
 
 // =============================================================================
@@ -45,6 +52,16 @@ export interface PushPayload {
    */
   readonly subjectId?: string;
   readonly subjectType?: string;
+  /**
+   * ON-SET Phase 8 delivery tier. Decides the Android channel and the iOS
+   * sound. Optional so older call sites keep compiling, and absent means
+   * STANDARD — the tier that pushes but does not shout.
+   *
+   * SILENT never arrives here: the listener returns before fanOut. If one
+   * ever does, `soundFor` still resolves it to a silent push rather than
+   * upgrading it, so the failure stays quiet in the safe direction.
+   */
+  readonly priority?: NotificationPriority;
 }
 
 @Injectable()
@@ -86,6 +103,7 @@ export class PushService {
       // Build messages — filter out tokens Expo's own validator
       // rejects. Invalid tokens get auto-revoked so we don't keep
       // trying.
+      const priority = payload.priority ?? NotificationPriorities.Standard;
       const messages: ExpoPushMessage[] = [];
       const tokensToSend: string[] = [];
       for (const t of tokens) {
@@ -99,16 +117,25 @@ export class PushService {
         }
         messages.push({
           to: t.token,
-          sound: 'default',
+          // ON-SET Phase 8. `channelId` is Android-only and ignored by iOS;
+          // `sound` is what iOS reads. Sending both on every message is
+          // correct rather than lazy — Expo routes each platform to the
+          // field it understands, and branching on the token's platform
+          // here would duplicate a decision Expo already makes.
+          channelId: ANDROID_CHANNEL_IDS[priority],
+          sound: IOS_NOTIFICATION_SOUNDS[priority],
           title: payload.title,
           body: payload.body,
           data: {
             actionRoute: payload.actionRoute ?? null,
             subjectId: payload.subjectId ?? null,
             subjectType: payload.subjectType ?? null,
+            // Carried so a tapped push can style consistently with the bell
+            // row it corresponds to.
+            priority,
           },
           // Tap → mobile reads `data.actionRoute` and routes via
-          // Expo Router. Sound is the default OS chime.
+          // Expo Router.
         });
         tokensToSend.push(t.token);
       }

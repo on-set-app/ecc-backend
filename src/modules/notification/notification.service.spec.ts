@@ -150,6 +150,7 @@ describe('NotificationService.record', () => {
     const result = await service.record({
       userId: 'u1',
       type: 'BOOKING_ACCEPTED',
+      priority: 'INSTANT',
       title: 'Booking accepted',
       body: 'Mario accepted your booking for Lead.',
       subjectType: 'booking',

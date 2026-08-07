@@ -41,6 +41,12 @@ export const Events = {
   // hours before its apply deadline. Emitted by the saved-role sweep, one
   // per save, at most once per save (deadlineNotifiedAt is the dedup).
   SavedRoleDeadline: 'saved_role.deadline',
+  // ON-SET Phase 8: the scheduled family. All three are emitted by a cron
+  // sweep, one per booking, at most once per booking — the dedup lives in a
+  // dedicated stamp column on Booking, not in the event bus.
+  ShootReminder: 'shoot.reminder',
+  ShootToday: 'shoot.today',
+  RatingReminder: 'rating.reminder',
   // Sprint 10: ratings — fired after a rating row + cached aggregates
   // commit. The notification listener notifies the ratee.
   RatingCreated: 'rating.created',
@@ -227,6 +233,46 @@ export interface SavedRoleDeadlinePayload {
   recipientUserId: string;
   roleTitle: string;
   projectTitle: string;
+}
+
+/**
+ * ON-SET Phase 8 — a confirmed shoot is approaching, or is today.
+ *
+ * One payload for both events: they differ in timing and template, not in
+ * what they know. Carries the rendering tokens rather than ids alone so the
+ * listener never re-queries rows the sweep already had in hand.
+ *
+ * `addressLine` is populated ONLY on the shoot-day event, and only from a
+ * booking that is ACCEPTED — the same audience the address reveal permits
+ * everywhere else. Null means the producer never filled one in, and the
+ * template degrades to naming the city.
+ */
+export interface ShootEventPayload {
+  bookingId: string;
+  roleId: string;
+  recipientUserId: string;
+  roleTitle: string;
+  projectTitle: string;
+  producerCompanyName: string;
+  city: string;
+  addressLine: string | null;
+  /** Lead time in days. Rendered into the copy so the two cannot drift. */
+  leadDays: number;
+}
+
+/**
+ * ON-SET Phase 8 — a completed booking the talent has not reviewed yet.
+ *
+ * Deliberately talent-side only. A producer-side nudge would double the
+ * volume of the least urgent notification in the system for the party who
+ * already has a dashboard telling them the same thing.
+ */
+export interface RatingReminderPayload {
+  bookingId: string;
+  recipientUserId: string;
+  roleTitle: string;
+  projectTitle: string;
+  producerCompanyName: string;
 }
 
 export interface VerificationDecidedPayload {
