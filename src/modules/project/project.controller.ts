@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
 
 import {
   AddRoleInput as AddRoleInputSchema,
@@ -105,6 +105,10 @@ export class ProjectController {
    * do to a live casting call.
    */
   @Post(':id/reopen-applications')
+  // 200, not the Nest default 201: nothing is created here. Matches the
+  // approve/reject convention on the admin controllers — a POST-as-action
+  // that mutates an existing resource and returns it.
+  @HttpCode(200)
   async reopenApplications(
     @CurrentUser() user: AuthUser,
     @Param('id') id: string,
