@@ -5,8 +5,11 @@ import type { ProjectStatus } from '@prisma/client';
 import {
   Events,
   type ProjectApprovedPayload,
+  type TapeRequestEventPayload,
   AddRoleInput,
+  CLOSE_BLOCKERS_NAMED_MAX,
   CreateProjectInput,
+  LIVE_BOOKING_STATUSES,
   ListMyProjectsQuery,
   ListProjectsAdminQuery,
   ProjectView,
@@ -26,6 +29,7 @@ import {
   ProducerNotVerifiedError,
   ProducerProfileRequiredError,
   ProjectDeadlinePassedError,
+  ProjectHasLiveBookingsError,
   ProjectShootDatesRequiredError,
   ProjectInvalidTransitionError,
   ProjectNotEditableError,
@@ -38,7 +42,7 @@ import { PrismaService } from '../../infra/prisma/prisma.service';
 import { ProducerRepository } from '../producer/producer.repository';
 
 import { toProjectView, toRoleView, type ProjectWithRoles } from './project.mapper';
-import { ProjectRepository } from './project.repository';
+import { ProjectRepository, type LiveBookingBlocker } from './project.repository';
 import { RoleRepository, type RoleWithProject } from './role.repository';
 
 // =============================================================================
@@ -294,6 +298,105 @@ export class ProjectService {
       );
     }
     return toProjectView(updated);
+  }
+
+  /**
+   * ON-SET Phase 9 — the producer wraps a project.
+   *
+   * `ProjectStatus.CLOSED` has sat unreachable in the enum since Sprint 1;
+   * this is the only thing that assigns it.
+   *
+   * Close REFUSES while any booking is ISSUED or ACCEPTED. It does not
+   * cascade through them, and that asymmetry is deliberate: everything close
+   * does touch (open roles, outstanding tape requests) costs a talent an
+   * opportunity, while cancelling an ACCEPTED booking costs them a day they
+   * already cleared and turned other work down for. The producer cancels
+   * those one at a time through the booking state machine, which notifies
+   * the talent — the path they would take if they had thought about it.
+   *
+   * What it does cascade to:
+   *   - every still-open role → closed (no `autoClosedAt`, so a later
+   *     deadline extension cannot resurrect a project the producer wrapped)
+   *   - every REQUESTED self-tape → CANCELLED, with the talent notified
+   *     through the ordinary cancellation event. Asking someone to spend an
+   *     evening recording for a project that is over is exactly the waste
+   *     the refusal rule above exists to prevent.
+   *
+   * Applications keep their own status. There is no "project ended"
+   * application state, and inventing one mid-phase would fork a vocabulary
+   * three screens read; a SUBMITTED application on a closed role behaves the
+   * same as one on a deadline-swept role, which is already the case today.
+   */
+  async close(userId: string, projectId: string): Promise<ProjectView> {
+    const project = await this.expectOwnership(userId, projectId);
+    if (project.status !== 'PUBLISHED') {
+      // DRAFT and REJECTED projects are deleted, not closed; PENDING_REVIEW
+      // belongs to the moderation queue until it leaves it.
+      throw new ProjectInvalidTransitionError(
+        `Only a published project can be closed (this one is ${project.status.toLowerCase()})`,
+      );
+    }
+
+    const blockers = await this.repo.findLiveBookings(project.id, LIVE_BOOKING_STATUSES);
+    if (blockers.length > 0) {
+      throw this.liveBookingsError(blockers);
+    }
+
+    const result = await this.repo.closeProject(
+      project.id,
+      new Date(),
+      LIVE_BOOKING_STATUSES,
+    );
+    if (result.raced) {
+      // A booking was issued between the check and the transaction. Re-read
+      // so the producer gets the same named list they would have got a
+      // moment earlier, rather than a bare "try again".
+      const raced = await this.repo.findLiveBookings(project.id, LIVE_BOOKING_STATUSES);
+      throw this.liveBookingsError(raced);
+    }
+
+    // After the commit, never inside it: an emit that fired on a transaction
+    // that then rolled back would tell talents their tape request was
+    // cancelled when it is still open on their screen.
+    for (const request of result.cancelledTapeRequests) {
+      this.events.emit(Events.TapeRequestCancelled, {
+        tapeRequestId: request.id,
+        applicationId: request.applicationId,
+        roleId: request.application.role.id,
+        talentId: request.talentId,
+        producerId: request.producerId,
+        recipientUserId: request.talent.userId,
+        roleTitle: request.application.role.title,
+        projectTitle: request.application.role.project.title,
+        producerCompanyName: request.producer.companyName,
+        talentDisplayName: request.talent.displayName,
+      } satisfies TapeRequestEventPayload);
+    }
+
+    return toProjectView(result.project);
+  }
+
+  /**
+   * The close refusal, with enough detail for the client to name the work.
+   *
+   * The list is capped: past a handful the producer is reading a wall of
+   * text instead of a to-do list, and `liveBookingCount` still carries the
+   * total. `blockers` is the named prefix, not the whole set.
+   */
+  private liveBookingsError(blockers: LiveBookingBlocker[]): ProjectHasLiveBookingsError {
+    return new ProjectHasLiveBookingsError(
+      'Project has live bookings',
+      `Cancel or complete ${blockers.length} booking(s) before closing this project`,
+      {
+        liveBookingCount: blockers.length,
+        blockers: blockers.slice(0, CLOSE_BLOCKERS_NAMED_MAX).map((b) => ({
+          bookingId: b.id,
+          status: b.status,
+          roleTitle: b.role.title,
+          talentDisplayName: b.talent.displayName,
+        })),
+      },
+    );
   }
 
   /**

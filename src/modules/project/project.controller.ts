@@ -104,6 +104,27 @@ export class ProjectController {
    * DRAFT/REJECTED, and extending a deadline is by definition something you
    * do to a live casting call.
    */
+  /**
+   * ON-SET Phase 9 — wrap a published project.
+   *
+   * A POST rather than a PATCH for the same reason as submit: PATCH is gated
+   * to DRAFT/REJECTED, and closing is by definition something you do to a
+   * live casting call. 200 rather than the Nest default 201 — nothing is
+   * created, the project comes back mutated.
+   *
+   * 409 PROJECT_HAS_LIVE_BOOKINGS when an ISSUED or ACCEPTED booking is in
+   * the way, carrying the blocking bookings in `params` so the client names
+   * them instead of saying "something".
+   */
+  @Post(':id/close')
+  @HttpCode(200)
+  async close(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+  ): Promise<ProjectView> {
+    return this.projects.close(user.userId, id);
+  }
+
   @Post(':id/reopen-applications')
   // 200, not the Nest default 201: nothing is created here. Matches the
   // approve/reject convention on the admin controllers — a POST-as-action

@@ -264,6 +264,26 @@ export class ProjectNothingToReopenError extends AppError {
   readonly status = 409;
 }
 
+/**
+ * ON-SET Phase 9 — close called on a project that still has ISSUED or
+ * ACCEPTED bookings.
+ *
+ * This is a refusal, not a cascade, and that is the whole design. An ACCEPTED
+ * booking is a day a talent has cleared and turned other work down for;
+ * "close" is a producer tidying their dashboard, and no amount of dashboard
+ * tidying should cancel someone's job as a side effect. The producer cancels
+ * or completes each booking deliberately, which routes through the booking
+ * state machine and notifies the talent — exactly the path they would take
+ * if they had thought about it.
+ *
+ * `params` carries `{ liveBookingCount, blockers[] }` so the client can name
+ * the work rather than saying "something is in the way".
+ */
+export class ProjectHasLiveBookingsError extends AppError {
+  readonly code = ErrorCodes.PROJECT_HAS_LIVE_BOOKINGS;
+  readonly status = 409;
+}
+
 // =============================================================================
 // Application errors (Sprint 4)
 // =============================================================================

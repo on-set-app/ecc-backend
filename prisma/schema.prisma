@@ -605,6 +605,11 @@ model Project {
   // know what to fix. Mirrors Verification.rejectionReason.
   rejectionReason String?
   rolesFrozen     Boolean         @default(false)
+  // ON-SET Phase 9: when the producer wrapped this project. Redundant with
+  // `status = CLOSED` for filtering, but the Finished segment sorts by when
+  // work ended, not by when the project was drafted — and CLOSED rows that
+  // predate this column read as NULL rather than as "closed at the epoch".
+  closedAt        DateTime?
 
   roles Role[]
 

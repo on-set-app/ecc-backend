@@ -289,6 +289,9 @@ export const ProjectView = z.object({
   rolesFrozen: z.boolean(),
   moderatedAt: z.string().datetime().nullable(),
   moderatedBy: z.string().nullable(),
+  // ON-SET Phase 9 — when the producer wrapped this. Null on every status
+  // except CLOSED, and null on CLOSED rows that predate the column.
+  closedAt: z.string().datetime().nullable(),
   // Reviewer-supplied reason on REJECTED. Mirrors the verification pattern.
   rejectionReason: z.string().nullable(),
   roles: z.array(RoleView),

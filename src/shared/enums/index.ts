@@ -82,6 +82,19 @@ export const ProjectStatusValues = [
 ] as const;
 export type ProjectStatus = (typeof ProjectStatusValues)[number];
 
+/**
+ * Named lookup for the same values. Mirrors `BookingStatuses` — every
+ * `=== 'PUBLISHED'` comparison in the codebase is a typo away from silently
+ * never matching, and tsc cannot catch a string literal.
+ */
+export const ProjectStatuses = {
+  DRAFT: 'DRAFT',
+  PENDING_REVIEW: 'PENDING_REVIEW',
+  PUBLISHED: 'PUBLISHED',
+  CLOSED: 'CLOSED',
+  REJECTED: 'REJECTED',
+} as const satisfies Record<string, ProjectStatus>;
+
 export const ApplicationStatusValues = [
   'SUBMITTED',
   'SHORTLISTED',

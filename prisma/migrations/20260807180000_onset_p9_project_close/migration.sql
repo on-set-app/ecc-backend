@@ -1,0 +1,12 @@
+-- ON-SET Phase 9 (A) — project close.
+--
+-- `ProjectStatus.CLOSED` has existed in the enum since Sprint 1 and nothing
+-- in the application has ever assigned it, so there are no pre-existing
+-- CLOSED rows to backfill. Should any appear from a manual fix, NULL is the
+-- honest answer for "when did this close" — better than inventing a
+-- timestamp the Finished segment would then sort by.
+--
+-- No new index: the existing (producerId, status) already narrows to one
+-- producer's closed projects, which is tens of rows. Sorting those by
+-- closedAt in memory does not need an index of its own.
+ALTER TABLE "Project" ADD COLUMN "closedAt" TIMESTAMP(3);

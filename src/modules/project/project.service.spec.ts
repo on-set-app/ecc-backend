@@ -6,6 +6,7 @@ import { ForbiddenError, NotFoundError } from '../../common/errors/app-error';
 import {
   ProducerNotVerifiedError,
   ProducerProfileRequiredError,
+  ProjectHasLiveBookingsError,
   ProjectInvalidTransitionError,
   ProjectNotEditableError,
   ProjectRequiresRoleError,
@@ -34,6 +35,9 @@ function makeRepo() {
     // ON-SET Phase 7 — apply-deadline sweep + reopen.
     closeRolesPastDeadline: jest.fn(),
     reopenAutoClosedRoles: jest.fn(),
+    // ON-SET Phase 9 — close.
+    findLiveBookings: jest.fn().mockResolvedValue([]),
+    closeProject: jest.fn(),
   };
 }
 
@@ -71,6 +75,7 @@ function makeProjectRow(overrides: Partial<Project> = {}): Project {
     moderatedBy: null,
     rejectionReason: null,
     rolesFrozen: false,
+    closedAt: null,
     createdAt: new Date('2026-05-01T00:00:00Z'),
     updatedAt: new Date('2026-05-01T00:00:00Z'),
     deletedAt: null,
@@ -1262,5 +1267,186 @@ describe('ProjectService — shoot dates at submit', () => {
     await expect(svc.submit('u1', 'pr1')).rejects.toMatchObject({
       code: 'PROJECT_SHOOT_DATES_REQUIRED',
     });
+  });
+});
+
+// =============================================================================
+// ON-SET Phase 9 — close.
+//
+// The load-bearing assertion in this block is the one that does NOT happen:
+// a project with an ACCEPTED booking must come back refused with the
+// repository never touched. "Close" is a producer tidying a dashboard, and
+// no dashboard action may cancel a day a talent has already cleared.
+// =============================================================================
+
+function makeBlocker(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'bk1',
+    status: 'ACCEPTED' as const,
+    role: { id: 'r1', title: 'بطل أول' },
+    talent: { id: 't1', displayName: 'Nour' },
+    ...overrides,
+  };
+}
+
+describe('ProjectService.close', () => {
+  it('closes a published project with no live bookings', async () => {
+    const { svc, repo } = makeService();
+    const closed = withRoles(
+      makeProjectRow({ status: 'CLOSED', closedAt: new Date('2026-08-07T10:00:00Z') }),
+    );
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow({ status: 'PUBLISHED' })));
+    repo.findLiveBookings.mockResolvedValue([]);
+    repo.closeProject.mockResolvedValue({
+      raced: false,
+      project: closed,
+      rolesClosed: 2,
+      cancelledTapeRequests: [],
+    });
+
+    const view = await svc.close('u1', 'pr1');
+
+    expect(view.status).toBe('CLOSED');
+    expect(view.closedAt).toBe('2026-08-07T10:00:00.000Z');
+    expect(repo.closeProject).toHaveBeenCalledWith('pr1', expect.any(Date), [
+      'ISSUED',
+      'ACCEPTED',
+    ]);
+  });
+
+  it('refuses to close over an ACCEPTED booking and writes nothing', async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow({ status: 'PUBLISHED' })));
+    repo.findLiveBookings.mockResolvedValue([makeBlocker()]);
+
+    await expect(svc.close('u1', 'pr1')).rejects.toMatchObject({
+      code: 'PROJECT_HAS_LIVE_BOOKINGS',
+    });
+    expect(repo.closeProject).not.toHaveBeenCalled();
+  });
+
+  it('refuses over an ISSUED offer too — an outstanding offer still binds', async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow({ status: 'PUBLISHED' })));
+    repo.findLiveBookings.mockResolvedValue([makeBlocker({ id: 'bk2', status: 'ISSUED' })]);
+
+    await expect(svc.close('u1', 'pr1')).rejects.toMatchObject({
+      code: 'PROJECT_HAS_LIVE_BOOKINGS',
+    });
+    expect(repo.closeProject).not.toHaveBeenCalled();
+  });
+
+  it('names the blocking bookings so the producer knows what to deal with', async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow({ status: 'PUBLISHED' })));
+    repo.findLiveBookings.mockResolvedValue([
+      makeBlocker(),
+      makeBlocker({ id: 'bk2', status: 'ISSUED', talent: { id: 't2', displayName: 'Omar' } }),
+    ]);
+
+    await expect(svc.close('u1', 'pr1')).rejects.toMatchObject({
+      params: {
+        liveBookingCount: 2,
+        blockers: [
+          { bookingId: 'bk1', status: 'ACCEPTED', talentDisplayName: 'Nour' },
+          { bookingId: 'bk2', status: 'ISSUED', talentDisplayName: 'Omar' },
+        ],
+      },
+    });
+  });
+
+  it('caps the named blockers but keeps the true total', async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow({ status: 'PUBLISHED' })));
+    repo.findLiveBookings.mockResolvedValue(
+      Array.from({ length: 9 }, (_, i) => makeBlocker({ id: `bk${i}` })),
+    );
+
+    await expect(svc.close('u1', 'pr1')).rejects.toMatchObject({
+      params: { liveBookingCount: 9 },
+    });
+    // A wall of nine names is not a to-do list; the count carries the total.
+    const err = await svc
+      .close('u1', 'pr1')
+      .then(() => null)
+      .catch((e: ProjectHasLiveBookingsError) => e);
+    expect(err?.params.blockers).toHaveLength(5);
+  });
+
+  it('refuses when a booking is issued between the check and the transaction', async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow({ status: 'PUBLISHED' })));
+    // Clear on the first look, occupied by the time the transaction runs.
+    repo.findLiveBookings
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([makeBlocker({ status: 'ISSUED' })]);
+    repo.closeProject.mockResolvedValue({ raced: true, liveBookingCount: 1 });
+
+    await expect(svc.close('u1', 'pr1')).rejects.toMatchObject({
+      code: 'PROJECT_HAS_LIVE_BOOKINGS',
+      params: { liveBookingCount: 1 },
+    });
+  });
+
+  it('notifies each talent whose self-tape request the close cancelled', async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow({ status: 'PUBLISHED' })));
+    repo.findLiveBookings.mockResolvedValue([]);
+    repo.closeProject.mockResolvedValue({
+      raced: false,
+      project: withRoles(makeProjectRow({ status: 'CLOSED', closedAt: new Date() })),
+      rolesClosed: 1,
+      cancelledTapeRequests: [
+        {
+          id: 'tr1',
+          applicationId: 'a1',
+          talentId: 't1',
+          producerId: 'p1',
+          talent: { displayName: 'Nour', userId: 'u-talent' },
+          producer: { companyName: 'Studio' },
+          application: {
+            role: { id: 'r1', title: 'بطل أول', project: { title: 'تجربة أداء' } },
+          },
+        },
+      ],
+    });
+
+    await svc.close('u1', 'pr1');
+
+    // The ordinary cancellation event, not a bespoke one — the talent gets
+    // the same notification they would if the producer had cancelled by hand.
+    expect(
+      (svc as unknown as { events: { emit: jest.Mock } }).events.emit,
+    ).toHaveBeenCalledWith(
+      'tape_request.cancelled',
+      expect.objectContaining({
+        tapeRequestId: 'tr1',
+        recipientUserId: 'u-talent',
+        roleTitle: 'بطل أول',
+        projectTitle: 'تجربة أداء',
+      }),
+    );
+  });
+
+  it.each(['DRAFT', 'PENDING_REVIEW', 'CLOSED', 'REJECTED'] as const)(
+    'refuses to close a %s project',
+    async (status) => {
+      const { svc, repo } = makeService();
+      repo.findById.mockResolvedValue(withRoles(makeProjectRow({ status })));
+
+      await expect(svc.close('u1', 'pr1')).rejects.toMatchObject({
+        code: 'PROJECT_INVALID_TRANSITION',
+      });
+      expect(repo.findLiveBookings).not.toHaveBeenCalled();
+    },
+  );
+
+  it('404s for a non-owner rather than leaking that the project exists', async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(
+      withRoles(makeProjectRow({ status: 'PUBLISHED', producerId: 'someone-else' })),
+    );
+
+    await expect(svc.close('u1', 'pr1')).rejects.toBeInstanceOf(NotFoundError);
   });
 });

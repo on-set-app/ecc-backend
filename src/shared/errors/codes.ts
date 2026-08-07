@@ -103,6 +103,10 @@ export const ErrorCodes = {
 
   // Shoot dates (ON-SET Phase 8) — required at submit, not at create.
   PROJECT_SHOOT_DATES_REQUIRED: 'PROJECT_SHOOT_DATES_REQUIRED',
+
+  // Project close (ON-SET Phase 9). Close is refused, never destructive:
+  // an ISSUED or ACCEPTED booking is work someone is counting on.
+  PROJECT_HAS_LIVE_BOOKINGS: 'PROJECT_HAS_LIVE_BOOKINGS',
 } as const;
 
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];

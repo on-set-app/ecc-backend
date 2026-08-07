@@ -1,9 +1,39 @@
 import { Injectable } from '@nestjs/common';
 import type { Prisma, ProjectStatus } from '@prisma/client';
 
+import { type BookingStatus, TapeRequestStatuses } from '@shared';
+
 import { PrismaService } from '../../infra/prisma/prisma.service';
 
 import type { ProjectWithRoles } from './project.mapper';
+
+/** One booking standing between a project and being closed. */
+export interface LiveBookingBlocker {
+  id: string;
+  status: BookingStatus;
+  role: { id: string; title: string };
+  talent: { id: string; displayName: string };
+}
+
+/** A self-tape request the close cancelled, with the context its notification needs. */
+export interface CancelledTapeRequest {
+  id: string;
+  applicationId: string;
+  talentId: string;
+  producerId: string;
+  talent: { displayName: string; userId: string };
+  producer: { companyName: string };
+  application: { role: { id: string; title: string; project: { title: string } } };
+}
+
+export type CloseProjectResult =
+  | { raced: true; liveBookingCount: number }
+  | {
+      raced: false;
+      project: ProjectWithRoles;
+      rolesClosed: number;
+      cancelledTapeRequests: CancelledTapeRequest[];
+    };
 
 @Injectable()
 export class ProjectRepository {
@@ -139,6 +169,114 @@ export class ProjectRepository {
         include: { roles: { orderBy: { createdAt: 'asc' } } },
       });
       return { reopened: result.count, project };
+    });
+  }
+
+  // ===========================================================================
+  // Close (ON-SET Phase 9)
+  // ===========================================================================
+
+  /**
+   * Bookings on this project that still bind someone — the close blockers.
+   *
+   * Ordered by role then talent so the refusal message reads in the same
+   * order every time; a producer who fixes one and retries should see the
+   * remaining list shrink from the top, not reshuffle.
+   */
+  findLiveBookings(
+    projectId: string,
+    statuses: readonly BookingStatus[],
+  ): Promise<LiveBookingBlocker[]> {
+    return this.prisma.booking.findMany({
+      where: { role: { projectId }, status: { in: [...statuses] } },
+      select: {
+        id: true,
+        status: true,
+        role: { select: { id: true, title: true } },
+        talent: { select: { id: true, displayName: true } },
+      },
+      orderBy: [{ role: { title: 'asc' } }, { talent: { displayName: 'asc' } }],
+    });
+  }
+
+  /**
+   * Wrap a project: CLOSED + closedAt, every still-open role closed, every
+   * outstanding self-tape request cancelled.
+   *
+   * One transaction because the three writes are one decision. A crash that
+   * left the project CLOSED while its roles stayed open would keep the
+   * casting call collecting applications for a project the producer has
+   * already filed away.
+   *
+   * `autoClosedAt` is deliberately NOT set on the roles. That column is what
+   * makes a closure reversible by `reopenAutoClosedRoles`, and a project the
+   * producer wrapped by hand is not something a deadline extension should
+   * resurrect.
+   *
+   * The caller re-checks blockers before calling; this re-asserts the same
+   * predicate inside the transaction so a booking issued between the check
+   * and the write cannot slip through. It returns the count so the caller
+   * can abort rather than reporting a close that did not happen.
+   */
+  async closeProject(
+    projectId: string,
+    closedAt: Date,
+    liveStatuses: readonly BookingStatus[],
+  ): Promise<CloseProjectResult> {
+    return this.prisma.$transaction(async (tx) => {
+      const liveBookingCount = await tx.booking.count({
+        where: { role: { projectId }, status: { in: [...liveStatuses] } },
+      });
+      if (liveBookingCount > 0) {
+        return { raced: true, liveBookingCount } as const;
+      }
+
+      const rolesClosed = await tx.role.updateMany({
+        where: { projectId, closedAt: null },
+        data: { closedAt },
+      });
+
+      // Every outstanding request, with the relations the notification
+      // payload needs — read BEFORE the update, because after it the status
+      // predicate matches nothing.
+      const tapeRequests = await tx.tapeRequest.findMany({
+        where: {
+          status: TapeRequestStatuses.Requested,
+          application: { role: { projectId } },
+        },
+        select: {
+          id: true,
+          applicationId: true,
+          talentId: true,
+          producerId: true,
+          talent: { select: { displayName: true, userId: true } },
+          producer: { select: { companyName: true } },
+          application: {
+            select: {
+              role: { select: { id: true, title: true, project: { select: { title: true } } } },
+            },
+          },
+        },
+      });
+      if (tapeRequests.length > 0) {
+        await tx.tapeRequest.updateMany({
+          where: { id: { in: tapeRequests.map((r) => r.id) } },
+          data: { status: TapeRequestStatuses.Cancelled, cancelledAt: closedAt },
+        });
+      }
+
+      const project = await tx.project.update({
+        where: { id: projectId, deletedAt: null },
+        data: { status: 'CLOSED', closedAt },
+        include: { roles: { orderBy: { createdAt: 'asc' } } },
+      });
+
+      return {
+        raced: false,
+        project,
+        rolesClosed: rolesClosed.count,
+        cancelledTapeRequests: tapeRequests,
+      } as const;
     });
   }
 }

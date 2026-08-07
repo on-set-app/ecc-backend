@@ -66,6 +66,7 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     moderatedBy: null,
     rejectionReason: null,
     rolesFrozen: false,
+    closedAt: null,
     applyDeadline: null,
     coverUrl: null,
     addressLine: null,
