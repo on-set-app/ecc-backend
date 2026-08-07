@@ -10,6 +10,8 @@ import type { ApplicantSort } from '@shared';
 export interface ListForProducerFilter {
   readonly projectId: string;
   readonly statuses: readonly ApplicationStatus[];
+  /** ON-SET Phase 9 — narrow to one role on the project. */
+  readonly roleId?: string;
   readonly cursorId?: string;
   readonly limit: number;
   readonly sort: ApplicantSort;
@@ -166,14 +168,33 @@ export class ApplicationRepository {
   }
 
   /**
-   * Producer-side: applications across every role of a single project,
-   * filtered by status (folder). Status filter is `in` so a single folder
-   * can map to multiple statuses ("No" = REJECTED + WITHDRAWN).
+   * Does this producer own this project?
+   *
+   * `listForProducer` used to infer ownership from the rows it returned,
+   * which cannot work when there are none — a producer could pass any
+   * projectId and get an empty 200 instead of a 404. Cheap enough to run
+   * unconditionally rather than only on the empty branch.
+   */
+  async producerOwnsProject(producerId: string, projectId: string): Promise<boolean> {
+    const count = await this.prisma.project.count({
+      where: { id: projectId, producerId, deletedAt: null },
+    });
+    return count > 0;
+  }
+
+  /**
+   * Producer-side: applications across a project's roles, or one role of it,
+   * filtered by status (folder). The status filter is `in` so one folder can
+   * map to several statuses ("No" = REJECTED + WITHDRAWN).
    */
   listForProducer(filter: ListForProducerFilter): Promise<ApplicationWithEmbeds[]> {
     return this.prisma.application.findMany({
       where: {
+        // projectId stays in the predicate even when roleId narrows it — a
+        // roleId from another project must match nothing, not silently
+        // widen the query to someone else's applicants.
         role: { projectId: filter.projectId },
+        ...(filter.roleId ? { roleId: filter.roleId } : {}),
         ...(filter.statuses.length > 0 ? { status: { in: [...filter.statuses] } } : {}),
       },
       take: filter.limit + 1,

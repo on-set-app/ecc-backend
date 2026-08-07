@@ -9,9 +9,13 @@ import {
   AddRoleInput,
   CLOSE_BLOCKERS_NAMED_MAX,
   CreateProjectInput,
+  LIVE_APPLICATION_STATUSES,
   LIVE_BOOKING_STATUSES,
   ListMyProjectsQuery,
   ListProjectsAdminQuery,
+  MarkApplicationsSeenInput,
+  MarkApplicationsSeenResult,
+  ProjectStats,
   ProjectView,
   RejectProjectInput,
   ReopenApplicationsInput,
@@ -397,6 +401,86 @@ export class ProjectService {
         })),
       },
     );
+  }
+
+  // ===========================================================================
+  // Dashboard stats (ON-SET Phase 9)
+  // ===========================================================================
+
+  /**
+   * Every number the producer dashboard shows, for all of their projects.
+   *
+   * One call rather than one per project: the projects tab badges each card
+   * with the same figures the dashboard tiles, and two code paths computing
+   * "applied" is how a card that says 12 opens onto a screen that says 11.
+   *
+   * Projects with no roles are absent from the result — they have nothing to
+   * count. Clients treat a missing entry as all-zeroes rather than as an
+   * error; a brand-new project genuinely has no numbers yet.
+   */
+  async statsForOwnProjects(userId: string): Promise<ProjectStats[]> {
+    const producer = await this.expectProducer(userId);
+    return this.repo.statsForProducer(producer.id, LIVE_APPLICATION_STATUSES);
+  }
+
+  /** The same numbers, scoped to one project the caller must own. */
+  async statsForProject(userId: string, projectId: string): Promise<ProjectStats> {
+    const producer = await this.expectProducer(userId);
+    if (!(await this.repo.ownsProject(producer.id, projectId))) {
+      // 404 rather than 403 — same as expectOwnership, so a probe cannot
+      // learn which project ids exist.
+      throw new NotFoundError('Project not found');
+    }
+    const rows = await this.repo.statsForProducer(
+      producer.id,
+      LIVE_APPLICATION_STATUSES,
+      projectId,
+    );
+    // A project with no roles yet aggregates to nothing. Zeroes are the
+    // honest answer; an error would make an empty dashboard look broken.
+    return (
+      rows[0] ?? {
+        projectId,
+        applied: 0,
+        shortlisted: 0,
+        booked: 0,
+        newCount: 0,
+        roles: [],
+      }
+    );
+  }
+
+  /**
+   * Clear "N new" for a project, or for one role on it.
+   *
+   * An explicit POST rather than a side effect of reading the applicant
+   * list: a GET that writes cannot be retried, prefetched or cached, and the
+   * client is the only thing that knows whether the applicants actually
+   * reached the screen.
+   */
+  async markApplicationsSeen(
+    userId: string,
+    projectId: string,
+    input: MarkApplicationsSeenInput,
+  ): Promise<MarkApplicationsSeenResult> {
+    const producer = await this.expectProducer(userId);
+    if (!(await this.repo.ownsProject(producer.id, projectId))) {
+      throw new NotFoundError('Project not found');
+    }
+    const marked = await this.repo.markApplicationsSeen(
+      producer.id,
+      projectId,
+      new Date(),
+      input.roleId,
+    );
+    return { marked };
+  }
+
+  /** The producer behind an actor, or 403. Ownership checks build on this. */
+  private async expectProducer(userId: string): Promise<{ id: string }> {
+    const producer = await this.producers.findByUserId(userId);
+    if (!producer) throw new ForbiddenError('Producer profile required');
+    return producer;
   }
 
   /**

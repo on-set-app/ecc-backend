@@ -299,3 +299,66 @@ export const ProjectView = z.object({
   updatedAt: z.string().datetime(),
 });
 export type ProjectView = z.infer<typeof ProjectView>;
+
+// =============================================================================
+// ProjectStats (ON-SET Phase 9) — the producer dashboard's numbers.
+// -----------------------------------------------------------------------------
+// One shape serving two surfaces: the counts on the project cards in the
+// projects tab, and the tiles + per-role rows on a project's dashboard. They
+// are the same numbers, so they come from the same aggregate — a card that
+// says "12 applied" opening onto a dashboard that says 11 is the failure
+// this consolidation exists to prevent.
+// =============================================================================
+
+export const RoleStats = z.object({
+  roleId: z.string(),
+  title: z.string(),
+  /** Live applications on this role — SUBMITTED plus SHORTLISTED. */
+  applied: z.number().int(),
+  /**
+   * Live applications the producer has never acknowledged.
+   *
+   * Counts unseen, not "arrived recently": a producer who has not opened the
+   * role sees every applicant as new, which is true. Cleared by the explicit
+   * mark-seen call, never by a GET.
+   */
+  newCount: z.number().int(),
+  /** Live applications carrying a submitted self-tape. */
+  withTape: z.number().int(),
+});
+export type RoleStats = z.infer<typeof RoleStats>;
+
+export const ProjectStats = z.object({
+  projectId: z.string(),
+  // Project-level tiles. `applied` counts SUBMITTED only — once an
+  // application is shortlisted it is counted under `shortlisted`, so the
+  // three tiles partition the funnel instead of double-counting it.
+  applied: z.number().int(),
+  shortlisted: z.number().int(),
+  booked: z.number().int(),
+  /** Sum of every role's newCount — what the project card badges. */
+  newCount: z.number().int(),
+  // Roles carrying no applications are still listed, with zeroes. An absent
+  // row would read on the dashboard as a role that does not exist.
+  roles: z.array(RoleStats),
+});
+export type ProjectStats = z.infer<typeof ProjectStats>;
+
+// =============================================================================
+// MarkApplicationsSeenInput — clears "N new".
+//
+// Its own POST rather than a side effect of reading the list: a GET that
+// writes cannot be retried, prefetched or cached, and the client is the only
+// thing that knows whether the applicants were actually put on screen.
+// =============================================================================
+export const MarkApplicationsSeenInput = z.object({
+  // Scope to one role, or omit for every role on the project.
+  roleId: z.string().trim().min(1).optional(),
+});
+export type MarkApplicationsSeenInput = z.infer<typeof MarkApplicationsSeenInput>;
+
+export const MarkApplicationsSeenResult = z.object({
+  /** How many rows this call actually stamped. Zero on a repeat — it is idempotent. */
+  marked: z.number().int(),
+});
+export type MarkApplicationsSeenResult = z.infer<typeof MarkApplicationsSeenResult>;

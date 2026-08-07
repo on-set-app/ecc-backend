@@ -38,6 +38,10 @@ function makeRepo() {
     // ON-SET Phase 9 — close.
     findLiveBookings: jest.fn().mockResolvedValue([]),
     closeProject: jest.fn(),
+    // ON-SET Phase 9 — dashboard stats.
+    statsForProducer: jest.fn().mockResolvedValue([]),
+    markApplicationsSeen: jest.fn().mockResolvedValue(0),
+    ownsProject: jest.fn().mockResolvedValue(true),
   };
 }
 
@@ -1448,5 +1452,111 @@ describe('ProjectService.close', () => {
     );
 
     await expect(svc.close('u1', 'pr1')).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+// =============================================================================
+// ON-SET Phase 9 — dashboard stats + mark-seen.
+// =============================================================================
+
+describe('ProjectService.statsForProject', () => {
+  const stats = {
+    projectId: 'pr1',
+    applied: 4,
+    shortlisted: 2,
+    booked: 1,
+    newCount: 3,
+    roles: [{ roleId: 'r1', title: 'بطل أول', applied: 6, newCount: 3, withTape: 2 }],
+  };
+
+  it('returns the aggregate for a project the caller owns', async () => {
+    const { svc, repo } = makeService();
+    repo.statsForProducer.mockResolvedValue([stats]);
+
+    await expect(svc.statsForProject('u1', 'pr1')).resolves.toEqual(stats);
+    expect(repo.statsForProducer).toHaveBeenCalledWith('p1', ['SUBMITTED', 'SHORTLISTED'], 'pr1');
+  });
+
+  it('404s on a project the caller does not own, without running the aggregate', async () => {
+    const { svc, repo } = makeService();
+    repo.ownsProject.mockResolvedValue(false);
+
+    await expect(svc.statsForProject('u1', 'pr1')).rejects.toBeInstanceOf(NotFoundError);
+    expect(repo.statsForProducer).not.toHaveBeenCalled();
+  });
+
+  it('returns zeroes for a project with no roles yet', async () => {
+    // The aggregate is keyed on roles, so a roleless project produces no
+    // row at all. An empty dashboard must read as empty, not as broken.
+    const { svc, repo } = makeService();
+    repo.statsForProducer.mockResolvedValue([]);
+
+    await expect(svc.statsForProject('u1', 'pr1')).resolves.toEqual({
+      projectId: 'pr1',
+      applied: 0,
+      shortlisted: 0,
+      booked: 0,
+      newCount: 0,
+      roles: [],
+    });
+  });
+
+  it('requires a producer profile', async () => {
+    const { svc } = makeService(null);
+
+    await expect(svc.statsForProject('u1', 'pr1')).rejects.toBeInstanceOf(ForbiddenError);
+  });
+});
+
+describe('ProjectService.statsForOwnProjects', () => {
+  it('asks for every project, unscoped', async () => {
+    const { svc, repo } = makeService();
+
+    await svc.statsForOwnProjects('u1');
+
+    expect(repo.statsForProducer).toHaveBeenCalledWith('p1', ['SUBMITTED', 'SHORTLISTED']);
+  });
+});
+
+describe('ProjectService.markApplicationsSeen', () => {
+  it('stamps every unseen application on the project', async () => {
+    const { svc, repo } = makeService();
+    repo.markApplicationsSeen.mockResolvedValue(7);
+
+    await expect(svc.markApplicationsSeen('u1', 'pr1', {})).resolves.toEqual({ marked: 7 });
+    expect(repo.markApplicationsSeen).toHaveBeenCalledWith(
+      'p1',
+      'pr1',
+      expect.any(Date),
+      undefined,
+    );
+  });
+
+  it('scopes to one role when asked', async () => {
+    const { svc, repo } = makeService();
+    repo.markApplicationsSeen.mockResolvedValue(2);
+
+    await svc.markApplicationsSeen('u1', 'pr1', { roleId: 'r1' });
+
+    expect(repo.markApplicationsSeen).toHaveBeenCalledWith('p1', 'pr1', expect.any(Date), 'r1');
+  });
+
+  it('is idempotent — a repeat marks nothing', async () => {
+    const { svc, repo } = makeService();
+    repo.markApplicationsSeen.mockResolvedValue(0);
+
+    await expect(svc.markApplicationsSeen('u1', 'pr1', {})).resolves.toEqual({ marked: 0 });
+  });
+
+  it('404s on a project the caller does not own, without writing', async () => {
+    // A bulk write keyed on a client-supplied id — the one place an
+    // ownership slip would let a producer stamp someone else's inbox read.
+    const { svc, repo } = makeService();
+    repo.ownsProject.mockResolvedValue(false);
+
+    await expect(svc.markApplicationsSeen('u1', 'pr1', {})).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    expect(repo.markApplicationsSeen).not.toHaveBeenCalled();
   });
 });

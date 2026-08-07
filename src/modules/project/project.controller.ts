@@ -4,11 +4,15 @@ import {
   AddRoleInput as AddRoleInputSchema,
   CreateProjectInput as CreateProjectInputSchema,
   ListMyProjectsQuery as ListMyProjectsQuerySchema,
+  MarkApplicationsSeenInput as MarkApplicationsSeenInputSchema,
   ReopenApplicationsInput as ReopenApplicationsInputSchema,
   UpdateProjectInput as UpdateProjectInputSchema,
   type AddRoleInput,
   type CreateProjectInput,
   type ListMyProjectsQuery,
+  type MarkApplicationsSeenInput,
+  type MarkApplicationsSeenResult,
+  type ProjectStats,
   type ProjectView,
   type ReopenApplicationsInput,
   type RoleView,
@@ -48,12 +52,56 @@ export class ProjectController {
     return this.projects.listMine(user.userId, query);
   }
 
+  /**
+   * ON-SET Phase 9 — every dashboard number for every project the caller
+   * owns, in one round trip.
+   *
+   * The projects tab badges each card from this and a project's dashboard
+   * tiles the same figures. One endpoint because two implementations of
+   * "applied" is how a card that says 12 opens onto a screen that says 11.
+   *
+   * Projects with no roles are simply absent — treat a missing entry as
+   * all-zeroes, not as an error.
+   */
+  @Get('me/stats')
+  async statsForMine(@CurrentUser() user: AuthUser): Promise<ProjectStats[]> {
+    return this.projects.statsForOwnProjects(user.userId);
+  }
+
   @Get(':id')
   async getOne(
     @CurrentUser() user: AuthUser,
     @Param('id') id: string,
   ): Promise<ProjectView> {
     return this.projects.getOne(user.userId, id);
+  }
+
+  /** The same numbers for one project. 404 when the caller does not own it. */
+  @Get(':id/stats')
+  async statsForOne(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+  ): Promise<ProjectStats> {
+    return this.projects.statsForProject(user.userId, id);
+  }
+
+  /**
+   * ON-SET Phase 9 — clear "N new", for the whole project or one role.
+   *
+   * A POST rather than a side effect of reading the applicant list: a GET
+   * that writes cannot be retried, prefetched or cached, and only the client
+   * knows whether the applicants actually reached the screen. Idempotent —
+   * a repeat marks nothing and the original timestamps survive.
+   */
+  @Post(':id/applications/seen')
+  @HttpCode(200)
+  async markApplicationsSeen(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(MarkApplicationsSeenInputSchema))
+    body: MarkApplicationsSeenInput,
+  ): Promise<MarkApplicationsSeenResult> {
+    return this.projects.markApplicationsSeen(user.userId, id, body);
   }
 
   @Patch(':id')

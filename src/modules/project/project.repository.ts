@@ -1,7 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import type { Prisma, ProjectStatus } from '@prisma/client';
 
-import { type BookingStatus, TapeRequestStatuses } from '@shared';
+import {
+  ApplicationStatuses,
+  type ApplicationStatus,
+  type BookingStatus,
+  type ProjectStats,
+  TapeRequestStatuses,
+} from '@shared';
 
 import { PrismaService } from '../../infra/prisma/prisma.service';
 
@@ -25,6 +31,13 @@ export interface CancelledTapeRequest {
   producer: { companyName: string };
   application: { role: { id: string; title: string; project: { title: string } } };
 }
+
+/**
+ * The aggregate's row shape. Identical to the wire DTO — there is nothing to
+ * map, because these are counts, and inventing a separate internal type here
+ * would be two names for one integer.
+ */
+export type ProjectStatsRow = ProjectStats;
 
 export type CloseProjectResult =
   | { raced: true; liveBookingCount: number }
@@ -278,5 +291,138 @@ export class ProjectRepository {
         cancelledTapeRequests: tapeRequests,
       } as const;
     });
+  }
+
+  // ===========================================================================
+  // Dashboard stats (ON-SET Phase 9)
+  // ===========================================================================
+
+  /**
+   * Every number the producer dashboard shows, for one project or for all of
+   * them, in four bounded queries.
+   *
+   * One aggregate rather than per-project calls: the projects tab badges
+   * every card and the dashboard tiles the same figures, and two code paths
+   * computing "applied" is how a card that says 12 opens onto a screen that
+   * says 11. Bounded by role count — a producer has tens of projects, so
+   * `roleId IN (...)` stays a small list.
+   *
+   * Ownership is the caller's job; this filters on `producerId` itself so a
+   * projectId belonging to someone else simply matches no roles.
+   */
+  async statsForProducer(
+    producerId: string,
+    liveStatuses: readonly ApplicationStatus[],
+    projectId?: string,
+  ): Promise<ProjectStatsRow[]> {
+    const roles = await this.prisma.role.findMany({
+      where: {
+        project: {
+          producerId,
+          deletedAt: null,
+          ...(projectId ? { id: projectId } : {}),
+        },
+      },
+      select: { id: true, title: true, projectId: true },
+      orderBy: { createdAt: 'asc' },
+    });
+    if (roles.length === 0) return [];
+    const roleIds = roles.map((r) => r.id);
+    const live = [...liveStatuses];
+
+    const [byStatus, unseen, withTape] = await Promise.all([
+      this.prisma.application.groupBy({
+        by: ['roleId', 'status'],
+        where: { roleId: { in: roleIds } },
+        _count: { _all: true },
+      }),
+      this.prisma.application.groupBy({
+        by: ['roleId'],
+        where: { roleId: { in: roleIds }, producerSeenAt: null, status: { in: live } },
+        _count: { _all: true },
+      }),
+      this.prisma.application.groupBy({
+        by: ['roleId'],
+        where: { roleId: { in: roleIds }, hasTape: true, status: { in: live } },
+        _count: { _all: true },
+      }),
+    ]);
+
+    const statusCount = new Map<string, number>();
+    for (const row of byStatus) {
+      statusCount.set(`${row.roleId}:${row.status}`, row._count._all);
+    }
+    const unseenCount = new Map(unseen.map((r) => [r.roleId, r._count._all]));
+    const tapeCount = new Map(withTape.map((r) => [r.roleId, r._count._all]));
+    const at = (roleId: string, status: ApplicationStatus): number =>
+      statusCount.get(`${roleId}:${status}`) ?? 0;
+
+    const byProject = new Map<string, ProjectStatsRow>();
+    for (const role of roles) {
+      let project = byProject.get(role.projectId);
+      if (!project) {
+        project = {
+          projectId: role.projectId,
+          applied: 0,
+          shortlisted: 0,
+          booked: 0,
+          newCount: 0,
+          roles: [],
+        };
+        byProject.set(role.projectId, project);
+      }
+      const submitted = at(role.id, ApplicationStatuses.SUBMITTED);
+      const shortlisted = at(role.id, ApplicationStatuses.SHORTLISTED);
+      const newCount = unseenCount.get(role.id) ?? 0;
+      project.applied += submitted;
+      project.shortlisted += shortlisted;
+      project.booked += at(role.id, ApplicationStatuses.BOOKED);
+      project.newCount += newCount;
+      project.roles.push({
+        roleId: role.id,
+        title: role.title,
+        // The role row shows live applications; the project tiles partition
+        // the funnel. Both are true, and they are different questions.
+        applied: submitted + shortlisted,
+        newCount,
+        withTape: tapeCount.get(role.id) ?? 0,
+      });
+    }
+    return [...byProject.values()];
+  }
+
+  /**
+   * Stamp every unseen application in scope. Idempotent — the
+   * `producerSeenAt: null` predicate means a repeat marks nothing and the
+   * original timestamps survive.
+   */
+  async markApplicationsSeen(
+    producerId: string,
+    projectId: string,
+    seenAt: Date,
+    roleId?: string,
+  ): Promise<number> {
+    const result = await this.prisma.application.updateMany({
+      where: {
+        producerSeenAt: null,
+        ...(roleId ? { roleId } : {}),
+        role: {
+          projectId,
+          // Re-asserted here rather than trusted from the caller: this is a
+          // bulk write keyed on a client-supplied id.
+          project: { producerId, deletedAt: null },
+        },
+      },
+      data: { producerSeenAt: seenAt },
+    });
+    return result.count;
+  }
+
+  /** Does this producer own this project? Used before any projectId-keyed read. */
+  async ownsProject(producerId: string, projectId: string): Promise<boolean> {
+    const count = await this.prisma.project.count({
+      where: { id: projectId, producerId, deletedAt: null },
+    });
+    return count > 0;
   }
 }

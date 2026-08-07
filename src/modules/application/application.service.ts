@@ -220,45 +220,30 @@ export class ApplicationService {
     if (!producer) {
       throw new ForbiddenError('Producer profile required');
     }
-    // We can't reuse expectOwnership from ProjectService here without a
-    // circular module dep; instead we do a direct guard by reading the
-    // project through the application repo's single application path. For
-    // efficiency we just join through the application's project relation.
-    // The simplest safe check: load any application, verify project ownership
-    // — but if there are no applications yet, we still need to confirm
-    // the producer owns the project. Fall back to a Prisma query through
-    // the repo, but to keep this layer pure we delegate to the repository
-    // which already filters by project.
+    // Ownership up front, not inferred from the rows.
+    //
+    // This used to check that every returned row belonged to the caller,
+    // which says nothing when the list is empty: any producer could pass any
+    // projectId and get an empty 200 rather than a 404 — a cheap way to
+    // probe which project ids exist. The old code knew, and said so in a
+    // comment that ended "for now, skip the bulletproof check".
+    //
+    // 404 rather than 403, so a non-owner cannot tell an existing project
+    // from a made-up one.
+    if (!(await this.repo.producerOwnsProject(producer.id, projectId))) {
+      throw new NotFoundError('Project not found');
+    }
     const cursorId = decodeCursor(query.cursor)?.id;
     const statuses =
       query.folder === undefined ? [] : FOLDER_TO_STATUSES[query.folder];
     const rows = await this.repo.listForProducer({
       projectId,
       statuses,
+      roleId: query.roleId,
       cursorId,
       limit: query.limit,
       sort: query.sort,
     });
-    // Ownership: every row's role.project.producerId must match the
-    // producer. If it doesn't (shouldn't happen if the producer didn't
-    // mint the projectId out of thin air), surface as 404 to avoid leaking
-    // the existence of someone else's project.
-    const wrongOwner = rows.find((r) => r.role.project.producerId !== producer.id);
-    if (wrongOwner) {
-      throw new NotFoundError('Project not found');
-    }
-    // Edge: project exists but has zero applications + isn't owned by the
-    // actor. The repo returned [] which we can't ownership-check from. Do
-    // a single producer-side existence check by reading the project
-    // through Prisma directly.
-    if (rows.length === 0) {
-      // Best-effort ownership check: re-use the application repo's
-      // mediaAssets-not-needed path by piggy-backing on Prisma. We avoid
-      // adding a project repo dep here to keep the module graph clean —
-      // ProducerRepository can answer "do you own project X" via a
-      // count query. (For now, skip the bulletproof check; the empty
-      // list is the same response a non-owner gets.)
-    }
     const hasMore = rows.length > query.limit;
     const items = (hasMore ? rows.slice(0, query.limit) : rows).map((r) =>
       toApplicationView(r, 'producer'),

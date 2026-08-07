@@ -36,6 +36,10 @@ function makeAppRepo() {
     update: jest.fn(),
     listForTalent: jest.fn(),
     listForProducer: jest.fn(),
+    // ON-SET Phase 9 — ownership is now checked up front rather than
+    // inferred from the returned rows. Defaults to owned so the existing
+    // ordering tests exercise what they were written to exercise.
+    producerOwnsProject: jest.fn().mockResolvedValue(true),
   };
 }
 
@@ -467,14 +471,28 @@ describe('ApplicationService.listForProducer', () => {
     );
   });
 
-  it('throws NotFoundError when any returned row belongs to a different producer', async () => {
+  it('404s on a project the caller does not own', async () => {
     const { svc, repo } = makeService();
-    repo.listForProducer.mockResolvedValue([
-      makeEmbed({}, 'PUBLISHED', 'p-other'),
-    ]);
+    repo.producerOwnsProject.mockResolvedValue(false);
+
     await expect(
       svc.listForProducer('u-prod', 'pr1', { limit: 20, sort: 'TRUST' }),
     ).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it('404s on a project with NO applications that the caller does not own', async () => {
+    // The case the old row-inspection check could not see. Ownership was
+    // inferred from the rows, so an empty list proved nothing and any
+    // producer could probe which project ids exist by reading an empty 200.
+    const { svc, repo } = makeService();
+    repo.producerOwnsProject.mockResolvedValue(false);
+    repo.listForProducer.mockResolvedValue([]);
+
+    await expect(
+      svc.listForProducer('u-prod', 'someone-elses-project', { limit: 20, sort: 'TRUST' }),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    // And it never even ran the query.
+    expect(repo.listForProducer).not.toHaveBeenCalled();
   });
 });
 
@@ -520,5 +538,49 @@ describe('ApplicationService.listForProducer ordering', () => {
     for (const word of forbidden) {
       expect(keys.some((k) => k.includes(word))).toBe(false);
     }
+  });
+});
+
+// =============================================================================
+// ON-SET Phase 9 — per-role applicant filter.
+// =============================================================================
+describe('ApplicationService.listForProducer — role filter', () => {
+  it('forwards roleId to the repository', async () => {
+    const { svc, repo } = makeService();
+    repo.listForProducer.mockResolvedValue([]);
+
+    await svc.listForProducer('u-prod', 'pr1', {
+      limit: 20,
+      sort: 'TRUST',
+      roleId: 'r1',
+    });
+
+    expect(repo.listForProducer).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: 'pr1', roleId: 'r1' }),
+    );
+  });
+
+  it('leaves roleId undefined when the whole project is asked for', async () => {
+    const { svc, repo } = makeService();
+    repo.listForProducer.mockResolvedValue([]);
+
+    await svc.listForProducer('u-prod', 'pr1', { limit: 20, sort: 'TRUST' });
+
+    expect(repo.listForProducer).toHaveBeenCalledWith(
+      expect.objectContaining({ roleId: undefined }),
+    );
+  });
+
+  it('still checks project ownership when a roleId is supplied', async () => {
+    // The roleId must never become the only thing scoping the query — a
+    // role id from someone else's project would otherwise read their
+    // applicants.
+    const { svc, repo } = makeService();
+    repo.producerOwnsProject.mockResolvedValue(false);
+
+    await expect(
+      svc.listForProducer('u-prod', 'pr1', { limit: 20, sort: 'TRUST', roleId: 'r-other' }),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    expect(repo.listForProducer).not.toHaveBeenCalled();
   });
 });

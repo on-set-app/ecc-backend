@@ -704,6 +704,11 @@ model Application {
   // for the same reason as TalentProfile.idVerifiedAt — it is a sort key on
   // the trust-first applicant order. Written by TapeService.submit.
   hasTape               Boolean           @default(false)
+  // ON-SET Phase 9: when the producer last acknowledged this application.
+  // NULL = never looked at, which is what "N new" counts. One column rather
+  // than a per-user read model because a producer team is 1:1 with a user
+  // until team management ships (Phase 10) — cheap to migrate away from.
+  producerSeenAt        DateTime?
 
   bookings Booking[]
   // Sprint 6: 0..1 thread per application. Auto-created when the
@@ -721,6 +726,9 @@ model Application {
   @@index([roleId, status])
   // ON-SET Phase 6: trust-first applicant order, secondary sort key.
   @@index([roleId, hasTape])
+  // ON-SET Phase 9: the dashboard's "N new" counts unseen applications per
+  // role. Without this the count is a scan of every application on the role.
+  @@index([roleId, producerSeenAt])
 }
 
 // --- Media ---------------------------------------------------------------
