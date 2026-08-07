@@ -65,10 +65,21 @@ export const Events = {
 
 export type EventName = (typeof Events)[keyof typeof Events];
 
+/**
+ * Declared in Sprint 1 and never emitted until ON-SET Phase 9, which needed
+ * a way for the talent module to tell the application module that a profile
+ * changed without either importing the other.
+ */
 export interface ProfileUpdatedPayload {
   talentId?: string;
   producerId?: string;
   userId: string;
+  /**
+   * The talent's skills AFTER the write, present only when they changed.
+   * Carried on the event rather than re-read by the listener so the
+   * listener cannot race a later edit and write back a stale ranking.
+   */
+  skills?: readonly string[];
 }
 
 export interface ApplicationSubmittedPayload {

@@ -5,7 +5,7 @@ import { PrismaService } from '../../infra/prisma/prisma.service';
 
 import type { ApplicationWithEmbeds } from './application.mapper';
 
-import type { ApplicantSort } from '@shared';
+import { countSkillHits, type ApplicantSort } from '@shared';
 
 export interface ListForProducerFilter {
   readonly projectId: string;
@@ -24,7 +24,9 @@ export interface ListForProducerFilter {
 //
 //      1. identity verification   (has a human checked who this person is)
 //      2. self-tape submitted     (did they do the work asked of them)
-//      3. application recency, OLDEST first
+//      3. required-skill overlap  (how much of the brief they match)
+//      4. preferred-skill overlap (the softer half of the same question)
+//      5. application recency, OLDEST first
 //
 // No payment, plan tier, promotion or spend signal may be added to this
 // array — not "as a tiebreak", not "behind a flag". If a future phase sells
@@ -37,6 +39,12 @@ export interface ListForProducerFilter {
 const TRUST_ORDER: Prisma.ApplicationOrderByWithRelationInput[] = [
   { talent: { idVerifiedAt: { sort: 'desc', nulls: 'last' } } },
   { hasTape: 'desc' },
+  // ON-SET Phase 9: skill overlap, BELOW verification and tape and above
+  // nothing but recency. It is a tiebreak — how well someone matches the
+  // brief must never outrank having proved who they are or having done the
+  // work that was asked of them.
+  { requiredSkillHits: 'desc' },
+  { preferredSkillHits: 'desc' },
   { createdAt: 'asc' },
   { id: 'asc' },
 ];
@@ -102,6 +110,62 @@ export class ApplicationRepository {
     return this.prisma.application.findUnique({
       where: { roleId_talentId: { roleId, talentId } },
     });
+  }
+
+  /**
+   * The role's skill lists, for scoring an application at apply time.
+   * Separate from findRoleForApply so that projection stays the tiny one it
+   * documents itself as being.
+   */
+  findRoleSkills(
+    roleId: string,
+  ): Promise<{ requiredSkills: string[]; preferredSkills: string[] } | null> {
+    return this.prisma.role.findUnique({
+      where: { id: roleId },
+      select: { requiredSkills: true, preferredSkills: true },
+    });
+  }
+
+  /**
+   * Re-score a talent's live applications after they edit their own skills.
+   *
+   * The role side cannot go stale — `updateRole` is DRAFT-only, and a DRAFT
+   * project has no applications — so this is the only drift there is. It
+   * matters because the drift runs against the weaker party: a talent who
+   * adds a skill they genuinely have would otherwise keep ranking as though
+   * they had not, invisibly, on every application already sent.
+   *
+   * Bounded by the talent's own live applications, which is tens of rows.
+   * Only changed rows are written.
+   */
+  async recomputeSkillHitsForTalent(
+    talentId: string,
+    skills: readonly string[],
+    liveStatuses: readonly ApplicationStatus[],
+  ): Promise<number> {
+    const rows = await this.prisma.application.findMany({
+      where: { talentId, status: { in: [...liveStatuses] } },
+      select: {
+        id: true,
+        requiredSkillHits: true,
+        preferredSkillHits: true,
+        role: { select: { requiredSkills: true, preferredSkills: true } },
+      },
+    });
+    const stale = rows
+      .map((row) => ({ row, hits: countSkillHits(row.role, skills) }))
+      .filter(
+        ({ row, hits }) =>
+          row.requiredSkillHits !== hits.requiredSkillHits ||
+          row.preferredSkillHits !== hits.preferredSkillHits,
+      );
+    if (stale.length === 0) return 0;
+    await this.prisma.$transaction(
+      stale.map(({ row, hits }) =>
+        this.prisma.application.update({ where: { id: row.id }, data: hits }),
+      ),
+    );
+    return stale.length;
   }
 
   /**

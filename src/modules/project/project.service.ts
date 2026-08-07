@@ -738,6 +738,10 @@ export class ProjectService {
       // Multi-category role composition arrives in Phase 9.
       categories: [input.category],
       requiredSkills: input.requiredSkills,
+      preferredSkills: input.preferredSkills,
+      // Only ADULT is writable; the schema rejects KID until kid accounts
+      // ship. Undefined stays NULL — "the producer did not say".
+      ageGroup: input.ageGroup ?? null,
       dialects: input.dialects,
       payStatus: input.payStatus,
       payAmountEgp: input.payAmountEgp ?? null,
@@ -826,6 +830,8 @@ export class ProjectService {
       data.categories = { set: [input.category] };
     }
     if (input.requiredSkills !== undefined) data.requiredSkills = { set: input.requiredSkills };
+    if (input.preferredSkills !== undefined) data.preferredSkills = { set: input.preferredSkills };
+    if (input.ageGroup !== undefined) data.ageGroup = input.ageGroup;
     if (input.dialects !== undefined) data.dialects = { set: input.dialects };
     if (input.payStatus !== undefined) data.payStatus = input.payStatus;
     if (input.payAmountEgp !== undefined) data.payAmountEgp = input.payAmountEgp;

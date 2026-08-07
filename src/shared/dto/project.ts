@@ -6,6 +6,7 @@ import {
   PayStatusValues,
   ProjectStatusValues,
   ProjectTypeValues,
+  RoleAgeGroupValues,
   TalentCategoryValues,
 } from '../enums';
 
@@ -173,6 +174,13 @@ export const AddRoleInput = z
     // Accepts legacy values from shipped clients; stored canonical.
     category: TalentCategoryField,
     requiredSkills: z.array(z.string().trim().min(1).max(60)).max(20).default([]),
+    // ON-SET Phase 9 — the softer half of the ask. Neither list blocks an
+    // application; both rank. See shared/matching/skill-hits.ts.
+    preferredSkills: z.array(z.string().trim().min(1).max(60)).max(20).default([]),
+    // ON-SET Phase 9 — KID is rejected at the boundary until the kid-account
+    // work lands in Phase 10. Accepting it now would let a producer publish a
+    // casting call for minors that nothing downstream is built to protect.
+    ageGroup: z.literal('ADULT').optional(),
     dialects: z.array(z.enum(DialectValues)).max(5).default([]),
     payStatus: z.enum(PayStatusValues),
     payAmountEgp: z.number().int().nonnegative().max(10_000_000).optional(),
@@ -182,6 +190,12 @@ export const AddRoleInput = z
     (d) => d.ageMin === undefined || d.ageMax === undefined || d.ageMin <= d.ageMax,
     { path: ['ageMax'], message: 'ageMax must be on or after ageMin' },
   )
+  .refine((d) => !d.requiredSkills.some((skill) => d.preferredSkills.includes(skill)), {
+    path: ['preferredSkills'],
+    // A skill in both lists is a producer contradicting themselves, and it
+    // would double-count in the ranking.
+    message: 'A skill cannot be both required and preferred',
+  })
   .refine(
     (d) => d.payStatus === 'PAID' || d.payAmountEgp === undefined,
     { path: ['payAmountEgp'], message: 'payAmountEgp only applies when payStatus is PAID' },
@@ -202,6 +216,8 @@ export const UpdateRoleInput = z
     ageMax: z.number().int().min(0).max(120).nullable().optional(),
     category: TalentCategoryField.optional(),
     requiredSkills: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
+    preferredSkills: z.array(z.string().trim().min(1).max(60)).max(20).optional(),
+    ageGroup: z.literal('ADULT').nullable().optional(),
     dialects: z.array(z.enum(DialectValues)).max(5).optional(),
     payStatus: z.enum(PayStatusValues).optional(),
     payAmountEgp: z.number().int().nonnegative().max(10_000_000).nullable().optional(),
@@ -251,6 +267,12 @@ export const RoleView = z.object({
   // ON-SET Phase 2: multi-category targeting — always canonical.
   categories: z.array(z.enum(TalentCategoryValues)),
   requiredSkills: z.array(z.string()),
+  // ON-SET Phase 9 — ranks below requiredSkills. Neither blocks an apply.
+  preferredSkills: z.array(z.string()),
+  // ON-SET Phase 9 — null on every role written before the composer, and on
+  // any role whose producer did not say. Only ADULT is writable until the
+  // kid-account work lands.
+  ageGroup: z.enum(RoleAgeGroupValues).nullable(),
   dialects: z.array(z.enum(DialectValues)),
   payStatus: z.enum(PayStatusValues),
   payAmountEgp: z.number().int().nullable(),

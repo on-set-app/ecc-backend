@@ -479,6 +479,7 @@ const validAddRoleInput: AddRoleInput = {
   headcount: 1,
   category: 'ACTOR',
   requiredSkills: [],
+  preferredSkills: [],
   dialects: ['EGYPTIAN'],
   payStatus: 'PAID',
   payAmountEgp: 50000,

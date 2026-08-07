@@ -117,6 +117,12 @@ function baseProfile(overrides: Partial<TalentProfile> = {}): TalentProfile {
   };
 }
 
+// ON-SET Phase 9: TalentService emits ProfileUpdated when skills change so
+// the application module can re-score the talent's live applications.
+function makeEventsStub() {
+  return { emit: jest.fn() } as unknown as import('@nestjs/event-emitter').EventEmitter2;
+}
+
 describe('TalentService', () => {
   it('creates a profile and marks minors', async () => {
     const repo = makeRepo();
@@ -126,6 +132,7 @@ describe('TalentService', () => {
     const svc = new TalentService(
     repo as unknown as TalentRepository,
     makeProducerStub() as unknown as ProducerRepository,
+    makeEventsStub(),
   );
     const created = await svc.createForUser('u1', {
       displayName: 'Omar',
@@ -152,6 +159,7 @@ describe('TalentService', () => {
     const svc = new TalentService(
       repo as unknown as TalentRepository,
       makeProducerStub() as unknown as ProducerRepository,
+      makeEventsStub(),
     );
     // Canonical taxonomy values: 'جيتار' takes a PRO level; 'طبخ' is
     // unleveled (Practical group).
@@ -191,6 +199,7 @@ describe('TalentService', () => {
     const svc = new TalentService(
       repo as unknown as TalentRepository,
       makeProducerStub() as unknown as ProducerRepository,
+      makeEventsStub(),
     );
     await svc.updateOwn('u1', {
       skillsDetailed: [{ skill: 'بيانو', level: 'هوبي' }],
@@ -201,12 +210,51 @@ describe('TalentService', () => {
     expect(data.skillsDetailed).toEqual([{ skill: 'بيانو', level: 'هوبي' }]);
   });
 
+  // ON-SET Phase 9 — the link that keeps the applicant ranking honest. The
+  // application module listens for this; without the emit, a talent who adds
+  // a skill keeps ranking on every sent application as though they had not.
+  it('emits ProfileUpdated with the post-write skills when they change', async () => {
+    const repo = makeRepo();
+    repo.findByUserId.mockResolvedValue(baseProfile());
+    repo.update.mockImplementation(async (id, data) => ({ ...baseProfile(), ...data, id }));
+    const events = { emit: jest.fn() };
+
+    const svc = new TalentService(
+      repo as unknown as TalentRepository,
+      makeProducerStub() as unknown as ProducerRepository,
+      events as unknown as import('@nestjs/event-emitter').EventEmitter2,
+    );
+    await svc.updateOwn('u1', { skills: ['بيانو'] });
+
+    expect(events.emit).toHaveBeenCalledWith(
+      'profile.updated',
+      expect.objectContaining({ userId: 'u1', skills: ['بيانو'] }),
+    );
+  });
+
+  it('does NOT emit when the patch left skills alone', async () => {
+    const repo = makeRepo();
+    repo.findByUserId.mockResolvedValue(baseProfile());
+    repo.update.mockImplementation(async (id, data) => ({ ...baseProfile(), ...data, id }));
+    const events = { emit: jest.fn() };
+
+    const svc = new TalentService(
+      repo as unknown as TalentRepository,
+      makeProducerStub() as unknown as ProducerRepository,
+      events as unknown as import('@nestjs/event-emitter').EventEmitter2,
+    );
+    await svc.updateOwn('u1', { bio: 'مجرد تحديث نبذة' });
+
+    expect(events.emit).not.toHaveBeenCalled();
+  });
+
   it('rejects duplicate profile creation', async () => {
     const repo = makeRepo();
     repo.findByUserId.mockResolvedValue(baseProfile());
     const svc = new TalentService(
     repo as unknown as TalentRepository,
     makeProducerStub() as unknown as ProducerRepository,
+    makeEventsStub(),
   );
     await expect(
       svc.createForUser('u1', {
@@ -232,6 +280,7 @@ describe('TalentService', () => {
     const svc = new TalentService(
     repo as unknown as TalentRepository,
     makeProducerStub() as unknown as ProducerRepository,
+    makeEventsStub(),
   );
     const updated = await svc.updateOwn('u1', {
       displayName: 'New Name',
@@ -250,6 +299,7 @@ describe('TalentService', () => {
     const svc = new TalentService(
     repo as unknown as TalentRepository,
     makeProducerStub() as unknown as ProducerRepository,
+    makeEventsStub(),
   );
     await expect(svc.updateOwn('u1', { bio: 'x' })).rejects.toBeInstanceOf(NotFoundError);
   });
@@ -265,6 +315,7 @@ describe('TalentService', () => {
     const svc = new TalentService(
     repo as unknown as TalentRepository,
     makeProducerStub() as unknown as ProducerRepository,
+    makeEventsStub(),
   );
     const view = await svc.getPublicView('t1');
     expect(view.age).toBeNull();
@@ -277,6 +328,7 @@ describe('TalentService', () => {
     const svc = new TalentService(
     repo as unknown as TalentRepository,
     makeProducerStub() as unknown as ProducerRepository,
+    makeEventsStub(),
   );
     const view = await svc.getPublicView('t1');
     expect(view.city).toBeNull();
@@ -288,6 +340,7 @@ describe('TalentService', () => {
     const svc = new TalentService(
     repo as unknown as TalentRepository,
     makeProducerStub() as unknown as ProducerRepository,
+    makeEventsStub(),
   );
     await expect(svc.getPublicView('t1', 'otherUser')).rejects.toBeInstanceOf(NotFoundError);
   });
@@ -308,9 +361,10 @@ describe('TalentService', () => {
       repo.findById.mockResolvedValue(baseProfile(overrides));
       repo.findBySlug.mockResolvedValue(baseProfile(overrides));
       const svc = new TalentService(
-        repo as unknown as TalentRepository,
-        makeProducerStub() as unknown as ProducerRepository,
-      );
+      repo as unknown as TalentRepository,
+      makeProducerStub() as unknown as ProducerRepository,
+      makeEventsStub(),
+    );
       await expect(svc.getPublicView('t1', 'otherUser')).rejects.toBeInstanceOf(NotFoundError);
       await expect(
         svc.getPublicViewBySlug('some-slug', 'otherUser'),
@@ -334,6 +388,7 @@ describe('TalentService', () => {
     const svc = new TalentService(
       repo as unknown as TalentRepository,
       makeProducerStub() as unknown as ProducerRepository,
+      makeEventsStub(),
     );
 
     const stranger = await svc.getPublicView('t1', 'otherUser');
@@ -360,6 +415,7 @@ describe('TalentService', () => {
     const svc = new TalentService(
     repo as unknown as TalentRepository,
     makeProducerStub() as unknown as ProducerRepository,
+    makeEventsStub(),
   );
     const view = await svc.getPublicView('t1', 'u1');
     expect(view.id).toBe('t1');
@@ -373,6 +429,7 @@ describe('TalentService', () => {
     const svc = new TalentService(
     repo as unknown as TalentRepository,
     makeProducerStub() as unknown as ProducerRepository,
+    makeEventsStub(),
   );
     await svc.blockProducer('u1', 'p2');
 
@@ -387,6 +444,7 @@ describe('TalentService', () => {
     const svc = new TalentService(
     repo as unknown as TalentRepository,
     makeProducerStub() as unknown as ProducerRepository,
+    makeEventsStub(),
   );
     await svc.blockProducer('u1', 'p1');
     expect(repo.update).not.toHaveBeenCalled();
@@ -400,6 +458,7 @@ describe('TalentService', () => {
     const svc = new TalentService(
     repo as unknown as TalentRepository,
     makeProducerStub() as unknown as ProducerRepository,
+    makeEventsStub(),
   );
     await svc.unblockProducer('u1', 'p1');
 
@@ -414,6 +473,7 @@ describe('TalentService', () => {
     const svc = new TalentService(
     repo as unknown as TalentRepository,
     makeProducerStub() as unknown as ProducerRepository,
+    makeEventsStub(),
   );
     await svc.unblockProducer('u1', 'p2');
     expect(repo.update).not.toHaveBeenCalled();
@@ -425,6 +485,7 @@ describe('TalentService', () => {
     const svc = new TalentService(
     repo as unknown as TalentRepository,
     makeProducerStub() as unknown as ProducerRepository,
+    makeEventsStub(),
   );
     await expect(svc.blockProducer('u1', 'p1')).rejects.toBeInstanceOf(NotFoundError);
     await expect(svc.unblockProducer('u1', 'p1')).rejects.toBeInstanceOf(NotFoundError);
@@ -440,6 +501,7 @@ describe('TalentService — Phase 4 comp-card', () => {
     return new TalentService(
       repo as unknown as TalentRepository,
       makeProducerStub() as unknown as ProducerRepository,
+      makeEventsStub(),
     );
   }
 
@@ -579,6 +641,7 @@ describe('TalentService — external credits', () => {
     return new TalentService(
       repo as unknown as TalentRepository,
       makeProducerStub() as unknown as ProducerRepository,
+      makeEventsStub(),
     );
   }
 
@@ -683,6 +746,7 @@ describe('TalentService.search', () => {
     const svc = new TalentService(
       repo as unknown as TalentRepository,
       producers as unknown as ProducerRepository,
+      makeEventsStub(),
     );
 
     await expect(
@@ -703,6 +767,7 @@ describe('TalentService.search', () => {
     const svc = new TalentService(
       repo as unknown as TalentRepository,
       producers as unknown as ProducerRepository,
+      makeEventsStub(),
     );
 
     await expect(
@@ -747,6 +812,7 @@ describe('TalentService.search', () => {
     const svc = new TalentService(
       repo as unknown as TalentRepository,
       producers as unknown as ProducerRepository,
+      makeEventsStub(),
     );
 
     const result = await svc.search('u1', { limit: 20 } as never);
@@ -768,6 +834,7 @@ describe('TalentService.search', () => {
     const svc = new TalentService(
       repo as unknown as TalentRepository,
       producers as unknown as ProducerRepository,
+      makeEventsStub(),
     );
 
     const result = await svc.search('u1', { limit: 20 } as never);
@@ -789,6 +856,7 @@ describe('TalentService.search', () => {
     const svc = new TalentService(
       repo as unknown as TalentRepository,
       producers as unknown as ProducerRepository,
+      makeEventsStub(),
     );
 
     await svc.search('u1', {
@@ -820,6 +888,7 @@ describe('TalentService.search', () => {
     const svc = new TalentService(
       repo as unknown as TalentRepository,
       producers as unknown as ProducerRepository,
+      makeEventsStub(),
     );
 
     await svc.search('u1', { openToTravel: true, limit: 20 } as never);
@@ -842,6 +911,7 @@ describe('TalentService.search', () => {
     const svc = new TalentService(
       repo as unknown as TalentRepository,
       producers as unknown as ProducerRepository,
+      makeEventsStub(),
     );
 
     await svc.search('u1', { limit: 20 } as never);
@@ -886,6 +956,7 @@ describe('TalentService.search', () => {
     const svc = new TalentService(
       repo as unknown as TalentRepository,
       producers as unknown as ProducerRepository,
+      makeEventsStub(),
     );
 
     const result = await svc.search('u1', { limit: 20 } as never);

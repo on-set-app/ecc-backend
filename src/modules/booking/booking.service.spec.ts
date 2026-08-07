@@ -118,7 +118,7 @@ function makeRole(overrides: Partial<Role> = {}): Role & { project: Project } {
     ageMax: 40,
     category: 'ACTOR',
     categories: ['ACTOR'],
-    skillRequirements: null,
+    preferredSkills: [],
     ageGroup: null,
     requiredSkills: [],
     dialects: [],

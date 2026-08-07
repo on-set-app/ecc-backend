@@ -8,6 +8,7 @@ import {
   type ProjectStatus,
   type ProjectType,
   type ProjectView,
+  type RoleAgeGroup,
   type RoleView,
 } from '@shared';
 
@@ -35,6 +36,8 @@ export function toRoleView(role: Role): RoleView {
     category: categories[0],
     categories,
     requiredSkills: role.requiredSkills,
+    preferredSkills: role.preferredSkills,
+    ageGroup: (role.ageGroup as RoleAgeGroup | null) ?? null,
     dialects: role.dialects as Dialect[],
     payStatus: role.payStatus as PayStatus,
     payAmountEgp: role.payAmountEgp ?? null,

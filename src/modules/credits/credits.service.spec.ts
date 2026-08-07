@@ -89,7 +89,7 @@ function makeRole(overrides: Partial<Role> = {}): Role {
     ageMax: null,
     category: 'ACTOR',
     categories: ['ACTOR'],
-    skillRequirements: null,
+    preferredSkills: [],
     ageGroup: null,
     requiredSkills: [],
     dialects: [],

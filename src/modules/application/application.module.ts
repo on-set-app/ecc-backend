@@ -6,6 +6,7 @@ import { TalentModule } from '../talent/talent.module';
 
 import { ApplicationProducerController } from './application-producer.controller';
 import { ApplicationController } from './application.controller';
+import { ApplicationListener } from './application.listener';
 import { ApplicationRepository } from './application.repository';
 import { ApplicationService } from './application.service';
 
@@ -25,7 +26,7 @@ import { ApplicationService } from './application.service';
 @Module({
   imports: [PrismaModule, TalentModule, ProducerModule],
   controllers: [ApplicationController, ApplicationProducerController],
-  providers: [ApplicationService, ApplicationRepository],
+  providers: [ApplicationService, ApplicationRepository, ApplicationListener],
   exports: [ApplicationService, ApplicationRepository],
 })
 export class ApplicationModule {}

@@ -3,7 +3,10 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import type { ApplicationStatus, MediaAsset } from '@prisma/client';
 
 import {
+  countSkillHits,
   Events,
+  LIVE_APPLICATION_STATUSES,
+  NO_SKILL_HITS,
   type ApplicationListResult,
   type ApplicationStatusChangedPayload,
   type ApplicationSubmittedPayload,
@@ -140,11 +143,21 @@ export class ApplicationService {
     // need the role for the Prisma create's `connect` call.
     const role = await this.findOpenRole(roleId);
 
+    // Score the application against the role's brief. Frozen here because
+    // the trust-first order is a Prisma `orderBy`, which cannot count an
+    // array intersection at read time. It never blocks the apply — a missing
+    // skill costs rank, not the opportunity.
+    const roleSkills = await this.repo.findRoleSkills(role.id);
+    const hits = roleSkills
+      ? countSkillHits(roleSkills, talent.skills ?? [])
+      : NO_SKILL_HITS;
+
     const created = await this.repo.create({
       role: { connect: { id: role.id } },
       talent: { connect: { id: talent.id } },
       note: input.note ?? null,
       selectedMediaIds: input.selectedMediaIds,
+      ...hits,
     });
 
     // Sprint 10: lets the invitation listener flip a PENDING invite for
@@ -323,6 +336,21 @@ export class ApplicationService {
     }
     const updated = await this.repo.update(app.id, { status: 'SUBMITTED' });
     return toApplicationView(updated, 'producer');
+  }
+
+  /**
+   * A talent edited their own skills — re-score their live applications.
+   *
+   * Driven by the ProfileUpdated event rather than called directly, so the
+   * talent module never has to know the application module exists. Returns
+   * the number of rows corrected, for the listener's log line.
+   */
+  async rescoreForTalent(talentId: string, skills: readonly string[]): Promise<number> {
+    return this.repo.recomputeSkillHitsForTalent(
+      talentId,
+      skills,
+      LIVE_APPLICATION_STATUSES,
+    );
   }
 
   // ===========================================================================

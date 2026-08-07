@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import type { TalentProfile } from '@prisma/client';
 
 import type {
@@ -11,7 +12,7 @@ import type {
   UpdateTalentPrivacyInput,
   UpdateTalentProfileInput,
 } from '@shared';
-import { EXTERNAL_CREDITS_MAX } from '@shared';
+import { EXTERNAL_CREDITS_MAX, Events, type ProfileUpdatedPayload } from '@shared';
 
 import {
   NotFoundError,
@@ -48,6 +49,7 @@ export class TalentService {
     // Producer repo is needed for the canSearchTalent gate on search().
     // Cross-module dependency mirrors ProjectService → ProducerRepository.
     private readonly producers: ProducerRepository,
+    private readonly events: EventEmitter2,
   ) {}
 
   async createForUser(userId: string, input: CreateTalentProfileInput): Promise<TalentProfile> {
@@ -181,7 +183,7 @@ export class TalentService {
       merged.mediaAssets ?? [],
     );
 
-    return this.repo.update(current.id, {
+    const updated = await this.repo.update(current.id, {
       ...(input.displayName !== undefined && { displayName: input.displayName }),
       ...(input.bio !== undefined && { bio: input.bio }),
       ...(input.categories !== undefined && { categories: input.categories }),
@@ -230,6 +232,22 @@ export class TalentService {
       }),
       completeness,
     });
+
+    // ON-SET Phase 9: a skill change invalidates the denormalised ranking
+    // keys on every application this talent has already sent. The event
+    // carries the post-write list so the listener cannot race a later edit
+    // and write back a stale ranking; the application module owns what to do
+    // with it, so neither module imports the other.
+    if (skills !== undefined) {
+      const payload: ProfileUpdatedPayload = {
+        userId,
+        talentId: updated.id,
+        skills: updated.skills,
+      };
+      this.events.emit(Events.ProfileUpdated, payload);
+    }
+
+    return updated;
   }
 
   async updatePrivacy(userId: string, input: UpdateTalentPrivacyInput): Promise<TalentProfile> {

@@ -40,6 +40,9 @@ function makeAppRepo() {
     // inferred from the returned rows. Defaults to owned so the existing
     // ordering tests exercise what they were written to exercise.
     producerOwnsProject: jest.fn().mockResolvedValue(true),
+    // ON-SET Phase 9 — skill hits are frozen on the row at apply time.
+    findRoleSkills: jest.fn().mockResolvedValue({ requiredSkills: [], preferredSkills: [] }),
+    recomputeSkillHitsForTalent: jest.fn().mockResolvedValue(0),
   };
 }
 
@@ -633,5 +636,96 @@ describe('ApplicationService.unshortlist', () => {
 
     await expect(svc.unshortlist('u-prod', 'a1')).rejects.toBeInstanceOf(NotFoundError);
     expect(repo.update).not.toHaveBeenCalled();
+  });
+});
+
+// =============================================================================
+// ON-SET Phase 9 — skills rank, they never block.
+// =============================================================================
+describe('ApplicationService.apply — skill scoring', () => {
+  function arrange(roleSkills: {
+    requiredSkills: string[];
+    preferredSkills: string[];
+  }, talentSkills: string[]) {
+    const svc = makeService({
+      talent: { id: 't1', userId: 'u-talent', skills: talentSkills },
+    });
+    svc.repo.findByRoleAndTalent.mockResolvedValue(null);
+    svc.repo.findRoleForApply.mockResolvedValue({
+      id: 'r1',
+      closedAt: null,
+      project: { status: 'PUBLISHED' },
+    });
+    svc.repo.findRoleSkills.mockResolvedValue(roleSkills);
+    svc.repo.create.mockResolvedValue(makeEmbed());
+    return svc;
+  }
+
+  it('freezes the overlap counts on the row', async () => {
+    const { svc, repo } = arrange(
+      { requiredSkills: ['تمثيل', 'رقص'], preferredSkills: ['غناء'] },
+      ['تمثيل', 'غناء', 'سباحة'],
+    );
+
+    await svc.apply('u-talent', 'r1', { selectedMediaIds: [] });
+
+    expect(repo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ requiredSkillHits: 1, preferredSkillHits: 1 }),
+    );
+  });
+
+  it('lets a talent apply with NONE of the required skills', async () => {
+    // The decision this phase made: skills rank, they never block. A
+    // self-reported list is noisy, and shutting someone out of work over a
+    // box they never ticked costs them a job silently.
+    const { svc, repo } = arrange(
+      { requiredSkills: ['تمثيل', 'رقص'], preferredSkills: [] },
+      ['سباحة'],
+    );
+
+    await expect(
+      svc.apply('u-talent', 'r1', { selectedMediaIds: [] }),
+    ).resolves.toBeDefined();
+    expect(repo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ requiredSkillHits: 0, preferredSkillHits: 0 }),
+    );
+  });
+
+  it('scores zero when the role asked for nothing', async () => {
+    const { svc, repo } = arrange(
+      { requiredSkills: [], preferredSkills: [] },
+      ['تمثيل'],
+    );
+
+    await svc.apply('u-talent', 'r1', { selectedMediaIds: [] });
+
+    expect(repo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ requiredSkillHits: 0, preferredSkillHits: 0 }),
+    );
+  });
+
+  it('scores zero rather than throwing when the role read comes back empty', async () => {
+    const { svc, repo } = arrange({ requiredSkills: [], preferredSkills: [] }, ['تمثيل']);
+    repo.findRoleSkills.mockResolvedValue(null);
+
+    await expect(
+      svc.apply('u-talent', 'r1', { selectedMediaIds: [] }),
+    ).resolves.toBeDefined();
+    expect(repo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ requiredSkillHits: 0, preferredSkillHits: 0 }),
+    );
+  });
+});
+
+describe('ApplicationService.rescoreForTalent', () => {
+  it('re-scores only the talent’s LIVE applications', async () => {
+    const { svc, repo } = makeService();
+    repo.recomputeSkillHitsForTalent.mockResolvedValue(3);
+
+    await expect(svc.rescoreForTalent('t1', ['تمثيل'])).resolves.toBe(3);
+    expect(repo.recomputeSkillHitsForTalent).toHaveBeenCalledWith('t1', ['تمثيل'], [
+      'SUBMITTED',
+      'SHORTLISTED',
+    ]);
   });
 });
