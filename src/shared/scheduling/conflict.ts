@@ -1,0 +1,217 @@
+import type { ConflictInfo, ConflictItem } from '../dto/availability';
+import { ConflictChecks, ConflictKinds } from '../enums';
+
+// =============================================================================
+// Schedule conflict detection — ON-SET Phase 8. BACKEND ONLY.
+// -----------------------------------------------------------------------------
+// Deliberately NOT mirrored to the mobile tree. The client renders the answer
+// it was given; it never recomputes one. Two implementations of "do these
+// clash" would disagree the first time either changed, and the one the user
+// sees would not be the one the auto-decline acted on.
+//
+// Three properties this module is built around:
+//
+//   1. **It is day-granular.** Two shoots on the same day clash whether or
+//      not their hours overlap. We do not collect call times, and a talent
+//      cannot be in two places; comparing instants would silently clear a
+//      real double-booking because one call was listed at 09:00 and the
+//      other at 18:00.
+//
+//   2. **It is advisory.** Nothing built on this blocks anything. A talent
+//      who wants both jobs may have a reason we cannot see — a half-day, an
+//      evening shoot, an arrangement with both producers. The platform's job
+//      is to make sure they know.
+//
+//   3. **"No dates" is not "no conflict."** A project without a shootStart
+//      yields UNKNOWN, never NONE. Most projects published before Phase 8
+//      have no dates at all, and reporting those as clear would turn the
+//      feature into a source of false confidence.
+// =============================================================================
+
+/**
+ * The timezone that defines what "a day" means here.
+ *
+ * Shoot times are stored as UTC instants but happen in Egypt, and the talent
+ * reads their calendar in local time. A shoot at 22:00 UTC on the 12th is the
+ * 13th in Cairo — resolving days in UTC would put it on the wrong date on the
+ * user's own screen roughly one shoot in twelve.
+ */
+export const PLATFORM_TIMEZONE = 'Africa/Cairo';
+
+const DAY_PARTS_FORMATTER = new Intl.DateTimeFormat('en-US', {
+  timeZone: PLATFORM_TIMEZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+/**
+ * The `YYYY-MM-DD` calendar day an instant falls on, in platform time.
+ *
+ * Assembled from `formatToParts` rather than trusting a locale to emit an
+ * ISO-shaped string: `en-CA` happens to produce `2026-09-12` on current ICU
+ * builds, but that is a locale convention, not a guarantee, and a Node
+ * upgrade quietly returning `12/09/2026` would corrupt every comparison in
+ * this file while every type still checked.
+ */
+export function toPlatformDay(instant: Date): string {
+  const parts = DAY_PARTS_FORMATTER.formatToParts(instant);
+  const get = (type: string): string =>
+    parts.find((p) => p.type === type)?.value ?? '';
+  return `${get('year')}-${get('month')}-${get('day')}`;
+}
+
+/** An inclusive span of calendar days. A single day has start === end. */
+export interface DayWindow {
+  readonly start: string;
+  readonly end: string;
+}
+
+/**
+ * A commitment the talent already has. `kind` decides which fields are
+ * populated — BOOKING carries the project context, BLOCKED_DAY carries none
+ * because a day the talent blocked themselves has no project behind it.
+ */
+export interface Commitment extends DayWindow {
+  readonly kind: ConflictItem['kind'];
+  readonly bookingId: string | null;
+  readonly projectId: string | null;
+  readonly projectTitle: string | null;
+}
+
+/**
+ * The day window of a project, or null when it has no start date.
+ *
+ * A missing `shootEnd` means a ONE-DAY shoot, not an open-ended one. Treating
+ * it as unbounded would make a single dateless-end project collide with every
+ * future commitment the talent ever has — the feature would appear broken
+ * rather than cautious.
+ *
+ * An end before the start is clamped rather than rejected: the DTO layer
+ * already refuses that combination on write, so a row carrying it is old or
+ * hand-edited data, and silently treating it as a one-day shoot is better
+ * than throwing inside a read path that renders a feed.
+ */
+export function projectDayWindow(
+  shootStart: Date | null,
+  shootEnd: Date | null,
+): DayWindow | null {
+  if (!shootStart) return null;
+  const start = toPlatformDay(shootStart);
+  const end = shootEnd ? toPlatformDay(shootEnd) : start;
+  return { start, end: end < start ? start : end };
+}
+
+/**
+ * Do two inclusive day spans touch?
+ *
+ * String comparison is exact for `YYYY-MM-DD`: fixed width, zero-padded, and
+ * most-significant-first, so lexicographic order is chronological order. No
+ * date parsing, and therefore no timezone, enters this comparison.
+ */
+export function windowsOverlap(a: DayWindow, b: DayWindow): boolean {
+  return a.start <= b.end && b.start <= a.end;
+}
+
+/**
+ * Collapse a set of blocked days into contiguous ranges.
+ *
+ * Three separately-blocked days that happen to be consecutive are one piece
+ * of information to the user ("you are away 12–14 Sep"), and listing them as
+ * three identical rows in a conflict dialog reads as a malfunction. Input
+ * need not be sorted or deduplicated.
+ */
+export function collapseBlockedDays(days: readonly string[]): DayWindow[] {
+  const unique = [...new Set(days)].sort();
+  const ranges: DayWindow[] = [];
+  for (const day of unique) {
+    const last = ranges[ranges.length - 1];
+    if (last && nextDay(last.end) === day) {
+      ranges[ranges.length - 1] = { start: last.start, end: day };
+      continue;
+    }
+    ranges.push({ start: day, end: day });
+  }
+  return ranges;
+}
+
+/**
+ * The calendar day after `day`.
+ *
+ * Goes through `Date.UTC` purely as a calendar calculator — the value never
+ * leaves as an instant, so the choice of UTC here has no timezone meaning and
+ * cannot shift a result. It is arithmetic on a date, not a conversion.
+ */
+function nextDay(day: string): string {
+  const [y, m, d] = day.split('-').map(Number);
+  const next = new Date(Date.UTC(y, m - 1, d + 1));
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  return `${next.getUTCFullYear()}-${pad(next.getUTCMonth() + 1)}-${pad(
+    next.getUTCDate(),
+  )}`;
+}
+
+/** Turn collapsed blocked-day ranges into commitments. */
+export function blockedDayCommitments(
+  days: readonly string[],
+): Commitment[] {
+  return collapseBlockedDays(days).map((range) => ({
+    kind: ConflictKinds.BlockedDay,
+    bookingId: null,
+    projectId: null,
+    projectTitle: null,
+    start: range.start,
+    end: range.end,
+  }));
+}
+
+export interface DetectConflictsOptions {
+  /**
+   * Ignore commitments on this project.
+   *
+   * Used when checking a role against a project the talent is already booked
+   * on: a producer casting one person in two roles of their own production
+   * knows about both, and flagging it would train the user to dismiss the
+   * warning that matters.
+   */
+  readonly excludeProjectId?: string;
+}
+
+/**
+ * Check a candidate window against a talent's commitments.
+ *
+ * Pass `null` for `candidate` when the project has no shoot dates — the
+ * caller should not fabricate a window to get an answer. That is the whole
+ * reason UNKNOWN exists.
+ */
+export function detectConflicts(
+  candidate: DayWindow | null,
+  commitments: readonly Commitment[],
+  options: DetectConflictsOptions = {},
+): ConflictInfo {
+  if (!candidate) return { status: ConflictChecks.Unknown, items: [] };
+
+  const items = commitments
+    .filter(
+      (c) =>
+        !(
+          options.excludeProjectId !== undefined &&
+          c.projectId === options.excludeProjectId
+        ) && windowsOverlap(candidate, c),
+    )
+    .map(
+      (c): ConflictItem => ({
+        kind: c.kind,
+        bookingId: c.bookingId,
+        projectId: c.projectId,
+        projectTitle: c.projectTitle,
+        start: c.start,
+        end: c.end,
+      }),
+    );
+
+  return {
+    status: items.length > 0 ? ConflictChecks.Conflict : ConflictChecks.None,
+    items,
+  };
+}

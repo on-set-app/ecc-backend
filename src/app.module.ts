@@ -20,6 +20,7 @@ import { R2Module } from './infra/media/r2.module';
 import { ApplicationModule } from './modules/application/application.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { BookingModule } from './modules/booking/booking.module';
+import { AvailabilityModule } from './modules/availability/availability.module';
 import { DiscoveryModule } from './modules/discovery/discovery.module';
 import { HealthModule } from './modules/health/health.module';
 import { MediaModule } from './modules/media/media.module';
@@ -75,6 +76,7 @@ import { VerificationModule } from './modules/verification/verification.module';
     ProjectModule,
     ApplicationModule,
     BookingModule,
+    AvailabilityModule,
     DiscoveryModule,
     MessagingModule,
     PushModule,

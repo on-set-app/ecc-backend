@@ -97,7 +97,13 @@ export type UnavailableDaysResult = z.infer<typeof UnavailableDaysResult>;
  *
  * `start`/`end` are the COLLIDING item's own window, not the intersection —
  * the dialog says "clashes with Ramadan Ad, 12–14 Sep", which needs the other
- * commitment's dates, not the overlap's.
+ * commitment's dates, not the overlap's. A single-day item has start === end.
+ *
+ * They are CalendarDays, not instants, because conflict detection is
+ * day-granular: two shoots on the same day clash whether or not their hours
+ * overlap — a person cannot be in two places, and we do not collect call
+ * times. Emitting instants would invite a client to compare hours and
+ * conclude, wrongly, that 09:00–13:00 and 18:00–22:00 are compatible.
  */
 export const ConflictItem = z.object({
   kind: z.enum(ConflictKindValues),
@@ -105,8 +111,8 @@ export const ConflictItem = z.object({
   bookingId: z.string().nullable(),
   projectId: z.string().nullable(),
   projectTitle: z.string().nullable(),
-  start: z.string().datetime(),
-  end: z.string().datetime(),
+  start: CalendarDay,
+  end: CalendarDay,
 });
 export type ConflictItem = z.infer<typeof ConflictItem>;
 
