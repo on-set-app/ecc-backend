@@ -87,6 +87,9 @@ export function toRolePreview(
     projectId: role.projectId,
     projectTitle: role.project.title,
     category: role.category,
+    shootStart: role.project.shootStart?.toISOString() ?? null,
+    shootEnd: role.project.shootEnd?.toISOString() ?? null,
+    applyDeadline: role.project.applyDeadline?.toISOString() ?? null,
   };
 }
 
