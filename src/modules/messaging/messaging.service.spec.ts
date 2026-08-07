@@ -120,6 +120,7 @@ function makeProject(): Project {
     rolesFrozen: false,
     applyDeadline: null,
     coverUrl: null,
+    addressLine: null,
     createdAt: new Date(),
     updatedAt: new Date(),
     deletedAt: null,

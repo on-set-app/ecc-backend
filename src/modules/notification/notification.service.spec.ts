@@ -32,6 +32,7 @@ function makeRow(overrides: Partial<Notification> = {}): Notification {
     subjectType: 'booking',
     subjectId: 'b1',
     actionRoute: '/bookings/b1',
+    priority: 'STANDARD',
     readAt: null,
     createdAt: new Date('2026-01-01T10:00:00Z'),
     ...overrides,

@@ -8,6 +8,7 @@ import {
   scoreRoleForTalent,
   DISCOVER_MATCH_CANDIDATE_LIMIT,
   Events,
+  type ConflictInfo,
   type DiscoverRoleView,
   type DiscoverRolesQuery,
   type DiscoverRolesResult,
@@ -341,6 +342,10 @@ export class DiscoveryService {
         myStatus: statuses.get(row.id) ?? null,
         matchPct: scores ? (scores.get(row.id) ?? null) : this.scoreFor(row, actor),
         savedByMe: allSaved || saved.has(row.id),
+        // ON-SET Phase 8 P6 wires the real check here. Until then every row
+        // reports "not computed", which the client renders as no chip — the
+        // one value that cannot be mistaken for a clean calendar.
+        conflict: null,
       }),
     );
   }
@@ -404,6 +409,12 @@ interface ViewExtras {
   readonly myStatus: ApplicationStatus | null;
   readonly matchPct: number | null;
   readonly savedByMe: boolean;
+  /**
+   * ON-SET Phase 8 — what applying would collide with. Null when the caller
+   * has no talent profile (no calendar to check against). Never null-as-"all
+   * clear": a project with no shoot dates yields `{status: 'UNKNOWN'}`.
+   */
+  readonly conflict: ConflictInfo | null;
 }
 
 function toDiscoverRoleView(
@@ -429,6 +440,7 @@ function toDiscoverRoleView(
     description: row.description,
     createdAt: row.createdAt.toISOString(),
     closedAt: row.closedAt?.toISOString() ?? null,
+    conflict: extras.conflict,
     project: {
       id: row.project.id,
       title: row.project.title,

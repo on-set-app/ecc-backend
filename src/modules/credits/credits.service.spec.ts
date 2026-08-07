@@ -68,6 +68,7 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     rolesFrozen: false,
     applyDeadline: null,
     coverUrl: null,
+    addressLine: null,
     createdAt: now,
     updatedAt: now,
     deletedAt: null,
@@ -125,6 +126,9 @@ function makeCreditRow(overrides: Partial<Booking> = {}): CreditRow {
     completedAt: now,
     paidOnTime: null,
     paidOnTimeAt: null,
+    shootReminderSentAt: null,
+    shootDayNotifiedAt: null,
+    ratingReminderSentAt: null,
     ...overrides,
   };
   // Cast: the runtime-guard test deliberately passes completedAt:null to

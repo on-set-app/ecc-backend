@@ -147,6 +147,26 @@ enum NotificationType {
   VERIFICATION_REJECTED
   // ON-SET Phase 7: a role the talent saved to drafts closes today.
   SAVED_ROLE_DEADLINE
+  // ON-SET Phase 8: the scheduled family — written by a cron, not a user
+  // action. Each one is dedup-stamped on the Booking row it fires from.
+  SHOOT_REMINDER
+  SHOOT_TODAY
+  RATING_REMINDER
+}
+
+// ON-SET Phase 8: how urgently a notification reaches the phone. Decided at
+// WRITE time and stored, never re-derived at read time — the row is the
+// record of what we chose to do, and re-deriving would let a later tier
+// change rewrite history. Mirrored in src/shared/enums/index.ts.
+//
+//   INSTANT   push with sound, high-importance Android channel
+//   STANDARD  push with the default sound — the safe default for anything
+//             the classifier does not explicitly recognise
+//   SILENT    persisted bell row only, NO push
+enum NotificationPriority {
+  INSTANT
+  STANDARD
+  SILENT
 }
 
 // Sprint 7: push notifications.
@@ -567,6 +587,12 @@ model Project {
   shootEnd        DateTime?
   city            String
   governorate     String
+  // ON-SET Phase 8: street address of the shoot. The ONLY non-public field on
+  // a project — city/governorate answer "can I get there?", an address says
+  // where a named person will physically be on a known date. Never included
+  // in a public or discovery read; revealed to a talent only once they hold
+  // an ACCEPTED booking on this project (see BookingMapper).
+  addressLine     String?
   status          ProjectStatus   @default(DRAFT)
   // ON-SET Phase 2: application deadline (Phase 7 wires countdown chips +
   // auto-close cron). NULL = no deadline.
@@ -592,6 +618,10 @@ model Project {
   // ON-SET Phase 7: the hourly auto-close sweep scans
   // status = PUBLISHED AND applyDeadline < now() — a full scan without this.
   @@index([status, applyDeadline])
+  // ON-SET Phase 8: the shoot-reminder and shoot-day sweeps both drive from
+  // "projects whose shootStart falls in this window", and conflict detection
+  // joins through here to find a talent's committed dates.
+  @@index([shootStart])
 }
 
 model Role {
@@ -933,6 +963,18 @@ model Booking {
   paidOnTime         Boolean?
   paidOnTimeAt       DateTime?
 
+  // ON-SET Phase 8 — dedup stamps for the three scheduled sweeps.
+  //
+  // One column each rather than a shared "lastNotifiedAt": the three fire on
+  // different schedules against the same booking, and a single stamp would
+  // let the T-2 reminder suppress the shoot-day one. Each sweep stamps
+  // BEFORE emitting, so a crash mid-fan-out loses the remainder of one batch
+  // instead of re-notifying everyone on the next tick — a duplicate
+  // lock-screen push is a worse failure than a missed one.
+  shootReminderSentAt  DateTime?
+  shootDayNotifiedAt   DateTime?
+  ratingReminderSentAt DateTime?
+
   // Sprint 8: 0..2 reviews per booking (one per direction). Cascade
   // delete so an admin purging a booking sweeps its reviews too — the
   // cached avg on the profile is recomputed via the same service path.
@@ -947,6 +989,13 @@ model Booking {
   // Used by GET /v1/public/talents/:id (credits) and GET /v1/public/producers/:id (productions).
   @@index([talentId, status, completedAt])
   @@index([producerId, status, completedAt])
+  // ON-SET Phase 8 sweeps. The shoot reminders narrow on (status, stamp IS
+  // NULL) before joining out to the project window; the rating nudge scans
+  // (status = COMPLETED, completedAt in window) across ALL parties, which the
+  // two per-party indexes above cannot serve.
+  @@index([status, shootReminderSentAt])
+  @@index([status, shootDayNotifiedAt])
+  @@index([status, completedAt])
 }
 
 // --- Notification --------------------------------------------------------
@@ -969,6 +1018,10 @@ model Notification {
   subjectType String
   subjectId   String
   actionRoute String?
+  // ON-SET Phase 8: delivery tier, decided at write time. Existing rows
+  // backfill to STANDARD — the tier that pushes but does not shout, which is
+  // the only safe assumption about a notification nobody classified.
+  priority    NotificationPriority @default(STANDARD)
   readAt      DateTime?
   createdAt   DateTime         @default(now())
 

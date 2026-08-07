@@ -1,0 +1,98 @@
+import { z } from 'zod';
+
+import { ConflictInfo } from './availability';
+
+// =============================================================================
+// Hub ("My work") — ON-SET Phase 8.
+// -----------------------------------------------------------------------------
+// `GET /v1/talents/me/hub` is the first request a talent makes on opening the
+// app, and it replaces their home screen. It is one aggregate rather than
+// five reads because a home screen that paints in five stages reads as a
+// broken app, not a fast one.
+//
+// Everything here is a SUMMARY. Each card and counter deep-links to the
+// surface that owns the full list; none of them paginate. When something is
+// missing the field is null and the client renders a designed empty state —
+// a new talent sees this screen before they see anything else, so "no data"
+// is a first-run experience, not an error path.
+// =============================================================================
+
+/**
+ * The next confirmed shoot: an ACCEPTED booking whose project has a
+ * `shootStart` in the future, nearest first.
+ *
+ * `addressLine` is present here for the same reason it exists at all — the
+ * talent holds an accepted booking on this project. See ProjectView's note on
+ * the reveal rule. It stays null until the producer fills it in.
+ */
+export const HubNextShoot = z.object({
+  bookingId: z.string(),
+  roleId: z.string(),
+  roleTitle: z.string(),
+  projectId: z.string(),
+  projectTitle: z.string(),
+  producerName: z.string(),
+  city: z.string(),
+  governorate: z.string(),
+  addressLine: z.string().nullable(),
+  shootStart: z.string().datetime(),
+  shootEnd: z.string().datetime().nullable(),
+});
+export type HubNextShoot = z.infer<typeof HubNextShoot>;
+
+/**
+ * The saved call closing soonest. Drawn from SavedRole (Phase 7), so it is
+ * only ever a role the talent explicitly bookmarked — never a suggestion.
+ */
+export const HubNextDeadline = z.object({
+  roleId: z.string(),
+  roleTitle: z.string(),
+  projectTitle: z.string(),
+  applyDeadline: z.string().datetime(),
+});
+export type HubNextDeadline = z.infer<typeof HubNextDeadline>;
+
+/**
+ * A pending invitation, with the conflict check already applied.
+ *
+ * The check rides along rather than being fetched per-card: the hub already
+ * loaded the talent's commitments to answer everything else on this screen,
+ * and an invitation the user cannot honour is exactly the thing they should
+ * learn before tapping in.
+ */
+export const HubInvitation = z.object({
+  id: z.string(),
+  roleId: z.string(),
+  roleTitle: z.string(),
+  projectId: z.string(),
+  projectTitle: z.string(),
+  producerName: z.string(),
+  createdAt: z.string().datetime(),
+  conflict: ConflictInfo,
+});
+export type HubInvitation = z.infer<typeof HubInvitation>;
+
+/**
+ * The counter tiles. Each is a live count of a surface the talent can open,
+ * and each tile deep-links into that surface pre-filtered — a number with
+ * nowhere to go is decoration.
+ *
+ * `completedThisMonth` is calendar-month-to-date in the server's clock, not a
+ * rolling 30 days: it is a "how am I doing this month" signal, and a rolling
+ * window would silently drop a job the user still counts.
+ */
+export const HubCounters = z.object({
+  pendingApplications: z.number().int().nonnegative(),
+  savedDrafts: z.number().int().nonnegative(),
+  tapesRequested: z.number().int().nonnegative(),
+  completedThisMonth: z.number().int().nonnegative(),
+});
+export type HubCounters = z.infer<typeof HubCounters>;
+
+export const HubView = z.object({
+  nextShoot: HubNextShoot.nullable(),
+  nextDeadline: HubNextDeadline.nullable(),
+  invitations: z.array(HubInvitation),
+  counters: HubCounters,
+});
+export type HubView = z.infer<typeof HubView>;

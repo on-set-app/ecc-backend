@@ -98,6 +98,7 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     rolesFrozen: false,
     applyDeadline: null,
     coverUrl: null,
+    addressLine: null,
     createdAt: new Date(),
     updatedAt: new Date(),
     deletedAt: null,
@@ -246,6 +247,9 @@ function makeBookingRow(overrides: Partial<Booking> = {}): BookingWithEmbeds {
     // ON-SET Phase 6: unanswered paid-on-time attestation.
     paidOnTime: null,
     paidOnTimeAt: null,
+    shootReminderSentAt: null,
+    shootDayNotifiedAt: null,
+    ratingReminderSentAt: null,
     role: makeRole(),
     talent: makeTalent(),
     producer: makeProducer(),

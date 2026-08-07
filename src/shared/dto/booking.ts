@@ -5,6 +5,8 @@ import {
   PayStatusValues,
 } from '../enums';
 
+import { ConflictInfo } from './availability';
+
 // =============================================================================
 // Booking — Sprint 5 aggregate.
 // -----------------------------------------------------------------------------
@@ -112,6 +114,20 @@ export const BookingRolePreview = z.object({
   category: z.string(),
   city: z.string(),
   governorate: z.string(),
+  /**
+   * ON-SET Phase 8 — the shoot's street address, **revealed conditionally**.
+   *
+   * Null unless the booking this preview hangs off is ACCEPTED or COMPLETED.
+   * An address is where a named person will be at a known time; before the
+   * talent has actually agreed to be there, nobody has established a reason
+   * to hand it out. On a producer-side read it is always null — the producer
+   * reads their own address from ProjectView.
+   *
+   * Null is therefore ambiguous by design: it means "not yours to see yet"
+   * OR "not filled in". The client must never render the difference, because
+   * distinguishing them would leak the fact that an address exists.
+   */
+  addressLine: z.string().nullable(),
   shootStart: z.string().datetime().nullable(),
   shootEnd: z.string().datetime().nullable(),
 });
@@ -168,6 +184,15 @@ export const BookingView = z.object({
   // booking can write it, and only once.
   paidOnTime: z.boolean().nullable(),
   paidOnTimeAt: z.string().datetime().nullable(),
+  /**
+   * ON-SET Phase 8 — what accepting this offer would collide with.
+   *
+   * Populated only on talent-side reads of an ISSUED booking: that is the
+   * one moment the answer changes a decision. **Null means not computed**,
+   * which is not the same as `{status: 'NONE'}` ("computed, nothing clashes")
+   * — the client renders nothing for null and a reassurance for NONE.
+   */
+  conflict: ConflictInfo.nullable(),
 });
 export type BookingView = z.infer<typeof BookingView>;
 

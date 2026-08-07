@@ -277,6 +277,13 @@ export const NotificationTypeValues = [
   'VERIFICATION_REJECTED',
   // ON-SET Phase 7: a role the talent saved to drafts closes today.
   'SAVED_ROLE_DEADLINE',
+  // ON-SET Phase 8: the scheduled-notification family. These are the only
+  // types written by a cron rather than by a user action, which is why each
+  // one needs a dedup stamp on the row it fires from — see the jobs in
+  // modules/schedule.
+  'SHOOT_REMINDER', // T-2 days before a confirmed shoot
+  'SHOOT_TODAY', // shoot-day morning, carries the address
+  'RATING_REMINDER', // nudge to review a counterparty after completion
 ] as const;
 export type NotificationType = (typeof NotificationTypeValues)[number];
 
@@ -300,7 +307,72 @@ export const NotificationTypes = {
   VerificationApproved: 'VERIFICATION_APPROVED',
   VerificationRejected: 'VERIFICATION_REJECTED',
   SavedRoleDeadline: 'SAVED_ROLE_DEADLINE',
+  ShootReminder: 'SHOOT_REMINDER',
+  ShootToday: 'SHOOT_TODAY',
+  RatingReminder: 'RATING_REMINDER',
 } as const satisfies Record<string, NotificationType>;
+
+// --- ON-SET Phase 8: notification priority -----------------------------------
+// How urgently a notification reaches the phone. Derived at WRITE time from
+// the event, never at read time — the row is the record of what we decided to
+// do, and re-deriving it later would let a tier change rewrite history.
+//
+//   INSTANT   push with sound, high-importance channel. Reserved for outcomes
+//             the user is waiting on: booking issued/accepted/declined,
+//             application decided, shoot today.
+//   STANDARD  push with the default sound. The safe default — anything the
+//             classifier does not explicitly recognise lands here.
+//   SILENT    bell row only, NO push. Ambient signal the user can find when
+//             they look, and which must never wake a phone.
+//
+// The default matters more than the tiers: mapping something to SILENT by
+// accident means a real result never reaches a phone, so `classifyPriority`
+// falls back to STANDARD and never to SILENT.
+export const NotificationPriorityValues = [
+  'INSTANT',
+  'STANDARD',
+  'SILENT',
+] as const;
+export type NotificationPriority = (typeof NotificationPriorityValues)[number];
+
+export const NotificationPriorities = {
+  Instant: 'INSTANT',
+  Standard: 'STANDARD',
+  Silent: 'SILENT',
+} as const satisfies Record<string, NotificationPriority>;
+
+// --- ON-SET Phase 8: schedule conflicts ---------------------------------------
+// What collided with a candidate shoot window.
+//   BOOKING      an ACCEPTED booking whose project window overlaps
+//   BLOCKED_DAY  a day the talent marked unavailable themselves
+export const ConflictKindValues = ['BOOKING', 'BLOCKED_DAY'] as const;
+export type ConflictKind = (typeof ConflictKindValues)[number];
+
+export const ConflictKinds = {
+  Booking: 'BOOKING',
+  BlockedDay: 'BLOCKED_DAY',
+} as const satisfies Record<string, ConflictKind>;
+
+/**
+ * The outcome of a conflict check — three states, not a boolean.
+ *
+ *   NONE     checked against a real window, nothing collides
+ *   CONFLICT checked, something collides (see `items`)
+ *   UNKNOWN  **could not check** — the project has no shoot dates
+ *
+ * UNKNOWN exists because most projects published before ON-SET Phase 8 have
+ * no `shootStart`, and a two-state check would report those as "no conflict".
+ * A green tick that actually means "we had nothing to compare" is the one
+ * failure mode of this feature that costs a talent a double-booked day.
+ */
+export const ConflictCheckValues = ['NONE', 'CONFLICT', 'UNKNOWN'] as const;
+export type ConflictCheck = (typeof ConflictCheckValues)[number];
+
+export const ConflictChecks = {
+  None: 'NONE',
+  Conflict: 'CONFLICT',
+  Unknown: 'UNKNOWN',
+} as const satisfies Record<string, ConflictCheck>;
 
 // Subject-type keys for the polymorphic `Notification.subjectType` column.
 // Kept narrow to prevent typos at write sites and to enable an exhaustive

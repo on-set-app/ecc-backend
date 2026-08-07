@@ -148,6 +148,10 @@ function toNotificationView(row: Notification): NotificationView {
     subjectType,
     subjectId: row.subjectId,
     actionRoute: row.actionRoute,
+    // ON-SET Phase 8 — read straight off the row. The tier was decided when
+    // the notification was written; re-deriving it here would let a later
+    // change to the classifier rewrite what we did in the past.
+    priority: row.priority,
     readAt: row.readAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
   };

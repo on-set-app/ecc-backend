@@ -54,6 +54,11 @@ export function toProjectView(project: ProjectWithRoles): ProjectView {
     description: project.description,
     city: project.city,
     governorate: project.governorate,
+    // ON-SET Phase 8. Unconditional here because ProjectView is only ever
+    // served to the owning producer and to admins. Talent-facing reads go
+    // through the discovery DTOs (which omit it) or through BookingMapper
+    // (which gates it on an ACCEPTED booking).
+    addressLine: project.addressLine ?? null,
     shootStart: project.shootStart ? project.shootStart.toISOString() : null,
     shootEnd: project.shootEnd ? project.shootEnd.toISOString() : null,
     applyDeadline: project.applyDeadline ? project.applyDeadline.toISOString() : null,

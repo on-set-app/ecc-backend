@@ -27,6 +27,17 @@ const Description = z.string().trim().min(10).max(5000);
 const City = z.string().trim().min(1).max(80);
 const Governorate = z.string().trim().min(1).max(80);
 
+// ON-SET Phase 8 — the street address of the shoot.
+//
+// This is the one field on a project that is NOT public. City and governorate
+// are casting information ("can I get there?"); a street address is where a
+// named person will physically be on a known date, and publishing it on an
+// open feed is a safety problem, not a privacy preference. It is therefore
+// absent from every public and discovery read and revealed only to a talent
+// holding an ACCEPTED booking on the project — see the reveal note on
+// BookingRolePreview.addressLine.
+const AddressLine = z.string().trim().min(1).max(300);
+
 // =============================================================================
 // CreateProjectInput — opens a DRAFT.
 // Title + description required; shoot dates optional at create-time so
@@ -40,6 +51,7 @@ export const CreateProjectInput = z
     description: Description,
     city: City,
     governorate: Governorate,
+    addressLine: AddressLine.optional(),
     shootStart: z.string().datetime().optional(),
     shootEnd: z.string().datetime().optional(),
     // ON-SET Phase 7 — applications close here. Optional; NULL = open until
@@ -77,6 +89,7 @@ export const UpdateProjectInput = z
     description: Description.optional(),
     city: City.optional(),
     governorate: Governorate.optional(),
+    addressLine: AddressLine.nullable().optional(),
     shootStart: z.string().datetime().nullable().optional(),
     shootEnd: z.string().datetime().nullable().optional(),
     applyDeadline: z.string().datetime().nullable().optional(),
@@ -264,6 +277,10 @@ export const ProjectView = z.object({
   description: z.string(),
   city: z.string(),
   governorate: z.string(),
+  // ON-SET Phase 8. ProjectView is served to the owning producer and to
+  // admins only — both already know where their own shoot is — so it is
+  // unconditional HERE. The reveal rule governs the talent-facing views.
+  addressLine: z.string().nullable(),
   shootStart: z.string().datetime().nullable(),
   shootEnd: z.string().datetime().nullable(),
   // ON-SET Phase 7 — null means applications never close on a timer.

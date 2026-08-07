@@ -27,6 +27,11 @@ interface Template {
   // Optional body variant when a reason is present (BookingDeclined,
   // BookingCancelled). Falls back to `body` when reason is null/empty.
   readonly bodyWithReason?: string;
+  // ON-SET Phase 8: optional body variant when the shoot has a street
+  // address (SHOOT_TODAY). Falls back to `body`, which names the city — a
+  // shoot-day notification that renders "Call time today at ." because a
+  // producer left the field blank is worse than one that says "in Cairo".
+  readonly bodyWithAddress?: string;
 }
 
 type TemplatesByLocale = Record<NotificationType, Template>;
@@ -124,6 +129,24 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
       title: 'Closing soon',
       body: 'Applications for {role} on {project} close within 24 hours.',
     },
+    // --- ON-SET Phase 8: the scheduled family ---------------------------
+    // These three are the only notifications nobody asked for at the moment
+    // they arrive, so each one earns its place by being immediately useful:
+    // a lead time you can still act on, an address you need on the day, and
+    // a nudge that names who you worked with.
+    SHOOT_REMINDER: {
+      title: 'Shoot in {days} days',
+      body: '{role} on {project} with {producer} starts in {days} days.',
+    },
+    SHOOT_TODAY: {
+      title: 'Shoot day',
+      body: '{role} on {project} shoots today in {city}.',
+      bodyWithAddress: '{role} on {project} shoots today at {address}.',
+    },
+    RATING_REMINDER: {
+      title: 'How did it go?',
+      body: 'Rate {producer} for {role} on {project}.',
+    },
   },
   ar: {
     APPLICATION_SHORTLISTED: {
@@ -208,6 +231,24 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
       title: 'التقديم بيقفل قريب',
       body: 'التقديم لدور {role} في {project} بيقفل خلال ٢٤ ساعة.',
     },
+    // --- ON-SET Phase 8: the scheduled family ---------------------------
+    // {days} arrives as a Western numeral from the server. The surrounding
+    // Arabic copy is written so the sentence reads correctly either way
+    // rather than assuming Eastern-Arabic digits — the existing SAVED_ROLE
+    // copy hard-codes ٢٤ because 24 is fixed there; here it is not.
+    SHOOT_REMINDER: {
+      title: 'التصوير بعد {days} يوم',
+      body: 'دور {role} في {project} مع {producer} بيبدأ بعد {days} يوم.',
+    },
+    SHOOT_TODAY: {
+      title: 'النهارده يوم التصوير',
+      body: 'دور {role} في {project} بيتصور النهارده في {city}.',
+      bodyWithAddress: 'دور {role} في {project} بيتصور النهارده في {address}.',
+    },
+    RATING_REMINDER: {
+      title: 'الشغل كان عامل إيه؟',
+      body: 'قيّم {producer} على دور {role} في {project}.',
+    },
   },
 };
 
@@ -217,6 +258,22 @@ export interface RenderTokens {
   producer?: string;
   talent?: string;
   reason?: string;
+  // --- ON-SET Phase 8 (scheduled notifications) --------------------------
+  /**
+   * Lead time on the shoot reminder, as a rendered numeral. A token rather
+   * than literal copy so the two locales and SHOOT_REMINDER_LEAD_DAYS can
+   * never drift into "we said 2 days and sent it 3 days out".
+   */
+  days?: string;
+  /**
+   * The shoot's street address. Only ever passed for SHOOT_TODAY, which
+   * fires exclusively to talents holding an ACCEPTED booking — the same
+   * audience the address reveal already permits. Empty when the producer
+   * never filled one in, and the template degrades to naming the city.
+   */
+  address?: string;
+  /** City, so the shoot-day body has something to say when address is empty. */
+  city?: string;
 }
 
 export interface RenderedNotification {
@@ -246,8 +303,11 @@ export function renderNotification(
 ): RenderedNotification {
   const localeTemplates = TEMPLATES[locale] ?? TEMPLATES.en;
   const tpl = localeTemplates[type];
-  const body =
-    tokens.reason && tpl.bodyWithReason ? tpl.bodyWithReason : tpl.body;
+  // Variant selection is deliberately ordered and mutually exclusive: no
+  // template defines both, and a reason is the more specific signal.
+  let body = tpl.body;
+  if (tokens.reason && tpl.bodyWithReason) body = tpl.bodyWithReason;
+  else if (tokens.address && tpl.bodyWithAddress) body = tpl.bodyWithAddress;
   return {
     title: applyTokens(tpl.title, tokens),
     body: applyTokens(body, tokens),

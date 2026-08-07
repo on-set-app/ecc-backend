@@ -132,8 +132,11 @@ export class InvitationService {
       limit: query.limit,
     });
     const hasMore = rows.length > query.limit;
-    const items = (hasMore ? rows.slice(0, query.limit) : rows).map(
-      toInvitationView,
+    // Explicit arrow, not a bare reference: toInvitationView's second
+    // parameter is the conflict info, and a point-free .map would hand it
+    // the array index.
+    const items = (hasMore ? rows.slice(0, query.limit) : rows).map((inv) =>
+      toInvitationView(inv),
     );
     const nextCursor =
       hasMore && items.length > 0
