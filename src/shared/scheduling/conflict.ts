@@ -1,3 +1,4 @@
+import { PLATFORM_TIMEZONE } from '../constants/schedule';
 import type { ConflictInfo, ConflictItem } from '../dto/availability';
 import { ConflictChecks, ConflictKinds } from '../enums';
 
@@ -27,16 +28,6 @@ import { ConflictChecks, ConflictKinds } from '../enums';
 //      have no dates at all, and reporting those as clear would turn the
 //      feature into a source of false confidence.
 // =============================================================================
-
-/**
- * The timezone that defines what "a day" means here.
- *
- * Shoot times are stored as UTC instants but happen in Egypt, and the talent
- * reads their calendar in local time. A shoot at 22:00 UTC on the 12th is the
- * 13th in Cairo — resolving days in UTC would put it on the wrong date on the
- * user's own screen roughly one shoot in twelve.
- */
-export const PLATFORM_TIMEZONE = 'Africa/Cairo';
 
 const DAY_PARTS_FORMATTER = new Intl.DateTimeFormat('en-US', {
   timeZone: PLATFORM_TIMEZONE,

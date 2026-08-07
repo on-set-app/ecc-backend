@@ -9,6 +9,21 @@
 // =============================================================================
 
 /**
+ * The timezone that defines what "a day" means on this platform.
+ *
+ * Shoot times are stored as UTC instants but happen in Egypt, and the talent
+ * reads their calendar in local time. A shoot at 22:00 UTC on the 12th is the
+ * 13th in Cairo — resolving days in UTC would put it on the wrong date on the
+ * user's own screen roughly one shoot in twelve.
+ *
+ * It lives in the mirrored constants rather than beside the server's conflict
+ * maths because the client also has to answer "which day is today" to render
+ * a calendar, and the two answers must be the same one. A device set to
+ * another timezone must still see the calendar the server enforces.
+ */
+export const PLATFORM_TIMEZONE = 'Africa/Cairo';
+
+/**
  * How far ahead a talent may block days.
  *
  * A year is longer than any Egyptian production books ahead, and short enough
