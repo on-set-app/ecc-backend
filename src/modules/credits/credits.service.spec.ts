@@ -95,6 +95,7 @@ function makeRole(overrides: Partial<Role> = {}): Role {
     payAmountEgp: 50000,
     description: 'Lead role',
     closedAt: null,
+    autoClosedAt: null,
     createdAt: now,
     ...overrides,
   };

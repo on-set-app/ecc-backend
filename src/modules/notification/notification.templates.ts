@@ -114,6 +114,16 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
       body: 'We could not verify your submission. Open the app to try again.',
       bodyWithReason: 'We could not verify your submission. {reason}',
     },
+    // ON-SET Phase 7. Fires once per save, when the deadline enters the
+    // final 24 hours. Names the role and project because that is what makes
+    // it actionable — "a saved call is closing" would send the talent
+    // hunting through their drafts. The copy says "24 hours" rather than
+    // "today" because an hourly sweep over a rolling window genuinely
+    // cannot promise a calendar day.
+    SAVED_ROLE_DEADLINE: {
+      title: 'Closing soon',
+      body: 'Applications for {role} on {project} close within 24 hours.',
+    },
   },
   ar: {
     APPLICATION_SHORTLISTED: {
@@ -193,6 +203,10 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
       title: 'التوثيق محتاج مراجعة',
       body: 'ماقدرناش نأكد المستند. افتح التطبيق وجرب تاني.',
       bodyWithReason: 'ماقدرناش نأكد المستند. {reason}',
+    },
+    SAVED_ROLE_DEADLINE: {
+      title: 'التقديم بيقفل قريب',
+      body: 'التقديم لدور {role} في {project} بيقفل خلال ٢٤ ساعة.',
     },
   },
 };

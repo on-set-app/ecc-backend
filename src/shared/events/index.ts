@@ -37,6 +37,10 @@ export const Events = {
   // VerificationDecidedPayload, so the listener branches on event name.
   VerificationApproved: 'verification.approved',
   VerificationRejected: 'verification.rejected',
+  // ON-SET Phase 7: a role the talent saved to drafts enters the final 24
+  // hours before its apply deadline. Emitted by the saved-role sweep, one
+  // per save, at most once per save (deadlineNotifiedAt is the dedup).
+  SavedRoleDeadline: 'saved_role.deadline',
   // Sprint 10: ratings — fired after a rating row + cached aggregates
   // commit. The notification listener notifies the ratee.
   RatingCreated: 'rating.created',
@@ -211,6 +215,20 @@ export interface TapeRequestEventPayload {
  * is long-lived, readable by push infrastructure, and rendered on a lock
  * screen; nothing about the identity document belongs in it.
  */
+/**
+ * ON-SET Phase 7 — a saved casting call is about to close.
+ *
+ * Carries the rendering tokens rather than ids alone so the listener does
+ * not re-query rows the sweep already had in hand.
+ */
+export interface SavedRoleDeadlinePayload {
+  savedRoleId: string;
+  roleId: string;
+  recipientUserId: string;
+  roleTitle: string;
+  projectTitle: string;
+}
+
 export interface VerificationDecidedPayload {
   verificationId: string;
   recipientUserId: string;

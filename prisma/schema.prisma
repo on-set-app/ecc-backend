@@ -89,6 +89,10 @@ enum PayStatus {
   PAID
   UNPAID
   DEFERRED
+  // ON-SET Phase 7 — goods or services in lieu of cash. Treated as
+  // non-PAID everywhere, so the "payAmountEgp must be null unless PAID"
+  // rule already covers it.
+  BARTER
 }
 
 enum ProfileVisibility {
@@ -141,6 +145,8 @@ enum NotificationType {
   // ON-SET Phase 6: a human reviewer decided an identity / licence check.
   VERIFICATION_APPROVED
   VERIFICATION_REJECTED
+  // ON-SET Phase 7: a role the talent saved to drafts closes today.
+  SAVED_ROLE_DEADLINE
 }
 
 // Sprint 7: push notifications.
@@ -583,6 +589,9 @@ model Project {
   @@index([status, createdAt])
   @@index([producerId, status])
   @@index([deletedAt])
+  // ON-SET Phase 7: the hourly auto-close sweep scans
+  // status = PUBLISHED AND applyDeadline < now() — a full scan without this.
+  @@index([status, applyDeadline])
 }
 
 model Role {
@@ -613,6 +622,11 @@ model Role {
   payAmountEgp   Int?
   description    String
   closedAt       DateTime?
+  // ON-SET Phase 7: set by the apply-deadline cron alongside closedAt, and
+  // by nothing else. It is the marker that makes reopen safe — a role the
+  // producer closes deliberately (Phase 9) gets closedAt with this left
+  // NULL, so reopening a lapsed deadline can never resurrect it.
+  autoClosedAt   DateTime?
 
   applications Application[]
   bookings     Booking[]
@@ -628,6 +642,9 @@ model Role {
   @@index([closedAt, createdAt, id])
   // Category filters target the array (has/hasSome) — needs GIN.
   @@index([categories], type: Gin)
+  // ON-SET Phase 7: the reopen path selects on autoClosedAt IS NOT NULL
+  // within one project — a partial-ish lookup over a mostly-NULL column.
+  @@index([autoClosedAt])
 }
 
 // --- Applications --------------------------------------------------------
@@ -1222,9 +1239,17 @@ model SavedRole {
   roleId    String
   role      Role          @relation(fields: [roleId], references: [id], onDelete: Cascade)
   createdAt DateTime      @default(now())
+  // ON-SET Phase 7: dedup marker for the deadline-day reminder. Set when the
+  // notification is sent so a talent who keeps a role saved through a
+  // deadline extension is reminded once per save, not once per sweep.
+  deadlineNotifiedAt DateTime?
 
   @@unique([talentId, roleId])
   @@index([roleId])
+  // Drafts list: one talent's saves, newest first.
+  @@index([talentId, createdAt])
+  // Deadline sweep: rows not yet reminded.
+  @@index([deadlineNotifiedAt])
 }
 
 // Availability calendar blocked days (Phase 8). One row per blocked date;

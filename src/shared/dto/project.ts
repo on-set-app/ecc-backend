@@ -42,6 +42,9 @@ export const CreateProjectInput = z
     governorate: Governorate,
     shootStart: z.string().datetime().optional(),
     shootEnd: z.string().datetime().optional(),
+    // ON-SET Phase 7 — applications close here. Optional; NULL = open until
+    // the producer closes the role by hand.
+    applyDeadline: z.string().datetime().optional(),
   })
   .refine(
     (d) =>
@@ -49,6 +52,16 @@ export const CreateProjectInput = z
       d.shootEnd === undefined ||
       new Date(d.shootEnd).getTime() >= new Date(d.shootStart).getTime(),
     { path: ['shootEnd'], message: 'shootEnd must be on or after shootStart' },
+  )
+  .refine(
+    (d) =>
+      d.applyDeadline === undefined ||
+      d.shootStart === undefined ||
+      new Date(d.applyDeadline).getTime() <= new Date(d.shootStart).getTime(),
+    {
+      path: ['applyDeadline'],
+      message: 'applyDeadline must be on or before shootStart',
+    },
   );
 export type CreateProjectInput = z.infer<typeof CreateProjectInput>;
 
@@ -66,6 +79,7 @@ export const UpdateProjectInput = z
     governorate: Governorate.optional(),
     shootStart: z.string().datetime().nullable().optional(),
     shootEnd: z.string().datetime().nullable().optional(),
+    applyDeadline: z.string().datetime().nullable().optional(),
   })
   .refine(
     (d) => {
@@ -75,8 +89,37 @@ export const UpdateProjectInput = z
       return new Date(d.shootEnd as string).getTime() >= new Date(d.shootStart as string).getTime();
     },
     { path: ['shootEnd'], message: 'shootEnd must be on or after shootStart' },
+  )
+  .refine(
+    (d) => {
+      const hasDeadline = d.applyDeadline !== undefined && d.applyDeadline !== null;
+      const hasStart = d.shootStart !== undefined && d.shootStart !== null;
+      if (!hasDeadline || !hasStart) return true;
+      return (
+        new Date(d.applyDeadline as string).getTime() <=
+        new Date(d.shootStart as string).getTime()
+      );
+    },
+    {
+      path: ['applyDeadline'],
+      message: 'applyDeadline must be on or before shootStart',
+    },
   );
 export type UpdateProjectInput = z.infer<typeof UpdateProjectInput>;
+
+// =============================================================================
+// ReopenApplicationsInput (ON-SET Phase 7) — bring back roles the deadline
+// cron auto-closed.
+// -----------------------------------------------------------------------------
+// A new deadline is REQUIRED, not optional. Reopening without moving the
+// date forward hands the roles straight back to the cron, which closes them
+// again within the hour — a "fixed it" that silently un-fixes itself is
+// worse than a rejection.
+// =============================================================================
+export const ReopenApplicationsInput = z.object({
+  applyDeadline: z.string().datetime(),
+});
+export type ReopenApplicationsInput = z.infer<typeof ReopenApplicationsInput>;
 
 // =============================================================================
 // ListMyProjectsQuery — producer-side scoped list. Status filter optional;
@@ -200,6 +243,10 @@ export const RoleView = z.object({
   payAmountEgp: z.number().int().nullable(),
   description: z.string(),
   closedAt: z.string().datetime().nullable(),
+  // ON-SET Phase 7 — set by the deadline cron alongside closedAt, and by
+  // nothing else. It is the marker that says "reopen may touch this row";
+  // a role a producer closed deliberately has closedAt but never this.
+  autoClosedAt: z.string().datetime().nullable(),
   createdAt: z.string().datetime(),
 });
 export type RoleView = z.infer<typeof RoleView>;
@@ -219,6 +266,8 @@ export const ProjectView = z.object({
   governorate: z.string(),
   shootStart: z.string().datetime().nullable(),
   shootEnd: z.string().datetime().nullable(),
+  // ON-SET Phase 7 — null means applications never close on a timer.
+  applyDeadline: z.string().datetime().nullable(),
   status: z.enum(ProjectStatusValues),
   rolesFrozen: z.boolean(),
   moderatedAt: z.string().datetime().nullable(),

@@ -2,19 +2,30 @@ import { Injectable } from '@nestjs/common';
 import type {
   ApplicationStatus,
   Gender,
+  PayStatus,
   Prisma,
   ProducerProfile,
   Project,
+  ProjectType,
   Role,
   TalentCategory,
 } from '@prisma/client';
 
 import { PrismaService } from '../../infra/prisma/prisma.service';
 
+/**
+ * Facets a talent can narrow the feed by. Note that `payStatus` appears
+ * here and nowhere in the ranking — a talent choosing to see only paid work
+ * is stating their own preference; the platform ordering by pay would be
+ * selling position. See shared/matching/role-match.ts.
+ */
 export interface DiscoverFilter {
   readonly category?: TalentCategory;
   readonly gender?: Gender;
   readonly governorate?: string;
+  readonly q?: string;
+  readonly payStatus?: PayStatus;
+  readonly projectType?: ProjectType;
   readonly cursorId?: string;
   readonly limit: number;
 }
@@ -97,22 +108,53 @@ export class DiscoveryRepository {
     });
   }
 
-  listOpen(filter: DiscoverFilter): Promise<DiscoverableRoleRow[]> {
-    const where: Prisma.RoleWhereInput = {
+  /**
+   * The WHERE clause shared by both sort modes and by the candidate-window
+   * fetch. Extracted so a filter can never apply to one sort and not the
+   * other — a divergence there would look like roles randomly appearing and
+   * disappearing when the user flips the sort pill.
+   */
+  private buildOpenWhere(filter: DiscoverFilter): Prisma.RoleWhereInput {
+    return {
       closedAt: null,
       project: {
         deletedAt: null,
         status: 'PUBLISHED',
         ...(filter.governorate ? { governorate: filter.governorate } : {}),
+        ...(filter.projectType ? { type: filter.projectType } : {}),
       },
       // ON-SET Phase 2: filter targets categories[] (GIN-indexed). The
       // backfill guarantees categories ⊇ {category} on every row, so this
       // strictly widens the old scalar match once multi-category roles ship.
       ...(filter.category ? { categories: { has: filter.category } } : {}),
       ...(filter.gender ? { gender: filter.gender } : {}),
+      ...(filter.payStatus ? { payStatus: filter.payStatus } : {}),
+      // ON-SET Phase 7 free text. This is `ILIKE '%term%'`, which no B-tree
+      // index can serve — it is a scan bounded by the predicates above
+      // (open roles of published projects), which is a small enough slice
+      // to be fine at current volume. The trigger for revisiting is open
+      // roles passing roughly 10k, at which point this wants a pg_trgm GIN
+      // index over (title, description). Written down so the next person
+      // finds a decision rather than an oversight.
+      ...(filter.q
+        ? {
+            OR: [
+              { title: { contains: filter.q, mode: 'insensitive' as const } },
+              { description: { contains: filter.q, mode: 'insensitive' as const } },
+              {
+                project: {
+                  title: { contains: filter.q, mode: 'insensitive' as const },
+                },
+              },
+            ],
+          }
+        : {}),
     };
+  }
+
+  listOpen(filter: DiscoverFilter): Promise<DiscoverableRoleRow[]> {
     return this.prisma.role.findMany({
-      where,
+      where: this.buildOpenWhere(filter),
       take: filter.limit + 1,
       ...(filter.cursorId
         ? { cursor: { id: filter.cursorId }, skip: 1 }
@@ -121,6 +163,157 @@ export class DiscoveryRepository {
       include: { project: { include: { producer: true } } },
     });
   }
+
+  /**
+   * The candidate window for best-match sorting (ON-SET Phase 7).
+   *
+   * `matchPct` is computed per request against the requesting talent — it is
+   * not a column, so there is nothing to keyset-paginate on. Best-match
+   * therefore scores a bounded slice of the newest open roles and ranks
+   * within it. `take` is `limit + 1` so the caller can tell a full window
+   * (older roles exist that were never scored) from an exhausted one, and
+   * say so on the wire rather than implying the feed ended.
+   */
+  listOpenCandidates(
+    filter: DiscoverFilter,
+    candidateLimit: number,
+  ): Promise<DiscoverableRoleRow[]> {
+    return this.prisma.role.findMany({
+      where: this.buildOpenWhere(filter),
+      take: candidateLimit + 1,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      include: { project: { include: { producer: true } } },
+    });
+  }
+  // ===========================================================================
+  // Saved roles / drafts (ON-SET Phase 7)
+  // ===========================================================================
+
+  /**
+   * Which of `roleIds` this talent has saved. One query per page, same
+   * shape as the application-status batch above.
+   */
+  async findSavedRoleIds(
+    talentId: string,
+    roleIds: readonly string[],
+  ): Promise<Set<string>> {
+    if (roleIds.length === 0) return new Set();
+    const rows = await this.prisma.savedRole.findMany({
+      where: { talentId, roleId: { in: [...roleIds] } },
+      select: { roleId: true },
+    });
+    return new Set(rows.map((r) => r.roleId));
+  }
+
+  /**
+   * Idempotent save. A double-tapped bookmark must not 409 — the user's
+   * intent ("this is saved") is already satisfied, and an error on the
+   * second tap would be a lie about the state of their drafts.
+   */
+  async saveRole(talentId: string, roleId: string): Promise<void> {
+    await this.prisma.savedRole.upsert({
+      where: { talentId_roleId: { talentId, roleId } },
+      create: { talentId, roleId },
+      update: {},
+    });
+  }
+
+  /** Idempotent unsave — deleteMany, so removing a non-existent save is a no-op. */
+  async unsaveRole(talentId: string, roleId: string): Promise<void> {
+    await this.prisma.savedRole.deleteMany({ where: { talentId, roleId } });
+  }
+
+  /**
+   * The talent's drafts, newest save first.
+   *
+   * Deliberately NOT filtered by `closedAt` or project status. A role that
+   * closes after being saved must stay visible and marked closed: an item
+   * that vanishes without explanation reads as data loss, one struck
+   * through reads as information. Soft-deleted projects are the exception —
+   * those rows are gone, not closed.
+   */
+  listSaved(
+    talentId: string,
+    limit: number,
+    cursorId?: string,
+  ): Promise<Array<{ role: DiscoverableRoleRow }>> {
+    return this.prisma.savedRole.findMany({
+      where: { talentId, role: { project: { deletedAt: null } } },
+      take: limit + 1,
+      ...(cursorId
+        ? { cursor: { talentId_roleId: { talentId, roleId: cursorId } }, skip: 1 }
+        : {}),
+      orderBy: [{ createdAt: 'desc' }, { roleId: 'desc' }],
+      select: {
+        role: { include: { project: { include: { producer: true } } } },
+      },
+    });
+  }
+
+  /**
+   * Saved roles whose apply deadline falls inside `(now, until]` and which
+   * have not been reminded yet.
+   *
+   * The role must still be OPEN. Reminding someone about a call that
+   * already closed is worse than silence — it sends them to a dead end and
+   * teaches them to ignore the next one.
+   *
+   * Everything the notification renders is selected here so the listener
+   * never re-queries what the sweep already had in hand.
+   */
+  findSavedRolesDueForReminder(
+    now: Date,
+    until: Date,
+    limit: number,
+  ): Promise<
+    Array<{
+      id: string;
+      roleId: string;
+      role: {
+        title: string;
+        project: { title: string };
+      };
+      talent: { userId: string };
+    }>
+  > {
+    return this.prisma.savedRole.findMany({
+      where: {
+        deadlineNotifiedAt: null,
+        role: {
+          closedAt: null,
+          project: {
+            deletedAt: null,
+            status: 'PUBLISHED',
+            applyDeadline: { gt: now, lte: until },
+          },
+        },
+      },
+      select: {
+        id: true,
+        roleId: true,
+        role: { select: { title: true, project: { select: { title: true } } } },
+        talent: { select: { userId: true } },
+      },
+      take: limit,
+    });
+  }
+
+  /**
+   * Stamp the reminders as sent.
+   *
+   * Called BEFORE the events are emitted, not after: a duplicate lock-screen
+   * push is a worse failure than a missed one, and stamping first means a
+   * crash mid-fan-out loses at most the remainder of one batch instead of
+   * re-notifying everyone on the next tick.
+   */
+  async markDeadlineNotified(savedRoleIds: readonly string[], now: Date): Promise<void> {
+    if (savedRoleIds.length === 0) return;
+    await this.prisma.savedRole.updateMany({
+      where: { id: { in: [...savedRoleIds] }, deadlineNotifiedAt: null },
+      data: { deadlineNotifiedAt: now },
+    });
+  }
+
   /**
    * Open roles of one project with the fields the role-match fan-out
    * needs (category for matching, title + producer name for rendering).

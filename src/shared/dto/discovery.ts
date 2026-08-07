@@ -1,7 +1,12 @@
 import { z } from 'zod';
 
 import {
+  DISCOVER_QUERY_MAX_LENGTH,
+  DISCOVER_QUERY_MIN_LENGTH,
+} from '../constants/discovery';
+import {
   ApplicationStatusValues,
+  DiscoverSortValues,
   GenderValues,
   PayStatusValues,
   ProjectTypeValues,
@@ -24,6 +29,21 @@ export const DiscoverRolesQuery = z.object({
   category: TalentCategoryField.optional(),
   gender: z.enum(GenderValues).optional(),
   governorate: z.string().trim().min(1).max(80).optional(),
+  // --- ON-SET Phase 7 -------------------------------------------------
+  // Free text across role title, role description and project title.
+  q: z
+    .string()
+    .trim()
+    .min(DISCOVER_QUERY_MIN_LENGTH)
+    .max(DISCOVER_QUERY_MAX_LENGTH)
+    .optional(),
+  // A talent narrowing to paid work is stating THEIR preference, applied
+  // after ranking. That is the opposite of the platform ordering by pay —
+  // see the header of shared/matching/role-match.ts. Keeping both in one
+  // file is deliberate: the distinction only stays clear if it is visible.
+  payStatus: z.enum(PayStatusValues).optional(),
+  projectType: z.enum(ProjectTypeValues).optional(),
+  sort: z.enum(DiscoverSortValues).default('MATCH'),
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });
@@ -47,6 +67,13 @@ export const DiscoverRoleProject = z.object({
   governorate: z.string(),
   shootStart: z.string().datetime().nullable(),
   shootEnd: z.string().datetime().nullable(),
+  // ON-SET Phase 7 — applications close at this instant. The client derives
+  // the countdown itself rather than being handed a `daysLeft` integer: a
+  // derived count is stale the moment the response is cached, and a feed
+  // that renders "2 days left" from a five-minute-old payload is worse than
+  // one that renders a date. Server-side enforcement is the auto-close cron,
+  // not this field.
+  applyDeadline: z.string().datetime().nullable(),
   producer: DiscoverRoleProducer,
 });
 export type DiscoverRoleProject = z.infer<typeof DiscoverRoleProject>;
@@ -77,11 +104,36 @@ export const DiscoverRoleView = z.object({
   // "You applied — Submitted" instead of an Apply CTA without a 2nd
   // round-trip to /v1/applications/me.
   myApplicationStatus: z.enum(ApplicationStatusValues).nullable(),
+
+  // --- ON-SET Phase 7 ---------------------------------------------------
+  /**
+   * Role fit for the requesting talent, 0–100. **Null is not zero** — it
+   * means there is no score to show (the caller has no talent profile, or
+   * no usable attributes). Clients render no chip for null rather than a
+   * "0% match" that would read as a verdict.
+   */
+  matchPct: z.number().int().min(0).max(100).nullable(),
+  savedByMe: z.boolean(),
+  /**
+   * Non-null only on the saved-drafts read. The live feed never returns
+   * closed roles, but a saved role that closes must stay visible in the
+   * talent's drafts — an item that silently disappears reads as data loss,
+   * one struck through reads as information.
+   */
+  closedAt: z.string().datetime().nullable(),
 });
 export type DiscoverRoleView = z.infer<typeof DiscoverRoleView>;
 
 export const DiscoverRolesResult = z.object({
   items: z.array(DiscoverRoleView),
   nextCursor: z.string().nullable(),
+  /**
+   * ON-SET Phase 7 — best-match ranks within a bounded candidate window
+   * (DISCOVER_MATCH_CANDIDATE_LIMIT). True means the window filled and
+   * older open roles exist that best-match never scored. The UI says so.
+   * A cap the user cannot see reads as "you have seen everything".
+   * Always false for sort=NEWEST, which paginates the whole table.
+   */
+  truncated: z.boolean(),
 });
 export type DiscoverRolesResult = z.infer<typeof DiscoverRolesResult>;

@@ -11,17 +11,24 @@ import {
   ListProjectsAdminQuery,
   ProjectView,
   RejectProjectInput,
+  ReopenApplicationsInput,
   RoleView,
   UpdateProjectInput,
   UpdateRoleInput,
 } from '@shared';
 
-import { ForbiddenError, NotFoundError } from '../../common/errors/app-error';
+import {
+  ForbiddenError,
+  NotFoundError,
+  ValidationError,
+} from '../../common/errors/app-error';
 import {
   ProducerNotVerifiedError,
   ProducerProfileRequiredError,
+  ProjectDeadlinePassedError,
   ProjectInvalidTransitionError,
   ProjectNotEditableError,
+  ProjectNothingToReopenError,
   ProjectRequiresRoleError,
   RoleNotDeletableError,
   RoleNotEditableError,
@@ -75,6 +82,7 @@ export class ProjectService {
       governorate: input.governorate,
       shootStart: input.shootStart ? new Date(input.shootStart) : null,
       shootEnd: input.shootEnd ? new Date(input.shootEnd) : null,
+      applyDeadline: input.applyDeadline ? new Date(input.applyDeadline) : null,
     });
     // Repo returns ProjectWithRoles (empty array) — no cast needed.
     return toProjectView(created);
@@ -210,11 +218,75 @@ export class ProjectService {
     if (project.roles.length === 0) {
       throw new ProjectRequiresRoleError('Project must have at least one role to submit');
     }
+    // ON-SET Phase 7: the apply deadline is checked HERE and not on every
+    // DRAFT patch. A draft can sit for weeks between the first save and the
+    // submit; rejecting every intermediate save because a date drifted into
+    // the past would fight the producer instead of helping them. At submit
+    // the date becomes a promise to talent, so that is where it has to hold.
+    if (project.applyDeadline && project.applyDeadline.getTime() <= Date.now()) {
+      throw new ProjectDeadlinePassedError(
+        'Application deadline has already passed — set a future date before submitting',
+      );
+    }
     const updated = await this.repo.update(project.id, {
       status: 'PENDING_REVIEW',
       rolesFrozen: true,
     });
     return toProjectView(updated);
+  }
+
+  /**
+   * ON-SET Phase 7 — bring back the roles the apply-deadline sweep closed.
+   *
+   * This exists as its own route rather than as a PATCH because `update` is
+   * gated to DRAFT/REJECTED, and extending a deadline is by definition
+   * something you do to a LIVE casting call.
+   *
+   * Only roles carrying `autoClosedAt` come back. A role the producer
+   * closed deliberately stays closed — that distinction is the entire
+   * reason the column exists.
+   */
+  async reopenApplications(
+    userId: string,
+    projectId: string,
+    input: ReopenApplicationsInput,
+  ): Promise<ProjectView> {
+    const project = await this.expectOwnership(userId, projectId);
+    if (project.status !== 'PUBLISHED') {
+      throw new ProjectInvalidTransitionError(
+        `Cannot reopen applications while project is ${project.status.toLowerCase()}`,
+      );
+    }
+    const deadline = new Date(input.applyDeadline);
+    if (deadline.getTime() <= Date.now()) {
+      // Reopening onto a past date hands the roles straight back to the
+      // hourly sweep. A "fixed it" that silently un-fixes itself within the
+      // hour is worse than a rejection the producer can act on.
+      throw new ProjectDeadlinePassedError(
+        'New application deadline must be in the future',
+      );
+    }
+    if (project.shootStart && deadline.getTime() > project.shootStart.getTime()) {
+      throw new ValidationError('applyDeadline must be on or before shootStart');
+    }
+    const { reopened, project: updated } = await this.repo.reopenAutoClosedRoles(
+      project.id,
+      deadline,
+    );
+    if (reopened === 0) {
+      throw new ProjectNothingToReopenError(
+        'No roles were closed by the application deadline',
+      );
+    }
+    return toProjectView(updated);
+  }
+
+  /**
+   * Close every open role whose project's apply deadline has passed.
+   * Driven by ProjectDeadlineCron; returns the count for its log line.
+   */
+  closeRolesPastDeadline(now: Date, limit: number): Promise<number> {
+    return this.repo.closeRolesPastDeadline(now, limit);
   }
 
   /**
@@ -363,6 +435,10 @@ export class ProjectService {
     if (input.shootEnd !== undefined) {
       data.shootEnd = input.shootEnd === null ? null : new Date(input.shootEnd);
     }
+    if (input.applyDeadline !== undefined) {
+      data.applyDeadline =
+        input.applyDeadline === null ? null : new Date(input.applyDeadline);
+    }
     return data;
   }
 
@@ -391,6 +467,28 @@ export class ProjectService {
     if (mergedStart && mergedEnd && mergedEnd.getTime() < mergedStart.getTime()) {
       throw new ProjectNotEditableError(
         'shootEnd must be on or after shootStart (merged with existing values)',
+      );
+    }
+    // ON-SET Phase 7: the same smuggling route exists for the deadline —
+    // set shootStart in one patch, applyDeadline after it in another, and
+    // the per-patch refine never sees both. Merged state closes it.
+    //
+    // Note what is NOT checked here: whether the deadline is in the past.
+    // A draft can sit for weeks; that check lives at submit, where the date
+    // stops being a note-to-self and becomes a promise to talent.
+    const mergedDeadline =
+      input.applyDeadline === undefined
+        ? project.applyDeadline
+        : input.applyDeadline === null
+          ? null
+          : new Date(input.applyDeadline);
+    if (
+      mergedStart &&
+      mergedDeadline &&
+      mergedDeadline.getTime() > mergedStart.getTime()
+    ) {
+      throw new ProjectNotEditableError(
+        'applyDeadline must be on or before shootStart (merged with existing values)',
       );
     }
   }

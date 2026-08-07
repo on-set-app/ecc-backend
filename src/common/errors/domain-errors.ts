@@ -229,6 +229,26 @@ export class RoleAlreadyClosedError extends AppError {
   readonly status = 409;
 }
 
+/**
+ * ON-SET Phase 7 — a deadline in the past where a future one is required.
+ * Raised at submit (a draft that sat too long) and at reopen (a "fix" that
+ * hands the roles straight back to the cron is not a fix).
+ */
+export class ProjectDeadlinePassedError extends AppError {
+  readonly code = ErrorCodes.PROJECT_DEADLINE_PASSED;
+  readonly status = 409;
+}
+
+/**
+ * ON-SET Phase 7 — reopen called on a project with no auto-closed roles.
+ * Silently succeeding would tell the producer their casting call is live
+ * again when nothing changed.
+ */
+export class ProjectNothingToReopenError extends AppError {
+  readonly code = ErrorCodes.PROJECT_NOTHING_TO_REOPEN;
+  readonly status = 409;
+}
+
 // =============================================================================
 // Application errors (Sprint 4)
 // =============================================================================

@@ -1,0 +1,73 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
+
+import { ProjectService } from './project.service';
+
+/**
+ * Hourly, not daily.
+ *
+ * "Applications close today" that keeps accepting applications for another
+ * 23 hours is a lie to every talent who respected the deadline and to every
+ * producer who set one. An hour is the coarsest granularity where the
+ * promise still reads as true.
+ *
+ * Offset to :35 so it does not contend with the other sweeps (tape
+ * retention, verification retention, booking auto-complete) on the hour.
+ */
+export const PROJECT_DEADLINE_CRON = '35 * * * *';
+
+/**
+ * Bounded like every other sweep in this codebase. An unbounded UPDATE
+ * holds row locks across an arbitrarily large set; 500 roles an hour clears
+ * any realistic backlog within a couple of passes and the next tick picks
+ * up whatever is left.
+ */
+export const DEADLINE_AUTOCLOSE_BATCH_LIMIT = 500;
+
+// =============================================================================
+// ProjectDeadlineCron (ON-SET Phase 7) — closes roles whose apply deadline
+// has passed.
+// -----------------------------------------------------------------------------
+// This is the first thing in this codebase's history to write
+// `Role.closedAt` — until Phase 7 the column was read (application.service
+// rejects applications to closed roles) but never written. That makes the
+// blast radius worth naming: a bug here closes real casting calls.
+//
+// Two things bound it. Every closure is stamped with `autoClosedAt`, so
+// POST /projects/:id/reopen-applications can bring back exactly the rows
+// this cron touched and nothing else. And the sweep is idempotent —
+// `closedAt: null` in the predicate means a second run in the same hour
+// matches nothing.
+//
+// Failure mode: errors are logged and swallowed. Missing an hour beats
+// crashing the process; the next tick catches up.
+// =============================================================================
+@Injectable()
+export class ProjectDeadlineCron {
+  private readonly log = new Logger(ProjectDeadlineCron.name);
+
+  constructor(private readonly projects: ProjectService) {}
+
+  @Cron(PROJECT_DEADLINE_CRON, { name: 'project-apply-deadline' })
+  async runHourlySweep(): Promise<void> {
+    try {
+      const closed = await this.projects.closeRolesPastDeadline(
+        new Date(),
+        DEADLINE_AUTOCLOSE_BATCH_LIMIT,
+      );
+      if (closed > 0) {
+        this.log.log(`Auto-closed ${closed} role(s) past their apply deadline`);
+      }
+      if (closed === DEADLINE_AUTOCLOSE_BATCH_LIMIT) {
+        // The batch filled, so there is more waiting. Say so rather than
+        // letting a silent cap read as "everything is caught up".
+        this.log.warn(
+          `Deadline sweep hit its batch limit (${DEADLINE_AUTOCLOSE_BATCH_LIMIT}) — ` +
+            'more roles remain past deadline and will close on the next tick',
+        );
+      }
+    } catch (err) {
+      this.log.error('Apply-deadline sweep failed', err as Error);
+    }
+  }
+}

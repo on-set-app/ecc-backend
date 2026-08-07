@@ -31,6 +31,9 @@ function makeRepo() {
     listForAdmin: jest.fn(),
     create: jest.fn(),
     update: jest.fn(),
+    // ON-SET Phase 7 — apply-deadline sweep + reopen.
+    closeRolesPastDeadline: jest.fn(),
+    reopenAutoClosedRoles: jest.fn(),
   };
 }
 
@@ -1008,5 +1011,163 @@ describe('ProjectService.listForAdmin', () => {
     await svc.listForAdmin({});
 
     expect(repo.listForAdmin).toHaveBeenCalledWith({ status: undefined });
+  });
+});
+
+// =============================================================================
+// ON-SET Phase 7 — apply deadlines.
+// =============================================================================
+
+describe('ProjectService — apply deadline at submit', () => {
+  const verified = { id: 'p1', userId: 'u1', verified: true };
+
+  it('rejects a submit whose deadline has already passed', async () => {
+    // A draft can sit for weeks. The date only becomes a promise to talent
+    // at submit, so that is where it has to hold.
+    const { svc, repo } = makeService(verified);
+    repo.findById.mockResolvedValue(
+      withRoles(
+        makeProjectRow({ applyDeadline: new Date('2020-01-01T00:00:00Z') }),
+        [makeRoleRow()],
+      ),
+    );
+
+    await expect(svc.submit('u1', 'pr1')).rejects.toMatchObject({
+      code: 'PROJECT_DEADLINE_PASSED',
+    });
+    expect(repo.update).not.toHaveBeenCalled();
+  });
+
+  it('accepts a submit whose deadline is still ahead', async () => {
+    const future = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    const { svc, repo } = makeService(verified);
+    repo.findById.mockResolvedValue(
+      withRoles(makeProjectRow({ applyDeadline: future }), [makeRoleRow()]),
+    );
+    repo.update.mockResolvedValue(
+      withRoles(makeProjectRow({ status: 'PENDING_REVIEW' })),
+    );
+
+    await svc.submit('u1', 'pr1');
+
+    expect(repo.update).toHaveBeenCalled();
+  });
+
+  it('accepts a submit with no deadline at all', async () => {
+    const { svc, repo } = makeService(verified);
+    repo.findById.mockResolvedValue(
+      withRoles(makeProjectRow({ applyDeadline: null }), [makeRoleRow()]),
+    );
+    repo.update.mockResolvedValue(
+      withRoles(makeProjectRow({ status: 'PENDING_REVIEW' })),
+    );
+
+    await svc.submit('u1', 'pr1');
+
+    expect(repo.update).toHaveBeenCalled();
+  });
+});
+
+describe('ProjectService — merged deadline vs shootStart', () => {
+  it('rejects a deadline smuggled past shootStart across two patches', async () => {
+    // The per-patch Zod refine only fires when both fields appear together.
+    // Set shootStart first, then applyDeadline alone, and it never sees the
+    // pair — merged state is what closes it.
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(
+      withRoles(makeProjectRow({ shootStart: new Date('2026-09-01T00:00:00Z') })),
+    );
+
+    await expect(
+      svc.update('u1', 'pr1', { applyDeadline: '2026-09-15T00:00:00.000Z' }),
+    ).rejects.toMatchObject({ code: 'PROJECT_NOT_EDITABLE' });
+  });
+
+  it('does not reject a past deadline on a draft patch', async () => {
+    // Deliberate: blocking every intermediate save because a date drifted
+    // into the past fights the producer instead of helping them.
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
+    repo.update.mockResolvedValue(withRoles(makeProjectRow()));
+
+    await svc.update('u1', 'pr1', { applyDeadline: '2020-01-01T00:00:00.000Z' });
+
+    expect(repo.update).toHaveBeenCalledWith(
+      'pr1',
+      expect.objectContaining({ applyDeadline: new Date('2020-01-01T00:00:00.000Z') }),
+    );
+  });
+});
+
+describe('ProjectService.reopenApplications', () => {
+  const future = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+
+  it('reopens auto-closed roles against a future deadline', async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow({ status: 'PUBLISHED' })));
+    repo.reopenAutoClosedRoles.mockResolvedValue({
+      reopened: 2,
+      project: withRoles(makeProjectRow({ status: 'PUBLISHED' })),
+    });
+
+    await svc.reopenApplications('u1', 'pr1', { applyDeadline: future });
+
+    expect(repo.reopenAutoClosedRoles).toHaveBeenCalledWith('pr1', new Date(future));
+  });
+
+  it('rejects a new deadline that is already in the past', async () => {
+    // Reopening onto a past date hands the roles straight back to the
+    // hourly sweep — a "fixed it" that un-fixes itself within the hour.
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow({ status: 'PUBLISHED' })));
+
+    await expect(
+      svc.reopenApplications('u1', 'pr1', {
+        applyDeadline: '2020-01-01T00:00:00.000Z',
+      }),
+    ).rejects.toMatchObject({ code: 'PROJECT_DEADLINE_PASSED' });
+    expect(repo.reopenAutoClosedRoles).not.toHaveBeenCalled();
+  });
+
+  it('rejects reopening a project that is not published', async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow({ status: 'DRAFT' })));
+
+    await expect(
+      svc.reopenApplications('u1', 'pr1', { applyDeadline: future }),
+    ).rejects.toMatchObject({ code: 'PROJECT_INVALID_TRANSITION' });
+  });
+
+  it('rejects a deadline after shootStart', async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(
+      withRoles(
+        makeProjectRow({
+          status: 'PUBLISHED',
+          shootStart: new Date(Date.now() + 24 * 60 * 60 * 1000),
+        }),
+      ),
+    );
+
+    await expect(
+      svc.reopenApplications('u1', 'pr1', { applyDeadline: future }),
+    ).rejects.toThrow(/shootStart/);
+  });
+
+  it('refuses when nothing was auto-closed', async () => {
+    // Silently succeeding would tell the producer their casting call is
+    // live again when nothing changed. It also protects roles the producer
+    // closed deliberately — those carry closedAt with autoClosedAt null and
+    // the repo query never matches them.
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow({ status: 'PUBLISHED' })));
+    repo.reopenAutoClosedRoles.mockResolvedValue({
+      reopened: 0,
+      project: withRoles(makeProjectRow({ status: 'PUBLISHED' })),
+    });
+
+    await expect(
+      svc.reopenApplications('u1', 'pr1', { applyDeadline: future }),
+    ).rejects.toMatchObject({ code: 'PROJECT_NOTHING_TO_REOPEN' });
   });
 });

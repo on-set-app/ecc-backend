@@ -145,6 +145,7 @@ function makeRole(): Role & { project: Project } {
     payAmountEgp: 50000,
     description: 'role desc',
     closedAt: null,
+    autoClosedAt: null,
     createdAt: new Date(),
     project: makeProject(),
   };

@@ -10,6 +10,7 @@ import type {
   NotificationType,
   RatingCreatedPayload,
   RoleMatchedPayload,
+  SavedRoleDeadlinePayload,
   TapeRequestEventPayload,
   VerificationDecidedPayload,
 } from '@shared';
@@ -296,6 +297,24 @@ export class NotificationListener {
       actionRoute: isVerificationTalentKind(payload.kind as VerificationKind)
         ? '/verify-identity'
         : '/verify-producer',
+    });
+  }
+
+  // --- Saved-call deadline (ON-SET Phase 7) --------------------------------
+
+  @OnEvent(Events.SavedRoleDeadline)
+  async onSavedRoleDeadline(payload: SavedRoleDeadlinePayload): Promise<void> {
+    await this.materialize({
+      type: NotificationTypes.SavedRoleDeadline,
+      recipientUserId: payload.recipientUserId,
+      tokens: { role: payload.roleTitle, project: payload.projectTitle },
+      // Subject is the ROLE, not the SavedRole row. If the talent unsaves
+      // and the row is deleted, this notification must still deep-link
+      // somewhere real — a dangling reference to a deleted bookmark would
+      // strand them on an error screen.
+      subjectType: NotificationSubjectTypes.Role,
+      subjectId: payload.roleId,
+      actionRoute: `/roles/${payload.roleId}`,
     });
   }
 

@@ -1,4 +1,12 @@
-import { Controller, Get, Param, Query } from '@nestjs/common';
+import {
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  Post,
+  Query,
+} from '@nestjs/common';
 
 import {
   DiscoverRolesQuery as DiscoverRolesQuerySchema,
@@ -51,5 +59,43 @@ export class DiscoveryController {
     @Param('id') id: string,
   ): Promise<DiscoverRoleView> {
     return this.discovery.getOpenRole(user.userId, id);
+  }
+
+  // ===========================================================================
+  // Saved casting calls / drafts (ON-SET Phase 7)
+  // ===========================================================================
+
+  /**
+   * The talent's drafts, newest save first. Unlike the feed this includes
+   * roles that have since closed, each carrying `closedAt` — a saved item
+   * that disappears without explanation reads as a bug.
+   */
+  @Get('saved')
+  async listSaved(
+    @CurrentUser() user: AuthUser,
+    @Query(new ZodValidationPipe(DiscoverRolesQuerySchema))
+    query: DiscoverRolesQuery,
+  ): Promise<DiscoverRolesResult> {
+    return this.discovery.listSavedRoles(user.userId, query.limit, query.cursor);
+  }
+
+  /** Idempotent — a double-tapped bookmark must not 409. */
+  @Post('roles/:id/save')
+  @HttpCode(204)
+  async saveRole(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+  ): Promise<void> {
+    await this.discovery.saveRole(user.userId, id);
+  }
+
+  /** Idempotent, and works on closed roles so drafts can always be emptied. */
+  @Delete('roles/:id/save')
+  @HttpCode(204)
+  async unsaveRole(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+  ): Promise<void> {
+    await this.discovery.unsaveRole(user.userId, id);
   }
 }

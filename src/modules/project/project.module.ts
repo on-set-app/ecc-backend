@@ -4,6 +4,7 @@ import { PrismaModule } from '../../infra/prisma/prisma.module';
 import { ProducerModule } from '../producer/producer.module';
 
 import { ProjectAdminController } from './project-admin.controller';
+import { ProjectDeadlineCron } from './project-deadline.cron';
 import { ProjectController } from './project.controller';
 import { ProjectRepository } from './project.repository';
 import { ProjectService } from './project.service';
@@ -21,7 +22,14 @@ import { RoleRepository } from './role.repository';
 @Module({
   imports: [PrismaModule, ProducerModule],
   controllers: [ProjectController, ProjectAdminController, RoleController],
-  providers: [ProjectService, ProjectRepository, RoleRepository],
+  providers: [
+    ProjectService,
+    ProjectRepository,
+    RoleRepository,
+    // ON-SET Phase 7: hourly apply-deadline sweep. @Cron fires because
+    // ScheduleModule.forRoot() is registered in AppModule.
+    ProjectDeadlineCron,
+  ],
   exports: [ProjectService],
 })
 export class ProjectModule {}

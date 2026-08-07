@@ -1,0 +1,188 @@
+import { MATCH_TIER_GOOD, MATCH_TIER_STRONG } from '../constants/discovery';
+
+import type { Dialect, Gender, TalentCategory } from '../enums';
+
+// =============================================================================
+// Role-fit scoring (ON-SET Phase 7) — "how well does this role fit me?"
+// -----------------------------------------------------------------------------
+// This is the TALENT-side model: one talent, many roles. Every facet below
+// therefore varies per role. That is the whole requirement — a facet that is
+// constant across the feed cannot change the order of anything, it can only
+// inflate the number.
+//
+// ⚠️ Do not confuse this with `MatchingWeights` in ./weights.ts. That is the
+// PRODUCER-side model — one role, many talents — and four of its six inputs
+// (verification, completeness, activity, ratings) are properties of the
+// talent alone. Scoring a talent's own feed with it would add the same
+// constant to all 200 rows: a fully-verified, complete, active, well-rated
+// talent would see "92% match" on every role in the app, including the ones
+// they are plainly wrong for. Phase 9's PREFERRED-skills ranking boost is
+// where those weights belong.
+//
+// ⚠️ PAYMENT IS NOT AN INPUT HERE AND NEVER WILL BE.
+// `RoleMatchInput` deliberately has no payStatus and no payAmountEgp field,
+// so wiring payment into the ranking would require widening a type in this
+// file — which is the point. Ordering the feed by what a role pays would
+// mean the platform sells position to whoever pays most, which is precisely
+// the dynamic the ON-SET redesign exists to avoid. A talent FILTERING for
+// paid work is a different thing entirely: that is their preference, applied
+// after the fact, and it lives in DiscoverRolesQuery.
+// =============================================================================
+
+/**
+ * Weights sum to exactly 1.00. They are the relative importance of each
+ * facet *when the role specifies it* — see `scoreRoleForTalent` for why an
+ * unspecified facet is dropped rather than scored.
+ */
+export const RoleMatchWeights = {
+  category: 0.3,
+  skills: 0.2,
+  gender: 0.15,
+  age: 0.15,
+  location: 0.12,
+  dialect: 0.08,
+} as const;
+
+export type RoleMatchFacet = keyof typeof RoleMatchWeights;
+
+/** The role side of the pair. Note what is absent — see the header. */
+export interface RoleMatchInput {
+  readonly categories: readonly TalentCategory[];
+  readonly requiredSkills: readonly string[];
+  readonly gender: Gender | null;
+  readonly ageMin: number | null;
+  readonly ageMax: number | null;
+  readonly dialects: readonly Dialect[];
+  readonly governorate: string;
+}
+
+/** The talent side of the pair. Fixed across one feed request. */
+export interface TalentMatchInput {
+  readonly categories: readonly TalentCategory[];
+  readonly skills: readonly string[];
+  readonly gender: Gender;
+  readonly dialects: readonly Dialect[];
+  readonly governorate: string;
+  readonly age: number | null;
+}
+
+/**
+ * `null` means "the role does not constrain this facet" — not "zero".
+ */
+type FacetScore = number | null;
+
+function scoreCategory(role: RoleMatchInput, talent: TalentMatchInput): FacetScore {
+  // Role.category is NOT NULL in the schema and categories[] is backfilled
+  // from it, so this facet is never null. That guarantee is what keeps the
+  // denominator in scoreRoleForTalent from ever reaching zero.
+  return intersects(role.categories, talent.categories) ? 1 : 0;
+}
+
+function scoreSkills(role: RoleMatchInput, talent: TalentMatchInput): FacetScore {
+  if (role.requiredSkills.length === 0) return null;
+  const have = new Set(talent.skills);
+  const hits = role.requiredSkills.filter((s) => have.has(s)).length;
+  // Partial credit: matching 2 of 3 required skills is meaningfully better
+  // than matching 0, and a binary facet would flatten that distinction.
+  return hits / role.requiredSkills.length;
+}
+
+function scoreGender(role: RoleMatchInput, talent: TalentMatchInput): FacetScore {
+  if (role.gender === null) return null;
+  return role.gender === talent.gender ? 1 : 0;
+}
+
+function scoreAge(role: RoleMatchInput, talent: TalentMatchInput): FacetScore {
+  if (role.ageMin === null && role.ageMax === null) return null;
+  // A talent with no usable date of birth is not penalised for the gap —
+  // the facet simply has nothing to say about them.
+  if (talent.age === null) return null;
+  const aboveMin = role.ageMin === null || talent.age >= role.ageMin;
+  const belowMax = role.ageMax === null || talent.age <= role.ageMax;
+  return aboveMin && belowMax ? 1 : 0;
+}
+
+function scoreLocation(role: RoleMatchInput, talent: TalentMatchInput): FacetScore {
+  // Always specified — a project always carries a governorate.
+  return role.governorate === talent.governorate ? 1 : 0;
+}
+
+function scoreDialect(role: RoleMatchInput, talent: TalentMatchInput): FacetScore {
+  if (role.dialects.length === 0) return null;
+  return intersects(role.dialects, talent.dialects) ? 1 : 0;
+}
+
+const FACET_SCORERS: Record<
+  RoleMatchFacet,
+  (role: RoleMatchInput, talent: TalentMatchInput) => FacetScore
+> = {
+  category: scoreCategory,
+  skills: scoreSkills,
+  gender: scoreGender,
+  age: scoreAge,
+  location: scoreLocation,
+  dialect: scoreDialect,
+};
+
+/**
+ * Weighted mean over the facets the role actually specifies, as an integer
+ * percentage 0–100.
+ *
+ * The denominator is the sum of the weights of the **non-null** facets, not
+ * a fixed 1.00. Both alternatives are wrong:
+ *
+ *   - Awarding full credit for an unspecified facet makes a vague role
+ *     everyone's perfect match. A brief that says nothing would outrank a
+ *     brief that describes the talent exactly.
+ *   - Awarding zero penalises the talent for the producer's omission.
+ *
+ * Dropping the facet says the only honest thing: we do not know, so we do
+ * not count it.
+ */
+export function scoreRoleForTalent(
+  role: RoleMatchInput,
+  talent: TalentMatchInput,
+): number {
+  let weighted = 0;
+  let denominator = 0;
+  for (const facet of Object.keys(FACET_SCORERS) as RoleMatchFacet[]) {
+    const score = FACET_SCORERS[facet](role, talent);
+    if (score === null) continue;
+    const weight = RoleMatchWeights[facet];
+    weighted += weight * score;
+    denominator += weight;
+  }
+  // Unreachable while the category facet stays non-null, but a silent NaN
+  // leaking into a sort comparator is not a failure mode worth risking.
+  if (denominator === 0) return 0;
+  return Math.round((weighted / denominator) * 100);
+}
+
+export type MatchTier = 'STRONG' | 'GOOD' | 'NONE';
+
+/** Tier for a score. `null` (no talent profile) is not a weak match — it is no match data. */
+export function matchTier(matchPct: number | null): MatchTier {
+  if (matchPct === null) return 'NONE';
+  if (matchPct >= MATCH_TIER_STRONG) return 'STRONG';
+  if (matchPct >= MATCH_TIER_GOOD) return 'GOOD';
+  return 'NONE';
+}
+
+/** Years elapsed since `dob`, or null when there is no usable date. */
+export function ageFromDob(dob: Date | null | undefined, now: Date): number | null {
+  if (!dob) return null;
+  const time = dob.getTime();
+  if (Number.isNaN(time)) return null;
+  let age = now.getUTCFullYear() - dob.getUTCFullYear();
+  const monthDelta = now.getUTCMonth() - dob.getUTCMonth();
+  if (monthDelta < 0 || (monthDelta === 0 && now.getUTCDate() < dob.getUTCDate())) {
+    age -= 1;
+  }
+  return age >= 0 ? age : null;
+}
+
+function intersects<T>(a: readonly T[], b: readonly T[]): boolean {
+  if (a.length === 0 || b.length === 0) return false;
+  const set = new Set<T>(b);
+  return a.some((item) => set.has(item));
+}

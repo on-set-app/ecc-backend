@@ -40,6 +40,7 @@ export function toRoleView(role: Role): RoleView {
     payAmountEgp: role.payAmountEgp ?? null,
     description: role.description,
     closedAt: role.closedAt ? role.closedAt.toISOString() : null,
+    autoClosedAt: role.autoClosedAt ? role.autoClosedAt.toISOString() : null,
     createdAt: role.createdAt.toISOString(),
   };
 }
@@ -55,6 +56,7 @@ export function toProjectView(project: ProjectWithRoles): ProjectView {
     governorate: project.governorate,
     shootStart: project.shootStart ? project.shootStart.toISOString() : null,
     shootEnd: project.shootEnd ? project.shootEnd.toISOString() : null,
+    applyDeadline: project.applyDeadline ? project.applyDeadline.toISOString() : null,
     status: project.status as ProjectStatus,
     rolesFrozen: project.rolesFrozen,
     moderatedAt: project.moderatedAt ? project.moderatedAt.toISOString() : null,

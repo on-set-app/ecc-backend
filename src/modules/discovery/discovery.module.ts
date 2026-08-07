@@ -7,6 +7,7 @@ import { DiscoveryController } from './discovery.controller';
 import { DiscoveryRepository } from './discovery.repository';
 import { DiscoveryService } from './discovery.service';
 import { RoleMatchListener } from './role-match.listener';
+import { SavedRoleDeadlineCron } from './saved-role-deadline.cron';
 
 // =============================================================================
 // DiscoveryModule — talent-side role browse (Sprint 5).
@@ -18,7 +19,13 @@ import { RoleMatchListener } from './role-match.listener';
 @Module({
   imports: [PrismaModule, TalentModule],
   controllers: [DiscoveryController],
-  providers: [DiscoveryService, DiscoveryRepository, RoleMatchListener],
+  providers: [
+    DiscoveryService,
+    DiscoveryRepository,
+    RoleMatchListener,
+    // ON-SET Phase 7: hourly saved-call deadline reminder.
+    SavedRoleDeadlineCron,
+  ],
   exports: [DiscoveryService],
 })
 export class DiscoveryModule {}

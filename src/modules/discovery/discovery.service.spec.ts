@@ -16,9 +16,36 @@ import type { DiscoverableRoleRow, DiscoveryRepository } from './discovery.repos
 function makeRepo() {
   return {
     listOpen: jest.fn(),
+    // ON-SET Phase 7 — best-match candidate window + saved drafts.
+    listOpenCandidates: jest.fn(),
     findOpenById: jest.fn(),
     findApplicationStatus: jest.fn().mockResolvedValue(null),
     findApplicationStatusesForTalent: jest.fn().mockResolvedValue([]),
+    findSavedRoleIds: jest.fn().mockResolvedValue(new Set<string>()),
+    saveRole: jest.fn().mockResolvedValue(undefined),
+    unsaveRole: jest.fn().mockResolvedValue(undefined),
+    listSaved: jest.fn().mockResolvedValue([]),
+    findSavedRolesDueForReminder: jest.fn().mockResolvedValue([]),
+    markDeadlineNotified: jest.fn().mockResolvedValue(undefined),
+  };
+}
+
+/**
+ * A talent profile carrying the six attributes the role-fit scorer reads.
+ * Defaults line up with makeRow's role so the baseline is a perfect match —
+ * tests then perturb exactly one facet.
+ */
+function makeProfile(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 't1',
+    userId: 'u1',
+    categories: ['ACTOR'],
+    skills: [],
+    gender: 'MALE',
+    dialects: ['EGYPTIAN'],
+    governorate: 'Cairo',
+    dob: new Date('1996-01-01T00:00:00Z'),
+    ...overrides,
   };
 }
 
@@ -26,6 +53,10 @@ function makeTalents(profile: { id: string; userId: string } | null = null) {
   return {
     findByUserId: jest.fn().mockResolvedValue(profile),
   };
+}
+
+function makeEvents() {
+  return { emit: jest.fn() };
 }
 
 function makeRow(overrides: Partial<Role> & { id: string }, project?: Partial<Project>): DiscoverableRoleRow {
@@ -43,6 +74,7 @@ function makeRow(overrides: Partial<Role> & { id: string }, project?: Partial<Pr
     payAmountEgp: 50000,
     description: 'Description text',
     closedAt: null,
+    autoClosedAt: null,
     createdAt: new Date('2026-05-01T00:00:00Z'),
   } as unknown as Omit<Role, 'id'>;
   return {
@@ -59,6 +91,7 @@ function makeRow(overrides: Partial<Role> & { id: string }, project?: Partial<Pr
       status: 'PUBLISHED',
       shootStart: null,
       shootEnd: null,
+      applyDeadline: null,
       moderatedAt: null,
       moderatedBy: null,
       rejectionReason: null,
@@ -91,11 +124,13 @@ function makeRow(overrides: Partial<Role> & { id: string }, project?: Partial<Pr
 function makeService(talentProfile: { id: string; userId: string } | null = null) {
   const repo = makeRepo();
   const talents = makeTalents(talentProfile);
+  const events = makeEvents();
   const svc = new DiscoveryService(
     repo as unknown as DiscoveryRepository,
     talents as unknown as ConstructorParameters<typeof DiscoveryService>[1],
+    events as unknown as ConstructorParameters<typeof DiscoveryService>[2],
   );
-  return { svc, repo, talents };
+  return { svc, repo, talents, events };
 }
 
 describe('DiscoveryService.listOpenRoles', () => {
@@ -103,7 +138,7 @@ describe('DiscoveryService.listOpenRoles', () => {
     const { svc, repo } = makeService();
     repo.listOpen.mockResolvedValue([]);
 
-    const result = await svc.listOpenRoles('u1', { limit: 20 });
+    const result = await svc.listOpenRoles('u1', { limit: 20, sort: 'NEWEST' });
 
     expect(result.items).toEqual([]);
     expect(result.nextCursor).toBeNull();
@@ -113,7 +148,7 @@ describe('DiscoveryService.listOpenRoles', () => {
     const { svc, repo } = makeService();
     repo.listOpen.mockResolvedValue([makeRow({ id: 'r1' }), makeRow({ id: 'r2' })]);
 
-    const result = await svc.listOpenRoles('u1', { limit: 20 });
+    const result = await svc.listOpenRoles('u1', { limit: 20, sort: 'NEWEST' });
 
     expect(result.items).toHaveLength(2);
     expect(result.nextCursor).toBeNull();
@@ -124,7 +159,7 @@ describe('DiscoveryService.listOpenRoles', () => {
     const rows = Array.from({ length: 21 }, (_, i) => makeRow({ id: `r${i + 1}` }));
     repo.listOpen.mockResolvedValue(rows);
 
-    const result = await svc.listOpenRoles('u1', { limit: 20 });
+    const result = await svc.listOpenRoles('u1', { limit: 20, sort: 'NEWEST' });
 
     expect(result.items).toHaveLength(20);
     expect(result.nextCursor).not.toBeNull();
@@ -136,6 +171,7 @@ describe('DiscoveryService.listOpenRoles', () => {
 
     await svc.listOpenRoles('u1', {
       limit: 10,
+      sort: 'NEWEST',
       category: 'MODEL',
       gender: 'FEMALE',
       governorate: 'Alexandria',
@@ -143,13 +179,15 @@ describe('DiscoveryService.listOpenRoles', () => {
       cursor: Buffer.from('{"id":"r-prev"}', 'utf8').toString('base64url'),
     });
 
-    expect(repo.listOpen).toHaveBeenCalledWith({
-      limit: 10,
-      category: 'MODEL',
-      gender: 'FEMALE',
-      governorate: 'Alexandria',
-      cursorId: 'r-prev',
-    });
+    expect(repo.listOpen).toHaveBeenCalledWith(
+      expect.objectContaining({
+        limit: 10,
+        category: 'MODEL',
+        gender: 'FEMALE',
+        governorate: 'Alexandria',
+        cursorId: 'r-prev',
+      }),
+    );
   });
 
   it('maps role + project to DiscoverRoleView wire shape', async () => {
@@ -166,7 +204,7 @@ describe('DiscoveryService.listOpenRoles', () => {
       ),
     ]);
 
-    const result = await svc.listOpenRoles('u1', { limit: 20 });
+    const result = await svc.listOpenRoles('u1', { limit: 20, sort: 'NEWEST' });
 
     expect(result.items[0]).toEqual(
       expect.objectContaining({
@@ -194,10 +232,262 @@ describe('DiscoveryService.listOpenRoles', () => {
     const { svc, repo } = makeService();
     repo.listOpen.mockResolvedValue([]);
 
-    await svc.listOpenRoles('u1', { limit: 20 });
+    await svc.listOpenRoles('u1', { limit: 20, sort: 'NEWEST' });
 
     expect(repo.listOpen).toHaveBeenCalledWith(
       expect.objectContaining({ cursorId: undefined }),
     );
+  });
+});
+
+// =============================================================================
+// ON-SET Phase 7 — best-match ranking, filters, cursors, saved drafts.
+// =============================================================================
+
+describe('DiscoveryService — sort=MATCH', () => {
+  it('ranks a role the talent fits above one they do not', () => {
+    // Guards against the ranking being a no-op. A sort that compiles and
+    // returns rows in the order it received them looks identical to a
+    // working one from the outside.
+    const { svc, repo } = makeService(makeProfile());
+    repo.listOpenCandidates.mockResolvedValue([
+      makeRow({ id: 'poor', gender: 'FEMALE', createdAt: new Date('2026-05-02') }),
+      makeRow({ id: 'good', gender: 'MALE', createdAt: new Date('2026-05-01') }),
+    ]);
+
+    return svc.listOpenRoles('u1', { limit: 20, sort: 'MATCH' }).then((r) => {
+      expect(r.items.map((i) => i.id)).toEqual(['good', 'poor']);
+      expect(r.items[0].matchPct).toBeGreaterThan(r.items[1].matchPct!);
+    });
+  });
+
+  it('does not reorder for pay — the two roles score identically', async () => {
+    // The anti-pay-to-win rule at the service boundary. Both roles are the
+    // same fit; only the money differs. Order must fall through to the
+    // createdAt tiebreaker, not to the amount.
+    const { svc, repo } = makeService(makeProfile());
+    repo.listOpenCandidates.mockResolvedValue([
+      makeRow({
+        id: 'cheap',
+        payStatus: 'UNPAID',
+        payAmountEgp: null,
+        createdAt: new Date('2026-05-02'),
+      }),
+      makeRow({
+        id: 'rich',
+        payStatus: 'PAID',
+        payAmountEgp: 900000,
+        createdAt: new Date('2026-05-01'),
+      }),
+    ]);
+
+    const result = await svc.listOpenRoles('u1', { limit: 20, sort: 'MATCH' });
+
+    expect(result.items[0].matchPct).toBe(result.items[1].matchPct);
+    // Newer first, because the scores tied — the amount never entered it.
+    expect(result.items.map((i) => i.id)).toEqual(['cheap', 'rich']);
+  });
+
+  it('reports truncated when the candidate window fills', async () => {
+    const { svc, repo } = makeService(makeProfile());
+    // 201 rows = DISCOVER_MATCH_CANDIDATE_LIMIT + 1, the repo's "there is
+    // more" signal.
+    repo.listOpenCandidates.mockResolvedValue(
+      Array.from({ length: 201 }, (_, i) => makeRow({ id: `r${i}` })),
+    );
+
+    const result = await svc.listOpenRoles('u1', { limit: 20, sort: 'MATCH' });
+
+    expect(result.truncated).toBe(true);
+  });
+
+  it('reports truncated false when every open role fits in the window', async () => {
+    const { svc, repo } = makeService(makeProfile());
+    repo.listOpenCandidates.mockResolvedValue([makeRow({ id: 'r1' })]);
+
+    const result = await svc.listOpenRoles('u1', { limit: 20, sort: 'MATCH' });
+
+    expect(result.truncated).toBe(false);
+  });
+
+  it('falls back to newest-first for a caller with no talent profile', async () => {
+    // A producer peeking at the talent surface has nothing to be matched
+    // against. Returning roles beats returning an error or an empty feed.
+    const { svc, repo } = makeService(null);
+    repo.listOpen.mockResolvedValue([makeRow({ id: 'r1' })]);
+
+    const result = await svc.listOpenRoles('u-prod', { limit: 20, sort: 'MATCH' });
+
+    expect(repo.listOpenCandidates).not.toHaveBeenCalled();
+    expect(repo.listOpen).toHaveBeenCalled();
+    expect(result.items[0].matchPct).toBeNull();
+  });
+
+  it('advances through the window by offset without repeating a row', async () => {
+    const { svc, repo } = makeService(makeProfile());
+    const rows = Array.from({ length: 5 }, (_, i) =>
+      makeRow({ id: `r${i}`, createdAt: new Date(2026, 4, 10 - i) }),
+    );
+    repo.listOpenCandidates.mockResolvedValue(rows);
+
+    const first = await svc.listOpenRoles('u1', { limit: 2, sort: 'MATCH' });
+    expect(first.nextCursor).not.toBeNull();
+
+    const second = await svc.listOpenRoles('u1', {
+      limit: 2,
+      sort: 'MATCH',
+      cursor: first.nextCursor!,
+    });
+
+    const firstIds = first.items.map((i) => i.id);
+    const secondIds = second.items.map((i) => i.id);
+    expect(firstIds).toHaveLength(2);
+    expect(secondIds).toHaveLength(2);
+    expect(firstIds.some((id) => secondIds.includes(id))).toBe(false);
+  });
+});
+
+describe('DiscoveryService — cursor / sort mismatch', () => {
+  it('rejects a MATCH cursor replayed under sort=NEWEST', async () => {
+    // Silently reinterpreting the offset as a keyset id would skip or
+    // repeat rows at the exact moment the user flipped the sort pill.
+    const { svc } = makeService(makeProfile());
+    const matchCursor = Buffer.from(
+      JSON.stringify({ id: 'r1', sortValue: 20 }),
+      'utf8',
+    ).toString('base64url');
+
+    await expect(
+      svc.listOpenRoles('u1', { limit: 20, sort: 'NEWEST', cursor: matchCursor }),
+    ).rejects.toThrow(/sort/i);
+  });
+
+  it('rejects a NEWEST cursor replayed under sort=MATCH', async () => {
+    const { svc } = makeService(makeProfile());
+    const keysetCursor = Buffer.from('{"id":"r1"}', 'utf8').toString('base64url');
+
+    await expect(
+      svc.listOpenRoles('u1', { limit: 20, sort: 'MATCH', cursor: keysetCursor }),
+    ).rejects.toThrow(/sort/i);
+  });
+});
+
+describe('DiscoveryService — filters', () => {
+  it('forwards q / payStatus / projectType to the repository', async () => {
+    const { svc, repo } = makeService(makeProfile());
+    repo.listOpenCandidates.mockResolvedValue([]);
+
+    await svc.listOpenRoles('u1', {
+      limit: 20,
+      sort: 'MATCH',
+      q: 'cairo',
+      payStatus: 'PAID',
+      projectType: 'FILM',
+    });
+
+    expect(repo.listOpenCandidates).toHaveBeenCalledWith(
+      expect.objectContaining({ q: 'cairo', payStatus: 'PAID', projectType: 'FILM' }),
+      200,
+    );
+  });
+});
+
+describe('DiscoveryService — saved drafts', () => {
+  it('marks rows the talent has saved', async () => {
+    const { svc, repo } = makeService(makeProfile());
+    repo.listOpen.mockResolvedValue([makeRow({ id: 'r1' }), makeRow({ id: 'r2' })]);
+    repo.findSavedRoleIds.mockResolvedValue(new Set(['r2']));
+
+    const result = await svc.listOpenRoles('u1', { limit: 20, sort: 'NEWEST' });
+
+    expect(result.items.find((i) => i.id === 'r1')!.savedByMe).toBe(false);
+    expect(result.items.find((i) => i.id === 'r2')!.savedByMe).toBe(true);
+  });
+
+  it('keeps a closed role in the drafts list, marked closed', async () => {
+    // The whole point of the drafts read. A saved item that vanishes when
+    // the call closes reads as data loss; one struck through reads as
+    // information.
+    const closed = new Date('2026-06-01T00:00:00Z');
+    const { svc, repo } = makeService(makeProfile());
+    repo.listSaved.mockResolvedValue([
+      { role: makeRow({ id: 'r-closed', closedAt: closed }) },
+    ]);
+
+    const result = await svc.listSavedRoles('u1', 20, undefined);
+
+    expect(result.items).toHaveLength(1);
+    expect(result.items[0].closedAt).toBe(closed.toISOString());
+    expect(result.items[0].savedByMe).toBe(true);
+  });
+
+  it('refuses to save a role that is not open', async () => {
+    const { svc, repo } = makeService(makeProfile());
+    repo.findOpenById.mockResolvedValue(null);
+
+    await expect(svc.saveRole('u1', 'r-closed')).rejects.toThrow(/not found/i);
+    expect(repo.saveRole).not.toHaveBeenCalled();
+  });
+
+  it('unsaves without checking whether the role is still open', async () => {
+    // A role that closes while saved must still be removable, or it is
+    // trapped in the talent's drafts forever.
+    const { svc, repo } = makeService(makeProfile());
+    repo.findOpenById.mockResolvedValue(null);
+
+    await svc.unsaveRole('u1', 'r-closed');
+
+    expect(repo.unsaveRole).toHaveBeenCalledWith('t1', 'r-closed');
+    expect(repo.findOpenById).not.toHaveBeenCalled();
+  });
+});
+
+describe('DiscoveryService.sweepSavedRoleDeadlines', () => {
+  const due = [
+    {
+      id: 's1',
+      roleId: 'r1',
+      role: { title: 'Lead', project: { title: 'Cairo Nights' } },
+      talent: { userId: 'u-talent' },
+    },
+  ];
+
+  it('stamps the rows BEFORE emitting, so a mid-fan-out crash cannot re-notify', async () => {
+    const order: string[] = [];
+    const { svc, repo, events } = makeService(makeProfile());
+    repo.findSavedRolesDueForReminder.mockResolvedValue(due);
+    repo.markDeadlineNotified.mockImplementation(async () => {
+      order.push('stamp');
+    });
+    events.emit.mockImplementation(() => {
+      order.push('emit');
+      return true;
+    });
+
+    const count = await svc.sweepSavedRoleDeadlines(new Date(), 500);
+
+    expect(count).toBe(1);
+    expect(order).toEqual(['stamp', 'emit']);
+  });
+
+  it('looks exactly 24 hours ahead', async () => {
+    const now = new Date('2026-08-07T10:00:00Z');
+    const { svc, repo } = makeService(makeProfile());
+    await svc.sweepSavedRoleDeadlines(now, 500);
+
+    expect(repo.findSavedRolesDueForReminder).toHaveBeenCalledWith(
+      now,
+      new Date('2026-08-08T10:00:00Z'),
+      500,
+    );
+  });
+
+  it('emits nothing and writes nothing when nothing is due', async () => {
+    const { svc, repo, events } = makeService(makeProfile());
+    const count = await svc.sweepSavedRoleDeadlines(new Date(), 500);
+
+    expect(count).toBe(0);
+    expect(repo.markDeadlineNotified).not.toHaveBeenCalled();
+    expect(events.emit).not.toHaveBeenCalled();
   });
 });

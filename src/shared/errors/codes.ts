@@ -96,6 +96,10 @@ export const ErrorCodes = {
   ROLE_NOT_EDITABLE: 'ROLE_NOT_EDITABLE',
   ROLE_NOT_DELETABLE: 'ROLE_NOT_DELETABLE',
   ROLE_ALREADY_CLOSED: 'ROLE_ALREADY_CLOSED',
+
+  // Apply deadlines (ON-SET Phase 7)
+  PROJECT_DEADLINE_PASSED: 'PROJECT_DEADLINE_PASSED',
+  PROJECT_NOTHING_TO_REOPEN: 'PROJECT_NOTHING_TO_REOPEN',
 } as const;
 
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];

@@ -4,11 +4,13 @@ import {
   AddRoleInput as AddRoleInputSchema,
   CreateProjectInput as CreateProjectInputSchema,
   ListMyProjectsQuery as ListMyProjectsQuerySchema,
+  ReopenApplicationsInput as ReopenApplicationsInputSchema,
   UpdateProjectInput as UpdateProjectInputSchema,
   type AddRoleInput,
   type CreateProjectInput,
   type ListMyProjectsQuery,
   type ProjectView,
+  type ReopenApplicationsInput,
   type RoleView,
   type UpdateProjectInput,
 } from '@shared';
@@ -92,5 +94,23 @@ export class ProjectController {
     @Param('id') id: string,
   ): Promise<ProjectView> {
     return this.projects.submit(user.userId, id);
+  }
+
+  /**
+   * ON-SET Phase 7 — bring back the roles the apply-deadline sweep closed,
+   * against a new future deadline.
+   *
+   * Its own route rather than a PATCH because PATCH is gated to
+   * DRAFT/REJECTED, and extending a deadline is by definition something you
+   * do to a live casting call.
+   */
+  @Post(':id/reopen-applications')
+  async reopenApplications(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(ReopenApplicationsInputSchema))
+    body: ReopenApplicationsInput,
+  ): Promise<ProjectView> {
+    return this.projects.reopenApplications(user.userId, id, body);
   }
 }
