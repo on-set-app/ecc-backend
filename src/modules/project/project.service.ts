@@ -441,9 +441,10 @@ export class ProjectService {
     return (
       rows[0] ?? {
         projectId,
-        applied: 0,
+        submitted: 0,
         shortlisted: 0,
         booked: 0,
+        rejected: 0,
         newCount: 0,
         roles: [],
       }

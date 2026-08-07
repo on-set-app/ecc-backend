@@ -1462,11 +1462,23 @@ describe('ProjectService.close', () => {
 describe('ProjectService.statsForProject', () => {
   const stats = {
     projectId: 'pr1',
-    applied: 4,
+    submitted: 4,
     shortlisted: 2,
     booked: 1,
+    rejected: 5,
     newCount: 3,
-    roles: [{ roleId: 'r1', title: 'بطل أول', applied: 6, newCount: 3, withTape: 2 }],
+    roles: [
+      {
+        roleId: 'r1',
+        title: 'بطل أول',
+        submitted: 4,
+        shortlisted: 2,
+        booked: 1,
+        rejected: 5,
+        newCount: 3,
+        withTape: 2,
+      },
+    ],
   };
 
   it('returns the aggregate for a project the caller owns', async () => {
@@ -1493,9 +1505,10 @@ describe('ProjectService.statsForProject', () => {
 
     await expect(svc.statsForProject('u1', 'pr1')).resolves.toEqual({
       projectId: 'pr1',
-      applied: 0,
+      submitted: 0,
       shortlisted: 0,
       booked: 0,
+      rejected: 0,
       newCount: 0,
       roles: [],
     });

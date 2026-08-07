@@ -310,11 +310,26 @@ export type ProjectView = z.infer<typeof ProjectView>;
 // this consolidation exists to prevent.
 // =============================================================================
 
-export const RoleStats = z.object({
+/**
+ * The applicant funnel, partitioned. Every live or dead application sits in
+ * exactly one of these, so they sum to the total ever received and can be
+ * added across roles without double-counting.
+ *
+ * The four map one-to-one onto the producer's applicant folders:
+ * to_review / shortlist / booked / no.
+ */
+export const FunnelCounts = z.object({
+  submitted: z.number().int(),
+  shortlisted: z.number().int(),
+  booked: z.number().int(),
+  /** The "No" folder — producer-rejected plus talent-withdrawn. */
+  rejected: z.number().int(),
+});
+export type FunnelCounts = z.infer<typeof FunnelCounts>;
+
+export const RoleStats = FunnelCounts.extend({
   roleId: z.string(),
   title: z.string(),
-  /** Live applications on this role — SUBMITTED plus SHORTLISTED. */
-  applied: z.number().int(),
   /**
    * Live applications the producer has never acknowledged.
    *
@@ -328,14 +343,8 @@ export const RoleStats = z.object({
 });
 export type RoleStats = z.infer<typeof RoleStats>;
 
-export const ProjectStats = z.object({
+export const ProjectStats = FunnelCounts.extend({
   projectId: z.string(),
-  // Project-level tiles. `applied` counts SUBMITTED only — once an
-  // application is shortlisted it is counted under `shortlisted`, so the
-  // three tiles partition the funnel instead of double-counting it.
-  applied: z.number().int(),
-  shortlisted: z.number().int(),
-  booked: z.number().int(),
   /** Sum of every role's newCount — what the project card badges. */
   newCount: z.number().int(),
   // Roles carrying no applications are still listed, with zeroes. An absent

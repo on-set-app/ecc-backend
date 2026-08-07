@@ -584,3 +584,54 @@ describe('ApplicationService.listForProducer — role filter', () => {
     expect(repo.listForProducer).not.toHaveBeenCalled();
   });
 });
+
+// =============================================================================
+// ON-SET Phase 9 — unshortlist. Shortlist used to be a one-way door, so the
+// only correction for a mis-tapped row was Reject.
+// =============================================================================
+describe('ApplicationService.unshortlist', () => {
+  it('moves a SHORTLISTED application back to SUBMITTED', async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(makeEmbed({ status: 'SHORTLISTED' }));
+    repo.update.mockResolvedValue(makeEmbed({ status: 'SUBMITTED' }));
+
+    const view = await svc.unshortlist('u-prod', 'a1');
+
+    expect(view.status).toBe('SUBMITTED');
+    expect(repo.update).toHaveBeenCalledWith('a1', { status: 'SUBMITTED' });
+  });
+
+  it('emits nothing — a retraction notification is worse than silence', async () => {
+    // The talent has already been told they were shortlisted. Telling them
+    // it has been taken back is the cruelty this endpoint exists to avoid;
+    // a producer who genuinely changed their mind rejects, which does notify.
+    const { svc, repo, events } = makeService();
+    repo.findById.mockResolvedValue(makeEmbed({ status: 'SHORTLISTED' }));
+    repo.update.mockResolvedValue(makeEmbed({ status: 'SUBMITTED' }));
+
+    await svc.unshortlist('u-prod', 'a1');
+
+    expect(events.emit).not.toHaveBeenCalled();
+  });
+
+  it.each(['SUBMITTED', 'BOOKED', 'REJECTED', 'WITHDRAWN'] as const)(
+    'refuses on a %s application',
+    async (status) => {
+      const { svc, repo } = makeService();
+      repo.findById.mockResolvedValue(makeEmbed({ status }));
+
+      await expect(svc.unshortlist('u-prod', 'a1')).rejects.toBeInstanceOf(
+        ApplicationNotAllowedError,
+      );
+      expect(repo.update).not.toHaveBeenCalled();
+    },
+  );
+
+  it('404s for a producer who does not own the project', async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(makeEmbed({ status: 'SHORTLISTED' }, 'PUBLISHED', 'p-other'));
+
+    await expect(svc.unshortlist('u-prod', 'a1')).rejects.toBeInstanceOf(NotFoundError);
+    expect(repo.update).not.toHaveBeenCalled();
+  });
+});

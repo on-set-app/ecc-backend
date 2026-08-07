@@ -363,27 +363,38 @@ export class ProjectRepository {
       if (!project) {
         project = {
           projectId: role.projectId,
-          applied: 0,
+          submitted: 0,
           shortlisted: 0,
           booked: 0,
+          rejected: 0,
           newCount: 0,
           roles: [],
         };
         byProject.set(role.projectId, project);
       }
+      // Partitioned, not overlapping: each application is counted once, under
+      // exactly the folder it sits in. That is what lets a project's totals be
+      // the sum of its roles' without double-counting.
       const submitted = at(role.id, ApplicationStatuses.SUBMITTED);
       const shortlisted = at(role.id, ApplicationStatuses.SHORTLISTED);
+      const booked = at(role.id, ApplicationStatuses.BOOKED);
+      // The "No" folder is one bucket on screen, so it is one number here.
+      const rejected =
+        at(role.id, ApplicationStatuses.REJECTED) + at(role.id, ApplicationStatuses.WITHDRAWN);
       const newCount = unseenCount.get(role.id) ?? 0;
-      project.applied += submitted;
+
+      project.submitted += submitted;
       project.shortlisted += shortlisted;
-      project.booked += at(role.id, ApplicationStatuses.BOOKED);
+      project.booked += booked;
+      project.rejected += rejected;
       project.newCount += newCount;
       project.roles.push({
         roleId: role.id,
         title: role.title,
-        // The role row shows live applications; the project tiles partition
-        // the funnel. Both are true, and they are different questions.
-        applied: submitted + shortlisted,
+        submitted,
+        shortlisted,
+        booked,
+        rejected,
         newCount,
         withTape: tapeCount.get(role.id) ?? 0,
       });

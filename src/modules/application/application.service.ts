@@ -294,6 +294,37 @@ export class ApplicationService {
     return toApplicationView(updated, 'producer');
   }
 
+  /**
+   * ON-SET Phase 9 — producer takes an applicant back off the shortlist:
+   * SHORTLISTED → SUBMITTED.
+   *
+   * There was no way back before this. Shortlist was a one-way door, so the
+   * only correction available for a mis-tapped row was Reject — which
+   * notifies the talent that they are out of a job they were never
+   * considered for.
+   *
+   * This emits NOTHING, and that is the design. Un-shortlisting is a
+   * correction tool: the producer tapped the wrong row, and the kindest fix
+   * for a talent who has already been told they are shortlisted is silence,
+   * not a second notification retracting the first. A producer who has
+   * genuinely changed their mind should reject, which does notify, and says
+   * so honestly.
+   *
+   * The thread that shortlisting opened is left alone. A conversation both
+   * sides have had is not the producer's to delete, and messages already
+   * sent do not become un-sent because the folder changed.
+   */
+  async unshortlist(userId: string, applicationId: string): Promise<ApplicationView> {
+    const app = await this.expectProducerOwnership(userId, applicationId);
+    if (app.status !== 'SHORTLISTED') {
+      throw new ApplicationNotAllowedError(
+        `Can only unshortlist SHORTLISTED applications (current: ${app.status.toLowerCase()})`,
+      );
+    }
+    const updated = await this.repo.update(app.id, { status: 'SUBMITTED' });
+    return toApplicationView(updated, 'producer');
+  }
+
   // ===========================================================================
   // Helpers
   // ===========================================================================
