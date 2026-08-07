@@ -53,7 +53,7 @@ export const NotificationView = z.object({
   // canonical list (applications or bookings) for the subject type.
   actionRoute: z.string().nullable(),
   // ISO timestamp; null means the notification hasn't been read yet.
-  // Mobile renders unread rows with the gold accent + dot.
+  // Mobile renders unread rows with the brand accent + dot.
   readAt: z.string().datetime().nullable(),
   createdAt: z.string().datetime(),
 });
