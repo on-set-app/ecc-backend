@@ -77,8 +77,6 @@ function makeTapeRow(
     tapeLimitSec: null,
     videoKey: null,
     thumbKey: null,
-    videoUrl: null,
-    thumbUrl: null,
     durationMs: null,
     declineReason: null,
     createdAt: new Date('2026-01-01T10:00:00Z'),
@@ -255,12 +253,11 @@ describe('TapeService.submit', () => {
       'tr1',
       expect.objectContaining({
         status: 'SUBMITTED',
+        // Phase 5: keys, never URLs. A stored durable URL would be a
+        // permanent unauthenticated copy of someone's audition — the
+        // columns that could hold one no longer exist.
         videoKey: 'talent/t1/tape/01ABC.mp4',
         thumbKey: 'talent/t1/thumb/01DEF.jpg',
-        // Phase 5: a stored durable URL is a permanent unauthenticated
-        // copy of someone's audition. Submitting must actively clear it.
-        videoUrl: null,
-        thumbUrl: null,
         durationMs: 45_000,
         submittedAt: expect.any(Date),
       }),
@@ -551,18 +548,19 @@ describe('TapeService — Phase 5 streaming privacy', () => {
     ).rejects.toBeInstanceOf(NotFoundError);
   });
 
-  it('falls back to the legacy durable url only when no key exists', async () => {
+  it('serves nothing when there is no key — there is no durable-url fallback', async () => {
     const { service, repo, r2 } = makeService();
     repo.listByApplication.mockResolvedValueOnce([
       makeTapeRow({
         status: 'SUBMITTED',
         submittedAt: new Date('2026-02-01T10:00:00Z'),
         videoKey: null,
-        videoUrl: 'https://cdn.test/talent/t1/tape/legacy.mp4',
+        thumbKey: null,
       }),
     ]);
     const [view] = await service.listForApplication('u-prod', 'app1');
-    expect(view.videoUrl).toBe('https://cdn.test/talent/t1/tape/legacy.mp4');
+    expect(view.videoUrl).toBeNull();
+    expect(view.thumbUrl).toBeNull();
     expect(r2.createPresignedGet).not.toHaveBeenCalled();
   });
 

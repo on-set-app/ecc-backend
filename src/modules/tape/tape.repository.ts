@@ -223,8 +223,6 @@ export class TapeRequestRepository {
         expiredAt: now,
         videoKey: null,
         thumbKey: null,
-        videoUrl: null,
-        thumbUrl: null,
       },
     });
   }

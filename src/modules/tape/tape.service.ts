@@ -97,45 +97,28 @@ export class TapeService {
   // than inherit streaming access by forgetting a parameter.
   // ---------------------------------------------------------------------
   private async resolveStreamUrls(
-    request: Pick<
-      TapeRequestWithEmbeds,
-      'videoKey' | 'thumbKey' | 'videoUrl' | 'thumbUrl' | 'id'
-    >,
+    request: Pick<TapeRequestWithEmbeds, 'videoKey' | 'thumbKey'>,
     canStream: boolean,
   ): Promise<TapeStreamUrls> {
     if (!canStream) return NO_TAPE_STREAM;
     const [videoUrl, thumbUrl] = await Promise.all([
-      this.signOrFallback(request.videoKey, request.videoUrl, request.id),
-      this.signOrFallback(request.thumbKey, request.thumbUrl, request.id),
+      this.sign(request.videoKey),
+      this.sign(request.thumbKey),
     ]);
     return { videoUrl, thumbUrl };
   }
 
   /**
-   * Sign the key when we have one. Rows whose key the Phase 5 backfill
-   * could not parse still carry a legacy Sprint 11 durable public URL —
-   * serving it beats serving nothing, but it is logged so the tail is
-   * visible and the fallback can eventually be deleted.
+   * A key becomes a URL only here, only for an entitled reader, and only
+   * for TAPE_STREAM_TTL_SECONDS. No key means no tape — either it was never
+   * submitted or the retention sweep took the bytes.
    */
-  private async signOrFallback(
-    key: string | null,
-    legacyUrl: string | null,
-    requestId: string,
-  ): Promise<string | null> {
-    if (key) {
-      return this.r2.createPresignedGet({
-        key,
-        ttlSeconds: TAPE_STREAM_TTL_SECONDS,
-      });
-    }
-    if (legacyUrl) {
-      this.logger.warn(
-        `Tape ${requestId} has no object key; serving legacy durable URL. ` +
-          `This row predates the Phase 5 key backfill.`,
-      );
-      return legacyUrl;
-    }
-    return null;
+  private async sign(key: string | null): Promise<string | null> {
+    if (!key) return null;
+    return this.r2.createPresignedGet({
+      key,
+      ttlSeconds: TAPE_STREAM_TTL_SECONDS,
+    });
   }
 
   /** Batch-resolve a page. Signing is a local HMAC, so this is cheap. */
@@ -285,8 +268,6 @@ export class TapeService {
       // audition, which is exactly what Phase 5 removed.
       videoKey: input.tapeKey,
       thumbKey: input.thumbKey ?? null,
-      videoUrl: null,
-      thumbUrl: null,
       durationMs: input.durationMs ?? null,
       slateSnapshot: slateTalent
         ? buildSlateSnapshot(slateTalent, creditsCount, now)

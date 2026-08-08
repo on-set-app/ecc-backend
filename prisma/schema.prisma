@@ -1278,11 +1278,6 @@ model TapeRequest {
   // audition, which is exactly what Phase 5 removed.
   videoKey      String?
   thumbKey      String?
-  // Legacy Sprint 11 durable public URLs. Read-only fallback for rows the
-  // key backfill could not parse; new writes leave these NULL. Remove once
-  // the fallback counter stays at zero.
-  videoUrl      String?
-  thumbUrl      String?
   durationMs    Int?
   declineReason String?
   createdAt     DateTime          @default(now())
