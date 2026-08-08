@@ -5,8 +5,8 @@
  * Two cohorts:
  *   1. Bulk fixtures — 10 producers + 50 talents, distinct deterministic
  *      phone numbers, used for list/scroll/empty-state shape testing.
- *   2. E2E test accounts — named producers, talents, and pre-built sample
- *      projects in every ProjectStatus the UI needs to render.
+ *   2. E2E test accounts — named producers, talents, one admin, and
+ *      pre-built sample projects in every ProjectStatus the UI renders.
  *      Phones documented in the constants below; OTP is `000000` in dev
  *      (set OTP_DEV_FIXED_CODE=000000 in .env).
  */
@@ -24,6 +24,7 @@ export const E2E_ACCOUNTS = {
   PRODUCER_UNVERIFIED: '+201000000002',
   TALENT_PRIMARY: '+201000000010',
   TALENT_SECONDARY: '+201000000011',
+  ADMIN: '+201000000099',
 } as const;
 
 const DEV_TALENT_COUNT = 50;
@@ -103,6 +104,7 @@ export async function seedDevFixtures(prisma: PrismaClient): Promise<void> {
   await seedVerifiedProducer(prisma);
   await seedUnverifiedProducer(prisma);
   await seedTalents(prisma);
+  await seedAdmin(prisma);
 }
 
 // =============================================================================
@@ -225,6 +227,39 @@ async function seedTalents(prisma: PrismaClient): Promise<void> {
           completeness: 88,
         },
       },
+    },
+  });
+}
+
+/**
+ * The moderator. Nothing in the product can create this account — signup
+ * only ever mints TALENT or PRODUCER (`SelectableRole` excludes ADMIN), so
+ * without a seed there is no way to reach /v1/admin/* at all, and three
+ * queues sit permanently unattended: project approval (which is also what
+ * moderates project cover images), identity verification, and reports.
+ *
+ * Dev-only by two independent guards, which is what makes a fixed-OTP
+ * moderator account safe: this whole module throws if NODE_ENV is
+ * 'production', and the OTP dev code is forced to `undefined` there as
+ * well (config: `devFixedCode`), so even a leaked seed could not sign in.
+ *
+ * `roleConfirmedAt` is set here rather than left to the funnel: setRole
+ * refuses ADMIN outright, so an unconfirmed admin could never confirm
+ * itself and would be stuck at the role picker forever.
+ *
+ * No talentProfile or producerProfile — an admin is neither, and the
+ * schema already expects `accountType` to be NULL for this role.
+ */
+async function seedAdmin(prisma: PrismaClient): Promise<void> {
+  await prisma.user.upsert({
+    where: { phone: E2E_ACCOUNTS.ADMIN },
+    update: {},
+    create: {
+      phone: E2E_ACCOUNTS.ADMIN,
+      role: 'ADMIN',
+      locale: 'ar',
+      fullName: 'مشرف الاختبار',
+      roleConfirmedAt: new Date(),
     },
   });
 }
