@@ -542,6 +542,12 @@ model ProducerProfile {
   city                   String
   governorate            String
   website                String?
+  // ON-SET Phase 9 — the company mark and the year it started. Both
+  // nullable: "did not say" is a real answer and must not read as zero.
+  // logoUrl is written only from a key minted by the producer's own presign
+  // (see ProducerService.createLogoUploadUrl) — never from a client URL.
+  logoUrl                String?
+  foundedYear            Int?
   verified               Boolean   @default(false)
   firstProjectApprovedAt DateTime?
   canSearchTalent        Boolean   @default(false)

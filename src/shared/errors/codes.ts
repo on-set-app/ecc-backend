@@ -112,6 +112,9 @@ export const ErrorCodes = {
   // project's own prefix is refused — the client hands back a key it was
   // given, never a URL, and never one minted for something else.
   PROJECT_COVER_KEY_INVALID: 'PROJECT_COVER_KEY_INVALID',
+
+  // Company logo (ON-SET Phase 9) — same key discipline as the cover.
+  PRODUCER_LOGO_KEY_INVALID: 'PRODUCER_LOGO_KEY_INVALID',
 } as const;
 
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];

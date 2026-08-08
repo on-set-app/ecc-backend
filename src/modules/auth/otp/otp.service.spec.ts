@@ -92,6 +92,7 @@ function makeConfig(overrides: Partial<AppConfig['otp']> = {}): AppConfigService
       devFixedCode: undefined,
       ...overrides,
     },
+    plans: { producerProMonthlyEgp: null },
     rateLimits: { searchPerHour: 120 },
   };
   return AppConfigService.fromValues(cfg);

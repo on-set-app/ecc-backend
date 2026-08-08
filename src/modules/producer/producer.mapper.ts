@@ -52,6 +52,8 @@ export function toProducerPublicView(
     governorate: p.governorate,
     website: p.website ?? null,
     verified: p.verified,
+    logoUrl: p.logoUrl ?? null,
+    foundedYear: p.foundedYear ?? null,
     // Null until the first rating so clients hide stars, not show 0.0.
     ratingAvg: p.ratingCount > 0 ? p.ratingAvg : null,
     ratingCount: p.ratingCount,

@@ -43,11 +43,14 @@ export class ProducerRepository {
         orderBy: { reviewedAt: 'desc' },
         select: { referenceNumber: true, reviewedAt: true },
       }),
-      // PUBLISHED only. Drafts and rejected submissions are not evidence of
-      // anything a talent should weigh, and counting them would let a
-      // producer inflate the number by creating drafts nobody can see.
+      // PUBLISHED and CLOSED. Drafts and rejected submissions are not
+      // evidence of anything a talent should weigh, and counting them would
+      // let a producer inflate the number with drafts nobody can see — but
+      // CLOSED is a project that ran and wrapped. Counting only PUBLISHED
+      // meant a producer's track record SHRANK the moment they finished a
+      // job, which is the incentive pointing exactly the wrong way.
       this.prisma.project.count({
-        where: { producerId: profile.id, status: 'PUBLISHED' },
+        where: { producerId: profile.id, status: { in: ['PUBLISHED', 'CLOSED'] } },
       }),
     ]);
 
@@ -55,6 +58,44 @@ export class ProducerRepository {
       referenceNumber: verification?.referenceNumber ?? null,
       verifiedAt: verification?.reviewedAt ?? null,
       projectsCount,
+    };
+  }
+
+  /**
+   * ON-SET Phase 9 — lifetime numbers for the producer's own account screen.
+   *
+   * Four bounded aggregates, no row ever loaded. Everything counted is work
+   * that happened: a project once published, a booking once completed.
+   * Nothing here can be moved by drafting, spending, or intending.
+   */
+  async lifetimeStats(producerId: string): Promise<{
+    projectsPublished: number;
+    rolesCast: number;
+    talentBooked: number;
+    applicationsReceived: number;
+  }> {
+    const [projectsPublished, rolesCast, distinctTalent, applicationsReceived] =
+      await Promise.all([
+        this.prisma.project.count({
+          where: { producerId, status: { in: ['PUBLISHED', 'CLOSED'] } },
+        }),
+        this.prisma.booking.count({ where: { producerId, status: 'COMPLETED' } }),
+        // groupBy rather than a distinct count so the same talent booked on
+        // three projects counts once — "talent booked" is people, not jobs.
+        this.prisma.booking.groupBy({
+          by: ['talentId'],
+          where: { producerId, status: 'COMPLETED' },
+        }),
+        this.prisma.application.count({
+          where: { role: { project: { producerId } } },
+        }),
+      ]);
+
+    return {
+      projectsPublished,
+      rolesCast,
+      talentBooked: distinctTalent.length,
+      applicationsReceived,
     };
   }
 }

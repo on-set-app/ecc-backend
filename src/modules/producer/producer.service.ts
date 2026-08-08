@@ -1,18 +1,38 @@
 import { Injectable } from '@nestjs/common';
 import type { ProducerProfile } from '@prisma/client';
 
-import type {
-  CreateProducerProfileInput,
-  ProducerPublicProfile,
-  ProducerPublicView,
-  UpdateProducerProfileInput,
+import {
+  PRODUCER_LOGO_KEY_SEGMENT,
+  PRODUCER_PLAN_FEATURE_KEYS,
+  type CreateProducerLogoUrlInput,
+  type CreateProducerProfileInput,
+  type ProducerLifetimeStats,
+  type ProducerLogoUrlView,
+  type ProducerPlanView,
+  type ProducerOwnView,
+  type ProducerPublicProfile,
+  type ProducerPublicView,
+  type UpdateProducerProfileInput,
 } from '@shared';
+import { ulid } from 'ulid';
 
 import { NotFoundError } from '../../common/errors/app-error';
-import { ProducerProfileExistsError } from '../../common/errors/domain-errors';
+import {
+  ProducerLogoKeyInvalidError,
+  ProducerProfileExistsError,
+} from '../../common/errors/domain-errors';
+import { AppConfigService } from '../../config/config.service';
+import { R2Service } from '../../infra/media/r2.service';
 
 import { toProducerPublicView } from './producer.mapper';
 import { ProducerRepository } from './producer.repository';
+
+/** Mirrors MEDIA_ALLOWED_IMAGE_TYPES, which the logo input already enums. */
+const LOGO_EXTENSIONS: Record<CreateProducerLogoUrlInput['contentType'], string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+};
 
 // Base shape for the public profile screen — bare view enriched with the
 // fields that aren't on ProducerPublicView (city, memberSince). The
@@ -24,7 +44,11 @@ export type ProducerPublicProfileBase = Omit<
 
 @Injectable()
 export class ProducerService {
-  constructor(private readonly repo: ProducerRepository) {}
+  constructor(
+    private readonly repo: ProducerRepository,
+    private readonly r2: R2Service,
+    private readonly config: AppConfigService,
+  ) {}
 
   async createForUser(
     userId: string,
@@ -41,6 +65,7 @@ export class ProducerService {
       city: input.city,
       governorate: input.governorate,
       website: input.website,
+      foundedYear: input.foundedYear ?? null,
     });
   }
 
@@ -56,7 +81,70 @@ export class ProducerService {
       ...(input.city !== undefined && { city: input.city }),
       ...(input.governorate !== undefined && { governorate: input.governorate }),
       ...(input.website !== undefined && { website: input.website }),
+      ...(input.foundedYear !== undefined && { foundedYear: input.foundedYear }),
+      ...(input.logoKey !== undefined && {
+        logoUrl:
+          input.logoKey === null ? null : this.logoUrlFromKey(current.id, input.logoKey),
+      }),
     });
+  }
+
+  /**
+   * Mint a one-shot upload URL for this producer's logo.
+   *
+   * Its own prefix and its own ownership check rather than a widening of the
+   * talent media presign — see the note on ProjectService.createCoverUploadUrl
+   * for why two actor classes never share one presign route.
+   */
+  async createLogoUploadUrl(
+    userId: string,
+    input: CreateProducerLogoUrlInput,
+  ): Promise<ProducerLogoUrlView> {
+    const profile = await this.getOwn(userId);
+    const ext = LOGO_EXTENSIONS[input.contentType];
+    const key = `producer/${profile.id}/${PRODUCER_LOGO_KEY_SEGMENT}/${ulid()}.${ext}`;
+    const presigned = await this.r2.createPresignedPut({
+      key,
+      contentType: input.contentType,
+      contentLength: input.sizeBytes,
+    });
+    // publicUrl deliberately dropped — see ProducerLogoUrlView.
+    return {
+      key: presigned.key,
+      uploadUrl: presigned.uploadUrl,
+      headers: presigned.headers,
+      expiresAt: presigned.expiresAt.toISOString(),
+    };
+  }
+
+  private logoUrlFromKey(producerId: string, key: string): string {
+    const prefix = `producer/${producerId}/${PRODUCER_LOGO_KEY_SEGMENT}/`;
+    const rest = key.startsWith(prefix) ? key.slice(prefix.length) : null;
+    if (rest === null || rest.length === 0 || rest.includes('/')) {
+      throw new ProducerLogoKeyInvalidError('Logo key does not belong to this producer');
+    }
+    return this.r2.publicUrlFor(key);
+  }
+
+  /** Lifetime numbers for the producer's own account screen. */
+  async lifetimeStats(userId: string): Promise<ProducerLifetimeStats> {
+    const profile = await this.getOwn(userId);
+    return this.repo.lifetimeStats(profile.id);
+  }
+
+  /**
+   * The plan preview. Nothing here starts a payment.
+   *
+   * The price is null unless the deployment configures one — a figure
+   * rendered as settled when it is not is how a number nobody approved ends
+   * up quoted back at you.
+   */
+  planPreview(): ProducerPlanView {
+    return {
+      id: 'PRO',
+      priceEgpPerMonth: this.config.plans.producerProMonthlyEgp,
+      featureKeys: [...PRODUCER_PLAN_FEATURE_KEYS],
+    };
   }
 
   async getOwn(userId: string): Promise<ProducerProfile> {
@@ -75,10 +163,14 @@ export class ProducerService {
    * route you asked. A producer checking how their trust card looks would
    * have been shown a worse profile than everyone else sees.
    */
-  async getOwnPublicView(userId: string): Promise<ProducerPublicView> {
+  async getOwnPublicView(userId: string): Promise<ProducerOwnView> {
     const profile = await this.getOwn(userId);
     const trust = await this.repo.findTrustFacts(profile);
-    return toProducerPublicView(profile, trust);
+    return {
+      ...toProducerPublicView(profile, trust),
+      city: profile.city,
+      memberSince: profile.createdAt.toISOString(),
+    };
   }
 
   async getPublicView(id: string): Promise<ProducerPublicView> {

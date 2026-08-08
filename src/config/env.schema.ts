@@ -44,6 +44,11 @@ export const EnvSchema = z.object({
     .preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^\d{6}$/).optional()),
 
   RATE_LIMIT_SEARCH_PER_HOUR: z.coerce.number().int().positive().default(120),
+  // ON-SET Phase 9 — the producer plan preview's monthly price. UNSET by
+  // design: the figure has not been confirmed, and the preview screen says
+  // pricing is not final rather than rendering a placeholder as though it
+  // were settled. Set this once the number is agreed.
+  PRODUCER_PLAN_PRICE_EGP: z.coerce.number().int().positive().optional(),
 
   CORS_ALLOWED_ORIGINS: z
     .string()
@@ -94,6 +99,10 @@ export interface AppConfig {
     readonly hmacSecret: string;
     readonly devFixedCode: string | undefined;
   };
+  readonly plans: {
+    /** Null until PRODUCER_PLAN_PRICE_EGP is configured. */
+    readonly producerProMonthlyEgp: number | null;
+  };
   readonly rateLimits: {
     readonly searchPerHour: number;
   };
@@ -131,6 +140,9 @@ export function buildAppConfig(env: Env): AppConfig {
       maxPerHour: env.OTP_MAX_PER_HOUR,
       hmacSecret: env.OTP_HMAC_SECRET,
       devFixedCode: env.NODE_ENV === 'production' ? undefined : env.OTP_DEV_FIXED_CODE,
+    },
+    plans: {
+      producerProMonthlyEgp: env.PRODUCER_PLAN_PRICE_EGP ?? null,
     },
     rateLimits: {
       searchPerHour: env.RATE_LIMIT_SEARCH_PER_HOUR,

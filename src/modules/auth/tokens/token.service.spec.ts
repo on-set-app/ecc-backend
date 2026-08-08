@@ -120,6 +120,7 @@ function makeConfig(): AppConfigService {
       publicBaseUrl: 'https://cdn.test',
     },
     otp: { ttlSeconds: 300, maxPerHour: 5, hmacSecret: 'o'.repeat(32), devFixedCode: undefined },
+    plans: { producerProMonthlyEgp: null },
     rateLimits: { searchPerHour: 120 },
   };
   return AppConfigService.fromValues(cfg);

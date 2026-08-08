@@ -58,6 +58,10 @@ export class AppConfigService {
     return this.config.otp;
   }
 
+  get plans(): AppConfig['plans'] {
+    return this.config.plans;
+  }
+
   get rateLimits(): AppConfig['rateLimits'] {
     return this.config.rateLimits;
   }

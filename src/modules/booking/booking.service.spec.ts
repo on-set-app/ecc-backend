@@ -211,6 +211,8 @@ function makeProducer(overrides: Partial<ProducerProfile> = {}): ProducerProfile
     city: 'Cairo',
     governorate: 'Cairo',
     website: null,
+    logoUrl: null,
+    foundedYear: null,
     verified: true,
     firstProjectApprovedAt: new Date(),
     canSearchTalent: true,

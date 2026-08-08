@@ -297,6 +297,12 @@ export class ProjectCoverKeyInvalidError extends AppError {
   readonly status = 400;
 }
 
+/** A logo key that does not sit under `producer/{producerId}/logo/`. */
+export class ProducerLogoKeyInvalidError extends AppError {
+  readonly code = ErrorCodes.PRODUCER_LOGO_KEY_INVALID;
+  readonly status = 400;
+}
+
 // =============================================================================
 // Application errors (Sprint 4)
 // =============================================================================
