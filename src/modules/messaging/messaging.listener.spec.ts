@@ -1,4 +1,8 @@
-import type { ApplicationStatusChangedPayload, BookingEventPayload } from '@shared';
+import type {
+  ApplicationStatusChangedPayload,
+  BookingEventPayload,
+  TapeRequestEventPayload,
+} from '@shared';
 
 import type { PrismaService } from '../../infra/prisma/prisma.service';
 
@@ -286,5 +290,84 @@ describe('MessagingListener error discipline', () => {
     await expect(
       listener.onBookingCancelled(bookingPayload),
     ).resolves.toBeUndefined();
+  });
+});
+
+// =============================================================================
+// Self-tape narration (ON-SET Phase 9)
+// =============================================================================
+function tapePayload(
+  overrides: Partial<TapeRequestEventPayload> = {},
+): TapeRequestEventPayload {
+  return {
+    tapeRequestId: 'tape-1',
+    applicationId: 'application-1',
+    roleId: 'role-1',
+    talentId: 'talent-1',
+    producerId: 'producer-1',
+    recipientUserId: 'user-1',
+    roleTitle: 'Lead',
+    projectTitle: 'Film',
+    producerCompanyName: 'Acme',
+    talentDisplayName: 'Nour',
+    ...overrides,
+  };
+}
+
+describe('MessagingListener — self-tape narration', () => {
+  it('narrates a tape request into the thread', async () => {
+    const { listener, messaging } = makeListener();
+
+    await listener.onTapeRequestCreated(tapePayload());
+
+    expect(messaging.appendSystemMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        threadId: 'thread-1',
+        toId: 'user-1',
+        systemEventType: 'tape_request.created',
+        body: 'Acme asked for a self-tape for Lead.',
+      }),
+    );
+  });
+
+  it('never touches the conversation status', async () => {
+    // The redaction gate belongs to bookings. A tape request is an ask,
+    // not a commitment, and must not unlock contact details.
+    const { listener, messaging } = makeListener();
+
+    await listener.onTapeRequestSubmitted(tapePayload());
+    await listener.onTapeRequestDeclined(tapePayload({ reason: 'Away that week' }));
+    await listener.onTapeRequestCancelled(tapePayload());
+
+    expect(messaging.setConversationStatus).not.toHaveBeenCalled();
+    expect(messaging.closeThreadForApplication).not.toHaveBeenCalled();
+  });
+
+  it('carries a decline reason when there is one', async () => {
+    const { listener, messaging } = makeListener();
+
+    await listener.onTapeRequestDeclined(tapePayload({ reason: 'Away that week' }));
+
+    expect(messaging.appendSystemMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        body: 'Nour turned down the self-tape request. Reason: Away that week',
+      }),
+    );
+  });
+
+  it('stays quiet when there is no thread — a tape can precede shortlisting', async () => {
+    const { listener, prisma, messaging } = makeListener();
+    prisma.thread.findUnique.mockResolvedValue(null);
+
+    await listener.onTapeRequestCreated(tapePayload());
+
+    expect(messaging.appendSystemMessage).not.toHaveBeenCalled();
+  });
+
+  it('swallows a narration failure rather than breaking the tape transition', async () => {
+    const { listener, messaging } = makeListener();
+    messaging.appendSystemMessage.mockRejectedValueOnce(new Error('db down'));
+
+    await expect(listener.onTapeRequestCreated(tapePayload())).resolves.toBeUndefined();
   });
 });

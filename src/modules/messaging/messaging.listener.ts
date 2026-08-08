@@ -6,6 +6,7 @@ import {
   Events,
   type ApplicationStatusChangedPayload,
   type BookingEventPayload,
+  type TapeRequestEventPayload,
 } from '@shared';
 
 import { PrismaService } from '../../infra/prisma/prisma.service';
@@ -142,6 +143,79 @@ export class MessagingListener {
   @OnEvent(Events.BookingCompleted)
   async onBookingCompleted(payload: BookingEventPayload): Promise<void> {
     await this.narrateBooking(Events.BookingCompleted, payload);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Self-tape request events (ON-SET Phase 9) — narration only.
+  // -----------------------------------------------------------------------------
+  // A tape request has always been a thing that happened between these two
+  // people; it just happened somewhere the conversation could not see, so a
+  // talent opening the thread found no trace of the ask they were answering.
+  //
+  // Narration ONLY: no conversation-status transition. Tape requests do not
+  // move the redaction gate — that belongs to bookings, and a tape request
+  // is not a commitment.
+  // ---------------------------------------------------------------------------
+
+  @OnEvent(Events.TapeRequestCreated)
+  async onTapeRequestCreated(payload: TapeRequestEventPayload): Promise<void> {
+    await this.narrateTapeRequest(Events.TapeRequestCreated, payload);
+  }
+
+  @OnEvent(Events.TapeRequestSubmitted)
+  async onTapeRequestSubmitted(payload: TapeRequestEventPayload): Promise<void> {
+    await this.narrateTapeRequest(Events.TapeRequestSubmitted, payload);
+  }
+
+  @OnEvent(Events.TapeRequestDeclined)
+  async onTapeRequestDeclined(payload: TapeRequestEventPayload): Promise<void> {
+    await this.narrateTapeRequest(Events.TapeRequestDeclined, payload);
+  }
+
+  @OnEvent(Events.TapeRequestCancelled)
+  async onTapeRequestCancelled(payload: TapeRequestEventPayload): Promise<void> {
+    await this.narrateTapeRequest(Events.TapeRequestCancelled, payload);
+  }
+
+  private async narrateTapeRequest(
+    eventName:
+      | typeof Events.TapeRequestCreated
+      | typeof Events.TapeRequestSubmitted
+      | typeof Events.TapeRequestDeclined
+      | typeof Events.TapeRequestCancelled,
+    payload: TapeRequestEventPayload,
+  ): Promise<void> {
+    try {
+      const thread = await this.prisma.thread.findUnique({
+        where: { applicationId: payload.applicationId },
+        select: { id: true },
+      });
+      // No thread is ordinary here, not a warning: a producer can request a
+      // tape from an applicant they have not shortlisted, and the thread is
+      // created by shortlisting.
+      if (!thread) return;
+
+      const locale = await this.lookupLocale(payload.recipientUserId);
+      const body = renderSystemMessageBody(eventName, locale, {
+        role: payload.roleTitle,
+        project: payload.projectTitle,
+        producer: payload.producerCompanyName,
+        talent: payload.talentDisplayName,
+        reason: payload.reason,
+      });
+      await this.messaging.appendSystemMessage({
+        threadId: thread.id,
+        toId: payload.recipientUserId,
+        body,
+        systemEventType: eventName,
+      });
+    } catch (err) {
+      this.logger.error(
+        `narrateTapeRequest ${eventName} failed for application ${payload.applicationId}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
   }
 
   // ---------------------------------------------------------------------------
