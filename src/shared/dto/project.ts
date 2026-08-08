@@ -73,6 +73,10 @@ export type CreateProjectCoverUrlInput = z.infer<typeof CreateProjectCoverUrlInp
 export const ProjectCoverUrlView = z.object({
   key: z.string(),
   uploadUrl: z.string().url(),
+  // The PUT must carry exactly the Content-Type the URL was signed for, or
+  // the object store rejects it. Handing the headers back means the client
+  // never has to reconstruct them and get it subtly wrong.
+  headers: z.record(z.string()),
   expiresAt: z.string().datetime(),
 });
 export type ProjectCoverUrlView = z.infer<typeof ProjectCoverUrlView>;

@@ -119,6 +119,7 @@ export class ProjectService {
     return {
       key: presigned.key,
       uploadUrl: presigned.uploadUrl,
+      headers: presigned.headers,
       expiresAt: presigned.expiresAt.toISOString(),
     };
   }
