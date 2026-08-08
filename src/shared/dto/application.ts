@@ -94,6 +94,28 @@ export const ApplicationRolePreview = z.object({
 });
 export type ApplicationRolePreview = z.infer<typeof ApplicationRolePreview>;
 
+/**
+ * How much of the role's brief this applicant lists (ON-SET Phase 9).
+ *
+ * Hits alone are unreadable — "2" means nothing without knowing whether the
+ * role asked for two skills or nine — so the totals travel with them and the
+ * row can render "2 of 5".
+ *
+ * Producer-side only. The counts derive from SELF-REPORTED skills, so to the
+ * talent they would read as a score of their chances while saying nothing
+ * they don't already know; and since neither list blocks an application,
+ * there is no gate for them to understand. If a later phase gives talent a
+ * "why am I ranked here" surface, it should explain the whole trust order,
+ * not leak one term of it.
+ */
+export const ApplicationSkillMatch = z.object({
+  requiredHits: z.number().int().nonnegative(),
+  requiredTotal: z.number().int().nonnegative(),
+  preferredHits: z.number().int().nonnegative(),
+  preferredTotal: z.number().int().nonnegative(),
+});
+export type ApplicationSkillMatch = z.infer<typeof ApplicationSkillMatch>;
+
 export const ApplicationView = z.object({
   id: z.string(),
   roleId: z.string(),
@@ -121,6 +143,9 @@ export const ApplicationView = z.object({
   // Denormalised rather than derived because it is a sort key — ordering
   // through a relation subquery is not indexable. Written by tape submit.
   hasTape: z.boolean(),
+  // ON-SET Phase 9 — null on the talent's own view and on the bare write
+  // response; see ApplicationSkillMatch for why.
+  skillMatch: ApplicationSkillMatch.nullable(),
 });
 export type ApplicationView = z.infer<typeof ApplicationView>;
 

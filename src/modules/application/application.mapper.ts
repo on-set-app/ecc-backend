@@ -9,6 +9,7 @@ import type {
 
 import type {
   ApplicationRolePreview,
+  ApplicationSkillMatch,
   ApplicationTalentPreview,
   ApplicationView,
 } from '@shared';
@@ -94,6 +95,26 @@ export function toRolePreview(
 }
 
 /**
+ * Read the stored hit counts back with the role's list sizes beside them.
+ *
+ * The hits are denormalised columns, not recomputed here: they are the sort
+ * keys the producer's order was built from, so a number rendered on the row
+ * that disagreed with the position of that row would be worse than no
+ * number at all.
+ */
+function toSkillMatch(
+  app: Application,
+  role: Role,
+): ApplicationSkillMatch {
+  return {
+    requiredHits: app.requiredSkillHits,
+    requiredTotal: role.requiredSkills.length,
+    preferredHits: app.preferredSkillHits,
+    preferredTotal: role.preferredSkills.length,
+  };
+}
+
+/**
  * Project the full Application row to the wire shape. Embeds are optional —
  * pass `'producer'` to embed the talent preview, `'talent'` to embed the
  * role preview, or `'none'` for the bare write response.
@@ -115,5 +136,6 @@ export function toApplicationView(
     role: embed === 'talent' ? toRolePreview(app.role) : null,
     activeBookingId: app.bookings && app.bookings.length > 0 ? app.bookings[0].id : null,
     hasTape: app.hasTape,
+    skillMatch: embed === 'producer' ? toSkillMatch(app, app.role) : null,
   };
 }

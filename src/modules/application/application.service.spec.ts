@@ -112,6 +112,8 @@ function makeEmbed(
       ageMax: null,
       category: 'ACTOR',
       requiredSkills: [],
+      preferredSkills: [],
+      ageGroup: null,
       dialects: [],
       payStatus: 'PAID',
       payAmountEgp: 50000,
@@ -431,6 +433,47 @@ describe('ApplicationService.listForTalent', () => {
 
     expect(result.items).toHaveLength(20);
     expect(result.nextCursor).not.toBeNull();
+  });
+});
+
+describe('ApplicationView.skillMatch', () => {
+  function embedWithSkills(): ApplicationWithEmbeds {
+    const base = makeEmbed({
+      requiredSkillHits: 2,
+      preferredSkillHits: 1,
+    } as Partial<Application>);
+    return {
+      ...base,
+      role: {
+        ...base.role,
+        requiredSkills: ['تمثيل', 'رقص', 'فروسية'],
+        preferredSkills: ['غناء'],
+      },
+    };
+  }
+
+  it('carries the stored hits with the role totals beside them for the producer', async () => {
+    const { svc, repo } = makeService();
+    repo.listForProducer.mockResolvedValue([embedWithSkills()]);
+
+    const result = await svc.listForProducer('u-prod', 'pr1', { limit: 20, sort: 'TRUST' });
+
+    // Totals travel with the hits because "2" alone cannot be read.
+    expect(result.items[0].skillMatch).toEqual({
+      requiredHits: 2,
+      requiredTotal: 3,
+      preferredHits: 1,
+      preferredTotal: 1,
+    });
+  });
+
+  it("is null on the talent's own view", async () => {
+    const { svc, repo } = makeService();
+    repo.listForTalent.mockResolvedValue([embedWithSkills()]);
+
+    const result = await svc.listForTalent('u-talent', undefined, 20);
+
+    expect(result.items[0].skillMatch).toBeNull();
   });
 });
 

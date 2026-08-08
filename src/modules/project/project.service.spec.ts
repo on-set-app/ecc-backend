@@ -721,6 +721,37 @@ describe('ProjectService.updateRole', () => {
     );
   });
 
+  it('rejects a skill that lands in both lists once the patch is merged with the row', async () => {
+    // The within-patch refine catches a patch carrying BOTH lists. This is
+    // the other half: patching only preferredSkills to something the stored
+    // requiredSkills already contains would double-count that skill in the
+    // applicant ranking.
+    const { svc, roleRepo } = makeService();
+    roleRepo.findByIdWithProject.mockResolvedValue({
+      ...makeRoleRow({ requiredSkills: ['تمثيل'] }),
+      project: makeProjectRow(),
+    });
+
+    await expect(
+      svc.updateRole('u1', 'r1', { preferredSkills: ['تمثيل'] }),
+    ).rejects.toBeInstanceOf(RoleNotEditableError);
+  });
+
+  it('accepts a preferred skill the required list does not already hold', async () => {
+    const { svc, roleRepo } = makeService();
+    roleRepo.findByIdWithProject.mockResolvedValue({
+      ...makeRoleRow({ requiredSkills: ['تمثيل'] }),
+      project: makeProjectRow(),
+    });
+    roleRepo.update.mockResolvedValue(makeRoleRow({ requiredSkills: ['تمثيل'] }));
+
+    await svc.updateRole('u1', 'r1', { preferredSkills: ['غناء'] });
+
+    expect(roleRepo.update).toHaveBeenCalledWith('r1', {
+      preferredSkills: { set: ['غناء'] },
+    });
+  });
+
   it('rejects merged ageMin/ageMax inversion (patch ageMax < DB ageMin)', async () => {
     const { svc, roleRepo } = makeService();
     roleRepo.findByIdWithProject.mockResolvedValue({

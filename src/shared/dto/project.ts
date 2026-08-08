@@ -231,6 +231,19 @@ export const UpdateRoleInput = z
     },
     { path: ['ageMax'], message: 'ageMax must be on or after ageMin' },
   )
+  // Within-patch skill-list consistency. A patch carrying only one of the two
+  // lists is checked against the stored row in ProjectService.updateRole —
+  // the same split the pay fields use.
+  .refine(
+    (d) => {
+      if (d.requiredSkills === undefined || d.preferredSkills === undefined) return true;
+      return !d.requiredSkills.some((skill) => d.preferredSkills!.includes(skill));
+    },
+    {
+      path: ['preferredSkills'],
+      message: 'A skill cannot be both required and preferred',
+    },
+  )
   // Within-patch payStatus/payAmountEgp consistency. Both checks fire only
   // when the relevant fields appear in the SAME patch — drift between patch
   // and DB state is reconciled in ProjectService.updateRole.

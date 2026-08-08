@@ -872,5 +872,16 @@ export class ProjectService {
         'payAmountEgp must be cleared when payStatus is not PAID',
       );
     }
+    // ON-SET Phase 9. Patching one skill list alone can put a skill in both
+    // — which double-counts in the applicant ranking (requiredSkillHits AND
+    // preferredSkillHits both increment for the same skill), quietly
+    // inflating whoever happens to list it.
+    const mergedRequired =
+      input.requiredSkills === undefined ? role.requiredSkills : input.requiredSkills;
+    const mergedPreferred =
+      input.preferredSkills === undefined ? role.preferredSkills : input.preferredSkills;
+    if (mergedRequired.some((skill) => mergedPreferred.includes(skill))) {
+      throw new RoleNotEditableError('A skill cannot be both required and preferred');
+    }
   }
 }
