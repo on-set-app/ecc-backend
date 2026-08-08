@@ -10,9 +10,11 @@ import {
 
 import {
   DiscoverRolesQuery as DiscoverRolesQuerySchema,
+  SavedRolesQuery as SavedRolesQuerySchema,
   type DiscoverRoleView,
   type DiscoverRolesQuery,
   type DiscoverRolesResult,
+  type SavedRolesQuery,
 } from '@shared';
 
 import { CurrentUser, type AuthUser } from '../../common/decorators/current-user.decorator';
@@ -69,12 +71,15 @@ export class DiscoveryController {
    * The talent's drafts, newest save first. Unlike the feed this includes
    * roles that have since closed, each carrying `closedAt` — a saved item
    * that disappears without explanation reads as a bug.
+   *
+   * Pagination only. See `SavedRolesQuery` for why this route does not
+   * take the feed's facets or `sort`.
    */
   @Get('saved')
   async listSaved(
     @CurrentUser() user: AuthUser,
-    @Query(new ZodValidationPipe(DiscoverRolesQuerySchema))
-    query: DiscoverRolesQuery,
+    @Query(new ZodValidationPipe(SavedRolesQuerySchema))
+    query: SavedRolesQuery,
   ): Promise<DiscoverRolesResult> {
     return this.discovery.listSavedRoles(user.userId, query.limit, query.cursor);
   }

@@ -50,6 +50,26 @@ export const DiscoverRolesQuery = z.object({
 });
 export type DiscoverRolesQuery = z.infer<typeof DiscoverRolesQuery>;
 
+/**
+ * Drafts (`GET /discover/saved`) takes pagination and nothing else.
+ *
+ * It deliberately does NOT reuse `DiscoverRolesQuery`. That schema carries
+ * facets and `sort` (which defaults to `'MATCH'`), so the saved route used
+ * to parse a sort value on every request and then throw it away — the API
+ * advertising a capability the handler does not have. The mobile client
+ * had already narrowed itself to `cursor | limit`; this is the server
+ * agreeing.
+ *
+ * Drafts are ordered newest-save-first by design. Ranking them by MATCH
+ * would fight the one ordering the feature promises, and faceting a
+ * hand-curated list of a few dozen items is speculative.
+ */
+export const SavedRolesQuery = DiscoverRolesQuery.pick({
+  cursor: true,
+  limit: true,
+});
+export type SavedRolesQuery = z.infer<typeof SavedRolesQuery>;
+
 // Producer trust signal embedded in every discovery card. Talent uses this
 // to decide whether the casting call is from a verified studio worth
 // applying to.
