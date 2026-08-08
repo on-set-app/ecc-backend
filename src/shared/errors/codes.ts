@@ -107,6 +107,11 @@ export const ErrorCodes = {
   // Project close (ON-SET Phase 9). Close is refused, never destructive:
   // an ISSUED or ACCEPTED booking is work someone is counting on.
   PROJECT_HAS_LIVE_BOOKINGS: 'PROJECT_HAS_LIVE_BOOKINGS',
+
+  // Cover image (ON-SET Phase 9). A cover key that does not sit under this
+  // project's own prefix is refused — the client hands back a key it was
+  // given, never a URL, and never one minted for something else.
+  PROJECT_COVER_KEY_INVALID: 'PROJECT_COVER_KEY_INVALID',
 } as const;
 
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];

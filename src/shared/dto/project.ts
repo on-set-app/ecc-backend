@@ -11,6 +11,7 @@ import {
 } from '../enums';
 
 import { TalentCategoryField } from './category';
+import { MEDIA_ALLOWED_IMAGE_TYPES, MEDIA_MAX_IMAGE_BYTES } from './media';
 
 // =============================================================================
 // Phase 2 — Projects & Roles DTOs.
@@ -38,6 +39,43 @@ const Governorate = z.string().trim().min(1).max(80);
 // holding an ACCEPTED booking on the project — see the reveal note on
 // BookingRolePreview.addressLine.
 const AddressLine = z.string().trim().min(1).max(300);
+
+// =============================================================================
+// Cover image (ON-SET Phase 9).
+// -----------------------------------------------------------------------------
+// A cover is producer-uploaded and PUBLIC, so it needs review before anyone
+// sees it. It does not get a queue of its own: `coverKey` rides
+// UpdateProjectInput, which is DRAFT/REJECTED-only, so a cover can only be
+// set on a project that has not been approved yet — and the admin who
+// approves the project is looking at the cover when they do. Editing a
+// REJECTED project already bumps it back to DRAFT, so a swapped cover is
+// re-reviewed rather than slipped past. A PUBLISHED project's cover is
+// frozen for the same reason its roles are.
+//
+// The client hands back the KEY it was given, never a URL. The server is the
+// only thing that turns a key into a public URL, so no client can persist a
+// link to an object it did not upload through the presign it was granted.
+// =============================================================================
+export const PROJECT_COVER_KEY_SEGMENT = 'cover';
+
+export const CreateProjectCoverUrlInput = z.object({
+  contentType: z.enum(MEDIA_ALLOWED_IMAGE_TYPES),
+  sizeBytes: z.number().int().positive().max(MEDIA_MAX_IMAGE_BYTES),
+});
+export type CreateProjectCoverUrlInput = z.infer<typeof CreateProjectCoverUrlInput>;
+
+/**
+ * Deliberately has no `publicUrl` field, and must never gain one — the same
+ * rule the verification presign carries. A client that receives a public URL
+ * will store it; the only path from key to stored URL runs through the
+ * server, which is what makes the ownership check unbypassable.
+ */
+export const ProjectCoverUrlView = z.object({
+  key: z.string(),
+  uploadUrl: z.string().url(),
+  expiresAt: z.string().datetime(),
+});
+export type ProjectCoverUrlView = z.infer<typeof ProjectCoverUrlView>;
 
 // =============================================================================
 // CreateProjectInput — opens a DRAFT.
@@ -91,6 +129,8 @@ export const UpdateProjectInput = z
     city: City.optional(),
     governorate: Governorate.optional(),
     addressLine: AddressLine.nullable().optional(),
+    // The key from POST /projects/:id/cover-url. Null clears the cover.
+    coverKey: z.string().trim().min(1).max(300).nullable().optional(),
     shootStart: z.string().datetime().nullable().optional(),
     shootEnd: z.string().datetime().nullable().optional(),
     applyDeadline: z.string().datetime().nullable().optional(),
@@ -316,6 +356,9 @@ export const ProjectView = z.object({
   // admins only — both already know where their own shoot is — so it is
   // unconditional HERE. The reveal rule governs the talent-facing views.
   addressLine: z.string().nullable(),
+  // ON-SET Phase 9 — public once the project is. Null on every project that
+  // never got one, which is all of them before this phase.
+  coverUrl: z.string().url().nullable(),
   shootStart: z.string().datetime().nullable(),
   shootEnd: z.string().datetime().nullable(),
   // ON-SET Phase 7 — null means applications never close on a timer.

@@ -62,6 +62,7 @@ export function toProjectView(project: ProjectWithRoles): ProjectView {
     // through the discovery DTOs (which omit it) or through BookingMapper
     // (which gates it on an ACCEPTED booking).
     addressLine: project.addressLine ?? null,
+    coverUrl: project.coverUrl ?? null,
     shootStart: project.shootStart ? project.shootStart.toISOString() : null,
     shootEnd: project.shootEnd ? project.shootEnd.toISOString() : null,
     applyDeadline: project.applyDeadline ? project.applyDeadline.toISOString() : null,

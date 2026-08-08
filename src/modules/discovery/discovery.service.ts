@@ -464,6 +464,7 @@ function toDiscoverRoleView(
       type: row.project.type,
       city: row.project.city,
       governorate: row.project.governorate,
+      coverUrl: row.project.coverUrl ?? null,
       shootStart: row.project.shootStart?.toISOString() ?? null,
       shootEnd: row.project.shootEnd?.toISOString() ?? null,
       applyDeadline: row.project.applyDeadline?.toISOString() ?? null,

@@ -284,6 +284,19 @@ export class ProjectHasLiveBookingsError extends AppError {
   readonly status = 409;
 }
 
+/**
+ * A cover key that does not sit under `project/{projectId}/cover/`.
+ *
+ * The presign endpoint mints the key and the client hands the same key back;
+ * anything else means the client is naming an object it was not given. 400,
+ * not 403 — this is a malformed request, and saying "forbidden" would
+ * confirm that some other project's key exists.
+ */
+export class ProjectCoverKeyInvalidError extends AppError {
+  readonly code = ErrorCodes.PROJECT_COVER_KEY_INVALID;
+  readonly status = 400;
+}
+
 // =============================================================================
 // Application errors (Sprint 4)
 // =============================================================================

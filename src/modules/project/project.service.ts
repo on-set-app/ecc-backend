@@ -1,9 +1,13 @@
 import { Injectable } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import type { ProjectStatus } from '@prisma/client';
+import { ulid } from 'ulid';
 
 import {
   Events,
+  CreateProjectCoverUrlInput,
+  PROJECT_COVER_KEY_SEGMENT,
+  ProjectCoverUrlView,
   type ProjectApprovedPayload,
   type TapeRequestEventPayload,
   AddRoleInput,
@@ -32,6 +36,7 @@ import {
 import {
   ProducerNotVerifiedError,
   ProducerProfileRequiredError,
+  ProjectCoverKeyInvalidError,
   ProjectDeadlinePassedError,
   ProjectHasLiveBookingsError,
   ProjectShootDatesRequiredError,
@@ -42,12 +47,20 @@ import {
   RoleNotDeletableError,
   RoleNotEditableError,
 } from '../../common/errors/domain-errors';
+import { R2Service } from '../../infra/media/r2.service';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { ProducerRepository } from '../producer/producer.repository';
 
 import { toProjectView, toRoleView, type ProjectWithRoles } from './project.mapper';
 import { ProjectRepository, type LiveBookingBlocker } from './project.repository';
 import { RoleRepository, type RoleWithProject } from './role.repository';
+
+/** Mirrors MEDIA_ALLOWED_IMAGE_TYPES, which the cover input already enums. */
+const COVER_EXTENSIONS: Record<CreateProjectCoverUrlInput['contentType'], string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+};
 
 // =============================================================================
 // ProjectService — Sprint 1 + 2 + 3 scope.
@@ -70,7 +83,72 @@ export class ProjectService {
     // never observes an inconsistent intermediate state.
     private readonly prisma: PrismaService,
     private readonly events: EventEmitter2,
+    // ON-SET Phase 9 — cover images. The producer's presign path lives here
+    // rather than in MediaService: that controller is @Roles('TALENT') at
+    // the controller level and mints `talent/{talentId}/…` keys, and
+    // widening it to a second actor class would put two ownership models
+    // behind one route. A cover is part of the project aggregate, so its
+    // presign is guarded by the same ownership check as every other write
+    // to that project.
+    private readonly r2: R2Service,
   ) {}
+
+  /**
+   * Mint a one-shot upload URL for this project's cover.
+   *
+   * Editable-state gated exactly like the patch that will store the key —
+   * a producer cannot even begin uploading a cover onto a project that is
+   * already under review or published, which is what makes "the admin who
+   * approved it saw this image" a fact rather than a hope.
+   */
+  async createCoverUploadUrl(
+    userId: string,
+    projectId: string,
+    input: CreateProjectCoverUrlInput,
+  ): Promise<ProjectCoverUrlView> {
+    const project = await this.expectOwnership(userId, projectId);
+    this.assertCoverEditable(project.status);
+    const ext = COVER_EXTENSIONS[input.contentType];
+    const key = `project/${project.id}/${PROJECT_COVER_KEY_SEGMENT}/${ulid()}.${ext}`;
+    const presigned = await this.r2.createPresignedPut({
+      key,
+      contentType: input.contentType,
+      contentLength: input.sizeBytes,
+    });
+    // publicUrl is deliberately dropped here — see ProjectCoverUrlView.
+    return {
+      key: presigned.key,
+      uploadUrl: presigned.uploadUrl,
+      expiresAt: presigned.expiresAt.toISOString(),
+    };
+  }
+
+  /** DRAFT and REJECTED are the two states `update()` accepts. */
+  private assertCoverEditable(status: ProjectStatus): void {
+    if (status !== 'DRAFT' && status !== 'REJECTED') {
+      throw new ProjectNotEditableError(
+        `Cover not editable while project is ${status.toLowerCase()}`,
+      );
+    }
+  }
+
+  /**
+   * Turn a presigned key back into the stored public URL, refusing anything
+   * that is not this project's own cover prefix. The client only ever hands
+   * back a key it was given; a key naming another project — or naming a
+   * talent's media — is a request to publish an object this producer does
+   * not own.
+   */
+  private coverUrlFromKey(projectId: string, key: string): string {
+    const prefix = `project/${projectId}/${PROJECT_COVER_KEY_SEGMENT}/`;
+    // `startsWith` alone would accept a traversal-ish suffix, so the
+    // remainder must also be a single flat segment.
+    const rest = key.startsWith(prefix) ? key.slice(prefix.length) : null;
+    if (rest === null || rest.length === 0 || rest.includes('/')) {
+      throw new ProjectCoverKeyInvalidError('Cover key does not belong to this project');
+    }
+    return this.r2.publicUrlFor(key);
+  }
 
   /**
    * Open a DRAFT project for the actor. Requires the actor to have a
@@ -89,6 +167,12 @@ export class ProjectService {
       description: input.description,
       city: input.city,
       governorate: input.governorate,
+      // Accepted by the schema since Phase 8 and read by schedule, hub, the
+      // booking reveal and the shoot-day notification — but never once
+      // written. A producer typing the address got a silent no-op, and every
+      // talent with an ACCEPTED booking got a blank where the app promised
+      // the address. Fixed here and in toPatchData.
+      addressLine: input.addressLine ?? null,
       shootStart: input.shootStart ? new Date(input.shootStart) : null,
       shootEnd: input.shootEnd ? new Date(input.shootEnd) : null,
       applyDeadline: input.applyDeadline ? new Date(input.applyDeadline) : null,
@@ -127,6 +211,12 @@ export class ProjectService {
     // across two patches (set start, then set end < existing start).
     this.assertMergedShootDates(project, input);
     const patch = this.toPatchData(input);
+    // Key → URL happens here, not in toPatchData, because it needs the
+    // project id to check the prefix against.
+    if (input.coverKey !== undefined) {
+      patch.coverUrl =
+        input.coverKey === null ? null : this.coverUrlFromKey(project.id, input.coverKey);
+    }
     if (isResubmittingFromRejection) {
       // Auto-bump: clear moderation metadata + return to DRAFT in the same
       // write. Roles are also unfrozen so the producer can patch role
@@ -632,6 +722,7 @@ export class ProjectService {
     if (input.description !== undefined) data.description = input.description;
     if (input.city !== undefined) data.city = input.city;
     if (input.governorate !== undefined) data.governorate = input.governorate;
+    if (input.addressLine !== undefined) data.addressLine = input.addressLine;
     if (input.shootStart !== undefined) {
       data.shootStart = input.shootStart === null ? null : new Date(input.shootStart);
     }

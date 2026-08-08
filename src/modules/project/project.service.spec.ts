@@ -8,6 +8,7 @@ import {
   ProducerProfileRequiredError,
   ProjectHasLiveBookingsError,
   ProjectInvalidTransitionError,
+  ProjectCoverKeyInvalidError,
   ProjectNotEditableError,
   ProjectRequiresRoleError,
   RoleNotDeletableError,
@@ -138,14 +139,25 @@ function makeService(profile: Partial<ProducerProfile> | null = { id: 'p1', user
   const producers = makeProducerRepo(profile);
   const prisma = makePrismaStub();
   const events = { emit: jest.fn() };
+  const r2 = {
+    createPresignedPut: jest.fn(async ({ key }: { key: string }) => ({
+      key,
+      uploadUrl: `https://upload.example/${key}`,
+      publicUrl: `https://cdn.example/${key}`,
+      expiresAt: new Date('2026-08-08T12:00:00Z'),
+      headers: {},
+    })),
+    publicUrlFor: jest.fn((key: string) => `https://cdn.example/${key}`),
+  };
   const svc = new ProjectService(
     repo as unknown as ProjectRepository,
     roleRepo as unknown as RoleRepository,
     producers as unknown as ProducerRepository,
     prisma as unknown as ConstructorParameters<typeof ProjectService>[3],
     events as unknown as ConstructorParameters<typeof ProjectService>[4],
+    r2 as unknown as ConstructorParameters<typeof ProjectService>[5],
   );
-  return { svc, repo, roleRepo, producers, prisma };
+  return { svc, repo, roleRepo, producers, prisma, r2 };
 }
 
 const validInput = {
@@ -196,6 +208,121 @@ describe('ProjectService.createForUser', () => {
 
     expect(view.status).toBe('DRAFT');
     expect(repo.create).toHaveBeenCalled();
+  });
+});
+
+describe('ProjectService — the shoot address', () => {
+  it('persists addressLine at create', async () => {
+    // It was accepted by the schema and read by four surfaces for a whole
+    // phase without ever being written — a producer typing the address got
+    // silence, and the talent with an ACCEPTED booking got a blank.
+    const { svc, repo } = makeService();
+    repo.create.mockResolvedValue(withRoles(makeProjectRow()));
+
+    await svc.createForUser('u1', { ...validInput, addressLine: '12 شارع المعز' });
+
+    expect(repo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ addressLine: '12 شارع المعز' }),
+    );
+  });
+
+  it('persists addressLine on patch, and clears it on null', async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
+    repo.update.mockResolvedValue(withRoles(makeProjectRow()));
+
+    await svc.update('u1', 'pr1', { addressLine: '5 شارع قصر النيل' });
+    expect(repo.update).toHaveBeenCalledWith('pr1', {
+      addressLine: '5 شارع قصر النيل',
+    });
+
+    await svc.update('u1', 'pr1', { addressLine: null });
+    expect(repo.update).toHaveBeenLastCalledWith('pr1', { addressLine: null });
+  });
+});
+
+describe('ProjectService — cover image', () => {
+  it('mints a key under this project, and hands back no public URL', async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
+
+    const view = await svc.createCoverUploadUrl('u1', 'pr1', {
+      contentType: 'image/jpeg',
+      sizeBytes: 1024,
+    });
+
+    expect(view.key).toMatch(/^project\/pr1\/cover\/[^/]+\.jpg$/);
+    // A client handed a public URL will store it, and the ownership check
+    // then guards nothing.
+    expect(view).not.toHaveProperty('publicUrl');
+  });
+
+  it('refuses to presign onto a project already under review', async () => {
+    const { svc, repo, r2 } = makeService();
+    repo.findById.mockResolvedValue(
+      withRoles(makeProjectRow({ status: 'PENDING_REVIEW' })),
+    );
+
+    await expect(
+      svc.createCoverUploadUrl('u1', 'pr1', {
+        contentType: 'image/png',
+        sizeBytes: 1024,
+      }),
+    ).rejects.toBeInstanceOf(ProjectNotEditableError);
+    expect(r2.createPresignedPut).not.toHaveBeenCalled();
+  });
+
+  it('stores the cover as a server-built URL from the key', async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
+    repo.update.mockResolvedValue(withRoles(makeProjectRow()));
+
+    await svc.update('u1', 'pr1', { coverKey: 'project/pr1/cover/abc.jpg' });
+
+    expect(repo.update).toHaveBeenCalledWith('pr1', {
+      coverUrl: 'https://cdn.example/project/pr1/cover/abc.jpg',
+    });
+  });
+
+  it("refuses a key minted for someone else's project", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
+
+    await expect(
+      svc.update('u1', 'pr1', { coverKey: 'project/pr-other/cover/abc.jpg' }),
+    ).rejects.toBeInstanceOf(ProjectCoverKeyInvalidError);
+    expect(repo.update).not.toHaveBeenCalled();
+  });
+
+  it('refuses a key that only starts with the prefix', async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
+
+    await expect(
+      svc.update('u1', 'pr1', { coverKey: 'project/pr1/cover/../../talent/t1/image/x.jpg' }),
+    ).rejects.toBeInstanceOf(ProjectCoverKeyInvalidError);
+  });
+
+  it('clears the cover on null without touching R2', async () => {
+    const { svc, repo, r2 } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
+    repo.update.mockResolvedValue(withRoles(makeProjectRow()));
+
+    await svc.update('u1', 'pr1', { coverKey: null });
+
+    expect(repo.update).toHaveBeenCalledWith('pr1', { coverUrl: null });
+    expect(r2.publicUrlFor).not.toHaveBeenCalled();
+  });
+
+  it('cannot be swapped once the project is published', async () => {
+    // This is the whole moderation story: the cover is frozen in exactly the
+    // states where an admin has already looked at it.
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow({ status: 'PUBLISHED' })));
+
+    await expect(
+      svc.update('u1', 'pr1', { coverKey: 'project/pr1/cover/new.jpg' }),
+    ).rejects.toBeInstanceOf(ProjectNotEditableError);
   });
 });
 

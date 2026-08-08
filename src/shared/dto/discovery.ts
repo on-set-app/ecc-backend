@@ -66,6 +66,11 @@ export const DiscoverRoleProject = z.object({
   type: z.enum(ProjectTypeValues),
   city: z.string(),
   governorate: z.string(),
+  // ON-SET Phase 9 — the producer's cover. Safe on a public feed because a
+  // cover can only be set while the project is DRAFT or REJECTED, so every
+  // project that reaches this list was approved by an admin with this exact
+  // image in front of them.
+  coverUrl: z.string().url().nullable(),
   shootStart: z.string().datetime().nullable(),
   shootEnd: z.string().datetime().nullable(),
   // ON-SET Phase 7 — applications close at this instant. The client derives

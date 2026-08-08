@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 
+import { R2Module } from '../../infra/media/r2.module';
 import { PrismaModule } from '../../infra/prisma/prisma.module';
 import { ProducerModule } from '../producer/producer.module';
 
@@ -20,7 +21,7 @@ import { RoleRepository } from './role.repository';
 // roles are part of the Project aggregate — keeping them co-located avoids
 // a circular dependency between hypothetical ProjectModule + RoleModule.
 @Module({
-  imports: [PrismaModule, ProducerModule],
+  imports: [PrismaModule, ProducerModule, R2Module],
   controllers: [ProjectController, ProjectAdminController, RoleController],
   providers: [
     ProjectService,

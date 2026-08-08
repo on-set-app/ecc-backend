@@ -2,16 +2,19 @@ import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query } from '@nes
 
 import {
   AddRoleInput as AddRoleInputSchema,
+  CreateProjectCoverUrlInput as CreateProjectCoverUrlInputSchema,
   CreateProjectInput as CreateProjectInputSchema,
   ListMyProjectsQuery as ListMyProjectsQuerySchema,
   MarkApplicationsSeenInput as MarkApplicationsSeenInputSchema,
   ReopenApplicationsInput as ReopenApplicationsInputSchema,
   UpdateProjectInput as UpdateProjectInputSchema,
   type AddRoleInput,
+  type CreateProjectCoverUrlInput,
   type CreateProjectInput,
   type ListMyProjectsQuery,
   type MarkApplicationsSeenInput,
   type MarkApplicationsSeenResult,
+  type ProjectCoverUrlView,
   type ProjectStats,
   type ProjectView,
   type ReopenApplicationsInput,
@@ -171,6 +174,24 @@ export class ProjectController {
     @Param('id') id: string,
   ): Promise<ProjectView> {
     return this.projects.close(user.userId, id);
+  }
+
+  /**
+   * ON-SET Phase 9 — one-shot upload URL for this project's cover.
+   *
+   * The response deliberately carries no public URL: the client uploads to
+   * `uploadUrl`, then hands `key` back through PATCH /projects/:id, and the
+   * server is the only thing that ever turns a key into a stored link.
+   */
+  @Post(':id/cover-url')
+  @HttpCode(200)
+  async createCoverUrl(
+    @CurrentUser() user: AuthUser,
+    @Param('id') id: string,
+    @Body(new ZodValidationPipe(CreateProjectCoverUrlInputSchema))
+    body: CreateProjectCoverUrlInput,
+  ): Promise<ProjectCoverUrlView> {
+    return this.projects.createCoverUploadUrl(user.userId, id, body);
   }
 
   @Post(':id/reopen-applications')
