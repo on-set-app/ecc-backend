@@ -69,6 +69,8 @@ export const TokenPair = z.object({
     roleConfirmed: z.boolean(),
     locale: z.string(),
   }),
+  // Only on POST /auth/otp/verify: true when this call created the account.
+  isNewAccount: z.boolean().optional(),
 });
 export type TokenPair = z.infer<typeof TokenPair>;
 

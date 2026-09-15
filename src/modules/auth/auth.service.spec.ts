@@ -37,7 +37,8 @@ function makeUser(overrides: Record<string, unknown> = {}) {
 function makeDeps() {
   const prisma = {
     user: {
-      upsert: jest.fn().mockResolvedValue(makeUser()),
+      findUnique: jest.fn().mockResolvedValue(makeUser()),
+      create: jest.fn().mockResolvedValue(makeUser()),
       update: jest
         .fn()
         .mockImplementation(({ data }) => Promise.resolve(makeUser(data))),
@@ -98,7 +99,7 @@ describe("AuthService.verifyOtp signup path", () => {
 
   it("never clobbers an existing fullName on re-signup, but still appends consent", async () => {
     const { service, users, prisma } = makeDeps();
-    prisma.user.upsert.mockResolvedValue(
+    prisma.user.findUnique.mockResolvedValue(
       makeUser({ fullName: "Original Name" }),
     );
 
@@ -250,7 +251,7 @@ describe("AuthService.setRole accountType", () => {
 describe("AuthService refuses ADMIN accounts on the mobile doors", () => {
   it("verifyOtp throws AdminAuthRequiredError and issues no tokens for an ADMIN user", async () => {
     const { service, prisma, tokens } = makeDeps();
-    prisma.user.upsert.mockResolvedValue(makeUser({ role: "ADMIN" }));
+    prisma.user.findUnique.mockResolvedValue(makeUser({ role: "ADMIN" }));
 
     await expect(
       service.verifyOtp({ phone: "+201000000099", code: "000000" }),
@@ -278,7 +279,7 @@ describe("AuthService refuses ADMIN accounts on the mobile doors", () => {
 
   it("verifyOtp refuses a deleted (locked) account with ACCOUNT_LOCKED and issues no tokens", async () => {
     const { service, prisma, tokens, otp } = makeDeps();
-    prisma.user.upsert.mockResolvedValue(
+    prisma.user.findUnique.mockResolvedValue(
       makeUser({ deletedAt: new Date("2026-09-15T10:00:00Z") }),
     );
 
@@ -289,5 +290,19 @@ describe("AuthService refuses ADMIN accounts on the mobile doors", () => {
     // nothing to someone without the phone in hand.
     expect(otp.verify).toHaveBeenCalledTimes(1);
     expect(tokens.issuePair).not.toHaveBeenCalled();
+  });
+
+  it("reports isNewAccount=true only when this verify created the account (Q2.4)", async () => {
+    const fresh = makeDeps();
+    fresh.prisma.user.findUnique.mockResolvedValue(null);
+    fresh.prisma.user.create.mockResolvedValue(makeUser({ id: "user-new" }));
+    const created = await fresh.service.verifyOtp({ phone: "+201000000002", code: "000000" });
+    expect(created.isNewAccount).toBe(true);
+    expect(fresh.prisma.user.create).toHaveBeenCalledTimes(1);
+
+    const existing = makeDeps();
+    const back = await existing.service.verifyOtp({ phone: "+201000000001", code: "000000" });
+    expect(back.isNewAccount).toBe(false);
+    expect(existing.prisma.user.create).not.toHaveBeenCalled();
   });
 });

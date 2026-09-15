@@ -61,7 +61,7 @@ export class AuthService {
 
     await this.otp.verify(phone, input.code);
 
-    const user = await this.findOrCreateUserByPhone(phone);
+    const { user, created } = await this.findOrCreateUserByPhone(phone);
 
     // Decision H: a deleted account is locked, not gone. The OTP is consumed
     // first so the door never reveals account state to someone without the
@@ -95,6 +95,7 @@ export class AuthService {
       refreshToken: pair.refreshToken,
       expiresIn: pair.expiresIn,
       user: toTokenUser(user),
+      isNewAccount: created,
     };
   }
 
@@ -196,12 +197,30 @@ export class AuthService {
     };
   }
 
-  private findOrCreateUserByPhone(phone: string): Promise<User> {
-    return this.prisma.user.upsert({
-      where: { phone },
-      update: {},
-      create: { phone, role: "TALENT", locale: "ar" },
-    });
+  /**
+   * Returns whether the account was created by this call. The client uses
+   * it (QA P-12/T-31): a "sign up" with a phone that already has an account
+   * used to log the person into the old account and silently drop the name,
+   * role and consent they had just typed.
+   */
+  private async findOrCreateUserByPhone(
+    phone: string,
+  ): Promise<{ user: User; created: boolean }> {
+    const existing = await this.prisma.user.findUnique({ where: { phone } });
+    if (existing) return { user: existing, created: false };
+    try {
+      const user = await this.prisma.user.create({
+        data: { phone, role: "TALENT", locale: "ar" },
+      });
+      return { user, created: true };
+    } catch (err) {
+      // Two verifies raced on a brand-new phone: the loser reads the winner's row.
+      if ((err as { code?: string }).code === "P2002") {
+        const user = await this.prisma.user.findUniqueOrThrow({ where: { phone } });
+        return { user, created: false };
+      }
+      throw err;
+    }
   }
 
   private assertKnownConsentVersions(consent: {
