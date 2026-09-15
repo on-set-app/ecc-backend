@@ -1,6 +1,8 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { Cron } from "@nestjs/schedule";
 
+import { CRON_LOCK_TTL, CronLockService, Locked } from "../../infra/redis/cron-lock.service";
+
 import { SCHEDULED_NOTIFICATION_BATCH_LIMIT } from "@shared";
 
 import { ScheduleService } from "./schedule.service";
@@ -31,9 +33,13 @@ export const RATING_REMINDER_CRON = "15 * * * *";
 export class ScheduleCron {
   private readonly log = new Logger(ScheduleCron.name);
 
-  constructor(private readonly schedule: ScheduleService) {}
+  constructor(
+    private readonly schedule: ScheduleService,
+    readonly locks: CronLockService,
+  ) {}
 
   @Cron(SHOOT_REMINDER_CRON, { name: "shoot-reminder" })
+  @Locked("shoot-reminder", CRON_LOCK_TTL.hourly)
   async runShootReminders(): Promise<void> {
     await this.run("Shoot reminder", (now, limit) =>
       this.schedule.sweepShootReminders(now, limit),
@@ -41,6 +47,7 @@ export class ScheduleCron {
   }
 
   @Cron(SHOOT_DAY_CRON, { name: "shoot-day" })
+  @Locked("shoot-day", CRON_LOCK_TTL.hourly)
   async runShootDay(): Promise<void> {
     await this.run("Shoot-day notice", (now, limit) =>
       this.schedule.sweepShootDay(now, limit),
@@ -48,6 +55,7 @@ export class ScheduleCron {
   }
 
   @Cron(RATING_REMINDER_CRON, { name: "rating-reminder" })
+  @Locked("rating-reminder", CRON_LOCK_TTL.hourly)
   async runRatingReminders(): Promise<void> {
     await this.run("Rating nudge", (now, limit) =>
       this.schedule.sweepRatingReminders(now, limit),

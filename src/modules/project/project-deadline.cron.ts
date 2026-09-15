@@ -1,6 +1,8 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { Cron } from "@nestjs/schedule";
 
+import { CRON_LOCK_TTL, CronLockService, Locked } from "../../infra/redis/cron-lock.service";
+
 import { ProjectService } from "./project.service";
 
 /**
@@ -46,9 +48,13 @@ export const DEADLINE_AUTOCLOSE_BATCH_LIMIT = 500;
 export class ProjectDeadlineCron {
   private readonly log = new Logger(ProjectDeadlineCron.name);
 
-  constructor(private readonly projects: ProjectService) {}
+  constructor(
+    private readonly projects: ProjectService,
+    readonly locks: CronLockService,
+  ) {}
 
   @Cron(PROJECT_DEADLINE_CRON, { name: "project-apply-deadline" })
+  @Locked("project-apply-deadline", CRON_LOCK_TTL.hourly)
   async runHourlySweep(): Promise<void> {
     try {
       const closed = await this.projects.closeRolesPastDeadline(

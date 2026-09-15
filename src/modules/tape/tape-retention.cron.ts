@@ -1,6 +1,8 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { Cron } from "@nestjs/schedule";
 
+import { CRON_LOCK_TTL, CronLockService, Locked } from "../../infra/redis/cron-lock.service";
+
 import { TAPE_RETENTION_DAYS } from "@shared";
 
 import {
@@ -32,9 +34,13 @@ import {
 export class TapeRetentionCron {
   private readonly log = new Logger(TapeRetentionCron.name);
 
-  constructor(private readonly tapes: TapeService) {}
+  constructor(
+    private readonly tapes: TapeService,
+    readonly locks: CronLockService,
+  ) {}
 
   @Cron(TAPE_RETENTION_CRON, { name: "tape-retention" })
+  @Locked("tape-retention", CRON_LOCK_TTL.daily)
   async runDailySweep(): Promise<void> {
     try {
       const { expired, deleteFailures } = await this.tapes.sweepExpiredTapes(

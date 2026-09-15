@@ -1,6 +1,8 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { Cron } from "@nestjs/schedule";
 
+import { CRON_LOCK_TTL, CronLockService, Locked } from "../../infra/redis/cron-lock.service";
+
 import { DiscoveryService } from "./discovery.service";
 
 /**
@@ -36,9 +38,13 @@ export const SAVED_ROLE_REMINDER_BATCH_LIMIT = 500;
 export class SavedRoleDeadlineCron {
   private readonly log = new Logger(SavedRoleDeadlineCron.name);
 
-  constructor(private readonly discovery: DiscoveryService) {}
+  constructor(
+    private readonly discovery: DiscoveryService,
+    readonly locks: CronLockService,
+  ) {}
 
   @Cron(SAVED_ROLE_DEADLINE_CRON, { name: "saved-role-deadline" })
+  @Locked("saved-role-deadline", CRON_LOCK_TTL.hourly)
   async runHourlySweep(): Promise<void> {
     try {
       const reminded = await this.discovery.sweepSavedRoleDeadlines(

@@ -1,6 +1,8 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { Cron } from "@nestjs/schedule";
 
+import { CRON_LOCK_TTL, CronLockService, Locked } from "../../infra/redis/cron-lock.service";
+
 import { VerificationService } from "./verification.service";
 
 /** Hourly, offset off the hour so it never collides with the daily sweeps. */
@@ -28,9 +30,13 @@ export const VERIFICATION_RETENTION_CRON = "20 * * * *";
 export class VerificationRetentionCron {
   private readonly log = new Logger(VerificationRetentionCron.name);
 
-  constructor(private readonly verifications: VerificationService) {}
+  constructor(
+    private readonly verifications: VerificationService,
+    readonly locks: CronLockService,
+  ) {}
 
   @Cron(VERIFICATION_RETENTION_CRON, { name: "verification-retention" })
+  @Locked("verification-retention", CRON_LOCK_TTL.hourly)
   async runSweep(): Promise<void> {
     try {
       const swept = await this.verifications.sweepDecidedDocuments();

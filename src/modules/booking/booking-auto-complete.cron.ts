@@ -1,6 +1,8 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { Cron } from "@nestjs/schedule";
 
+import { CRON_LOCK_TTL, CronLockService, Locked } from "../../infra/redis/cron-lock.service";
+
 import {
   BOOKING_AUTO_COMPLETE_CRON,
   BOOKING_AUTO_COMPLETE_GRACE_DAYS,
@@ -27,9 +29,13 @@ import { BookingService } from "./booking.service";
 export class BookingAutoCompleteCron {
   private readonly log = new Logger(BookingAutoCompleteCron.name);
 
-  constructor(private readonly bookings: BookingService) {}
+  constructor(
+    private readonly bookings: BookingService,
+    readonly locks: CronLockService,
+  ) {}
 
   @Cron(BOOKING_AUTO_COMPLETE_CRON, { name: "booking-auto-complete" })
+  @Locked("booking-auto-complete", CRON_LOCK_TTL.daily)
   async runDailySweep(): Promise<void> {
     try {
       const { count, failed } =
