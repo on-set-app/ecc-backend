@@ -3,14 +3,21 @@ import {
   PutObjectCommand,
   DeleteObjectCommand,
   GetObjectCommand,
+  HeadObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import { unlink } from "node:fs/promises";
+import { stat, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { AppConfigService } from "../../config/config.service";
+
+export interface ObjectHead {
+  exists: boolean;
+  contentLength: number | null;
+  contentType: string | null;
+}
 
 export interface PresignedPut {
   key: string;
@@ -122,15 +129,50 @@ export class R2Service {
     });
   }
 
+  /**
+   * Q1.6 (QA F-07): does the object actually exist? Registration used to
+   * trust the client, so a presigned key that was never uploaded became a
+   * gallery tile that 404s. In dev-stub mode the answer comes from disk.
+   */
+  async headObject(key: string): Promise<ObjectHead> {
+    if (this.devStub) {
+      try {
+        const info = await stat(this.devStubPathFor(key));
+        return { exists: true, contentLength: info.size, contentType: null };
+      } catch {
+        return { exists: false, contentLength: null, contentType: null };
+      }
+    }
+    try {
+      const head = await this.client!.send(
+        new HeadObjectCommand({ Bucket: this.config.media.bucket, Key: key }),
+      );
+      return {
+        exists: true,
+        contentLength: head.ContentLength ?? null,
+        contentType: head.ContentType ?? null,
+      };
+    } catch (err) {
+      const name = (err as { name?: string }).name;
+      if (name === "NotFound" || name === "NoSuchKey") {
+        return { exists: false, contentLength: null, contentType: null };
+      }
+      throw err;
+    }
+  }
+
+  /** Mirrors MediaDevStubController's filename rule. */
+  private devStubPathFor(key: string): string {
+    return join(
+      tmpdir(),
+      "ecc-dev-uploads",
+      key.replace(/[^a-zA-Z0-9._-]+/g, "_"),
+    );
+  }
+
   async deleteObject(key: string): Promise<void> {
     if (this.devStub) {
-      // Mirror MediaDevStubController's filename rule.
-      const filePath = join(
-        tmpdir(),
-        "ecc-dev-uploads",
-        key.replace(/[^a-zA-Z0-9._-]+/g, "_"),
-      );
-      await unlink(filePath).catch(() => {
+      await unlink(this.devStubPathFor(key)).catch(() => {
         /* file may not exist; ignore */
       });
       return;

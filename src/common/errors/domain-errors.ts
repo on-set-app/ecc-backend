@@ -129,6 +129,21 @@ export class MediaCapturedAtInvalidError extends AppError {
   readonly status = 400;
 }
 
+export class MediaUploadMissingError extends AppError {
+  readonly code = ErrorCodes.MEDIA_UPLOAD_MISSING;
+  readonly status = 409;
+}
+
+export class MediaAlreadyRegisteredError extends AppError {
+  readonly code = ErrorCodes.MEDIA_ALREADY_REGISTERED;
+  readonly status = 409;
+}
+
+export class TapeTooLongError extends AppError {
+  readonly code = ErrorCodes.TAPE_TOO_LONG;
+  readonly status = 400;
+}
+
 // Set-as-showreel only applies to VIDEO assets — the profile showreel row
 // plays a video inline.
 export class MediaShowreelInvalidKindError extends AppError {

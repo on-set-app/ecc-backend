@@ -1,6 +1,7 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 
+import { TAPE_LIMIT_SEC_DEFAULT } from "@shared";
 import type {
   CreateTapeRequestInput,
   DeclineTapeInput,
@@ -19,6 +20,7 @@ import {
 } from "@shared";
 
 import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
+import { TapeTooLongError } from "../../common/errors/domain-errors";
 import {
   MediaUploadMismatchError,
   TapeRequestExistsError,
@@ -72,6 +74,8 @@ const MS_PER_DAY = 24 * 60 * 60 * 1000;
 // open over an unbounded backlog; the next run picks up the remainder.
 export const TAPE_RETENTION_BATCH_LIMIT = 200;
 export const TAPE_RETENTION_CRON = "0 4 * * *";
+
+const TAPE_DURATION_TOLERANCE_SEC = 1;
 
 @Injectable()
 export class TapeService {
@@ -248,6 +252,20 @@ export class TapeService {
       throw new MediaUploadMismatchError(
         "Upload key mismatch",
         "Thumbnail key does not belong to this talent.",
+      );
+    }
+
+    // Q1.6 (QA F-16): the limit is the producer's contract. One second of
+    // slack absorbs container rounding on the client.
+    const limitSec = request.tapeLimitSec ?? TAPE_LIMIT_SEC_DEFAULT;
+    if (
+      input.durationMs !== undefined &&
+      input.durationMs > (limitSec + TAPE_DURATION_TOLERANCE_SEC) * 1000
+    ) {
+      throw new TapeTooLongError(
+        "Tape too long",
+        `This request allows ${limitSec} seconds; the tape runs ${Math.round(input.durationMs / 1000)}.`,
+        { tapeLimitSec: limitSec, durationMs: input.durationMs },
       );
     }
 

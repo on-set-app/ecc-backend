@@ -1,5 +1,6 @@
 import type { EventEmitter2 } from "@nestjs/event-emitter";
 
+import { TapeTooLongError } from "../../common/errors/domain-errors";
 import { Events, TAPE_LIMIT_SEC_DEFAULT } from "@shared";
 
 import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
@@ -249,6 +250,28 @@ describe("TapeService.create", () => {
 });
 
 describe("TapeService.submit", () => {
+  it("refuses a tape longer than the producer's limit (Q1.6, QA F-16)", async () => {
+    const { service, repo } = makeService({});
+    repo.findById.mockResolvedValue(makeTapeRow({ tapeLimitSec: 30 }));
+    await expect(
+      service.submit("u-talent", "tr1", {
+        tapeKey: "talent/t1/tape/01ABC.mp4",
+        durationMs: 45_000,
+      }),
+    ).rejects.toBeInstanceOf(TapeTooLongError);
+    expect(repo.update).not.toHaveBeenCalled();
+  });
+
+  it("accepts a tape within the limit plus one second of slack", async () => {
+    const { service, repo } = makeService({});
+    repo.findById.mockResolvedValue(makeTapeRow({ tapeLimitSec: 30 }));
+    await service.submit("u-talent", "tr1", {
+      tapeKey: "talent/t1/tape/01ABC.mp4",
+      durationMs: 30_900,
+    });
+    expect(repo.update).toHaveBeenCalled();
+  });
+
   const SUBMIT_INPUT = {
     tapeKey: "talent/t1/tape/01ABC.mp4",
     thumbKey: "talent/t1/thumb/01DEF.jpg",

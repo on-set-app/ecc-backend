@@ -2,6 +2,7 @@ import type { MediaAsset, TalentProfile } from "@prisma/client";
 
 import { NotFoundError } from "../../common/errors/app-error";
 import {
+  MediaAlreadyRegisteredError,
   MediaCapturedAtInvalidError,
   MediaContentTypeUnsupportedError,
   MediaLimitReachedError,
@@ -11,6 +12,7 @@ import {
   MediaShowreelInvalidKindError,
   MediaTooLargeError,
   MediaUploadMismatchError,
+  MediaUploadMissingError,
 } from "../../common/errors/domain-errors";
 import type { R2Service } from "../../infra/media/r2.service";
 import type { TalentRepository } from "../talent/talent.repository";
@@ -26,6 +28,7 @@ function makeRepo() {
     countActiveGalleryByTalent: jest.fn(),
     countActiveBySlot: jest.fn().mockResolvedValue(0),
     findById: jest.fn(),
+    findActiveByUrl: jest.fn().mockResolvedValue(null),
     createAndEnforcePrimary: jest.fn(),
     reorder: jest.fn().mockResolvedValue(undefined),
     setPrimary: jest.fn().mockResolvedValue(undefined),
@@ -56,6 +59,13 @@ function makeR2() {
       headers: { "Content-Type": "image/jpeg" },
     }),
     deleteObject: jest.fn().mockResolvedValue(undefined),
+    headObject: jest
+      .fn()
+      .mockResolvedValue({
+        exists: true,
+        contentLength: 1234,
+        contentType: null,
+      }),
     publicUrlFor: jest.fn(
       (key: string) => `https://media.dev.example.com/${key}`,
     ),
@@ -266,6 +276,25 @@ describe("MediaService", () => {
       );
     });
 
+    it("omits publicUrl for a TAPE presign (Q1.6, QA F-17)", async () => {
+      const { svc, r2 } = make();
+      r2.createPresignedPut.mockResolvedValue({
+        key: "talent/t1/tape/01.mp4",
+        uploadUrl: "https://upload.example/put",
+        publicUrl: "https://media.dev.example.com/talent/t1/tape/01.mp4",
+        expiresAt: new Date("2026-04-18T00:10:00Z"),
+        headers: { "Content-Type": "video/mp4" },
+      });
+      const res = await svc.createUploadUrl("u1", {
+        kind: "VIDEO",
+        contentType: "video/mp4",
+        sizeBytes: 5000,
+        purpose: "TAPE",
+      });
+      expect(res.key).toBe("talent/t1/tape/01.mp4");
+      expect(res).not.toHaveProperty("publicUrl");
+    });
+
     it("rejects THUMBNAIL presigns above the 1MB thumb cap", async () => {
       const { svc } = make();
       await expect(
@@ -301,6 +330,66 @@ describe("MediaService", () => {
           url: expect.stringContaining("talent/t1/image/xyz.jpg"),
         }),
       );
+    });
+
+    it("refuses a key presigned for another kind (Q1.6, QA F-06)", async () => {
+      const { svc, repo } = make();
+      await expect(
+        svc.register("u1", {
+          key: "talent/t1/image/xyz.jpg",
+          kind: "VIDEO",
+          isPrimary: false,
+          durationMs: 1000,
+        }),
+      ).rejects.toBeInstanceOf(MediaUploadMismatchError);
+      expect(repo.createAndEnforcePrimary).not.toHaveBeenCalled();
+    });
+
+    it("refuses a key whose object was never uploaded (Q1.6, QA F-07)", async () => {
+      const { svc, repo, r2 } = make();
+      r2.headObject.mockResolvedValue({
+        exists: false,
+        contentLength: null,
+        contentType: null,
+      });
+      await expect(
+        svc.register("u1", {
+          key: "talent/t1/image/xyz.jpg",
+          kind: "IMAGE",
+          isPrimary: false,
+        }),
+      ).rejects.toBeInstanceOf(MediaUploadMissingError);
+      expect(repo.createAndEnforcePrimary).not.toHaveBeenCalled();
+    });
+
+    it("refuses a stored content type that does not match the kind", async () => {
+      const { svc, r2 } = make();
+      r2.headObject.mockResolvedValue({
+        exists: true,
+        contentLength: 10,
+        contentType: "image/jpeg",
+      });
+      await expect(
+        svc.register("u1", {
+          key: "talent/t1/video/xyz.mp4",
+          kind: "VIDEO",
+          isPrimary: false,
+        }),
+      ).rejects.toBeInstanceOf(MediaContentTypeUnsupportedError);
+    });
+
+    it("refuses registering the same object twice (Q1.6, QA F-05)", async () => {
+      const { svc, repo } = make();
+      repo.countActiveGalleryByTalent.mockResolvedValue(0);
+      repo.findActiveByUrl.mockResolvedValue(asset());
+      await expect(
+        svc.register("u1", {
+          key: "talent/t1/image/xyz.jpg",
+          kind: "IMAGE",
+          isPrimary: false,
+        }),
+      ).rejects.toBeInstanceOf(MediaAlreadyRegisteredError);
+      expect(repo.createAndEnforcePrimary).not.toHaveBeenCalled();
     });
 
     it("persists shotType + capturedAt for wizard photo slots (Phase 3)", async () => {

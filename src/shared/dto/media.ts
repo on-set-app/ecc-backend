@@ -115,7 +115,9 @@ export type CreateUploadUrlInput = z.infer<typeof CreateUploadUrlInput>;
 export const CreateUploadUrlResponse = z.object({
   key: z.string(),
   uploadUrl: z.string().url(),
-  publicUrl: z.string().url(),
+  // Q1.6 (QA F-17): absent for private purposes (TAPE). Tapes are reachable
+  // only through short-lived signed URLs minted on the read path.
+  publicUrl: z.string().url().optional(),
   expiresAt: z.string().datetime(),
   headers: z.record(z.string()),
 });

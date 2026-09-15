@@ -54,6 +54,13 @@ export class MediaRepository {
     return this.prisma.mediaAsset.findUnique({ where: { id } });
   }
 
+  /** Q1.6 (QA F-05): one object, one gallery row. */
+  findActiveByUrl(talentId: string, url: string): Promise<MediaAsset | null> {
+    return this.prisma.mediaAsset.findFirst({
+      where: { talentId, url, deletedAt: null },
+    });
+  }
+
   async createAndEnforcePrimary(
     talentId: string,
     data: Omit<Prisma.MediaAssetUncheckedCreateInput, "talentId">,

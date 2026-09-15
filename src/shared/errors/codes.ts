@@ -133,6 +133,11 @@ export const ErrorCodes = {
   // are rejected and the OTP door returns this until an admin restores it or
   // the erasure job removes it.
   ACCOUNT_LOCKED: "ACCOUNT_LOCKED",
+  // Q1.6 (QA F-05/F-07/F-16): an upload must exist before it is registered,
+  // a key registers once, and a tape respects the producer's time limit.
+  MEDIA_UPLOAD_MISSING: "MEDIA_UPLOAD_MISSING",
+  MEDIA_ALREADY_REGISTERED: "MEDIA_ALREADY_REGISTERED",
+  TAPE_TOO_LONG: "TAPE_TOO_LONG",
 } as const;
 
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];

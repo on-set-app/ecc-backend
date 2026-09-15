@@ -24,15 +24,17 @@ import {
 
 import { NotFoundError } from "../../common/errors/app-error";
 import {
+  MediaAlreadyRegisteredError,
+  MediaCapturedAtInvalidError,
   MediaContentTypeUnsupportedError,
   MediaLimitReachedError,
   MediaNotOwnedError,
-  MediaCapturedAtInvalidError,
   MediaOrderInvalidError,
   MediaPrimaryInvalidKindError,
   MediaShowreelInvalidKindError,
   MediaTooLargeError,
   MediaUploadMismatchError,
+  MediaUploadMissingError,
 } from "../../common/errors/domain-errors";
 import { R2Service } from "../../infra/media/r2.service";
 import { TalentRepository } from "../talent/talent.repository";
@@ -117,7 +119,9 @@ export class MediaService {
     return {
       key: presigned.key,
       uploadUrl: presigned.uploadUrl,
-      publicUrl: presigned.publicUrl,
+      // Q1.6 (QA F-17): a tape is private; its durable public URL must not
+      // leave the server. Reads go through tape.service's signed URLs.
+      ...(isTape ? {} : { publicUrl: presigned.publicUrl }),
       expiresAt: presigned.expiresAt.toISOString(),
       headers: presigned.headers,
     };
@@ -136,11 +140,34 @@ export class MediaService {
       );
     }
 
+    // Q1.6 (QA F-06): the key was presigned for one kind — its path segment
+    // says which. A JPEG registered as VIDEO became a showreel candidate.
+    const segment = input.key.split("/")[2];
+    if (segment !== input.kind.toLowerCase()) {
+      throw new MediaUploadMismatchError(
+        "Upload key mismatch",
+        `Key was presigned for ${segment ?? "an unknown kind"}, not ${input.kind}.`,
+      );
+    }
+
     if (input.mimeType) {
       this.assertContentType(input.kind, input.mimeType);
     }
     if (input.sizeBytes) {
       this.assertSize(input.kind, input.sizeBytes);
+    }
+
+    // Q1.6 (QA F-07): the object must be there. A presign that was never
+    // followed by a PUT registered fine and produced a tile that 404s.
+    const head = await this.r2.headObject(input.key);
+    if (!head.exists) {
+      throw new MediaUploadMissingError(
+        "Upload not found",
+        "Upload the file to the presigned URL before registering it.",
+      );
+    }
+    if (head.contentType) {
+      this.assertContentType(input.kind, head.contentType);
     }
 
     await this.assertGalleryCapacity(talent, input.kind, input.shotType);
@@ -168,14 +195,24 @@ export class MediaService {
 
     const url = this.r2.publicUrlFor(input.key);
 
+    // Q1.6 (QA F-05): registering the same key twice produced two gallery
+    // rows over one object, and the duplicate then had to appear in every
+    // reorder call.
+    if (await this.repo.findActiveByUrl(talent, url)) {
+      throw new MediaAlreadyRegisteredError(
+        "Media already registered",
+        "This upload is already in your gallery.",
+      );
+    }
+
     const asset = await this.repo.createAndEnforcePrimary(talent, {
       kind: input.kind,
       url,
       thumbUrl: input.thumbKey ? this.r2.publicUrlFor(input.thumbKey) : null,
       isPrimary: input.isPrimary,
       durationMs: input.durationMs,
-      sizeBytes: input.sizeBytes,
-      mimeType: input.mimeType,
+      sizeBytes: input.sizeBytes ?? head.contentLength ?? undefined,
+      mimeType: input.mimeType ?? head.contentType ?? undefined,
       dialect: input.dialect ?? null,
       shotType: input.shotType ?? null,
       capturedAt: input.capturedAt ? new Date(input.capturedAt) : null,
