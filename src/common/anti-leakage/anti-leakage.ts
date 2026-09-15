@@ -1,9 +1,17 @@
 import type { LeakageKind } from "@shared";
 
 // =============================================================================
-// Anti-leakage filter — Sprint 6.
+// Anti-leakage filter — Sprint 6, widened to one platform-wide policy in Q1.3
+// (2026-09-15).
 // -----------------------------------------------------------------------------
-// Detects + redacts off-platform contact info in user-typed messages.
+// ONE RULE: contact details are hidden until a booking is confirmed. The
+// same redaction runs on every text the other party sees before that point —
+// chat (until the thread is CONFIRMED), application notes, booking-offer
+// notes, project + role titles and descriptions, talent bios, rating
+// comments, tape-request decline reasons. `redactContactDetails()` is the
+// one-liner for fields; `sanitizeMessageBody()` is the full report chat uses.
+//
+// Detects + redacts off-platform contact info in user-typed text.
 // Strategy: be permissive enough to catch the obvious (Egyptian phone
 // formats, generic emails, http/whatsapp links) without being so aggressive
 // it false-positives on legit content like "I have 10 years experience" or
@@ -86,6 +94,89 @@ const EMAIL_REGEX = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
 const URL_REGEX =
   /(?:https?:\/\/|www\.|wa\.me\/|t\.me\/|bit\.ly\/|tinyurl\.com\/)[\w./?#&=%+-]*[\w/?#&=%+-]|(?:\b[\w-]+\.(?:com|net|me|io|co|org|app|link|gg)\b(?:\/[\w./?#&=%+-]*)?)/gi;
 
+/**
+ * Social handles: `@nadia.qa`, `@salma_t`. Instagram/TikTok/X handles are
+ * 1–30 chars of [A-Za-z0-9_.]. The lookbehind refuses a preceding word
+ * character or dot so the `@gmail.com` half of an email is never matched
+ * on its own (the email rule owns that range). Reported as URL — a handle
+ * is a link to an off-platform profile, and the client enum stays as is.
+ */
+const HANDLE_REGEX =
+  /(?<![\w.@])@[A-Za-z0-9_](?:[A-Za-z0-9_.]{1,29})?(?![\w.@])/g;
+
+/**
+ * Spelled-out emails: `nadia at gmail dot com`, `nadia [at] gmail`,
+ * `nadia(at)gmail(dot)com`. Two independent rules because people split
+ * them across messages: the `at` half is anchored on a known mailbox
+ * provider so "look at gmail" style false positives need a provider word
+ * *and* a local part; the `dot` half needs a real TLD.
+ */
+const SPELLED_EMAIL_AT_REGEX =
+  /([\w.+-]{2,})\s*([[(]?)\s*at\s*[\])]?\s*(?:gmail|googlemail|yahoo|hotmail|outlook|live|icloud|protonmail|proton|yandex|aol)\b((?:\s*[[(]?\s*dot\s*[\])]?\s*[a-z]{2,}){0,2})/gi;
+/**
+ * "look at Gmail later" is prose, "nadia at gmail" is an address. When the
+ * "at" is bare and no "dot com" follows, a local part that is an ordinary
+ * English word is not treated as a mailbox.
+ */
+const SPELLED_EMAIL_STOP_WORDS: ReadonlySet<string> = new Set([
+  "look",
+  "looks",
+  "looked",
+  "looking",
+  "meet",
+  "see",
+  "me",
+  "you",
+  "we",
+  "they",
+  "be",
+  "am",
+  "is",
+  "are",
+  "was",
+  "were",
+  "work",
+  "works",
+  "working",
+  "worked",
+  "stay",
+  "staying",
+  "arrive",
+  "arriving",
+  "here",
+  "there",
+  "now",
+  "still",
+  "back",
+  "up",
+  "out",
+  "it",
+  "job",
+  "jobs",
+  "not",
+  "and",
+  "or",
+  "but",
+  "the",
+  "this",
+  "that",
+  "in",
+  "on",
+  "to",
+  "of",
+  "for",
+  "with",
+  "from",
+  "find",
+  "found",
+  "check",
+  "reach",
+  "mail",
+  "email",
+]);
+const SPELLED_EMAIL_DOT_REGEX =
+  /\b(?:gmail|googlemail|yahoo|hotmail|outlook|live|icloud|protonmail|proton|yandex|aol)\s*[[(]?\s*dot\s*[\])]?\s*(?:com|net|org|me|io|co|eg|uk)\b(?:\s*[[(]?\s*dot\s*[\])]?\s*[a-z]{2,})?/gi;
+
 // ---------------------------------------------------------------------------
 // Arabic-Indic digit normalization
 // ---------------------------------------------------------------------------
@@ -145,7 +236,10 @@ export function sanitizeMessageBody(rawBody: string): SanitizationResult {
 
   collectRanges(shadow, PHONE_REGEX, "PHONE", ranges);
   collectRanges(shadow, EMAIL_REGEX, "EMAIL", ranges);
+  collectSpelledEmailAt(shadow, ranges);
+  collectRanges(shadow, SPELLED_EMAIL_DOT_REGEX, "EMAIL", ranges);
   collectRanges(shadow, URL_REGEX, "URL", ranges);
+  collectRanges(shadow, HANDLE_REGEX, "URL", ranges);
 
   if (ranges.length === 0) {
     return { body: rawBody, detected: [], blocked: false };
@@ -171,6 +265,43 @@ export function sanitizeMessageBody(rawBody: string): SanitizationResult {
   }
 
   return { body: cleaned, detected, blocked: false };
+}
+
+/**
+ * Field-level helper for notes, descriptions and bios: same redaction as
+ * chat, nullability preserved, no report. Callers that need the detected
+ * kinds use `sanitizeMessageBody` directly.
+ */
+export function redactContactDetails<T extends string | null | undefined>(
+  text: T,
+): T {
+  if (text === null || text === undefined) return text;
+  return sanitizeMessageBody(text).body as T;
+}
+
+function collectSpelledEmailAt(
+  source: string,
+  out: Array<{ start: number; end: number; kind: LeakageKind }>,
+): void {
+  SPELLED_EMAIL_AT_REGEX.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = SPELLED_EMAIL_AT_REGEX.exec(source)) !== null) {
+    const [whole, localPart, bracket, dotHalf] = match;
+    if (whole.length === 0) {
+      SPELLED_EMAIL_AT_REGEX.lastIndex += 1;
+      continue;
+    }
+    const bareProse =
+      bracket === "" &&
+      dotHalf === "" &&
+      SPELLED_EMAIL_STOP_WORDS.has(localPart.toLowerCase());
+    if (bareProse) continue;
+    out.push({
+      start: match.index,
+      end: match.index + whole.length,
+      kind: "EMAIL",
+    });
+  }
 }
 
 function collectRanges(

@@ -28,6 +28,7 @@ import {
   UpdateRoleInput,
 } from "@shared";
 
+import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
 import {
   ForbiddenError,
   NotFoundError,
@@ -180,9 +181,11 @@ export class ProjectService {
     }
     const created = await this.repo.create({
       producer: { connect: { id: producer.id } },
-      title: input.title,
+      // Q1.3: a public casting call must not be a side door for contact
+      // details — same redaction as chat, on create and on every patch.
+      title: redactContactDetails(input.title),
       type: input.type,
-      description: input.description,
+      description: redactContactDetails(input.description),
       city: input.city,
       governorate: input.governorate,
       // Accepted by the schema since Phase 8 and read by schedule, hub, the
@@ -767,9 +770,11 @@ export class ProjectService {
     input: UpdateProjectInput,
   ): Parameters<ProjectRepository["update"]>[1] {
     const data: Parameters<ProjectRepository["update"]>[1] = {};
-    if (input.title !== undefined) data.title = input.title;
+    if (input.title !== undefined)
+      data.title = redactContactDetails(input.title);
     if (input.type !== undefined) data.type = input.type;
-    if (input.description !== undefined) data.description = input.description;
+    if (input.description !== undefined)
+      data.description = redactContactDetails(input.description);
     if (input.city !== undefined) data.city = input.city;
     if (input.governorate !== undefined) data.governorate = input.governorate;
     if (input.addressLine !== undefined) data.addressLine = input.addressLine;
@@ -873,7 +878,7 @@ export class ProjectService {
     }
     const created = await this.roles.create({
       project: { connect: { id: project.id } },
-      title: input.title,
+      title: redactContactDetails(input.title),
       headcount: input.headcount,
       gender: input.gender ?? null,
       ageMin: input.ageMin ?? null,
@@ -891,7 +896,7 @@ export class ProjectService {
       dialects: input.dialects,
       payStatus: input.payStatus,
       payAmountEgp: input.payAmountEgp ?? null,
-      description: input.description,
+      description: redactContactDetails(input.description),
     });
     return toRoleView(created);
   }
@@ -970,7 +975,8 @@ export class ProjectService {
     input: UpdateRoleInput,
   ): Parameters<RoleRepository["update"]>[1] {
     const data: Parameters<RoleRepository["update"]>[1] = {};
-    if (input.title !== undefined) data.title = input.title;
+    if (input.title !== undefined)
+      data.title = redactContactDetails(input.title);
     if (input.headcount !== undefined) data.headcount = input.headcount;
     if (input.gender !== undefined) data.gender = input.gender;
     if (input.ageMin !== undefined) data.ageMin = input.ageMin;
@@ -989,7 +995,8 @@ export class ProjectService {
     if (input.payStatus !== undefined) data.payStatus = input.payStatus;
     if (input.payAmountEgp !== undefined)
       data.payAmountEgp = input.payAmountEgp;
-    if (input.description !== undefined) data.description = input.description;
+    if (input.description !== undefined)
+      data.description = redactContactDetails(input.description);
     return data;
   }
 

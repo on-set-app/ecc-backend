@@ -30,7 +30,7 @@ import { BookingService } from "../booking/booking.service";
 import { ProducerRepository } from "../producer/producer.repository";
 import { TalentRepository } from "../talent/talent.repository";
 
-import { sanitizeMessageBody } from "./anti-leakage";
+import { sanitizeMessageBody } from "../../common/anti-leakage/anti-leakage";
 import {
   toMessageView,
   toThreadView,

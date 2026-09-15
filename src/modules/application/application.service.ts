@@ -15,6 +15,7 @@ import {
   type ListProjectApplicationsQuery,
 } from "@shared";
 
+import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
 import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
 import {
   ApplicationExistsError,
@@ -153,7 +154,8 @@ export class ApplicationService {
     const created = await this.repo.create({
       role: { connect: { id: role.id } },
       talent: { connect: { id: talent.id } },
-      note: input.note ?? null,
+      // Q1.3: one contact-leak policy — notes are redacted like chat.
+      note: redactContactDetails(input.note) ?? null,
       selectedMediaIds: input.selectedMediaIds,
       ...hits,
     });

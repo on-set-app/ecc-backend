@@ -11,7 +11,7 @@ import type {
 
 import { NotFoundError } from "../../common/errors/app-error";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
-import { sanitizeMessageBody } from "../messaging/anti-leakage";
+import { sanitizeMessageBody } from "../../common/anti-leakage/anti-leakage";
 
 import { toReportView } from "./report.mapper";
 import { ReportRepository } from "./report.repository";

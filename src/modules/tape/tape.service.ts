@@ -27,7 +27,7 @@ import {
 } from "../../common/errors/domain-errors";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import { R2Service } from "../../infra/media/r2.service";
-import { sanitizeMessageBody } from "../messaging/anti-leakage";
+import { sanitizeMessageBody } from "../../common/anti-leakage/anti-leakage";
 import { ProducerRepository } from "../producer/producer.repository";
 import { TalentRepository } from "../talent/talent.repository";
 

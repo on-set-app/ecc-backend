@@ -264,6 +264,26 @@ describe("TalentService", () => {
     expect(events.emit).not.toHaveBeenCalled();
   });
 
+  it("redacts contact details from the bio (Q1.3, QA T-19)", async () => {
+    const repo = makeRepo();
+    repo.findByUserId.mockResolvedValue(baseProfile());
+    const svc = new TalentService(
+      repo as unknown as TalentRepository,
+      makeProducerStub() as unknown as ProducerRepository,
+      makeEventsStub(),
+    );
+    await svc.updateOwn("u1", {
+      bio: "Actor since 2015. Call 01011122233 or me@mail.com",
+    });
+
+    expect(repo.update).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        bio: "Actor since 2015. Call [hidden] or [hidden]",
+      }),
+    );
+  });
+
   it("rejects duplicate profile creation", async () => {
     const repo = makeRepo();
     repo.findByUserId.mockResolvedValue(baseProfile());

@@ -192,6 +192,25 @@ describe("ProjectService.createForUser", () => {
     );
   });
 
+  it("redacts contact details from title and description (Q1.3, QA P-19)", async () => {
+    const { svc, repo } = makeService();
+    repo.create.mockResolvedValue(withRoles(makeProjectRow()));
+
+    await svc.createForUser("u1", {
+      ...validInput,
+      title: "Feature film — WhatsApp 01012345678",
+      description:
+        "Shooting in Cairo. Email producer@nile.com or insta @nile.films",
+    });
+
+    expect(repo.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Feature film — WhatsApp [hidden]",
+        description: "Shooting in Cairo. Email [hidden] or insta [hidden]",
+      }),
+    );
+  });
+
   it("throws PRODUCER_PROFILE_REQUIRED when the user has no producer profile", async () => {
     const { svc, repo } = makeService(null);
 

@@ -322,6 +322,34 @@ describe("ApplicationService.apply", () => {
     expect(view.status).toBe("SUBMITTED");
     expect(view.note).toBe("I am perfect for this");
   });
+
+  it("redacts contact details from the note before it is stored (Q1.3, QA T-19/P-29)", async () => {
+    const { svc, repo, talents } = makeService();
+    talents.findByUserId.mockResolvedValue({
+      id: "t1",
+      userId: "u-talent",
+      visibility: "PUBLIC",
+      mediaAssets: [],
+    });
+    repo.findByRoleAndTalent.mockResolvedValue(null);
+    repo.findRoleForApply.mockResolvedValue({
+      id: "r1",
+      closedAt: null,
+      project: { status: "PUBLISHED" },
+    });
+    repo.create.mockResolvedValue(makeEmbed({ note: "x" }));
+
+    await svc.apply("u-talent", "r1", {
+      note: "WhatsApp me on 01012345678 or salma@example.com, insta @salma.t",
+      selectedMediaIds: [],
+    });
+
+    expect(repo.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        note: "WhatsApp me on [hidden] or [hidden], insta [hidden]",
+      }),
+    );
+  });
 });
 
 describe("ApplicationService.withdraw", () => {

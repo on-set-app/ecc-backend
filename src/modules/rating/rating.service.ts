@@ -14,7 +14,7 @@ import {
   ReviewAlreadyExistsError,
   ReviewNotEligibleError,
 } from "../../common/errors/domain-errors";
-import { sanitizeMessageBody } from "../messaging/anti-leakage";
+import { sanitizeMessageBody } from "../../common/anti-leakage/anti-leakage";
 
 import { toRatingView } from "./rating.mapper";
 import { RatingRepository, type BookingForRating } from "./rating.repository";

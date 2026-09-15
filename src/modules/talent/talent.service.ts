@@ -18,6 +18,7 @@ import {
   type ProfileUpdatedPayload,
 } from "@shared";
 
+import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
 import { NotFoundError } from "../../common/errors/app-error";
 import {
   ProducerNotApprovedForSearchError,
@@ -113,7 +114,8 @@ export class TalentService {
         ...(input.stageName !== undefined && { stageName: input.stageName }),
         ...(input.weightKg !== undefined && { weightKg: input.weightKg }),
         openToTravel,
-        bio: input.bio,
+        // Q1.3: a public bio must not carry contact details (same rule as chat).
+        bio: redactContactDetails(input.bio),
         ...(input.socialLinks !== undefined && {
           socialLinks: input.socialLinks,
         }),
@@ -188,7 +190,9 @@ export class TalentService {
       ...(input.displayName !== undefined && {
         displayName: input.displayName,
       }),
-      ...(input.bio !== undefined && { bio: input.bio ?? null }),
+      ...(input.bio !== undefined && {
+        bio: redactContactDetails(input.bio) ?? null,
+      }),
       ...(input.categories !== undefined && { categories: input.categories }),
       ...(skills !== undefined && { skills }),
       ...(input.languages !== undefined && { languages: input.languages }),
@@ -240,7 +244,7 @@ export class TalentService {
       ...(input.displayName !== undefined && {
         displayName: input.displayName,
       }),
-      ...(input.bio !== undefined && { bio: input.bio }),
+      ...(input.bio !== undefined && { bio: redactContactDetails(input.bio) }),
       ...(input.categories !== undefined && { categories: input.categories }),
       ...(skills !== undefined && { skills }),
       ...(input.skillsDetailed !== undefined && {

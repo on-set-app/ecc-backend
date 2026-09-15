@@ -1,4 +1,4 @@
-import { sanitizeMessageBody } from "./anti-leakage";
+import { redactContactDetails, sanitizeMessageBody } from "./anti-leakage";
 
 // =============================================================================
 // Anti-leakage filter — unit tests covering:
@@ -170,5 +170,89 @@ describe("sanitizeMessageBody — non-blocking policy", () => {
     const clean = sanitizeMessageBody("Hi there");
     expect(dirty.blocked).toBe(false);
     expect(clean.blocked).toBe(false);
+  });
+});
+
+// =============================================================================
+// Q1.3 (QA F-10) — social handles + spelled-out emails, and the field helper
+// =============================================================================
+
+describe("sanitizeMessageBody — social handles", () => {
+  it("redacts an Instagram-style handle and reports it as URL", () => {
+    const r = sanitizeMessageBody("insta @nadia.qa");
+    expect(r.body).toBe("insta [hidden]");
+    expect(r.detected).toEqual(["URL"]);
+  });
+
+  it("redacts underscore handles mid-sentence", () => {
+    const r = sanitizeMessageBody("find me @salma_t on tiktok please");
+    expect(r.body).toBe("find me [hidden] on tiktok please");
+  });
+
+  it("does not double-count the domain half of an email as a handle", () => {
+    const r = sanitizeMessageBody("mail salma@example.com now");
+    expect(r.body).toBe("mail [hidden] now");
+    expect(r.detected).toEqual(["EMAIL"]);
+  });
+
+  it('does not flag a bare @ or "@ 5pm" style text', () => {
+    expect(sanitizeMessageBody("meet @ 5pm").detected).toEqual([]);
+    expect(sanitizeMessageBody("a @ b").detected).toEqual([]);
+  });
+});
+
+describe("sanitizeMessageBody — spelled-out emails", () => {
+  it('redacts "name at gmail dot com"', () => {
+    const r = sanitizeMessageBody("write to nadia at gmail dot com tonight");
+    expect(r.body).toBe("write to [hidden] tonight");
+    expect(r.detected).toEqual(["EMAIL"]);
+  });
+
+  it('redacts bracketed variants like "nadia [at] gmail [dot] com"', () => {
+    const r = sanitizeMessageBody("nadia [at] gmail [dot] com");
+    expect(r.body).toBe("[hidden]");
+  });
+
+  it("redacts the two halves even when they are split (the QA repro)", () => {
+    const r = sanitizeMessageBody("gmail dot com nadia at gmail");
+    expect(r.body).toBe("[hidden] [hidden]");
+    expect(r.detected).toEqual(["EMAIL"]);
+  });
+
+  it('does not flag ordinary "at" / "dot" prose', () => {
+    expect(sanitizeMessageBody("meet at the studio at noon").detected).toEqual(
+      [],
+    );
+    expect(sanitizeMessageBody("a dot on the map").detected).toEqual([]);
+    expect(sanitizeMessageBody("look at Gmail later").detected).toEqual([]);
+  });
+
+  it("still redacts the full QA message end to end", () => {
+    const r = sanitizeMessageBody(
+      "واتس ٠١٠١٢٣٤٥٦٧٨ / insta @nadia.qa / wa.me/201012345678 / gmail dot com nadia at gmail",
+    );
+    expect(r.body).toBe(
+      "واتس [hidden] / insta [hidden] / [hidden] / [hidden] [hidden]",
+    );
+    expect(r.detected).toEqual(["PHONE", "EMAIL", "URL"]);
+  });
+});
+
+describe("redactContactDetails — field helper", () => {
+  it("returns the redacted text for a string", () => {
+    expect(redactContactDetails("Call me on 01011122233")).toBe(
+      "Call me on [hidden]",
+    );
+  });
+
+  it("leaves clean text untouched", () => {
+    expect(redactContactDetails("Available all October")).toBe(
+      "Available all October",
+    );
+  });
+
+  it("preserves null and undefined so optional fields stay optional", () => {
+    expect(redactContactDetails(null)).toBeNull();
+    expect(redactContactDetails(undefined)).toBeUndefined();
   });
 });
