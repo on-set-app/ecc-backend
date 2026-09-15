@@ -14,7 +14,15 @@
  */
 export const UNREAD_CACHE_TTL_SECONDS = 30;
 
+/**
+ * Principal status (deleted / suspended) is read by the auth guards on every
+ * request. Writers bust the key, so the TTL only bounds staleness after a
+ * missed invalidation (e.g. a Redis blip during the delete transaction).
+ */
+export const PRINCIPAL_STATUS_TTL_SECONDS = 60;
+
 export const cacheKeys = {
+  principalStatus: (userId: string): string => `principal:status:${userId}`,
   notificationUnread: (userId: string): string => `unread:notif:${userId}`,
   threadUnread: (side: "TALENT" | "PRODUCER", profileId: string): string =>
     `unread:threads:${side}:${profileId}`,

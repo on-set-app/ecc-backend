@@ -45,6 +45,7 @@ import { AdminUsersService } from "./admin-users.service";
 //   GET /v1/admin/users/:id           one page per person (audited: PII read)
 //   POST /v1/admin/users/:id/suspend   reason required; refuses admins (audited)
 //   POST /v1/admin/users/:id/unsuspend optional note (audited)
+//   POST /v1/admin/users/:id/restore   undo a self-delete within the window (audited)
 // =============================================================================
 @RoleScope("ADMIN")
 @Controller({ path: "admin/users", version: "1" })
@@ -125,6 +126,25 @@ export class AdminUsersController {
       "user",
       id,
       { note: body.note ?? null },
+      ctx,
+    );
+    return summary;
+  }
+
+  @Post(":id/restore")
+  @HttpCode(200)
+  async restore(
+    @Param("id") id: string,
+    @CurrentUser() admin: AuthUser,
+    @AuditCtx() ctx: AuditRequestContext,
+  ): Promise<AdminUserSummary> {
+    const summary = await this.users.restore(id);
+    await this.audit.log(
+      admin.userId,
+      "admin.user_restore",
+      "user",
+      id,
+      undefined,
       ctx,
     );
     return summary;

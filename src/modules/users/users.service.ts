@@ -4,6 +4,7 @@ import { isKnownLegalVersion, type ConsentDoc } from "@shared";
 
 import { NotFoundError } from "../../common/errors/app-error";
 import { ConsentVersionUnknownError } from "../../common/errors/domain-errors";
+import { PrincipalStatusService } from "../../infra/principal/principal-status.service";
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
 export interface ConsentDocAcceptance {
@@ -13,7 +14,10 @@ export interface ConsentDocAcceptance {
 
 @Injectable()
 export class UsersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly principals: PrincipalStatusService,
+  ) {}
 
   /**
    * Append versioned consent rows (one per document). UserConsent is
@@ -52,6 +56,12 @@ export class UsersService {
     });
   }
 
+  /**
+   * Decision H (2026-09-15): "delete my account" LOCKS the account. Profiles
+   * are hidden, sessions revoked and every guard refuses the user from the
+   * next request on; an admin can restore it, and the erasure job (D4)
+   * removes it for good after the retention window.
+   */
   async softDeleteAccount(userId: string): Promise<void> {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user || user.deletedAt) throw new NotFoundError("User not found");
@@ -76,5 +86,6 @@ export class UsersService {
         data: { revokedAt: now },
       }),
     ]);
+    await this.principals.invalidate(userId);
   }
 }

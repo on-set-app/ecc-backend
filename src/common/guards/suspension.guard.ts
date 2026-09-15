@@ -6,7 +6,7 @@ import {
 import type { Request } from "express";
 
 import { AppConfigService } from "../../config/config.service";
-import { PrismaService } from "../../infra/prisma/prisma.service";
+import { PrincipalStatusService } from "../../infra/principal/principal-status.service";
 import { AccountSuspendedError } from "../errors/domain-errors";
 
 // =============================================================================
@@ -15,8 +15,8 @@ import { AccountSuspendedError } from "../errors/domain-errors";
 // is refused with ACCOUNT_SUSPENDED carrying the reason + appeal contact.
 //
 // Registered globally after JwtAuthGuard/RolesGuard. Only mutating requests
-// by an authenticated non-admin cost a lookup — reads never do, so the hot
-// path is untouched and a suspension still takes effect immediately.
+// by an authenticated non-admin consult the principal status (cached, and
+// already warm from JwtAuthGuard on the same request) — reads never do.
 // =============================================================================
 const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
@@ -29,7 +29,7 @@ const ALLOWED_WRITES: ReadonlyArray<{ method: string; path: RegExp }> = [
 @Injectable()
 export class SuspensionGuard implements CanActivate {
   constructor(
-    private readonly prisma: PrismaService,
+    private readonly principals: PrincipalStatusService,
     private readonly config: AppConfigService,
   ) {}
 
@@ -46,18 +46,15 @@ export class SuspensionGuard implements CanActivate {
       return true;
     }
 
-    const row = await this.prisma.user.findUnique({
-      where: { id: user.userId },
-      select: { suspendedAt: true, suspensionReason: true },
-    });
-    if (!row?.suspendedAt) return true;
+    const status = await this.principals.getStatus(user.userId);
+    if (!status?.suspendedAt) return true;
 
     const appealContact = this.config.support.contactEmail;
-    const reason = row.suspensionReason ?? "No reason recorded";
+    const reason = status.suspensionReason ?? "No reason recorded";
     throw new AccountSuspendedError(
       "Account suspended",
       `Your account is suspended: ${reason}. Contact ${appealContact} to appeal.`,
-      { reason, suspendedAt: row.suspendedAt.toISOString(), appealContact },
+      { reason, suspendedAt: status.suspendedAt, appealContact },
     );
   }
 }

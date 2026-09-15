@@ -1,6 +1,7 @@
 import { LEGAL_DOC_VERSIONS } from "@shared";
 
 import {
+  AccountLockedError,
   AdminAuthRequiredError,
   ConsentVersionUnknownError,
 } from "../../common/errors/domain-errors";
@@ -273,5 +274,20 @@ describe("AuthService refuses ADMIN accounts on the mobile doors", () => {
       {},
       { allowRoles: ["TALENT", "PRODUCER"] },
     );
+  });
+
+  it("verifyOtp refuses a deleted (locked) account with ACCOUNT_LOCKED and issues no tokens", async () => {
+    const { service, prisma, tokens, otp } = makeDeps();
+    prisma.user.upsert.mockResolvedValue(
+      makeUser({ deletedAt: new Date("2026-09-15T10:00:00Z") }),
+    );
+
+    await expect(
+      service.verifyOtp({ phone: "+201000000001", code: "000000" }),
+    ).rejects.toBeInstanceOf(AccountLockedError);
+    // The code is consumed before the lock is revealed, so the door leaks
+    // nothing to someone without the phone in hand.
+    expect(otp.verify).toHaveBeenCalledTimes(1);
+    expect(tokens.issuePair).not.toHaveBeenCalled();
   });
 });

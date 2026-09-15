@@ -17,8 +17,9 @@ import {
   type VerificationStatus,
 } from "@shared";
 
-import { NotFoundError } from "../../../common/errors/app-error";
+import { ConflictError, NotFoundError } from "../../../common/errors/app-error";
 import { SuspensionInvalidTransitionError } from "../../../common/errors/domain-errors";
+import { PrincipalStatusService } from "../../../infra/principal/principal-status.service";
 import { PrismaService } from "../../../infra/prisma/prisma.service";
 import { normalizeEgyptPhone } from "../../auth/otp/phone";
 import { toMediaAssetView } from "../../media/media.mapper";
@@ -41,7 +42,10 @@ const LOCAL_EGYPT_PHONE = /^(\+20|0)?1[0125]\d{8}$/;
 
 @Injectable()
 export class AdminUsersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly principals: PrincipalStatusService,
+  ) {}
 
   /** Everyone newest-first; `q` narrows, `role` filters. Offset-paged. */
   async list(query: AdminUserListQuery): Promise<AdminUserList> {
@@ -337,6 +341,7 @@ export class AdminUsersService {
         "Account is already suspended",
       );
     }
+    await this.principals.invalidate(userId);
     return this.toSummary(await this.findOrThrow(userId));
   }
 
@@ -352,6 +357,40 @@ export class AdminUsersService {
     if (count === 0) {
       throw new SuspensionInvalidTransitionError("Account is not suspended");
     }
+    await this.principals.invalidate(userId);
+    return this.toSummary(await this.findOrThrow(userId));
+  }
+
+  /**
+   * Undo a self-delete (decision H: locked, restorable, erased later).
+   * Only the profiles that went down with the account (same `deletedAt`
+   * instant) come back; a talent profile stays HIDDEN until its owner
+   * republishes it, and old sessions stay revoked — the user signs in again.
+   */
+  async restore(userId: string): Promise<AdminUserSummary> {
+    const user = await this.findOrThrow(userId);
+    if (!user.deletedAt) {
+      throw new ConflictError("Account is not deleted");
+    }
+    const lockedAt = user.deletedAt;
+    const [{ count }] = await this.prisma.$transaction([
+      this.prisma.user.updateMany({
+        where: { id: userId, deletedAt: lockedAt },
+        data: { deletedAt: null },
+      }),
+      this.prisma.talentProfile.updateMany({
+        where: { userId, deletedAt: lockedAt },
+        data: { deletedAt: null },
+      }),
+      this.prisma.producerProfile.updateMany({
+        where: { userId, deletedAt: lockedAt },
+        data: { deletedAt: null },
+      }),
+    ]);
+    if (count === 0) {
+      throw new ConflictError("Account is not deleted");
+    }
+    await this.principals.invalidate(userId);
     return this.toSummary(await this.findOrThrow(userId));
   }
 

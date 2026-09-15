@@ -129,6 +129,10 @@ export const ErrorCodes = {
   // Admin tried to suspend an already-suspended account (or unsuspend an
   // active one), or to suspend another admin.
   SUSPENSION_INVALID_TRANSITION: "SUSPENSION_INVALID_TRANSITION",
+  // Decision H (2026-09-15): "delete my account" locks the account. Tokens
+  // are rejected and the OTP door returns this until an admin restores it or
+  // the erasure job removes it.
+  ACCOUNT_LOCKED: "ACCOUNT_LOCKED",
 } as const;
 
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];

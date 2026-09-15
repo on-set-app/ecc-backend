@@ -15,6 +15,7 @@ import { RequestIdInterceptor } from "./common/interceptors/request-id.intercept
 import { AppConfigModule } from "./config/config.module";
 import { AuditModule } from "./infra/audit/audit.module";
 import { AppLoggerModule } from "./infra/logger/logger.module";
+import { PrincipalModule } from "./infra/principal/principal.module";
 import { PrismaModule } from "./infra/prisma/prisma.module";
 import { RedisModule } from "./infra/redis/redis.module";
 import { RedisService } from "./infra/redis/redis.service";
@@ -50,6 +51,7 @@ import { VerificationModule } from "./modules/verification/verification.module";
     PrismaModule,
     AuditModule,
     RedisModule,
+    PrincipalModule,
     EventEmitterModule.forRoot({ wildcard: true, delimiter: "." }),
     // Daily booking auto-complete sweep + future scheduled jobs. Registers
     // the Nest scheduler so @Cron decorators on @Injectable providers fire

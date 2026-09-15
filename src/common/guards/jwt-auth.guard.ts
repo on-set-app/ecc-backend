@@ -9,6 +9,7 @@ import { JwtService } from "@nestjs/jwt";
 import type { Request } from "express";
 
 import { AppConfigService } from "../../config/config.service";
+import { PrincipalStatusService } from "../../infra/principal/principal-status.service";
 import { IS_PUBLIC_KEY } from "../decorators/public.decorator";
 import { UnauthorizedError } from "../errors/app-error";
 
@@ -29,6 +30,8 @@ export class JwtAuthGuard implements CanActivate {
     @Inject(Reflector) private readonly reflector: Reflector,
     @Inject(JwtService) private readonly jwt: JwtService,
     @Inject(AppConfigService) private readonly config: AppConfigService,
+    @Inject(PrincipalStatusService)
+    private readonly principals: PrincipalStatusService,
   ) {}
 
   async canActivate(ctx: ExecutionContext): Promise<boolean> {
@@ -55,6 +58,17 @@ export class JwtAuthGuard implements CanActivate {
 
     if (claims.typ !== "access") {
       throw new UnauthorizedError("Token is not an access token");
+    }
+
+    // The token is stateless; the account behind it is not. A deleted
+    // (locked) or vanished principal is refused with 401 so the client
+    // drops its session instead of retrying (QA F-03, decision H).
+    const status = await this.principals.getStatus(claims.sub);
+    if (!status || status.deletedAt) {
+      throw new UnauthorizedError(
+        "Account is locked",
+        "This account has been deleted. Contact support to restore it.",
+      );
     }
 
     req.user = { userId: claims.sub, role: claims.role };

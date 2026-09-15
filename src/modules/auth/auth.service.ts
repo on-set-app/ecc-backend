@@ -12,6 +12,7 @@ import type {
 import { isKnownLegalVersion } from "@shared";
 
 import {
+  AccountLockedError,
   AdminAuthRequiredError,
   ConsentVersionUnknownError,
   ProfileLockedRoleSwitchError,
@@ -61,6 +62,16 @@ export class AuthService {
     await this.otp.verify(phone, input.code);
 
     const user = await this.findOrCreateUserByPhone(phone);
+
+    // Decision H: a deleted account is locked, not gone. The OTP is consumed
+    // first so the door never reveals account state to someone without the
+    // phone in hand.
+    if (user.deletedAt) {
+      throw new AccountLockedError(
+        "Account locked",
+        "This account was deleted and is locked. Contact support to restore it.",
+      );
+    }
 
     if (user.role === "ADMIN") {
       throw new AdminAuthRequiredError(

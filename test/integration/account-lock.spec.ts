@@ -1,0 +1,156 @@
+import request from "supertest";
+import type { TokenPair } from "@shared";
+
+import { PrismaService } from "../../src/infra/prisma/prisma.service";
+import { RedisService } from "../../src/infra/redis/redis.service";
+import { TokenService } from "../../src/modules/auth/tokens/token.service";
+import { createTestApp, type TestApp } from "../helpers/test-app";
+
+// =============================================================================
+// Account lock — regression for F-03 / F-19 / T-32 (2026-09-11 QA pass) under
+// decision H: "delete my account" locks the account immediately, an admin
+// can restore it, the erasure job (D4) removes it later.
+// Before Q1.2 a deleted talent kept writing until the access token expired
+// and simply logged back in through the OTP door with the profile intact.
+// =============================================================================
+
+const PHONE = "01077700100";
+const NORMALIZED = "+201077700100";
+const ADMIN_PHONE = "+201077700101";
+
+describe("integration — account lock (delete → refused → restore → back)", () => {
+  let ctx: TestApp;
+  let prisma: PrismaService;
+  let redis: RedisService;
+  let tokens: TokenService;
+
+  const server = () => ctx.app.getHttpServer();
+
+  async function otpLogin(): Promise<request.Response> {
+    await request(server())
+      .post("/v1/auth/otp/request")
+      .send({ phone: PHONE })
+      .expect(204);
+    const code = ctx.sms.lastCodeFor(PHONE);
+    return request(server())
+      .post("/v1/auth/otp/verify")
+      .send({ phone: PHONE, code });
+  }
+
+  async function mintAdmin(): Promise<string> {
+    const admin = await prisma.user.create({
+      data: {
+        phone: ADMIN_PHONE,
+        role: "ADMIN",
+        roleConfirmedAt: new Date(),
+        locale: "en",
+      },
+    });
+    return (await tokens.issuePair({ userId: admin.id, role: "ADMIN" }))
+      .accessToken;
+  }
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+    prisma = ctx.app.get(PrismaService);
+    redis = ctx.app.get(RedisService);
+    tokens = ctx.app.get(TokenService);
+  });
+
+  afterAll(async () => {
+    await prisma.refreshToken.deleteMany({
+      where: { user: { phone: { in: [NORMALIZED, ADMIN_PHONE] } } },
+    });
+    await prisma.auditLog.deleteMany({
+      where: { action: "admin.user_restore" },
+    });
+    await prisma.user.deleteMany({
+      where: { phone: { in: [NORMALIZED, ADMIN_PHONE] } },
+    });
+    await ctx.close();
+  });
+
+  beforeEach(async () => {
+    ctx.sms.clear();
+    await redis.getClient().flushdb();
+    await prisma.refreshToken.deleteMany({
+      where: { user: { phone: { in: [NORMALIZED, ADMIN_PHONE] } } },
+    });
+    await prisma.user.deleteMany({
+      where: { phone: { in: [NORMALIZED, ADMIN_PHONE] } },
+    });
+  });
+
+  it("locks the account on the next request, refuses the OTP door, and an admin can restore it", async () => {
+    const login = await otpLogin();
+    expect(login.status).toBe(200);
+    const pair = login.body as TokenPair;
+    const bearer = `Bearer ${pair.accessToken}`;
+
+    await request(server())
+      .get("/v1/notifications/me/unread-count")
+      .set("Authorization", bearer)
+      .expect(200);
+
+    await request(server())
+      .delete("/v1/me")
+      .set("Authorization", bearer)
+      .expect(204);
+
+    // Same still-valid access token: refused immediately, not at expiry.
+    await request(server())
+      .get("/v1/notifications/me/unread-count")
+      .set("Authorization", bearer)
+      .expect(401);
+    await request(server())
+      .patch("/v1/me/locale")
+      .set("Authorization", bearer)
+      .send({ locale: "en" })
+      .expect(401);
+
+    // Sessions are gone too.
+    await request(server())
+      .post("/v1/auth/refresh")
+      .send({ refreshToken: pair.refreshToken })
+      .expect(401);
+
+    // The OTP door names the lock instead of minting a fresh session.
+    const locked = await otpLogin();
+    expect(locked.status).toBe(403);
+    expect(locked.body.code).toBe("ACCOUNT_LOCKED");
+
+    const user = await prisma.user.findUniqueOrThrow({
+      where: { phone: NORMALIZED },
+    });
+    expect(user.deletedAt).not.toBeNull();
+
+    // Support restores it from the back office...
+    const adminToken = await mintAdmin();
+    const restored = await request(server())
+      .post(`/v1/admin/users/${user.id}/restore`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .expect(200);
+    expect(restored.body.deletedAt).toBeNull();
+    expect(
+      await prisma.auditLog.count({
+        where: { action: "admin.user_restore", subjectId: user.id },
+      }),
+    ).toBe(1);
+
+    // ...a second restore is a conflict, not a silent no-op...
+    await request(server())
+      .post(`/v1/admin/users/${user.id}/restore`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .expect(409);
+
+    // ...and the person signs in again as themselves.
+    const backIn = await otpLogin();
+    expect(backIn.status).toBe(200);
+    const back = backIn.body as TokenPair;
+    expect(back.user.id).toBe(user.id);
+    await request(server())
+      .get("/v1/notifications/me/unread-count")
+      .set("Authorization", `Bearer ${back.accessToken}`)
+      .expect(200);
+  });
+});

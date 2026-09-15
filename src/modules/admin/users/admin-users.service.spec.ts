@@ -1,5 +1,6 @@
-import { NotFoundError } from "../../../common/errors/app-error";
+import { ConflictError, NotFoundError } from "../../../common/errors/app-error";
 import { SuspensionInvalidTransitionError } from "../../../common/errors/domain-errors";
+import type { PrincipalStatusService } from "../../../infra/principal/principal-status.service";
 import type { PrismaService } from "../../../infra/prisma/prisma.service";
 
 import { AdminUsersService } from "./admin-users.service";
@@ -127,9 +128,14 @@ function makePrisma() {
 }
 
 function makeService(prisma = makePrisma()) {
+  const principals = { invalidate: jest.fn().mockResolvedValue(undefined) };
   return {
     prisma,
-    service: new AdminUsersService(prisma as unknown as PrismaService),
+    principals,
+    service: new AdminUsersService(
+      prisma as unknown as PrismaService,
+      principals as unknown as PrincipalStatusService,
+    ),
   };
 }
 
@@ -491,5 +497,82 @@ describe("AdminUsersService.suspend / unsuspend", () => {
     await expect(service.unsuspend("u-talent")).rejects.toBeInstanceOf(
       SuspensionInvalidTransitionError,
     );
+  });
+
+  it("suspend and unsuspend both bust the cached principal status", async () => {
+    const { prisma, principals, service } = makeService();
+    prisma.user.findUnique.mockResolvedValue(userRow({ suspendedAt: null }));
+    await service.suspend("u1", "adm", {
+      reason: "Off-platform payment requests",
+    });
+    expect(principals.invalidate).toHaveBeenCalledWith("u1");
+
+    principals.invalidate.mockClear();
+    prisma.user.findUnique.mockResolvedValue(userRow({ suspendedAt: NOW }));
+    await service.unsuspend("u1");
+    expect(principals.invalidate).toHaveBeenCalledWith("u1");
+  });
+});
+
+describe("AdminUsersService.restore (decision H — undo a self-delete)", () => {
+  const LOCKED_AT = new Date("2026-09-15T10:00:00Z");
+
+  function makeRestorePrisma(deletedAt: Date | null) {
+    const prisma = makePrisma() as ReturnType<typeof makePrisma> & {
+      talentProfile: { updateMany: jest.Mock };
+      producerProfile: { updateMany: jest.Mock };
+      $transaction: jest.Mock;
+    };
+    prisma.user.findUnique
+      .mockResolvedValueOnce(userRow({ deletedAt }))
+      .mockResolvedValue(userRow({ deletedAt: null }));
+    prisma.talentProfile.updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    prisma.producerProfile.updateMany = jest
+      .fn()
+      .mockResolvedValue({ count: 0 });
+    prisma.$transaction = jest
+      .fn()
+      .mockResolvedValue([{ count: 1 }, { count: 1 }, { count: 0 }]);
+    return prisma;
+  }
+
+  it("clears deletedAt on the user and only the profiles locked at the same instant", async () => {
+    const prisma = makeRestorePrisma(LOCKED_AT);
+    const { principals, service } = makeService(prisma);
+
+    const summary = await service.restore("u1");
+
+    expect(prisma.user.updateMany).toHaveBeenCalledWith({
+      where: { id: "u1", deletedAt: LOCKED_AT },
+      data: { deletedAt: null },
+    });
+    expect(prisma.talentProfile.updateMany).toHaveBeenCalledWith({
+      where: { userId: "u1", deletedAt: LOCKED_AT },
+      data: { deletedAt: null },
+    });
+    expect(prisma.producerProfile.updateMany).toHaveBeenCalledWith({
+      where: { userId: "u1", deletedAt: LOCKED_AT },
+      data: { deletedAt: null },
+    });
+    expect(principals.invalidate).toHaveBeenCalledWith("u1");
+    expect(summary.deletedAt).toBeNull();
+  });
+
+  it("refuses with 409 when the account is not deleted", async () => {
+    const prisma = makeRestorePrisma(null);
+    const { service } = makeService(prisma);
+    await expect(service.restore("u1")).rejects.toBeInstanceOf(ConflictError);
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("refuses with 409 when someone else restored it first (conditional write lost)", async () => {
+    const prisma = makeRestorePrisma(LOCKED_AT);
+    prisma.$transaction.mockResolvedValue([
+      { count: 0 },
+      { count: 0 },
+      { count: 0 },
+    ]);
+    const { service } = makeService(prisma);
+    await expect(service.restore("u1")).rejects.toBeInstanceOf(ConflictError);
   });
 });

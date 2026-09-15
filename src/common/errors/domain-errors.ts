@@ -47,6 +47,11 @@ export class SuspensionInvalidTransitionError extends AppError {
   readonly status = 409;
 }
 
+export class AccountLockedError extends AppError {
+  readonly code = ErrorCodes.ACCOUNT_LOCKED;
+  readonly status = 403;
+}
+
 export class ProfileLockedRoleSwitchError extends AppError {
   readonly code = ErrorCodes.PROFILE_LOCKED_ROLE_SWITCH;
   readonly status = 409;

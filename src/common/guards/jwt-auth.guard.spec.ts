@@ -2,6 +2,7 @@ import { Reflector } from "@nestjs/core";
 import { JwtService } from "@nestjs/jwt";
 
 import type { AppConfigService } from "../../config/config.service";
+import type { PrincipalStatusService } from "../../infra/principal/principal-status.service";
 import { UnauthorizedError } from "../errors/app-error";
 
 import { JwtAuthGuard } from "./jwt-auth.guard";
@@ -15,6 +16,7 @@ import { JwtAuthGuard } from "./jwt-auth.guard";
 //   4. typ !== 'access'     → 401 UnauthorizedError "not an access token"
 //                              (rejects refresh tokens used as access)
 //   5. Valid access token   → returns true + sets req.user
+//   6. Deleted / unknown principal → 401 even with a valid token (Q1.2)
 // =============================================================================
 
 function makeReflector(isPublic: boolean): Reflector {
@@ -32,6 +34,26 @@ function makeJwt(verifyImpl: (t: string) => Promise<unknown>): JwtService {
 const config = {
   auth: { accessSecret: "test-secret" },
 } as unknown as AppConfigService;
+
+type StatusRow = {
+  deletedAt: string | null;
+  suspendedAt: string | null;
+  suspensionReason: string | null;
+};
+
+function makePrincipals(
+  status: StatusRow | null = {
+    deletedAt: null,
+    suspendedAt: null,
+    suspensionReason: null,
+  },
+) {
+  return { getStatus: jest.fn().mockResolvedValue(status) };
+}
+
+function activePrincipals(): PrincipalStatusService {
+  return makePrincipals() as unknown as PrincipalStatusService;
+}
 
 function makeCtx(headers: Record<string, string | undefined> = {}): {
   switchToHttp: () => { getRequest: () => unknown };
@@ -55,6 +77,7 @@ describe("JwtAuthGuard", () => {
       makeReflector(true),
       makeJwt(async () => ({})),
       config,
+      activePrincipals(),
     );
 
     const result = await guard.canActivate(makeCtx() as never);
@@ -67,6 +90,7 @@ describe("JwtAuthGuard", () => {
       makeReflector(false),
       makeJwt(async () => ({})),
       config,
+      activePrincipals(),
     );
 
     await expect(guard.canActivate(makeCtx() as never)).rejects.toBeInstanceOf(
@@ -79,6 +103,7 @@ describe("JwtAuthGuard", () => {
       makeReflector(false),
       makeJwt(async () => ({})),
       config,
+      activePrincipals(),
     );
 
     // No scheme — just the token alone.
@@ -101,6 +126,7 @@ describe("JwtAuthGuard", () => {
         throw new Error("jwt expired");
       }),
       config,
+      activePrincipals(),
     );
 
     await expect(
@@ -120,6 +146,7 @@ describe("JwtAuthGuard", () => {
         jti: "r1",
       })),
       config,
+      activePrincipals(),
     );
 
     await expect(
@@ -142,11 +169,85 @@ describe("JwtAuthGuard", () => {
         jti: "a1",
       })),
       config,
+      activePrincipals(),
     );
 
     const result = await guard.canActivate(ctx as never);
 
     expect(result).toBe(true);
     expect(req.user).toEqual({ userId: "u1", role: "TALENT" });
+  });
+
+  describe("principal status (Q1.2 — deleted accounts are locked)", () => {
+    const VALID = async () => ({
+      sub: "u1",
+      role: "TALENT",
+      typ: "access",
+      jti: "a1",
+    });
+
+    it("refuses a valid token whose account has been deleted", async () => {
+      const principals = makePrincipals({
+        deletedAt: "2026-09-15T10:00:00.000Z",
+        suspendedAt: null,
+        suspensionReason: null,
+      });
+      const guard = new JwtAuthGuard(
+        makeReflector(false),
+        makeJwt(VALID),
+        config,
+        principals as unknown as PrincipalStatusService,
+      );
+      await expect(
+        guard.canActivate(
+          makeCtx({ authorization: "Bearer xxx.yyy.zzz" }) as never,
+        ),
+      ).rejects.toBeInstanceOf(UnauthorizedError);
+      expect(principals.getStatus).toHaveBeenCalledWith("u1");
+    });
+
+    it("refuses a valid token whose account no longer exists", async () => {
+      const guard = new JwtAuthGuard(
+        makeReflector(false),
+        makeJwt(VALID),
+        config,
+        makePrincipals(null) as unknown as PrincipalStatusService,
+      );
+      await expect(
+        guard.canActivate(
+          makeCtx({ authorization: "Bearer xxx.yyy.zzz" }) as never,
+        ),
+      ).rejects.toBeInstanceOf(UnauthorizedError);
+    });
+
+    it("does not look the principal up on @Public() routes", async () => {
+      const principals = makePrincipals(null);
+      const guard = new JwtAuthGuard(
+        makeReflector(true),
+        makeJwt(VALID),
+        config,
+        principals as unknown as PrincipalStatusService,
+      );
+      await expect(guard.canActivate(makeCtx() as never)).resolves.toBe(true);
+      expect(principals.getStatus).not.toHaveBeenCalled();
+    });
+
+    it("still admits a suspended account (SuspensionGuard decides per write)", async () => {
+      const guard = new JwtAuthGuard(
+        makeReflector(false),
+        makeJwt(VALID),
+        config,
+        makePrincipals({
+          deletedAt: null,
+          suspendedAt: "2026-09-15T10:00:00.000Z",
+          suspensionReason: "spam",
+        }) as unknown as PrincipalStatusService,
+      );
+      await expect(
+        guard.canActivate(
+          makeCtx({ authorization: "Bearer xxx.yyy.zzz" }) as never,
+        ),
+      ).resolves.toBe(true);
+    });
   });
 });

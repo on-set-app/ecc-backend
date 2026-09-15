@@ -2,6 +2,7 @@ import { LEGAL_DOC_VERSIONS } from "@shared";
 
 import { NotFoundError } from "../../common/errors/app-error";
 import { ConsentVersionUnknownError } from "../../common/errors/domain-errors";
+import type { PrincipalStatusService } from "../../infra/principal/principal-status.service";
 import type { PrismaService } from "../../infra/prisma/prisma.service";
 
 import { UsersService } from "./users.service";
@@ -14,6 +15,9 @@ type PrismaMock = {
   refreshToken: { updateMany: jest.Mock };
   $transaction: jest.Mock;
 };
+
+const principals = { invalidate: jest.fn().mockResolvedValue(undefined) };
+const PRINCIPALS = principals as unknown as PrincipalStatusService;
 
 function makePrisma(): PrismaMock {
   return {
@@ -29,7 +33,10 @@ function makePrisma(): PrismaMock {
 describe("UsersService.recordConsent", () => {
   it("appends one row per accepted document with the client-declared locale", async () => {
     const prisma = makePrisma();
-    const svc = new UsersService(prisma as unknown as PrismaService);
+    const svc = new UsersService(
+      prisma as unknown as PrismaService,
+      PRINCIPALS,
+    );
 
     await svc.recordConsent(
       "u1",
@@ -60,7 +67,10 @@ describe("UsersService.recordConsent", () => {
 
   it("rejects unknown versions before writing anything", async () => {
     const prisma = makePrisma();
-    const svc = new UsersService(prisma as unknown as PrismaService);
+    const svc = new UsersService(
+      prisma as unknown as PrismaService,
+      PRINCIPALS,
+    );
 
     await expect(
       svc.recordConsent(
@@ -82,7 +92,10 @@ describe("UsersService.softDeleteAccount", () => {
     const prisma = makePrisma();
     prisma.user.findUnique.mockResolvedValue({ id: "u1", deletedAt: null });
 
-    const svc = new UsersService(prisma as unknown as PrismaService);
+    const svc = new UsersService(
+      prisma as unknown as PrismaService,
+      PRINCIPALS,
+    );
     await svc.softDeleteAccount("u1");
 
     expect(prisma.user.update).toHaveBeenCalledTimes(1);
@@ -90,6 +103,8 @@ describe("UsersService.softDeleteAccount", () => {
     expect(prisma.producerProfile.updateMany).toHaveBeenCalledTimes(1);
     expect(prisma.refreshToken.updateMany).toHaveBeenCalledTimes(1);
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    // The lock must bite on the next request, not when the token expires.
+    expect(principals.invalidate).toHaveBeenCalledWith("u1");
 
     const talentCall = prisma.talentProfile.updateMany.mock.calls[0][0];
     expect(talentCall.data).toMatchObject({ visibility: "HIDDEN" });
@@ -99,7 +114,10 @@ describe("UsersService.softDeleteAccount", () => {
   it("throws NotFound when user does not exist", async () => {
     const prisma = makePrisma();
     prisma.user.findUnique.mockResolvedValue(null);
-    const svc = new UsersService(prisma as unknown as PrismaService);
+    const svc = new UsersService(
+      prisma as unknown as PrismaService,
+      PRINCIPALS,
+    );
     await expect(svc.softDeleteAccount("u1")).rejects.toBeInstanceOf(
       NotFoundError,
     );
@@ -111,7 +129,10 @@ describe("UsersService.softDeleteAccount", () => {
       id: "u1",
       deletedAt: new Date(),
     });
-    const svc = new UsersService(prisma as unknown as PrismaService);
+    const svc = new UsersService(
+      prisma as unknown as PrismaService,
+      PRINCIPALS,
+    );
     await expect(svc.softDeleteAccount("u1")).rejects.toBeInstanceOf(
       NotFoundError,
     );

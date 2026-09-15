@@ -2,7 +2,7 @@ import type { ExecutionContext } from "@nestjs/common";
 
 import { AccountSuspendedError } from "../errors/domain-errors";
 import type { AppConfigService } from "../../config/config.service";
-import type { PrismaService } from "../../infra/prisma/prisma.service";
+import type { PrincipalStatusService } from "../../infra/principal/principal-status.service";
 
 import { SuspensionGuard } from "./suspension.guard";
 
@@ -26,41 +26,39 @@ function mockCtx(
 function makeGuard(
   suspended: { suspendedAt: Date; suspensionReason: string | null } | null,
 ) {
-  const prisma = {
-    user: {
-      findUnique: jest
-        .fn()
-        .mockResolvedValue(
-          suspended ? suspended : { suspendedAt: null, suspensionReason: null },
-        ),
-    },
+  const principals = {
+    getStatus: jest.fn().mockResolvedValue({
+      deletedAt: null,
+      suspendedAt: suspended?.suspendedAt.toISOString() ?? null,
+      suspensionReason: suspended?.suspensionReason ?? null,
+    }),
   };
   const config = { support: { contactEmail: "support@test.local" } };
   const guard = new SuspensionGuard(
-    prisma as unknown as PrismaService,
+    principals as unknown as PrincipalStatusService,
     config as unknown as AppConfigService,
   );
-  return { guard, prisma };
+  return { guard, principals };
 }
 
 const TALENT = { userId: "u1", role: "TALENT" };
 
 describe("SuspensionGuard", () => {
   it("lets anonymous requests through without a lookup", async () => {
-    const { guard, prisma } = makeGuard(null);
+    const { guard, principals } = makeGuard(null);
     await expect(guard.canActivate(mockCtx(undefined))).resolves.toBe(true);
-    expect(prisma.user.findUnique).not.toHaveBeenCalled();
+    expect(principals.getStatus).not.toHaveBeenCalled();
   });
 
   it("lets reads through without a lookup, even for a suspended user", async () => {
-    const { guard, prisma } = makeGuard({
+    const { guard, principals } = makeGuard({
       suspendedAt: new Date(),
       suspensionReason: "spam",
     });
     await expect(
       guard.canActivate(mockCtx(TALENT, "GET", "/v1/projects")),
     ).resolves.toBe(true);
-    expect(prisma.user.findUnique).not.toHaveBeenCalled();
+    expect(principals.getStatus).not.toHaveBeenCalled();
   });
 
   it("lets an active user write", async () => {
@@ -91,18 +89,18 @@ describe("SuspensionGuard", () => {
   });
 
   it("still lets a suspended user delete their own account (data rights)", async () => {
-    const { guard, prisma } = makeGuard({
+    const { guard, principals } = makeGuard({
       suspendedAt: new Date(),
       suspensionReason: "x",
     });
     await expect(
       guard.canActivate(mockCtx(TALENT, "DELETE", "/v1/me")),
     ).resolves.toBe(true);
-    expect(prisma.user.findUnique).not.toHaveBeenCalled();
+    expect(principals.getStatus).not.toHaveBeenCalled();
   });
 
   it("never blocks admins (they are suspended through provisioning, not here)", async () => {
-    const { guard, prisma } = makeGuard({
+    const { guard, principals } = makeGuard({
       suspendedAt: new Date(),
       suspensionReason: "x",
     });
@@ -115,6 +113,6 @@ describe("SuspensionGuard", () => {
         ),
       ),
     ).resolves.toBe(true);
-    expect(prisma.user.findUnique).not.toHaveBeenCalled();
+    expect(principals.getStatus).not.toHaveBeenCalled();
   });
 });
