@@ -12,6 +12,7 @@ import type {
 import { isKnownLegalVersion } from '@shared';
 
 import {
+  AdminAuthRequiredError,
   ConsentVersionUnknownError,
   ProfileLockedRoleSwitchError,
 } from '../../common/errors/domain-errors';
@@ -26,6 +27,9 @@ export interface AuthContext {
   readonly userAgent?: string;
   readonly ip?: string;
 }
+
+// The mobile doors. Admin accounts use /v1/admin/auth/* exclusively.
+const MOBILE_ROLES = ['TALENT', 'PRODUCER'] as const;
 
 @Injectable()
 export class AuthService {
@@ -54,6 +58,10 @@ export class AuthService {
     await this.otp.verify(phone, input.code);
 
     const user = await this.findOrCreateUserByPhone(phone);
+
+    if (user.role === 'ADMIN') {
+      throw new AdminAuthRequiredError('Admin accounts sign in through the back office.');
+    }
 
     if (input.signup) {
       await this.applySignup(user, input.signup);
@@ -134,7 +142,7 @@ export class AuthService {
   }
 
   async refresh(input: RefreshInput, ctx: AuthContext = {}): Promise<TokenPair> {
-    const rotated = await this.tokens.rotate(input.refreshToken, ctx);
+    const rotated = await this.tokens.rotate(input.refreshToken, ctx, { allowRoles: MOBILE_ROLES });
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: rotated.userId } });
 
     return {

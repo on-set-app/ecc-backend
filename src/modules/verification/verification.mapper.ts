@@ -1,5 +1,28 @@
-import type { Verification } from '@prisma/client';
-import type { VerificationKind, VerificationStatus, VerificationView } from '@shared';
+import type { Prisma, Verification } from '@prisma/client';
+import type {
+  AdminVerificationView,
+  UserRole,
+  VerificationKind,
+  VerificationStatus,
+  VerificationView,
+} from '@shared';
+
+export type VerificationWithApplicant = Prisma.VerificationGetPayload<{
+  include: { user: { select: { id: true; role: true; fullName: true; phone: true } } };
+}>;
+
+/** Admin queue row: the owner view plus who filed it. Still no document key. */
+export function toAdminVerificationView(v: VerificationWithApplicant): AdminVerificationView {
+  return {
+    ...toVerificationView(v),
+    applicant: {
+      userId: v.user.id,
+      role: v.user.role as UserRole,
+      fullName: v.user.fullName ?? null,
+      phone: v.user.phone ?? null,
+    },
+  };
+}
 
 /**
  * ⚠️ `documentKey` and `backKey` are absent from VerificationView on purpose

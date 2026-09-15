@@ -1,0 +1,170 @@
+import { Injectable } from '@nestjs/common';
+import type { User } from '@prisma/client';
+
+import type { AdminLoginInput, AdminMeView, RefreshInput, TokenPair } from '@shared';
+import { AdminEmail } from '@shared';
+
+import {
+  AdminInvalidCredentialsError,
+  RefreshTokenInvalidError,
+} from '../../../common/errors/domain-errors';
+import { AuditService, type AuditRequestContext } from '../../../infra/audit/audit.service';
+import { PrismaService } from '../../../infra/prisma/prisma.service';
+import { RedisService } from '../../../infra/redis/redis.service';
+import { TokenService } from '../../auth/tokens/token.service';
+
+import { hashPassword, verifyPassword } from './password';
+
+const ADMIN_ROLES = ['ADMIN'] as const;
+
+// A real hash we compare against when the email is unknown, so a missing
+// account costs the same time as a wrong password.
+const DUMMY_HASH_PROMISE = hashPassword('onset-admin-dummy-password');
+
+// Per-email lockout — complements the per-IP @Throttle on the route so a
+// distributed guesser against one admin email still hits a wall.
+const LOCKOUT_MAX_FAILURES = 10;
+const LOCKOUT_WINDOW_SECONDS = 15 * 60;
+const LOCKOUT_KEY_PREFIX = 'admin:login:fail:';
+
+type LoginFailureReason =
+  | 'locked'
+  | 'unknown_email'
+  | 'not_admin'
+  | 'deleted'
+  | 'no_password'
+  | 'bad_password';
+
+/**
+ * The back-office's only door. Everything here is admin-specific by design:
+ * mobile and admin share the token *format*, never an endpoint.
+ */
+@Injectable()
+export class AdminAuthService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly tokens: TokenService,
+    private readonly audit: AuditService,
+    private readonly redis: RedisService,
+  ) {}
+
+  async login(input: AdminLoginInput, ctx: AuditRequestContext): Promise<TokenPair> {
+    const email = AdminEmail.parse(input.email);
+
+    if (await this.isLocked(email)) {
+      await this.auditLoginFailure(null, email, 'locked', ctx);
+      throw new AdminInvalidCredentialsError('Invalid email or password');
+    }
+
+    const user = await this.prisma.user.findUnique({ where: { email } });
+
+    const failure = await this.checkCredentials(user, input.password);
+    if (failure) {
+      await this.recordFailure(email);
+      await this.auditLoginFailure(user, email, failure, ctx);
+      throw new AdminInvalidCredentialsError('Invalid email or password');
+    }
+    const admin = user as User;
+
+    const pair = await this.tokens.issuePair({
+      userId: admin.id,
+      role: admin.role,
+      userAgent: ctx.userAgent,
+      ip: ctx.ip,
+    });
+    await this.clearFailures(email);
+    await this.audit.log(admin.id, 'admin.login', 'user', admin.id, undefined, ctx);
+
+    return toTokenPair(pair, admin);
+  }
+
+  async refresh(input: RefreshInput, ctx: AuditRequestContext): Promise<TokenPair> {
+    const rotated = await this.tokens.rotate(input.refreshToken, ctx, { allowRoles: ADMIN_ROLES });
+    const user = await this.prisma.user.findUnique({ where: { id: rotated.userId } });
+    if (!user || user.role !== 'ADMIN' || user.deletedAt) {
+      throw new RefreshTokenInvalidError('Refresh token not accepted here');
+    }
+    return toTokenPair(rotated, user);
+  }
+
+  async logout(input: RefreshInput, ctx: AuditRequestContext): Promise<void> {
+    const revoked = await this.tokens.revokeByRefreshToken(input.refreshToken);
+    if (!revoked) return;
+    await this.audit.log(revoked.userId, 'admin.logout', 'user', revoked.userId, undefined, ctx);
+  }
+
+  async me(userId: string): Promise<AdminMeView> {
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user || user.role !== 'ADMIN' || user.deletedAt || !user.email) {
+      throw new RefreshTokenInvalidError('Admin account not available');
+    }
+    return {
+      id: user.id,
+      email: user.email,
+      fullName: user.fullName,
+      role: 'ADMIN',
+      locale: user.locale,
+    };
+  }
+
+  private async checkCredentials(
+    user: User | null,
+    password: string,
+  ): Promise<LoginFailureReason | null> {
+    const storedHash = user?.passwordHash ?? (await DUMMY_HASH_PROMISE);
+    const matches = await verifyPassword(password, storedHash);
+    if (!user) return 'unknown_email';
+    if (user.role !== 'ADMIN') return 'not_admin';
+    if (user.deletedAt) return 'deleted';
+    if (!user.passwordHash) return 'no_password';
+    if (!matches) return 'bad_password';
+    return null;
+  }
+
+  private async isLocked(email: string): Promise<boolean> {
+    const raw = await this.redis.getClient().get(LOCKOUT_KEY_PREFIX + email);
+    return Number(raw ?? 0) >= LOCKOUT_MAX_FAILURES;
+  }
+
+  private async recordFailure(email: string): Promise<void> {
+    const client = this.redis.getClient();
+    const key = LOCKOUT_KEY_PREFIX + email;
+    const count = await client.incr(key);
+    if (count === 1) {
+      await client.expire(key, LOCKOUT_WINDOW_SECONDS);
+    }
+  }
+
+  private async clearFailures(email: string): Promise<void> {
+    await this.redis.getClient().del(LOCKOUT_KEY_PREFIX + email);
+  }
+
+  private auditLoginFailure(
+    user: User | null,
+    email: string,
+    reason: LoginFailureReason,
+    ctx: AuditRequestContext,
+  ): Promise<void> {
+    if (user) {
+      return this.audit.log(user.id, 'admin.login_failed', 'user', user.id, { reason }, ctx);
+    }
+    return this.audit.log(null, 'admin.login_failed', 'admin_auth', email, { reason }, ctx);
+  }
+}
+
+function toTokenPair(
+  pair: { accessToken: string; refreshToken: string; expiresIn: number },
+  user: User,
+): TokenPair {
+  return {
+    accessToken: pair.accessToken,
+    refreshToken: pair.refreshToken,
+    expiresIn: pair.expiresIn,
+    user: {
+      id: user.id,
+      role: user.role,
+      roleConfirmed: user.roleConfirmedAt !== null,
+      locale: user.locale,
+    },
+  };
+}

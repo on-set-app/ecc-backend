@@ -1,6 +1,9 @@
 import { LEGAL_DOC_VERSIONS } from '@shared';
 
-import { ConsentVersionUnknownError } from '../../common/errors/domain-errors';
+import {
+  AdminAuthRequiredError,
+  ConsentVersionUnknownError,
+} from '../../common/errors/domain-errors';
 import type { PrismaService } from '../../infra/prisma/prisma.service';
 import type { UsersService } from '../users/users.service';
 
@@ -211,5 +214,31 @@ describe('AuthService.setRole accountType', () => {
     const data = prisma.user.update.mock.calls[0][0].data;
     expect(data.role).toBe('PRODUCER');
     expect(data.accountType).toBeNull();
+  });
+});
+
+// =============================================================================
+// Admin accounts use the back-office door only (/v1/admin/auth/*). The mobile
+// doors must refuse them so there is exactly one way in.
+// =============================================================================
+describe('AuthService refuses ADMIN accounts on the mobile doors', () => {
+  it('verifyOtp throws AdminAuthRequiredError and issues no tokens for an ADMIN user', async () => {
+    const { service, prisma, tokens } = makeDeps();
+    prisma.user.upsert.mockResolvedValue(makeUser({ role: 'ADMIN' }));
+
+    await expect(
+      service.verifyOtp({ phone: '+201000000099', code: '000000' }),
+    ).rejects.toBeInstanceOf(AdminAuthRequiredError);
+    expect(tokens.issuePair).not.toHaveBeenCalled();
+  });
+
+  it('refresh only rotates TALENT/PRODUCER tokens', async () => {
+    const { service, prisma, tokens } = makeDeps();
+    tokens.rotate.mockResolvedValue({ ...PAIR, userId: 'user-1', role: 'TALENT' });
+    prisma.user.findUniqueOrThrow.mockResolvedValue(makeUser());
+
+    await service.refresh({ refreshToken: 'r' });
+
+    expect(tokens.rotate).toHaveBeenCalledWith('r', {}, { allowRoles: ['TALENT', 'PRODUCER'] });
   });
 });

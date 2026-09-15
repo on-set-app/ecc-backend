@@ -3,6 +3,8 @@ import type { Prisma, Verification } from '@prisma/client';
 
 import { PrismaService } from '../../infra/prisma/prisma.service';
 
+import type { VerificationWithApplicant } from './verification.mapper';
+
 @Injectable()
 export class VerificationRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -30,11 +32,14 @@ export class VerificationRepository {
     });
   }
 
-  /** Admin queue. Filter by status, latest-first. */
-  list(filter: { status?: Prisma.VerificationWhereInput['status'] }): Promise<Verification[]> {
+  /** Admin queue. Filter by status, latest-first, with who filed it. */
+  list(filter: {
+    status?: Prisma.VerificationWhereInput['status'];
+  }): Promise<VerificationWithApplicant[]> {
     return this.prisma.verification.findMany({
       where: filter.status ? { status: filter.status } : undefined,
       orderBy: { createdAt: 'desc' },
+      include: { user: { select: { id: true, role: true, fullName: true, phone: true } } },
     });
   }
 

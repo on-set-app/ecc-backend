@@ -6,6 +6,7 @@ import { ProducerModule } from '../producer/producer.module';
 
 import { ProjectAdminController } from './project-admin.controller';
 import { ProjectDeadlineCron } from './project-deadline.cron';
+import { ProjectReviewService } from './project-review.service';
 import { ProjectController } from './project.controller';
 import { ProjectRepository } from './project.repository';
 import { ProjectService } from './project.service';
@@ -25,6 +26,7 @@ import { RoleRepository } from './role.repository';
   controllers: [ProjectController, ProjectAdminController, RoleController],
   providers: [
     ProjectService,
+    ProjectReviewService,
     ProjectRepository,
     RoleRepository,
     // ON-SET Phase 7: hourly apply-deadline sweep. @Cron fires because

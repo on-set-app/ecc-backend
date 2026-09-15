@@ -3,16 +3,20 @@ import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/com
 import {
   ListProjectsAdminQuery as ListProjectsAdminQuerySchema,
   RejectProjectInput as RejectProjectInputSchema,
+  type AdminProjectReviewView,
   type ListProjectsAdminQuery,
   type ProjectView,
   type RejectProjectInput,
 } from '@shared';
 
+import { AuditCtx } from '../../common/decorators/audit-context.decorator';
 import { CurrentUser, type AuthUser } from '../../common/decorators/current-user.decorator';
 import { RoleScope } from '../../common/decorators/role-scope.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
+import { AuditService, type AuditRequestContext } from '../../infra/audit/audit.service';
 
+import { ProjectReviewService } from './project-review.service';
 import { ProjectService } from './project.service';
 
 // =============================================================================
@@ -23,6 +27,7 @@ import { ProjectService } from './project.service';
 // it) sees a consistent moderation contract:
 //
 //   GET   /v1/admin/projects[?status=...]       — moderation queue
+//   GET   /v1/admin/projects/:id                — review detail + producer + signals
 //   POST  /v1/admin/projects/:id/approve        — DRAFT moderation pass
 //   POST  /v1/admin/projects/:id/reject         — with required reason
 //
@@ -33,7 +38,11 @@ import { ProjectService } from './project.service';
 @Controller({ path: 'admin/projects', version: '1' })
 @Roles('ADMIN')
 export class ProjectAdminController {
-  constructor(private readonly projects: ProjectService) {}
+  constructor(
+    private readonly projects: ProjectService,
+    private readonly audit: AuditService,
+    private readonly review: ProjectReviewService,
+  ) {}
 
   @Get()
   async list(
@@ -41,6 +50,11 @@ export class ProjectAdminController {
     query: ListProjectsAdminQuery,
   ): Promise<ProjectView[]> {
     return this.projects.listForAdmin(query);
+  }
+
+  @Get(':id')
+  async getForReview(@Param('id') id: string): Promise<AdminProjectReviewView> {
+    return this.review.getForAdminReview(id);
   }
 
   /**
@@ -53,8 +67,11 @@ export class ProjectAdminController {
   async approve(
     @Param('id') id: string,
     @CurrentUser() admin: AuthUser,
+    @AuditCtx() ctx: AuditRequestContext,
   ): Promise<ProjectView> {
-    return this.projects.approve(id, admin.userId);
+    const updated = await this.projects.approve(id, admin.userId);
+    await this.audit.log(admin.userId, 'admin.project_approve', 'project', id, undefined, ctx);
+    return updated;
   }
 
   /**
@@ -68,7 +85,17 @@ export class ProjectAdminController {
     @Param('id') id: string,
     @CurrentUser() admin: AuthUser,
     @Body(new ZodValidationPipe(RejectProjectInputSchema)) body: RejectProjectInput,
+    @AuditCtx() ctx: AuditRequestContext,
   ): Promise<ProjectView> {
-    return this.projects.reject(id, admin.userId, body);
+    const updated = await this.projects.reject(id, admin.userId, body);
+    await this.audit.log(
+      admin.userId,
+      'admin.project_reject',
+      'project',
+      id,
+      { reason: body.reason },
+      ctx,
+    );
+    return updated;
   }
 }

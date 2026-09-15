@@ -31,7 +31,9 @@ import {
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { R2Service } from '../../infra/media/r2.service';
 
-import { toVerificationView } from './verification.mapper';
+import type { AdminVerificationView } from '@shared';
+
+import { toAdminVerificationView, toVerificationView } from './verification.mapper';
 import { VerificationRepository } from './verification.repository';
 
 // =============================================================================
@@ -160,9 +162,11 @@ export class VerificationService {
   }
 
   /** Admin-only: list pending requests (or any other status). */
-  async listForAdmin(filter: { status?: VerificationStatus }): Promise<VerificationView[]> {
+  async listForAdmin(filter: {
+    status?: VerificationStatus;
+  }): Promise<AdminVerificationView[]> {
     const rows = await this.repo.list({ status: filter.status as PrismaStatus | undefined });
-    return rows.map(toVerificationView);
+    return rows.map(toAdminVerificationView);
   }
 
   /**

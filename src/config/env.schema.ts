@@ -21,6 +21,12 @@ export const EnvSchema = z.object({
   JWT_REFRESH_SECRET: Secret,
   JWT_ACCESS_TTL: z.string().default('15m'),
   JWT_REFRESH_TTL: z.string().default('30d'),
+  // Admin sessions are deliberately short: the back-office can approve
+  // identity documents, so a forgotten browser tab must die within a shift.
+  JWT_ADMIN_ACCESS_TTL: z.string().default('10m'),
+  JWT_ADMIN_REFRESH_TTL: z.string().default('12h'),
+  // Shown to suspended users as the appeal route.
+  SUPPORT_CONTACT_EMAIL: z.string().email().default('support@onset.app'),
 
   OTP_HMAC_SECRET: Secret,
 
@@ -80,6 +86,8 @@ export interface AppConfig {
     readonly refreshSecret: string;
     readonly accessTtl: string;
     readonly refreshTtl: string;
+    readonly adminAccessTtl: string;
+    readonly adminRefreshTtl: string;
   };
   readonly sms: {
     readonly provider: Env['SMS_PROVIDER'];
@@ -106,6 +114,10 @@ export interface AppConfig {
   readonly rateLimits: {
     readonly searchPerHour: number;
   };
+  readonly support: {
+    /** Appeal route shown to suspended users. */
+    readonly contactEmail: string;
+  };
 }
 
 export function buildAppConfig(env: Env): AppConfig {
@@ -122,6 +134,8 @@ export function buildAppConfig(env: Env): AppConfig {
       refreshSecret: env.JWT_REFRESH_SECRET,
       accessTtl: env.JWT_ACCESS_TTL,
       refreshTtl: env.JWT_REFRESH_TTL,
+      adminAccessTtl: env.JWT_ADMIN_ACCESS_TTL,
+      adminRefreshTtl: env.JWT_ADMIN_REFRESH_TTL,
     },
     sms: {
       provider: env.SMS_PROVIDER,
@@ -146,6 +160,9 @@ export function buildAppConfig(env: Env): AppConfig {
     },
     rateLimits: {
       searchPerHour: env.RATE_LIMIT_SEARCH_PER_HOUR,
+    },
+    support: {
+      contactEmail: env.SUPPORT_CONTACT_EMAIL,
     },
   };
 }

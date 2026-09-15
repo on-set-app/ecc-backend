@@ -66,6 +66,10 @@ export class AppConfigService {
     return this.config.rateLimits;
   }
 
+  get support(): AppConfig['support'] {
+    return this.config.support;
+  }
+
   isProduction(): boolean {
     return this.config.env === 'production';
   }

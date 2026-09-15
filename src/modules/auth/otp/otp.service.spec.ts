@@ -76,6 +76,8 @@ function makeConfig(overrides: Partial<AppConfig['otp']> = {}): AppConfigService
       refreshSecret: 'y'.repeat(32),
       accessTtl: '15m',
       refreshTtl: '30d',
+      adminAccessTtl: '10m',
+      adminRefreshTtl: '12h',
     },
     sms: { provider: 'stub', apiKey: undefined, from: undefined },
     media: {
@@ -93,6 +95,7 @@ function makeConfig(overrides: Partial<AppConfig['otp']> = {}): AppConfigService
       ...overrides,
     },
     plans: { producerProMonthlyEgp: null },
+    support: { contactEmail: 'support@test.local' },
     rateLimits: { searchPerHour: 120 },
   };
   return AppConfigService.fromValues(cfg);

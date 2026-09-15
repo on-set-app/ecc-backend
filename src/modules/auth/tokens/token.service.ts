@@ -57,12 +57,13 @@ export class TokenService {
     const family = params.family ?? ulid();
     const accessJti = ulid();
     const refreshJti = ulid();
+    const { accessTtl, refreshTtl } = this.ttlsFor(params.role);
 
     const accessToken = await this.jwt.signAsync(
       { sub: params.userId, role: params.role, typ: 'access', jti: accessJti } satisfies AccessClaims,
       {
         secret: this.config.auth.accessSecret,
-        expiresIn: this.config.auth.accessTtl,
+        expiresIn: accessTtl,
       },
     );
 
@@ -76,11 +77,11 @@ export class TokenService {
       } satisfies RefreshClaims,
       {
         secret: this.config.auth.refreshSecret,
-        expiresIn: this.config.auth.refreshTtl,
+        expiresIn: refreshTtl,
       },
     );
 
-    const expiresAt = new Date(Date.now() + ttlToSeconds(this.config.auth.refreshTtl) * 1000);
+    const expiresAt = new Date(Date.now() + ttlToSeconds(refreshTtl) * 1000);
 
     await this.prisma.refreshToken.create({
       data: {
@@ -96,14 +97,49 @@ export class TokenService {
     return {
       accessToken,
       refreshToken,
-      expiresIn: ttlToSeconds(this.config.auth.accessTtl),
+      expiresIn: ttlToSeconds(accessTtl),
       refreshJti,
     };
   }
 
+  /**
+   * Logout: revoke the presented refresh token's entire family. Silent on
+   * invalid/foreign tokens — a logout must never fail or leak whether the
+   * token was ever real.
+   */
+  async revokeByRefreshToken(rawRefreshToken: string): Promise<{ userId: string } | null> {
+    let claims: RefreshClaims;
+    try {
+      claims = await this.jwt.verifyAsync<RefreshClaims>(rawRefreshToken, {
+        secret: this.config.auth.refreshSecret,
+      });
+    } catch {
+      return null;
+    }
+    if (claims.typ !== 'refresh') return null;
+    await this.revokeFamily(claims.family);
+    return { userId: claims.sub };
+  }
+
+  private ttlsFor(role: UserRole): { accessTtl: string; refreshTtl: string } {
+    if (role === 'ADMIN') {
+      return {
+        accessTtl: this.config.auth.adminAccessTtl,
+        refreshTtl: this.config.auth.adminRefreshTtl,
+      };
+    }
+    return { accessTtl: this.config.auth.accessTtl, refreshTtl: this.config.auth.refreshTtl };
+  }
+
+  /**
+   * `allowRoles` lets each auth door rotate only its own tokens (the admin
+   * back-office and the mobile app share the token format, not the endpoint).
+   * A token outside the allowed roles is rejected before anything is consumed.
+   */
   async rotate(
     rawRefreshToken: string,
     ctx: { userAgent?: string; ip?: string } = {},
+    opts: { allowRoles?: readonly UserRole[] } = {},
   ): Promise<RotatedPair> {
     let claims: RefreshClaims;
     try {
@@ -116,6 +152,9 @@ export class TokenService {
 
     if (claims.typ !== 'refresh') {
       throw new RefreshTokenInvalidError('Token is not a refresh token');
+    }
+    if (opts.allowRoles && !opts.allowRoles.includes(claims.role)) {
+      throw new RefreshTokenInvalidError('Refresh token not accepted here');
     }
 
     const jtiHash = this.hashJti(claims.jti);

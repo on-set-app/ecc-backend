@@ -28,6 +28,7 @@
     "db:migrate:deploy": "prisma migrate deploy --schema=prisma/schema.prisma",
     "db:reset": "prisma migrate reset --schema=prisma/schema.prisma --force",
     "db:seed": "tsx prisma/seed/index.ts",
+    "admin:create": "tsx scripts/create-admin.ts",
     "db:studio": "prisma studio --schema=prisma/schema.prisma"
   },
   "dependencies": {

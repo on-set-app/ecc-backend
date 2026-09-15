@@ -1,5 +1,4 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
-import type { Prisma } from '@prisma/client';
 
 import {
   ReportListQuery as ReportListQuerySchema,
@@ -10,11 +9,12 @@ import {
   type ResolveReportInput,
 } from '@shared';
 
+import { AuditCtx } from '../../common/decorators/audit-context.decorator';
 import { CurrentUser, type AuthUser } from '../../common/decorators/current-user.decorator';
 import { RoleScope } from '../../common/decorators/role-scope.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
-import { PrismaService } from '../../infra/prisma/prisma.service';
+import { AuditService, type AuditRequestContext } from '../../infra/audit/audit.service';
 
 import { ReportService } from './report.service';
 
@@ -37,7 +37,7 @@ import { ReportService } from './report.service';
 export class ReportAdminController {
   constructor(
     private readonly reports: ReportService,
-    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
   ) {}
 
   @Get()
@@ -52,9 +52,10 @@ export class ReportAdminController {
   async review(
     @Param('id') id: string,
     @CurrentUser() admin: AuthUser,
+    @AuditCtx() ctx: AuditRequestContext,
   ): Promise<ReportView> {
     const updated = await this.reports.markReviewing(id);
-    await this.audit(admin.userId, 'report.reviewing', id);
+    await this.audit.log(admin.userId, 'report.reviewing', 'report', id, undefined, ctx);
     return updated;
   }
 
@@ -64,37 +65,17 @@ export class ReportAdminController {
     @Param('id') id: string,
     @CurrentUser() admin: AuthUser,
     @Body(new ZodValidationPipe(ResolveReportInputSchema)) body: ResolveReportInput,
+    @AuditCtx() ctx: AuditRequestContext,
   ): Promise<ReportView> {
     const updated = await this.reports.resolve(id, admin.userId, body);
-    await this.audit(admin.userId, `report.${body.action.toLowerCase()}`, id, {
-      action: body.action,
-      resolutionNote: body.resolutionNote ?? null,
-    });
+    await this.audit.log(
+      admin.userId,
+      `report.${body.action.toLowerCase()}`,
+      'report',
+      id,
+      { action: body.action, resolutionNote: body.resolutionNote ?? null },
+      ctx,
+    );
     return updated;
-  }
-
-  /**
-   * AuditLog writer — best-effort. Audit failure must not roll back the
-   * resolution itself (the user-visible action already happened).
-   */
-  private async audit(
-    actorId: string,
-    action: string,
-    reportId: string,
-    params?: Record<string, unknown>,
-  ): Promise<void> {
-    try {
-      await this.prisma.auditLog.create({
-        data: {
-          actorId,
-          action,
-          subjectType: 'report',
-          subjectId: reportId,
-          params: (params ?? undefined) as Prisma.InputJsonValue | undefined,
-        },
-      });
-    } catch {
-      // Silent — audit is observability, not a business invariant.
-    }
   }
 }

@@ -9,14 +9,17 @@ import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis'
 import { GlobalExceptionFilter } from './common/filters/global-exception.filter';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { RoleScopeGuard } from './common/guards/role-scope.guard';
+import { SuspensionGuard } from './common/guards/suspension.guard';
 import { RolesGuard } from './common/guards/roles.guard';
 import { RequestIdInterceptor } from './common/interceptors/request-id.interceptor';
 import { AppConfigModule } from './config/config.module';
+import { AuditModule } from './infra/audit/audit.module';
 import { AppLoggerModule } from './infra/logger/logger.module';
 import { PrismaModule } from './infra/prisma/prisma.module';
 import { RedisModule } from './infra/redis/redis.module';
 import { RedisService } from './infra/redis/redis.service';
 import { R2Module } from './infra/media/r2.module';
+import { AdminModule } from './modules/admin/admin.module';
 import { ApplicationModule } from './modules/application/application.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { BookingModule } from './modules/booking/booking.module';
@@ -45,6 +48,7 @@ import { VerificationModule } from './modules/verification/verification.module';
     AppConfigModule,
     AppLoggerModule,
     PrismaModule,
+    AuditModule,
     RedisModule,
     EventEmitterModule.forRoot({ wildcard: true, delimiter: '.' }),
     // Daily booking auto-complete sweep + future scheduled jobs. Registers
@@ -70,6 +74,7 @@ import { VerificationModule } from './modules/verification/verification.module';
     }),
     R2Module,
     AuthModule,
+    AdminModule,
     TalentModule,
     ProducerModule,
     PublicModule,
@@ -99,6 +104,8 @@ import { VerificationModule } from './modules/verification/verification.module';
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
     { provide: APP_GUARD, useClass: RoleScopeGuard },
+    // Admin suspension: refuses writes from suspended non-admin accounts.
+    { provide: APP_GUARD, useClass: SuspensionGuard },
   ],
 })
 export class AppModule {}

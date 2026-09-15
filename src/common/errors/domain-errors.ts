@@ -27,6 +27,26 @@ export class RefreshTokenReusedError extends AppError {
   readonly status = 401;
 }
 
+export class AdminInvalidCredentialsError extends AppError {
+  readonly code = ErrorCodes.ADMIN_INVALID_CREDENTIALS;
+  readonly status = 401;
+}
+
+export class AdminAuthRequiredError extends AppError {
+  readonly code = ErrorCodes.ADMIN_AUTH_REQUIRED;
+  readonly status = 403;
+}
+
+export class AccountSuspendedError extends AppError {
+  readonly code = ErrorCodes.ACCOUNT_SUSPENDED;
+  readonly status = 403;
+}
+
+export class SuspensionInvalidTransitionError extends AppError {
+  readonly code = ErrorCodes.SUSPENSION_INVALID_TRANSITION;
+  readonly status = 409;
+}
+
 export class ProfileLockedRoleSwitchError extends AppError {
   readonly code = ErrorCodes.PROFILE_LOCKED_ROLE_SWITCH;
   readonly status = 409;

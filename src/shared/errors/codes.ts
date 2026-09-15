@@ -115,6 +115,20 @@ export const ErrorCodes = {
 
   // Company logo (ON-SET Phase 9) — same key discipline as the cover.
   PRODUCER_LOGO_KEY_INVALID: 'PRODUCER_LOGO_KEY_INVALID',
+
+  // Admin back-office auth. One generic credentials error on purpose — the
+  // response never says which half was wrong. ADMIN_AUTH_REQUIRED is what the
+  // mobile doors return when an admin account tries to use them.
+  ADMIN_INVALID_CREDENTIALS: 'ADMIN_INVALID_CREDENTIALS',
+  ADMIN_AUTH_REQUIRED: 'ADMIN_AUTH_REQUIRED',
+
+  // Suspension (admin back-office M7). A suspended account can still sign in
+  // and read; every write is refused with this code. params carry the reason
+  // and the appeal contact so the client can show them.
+  ACCOUNT_SUSPENDED: 'ACCOUNT_SUSPENDED',
+  // Admin tried to suspend an already-suspended account (or unsuspend an
+  // active one), or to suspend another admin.
+  SUSPENSION_INVALID_TRANSITION: 'SUSPENSION_INVALID_TRANSITION',
 } as const;
 
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];

@@ -486,5 +486,25 @@ describe('VerificationService', () => {
       await svc.listForAdmin({ status: 'PENDING' });
       expect(repo.list).toHaveBeenCalledWith({ status: 'PENDING' });
     });
+
+    it('admin list carries who filed it (the queue is useless as anonymous documents)', async () => {
+      const { svc, repo } = make();
+      repo.list.mockResolvedValue([
+        {
+          ...makeRow({ kind: 'NATIONAL_ID', documentKey: 'k.jpg' }),
+          user: { id: 'u1', role: 'TALENT', fullName: 'Sara Test', phone: '+201000000010' },
+        },
+      ]);
+
+      const [item] = await svc.listForAdmin({ status: 'PENDING' });
+
+      expect(item?.applicant).toEqual({
+        userId: 'u1',
+        role: 'TALENT',
+        fullName: 'Sara Test',
+        phone: '+201000000010',
+      });
+      expect(item).not.toHaveProperty('documentKey');
+    });
   });
 });

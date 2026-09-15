@@ -317,6 +317,15 @@ model User {
   id              String    @id @default(cuid())
   phone           String?   @unique
   email           String?   @unique
+  // Admin back-office sign-in (scrypt, self-describing format). NULL for
+  // every talent/producer — they authenticate by phone + OTP only.
+  passwordHash    String?
+  // Admin suspension (back-office M7). A suspended account can sign in and
+  // read; every write is refused with ACCOUNT_SUSPENDED. Reason is shown to
+  // the user; suspendedBy is the admin's user id for the audit trail.
+  suspendedAt      DateTime?
+  suspendedBy      String?
+  suspensionReason String?
   role            UserRole
   roleConfirmedAt DateTime?
   // ON-SET Phase 2: finer-grained account identity than UserRole. NULL for
@@ -349,6 +358,7 @@ model User {
 
   @@index([role, createdAt])
   @@index([deletedAt])
+  @@index([suspendedAt])
 }
 
 // --- Sprint 7: Push notification device tokens --------------------------

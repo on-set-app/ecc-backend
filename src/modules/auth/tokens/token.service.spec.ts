@@ -110,6 +110,8 @@ function makeConfig(): AppConfigService {
       refreshSecret: 'r'.repeat(32),
       accessTtl: '15m',
       refreshTtl: '30d',
+      adminAccessTtl: '10m',
+      adminRefreshTtl: '12h',
     },
     sms: { provider: 'stub', apiKey: undefined, from: undefined },
     media: {
@@ -121,6 +123,7 @@ function makeConfig(): AppConfigService {
     },
     otp: { ttlSeconds: 300, maxPerHour: 5, hmacSecret: 'o'.repeat(32), devFixedCode: undefined },
     plans: { producerProMonthlyEgp: null },
+    support: { contactEmail: 'support@test.local' },
     rateLimits: { searchPerHour: 120 },
   };
   return AppConfigService.fromValues(cfg);
@@ -189,5 +192,96 @@ describe('TokenService', () => {
   it('rejects a tampered / invalid-signature refresh token', async () => {
     const { service } = makeService();
     await expect(service.rotate('not.a.jwt')).rejects.toBeInstanceOf(RefreshTokenInvalidError);
+  });
+
+  describe('admin sessions', () => {
+    it('issues ADMIN pairs with the shorter admin TTLs', async () => {
+      const { service, rows } = makeService();
+      const before = Date.now();
+
+      const pair = await service.issuePair({ userId: 'adm', role: 'ADMIN' });
+
+      expect(pair.expiresIn).toBe(600);
+      const [row] = [...rows.values()];
+      const twelveHours = 12 * 3600 * 1000;
+      expect(row.expiresAt.getTime() - before).toBeGreaterThanOrEqual(twelveHours - 1000);
+      expect(row.expiresAt.getTime() - before).toBeLessThanOrEqual(twelveHours + 1000);
+    });
+
+    it('keeps the default TTLs for non-admin roles', async () => {
+      const { service, rows } = makeService();
+      const before = Date.now();
+
+      const pair = await service.issuePair({ userId: 'u1', role: 'PRODUCER' });
+
+      expect(pair.expiresIn).toBe(900);
+      const [row] = [...rows.values()];
+      const thirtyDays = 30 * 86400 * 1000;
+      expect(row.expiresAt.getTime() - before).toBeGreaterThanOrEqual(thirtyDays - 1000);
+    });
+
+    it('admin rotation keeps the shorter TTLs (role is carried in the refresh claims)', async () => {
+      const { service } = makeService();
+      const first = await service.issuePair({ userId: 'adm', role: 'ADMIN' });
+
+      const rotated = await service.rotate(first.refreshToken);
+
+      expect(rotated.expiresIn).toBe(600);
+    });
+
+    it('rotate refuses a token whose role is outside allowRoles without consuming it', async () => {
+      const { service, rows } = makeService();
+      const first = await service.issuePair({ userId: 'adm', role: 'ADMIN' });
+
+      await expect(
+        service.rotate(first.refreshToken, {}, { allowRoles: ['TALENT', 'PRODUCER'] }),
+      ).rejects.toBeInstanceOf(RefreshTokenInvalidError);
+
+      const [row] = [...rows.values()];
+      expect(row.revokedAt).toBeNull();
+    });
+
+    it('rotate accepts a token whose role is inside allowRoles', async () => {
+      const { service } = makeService();
+      const first = await service.issuePair({ userId: 'adm', role: 'ADMIN' });
+
+      const rotated = await service.rotate(first.refreshToken, {}, { allowRoles: ['ADMIN'] });
+
+      expect(rotated.role).toBe('ADMIN');
+    });
+  });
+
+  describe('revokeByRefreshToken (logout)', () => {
+    it('revokes the whole family so neither the presented nor a sibling token can rotate', async () => {
+      const { service, rows } = makeService();
+      const first = await service.issuePair({ userId: 'u1', role: 'TALENT' });
+      const second = await service.rotate(first.refreshToken);
+
+      const result = await service.revokeByRefreshToken(second.refreshToken);
+
+      expect(result).toEqual({ userId: 'u1' });
+      const active = [...rows.values()].filter((r) => r.revokedAt === null);
+      expect(active).toHaveLength(0);
+      await expect(service.rotate(second.refreshToken)).rejects.toBeInstanceOf(
+        RefreshTokenReusedError,
+      );
+    });
+
+    it('is a silent no-op for an invalid or foreign token', async () => {
+      const { service } = makeService();
+
+      await expect(service.revokeByRefreshToken('not.a.jwt')).resolves.toBeNull();
+    });
+
+    it('does not touch other families of the same user', async () => {
+      const { service, rows } = makeService();
+      const phone = await service.issuePair({ userId: 'u1', role: 'TALENT' });
+      await service.issuePair({ userId: 'u1', role: 'TALENT' });
+
+      await service.revokeByRefreshToken(phone.refreshToken);
+
+      const active = [...rows.values()].filter((r) => r.revokedAt === null);
+      expect(active).toHaveLength(1);
+    });
   });
 });

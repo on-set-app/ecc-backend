@@ -7,6 +7,7 @@ import {
 import {
   isVerificationLinkKind,
   isVerificationTwoSidedKind,
+  UserRoleValues,
   VerificationKindValues,
   VerificationStatusValues,
 } from '../enums';
@@ -147,6 +148,21 @@ export const VerificationView = z.object({
   referenceNumber: z.string().nullable(),
 });
 export type VerificationView = z.infer<typeof VerificationView>;
+
+// Admin queue rows additionally say WHO filed the verification — a reviewer
+// cannot judge an anonymous document. Admin-only surface (/v1/admin/**).
+export const AdminVerificationApplicant = z.object({
+  userId: z.string(),
+  role: z.enum(UserRoleValues),
+  fullName: z.string().nullable(),
+  phone: z.string().nullable(),
+});
+export type AdminVerificationApplicant = z.infer<typeof AdminVerificationApplicant>;
+
+export const AdminVerificationView = VerificationView.extend({
+  applicant: AdminVerificationApplicant,
+});
+export type AdminVerificationView = z.infer<typeof AdminVerificationView>;
 
 // Admin-only: list filter.
 export const ListVerificationsQuery = z.object({
