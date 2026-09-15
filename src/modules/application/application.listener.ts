@@ -1,7 +1,11 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { OnEvent } from "@nestjs/event-emitter";
 
-import { Events, type ProfileUpdatedPayload } from "@shared";
+import {
+  Events,
+  type ProfileUpdatedPayload,
+  type RoleSkillsUpdatedPayload,
+} from "@shared";
 
 import { ApplicationService } from "./application.service";
 
@@ -48,6 +52,22 @@ export class ApplicationListener {
       // the talent can see or lose.
       this.logger.warn(
         `Failed to re-score applications for talent ${payload.talentId}: ${String(error)}`,
+      );
+    }
+  }
+
+  @OnEvent(Events.RoleSkillsUpdated)
+  async onRoleSkillsUpdated(payload: RoleSkillsUpdatedPayload): Promise<void> {
+    try {
+      const corrected = await this.applications.rescoreForRole(payload.roleId);
+      if (corrected > 0) {
+        this.logger.log(
+          `Re-scored ${corrected} application(s) for role ${payload.roleId}`,
+        );
+      }
+    } catch (error) {
+      this.logger.warn(
+        `Failed to re-score applications for role ${payload.roleId}: ${String(error)}`,
       );
     }
   }

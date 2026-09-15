@@ -44,6 +44,7 @@ function makeAppRepo() {
     findRoleSkills: jest
       .fn()
       .mockResolvedValue({ requiredSkills: [], preferredSkills: [] }),
+    recomputeSkillHitsForRole: jest.fn().mockResolvedValue(0),
     recomputeSkillHitsForTalent: jest.fn().mockResolvedValue(0),
   };
 }
@@ -882,6 +883,15 @@ describe("ApplicationService.apply — skill scoring", () => {
     expect(repo.create).toHaveBeenCalledWith(
       expect.objectContaining({ requiredSkillHits: 0, preferredSkillHits: 0 }),
     );
+  });
+});
+
+describe("ApplicationService.rescoreForRole (Q2.8, QA P-26)", () => {
+  it("delegates to the repository with the live statuses", async () => {
+    const { svc, repo } = makeService();
+    repo.recomputeSkillHitsForRole.mockResolvedValue(2);
+    await expect(svc.rescoreForRole("r1")).resolves.toBe(2);
+    expect(repo.recomputeSkillHitsForRole).toHaveBeenCalledWith("r1", expect.any(Array));
   });
 });
 

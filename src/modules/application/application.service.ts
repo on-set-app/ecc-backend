@@ -382,6 +382,14 @@ export class ApplicationService {
     );
   }
 
+  /**
+   * Q2.8 (QA P-26): the role's skill lists changed. Same contract as
+   * rescoreForTalent, driven by the RoleSkillsUpdated event.
+   */
+  async rescoreForRole(roleId: string): Promise<number> {
+    return this.repo.recomputeSkillHitsForRole(roleId, LIVE_APPLICATION_STATUSES);
+  }
+
   // ===========================================================================
   // Helpers
   // ===========================================================================

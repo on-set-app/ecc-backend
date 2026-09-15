@@ -1,11 +1,15 @@
 import { ApplicationListener } from "./application.listener";
 import type { ApplicationService } from "./application.service";
 
-function makeListener(rescore = jest.fn().mockResolvedValue(0)) {
-  const service = { rescoreForTalent: rescore };
+function makeListener(
+  rescore = jest.fn().mockResolvedValue(0),
+  rescoreRole = jest.fn().mockResolvedValue(0),
+) {
+  const service = { rescoreForTalent: rescore, rescoreForRole: rescoreRole };
   return {
     listener: new ApplicationListener(service as unknown as ApplicationService),
     rescore,
+    rescoreRole,
   };
 }
 
@@ -57,6 +61,25 @@ describe("ApplicationListener.onProfileUpdated", () => {
         talentId: "t1",
         skills: ["تمثيل"],
       }),
+    ).resolves.toBeUndefined();
+  });
+});
+
+describe("ApplicationListener.onRoleSkillsUpdated (Q2.8, QA P-26)", () => {
+  it("re-scores every live application on the role", async () => {
+    const { listener, rescoreRole } = makeListener();
+    await listener.onRoleSkillsUpdated({
+      roleId: "r1",
+      requiredSkills: ["تمثيل"],
+      preferredSkills: [],
+    });
+    expect(rescoreRole).toHaveBeenCalledWith("r1");
+  });
+
+  it("swallows a failure rather than failing the role edit", async () => {
+    const { listener } = makeListener(undefined, jest.fn().mockRejectedValue(new Error("db")));
+    await expect(
+      listener.onRoleSkillsUpdated({ roleId: "r1", requiredSkills: [], preferredSkills: [] }),
     ).resolves.toBeUndefined();
   });
 });

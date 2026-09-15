@@ -26,6 +26,7 @@ import {
   RoleView,
   UpdateProjectInput,
   UpdateRoleInput,
+  type RoleSkillsUpdatedPayload,
 } from "@shared";
 
 import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
@@ -938,6 +939,16 @@ export class ProjectService {
       role.id,
       this.toRolePatchData(input),
     );
+    if (input.requiredSkills !== undefined || input.preferredSkills !== undefined) {
+      // Q2.8 (QA P-26): stored hit counts are sort keys; re-score them
+      // against the new lists so no row reads "3/1 must-have".
+      const payload: RoleSkillsUpdatedPayload = {
+        roleId: updated.id,
+        requiredSkills: updated.requiredSkills,
+        preferredSkills: updated.preferredSkills,
+      };
+      this.events.emit(Events.RoleSkillsUpdated, payload);
+    }
     return toRoleView(updated);
   }
 

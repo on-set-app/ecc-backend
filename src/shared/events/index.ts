@@ -54,6 +54,9 @@ export const Events = {
   InvitationCreated: "invitation.created",
   // Sprint 10: per-recipient role-match alert fanned out on project approval.
   RoleMatched: "role.matched",
+  // Q2.8 (QA P-26): a role's skill lists changed after applications existed;
+  // the application module re-scores the stored hit counts.
+  RoleSkillsUpdated: "role.skills_updated",
   // Sprint 11: self-tape request lifecycle. Every transition emits the
   // same TapeRequestEventPayload shape so the notification listener can
   // branch on event name only (same convention as bookings).
@@ -291,4 +294,10 @@ export interface VerificationDecidedPayload {
   kind: string;
   /** Reviewer's rejection reason on the rejected event. */
   reason?: string;
+}
+
+export interface RoleSkillsUpdatedPayload {
+  roleId: string;
+  requiredSkills: readonly string[];
+  preferredSkills: readonly string[];
 }

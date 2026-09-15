@@ -824,6 +824,35 @@ describe("ProjectService.updateRole", () => {
     });
   });
 
+  it("emits role.skills_updated when a skill list changes (Q2.8, QA P-26)", async () => {
+    const { svc, roleRepo } = makeService();
+    roleRepo.findByIdWithProject.mockResolvedValue({
+      ...makeRoleRow({ requiredSkills: ["تمثيل"], preferredSkills: [] }),
+      project: makeProjectRow({ status: "DRAFT" }),
+    });
+    roleRepo.update.mockResolvedValue(
+      makeRoleRow({ requiredSkills: ["تمثيل", "غناء"], preferredSkills: [] }),
+    );
+    await svc.updateRole("u1", "r1", { requiredSkills: ["تمثيل", "غناء"] });
+    const emit = (svc as unknown as { events: { emit: jest.Mock } }).events.emit;
+    expect(emit).toHaveBeenCalledWith(
+      "role.skills_updated",
+      expect.objectContaining({ roleId: "r1", requiredSkills: ["تمثيل", "غناء"] }),
+    );
+  });
+
+  it("does not emit when only non-skill fields change", async () => {
+    const { svc, roleRepo } = makeService();
+    roleRepo.findByIdWithProject.mockResolvedValue({
+      ...makeRoleRow(),
+      project: makeProjectRow({ status: "DRAFT" }),
+    });
+    roleRepo.update.mockResolvedValue(makeRoleRow({ title: "x" }));
+    await svc.updateRole("u1", "r1", { title: "x" });
+    const emit = (svc as unknown as { events: { emit: jest.Mock } }).events.emit;
+    expect(emit).not.toHaveBeenCalledWith("role.skills_updated", expect.anything());
+  });
+
   it("rejects PATCH on a role whose parent project is PUBLISHED", async () => {
     const { svc, roleRepo } = makeService();
     roleRepo.findByIdWithProject.mockResolvedValue({

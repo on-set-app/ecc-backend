@@ -169,6 +169,45 @@ export class ApplicationRepository {
   }
 
   /**
+   * Q2.8 (QA P-26): the role side CAN go stale now — live roles are editable
+   * (decision G) and the seed builds roles after applications. Re-score every
+   * live application on the role against its current skill lists.
+   */
+  async recomputeSkillHitsForRole(
+    roleId: string,
+    liveStatuses: readonly ApplicationStatus[],
+  ): Promise<number> {
+    const role = await this.prisma.role.findUnique({
+      where: { id: roleId },
+      select: { requiredSkills: true, preferredSkills: true },
+    });
+    if (!role) return 0;
+    const rows = await this.prisma.application.findMany({
+      where: { roleId, status: { in: [...liveStatuses] } },
+      select: {
+        id: true,
+        requiredSkillHits: true,
+        preferredSkillHits: true,
+        talent: { select: { skills: true } },
+      },
+    });
+    const stale = rows
+      .map((row) => ({ row, hits: countSkillHits(role, row.talent.skills) }))
+      .filter(
+        ({ row, hits }) =>
+          row.requiredSkillHits !== hits.requiredSkillHits ||
+          row.preferredSkillHits !== hits.preferredSkillHits,
+      );
+    if (stale.length === 0) return 0;
+    await this.prisma.$transaction(
+      stale.map(({ row, hits }) =>
+        this.prisma.application.update({ where: { id: row.id }, data: hits }),
+      ),
+    );
+    return stale.length;
+  }
+
+  /**
    * Read the minimum role+project shape needed by ApplicationService.apply
    * to decide if the role is open. Lives in this repo (vs the project
    * module's RoleRepository) so the application module stays self-
