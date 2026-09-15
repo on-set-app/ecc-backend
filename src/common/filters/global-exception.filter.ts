@@ -23,7 +23,27 @@ export interface ErrorEnvelope {
   timestamp: string;
 }
 
-const ERROR_BASE_URL = "https://api.eccasting.com/errors/";
+// RFC 7807 `type` is an identifier, not a link. A URN keeps it stable and
+// off a domain we do not own (QA V-03 / A-07).
+const ERROR_BASE_URL = "urn:onset:error:";
+
+/**
+ * Q1.9 (QA F-22): body-parser / raw-body errors (`request entity too large`,
+ * unsupported encoding) are http-errors instances, not HttpExceptions, so
+ * they fell through to a 500 with a stack trace — a free way to flood the
+ * error log from an unauthenticated route.
+ */
+function httpErrorStatus(exception: unknown): number | null {
+  if (typeof exception !== "object" || exception === null) return null;
+  const e = exception as {
+    status?: unknown;
+    statusCode?: unknown;
+    expose?: unknown;
+  };
+  const status = typeof e.status === "number" ? e.status : e.statusCode;
+  if (typeof status !== "number" || status < 400 || status > 499) return null;
+  return e.expose === true ? status : null;
+}
 
 @Catch()
 export class GlobalExceptionFilter implements ExceptionFilter {
@@ -73,6 +93,21 @@ export class GlobalExceptionFilter implements ExceptionFilter {
 
     if (exception instanceof Prisma.PrismaClientKnownRequestError) {
       return this.mapPrismaError(exception, requestId, timestamp);
+    }
+
+    const httpErrorCode = httpErrorStatus(exception);
+    if (httpErrorCode !== null) {
+      return {
+        type: `${ERROR_BASE_URL}HTTP_${httpErrorCode}`,
+        code: `HTTP_${httpErrorCode}`,
+        status: httpErrorCode,
+        title:
+          httpErrorCode === 413
+            ? "Payload too large"
+            : (exception as Error).message,
+        requestId,
+        timestamp,
+      };
     }
 
     if (exception instanceof HttpException) {

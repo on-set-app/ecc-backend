@@ -231,13 +231,33 @@ export const ExternalCreditView = z.object({
 });
 export type ExternalCreditView = z.infer<typeof ExternalCreditView>;
 
+// Q1.9 (QA F-04): the marketplace is adult-only until kid accounts ship —
+// a 12-year-old profile was accepted and then silently invisible. Enforced
+// at the boundary, like KID_TALENT is refused in SetRoleInput.
+export const TALENT_MIN_AGE_YEARS = 18;
+export const TALENT_MAX_AGE_YEARS = 100;
+export function isAdultDob(iso: string, now: Date = new Date()): boolean {
+  const dob = new Date(iso);
+  if (Number.isNaN(dob.getTime())) return false;
+  const cutoff = new Date(now);
+  cutoff.setUTCFullYear(cutoff.getUTCFullYear() - TALENT_MIN_AGE_YEARS);
+  const oldest = new Date(now);
+  oldest.setUTCFullYear(oldest.getUTCFullYear() - TALENT_MAX_AGE_YEARS);
+  return dob <= cutoff && dob >= oldest;
+}
+
 export const CreateTalentProfileInput = z.object({
   displayName: z.string().trim().min(2).max(80),
   // Phase 3 funnel: stage name collected at signup, distinct from the
   // User.fullName legal name. Display precedence (stageName || fullName)
   // is applied client-side when composing displayName.
   stageName: SafeNameField(2, 80).optional(),
-  dob: z.string().datetime(),
+  dob: z
+    .string()
+    .datetime()
+    .refine((iso) => isAdultDob(iso), {
+      message: `Talent must be at least ${TALENT_MIN_AGE_YEARS} years old`,
+    }),
   gender: z.enum(GenderValues),
   // Phase 3 wizard asks governorate only; city stays optional (stored as
   // '' when absent — the column is NOT NULL and views render it as-is).
@@ -280,6 +300,9 @@ export type CreateTalentProfileInput = z.infer<typeof CreateTalentProfileInput>;
 // fields as plain optionals makes absence mean absence in both majors.
 export const UpdateTalentProfileInput =
   CreateTalentProfileInput.partial().extend({
+    // Q1.9 (QA F-08): date of birth is set once. A PATCH that carries it used
+    // to answer 200 and drop the field, so the client believed the edit saved.
+    dob: z.undefined({ invalid_type_error: "dob is immutable" }),
     languages: z.array(z.string()).optional(),
     dialects: z.array(z.enum(DialectValues)).optional(),
     skills: z.array(z.string()).max(30).optional(),

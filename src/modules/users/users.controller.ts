@@ -10,12 +10,17 @@ import { z } from "zod";
 
 import { RecordConsentInput } from "@shared";
 
+import { AuditCtx } from "../../common/decorators/audit-context.decorator";
 import {
   CurrentUser,
   type AuthUser,
 } from "../../common/decorators/current-user.decorator";
 import { RoleScope } from "../../common/decorators/role-scope.decorator";
 import { ZodValidationPipe } from "../../common/pipes/zod-validation.pipe";
+import {
+  AuditService,
+  type AuditRequestContext,
+} from "../../infra/audit/audit.service";
 
 import { UsersService, type ConsentDocAcceptance } from "./users.service";
 
@@ -31,12 +36,27 @@ type SetLocaleInput = z.infer<typeof SetLocaleInput>;
 @RoleScope("AUTH")
 @Controller({ path: "me", version: "1" })
 export class UsersController {
-  constructor(private readonly users: UsersService) {}
+  constructor(
+    private readonly users: UsersService,
+    private readonly audit: AuditService,
+  ) {}
 
   @Delete()
   @HttpCode(204)
-  async deleteOwnAccount(@CurrentUser() user: AuthUser): Promise<void> {
+  async deleteOwnAccount(
+    @CurrentUser() user: AuthUser,
+    @AuditCtx() ctx: AuditRequestContext,
+  ): Promise<void> {
     await this.users.softDeleteAccount(user.userId);
+    // Q1.9 (QA F-23): locking an account is a moderation-grade event.
+    await this.audit.log(
+      user.userId,
+      "user.self_delete",
+      "user",
+      user.userId,
+      undefined,
+      ctx,
+    );
   }
 
   // Re-consent / legal-screen accept path (ON-SET Phase 3). The signup
