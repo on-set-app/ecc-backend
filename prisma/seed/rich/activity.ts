@@ -9,6 +9,8 @@
  */
 import type { PrismaClient } from "@prisma/client";
 
+import { RATING_RECOMMEND_MIN_COUNT } from "../../../src/shared/constants/completeness";
+
 import type { MediaFactory } from "./media";
 import { initialsOf } from "./media";
 import {
@@ -538,7 +540,12 @@ async function applyRatingAggregates(
   for (const [key, value] of tally) {
     const [kind, id] = key.split(":") as ["talent" | "producer", string];
     const avg = Number((value.sum / value.count).toFixed(2));
-    const recommendPct = Math.round((value.recommends / value.count) * 100);
+    // Q4: same rule as rating.repository — no recommend % below the minimum
+    // sample, so a seeded talent never shows "100% recommended" off two votes.
+    const recommendPct =
+      value.count >= RATING_RECOMMEND_MIN_COUNT
+        ? Math.round((value.recommends / value.count) * 100)
+        : null;
     if (kind === "talent") {
       await prisma.talentProfile.update({
         where: { id },
@@ -833,4 +840,27 @@ export async function seedNotifications(
       });
     }
   }
+}
+
+/**
+ * Q4: the flag the first-project approval flips must agree with the data.
+ * A producer with a PUBLISHED or CLOSED project went through `approve`, so
+ * they can search talent; the seed used to leave `canSearchTalent` at
+ * `verified`, which QA read as a broken gate.
+ */
+export async function reconcileSearchApproval(
+  prisma: PrismaClient,
+  now: Date,
+): Promise<number> {
+  const approved = await prisma.project.findMany({
+    where: { status: { in: ["PUBLISHED", "CLOSED"] }, deletedAt: null },
+    select: { producerId: true },
+    distinct: ["producerId"],
+  });
+  if (approved.length === 0) return 0;
+  const { count } = await prisma.producerProfile.updateMany({
+    where: { id: { in: approved.map((p) => p.producerId) }, canSearchTalent: false },
+    data: { canSearchTalent: true, firstProjectApprovedAt: now },
+  });
+  return count;
 }

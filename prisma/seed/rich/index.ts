@@ -13,6 +13,7 @@
 import type { PrismaClient } from "@prisma/client";
 
 import {
+  reconcileSearchApproval,
   seedEngagement,
   seedNotifications,
   seedProjects,
@@ -72,6 +73,7 @@ export async function seedRichFixtures(prisma: PrismaClient): Promise<void> {
   const projects = await seedProjects(prisma, media, producers, SEED_NOW);
 
   await seedEngagement(prisma, projects, producers, talents, SEED_NOW);
+  await reconcileSearchApproval(prisma, SEED_NOW);
   await seedVerifications(prisma, media, talents, producers, SEED_NOW);
   await seedReports(prisma, talents, producers, projects, SEED_NOW);
   await seedNotifications(prisma, talents, SEED_NOW);
