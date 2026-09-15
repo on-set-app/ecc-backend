@@ -52,6 +52,16 @@ export class AccountLockedError extends AppError {
   readonly status = 403;
 }
 
+export class ReportSubjectInvalidError extends AppError {
+  readonly code = ErrorCodes.REPORT_SUBJECT_INVALID;
+  readonly status = 400;
+}
+
+export class ReportAlreadyResolvedError extends AppError {
+  readonly code = ErrorCodes.REPORT_ALREADY_RESOLVED;
+  readonly status = 409;
+}
+
 export class ProfileLockedRoleSwitchError extends AppError {
   readonly code = ErrorCodes.PROFILE_LOCKED_ROLE_SWITCH;
   readonly status = 409;

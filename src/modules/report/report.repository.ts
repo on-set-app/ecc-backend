@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import type { Prisma, Report, ReportStatus } from "@prisma/client";
 
+import { NotFoundError } from "../../common/errors/app-error";
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
 import type { ReportListFilter } from "./report.types";
@@ -11,6 +12,46 @@ export class ReportRepository {
 
   findById(id: string): Promise<Report | null> {
     return this.prisma.report.findUnique({ where: { id } });
+  }
+
+  /**
+   * Q1.8 (QA F-20): the person behind a subject, or null when the subject
+   * does not exist. SYSTEM messages have no author, hence ownerUserId null.
+   */
+  async findSubjectOwner(
+    subjectType: Report["subjectType"],
+    subjectId: string,
+  ): Promise<{ ownerUserId: string | null } | null> {
+    switch (subjectType) {
+      case "TALENT_PROFILE": {
+        const row = await this.prisma.talentProfile.findUnique({
+          where: { id: subjectId },
+          select: { userId: true },
+        });
+        return row ? { ownerUserId: row.userId } : null;
+      }
+      case "PRODUCER_PROFILE": {
+        const row = await this.prisma.producerProfile.findUnique({
+          where: { id: subjectId },
+          select: { userId: true },
+        });
+        return row ? { ownerUserId: row.userId } : null;
+      }
+      case "PROJECT": {
+        const row = await this.prisma.project.findUnique({
+          where: { id: subjectId },
+          select: { producer: { select: { userId: true } } },
+        });
+        return row ? { ownerUserId: row.producer.userId } : null;
+      }
+      case "MESSAGE": {
+        const row = await this.prisma.message.findUnique({
+          where: { id: subjectId },
+          select: { fromId: true },
+        });
+        return row ? { ownerUserId: row.fromId } : null;
+      }
+    }
   }
 
   /** Used by dedup: same reporter + same subject + still OPEN. */
@@ -88,6 +129,10 @@ export class ReportRepository {
     subjectType: Report["subjectType"],
     subjectId: string,
   ): Promise<void> {
+    // Q1.8 (QA A-02): hiding nothing must not read as "resolved".
+    if ((await this.findSubjectOwner(subjectType, subjectId)) === null) {
+      throw new NotFoundError("Report subject not found");
+    }
     const now = new Date();
     switch (subjectType) {
       case "TALENT_PROFILE":

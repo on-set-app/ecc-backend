@@ -1,6 +1,10 @@
 import type { Report } from "@prisma/client";
 
 import { NotFoundError } from "../../common/errors/app-error";
+import {
+  ReportAlreadyResolvedError,
+  ReportSubjectInvalidError,
+} from "../../common/errors/domain-errors";
 
 import { ReportService } from "./report.service";
 import type { ReportRepository } from "./report.repository";
@@ -14,6 +18,7 @@ type RepoMock = {
   listForAdmin: jest.Mock;
   update: jest.Mock;
   hideSubject: jest.Mock;
+  findSubjectOwner: jest.Mock;
 };
 
 function makeRepo(): RepoMock {
@@ -26,6 +31,7 @@ function makeRepo(): RepoMock {
     listForAdmin: jest.fn(),
     update: jest.fn(),
     hideSubject: jest.fn().mockResolvedValue(undefined),
+    findSubjectOwner: jest.fn().mockResolvedValue({ ownerUserId: "u-subject" }),
   };
 }
 
@@ -218,5 +224,54 @@ describe("ReportService.resolve", () => {
     await expect(
       svc.resolve("r1", "admin1", { action: "DISMISS" }),
     ).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+// =============================================================================
+// Q1.8 (QA F-20 / A-01 / A-02)
+// =============================================================================
+
+describe("ReportService.submit — subject checks", () => {
+  it("404s when the subject does not exist", async () => {
+    const repo = makeRepo();
+    repo.findSubjectOwner.mockResolvedValue(null);
+    const svc = new ReportService(repo as unknown as ReportRepository);
+    await expect(
+      svc.submit("u-rep", {
+        subjectType: "TALENT_PROFILE",
+        subjectId: "ghost",
+        reason: "SPAM",
+      }),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it("refuses a self-report", async () => {
+    const repo = makeRepo();
+    repo.findSubjectOwner.mockResolvedValue({ ownerUserId: "u-rep" });
+    const svc = new ReportService(repo as unknown as ReportRepository);
+    await expect(
+      svc.submit("u-rep", {
+        subjectType: "TALENT_PROFILE",
+        subjectId: "t-me",
+        reason: "SPAM",
+      }),
+    ).rejects.toBeInstanceOf(ReportSubjectInvalidError);
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("ReportService.resolve — once", () => {
+  it("409s on a report that is already resolved or dismissed", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(
+      row({ status: "RESOLVED", resolvedAt: new Date() }),
+    );
+    const svc = new ReportService(repo as unknown as ReportRepository);
+    await expect(
+      svc.resolve("r1", "adm", { action: "DISMISS" }),
+    ).rejects.toBeInstanceOf(ReportAlreadyResolvedError);
+    expect(repo.update).not.toHaveBeenCalled();
+    expect(repo.hideSubject).not.toHaveBeenCalled();
   });
 });

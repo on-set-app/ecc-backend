@@ -10,6 +10,10 @@ import type {
 } from "@shared";
 
 import { NotFoundError } from "../../common/errors/app-error";
+import {
+  ReportAlreadyResolvedError,
+  ReportSubjectInvalidError,
+} from "../../common/errors/domain-errors";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import { sanitizeMessageBody } from "../../common/anti-leakage/anti-leakage";
 
@@ -42,6 +46,16 @@ export class ReportService {
     reporterId: string,
     input: CreateReportInput,
   ): Promise<ReportView> {
+    // Q1.8 (QA F-20): a report needs a real subject that is not the reporter.
+    const subject = await this.repo.findSubjectOwner(
+      input.subjectType,
+      input.subjectId,
+    );
+    if (!subject) throw new NotFoundError("Report subject not found");
+    if (subject.ownerUserId === reporterId) {
+      throw new ReportSubjectInvalidError("You cannot report yourself");
+    }
+
     // Dedup: same reporter + subject + OPEN → return existing.
     const existing = await this.repo.findOpenByReporterAndSubject(
       reporterId,
@@ -130,6 +144,15 @@ export class ReportService {
   ): Promise<ReportView> {
     const existing = await this.repo.findById(reportId);
     if (!existing) throw new NotFoundError("Report not found");
+    // Q1.8 (QA A-01): a decision is written once. Re-resolving rewrote a
+    // HIDE into DISMISSED while the subject stayed hidden.
+    if (existing.status === "RESOLVED" || existing.status === "DISMISSED") {
+      throw new ReportAlreadyResolvedError(
+        "Report already resolved",
+        `This report was ${existing.status.toLowerCase()} on ${existing.resolvedAt?.toISOString() ?? "an earlier date"}.`,
+        { status: existing.status },
+      );
+    }
 
     if (input.action === "RESOLVE_HIDE_SUBJECT") {
       await this.repo.hideSubject(existing.subjectType, existing.subjectId);
