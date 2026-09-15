@@ -55,9 +55,34 @@ describe("AppConfigService", () => {
       const svc = AppConfigService.fromProcessEnv({
         ...validEnv(),
         NODE_ENV: "production",
+        SMS_PROVIDER: "twilio",
+        TWILIO_ACCOUNT_SID: "ACtest",
+        TWILIO_AUTH_TOKEN: "token",
+        SMS_FROM: "ONSET",
       });
       expect(svc.isProduction()).toBe(true);
       expect(svc.isTest()).toBe(false);
+      expect(svc.sms.twilio.accountSid).toBe("ACtest");
+    });
+
+    it("refuses the stub SMS provider in production (nobody could sign in)", () => {
+      expect(() =>
+        AppConfigService.fromProcessEnv({ ...validEnv(), NODE_ENV: "production" }),
+      ).toThrow(/SMS_PROVIDER/);
+    });
+
+    it("requires Twilio credentials and a sender when SMS_PROVIDER=twilio", () => {
+      expect(() =>
+        AppConfigService.fromProcessEnv({ ...validEnv(), SMS_PROVIDER: "twilio" }),
+      ).toThrow(/TWILIO_ACCOUNT_SID/);
+      expect(() =>
+        AppConfigService.fromProcessEnv({
+          ...validEnv(),
+          SMS_PROVIDER: "twilio",
+          TWILIO_ACCOUNT_SID: "AC",
+          TWILIO_AUTH_TOKEN: "t",
+        }),
+      ).toThrow(/SMS_FROM/);
     });
 
     it("throws a descriptive error when a required secret is missing", () => {

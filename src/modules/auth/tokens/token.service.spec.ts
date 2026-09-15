@@ -115,7 +115,11 @@ function makeConfig(): AppConfigService {
       adminAccessTtl: "10m",
       adminRefreshTtl: "12h",
     },
-    sms: { provider: "stub", apiKey: undefined, from: undefined },
+    sms: {
+      provider: "stub",
+      from: undefined,
+      twilio: { accountSid: undefined, authToken: undefined, messagingServiceSid: undefined },
+    },
     media: {
       accountId: "a",
       accessKeyId: "b",

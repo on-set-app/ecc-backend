@@ -11,7 +11,7 @@ const Secret = z
       "must not contain a placeholder value (replace_me, changeme, placeholder, …)",
   });
 
-export const EnvSchema = z.object({
+const EnvObject = z.object({
   NODE_ENV: z
     .enum(["development", "test", "staging", "production"])
     .default("development"),
@@ -34,8 +34,14 @@ export const EnvSchema = z.object({
 
   OTP_HMAC_SECRET: Secret,
 
-  SMS_PROVIDER: z.enum(["twilio", "unifonic", "stub"]).default("stub"),
-  SMS_API_KEY: z.string().optional(),
+  // Decision C (2026-09-15): Twilio. The stub logs the code and is refused
+  // in production below — nobody outside development could sign in with it.
+  SMS_PROVIDER: z.enum(["twilio", "stub"]).default("stub"),
+  TWILIO_ACCOUNT_SID: z.string().optional(),
+  TWILIO_AUTH_TOKEN: z.string().optional(),
+  // Either a Messaging Service SID or a plain sender (alphanumeric ID or
+  // E.164 number); the Messaging Service wins when both are set.
+  TWILIO_MESSAGING_SERVICE_SID: z.string().optional(),
   SMS_FROM: z.string().optional(),
 
   R2_ACCOUNT_ID: z.string().min(1),
@@ -80,6 +86,30 @@ export const EnvSchema = z.object({
     ),
 });
 
+export const EnvSchema = EnvObject.superRefine((env, ctx) => {
+  if (env.SMS_PROVIDER === "twilio") {
+    for (const key of ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN"] as const) {
+      if (!env[key]) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: [key], message: "required when SMS_PROVIDER=twilio" });
+      }
+    }
+    if (!env.TWILIO_MESSAGING_SERVICE_SID && !env.SMS_FROM) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["SMS_FROM"],
+        message: "set SMS_FROM or TWILIO_MESSAGING_SERVICE_SID when SMS_PROVIDER=twilio",
+      });
+    }
+  }
+  if (env.NODE_ENV === "production" && env.SMS_PROVIDER === "stub") {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["SMS_PROVIDER"],
+      message: "the stub SMS provider cannot run in production — nobody could sign in",
+    });
+  }
+});
+
 export type Env = z.infer<typeof EnvSchema>;
 
 export interface AppConfig {
@@ -104,8 +134,12 @@ export interface AppConfig {
   };
   readonly sms: {
     readonly provider: Env["SMS_PROVIDER"];
-    readonly apiKey: string | undefined;
     readonly from: string | undefined;
+    readonly twilio: {
+      readonly accountSid: string | undefined;
+      readonly authToken: string | undefined;
+      readonly messagingServiceSid: string | undefined;
+    };
   };
   readonly media: {
     readonly accountId: string;
@@ -152,8 +186,12 @@ export function buildAppConfig(env: Env): AppConfig {
     },
     sms: {
       provider: env.SMS_PROVIDER,
-      apiKey: env.SMS_API_KEY,
       from: env.SMS_FROM,
+      twilio: {
+        accountSid: env.TWILIO_ACCOUNT_SID,
+        authToken: env.TWILIO_AUTH_TOKEN,
+        messagingServiceSid: env.TWILIO_MESSAGING_SERVICE_SID,
+      },
     },
     media: {
       accountId: env.R2_ACCOUNT_ID,
