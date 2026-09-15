@@ -16,6 +16,7 @@ import {
   type ListBookingsForTalentQuery,
 } from "@shared";
 
+import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
 import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
 import {
   BookingActiveConflictError,
@@ -160,7 +161,8 @@ export class BookingService {
       status: "ISSUED",
       agreedPayStatus: app.role.payStatus,
       agreedPayAmountEgp: app.role.payAmountEgp,
-      note: input.note ?? null,
+      // Q1.3: one contact-leak policy — offer notes are redacted like chat.
+      note: redactContactDetails(input.note) ?? null,
     });
 
     await this.emitBookingEvent(Events.BookingIssued, created, {
@@ -218,6 +220,18 @@ export class BookingService {
     if (booking.status !== "ACCEPTED") {
       throw new BookingInvalidTransitionError(
         `Can only complete ACCEPTED bookings (current: ${booking.status.toLowerCase()})`,
+      );
+    }
+    // Q1.4 (QA F-14/P-34): completion unlocks two-way ratings and a public
+    // credit, so it cannot precede the work. A project without dates is
+    // trusted; one with dates must be over.
+    const shootEnd =
+      booking.role.project.shootEnd ?? booking.role.project.shootStart;
+    if (shootEnd && shootEnd.getTime() > Date.now()) {
+      throw new BookingInvalidTransitionError(
+        "Cannot complete a booking before the shoot ends",
+        `The shoot ends on ${shootEnd.toISOString().slice(0, 10)}.`,
+        { shootEnd: shootEnd.toISOString() },
       );
     }
     const updated = await this.repo.completeInTransaction(booking.id);

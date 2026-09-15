@@ -462,6 +462,23 @@ describe("BookingService.issue", () => {
     );
   });
 
+  it("redacts contact details from the offer note (Q1.3, QA P-35)", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findApplicationForIssue.mockResolvedValueOnce(preflight());
+    bookings.findActiveByRoleAndTalent.mockResolvedValueOnce(null);
+    bookings.issueInTransaction.mockResolvedValueOnce(makeBookingRow());
+    const { service } = makeService({ bookings });
+    await service.issue("u-prod", "a1", {
+      note: "4 shoot days in Aswan from 18 Nov. Call me on 01011122233.",
+    });
+    expect(bookings.issueInTransaction).toHaveBeenCalledWith(
+      "a1",
+      expect.objectContaining({
+        note: "4 shoot days in Aswan from 18 Nov. Call me on [hidden].",
+      }),
+    );
+  });
+
   it("emits booking.issued with the talent as recipient", async () => {
     const bookings = makeBookingRepo();
     bookings.findApplicationForIssue.mockResolvedValueOnce(preflight());
@@ -660,6 +677,65 @@ describe("BookingService.cancel", () => {
 // =============================================================================
 
 describe("BookingService.complete", () => {
+  const DAY_MS = 24 * 60 * 60 * 1000;
+
+  it("refuses to complete before the shoot has ended (Q1.4, QA F-14/P-34)", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValueOnce({
+      ...makeBookingRow({ status: "ACCEPTED" }),
+      role: {
+        ...makeRole(),
+        project: makeProject({
+          shootStart: new Date(Date.now() + 30 * DAY_MS),
+          shootEnd: new Date(Date.now() + 34 * DAY_MS),
+        }),
+      },
+    });
+    const { service } = makeService({ bookings });
+    await expect(service.complete("u-prod", "b1", {})).rejects.toThrow(
+      BookingInvalidTransitionError,
+    );
+    expect(bookings.completeInTransaction).not.toHaveBeenCalled();
+  });
+
+  it("falls back to shootStart when the project has no shootEnd", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValueOnce({
+      ...makeBookingRow({ status: "ACCEPTED" }),
+      role: {
+        ...makeRole(),
+        project: makeProject({
+          shootStart: new Date(Date.now() + 2 * DAY_MS),
+          shootEnd: null,
+        }),
+      },
+    });
+    const { service } = makeService({ bookings });
+    await expect(service.complete("u-prod", "b1", {})).rejects.toThrow(
+      BookingInvalidTransitionError,
+    );
+  });
+
+  it("completes once the shoot end has passed", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValueOnce({
+      ...makeBookingRow({ status: "ACCEPTED" }),
+      role: {
+        ...makeRole(),
+        project: makeProject({
+          shootStart: new Date(Date.now() - 5 * DAY_MS),
+          shootEnd: new Date(Date.now() - 1 * DAY_MS),
+        }),
+      },
+    });
+    bookings.completeInTransaction.mockResolvedValueOnce(
+      makeBookingRow({ status: "COMPLETED", completedAt: new Date() }),
+    );
+    const { service } = makeService({ bookings });
+    const result = await service.complete("u-prod", "b1", {});
+    expect(result.status).toBe("COMPLETED");
+  });
+
   it("rejects complete on non-ACCEPTED booking", async () => {
     const bookings = makeBookingRepo();
     bookings.findById.mockResolvedValueOnce(
