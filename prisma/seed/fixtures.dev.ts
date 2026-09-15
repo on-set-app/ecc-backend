@@ -3,14 +3,20 @@
  * Run via `pnpm db:seed`.
  *
  * Two cohorts:
- *   1. Bulk fixtures — 10 producers + 50 talents, distinct deterministic
- *      phone numbers, used for list/scroll/empty-state shape testing.
+ *   1. Rich fixtures (prisma/seed/rich/) — 10 production companies and 50
+ *      talents on `+20101…`, with complete profiles, real gallery files and
+ *      the whole interaction graph (projects, applications, bookings,
+ *      ratings, conversations, tapes, verifications, reports).
  *   2. E2E test accounts — named producers, talents, one admin, and
  *      pre-built sample projects in every ProjectStatus the UI renders.
  *      Phones documented in the constants below; OTP is `000000` in dev
  *      (set OTP_DEV_FIXED_CODE=000000 in .env).
  */
 import type { PrismaClient } from '@prisma/client';
+
+import { hashPassword } from '../../src/modules/admin/auth/password';
+
+import { seedE2eGalleries, seedRichFixtures } from './rich';
 
 // =============================================================================
 // E2E test accounts — phones stored in E.164 since that's what the OTP
@@ -27,21 +33,13 @@ export const E2E_ACCOUNTS = {
   ADMIN: '+201000000099',
 } as const;
 
-const DEV_TALENT_COUNT = 50;
-const DEV_PRODUCER_COUNT = 10;
-
-/**
- * Generate a unique 11-char Egyptian phone for the bulk-fixture cohort.
- * Format: `0101` + 7-digit zero-padded index, so phones are guaranteed
- * distinct across the [0, 9_999_999] index range. Range chosen to never
- * collide with the E2E_ACCOUNTS phones above (those use the `01000000*`
- * prefix; bulk uses `0101*`).
- */
-function bulkDevPhone(i: number): string {
-  // E.164 format — matches what OTP verify normalizes to. Distinct in
-  // [0, 9_999_999] index range; collides with no E2E_ACCOUNTS phone.
-  return '+2010' + (10_000_000 + i).toString().padStart(8, '0');
-}
+// The dev admin signs in to the back-office (ecc-admin) with this email and
+// the password in SEED_ADMIN_PASSWORD. Same discipline as OTP_DEV_FIXED_CODE:
+// an explicit env var, never a literal in the repo — a NODE_ENV slip alone
+// must not resurrect a known admin login. Production admins are created with
+// `pnpm admin:create`.
+export const E2E_ADMIN_EMAIL = 'admin@onset.dev';
+export const SEED_ADMIN_PASSWORD_ENV = 'SEED_ADMIN_PASSWORD';
 
 export async function seedDevFixtures(prisma: PrismaClient): Promise<void> {
   if (process.env.NODE_ENV === 'production') {
@@ -49,54 +47,10 @@ export async function seedDevFixtures(prisma: PrismaClient): Promise<void> {
   }
 
   // ---------------------------------------------------------------------------
-  // Bulk producers (10) + talents (50). Existence used by list/dashboard tests.
+  // Bulk cohort — 10 production companies + 50 talents with complete profiles,
+  // galleries and a full interaction graph. See prisma/seed/rich/.
   // ---------------------------------------------------------------------------
-  for (let i = 0; i < DEV_PRODUCER_COUNT; i++) {
-    await prisma.user.upsert({
-      where: { phone: bulkDevPhone(i) },
-      update: {},
-      create: {
-        phone: bulkDevPhone(i),
-        role: 'PRODUCER',
-        locale: 'ar',
-        producerProfile: {
-          create: {
-            companyName: `Studio ${i + 1}`,
-            companyType: 'studio',
-            city: 'Cairo',
-            governorate: 'Cairo',
-          },
-        },
-      },
-    });
-  }
-
-  for (let i = 0; i < DEV_TALENT_COUNT; i++) {
-    const phone = bulkDevPhone(DEV_PRODUCER_COUNT + i);
-    await prisma.user.upsert({
-      where: { phone },
-      update: {},
-      create: {
-        phone,
-        role: 'TALENT',
-        locale: 'ar',
-        talentProfile: {
-          create: {
-            displayName: `Talent ${i + 1}`,
-            gender: i % 2 === 0 ? 'FEMALE' : 'MALE',
-            dob: new Date(1995, 0, 1),
-            city: 'Cairo',
-            governorate: 'Cairo',
-            categories: ['ACTOR'],
-            languages: ['ar'],
-            dialects: ['EGYPTIAN'],
-            skills: [],
-            completeness: 70,
-          },
-        },
-      },
-    });
-  }
+  await seedRichFixtures(prisma);
 
   // ---------------------------------------------------------------------------
   // E2E named accounts — guaranteed-stable phones for scripted + manual QA.
@@ -105,6 +59,10 @@ export async function seedDevFixtures(prisma: PrismaClient): Promise<void> {
   await seedUnverifiedProducer(prisma);
   await seedTalents(prisma);
   await seedAdmin(prisma);
+
+  // The named talents are upserted, so their galleries are rebuilt here rather
+  // than inside the rich cohort's wipe-and-recreate pass.
+  await seedE2eGalleries(prisma, [E2E_ACCOUNTS.TALENT_PRIMARY, E2E_ACCOUNTS.TALENT_SECONDARY]);
 }
 
 // =============================================================================
@@ -251,11 +209,21 @@ async function seedTalents(prisma: PrismaClient): Promise<void> {
  * schema already expects `accountType` to be NULL for this role.
  */
 async function seedAdmin(prisma: PrismaClient): Promise<void> {
+  const seedPassword = process.env[SEED_ADMIN_PASSWORD_ENV];
+  const passwordHash = seedPassword ? await hashPassword(seedPassword) : null;
+  if (!seedPassword) {
+    // eslint-disable-next-line no-console
+    console.warn(
+      `[seed] ${SEED_ADMIN_PASSWORD_ENV} not set — dev admin has no back-office password`,
+    );
+  }
   await prisma.user.upsert({
     where: { phone: E2E_ACCOUNTS.ADMIN },
-    update: {},
+    update: { email: E2E_ADMIN_EMAIL, passwordHash },
     create: {
       phone: E2E_ACCOUNTS.ADMIN,
+      email: E2E_ADMIN_EMAIL,
+      passwordHash,
       role: 'ADMIN',
       locale: 'ar',
       fullName: 'مشرف الاختبار',
