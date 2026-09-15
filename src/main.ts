@@ -22,6 +22,10 @@ async function bootstrap(): Promise<void> {
 
   app.useLogger(app.get(Logger));
 
+  // Behind Render's proxy: rate limits and audit rows must see the client
+  // address, not the load balancer's.
+  app.set("trust proxy", 1);
+
   const config = app.get(AppConfigService);
 
   app.use(

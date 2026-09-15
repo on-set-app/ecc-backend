@@ -1,0 +1,38 @@
+# Render blueprint for the ON-SET API (decision D, 2026-09-15).
+# Secrets are not here: set them in the dashboard on the `onset-api` env group
+# (see docs/ops/production-env.md for the full list).
+services:
+  - type: web
+    name: onset-api
+    runtime: docker
+    region: frankfurt
+    plan: starter
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /v1/health/ready
+    numInstances: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "3000"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: onset-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: onset-redis
+          property: connectionString
+      - fromGroup: onset-api
+  - type: keyvalue
+    name: onset-redis
+    region: frankfurt
+    plan: starter
+    maxmemoryPolicy: noeviction
+    ipAllowList: []
+databases:
+  - name: onset-db
+    region: frankfurt
+    plan: basic-256mb
+    postgresMajorVersion: "16"

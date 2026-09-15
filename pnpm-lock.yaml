@@ -74,6 +74,9 @@ importers:
       pino-http:
         specifier: ^10.3.0
         version: 10.5.0
+      prisma:
+        specifier: ^5.22.0
+        version: 5.22.0
       reflect-metadata:
         specifier: ^0.2.2
         version: 0.2.2
@@ -153,9 +156,6 @@ importers:
       prettier:
         specifier: ^3.4.2
         version: 3.8.3
-      prisma:
-        specifier: ^5.22.0
-        version: 5.22.0
       supertest:
         specifier: ^7.0.0
         version: 7.2.2
