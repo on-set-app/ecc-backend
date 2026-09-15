@@ -120,6 +120,9 @@ export class DiscoveryRepository {
       project: {
         deletedAt: null,
         status: "PUBLISHED",
+        // Q1.5 (QA T-18): the hourly sweep closes ended roles; this keeps
+        // them out of the feed in the meantime.
+        OR: [{ shootEnd: null }, { shootEnd: { gte: new Date() } }],
         ...(filter.governorate ? { governorate: filter.governorate } : {}),
         ...(filter.projectType ? { type: filter.projectType } : {}),
       },

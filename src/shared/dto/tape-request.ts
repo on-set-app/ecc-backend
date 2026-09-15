@@ -33,7 +33,15 @@ export const CreateTapeRequestInput = z.object({
   instructions: z.string().trim().min(1).max(TAPE_INSTRUCTIONS_MAX_LENGTH),
   sides: z.string().trim().min(1).max(TAPE_SIDES_MAX_LENGTH).optional(),
   // ISO datetime string; the service converts to Date at the boundary.
-  dueAt: z.string().datetime().optional(),
+  // Q1.5 (QA F-15): a request that is already overdue on arrival is a bug,
+  // not a deadline.
+  dueAt: z
+    .string()
+    .datetime()
+    .refine((iso) => new Date(iso).getTime() > Date.now(), {
+      message: "dueAt must be in the future",
+    })
+    .optional(),
   // ON-SET Phase 5: how long the talent's take may run. Omitted means the
   // service default (TAPE_LIMIT_SEC_DEFAULT); the view always emits a
   // resolved number so no client reimplements the fallback.

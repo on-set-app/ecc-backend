@@ -129,7 +129,8 @@ export class ProjectRepository {
   // ===========================================================================
 
   /**
-   * Close every still-open role whose project's apply deadline has passed.
+   * Close every still-open role whose project's apply deadline — or whose
+   * shoot itself — has passed.
    *
    * `autoClosedAt` is stamped alongside `closedAt` and is the ONLY thing
    * that marks a closure as reversible — a role a producer closes by hand
@@ -150,7 +151,12 @@ export class ProjectRepository {
         project: {
           deletedAt: null,
           status: "PUBLISHED",
-          applyDeadline: { not: null, lt: now },
+          // Q1.5 (QA T-18): a role whose shoot is over is closed too — it was
+          // still listed with "Apply" months after the shoot.
+          OR: [
+            { applyDeadline: { not: null, lt: now } },
+            { shootEnd: { not: null, lt: now } },
+          ],
         },
       },
       select: { id: true },

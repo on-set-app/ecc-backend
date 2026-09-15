@@ -268,6 +268,23 @@ describe("ApplicationService.apply", () => {
     ).rejects.toBeInstanceOf(ApplicationNotAllowedError);
   });
 
+  it("blocks apply when the project's shoot has already ended (Q1.5, QA T-18)", async () => {
+    const { svc, repo } = makeService();
+    repo.findByRoleAndTalent.mockResolvedValue(null);
+    repo.findRoleForApply.mockResolvedValue({
+      id: "r1",
+      closedAt: null,
+      project: {
+        status: "PUBLISHED",
+        shootEnd: new Date(Date.now() - 24 * 60 * 60 * 1000),
+      },
+    });
+    await expect(
+      svc.apply("u-talent", "r1", { selectedMediaIds: [] }),
+    ).rejects.toBeInstanceOf(ApplicationNotAllowedError);
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
   it("blocks apply when selected media are not owned by the talent", async () => {
     const { svc, repo } = makeService({
       talent: {

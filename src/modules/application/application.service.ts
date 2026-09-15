@@ -391,6 +391,13 @@ export class ApplicationService {
     if (role.closedAt !== null) {
       throw new ApplicationNotAllowedError("This role is closed");
     }
+    // Q1.5 (QA T-18): between sweeps an ended shoot is still closedAt=null.
+    const shootEnd = role.project.shootEnd;
+    if (shootEnd && shootEnd.getTime() < Date.now()) {
+      throw new ApplicationNotAllowedError(
+        "This role's shoot has already ended",
+      );
+    }
     return { id: role.id };
   }
 

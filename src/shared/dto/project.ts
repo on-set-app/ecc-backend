@@ -88,6 +88,34 @@ export type ProjectCoverUrlView = z.infer<typeof ProjectCoverUrlView>;
 // Title + description required; shoot dates optional at create-time so
 // producers can scaffold a project before knowing the schedule. .refine
 // guarantees shootEnd >= shootStart when both are set.
+// Q1.5 (QA P-18): scheduling fields cannot point at the past. "Past" allows
+// one day of slack so a date typed as local midnight in Cairo (UTC+2/+3)
+// is never rejected as "yesterday" by a UTC server.
+export const SCHEDULE_PAST_GRACE_MS = 24 * 60 * 60 * 1000;
+export function isNotInThePast(iso: string, now: number = Date.now()): boolean {
+  return new Date(iso).getTime() >= now - SCHEDULE_PAST_GRACE_MS;
+}
+const SCHEDULE_FIELDS = ["shootStart", "shootEnd", "applyDeadline"] as const;
+function refineScheduleNotPast(
+  d: {
+    shootStart?: string | null;
+    shootEnd?: string | null;
+    applyDeadline?: string | null;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  for (const field of SCHEDULE_FIELDS) {
+    const value = d[field];
+    if (typeof value === "string" && !isNotInThePast(value)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [field],
+        message: `${field} cannot be in the past`,
+      });
+    }
+  }
+}
+
 // =============================================================================
 export const CreateProjectInput = z
   .object({
@@ -119,7 +147,8 @@ export const CreateProjectInput = z
       path: ["applyDeadline"],
       message: "applyDeadline must be on or before shootStart",
     },
-  );
+  )
+  .superRefine(refineScheduleNotPast);
 export type CreateProjectInput = z.infer<typeof CreateProjectInput>;
 
 // =============================================================================
@@ -168,7 +197,8 @@ export const UpdateProjectInput = z
       path: ["applyDeadline"],
       message: "applyDeadline must be on or before shootStart",
     },
-  );
+  )
+  .superRefine(refineScheduleNotPast);
 export type UpdateProjectInput = z.infer<typeof UpdateProjectInput>;
 
 // =============================================================================
