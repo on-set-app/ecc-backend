@@ -218,6 +218,7 @@ export class ApplicationRepository {
   findRoleForApply(roleId: string): Promise<{
     id: string;
     closedAt: Date | null;
+    ageGroup: string | null;
     project: { status: string; shootEnd: Date | null };
   } | null> {
     return this.prisma.role.findUnique({
@@ -225,6 +226,7 @@ export class ApplicationRepository {
       select: {
         id: true,
         closedAt: true,
+        ageGroup: true,
         project: { select: { status: true, shootEnd: true } },
       },
     });

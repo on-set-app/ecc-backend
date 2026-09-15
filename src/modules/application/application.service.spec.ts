@@ -274,6 +274,44 @@ describe("ApplicationService.apply", () => {
     ).rejects.toBeInstanceOf(ApplicationNotAllowedError);
   });
 
+  it("hard-blocks a minor from a role that is not for kids (decision F, QA P-27)", async () => {
+    const dob = new Date();
+    dob.setUTCFullYear(dob.getUTCFullYear() - 16);
+    const { svc, repo } = makeService({
+      talent: { id: "t1", userId: "u-talent", visibility: "PUBLIC", dob },
+    });
+    repo.findByRoleAndTalent.mockResolvedValue(null);
+    repo.findRoleForApply.mockResolvedValue({
+      id: "r1",
+      closedAt: null,
+      ageGroup: null,
+      project: { status: "PUBLISHED", shootEnd: null },
+    });
+    await expect(
+      svc.apply("u-talent", "r1", { selectedMediaIds: [] }),
+    ).rejects.toBeInstanceOf(ApplicationNotAllowedError);
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it("lets a minor apply to a KID role", async () => {
+    const dob = new Date();
+    dob.setUTCFullYear(dob.getUTCFullYear() - 12);
+    const { svc, repo } = makeService({
+      talent: { id: "t1", userId: "u-talent", visibility: "PUBLIC", dob },
+    });
+    repo.findByRoleAndTalent.mockResolvedValue(null);
+    repo.findRoleForApply.mockResolvedValue({
+      id: "r1",
+      closedAt: null,
+      ageGroup: "KID",
+      project: { status: "PUBLISHED", shootEnd: null },
+    });
+    repo.findRoleSkills.mockResolvedValue(null);
+    repo.create.mockResolvedValue(makeEmbed());
+    await svc.apply("u-talent", "r1", { selectedMediaIds: [] });
+    expect(repo.create).toHaveBeenCalled();
+  });
+
   it("blocks apply when the project's shoot has already ended (Q1.5, QA T-18)", async () => {
     const { svc, repo } = makeService();
     repo.findByRoleAndTalent.mockResolvedValue(null);

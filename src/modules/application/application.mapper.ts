@@ -33,7 +33,7 @@ export type ApplicationWithEmbeds = Application & {
   bookings?: Pick<Booking, "id">[];
 };
 
-function ageFrom(dob: Date | null): number | null {
+export function ageFrom(dob: Date | null): number | null {
   if (!dob) return null;
   const now = new Date();
   let age = now.getUTCFullYear() - dob.getUTCFullYear();

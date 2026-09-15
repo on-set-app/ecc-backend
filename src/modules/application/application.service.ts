@@ -3,6 +3,7 @@ import { EventEmitter2 } from "@nestjs/event-emitter";
 import type { ApplicationStatus, MediaAsset } from "@prisma/client";
 
 import {
+  TALENT_MIN_AGE_YEARS,
   countSkillHits,
   Events,
   LIVE_APPLICATION_STATUSES,
@@ -30,6 +31,7 @@ import { ProducerRepository } from "../producer/producer.repository";
 import { TalentRepository } from "../talent/talent.repository";
 
 import {
+  ageFrom,
   toApplicationView,
   type ApplicationWithEmbeds,
 } from "./application.mapper";
@@ -145,6 +147,16 @@ export class ApplicationService {
     // 4. Project state check via a side query. Cheap because we already
     // need the role for the Prisma create's `connect` call.
     const role = await this.findOpenRole(roleId);
+
+    // Decision F (2026-09-15, QA F-13/T-20/P-27): gender and age stay soft —
+    // the producer sees the mismatch — but a minor is hard-blocked from any
+    // role that is not explicitly for kids, until kid accounts exist.
+    const age = ageFrom(talent.dob ?? null);
+    const isMinor =
+      talent.isMinor === true || (age !== null && age < TALENT_MIN_AGE_YEARS);
+    if (isMinor && role.ageGroup !== "KID") {
+      throw new ApplicationNotAllowedError("This role is for adult talent");
+    }
 
     // Score the application against the role's brief. Frozen here because
     // the trust-first order is a Prisma `orderBy`, which cannot count an
@@ -400,7 +412,9 @@ export class ApplicationService {
    * `findRoleForApply` returns the minimum projection needed (id +
    * closedAt + project.status) — no full role/project hydration.
    */
-  private async findOpenRole(roleId: string): Promise<{ id: string }> {
+  private async findOpenRole(
+    roleId: string,
+  ): Promise<{ id: string; ageGroup: string | null }> {
     const role = await this.repo.findRoleForApply(roleId);
     if (!role) {
       throw new NotFoundError("Role not found");
@@ -420,7 +434,7 @@ export class ApplicationService {
         "This role's shoot has already ended",
       );
     }
-    return { id: role.id };
+    return { id: role.id, ageGroup: role.ageGroup };
   }
 
   /** Talent ownership check — application's talentId === actor's talent.id. */
