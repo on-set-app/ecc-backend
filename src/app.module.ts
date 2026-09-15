@@ -1,47 +1,47 @@
-import { Module } from '@nestjs/common';
-import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
-import { EventEmitterModule } from '@nestjs/event-emitter';
-import { JwtModule } from '@nestjs/jwt';
-import { ScheduleModule } from '@nestjs/schedule';
-import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
-import { ThrottlerStorageRedisService } from '@nest-lab/throttler-storage-redis';
+import { Module } from "@nestjs/common";
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from "@nestjs/core";
+import { EventEmitterModule } from "@nestjs/event-emitter";
+import { JwtModule } from "@nestjs/jwt";
+import { ScheduleModule } from "@nestjs/schedule";
+import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
+import { ThrottlerStorageRedisService } from "@nest-lab/throttler-storage-redis";
 
-import { GlobalExceptionFilter } from './common/filters/global-exception.filter';
-import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
-import { RoleScopeGuard } from './common/guards/role-scope.guard';
-import { SuspensionGuard } from './common/guards/suspension.guard';
-import { RolesGuard } from './common/guards/roles.guard';
-import { RequestIdInterceptor } from './common/interceptors/request-id.interceptor';
-import { AppConfigModule } from './config/config.module';
-import { AuditModule } from './infra/audit/audit.module';
-import { AppLoggerModule } from './infra/logger/logger.module';
-import { PrismaModule } from './infra/prisma/prisma.module';
-import { RedisModule } from './infra/redis/redis.module';
-import { RedisService } from './infra/redis/redis.service';
-import { R2Module } from './infra/media/r2.module';
-import { AdminModule } from './modules/admin/admin.module';
-import { ApplicationModule } from './modules/application/application.module';
-import { AuthModule } from './modules/auth/auth.module';
-import { BookingModule } from './modules/booking/booking.module';
-import { AvailabilityModule } from './modules/availability/availability.module';
-import { HubModule } from './modules/hub/hub.module';
-import { ScheduleModule as OnsetScheduleModule } from './modules/schedule/schedule.module';
-import { DiscoveryModule } from './modules/discovery/discovery.module';
-import { HealthModule } from './modules/health/health.module';
-import { MediaModule } from './modules/media/media.module';
-import { MessagingModule } from './modules/messaging/messaging.module';
-import { NotificationModule } from './modules/notification/notification.module';
-import { ProducerModule } from './modules/producer/producer.module';
-import { PushModule } from './modules/push/push.module';
-import { InvitationModule } from './modules/invitation/invitation.module';
-import { RatingModule } from './modules/rating/rating.module';
-import { TapeModule } from './modules/tape/tape.module';
-import { ReportModule } from './modules/report/report.module';
-import { ProjectModule } from './modules/project/project.module';
-import { PublicModule } from './modules/public/public.module';
-import { TalentModule } from './modules/talent/talent.module';
-import { UsersModule } from './modules/users/users.module';
-import { VerificationModule } from './modules/verification/verification.module';
+import { GlobalExceptionFilter } from "./common/filters/global-exception.filter";
+import { JwtAuthGuard } from "./common/guards/jwt-auth.guard";
+import { RoleScopeGuard } from "./common/guards/role-scope.guard";
+import { SuspensionGuard } from "./common/guards/suspension.guard";
+import { RolesGuard } from "./common/guards/roles.guard";
+import { RequestIdInterceptor } from "./common/interceptors/request-id.interceptor";
+import { AppConfigModule } from "./config/config.module";
+import { AuditModule } from "./infra/audit/audit.module";
+import { AppLoggerModule } from "./infra/logger/logger.module";
+import { PrismaModule } from "./infra/prisma/prisma.module";
+import { RedisModule } from "./infra/redis/redis.module";
+import { RedisService } from "./infra/redis/redis.service";
+import { R2Module } from "./infra/media/r2.module";
+import { AdminModule } from "./modules/admin/admin.module";
+import { ApplicationModule } from "./modules/application/application.module";
+import { AuthModule } from "./modules/auth/auth.module";
+import { BookingModule } from "./modules/booking/booking.module";
+import { AvailabilityModule } from "./modules/availability/availability.module";
+import { HubModule } from "./modules/hub/hub.module";
+import { ScheduleModule as OnsetScheduleModule } from "./modules/schedule/schedule.module";
+import { DiscoveryModule } from "./modules/discovery/discovery.module";
+import { HealthModule } from "./modules/health/health.module";
+import { MediaModule } from "./modules/media/media.module";
+import { MessagingModule } from "./modules/messaging/messaging.module";
+import { NotificationModule } from "./modules/notification/notification.module";
+import { ProducerModule } from "./modules/producer/producer.module";
+import { PushModule } from "./modules/push/push.module";
+import { InvitationModule } from "./modules/invitation/invitation.module";
+import { RatingModule } from "./modules/rating/rating.module";
+import { TapeModule } from "./modules/tape/tape.module";
+import { ReportModule } from "./modules/report/report.module";
+import { ProjectModule } from "./modules/project/project.module";
+import { PublicModule } from "./modules/public/public.module";
+import { TalentModule } from "./modules/talent/talent.module";
+import { UsersModule } from "./modules/users/users.module";
+import { VerificationModule } from "./modules/verification/verification.module";
 
 @Module({
   imports: [
@@ -50,7 +50,7 @@ import { VerificationModule } from './modules/verification/verification.module';
     PrismaModule,
     AuditModule,
     RedisModule,
-    EventEmitterModule.forRoot({ wildcard: true, delimiter: '.' }),
+    EventEmitterModule.forRoot({ wildcard: true, delimiter: "." }),
     // Daily booking auto-complete sweep + future scheduled jobs. Registers
     // the Nest scheduler so @Cron decorators on @Injectable providers fire
     // in-process. Single-instance assumption today; revisit if we go HA.
@@ -60,7 +60,7 @@ import { VerificationModule } from './modules/verification/verification.module';
       imports: [RedisModule],
       inject: [RedisService],
       useFactory: (redis: RedisService) => ({
-        throttlers: [{ name: 'default', ttl: 3600_000, limit: 60 }],
+        throttlers: [{ name: "default", ttl: 3600_000, limit: 60 }],
         storage: new ThrottlerStorageRedisService(redis.getClient()),
         // Local-dev escape hatch: rate limiting only matters in production.
         // Hammering OTP/applications endpoints during manual QA was pegging
@@ -69,7 +69,7 @@ import { VerificationModule } from './modules/verification/verification.module';
         // gate purely on NODE_ENV — `production` keeps limits, anything else
         // (development / test) skips the guard entirely. This honours both
         // the global ThrottlerGuard and per-route @Throttle() decorators.
-        skipIf: () => process.env.NODE_ENV !== 'production',
+        skipIf: () => process.env.NODE_ENV !== "production",
       }),
     }),
     R2Module,

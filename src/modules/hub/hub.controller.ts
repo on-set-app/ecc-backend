@@ -1,15 +1,15 @@
-import { Controller, Get } from '@nestjs/common';
+import { Controller, Get } from "@nestjs/common";
 
-import type { HubView } from '@shared';
+import type { HubView } from "@shared";
 
 import {
   CurrentUser,
   type AuthUser,
-} from '../../common/decorators/current-user.decorator';
-import { RoleScope } from '../../common/decorators/role-scope.decorator';
-import { Roles } from '../../common/decorators/roles.decorator';
+} from "../../common/decorators/current-user.decorator";
+import { RoleScope } from "../../common/decorators/role-scope.decorator";
+import { Roles } from "../../common/decorators/roles.decorator";
 
-import { HubService } from './hub.service';
+import { HubService } from "./hub.service";
 
 // =============================================================================
 // HubController — the talent's "My work" home screen (ON-SET Phase 8).
@@ -19,9 +19,9 @@ import { HubService } from './hub.service';
 // and a `/hub/:talentId` would be a surveillance endpoint wearing a home
 // screen's name.
 // =============================================================================
-@RoleScope('TALENT')
-@Controller({ path: 'talents/me/hub', version: '1' })
-@Roles('TALENT')
+@RoleScope("TALENT")
+@Controller({ path: "talents/me/hub", version: "1" })
+@Roles("TALENT")
 export class HubController {
   constructor(private readonly hub: HubService) {}
 

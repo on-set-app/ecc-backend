@@ -1,9 +1,9 @@
-import { Injectable } from '@nestjs/common';
-import type { Prisma, Verification } from '@prisma/client';
+import { Injectable } from "@nestjs/common";
+import type { Prisma, Verification } from "@prisma/client";
 
-import { PrismaService } from '../../infra/prisma/prisma.service';
+import { PrismaService } from "../../infra/prisma/prisma.service";
 
-import type { VerificationWithApplicant } from './verification.mapper';
+import type { VerificationWithApplicant } from "./verification.mapper";
 
 @Injectable()
 export class VerificationRepository {
@@ -21,29 +21,34 @@ export class VerificationRepository {
   listForUser(userId: string): Promise<Verification[]> {
     return this.prisma.verification.findMany({
       where: { userId },
-      orderBy: { createdAt: 'desc' },
+      orderBy: { createdAt: "desc" },
     });
   }
 
   /** Has the user already filed a verification that's still being reviewed? */
   findPendingForUser(userId: string): Promise<Verification | null> {
     return this.prisma.verification.findFirst({
-      where: { userId, status: 'PENDING' },
+      where: { userId, status: "PENDING" },
     });
   }
 
   /** Admin queue. Filter by status, latest-first, with who filed it. */
   list(filter: {
-    status?: Prisma.VerificationWhereInput['status'];
+    status?: Prisma.VerificationWhereInput["status"];
   }): Promise<VerificationWithApplicant[]> {
     return this.prisma.verification.findMany({
       where: filter.status ? { status: filter.status } : undefined,
-      orderBy: { createdAt: 'desc' },
-      include: { user: { select: { id: true, role: true, fullName: true, phone: true } } },
+      orderBy: { createdAt: "desc" },
+      include: {
+        user: { select: { id: true, role: true, fullName: true, phone: true } },
+      },
     });
   }
 
-  update(id: string, data: Prisma.VerificationUpdateInput): Promise<Verification> {
+  update(
+    id: string,
+    data: Prisma.VerificationUpdateInput,
+  ): Promise<Verification> {
     return this.prisma.verification.update({ where: { id }, data });
   }
 
@@ -57,14 +62,14 @@ export class VerificationRepository {
   listDecidedWithDocuments(limit: number): Promise<Verification[]> {
     return this.prisma.verification.findMany({
       where: {
-        status: { in: ['APPROVED', 'REJECTED', 'EXPIRED'] },
+        status: { in: ["APPROVED", "REJECTED", "EXPIRED"] },
         documentDeletedAt: null,
         OR: [{ documentKey: { not: null } }, { backKey: { not: null } }],
       },
       // Oldest decision first, so a backlog drains in the order the
       // documents became deletable rather than leaving the earliest
       // reviewed ones sitting longest.
-      orderBy: { reviewedAt: 'asc' },
+      orderBy: { reviewedAt: "asc" },
       take: limit,
     });
   }

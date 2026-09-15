@@ -1,24 +1,24 @@
-import type { Verification } from '@prisma/client';
-import type { EventEmitter2 } from '@nestjs/event-emitter';
+import type { Verification } from "@prisma/client";
+import type { EventEmitter2 } from "@nestjs/event-emitter";
 
-import { VERIFICATION_DOC_KEY_PREFIX } from '@shared';
+import { VERIFICATION_DOC_KEY_PREFIX } from "@shared";
 
-import { NotFoundError } from '../../common/errors/app-error';
+import { NotFoundError } from "../../common/errors/app-error";
 import {
   VerificationDocumentGoneError,
   VerificationDocumentMismatchError,
   VerificationKindNotAllowedError,
   VerificationNotPendingError,
   VerificationPendingExistsError,
-} from '../../common/errors/domain-errors';
-import type { R2Service } from '../../infra/media/r2.service';
-import type { PrismaService } from '../../infra/prisma/prisma.service';
+} from "../../common/errors/domain-errors";
+import type { R2Service } from "../../infra/media/r2.service";
+import type { PrismaService } from "../../infra/prisma/prisma.service";
 
 import {
   VerificationService,
   VERIFICATION_RETENTION_BATCH_LIMIT,
-} from './verification.service';
-import type { VerificationRepository } from './verification.repository';
+} from "./verification.service";
+import type { VerificationRepository } from "./verification.repository";
 
 function makeRepo() {
   return {
@@ -40,29 +40,31 @@ function makePrisma() {
   const producerProfile = {
     updateMany: jest.fn().mockResolvedValue({ count: 0 }),
     // The kind assertion reads this outside the transaction.
-    findFirst: jest.fn().mockResolvedValue({ id: 'p1' }),
+    findFirst: jest.fn().mockResolvedValue({ id: "p1" }),
   };
   const talentProfile = {
     updateMany: jest.fn().mockResolvedValue({ count: 0 }),
-    findFirst: jest.fn().mockResolvedValue({ id: 't1' }),
+    findFirst: jest.fn().mockResolvedValue({ id: "t1" }),
   };
-  const $transaction = jest.fn(async (fn: (tx: unknown) => Promise<unknown>) => {
-    return fn({ verification, producerProfile, talentProfile });
-  });
+  const $transaction = jest.fn(
+    async (fn: (tx: unknown) => Promise<unknown>) => {
+      return fn({ verification, producerProfile, talentProfile });
+    },
+  );
   return { verification, producerProfile, talentProfile, $transaction };
 }
 
 function makeR2() {
   return {
     createPresignedPut: jest.fn().mockResolvedValue({
-      key: 'k',
-      uploadUrl: 'https://upload.example/k',
+      key: "k",
+      uploadUrl: "https://upload.example/k",
       // Present on the real return type. The service must NOT forward it.
-      publicUrl: 'https://cdn.example/k',
-      expiresAt: new Date('2026-05-01T00:15:00Z'),
-      headers: { 'content-type': 'image/jpeg' },
+      publicUrl: "https://cdn.example/k",
+      expiresAt: new Date("2026-05-01T00:15:00Z"),
+      headers: { "content-type": "image/jpeg" },
     }),
-    createPresignedGet: jest.fn().mockResolvedValue('https://signed.example/k'),
+    createPresignedGet: jest.fn().mockResolvedValue("https://signed.example/k"),
     deleteObject: jest.fn().mockResolvedValue(undefined),
   };
 }
@@ -73,26 +75,26 @@ function makeEvents() {
 
 function makeRow(overrides: Partial<Verification> = {}): Verification {
   return {
-    id: 'v1',
-    userId: 'u1',
-    kind: 'PORTFOLIO_URL',
-    documentUrl: 'https://imdb.com/name/nm0000001',
+    id: "v1",
+    userId: "u1",
+    kind: "PORTFOLIO_URL",
+    documentUrl: "https://imdb.com/name/nm0000001",
     documentKey: null,
     backKey: null,
     documentDeletedAt: null,
     referenceNumber: null,
     note: null,
-    status: 'PENDING',
+    status: "PENDING",
     rejectionReason: null,
     reviewedAt: null,
     reviewedBy: null,
     expiresAt: null,
-    createdAt: new Date('2026-05-01T00:00:00Z'),
+    createdAt: new Date("2026-05-01T00:00:00Z"),
     ...overrides,
   };
 }
 
-describe('VerificationService', () => {
+describe("VerificationService", () => {
   function make() {
     const repo = makeRepo();
     const prisma = makePrisma();
@@ -107,12 +109,12 @@ describe('VerificationService', () => {
     return { svc, repo, prisma, r2, events };
   }
 
-  describe('createDocUploadUrl', () => {
-    it('keys the upload under the private identity prefix for this user', async () => {
+  describe("createDocUploadUrl", () => {
+    it("keys the upload under the private identity prefix for this user", async () => {
       const { svc, r2 } = make();
 
-      const view = await svc.createDocUploadUrl('u1', {
-        contentType: 'image/jpeg',
+      const view = await svc.createDocUploadUrl("u1", {
+        contentType: "image/jpeg",
         sizeBytes: 1024,
       });
 
@@ -120,67 +122,70 @@ describe('VerificationService', () => {
       expect(call.key).toMatch(
         new RegExp(`^${VERIFICATION_DOC_KEY_PREFIX}/u1/[0-9A-Z]+\\.jpg$`),
       );
-      expect(view.uploadUrl).toBe('https://upload.example/k');
+      expect(view.uploadUrl).toBe("https://upload.example/k");
     });
 
-    it('NEVER returns a public URL for an identity document', async () => {
+    it("NEVER returns a public URL for an identity document", async () => {
       // The single most important assertion in this file. R2 hands back a
       // publicUrl; forwarding it would mint a permanent unauthenticated link
       // to someone's national ID.
       const { svc } = make();
 
-      const view = await svc.createDocUploadUrl('u1', {
-        contentType: 'image/jpeg',
+      const view = await svc.createDocUploadUrl("u1", {
+        contentType: "image/jpeg",
         sizeBytes: 1024,
       });
 
-      expect(view).not.toHaveProperty('publicUrl');
-      expect(JSON.stringify(view)).not.toContain('cdn.example');
+      expect(view).not.toHaveProperty("publicUrl");
+      expect(JSON.stringify(view)).not.toContain("cdn.example");
     });
   });
 
-  describe('create', () => {
-    it('creates a PENDING verification and returns the view', async () => {
+  describe("create", () => {
+    it("creates a PENDING verification and returns the view", async () => {
       const { svc, repo } = make();
       repo.findPendingForUser.mockResolvedValue(null);
       repo.create.mockResolvedValue(makeRow());
 
-      const view = await svc.create('u1', {
-        kind: 'PORTFOLIO_URL',
-        documentUrl: 'https://imdb.com/name/nm0000001',
+      const view = await svc.create("u1", {
+        kind: "PORTFOLIO_URL",
+        documentUrl: "https://imdb.com/name/nm0000001",
       });
 
-      expect(view.id).toBe('v1');
-      expect(view.status).toBe('PENDING');
-      expect(view.kind).toBe('PORTFOLIO_URL');
+      expect(view.id).toBe("v1");
+      expect(view.status).toBe("PENDING");
+      expect(view.kind).toBe("PORTFOLIO_URL");
       expect(repo.create).toHaveBeenCalledWith(
         expect.objectContaining({
-          user: { connect: { id: 'u1' } },
-          kind: 'PORTFOLIO_URL',
-          documentUrl: 'https://imdb.com/name/nm0000001',
+          user: { connect: { id: "u1" } },
+          kind: "PORTFOLIO_URL",
+          documentUrl: "https://imdb.com/name/nm0000001",
           documentKey: null,
           note: null,
         }),
       );
     });
 
-    it('rejects when a pending request already exists for the user', async () => {
+    it("rejects when a pending request already exists for the user", async () => {
       const { svc, repo } = make();
       repo.findPendingForUser.mockResolvedValue(makeRow());
 
       await expect(
-        svc.create('u1', { kind: 'PORTFOLIO_URL', documentUrl: 'https://imdb.com/x' }),
+        svc.create("u1", {
+          kind: "PORTFOLIO_URL",
+          documentUrl: "https://imdb.com/x",
+        }),
       ).rejects.toBeInstanceOf(VerificationPendingExistsError);
       expect(repo.create).not.toHaveBeenCalled();
     });
 
-    it('stores a NATIONAL_ID as keys, never as a URL', async () => {
+    it("stores a NATIONAL_ID as keys, never as a URL", async () => {
       const { svc, repo } = make();
       repo.findPendingForUser.mockResolvedValue(null);
-      repo.create.mockResolvedValue(makeRow({ kind: 'NATIONAL_ID' }));
+      repo.create.mockResolvedValue(makeRow({ kind: "NATIONAL_ID" }));
 
-      await svc.create('u1', {
-        kind: 'NATIONAL_ID',
+      await svc.create("u1", {
+        kind: "NATIONAL_ID",
         documentKey: `${VERIFICATION_DOC_KEY_PREFIX}/u1/front.jpg`,
         backKey: `${VERIFICATION_DOC_KEY_PREFIX}/u1/back.jpg`,
       });
@@ -201,34 +206,34 @@ describe('VerificationService', () => {
       repo.findPendingForUser.mockResolvedValue(null);
 
       await expect(
-        svc.create('u1', {
-          kind: 'NATIONAL_ID',
+        svc.create("u1", {
+          kind: "NATIONAL_ID",
           documentKey: `${VERIFICATION_DOC_KEY_PREFIX}/u2/front.jpg`,
         }),
       ).rejects.toBeInstanceOf(VerificationDocumentMismatchError);
       expect(repo.create).not.toHaveBeenCalled();
     });
 
-    it('refuses a talent kind from a user with no talent profile', async () => {
+    it("refuses a talent kind from a user with no talent profile", async () => {
       const { svc, prisma, repo } = make();
       prisma.talentProfile.findFirst.mockResolvedValue(null);
 
       await expect(
-        svc.create('u1', {
-          kind: 'NATIONAL_ID',
+        svc.create("u1", {
+          kind: "NATIONAL_ID",
           documentKey: `${VERIFICATION_DOC_KEY_PREFIX}/u1/front.jpg`,
         }),
       ).rejects.toBeInstanceOf(VerificationKindNotAllowedError);
       expect(repo.create).not.toHaveBeenCalled();
     });
 
-    it('refuses a producer kind from a user with no producer profile', async () => {
+    it("refuses a producer kind from a user with no producer profile", async () => {
       const { svc, prisma, repo } = make();
       prisma.producerProfile.findFirst.mockResolvedValue(null);
 
       await expect(
-        svc.create('u1', {
-          kind: 'FILM_SYNDICATE',
+        svc.create("u1", {
+          kind: "FILM_SYNDICATE",
           documentKey: `${VERIFICATION_DOC_KEY_PREFIX}/u1/licence.pdf`,
         }),
       ).rejects.toBeInstanceOf(VerificationKindNotAllowedError);
@@ -236,196 +241,213 @@ describe('VerificationService', () => {
     });
   });
 
-  describe('approve', () => {
-    it('flips status APPROVED, stamps reviewer + reviewedAt, and verifies the producer', async () => {
+  describe("approve", () => {
+    it("flips status APPROVED, stamps reviewer + reviewedAt, and verifies the producer", async () => {
       const { svc, repo, prisma } = make();
       const pending = makeRow();
       repo.findById.mockResolvedValue(pending);
       prisma.verification.update.mockResolvedValue({
         ...pending,
-        status: 'APPROVED' as const,
-        reviewedBy: 'admin1',
+        status: "APPROVED" as const,
+        reviewedBy: "admin1",
         reviewedAt: new Date(),
       });
 
-      const view = await svc.approve('v1', 'admin1');
+      const view = await svc.approve("v1", "admin1");
 
-      expect(view.status).toBe('APPROVED');
-      expect(view.reviewedBy).toBe('admin1');
+      expect(view.status).toBe("APPROVED");
+      expect(view.reviewedBy).toBe("admin1");
       expect(prisma.producerProfile.updateMany).toHaveBeenCalledWith({
-        where: { userId: 'u1', deletedAt: null },
+        where: { userId: "u1", deletedAt: null },
         data: { verified: true },
       });
       // A producer approval must not touch the talent trust ladder.
       expect(prisma.talentProfile.updateMany).not.toHaveBeenCalled();
     });
 
-    it('stamps idVerifiedAt on the talent for an identity kind', async () => {
+    it("stamps idVerifiedAt on the talent for an identity kind", async () => {
       const { svc, repo, prisma } = make();
-      const pending = makeRow({ kind: 'NATIONAL_ID' });
+      const pending = makeRow({ kind: "NATIONAL_ID" });
       repo.findById.mockResolvedValue(pending);
       prisma.verification.update.mockResolvedValue({
         ...pending,
-        status: 'APPROVED' as const,
+        status: "APPROVED" as const,
       });
 
-      await svc.approve('v1', 'admin1');
+      await svc.approve("v1", "admin1");
 
       expect(prisma.talentProfile.updateMany).toHaveBeenCalledWith({
-        where: { userId: 'u1', deletedAt: null },
+        where: { userId: "u1", deletedAt: null },
         data: { idVerifiedAt: expect.any(Date) },
       });
       // ...and must not silently verify a producer profile as a side effect.
       expect(prisma.producerProfile.updateMany).not.toHaveBeenCalled();
     });
 
-    it('records the reviewer-entered reference number', async () => {
+    it("records the reviewer-entered reference number", async () => {
       const { svc, repo, prisma } = make();
-      repo.findById.mockResolvedValue(makeRow({ kind: 'FILM_SYNDICATE' }));
+      repo.findById.mockResolvedValue(makeRow({ kind: "FILM_SYNDICATE" }));
       prisma.verification.update.mockResolvedValue(
-        makeRow({ status: 'APPROVED', referenceNumber: '4471' }),
+        makeRow({ status: "APPROVED", referenceNumber: "4471" }),
       );
 
-      const view = await svc.approve('v1', 'admin1', { referenceNumber: '4471' });
+      const view = await svc.approve("v1", "admin1", {
+        referenceNumber: "4471",
+      });
 
-      expect(view.referenceNumber).toBe('4471');
+      expect(view.referenceNumber).toBe("4471");
       expect(prisma.verification.update).toHaveBeenCalledWith(
         expect.objectContaining({
-          data: expect.objectContaining({ referenceNumber: '4471' }),
+          data: expect.objectContaining({ referenceNumber: "4471" }),
         }),
       );
     });
 
-    it('emits the approval event so the user is notified', async () => {
+    it("emits the approval event so the user is notified", async () => {
       const { svc, repo, prisma, events } = make();
       repo.findById.mockResolvedValue(makeRow());
-      prisma.verification.update.mockResolvedValue(makeRow({ status: 'APPROVED' }));
+      prisma.verification.update.mockResolvedValue(
+        makeRow({ status: "APPROVED" }),
+      );
 
-      await svc.approve('v1', 'admin1');
+      await svc.approve("v1", "admin1");
 
       expect(events.emit).toHaveBeenCalledWith(
-        'verification.approved',
-        expect.objectContaining({ verificationId: 'v1', recipientUserId: 'u1' }),
+        "verification.approved",
+        expect.objectContaining({
+          verificationId: "v1",
+          recipientUserId: "u1",
+        }),
       );
     });
 
-    it('refuses to approve a non-pending verification', async () => {
+    it("refuses to approve a non-pending verification", async () => {
       const { svc, repo } = make();
-      repo.findById.mockResolvedValue(makeRow({ status: 'APPROVED' }));
+      repo.findById.mockResolvedValue(makeRow({ status: "APPROVED" }));
 
-      await expect(svc.approve('v1', 'admin1')).rejects.toBeInstanceOf(
+      await expect(svc.approve("v1", "admin1")).rejects.toBeInstanceOf(
         VerificationNotPendingError,
       );
     });
 
-    it('throws NotFoundError when the verification does not exist', async () => {
+    it("throws NotFoundError when the verification does not exist", async () => {
       const { svc, repo } = make();
       repo.findById.mockResolvedValue(null);
 
-      await expect(svc.approve('vX', 'admin1')).rejects.toBeInstanceOf(NotFoundError);
+      await expect(svc.approve("vX", "admin1")).rejects.toBeInstanceOf(
+        NotFoundError,
+      );
     });
   });
 
-  describe('reject', () => {
-    it('flips status REJECTED with reviewer + reason', async () => {
+  describe("reject", () => {
+    it("flips status REJECTED with reviewer + reason", async () => {
       const { svc, repo } = make();
       repo.findById.mockResolvedValue(makeRow());
       repo.update.mockResolvedValue(
         makeRow({
-          status: 'REJECTED',
-          reviewedBy: 'admin1',
+          status: "REJECTED",
+          reviewedBy: "admin1",
           reviewedAt: new Date(),
-          rejectionReason: 'Document is illegible',
+          rejectionReason: "Document is illegible",
         }),
       );
 
-      const view = await svc.reject('v1', 'admin1', { reason: 'Document is illegible' });
+      const view = await svc.reject("v1", "admin1", {
+        reason: "Document is illegible",
+      });
 
-      expect(view.status).toBe('REJECTED');
-      expect(view.rejectionReason).toBe('Document is illegible');
+      expect(view.status).toBe("REJECTED");
+      expect(view.rejectionReason).toBe("Document is illegible");
     });
 
-    it('emits the rejection event carrying the reason', async () => {
+    it("emits the rejection event carrying the reason", async () => {
       const { svc, repo, events } = make();
       repo.findById.mockResolvedValue(makeRow());
-      repo.update.mockResolvedValue(makeRow({ status: 'REJECTED' }));
+      repo.update.mockResolvedValue(makeRow({ status: "REJECTED" }));
 
-      await svc.reject('v1', 'admin1', { reason: 'Blurry' });
+      await svc.reject("v1", "admin1", { reason: "Blurry" });
 
       expect(events.emit).toHaveBeenCalledWith(
-        'verification.rejected',
-        expect.objectContaining({ recipientUserId: 'u1', reason: 'Blurry' }),
+        "verification.rejected",
+        expect.objectContaining({ recipientUserId: "u1", reason: "Blurry" }),
       );
     });
 
-    it('refuses to reject a non-pending verification', async () => {
+    it("refuses to reject a non-pending verification", async () => {
       const { svc, repo } = make();
-      repo.findById.mockResolvedValue(makeRow({ status: 'APPROVED' }));
+      repo.findById.mockResolvedValue(makeRow({ status: "APPROVED" }));
 
       await expect(
-        svc.reject('v1', 'admin1', { reason: 'Should have been pending' }),
+        svc.reject("v1", "admin1", { reason: "Should have been pending" }),
       ).rejects.toBeInstanceOf(VerificationNotPendingError);
     });
   });
 
-  describe('readDocument', () => {
-    it('mints a signed URL for the requested side', async () => {
+  describe("readDocument", () => {
+    it("mints a signed URL for the requested side", async () => {
       const { svc, repo, r2 } = make();
       repo.findById.mockResolvedValue(
-        makeRow({ documentKey: 'front.jpg', backKey: 'back.jpg' }),
+        makeRow({ documentKey: "front.jpg", backKey: "back.jpg" }),
       );
 
-      const view = await svc.readDocument('v1', 'back');
+      const view = await svc.readDocument("v1", "back");
 
       expect(r2.createPresignedGet).toHaveBeenCalledWith(
-        expect.objectContaining({ key: 'back.jpg' }),
+        expect.objectContaining({ key: "back.jpg" }),
       );
-      expect(view.url).toBe('https://signed.example/k');
+      expect(view.url).toBe("https://signed.example/k");
     });
 
-    it('reports GONE once retention destroyed the document', async () => {
+    it("reports GONE once retention destroyed the document", async () => {
       const { svc, repo } = make();
       repo.findById.mockResolvedValue(
         makeRow({ documentKey: null, documentDeletedAt: new Date() }),
       );
 
-      await expect(svc.readDocument('v1', 'front')).rejects.toBeInstanceOf(
+      await expect(svc.readDocument("v1", "front")).rejects.toBeInstanceOf(
         VerificationDocumentGoneError,
       );
     });
   });
 
-  describe('sweepDecidedDocuments', () => {
-    it('deletes both sides and stamps documentDeletedAt', async () => {
+  describe("sweepDecidedDocuments", () => {
+    it("deletes both sides and stamps documentDeletedAt", async () => {
       const { svc, repo, r2 } = make();
       repo.listDecidedWithDocuments.mockResolvedValue([
-        makeRow({ status: 'APPROVED', documentKey: 'front.jpg', backKey: 'back.jpg' }),
+        makeRow({
+          status: "APPROVED",
+          documentKey: "front.jpg",
+          backKey: "back.jpg",
+        }),
       ]);
 
-      const swept = await svc.sweepDecidedDocuments(new Date('2026-05-02T00:00:00Z'));
+      const swept = await svc.sweepDecidedDocuments(
+        new Date("2026-05-02T00:00:00Z"),
+      );
 
       expect(swept).toBe(1);
-      expect(r2.deleteObject).toHaveBeenCalledWith('front.jpg');
-      expect(r2.deleteObject).toHaveBeenCalledWith('back.jpg');
+      expect(r2.deleteObject).toHaveBeenCalledWith("front.jpg");
+      expect(r2.deleteObject).toHaveBeenCalledWith("back.jpg");
       expect(repo.update).toHaveBeenCalledWith(
-        'v1',
+        "v1",
         expect.objectContaining({
           documentKey: null,
           backKey: null,
-          documentDeletedAt: new Date('2026-05-02T00:00:00Z'),
+          documentDeletedAt: new Date("2026-05-02T00:00:00Z"),
         }),
       );
     });
 
-    it('does NOT record a deletion that failed', async () => {
+    it("does NOT record a deletion that failed", async () => {
       // The Phase 5 lesson, restated: stamping documentDeletedAt also nulls
       // the keys, so recording an uncarried deletion strands the bytes in
       // storage forever with nothing left pointing at them to retry.
       const { svc, repo, r2 } = make();
       repo.listDecidedWithDocuments.mockResolvedValue([
-        makeRow({ status: 'APPROVED', documentKey: 'front.jpg' }),
+        makeRow({ status: "APPROVED", documentKey: "front.jpg" }),
       ]);
-      r2.deleteObject.mockRejectedValue(new Error('R2 unreachable'));
+      r2.deleteObject.mockRejectedValue(new Error("R2 unreachable"));
 
       const swept = await svc.sweepDecidedDocuments();
 
@@ -433,23 +455,27 @@ describe('VerificationService', () => {
       expect(repo.update).not.toHaveBeenCalled();
     });
 
-    it('bounds each tick so a backlog cannot turn one run unbounded', async () => {
+    it("bounds each tick so a backlog cannot turn one run unbounded", async () => {
       const { svc, repo } = make();
 
-      await svc.sweepDecidedDocuments(new Date('2026-05-02T00:00:00Z'));
+      await svc.sweepDecidedDocuments(new Date("2026-05-02T00:00:00Z"));
 
       expect(repo.listDecidedWithDocuments).toHaveBeenCalledWith(
         VERIFICATION_RETENTION_BATCH_LIMIT,
       );
     });
 
-    it('leaves the row retryable when only ONE side fails to delete', async () => {
+    it("leaves the row retryable when only ONE side fails to delete", async () => {
       const { svc, repo, r2 } = make();
       repo.listDecidedWithDocuments.mockResolvedValue([
-        makeRow({ status: 'APPROVED', documentKey: 'front.jpg', backKey: 'back.jpg' }),
+        makeRow({
+          status: "APPROVED",
+          documentKey: "front.jpg",
+          backKey: "back.jpg",
+        }),
       ]);
       r2.deleteObject.mockImplementation(async (key: string) => {
-        if (key === 'back.jpg') throw new Error('R2 unreachable');
+        if (key === "back.jpg") throw new Error("R2 unreachable");
       });
 
       const swept = await svc.sweepDecidedDocuments();
@@ -459,52 +485,61 @@ describe('VerificationService', () => {
     });
   });
 
-  describe('listForUser / listForAdmin', () => {
-    it('returns the user list, latest-first', async () => {
+  describe("listForUser / listForAdmin", () => {
+    it("returns the user list, latest-first", async () => {
       const { svc, repo } = make();
       repo.listForUser.mockResolvedValue([makeRow()]);
-      const list = await svc.listForUser('u1');
+      const list = await svc.listForUser("u1");
       expect(list).toHaveLength(1);
-      expect(list[0]?.id).toBe('v1');
+      expect(list[0]?.id).toBe("v1");
     });
 
-    it('never exposes a document key to the owner', async () => {
+    it("never exposes a document key to the owner", async () => {
       const { svc, repo } = make();
       repo.listForUser.mockResolvedValue([
-        makeRow({ kind: 'NATIONAL_ID', documentUrl: null, documentKey: 'secret.jpg' }),
+        makeRow({
+          kind: "NATIONAL_ID",
+          documentUrl: null,
+          documentKey: "secret.jpg",
+        }),
       ]);
 
-      const list = await svc.listForUser('u1');
+      const list = await svc.listForUser("u1");
 
-      expect(JSON.stringify(list)).not.toContain('secret.jpg');
+      expect(JSON.stringify(list)).not.toContain("secret.jpg");
       expect(list[0]?.hasDocument).toBe(true);
     });
 
-    it('passes the status filter through to the repo', async () => {
+    it("passes the status filter through to the repo", async () => {
       const { svc, repo } = make();
       repo.list.mockResolvedValue([]);
-      await svc.listForAdmin({ status: 'PENDING' });
-      expect(repo.list).toHaveBeenCalledWith({ status: 'PENDING' });
+      await svc.listForAdmin({ status: "PENDING" });
+      expect(repo.list).toHaveBeenCalledWith({ status: "PENDING" });
     });
 
-    it('admin list carries who filed it (the queue is useless as anonymous documents)', async () => {
+    it("admin list carries who filed it (the queue is useless as anonymous documents)", async () => {
       const { svc, repo } = make();
       repo.list.mockResolvedValue([
         {
-          ...makeRow({ kind: 'NATIONAL_ID', documentKey: 'k.jpg' }),
-          user: { id: 'u1', role: 'TALENT', fullName: 'Sara Test', phone: '+201000000010' },
+          ...makeRow({ kind: "NATIONAL_ID", documentKey: "k.jpg" }),
+          user: {
+            id: "u1",
+            role: "TALENT",
+            fullName: "Sara Test",
+            phone: "+201000000010",
+          },
         },
       ]);
 
-      const [item] = await svc.listForAdmin({ status: 'PENDING' });
+      const [item] = await svc.listForAdmin({ status: "PENDING" });
 
       expect(item?.applicant).toEqual({
-        userId: 'u1',
-        role: 'TALENT',
-        fullName: 'Sara Test',
-        phone: '+201000000010',
+        userId: "u1",
+        role: "TALENT",
+        fullName: "Sara Test",
+        phone: "+201000000010",
       });
-      expect(item).not.toHaveProperty('documentKey');
+      expect(item).not.toHaveProperty("documentKey");
     });
   });
 });

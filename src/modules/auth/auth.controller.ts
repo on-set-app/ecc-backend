@@ -7,9 +7,9 @@ import {
   Post,
   Req,
   UsePipes,
-} from '@nestjs/common';
-import { Throttle } from '@nestjs/throttler';
-import type { Request } from 'express';
+} from "@nestjs/common";
+import { Throttle } from "@nestjs/throttler";
+import type { Request } from "express";
 
 import {
   OtpRequestInput as OtpRequestInputSchema,
@@ -21,22 +21,25 @@ import {
   type RefreshInput,
   type SetRoleInput,
   type TokenPair,
-} from '@shared';
+} from "@shared";
 
-import { CurrentUser, type AuthUser } from '../../common/decorators/current-user.decorator';
-import { Public } from '../../common/decorators/public.decorator';
-import { RoleScope } from '../../common/decorators/role-scope.decorator';
-import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
+import {
+  CurrentUser,
+  type AuthUser,
+} from "../../common/decorators/current-user.decorator";
+import { Public } from "../../common/decorators/public.decorator";
+import { RoleScope } from "../../common/decorators/role-scope.decorator";
+import { ZodValidationPipe } from "../../common/pipes/zod-validation.pipe";
 
-import { AuthService } from './auth.service';
+import { AuthService } from "./auth.service";
 
-@RoleScope('AUTH')
-@Controller({ path: 'auth', version: '1' })
+@RoleScope("AUTH")
+@Controller({ path: "auth", version: "1" })
 export class AuthController {
   constructor(private readonly auth: AuthService) {}
 
   @Public()
-  @Post('otp/request')
+  @Post("otp/request")
   @HttpCode(HttpStatus.NO_CONTENT)
   // Dev: 60/hour to keep iteration fast. Prod: bring back to 5/hour as
   // a baseline anti-abuse guard (the per-phone OTP_MAX_PER_HOUR=5 in
@@ -49,7 +52,7 @@ export class AuthController {
   }
 
   @Public()
-  @Post('otp/verify')
+  @Post("otp/verify")
   @HttpCode(HttpStatus.OK)
   @Throttle({ default: { limit: 60, ttl: 3600_000 } })
   @UsePipes(new ZodValidationPipe(OtpVerifyInputSchema))
@@ -59,12 +62,12 @@ export class AuthController {
     @Ip() ip: string,
   ): Promise<TokenPair> {
     return this.auth.verifyOtp(body, {
-      userAgent: req.header('user-agent') ?? undefined,
+      userAgent: req.header("user-agent") ?? undefined,
       ip,
     });
   }
 
-  @Post('role')
+  @Post("role")
   @HttpCode(HttpStatus.OK)
   @Throttle({ default: { limit: 20, ttl: 3600_000 } })
   async setRole(
@@ -74,13 +77,13 @@ export class AuthController {
     @Ip() ip: string,
   ): Promise<TokenPair> {
     return this.auth.setRole(user.userId, body, {
-      userAgent: req.header('user-agent') ?? undefined,
+      userAgent: req.header("user-agent") ?? undefined,
       ip,
     });
   }
 
   @Public()
-  @Post('refresh')
+  @Post("refresh")
   @HttpCode(HttpStatus.OK)
   @Throttle({ default: { limit: 60, ttl: 3600_000 } })
   @UsePipes(new ZodValidationPipe(RefreshInputSchema))
@@ -90,7 +93,7 @@ export class AuthController {
     @Ip() ip: string,
   ): Promise<TokenPair> {
     return this.auth.refresh(body, {
-      userAgent: req.header('user-agent') ?? undefined,
+      userAgent: req.header("user-agent") ?? undefined,
       ip,
     });
   }

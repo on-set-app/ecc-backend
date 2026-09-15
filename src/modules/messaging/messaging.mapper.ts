@@ -7,14 +7,14 @@ import type {
   TalentProfile,
   Thread,
   User,
-} from '@prisma/client';
+} from "@prisma/client";
 
 import type {
   MessageView,
   ThreadContextPreview,
   ThreadParticipantPreview,
   ThreadView,
-} from '@shared';
+} from "@shared";
 
 // =============================================================================
 // Messaging read-model assembly.
@@ -32,12 +32,17 @@ export type ThreadWithEmbeds = Thread & {
   };
   talent: TalentProfile & {
     user: { id: string };
-    mediaAssets: Array<{ url: string; isPrimary: boolean; kind: string; deletedAt: Date | null }>;
+    mediaAssets: Array<{
+      url: string;
+      isPrimary: boolean;
+      kind: string;
+      deletedAt: Date | null;
+    }>;
   };
   producer: ProducerProfile & { user: { id: string } };
   // Single most-recent message — pulled in the same query so the inbox
   // row preview is a flat read.
-  messages: Pick<Message, 'id' | 'body' | 'kind' | 'createdAt'>[];
+  messages: Pick<Message, "id" | "body" | "kind" | "createdAt">[];
 };
 
 // Single-thread read shape — extends the base embed with the application's
@@ -45,14 +50,16 @@ export type ThreadWithEmbeds = Thread & {
 // repository's threadDetailInclude); the inbox list path uses the base type
 // and never pays for the extra column.
 export type ThreadWithApplicationStatus = ThreadWithEmbeds & {
-  application: ThreadWithEmbeds['application'] & { status: ApplicationStatus };
+  application: ThreadWithEmbeds["application"] & { status: ApplicationStatus };
 };
 
 export type MessageWithFromUser = Message & {
-  from: (User & {
-    talentProfile: { displayName: string } | null;
-    producerProfile: { companyName: string } | null;
-  }) | null;
+  from:
+    | (User & {
+        talentProfile: { displayName: string } | null;
+        producerProfile: { companyName: string } | null;
+      })
+    | null;
 };
 
 // ---------------------------------------------------------------------------
@@ -69,18 +76,18 @@ function pickPrimaryPhoto(
   }>,
 ): string | null {
   const primary = media.find(
-    (m) => m.isPrimary && m.kind === 'IMAGE' && m.deletedAt === null,
+    (m) => m.isPrimary && m.kind === "IMAGE" && m.deletedAt === null,
   );
   // Inbox avatars are tiny — serve the thumbnail when one exists.
   return primary?.thumbUrl ?? primary?.url ?? null;
 }
 
-function senderDisplayName(from: MessageWithFromUser['from']): string | null {
+function senderDisplayName(from: MessageWithFromUser["from"]): string | null {
   if (!from) return null;
-  if (from.role === 'TALENT' && from.talentProfile) {
+  if (from.role === "TALENT" && from.talentProfile) {
     return from.talentProfile.displayName;
   }
-  if (from.role === 'PRODUCER' && from.producerProfile) {
+  if (from.role === "PRODUCER" && from.producerProfile) {
     return from.producerProfile.companyName;
   }
   return null;
@@ -90,7 +97,9 @@ function senderDisplayName(from: MessageWithFromUser['from']): string | null {
 // Thread context — role + project anchors that show up in the thread header
 // ---------------------------------------------------------------------------
 
-export function toThreadContext(thread: ThreadWithEmbeds): ThreadContextPreview {
+export function toThreadContext(
+  thread: ThreadWithEmbeds,
+): ThreadContextPreview {
   const role = thread.application.role;
   return {
     applicationId: thread.applicationId,
@@ -114,22 +123,22 @@ export function toThreadContext(thread: ThreadWithEmbeds): ThreadContextPreview 
 
 export function toCounterpartyPreview(
   thread: ThreadWithEmbeds,
-  viewer: 'TALENT' | 'PRODUCER',
+  viewer: "TALENT" | "PRODUCER",
 ): ThreadParticipantPreview {
-  if (viewer === 'TALENT') {
+  if (viewer === "TALENT") {
     // Producer is the counterparty. We don't carry producer logos yet,
     // so avatarUrl is null. Verified flag is the trust signal.
     return {
       displayName: thread.producer.companyName,
       avatarUrl: null,
-      role: 'PRODUCER',
+      role: "PRODUCER",
       verified: thread.producer.verified,
     };
   }
   return {
     displayName: thread.talent.displayName,
     avatarUrl: pickPrimaryPhoto(thread.talent.mediaAssets ?? []),
-    role: 'TALENT',
+    role: "TALENT",
     // Talent verified-state isn't a thing yet; reuse `false` until a
     // talent verification feature lands.
     verified: false,
@@ -152,12 +161,10 @@ export function toCounterpartyPreview(
 
 export function computeUnreadCount(
   thread: ThreadWithEmbeds & { _count?: { messages: number } },
-  viewer: 'TALENT' | 'PRODUCER',
+  viewer: "TALENT" | "PRODUCER",
 ): number {
   const readAt =
-    viewer === 'TALENT'
-      ? thread.talentLastReadAt
-      : thread.producerLastReadAt;
+    viewer === "TALENT" ? thread.talentLastReadAt : thread.producerLastReadAt;
 
   // If no _count was loaded, fall back to a binary "1 or 0" signal —
   // the inbox row will still correctly highlight as unread; only the
@@ -176,12 +183,12 @@ export function computeUnreadCount(
 
 export function toThreadView(
   thread: ThreadWithEmbeds & { _count?: { messages: number } },
-  viewer: 'TALENT' | 'PRODUCER',
+  viewer: "TALENT" | "PRODUCER",
 ): ThreadView {
   const lastMessage = thread.messages[0] ?? null;
   return {
     id: thread.id,
-    state: thread.closedAt === null ? 'OPEN' : 'CLOSED',
+    state: thread.closedAt === null ? "OPEN" : "CLOSED",
     // Denormalized lifecycle column — read verbatim, never re-derived
     // (the listener is the single writer; see shared/enums
     // ConversationStatus for the state semantics).

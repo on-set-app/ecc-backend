@@ -1,5 +1,5 @@
-import { z } from 'zod';
-import { RatingDirectionValues } from '../enums';
+import { z } from "zod";
+import { RatingDirectionValues } from "../enums";
 
 // =============================================================================
 // Rating DTOs — Sprint 10 (marketplace trust).

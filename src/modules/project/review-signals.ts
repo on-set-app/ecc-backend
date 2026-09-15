@@ -1,4 +1,4 @@
-import type { ScamSignal, ScamSignalKind } from '@shared';
+import type { ScamSignal, ScamSignalKind } from "@shared";
 
 // =============================================================================
 // Advisory scam-language detection for the admin review screen. Casting-scam
@@ -16,43 +16,51 @@ const EMAIL_PATTERN = /[\w.+-]+@[\w-]+\.[\w.-]+/u;
 const PAYMENT_PATTERN = new RegExp(
   [
     // English
-    'registration fee',
-    'admin(?:istration)? fee',
-    'booking fee',
-    'processing fee',
-    '\\bfees?\\b',
-    'deposit',
-    'pay(?:ment)? (?:in advance|upfront|before|first|to (?:secure|hold|confirm))',
-    'must pay',
-    'transfer (?:the )?(?:money|amount|fee)',
-    'vodafone cash',
-    'instapay',
-    'western union',
+    "registration fee",
+    "admin(?:istration)? fee",
+    "booking fee",
+    "processing fee",
+    "\\bfees?\\b",
+    "deposit",
+    "pay(?:ment)? (?:in advance|upfront|before|first|to (?:secure|hold|confirm))",
+    "must pay",
+    "transfer (?:the )?(?:money|amount|fee)",
+    "vodafone cash",
+    "instapay",
+    "western union",
     // Arabic
-    'رسوم',
-    'عربون',
-    'مقدم',
-    'دفع',
-    'تحويل',
-    'فودافون كاش',
-    'انستا ?باي',
-    'اشتراك',
-  ].join('|'),
-  'iu',
+    "رسوم",
+    "عربون",
+    "مقدم",
+    "دفع",
+    "تحويل",
+    "فودافون كاش",
+    "انستا ?باي",
+    "اشتراك",
+  ].join("|"),
+  "iu",
 );
 
 const MESSAGING_PATTERN = new RegExp(
-  ['whats ?app', 'telegram', 'signal app', 'imo\\b', 'viber', 'واتس ?اب', 'واتساب', 'تيلي?جرام', 'تلجرام'].join(
-    '|',
-  ),
-  'iu',
+  [
+    "whats ?app",
+    "telegram",
+    "signal app",
+    "imo\\b",
+    "viber",
+    "واتس ?اب",
+    "واتساب",
+    "تيلي?جرام",
+    "تلجرام",
+  ].join("|"),
+  "iu",
 );
 
 const DETECTORS: ReadonlyArray<{ kind: ScamSignalKind; pattern: RegExp }> = [
-  { kind: 'PAYMENT_REQUEST', pattern: PAYMENT_PATTERN },
-  { kind: 'CONTACT_DETAILS', pattern: PHONE_PATTERN },
-  { kind: 'CONTACT_DETAILS', pattern: EMAIL_PATTERN },
-  { kind: 'OFF_PLATFORM_MESSAGING', pattern: MESSAGING_PATTERN },
+  { kind: "PAYMENT_REQUEST", pattern: PAYMENT_PATTERN },
+  { kind: "CONTACT_DETAILS", pattern: PHONE_PATTERN },
+  { kind: "CONTACT_DETAILS", pattern: EMAIL_PATTERN },
+  { kind: "OFF_PLATFORM_MESSAGING", pattern: MESSAGING_PATTERN },
 ];
 
 export interface TextField {
@@ -71,7 +79,11 @@ export function detectScamLanguage(fields: readonly TextField[]): ScamSignal[] {
       const match = pattern.exec(text);
       if (!match) continue;
       seenKinds.add(kind);
-      flags.push({ kind, field, excerpt: excerptAround(text, match.index, match[0].length) });
+      flags.push({
+        kind,
+        field,
+        excerpt: excerptAround(text, match.index, match[0].length),
+      });
     }
   }
   return flags;
@@ -80,7 +92,7 @@ export function detectScamLanguage(fields: readonly TextField[]): ScamSignal[] {
 function excerptAround(text: string, index: number, length: number): string {
   const start = Math.max(0, index - EXCERPT_RADIUS);
   const end = Math.min(text.length, index + length + EXCERPT_RADIUS);
-  const prefix = start > 0 ? '…' : '';
-  const suffix = end < text.length ? '…' : '';
-  return `${prefix}${text.slice(start, end).replace(/\s+/g, ' ').trim()}${suffix}`;
+  const prefix = start > 0 ? "…" : "";
+  const suffix = end < text.length ? "…" : "";
+  return `${prefix}${text.slice(start, end).replace(/\s+/g, " ").trim()}${suffix}`;
 }

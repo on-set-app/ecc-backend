@@ -1,4 +1,4 @@
-import { TAPE_SLATE_COMPLETENESS_MIN, TRUST_LADDER_MAX } from '@shared';
+import { TAPE_SLATE_COMPLETENESS_MIN, TRUST_LADDER_MAX } from "@shared";
 
 // =============================================================================
 // The trust ladder (ON-SET Phase 6).
@@ -41,7 +41,8 @@ export function buildVerifiedCount(talent: LadderTalent): number {
 
   // 3. Guardian consent. Minors must have an APPROVED consent on file to be
   //    visible at all; adults have nothing to prove, so the slot is theirs.
-  if (!talent.isMinor || talent.guardianConsentStatus === 'APPROVED') count += 1;
+  if (!talent.isMinor || talent.guardianConsentStatus === "APPROVED")
+    count += 1;
 
   // 4. Government ID — filled by VerificationService.approve on a
   //    NATIONAL_ID or PASSPORT. Phase 6 is what made this slot reachable.

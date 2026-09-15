@@ -1,6 +1,6 @@
-import { PLATFORM_TIMEZONE } from '../constants/schedule';
-import type { ConflictInfo, ConflictItem } from '../dto/availability';
-import { ConflictChecks, ConflictKinds } from '../enums';
+import { PLATFORM_TIMEZONE } from "../constants/schedule";
+import type { ConflictInfo, ConflictItem } from "../dto/availability";
+import { ConflictChecks, ConflictKinds } from "../enums";
 
 // =============================================================================
 // Schedule conflict detection — ON-SET Phase 8. BACKEND ONLY.
@@ -29,11 +29,11 @@ import { ConflictChecks, ConflictKinds } from '../enums';
 //      feature into a source of false confidence.
 // =============================================================================
 
-const DAY_PARTS_FORMATTER = new Intl.DateTimeFormat('en-US', {
+const DAY_PARTS_FORMATTER = new Intl.DateTimeFormat("en-US", {
   timeZone: PLATFORM_TIMEZONE,
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
 });
 
 /**
@@ -48,8 +48,8 @@ const DAY_PARTS_FORMATTER = new Intl.DateTimeFormat('en-US', {
 export function toPlatformDay(instant: Date): string {
   const parts = DAY_PARTS_FORMATTER.formatToParts(instant);
   const get = (type: string): string =>
-    parts.find((p) => p.type === type)?.value ?? '';
-  return `${get('year')}-${get('month')}-${get('day')}`;
+    parts.find((p) => p.type === type)?.value ?? "";
+  return `${get("year")}-${get("month")}-${get("day")}`;
 }
 
 /**
@@ -75,27 +75,27 @@ export function platformDayStartUtc(day: string): Date {
 function platformOffsetMs(instant: Date): number {
   const parts = OFFSET_PARTS_FORMATTER.formatToParts(instant);
   const get = (type: string): number =>
-    Number(parts.find((p) => p.type === type)?.value ?? '0');
+    Number(parts.find((p) => p.type === type)?.value ?? "0");
   const asUtc = Date.UTC(
-    get('year'),
-    get('month') - 1,
-    get('day'),
-    get('hour'),
-    get('minute'),
-    get('second'),
+    get("year"),
+    get("month") - 1,
+    get("day"),
+    get("hour"),
+    get("minute"),
+    get("second"),
   );
   return asUtc - instant.getTime();
 }
 
-const OFFSET_PARTS_FORMATTER = new Intl.DateTimeFormat('en-US', {
+const OFFSET_PARTS_FORMATTER = new Intl.DateTimeFormat("en-US", {
   timeZone: PLATFORM_TIMEZONE,
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  second: '2-digit',
-  hourCycle: 'h23',
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23",
 });
 
 /** The first day of the platform-time month containing `instant`. */
@@ -115,7 +115,7 @@ export interface DayWindow {
  * because a day the talent blocked themselves has no project behind it.
  */
 export interface Commitment extends DayWindow {
-  readonly kind: ConflictItem['kind'];
+  readonly kind: ConflictItem["kind"];
   readonly bookingId: string | null;
   readonly projectId: string | null;
   readonly projectTitle: string | null;
@@ -185,18 +185,16 @@ export function collapseBlockedDays(days: readonly string[]): DayWindow[] {
  * cannot shift a result. It is arithmetic on a date, not a conversion.
  */
 function nextDay(day: string): string {
-  const [y, m, d] = day.split('-').map(Number);
+  const [y, m, d] = day.split("-").map(Number);
   const next = new Date(Date.UTC(y, m - 1, d + 1));
-  const pad = (n: number): string => String(n).padStart(2, '0');
+  const pad = (n: number): string => String(n).padStart(2, "0");
   return `${next.getUTCFullYear()}-${pad(next.getUTCMonth() + 1)}-${pad(
     next.getUTCDate(),
   )}`;
 }
 
 /** Turn collapsed blocked-day ranges into commitments. */
-export function blockedDayCommitments(
-  days: readonly string[],
-): Commitment[] {
+export function blockedDayCommitments(days: readonly string[]): Commitment[] {
   return collapseBlockedDays(days).map((range) => ({
     kind: ConflictKinds.BlockedDay,
     bookingId: null,

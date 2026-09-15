@@ -1,5 +1,5 @@
-import { Injectable } from '@nestjs/common';
-import { EventEmitter2 } from '@nestjs/event-emitter';
+import { Injectable } from "@nestjs/common";
+import { EventEmitter2 } from "@nestjs/event-emitter";
 
 import {
   ConversationStatuses,
@@ -16,24 +16,27 @@ import {
   type ThreadListResult,
   type ThreadUnreadCountResult,
   type ThreadView,
-} from '@shared';
+} from "@shared";
 
-import { ForbiddenError, NotFoundError } from '../../common/errors/app-error';
-import { ThreadClosedError } from '../../common/errors/domain-errors';
-import { decodeCursor, encodeCursor } from '../../common/pagination/cursor';
-import { cacheKeys, UNREAD_CACHE_TTL_SECONDS } from '../../infra/redis/cache-keys';
-import { CacheService } from '../../infra/redis/cache.service';
-import { BookingService } from '../booking/booking.service';
-import { ProducerRepository } from '../producer/producer.repository';
-import { TalentRepository } from '../talent/talent.repository';
+import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
+import { ThreadClosedError } from "../../common/errors/domain-errors";
+import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
+import {
+  cacheKeys,
+  UNREAD_CACHE_TTL_SECONDS,
+} from "../../infra/redis/cache-keys";
+import { CacheService } from "../../infra/redis/cache.service";
+import { BookingService } from "../booking/booking.service";
+import { ProducerRepository } from "../producer/producer.repository";
+import { TalentRepository } from "../talent/talent.repository";
 
-import { sanitizeMessageBody } from './anti-leakage';
+import { sanitizeMessageBody } from "./anti-leakage";
 import {
   toMessageView,
   toThreadView,
   type ThreadWithApplicationStatus,
-} from './messaging.mapper';
-import { MessagingRepository } from './messaging.repository';
+} from "./messaging.mapper";
+import { MessagingRepository } from "./messaging.repository";
 
 // =============================================================================
 // MessagingService — Sprint 6 aggregate root for per-application chat.
@@ -61,7 +64,7 @@ import { MessagingRepository } from './messaging.repository';
 
 const BODY_PREVIEW_MAX = 80;
 
-export type ViewerSide = 'TALENT' | 'PRODUCER';
+export type ViewerSide = "TALENT" | "PRODUCER";
 
 @Injectable()
 export class MessagingService {
@@ -113,10 +116,7 @@ export class MessagingService {
    * card). One extra indexed query via the booking service — the inbox
    * list path deliberately does NOT carry this.
    */
-  async getThread(
-    userId: string,
-    threadId: string,
-  ): Promise<ThreadDetailView> {
+  async getThread(userId: string, threadId: string): Promise<ThreadDetailView> {
     const { thread, side } = await this.expectViewerSide(userId, threadId);
     const booking = await this.bookingService.findLatestViewForApplication(
       thread.applicationId,
@@ -165,7 +165,7 @@ export class MessagingService {
     const { thread, side } = await this.expectViewerSide(userId, threadId);
     if (thread.closedAt !== null) {
       throw new ThreadClosedError(
-        'This thread is closed — no new messages can be sent.',
+        "This thread is closed — no new messages can be sent.",
       );
     }
 
@@ -193,10 +193,10 @@ export class MessagingService {
       // gets a clear "type something else" signal instead of a
       // mysterious empty bubble. (Skipped on CONFIRMED — the raw body
       // already passed the schema's non-empty check.)
-      const residual = sanitization.body.replace(/\[hidden\]/g, '').trim();
+      const residual = sanitization.body.replace(/\[hidden\]/g, "").trim();
       if (residual.length === 0) {
         throw new ThreadClosedError(
-          'Message has no content after removing contact details.',
+          "Message has no content after removing contact details.",
         );
       }
     }
@@ -206,7 +206,7 @@ export class MessagingService {
     // Resolve the recipient userId: the OTHER side of the thread.
     const fromId = userId;
     const toId =
-      side === 'TALENT' ? thread.producer.user.id : thread.talent.user.id;
+      side === "TALENT" ? thread.producer.user.id : thread.talent.user.id;
 
     const message = await this.repo.appendUserMessageInTransaction({
       threadId,
@@ -223,7 +223,7 @@ export class MessagingService {
     // allow it but cheap to guard).
     if (toId !== fromId) {
       const senderDisplayName =
-        side === 'TALENT'
+        side === "TALENT"
           ? thread.talent.displayName
           : thread.producer.companyName;
       const payload: MessageCreatedPayload = {
@@ -258,11 +258,11 @@ export class MessagingService {
     const { thread, side } = await this.expectViewerSide(userId, threadId);
     await this.repo.markRead(threadId, side);
     const readerProfileId =
-      side === 'TALENT' ? thread.talentId : thread.producerId;
+      side === "TALENT" ? thread.talentId : thread.producerId;
     await this.cache.invalidate(cacheKeys.threadUnread(side, readerProfileId));
     // Re-read so the unread count + lastReadAt-derived state are fresh.
     const refreshed = await this.repo.findById(threadId, side);
-    if (!refreshed) throw new NotFoundError('Thread not found');
+    if (!refreshed) throw new NotFoundError("Thread not found");
     return toThreadView(refreshed, side);
   }
 
@@ -403,7 +403,7 @@ export class MessagingService {
   async reopenForNewOffer(applicationId: string): Promise<void> {
     const thread = await this.repo.findByApplicationId(applicationId);
     if (!thread || thread.closedAt === null) return;
-    if (thread.application.status !== 'SHORTLISTED') return;
+    if (thread.application.status !== "SHORTLISTED") return;
     await this.repo.reopenThread(thread.id);
     await this.invalidateThreadUnread(thread.talentId, thread.producerId);
   }
@@ -437,8 +437,8 @@ export class MessagingService {
     producerId: string,
   ): Promise<void> {
     return this.cache.invalidate(
-      cacheKeys.threadUnread('TALENT', talentId),
-      cacheKeys.threadUnread('PRODUCER', producerId),
+      cacheKeys.threadUnread("TALENT", talentId),
+      cacheKeys.threadUnread("PRODUCER", producerId),
     );
   }
 
@@ -452,10 +452,10 @@ export class MessagingService {
     userId: string,
   ): Promise<{ side: ViewerSide; profileId: string }> {
     const talent = await this.talents.findByUserId(userId);
-    if (talent) return { side: 'TALENT', profileId: talent.id };
+    if (talent) return { side: "TALENT", profileId: talent.id };
     const producer = await this.producers.findByUserId(userId);
-    if (producer) return { side: 'PRODUCER', profileId: producer.id };
-    throw new ForbiddenError('Profile required');
+    if (producer) return { side: "PRODUCER", profileId: producer.id };
+    throw new ForbiddenError("Profile required");
   }
 
   /**
@@ -472,12 +472,12 @@ export class MessagingService {
   }> {
     const { side, profileId } = await this.resolveSide(userId);
     const thread = await this.repo.findById(threadId, side);
-    if (!thread) throw new NotFoundError('Thread not found');
+    if (!thread) throw new NotFoundError("Thread not found");
     const ownsThread =
-      side === 'TALENT'
+      side === "TALENT"
         ? thread.talentId === profileId
         : thread.producerId === profileId;
-    if (!ownsThread) throw new NotFoundError('Thread not found');
+    if (!ownsThread) throw new NotFoundError("Thread not found");
     return { thread, side };
   }
 }
@@ -488,7 +488,7 @@ export class MessagingService {
 
 function previewOf(body: string): string {
   if (body.length <= BODY_PREVIEW_MAX) return body;
-  return body.slice(0, BODY_PREVIEW_MAX - 1) + '…';
+  return body.slice(0, BODY_PREVIEW_MAX - 1) + "…";
 }
 
 // Re-exports so the listener can construct system-message bodies

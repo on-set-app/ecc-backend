@@ -21,7 +21,7 @@
  * a calendar, and the two answers must be the same one. A device set to
  * another timezone must still see the calendar the server enforces.
  */
-export const PLATFORM_TIMEZONE = 'Africa/Cairo';
+export const PLATFORM_TIMEZONE = "Africa/Cairo";
 
 /**
  * How far ahead a talent may block days.

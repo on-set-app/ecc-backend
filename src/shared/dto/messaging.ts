@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from "zod";
 
 import {
   ApplicationStatusValues,
@@ -6,9 +6,9 @@ import {
   LeakageKindValues,
   MessageKindValues,
   ThreadStateValues,
-} from '../enums';
+} from "../enums";
 
-import { BookingView } from './booking';
+import { BookingView } from "./booking";
 
 // =============================================================================
 // Messaging DTOs — Sprint 6.
@@ -50,7 +50,7 @@ export const ListThreadsQuery = z.object({
   // 'open' shows only threads where closedAt IS NULL; 'all' includes
   // closed threads (for paper-trail review). Default 'open' since the
   // closed bucket bloats over time.
-  state: z.enum(['open', 'all']).optional(),
+  state: z.enum(["open", "all"]).optional(),
   // ON-SET Phase 2: filter the inbox by conversation status (the mobile
   // inbox segments: All / Pending / Confirmed / Archived). Omitted =
   // no status filter. Served by the composite
@@ -84,7 +84,7 @@ export const ThreadParticipantPreview = z.object({
   avatarUrl: z.string().url().nullable(),
   // 'TALENT' | 'PRODUCER' — drives bubble alignment + per-side
   // accent colors on mobile.
-  role: z.enum(['TALENT', 'PRODUCER']),
+  role: z.enum(["TALENT", "PRODUCER"]),
   verified: z.boolean(),
 });
 export type ThreadParticipantPreview = z.infer<typeof ThreadParticipantPreview>;

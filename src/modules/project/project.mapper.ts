@@ -1,4 +1,4 @@
-import type { Project, Role } from '@prisma/client';
+import type { Project, Role } from "@prisma/client";
 
 import {
   normalizeTalentCategories,
@@ -10,7 +10,7 @@ import {
   type ProjectView,
   type RoleAgeGroup,
   type RoleView,
-} from '@shared';
+} from "@shared";
 
 // Every query that returns this type eagerly includes roles (DRAFT projects
 // just have an empty array). Making the field non-optional surfaces any
@@ -65,7 +65,9 @@ export function toProjectView(project: ProjectWithRoles): ProjectView {
     coverUrl: project.coverUrl ?? null,
     shootStart: project.shootStart ? project.shootStart.toISOString() : null,
     shootEnd: project.shootEnd ? project.shootEnd.toISOString() : null,
-    applyDeadline: project.applyDeadline ? project.applyDeadline.toISOString() : null,
+    applyDeadline: project.applyDeadline
+      ? project.applyDeadline.toISOString()
+      : null,
     status: project.status as ProjectStatus,
     rolesFrozen: project.rolesFrozen,
     moderatedAt: project.moderatedAt ? project.moderatedAt.toISOString() : null,

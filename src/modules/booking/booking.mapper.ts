@@ -5,7 +5,7 @@ import type {
   Project,
   Role,
   TalentProfile,
-} from '@prisma/client';
+} from "@prisma/client";
 
 import type {
   BookingProducerPreview,
@@ -13,7 +13,7 @@ import type {
   BookingTalentPreview,
   BookingView,
   ConflictInfo,
-} from '@shared';
+} from "@shared";
 
 // =============================================================================
 // Booking read-model assembly.
@@ -31,7 +31,7 @@ export type BookingWithEmbeds = Booking & {
 
 function pickPrimaryPhoto(media: MediaAsset[]): string | null {
   const primary = media.find(
-    (m) => m.isPrimary && m.kind === 'IMAGE' && m.deletedAt === null,
+    (m) => m.isPrimary && m.kind === "IMAGE" && m.deletedAt === null,
   );
   return primary?.url ?? null;
 }
@@ -43,7 +43,7 @@ function pickPrimaryPhoto(media: MediaAsset[]): string | null {
  * rule that fails open is a reveal rule that will eventually be got wrong at
  * one call site and leak on every read through it.
  */
-export type BookingViewer = 'talent' | 'producer' | 'unknown';
+export type BookingViewer = "talent" | "producer" | "unknown";
 
 /**
  * ON-SET Phase 8 — may this reader see the shoot's street address?
@@ -60,11 +60,11 @@ export type BookingViewer = 'talent' | 'producer' | 'unknown';
  * know who is asking, and that is the only thing they should have to decide.
  */
 function canRevealAddress(
-  status: Booking['status'],
+  status: Booking["status"],
   viewer: BookingViewer,
 ): boolean {
-  if (viewer !== 'talent') return false;
-  return status === 'ACCEPTED' || status === 'COMPLETED';
+  if (viewer !== "talent") return false;
+  return status === "ACCEPTED" || status === "COMPLETED";
 }
 
 export function toBookingRolePreview(
@@ -125,15 +125,15 @@ export function toBookingProducerPreview(
  */
 export function toBookingView(
   booking: BookingWithEmbeds,
-  embed: 'none' | 'talent' | 'producer' | 'full' | 'role' = 'full',
+  embed: "none" | "talent" | "producer" | "full" | "role" = "full",
   opts: { viewer?: BookingViewer; conflict?: ConflictInfo | null } = {},
 ): BookingView {
-  const embedRole = embed !== 'none';
-  const embedTalent = embed === 'producer' || embed === 'full';
-  const embedProducer = embed === 'talent' || embed === 'full';
+  const embedRole = embed !== "none";
+  const embedTalent = embed === "producer" || embed === "full";
+  const embedProducer = embed === "talent" || embed === "full";
   const revealAddress = canRevealAddress(
     booking.status,
-    opts.viewer ?? 'unknown',
+    opts.viewer ?? "unknown",
   );
 
   return {

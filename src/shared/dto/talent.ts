@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from "zod";
 import {
   BloodTypeValues,
   ClothingSizeValues,
@@ -20,13 +20,13 @@ import {
   TalentCategoryValues,
   TravelReadinessValues,
   type SocialPlatform,
-} from '../enums';
-import { TRUST_LADDER_MAX } from '../constants/trust';
-import { FEAR_CHIPS, LOOK_CHANGE_CHIPS } from '../taxonomy/attributes';
-import { SKILL_LEVELS, skillMeta } from '../taxonomy/skills';
-import { TalentCategoryField } from './category';
-import { MediaAssetView } from './media';
-import { SafeNameField } from './name';
+} from "../enums";
+import { TRUST_LADDER_MAX } from "../constants/trust";
+import { FEAR_CHIPS, LOOK_CHANGE_CHIPS } from "../taxonomy/attributes";
+import { SKILL_LEVELS, skillMeta } from "../taxonomy/skills";
+import { TalentCategoryField } from "./category";
+import { MediaAssetView } from "./media";
+import { SafeNameField } from "./name";
 
 // =============================================================================
 // Structured skills (ON-SET Phase 3) — canonical Arabic values from
@@ -53,8 +53,8 @@ export const SkillsDetailedInput = z
     picks.forEach((pick, index) => {
       if (seen.has(pick.skill)) {
         ctx.addIssue({
-          code: 'custom',
-          path: [index, 'skill'],
+          code: "custom",
+          path: [index, "skill"],
           message: `duplicate skill ${pick.skill}`,
         });
       }
@@ -62,8 +62,8 @@ export const SkillsDetailedInput = z
       const meta = skillMeta(pick.skill);
       if (!meta) {
         ctx.addIssue({
-          code: 'custom',
-          path: [index, 'skill'],
+          code: "custom",
+          path: [index, "skill"],
           message: `unknown skill ${pick.skill}`,
         });
         return;
@@ -71,14 +71,14 @@ export const SkillsDetailedInput = z
       if (pick.level === undefined) return;
       if (!meta.levels) {
         ctx.addIssue({
-          code: 'custom',
-          path: [index, 'level'],
-          message: 'this skill does not take a proficiency level',
+          code: "custom",
+          path: [index, "level"],
+          message: "this skill does not take a proficiency level",
         });
       } else if (!SKILL_LEVELS[meta.levels].ar.includes(pick.level)) {
         ctx.addIssue({
-          code: 'custom',
-          path: [index, 'level'],
+          code: "custom",
+          path: [index, "level"],
           message: `level is not part of the ${meta.levels} scale`,
         });
       }
@@ -97,13 +97,15 @@ export const SOCIAL_URL_MAX_LENGTH = 300;
 
 // Host allowlist per platform (leading "www." is stripped before matching;
 // subdomains of an allowed host also pass). WEBSITE accepts any https host.
-export const SOCIAL_PLATFORM_HOSTS: Readonly<Record<SocialPlatform, readonly string[]>> = {
-  INSTAGRAM: ['instagram.com'],
-  TIKTOK: ['tiktok.com'],
-  YOUTUBE: ['youtube.com', 'youtu.be'],
-  FACEBOOK: ['facebook.com', 'fb.com'],
-  X: ['x.com', 'twitter.com'],
-  IMDB: ['imdb.com'],
+export const SOCIAL_PLATFORM_HOSTS: Readonly<
+  Record<SocialPlatform, readonly string[]>
+> = {
+  INSTAGRAM: ["instagram.com"],
+  TIKTOK: ["tiktok.com"],
+  YOUTUBE: ["youtube.com", "youtu.be"],
+  FACEBOOK: ["facebook.com", "fb.com"],
+  X: ["x.com", "twitter.com"],
+  IMDB: ["imdb.com"],
   WEBSITE: [],
 };
 
@@ -114,7 +116,7 @@ export const SocialLink = z.object({
     .trim()
     .url()
     .max(SOCIAL_URL_MAX_LENGTH)
-    .startsWith('https://'),
+    .startsWith("https://"),
 });
 export type SocialLink = z.infer<typeof SocialLink>;
 
@@ -127,7 +129,7 @@ function socialHostAllowed(platform: SocialPlatform, url: string): boolean {
   } catch {
     return false;
   }
-  const host = hostname.startsWith('www.') ? hostname.slice(4) : hostname;
+  const host = hostname.startsWith("www.") ? hostname.slice(4) : hostname;
   return allowed.some((h) => host === h || host.endsWith(`.${h}`));
 }
 
@@ -139,16 +141,16 @@ export const SocialLinksInput = z
     links.forEach((link, index) => {
       if (seen.has(link.platform)) {
         ctx.addIssue({
-          code: 'custom',
-          path: [index, 'platform'],
+          code: "custom",
+          path: [index, "platform"],
           message: `duplicate platform ${link.platform}`,
         });
       }
       seen.add(link.platform);
       if (!socialHostAllowed(link.platform, link.url)) {
         ctx.addIssue({
-          code: 'custom',
-          path: [index, 'url'],
+          code: "custom",
+          path: [index, "url"],
           message: `url host is not valid for ${link.platform}`,
         });
       }
@@ -212,7 +214,7 @@ export const EXTERNAL_CREDITS_MAX = 10;
 
 export const ExternalCreditInput = z.object({
   title: z.string().trim().min(2).max(120),
-  url: z.string().trim().url().max(300).startsWith('https://').optional(),
+  url: z.string().trim().url().max(300).startsWith("https://").optional(),
   year: z.number().int().min(1950).max(2100).optional(),
   client: z.string().trim().min(1).max(80).optional(),
   note: z.string().trim().min(1).max(200).optional(),
@@ -276,12 +278,13 @@ export type CreateTalentProfileInput = z.infer<typeof CreateTalentProfileInput>;
 // applies every present key). zod v3 does not do this, so the backend
 // contract looked fine in isolation. Re-declaring the four defaulted
 // fields as plain optionals makes absence mean absence in both majors.
-export const UpdateTalentProfileInput = CreateTalentProfileInput.partial().extend({
-  languages: z.array(z.string()).optional(),
-  dialects: z.array(z.enum(DialectValues)).optional(),
-  skills: z.array(z.string()).max(30).optional(),
-  openToTravel: z.boolean().optional(),
-});
+export const UpdateTalentProfileInput =
+  CreateTalentProfileInput.partial().extend({
+    languages: z.array(z.string()).optional(),
+    dialects: z.array(z.enum(DialectValues)).optional(),
+    skills: z.array(z.string()).max(30).optional(),
+    openToTravel: z.boolean().optional(),
+  });
 export type UpdateTalentProfileInput = z.infer<typeof UpdateTalentProfileInput>;
 
 export const UpdateTalentPrivacyInput = z.object({
@@ -320,8 +323,9 @@ export const TalentSearchQuery = z
     limit: z.coerce.number().int().min(1).max(50).default(20),
   })
   .refine(
-    (q) => q.ageMin === undefined || q.ageMax === undefined || q.ageMin <= q.ageMax,
-    { message: 'ageMin must be ≤ ageMax', path: ['ageMin'] },
+    (q) =>
+      q.ageMin === undefined || q.ageMax === undefined || q.ageMin <= q.ageMax,
+    { message: "ageMin must be ≤ ageMax", path: ["ageMin"] },
   );
 export type TalentSearchQuery = z.infer<typeof TalentSearchQuery>;
 
@@ -341,7 +345,7 @@ export const TalentSearchRow = z.object({
   // City masked to null when locationPrecision = GOVERNORATE.
   city: z.string().nullable(),
   heightCm: z.number().int().nullable(),
-  lastActiveBucket: z.enum(['today', 'this_week', 'this_month', 'older']),
+  lastActiveBucket: z.enum(["today", "this_week", "this_month", "older"]),
   verified: z.boolean(),
   // Cached reputation. Null avg until the first rating lands (count 0)
   // so clients can hide the stars instead of showing a fake 0.0.
@@ -401,7 +405,7 @@ export const TalentPublicView = z.object({
   // disagree about the same talent.
   verifiedCount: z.number().int().min(0).max(TRUST_LADDER_MAX),
   completeness: z.number().int().min(0).max(100),
-  lastActiveBucket: z.enum(['today', 'this_week', 'this_month', 'older']),
+  lastActiveBucket: z.enum(["today", "this_week", "this_month", "older"]),
   openToTravel: z.boolean(),
   // Cached reputation (see TalentSearchRow note on null semantics).
   ratingAvg: z.number().nullable(),

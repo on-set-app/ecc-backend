@@ -1,19 +1,19 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger } from "@nestjs/common";
 import {
   Expo,
   type ExpoPushMessage,
   type ExpoPushSuccessTicket,
   type ExpoPushTicket,
-} from 'expo-server-sdk';
+} from "expo-server-sdk";
 
 import {
   ANDROID_CHANNEL_IDS,
   IOS_NOTIFICATION_SOUNDS,
   NotificationPriorities,
   type NotificationPriority,
-} from '@shared';
+} from "@shared";
 
-import { DeviceTokenRepository } from './device-token.repository';
+import { DeviceTokenRepository } from "./device-token.repository";
 
 // =============================================================================
 // PushService — Sprint 7.
@@ -89,7 +89,9 @@ export class PushService {
    * landed before this is called, so a push failure must not undo
    * the domain-level effect.
    */
-  async fanOut(payload: PushPayload): Promise<{ accepted: number; revoked: number }> {
+  async fanOut(
+    payload: PushPayload,
+  ): Promise<{ accepted: number; revoked: number }> {
     let accepted = 0;
     let revoked = 0;
     try {
@@ -108,9 +110,7 @@ export class PushService {
       const tokensToSend: string[] = [];
       for (const t of tokens) {
         if (!Expo.isExpoPushToken(t.token)) {
-          this.logger.warn(
-            `Revoking malformed push token (id=${t.id})`,
-          );
+          this.logger.warn(`Revoking malformed push token (id=${t.id})`);
           await this.devices.revoke(t.token);
           revoked++;
           continue;
@@ -181,7 +181,7 @@ export class PushService {
   private countAccepted(tickets: readonly ExpoPushTicket[]): number {
     let n = 0;
     for (const ticket of tickets) {
-      if (ticket.status === 'ok') n++;
+      if (ticket.status === "ok") n++;
     }
     return n;
   }
@@ -201,18 +201,20 @@ export class PushService {
     let revoked = 0;
     for (let i = 0; i < tickets.length; i++) {
       const ticket = tickets[i];
-      if (ticket.status === 'error') {
+      if (ticket.status === "error") {
         const errCode = ticket.details?.error;
-        if (errCode === 'DeviceNotRegistered') {
+        if (errCode === "DeviceNotRegistered") {
           const message = chunk[i];
-          const targetToken = Array.isArray(message.to) ? message.to[0] : message.to;
-          if (typeof targetToken === 'string') {
+          const targetToken = Array.isArray(message.to)
+            ? message.to[0]
+            : message.to;
+          if (typeof targetToken === "string") {
             await this.devices.revoke(targetToken);
             revoked++;
             this.logger.log(
-              `Revoked DeviceNotRegistered token ending in ${
-                targetToken.slice(-8)
-              }`,
+              `Revoked DeviceNotRegistered token ending in ${targetToken.slice(
+                -8,
+              )}`,
             );
           }
         } else {
@@ -220,7 +222,7 @@ export class PushService {
           // MismatchSenderId, etc.) — log + continue. Don't revoke,
           // they're transient or fixable upstream.
           this.logger.warn(
-            `Push ticket error: ${ticket.message ?? errCode ?? 'unknown'}`,
+            `Push ticket error: ${ticket.message ?? errCode ?? "unknown"}`,
           );
         }
       }
@@ -231,6 +233,6 @@ export class PushService {
   // For tests: surface the success ticket type guard so spec helpers
   // can build mock tickets without depending on Expo internals.
   static isAcceptedTicket(t: ExpoPushTicket): t is ExpoPushSuccessTicket {
-    return t.status === 'ok';
+    return t.status === "ok";
   }
 }

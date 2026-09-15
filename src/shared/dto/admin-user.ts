@@ -1,16 +1,16 @@
-import { z } from 'zod';
+import { z } from "zod";
 
 import {
   ApplicationStatusValues,
   BookingStatusValues,
   UserRoleValues,
   VerificationStatusValues,
-} from '../enums';
+} from "../enums";
 
-import { MediaAssetView } from './media';
-import { ProjectView } from './project';
-import { ReportSubjectTypeValues, ReportView } from './report';
-import { VerificationView } from './verification';
+import { MediaAssetView } from "./media";
+import { ProjectView } from "./project";
+import { ReportSubjectTypeValues, ReportView } from "./report";
+import { VerificationView } from "./verification";
 
 // =============================================================================
 // Admin user lookup (/v1/admin/users). Mirror in ecc-admin via `yarn sync:shared`.
@@ -46,10 +46,13 @@ export const AdminUserListQuery = z
       .max(ADMIN_USER_LIST_MAX_PAGE_SIZE)
       .default(ADMIN_USER_LIST_PAGE_SIZE),
   })
-  .refine((v) => v.q === undefined || v.q.length >= ADMIN_USER_SEARCH_MIN_LENGTH, {
-    path: ['q'],
-    message: `Search needs at least ${ADMIN_USER_SEARCH_MIN_LENGTH} characters`,
-  });
+  .refine(
+    (v) => v.q === undefined || v.q.length >= ADMIN_USER_SEARCH_MIN_LENGTH,
+    {
+      path: ["q"],
+      message: `Search needs at least ${ADMIN_USER_SEARCH_MIN_LENGTH} characters`,
+    },
+  );
 export type AdminUserListQuery = z.infer<typeof AdminUserListQuery>;
 
 export const AdminResolveSubjectQuery = z.object({
@@ -88,7 +91,11 @@ export const SUSPENSION_REASON_MIN_LENGTH = 2;
 export const SUSPENSION_REASON_MAX_LENGTH = 500;
 
 export const SuspendUserInput = z.object({
-  reason: z.string().trim().min(SUSPENSION_REASON_MIN_LENGTH).max(SUSPENSION_REASON_MAX_LENGTH),
+  reason: z
+    .string()
+    .trim()
+    .min(SUSPENSION_REASON_MIN_LENGTH)
+    .max(SUSPENSION_REASON_MAX_LENGTH),
 });
 export type SuspendUserInput = z.infer<typeof SuspendUserInput>;
 

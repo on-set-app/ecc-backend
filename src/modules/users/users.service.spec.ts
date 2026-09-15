@@ -1,10 +1,10 @@
-import { LEGAL_DOC_VERSIONS } from '@shared';
+import { LEGAL_DOC_VERSIONS } from "@shared";
 
-import { NotFoundError } from '../../common/errors/app-error';
-import { ConsentVersionUnknownError } from '../../common/errors/domain-errors';
-import type { PrismaService } from '../../infra/prisma/prisma.service';
+import { NotFoundError } from "../../common/errors/app-error";
+import { ConsentVersionUnknownError } from "../../common/errors/domain-errors";
+import type { PrismaService } from "../../infra/prisma/prisma.service";
 
-import { UsersService } from './users.service';
+import { UsersService } from "./users.service";
 
 type PrismaMock = {
   user: { findUnique: jest.Mock; update: jest.Mock };
@@ -26,40 +26,50 @@ function makePrisma(): PrismaMock {
   };
 }
 
-describe('UsersService.recordConsent', () => {
-  it('appends one row per accepted document with the client-declared locale', async () => {
+describe("UsersService.recordConsent", () => {
+  it("appends one row per accepted document with the client-declared locale", async () => {
     const prisma = makePrisma();
     const svc = new UsersService(prisma as unknown as PrismaService);
 
     await svc.recordConsent(
-      'u1',
+      "u1",
       [
-        { doc: 'TERMS', version: LEGAL_DOC_VERSIONS.TERMS },
-        { doc: 'PRIVACY', version: LEGAL_DOC_VERSIONS.PRIVACY },
+        { doc: "TERMS", version: LEGAL_DOC_VERSIONS.TERMS },
+        { doc: "PRIVACY", version: LEGAL_DOC_VERSIONS.PRIVACY },
       ],
-      'en',
+      "en",
     );
 
     expect(prisma.userConsent.createMany).toHaveBeenCalledWith({
       data: [
-        { userId: 'u1', doc: 'TERMS', version: LEGAL_DOC_VERSIONS.TERMS, locale: 'en' },
-        { userId: 'u1', doc: 'PRIVACY', version: LEGAL_DOC_VERSIONS.PRIVACY, locale: 'en' },
+        {
+          userId: "u1",
+          doc: "TERMS",
+          version: LEGAL_DOC_VERSIONS.TERMS,
+          locale: "en",
+        },
+        {
+          userId: "u1",
+          doc: "PRIVACY",
+          version: LEGAL_DOC_VERSIONS.PRIVACY,
+          locale: "en",
+        },
       ],
     });
   });
 
-  it('rejects unknown versions before writing anything', async () => {
+  it("rejects unknown versions before writing anything", async () => {
     const prisma = makePrisma();
     const svc = new UsersService(prisma as unknown as PrismaService);
 
     await expect(
       svc.recordConsent(
-        'u1',
+        "u1",
         [
-          { doc: 'TERMS', version: LEGAL_DOC_VERSIONS.TERMS },
-          { doc: 'PRIVACY', version: 'v99-forged' },
+          { doc: "TERMS", version: LEGAL_DOC_VERSIONS.TERMS },
+          { doc: "PRIVACY", version: "v99-forged" },
         ],
-        'ar',
+        "ar",
       ),
     ).rejects.toBeInstanceOf(ConsentVersionUnknownError);
 
@@ -67,13 +77,13 @@ describe('UsersService.recordConsent', () => {
   });
 });
 
-describe('UsersService.softDeleteAccount', () => {
-  it('soft-deletes user, profiles, and revokes refresh tokens in a single transaction', async () => {
+describe("UsersService.softDeleteAccount", () => {
+  it("soft-deletes user, profiles, and revokes refresh tokens in a single transaction", async () => {
     const prisma = makePrisma();
-    prisma.user.findUnique.mockResolvedValue({ id: 'u1', deletedAt: null });
+    prisma.user.findUnique.mockResolvedValue({ id: "u1", deletedAt: null });
 
     const svc = new UsersService(prisma as unknown as PrismaService);
-    await svc.softDeleteAccount('u1');
+    await svc.softDeleteAccount("u1");
 
     expect(prisma.user.update).toHaveBeenCalledTimes(1);
     expect(prisma.talentProfile.updateMany).toHaveBeenCalledTimes(1);
@@ -82,21 +92,28 @@ describe('UsersService.softDeleteAccount', () => {
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
 
     const talentCall = prisma.talentProfile.updateMany.mock.calls[0][0];
-    expect(talentCall.data).toMatchObject({ visibility: 'HIDDEN' });
-    expect(talentCall.where).toMatchObject({ userId: 'u1', deletedAt: null });
+    expect(talentCall.data).toMatchObject({ visibility: "HIDDEN" });
+    expect(talentCall.where).toMatchObject({ userId: "u1", deletedAt: null });
   });
 
-  it('throws NotFound when user does not exist', async () => {
+  it("throws NotFound when user does not exist", async () => {
     const prisma = makePrisma();
     prisma.user.findUnique.mockResolvedValue(null);
     const svc = new UsersService(prisma as unknown as PrismaService);
-    await expect(svc.softDeleteAccount('u1')).rejects.toBeInstanceOf(NotFoundError);
+    await expect(svc.softDeleteAccount("u1")).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
   });
 
-  it('throws NotFound when user already deleted', async () => {
+  it("throws NotFound when user already deleted", async () => {
     const prisma = makePrisma();
-    prisma.user.findUnique.mockResolvedValue({ id: 'u1', deletedAt: new Date() });
+    prisma.user.findUnique.mockResolvedValue({
+      id: "u1",
+      deletedAt: new Date(),
+    });
     const svc = new UsersService(prisma as unknown as PrismaService);
-    await expect(svc.softDeleteAccount('u1')).rejects.toBeInstanceOf(NotFoundError);
+    await expect(svc.softDeleteAccount("u1")).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
   });
 });

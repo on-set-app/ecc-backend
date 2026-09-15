@@ -1,6 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger } from "@nestjs/common";
 
-import type { SmsPort } from '../ports/sms.port';
+import type { SmsPort } from "../ports/sms.port";
 
 @Injectable()
 export class StubSmsService implements SmsPort {
@@ -12,6 +12,6 @@ export class StubSmsService implements SmsPort {
 }
 
 function redact(phone: string): string {
-  if (phone.length <= 4) return '***';
+  if (phone.length <= 4) return "***";
   return `${phone.slice(0, 3)}***${phone.slice(-2)}`;
 }

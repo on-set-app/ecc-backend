@@ -1,7 +1,7 @@
-import { Injectable } from '@nestjs/common';
-import { EventEmitter2 } from '@nestjs/event-emitter';
-import type { ProjectStatus } from '@prisma/client';
-import { ulid } from 'ulid';
+import { Injectable } from "@nestjs/common";
+import { EventEmitter2 } from "@nestjs/event-emitter";
+import type { ProjectStatus } from "@prisma/client";
+import { ulid } from "ulid";
 
 import {
   Events,
@@ -26,13 +26,13 @@ import {
   RoleView,
   UpdateProjectInput,
   UpdateRoleInput,
-} from '@shared';
+} from "@shared";
 
 import {
   ForbiddenError,
   NotFoundError,
   ValidationError,
-} from '../../common/errors/app-error';
+} from "../../common/errors/app-error";
 import {
   ProducerNotVerifiedError,
   ProducerProfileRequiredError,
@@ -46,20 +46,30 @@ import {
   ProjectRequiresRoleError,
   RoleNotDeletableError,
   RoleNotEditableError,
-} from '../../common/errors/domain-errors';
-import { R2Service } from '../../infra/media/r2.service';
-import { PrismaService } from '../../infra/prisma/prisma.service';
-import { ProducerRepository } from '../producer/producer.repository';
+} from "../../common/errors/domain-errors";
+import { R2Service } from "../../infra/media/r2.service";
+import { PrismaService } from "../../infra/prisma/prisma.service";
+import { ProducerRepository } from "../producer/producer.repository";
 
-import { toProjectView, toRoleView, type ProjectWithRoles } from './project.mapper';
-import { ProjectRepository, type LiveBookingBlocker } from './project.repository';
-import { RoleRepository, type RoleWithProject } from './role.repository';
+import {
+  toProjectView,
+  toRoleView,
+  type ProjectWithRoles,
+} from "./project.mapper";
+import {
+  ProjectRepository,
+  type LiveBookingBlocker,
+} from "./project.repository";
+import { RoleRepository, type RoleWithProject } from "./role.repository";
 
 /** Mirrors MEDIA_ALLOWED_IMAGE_TYPES, which the cover input already enums. */
-const COVER_EXTENSIONS: Record<CreateProjectCoverUrlInput['contentType'], string> = {
-  'image/jpeg': 'jpg',
-  'image/png': 'png',
-  'image/webp': 'webp',
+const COVER_EXTENSIONS: Record<
+  CreateProjectCoverUrlInput["contentType"],
+  string
+> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
 };
 
 // =============================================================================
@@ -126,7 +136,7 @@ export class ProjectService {
 
   /** DRAFT and REJECTED are the two states `update()` accepts. */
   private assertCoverEditable(status: ProjectStatus): void {
-    if (status !== 'DRAFT' && status !== 'REJECTED') {
+    if (status !== "DRAFT" && status !== "REJECTED") {
       throw new ProjectNotEditableError(
         `Cover not editable while project is ${status.toLowerCase()}`,
       );
@@ -145,8 +155,10 @@ export class ProjectService {
     // `startsWith` alone would accept a traversal-ish suffix, so the
     // remainder must also be a single flat segment.
     const rest = key.startsWith(prefix) ? key.slice(prefix.length) : null;
-    if (rest === null || rest.length === 0 || rest.includes('/')) {
-      throw new ProjectCoverKeyInvalidError('Cover key does not belong to this project');
+    if (rest === null || rest.length === 0 || rest.includes("/")) {
+      throw new ProjectCoverKeyInvalidError(
+        "Cover key does not belong to this project",
+      );
     }
     return this.r2.publicUrlFor(key);
   }
@@ -156,10 +168,15 @@ export class ProjectService {
    * producer profile; verification is NOT required at create-time so
    * onboarding stays frictionless. Submit-time check enforces verification.
    */
-  async createForUser(userId: string, input: CreateProjectInput): Promise<ProjectView> {
+  async createForUser(
+    userId: string,
+    input: CreateProjectInput,
+  ): Promise<ProjectView> {
     const producer = await this.producers.findByUserId(userId);
     if (!producer) {
-      throw new ProducerProfileRequiredError('Producer profile required to create projects');
+      throw new ProducerProfileRequiredError(
+        "Producer profile required to create projects",
+      );
     }
     const created = await this.repo.create({
       producer: { connect: { id: producer.id } },
@@ -200,8 +217,8 @@ export class ProjectService {
     input: UpdateProjectInput,
   ): Promise<ProjectView> {
     const project = await this.expectOwnership(userId, projectId);
-    const isResubmittingFromRejection = project.status === 'REJECTED';
-    if (project.status !== 'DRAFT' && !isResubmittingFromRejection) {
+    const isResubmittingFromRejection = project.status === "REJECTED";
+    if (project.status !== "DRAFT" && !isResubmittingFromRejection) {
       throw new ProjectNotEditableError(
         `Project not editable while ${project.status.toLowerCase()}`,
       );
@@ -216,13 +233,15 @@ export class ProjectService {
     // project id to check the prefix against.
     if (input.coverKey !== undefined) {
       patch.coverUrl =
-        input.coverKey === null ? null : this.coverUrlFromKey(project.id, input.coverKey);
+        input.coverKey === null
+          ? null
+          : this.coverUrlFromKey(project.id, input.coverKey);
     }
     if (isResubmittingFromRejection) {
       // Auto-bump: clear moderation metadata + return to DRAFT in the same
       // write. Roles are also unfrozen so the producer can patch role
       // composition before resubmitting.
-      patch.status = 'DRAFT';
+      patch.status = "DRAFT";
       patch.rolesFrozen = false;
       patch.moderatedAt = null;
       patch.moderatedBy = null;
@@ -233,12 +252,17 @@ export class ProjectService {
   }
 
   /** Producer dashboard list — own projects, newest first. */
-  async listMine(userId: string, query: ListMyProjectsQuery): Promise<ProjectView[]> {
+  async listMine(
+    userId: string,
+    query: ListMyProjectsQuery,
+  ): Promise<ProjectView[]> {
     const producer = await this.producers.findByUserId(userId);
     if (!producer) {
-      throw new ProducerProfileRequiredError('Producer profile required');
+      throw new ProducerProfileRequiredError("Producer profile required");
     }
-    const rows = await this.repo.listForProducer(producer.id, { status: query.status });
+    const rows = await this.repo.listForProducer(producer.id, {
+      status: query.status,
+    });
     return rows.map(toProjectView);
   }
 
@@ -303,20 +327,24 @@ export class ProjectService {
     // profile lookup) — gives the mobile client a code to route on.
     const producer = await this.producers.findByUserId(userId);
     if (!producer) {
-      throw new ProducerProfileRequiredError('Producer profile required to submit');
+      throw new ProducerProfileRequiredError(
+        "Producer profile required to submit",
+      );
     }
     if (!producer.verified) {
       throw new ProducerNotVerifiedError(
-        'Producer must be verified before submitting projects',
+        "Producer must be verified before submitting projects",
       );
     }
-    if (project.status !== 'DRAFT') {
+    if (project.status !== "DRAFT") {
       throw new ProjectInvalidTransitionError(
         `Cannot submit project in ${project.status.toLowerCase()} state`,
       );
     }
     if (project.roles.length === 0) {
-      throw new ProjectRequiresRoleError('Project must have at least one role to submit');
+      throw new ProjectRequiresRoleError(
+        "Project must have at least one role to submit",
+      );
     }
     // ON-SET Phase 7: the apply deadline is checked HERE and not on every
     // DRAFT patch. A draft can sit for weeks between the first save and the
@@ -334,16 +362,19 @@ export class ProjectService {
     // new submits carry them.
     if (!project.shootStart) {
       throw new ProjectShootDatesRequiredError(
-        'Set a shoot start date before submitting — talent check it against their calendar',
+        "Set a shoot start date before submitting — talent check it against their calendar",
       );
     }
-    if (project.applyDeadline && project.applyDeadline.getTime() <= Date.now()) {
+    if (
+      project.applyDeadline &&
+      project.applyDeadline.getTime() <= Date.now()
+    ) {
       throw new ProjectDeadlinePassedError(
-        'Application deadline has already passed — set a future date before submitting',
+        "Application deadline has already passed — set a future date before submitting",
       );
     }
     const updated = await this.repo.update(project.id, {
-      status: 'PENDING_REVIEW',
+      status: "PENDING_REVIEW",
       rolesFrozen: true,
     });
     return toProjectView(updated);
@@ -366,7 +397,7 @@ export class ProjectService {
     input: ReopenApplicationsInput,
   ): Promise<ProjectView> {
     const project = await this.expectOwnership(userId, projectId);
-    if (project.status !== 'PUBLISHED') {
+    if (project.status !== "PUBLISHED") {
       throw new ProjectInvalidTransitionError(
         `Cannot reopen applications while project is ${project.status.toLowerCase()}`,
       );
@@ -377,19 +408,22 @@ export class ProjectService {
       // hourly sweep. A "fixed it" that silently un-fixes itself within the
       // hour is worse than a rejection the producer can act on.
       throw new ProjectDeadlinePassedError(
-        'New application deadline must be in the future',
+        "New application deadline must be in the future",
       );
     }
-    if (project.shootStart && deadline.getTime() > project.shootStart.getTime()) {
-      throw new ValidationError('applyDeadline must be on or before shootStart');
+    if (
+      project.shootStart &&
+      deadline.getTime() > project.shootStart.getTime()
+    ) {
+      throw new ValidationError(
+        "applyDeadline must be on or before shootStart",
+      );
     }
-    const { reopened, project: updated } = await this.repo.reopenAutoClosedRoles(
-      project.id,
-      deadline,
-    );
+    const { reopened, project: updated } =
+      await this.repo.reopenAutoClosedRoles(project.id, deadline);
     if (reopened === 0) {
       throw new ProjectNothingToReopenError(
-        'No roles were closed by the application deadline',
+        "No roles were closed by the application deadline",
       );
     }
     return toProjectView(updated);
@@ -424,7 +458,7 @@ export class ProjectService {
    */
   async close(userId: string, projectId: string): Promise<ProjectView> {
     const project = await this.expectOwnership(userId, projectId);
-    if (project.status !== 'PUBLISHED') {
+    if (project.status !== "PUBLISHED") {
       // DRAFT and REJECTED projects are deleted, not closed; PENDING_REVIEW
       // belongs to the moderation queue until it leaves it.
       throw new ProjectInvalidTransitionError(
@@ -432,7 +466,10 @@ export class ProjectService {
       );
     }
 
-    const blockers = await this.repo.findLiveBookings(project.id, LIVE_BOOKING_STATUSES);
+    const blockers = await this.repo.findLiveBookings(
+      project.id,
+      LIVE_BOOKING_STATUSES,
+    );
     if (blockers.length > 0) {
       throw this.liveBookingsError(blockers);
     }
@@ -446,7 +483,10 @@ export class ProjectService {
       // A booking was issued between the check and the transaction. Re-read
       // so the producer gets the same named list they would have got a
       // moment earlier, rather than a bare "try again".
-      const raced = await this.repo.findLiveBookings(project.id, LIVE_BOOKING_STATUSES);
+      const raced = await this.repo.findLiveBookings(
+        project.id,
+        LIVE_BOOKING_STATUSES,
+      );
       throw this.liveBookingsError(raced);
     }
 
@@ -478,9 +518,11 @@ export class ProjectService {
    * text instead of a to-do list, and `liveBookingCount` still carries the
    * total. `blockers` is the named prefix, not the whole set.
    */
-  private liveBookingsError(blockers: LiveBookingBlocker[]): ProjectHasLiveBookingsError {
+  private liveBookingsError(
+    blockers: LiveBookingBlocker[],
+  ): ProjectHasLiveBookingsError {
     return new ProjectHasLiveBookingsError(
-      'Project has live bookings',
+      "Project has live bookings",
       `Cancel or complete ${blockers.length} booking(s) before closing this project`,
       {
         liveBookingCount: blockers.length,
@@ -515,12 +557,15 @@ export class ProjectService {
   }
 
   /** The same numbers, scoped to one project the caller must own. */
-  async statsForProject(userId: string, projectId: string): Promise<ProjectStats> {
+  async statsForProject(
+    userId: string,
+    projectId: string,
+  ): Promise<ProjectStats> {
     const producer = await this.expectProducer(userId);
     if (!(await this.repo.ownsProject(producer.id, projectId))) {
       // 404 rather than 403 — same as expectOwnership, so a probe cannot
       // learn which project ids exist.
-      throw new NotFoundError('Project not found');
+      throw new NotFoundError("Project not found");
     }
     const rows = await this.repo.statsForProducer(
       producer.id,
@@ -557,7 +602,7 @@ export class ProjectService {
   ): Promise<MarkApplicationsSeenResult> {
     const producer = await this.expectProducer(userId);
     if (!(await this.repo.ownsProject(producer.id, projectId))) {
-      throw new NotFoundError('Project not found');
+      throw new NotFoundError("Project not found");
     }
     const marked = await this.repo.markApplicationsSeen(
       producer.id,
@@ -571,7 +616,7 @@ export class ProjectService {
   /** The producer behind an actor, or 403. Ownership checks build on this. */
   private async expectProducer(userId: string): Promise<{ id: string }> {
     const producer = await this.producers.findByUserId(userId);
-    if (!producer) throw new ForbiddenError('Producer profile required');
+    if (!producer) throw new ForbiddenError("Producer profile required");
     return producer;
   }
 
@@ -601,12 +646,12 @@ export class ProjectService {
       const next = await tx.project.update({
         where: { id: project.id, deletedAt: null },
         data: {
-          status: 'PUBLISHED',
+          status: "PUBLISHED",
           moderatedAt,
           moderatedBy: adminUserId,
           rejectionReason: null,
         },
-        include: { roles: { orderBy: { createdAt: 'asc' } } },
+        include: { roles: { orderBy: { createdAt: "asc" } } },
       });
       // Read the producer's existing firstProjectApprovedAt so we only set
       // it on the FIRST approval — the timestamp is meant to be a one-way
@@ -653,7 +698,7 @@ export class ProjectService {
   ): Promise<ProjectView> {
     const project = await this.expectPendingReview(projectId);
     const updated = await this.repo.update(project.id, {
-      status: 'REJECTED',
+      status: "REJECTED",
       moderatedAt: new Date(),
       moderatedBy: adminUserId,
       rejectionReason: input.reason,
@@ -679,10 +724,12 @@ export class ProjectService {
    * 409 on wrong status. Used by approve/reject — the actor is already
    * known to be ADMIN at the controller layer.
    */
-  private async expectPendingReview(projectId: string): Promise<ProjectWithRoles> {
+  private async expectPendingReview(
+    projectId: string,
+  ): Promise<ProjectWithRoles> {
     const project = await this.repo.findById(projectId);
-    if (!project) throw new NotFoundError('Project not found');
-    if (project.status !== 'PENDING_REVIEW') {
+    if (!project) throw new NotFoundError("Project not found");
+    if (project.status !== "PENDING_REVIEW") {
       throw new ProjectInvalidTransitionError(
         `Project is ${project.status.toLowerCase()}, not pending review`,
       );
@@ -705,19 +752,21 @@ export class ProjectService {
   ): Promise<ProjectWithRoles> {
     const producer = await this.producers.findByUserId(userId);
     if (!producer) {
-      throw new ForbiddenError('Producer profile required');
+      throw new ForbiddenError("Producer profile required");
     }
     const project = await this.repo.findById(projectId);
-    if (!project) throw new NotFoundError('Project not found');
+    if (!project) throw new NotFoundError("Project not found");
     if (project.producerId !== producer.id) {
       // Surface as 404 so we don't leak existence of other producers' drafts.
-      throw new NotFoundError('Project not found');
+      throw new NotFoundError("Project not found");
     }
     return project;
   }
 
-  private toPatchData(input: UpdateProjectInput): Parameters<ProjectRepository['update']>[1] {
-    const data: Parameters<ProjectRepository['update']>[1] = {};
+  private toPatchData(
+    input: UpdateProjectInput,
+  ): Parameters<ProjectRepository["update"]>[1] {
+    const data: Parameters<ProjectRepository["update"]>[1] = {};
     if (input.title !== undefined) data.title = input.title;
     if (input.type !== undefined) data.type = input.type;
     if (input.description !== undefined) data.description = input.description;
@@ -725,7 +774,8 @@ export class ProjectService {
     if (input.governorate !== undefined) data.governorate = input.governorate;
     if (input.addressLine !== undefined) data.addressLine = input.addressLine;
     if (input.shootStart !== undefined) {
-      data.shootStart = input.shootStart === null ? null : new Date(input.shootStart);
+      data.shootStart =
+        input.shootStart === null ? null : new Date(input.shootStart);
     }
     if (input.shootEnd !== undefined) {
       data.shootEnd = input.shootEnd === null ? null : new Date(input.shootEnd);
@@ -759,9 +809,13 @@ export class ProjectService {
         : input.shootEnd === null
           ? null
           : new Date(input.shootEnd);
-    if (mergedStart && mergedEnd && mergedEnd.getTime() < mergedStart.getTime()) {
+    if (
+      mergedStart &&
+      mergedEnd &&
+      mergedEnd.getTime() < mergedStart.getTime()
+    ) {
       throw new ProjectNotEditableError(
-        'shootEnd must be on or after shootStart (merged with existing values)',
+        "shootEnd must be on or after shootStart (merged with existing values)",
       );
     }
     // ON-SET Phase 7: the same smuggling route exists for the deadline —
@@ -783,7 +837,7 @@ export class ProjectService {
       mergedDeadline.getTime() > mergedStart.getTime()
     ) {
       throw new ProjectNotEditableError(
-        'applyDeadline must be on or before shootStart (merged with existing values)',
+        "applyDeadline must be on or before shootStart (merged with existing values)",
       );
     }
   }
@@ -812,7 +866,7 @@ export class ProjectService {
     input: AddRoleInput,
   ): Promise<RoleView> {
     const project = await this.expectOwnership(userId, projectId);
-    if (project.status !== 'DRAFT' || project.rolesFrozen) {
+    if (project.status !== "DRAFT" || project.rolesFrozen) {
       throw new ProjectNotEditableError(
         `Cannot add role while project is ${project.status.toLowerCase()}`,
       );
@@ -855,13 +909,16 @@ export class ProjectService {
     // RoleWithProject is the role row with the parent project joined on
     // `.project` — fields are flat, not nested under `role`.
     const role = await this.expectRoleOwnership(userId, roleId);
-    if (role.project.status !== 'DRAFT' || role.project.rolesFrozen) {
+    if (role.project.status !== "DRAFT" || role.project.rolesFrozen) {
       throw new RoleNotEditableError(
         `Role not editable while project is ${role.project.status.toLowerCase()}`,
       );
     }
     this.assertMergedRoleInvariants(role, input);
-    const updated = await this.roles.update(role.id, this.toRolePatchData(input));
+    const updated = await this.roles.update(
+      role.id,
+      this.toRolePatchData(input),
+    );
     return toRoleView(updated);
   }
 
@@ -872,7 +929,7 @@ export class ProjectService {
    */
   async deleteRole(userId: string, roleId: string): Promise<void> {
     const role = await this.expectRoleOwnership(userId, roleId);
-    if (role.project.status !== 'DRAFT' || role.project.rolesFrozen) {
+    if (role.project.status !== "DRAFT" || role.project.rolesFrozen) {
       throw new RoleNotDeletableError(
         `Role cannot be deleted while project is ${role.project.status.toLowerCase()} — close it instead`,
       );
@@ -895,12 +952,12 @@ export class ProjectService {
   ): Promise<RoleWithProject> {
     const producer = await this.producers.findByUserId(userId);
     if (!producer) {
-      throw new ForbiddenError('Producer profile required');
+      throw new ForbiddenError("Producer profile required");
     }
     const role = await this.roles.findByIdWithProject(roleId);
-    if (!role) throw new NotFoundError('Role not found');
+    if (!role) throw new NotFoundError("Role not found");
     if (role.project.producerId !== producer.id) {
-      throw new NotFoundError('Role not found');
+      throw new NotFoundError("Role not found");
     }
     return role;
   }
@@ -909,8 +966,10 @@ export class ProjectService {
    * Build the Prisma update payload from a role patch. Mirrors the shape of
    * the Zod schema — null clears, undefined leaves alone.
    */
-  private toRolePatchData(input: UpdateRoleInput): Parameters<RoleRepository['update']>[1] {
-    const data: Parameters<RoleRepository['update']>[1] = {};
+  private toRolePatchData(
+    input: UpdateRoleInput,
+  ): Parameters<RoleRepository["update"]>[1] {
+    const data: Parameters<RoleRepository["update"]>[1] = {};
     if (input.title !== undefined) data.title = input.title;
     if (input.headcount !== undefined) data.headcount = input.headcount;
     if (input.gender !== undefined) data.gender = input.gender;
@@ -921,12 +980,15 @@ export class ProjectService {
       // Keep categories[] in lockstep with the scalar (see addRole).
       data.categories = { set: [input.category] };
     }
-    if (input.requiredSkills !== undefined) data.requiredSkills = { set: input.requiredSkills };
-    if (input.preferredSkills !== undefined) data.preferredSkills = { set: input.preferredSkills };
+    if (input.requiredSkills !== undefined)
+      data.requiredSkills = { set: input.requiredSkills };
+    if (input.preferredSkills !== undefined)
+      data.preferredSkills = { set: input.preferredSkills };
     if (input.ageGroup !== undefined) data.ageGroup = input.ageGroup;
     if (input.dialects !== undefined) data.dialects = { set: input.dialects };
     if (input.payStatus !== undefined) data.payStatus = input.payStatus;
-    if (input.payAmountEgp !== undefined) data.payAmountEgp = input.payAmountEgp;
+    if (input.payAmountEgp !== undefined)
+      data.payAmountEgp = input.payAmountEgp;
     if (input.description !== undefined) data.description = input.description;
     return data;
   }
@@ -950,18 +1012,24 @@ export class ProjectService {
     // Both branches resolve to `Int | null` (never undefined): DB columns
     // are non-undefined by Prisma's type, and the patch-side null/value
     // path drops `undefined` via the input.x === undefined branch.
-    const mergedAgeMin = input.ageMin === undefined ? role.ageMin : input.ageMin;
-    const mergedAgeMax = input.ageMax === undefined ? role.ageMax : input.ageMax;
-    if (mergedAgeMin !== null && mergedAgeMax !== null && mergedAgeMin > mergedAgeMax) {
-      throw new RoleNotEditableError('ageMax must be on or after ageMin');
+    const mergedAgeMin =
+      input.ageMin === undefined ? role.ageMin : input.ageMin;
+    const mergedAgeMax =
+      input.ageMax === undefined ? role.ageMax : input.ageMax;
+    if (
+      mergedAgeMin !== null &&
+      mergedAgeMax !== null &&
+      mergedAgeMin > mergedAgeMax
+    ) {
+      throw new RoleNotEditableError("ageMax must be on or after ageMin");
     }
     const mergedPayStatus =
       input.payStatus === undefined ? role.payStatus : input.payStatus;
     const mergedPayAmount =
       input.payAmountEgp === undefined ? role.payAmountEgp : input.payAmountEgp;
-    if (mergedPayStatus !== 'PAID' && mergedPayAmount !== null) {
+    if (mergedPayStatus !== "PAID" && mergedPayAmount !== null) {
       throw new RoleNotEditableError(
-        'payAmountEgp must be cleared when payStatus is not PAID',
+        "payAmountEgp must be cleared when payStatus is not PAID",
       );
     }
     // ON-SET Phase 9. Patching one skill list alone can put a skill in both
@@ -969,11 +1037,17 @@ export class ProjectService {
     // preferredSkillHits both increment for the same skill), quietly
     // inflating whoever happens to list it.
     const mergedRequired =
-      input.requiredSkills === undefined ? role.requiredSkills : input.requiredSkills;
+      input.requiredSkills === undefined
+        ? role.requiredSkills
+        : input.requiredSkills;
     const mergedPreferred =
-      input.preferredSkills === undefined ? role.preferredSkills : input.preferredSkills;
+      input.preferredSkills === undefined
+        ? role.preferredSkills
+        : input.preferredSkills;
     if (mergedRequired.some((skill) => mergedPreferred.includes(skill))) {
-      throw new RoleNotEditableError('A skill cannot be both required and preferred');
+      throw new RoleNotEditableError(
+        "A skill cannot be both required and preferred",
+      );
     }
   }
 }

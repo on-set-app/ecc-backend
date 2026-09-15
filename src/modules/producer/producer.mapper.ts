@@ -1,7 +1,7 @@
-import type { ProducerProfile } from '@prisma/client';
+import type { ProducerProfile } from "@prisma/client";
 
-import type { ProducerCompanyType, ProducerPublicView } from '@shared';
-import { TRUST_PAID_ATTESTATION_MIN_SAMPLE } from '@shared';
+import type { ProducerCompanyType, ProducerPublicView } from "@shared";
+import { TRUST_PAID_ATTESTATION_MIN_SAMPLE } from "@shared";
 
 /**
  * Trust facts the profile row cannot supply on its own.

@@ -1,7 +1,7 @@
-import { Injectable } from '@nestjs/common';
-import type { Booking, ProducerProfile, Project, Role } from '@prisma/client';
+import { Injectable } from "@nestjs/common";
+import type { Booking, ProducerProfile, Project, Role } from "@prisma/client";
 
-import { PrismaService } from '../../infra/prisma/prisma.service';
+import { PrismaService } from "../../infra/prisma/prisma.service";
 
 // =============================================================================
 // CreditsRepository — Prisma reads only.
@@ -31,7 +31,7 @@ import { PrismaService } from '../../infra/prisma/prisma.service';
 // ProducerProfile row is also reachable via role.project.producer, but
 // they're contractually identical in ECC's model — the booking always
 // belongs to the project's producer — so we only fetch one source.
-export type CreditRow = Omit<Booking, 'completedAt'> & {
+export type CreditRow = Omit<Booking, "completedAt"> & {
   completedAt: Date;
   role: Role & { project: Project };
   producer: ProducerProfile;
@@ -60,7 +60,7 @@ export class CreditsRepository {
     return this.prisma.booking.findMany({
       where: {
         talentId: filter.talentId,
-        status: 'COMPLETED',
+        status: "COMPLETED",
         completedAt: { not: null },
         role: { project: { deletedAt: null } },
       },
@@ -68,7 +68,7 @@ export class CreditsRepository {
         role: { include: { project: true } },
         producer: true,
       },
-      orderBy: [{ completedAt: 'desc' }, { id: 'desc' }],
+      orderBy: [{ completedAt: "desc" }, { id: "desc" }],
       take: filter.limit + 1, // +1 to detect hasMore for cursor pagination
       ...(filter.cursorId ? { cursor: { id: filter.cursorId }, skip: 1 } : {}),
     }) as Promise<CreditRow[]>;
@@ -78,7 +78,7 @@ export class CreditsRepository {
     return this.prisma.booking.count({
       where: {
         talentId,
-        status: 'COMPLETED',
+        status: "COMPLETED",
         completedAt: { not: null },
         role: { project: { deletedAt: null } },
       },

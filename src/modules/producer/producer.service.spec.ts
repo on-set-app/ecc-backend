@@ -1,12 +1,12 @@
-import type { ProducerProfile } from '@prisma/client';
+import type { ProducerProfile } from "@prisma/client";
 
-import { NotFoundError } from '../../common/errors/app-error';
-import { ProducerProfileExistsError } from '../../common/errors/domain-errors';
+import { NotFoundError } from "../../common/errors/app-error";
+import { ProducerProfileExistsError } from "../../common/errors/domain-errors";
 
-import { ProducerLogoKeyInvalidError } from '../../common/errors/domain-errors';
+import { ProducerLogoKeyInvalidError } from "../../common/errors/domain-errors";
 
-import { ProducerService } from './producer.service';
-import type { ProducerRepository } from './producer.repository';
+import { ProducerService } from "./producer.service";
+import type { ProducerRepository } from "./producer.repository";
 
 type RepoMock = {
   findByUserId: jest.Mock;
@@ -32,15 +32,17 @@ function makeRepo(): RepoMock {
   };
 }
 
-function baseProfile(overrides: Partial<ProducerProfile> = {}): ProducerProfile {
-  const now = new Date('2026-04-18T00:00:00Z');
+function baseProfile(
+  overrides: Partial<ProducerProfile> = {},
+): ProducerProfile {
+  const now = new Date("2026-04-18T00:00:00Z");
   return {
-    id: 'p1',
-    userId: 'u1',
-    companyName: 'Acme',
-    companyType: 'studio',
-    city: 'Cairo',
-    governorate: 'Cairo',
+    id: "p1",
+    userId: "u1",
+    companyName: "Acme",
+    companyType: "studio",
+    city: "Cairo",
+    governorate: "Cairo",
     website: null,
     logoUrl: null,
     foundedYear: null,
@@ -70,7 +72,7 @@ function makeR2Stub(): ConstructorParameters<typeof ProducerService>[1] {
       key,
       uploadUrl: `https://upload.example/${key}`,
       publicUrl: `https://cdn.example/${key}`,
-      expiresAt: new Date('2026-08-08T12:00:00Z'),
+      expiresAt: new Date("2026-08-08T12:00:00Z"),
       headers: {},
     })),
     publicUrlFor: jest.fn((key: string) => `https://cdn.example/${key}`),
@@ -85,28 +87,28 @@ function makePlanConfigStub(
   } as unknown as ConstructorParameters<typeof ProducerService>[2];
 }
 
-describe('ProducerService', () => {
-  it('creates a producer profile', async () => {
+describe("ProducerService", () => {
+  it("creates a producer profile", async () => {
     const repo = makeRepo();
     repo.findByUserId.mockResolvedValue(null);
-    repo.create.mockImplementation(async ({ data }) => ({ id: 'p1', ...data }));
+    repo.create.mockImplementation(async ({ data }) => ({ id: "p1", ...data }));
     const svc = new ProducerService(
       repo as unknown as ProducerRepository,
       makeR2Stub(),
       makePlanConfigStub(),
     );
 
-    await svc.createForUser('u1', {
-      companyName: 'Acme',
-      companyType: 'studio',
-      city: 'Cairo',
-      governorate: 'Cairo',
+    await svc.createForUser("u1", {
+      companyName: "Acme",
+      companyType: "studio",
+      city: "Cairo",
+      governorate: "Cairo",
     });
 
     expect(repo.create).toHaveBeenCalledTimes(1);
   });
 
-  it('rejects duplicate creation', async () => {
+  it("rejects duplicate creation", async () => {
     const repo = makeRepo();
     repo.findByUserId.mockResolvedValue(baseProfile());
     const svc = new ProducerService(
@@ -115,32 +117,40 @@ describe('ProducerService', () => {
       makePlanConfigStub(),
     );
     await expect(
-      svc.createForUser('u1', {
-        companyName: 'Acme',
-        companyType: 'studio',
-        city: 'Cairo',
-        governorate: 'Cairo',
+      svc.createForUser("u1", {
+        companyName: "Acme",
+        companyType: "studio",
+        city: "Cairo",
+        governorate: "Cairo",
       }),
     ).rejects.toBeInstanceOf(ProducerProfileExistsError);
   });
 
-  it('updates only provided fields', async () => {
+  it("updates only provided fields", async () => {
     const repo = makeRepo();
     repo.findByUserId.mockResolvedValue(baseProfile());
-    repo.update.mockImplementation(async (id, data) => ({ ...baseProfile(), id, ...data }));
+    repo.update.mockImplementation(async (id, data) => ({
+      ...baseProfile(),
+      id,
+      ...data,
+    }));
     const svc = new ProducerService(
       repo as unknown as ProducerRepository,
       makeR2Stub(),
       makePlanConfigStub(),
     );
 
-    const updated = await svc.updateOwn('u1', { website: 'https://example.com' });
+    const updated = await svc.updateOwn("u1", {
+      website: "https://example.com",
+    });
 
-    expect(repo.update).toHaveBeenCalledWith('p1', { website: 'https://example.com' });
-    expect(updated.website).toBe('https://example.com');
+    expect(repo.update).toHaveBeenCalledWith("p1", {
+      website: "https://example.com",
+    });
+    expect(updated.website).toBe("https://example.com");
   });
 
-  it('throws NotFound when updating without a profile', async () => {
+  it("throws NotFound when updating without a profile", async () => {
     const repo = makeRepo();
     repo.findByUserId.mockResolvedValue(null);
     const svc = new ProducerService(
@@ -148,38 +158,40 @@ describe('ProducerService', () => {
       makeR2Stub(),
       makePlanConfigStub(),
     );
-    await expect(svc.updateOwn('u1', { companyName: 'x' })).rejects.toBeInstanceOf(NotFoundError);
+    await expect(
+      svc.updateOwn("u1", { companyName: "x" }),
+    ).rejects.toBeInstanceOf(NotFoundError);
   });
 
-  it('returns public view without email/city', async () => {
+  it("returns public view without email/city", async () => {
     const repo = makeRepo();
-    repo.findById.mockResolvedValue(baseProfile({ website: 'https://a.test' }));
+    repo.findById.mockResolvedValue(baseProfile({ website: "https://a.test" }));
     const svc = new ProducerService(
       repo as unknown as ProducerRepository,
       makeR2Stub(),
       makePlanConfigStub(),
     );
-    const view = await svc.getPublicView('p1');
+    const view = await svc.getPublicView("p1");
     expect(view).toMatchObject({
-      id: 'p1',
-      companyName: 'Acme',
-      governorate: 'Cairo',
+      id: "p1",
+      companyName: "Acme",
+      governorate: "Cairo",
       verified: false,
-      website: 'https://a.test',
+      website: "https://a.test",
     });
-    expect(view).not.toHaveProperty('city');
+    expect(view).not.toHaveProperty("city");
   });
 
-  it('gives the owner the SAME trust facts the public read shows', async () => {
+  it("gives the owner the SAME trust facts the public read shows", async () => {
     // Regression guard: /producers/me used the bare mapper and reported
     // projectsCount 0 with null licence details, while the public route
     // reported the real ones — the same DTO telling two different stories.
     const repo = makeRepo();
-    const checked = new Date('2026-06-12T00:00:00Z');
+    const checked = new Date("2026-06-12T00:00:00Z");
     repo.findByUserId.mockResolvedValue(baseProfile());
     repo.findById.mockResolvedValue(baseProfile());
     repo.findTrustFacts.mockResolvedValue({
-      referenceNumber: '4471',
+      referenceNumber: "4471",
       verifiedAt: checked,
       projectsCount: 7,
     });
@@ -189,21 +201,21 @@ describe('ProducerService', () => {
       makePlanConfigStub(),
     );
 
-    const own = await svc.getOwnPublicView('u1');
-    const pub = await svc.getPublicView('p1');
+    const own = await svc.getOwnPublicView("u1");
+    const pub = await svc.getPublicView("p1");
 
-    expect(own.referenceNumber).toBe('4471');
+    expect(own.referenceNumber).toBe("4471");
     expect(own.projectsCount).toBe(7);
     expect(own.verifiedAt).toBe(checked.toISOString());
     // The owner view is a strict SUPERSET of the public one — same story,
     // plus the two fields only the owner's own screen needs. Byte equality
     // stopped being the right assertion when `city` moved onto it.
     expect(own).toMatchObject(pub);
-    expect(own.city).toBe('Cairo');
+    expect(own.city).toBe("Cairo");
     expect(own.memberSince).toBe(baseProfile().createdAt.toISOString());
   });
 
-  it('does not leak the owner-only fields onto the public read', async () => {
+  it("does not leak the owner-only fields onto the public read", async () => {
     const repo = makeRepo();
     repo.findById.mockResolvedValue(baseProfile());
     const svc = new ProducerService(
@@ -212,13 +224,13 @@ describe('ProducerService', () => {
       makePlanConfigStub(),
     );
 
-    const pub = await svc.getPublicView('p1');
+    const pub = await svc.getPublicView("p1");
 
-    expect(pub).not.toHaveProperty('city');
-    expect(pub).not.toHaveProperty('memberSince');
+    expect(pub).not.toHaveProperty("city");
+    expect(pub).not.toHaveProperty("memberSince");
   });
 
-  it('mints a logo key under this producer, and hands back no public URL', async () => {
+  it("mints a logo key under this producer, and hands back no public URL", async () => {
     const repo = makeRepo();
     repo.findByUserId.mockResolvedValue(baseProfile());
     const svc = new ProducerService(
@@ -227,13 +239,13 @@ describe('ProducerService', () => {
       makePlanConfigStub(),
     );
 
-    const view = await svc.createLogoUploadUrl('u1', {
-      contentType: 'image/png',
+    const view = await svc.createLogoUploadUrl("u1", {
+      contentType: "image/png",
       sizeBytes: 2048,
     });
 
     expect(view.key).toMatch(/^producer\/p1\/logo\/[^/]+\.png$/);
-    expect(view).not.toHaveProperty('publicUrl');
+    expect(view).not.toHaveProperty("publicUrl");
   });
 
   it("refuses a logo key minted for another producer", async () => {
@@ -246,12 +258,12 @@ describe('ProducerService', () => {
     );
 
     await expect(
-      svc.updateOwn('u1', { logoKey: 'producer/p-other/logo/x.png' }),
+      svc.updateOwn("u1", { logoKey: "producer/p-other/logo/x.png" }),
     ).rejects.toBeInstanceOf(ProducerLogoKeyInvalidError);
     expect(repo.update).not.toHaveBeenCalled();
   });
 
-  it('stores the logo as a server-built URL, and clears it on null', async () => {
+  it("stores the logo as a server-built URL, and clears it on null", async () => {
     const repo = makeRepo();
     repo.findByUserId.mockResolvedValue(baseProfile());
     repo.update.mockResolvedValue(baseProfile());
@@ -261,16 +273,16 @@ describe('ProducerService', () => {
       makePlanConfigStub(),
     );
 
-    await svc.updateOwn('u1', { logoKey: 'producer/p1/logo/x.png' });
-    expect(repo.update).toHaveBeenCalledWith('p1', {
-      logoUrl: 'https://cdn.example/producer/p1/logo/x.png',
+    await svc.updateOwn("u1", { logoKey: "producer/p1/logo/x.png" });
+    expect(repo.update).toHaveBeenCalledWith("p1", {
+      logoUrl: "https://cdn.example/producer/p1/logo/x.png",
     });
 
-    await svc.updateOwn('u1', { logoKey: null });
-    expect(repo.update).toHaveBeenLastCalledWith('p1', { logoUrl: null });
+    await svc.updateOwn("u1", { logoKey: null });
+    expect(repo.update).toHaveBeenLastCalledWith("p1", { logoUrl: null });
   });
 
-  it('reports no plan price until a deployment configures one', () => {
+  it("reports no plan price until a deployment configures one", () => {
     // A price is a promise. Rendering a placeholder as settled is how a
     // figure nobody approved ends up quoted back at you.
     const repo = makeRepo();
@@ -289,49 +301,53 @@ describe('ProducerService', () => {
     expect(configured.planPreview().priceEgpPerMonth).toBe(900);
   });
 
-  describe('getPublicProfile (Credits/Productions refactor)', () => {
-    it('returns rich profile with city + memberSince', async () => {
+  describe("getPublicProfile (Credits/Productions refactor)", () => {
+    it("returns rich profile with city + memberSince", async () => {
       const repo = makeRepo();
-      const created = new Date('2024-06-01T00:00:00Z');
+      const created = new Date("2024-06-01T00:00:00Z");
       repo.findById.mockResolvedValue(baseProfile({ createdAt: created }));
       const svc = new ProducerService(
-      repo as unknown as ProducerRepository,
-      makeR2Stub(),
-      makePlanConfigStub(),
-    );
+        repo as unknown as ProducerRepository,
+        makeR2Stub(),
+        makePlanConfigStub(),
+      );
 
-      const profile = await svc.getPublicProfile('p1');
+      const profile = await svc.getPublicProfile("p1");
 
       expect(profile).toMatchObject({
-        id: 'p1',
-        companyName: 'Acme',
-        city: 'Cairo',
+        id: "p1",
+        companyName: "Acme",
+        city: "Cairo",
         memberSince: created.toISOString(),
       });
     });
 
-    it('throws NotFound for a non-existent producer', async () => {
+    it("throws NotFound for a non-existent producer", async () => {
       const repo = makeRepo();
       repo.findById.mockResolvedValue(null);
       const svc = new ProducerService(
-      repo as unknown as ProducerRepository,
-      makeR2Stub(),
-      makePlanConfigStub(),
-    );
-      await expect(svc.getPublicProfile('p1')).rejects.toBeInstanceOf(NotFoundError);
+        repo as unknown as ProducerRepository,
+        makeR2Stub(),
+        makePlanConfigStub(),
+      );
+      await expect(svc.getPublicProfile("p1")).rejects.toBeInstanceOf(
+        NotFoundError,
+      );
     });
 
-    it('throws NotFound for a soft-deleted producer (do not surface deleted profiles)', async () => {
+    it("throws NotFound for a soft-deleted producer (do not surface deleted profiles)", async () => {
       const repo = makeRepo();
       repo.findById.mockResolvedValue(
-        baseProfile({ deletedAt: new Date('2026-01-01T00:00:00Z') }),
+        baseProfile({ deletedAt: new Date("2026-01-01T00:00:00Z") }),
       );
       const svc = new ProducerService(
-      repo as unknown as ProducerRepository,
-      makeR2Stub(),
-      makePlanConfigStub(),
-    );
-      await expect(svc.getPublicProfile('p1')).rejects.toBeInstanceOf(NotFoundError);
+        repo as unknown as ProducerRepository,
+        makeR2Stub(),
+        makePlanConfigStub(),
+      );
+      await expect(svc.getPublicProfile("p1")).rejects.toBeInstanceOf(
+        NotFoundError,
+      );
     });
   });
 });

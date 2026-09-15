@@ -1,5 +1,5 @@
-import { Injectable } from '@nestjs/common';
-import type { ProducerProfile } from '@prisma/client';
+import { Injectable } from "@nestjs/common";
+import type { ProducerProfile } from "@prisma/client";
 
 import {
   PRODUCER_LOGO_KEY_SEGMENT,
@@ -13,25 +13,28 @@ import {
   type ProducerPublicProfile,
   type ProducerPublicView,
   type UpdateProducerProfileInput,
-} from '@shared';
-import { ulid } from 'ulid';
+} from "@shared";
+import { ulid } from "ulid";
 
-import { NotFoundError } from '../../common/errors/app-error';
+import { NotFoundError } from "../../common/errors/app-error";
 import {
   ProducerLogoKeyInvalidError,
   ProducerProfileExistsError,
-} from '../../common/errors/domain-errors';
-import { AppConfigService } from '../../config/config.service';
-import { R2Service } from '../../infra/media/r2.service';
+} from "../../common/errors/domain-errors";
+import { AppConfigService } from "../../config/config.service";
+import { R2Service } from "../../infra/media/r2.service";
 
-import { toProducerPublicView } from './producer.mapper';
-import { ProducerRepository } from './producer.repository';
+import { toProducerPublicView } from "./producer.mapper";
+import { ProducerRepository } from "./producer.repository";
 
 /** Mirrors MEDIA_ALLOWED_IMAGE_TYPES, which the logo input already enums. */
-const LOGO_EXTENSIONS: Record<CreateProducerLogoUrlInput['contentType'], string> = {
-  'image/jpeg': 'jpg',
-  'image/png': 'png',
-  'image/webp': 'webp',
+const LOGO_EXTENSIONS: Record<
+  CreateProducerLogoUrlInput["contentType"],
+  string
+> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
 };
 
 // Base shape for the public profile screen — bare view enriched with the
@@ -39,7 +42,7 @@ const LOGO_EXTENSIONS: Record<CreateProducerLogoUrlInput['contentType'], string>
 // productions[] + productionsTotal are added by the public controller.
 export type ProducerPublicProfileBase = Omit<
   ProducerPublicProfile,
-  'productions' | 'productionsTotal'
+  "productions" | "productionsTotal"
 >;
 
 @Injectable()
@@ -56,7 +59,9 @@ export class ProducerService {
   ): Promise<ProducerProfile> {
     const existing = await this.repo.findByUserId(userId);
     if (existing) {
-      throw new ProducerProfileExistsError('Producer profile already exists for this user');
+      throw new ProducerProfileExistsError(
+        "Producer profile already exists for this user",
+      );
     }
     return this.repo.create({
       user: { connect: { id: userId } },
@@ -74,17 +79,27 @@ export class ProducerService {
     input: UpdateProducerProfileInput,
   ): Promise<ProducerProfile> {
     const current = await this.repo.findByUserId(userId);
-    if (!current) throw new NotFoundError('Producer profile not found');
+    if (!current) throw new NotFoundError("Producer profile not found");
     return this.repo.update(current.id, {
-      ...(input.companyName !== undefined && { companyName: input.companyName }),
-      ...(input.companyType !== undefined && { companyType: input.companyType }),
+      ...(input.companyName !== undefined && {
+        companyName: input.companyName,
+      }),
+      ...(input.companyType !== undefined && {
+        companyType: input.companyType,
+      }),
       ...(input.city !== undefined && { city: input.city }),
-      ...(input.governorate !== undefined && { governorate: input.governorate }),
+      ...(input.governorate !== undefined && {
+        governorate: input.governorate,
+      }),
       ...(input.website !== undefined && { website: input.website }),
-      ...(input.foundedYear !== undefined && { foundedYear: input.foundedYear }),
+      ...(input.foundedYear !== undefined && {
+        foundedYear: input.foundedYear,
+      }),
       ...(input.logoKey !== undefined && {
         logoUrl:
-          input.logoKey === null ? null : this.logoUrlFromKey(current.id, input.logoKey),
+          input.logoKey === null
+            ? null
+            : this.logoUrlFromKey(current.id, input.logoKey),
       }),
     });
   }
@@ -120,8 +135,10 @@ export class ProducerService {
   private logoUrlFromKey(producerId: string, key: string): string {
     const prefix = `producer/${producerId}/${PRODUCER_LOGO_KEY_SEGMENT}/`;
     const rest = key.startsWith(prefix) ? key.slice(prefix.length) : null;
-    if (rest === null || rest.length === 0 || rest.includes('/')) {
-      throw new ProducerLogoKeyInvalidError('Logo key does not belong to this producer');
+    if (rest === null || rest.length === 0 || rest.includes("/")) {
+      throw new ProducerLogoKeyInvalidError(
+        "Logo key does not belong to this producer",
+      );
     }
     return this.r2.publicUrlFor(key);
   }
@@ -141,7 +158,7 @@ export class ProducerService {
    */
   planPreview(): ProducerPlanView {
     return {
-      id: 'PRO',
+      id: "PRO",
       priceEgpPerMonth: this.config.plans.producerProMonthlyEgp,
       featureKeys: [...PRODUCER_PLAN_FEATURE_KEYS],
     };
@@ -149,7 +166,7 @@ export class ProducerService {
 
   async getOwn(userId: string): Promise<ProducerProfile> {
     const profile = await this.repo.findByUserId(userId);
-    if (!profile) throw new NotFoundError('Producer profile not found');
+    if (!profile) throw new NotFoundError("Producer profile not found");
     return profile;
   }
 
@@ -175,7 +192,7 @@ export class ProducerService {
 
   async getPublicView(id: string): Promise<ProducerPublicView> {
     const profile = await this.repo.findById(id);
-    if (!profile) throw new NotFoundError('Producer profile not found');
+    if (!profile) throw new NotFoundError("Producer profile not found");
     const trust = await this.repo.findTrustFacts(profile);
     return toProducerPublicView(profile, trust);
   }
@@ -193,7 +210,8 @@ export class ProducerService {
     // Soft-deleted producers should 404 on their own public profile page —
     // unlike the talent-credits side, where a deleted producer's name is
     // still allowed to appear as part of the talent's work history.
-    if (!profile || profile.deletedAt) throw new NotFoundError('Producer profile not found');
+    if (!profile || profile.deletedAt)
+      throw new NotFoundError("Producer profile not found");
     const trust = await this.repo.findTrustFacts(profile);
     return {
       ...toProducerPublicView(profile, trust),

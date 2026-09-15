@@ -1,7 +1,7 @@
-import { Injectable } from '@nestjs/common';
-import type { Prisma, ProducerProfile } from '@prisma/client';
+import { Injectable } from "@nestjs/common";
+import type { Prisma, ProducerProfile } from "@prisma/client";
 
-import { PrismaService } from '../../infra/prisma/prisma.service';
+import { PrismaService } from "../../infra/prisma/prisma.service";
 
 @Injectable()
 export class ProducerRepository {
@@ -19,7 +19,10 @@ export class ProducerRepository {
     return this.prisma.producerProfile.create({ data });
   }
 
-  update(id: string, data: Prisma.ProducerProfileUpdateInput): Promise<ProducerProfile> {
+  update(
+    id: string,
+    data: Prisma.ProducerProfileUpdateInput,
+  ): Promise<ProducerProfile> {
     return this.prisma.producerProfile.update({ where: { id }, data });
   }
 
@@ -39,8 +42,8 @@ export class ProducerRepository {
   }> {
     const [verification, projectsCount] = await Promise.all([
       this.prisma.verification.findFirst({
-        where: { userId: profile.userId, status: 'APPROVED' },
-        orderBy: { reviewedAt: 'desc' },
+        where: { userId: profile.userId, status: "APPROVED" },
+        orderBy: { reviewedAt: "desc" },
         select: { referenceNumber: true, reviewedAt: true },
       }),
       // PUBLISHED and CLOSED. Drafts and rejected submissions are not
@@ -50,7 +53,10 @@ export class ProducerRepository {
       // meant a producer's track record SHRANK the moment they finished a
       // job, which is the incentive pointing exactly the wrong way.
       this.prisma.project.count({
-        where: { producerId: profile.id, status: { in: ['PUBLISHED', 'CLOSED'] } },
+        where: {
+          producerId: profile.id,
+          status: { in: ["PUBLISHED", "CLOSED"] },
+        },
       }),
     ]);
 
@@ -77,14 +83,16 @@ export class ProducerRepository {
     const [projectsPublished, rolesCast, distinctTalent, applicationsReceived] =
       await Promise.all([
         this.prisma.project.count({
-          where: { producerId, status: { in: ['PUBLISHED', 'CLOSED'] } },
+          where: { producerId, status: { in: ["PUBLISHED", "CLOSED"] } },
         }),
-        this.prisma.booking.count({ where: { producerId, status: 'COMPLETED' } }),
+        this.prisma.booking.count({
+          where: { producerId, status: "COMPLETED" },
+        }),
         // groupBy rather than a distinct count so the same talent booked on
         // three projects counts once — "talent booked" is people, not jobs.
         this.prisma.booking.groupBy({
-          by: ['talentId'],
-          where: { producerId, status: 'COMPLETED' },
+          by: ["talentId"],
+          where: { producerId, status: "COMPLETED" },
         }),
         this.prisma.application.count({
           where: { role: { project: { producerId } } },

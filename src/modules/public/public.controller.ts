@@ -1,22 +1,25 @@
-import { Controller, Get, Param, Query } from '@nestjs/common';
+import { Controller, Get, Param, Query } from "@nestjs/common";
 
 import {
   CreditListQuery,
   type CreditList,
   type ProducerPublicProfile,
   type TalentPublicProfile,
-} from '@shared';
+} from "@shared";
 
-import { CurrentUser, type AuthUser } from '../../common/decorators/current-user.decorator';
-import { Public } from '../../common/decorators/public.decorator';
-import { RoleScope } from '../../common/decorators/role-scope.decorator';
-import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
-import { CreditsService } from '../credits/credits.service';
-import { ProducerService } from '../producer/producer.service';
-import { TalentService } from '../talent/talent.service';
+import {
+  CurrentUser,
+  type AuthUser,
+} from "../../common/decorators/current-user.decorator";
+import { Public } from "../../common/decorators/public.decorator";
+import { RoleScope } from "../../common/decorators/role-scope.decorator";
+import { ZodValidationPipe } from "../../common/pipes/zod-validation.pipe";
+import { CreditsService } from "../credits/credits.service";
+import { ProducerService } from "../producer/producer.service";
+import { TalentService } from "../talent/talent.service";
 
-@RoleScope('PUBLIC')
-@Controller({ path: 'public', version: '1' })
+@RoleScope("PUBLIC")
+@Controller({ path: "public", version: "1" })
 export class PublicController {
   constructor(
     private readonly talent: TalentService,
@@ -25,9 +28,9 @@ export class PublicController {
   ) {}
 
   @Public()
-  @Get('talents/:id')
+  @Get("talents/:id")
   async getTalent(
-    @Param('id') id: string,
+    @Param("id") id: string,
     @CurrentUser() viewer: AuthUser | undefined,
   ): Promise<TalentPublicProfile> {
     // Sequential: visibility check first (cheap PK lookup), then commit to
@@ -45,14 +48,17 @@ export class PublicController {
   }
 
   @Public()
-  @Get('talents/by-slug/:slug')
+  @Get("talents/by-slug/:slug")
   async getTalentBySlug(
-    @Param('slug') slug: string,
+    @Param("slug") slug: string,
     @CurrentUser() viewer: AuthUser | undefined,
   ): Promise<TalentPublicProfile> {
     // Same payload + branching as the by-id read — only the lookup key
     // differs (share links carry the slug, not the cuid).
-    const bareView = await this.talent.getPublicViewBySlug(slug, viewer?.userId);
+    const bareView = await this.talent.getPublicViewBySlug(
+      slug,
+      viewer?.userId,
+    );
     const embedded = await this.credits
       .getEmbeddedCreditsForTalent(bareView.id)
       .catch(() => ({ credits: [], creditsTotal: 0 }));
@@ -60,9 +66,9 @@ export class PublicController {
   }
 
   @Public()
-  @Get('talents/:id/credits')
+  @Get("talents/:id/credits")
   async listTalentCredits(
-    @Param('id') id: string,
+    @Param("id") id: string,
     @Query(new ZodValidationPipe(CreditListQuery)) query: CreditListQuery,
     @CurrentUser() viewer: AuthUser | undefined,
   ): Promise<CreditList> {
@@ -74,8 +80,8 @@ export class PublicController {
   }
 
   @Public()
-  @Get('producers/:id')
-  async getProducer(@Param('id') id: string): Promise<ProducerPublicProfile> {
+  @Get("producers/:id")
+  async getProducer(@Param("id") id: string): Promise<ProducerPublicProfile> {
     // Sequential for the same reasons as getTalent: producer existence +
     // soft-delete check first, then the productions query.
     const base = await this.producer.getPublicProfile(id);

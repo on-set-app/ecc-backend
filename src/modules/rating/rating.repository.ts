@@ -1,9 +1,12 @@
-import { Injectable } from '@nestjs/common';
-import type { Prisma, Rating, RatingDirection } from '@prisma/client';
+import { Injectable } from "@nestjs/common";
+import type { Prisma, Rating, RatingDirection } from "@prisma/client";
 
-import { RATING_RECOMMEND_MIN_COUNT, RATING_RECOMMEND_THRESHOLD } from '@shared';
+import {
+  RATING_RECOMMEND_MIN_COUNT,
+  RATING_RECOMMEND_THRESHOLD,
+} from "@shared";
 
-import { PrismaService } from '../../infra/prisma/prisma.service';
+import { PrismaService } from "../../infra/prisma/prisma.service";
 
 // =============================================================================
 // RatingRepository — data access for booking ratings + cached aggregates.
@@ -70,9 +73,12 @@ export class RatingRepository {
         },
       });
 
-      if (data.direction === 'PRODUCER_RATES_TALENT') {
+      if (data.direction === "PRODUCER_RATES_TALENT") {
         const agg = await tx.rating.aggregate({
-          where: { talentId: data.talentId, direction: 'PRODUCER_RATES_TALENT' },
+          where: {
+            talentId: data.talentId,
+            direction: "PRODUCER_RATES_TALENT",
+          },
           _avg: { score: true },
           _count: true,
         });
@@ -82,7 +88,7 @@ export class RatingRepository {
         const recommendCount = await tx.rating.count({
           where: {
             talentId: data.talentId,
-            direction: 'PRODUCER_RATES_TALENT',
+            direction: "PRODUCER_RATES_TALENT",
             score: { gte: RATING_RECOMMEND_THRESHOLD },
           },
         });
@@ -102,7 +108,7 @@ export class RatingRepository {
         const agg = await tx.rating.aggregate({
           where: {
             producerId: data.producerId,
-            direction: 'TALENT_RATES_PRODUCER',
+            direction: "TALENT_RATES_PRODUCER",
           },
           _avg: { score: true },
           _count: true,

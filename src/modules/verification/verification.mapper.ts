@@ -1,18 +1,22 @@
-import type { Prisma, Verification } from '@prisma/client';
+import type { Prisma, Verification } from "@prisma/client";
 import type {
   AdminVerificationView,
   UserRole,
   VerificationKind,
   VerificationStatus,
   VerificationView,
-} from '@shared';
+} from "@shared";
 
 export type VerificationWithApplicant = Prisma.VerificationGetPayload<{
-  include: { user: { select: { id: true; role: true; fullName: true; phone: true } } };
+  include: {
+    user: { select: { id: true; role: true; fullName: true; phone: true } };
+  };
 }>;
 
 /** Admin queue row: the owner view plus who filed it. Still no document key. */
-export function toAdminVerificationView(v: VerificationWithApplicant): AdminVerificationView {
+export function toAdminVerificationView(
+  v: VerificationWithApplicant,
+): AdminVerificationView {
   return {
     ...toVerificationView(v),
     applicant: {

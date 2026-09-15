@@ -1,14 +1,19 @@
-import { z } from 'zod';
+import { z } from "zod";
 
-import { MEDIA_ALLOWED_IMAGE_TYPES, MEDIA_MAX_IMAGE_BYTES } from './media';
+import { MEDIA_ALLOWED_IMAGE_TYPES, MEDIA_MAX_IMAGE_BYTES } from "./media";
 
-export const ProducerCompanyTypeValues = ['studio', 'agency', 'freelance', 'brand'] as const;
+export const ProducerCompanyTypeValues = [
+  "studio",
+  "agency",
+  "freelance",
+  "brand",
+] as const;
 export type ProducerCompanyType = (typeof ProducerCompanyTypeValues)[number];
 export const ProducerCompanyTypes = {
-  STUDIO: 'studio',
-  AGENCY: 'agency',
-  FREELANCE: 'freelance',
-  BRAND: 'brand',
+  STUDIO: "studio",
+  AGENCY: "agency",
+  FREELANCE: "freelance",
+  BRAND: "brand",
 } as const satisfies Record<string, ProducerCompanyType>;
 
 /**
@@ -17,13 +22,15 @@ export const ProducerCompanyTypes = {
  * hands the KEY back, and the server is the only thing that turns a key
  * into a stored URL.
  */
-export const PRODUCER_LOGO_KEY_SEGMENT = 'logo';
+export const PRODUCER_LOGO_KEY_SEGMENT = "logo";
 
 export const CreateProducerLogoUrlInput = z.object({
   contentType: z.enum(MEDIA_ALLOWED_IMAGE_TYPES),
   sizeBytes: z.number().int().positive().max(MEDIA_MAX_IMAGE_BYTES),
 });
-export type CreateProducerLogoUrlInput = z.infer<typeof CreateProducerLogoUrlInput>;
+export type CreateProducerLogoUrlInput = z.infer<
+  typeof CreateProducerLogoUrlInput
+>;
 
 /** No publicUrl, and must never gain one — see ProjectCoverUrlView. */
 export const ProducerLogoUrlView = z.object({
@@ -46,7 +53,7 @@ const FoundedYear = z
   .int()
   .min(PRODUCER_FOUNDED_YEAR_MIN)
   .refine((year) => year <= new Date().getUTCFullYear(), {
-    message: 'foundedYear cannot be in the future',
+    message: "foundedYear cannot be in the future",
   });
 
 export const CreateProducerProfileInput = z.object({
@@ -57,15 +64,20 @@ export const CreateProducerProfileInput = z.object({
   website: z.string().url().optional(),
   foundedYear: FoundedYear.optional(),
 });
-export type CreateProducerProfileInput = z.infer<typeof CreateProducerProfileInput>;
+export type CreateProducerProfileInput = z.infer<
+  typeof CreateProducerProfileInput
+>;
 
-export const UpdateProducerProfileInput = CreateProducerProfileInput.partial().extend({
-  // Null clears each of these. `logoKey` is the key from the logo presign.
-  website: z.string().url().nullable().optional(),
-  foundedYear: FoundedYear.nullable().optional(),
-  logoKey: z.string().trim().min(1).max(300).nullable().optional(),
-});
-export type UpdateProducerProfileInput = z.infer<typeof UpdateProducerProfileInput>;
+export const UpdateProducerProfileInput =
+  CreateProducerProfileInput.partial().extend({
+    // Null clears each of these. `logoKey` is the key from the logo presign.
+    website: z.string().url().nullable().optional(),
+    foundedYear: FoundedYear.nullable().optional(),
+    logoKey: z.string().trim().min(1).max(300).nullable().optional(),
+  });
+export type UpdateProducerProfileInput = z.infer<
+  typeof UpdateProducerProfileInput
+>;
 
 export const ProducerPublicView = z.object({
   id: z.string(),
@@ -152,7 +164,7 @@ export type ProducerLifetimeStats = z.infer<typeof ProducerLifetimeStats>;
 // =============================================================================
 export const ProducerPlanView = z.object({
   /** Stable id the client maps to its own copy. */
-  id: z.literal('PRO'),
+  id: z.literal("PRO"),
   priceEgpPerMonth: z.number().int().positive().nullable(),
   /** Feature keys — the client owns the wording, in both languages. */
   featureKeys: z.array(z.string()),
@@ -164,8 +176,8 @@ export type ProducerPlanView = z.infer<typeof ProducerPlanView>;
  * on what the plan claims to include.
  */
 export const PRODUCER_PLAN_FEATURE_KEYS = [
-  'unlimitedProjects',
-  'prioritySupport',
-  'advancedSearch',
-  'teamSeats',
+  "unlimitedProjects",
+  "prioritySupport",
+  "advancedSearch",
+  "teamSeats",
 ] as const;

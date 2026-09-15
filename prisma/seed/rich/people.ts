@@ -8,9 +8,9 @@
  * is "Talent 1 / Cairo / 1995-01-01" hide every layout and null-handling bug
  * the console has.
  */
-import type { PrismaClient } from '@prisma/client';
+import type { PrismaClient } from "@prisma/client";
 
-import { MediaFactory, initialsOf, type GeneratedMedia } from './media';
+import { MediaFactory, initialsOf, type GeneratedMedia } from "./media";
 import {
   ALLERGY_NOTES,
   BIO_TEMPLATES,
@@ -25,8 +25,8 @@ import {
   SKILLS,
   STAGE_NAME_SUFFIXES,
   type PersonName,
-} from './pools';
-import { Rng } from './rng';
+} from "./pools";
+import { Rng } from "./rng";
 
 export const RICH_TALENT_COUNT = 50;
 export const RICH_PRODUCER_COUNT = 10;
@@ -37,28 +37,63 @@ const DELETED_TALENT_INDEXES = new Set([41]);
 /** Minors carry guardian details and a KID_TALENT account type. */
 const MINOR_TALENT_INDEXES = new Set([4, 18, 33]);
 
-const CLOTHING_SIZES = ['XS', 'S', 'M', 'L', 'XL', 'XXL'] as const;
-const HAIR_COLORS = ['BLACK', 'BROWN', 'BLONDE', 'RED', 'GREY'] as const;
-const HAIR_TEXTURES = ['STRAIGHT', 'WAVY', 'CURLY', 'COARSE'] as const;
-const HAIR_LENGTHS = ['SHORT', 'MEDIUM', 'LONG'] as const;
-const EYE_COLORS = ['BROWN', 'HAZEL', 'GREEN', 'BLUE', 'GREY'] as const;
-const EYEWEAR = ['GLASSES', 'LENSES', 'NONE'] as const;
-const BLOOD_TYPES = ['A_POS', 'A_NEG', 'B_POS', 'B_NEG', 'AB_POS', 'AB_NEG', 'O_POS', 'O_NEG'] as const;
-const MARITAL_STATUSES = ['SINGLE', 'MARRIED', 'DIVORCED'] as const;
-const EDUCATION_LEVELS = ['STUDENT', 'DIPLOMA', 'BACHELORS', 'POSTGRADUATE'] as const;
-const SKIN_TONES = ['FAIR', 'WHEAT', 'TAN', 'BROWN', 'DEEP'] as const;
-const TRAVEL_READINESS = ['OWN_GOVERNORATE', 'ALL_EGYPT', 'INTERNATIONAL'] as const;
-const VISIBILITIES = ['PUBLIC', 'PUBLIC', 'PUBLIC', 'APPLICATIONS_ONLY', 'HIDDEN'] as const;
-const DIALECT_SETS = [
-  ['EGYPTIAN'],
-  ['EGYPTIAN', 'MSA'],
-  ['EGYPTIAN', 'MSA', 'KHALEEJI'],
-  ['EGYPTIAN', 'LEVANTINE'],
+const CLOTHING_SIZES = ["XS", "S", "M", "L", "XL", "XXL"] as const;
+const HAIR_COLORS = ["BLACK", "BROWN", "BLONDE", "RED", "GREY"] as const;
+const HAIR_TEXTURES = ["STRAIGHT", "WAVY", "CURLY", "COARSE"] as const;
+const HAIR_LENGTHS = ["SHORT", "MEDIUM", "LONG"] as const;
+const EYE_COLORS = ["BROWN", "HAZEL", "GREEN", "BLUE", "GREY"] as const;
+const EYEWEAR = ["GLASSES", "LENSES", "NONE"] as const;
+const BLOOD_TYPES = [
+  "A_POS",
+  "A_NEG",
+  "B_POS",
+  "B_NEG",
+  "AB_POS",
+  "AB_NEG",
+  "O_POS",
+  "O_NEG",
 ] as const;
-const LANGUAGE_SETS = [['ar'], ['ar', 'en'], ['ar', 'en', 'fr'], ['ar', 'en', 'de']] as const;
+const MARITAL_STATUSES = ["SINGLE", "MARRIED", "DIVORCED"] as const;
+const EDUCATION_LEVELS = [
+  "STUDENT",
+  "DIPLOMA",
+  "BACHELORS",
+  "POSTGRADUATE",
+] as const;
+const SKIN_TONES = ["FAIR", "WHEAT", "TAN", "BROWN", "DEEP"] as const;
+const TRAVEL_READINESS = [
+  "OWN_GOVERNORATE",
+  "ALL_EGYPT",
+  "INTERNATIONAL",
+] as const;
+const VISIBILITIES = [
+  "PUBLIC",
+  "PUBLIC",
+  "PUBLIC",
+  "APPLICATIONS_ONLY",
+  "HIDDEN",
+] as const;
+const DIALECT_SETS = [
+  ["EGYPTIAN"],
+  ["EGYPTIAN", "MSA"],
+  ["EGYPTIAN", "MSA", "KHALEEJI"],
+  ["EGYPTIAN", "LEVANTINE"],
+] as const;
+const LANGUAGE_SETS = [
+  ["ar"],
+  ["ar", "en"],
+  ["ar", "en", "fr"],
+  ["ar", "en", "de"],
+] as const;
 
 /** Comp-card slots a well-filled gallery has, in the order the app shows them. */
-const PHOTO_SLOTS = ['HEADSHOT', 'FULL_BODY', 'PROFILE', 'THREE_QUARTER', 'DIGITALS'] as const;
+const PHOTO_SLOTS = [
+  "HEADSHOT",
+  "FULL_BODY",
+  "PROFILE",
+  "THREE_QUARTER",
+  "DIGITALS",
+] as const;
 
 export interface SeededTalent {
   readonly userId: string;
@@ -86,7 +121,7 @@ export interface SeededProducer {
  * E2E accounts on `+20100000000x`.
  */
 export function richDevPhone(index: number): string {
-  return '+2010' + (10_000_000 + index).toString().padStart(8, '0');
+  return "+2010" + (10_000_000 + index).toString().padStart(8, "0");
 }
 
 /**
@@ -96,32 +131,32 @@ export function richDevPhone(index: number): string {
  * also make dev URLs readable (`/users/seed-u-tal-07`).
  */
 export function seedId(prefix: string, ...parts: number[]): string {
-  return `seed-${prefix}-${parts.map((n) => String(n).padStart(2, '0')).join('-')}`;
+  return `seed-${prefix}-${parts.map((n) => String(n).padStart(2, "0")).join("-")}`;
 }
 
 function latinSlug(name: string, index: number): string {
   const base = name
     .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  return `${base || 'talent'}-${index + 1}`;
+    .normalize("NFKD")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return `${base || "talent"}-${index + 1}`;
 }
 
 function emailFor(name: PersonName, index: number): string {
   const local = name.en
     .toLowerCase()
-    .replace(/[^a-z]+/g, '.')
-    .replace(/^\.+|\.+$/g, '');
+    .replace(/[^a-z]+/g, ".")
+    .replace(/^\.+|\.+$/g, "");
   return `${local}.${index + 1}@onset.test`;
 }
 
 function bioFor(rng: Rng, city: string, feminine: boolean): string {
   return rng
     .pick(BIO_TEMPLATES)
-    .replace(/\{f\}/g, feminine ? 'ة' : '')
-    .replace('{city}', city)
-    .replace('{n}', String(rng.int(3, 40)));
+    .replace(/\{f\}/g, feminine ? "ة" : "")
+    .replace("{city}", city)
+    .replace("{n}", String(rng.int(3, 40)));
 }
 
 /** Deterministic dob for a target age at `now`. */
@@ -162,29 +197,31 @@ export async function seedRichTalents(
 
     const user = await prisma.user.create({
       data: {
-        id: seedId('u-tal', i),
+        id: seedId("u-tal", i),
         phone: richDevPhone(RICH_PRODUCER_COUNT + i),
         email: emailFor(name, i),
         fullName: name.en,
-        role: 'TALENT',
-        locale: feminine || i % 3 !== 0 ? 'ar' : 'en',
-        accountType: isMinor ? 'KID_TALENT' : 'ADULT_TALENT',
+        role: "TALENT",
+        locale: feminine || i % 3 !== 0 ? "ar" : "en",
+        accountType: isMinor ? "KID_TALENT" : "ADULT_TALENT",
         roleConfirmedAt: createdAt,
         createdAt,
         deletedAt: isDeleted ? rng.pastDate(now, 1, 15) : null,
         suspendedAt: isSuspended ? rng.pastDate(now, 1, 30) : null,
         suspensionReason: isSuspended
-          ? 'طلب رسوم من متقدمين خارج المنصة بعد بلاغين مؤكدين.'
+          ? "طلب رسوم من متقدمين خارج المنصة بعد بلاغين مؤكدين."
           : null,
         talentProfile: {
           create: {
-            id: seedId('tp', i),
+            id: seedId("tp", i),
             displayName: name.ar,
-            stageName: rng.bool(0.4) ? `${name.ar.split(' ')[0]} ${rng.pick(STAGE_NAME_SUFFIXES)}` : null,
+            stageName: rng.bool(0.4)
+              ? `${name.ar.split(" ")[0]} ${rng.pick(STAGE_NAME_SUFFIXES)}`
+              : null,
             slug: latinSlug(name.en, i),
             bio: bioFor(rng, place.city, feminine),
             categories: categories as never,
-            gender: feminine ? 'FEMALE' : 'MALE',
+            gender: feminine ? "FEMALE" : "MALE",
             dob: dobForAge(rng, now, age),
             city: place.city,
             governorate: place.governorate,
@@ -197,7 +234,9 @@ export async function seedRichTalents(
             hairLength: rng.pick(HAIR_LENGTHS),
             eyeColor: rng.pick(EYE_COLORS),
             hasTattoo: rng.bool(0.25),
-            tattooLocation: rng.bool(0.25) ? 'وشم صغير على الرسغ الأيسر' : 'لا يوجد',
+            tattooLocation: rng.bool(0.25)
+              ? "وشم صغير على الرسغ الأيسر"
+              : "لا يوجد",
             eyewear: rng.pick(EYEWEAR),
             hasBraces: rng.bool(0.12),
             isUnionMember: rng.bool(0.35),
@@ -206,37 +245,63 @@ export async function seedRichTalents(
             fears: rng.sample(FEARS, rng.int(0, 2)),
             lookChanges: rng.sample(LOOK_CHANGES, rng.int(1, 3)),
             bloodType: rng.pick(BLOOD_TYPES),
-            maritalStatus: isMinor ? 'SINGLE' : rng.pick(MARITAL_STATUSES),
-            educationLevel: isMinor ? 'STUDENT' : rng.pick(EDUCATION_LEVELS),
+            maritalStatus: isMinor ? "SINGLE" : rng.pick(MARITAL_STATUSES),
+            educationLevel: isMinor ? "STUDENT" : rng.pick(EDUCATION_LEVELS),
             allergies: rng.pick(ALLERGY_NOTES),
-            scars: rng.pick(['ندبة صغيرة أعلى الحاجب الأيسر', 'لا يوجد', 'وحمة على الذراع الأيمن']),
+            scars: rng.pick([
+              "ندبة صغيرة أعلى الحاجب الأيسر",
+              "لا يوجد",
+              "وحمة على الذراع الأيمن",
+            ]),
             skinTone: rng.pick(SKIN_TONES),
             languages: [...rng.pick(LANGUAGE_SETS)],
             dialects: [...rng.pick(DIALECT_SETS)] as never,
             skills,
             skillsDetailed: skills.map((skill) => ({
               skill,
-              level: rng.pick(['beginner', 'intermediate', 'advanced', 'professional']),
+              level: rng.pick([
+                "beginner",
+                "intermediate",
+                "advanced",
+                "professional",
+              ]),
             })),
             socialLinks: [
-              { platform: 'INSTAGRAM', url: `https://instagram.com/${latinSlug(name.en, i)}` },
-              { platform: 'YOUTUBE', url: `https://youtube.com/@${latinSlug(name.en, i)}` },
-              ...(rng.bool(0.3) ? [{ platform: 'IMDB', url: 'https://www.imdb.com/name/nm0000001/' }] : []),
+              {
+                platform: "INSTAGRAM",
+                url: `https://instagram.com/${latinSlug(name.en, i)}`,
+              },
+              {
+                platform: "YOUTUBE",
+                url: `https://youtube.com/@${latinSlug(name.en, i)}`,
+              },
+              ...(rng.bool(0.3)
+                ? [
+                    {
+                      platform: "IMDB",
+                      url: "https://www.imdb.com/name/nm0000001/",
+                    },
+                  ]
+                : []),
             ],
             openToTravel: rng.bool(0.65),
             visibility: rng.pick(VISIBILITIES),
             hideAge: rng.bool(0.2),
-            locationPrecision: rng.bool(0.7) ? 'CITY' : 'GOVERNORATE',
+            locationPrecision: rng.bool(0.7) ? "CITY" : "GOVERNORATE",
             blockedProducers: [],
             completeness: rng.int(55, 100),
             lastActiveAt: rng.pastDate(now, 0, 21),
             isMinor,
             guardianName: isMinor ? `ولي أمر ${name.ar}` : null,
-            guardianPhone: isMinor ? '+2010' + rng.int(20_000_000, 29_999_999) : null,
-            guardianConsentUrl: isMinor
-              ? 'http://localhost:3000/v1/media/dev/private%2Fguardian%2Fconsent-sample.pdf'
+            guardianPhone: isMinor
+              ? "+2010" + rng.int(20_000_000, 29_999_999)
               : null,
-            guardianConsentStatus: isMinor ? rng.pick(['PENDING', 'APPROVED'] as const) : null,
+            guardianConsentUrl: isMinor
+              ? "http://localhost:3000/v1/media/dev/private%2Fguardian%2Fconsent-sample.pdf"
+              : null,
+            guardianConsentStatus: isMinor
+              ? rng.pick(["PENDING", "APPROVED"] as const)
+              : null,
             idVerifiedAt: idVerified ? rng.pastDate(now, 5, 400) : null,
             ratingAvg: null,
             ratingCount: 0,
@@ -259,7 +324,14 @@ export async function seedRichTalents(
       isDeleted,
     });
 
-    await seedTalentSideTables(prisma, rng, now, profile.id, user.id, createdAt);
+    await seedTalentSideTables(
+      prisma,
+      rng,
+      now,
+      profile.id,
+      user.id,
+      createdAt,
+    );
 
     seeded.push({
       userId: user.id,
@@ -302,7 +374,7 @@ export async function seedGalleriesForPhones(
       talentProfileId: profile.id,
       displayName: profile.displayName,
       latinName: user.fullName ?? profile.displayName,
-      subtitle: `${profile.categories[0] ?? 'ACTOR'} · ${profile.city}`,
+      subtitle: `${profile.categories[0] ?? "ACTOR"} · ${profile.city}`,
       paletteIndex: i + 6,
       createdAt: rng.pastDate(now, 30, 200),
       isDeleted: false,
@@ -340,28 +412,28 @@ async function seedTalentMedia(
     const slot = PHOTO_SLOTS[s]!;
     const full = media.photo({
       ownerId: ctx.talentProfileId,
-      segment: 'image',
+      segment: "image",
       name: `${slot.toLowerCase()}`,
       glyph: initials,
       title: ctx.displayName,
-      subtitle: `${slot.replace('_', ' ')} · ${ctx.subtitle}`,
+      subtitle: `${slot.replace("_", " ")} · ${ctx.subtitle}`,
       paletteIndex: ctx.paletteIndex,
     });
     const thumb = media.photo(
       {
         ownerId: ctx.talentProfileId,
-        segment: 'thumb',
+        segment: "thumb",
         name: `${slot.toLowerCase()}`,
         glyph: initials,
         title: ctx.displayName,
-        subtitle: slot.replace('_', ' '),
+        subtitle: slot.replace("_", " "),
         paletteIndex: ctx.paletteIndex,
       },
       true,
     );
     const asset = await createAsset(prisma, {
       talentId: ctx.talentProfileId,
-      kind: 'IMAGE',
+      kind: "IMAGE",
       full,
       thumbUrl: thumb.url,
       isPrimary: s === 0,
@@ -378,9 +450,9 @@ async function seedTalentMedia(
   if (!ctx.isDeleted && rng.bool(0.45)) {
     const video = media.video({
       ownerId: ctx.talentProfileId,
-      segment: 'video',
-      name: 'showreel',
-      glyph: '▶',
+      segment: "video",
+      name: "showreel",
+      glyph: "▶",
       title: ctx.displayName,
       subtitle: `شوريل · ${ctx.subtitle}`,
       paletteIndex: ctx.paletteIndex,
@@ -388,11 +460,11 @@ async function seedTalentMedia(
     const poster = media.photo(
       {
         ownerId: ctx.talentProfileId,
-        segment: 'thumb',
-        name: 'showreel',
-        glyph: '▶',
+        segment: "thumb",
+        name: "showreel",
+        glyph: "▶",
         title: ctx.displayName,
-        subtitle: 'showreel',
+        subtitle: "showreel",
         paletteIndex: ctx.paletteIndex,
       },
       true,
@@ -400,7 +472,7 @@ async function seedTalentMedia(
     ids.push(
       await createAsset(prisma, {
         talentId: ctx.talentProfileId,
-        kind: 'VIDEO',
+        kind: "VIDEO",
         full: video,
         thumbUrl: poster.url,
         isPrimary: false,
@@ -415,13 +487,13 @@ async function seedTalentMedia(
   }
 
   if (!ctx.isDeleted && rng.bool(0.3)) {
-    const dialect = rng.pick(['EGYPTIAN', 'MSA', 'KHALEEJI'] as const);
+    const dialect = rng.pick(["EGYPTIAN", "MSA", "KHALEEJI"] as const);
     const voice = media.audio(
       {
         ownerId: ctx.talentProfileId,
-        segment: 'audio',
+        segment: "audio",
         name: `voice-${dialect.toLowerCase()}`,
-        glyph: '♪',
+        glyph: "♪",
         title: ctx.displayName,
         subtitle: dialect,
         paletteIndex: ctx.paletteIndex,
@@ -431,7 +503,7 @@ async function seedTalentMedia(
     ids.push(
       await createAsset(prisma, {
         talentId: ctx.talentProfileId,
-        kind: 'AUDIO',
+        kind: "AUDIO",
         full: voice,
         // AUDIO never carries a poster and always stays at position 0.
         thumbUrl: null,
@@ -453,7 +525,7 @@ async function createAsset(
   prisma: PrismaClient,
   input: {
     talentId: string;
-    kind: 'IMAGE' | 'VIDEO' | 'AUDIO';
+    kind: "IMAGE" | "VIDEO" | "AUDIO";
     full: GeneratedMedia;
     thumbUrl: string | null;
     isPrimary: boolean;
@@ -521,9 +593,15 @@ async function seedTalentSideTables(
       });
   }
 
-  for (const doc of ['TERMS', 'PRIVACY'] as const) {
+  for (const doc of ["TERMS", "PRIVACY"] as const) {
     await prisma.userConsent.create({
-      data: { userId, doc, version: '2026-01', locale: 'ar', acceptedAt: createdAt },
+      data: {
+        userId,
+        doc,
+        version: "2026-01",
+        locale: "ar",
+        acceptedAt: createdAt,
+      },
     });
   }
 
@@ -531,8 +609,8 @@ async function seedTalentSideTables(
     data: {
       userId,
       token: `ExponentPushToken[seed-${talentProfileId}]`,
-      platform: rng.pick(['IOS', 'ANDROID'] as const),
-      buildType: rng.bool(0.5) ? 'EXPO_GO' : 'STANDALONE',
+      platform: rng.pick(["IOS", "ANDROID"] as const),
+      buildType: rng.bool(0.5) ? "EXPO_GO" : "STANDALONE",
       lastSeenAt: rng.pastDate(now, 0, 14),
       revokedAt: null,
       createdAt,
@@ -555,7 +633,10 @@ export async function seedRichProducers(
   for (let i = 0; i < RICH_PRODUCER_COUNT; i++) {
     const company = COMPANY_NAMES[i % COMPANY_NAMES.length]!;
     const place = PLACES[(i * 3) % PLACES.length]!;
-    const owner = i % 2 === 0 ? MALE_NAMES[i % MALE_NAMES.length]! : FEMALE_NAMES[i % FEMALE_NAMES.length]!;
+    const owner =
+      i % 2 === 0
+        ? MALE_NAMES[i % MALE_NAMES.length]!
+        : FEMALE_NAMES[i % FEMALE_NAMES.length]!;
     const createdAt = rng.pastDate(now, 60, 1200);
     // Most production houses on the platform are verified; a couple are not,
     // which is what makes the project-review "unverified producer" flag visible.
@@ -564,18 +645,18 @@ export async function seedRichProducers(
 
     const user = await prisma.user.create({
       data: {
-        id: seedId('u-prod', i),
+        id: seedId("u-prod", i),
         phone: richDevPhone(i),
         email: `${company.type}.${i + 1}@onset.test`,
         fullName: owner.en,
-        role: 'PRODUCER',
-        locale: 'ar',
+        role: "PRODUCER",
+        locale: "ar",
         accountType: null,
         roleConfirmedAt: createdAt,
         createdAt,
         producerProfile: {
           create: {
-            id: seedId('pp', i),
+            id: seedId("pp", i),
             companyName: company.ar,
             companyType: company.type,
             city: place.city,
@@ -585,8 +666,13 @@ export async function seedRichProducers(
             foundedYear: rng.int(1998, 2025),
             verified,
             canSearchTalent: verified,
-            firstProjectApprovedAt: verified ? rng.pastDate(now, 30, 800) : null,
-            ratingAvg: ratingCount > 0 ? Number((rng.int(35, 50) / 10).toFixed(1)) : null,
+            firstProjectApprovedAt: verified
+              ? rng.pastDate(now, 30, 800)
+              : null,
+            ratingAvg:
+              ratingCount > 0
+                ? Number((rng.int(35, 50) / 10).toFixed(1))
+                : null,
             ratingCount,
             paidOnTimeCount: verified ? rng.int(0, ratingCount) : 0,
             paidAttestationCount: verified ? ratingCount : 0,
@@ -603,8 +689,8 @@ export async function seedRichProducers(
     const logo = media.photo(
       {
         ownerId: profile.id,
-        segment: 'logo',
-        name: 'logo',
+        segment: "logo",
+        name: "logo",
         glyph: initialsOf(company.ar),
         title: company.ar,
         subtitle: `${company.type} · ${place.city}`,
@@ -617,17 +703,23 @@ export async function seedRichProducers(
       data: { logoUrl: logo.url },
     });
 
-    for (const doc of ['TERMS', 'PRIVACY'] as const) {
+    for (const doc of ["TERMS", "PRIVACY"] as const) {
       await prisma.userConsent.create({
-        data: { userId: user.id, doc, version: '2026-01', locale: 'ar', acceptedAt: createdAt },
+        data: {
+          userId: user.id,
+          doc,
+          version: "2026-01",
+          locale: "ar",
+          acceptedAt: createdAt,
+        },
       });
     }
     await prisma.deviceToken.create({
       data: {
         userId: user.id,
         token: `ExponentPushToken[seed-prod-${profile.id}]`,
-        platform: 'ANDROID',
-        buildType: 'STANDALONE',
+        platform: "ANDROID",
+        buildType: "STANDALONE",
         lastSeenAt: rng.pastDate(now, 0, 10),
         revokedAt: null,
         createdAt,

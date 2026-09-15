@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from "zod";
 
 // =============================================================================
 // Identity-name field schema (ON-SET Phase 3 review finding).
@@ -15,6 +15,6 @@ import { z } from 'zod';
 export function SafeNameField(min: number, max: number) {
   return z
     .string()
-    .transform((value) => value.replace(/[\p{Cc}\p{Cf}]/gu, ''))
+    .transform((value) => value.replace(/[\p{Cc}\p{Cf}]/gu, ""))
     .pipe(z.string().trim().min(min).max(max));
 }

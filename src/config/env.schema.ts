@@ -1,16 +1,20 @@
-import { z } from 'zod';
+import { z } from "zod";
 
-const PLACEHOLDER_RE = /(replace[_-]?me|placeholder|changeme|change[_-]?this|your[_-]?secret[_-]?here)/i;
+const PLACEHOLDER_RE =
+  /(replace[_-]?me|placeholder|changeme|change[_-]?this|your[_-]?secret[_-]?here)/i;
 
 const Secret = z
   .string()
-  .min(32, 'must be at least 32 characters')
+  .min(32, "must be at least 32 characters")
   .refine((v) => !PLACEHOLDER_RE.test(v), {
-    message: 'must not contain a placeholder value (replace_me, changeme, placeholder, …)',
+    message:
+      "must not contain a placeholder value (replace_me, changeme, placeholder, …)",
   });
 
 export const EnvSchema = z.object({
-  NODE_ENV: z.enum(['development', 'test', 'staging', 'production']).default('development'),
+  NODE_ENV: z
+    .enum(["development", "test", "staging", "production"])
+    .default("development"),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
 
   DATABASE_URL: z.string().url(),
@@ -19,18 +23,18 @@ export const EnvSchema = z.object({
 
   JWT_ACCESS_SECRET: Secret,
   JWT_REFRESH_SECRET: Secret,
-  JWT_ACCESS_TTL: z.string().default('15m'),
-  JWT_REFRESH_TTL: z.string().default('30d'),
+  JWT_ACCESS_TTL: z.string().default("15m"),
+  JWT_REFRESH_TTL: z.string().default("30d"),
   // Admin sessions are deliberately short: the back-office can approve
   // identity documents, so a forgotten browser tab must die within a shift.
-  JWT_ADMIN_ACCESS_TTL: z.string().default('10m'),
-  JWT_ADMIN_REFRESH_TTL: z.string().default('12h'),
+  JWT_ADMIN_ACCESS_TTL: z.string().default("10m"),
+  JWT_ADMIN_REFRESH_TTL: z.string().default("12h"),
   // Shown to suspended users as the appeal route.
-  SUPPORT_CONTACT_EMAIL: z.string().email().default('support@onset.app'),
+  SUPPORT_CONTACT_EMAIL: z.string().email().default("support@onset.app"),
 
   OTP_HMAC_SECRET: Secret,
 
-  SMS_PROVIDER: z.enum(['twilio', 'unifonic', 'stub']).default('stub'),
+  SMS_PROVIDER: z.enum(["twilio", "unifonic", "stub"]).default("stub"),
   SMS_API_KEY: z.string().optional(),
   SMS_FROM: z.string().optional(),
 
@@ -40,14 +44,23 @@ export const EnvSchema = z.object({
   R2_BUCKET: z.string().min(1),
   R2_PUBLIC_BASE_URL: z.string().url(),
 
-  SENTRY_DSN: z
-    .preprocess((v) => (v === '' ? undefined : v), z.string().url().optional()),
-  LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal']).default('info'),
+  SENTRY_DSN: z.preprocess(
+    (v) => (v === "" ? undefined : v),
+    z.string().url().optional(),
+  ),
+  LOG_LEVEL: z
+    .enum(["trace", "debug", "info", "warn", "error", "fatal"])
+    .default("info"),
 
   OTP_TTL_SECONDS: z.coerce.number().int().positive().default(300),
   OTP_MAX_PER_HOUR: z.coerce.number().int().positive().default(5),
-  OTP_DEV_FIXED_CODE: z
-    .preprocess((v) => (v === '' ? undefined : v), z.string().regex(/^\d{6}$/).optional()),
+  OTP_DEV_FIXED_CODE: z.preprocess(
+    (v) => (v === "" ? undefined : v),
+    z
+      .string()
+      .regex(/^\d{6}$/)
+      .optional(),
+  ),
 
   RATE_LIMIT_SEARCH_PER_HOUR: z.coerce.number().int().positive().default(120),
   // ON-SET Phase 9 — the producer plan preview's monthly price. UNSET by
@@ -58,10 +71,10 @@ export const EnvSchema = z.object({
 
   CORS_ALLOWED_ORIGINS: z
     .string()
-    .default('')
+    .default("")
     .transform((raw) =>
       raw
-        .split(',')
+        .split(",")
         .map((o) => o.trim())
         .filter(Boolean),
     ),
@@ -70,9 +83,9 @@ export const EnvSchema = z.object({
 export type Env = z.infer<typeof EnvSchema>;
 
 export interface AppConfig {
-  readonly env: Env['NODE_ENV'];
+  readonly env: Env["NODE_ENV"];
   readonly port: number;
-  readonly logLevel: Env['LOG_LEVEL'];
+  readonly logLevel: Env["LOG_LEVEL"];
   readonly corsOrigins: readonly string[];
   readonly sentryDsn: string | undefined;
   readonly db: {
@@ -90,7 +103,7 @@ export interface AppConfig {
     readonly adminRefreshTtl: string;
   };
   readonly sms: {
-    readonly provider: Env['SMS_PROVIDER'];
+    readonly provider: Env["SMS_PROVIDER"];
     readonly apiKey: string | undefined;
     readonly from: string | undefined;
   };
@@ -153,7 +166,8 @@ export function buildAppConfig(env: Env): AppConfig {
       ttlSeconds: env.OTP_TTL_SECONDS,
       maxPerHour: env.OTP_MAX_PER_HOUR,
       hmacSecret: env.OTP_HMAC_SECRET,
-      devFixedCode: env.NODE_ENV === 'production' ? undefined : env.OTP_DEV_FIXED_CODE,
+      devFixedCode:
+        env.NODE_ENV === "production" ? undefined : env.OTP_DEV_FIXED_CODE,
     },
     plans: {
       producerProMonthlyEgp: env.PRODUCER_PLAN_PRICE_EGP ?? null,
@@ -171,8 +185,8 @@ export function parseEnv(raw: NodeJS.ProcessEnv): AppConfig {
   const parsed = EnvSchema.safeParse(raw);
   if (!parsed.success) {
     const details = parsed.error.issues
-      .map((i) => `  - ${i.path.join('.') || '(root)'}: ${i.message}`)
-      .join('\n');
+      .map((i) => `  - ${i.path.join(".") || "(root)"}: ${i.message}`)
+      .join("\n");
     throw new Error(`Invalid environment configuration:\n${details}`);
   }
   return buildAppConfig(parsed.data);

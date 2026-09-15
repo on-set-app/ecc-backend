@@ -1,13 +1,13 @@
-import { Module } from '@nestjs/common';
+import { Module } from "@nestjs/common";
 
-import { PrismaModule } from '../../infra/prisma/prisma.module';
-import { RedisModule } from '../../infra/redis/redis.module';
-import { AuthModule } from '../auth/auth.module';
+import { PrismaModule } from "../../infra/prisma/prisma.module";
+import { RedisModule } from "../../infra/redis/redis.module";
+import { AuthModule } from "../auth/auth.module";
 
-import { AdminAuthController } from './auth/admin-auth.controller';
-import { AdminAuthService } from './auth/admin-auth.service';
-import { AdminUsersController } from './users/admin-users.controller';
-import { AdminUsersService } from './users/admin-users.service';
+import { AdminAuthController } from "./auth/admin-auth.controller";
+import { AdminAuthService } from "./auth/admin-auth.service";
+import { AdminUsersController } from "./users/admin-users.controller";
+import { AdminUsersService } from "./users/admin-users.service";
 
 /**
  * Back-office surface: everything the admin web app calls lives under

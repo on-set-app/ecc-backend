@@ -1,7 +1,7 @@
-import { createParamDecorator, type ExecutionContext } from '@nestjs/common';
-import type { Request } from 'express';
+import { createParamDecorator, type ExecutionContext } from "@nestjs/common";
+import type { Request } from "express";
 
-import type { AuditRequestContext } from '../../infra/audit/audit.service';
+import type { AuditRequestContext } from "../../infra/audit/audit.service";
 
 /**
  * Caller context for AuditService.log — who acted from where. Extracted as a
@@ -12,7 +12,7 @@ export const AuditCtx = createParamDecorator(
     const req = ctx.switchToHttp().getRequest<Request>();
     return {
       ip: req.ip,
-      userAgent: req.header('user-agent') ?? undefined,
+      userAgent: req.header("user-agent") ?? undefined,
     };
   },
 );

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable } from "@nestjs/common";
 
 import {
   platformDayStartUtc,
@@ -7,18 +7,18 @@ import {
   type HubNextDeadline,
   type HubNextShoot,
   type HubView,
-} from '@shared';
+} from "@shared";
 
-import { NotFoundError } from '../../common/errors/app-error';
-import { ConflictService } from '../availability/conflict.service';
-import { TalentRepository } from '../talent/talent.repository';
+import { NotFoundError } from "../../common/errors/app-error";
+import { ConflictService } from "../availability/conflict.service";
+import { TalentRepository } from "../talent/talent.repository";
 
 import {
   HubRepository,
   type HubDeadlineRow,
   type HubInvitationRow,
   type HubShootRow,
-} from './hub.repository';
+} from "./hub.repository";
 
 // =============================================================================
 // HubService — ON-SET Phase 8.
@@ -44,7 +44,7 @@ export class HubService {
 
   async load(userId: string, now: Date = new Date()): Promise<HubView> {
     const talent = await this.talents.findByUserId(userId);
-    if (!talent) throw new NotFoundError('Talent profile not found');
+    if (!talent) throw new NotFoundError("Talent profile not found");
 
     const monthStart = platformDayStartUtc(platformMonthStart(now));
 
@@ -128,7 +128,7 @@ function toNextDeadline(row: HubDeadlineRow): HubNextDeadline | null {
 
 function toHubInvitation(
   row: HubInvitationRow,
-  conflict: HubInvitation['conflict'],
+  conflict: HubInvitation["conflict"],
 ): HubInvitation {
   return {
     id: row.id,

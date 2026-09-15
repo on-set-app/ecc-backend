@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable } from "@nestjs/common";
 
 import {
   toPlatformDay,
@@ -6,12 +6,12 @@ import {
   UNAVAILABLE_DAY_HORIZON_DAYS,
   type MutateUnavailableDaysInput,
   type UnavailableDaysResult,
-} from '@shared';
+} from "@shared";
 
-import { NotFoundError, ValidationError } from '../../common/errors/app-error';
-import { TalentRepository } from '../talent/talent.repository';
+import { NotFoundError, ValidationError } from "../../common/errors/app-error";
+import { TalentRepository } from "../talent/talent.repository";
 
-import { AvailabilityRepository } from './availability.repository';
+import { AvailabilityRepository } from "./availability.repository";
 
 // =============================================================================
 // AvailabilityService — ON-SET Phase 8.
@@ -37,7 +37,7 @@ export class AvailabilityService {
 
   private async requireTalentId(userId: string): Promise<string> {
     const talent = await this.talents.findByUserId(userId);
-    if (!talent) throw new NotFoundError('Talent profile not found');
+    if (!talent) throw new NotFoundError("Talent profile not found");
     return talent.id;
   }
 
@@ -47,7 +47,7 @@ export class AvailabilityService {
     to: string,
   ): Promise<UnavailableDaysResult> {
     if (to < from) {
-      throw new ValidationError('`to` must be on or after `from`');
+      throw new ValidationError("`to` must be on or after `from`");
     }
     const span = daysBetween(from, to);
     if (span > UNAVAILABLE_DAYS_MAX_RANGE_DAYS) {
@@ -119,7 +119,7 @@ export class AvailabilityService {
 
 /** `YYYY-MM-DD` plus N days. Calendar arithmetic; the UTC here is not a timezone. */
 function addDays(day: string, count: number): string {
-  const [y, m, d] = day.split('-').map(Number);
+  const [y, m, d] = day.split("-").map(Number);
   const shifted = new Date(Date.UTC(y, m - 1, d + count));
   return shifted.toISOString().slice(0, 10);
 }

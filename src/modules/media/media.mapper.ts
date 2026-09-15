@@ -1,6 +1,6 @@
-import type { MediaAsset } from '@prisma/client';
+import type { MediaAsset } from "@prisma/client";
 
-import type { Dialect, MediaAssetView, MediaKind, ShotType } from '@shared';
+import type { Dialect, MediaAssetView, MediaKind, ShotType } from "@shared";
 
 export function toMediaAssetView(asset: MediaAsset): MediaAssetView {
   return {

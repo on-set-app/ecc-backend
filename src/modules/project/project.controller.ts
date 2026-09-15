@@ -1,4 +1,13 @@
-import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  Patch,
+  Post,
+  Query,
+} from "@nestjs/common";
 
 import {
   AddRoleInput as AddRoleInputSchema,
@@ -20,37 +29,42 @@ import {
   type ReopenApplicationsInput,
   type RoleView,
   type UpdateProjectInput,
-} from '@shared';
+} from "@shared";
 
-import { CurrentUser, type AuthUser } from '../../common/decorators/current-user.decorator';
-import { RoleScope } from '../../common/decorators/role-scope.decorator';
-import { Roles } from '../../common/decorators/roles.decorator';
-import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
+import {
+  CurrentUser,
+  type AuthUser,
+} from "../../common/decorators/current-user.decorator";
+import { RoleScope } from "../../common/decorators/role-scope.decorator";
+import { Roles } from "../../common/decorators/roles.decorator";
+import { ZodValidationPipe } from "../../common/pipes/zod-validation.pipe";
 
-import { ProjectService } from './project.service';
+import { ProjectService } from "./project.service";
 
 // =============================================================================
 // Producer-side project endpoints. Sprint 1 surface only — submit / close /
 // admin moderation land in Sprint 3.
 // =============================================================================
-@RoleScope('PRODUCER')
-@Controller({ path: 'projects', version: '1' })
-@Roles('PRODUCER')
+@RoleScope("PRODUCER")
+@Controller({ path: "projects", version: "1" })
+@Roles("PRODUCER")
 export class ProjectController {
   constructor(private readonly projects: ProjectService) {}
 
   @Post()
   async create(
     @CurrentUser() user: AuthUser,
-    @Body(new ZodValidationPipe(CreateProjectInputSchema)) body: CreateProjectInput,
+    @Body(new ZodValidationPipe(CreateProjectInputSchema))
+    body: CreateProjectInput,
   ): Promise<ProjectView> {
     return this.projects.createForUser(user.userId, body);
   }
 
-  @Get('me')
+  @Get("me")
   async listMine(
     @CurrentUser() user: AuthUser,
-    @Query(new ZodValidationPipe(ListMyProjectsQuerySchema)) query: ListMyProjectsQuery,
+    @Query(new ZodValidationPipe(ListMyProjectsQuerySchema))
+    query: ListMyProjectsQuery,
   ): Promise<ProjectView[]> {
     return this.projects.listMine(user.userId, query);
   }
@@ -66,24 +80,24 @@ export class ProjectController {
    * Projects with no roles are simply absent — treat a missing entry as
    * all-zeroes, not as an error.
    */
-  @Get('me/stats')
+  @Get("me/stats")
   async statsForMine(@CurrentUser() user: AuthUser): Promise<ProjectStats[]> {
     return this.projects.statsForOwnProjects(user.userId);
   }
 
-  @Get(':id')
+  @Get(":id")
   async getOne(
     @CurrentUser() user: AuthUser,
-    @Param('id') id: string,
+    @Param("id") id: string,
   ): Promise<ProjectView> {
     return this.projects.getOne(user.userId, id);
   }
 
   /** The same numbers for one project. 404 when the caller does not own it. */
-  @Get(':id/stats')
+  @Get(":id/stats")
   async statsForOne(
     @CurrentUser() user: AuthUser,
-    @Param('id') id: string,
+    @Param("id") id: string,
   ): Promise<ProjectStats> {
     return this.projects.statsForProject(user.userId, id);
   }
@@ -96,22 +110,23 @@ export class ProjectController {
    * knows whether the applicants actually reached the screen. Idempotent —
    * a repeat marks nothing and the original timestamps survive.
    */
-  @Post(':id/applications/seen')
+  @Post(":id/applications/seen")
   @HttpCode(200)
   async markApplicationsSeen(
     @CurrentUser() user: AuthUser,
-    @Param('id') id: string,
+    @Param("id") id: string,
     @Body(new ZodValidationPipe(MarkApplicationsSeenInputSchema))
     body: MarkApplicationsSeenInput,
   ): Promise<MarkApplicationsSeenResult> {
     return this.projects.markApplicationsSeen(user.userId, id, body);
   }
 
-  @Patch(':id')
+  @Patch(":id")
   async update(
     @CurrentUser() user: AuthUser,
-    @Param('id') id: string,
-    @Body(new ZodValidationPipe(UpdateProjectInputSchema)) body: UpdateProjectInput,
+    @Param("id") id: string,
+    @Body(new ZodValidationPipe(UpdateProjectInputSchema))
+    body: UpdateProjectInput,
   ): Promise<ProjectView> {
     return this.projects.update(user.userId, id, body);
   }
@@ -122,10 +137,10 @@ export class ProjectController {
   // PATCH/DELETE endpoints live in RoleController so we don't need a path
   // param for the parent on every role mutation.
   // ===========================================================================
-  @Post(':projectId/roles')
+  @Post(":projectId/roles")
   async addRole(
     @CurrentUser() user: AuthUser,
-    @Param('projectId') projectId: string,
+    @Param("projectId") projectId: string,
     @Body(new ZodValidationPipe(AddRoleInputSchema)) body: AddRoleInput,
   ): Promise<RoleView> {
     return this.projects.addRole(user.userId, projectId, body);
@@ -139,10 +154,10 @@ export class ProjectController {
   // success). The path is verb-shaped because submit is an action, not a
   // resource — same convention used by /verifications/:id/approve.
   // ===========================================================================
-  @Post(':id/submit')
+  @Post(":id/submit")
   async submit(
     @CurrentUser() user: AuthUser,
-    @Param('id') id: string,
+    @Param("id") id: string,
   ): Promise<ProjectView> {
     return this.projects.submit(user.userId, id);
   }
@@ -167,11 +182,11 @@ export class ProjectController {
    * the way, carrying the blocking bookings in `params` so the client names
    * them instead of saying "something".
    */
-  @Post(':id/close')
+  @Post(":id/close")
   @HttpCode(200)
   async close(
     @CurrentUser() user: AuthUser,
-    @Param('id') id: string,
+    @Param("id") id: string,
   ): Promise<ProjectView> {
     return this.projects.close(user.userId, id);
   }
@@ -183,25 +198,25 @@ export class ProjectController {
    * `uploadUrl`, then hands `key` back through PATCH /projects/:id, and the
    * server is the only thing that ever turns a key into a stored link.
    */
-  @Post(':id/cover-url')
+  @Post(":id/cover-url")
   @HttpCode(200)
   async createCoverUrl(
     @CurrentUser() user: AuthUser,
-    @Param('id') id: string,
+    @Param("id") id: string,
     @Body(new ZodValidationPipe(CreateProjectCoverUrlInputSchema))
     body: CreateProjectCoverUrlInput,
   ): Promise<ProjectCoverUrlView> {
     return this.projects.createCoverUploadUrl(user.userId, id, body);
   }
 
-  @Post(':id/reopen-applications')
+  @Post(":id/reopen-applications")
   // 200, not the Nest default 201: nothing is created here. Matches the
   // approve/reject convention on the admin controllers — a POST-as-action
   // that mutates an existing resource and returns it.
   @HttpCode(200)
   async reopenApplications(
     @CurrentUser() user: AuthUser,
-    @Param('id') id: string,
+    @Param("id") id: string,
     @Body(new ZodValidationPipe(ReopenApplicationsInputSchema))
     body: ReopenApplicationsInput,
   ): Promise<ProjectView> {

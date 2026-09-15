@@ -1,9 +1,9 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { Cron } from '@nestjs/schedule';
+import { Injectable, Logger } from "@nestjs/common";
+import { Cron } from "@nestjs/schedule";
 
-import { SCHEDULED_NOTIFICATION_BATCH_LIMIT } from '@shared';
+import { SCHEDULED_NOTIFICATION_BATCH_LIMIT } from "@shared";
 
-import { ScheduleService } from './schedule.service';
+import { ScheduleService } from "./schedule.service";
 
 // =============================================================================
 // ScheduleCron (ON-SET Phase 8) — the three scheduled notification sweeps.
@@ -23,9 +23,9 @@ import { ScheduleService } from './schedule.service';
 // the scheduler and losing every subsequent sweep.
 // =============================================================================
 
-export const SHOOT_REMINDER_CRON = '5 * * * *';
-export const SHOOT_DAY_CRON = '10 * * * *';
-export const RATING_REMINDER_CRON = '15 * * * *';
+export const SHOOT_REMINDER_CRON = "5 * * * *";
+export const SHOOT_DAY_CRON = "10 * * * *";
+export const RATING_REMINDER_CRON = "15 * * * *";
 
 @Injectable()
 export class ScheduleCron {
@@ -33,23 +33,23 @@ export class ScheduleCron {
 
   constructor(private readonly schedule: ScheduleService) {}
 
-  @Cron(SHOOT_REMINDER_CRON, { name: 'shoot-reminder' })
+  @Cron(SHOOT_REMINDER_CRON, { name: "shoot-reminder" })
   async runShootReminders(): Promise<void> {
-    await this.run('Shoot reminder', (now, limit) =>
+    await this.run("Shoot reminder", (now, limit) =>
       this.schedule.sweepShootReminders(now, limit),
     );
   }
 
-  @Cron(SHOOT_DAY_CRON, { name: 'shoot-day' })
+  @Cron(SHOOT_DAY_CRON, { name: "shoot-day" })
   async runShootDay(): Promise<void> {
-    await this.run('Shoot-day notice', (now, limit) =>
+    await this.run("Shoot-day notice", (now, limit) =>
       this.schedule.sweepShootDay(now, limit),
     );
   }
 
-  @Cron(RATING_REMINDER_CRON, { name: 'rating-reminder' })
+  @Cron(RATING_REMINDER_CRON, { name: "rating-reminder" })
   async runRatingReminders(): Promise<void> {
-    await this.run('Rating nudge', (now, limit) =>
+    await this.run("Rating nudge", (now, limit) =>
       this.schedule.sweepRatingReminders(now, limit),
     );
   }
@@ -65,7 +65,7 @@ export class ScheduleCron {
         // Say what was dropped. A silent cap reads as "everyone was told".
         this.log.warn(
           `${label} hit its batch limit (${SCHEDULED_NOTIFICATION_BATCH_LIMIT}) — ` +
-            'more are due and will be picked up on the next tick',
+            "more are due and will be picked up on the next tick",
         );
       }
     } catch (err) {

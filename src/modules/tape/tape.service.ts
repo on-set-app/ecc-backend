@@ -1,5 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { EventEmitter2 } from '@nestjs/event-emitter';
+import { Injectable, Logger } from "@nestjs/common";
+import { EventEmitter2 } from "@nestjs/event-emitter";
 
 import type {
   CreateTapeRequestInput,
@@ -9,38 +9,38 @@ import type {
   TapeRequestEventPayload,
   TapeRequestListResult,
   TapeRequestView,
-} from '@shared';
+} from "@shared";
 import {
   Events,
   MEDIA_THUMB_KEY_SEGMENT,
   TAPE_KEY_SEGMENT,
   TAPE_RETENTION_DAYS,
   TAPE_STREAM_TTL_SECONDS,
-} from '@shared';
+} from "@shared";
 
-import { ForbiddenError, NotFoundError } from '../../common/errors/app-error';
+import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
 import {
   MediaUploadMismatchError,
   TapeRequestExistsError,
   TapeRequestInvalidTransitionError,
   TapeRequestNotAllowedError,
-} from '../../common/errors/domain-errors';
-import { decodeCursor, encodeCursor } from '../../common/pagination/cursor';
-import { R2Service } from '../../infra/media/r2.service';
-import { sanitizeMessageBody } from '../messaging/anti-leakage';
-import { ProducerRepository } from '../producer/producer.repository';
-import { TalentRepository } from '../talent/talent.repository';
+} from "../../common/errors/domain-errors";
+import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
+import { R2Service } from "../../infra/media/r2.service";
+import { sanitizeMessageBody } from "../messaging/anti-leakage";
+import { ProducerRepository } from "../producer/producer.repository";
+import { TalentRepository } from "../talent/talent.repository";
 
-import { buildSlateSnapshot } from './helpers/slate';
+import { buildSlateSnapshot } from "./helpers/slate";
 import {
   NO_TAPE_STREAM,
   toTapeRequestView,
   type TapeStreamUrls,
-} from './tape.mapper';
+} from "./tape.mapper";
 import {
   TapeRequestRepository,
   type TapeRequestWithEmbeds,
-} from './tape.repository';
+} from "./tape.repository";
 
 // =============================================================================
 // TapeService — Sprint 11 self-tape (audition tape) requests.
@@ -62,8 +62,8 @@ import {
 // =============================================================================
 
 const TAPEABLE_APPLICATION_STATUSES: readonly string[] = [
-  'SUBMITTED',
-  'SHORTLISTED',
+  "SUBMITTED",
+  "SHORTLISTED",
 ];
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
@@ -71,7 +71,7 @@ const MS_PER_DAY = 24 * 60 * 60 * 1000;
 // Rows per retention run. Bounded so one sweep cannot hold a connection
 // open over an unbounded backlog; the next run picks up the remainder.
 export const TAPE_RETENTION_BATCH_LIMIT = 200;
-export const TAPE_RETENTION_CRON = '0 4 * * *';
+export const TAPE_RETENTION_CRON = "0 4 * * *";
 
 @Injectable()
 export class TapeService {
@@ -97,7 +97,7 @@ export class TapeService {
   // than inherit streaming access by forgetting a parameter.
   // ---------------------------------------------------------------------
   private async resolveStreamUrls(
-    request: Pick<TapeRequestWithEmbeds, 'videoKey' | 'thumbKey'>,
+    request: Pick<TapeRequestWithEmbeds, "videoKey" | "thumbKey">,
     canStream: boolean,
   ): Promise<TapeStreamUrls> {
     if (!canStream) return NO_TAPE_STREAM;
@@ -139,22 +139,22 @@ export class TapeService {
     input: CreateTapeRequestInput,
   ): Promise<TapeRequestView> {
     const producer = await this.producers.findByUserId(userId);
-    if (!producer) throw new ForbiddenError('Producer profile required');
+    if (!producer) throw new ForbiddenError("Producer profile required");
 
     const application = await this.repo.findApplicationForTape(applicationId);
     if (!application || application.role.project.producerId !== producer.id) {
-      throw new NotFoundError('Application not found');
+      throw new NotFoundError("Application not found");
     }
     if (!TAPEABLE_APPLICATION_STATUSES.includes(application.status)) {
       throw new TapeRequestNotAllowedError(
-        'Self-tapes can only be requested on submitted or shortlisted applications.',
+        "Self-tapes can only be requested on submitted or shortlisted applications.",
       );
     }
 
     const open = await this.repo.findRequestedByApplication(applicationId);
     if (open) {
       throw new TapeRequestExistsError(
-        'A self-tape request is already open for this application.',
+        "A self-tape request is already open for this application.",
       );
     }
 
@@ -183,7 +183,7 @@ export class TapeService {
     query: ListTapeRequestsQuery,
   ): Promise<TapeRequestListResult> {
     const talent = await this.talents.findByUserId(userId);
-    if (!talent) throw new ForbiddenError('Talent profile required');
+    if (!talent) throw new ForbiddenError("Talent profile required");
     const cursorId = decodeCursor(query.cursor)?.id;
     const rows = await this.repo.listRequestedForTalent({
       talentId: talent.id,
@@ -215,7 +215,7 @@ export class TapeService {
       application &&
       (application.talent.userId === userId ||
         application.role.project.producer.userId === userId);
-    if (!isParticipant) throw new NotFoundError('Application not found');
+    if (!isParticipant) throw new NotFoundError("Application not found");
     const rows = await this.repo.listByApplication(applicationId);
     // Participation was just proven above: this caller is either the talent
     // who taped or the producer who asked, and no one else reaches here.
@@ -235,8 +235,8 @@ export class TapeService {
 
     if (!input.tapeKey.startsWith(`talent/${talentId}/${TAPE_KEY_SEGMENT}/`)) {
       throw new MediaUploadMismatchError(
-        'Upload key mismatch',
-        'Tape key does not belong to this talent.',
+        "Upload key mismatch",
+        "Tape key does not belong to this talent.",
       );
     }
     if (
@@ -246,8 +246,8 @@ export class TapeService {
       )
     ) {
       throw new MediaUploadMismatchError(
-        'Upload key mismatch',
-        'Thumbnail key does not belong to this talent.',
+        "Upload key mismatch",
+        "Thumbnail key does not belong to this talent.",
       );
     }
 
@@ -261,7 +261,7 @@ export class TapeService {
     ]);
 
     const updated = await this.repo.update(tapeRequestId, {
-      status: 'SUBMITTED',
+      status: "SUBMITTED",
       submittedAt: now,
       // Keys, not URLs. The read path signs these per response; a stored
       // durable URL would be a permanent unauthenticated copy of someone's
@@ -302,13 +302,13 @@ export class TapeService {
    */
   async markWatched(userId: string, tapeRequestId: string): Promise<void> {
     const producer = await this.producers.findByUserId(userId);
-    if (!producer) throw new ForbiddenError('Producer profile required');
+    if (!producer) throw new ForbiddenError("Producer profile required");
     const request = await this.repo.findById(tapeRequestId);
     if (!request || request.producerId !== producer.id) {
-      throw new NotFoundError('Tape request not found');
+      throw new NotFoundError("Tape request not found");
     }
     // Idempotent, and never on an unsubmitted request.
-    if (request.status !== 'SUBMITTED' || request.watchedAt !== null) return;
+    if (request.status !== "SUBMITTED" || request.watchedAt !== null) return;
 
     await this.repo.update(tapeRequestId, { watchedAt: new Date() });
   }
@@ -326,7 +326,7 @@ export class TapeService {
       input.reason !== undefined ? sanitizeMessageBody(input.reason) : null;
 
     const updated = await this.repo.update(tapeRequestId, {
-      status: 'DECLINED',
+      status: "DECLINED",
       declinedAt: new Date(),
       declineReason: sanitized?.body ?? null,
     });
@@ -340,17 +340,20 @@ export class TapeService {
     return toTapeRequestView(updated, NO_TAPE_STREAM);
   }
 
-  async cancel(userId: string, tapeRequestId: string): Promise<TapeRequestView> {
+  async cancel(
+    userId: string,
+    tapeRequestId: string,
+  ): Promise<TapeRequestView> {
     const producer = await this.producers.findByUserId(userId);
-    if (!producer) throw new ForbiddenError('Producer profile required');
+    if (!producer) throw new ForbiddenError("Producer profile required");
     const request = await this.repo.findById(tapeRequestId);
     if (!request || request.producerId !== producer.id) {
-      throw new NotFoundError('Tape request not found');
+      throw new NotFoundError("Tape request not found");
     }
     this.expectRequested(request);
 
     const updated = await this.repo.update(tapeRequestId, {
-      status: 'CANCELLED',
+      status: "CANCELLED",
       cancelledAt: new Date(),
     });
 
@@ -384,9 +387,7 @@ export class TapeService {
     batchLimit: number,
     now: Date = new Date(),
   ): Promise<{ expired: number; deleteFailures: number }> {
-    const cutoff = new Date(
-      now.getTime() - TAPE_RETENTION_DAYS * MS_PER_DAY,
-    );
+    const cutoff = new Date(now.getTime() - TAPE_RETENTION_DAYS * MS_PER_DAY);
     const rows = await this.repo.listExpirable(cutoff, batchLimit);
 
     let expired = 0;
@@ -435,18 +436,18 @@ export class TapeService {
     tapeRequestId: string,
   ): Promise<{ request: TapeRequestWithEmbeds; talentId: string }> {
     const talent = await this.talents.findByUserId(userId);
-    if (!talent) throw new ForbiddenError('Talent profile required');
+    if (!talent) throw new ForbiddenError("Talent profile required");
     const request = await this.repo.findById(tapeRequestId);
     if (!request || request.talentId !== talent.id) {
-      throw new NotFoundError('Tape request not found');
+      throw new NotFoundError("Tape request not found");
     }
     return { request, talentId: talent.id };
   }
 
   private expectRequested(request: TapeRequestWithEmbeds): void {
-    if (request.status !== 'REQUESTED') {
+    if (request.status !== "REQUESTED") {
       throw new TapeRequestInvalidTransitionError(
-        'This self-tape request has already been answered or cancelled.',
+        "This self-tape request has already been answered or cancelled.",
       );
     }
   }

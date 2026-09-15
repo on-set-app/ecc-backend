@@ -1,6 +1,6 @@
-import type { Rating } from '@prisma/client';
+import type { Rating } from "@prisma/client";
 
-import type { RatingDirection, RatingView } from '@shared';
+import type { RatingDirection, RatingView } from "@shared";
 
 export function toRatingView(rating: Rating): RatingView {
   return {

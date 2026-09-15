@@ -1,21 +1,16 @@
-import type {
-  Application,
-  Project,
-  Role,
-  TalentProfile,
-} from '@prisma/client';
+import type { Application, Project, Role, TalentProfile } from "@prisma/client";
 
-import { ForbiddenError, NotFoundError } from '../../common/errors/app-error';
+import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
 import {
   ApplicationExistsError,
   ApplicationNotAllowedError,
-} from '../../common/errors/domain-errors';
-import type { ProducerRepository } from '../producer/producer.repository';
-import type { TalentRepository } from '../talent/talent.repository';
+} from "../../common/errors/domain-errors";
+import type { ProducerRepository } from "../producer/producer.repository";
+import type { TalentRepository } from "../talent/talent.repository";
 
-import { ApplicationService } from './application.service';
-import type { ApplicationWithEmbeds } from './application.mapper';
-import type { ApplicationRepository } from './application.repository';
+import { ApplicationService } from "./application.service";
+import type { ApplicationWithEmbeds } from "./application.mapper";
+import type { ApplicationRepository } from "./application.repository";
 
 // =============================================================================
 // ApplicationService — covers the full state machine + invariants:
@@ -41,27 +36,27 @@ function makeAppRepo() {
     // ordering tests exercise what they were written to exercise.
     producerOwnsProject: jest.fn().mockResolvedValue(true),
     // ON-SET Phase 9 — skill hits are frozen on the row at apply time.
-    findRoleSkills: jest.fn().mockResolvedValue({ requiredSkills: [], preferredSkills: [] }),
+    findRoleSkills: jest
+      .fn()
+      .mockResolvedValue({ requiredSkills: [], preferredSkills: [] }),
     recomputeSkillHitsForTalent: jest.fn().mockResolvedValue(0),
   };
 }
 
 function makeTalentRepo(profile: Partial<TalentProfile> | null = null) {
   return {
-    findByUserId: jest
-      .fn()
-      .mockResolvedValue(
-        profile === null
-          ? null
-          : {
-              id: 't1',
-              userId: 'u-talent',
-              displayName: 'Test Talent',
-              visibility: 'PUBLIC',
-              mediaAssets: [],
-              ...profile,
-            },
-      ),
+    findByUserId: jest.fn().mockResolvedValue(
+      profile === null
+        ? null
+        : {
+            id: "t1",
+            userId: "u-talent",
+            displayName: "Test Talent",
+            visibility: "PUBLIC",
+            mediaAssets: [],
+            ...profile,
+          },
+    ),
     findById: jest.fn(),
     create: jest.fn(),
     update: jest.fn(),
@@ -70,7 +65,10 @@ function makeTalentRepo(profile: Partial<TalentProfile> | null = null) {
 }
 
 function makeProducerRepo(
-  profile: { id: string; userId: string } | null = { id: 'p1', userId: 'u-prod' },
+  profile: { id: string; userId: string } | null = {
+    id: "p1",
+    userId: "u-prod",
+  },
 ) {
   return {
     findByUserId: jest.fn().mockResolvedValue(profile),
@@ -82,54 +80,54 @@ function makeProducerRepo(
 
 function makeRow(overrides: Partial<Application> = {}): Application {
   return {
-    id: 'a1',
-    roleId: 'r1',
-    talentId: 't1',
+    id: "a1",
+    roleId: "r1",
+    talentId: "t1",
     note: null,
     selectedMediaIds: [],
-    status: 'SUBMITTED',
-    createdAt: new Date('2026-05-01T00:00:00Z'),
-    updatedAt: new Date('2026-05-01T00:00:00Z'),
+    status: "SUBMITTED",
+    createdAt: new Date("2026-05-01T00:00:00Z"),
+    updatedAt: new Date("2026-05-01T00:00:00Z"),
     ...overrides,
   } as Application;
 }
 
 function makeEmbed(
   overrides: Partial<Application> = {},
-  projectStatus = 'PUBLISHED',
-  ownerId = 'p1',
+  projectStatus = "PUBLISHED",
+  ownerId = "p1",
 ): ApplicationWithEmbeds {
   const row = makeRow(overrides);
   return {
     ...row,
     role: {
       id: row.roleId,
-      projectId: 'pr1',
-      title: 'Lead role',
+      projectId: "pr1",
+      title: "Lead role",
       headcount: 1,
       gender: null,
       ageMin: null,
       ageMax: null,
-      category: 'ACTOR',
+      category: "ACTOR",
       requiredSkills: [],
       preferredSkills: [],
       ageGroup: null,
       dialects: [],
-      payStatus: 'PAID',
+      payStatus: "PAID",
       payAmountEgp: 50000,
-      description: 'Role description',
+      description: "Role description",
       closedAt: null,
       createdAt: new Date(),
       project: {
-        id: 'pr1',
+        id: "pr1",
         producerId: ownerId,
-        title: 'Project',
-        type: 'FILM',
-        description: 'desc',
+        title: "Project",
+        type: "FILM",
+        description: "desc",
         shootStart: null,
         shootEnd: null,
-        city: 'Cairo',
-        governorate: 'Cairo',
+        city: "Cairo",
+        governorate: "Cairo",
         status: projectStatus,
         moderatedAt: null,
         moderatedBy: null,
@@ -142,14 +140,14 @@ function makeEmbed(
     } as unknown as Role & { project: Project },
     talent: {
       id: row.talentId,
-      userId: 'u-talent',
-      displayName: 'Test Talent',
+      userId: "u-talent",
+      displayName: "Test Talent",
       bio: null,
-      categories: ['ACTOR'],
-      gender: 'FEMALE',
-      dob: new Date('1995-06-15'),
-      city: 'Cairo',
-      governorate: 'Cairo',
+      categories: ["ACTOR"],
+      gender: "FEMALE",
+      dob: new Date("1995-06-15"),
+      city: "Cairo",
+      governorate: "Cairo",
       heightCm: null,
       languages: [],
       dialects: [],
@@ -158,9 +156,9 @@ function makeEmbed(
       mediaAssets: [],
       completeness: 0,
       lastActiveAt: new Date(),
-      visibility: 'PUBLIC',
+      visibility: "PUBLIC",
       hideAge: false,
-      locationPrecision: 'CITY',
+      locationPrecision: "CITY",
       blockedProducers: [],
       isMinor: false,
       guardianName: null,
@@ -174,13 +172,21 @@ function makeEmbed(
   };
 }
 
-function makeService(opts: {
-  talent?: Partial<TalentProfile> | null;
-  producer?: { id: string; userId: string } | null;
-} = {}) {
+function makeService(
+  opts: {
+    talent?: Partial<TalentProfile> | null;
+    producer?: { id: string; userId: string } | null;
+  } = {},
+) {
   const repo = makeAppRepo();
-  const talents = makeTalentRepo(opts.talent === undefined ? { id: 't1', userId: 'u-talent' } : opts.talent);
-  const producers = makeProducerRepo(opts.producer === undefined ? { id: 'p1', userId: 'u-prod' } : opts.producer);
+  const talents = makeTalentRepo(
+    opts.talent === undefined ? { id: "t1", userId: "u-talent" } : opts.talent,
+  );
+  const producers = makeProducerRepo(
+    opts.producer === undefined
+      ? { id: "p1", userId: "u-prod" }
+      : opts.producer,
+  );
   // Sprint 5: ApplicationService now also emits domain events on each
   // status transition. The spec uses lightweight stand-ins because the
   // notification side-effects are covered separately in the integration
@@ -190,253 +196,260 @@ function makeService(opts: {
     repo as unknown as ApplicationRepository,
     talents as unknown as TalentRepository,
     producers as unknown as ProducerRepository,
-    events as unknown as import('@nestjs/event-emitter').EventEmitter2,
+    events as unknown as import("@nestjs/event-emitter").EventEmitter2,
   );
   return { svc, repo, talents, producers, events };
 }
 
 // =============================================================================
 
-describe('ApplicationService.apply', () => {
-  it('throws ForbiddenError when actor has no talent profile', async () => {
+describe("ApplicationService.apply", () => {
+  it("throws ForbiddenError when actor has no talent profile", async () => {
     const { svc, repo } = makeService({ talent: null });
     await expect(
-      svc.apply('u-talent', 'r1', { selectedMediaIds: [] }),
+      svc.apply("u-talent", "r1", { selectedMediaIds: [] }),
     ).rejects.toBeInstanceOf(ForbiddenError);
     expect(repo.create).not.toHaveBeenCalled();
   });
 
-  it('throws ApplicationNotAllowedError when talent profile is HIDDEN', async () => {
+  it("throws ApplicationNotAllowedError when talent profile is HIDDEN", async () => {
     const { svc, repo } = makeService({
-      talent: { id: 't1', userId: 'u-talent', visibility: 'HIDDEN' },
+      talent: { id: "t1", userId: "u-talent", visibility: "HIDDEN" },
     });
     await expect(
-      svc.apply('u-talent', 'r1', { selectedMediaIds: [] }),
+      svc.apply("u-talent", "r1", { selectedMediaIds: [] }),
     ).rejects.toBeInstanceOf(ApplicationNotAllowedError);
     expect(repo.create).not.toHaveBeenCalled();
   });
 
-  it('throws ApplicationExistsError on duplicate (roleId, talentId)', async () => {
+  it("throws ApplicationExistsError on duplicate (roleId, talentId)", async () => {
     const { svc, repo } = makeService();
     repo.findByRoleAndTalent.mockResolvedValue(makeRow());
     await expect(
-      svc.apply('u-talent', 'r1', { selectedMediaIds: [] }),
+      svc.apply("u-talent", "r1", { selectedMediaIds: [] }),
     ).rejects.toBeInstanceOf(ApplicationExistsError);
     expect(repo.create).not.toHaveBeenCalled();
   });
 
-  it('throws NotFoundError when role does not exist', async () => {
+  it("throws NotFoundError when role does not exist", async () => {
     const { svc, repo } = makeService();
     repo.findByRoleAndTalent.mockResolvedValue(null);
     repo.findRoleForApply.mockResolvedValue(null);
     await expect(
-      svc.apply('u-talent', 'r1', { selectedMediaIds: [] }),
+      svc.apply("u-talent", "r1", { selectedMediaIds: [] }),
     ).rejects.toBeInstanceOf(NotFoundError);
     expect(repo.create).not.toHaveBeenCalled();
   });
 
-  it('blocks apply when parent project is not PUBLISHED', async () => {
+  it("blocks apply when parent project is not PUBLISHED", async () => {
     const { svc, repo } = makeService();
     repo.findByRoleAndTalent.mockResolvedValue(null);
     repo.findRoleForApply.mockResolvedValue({
-      id: 'r1',
+      id: "r1",
       closedAt: null,
-      project: { status: 'DRAFT' },
+      project: { status: "DRAFT" },
     });
     await expect(
-      svc.apply('u-talent', 'r1', { selectedMediaIds: [] }),
+      svc.apply("u-talent", "r1", { selectedMediaIds: [] }),
     ).rejects.toBeInstanceOf(ApplicationNotAllowedError);
     expect(repo.create).not.toHaveBeenCalled();
   });
 
-  it('blocks apply when role is closed', async () => {
+  it("blocks apply when role is closed", async () => {
     const { svc, repo } = makeService();
     repo.findByRoleAndTalent.mockResolvedValue(null);
     repo.findRoleForApply.mockResolvedValue({
-      id: 'r1',
+      id: "r1",
       closedAt: new Date(),
-      project: { status: 'PUBLISHED' },
+      project: { status: "PUBLISHED" },
     });
     await expect(
-      svc.apply('u-talent', 'r1', { selectedMediaIds: [] }),
+      svc.apply("u-talent", "r1", { selectedMediaIds: [] }),
     ).rejects.toBeInstanceOf(ApplicationNotAllowedError);
   });
 
-  it('blocks apply when selected media are not owned by the talent', async () => {
+  it("blocks apply when selected media are not owned by the talent", async () => {
     const { svc, repo } = makeService({
       talent: {
-        id: 't1',
-        userId: 'u-talent',
-        visibility: 'PUBLIC',
+        id: "t1",
+        userId: "u-talent",
+        visibility: "PUBLIC",
         // mediaAssets: deliberately empty so the check fails
       } as never,
     });
     repo.findByRoleAndTalent.mockResolvedValue(null);
     repo.findRoleForApply.mockResolvedValue({
-      id: 'r1',
+      id: "r1",
       closedAt: null,
-      project: { status: 'PUBLISHED' },
+      project: { status: "PUBLISHED" },
     });
     await expect(
-      svc.apply('u-talent', 'r1', { selectedMediaIds: ['someone-elses-media'] }),
+      svc.apply("u-talent", "r1", {
+        selectedMediaIds: ["someone-elses-media"],
+      }),
     ).rejects.toBeInstanceOf(ApplicationNotAllowedError);
   });
 
-  it('creates the application when all invariants hold', async () => {
+  it("creates the application when all invariants hold", async () => {
     const { svc, repo, talents } = makeService();
     talents.findByUserId.mockResolvedValue({
-      id: 't1',
-      userId: 'u-talent',
-      visibility: 'PUBLIC',
-      mediaAssets: [{ id: 'm1', deletedAt: null }],
+      id: "t1",
+      userId: "u-talent",
+      visibility: "PUBLIC",
+      mediaAssets: [{ id: "m1", deletedAt: null }],
     });
     repo.findByRoleAndTalent.mockResolvedValue(null);
     repo.findRoleForApply.mockResolvedValue({
-      id: 'r1',
+      id: "r1",
       closedAt: null,
-      project: { status: 'PUBLISHED' },
+      project: { status: "PUBLISHED" },
     });
-    repo.create.mockResolvedValue(makeEmbed({ note: 'I am perfect for this' }));
+    repo.create.mockResolvedValue(makeEmbed({ note: "I am perfect for this" }));
 
-    const view = await svc.apply('u-talent', 'r1', {
-      note: 'I am perfect for this',
-      selectedMediaIds: ['m1'],
+    const view = await svc.apply("u-talent", "r1", {
+      note: "I am perfect for this",
+      selectedMediaIds: ["m1"],
     });
 
     expect(repo.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        role: { connect: { id: 'r1' } },
-        talent: { connect: { id: 't1' } },
-        note: 'I am perfect for this',
-        selectedMediaIds: ['m1'],
+        role: { connect: { id: "r1" } },
+        talent: { connect: { id: "t1" } },
+        note: "I am perfect for this",
+        selectedMediaIds: ["m1"],
       }),
     );
-    expect(view.status).toBe('SUBMITTED');
-    expect(view.note).toBe('I am perfect for this');
+    expect(view.status).toBe("SUBMITTED");
+    expect(view.note).toBe("I am perfect for this");
   });
 });
 
-describe('ApplicationService.withdraw', () => {
-  it('flips SUBMITTED → WITHDRAWN for the owning talent', async () => {
+describe("ApplicationService.withdraw", () => {
+  it("flips SUBMITTED → WITHDRAWN for the owning talent", async () => {
     const { svc, repo } = makeService();
-    repo.findById.mockResolvedValue(makeEmbed({ status: 'SUBMITTED' }));
+    repo.findById.mockResolvedValue(makeEmbed({ status: "SUBMITTED" }));
     repo.update.mockImplementation(async (_id, data) =>
-      makeEmbed({ status: data.status as Application['status'] }),
+      makeEmbed({ status: data.status as Application["status"] }),
     );
 
-    const view = await svc.withdraw('u-talent', 'a1');
+    const view = await svc.withdraw("u-talent", "a1");
 
-    expect(repo.update).toHaveBeenCalledWith('a1', { status: 'WITHDRAWN' });
-    expect(view.status).toBe('WITHDRAWN');
+    expect(repo.update).toHaveBeenCalledWith("a1", { status: "WITHDRAWN" });
+    expect(view.status).toBe("WITHDRAWN");
   });
 
-  it('blocks withdraw of a BOOKED application (must use booking flow)', async () => {
+  it("blocks withdraw of a BOOKED application (must use booking flow)", async () => {
     const { svc, repo } = makeService();
-    repo.findById.mockResolvedValue(makeEmbed({ status: 'BOOKED' }));
-    await expect(svc.withdraw('u-talent', 'a1')).rejects.toBeInstanceOf(
+    repo.findById.mockResolvedValue(makeEmbed({ status: "BOOKED" }));
+    await expect(svc.withdraw("u-talent", "a1")).rejects.toBeInstanceOf(
       ApplicationNotAllowedError,
     );
   });
 
-  it('throws NotFoundError when the application belongs to a different talent', async () => {
+  it("throws NotFoundError when the application belongs to a different talent", async () => {
     const { svc, repo } = makeService();
-    repo.findById.mockResolvedValue(makeEmbed({ talentId: 't-other' }));
-    await expect(svc.withdraw('u-talent', 'a1')).rejects.toBeInstanceOf(
+    repo.findById.mockResolvedValue(makeEmbed({ talentId: "t-other" }));
+    await expect(svc.withdraw("u-talent", "a1")).rejects.toBeInstanceOf(
       NotFoundError,
     );
   });
 });
 
-describe('ApplicationService.shortlist', () => {
-  it('flips SUBMITTED → SHORTLISTED for the owning producer', async () => {
+describe("ApplicationService.shortlist", () => {
+  it("flips SUBMITTED → SHORTLISTED for the owning producer", async () => {
     const { svc, repo } = makeService();
-    repo.findById.mockResolvedValue(makeEmbed({ status: 'SUBMITTED' }));
+    repo.findById.mockResolvedValue(makeEmbed({ status: "SUBMITTED" }));
     repo.update.mockImplementation(async (_id, data) =>
-      makeEmbed({ status: data.status as Application['status'] }),
+      makeEmbed({ status: data.status as Application["status"] }),
     );
 
-    const view = await svc.shortlist('u-prod', 'a1');
+    const view = await svc.shortlist("u-prod", "a1");
 
-    expect(repo.update).toHaveBeenCalledWith('a1', { status: 'SHORTLISTED' });
-    expect(view.status).toBe('SHORTLISTED');
+    expect(repo.update).toHaveBeenCalledWith("a1", { status: "SHORTLISTED" });
+    expect(view.status).toBe("SHORTLISTED");
   });
 
-  it('blocks shortlist when status is not SUBMITTED', async () => {
+  it("blocks shortlist when status is not SUBMITTED", async () => {
     const { svc, repo } = makeService();
-    repo.findById.mockResolvedValue(makeEmbed({ status: 'SHORTLISTED' }));
-    await expect(svc.shortlist('u-prod', 'a1')).rejects.toBeInstanceOf(
+    repo.findById.mockResolvedValue(makeEmbed({ status: "SHORTLISTED" }));
+    await expect(svc.shortlist("u-prod", "a1")).rejects.toBeInstanceOf(
       ApplicationNotAllowedError,
     );
   });
 
-  it('throws NotFoundError when the producer does not own the project', async () => {
+  it("throws NotFoundError when the producer does not own the project", async () => {
     const { svc, repo } = makeService();
-    repo.findById.mockResolvedValue(makeEmbed({}, 'PUBLISHED', 'p-other'));
-    await expect(svc.shortlist('u-prod', 'a1')).rejects.toBeInstanceOf(
+    repo.findById.mockResolvedValue(makeEmbed({}, "PUBLISHED", "p-other"));
+    await expect(svc.shortlist("u-prod", "a1")).rejects.toBeInstanceOf(
       NotFoundError,
     );
   });
 });
 
-describe('ApplicationService.reject', () => {
-  it.each(['SUBMITTED', 'SHORTLISTED'] as const)(
-    'flips %s → REJECTED',
+describe("ApplicationService.reject", () => {
+  it.each(["SUBMITTED", "SHORTLISTED"] as const)(
+    "flips %s → REJECTED",
     async (status) => {
       const { svc, repo } = makeService();
       repo.findById.mockResolvedValue(makeEmbed({ status }));
       repo.update.mockImplementation(async (_id, data) =>
-        makeEmbed({ status: data.status as Application['status'] }),
+        makeEmbed({ status: data.status as Application["status"] }),
       );
 
-      const view = await svc.reject('u-prod', 'a1');
+      const view = await svc.reject("u-prod", "a1");
 
-      expect(view.status).toBe('REJECTED');
+      expect(view.status).toBe("REJECTED");
     },
   );
 
-  it('blocks reject when status is BOOKED', async () => {
+  it("blocks reject when status is BOOKED", async () => {
     const { svc, repo } = makeService();
-    repo.findById.mockResolvedValue(makeEmbed({ status: 'BOOKED' }));
-    await expect(svc.reject('u-prod', 'a1')).rejects.toBeInstanceOf(
+    repo.findById.mockResolvedValue(makeEmbed({ status: "BOOKED" }));
+    await expect(svc.reject("u-prod", "a1")).rejects.toBeInstanceOf(
       ApplicationNotAllowedError,
     );
   });
 
-  it('blocks reject when status is WITHDRAWN', async () => {
+  it("blocks reject when status is WITHDRAWN", async () => {
     const { svc, repo } = makeService();
-    repo.findById.mockResolvedValue(makeEmbed({ status: 'WITHDRAWN' }));
-    await expect(svc.reject('u-prod', 'a1')).rejects.toBeInstanceOf(
+    repo.findById.mockResolvedValue(makeEmbed({ status: "WITHDRAWN" }));
+    await expect(svc.reject("u-prod", "a1")).rejects.toBeInstanceOf(
       ApplicationNotAllowedError,
     );
   });
 });
 
-describe('ApplicationService.listForTalent', () => {
-  it('returns paginated own applications with role embed', async () => {
+describe("ApplicationService.listForTalent", () => {
+  it("returns paginated own applications with role embed", async () => {
     const { svc, repo } = makeService();
-    repo.listForTalent.mockResolvedValue([makeEmbed(), makeEmbed({ id: 'a2' })]);
+    repo.listForTalent.mockResolvedValue([
+      makeEmbed(),
+      makeEmbed({ id: "a2" }),
+    ]);
 
-    const result = await svc.listForTalent('u-talent', undefined, 20);
+    const result = await svc.listForTalent("u-talent", undefined, 20);
 
-    expect(repo.listForTalent).toHaveBeenCalledWith('t1', undefined, 20);
+    expect(repo.listForTalent).toHaveBeenCalledWith("t1", undefined, 20);
     expect(result.items).toHaveLength(2);
     expect(result.items[0].role).not.toBeNull();
     expect(result.nextCursor).toBeNull();
   });
 
-  it('emits nextCursor when repo returns limit + 1 rows', async () => {
+  it("emits nextCursor when repo returns limit + 1 rows", async () => {
     const { svc, repo } = makeService();
-    const rows = Array.from({ length: 21 }, (_, i) => makeEmbed({ id: `a${i + 1}` }));
+    const rows = Array.from({ length: 21 }, (_, i) =>
+      makeEmbed({ id: `a${i + 1}` }),
+    );
     repo.listForTalent.mockResolvedValue(rows);
 
-    const result = await svc.listForTalent('u-talent', undefined, 20);
+    const result = await svc.listForTalent("u-talent", undefined, 20);
 
     expect(result.items).toHaveLength(20);
     expect(result.nextCursor).not.toBeNull();
   });
 });
 
-describe('ApplicationView.skillMatch', () => {
+describe("ApplicationView.skillMatch", () => {
   function embedWithSkills(): ApplicationWithEmbeds {
     const base = makeEmbed({
       requiredSkillHits: 2,
@@ -446,17 +459,20 @@ describe('ApplicationView.skillMatch', () => {
       ...base,
       role: {
         ...base.role,
-        requiredSkills: ['تمثيل', 'رقص', 'فروسية'],
-        preferredSkills: ['غناء'],
+        requiredSkills: ["تمثيل", "رقص", "فروسية"],
+        preferredSkills: ["غناء"],
       },
     };
   }
 
-  it('carries the stored hits with the role totals beside them for the producer', async () => {
+  it("carries the stored hits with the role totals beside them for the producer", async () => {
     const { svc, repo } = makeService();
     repo.listForProducer.mockResolvedValue([embedWithSkills()]);
 
-    const result = await svc.listForProducer('u-prod', 'pr1', { limit: 20, sort: 'TRUST' });
+    const result = await svc.listForProducer("u-prod", "pr1", {
+      limit: 20,
+      sort: "TRUST",
+    });
 
     // Totals travel with the hits because "2" alone cannot be read.
     expect(result.items[0].skillMatch).toEqual({
@@ -471,62 +487,70 @@ describe('ApplicationView.skillMatch', () => {
     const { svc, repo } = makeService();
     repo.listForTalent.mockResolvedValue([embedWithSkills()]);
 
-    const result = await svc.listForTalent('u-talent', undefined, 20);
+    const result = await svc.listForTalent("u-talent", undefined, 20);
 
     expect(result.items[0].skillMatch).toBeNull();
   });
 });
 
-describe('ApplicationService.listForProducer', () => {
-  it('maps folder=to_review → status filter SUBMITTED only', async () => {
+describe("ApplicationService.listForProducer", () => {
+  it("maps folder=to_review → status filter SUBMITTED only", async () => {
     const { svc, repo } = makeService();
     repo.listForProducer.mockResolvedValue([]);
 
-    await svc.listForProducer('u-prod', 'pr1', { folder: 'to_review', limit: 20, sort: 'TRUST' });
+    await svc.listForProducer("u-prod", "pr1", {
+      folder: "to_review",
+      limit: 20,
+      sort: "TRUST",
+    });
 
     expect(repo.listForProducer).toHaveBeenCalledWith(
       expect.objectContaining({
-        projectId: 'pr1',
-        statuses: ['SUBMITTED'],
+        projectId: "pr1",
+        statuses: ["SUBMITTED"],
         limit: 20,
       }),
     );
   });
 
-  it('maps folder=no → REJECTED + WITHDRAWN', async () => {
+  it("maps folder=no → REJECTED + WITHDRAWN", async () => {
     const { svc, repo } = makeService();
     repo.listForProducer.mockResolvedValue([]);
 
-    await svc.listForProducer('u-prod', 'pr1', { folder: 'no', limit: 20, sort: 'TRUST' });
+    await svc.listForProducer("u-prod", "pr1", {
+      folder: "no",
+      limit: 20,
+      sort: "TRUST",
+    });
 
     expect(repo.listForProducer).toHaveBeenCalledWith(
       expect.objectContaining({
-        statuses: ['REJECTED', 'WITHDRAWN'],
+        statuses: ["REJECTED", "WITHDRAWN"],
       }),
     );
   });
 
-  it('maps no folder → empty status list (= no filter)', async () => {
+  it("maps no folder → empty status list (= no filter)", async () => {
     const { svc, repo } = makeService();
     repo.listForProducer.mockResolvedValue([]);
 
-    await svc.listForProducer('u-prod', 'pr1', { limit: 20, sort: 'TRUST' });
+    await svc.listForProducer("u-prod", "pr1", { limit: 20, sort: "TRUST" });
 
     expect(repo.listForProducer).toHaveBeenCalledWith(
       expect.objectContaining({ statuses: [] }),
     );
   });
 
-  it('404s on a project the caller does not own', async () => {
+  it("404s on a project the caller does not own", async () => {
     const { svc, repo } = makeService();
     repo.producerOwnsProject.mockResolvedValue(false);
 
     await expect(
-      svc.listForProducer('u-prod', 'pr1', { limit: 20, sort: 'TRUST' }),
+      svc.listForProducer("u-prod", "pr1", { limit: 20, sort: "TRUST" }),
     ).rejects.toBeInstanceOf(NotFoundError);
   });
 
-  it('404s on a project with NO applications that the caller does not own', async () => {
+  it("404s on a project with NO applications that the caller does not own", async () => {
     // The case the old row-inspection check could not see. Ownership was
     // inferred from the rows, so an empty list proved nothing and any
     // producer could probe which project ids exist by reading an empty 200.
@@ -535,7 +559,10 @@ describe('ApplicationService.listForProducer', () => {
     repo.listForProducer.mockResolvedValue([]);
 
     await expect(
-      svc.listForProducer('u-prod', 'someone-elses-project', { limit: 20, sort: 'TRUST' }),
+      svc.listForProducer("u-prod", "someone-elses-project", {
+        limit: 20,
+        sort: "TRUST",
+      }),
     ).rejects.toBeInstanceOf(NotFoundError);
     // And it never even ran the query.
     expect(repo.listForProducer).not.toHaveBeenCalled();
@@ -546,40 +573,50 @@ describe('ApplicationService.listForProducer', () => {
 // Anti-pay-to-win ordering (ON-SET Phase 6)
 // =============================================================================
 
-describe('ApplicationService.listForProducer ordering', () => {
-  it('defaults to the trust-first order', async () => {
+describe("ApplicationService.listForProducer ordering", () => {
+  it("defaults to the trust-first order", async () => {
     const { svc, repo } = makeService();
     repo.listForProducer.mockResolvedValue([]);
 
-    await svc.listForProducer('u-prod', 'pr1', { limit: 20, sort: 'TRUST' });
+    await svc.listForProducer("u-prod", "pr1", { limit: 20, sort: "TRUST" });
 
     expect(repo.listForProducer).toHaveBeenCalledWith(
-      expect.objectContaining({ sort: 'TRUST' }),
+      expect.objectContaining({ sort: "TRUST" }),
     );
   });
 
-  it('passes NEWEST through when a producer opts out', async () => {
+  it("passes NEWEST through when a producer opts out", async () => {
     const { svc, repo } = makeService();
     repo.listForProducer.mockResolvedValue([]);
 
-    await svc.listForProducer('u-prod', 'pr1', { limit: 20, sort: 'NEWEST' });
+    await svc.listForProducer("u-prod", "pr1", { limit: 20, sort: "NEWEST" });
 
     expect(repo.listForProducer).toHaveBeenCalledWith(
-      expect.objectContaining({ sort: 'NEWEST' }),
+      expect.objectContaining({ sort: "NEWEST" }),
     );
   });
 
-  it('never forwards a payment-shaped signal to the repository', async () => {
+  it("never forwards a payment-shaped signal to the repository", async () => {
     // The codified half of "ranking inputs never include payment". If a
     // future change starts threading a plan tier or spend figure into the
     // sort, this fails before it reaches an ORDER BY.
     const { svc, repo } = makeService();
     repo.listForProducer.mockResolvedValue([]);
 
-    await svc.listForProducer('u-prod', 'pr1', { limit: 20, sort: 'TRUST' });
+    await svc.listForProducer("u-prod", "pr1", { limit: 20, sort: "TRUST" });
 
-    const [filter] = repo.listForProducer.mock.calls[0] as [Record<string, unknown>];
-    const forbidden = ['plan', 'tier', 'paid', 'payment', 'spend', 'boost', 'promoted'];
+    const [filter] = repo.listForProducer.mock.calls[0] as [
+      Record<string, unknown>,
+    ];
+    const forbidden = [
+      "plan",
+      "tier",
+      "paid",
+      "payment",
+      "spend",
+      "boost",
+      "promoted",
+    ];
     const keys = Object.keys(filter).map((k) => k.toLowerCase());
     for (const word of forbidden) {
       expect(keys.some((k) => k.includes(word))).toBe(false);
@@ -590,34 +627,34 @@ describe('ApplicationService.listForProducer ordering', () => {
 // =============================================================================
 // ON-SET Phase 9 — per-role applicant filter.
 // =============================================================================
-describe('ApplicationService.listForProducer — role filter', () => {
-  it('forwards roleId to the repository', async () => {
+describe("ApplicationService.listForProducer — role filter", () => {
+  it("forwards roleId to the repository", async () => {
     const { svc, repo } = makeService();
     repo.listForProducer.mockResolvedValue([]);
 
-    await svc.listForProducer('u-prod', 'pr1', {
+    await svc.listForProducer("u-prod", "pr1", {
       limit: 20,
-      sort: 'TRUST',
-      roleId: 'r1',
+      sort: "TRUST",
+      roleId: "r1",
     });
 
     expect(repo.listForProducer).toHaveBeenCalledWith(
-      expect.objectContaining({ projectId: 'pr1', roleId: 'r1' }),
+      expect.objectContaining({ projectId: "pr1", roleId: "r1" }),
     );
   });
 
-  it('leaves roleId undefined when the whole project is asked for', async () => {
+  it("leaves roleId undefined when the whole project is asked for", async () => {
     const { svc, repo } = makeService();
     repo.listForProducer.mockResolvedValue([]);
 
-    await svc.listForProducer('u-prod', 'pr1', { limit: 20, sort: 'TRUST' });
+    await svc.listForProducer("u-prod", "pr1", { limit: 20, sort: "TRUST" });
 
     expect(repo.listForProducer).toHaveBeenCalledWith(
       expect.objectContaining({ roleId: undefined }),
     );
   });
 
-  it('still checks project ownership when a roleId is supplied', async () => {
+  it("still checks project ownership when a roleId is supplied", async () => {
     // The roleId must never become the only thing scoping the query — a
     // role id from someone else's project would otherwise read their
     // applicants.
@@ -625,7 +662,11 @@ describe('ApplicationService.listForProducer — role filter', () => {
     repo.producerOwnsProject.mockResolvedValue(false);
 
     await expect(
-      svc.listForProducer('u-prod', 'pr1', { limit: 20, sort: 'TRUST', roleId: 'r-other' }),
+      svc.listForProducer("u-prod", "pr1", {
+        limit: 20,
+        sort: "TRUST",
+        roleId: "r-other",
+      }),
     ).rejects.toBeInstanceOf(NotFoundError);
     expect(repo.listForProducer).not.toHaveBeenCalled();
   });
@@ -635,49 +676,53 @@ describe('ApplicationService.listForProducer — role filter', () => {
 // ON-SET Phase 9 — unshortlist. Shortlist used to be a one-way door, so the
 // only correction for a mis-tapped row was Reject.
 // =============================================================================
-describe('ApplicationService.unshortlist', () => {
-  it('moves a SHORTLISTED application back to SUBMITTED', async () => {
+describe("ApplicationService.unshortlist", () => {
+  it("moves a SHORTLISTED application back to SUBMITTED", async () => {
     const { svc, repo } = makeService();
-    repo.findById.mockResolvedValue(makeEmbed({ status: 'SHORTLISTED' }));
-    repo.update.mockResolvedValue(makeEmbed({ status: 'SUBMITTED' }));
+    repo.findById.mockResolvedValue(makeEmbed({ status: "SHORTLISTED" }));
+    repo.update.mockResolvedValue(makeEmbed({ status: "SUBMITTED" }));
 
-    const view = await svc.unshortlist('u-prod', 'a1');
+    const view = await svc.unshortlist("u-prod", "a1");
 
-    expect(view.status).toBe('SUBMITTED');
-    expect(repo.update).toHaveBeenCalledWith('a1', { status: 'SUBMITTED' });
+    expect(view.status).toBe("SUBMITTED");
+    expect(repo.update).toHaveBeenCalledWith("a1", { status: "SUBMITTED" });
   });
 
-  it('emits nothing — a retraction notification is worse than silence', async () => {
+  it("emits nothing — a retraction notification is worse than silence", async () => {
     // The talent has already been told they were shortlisted. Telling them
     // it has been taken back is the cruelty this endpoint exists to avoid;
     // a producer who genuinely changed their mind rejects, which does notify.
     const { svc, repo, events } = makeService();
-    repo.findById.mockResolvedValue(makeEmbed({ status: 'SHORTLISTED' }));
-    repo.update.mockResolvedValue(makeEmbed({ status: 'SUBMITTED' }));
+    repo.findById.mockResolvedValue(makeEmbed({ status: "SHORTLISTED" }));
+    repo.update.mockResolvedValue(makeEmbed({ status: "SUBMITTED" }));
 
-    await svc.unshortlist('u-prod', 'a1');
+    await svc.unshortlist("u-prod", "a1");
 
     expect(events.emit).not.toHaveBeenCalled();
   });
 
-  it.each(['SUBMITTED', 'BOOKED', 'REJECTED', 'WITHDRAWN'] as const)(
-    'refuses on a %s application',
+  it.each(["SUBMITTED", "BOOKED", "REJECTED", "WITHDRAWN"] as const)(
+    "refuses on a %s application",
     async (status) => {
       const { svc, repo } = makeService();
       repo.findById.mockResolvedValue(makeEmbed({ status }));
 
-      await expect(svc.unshortlist('u-prod', 'a1')).rejects.toBeInstanceOf(
+      await expect(svc.unshortlist("u-prod", "a1")).rejects.toBeInstanceOf(
         ApplicationNotAllowedError,
       );
       expect(repo.update).not.toHaveBeenCalled();
     },
   );
 
-  it('404s for a producer who does not own the project', async () => {
+  it("404s for a producer who does not own the project", async () => {
     const { svc, repo } = makeService();
-    repo.findById.mockResolvedValue(makeEmbed({ status: 'SHORTLISTED' }, 'PUBLISHED', 'p-other'));
+    repo.findById.mockResolvedValue(
+      makeEmbed({ status: "SHORTLISTED" }, "PUBLISHED", "p-other"),
+    );
 
-    await expect(svc.unshortlist('u-prod', 'a1')).rejects.toBeInstanceOf(NotFoundError);
+    await expect(svc.unshortlist("u-prod", "a1")).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
     expect(repo.update).not.toHaveBeenCalled();
   });
 });
@@ -685,74 +730,78 @@ describe('ApplicationService.unshortlist', () => {
 // =============================================================================
 // ON-SET Phase 9 — skills rank, they never block.
 // =============================================================================
-describe('ApplicationService.apply — skill scoring', () => {
-  function arrange(roleSkills: {
-    requiredSkills: string[];
-    preferredSkills: string[];
-  }, talentSkills: string[]) {
+describe("ApplicationService.apply — skill scoring", () => {
+  function arrange(
+    roleSkills: {
+      requiredSkills: string[];
+      preferredSkills: string[];
+    },
+    talentSkills: string[],
+  ) {
     const svc = makeService({
-      talent: { id: 't1', userId: 'u-talent', skills: talentSkills },
+      talent: { id: "t1", userId: "u-talent", skills: talentSkills },
     });
     svc.repo.findByRoleAndTalent.mockResolvedValue(null);
     svc.repo.findRoleForApply.mockResolvedValue({
-      id: 'r1',
+      id: "r1",
       closedAt: null,
-      project: { status: 'PUBLISHED' },
+      project: { status: "PUBLISHED" },
     });
     svc.repo.findRoleSkills.mockResolvedValue(roleSkills);
     svc.repo.create.mockResolvedValue(makeEmbed());
     return svc;
   }
 
-  it('freezes the overlap counts on the row', async () => {
+  it("freezes the overlap counts on the row", async () => {
     const { svc, repo } = arrange(
-      { requiredSkills: ['تمثيل', 'رقص'], preferredSkills: ['غناء'] },
-      ['تمثيل', 'غناء', 'سباحة'],
+      { requiredSkills: ["تمثيل", "رقص"], preferredSkills: ["غناء"] },
+      ["تمثيل", "غناء", "سباحة"],
     );
 
-    await svc.apply('u-talent', 'r1', { selectedMediaIds: [] });
+    await svc.apply("u-talent", "r1", { selectedMediaIds: [] });
 
     expect(repo.create).toHaveBeenCalledWith(
       expect.objectContaining({ requiredSkillHits: 1, preferredSkillHits: 1 }),
     );
   });
 
-  it('lets a talent apply with NONE of the required skills', async () => {
+  it("lets a talent apply with NONE of the required skills", async () => {
     // The decision this phase made: skills rank, they never block. A
     // self-reported list is noisy, and shutting someone out of work over a
     // box they never ticked costs them a job silently.
     const { svc, repo } = arrange(
-      { requiredSkills: ['تمثيل', 'رقص'], preferredSkills: [] },
-      ['سباحة'],
+      { requiredSkills: ["تمثيل", "رقص"], preferredSkills: [] },
+      ["سباحة"],
     );
 
     await expect(
-      svc.apply('u-talent', 'r1', { selectedMediaIds: [] }),
+      svc.apply("u-talent", "r1", { selectedMediaIds: [] }),
     ).resolves.toBeDefined();
     expect(repo.create).toHaveBeenCalledWith(
       expect.objectContaining({ requiredSkillHits: 0, preferredSkillHits: 0 }),
     );
   });
 
-  it('scores zero when the role asked for nothing', async () => {
-    const { svc, repo } = arrange(
-      { requiredSkills: [], preferredSkills: [] },
-      ['تمثيل'],
-    );
+  it("scores zero when the role asked for nothing", async () => {
+    const { svc, repo } = arrange({ requiredSkills: [], preferredSkills: [] }, [
+      "تمثيل",
+    ]);
 
-    await svc.apply('u-talent', 'r1', { selectedMediaIds: [] });
+    await svc.apply("u-talent", "r1", { selectedMediaIds: [] });
 
     expect(repo.create).toHaveBeenCalledWith(
       expect.objectContaining({ requiredSkillHits: 0, preferredSkillHits: 0 }),
     );
   });
 
-  it('scores zero rather than throwing when the role read comes back empty', async () => {
-    const { svc, repo } = arrange({ requiredSkills: [], preferredSkills: [] }, ['تمثيل']);
+  it("scores zero rather than throwing when the role read comes back empty", async () => {
+    const { svc, repo } = arrange({ requiredSkills: [], preferredSkills: [] }, [
+      "تمثيل",
+    ]);
     repo.findRoleSkills.mockResolvedValue(null);
 
     await expect(
-      svc.apply('u-talent', 'r1', { selectedMediaIds: [] }),
+      svc.apply("u-talent", "r1", { selectedMediaIds: [] }),
     ).resolves.toBeDefined();
     expect(repo.create).toHaveBeenCalledWith(
       expect.objectContaining({ requiredSkillHits: 0, preferredSkillHits: 0 }),
@@ -760,15 +809,16 @@ describe('ApplicationService.apply — skill scoring', () => {
   });
 });
 
-describe('ApplicationService.rescoreForTalent', () => {
-  it('re-scores only the talent’s LIVE applications', async () => {
+describe("ApplicationService.rescoreForTalent", () => {
+  it("re-scores only the talent’s LIVE applications", async () => {
     const { svc, repo } = makeService();
     repo.recomputeSkillHitsForTalent.mockResolvedValue(3);
 
-    await expect(svc.rescoreForTalent('t1', ['تمثيل'])).resolves.toBe(3);
-    expect(repo.recomputeSkillHitsForTalent).toHaveBeenCalledWith('t1', ['تمثيل'], [
-      'SUBMITTED',
-      'SHORTLISTED',
-    ]);
+    await expect(svc.rescoreForTalent("t1", ["تمثيل"])).resolves.toBe(3);
+    expect(repo.recomputeSkillHitsForTalent).toHaveBeenCalledWith(
+      "t1",
+      ["تمثيل"],
+      ["SUBMITTED", "SHORTLISTED"],
+    );
   });
 });

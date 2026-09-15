@@ -1,7 +1,7 @@
-import { type TapeSlateSnapshot } from '@shared';
+import { type TapeSlateSnapshot } from "@shared";
 
-import { ageFromDob } from '../../talent/helpers/age';
-import { buildVerifiedCount } from '../../talent/helpers/verified-count';
+import { ageFromDob } from "../../talent/helpers/age";
+import { buildVerifiedCount } from "../../talent/helpers/verified-count";
 
 // =============================================================================
 // Auto-slate (ON-SET Phase 5).
@@ -51,7 +51,7 @@ export function buildSlateSnapshot(
   // Identical invariant to toTalentPublicView: minors never expose an age.
   const hideAge = talent.hideAge || talent.isMinor;
   const city =
-    talent.locationPrecision === 'GOVERNORATE' ? null : (talent.city ?? null);
+    talent.locationPrecision === "GOVERNORATE" ? null : (talent.city ?? null);
 
   return {
     name: talent.displayName,

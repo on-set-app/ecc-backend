@@ -1,11 +1,11 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { Cron } from '@nestjs/schedule';
+import { Injectable, Logger } from "@nestjs/common";
+import { Cron } from "@nestjs/schedule";
 
 import {
   BOOKING_AUTO_COMPLETE_CRON,
   BOOKING_AUTO_COMPLETE_GRACE_DAYS,
-} from './booking.constants';
-import { BookingService } from './booking.service';
+} from "./booking.constants";
+import { BookingService } from "./booking.service";
 
 // =============================================================================
 // BookingAutoCompleteCron — daily sweep that flips ACCEPTED bookings to
@@ -29,19 +29,20 @@ export class BookingAutoCompleteCron {
 
   constructor(private readonly bookings: BookingService) {}
 
-  @Cron(BOOKING_AUTO_COMPLETE_CRON, { name: 'booking-auto-complete' })
+  @Cron(BOOKING_AUTO_COMPLETE_CRON, { name: "booking-auto-complete" })
   async runDailySweep(): Promise<void> {
     try {
-      const { count, failed } = await this.bookings.autoCompleteEligibleBookings(
-        BOOKING_AUTO_COMPLETE_GRACE_DAYS,
-      );
+      const { count, failed } =
+        await this.bookings.autoCompleteEligibleBookings(
+          BOOKING_AUTO_COMPLETE_GRACE_DAYS,
+        );
       if (count > 0 || failed > 0) {
         this.log.log(
           `Auto-completed ${count} booking(s); ${failed} failed (grace=${BOOKING_AUTO_COMPLETE_GRACE_DAYS}d)`,
         );
       }
     } catch (err) {
-      this.log.error('Auto-complete sweep failed', err as Error);
+      this.log.error("Auto-complete sweep failed", err as Error);
     }
   }
 }

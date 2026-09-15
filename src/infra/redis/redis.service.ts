@@ -1,7 +1,12 @@
-import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
-import Redis, { type Redis as RedisClient } from 'ioredis';
+import {
+  Injectable,
+  Logger,
+  type OnModuleDestroy,
+  type OnModuleInit,
+} from "@nestjs/common";
+import Redis, { type Redis as RedisClient } from "ioredis";
 
-import { AppConfigService } from '../../config/config.service';
+import { AppConfigService } from "../../config/config.service";
 
 @Injectable()
 export class RedisService implements OnModuleInit, OnModuleDestroy {
@@ -15,12 +20,14 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       lazyConnect: true,
     });
 
-    this.client.on('error', (err) => this.logger.error(`Redis error: ${err.message}`));
+    this.client.on("error", (err) =>
+      this.logger.error(`Redis error: ${err.message}`),
+    );
   }
 
   async onModuleInit(): Promise<void> {
     await this.client.connect();
-    this.logger.log('Redis connected');
+    this.logger.log("Redis connected");
   }
 
   async onModuleDestroy(): Promise<void> {
@@ -33,6 +40,6 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
 
   async ping(): Promise<boolean> {
     const pong = await this.client.ping();
-    return pong === 'PONG';
+    return pong === "PONG";
   }
 }

@@ -1,23 +1,23 @@
-import { Inject, Injectable, Optional } from '@nestjs/common';
-import type { ProjectStatus, VerificationStatus } from '@prisma/client';
+import { Inject, Injectable, Optional } from "@nestjs/common";
+import type { ProjectStatus, VerificationStatus } from "@prisma/client";
 
 import {
   PRODUCER_NEW_ACCOUNT_DAYS,
   type AdminProjectProducerView,
   type AdminProjectReviewView,
-} from '@shared';
+} from "@shared";
 
-import { NotFoundError } from '../../common/errors/app-error';
-import { PrismaService } from '../../infra/prisma/prisma.service';
+import { NotFoundError } from "../../common/errors/app-error";
+import { PrismaService } from "../../infra/prisma/prisma.service";
 
-import { toProjectView, type ProjectWithRoles } from './project.mapper';
-import { ProjectRepository } from './project.repository';
-import { detectScamLanguage, type TextField } from './review-signals';
+import { toProjectView, type ProjectWithRoles } from "./project.mapper";
+import { ProjectRepository } from "./project.repository";
+import { detectScamLanguage, type TextField } from "./review-signals";
 
 const MS_PER_DAY = 86_400_000;
 
 /** Injectable clock so account-age math is deterministic in tests. */
-export const REVIEW_CLOCK = Symbol('REVIEW_CLOCK');
+export const REVIEW_CLOCK = Symbol("REVIEW_CLOCK");
 export type Clock = () => Date;
 
 /**
@@ -39,7 +39,7 @@ export class ProjectReviewService {
 
   async getForAdminReview(projectId: string): Promise<AdminProjectReviewView> {
     const project = await this.repo.findById(projectId);
-    if (!project) throw new NotFoundError('Project not found');
+    if (!project) throw new NotFoundError("Project not found");
 
     const [producer, verificationStatus, counts] = await Promise.all([
       this.loadProducer(project.producerId),
@@ -67,16 +67,22 @@ export class ProjectReviewService {
 
   private async loadProducer(
     producerId: string,
-  ): Promise<Omit<AdminProjectProducerView, 'verificationStatus' | 'projectCounts'>> {
+  ): Promise<
+    Omit<AdminProjectProducerView, "verificationStatus" | "projectCounts">
+  > {
     const row = await this.prisma.producerProfile.findUnique({
       where: { id: producerId },
-      include: { user: { select: { phone: true, fullName: true, createdAt: true } } },
+      include: {
+        user: { select: { phone: true, fullName: true, createdAt: true } },
+      },
     });
-    if (!row) throw new NotFoundError('Producer not found');
+    if (!row) throw new NotFoundError("Producer not found");
     const accountCreatedAt = row.user.createdAt;
     const accountAgeDays = Math.max(
       0,
-      Math.floor((this.now().getTime() - accountCreatedAt.getTime()) / MS_PER_DAY),
+      Math.floor(
+        (this.now().getTime() - accountCreatedAt.getTime()) / MS_PER_DAY,
+      ),
     );
     return {
       id: row.id,
@@ -92,10 +98,12 @@ export class ProjectReviewService {
     };
   }
 
-  private async latestVerificationStatus(producerId: string): Promise<VerificationStatus | null> {
+  private async latestVerificationStatus(
+    producerId: string,
+  ): Promise<VerificationStatus | null> {
     const latest = await this.prisma.verification.findFirst({
       where: { user: { producerProfile: { id: producerId } } },
-      orderBy: { createdAt: 'desc' },
+      orderBy: { createdAt: "desc" },
       select: { status: true },
     });
     return latest?.status ?? null;
@@ -103,9 +111,9 @@ export class ProjectReviewService {
 
   private async projectCounts(
     producerId: string,
-  ): Promise<AdminProjectProducerView['projectCounts']> {
+  ): Promise<AdminProjectProducerView["projectCounts"]> {
     const rows = await this.prisma.project.groupBy({
-      by: ['status'],
+      by: ["status"],
       where: { producerId, deletedAt: null },
       _count: { _all: true },
     });
@@ -115,18 +123,18 @@ export class ProjectReviewService {
     const total = rows.reduce((sum, r) => sum + r._count._all, 0);
     return {
       total,
-      published: byStatus.get('PUBLISHED') ?? 0,
-      rejected: byStatus.get('REJECTED') ?? 0,
-      pendingReview: byStatus.get('PENDING_REVIEW') ?? 0,
+      published: byStatus.get("PUBLISHED") ?? 0,
+      rejected: byStatus.get("REJECTED") ?? 0,
+      pendingReview: byStatus.get("PENDING_REVIEW") ?? 0,
     };
   }
 }
 
 function textFieldsOf(project: ProjectWithRoles): TextField[] {
   return [
-    { field: 'title', text: project.title },
-    { field: 'description', text: project.description },
-    { field: 'addressLine', text: project.addressLine },
+    { field: "title", text: project.title },
+    { field: "description", text: project.description },
+    { field: "addressLine", text: project.addressLine },
     ...project.roles.flatMap((role, i) => [
       { field: `roles[${i}].title`, text: role.title },
       { field: `roles[${i}].description`, text: role.description },

@@ -1,6 +1,6 @@
-import type { MediaAsset, TalentProfile } from '@prisma/client';
+import type { MediaAsset, TalentProfile } from "@prisma/client";
 
-import { NotFoundError } from '../../common/errors/app-error';
+import { NotFoundError } from "../../common/errors/app-error";
 import {
   MediaCapturedAtInvalidError,
   MediaContentTypeUnsupportedError,
@@ -11,13 +11,13 @@ import {
   MediaShowreelInvalidKindError,
   MediaTooLargeError,
   MediaUploadMismatchError,
-} from '../../common/errors/domain-errors';
-import type { R2Service } from '../../infra/media/r2.service';
-import type { TalentRepository } from '../talent/talent.repository';
-import type { TalentService } from '../talent/talent.service';
+} from "../../common/errors/domain-errors";
+import type { R2Service } from "../../infra/media/r2.service";
+import type { TalentRepository } from "../talent/talent.repository";
+import type { TalentService } from "../talent/talent.service";
 
-import { MediaService } from './media.service';
-import type { MediaRepository } from './media.repository';
+import { MediaService } from "./media.service";
+import type { MediaRepository } from "./media.repository";
 
 function makeRepo() {
   return {
@@ -35,7 +35,9 @@ function makeRepo() {
   };
 }
 
-function makeTalentRepo(profile: Partial<TalentProfile> | null = { id: 't1', userId: 'u1' }) {
+function makeTalentRepo(
+  profile: Partial<TalentProfile> | null = { id: "t1", userId: "u1" },
+) {
   return {
     findByUserId: jest.fn().mockResolvedValue(profile),
     findById: jest.fn(),
@@ -47,28 +49,30 @@ function makeTalentRepo(profile: Partial<TalentProfile> | null = { id: 't1', use
 function makeR2() {
   return {
     createPresignedPut: jest.fn().mockResolvedValue({
-      key: 'talent/t1/image/01.jpg',
-      uploadUrl: 'https://upload.example/put',
-      publicUrl: 'https://media.dev.example.com/talent/t1/image/01.jpg',
-      expiresAt: new Date('2026-04-18T00:10:00Z'),
-      headers: { 'Content-Type': 'image/jpeg' },
+      key: "talent/t1/image/01.jpg",
+      uploadUrl: "https://upload.example/put",
+      publicUrl: "https://media.dev.example.com/talent/t1/image/01.jpg",
+      expiresAt: new Date("2026-04-18T00:10:00Z"),
+      headers: { "Content-Type": "image/jpeg" },
     }),
     deleteObject: jest.fn().mockResolvedValue(undefined),
-    publicUrlFor: jest.fn((key: string) => `https://media.dev.example.com/${key}`),
+    publicUrlFor: jest.fn(
+      (key: string) => `https://media.dev.example.com/${key}`,
+    ),
   };
 }
 
 function asset(overrides: Partial<MediaAsset> = {}): MediaAsset {
-  const now = new Date('2026-04-18T00:00:00Z');
+  const now = new Date("2026-04-18T00:00:00Z");
   return {
-    id: 'm1',
-    talentId: 't1',
-    kind: 'IMAGE',
-    url: 'https://media.dev.example.com/talent/t1/image/01.jpg',
+    id: "m1",
+    talentId: "t1",
+    kind: "IMAGE",
+    url: "https://media.dev.example.com/talent/t1/image/01.jpg",
     thumbUrl: null,
     durationMs: null,
     sizeBytes: 1024,
-    mimeType: 'image/jpeg',
+    mimeType: "image/jpeg",
     isPrimary: true,
     isShowreel: false,
     dialect: null,
@@ -89,8 +93,10 @@ function makeTalentService() {
   };
 }
 
-describe('MediaService', () => {
-  function make(profile: Partial<TalentProfile> | null = { id: 't1', userId: 'u1' }) {
+describe("MediaService", () => {
+  function make(
+    profile: Partial<TalentProfile> | null = { id: "t1", userId: "u1" },
+  ) {
     const repo = makeRepo();
     const talent = makeTalentRepo(profile);
     const r2 = makeR2();
@@ -104,68 +110,70 @@ describe('MediaService', () => {
     return { svc, repo, talent, r2, talentService };
   }
 
-  describe('createUploadUrl', () => {
-    it('returns a presigned URL for an image', async () => {
+  describe("createUploadUrl", () => {
+    it("returns a presigned URL for an image", async () => {
       const { svc, repo, r2 } = make();
       repo.countActiveGalleryByTalent.mockResolvedValue(0);
 
-      const res = await svc.createUploadUrl('u1', {
-        kind: 'IMAGE',
-        contentType: 'image/jpeg',
+      const res = await svc.createUploadUrl("u1", {
+        kind: "IMAGE",
+        contentType: "image/jpeg",
         sizeBytes: 2_000_000,
-        purpose: 'ASSET' as const,
+        purpose: "ASSET" as const,
       });
 
-      expect(res.uploadUrl).toBe('https://upload.example/put');
+      expect(res.uploadUrl).toBe("https://upload.example/put");
       expect(r2.createPresignedPut).toHaveBeenCalledWith(
         expect.objectContaining({
-          contentType: 'image/jpeg',
+          contentType: "image/jpeg",
           contentLength: 2_000_000,
-          key: expect.stringMatching(/^talent\/t1\/image\/[0-9A-HJKMNP-TV-Z]{26}\.jpg$/),
+          key: expect.stringMatching(
+            /^talent\/t1\/image\/[0-9A-HJKMNP-TV-Z]{26}\.jpg$/,
+          ),
         }),
       );
     });
 
-    it('rejects disallowed content types', async () => {
+    it("rejects disallowed content types", async () => {
       const { svc, repo } = make();
       repo.countActiveGalleryByTalent.mockResolvedValue(0);
       await expect(
-        svc.createUploadUrl('u1', {
-          kind: 'IMAGE',
-          contentType: 'image/gif',
+        svc.createUploadUrl("u1", {
+          kind: "IMAGE",
+          contentType: "image/gif",
           sizeBytes: 1_000,
-          purpose: 'ASSET' as const,
+          purpose: "ASSET" as const,
         }),
       ).rejects.toBeInstanceOf(MediaContentTypeUnsupportedError);
     });
 
-    it('rejects oversized uploads', async () => {
+    it("rejects oversized uploads", async () => {
       const { svc, repo } = make();
       repo.countActiveGalleryByTalent.mockResolvedValue(0);
       await expect(
-        svc.createUploadUrl('u1', {
-          kind: 'IMAGE',
-          contentType: 'image/jpeg',
+        svc.createUploadUrl("u1", {
+          kind: "IMAGE",
+          contentType: "image/jpeg",
           sizeBytes: 50_000_000,
-          purpose: 'ASSET' as const,
+          purpose: "ASSET" as const,
         }),
       ).rejects.toBeInstanceOf(MediaTooLargeError);
     });
 
-    it('rejects when the asset limit is reached', async () => {
+    it("rejects when the asset limit is reached", async () => {
       const { svc, repo } = make();
       repo.countActiveGalleryByTalent.mockResolvedValue(15);
       await expect(
-        svc.createUploadUrl('u1', {
-          kind: 'IMAGE',
-          contentType: 'image/jpeg',
+        svc.createUploadUrl("u1", {
+          kind: "IMAGE",
+          contentType: "image/jpeg",
           sizeBytes: 100,
-          purpose: 'ASSET' as const,
+          purpose: "ASSET" as const,
         }),
       ).rejects.toBeInstanceOf(MediaLimitReachedError);
     });
 
-    it('lets a talent at the cap replace an occupied typed slot', async () => {
+    it("lets a talent at the cap replace an occupied typed slot", async () => {
       const { svc, repo } = make();
       repo.countActiveGalleryByTalent.mockResolvedValue(15);
       // The HEADSHOT slot already holds a photo, so this upload supersedes
@@ -174,155 +182,167 @@ describe('MediaService', () => {
       // the talent deletes an unrelated portfolio photo.
       repo.countActiveBySlot.mockResolvedValue(1);
       await expect(
-        svc.createUploadUrl('u1', {
-          kind: 'IMAGE',
-          contentType: 'image/jpeg',
+        svc.createUploadUrl("u1", {
+          kind: "IMAGE",
+          contentType: "image/jpeg",
           sizeBytes: 100,
-          purpose: 'ASSET' as const,
-          shotType: 'HEADSHOT' as const,
+          purpose: "ASSET" as const,
+          shotType: "HEADSHOT" as const,
         }),
       ).resolves.toBeDefined();
     });
 
-    it('still refuses a NEW typed slot at the cap', async () => {
+    it("still refuses a NEW typed slot at the cap", async () => {
       const { svc, repo } = make();
       repo.countActiveGalleryByTalent.mockResolvedValue(15);
       repo.countActiveBySlot.mockResolvedValue(0);
       await expect(
-        svc.createUploadUrl('u1', {
-          kind: 'IMAGE',
-          contentType: 'image/jpeg',
+        svc.createUploadUrl("u1", {
+          kind: "IMAGE",
+          contentType: "image/jpeg",
           sizeBytes: 100,
-          purpose: 'ASSET' as const,
-          shotType: 'DIGITALS' as const,
+          purpose: "ASSET" as const,
+          shotType: "DIGITALS" as const,
         }),
       ).rejects.toBeInstanceOf(MediaLimitReachedError);
     });
 
-    it('still refuses an untyped portfolio upload at the cap', async () => {
+    it("still refuses an untyped portfolio upload at the cap", async () => {
       const { svc, repo } = make();
       repo.countActiveGalleryByTalent.mockResolvedValue(15);
       repo.countActiveBySlot.mockResolvedValue(1);
       await expect(
-        svc.createUploadUrl('u1', {
-          kind: 'IMAGE',
-          contentType: 'image/jpeg',
+        svc.createUploadUrl("u1", {
+          kind: "IMAGE",
+          contentType: "image/jpeg",
           sizeBytes: 100,
-          purpose: 'ASSET' as const,
-          shotType: 'OTHER' as const,
+          purpose: "ASSET" as const,
+          shotType: "OTHER" as const,
         }),
       ).rejects.toBeInstanceOf(MediaLimitReachedError);
     });
 
-    it('throws NotFound when the user has no talent profile', async () => {
+    it("throws NotFound when the user has no talent profile", async () => {
       const { svc } = make(null);
       await expect(
-        svc.createUploadUrl('u1', {
-          kind: 'IMAGE',
-          contentType: 'image/jpeg',
+        svc.createUploadUrl("u1", {
+          kind: "IMAGE",
+          contentType: "image/jpeg",
           sizeBytes: 100,
-          purpose: 'ASSET' as const,
+          purpose: "ASSET" as const,
         }),
       ).rejects.toBeInstanceOf(NotFoundError);
     });
 
-    it('allows AUDIO uploads even when the gallery is full (cap is gallery-only)', async () => {
+    it("allows AUDIO uploads even when the gallery is full (cap is gallery-only)", async () => {
       const { svc, repo } = make();
       repo.countActiveGalleryByTalent.mockResolvedValue(15);
-      const res = await svc.createUploadUrl('u1', {
-        kind: 'AUDIO',
-        contentType: 'audio/mpeg',
+      const res = await svc.createUploadUrl("u1", {
+        kind: "AUDIO",
+        contentType: "audio/mpeg",
         sizeBytes: 100_000,
-        purpose: 'ASSET' as const,
+        purpose: "ASSET" as const,
       });
-      expect(res.uploadUrl).toBe('https://upload.example/put');
+      expect(res.uploadUrl).toBe("https://upload.example/put");
       expect(repo.countActiveGalleryByTalent).not.toHaveBeenCalled();
     });
 
-    it('THUMBNAIL presign skips the gallery cap and keys under thumb/', async () => {
+    it("THUMBNAIL presign skips the gallery cap and keys under thumb/", async () => {
       const { svc, repo, r2 } = make();
       repo.countActiveGalleryByTalent.mockResolvedValue(15); // full gallery
-      await svc.createUploadUrl('u1', {
-        kind: 'IMAGE',
-        contentType: 'image/jpeg',
+      await svc.createUploadUrl("u1", {
+        kind: "IMAGE",
+        contentType: "image/jpeg",
         sizeBytes: 200_000,
-        purpose: 'THUMBNAIL' as const,
+        purpose: "THUMBNAIL" as const,
       });
       expect(repo.countActiveGalleryByTalent).not.toHaveBeenCalled();
       expect(r2.createPresignedPut).toHaveBeenCalledWith(
         expect.objectContaining({
-          key: expect.stringMatching(/^talent\/t1\/thumb\/[0-9A-HJKMNP-TV-Z]{26}\.jpg$/),
+          key: expect.stringMatching(
+            /^talent\/t1\/thumb\/[0-9A-HJKMNP-TV-Z]{26}\.jpg$/,
+          ),
         }),
       );
     });
 
-    it('rejects THUMBNAIL presigns above the 1MB thumb cap', async () => {
+    it("rejects THUMBNAIL presigns above the 1MB thumb cap", async () => {
       const { svc } = make();
       await expect(
-        svc.createUploadUrl('u1', {
-          kind: 'IMAGE',
-          contentType: 'image/jpeg',
+        svc.createUploadUrl("u1", {
+          kind: "IMAGE",
+          contentType: "image/jpeg",
           sizeBytes: 2_000_000,
-          purpose: 'THUMBNAIL' as const,
+          purpose: "THUMBNAIL" as const,
         }),
       ).rejects.toBeInstanceOf(MediaTooLargeError);
     });
   });
 
-  describe('register', () => {
-    it('registers a new asset and returns a public view', async () => {
+  describe("register", () => {
+    it("registers a new asset and returns a public view", async () => {
       const { svc, repo } = make();
       repo.countActiveGalleryByTalent.mockResolvedValue(1);
-      repo.createAndEnforcePrimary.mockResolvedValue(asset({ isPrimary: false }));
+      repo.createAndEnforcePrimary.mockResolvedValue(
+        asset({ isPrimary: false }),
+      );
 
-      const view = await svc.register('u1', {
-        key: 'talent/t1/image/xyz.jpg',
-        kind: 'IMAGE',
+      const view = await svc.register("u1", {
+        key: "talent/t1/image/xyz.jpg",
+        kind: "IMAGE",
         isPrimary: false,
       });
 
-      expect(view.id).toBe('m1');
+      expect(view.id).toBe("m1");
       expect(repo.createAndEnforcePrimary).toHaveBeenCalledWith(
-        't1',
-        expect.objectContaining({ kind: 'IMAGE', url: expect.stringContaining('talent/t1/image/xyz.jpg') }),
+        "t1",
+        expect.objectContaining({
+          kind: "IMAGE",
+          url: expect.stringContaining("talent/t1/image/xyz.jpg"),
+        }),
       );
     });
 
-    it('persists shotType + capturedAt for wizard photo slots (Phase 3)', async () => {
+    it("persists shotType + capturedAt for wizard photo slots (Phase 3)", async () => {
       const { svc, repo } = make();
       repo.countActiveGalleryByTalent.mockResolvedValue(0);
       repo.createAndEnforcePrimary.mockResolvedValue(
-        asset({ shotType: 'HEADSHOT', capturedAt: new Date('2026-03-01T00:00:00Z') }),
+        asset({
+          shotType: "HEADSHOT",
+          capturedAt: new Date("2026-03-01T00:00:00Z"),
+        }),
       );
 
-      const view = await svc.register('u1', {
-        key: 'talent/t1/image/head.jpg',
-        kind: 'IMAGE',
+      const view = await svc.register("u1", {
+        key: "talent/t1/image/head.jpg",
+        kind: "IMAGE",
         isPrimary: true,
-        shotType: 'HEADSHOT',
-        capturedAt: '2026-03-01T00:00:00.000Z',
+        shotType: "HEADSHOT",
+        capturedAt: "2026-03-01T00:00:00.000Z",
       });
 
       expect(repo.createAndEnforcePrimary).toHaveBeenCalledWith(
-        't1',
+        "t1",
         expect.objectContaining({
-          shotType: 'HEADSHOT',
-          capturedAt: new Date('2026-03-01T00:00:00.000Z'),
+          shotType: "HEADSHOT",
+          capturedAt: new Date("2026-03-01T00:00:00.000Z"),
         }),
       );
-      expect(view.shotType).toBe('HEADSHOT');
-      expect(view.capturedAt).toBe('2026-03-01T00:00:00.000Z');
+      expect(view.shotType).toBe("HEADSHOT");
+      expect(view.capturedAt).toBe("2026-03-01T00:00:00.000Z");
     });
 
-    it('rejects a capturedAt in the future', async () => {
+    it("rejects a capturedAt in the future", async () => {
       const { svc, repo } = make();
       repo.countActiveGalleryByTalent.mockResolvedValue(0);
 
-      const nextYear = new Date(Date.now() + 365 * 24 * 3600 * 1000).toISOString();
+      const nextYear = new Date(
+        Date.now() + 365 * 24 * 3600 * 1000,
+      ).toISOString();
       await expect(
-        svc.register('u1', {
-          key: 'talent/t1/image/head.jpg',
-          kind: 'IMAGE',
+        svc.register("u1", {
+          key: "talent/t1/image/head.jpg",
+          kind: "IMAGE",
           isPrimary: false,
           capturedAt: nextYear,
         }),
@@ -330,136 +350,148 @@ describe('MediaService', () => {
       expect(repo.createAndEnforcePrimary).not.toHaveBeenCalled();
     });
 
-    it('rejects keys that do not belong to the caller', async () => {
+    it("rejects keys that do not belong to the caller", async () => {
       const { svc } = make();
       await expect(
-        svc.register('u1', {
-          key: 'talent/OTHER/image/xyz.jpg',
-          kind: 'IMAGE',
+        svc.register("u1", {
+          key: "talent/OTHER/image/xyz.jpg",
+          kind: "IMAGE",
           isPrimary: false,
         }),
       ).rejects.toBeInstanceOf(MediaUploadMismatchError);
     });
 
-    it('persists thumbUrl when a valid thumbKey is provided for VIDEO', async () => {
+    it("persists thumbUrl when a valid thumbKey is provided for VIDEO", async () => {
       const { svc, repo } = make();
       repo.countActiveGalleryByTalent.mockResolvedValue(1);
       repo.createAndEnforcePrimary.mockResolvedValue(
-        asset({ kind: 'VIDEO', isPrimary: false }),
+        asset({ kind: "VIDEO", isPrimary: false }),
       );
-      await svc.register('u1', {
-        key: 'talent/t1/video/xyz.mp4',
-        kind: 'VIDEO',
+      await svc.register("u1", {
+        key: "talent/t1/video/xyz.mp4",
+        kind: "VIDEO",
         isPrimary: false,
         durationMs: 30_000,
-        thumbKey: 'talent/t1/thumb/xyz.jpg',
+        thumbKey: "talent/t1/thumb/xyz.jpg",
       });
       expect(repo.createAndEnforcePrimary).toHaveBeenCalledWith(
-        't1',
+        "t1",
         expect.objectContaining({
-          thumbUrl: 'https://media.dev.example.com/talent/t1/thumb/xyz.jpg',
+          thumbUrl: "https://media.dev.example.com/talent/t1/thumb/xyz.jpg",
         }),
       );
     });
 
-    it('rejects thumbKeys outside the caller thumb/ prefix', async () => {
+    it("rejects thumbKeys outside the caller thumb/ prefix", async () => {
       const { svc, repo } = make();
       repo.countActiveGalleryByTalent.mockResolvedValue(1);
       await expect(
-        svc.register('u1', {
-          key: 'talent/t1/video/xyz.mp4',
-          kind: 'VIDEO',
+        svc.register("u1", {
+          key: "talent/t1/video/xyz.mp4",
+          kind: "VIDEO",
           isPrimary: false,
-          thumbKey: 'talent/OTHER/thumb/xyz.jpg',
+          thumbKey: "talent/OTHER/thumb/xyz.jpg",
         }),
       ).rejects.toBeInstanceOf(MediaUploadMismatchError);
     });
 
-    it('allows AUDIO register when the gallery is full', async () => {
+    it("allows AUDIO register when the gallery is full", async () => {
       const { svc, repo } = make();
       repo.countActiveGalleryByTalent.mockResolvedValue(15);
       repo.createAndEnforcePrimary.mockResolvedValue(
-        asset({ kind: 'AUDIO', dialect: 'EGYPTIAN', isPrimary: false }),
+        asset({ kind: "AUDIO", dialect: "EGYPTIAN", isPrimary: false }),
       );
-      const view = await svc.register('u1', {
-        key: 'talent/t1/audio/xyz.mp3',
-        kind: 'AUDIO',
+      const view = await svc.register("u1", {
+        key: "talent/t1/audio/xyz.mp3",
+        kind: "AUDIO",
         isPrimary: false,
-        dialect: 'EGYPTIAN',
+        dialect: "EGYPTIAN",
       });
-      expect(view.kind).toBe('AUDIO');
+      expect(view.kind).toBe("AUDIO");
       expect(repo.countActiveGalleryByTalent).not.toHaveBeenCalled();
     });
   });
 
-  describe('reorder', () => {
+  describe("reorder", () => {
     const gallery = [
-      asset({ id: 'a', position: 0 }),
-      asset({ id: 'b', position: 1, isPrimary: false }),
-      asset({ id: 'c', position: 2, isPrimary: false }),
+      asset({ id: "a", position: 0 }),
+      asset({ id: "b", position: 1, isPrimary: false }),
+      asset({ id: "c", position: 2, isPrimary: false }),
     ];
 
-    it('rewrites positions for a complete id set and returns the new order', async () => {
+    it("rewrites positions for a complete id set and returns the new order", async () => {
       const { svc, repo } = make();
       repo.listActiveGalleryByTalent
         .mockResolvedValueOnce(gallery)
         .mockResolvedValueOnce([gallery[2], gallery[0], gallery[1]]);
-      const result = await svc.reorder('u1', { ids: ['c', 'a', 'b'] });
-      expect(repo.reorder).toHaveBeenCalledWith('t1', ['c', 'a', 'b']);
-      expect(result.map((m) => m.id)).toEqual(['c', 'a', 'b']);
+      const result = await svc.reorder("u1", { ids: ["c", "a", "b"] });
+      expect(repo.reorder).toHaveBeenCalledWith("t1", ["c", "a", "b"]);
+      expect(result.map((m) => m.id)).toEqual(["c", "a", "b"]);
     });
 
     it.each([
-      [['a', 'b'], 'missing an id'],
-      [['a', 'b', 'c', 'zzz'], 'foreign id'],
-      [['a', 'a', 'b'], 'duplicate id'],
-    ])('rejects %j (%s)', async (ids) => {
+      [["a", "b"], "missing an id"],
+      [["a", "b", "c", "zzz"], "foreign id"],
+      [["a", "a", "b"], "duplicate id"],
+    ])("rejects %j (%s)", async (ids) => {
       const { svc, repo } = make();
       repo.listActiveGalleryByTalent.mockResolvedValue(gallery);
-      await expect(svc.reorder('u1', { ids: ids as string[] })).rejects.toBeInstanceOf(
-        MediaOrderInvalidError,
-      );
+      await expect(
+        svc.reorder("u1", { ids: ids as string[] }),
+      ).rejects.toBeInstanceOf(MediaOrderInvalidError);
       expect(repo.reorder).not.toHaveBeenCalled();
     });
   });
 
-  describe('setPrimary', () => {
-    it('promotes an owned IMAGE and recomputes completeness', async () => {
+  describe("setPrimary", () => {
+    it("promotes an owned IMAGE and recomputes completeness", async () => {
       const { svc, repo, talentService } = make();
       repo.findById.mockResolvedValue(asset({ isPrimary: false }));
-      await svc.setPrimary('u1', 'm1');
-      expect(repo.setPrimary).toHaveBeenCalledWith('t1', 'm1');
-      expect(talentService.recomputeCompletenessForTalent).toHaveBeenCalledWith('t1');
+      await svc.setPrimary("u1", "m1");
+      expect(repo.setPrimary).toHaveBeenCalledWith("t1", "m1");
+      expect(talentService.recomputeCompletenessForTalent).toHaveBeenCalledWith(
+        "t1",
+      );
     });
 
-    it('rejects VIDEO assets as cover', async () => {
+    it("rejects VIDEO assets as cover", async () => {
       const { svc, repo } = make();
-      repo.findById.mockResolvedValue(asset({ kind: 'VIDEO', isPrimary: false }));
-      await expect(svc.setPrimary('u1', 'm1')).rejects.toBeInstanceOf(
+      repo.findById.mockResolvedValue(
+        asset({ kind: "VIDEO", isPrimary: false }),
+      );
+      await expect(svc.setPrimary("u1", "m1")).rejects.toBeInstanceOf(
         MediaPrimaryInvalidKindError,
       );
     });
 
-    it('rejects another talent\'s asset', async () => {
+    it("rejects another talent's asset", async () => {
       const { svc, repo } = make();
-      repo.findById.mockResolvedValue(asset({ talentId: 'other' }));
-      await expect(svc.setPrimary('u1', 'm1')).rejects.toBeInstanceOf(MediaNotOwnedError);
+      repo.findById.mockResolvedValue(asset({ talentId: "other" }));
+      await expect(svc.setPrimary("u1", "m1")).rejects.toBeInstanceOf(
+        MediaNotOwnedError,
+      );
     });
   });
 
-  describe('setShowreel', () => {
-    it('promotes an owned VIDEO and recomputes completeness', async () => {
+  describe("setShowreel", () => {
+    it("promotes an owned VIDEO and recomputes completeness", async () => {
       const { svc, repo, talentService } = make();
-      repo.findById.mockResolvedValue(asset({ kind: 'VIDEO', isPrimary: false }));
-      await svc.setShowreel('u1', 'm1');
-      expect(repo.setShowreel).toHaveBeenCalledWith('t1', 'm1');
-      expect(talentService.recomputeCompletenessForTalent).toHaveBeenCalledWith('t1');
+      repo.findById.mockResolvedValue(
+        asset({ kind: "VIDEO", isPrimary: false }),
+      );
+      await svc.setShowreel("u1", "m1");
+      expect(repo.setShowreel).toHaveBeenCalledWith("t1", "m1");
+      expect(talentService.recomputeCompletenessForTalent).toHaveBeenCalledWith(
+        "t1",
+      );
     });
 
-    it('rejects non-VIDEO assets', async () => {
+    it("rejects non-VIDEO assets", async () => {
       const { svc, repo } = make();
-      repo.findById.mockResolvedValue(asset({ kind: 'IMAGE', isPrimary: false }));
-      await expect(svc.setShowreel('u1', 'm1')).rejects.toBeInstanceOf(
+      repo.findById.mockResolvedValue(
+        asset({ kind: "IMAGE", isPrimary: false }),
+      );
+      await expect(svc.setShowreel("u1", "m1")).rejects.toBeInstanceOf(
         MediaShowreelInvalidKindError,
       );
       expect(repo.setShowreel).not.toHaveBeenCalled();
@@ -467,70 +499,82 @@ describe('MediaService', () => {
 
     it("rejects another talent's asset", async () => {
       const { svc, repo } = make();
-      repo.findById.mockResolvedValue(asset({ kind: 'VIDEO', talentId: 'other' }));
-      await expect(svc.setShowreel('u1', 'm1')).rejects.toBeInstanceOf(MediaNotOwnedError);
+      repo.findById.mockResolvedValue(
+        asset({ kind: "VIDEO", talentId: "other" }),
+      );
+      await expect(svc.setShowreel("u1", "m1")).rejects.toBeInstanceOf(
+        MediaNotOwnedError,
+      );
     });
 
-    it('404s on missing or soft-deleted assets', async () => {
+    it("404s on missing or soft-deleted assets", async () => {
       const { svc, repo } = make();
-      repo.findById.mockResolvedValue(asset({ kind: 'VIDEO', deletedAt: new Date() }));
-      await expect(svc.setShowreel('u1', 'm1')).rejects.toBeInstanceOf(NotFoundError);
+      repo.findById.mockResolvedValue(
+        asset({ kind: "VIDEO", deletedAt: new Date() }),
+      );
+      await expect(svc.setShowreel("u1", "m1")).rejects.toBeInstanceOf(
+        NotFoundError,
+      );
     });
   });
 
-  describe('remove', () => {
-    it('soft-deletes an owned asset', async () => {
+  describe("remove", () => {
+    it("soft-deletes an owned asset", async () => {
       const { svc, repo, r2 } = make();
       repo.findById.mockResolvedValue(asset());
       repo.softDelete.mockResolvedValue(asset({ deletedAt: new Date() }));
-      await svc.remove('u1', 'm1');
-      expect(repo.softDelete).toHaveBeenCalledWith('m1');
-      expect(r2.deleteObject).toHaveBeenCalledWith('talent/t1/image/01.jpg');
+      await svc.remove("u1", "m1");
+      expect(repo.softDelete).toHaveBeenCalledWith("m1");
+      expect(r2.deleteObject).toHaveBeenCalledWith("talent/t1/image/01.jpg");
     });
 
-    it('rejects deletion of another talent\'s asset', async () => {
+    it("rejects deletion of another talent's asset", async () => {
       const { svc, repo } = make();
-      repo.findById.mockResolvedValue(asset({ talentId: 'other' }));
-      await expect(svc.remove('u1', 'm1')).rejects.toBeInstanceOf(MediaNotOwnedError);
+      repo.findById.mockResolvedValue(asset({ talentId: "other" }));
+      await expect(svc.remove("u1", "m1")).rejects.toBeInstanceOf(
+        MediaNotOwnedError,
+      );
     });
 
-    it('throws NotFound when already soft-deleted', async () => {
+    it("throws NotFound when already soft-deleted", async () => {
       const { svc, repo } = make();
       repo.findById.mockResolvedValue(asset({ deletedAt: new Date() }));
-      await expect(svc.remove('u1', 'm1')).rejects.toBeInstanceOf(NotFoundError);
+      await expect(svc.remove("u1", "m1")).rejects.toBeInstanceOf(
+        NotFoundError,
+      );
     });
 
-    it('promotes the oldest remaining VIDEO when the deleted asset was the showreel', async () => {
+    it("promotes the oldest remaining VIDEO when the deleted asset was the showreel", async () => {
       const { svc, repo } = make();
       repo.findById.mockResolvedValue(
-        asset({ kind: 'VIDEO', isShowreel: true, isPrimary: false }),
+        asset({ kind: "VIDEO", isShowreel: true, isPrimary: false }),
       );
       repo.softDelete.mockResolvedValue(asset({ deletedAt: new Date() }));
-      await svc.remove('u1', 'm1');
-      expect(repo.promoteOldestVideoToShowreel).toHaveBeenCalledWith('t1');
+      await svc.remove("u1", "m1");
+      expect(repo.promoteOldestVideoToShowreel).toHaveBeenCalledWith("t1");
     });
 
-    it('does not touch the showreel flag when deleting a non-showreel asset', async () => {
+    it("does not touch the showreel flag when deleting a non-showreel asset", async () => {
       const { svc, repo } = make();
       repo.findById.mockResolvedValue(asset());
       repo.softDelete.mockResolvedValue(asset({ deletedAt: new Date() }));
-      await svc.remove('u1', 'm1');
+      await svc.remove("u1", "m1");
       expect(repo.promoteOldestVideoToShowreel).not.toHaveBeenCalled();
     });
 
-    it('also deletes the poster thumbnail object when present', async () => {
+    it("also deletes the poster thumbnail object when present", async () => {
       const { svc, repo, r2 } = make();
       repo.findById.mockResolvedValue(
         asset({
-          kind: 'VIDEO',
-          url: 'https://media.dev.example.com/talent/t1/video/01.mp4',
-          thumbUrl: 'https://media.dev.example.com/talent/t1/thumb/01.jpg',
+          kind: "VIDEO",
+          url: "https://media.dev.example.com/talent/t1/video/01.mp4",
+          thumbUrl: "https://media.dev.example.com/talent/t1/thumb/01.jpg",
         }),
       );
       repo.softDelete.mockResolvedValue(asset({ deletedAt: new Date() }));
-      await svc.remove('u1', 'm1');
-      expect(r2.deleteObject).toHaveBeenCalledWith('talent/t1/video/01.mp4');
-      expect(r2.deleteObject).toHaveBeenCalledWith('talent/t1/thumb/01.jpg');
+      await svc.remove("u1", "m1");
+      expect(r2.deleteObject).toHaveBeenCalledWith("talent/t1/video/01.mp4");
+      expect(r2.deleteObject).toHaveBeenCalledWith("talent/t1/thumb/01.jpg");
     });
   });
 });

@@ -1,7 +1,7 @@
-import { Injectable } from '@nestjs/common';
-import type { Prisma, Project, Role } from '@prisma/client';
+import { Injectable } from "@nestjs/common";
+import type { Prisma, Project, Role } from "@prisma/client";
 
-import { PrismaService } from '../../infra/prisma/prisma.service';
+import { PrismaService } from "../../infra/prisma/prisma.service";
 
 /**
  * Role lookups always need the parent project — ownership lives on the
@@ -54,7 +54,7 @@ export class RoleRepository {
     const result = await this.prisma.role.updateMany({
       where: {
         id,
-        project: { deletedAt: null, status: 'DRAFT', rolesFrozen: false },
+        project: { deletedAt: null, status: "DRAFT", rolesFrozen: false },
       },
       data: data as Prisma.RoleUpdateManyMutationInput,
     });
@@ -67,9 +67,9 @@ export class RoleRepository {
         // Re-throw via the service layer's NotFound path. We rely on the
         // upstream findByIdWithProject result to be non-null; if a
         // concurrent delete raced us, escalate a Prisma-style not-found.
-        throw new Error('ROLE_NOT_FOUND');
+        throw new Error("ROLE_NOT_FOUND");
       }
-      throw new Error('PROJECT_NOT_EDITABLE_RACE');
+      throw new Error("PROJECT_NOT_EDITABLE_RACE");
     }
     const fresh = await this.prisma.role.findUniqueOrThrow({ where: { id } });
     return fresh;
@@ -84,13 +84,13 @@ export class RoleRepository {
     const result = await this.prisma.role.deleteMany({
       where: {
         id,
-        project: { deletedAt: null, status: 'DRAFT', rolesFrozen: false },
+        project: { deletedAt: null, status: "DRAFT", rolesFrozen: false },
       },
     });
     if (result.count === 0) {
       const fresh = await this.findByIdWithProject(id);
-      if (!fresh) throw new Error('ROLE_NOT_FOUND');
-      throw new Error('PROJECT_NOT_EDITABLE_RACE');
+      if (!fresh) throw new Error("ROLE_NOT_FOUND");
+      throw new Error("PROJECT_NOT_EDITABLE_RACE");
     }
   }
 }

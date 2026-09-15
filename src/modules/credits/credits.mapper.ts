@@ -1,8 +1,8 @@
-import type { CreditView, ProductionView } from '@shared';
+import type { CreditView, ProductionView } from "@shared";
 
-import { ProjectTypeValues, type ProjectType } from '../../shared/enums';
+import { ProjectTypeValues, type ProjectType } from "../../shared/enums";
 
-import type { CreditRow, ProductionRow } from './credits.repository';
+import type { CreditRow, ProductionRow } from "./credits.repository";
 
 // =============================================================================
 // CreditsMapper — Prisma rows → DTO.
@@ -14,7 +14,9 @@ export function toCreditView(row: CreditRow): CreditView {
   // bypasses the repo and constructs a CreditRow directly, this catches
   // the bug at the boundary instead of letting `.toISOString()` blow up.
   if (!row.completedAt) {
-    throw new Error('Credit row has null completedAt — repository invariant broken');
+    throw new Error(
+      "Credit row has null completedAt — repository invariant broken",
+    );
   }
   return {
     bookingId: row.id,
@@ -37,7 +39,9 @@ export function toProductionView(row: ProductionRow): ProductionView {
   // loud and surface the drift than ship partial data.
   const projectType = isProjectType(row.projectType) ? row.projectType : null;
   if (!projectType) {
-    throw new Error(`Unknown ProjectType in production row: ${row.projectType}`);
+    throw new Error(
+      `Unknown ProjectType in production row: ${row.projectType}`,
+    );
   }
   return {
     projectId: row.projectId,

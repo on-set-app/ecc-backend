@@ -1,4 +1,4 @@
-import type { Report } from '@prisma/client';
+import type { Report } from "@prisma/client";
 
 import type {
   ReportPriority,
@@ -6,7 +6,7 @@ import type {
   ReportStatus,
   ReportSubjectType,
   ReportView,
-} from '@shared';
+} from "@shared";
 
 export function toReportView(row: Report): ReportView {
   return {

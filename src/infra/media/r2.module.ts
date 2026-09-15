@@ -1,8 +1,8 @@
-import { Global, Module } from '@nestjs/common';
+import { Global, Module } from "@nestjs/common";
 
-import { AppConfigModule } from '../../config/config.module';
+import { AppConfigModule } from "../../config/config.module";
 
-import { R2Service } from './r2.service';
+import { R2Service } from "./r2.service";
 
 @Global()
 @Module({

@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable } from "@nestjs/common";
 
 import {
   blockedDayCommitments,
@@ -8,9 +8,9 @@ import {
   type Commitment,
   type ConflictInfo,
   type DetectConflictsOptions,
-} from '@shared';
+} from "@shared";
 
-import { AvailabilityRepository } from './availability.repository';
+import { AvailabilityRepository } from "./availability.repository";
 
 // =============================================================================
 // ConflictService — ON-SET Phase 8.
@@ -51,7 +51,10 @@ export class ConflictService {
    * in-memory scan on every feed read would make the cost grow with the
    * account's age rather than with its calendar.
    */
-  async loadSchedule(talentId: string, now: Date = new Date()): Promise<TalentSchedule> {
+  async loadSchedule(
+    talentId: string,
+    now: Date = new Date(),
+  ): Promise<TalentSchedule> {
     const today = toPlatformDay(now);
     const [bookings, blockedDays] = await Promise.all([
       this.repo.listAcceptedCommitments(talentId),
@@ -67,7 +70,7 @@ export class ConflictService {
       if (!window) continue;
       if (window.end < today) continue;
       bookingCommitments.push({
-        kind: 'BOOKING',
+        kind: "BOOKING",
         bookingId: row.bookingId,
         projectId: row.projectId,
         projectTitle: row.projectTitle,

@@ -1,13 +1,13 @@
-import { VersioningType, type INestApplication } from '@nestjs/common';
-import { Test } from '@nestjs/testing';
+import { VersioningType, type INestApplication } from "@nestjs/common";
+import { Test } from "@nestjs/testing";
 
-import { AppModule } from '../../src/app.module';
-import { SMS_PORT, type SmsPort } from '../../src/modules/auth/ports/sms.port';
+import { AppModule } from "../../src/app.module";
+import { SMS_PORT, type SmsPort } from "../../src/modules/auth/ports/sms.port";
 
 function normalizePhone(phone: string): string {
-  const digits = phone.replace(/\D/g, '');
-  if (digits.startsWith('20')) return `+${digits}`;
-  if (digits.startsWith('0')) return `+20${digits.slice(1)}`;
+  const digits = phone.replace(/\D/g, "");
+  if (digits.startsWith("20")) return `+${digits}`;
+  if (digits.startsWith("0")) return `+20${digits.slice(1)}`;
   return `+20${digits}`;
 }
 
@@ -48,7 +48,7 @@ export async function createTestApp(): Promise<TestApp> {
     .compile();
 
   const app = moduleRef.createNestApplication({ logger: false });
-  app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
+  app.enableVersioning({ type: VersioningType.URI, defaultVersion: "1" });
   await app.init();
 
   return {

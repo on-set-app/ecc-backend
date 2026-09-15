@@ -1,10 +1,10 @@
-import { Module } from '@nestjs/common';
+import { Module } from "@nestjs/common";
 
-import { PrismaModule } from '../../infra/prisma/prisma.module';
+import { PrismaModule } from "../../infra/prisma/prisma.module";
 
-import { ScheduleCron } from './schedule.cron';
-import { ScheduleRepository } from './schedule.repository';
-import { ScheduleService } from './schedule.service';
+import { ScheduleCron } from "./schedule.cron";
+import { ScheduleRepository } from "./schedule.repository";
+import { ScheduleService } from "./schedule.service";
 
 // =============================================================================
 // ScheduleModule — scheduled notifications (ON-SET Phase 8).

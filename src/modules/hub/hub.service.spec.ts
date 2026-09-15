@@ -1,8 +1,8 @@
-import { NotFoundError } from '../../common/errors/app-error';
-import type { ConflictService } from '../availability/conflict.service';
+import { NotFoundError } from "../../common/errors/app-error";
+import type { ConflictService } from "../availability/conflict.service";
 
-import type { HubRepository } from './hub.repository';
-import { HubService } from './hub.service';
+import type { HubRepository } from "./hub.repository";
+import { HubService } from "./hub.service";
 
 // =============================================================================
 // The hub aggregate.
@@ -15,7 +15,7 @@ import { HubService } from './hub.service';
 // =============================================================================
 
 // 2026-09-10 09:00Z → 2026-09-10 in Cairo, September.
-const NOW = new Date('2026-09-10T09:00:00Z');
+const NOW = new Date("2026-09-10T09:00:00Z");
 
 function makeRepo() {
   return {
@@ -32,14 +32,14 @@ function makeRepo() {
 function makeConflicts() {
   return {
     loadSchedule: jest.fn().mockResolvedValue({ commitments: [] }),
-    check: jest.fn().mockReturnValue({ status: 'NONE', items: [] }),
+    check: jest.fn().mockReturnValue({ status: "NONE", items: [] }),
   };
 }
 
 function makeService(
   repo = makeRepo(),
   conflicts = makeConflicts(),
-  profile: { id: string } | null = { id: 't1' },
+  profile: { id: string } | null = { id: "t1" },
 ) {
   const talents = { findByUserId: jest.fn().mockResolvedValue(profile) };
   const service = new HubService(
@@ -51,19 +51,19 @@ function makeService(
 }
 
 const shootRow = {
-  id: 'bk1',
+  id: "bk1",
   role: {
-    id: 'r1',
-    title: 'Lead',
+    id: "r1",
+    title: "Lead",
     project: {
-      id: 'p1',
-      title: 'Cairo Nights',
-      city: 'Cairo',
-      governorate: 'Cairo',
-      addressLine: '12 Zamalek St',
-      shootStart: new Date('2026-09-20T08:00:00Z'),
-      shootEnd: new Date('2026-09-22T20:00:00Z'),
-      producer: { companyName: 'Mizan Studios' },
+      id: "p1",
+      title: "Cairo Nights",
+      city: "Cairo",
+      governorate: "Cairo",
+      addressLine: "12 Zamalek St",
+      shootStart: new Date("2026-09-20T08:00:00Z"),
+      shootEnd: new Date("2026-09-22T20:00:00Z"),
+      producer: { companyName: "Mizan Studios" },
     },
   },
 };
@@ -71,32 +71,32 @@ const shootRow = {
 function invitationRow(id: string, projectId: string) {
   return {
     id,
-    createdAt: new Date('2026-09-09T10:00:00Z'),
+    createdAt: new Date("2026-09-09T10:00:00Z"),
     role: {
       id: `r-${id}`,
-      title: 'Extra',
+      title: "Extra",
       project: {
         id: projectId,
-        title: 'Other Shoot',
-        shootStart: new Date('2026-09-21T08:00:00Z'),
+        title: "Other Shoot",
+        shootStart: new Date("2026-09-21T08:00:00Z"),
         shootEnd: null,
       },
     },
-    producer: { companyName: 'Nile Films' },
+    producer: { companyName: "Nile Films" },
   };
 }
 
-describe('HubService.load', () => {
-  it('404s when the caller has no talent profile', async () => {
+describe("HubService.load", () => {
+  it("404s when the caller has no talent profile", async () => {
     const { service } = makeService(makeRepo(), makeConflicts(), null);
-    await expect(service.load('u1', NOW)).rejects.toBeInstanceOf(NotFoundError);
+    await expect(service.load("u1", NOW)).rejects.toBeInstanceOf(NotFoundError);
   });
 
-  it('returns a designed-empty shape for a brand new talent', async () => {
+  it("returns a designed-empty shape for a brand new talent", async () => {
     // R8: this screen replaces the home screen, so "no data" is a first-run
     // experience. Nulls and zeroes, never a throw or a missing key.
     const { service } = makeService();
-    await expect(service.load('u1', NOW)).resolves.toEqual({
+    await expect(service.load("u1", NOW)).resolves.toEqual({
       nextShoot: null,
       nextDeadline: null,
       invitations: [],
@@ -109,7 +109,7 @@ describe('HubService.load', () => {
     });
   });
 
-  it('issues every read in one batch, with no waterfall', async () => {
+  it("issues every read in one batch, with no waterfall", async () => {
     // Each repo call is asserted to have happened; the Promise.all in the
     // service is what makes them concurrent. A regression that awaited them
     // in sequence would still pass this, so the smoke asserts wall-clock —
@@ -118,7 +118,7 @@ describe('HubService.load', () => {
     const conflicts = makeConflicts();
     const { service } = makeService(repo, conflicts);
 
-    await service.load('u1', NOW);
+    await service.load("u1", NOW);
 
     expect(repo.findNextShoot).toHaveBeenCalledTimes(1);
     expect(repo.findNextDeadline).toHaveBeenCalledTimes(1);
@@ -130,44 +130,44 @@ describe('HubService.load', () => {
     expect(conflicts.loadSchedule).toHaveBeenCalledTimes(1);
   });
 
-  it('counts completions from the start of the platform-time month', async () => {
+  it("counts completions from the start of the platform-time month", async () => {
     // Cairo is UTC+3 in September, so the month begins at 2026-08-31T21:00Z.
     // Using UTC midnight would count the last three hours of August as this
     // month's work.
     const repo = makeRepo();
     const { service } = makeService(repo);
 
-    await service.load('u1', NOW);
+    await service.load("u1", NOW);
 
     const since = repo.countCompletedSince.mock.calls[0][1] as Date;
-    expect(since.toISOString()).toBe('2026-08-31T21:00:00.000Z');
+    expect(since.toISOString()).toBe("2026-08-31T21:00:00.000Z");
   });
 
-  it('maps the next shoot including its address', async () => {
+  it("maps the next shoot including its address", async () => {
     // Every row this query returns is an ACCEPTED booking held by the
     // requesting talent — the audience the reveal rule permits.
     const repo = makeRepo();
     repo.findNextShoot.mockResolvedValue(shootRow);
     const { service } = makeService(repo);
 
-    const hub = await service.load('u1', NOW);
+    const hub = await service.load("u1", NOW);
 
     expect(hub.nextShoot).toEqual({
-      bookingId: 'bk1',
-      roleId: 'r1',
-      roleTitle: 'Lead',
-      projectId: 'p1',
-      projectTitle: 'Cairo Nights',
-      producerName: 'Mizan Studios',
-      city: 'Cairo',
-      governorate: 'Cairo',
-      addressLine: '12 Zamalek St',
-      shootStart: '2026-09-20T08:00:00.000Z',
-      shootEnd: '2026-09-22T20:00:00.000Z',
+      bookingId: "bk1",
+      roleId: "r1",
+      roleTitle: "Lead",
+      projectId: "p1",
+      projectTitle: "Cairo Nights",
+      producerName: "Mizan Studios",
+      city: "Cairo",
+      governorate: "Cairo",
+      addressLine: "12 Zamalek St",
+      shootStart: "2026-09-20T08:00:00.000Z",
+      shootEnd: "2026-09-22T20:00:00.000Z",
     });
   });
 
-  it('degrades to no next shoot if the row somehow lacks a start date', async () => {
+  it("degrades to no next shoot if the row somehow lacks a start date", async () => {
     const repo = makeRepo();
     repo.findNextShoot.mockResolvedValue({
       ...shootRow,
@@ -178,85 +178,85 @@ describe('HubService.load', () => {
     });
     const { service } = makeService(repo);
 
-    expect((await service.load('u1', NOW)).nextShoot).toBeNull();
+    expect((await service.load("u1", NOW)).nextShoot).toBeNull();
   });
 
-  it('checks every invitation against ONE pre-loaded schedule', async () => {
+  it("checks every invitation against ONE pre-loaded schedule", async () => {
     // The N+1 this design exists to avoid: a per-card lookup would mean one
     // schedule load per invitation on the busiest read a talent makes.
     const repo = makeRepo();
     repo.listPendingInvitations.mockResolvedValue([
-      invitationRow('i1', 'p2'),
-      invitationRow('i2', 'p3'),
-      invitationRow('i3', 'p4'),
+      invitationRow("i1", "p2"),
+      invitationRow("i2", "p3"),
+      invitationRow("i3", "p4"),
     ]);
     const conflicts = makeConflicts();
     const { service } = makeService(repo, conflicts);
 
-    const hub = await service.load('u1', NOW);
+    const hub = await service.load("u1", NOW);
 
     expect(conflicts.loadSchedule).toHaveBeenCalledTimes(1);
     expect(conflicts.check).toHaveBeenCalledTimes(3);
     expect(hub.invitations).toHaveLength(3);
   });
 
-  it('carries each invitation its own conflict verdict', async () => {
+  it("carries each invitation its own conflict verdict", async () => {
     const repo = makeRepo();
     repo.listPendingInvitations.mockResolvedValue([
-      invitationRow('i1', 'p2'),
-      invitationRow('i2', 'p3'),
+      invitationRow("i1", "p2"),
+      invitationRow("i2", "p3"),
     ]);
     const conflicts = makeConflicts();
     conflicts.check
-      .mockReturnValueOnce({ status: 'CONFLICT', items: [] })
-      .mockReturnValueOnce({ status: 'UNKNOWN', items: [] });
+      .mockReturnValueOnce({ status: "CONFLICT", items: [] })
+      .mockReturnValueOnce({ status: "UNKNOWN", items: [] });
     const { service } = makeService(repo, conflicts);
 
-    const hub = await service.load('u1', NOW);
+    const hub = await service.load("u1", NOW);
 
     expect(hub.invitations.map((i) => i.conflict.status)).toEqual([
-      'CONFLICT',
-      'UNKNOWN',
+      "CONFLICT",
+      "UNKNOWN",
     ]);
   });
 
-  it('passes the invitation project so it cannot conflict with itself', async () => {
+  it("passes the invitation project so it cannot conflict with itself", async () => {
     const repo = makeRepo();
-    repo.listPendingInvitations.mockResolvedValue([invitationRow('i1', 'p9')]);
+    repo.listPendingInvitations.mockResolvedValue([invitationRow("i1", "p9")]);
     const conflicts = makeConflicts();
     const { service } = makeService(repo, conflicts);
 
-    await service.load('u1', NOW);
+    await service.load("u1", NOW);
 
     expect(conflicts.check).toHaveBeenCalledWith(
       { commitments: [] },
-      expect.objectContaining({ id: 'p9' }),
+      expect.objectContaining({ id: "p9" }),
     );
   });
 
-  it('maps the nearest saved-call deadline', async () => {
+  it("maps the nearest saved-call deadline", async () => {
     const repo = makeRepo();
     repo.findNextDeadline.mockResolvedValue({
       role: {
-        id: 'r7',
-        title: 'Voice',
+        id: "r7",
+        title: "Voice",
         project: {
-          title: 'Ramadan Ad',
-          applyDeadline: new Date('2026-09-12T21:00:00Z'),
+          title: "Ramadan Ad",
+          applyDeadline: new Date("2026-09-12T21:00:00Z"),
         },
       },
     });
     const { service } = makeService(repo);
 
-    expect((await service.load('u1', NOW)).nextDeadline).toEqual({
-      roleId: 'r7',
-      roleTitle: 'Voice',
-      projectTitle: 'Ramadan Ad',
-      applyDeadline: '2026-09-12T21:00:00.000Z',
+    expect((await service.load("u1", NOW)).nextDeadline).toEqual({
+      roleId: "r7",
+      roleTitle: "Voice",
+      projectTitle: "Ramadan Ad",
+      applyDeadline: "2026-09-12T21:00:00.000Z",
     });
   });
 
-  it('passes the counters through unchanged', async () => {
+  it("passes the counters through unchanged", async () => {
     const repo = makeRepo();
     repo.countPendingApplications.mockResolvedValue(4);
     repo.countSavedDrafts.mockResolvedValue(9);
@@ -264,7 +264,7 @@ describe('HubService.load', () => {
     repo.countCompletedSince.mockResolvedValue(2);
     const { service } = makeService(repo);
 
-    expect((await service.load('u1', NOW)).counters).toEqual({
+    expect((await service.load("u1", NOW)).counters).toEqual({
       pendingApplications: 4,
       savedDrafts: 9,
       tapesRequested: 1,

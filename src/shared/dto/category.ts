@@ -1,10 +1,10 @@
-import { z } from 'zod';
+import { z } from "zod";
 
 import {
   coerceTalentCategory,
   TalentCategoryInputValues,
   type TalentCategory,
-} from '../enums';
+} from "../enums";
 
 // =============================================================================
 // Talent-category INPUT boundary (ON-SET Phase 2).

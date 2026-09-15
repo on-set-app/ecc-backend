@@ -1,4 +1,4 @@
-import type { LeakageKind } from '@shared';
+import type { LeakageKind } from "@shared";
 
 // =============================================================================
 // Anti-leakage filter — Sprint 6.
@@ -96,11 +96,11 @@ const URL_REGEX =
 // keeps its original digits and a flagged body has the leaked numerals
 // redacted in their original script.
 
-const ARABIC_INDIC_DIGITS = '٠١٢٣٤٥٦٧٨٩';
-const EXTENDED_ARABIC_DIGITS = '۰۱۲۳۴۵۶۷۸۹';
+const ARABIC_INDIC_DIGITS = "٠١٢٣٤٥٦٧٨٩";
+const EXTENDED_ARABIC_DIGITS = "۰۱۲۳۴۵۶۷۸۹";
 
 function normalizeDigits(input: string): string {
-  let out = '';
+  let out = "";
   for (const ch of input) {
     const ai = ARABIC_INDIC_DIGITS.indexOf(ch);
     if (ai !== -1) {
@@ -121,7 +121,7 @@ function normalizeDigits(input: string): string {
 // Public API
 // ---------------------------------------------------------------------------
 
-const REPLACEMENT = '[hidden]';
+const REPLACEMENT = "[hidden]";
 
 /**
  * Sanitize a user-typed message body.
@@ -143,9 +143,9 @@ export function sanitizeMessageBody(rawBody: string): SanitizationResult {
   const shadow = normalizeDigits(rawBody);
   const ranges: Array<{ start: number; end: number; kind: LeakageKind }> = [];
 
-  collectRanges(shadow, PHONE_REGEX, 'PHONE', ranges);
-  collectRanges(shadow, EMAIL_REGEX, 'EMAIL', ranges);
-  collectRanges(shadow, URL_REGEX, 'URL', ranges);
+  collectRanges(shadow, PHONE_REGEX, "PHONE", ranges);
+  collectRanges(shadow, EMAIL_REGEX, "EMAIL", ranges);
+  collectRanges(shadow, URL_REGEX, "URL", ranges);
 
   if (ranges.length === 0) {
     return { body: rawBody, detected: [], blocked: false };
@@ -166,7 +166,7 @@ export function sanitizeMessageBody(rawBody: string): SanitizationResult {
   const detectedSet = new Set<LeakageKind>();
   for (const r of sorted) detectedSet.add(r.kind);
   const detected: LeakageKind[] = [];
-  for (const k of ['PHONE', 'EMAIL', 'URL'] as const) {
+  for (const k of ["PHONE", "EMAIL", "URL"] as const) {
     if (detectedSet.has(k)) detected.push(k);
   }
 

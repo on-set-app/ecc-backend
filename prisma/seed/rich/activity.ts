@@ -7,10 +7,10 @@
  * zeroes — you cannot tell a working screen from a broken one. Every row here
  * fills its nullable columns too, so "—" in the UI means the UI, not the seed.
  */
-import type { PrismaClient } from '@prisma/client';
+import type { PrismaClient } from "@prisma/client";
 
-import type { MediaFactory } from './media';
-import { initialsOf } from './media';
+import type { MediaFactory } from "./media";
+import { initialsOf } from "./media";
 import {
   APPLICATION_NOTES,
   MESSAGE_BODIES,
@@ -25,40 +25,40 @@ import {
   TAPE_INSTRUCTIONS,
   TAPE_SIDES,
   VERIFICATION_KINDS,
-} from './pools';
-import { seedId, type SeededProducer, type SeededTalent } from './people';
-import { Rng } from './rng';
+} from "./pools";
+import { seedId, type SeededProducer, type SeededTalent } from "./people";
+import { Rng } from "./rng";
 
 /** Every project status the console renders, in the mix a live board has. */
 const STATUS_PLAN = [
-  'PUBLISHED',
-  'PUBLISHED',
-  'PUBLISHED',
-  'PUBLISHED',
-  'PENDING_REVIEW',
-  'PUBLISHED',
-  'PUBLISHED',
-  'PENDING_REVIEW',
-  'DRAFT',
-  'PUBLISHED',
-  'PUBLISHED',
-  'PENDING_REVIEW',
-  'DRAFT',
-  'REJECTED',
-  'PUBLISHED',
-  'CLOSED',
-  'PENDING_REVIEW',
-  'CLOSED',
+  "PUBLISHED",
+  "PUBLISHED",
+  "PUBLISHED",
+  "PUBLISHED",
+  "PENDING_REVIEW",
+  "PUBLISHED",
+  "PUBLISHED",
+  "PENDING_REVIEW",
+  "DRAFT",
+  "PUBLISHED",
+  "PUBLISHED",
+  "PENDING_REVIEW",
+  "DRAFT",
+  "REJECTED",
+  "PUBLISHED",
+  "CLOSED",
+  "PENDING_REVIEW",
+  "CLOSED",
 ] as const;
 
 const REPORT_REASONS = [
-  'SPAM',
-  'HARASSMENT',
-  'FAKE_PROFILE',
-  'OFF_PLATFORM_CONTACT',
-  'INAPPROPRIATE_CONTENT',
-  'MINOR_SAFETY',
-  'OTHER',
+  "SPAM",
+  "HARASSMENT",
+  "FAKE_PROFILE",
+  "OFF_PLATFORM_CONTACT",
+  "INAPPROPRIATE_CONTENT",
+  "MINOR_SAFETY",
+  "OTHER",
 ] as const;
 
 /**
@@ -66,8 +66,8 @@ const REPORT_REASONS = [
  * signal detector has something to flag — that panel is untestable otherwise.
  */
 const SCAM_FLAVOURED_DESCRIPTIONS: readonly string[] = [
-  'للتقديم يرجى دفع رسوم اشتراك ٢٥٠ جنيه عن طريق فودافون كاش قبل حجز موعد الكاستينج.',
-  'للتواصل السريع كلمنا على واتساب ٠١٠١٢٣٤٥٦٧٨ بدل رسائل التطبيق.',
+  "للتقديم يرجى دفع رسوم اشتراك ٢٥٠ جنيه عن طريق فودافون كاش قبل حجز موعد الكاستينج.",
+  "للتواصل السريع كلمنا على واتساب ٠١٠١٢٣٤٥٦٧٨ بدل رسائل التطبيق.",
 ];
 
 export interface SeededProject {
@@ -92,17 +92,19 @@ export async function seedProjects(
     // Unverified producers exist so their projects land in review looking
     // suspicious; give them the flagged copy on purpose.
     const producer =
-      status === 'PENDING_REVIEW' && i % 2 === 0
-        ? producers.find((p) => !p.verified) ?? producers[i % producers.length]!
+      status === "PENDING_REVIEW" && i % 2 === 0
+        ? (producers.find((p) => !p.verified) ??
+          producers[i % producers.length]!)
         : producers[i % producers.length]!;
     const place = PLACES[i % PLACES.length]!;
     const createdAt = rng.pastDate(now, 2, 200);
-    const decided = status === 'PUBLISHED' || status === 'REJECTED' || status === 'CLOSED';
-    const scamFlavoured = status === 'PENDING_REVIEW' && i % 3 === 0;
+    const decided =
+      status === "PUBLISHED" || status === "REJECTED" || status === "CLOSED";
+    const scamFlavoured = status === "PENDING_REVIEW" && i % 3 === 0;
 
     const project = await prisma.project.create({
       data: {
-        id: seedId('proj', i),
+        id: seedId("proj", i),
         producerId: producer.producerProfileId,
         title: `${template.title} (${i + 1})`,
         type: template.type as never,
@@ -118,37 +120,41 @@ export async function seedProjects(
         applyDeadline: rng.futureDate(now, 3, 40),
         coverUrl: null,
         moderatedAt: decided ? rng.pastDate(now, 1, 60) : null,
-        moderatedBy: decided ? 'seed-admin' : null,
-        rejectionReason: status === 'REJECTED' ? rng.pick(PROJECT_REJECTION_REASONS) : null,
-        rolesFrozen: status !== 'DRAFT',
-        closedAt: status === 'CLOSED' ? rng.pastDate(now, 1, 30) : null,
+        moderatedBy: decided ? "seed-admin" : null,
+        rejectionReason:
+          status === "REJECTED" ? rng.pick(PROJECT_REJECTION_REASONS) : null,
+        rolesFrozen: status !== "DRAFT",
+        closedAt: status === "CLOSED" ? rng.pastDate(now, 1, 30) : null,
         createdAt,
       },
     });
 
     const cover = media.photo({
       ownerId: project.id,
-      segment: 'cover',
-      name: 'cover',
-      glyph: initialsOf(template.title.replace(/[«»]/g, '')),
+      segment: "cover",
+      name: "cover",
+      glyph: initialsOf(template.title.replace(/[«»]/g, "")),
       title: template.title,
       subtitle: `${template.type} · ${place.city}`,
       paletteIndex: i + 5,
     });
-    await prisma.project.update({ where: { id: project.id }, data: { coverUrl: cover.url } });
+    await prisma.project.update({
+      where: { id: project.id },
+      data: { coverUrl: cover.url },
+    });
 
     const roleIds: string[] = [];
     for (let r = 0; r < template.roles.length; r++) {
       const roleTemplate = template.roles[r]!;
-      const paid = roleTemplate.payStatus === 'PAID';
-      const isKidRole = roleTemplate.title.includes('الابنة');
+      const paid = roleTemplate.payStatus === "PAID";
+      const isKidRole = roleTemplate.title.includes("الابنة");
       const role = await prisma.role.create({
         data: {
-          id: seedId('role', i, r),
+          id: seedId("role", i, r),
           projectId: project.id,
           title: roleTemplate.title,
           headcount: rng.int(1, 6),
-          gender: rng.pick(['MALE', 'FEMALE', 'OTHER'] as const),
+          gender: rng.pick(["MALE", "FEMALE", "OTHER"] as const),
           ageMin: isKidRole ? 7 : rng.int(18, 30),
           ageMax: isKidRole ? 10 : rng.int(35, 60),
           category: roleTemplate.category as never,
@@ -157,12 +163,15 @@ export async function seedProjects(
           categories: [roleTemplate.category] as never,
           requiredSkills: rng.sample(SKILLS, rng.int(1, 3)),
           preferredSkills: rng.sample(SKILLS, rng.int(1, 3)),
-          ageGroup: isKidRole ? 'KID' : 'ADULT',
-          dialects: rng.sample(['EGYPTIAN', 'MSA', 'LEVANTINE'], rng.int(1, 2)) as never,
+          ageGroup: isKidRole ? "KID" : "ADULT",
+          dialects: rng.sample(
+            ["EGYPTIAN", "MSA", "LEVANTINE"],
+            rng.int(1, 2),
+          ) as never,
           payStatus: roleTemplate.payStatus as never,
           payAmountEgp: paid ? rng.int(1, 40) * 2500 : null,
           description: roleTemplate.description,
-          closedAt: status === 'CLOSED' ? rng.pastDate(now, 1, 30) : null,
+          closedAt: status === "CLOSED" ? rng.pastDate(now, 1, 30) : null,
           autoClosedAt: null,
           createdAt,
         },
@@ -193,13 +202,18 @@ export async function seedEngagement(
   now: Date,
 ): Promise<void> {
   const rng = new Rng(0x7a1e_0004);
-  const producerByProfile = new Map(producers.map((p) => [p.producerProfileId, p]));
+  const producerByProfile = new Map(
+    producers.map((p) => [p.producerProfileId, p]),
+  );
   // Deleted accounts don't apply for work; suspended ones may already have.
   const applicants = talents.filter((t) => !t.isDeleted);
-  const ratingTally = new Map<string, { sum: number; count: number; recommends: number }>();
+  const ratingTally = new Map<
+    string,
+    { sum: number; count: number; recommends: number }
+  >();
 
   for (const project of projects) {
-    if (project.status !== 'PUBLISHED' && project.status !== 'CLOSED') continue;
+    if (project.status !== "PUBLISHED" && project.status !== "CLOSED") continue;
     const producer = producerByProfile.get(project.producerProfileId)!;
 
     for (const roleId of project.roleIds) {
@@ -207,25 +221,28 @@ export async function seedEngagement(
       for (let a = 0; a < pool.length; a++) {
         const talent = pool[a]!;
         const status = rng.pick([
-          'SUBMITTED',
-          'SUBMITTED',
-          'SHORTLISTED',
-          'SHORTLISTED',
-          'REJECTED',
-          'BOOKED',
-          'BOOKED',
-          'BOOKED',
-          'WITHDRAWN',
+          "SUBMITTED",
+          "SUBMITTED",
+          "SHORTLISTED",
+          "SHORTLISTED",
+          "REJECTED",
+          "BOOKED",
+          "BOOKED",
+          "BOOKED",
+          "WITHDRAWN",
         ] as const);
         const createdAt = rng.pastDate(now, 1, 60);
-        const seen = status !== 'SUBMITTED' || rng.bool(0.6);
+        const seen = status !== "SUBMITTED" || rng.bool(0.6);
 
         const application = await prisma.application.create({
           data: {
             roleId,
             talentId: talent.talentProfileId,
             note: rng.pick(APPLICATION_NOTES),
-            selectedMediaIds: talent.mediaIds.slice(0, rng.int(1, Math.max(1, talent.mediaIds.length))),
+            selectedMediaIds: talent.mediaIds.slice(
+              0,
+              rng.int(1, Math.max(1, talent.mediaIds.length)),
+            ),
             status,
             cancelledBookingCount: rng.int(0, 1),
             declinedBookingCount: rng.int(0, 2),
@@ -239,7 +256,7 @@ export async function seedEngagement(
 
         // A conversation opens once a producer engages — that is the product
         // rule, so SUBMITTED applications deliberately have no thread.
-        if (status !== 'SUBMITTED' && status !== 'WITHDRAWN') {
+        if (status !== "SUBMITTED" && status !== "WITHDRAWN") {
           await seedThread(prisma, rng, now, {
             applicationId: application.id,
             talentProfileId: talent.talentProfileId,
@@ -249,7 +266,7 @@ export async function seedEngagement(
           });
         }
 
-        if (status === 'BOOKED') {
+        if (status === "BOOKED") {
           const booking = await seedBooking(prisma, rng, now, {
             applicationId: application.id,
             roleId,
@@ -279,8 +296,8 @@ export async function seedEngagement(
               roleId,
               talentId: talent.talentProfileId,
               producerId: producer.producerProfileId,
-              note: 'شفنا ملفك وحابين نرشحك للدور ده.',
-              status: rng.pick(['PENDING', 'ACCEPTED', 'DECLINED'] as const),
+              note: "شفنا ملفك وحابين نرشحك للدور ده.",
+              status: rng.pick(["PENDING", "ACCEPTED", "DECLINED"] as const),
               createdAt: rng.pastDate(now, 1, 40),
               respondedAt: rng.bool(0.6) ? rng.pastDate(now, 0, 20) : null,
             },
@@ -296,7 +313,9 @@ export async function seedEngagement(
               talentId: talent.talentProfileId,
               roleId,
               createdAt: rng.pastDate(now, 1, 30),
-              deadlineNotifiedAt: rng.bool(0.3) ? rng.pastDate(now, 0, 5) : null,
+              deadlineNotifiedAt: rng.bool(0.3)
+                ? rng.pastDate(now, 0, 5)
+                : null,
             },
           })
           .catch(() => {
@@ -335,7 +354,12 @@ async function seedThread(
       talentLastReadAt: rng.bool(0.7) ? lastMessageAt : null,
       producerLastReadAt: rng.bool(0.8) ? lastMessageAt : null,
       closedAt: rng.bool(0.15) ? rng.pastDate(now, 0, 5) : null,
-      conversationStatus: rng.pick(['PENDING', 'CONFIRMED', 'CONFIRMED', 'ARCHIVED'] as const),
+      conversationStatus: rng.pick([
+        "PENDING",
+        "CONFIRMED",
+        "CONFIRMED",
+        "ARCHIVED",
+      ] as const),
       lastMessageAt,
       createdAt,
     },
@@ -348,7 +372,7 @@ async function seedThread(
         threadId: thread.id,
         fromId: fromProducer ? ctx.producerUserId : ctx.talentUserId,
         toId: fromProducer ? ctx.talentUserId : ctx.producerUserId,
-        kind: 'USER',
+        kind: "USER",
         body: MESSAGE_BODIES[m % MESSAGE_BODIES.length]!,
         flagged: false,
         systemEventType: null,
@@ -382,19 +406,19 @@ async function seedBooking(
   // Weighted toward COMPLETED: a finished shoot is what produces ratings and
   // paid-on-time history, which is most of what a person page is judged on.
   const status = rng.pick([
-    'ISSUED',
-    'ACCEPTED',
-    'ACCEPTED',
-    'COMPLETED',
-    'COMPLETED',
-    'COMPLETED',
-    'COMPLETED',
-    'DECLINED',
-    'CANCELLED',
+    "ISSUED",
+    "ACCEPTED",
+    "ACCEPTED",
+    "COMPLETED",
+    "COMPLETED",
+    "COMPLETED",
+    "COMPLETED",
+    "DECLINED",
+    "CANCELLED",
   ] as const);
   const issuedAt = rng.pastDate(now, 5, 90);
-  const accepted = status === 'ACCEPTED' || status === 'COMPLETED';
-  const completed = status === 'COMPLETED';
+  const accepted = status === "ACCEPTED" || status === "COMPLETED";
+  const completed = status === "COMPLETED";
   const paid = rng.bool(0.7);
 
   const booking = await prisma.booking.create({
@@ -404,21 +428,40 @@ async function seedBooking(
       talentId: ctx.talentProfileId,
       producerId: ctx.producerProfileId,
       status,
-      agreedPayStatus: paid ? 'PAID' : rng.pick(['UNPAID', 'DEFERRED', 'BARTER'] as const),
+      agreedPayStatus: paid
+        ? "PAID"
+        : rng.pick(["UNPAID", "DEFERRED", "BARTER"] as const),
       agreedPayAmountEgp: paid ? rng.int(2, 30) * 2500 : null,
-      note: 'التصوير في الموقع المتفق عليه، الحضور قبل الميعاد بنص ساعة.',
-      cancellationReason: status === 'CANCELLED' ? 'تأجيل التصوير لأسباب إنتاجية.' : null,
-      declineReason: status === 'DECLINED' ? 'ارتباط بتصوير آخر في نفس التواريخ.' : null,
+      note: "التصوير في الموقع المتفق عليه، الحضور قبل الميعاد بنص ساعة.",
+      cancellationReason:
+        status === "CANCELLED" ? "تأجيل التصوير لأسباب إنتاجية." : null,
+      declineReason:
+        status === "DECLINED" ? "ارتباط بتصوير آخر في نفس التواريخ." : null,
       issuedAt,
       acceptedAt: accepted ? new Date(issuedAt.getTime() + 86_400_000) : null,
-      declinedAt: status === 'DECLINED' ? new Date(issuedAt.getTime() + 43_200_000) : null,
-      cancelledAt: status === 'CANCELLED' ? new Date(issuedAt.getTime() + 172_800_000) : null,
-      completedAt: completed ? new Date(issuedAt.getTime() + 604_800_000) : null,
+      declinedAt:
+        status === "DECLINED"
+          ? new Date(issuedAt.getTime() + 43_200_000)
+          : null,
+      cancelledAt:
+        status === "CANCELLED"
+          ? new Date(issuedAt.getTime() + 172_800_000)
+          : null,
+      completedAt: completed
+        ? new Date(issuedAt.getTime() + 604_800_000)
+        : null,
       paidOnTime: completed ? paid : null,
-      paidOnTimeAt: completed && paid ? new Date(issuedAt.getTime() + 691_200_000) : null,
-      shootReminderSentAt: accepted ? new Date(issuedAt.getTime() + 259_200_000) : null,
-      shootDayNotifiedAt: completed ? new Date(issuedAt.getTime() + 604_800_000) : null,
-      ratingReminderSentAt: completed ? new Date(issuedAt.getTime() + 608_400_000) : null,
+      paidOnTimeAt:
+        completed && paid ? new Date(issuedAt.getTime() + 691_200_000) : null,
+      shootReminderSentAt: accepted
+        ? new Date(issuedAt.getTime() + 259_200_000)
+        : null,
+      shootDayNotifiedAt: completed
+        ? new Date(issuedAt.getTime() + 604_800_000)
+        : null,
+      ratingReminderSentAt: completed
+        ? new Date(issuedAt.getTime() + 608_400_000)
+        : null,
     },
   });
 
@@ -453,7 +496,7 @@ async function seedRatings(
     await prisma.rating.create({
       data: {
         bookingId: booking.id,
-        direction: 'PRODUCER_RATES_TALENT',
+        direction: "PRODUCER_RATES_TALENT",
         talentId: booking.talentProfileId,
         producerId: booking.producerProfileId,
         score,
@@ -470,7 +513,7 @@ async function seedRatings(
     await prisma.rating.create({
       data: {
         bookingId: booking.id,
-        direction: 'TALENT_RATES_PRODUCER',
+        direction: "TALENT_RATES_PRODUCER",
         talentId: booking.talentProfileId,
         producerId: booking.producerProfileId,
         score,
@@ -493,13 +536,17 @@ async function applyRatingAggregates(
   tally: Map<string, { sum: number; count: number; recommends: number }>,
 ): Promise<void> {
   for (const [key, value] of tally) {
-    const [kind, id] = key.split(':') as ['talent' | 'producer', string];
+    const [kind, id] = key.split(":") as ["talent" | "producer", string];
     const avg = Number((value.sum / value.count).toFixed(2));
     const recommendPct = Math.round((value.recommends / value.count) * 100);
-    if (kind === 'talent') {
+    if (kind === "talent") {
       await prisma.talentProfile.update({
         where: { id },
-        data: { ratingAvg: avg, ratingCount: value.count, ratingRecommendPct: recommendPct },
+        data: {
+          ratingAvg: avg,
+          ratingCount: value.count,
+          ratingRecommendPct: recommendPct,
+        },
       });
     } else {
       await prisma.producerProfile.update({
@@ -522,9 +569,15 @@ async function seedTapeRequest(
   now: Date,
   ctx: TapeContext,
 ): Promise<void> {
-  const status = rng.pick(['REQUESTED', 'SUBMITTED', 'SUBMITTED', 'DECLINED', 'CANCELLED'] as const);
+  const status = rng.pick([
+    "REQUESTED",
+    "SUBMITTED",
+    "SUBMITTED",
+    "DECLINED",
+    "CANCELLED",
+  ] as const);
   const createdAt = rng.pastDate(now, 2, 40);
-  const submitted = status === 'SUBMITTED';
+  const submitted = status === "SUBMITTED";
 
   await prisma.tapeRequest.create({
     data: {
@@ -537,7 +590,7 @@ async function seedTapeRequest(
       status,
       tapeLimitSec: rng.pick([45, 60, 90]),
       slateSnapshot: {
-        name: 'اسم المتقدم',
+        name: "اسم المتقدم",
         heightCm: rng.int(155, 190),
         age: rng.int(19, 45),
         city: rng.pick(PLACES).city,
@@ -546,16 +599,32 @@ async function seedTapeRequest(
       },
       // Tapes are streamed through signed URLs minted per read, so only the
       // KEY is stored — never a durable URL.
-      videoKey: submitted ? `talent/${ctx.talentProfileId}/tape/${ctx.applicationId}.mp4` : null,
-      thumbKey: submitted ? `talent/${ctx.talentProfileId}/thumb/tape-${ctx.applicationId}.jpg` : null,
+      videoKey: submitted
+        ? `talent/${ctx.talentProfileId}/tape/${ctx.applicationId}.mp4`
+        : null,
+      thumbKey: submitted
+        ? `talent/${ctx.talentProfileId}/thumb/tape-${ctx.applicationId}.jpg`
+        : null,
       durationMs: submitted ? rng.int(20, 60) * 1000 : null,
-      declineReason: status === 'DECLINED' ? 'مرتبط بتصوير في نفس التوقيت.' : null,
+      declineReason:
+        status === "DECLINED" ? "مرتبط بتصوير في نفس التوقيت." : null,
       createdAt,
-      submittedAt: submitted ? new Date(createdAt.getTime() + 86_400_000) : null,
-      declinedAt: status === 'DECLINED' ? new Date(createdAt.getTime() + 43_200_000) : null,
-      cancelledAt: status === 'CANCELLED' ? new Date(createdAt.getTime() + 172_800_000) : null,
+      submittedAt: submitted
+        ? new Date(createdAt.getTime() + 86_400_000)
+        : null,
+      declinedAt:
+        status === "DECLINED"
+          ? new Date(createdAt.getTime() + 43_200_000)
+          : null,
+      cancelledAt:
+        status === "CANCELLED"
+          ? new Date(createdAt.getTime() + 172_800_000)
+          : null,
       expiredAt: null,
-      watchedAt: submitted && rng.bool(0.5) ? new Date(createdAt.getTime() + 172_800_000) : null,
+      watchedAt:
+        submitted && rng.bool(0.5)
+          ? new Date(createdAt.getTime() + 172_800_000)
+          : null,
     },
   });
 }
@@ -573,36 +642,38 @@ export async function seedVerifications(
 ): Promise<void> {
   const rng = new Rng(0x7a1e_0005);
   const subjects = [
-    ...talents.filter((t) => !t.isDeleted).map((t) => ({ userId: t.userId, label: t.displayName })),
+    ...talents
+      .filter((t) => !t.isDeleted)
+      .map((t) => ({ userId: t.userId, label: t.displayName })),
     ...producers.map((p) => ({ userId: p.userId, label: p.companyName })),
   ];
 
   for (const subject of rng.sample(subjects, 22)) {
     const kind = rng.pick(VERIFICATION_KINDS);
     const status = rng.pick([
-      'PENDING',
-      'PENDING',
-      'PENDING',
-      'APPROVED',
-      'APPROVED',
-      'REJECTED',
-      'EXPIRED',
+      "PENDING",
+      "PENDING",
+      "PENDING",
+      "APPROVED",
+      "APPROVED",
+      "REJECTED",
+      "EXPIRED",
     ] as const);
     const createdAt = rng.pastDate(now, 1, 200);
-    const decided = status !== 'PENDING';
+    const decided = status !== "PENDING";
     // Decided verifications have their scans destroyed by the retention
     // sweep — that state has its own screen, so seed some of it.
     const scansDestroyed = decided && rng.bool(0.5);
-    const twoSided = kind === 'NATIONAL_ID';
+    const twoSided = kind === "NATIONAL_ID";
 
     const frontKey = `private/identity/${subject.userId}/front.jpg`;
     const backKey = `private/identity/${subject.userId}/back.jpg`;
     if (!scansDestroyed) {
       media.photo({
         ownerId: subject.userId,
-        segment: 'identity',
-        name: 'front',
-        glyph: 'ID',
+        segment: "identity",
+        name: "front",
+        glyph: "ID",
         title: subject.label,
         subtitle: `${kind} · front`,
         paletteIndex: 2,
@@ -611,9 +682,9 @@ export async function seedVerifications(
       if (twoSided) {
         media.photo({
           ownerId: subject.userId,
-          segment: 'identity',
-          name: 'back',
-          glyph: 'ID',
+          segment: "identity",
+          name: "back",
+          glyph: "ID",
           title: subject.label,
           subtitle: `${kind} · back`,
           paletteIndex: 4,
@@ -630,13 +701,16 @@ export async function seedVerifications(
         documentKey: scansDestroyed ? null : frontKey,
         backKey: scansDestroyed || !twoSided ? null : backKey,
         documentDeletedAt: scansDestroyed ? rng.pastDate(now, 0, 20) : null,
-        referenceNumber: String(rng.int(10_000_000_000_000, 99_999_999_999_999)),
-        note: 'تم الرفع من التطبيق، الصورة واضحة والبيانات مطابقة.',
+        referenceNumber: String(
+          rng.int(10_000_000_000_000, 99_999_999_999_999),
+        ),
+        note: "تم الرفع من التطبيق، الصورة واضحة والبيانات مطابقة.",
         status,
-        rejectionReason: status === 'REJECTED' ? rng.pick(REJECTION_REASONS) : null,
+        rejectionReason:
+          status === "REJECTED" ? rng.pick(REJECTION_REASONS) : null,
         reviewedAt: decided ? rng.pastDate(now, 0, 60) : null,
-        reviewedBy: decided ? 'seed-admin' : null,
-        expiresAt: status === 'APPROVED' ? rng.futureDate(now, 200, 800) : null,
+        reviewedBy: decided ? "seed-admin" : null,
+        expiresAt: status === "APPROVED" ? rng.futureDate(now, 200, 800) : null,
         createdAt,
       },
     });
@@ -654,17 +728,32 @@ export async function seedReports(
   const reporters = talents.filter((t) => !t.isDeleted);
 
   const subjectPool: { subjectType: string; subjectId: string }[] = [
-    ...talents.slice(0, 12).map((t) => ({ subjectType: 'TALENT_PROFILE', subjectId: t.talentProfileId })),
-    ...producers.map((p) => ({ subjectType: 'PRODUCER_PROFILE', subjectId: p.producerProfileId })),
-    ...projects.map((p) => ({ subjectType: 'PROJECT', subjectId: p.id })),
+    ...talents
+      .slice(0, 12)
+      .map((t) => ({
+        subjectType: "TALENT_PROFILE",
+        subjectId: t.talentProfileId,
+      })),
+    ...producers.map((p) => ({
+      subjectType: "PRODUCER_PROFILE",
+      subjectId: p.producerProfileId,
+    })),
+    ...projects.map((p) => ({ subjectType: "PROJECT", subjectId: p.id })),
   ];
 
   for (let i = 0; i < 18; i++) {
     const subject = rng.pick(subjectPool);
     const reporter = rng.pick(reporters);
-    const status = rng.pick(['OPEN', 'OPEN', 'OPEN', 'REVIEWING', 'RESOLVED', 'DISMISSED'] as const);
-    const resolved = status === 'RESOLVED' || status === 'DISMISSED';
-    const priority = rng.pick(['NORMAL', 'NORMAL', 'HIGH', 'URGENT'] as const);
+    const status = rng.pick([
+      "OPEN",
+      "OPEN",
+      "OPEN",
+      "REVIEWING",
+      "RESOLVED",
+      "DISMISSED",
+    ] as const);
+    const resolved = status === "RESOLVED" || status === "DISMISSED";
+    const priority = rng.pick(["NORMAL", "NORMAL", "HIGH", "URGENT"] as const);
 
     await prisma.report.create({
       data: {
@@ -673,15 +762,15 @@ export async function seedReports(
         subjectId: subject.subjectId,
         reason: rng.pick(REPORT_REASONS) as never,
         notes: rng.pick(REPORT_NOTES),
-        flagged: priority === 'URGENT',
+        flagged: priority === "URGENT",
         status,
         priority,
         resolvedAt: resolved ? rng.pastDate(now, 0, 25) : null,
         resolvedBy: null,
         resolutionNote: resolved
-          ? status === 'RESOLVED'
-            ? 'تم إنذار الحساب وحذف المحتوى المخالف.'
-            : 'لا يوجد مخالفة بعد المراجعة.'
+          ? status === "RESOLVED"
+            ? "تم إنذار الحساب وحذف المحتوى المخالف."
+            : "لا يوجد مخالفة بعد المراجعة."
           : null,
         createdAt: rng.pastDate(now, 0, 60),
       },
@@ -696,11 +785,31 @@ export async function seedNotifications(
 ): Promise<void> {
   const rng = new Rng(0x7a1e_0007);
   const types = [
-    { type: 'APPLICATION_SHORTLISTED', title: 'تم ترشيحك', body: 'المنتج رشحك لدور في مشروع منشور.' },
-    { type: 'BOOKING_ISSUED', title: 'عرض حجز جديد', body: 'وصلك عرض حجز، راجع التفاصيل ووافق.' },
-    { type: 'MESSAGE_RECEIVED', title: 'رسالة جديدة', body: 'عندك رسالة جديدة من المنتج.' },
-    { type: 'TAPE_REQUESTED', title: 'مطلوب سيلف تيب', body: 'المنتج طلب منك تيب للدور.' },
-    { type: 'VERIFICATION_APPROVED', title: 'تم توثيق حسابك', body: 'تمت الموافقة على مستند الهوية.' },
+    {
+      type: "APPLICATION_SHORTLISTED",
+      title: "تم ترشيحك",
+      body: "المنتج رشحك لدور في مشروع منشور.",
+    },
+    {
+      type: "BOOKING_ISSUED",
+      title: "عرض حجز جديد",
+      body: "وصلك عرض حجز، راجع التفاصيل ووافق.",
+    },
+    {
+      type: "MESSAGE_RECEIVED",
+      title: "رسالة جديدة",
+      body: "عندك رسالة جديدة من المنتج.",
+    },
+    {
+      type: "TAPE_REQUESTED",
+      title: "مطلوب سيلف تيب",
+      body: "المنتج طلب منك تيب للدور.",
+    },
+    {
+      type: "VERIFICATION_APPROVED",
+      title: "تم توثيق حسابك",
+      body: "تمت الموافقة على مستند الهوية.",
+    },
   ] as const;
 
   for (const talent of talents.filter((t) => !t.isDeleted)) {
@@ -712,11 +821,13 @@ export async function seedNotifications(
           type: notification.type as never,
           title: notification.title,
           body: notification.body,
-          subjectType: 'application',
+          subjectType: "application",
           subjectId: talent.talentProfileId,
-          actionRoute: '/applications',
-          priority: rng.pick(['INSTANT', 'STANDARD', 'SILENT'] as const),
-          readAt: rng.bool(0.5) ? new Date(createdAt.getTime() + 3_600_000) : null,
+          actionRoute: "/applications",
+          priority: rng.pick(["INSTANT", "STANDARD", "SILENT"] as const),
+          readAt: rng.bool(0.5)
+            ? new Date(createdAt.getTime() + 3_600_000)
+            : null,
           createdAt,
         },
       });

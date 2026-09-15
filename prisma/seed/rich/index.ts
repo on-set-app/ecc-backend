@@ -10,7 +10,7 @@
  * seed, so every run produces the same database. Media files are only redrawn
  * when missing (`SEED_MEDIA_FORCE=1` to redraw them all).
  */
-import type { PrismaClient } from '@prisma/client';
+import type { PrismaClient } from "@prisma/client";
 
 import {
   seedEngagement,
@@ -18,22 +18,26 @@ import {
   seedProjects,
   seedReports,
   seedVerifications,
-} from './activity';
-import { MediaFactory } from './media';
-import { seedGalleriesForPhones, seedRichProducers, seedRichTalents } from './people';
+} from "./activity";
+import { MediaFactory } from "./media";
+import {
+  seedGalleriesForPhones,
+  seedRichProducers,
+  seedRichTalents,
+} from "./people";
 
 /** Phones `+20101…`; the E2E accounts live on `+201000000…` and are untouched. */
-const RICH_PHONE_PREFIX = '+20101';
+const RICH_PHONE_PREFIX = "+20101";
 
 /**
  * Fixed "now" so ages, shoot dates and "3 days ago" stamps stay stable across
  * runs. Bumped by hand when the fixtures should feel current again.
  */
-const SEED_NOW = new Date('2026-08-21T09:00:00.000Z');
+const SEED_NOW = new Date("2026-08-21T09:00:00.000Z");
 
 export async function seedRichFixtures(prisma: PrismaClient): Promise<void> {
-  if (process.env.NODE_ENV === 'production') {
-    throw new Error('Rich fixtures cannot be seeded in production');
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("Rich fixtures cannot be seeded in production");
   }
 
   // Conversations are cleared before their owners. Deleting the users in one
@@ -61,7 +65,7 @@ export async function seedRichFixtures(prisma: PrismaClient): Promise<void> {
     console.warn(`[seed] cleared ${count} previous rich-cohort users`);
   }
 
-  const media = new MediaFactory(process.env.SEED_MEDIA_FORCE === '1');
+  const media = new MediaFactory(process.env.SEED_MEDIA_FORCE === "1");
 
   const producers = await seedRichProducers(prisma, media, SEED_NOW);
   const talents = await seedRichTalents(prisma, media, SEED_NOW);
@@ -86,9 +90,9 @@ export async function seedE2eGalleries(
   prisma: PrismaClient,
   phones: readonly string[],
 ): Promise<void> {
-  if (process.env.NODE_ENV === 'production') {
-    throw new Error('Rich fixtures cannot be seeded in production');
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("Rich fixtures cannot be seeded in production");
   }
-  const media = new MediaFactory(process.env.SEED_MEDIA_FORCE === '1');
+  const media = new MediaFactory(process.env.SEED_MEDIA_FORCE === "1");
   await seedGalleriesForPhones(prisma, media, phones, SEED_NOW);
 }

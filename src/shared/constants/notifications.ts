@@ -8,7 +8,7 @@
 // through Android's fallback channel.
 // =============================================================================
 
-import type { NotificationPriority } from '../enums';
+import type { NotificationPriority } from "../enums";
 
 /**
  * Android notification channel ids, **versioned from day one**.
@@ -29,9 +29,9 @@ import type { NotificationPriority } from '../enums';
  * LEGACY_ANDROID_CHANNEL_ID.
  */
 export const ANDROID_CHANNEL_IDS = {
-  INSTANT: 'onset.instant.v1',
-  STANDARD: 'onset.standard.v1',
-  SILENT: 'onset.silent.v1',
+  INSTANT: "onset.instant.v1",
+  STANDARD: "onset.standard.v1",
+  SILENT: "onset.silent.v1",
 } as const satisfies Record<NotificationPriority, string>;
 
 export type AndroidChannelId =
@@ -45,15 +45,15 @@ export type AndroidChannelId =
  * testing on a new device would reveal. It is left as-is and simply no longer
  * addressed by new sends.
  */
-export const LEGACY_ANDROID_CHANNEL_ID = 'default';
+export const LEGACY_ANDROID_CHANNEL_ID = "default";
 
 /**
  * iOS sound per tier. `null` means the push is delivered without a sound.
  * SILENT never reaches this map — it sends no push at all.
  */
 export const IOS_NOTIFICATION_SOUNDS = {
-  INSTANT: 'default',
-  STANDARD: 'default',
+  INSTANT: "default",
+  STANDARD: "default",
   SILENT: null,
 } as const satisfies Record<NotificationPriority, string | null>;
 

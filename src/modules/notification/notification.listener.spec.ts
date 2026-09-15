@@ -1,29 +1,31 @@
-import type { BookingEventPayload } from '@shared';
+import type { BookingEventPayload } from "@shared";
 
 // Mock expo-server-sdk to side-step its node-protocol ESM imports that
 // jest's CommonJS transform can't handle. NotificationListener transitively
 // imports PushService for DI, which imports expo-server-sdk. Mirrors the
 // workaround in push.service.spec.ts.
-jest.mock('expo-server-sdk', () => ({
+jest.mock("expo-server-sdk", () => ({
   Expo: class {
     constructor(_opts: unknown) {}
     static isExpoPushToken(token: string): boolean {
-      return typeof token === 'string' && token.startsWith('ExponentPushToken[');
+      return (
+        typeof token === "string" && token.startsWith("ExponentPushToken[")
+      );
     }
     chunkPushNotifications(messages: unknown[]) {
       return [messages];
     }
     async sendPushNotificationsAsync(messages: { to: string }[]) {
-      return messages.map(() => ({ status: 'ok', id: 'mock-receipt' }));
+      return messages.map(() => ({ status: "ok", id: "mock-receipt" }));
     }
   },
 }));
 
-import type { PrismaService } from '../../infra/prisma/prisma.service';
-import type { PushService } from '../push/push.service';
+import type { PrismaService } from "../../infra/prisma/prisma.service";
+import type { PushService } from "../push/push.service";
 
-import { NotificationListener } from './notification.listener';
-import type { NotificationService } from './notification.service';
+import { NotificationListener } from "./notification.listener";
+import type { NotificationService } from "./notification.service";
 
 // =============================================================================
 // NotificationListener spec — covers deep-link routing for booking events.
@@ -37,7 +39,7 @@ function makePrisma() {
   return {
     thread: { findUnique: jest.fn() },
     user: {
-      findUnique: jest.fn().mockResolvedValue({ locale: 'en' }),
+      findUnique: jest.fn().mockResolvedValue({ locale: "en" }),
     },
   };
 }
@@ -67,31 +69,31 @@ function makeListener() {
 }
 
 const bookingPayload: BookingEventPayload = {
-  bookingId: 'booking-1',
-  applicationId: 'application-1',
-  roleId: 'role-1',
-  talentId: 'talent-1',
-  producerId: 'producer-1',
-  recipientUserId: 'user-1',
-  roleTitle: 'Lead',
-  projectTitle: 'Cairo Nights',
-  producerCompanyName: 'Mizan Studios',
-  talentDisplayName: 'Mario Sobhy',
+  bookingId: "booking-1",
+  applicationId: "application-1",
+  roleId: "role-1",
+  talentId: "talent-1",
+  producerId: "producer-1",
+  recipientUserId: "user-1",
+  roleTitle: "Lead",
+  projectTitle: "Cairo Nights",
+  producerCompanyName: "Mizan Studios",
+  talentDisplayName: "Mario Sobhy",
 };
 
-describe('NotificationListener booking deep-links', () => {
-  it('routes booking notifications to the thread when one exists', async () => {
+describe("NotificationListener booking deep-links", () => {
+  it("routes booking notifications to the thread when one exists", async () => {
     const { listener, prisma, notifications } = makeListener();
-    prisma.thread.findUnique.mockResolvedValue({ id: 'thread-1' });
+    prisma.thread.findUnique.mockResolvedValue({ id: "thread-1" });
 
     await listener.onBookingIssued(bookingPayload);
 
     expect(notifications.record).toHaveBeenCalledWith(
-      expect.objectContaining({ actionRoute: '/threads/thread-1' }),
+      expect.objectContaining({ actionRoute: "/threads/thread-1" }),
     );
   });
 
-  it('falls back to the booking route when no thread exists', async () => {
+  it("falls back to the booking route when no thread exists", async () => {
     const { listener, prisma, notifications } = makeListener();
     prisma.thread.findUnique.mockResolvedValue(null);
 
@@ -109,39 +111,39 @@ describe('NotificationListener booking deep-links', () => {
 // Verification decisions (ON-SET Phase 6)
 // =============================================================================
 
-describe('NotificationListener verification deep-links', () => {
+describe("NotificationListener verification deep-links", () => {
   const base = {
-    verificationId: 'v1',
-    recipientUserId: 'user-1',
+    verificationId: "v1",
+    recipientUserId: "user-1",
   };
 
-  it('routes a talent identity decision to the identity screen', async () => {
+  it("routes a talent identity decision to the identity screen", async () => {
     const { listener, notifications } = makeListener();
 
-    await listener.onVerificationApproved({ ...base, kind: 'NATIONAL_ID' });
+    await listener.onVerificationApproved({ ...base, kind: "NATIONAL_ID" });
 
     expect(notifications.record).toHaveBeenCalledWith(
-      expect.objectContaining({ actionRoute: '/verify-identity' }),
+      expect.objectContaining({ actionRoute: "/verify-identity" }),
     );
   });
 
-  it('routes a producer licence decision to the producer form', async () => {
+  it("routes a producer licence decision to the producer form", async () => {
     // Regression guard: this was hardcoded to /verify-identity, which sent a
     // producer to a national-ID capture they have no way to file.
     const { listener, notifications } = makeListener();
 
     await listener.onVerificationRejected({
       ...base,
-      kind: 'FILM_SYNDICATE',
-      reason: 'Illegible',
+      kind: "FILM_SYNDICATE",
+      reason: "Illegible",
     });
 
     expect(notifications.record).toHaveBeenCalledWith(
-      expect.objectContaining({ actionRoute: '/verify-producer' }),
+      expect.objectContaining({ actionRoute: "/verify-producer" }),
     );
   });
 
-  it('never names the document type in the rendered notification', async () => {
+  it("never names the document type in the rendered notification", async () => {
     // Asserted on the RENDERED title/body, because that is what reaches a
     // lock screen. "National ID rejected" tells anyone glancing at the phone
     // that this person submitted one.
@@ -149,8 +151,8 @@ describe('NotificationListener verification deep-links', () => {
 
     await listener.onVerificationRejected({
       ...base,
-      kind: 'NATIONAL_ID',
-      reason: 'Blurry',
+      kind: "NATIONAL_ID",
+      reason: "Blurry",
     });
 
     const [args] = notifications.record.mock.calls[0] as [
@@ -162,7 +164,7 @@ describe('NotificationListener verification deep-links', () => {
     expect(rendered).not.toMatch(/passport/i);
     // The reviewer's reason still gets through — it's what makes a
     // re-submission actionable after the original was deleted.
-    expect(rendered).toContain('Blurry');
+    expect(rendered).toContain("Blurry");
   });
 });
 
@@ -174,41 +176,41 @@ describe('NotificationListener verification deep-links', () => {
 // beside a push that woke the phone is worse than either alone.
 // =============================================================================
 
-describe('notification delivery tier', () => {
-  it('stores the tier on the row and pushes it for INSTANT', async () => {
+describe("notification delivery tier", () => {
+  it("stores the tier on the row and pushes it for INSTANT", async () => {
     const { listener, prisma, notifications, push } = makeListener();
     prisma.thread.findUnique.mockResolvedValue(null);
 
     await listener.onBookingIssued(bookingPayload);
 
     expect(notifications.record).toHaveBeenCalledWith(
-      expect.objectContaining({ priority: 'INSTANT' }),
+      expect.objectContaining({ priority: "INSTANT" }),
     );
     expect(push.fanOut).toHaveBeenCalledWith(
-      expect.objectContaining({ priority: 'INSTANT' }),
+      expect.objectContaining({ priority: "INSTANT" }),
     );
   });
 
-  it('writes the bell row but sends NO push for a SILENT type', async () => {
+  it("writes the bell row but sends NO push for a SILENT type", async () => {
     // The row is the whole tier: the user finds it next time they look.
     const { listener, notifications, push } = makeListener();
 
     await listener.onRoleMatched({
-      recipientUserId: 'user-1',
-      roleId: 'role-1',
-      projectId: 'proj-1',
-      roleTitle: 'Extra',
-      projectTitle: 'Cairo Nights',
-      producerCompanyName: 'Mizan Studios',
+      recipientUserId: "user-1",
+      roleId: "role-1",
+      projectId: "proj-1",
+      roleTitle: "Extra",
+      projectTitle: "Cairo Nights",
+      producerCompanyName: "Mizan Studios",
     } as never);
 
     expect(notifications.record).toHaveBeenCalledWith(
-      expect.objectContaining({ priority: 'SILENT' }),
+      expect.objectContaining({ priority: "SILENT" }),
     );
     expect(push.fanOut).not.toHaveBeenCalled();
   });
 
-  it('agrees between the row and the push on every non-silent type', async () => {
+  it("agrees between the row and the push on every non-silent type", async () => {
     const { listener, prisma, notifications, push } = makeListener();
     prisma.thread.findUnique.mockResolvedValue(null);
 

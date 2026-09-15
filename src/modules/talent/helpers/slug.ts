@@ -8,16 +8,16 @@
 // deterministic and collision-proof.
 // =============================================================================
 
-const SLUG_FALLBACK = 'talent';
+const SLUG_FALLBACK = "talent";
 const SLUG_MIN_BASE_LENGTH = 2;
 
 export function slugBaseFromDisplayName(displayName: string): string {
   const base = displayName
-    .normalize('NFC')
+    .normalize("NFC")
     .toLowerCase()
-    .replace(/\s+/g, '-')
-    .replace(/[^a-z0-9؀-ۿ-]/g, '')
-    .replace(/-{2,}/g, '-')
-    .replace(/^-+|-+$/g, '');
+    .replace(/\s+/g, "-")
+    .replace(/[^a-z0-9؀-ۿ-]/g, "")
+    .replace(/-{2,}/g, "-")
+    .replace(/^-+|-+$/g, "");
   return base.length < SLUG_MIN_BASE_LENGTH ? SLUG_FALLBACK : base;
 }

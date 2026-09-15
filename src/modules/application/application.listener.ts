@@ -1,9 +1,9 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { OnEvent } from '@nestjs/event-emitter';
+import { Injectable, Logger } from "@nestjs/common";
+import { OnEvent } from "@nestjs/event-emitter";
 
-import { Events, type ProfileUpdatedPayload } from '@shared';
+import { Events, type ProfileUpdatedPayload } from "@shared";
 
-import { ApplicationService } from './application.service';
+import { ApplicationService } from "./application.service";
 
 // =============================================================================
 // ApplicationListener (ON-SET Phase 9) — keeps the applicant ranking honest

@@ -1,14 +1,14 @@
-import type { AppConfig } from '../../../config/env.schema';
-import { AppConfigService } from '../../../config/config.service';
+import type { AppConfig } from "../../../config/env.schema";
+import { AppConfigService } from "../../../config/config.service";
 import {
   OtpExpiredError,
   OtpInvalidError,
   OtpTooManyAttemptsError,
-} from '../../../common/errors/domain-errors';
-import type { RedisService } from '../../../infra/redis/redis.service';
-import type { SmsPort } from '../ports/sms.port';
+} from "../../../common/errors/domain-errors";
+import type { RedisService } from "../../../infra/redis/redis.service";
+import type { SmsPort } from "../ports/sms.port";
 
-import { OtpService } from './otp.service';
+import { OtpService } from "./otp.service";
 
 type RedisShim = {
   store: Map<string, string>;
@@ -37,10 +37,10 @@ function makeRedis(): RedisShim {
         ttl?: number,
         setFlag?: string,
       ) => {
-        if (setFlag === 'NX' && store.has(key)) return null;
+        if (setFlag === "NX" && store.has(key)) return null;
         store.set(key, value);
         if (ttl !== undefined) ttls.set(key, ttl);
-        return 'OK';
+        return "OK";
       },
     ),
     del: jest.fn(async (key: string) => {
@@ -49,7 +49,7 @@ function makeRedis(): RedisShim {
       return existed ? 1 : 0;
     }),
     incr: jest.fn(async (key: string) => {
-      const current = Number.parseInt(store.get(key) ?? '0', 10);
+      const current = Number.parseInt(store.get(key) ?? "0", 10);
       const next = current + 1;
       store.set(key, String(next));
       return next;
@@ -62,51 +62,51 @@ function makeRedis(): RedisShim {
   };
 }
 
-function makeConfig(overrides: Partial<AppConfig['otp']> = {}): AppConfigService {
+function makeConfig(
+  overrides: Partial<AppConfig["otp"]> = {},
+): AppConfigService {
   const cfg: AppConfig = {
-    env: 'test',
+    env: "test",
     port: 3000,
-    logLevel: 'info',
+    logLevel: "info",
     corsOrigins: [],
     sentryDsn: undefined,
-    db: { url: 'postgresql://test' },
-    redis: { url: 'redis://test' },
+    db: { url: "postgresql://test" },
+    redis: { url: "redis://test" },
     auth: {
-      accessSecret: 'x'.repeat(32),
-      refreshSecret: 'y'.repeat(32),
-      accessTtl: '15m',
-      refreshTtl: '30d',
-      adminAccessTtl: '10m',
-      adminRefreshTtl: '12h',
+      accessSecret: "x".repeat(32),
+      refreshSecret: "y".repeat(32),
+      accessTtl: "15m",
+      refreshTtl: "30d",
+      adminAccessTtl: "10m",
+      adminRefreshTtl: "12h",
     },
-    sms: { provider: 'stub', apiKey: undefined, from: undefined },
+    sms: { provider: "stub", apiKey: undefined, from: undefined },
     media: {
-      accountId: 'a',
-      accessKeyId: 'b',
-      secretAccessKey: 'c',
-      bucket: 'd',
-      publicBaseUrl: 'https://cdn.test',
+      accountId: "a",
+      accessKeyId: "b",
+      secretAccessKey: "c",
+      bucket: "d",
+      publicBaseUrl: "https://cdn.test",
     },
     otp: {
       ttlSeconds: 300,
       maxPerHour: 3,
-      hmacSecret: 'o'.repeat(32),
+      hmacSecret: "o".repeat(32),
       devFixedCode: undefined,
       ...overrides,
     },
     plans: { producerProMonthlyEgp: null },
-    support: { contactEmail: 'support@test.local' },
+    support: { contactEmail: "support@test.local" },
     rateLimits: { searchPerHour: 120 },
   };
   return AppConfigService.fromValues(cfg);
 }
 
-describe('OtpService', () => {
-  const phone = '+201000000000';
+describe("OtpService", () => {
+  const phone = "+201000000000";
 
-  function makeService(
-    configOverrides: Partial<AppConfig['otp']> = {},
-  ): {
+  function makeService(configOverrides: Partial<AppConfig["otp"]> = {}): {
     service: OtpService;
     redis: RedisShim;
     sms: jest.Mocked<SmsPort>;
@@ -118,11 +118,15 @@ describe('OtpService', () => {
     const redisService = {
       getClient: () => redis,
     } as unknown as RedisService;
-    const service = new OtpService(redisService, makeConfig(configOverrides), sms);
+    const service = new OtpService(
+      redisService,
+      makeConfig(configOverrides),
+      sms,
+    );
     return { service, redis, sms };
   }
 
-  it('requests an OTP, stores it, and sends it via SMS', async () => {
+  it("requests an OTP, stores it, and sends it via SMS", async () => {
     const { service, redis, sms } = makeService();
 
     await service.request(phone);
@@ -134,20 +138,22 @@ describe('OtpService', () => {
     expect(redis.set).toHaveBeenCalledWith(
       `otp:${phone}`,
       expect.any(String),
-      'EX',
+      "EX",
       300,
     );
   });
 
-  it('enforces hourly rate limit', async () => {
+  it("enforces hourly rate limit", async () => {
     const { service } = makeService({ maxPerHour: 2 });
 
     await service.request(phone);
     await service.request(phone);
-    await expect(service.request(phone)).rejects.toBeInstanceOf(OtpTooManyAttemptsError);
+    await expect(service.request(phone)).rejects.toBeInstanceOf(
+      OtpTooManyAttemptsError,
+    );
   });
 
-  it('verifies the correct code and deletes the entry', async () => {
+  it("verifies the correct code and deletes the entry", async () => {
     const { service, redis, sms } = makeService();
     await service.request(phone);
     const code = (sms.sendOtp.mock.calls[0] as [string, string])[1];
@@ -157,16 +163,20 @@ describe('OtpService', () => {
     expect(redis.store.has(`otp:${phone}`)).toBe(false);
   });
 
-  it('throws OtpExpiredError when no OTP is stored', async () => {
+  it("throws OtpExpiredError when no OTP is stored", async () => {
     const { service } = makeService();
-    await expect(service.verify(phone, '123456')).rejects.toBeInstanceOf(OtpExpiredError);
+    await expect(service.verify(phone, "123456")).rejects.toBeInstanceOf(
+      OtpExpiredError,
+    );
   });
 
-  it('increments attempts and throws OtpInvalidError on wrong code', async () => {
+  it("increments attempts and throws OtpInvalidError on wrong code", async () => {
     const { service, redis } = makeService();
     await service.request(phone);
 
-    await expect(service.verify(phone, '000000')).rejects.toBeInstanceOf(OtpInvalidError);
+    await expect(service.verify(phone, "000000")).rejects.toBeInstanceOf(
+      OtpInvalidError,
+    );
 
     const stored = JSON.parse(redis.store.get(`otp:${phone}`) as string) as {
       attempts: number;
@@ -174,15 +184,19 @@ describe('OtpService', () => {
     expect(stored.attempts).toBe(1);
   });
 
-  it('locks out after MAX_CODE_ATTEMPTS wrong codes', async () => {
+  it("locks out after MAX_CODE_ATTEMPTS wrong codes", async () => {
     const { service, sms } = makeService();
     await service.request(phone);
     const correct = (sms.sendOtp.mock.calls[0] as [string, string])[1];
-    const wrong = correct === '000000' ? '000001' : '000000';
+    const wrong = correct === "000000" ? "000001" : "000000";
 
     for (let i = 0; i < 5; i++) {
-      await expect(service.verify(phone, wrong)).rejects.toBeInstanceOf(OtpInvalidError);
+      await expect(service.verify(phone, wrong)).rejects.toBeInstanceOf(
+        OtpInvalidError,
+      );
     }
-    await expect(service.verify(phone, correct)).rejects.toBeInstanceOf(OtpTooManyAttemptsError);
+    await expect(service.verify(phone, correct)).rejects.toBeInstanceOf(
+      OtpTooManyAttemptsError,
+    );
   });
 });

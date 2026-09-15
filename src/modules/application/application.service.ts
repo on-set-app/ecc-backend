@@ -1,6 +1,6 @@
-import { Injectable } from '@nestjs/common';
-import { EventEmitter2 } from '@nestjs/event-emitter';
-import type { ApplicationStatus, MediaAsset } from '@prisma/client';
+import { Injectable } from "@nestjs/common";
+import { EventEmitter2 } from "@nestjs/event-emitter";
+import type { ApplicationStatus, MediaAsset } from "@prisma/client";
 
 import {
   countSkillHits,
@@ -13,22 +13,22 @@ import {
   type ApplicationView,
   type CreateApplicationInput,
   type ListProjectApplicationsQuery,
-} from '@shared';
+} from "@shared";
 
-import { ForbiddenError, NotFoundError } from '../../common/errors/app-error';
+import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
 import {
   ApplicationExistsError,
   ApplicationNotAllowedError,
-} from '../../common/errors/domain-errors';
-import { decodeCursor, encodeCursor } from '../../common/pagination/cursor';
-import { ProducerRepository } from '../producer/producer.repository';
-import { TalentRepository } from '../talent/talent.repository';
+} from "../../common/errors/domain-errors";
+import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
+import { ProducerRepository } from "../producer/producer.repository";
+import { TalentRepository } from "../talent/talent.repository";
 
 import {
   toApplicationView,
   type ApplicationWithEmbeds,
-} from './application.mapper';
-import { ApplicationRepository } from './application.repository';
+} from "./application.mapper";
+import { ApplicationRepository } from "./application.repository";
 
 // =============================================================================
 // ApplicationService — aggregate root for the application's state machine.
@@ -59,16 +59,16 @@ import { ApplicationRepository } from './application.repository';
 // =============================================================================
 
 const FOLDER_TO_STATUSES: Record<
-  NonNullable<ListProjectApplicationsQuery['folder']>,
+  NonNullable<ListProjectApplicationsQuery["folder"]>,
   readonly ApplicationStatus[]
 > = {
-  to_review: ['SUBMITTED'],
-  shortlist: ['SHORTLISTED'],
-  booked: ['BOOKED'],
+  to_review: ["SUBMITTED"],
+  shortlist: ["SHORTLISTED"],
+  booked: ["BOOKED"],
   // "No" surfaces both producer-rejected and talent-withdrawn so the
   // producer's view is complete (withdrawn applications don't disappear,
   // they move to the No folder marked WITHDRAWN).
-  no: ['REJECTED', 'WITHDRAWN'],
+  no: ["REJECTED", "WITHDRAWN"],
 };
 
 @Injectable()
@@ -101,14 +101,14 @@ export class ApplicationService {
     // 1. Load talent profile (with media for the ownership check)
     const talent = await this.talents.findByUserId(userId);
     if (!talent) {
-      throw new ForbiddenError('Talent profile required to apply');
+      throw new ForbiddenError("Talent profile required to apply");
     }
     const talentWithMedia = talent as typeof talent & {
       mediaAssets?: MediaAsset[];
     };
-    if (talentWithMedia.visibility === 'HIDDEN') {
+    if (talentWithMedia.visibility === "HIDDEN") {
       throw new ApplicationNotAllowedError(
-        'Publish your profile before applying',
+        "Publish your profile before applying",
       );
     }
 
@@ -134,9 +134,7 @@ export class ApplicationService {
     // role itself.
     const existingPair = await this.repo.findByRoleAndTalent(roleId, talent.id);
     if (existingPair) {
-      throw new ApplicationExistsError(
-        'You have already applied to this role',
-      );
+      throw new ApplicationExistsError("You have already applied to this role");
     }
 
     // 4. Project state check via a side query. Cheap because we already
@@ -170,7 +168,7 @@ export class ApplicationService {
     };
     this.events.emit(Events.ApplicationSubmitted, submittedPayload);
 
-    return toApplicationView(created, 'talent');
+    return toApplicationView(created, "talent");
   }
 
   /** Talent: list own applications, newest first, with role embed. */
@@ -181,13 +179,13 @@ export class ApplicationService {
   ): Promise<ApplicationListResult> {
     const talent = await this.talents.findByUserId(userId);
     if (!talent) {
-      throw new ForbiddenError('Talent profile required');
+      throw new ForbiddenError("Talent profile required");
     }
     const cursorId = decodeCursor(cursor)?.id;
     const rows = await this.repo.listForTalent(talent.id, cursorId, limit);
     const hasMore = rows.length > limit;
     const items = (hasMore ? rows.slice(0, limit) : rows).map((r) =>
-      toApplicationView(r, 'talent'),
+      toApplicationView(r, "talent"),
     );
     const nextCursor =
       hasMore && items.length > 0
@@ -201,22 +199,25 @@ export class ApplicationService {
    * BOOKED the booking flow takes over (talent must cancel via the
    * booking module, Sprint 5).
    */
-  async withdraw(userId: string, applicationId: string): Promise<ApplicationView> {
+  async withdraw(
+    userId: string,
+    applicationId: string,
+  ): Promise<ApplicationView> {
     const app = await this.expectTalentOwnership(userId, applicationId);
-    if (app.status !== 'SUBMITTED' && app.status !== 'SHORTLISTED') {
+    if (app.status !== "SUBMITTED" && app.status !== "SHORTLISTED") {
       throw new ApplicationNotAllowedError(
         `Cannot withdraw application in ${app.status.toLowerCase()} state`,
       );
     }
-    const updated = await this.repo.update(app.id, { status: 'WITHDRAWN' });
+    const updated = await this.repo.update(app.id, { status: "WITHDRAWN" });
     // Notify producer that the talent walked away — they need to know so
     // they can re-shortlist or re-pivot. Recipient is the project owner.
     await this.emitStatusEvent(
       Events.ApplicationWithdrawn,
       updated,
-      'producer',
+      "producer",
     );
-    return toApplicationView(updated, 'talent');
+    return toApplicationView(updated, "talent");
   }
 
   // ===========================================================================
@@ -231,7 +232,7 @@ export class ApplicationService {
   ): Promise<ApplicationListResult> {
     const producer = await this.producers.findByUserId(userId);
     if (!producer) {
-      throw new ForbiddenError('Producer profile required');
+      throw new ForbiddenError("Producer profile required");
     }
     // Ownership up front, not inferred from the rows.
     //
@@ -244,7 +245,7 @@ export class ApplicationService {
     // 404 rather than 403, so a non-owner cannot tell an existing project
     // from a made-up one.
     if (!(await this.repo.producerOwnsProject(producer.id, projectId))) {
-      throw new NotFoundError('Project not found');
+      throw new NotFoundError("Project not found");
     }
     const cursorId = decodeCursor(query.cursor)?.id;
     const statuses =
@@ -259,7 +260,7 @@ export class ApplicationService {
     });
     const hasMore = rows.length > query.limit;
     const items = (hasMore ? rows.slice(0, query.limit) : rows).map((r) =>
-      toApplicationView(r, 'producer'),
+      toApplicationView(r, "producer"),
     );
     const nextCursor =
       hasMore && items.length > 0
@@ -274,37 +275,43 @@ export class ApplicationService {
     applicationId: string,
   ): Promise<ApplicationView> {
     const app = await this.expectProducerOwnership(userId, applicationId);
-    return toApplicationView(app, 'producer');
+    return toApplicationView(app, "producer");
   }
 
   /** Producer transitions: SUBMITTED → SHORTLISTED. */
-  async shortlist(userId: string, applicationId: string): Promise<ApplicationView> {
+  async shortlist(
+    userId: string,
+    applicationId: string,
+  ): Promise<ApplicationView> {
     const app = await this.expectProducerOwnership(userId, applicationId);
-    if (app.status !== 'SUBMITTED') {
+    if (app.status !== "SUBMITTED") {
       throw new ApplicationNotAllowedError(
         `Can only shortlist SUBMITTED applications (current: ${app.status.toLowerCase()})`,
       );
     }
-    const updated = await this.repo.update(app.id, { status: 'SHORTLISTED' });
+    const updated = await this.repo.update(app.id, { status: "SHORTLISTED" });
     await this.emitStatusEvent(
       Events.ApplicationShortlisted,
       updated,
-      'talent',
+      "talent",
     );
-    return toApplicationView(updated, 'producer');
+    return toApplicationView(updated, "producer");
   }
 
   /** Producer transitions: SUBMITTED | SHORTLISTED → REJECTED. */
-  async reject(userId: string, applicationId: string): Promise<ApplicationView> {
+  async reject(
+    userId: string,
+    applicationId: string,
+  ): Promise<ApplicationView> {
     const app = await this.expectProducerOwnership(userId, applicationId);
-    if (app.status !== 'SUBMITTED' && app.status !== 'SHORTLISTED') {
+    if (app.status !== "SUBMITTED" && app.status !== "SHORTLISTED") {
       throw new ApplicationNotAllowedError(
         `Cannot reject application in ${app.status.toLowerCase()} state`,
       );
     }
-    const updated = await this.repo.update(app.id, { status: 'REJECTED' });
-    await this.emitStatusEvent(Events.ApplicationRejected, updated, 'talent');
-    return toApplicationView(updated, 'producer');
+    const updated = await this.repo.update(app.id, { status: "REJECTED" });
+    await this.emitStatusEvent(Events.ApplicationRejected, updated, "talent");
+    return toApplicationView(updated, "producer");
   }
 
   /**
@@ -327,15 +334,18 @@ export class ApplicationService {
    * sides have had is not the producer's to delete, and messages already
    * sent do not become un-sent because the folder changed.
    */
-  async unshortlist(userId: string, applicationId: string): Promise<ApplicationView> {
+  async unshortlist(
+    userId: string,
+    applicationId: string,
+  ): Promise<ApplicationView> {
     const app = await this.expectProducerOwnership(userId, applicationId);
-    if (app.status !== 'SHORTLISTED') {
+    if (app.status !== "SHORTLISTED") {
       throw new ApplicationNotAllowedError(
         `Can only unshortlist SHORTLISTED applications (current: ${app.status.toLowerCase()})`,
       );
     }
-    const updated = await this.repo.update(app.id, { status: 'SUBMITTED' });
-    return toApplicationView(updated, 'producer');
+    const updated = await this.repo.update(app.id, { status: "SUBMITTED" });
+    return toApplicationView(updated, "producer");
   }
 
   /**
@@ -345,7 +355,10 @@ export class ApplicationService {
    * talent module never has to know the application module exists. Returns
    * the number of rows corrected, for the listener's log line.
    */
-  async rescoreForTalent(talentId: string, skills: readonly string[]): Promise<number> {
+  async rescoreForTalent(
+    talentId: string,
+    skills: readonly string[],
+  ): Promise<number> {
     return this.repo.recomputeSkillHitsForTalent(
       talentId,
       skills,
@@ -366,15 +379,15 @@ export class ApplicationService {
   private async findOpenRole(roleId: string): Promise<{ id: string }> {
     const role = await this.repo.findRoleForApply(roleId);
     if (!role) {
-      throw new NotFoundError('Role not found');
+      throw new NotFoundError("Role not found");
     }
-    if (role.project.status !== 'PUBLISHED') {
+    if (role.project.status !== "PUBLISHED") {
       throw new ApplicationNotAllowedError(
-        'This role is not currently accepting applications',
+        "This role is not currently accepting applications",
       );
     }
     if (role.closedAt !== null) {
-      throw new ApplicationNotAllowedError('This role is closed');
+      throw new ApplicationNotAllowedError("This role is closed");
     }
     return { id: role.id };
   }
@@ -386,14 +399,14 @@ export class ApplicationService {
   ): Promise<ApplicationWithEmbeds> {
     const talent = await this.talents.findByUserId(userId);
     if (!talent) {
-      throw new ForbiddenError('Talent profile required');
+      throw new ForbiddenError("Talent profile required");
     }
     const app = await this.repo.findById(applicationId);
-    if (!app) throw new NotFoundError('Application not found');
+    if (!app) throw new NotFoundError("Application not found");
     if (app.talentId !== talent.id) {
       // 404 not 403 — don't leak the existence of another talent's
       // application id.
-      throw new NotFoundError('Application not found');
+      throw new NotFoundError("Application not found");
     }
     return app;
   }
@@ -405,12 +418,12 @@ export class ApplicationService {
   ): Promise<ApplicationWithEmbeds> {
     const producer = await this.producers.findByUserId(userId);
     if (!producer) {
-      throw new ForbiddenError('Producer profile required');
+      throw new ForbiddenError("Producer profile required");
     }
     const app = await this.repo.findById(applicationId);
-    if (!app) throw new NotFoundError('Application not found');
+    if (!app) throw new NotFoundError("Application not found");
     if (app.role.project.producerId !== producer.id) {
-      throw new NotFoundError('Application not found');
+      throw new NotFoundError("Application not found");
     }
     return app;
   }
@@ -427,7 +440,7 @@ export class ApplicationService {
   private async emitStatusEvent(
     event: (typeof Events)[keyof typeof Events],
     app: ApplicationWithEmbeds,
-    recipientSide: 'talent' | 'producer',
+    recipientSide: "talent" | "producer",
   ): Promise<void> {
     const project = app.role.project;
     const producer = await this.producers.findById(project.producerId);
@@ -437,7 +450,7 @@ export class ApplicationService {
       return;
     }
     let recipientUserId: string | null;
-    if (recipientSide === 'talent') {
+    if (recipientSide === "talent") {
       recipientUserId = app.talent.userId ?? null;
     } else {
       recipientUserId = producer.userId;

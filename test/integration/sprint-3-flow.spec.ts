@@ -19,15 +19,15 @@
 // in-process Nest application + real DB/Redis. Mobile + admin web E2E
 // (Playwright through real network) is its own future surface.
 // =============================================================================
-import request from 'supertest';
-import type { ProjectView } from '@shared';
+import request from "supertest";
+import type { ProjectView } from "@shared";
 
-import { PrismaService } from '../../src/infra/prisma/prisma.service';
-import { RedisService } from '../../src/infra/redis/redis.service';
-import { TokenService } from '../../src/modules/auth/tokens/token.service';
-import { createTestApp, type TestApp } from '../helpers/test-app';
+import { PrismaService } from "../../src/infra/prisma/prisma.service";
+import { RedisService } from "../../src/infra/redis/redis.service";
+import { TokenService } from "../../src/modules/auth/tokens/token.service";
+import { createTestApp, type TestApp } from "../helpers/test-app";
 
-describe('integration — Sprint 3: submit / approve / reject / search-gate flow', () => {
+describe("integration — Sprint 3: submit / approve / reject / search-gate flow", () => {
   let ctx: TestApp;
   let prisma: PrismaService;
   let redis: RedisService;
@@ -37,8 +37,8 @@ describe('integration — Sprint 3: submit / approve / reject / search-gate flow
   // Stored as already-normalized E.164 form (the auth flow's phone
   // normalization is exhaustively covered in auth-flow.spec.ts; this
   // spec doesn't go through the OTP path).
-  const NORM_VERIFIED = '+201011112222';
-  const NORM_OTHER = '+201033334444';
+  const NORM_VERIFIED = "+201011112222";
+  const NORM_OTHER = "+201033334444";
 
   beforeAll(async () => {
     ctx = await createTestApp();
@@ -76,45 +76,52 @@ describe('integration — Sprint 3: submit / approve / reject / search-gate flow
    */
   async function makeProducer(
     phone: string,
-    opts: { verified: boolean; canSearchTalent?: boolean } = { verified: false },
+    opts: { verified: boolean; canSearchTalent?: boolean } = {
+      verified: false,
+    },
   ): Promise<{ accessToken: string; userId: string; producerId: string }> {
     const user = await prisma.user.create({
       data: {
         phone,
-        role: 'PRODUCER',
+        role: "PRODUCER",
         roleConfirmedAt: new Date(),
-        locale: 'ar',
+        locale: "ar",
       },
     });
     const producer = await prisma.producerProfile.create({
       data: {
         userId: user.id,
-        companyName: phone === NORM_VERIFIED ? 'Verified Studio' : 'Other Studio',
-        companyType: 'PRODUCTION_HOUSE',
-        city: 'Cairo',
-        governorate: 'Cairo',
+        companyName:
+          phone === NORM_VERIFIED ? "Verified Studio" : "Other Studio",
+        companyType: "PRODUCTION_HOUSE",
+        city: "Cairo",
+        governorate: "Cairo",
         verified: opts.verified,
         canSearchTalent: opts.canSearchTalent ?? false,
       },
     });
     const pair = await tokens.issuePair({
       userId: user.id,
-      role: 'PRODUCER',
+      role: "PRODUCER",
     });
-    return { accessToken: pair.accessToken, userId: user.id, producerId: producer.id };
+    return {
+      accessToken: pair.accessToken,
+      userId: user.id,
+      producerId: producer.id,
+    };
   }
 
   /** Mint an admin user + return a valid access token. */
   async function makeAdmin(): Promise<{ accessToken: string }> {
     const user = await prisma.user.create({
       data: {
-        phone: '+201099999999',
-        role: 'ADMIN',
+        phone: "+201099999999",
+        role: "ADMIN",
         roleConfirmedAt: new Date(),
-        locale: 'en',
+        locale: "en",
       },
     });
-    const pair = await tokens.issuePair({ userId: user.id, role: 'ADMIN' });
+    const pair = await tokens.issuePair({ userId: user.id, role: "ADMIN" });
     return { accessToken: pair.accessToken };
   }
 
@@ -122,22 +129,22 @@ describe('integration — Sprint 3: submit / approve / reject / search-gate flow
   async function makeTalent(): Promise<void> {
     const user = await prisma.user.create({
       data: {
-        phone: '+201055556666',
-        role: 'TALENT',
+        phone: "+201055556666",
+        role: "TALENT",
         roleConfirmedAt: new Date(),
-        locale: 'ar',
+        locale: "ar",
       },
     });
     await prisma.talentProfile.create({
       data: {
         userId: user.id,
-        displayName: 'Test Talent',
-        dob: new Date('1995-06-15T00:00:00.000Z'),
-        gender: 'FEMALE',
-        city: 'Cairo',
-        governorate: 'Cairo',
-        categories: ['ACTOR'],
-        languages: ['ARABIC'],
+        displayName: "Test Talent",
+        dob: new Date("1995-06-15T00:00:00.000Z"),
+        gender: "FEMALE",
+        city: "Cairo",
+        governorate: "Cairo",
+        categories: ["ACTOR"],
+        languages: ["ARABIC"],
         skills: [],
         dialects: [],
         openToTravel: false,
@@ -154,16 +161,16 @@ describe('integration — Sprint 3: submit / approve / reject / search-gate flow
     withRole = true,
   ): Promise<ProjectView> {
     const create = await request(ctx.app.getHttpServer())
-      .post('/v1/projects')
-      .set('Authorization', `Bearer ${accessToken}`)
+      .post("/v1/projects")
+      .set("Authorization", `Bearer ${accessToken}`)
       .send({
-        title: 'تجربة أداء',
-        type: 'FILM',
-        description: 'وصف للمشروع تجريبي يمتد على عشرة أحرف على الأقل.',
-        city: 'Cairo',
-        governorate: 'Cairo',
-        shootStart: '2027-04-15T00:00:00.000Z',
-        shootEnd: '2027-04-30T00:00:00.000Z',
+        title: "تجربة أداء",
+        type: "FILM",
+        description: "وصف للمشروع تجريبي يمتد على عشرة أحرف على الأقل.",
+        city: "Cairo",
+        governorate: "Cairo",
+        shootStart: "2027-04-15T00:00:00.000Z",
+        shootEnd: "2027-04-30T00:00:00.000Z",
       })
       .expect(201);
     const project = create.body as ProjectView;
@@ -171,19 +178,19 @@ describe('integration — Sprint 3: submit / approve / reject / search-gate flow
     if (withRole) {
       await request(ctx.app.getHttpServer())
         .post(`/v1/projects/${project.id}/roles`)
-        .set('Authorization', `Bearer ${accessToken}`)
+        .set("Authorization", `Bearer ${accessToken}`)
         .send({
-          title: 'بطل أول',
+          title: "بطل أول",
           headcount: 1,
-          gender: 'MALE',
+          gender: "MALE",
           ageMin: 25,
           ageMax: 40,
-          category: 'ACTOR',
+          category: "ACTOR",
           requiredSkills: [],
           dialects: [],
-          payStatus: 'PAID',
+          payStatus: "PAID",
           payAmountEgp: 50000,
-          description: 'دور رئيسي محوري للقصة بمشاهد رئيسية متعددة.',
+          description: "دور رئيسي محوري للقصة بمشاهد رئيسية متعددة.",
         })
         .expect(201);
     }
@@ -191,7 +198,7 @@ describe('integration — Sprint 3: submit / approve / reject / search-gate flow
     // Re-read so the test sees the role attached.
     const fresh = await request(ctx.app.getHttpServer())
       .get(`/v1/projects/${project.id}`)
-      .set('Authorization', `Bearer ${accessToken}`)
+      .set("Authorization", `Bearer ${accessToken}`)
       .expect(200);
     return fresh.body as ProjectView;
   }
@@ -200,43 +207,52 @@ describe('integration — Sprint 3: submit / approve / reject / search-gate flow
   // Scenarios
   // ===========================================================================
 
-  it('1. blocks submit when the producer is not yet verified', async () => {
-    const { accessToken } = await makeProducer(NORM_VERIFIED, { verified: false });
+  it("1. blocks submit when the producer is not yet verified", async () => {
+    const { accessToken } = await makeProducer(NORM_VERIFIED, {
+      verified: false,
+    });
     const project = await createDraftWithRole(accessToken);
 
     const res = await request(ctx.app.getHttpServer())
       .post(`/v1/projects/${project.id}/submit`)
-      .set('Authorization', `Bearer ${accessToken}`)
+      .set("Authorization", `Bearer ${accessToken}`)
       .expect(403);
-    expect(res.body.code).toBe('PRODUCER_NOT_VERIFIED');
+    expect(res.body.code).toBe("PRODUCER_NOT_VERIFIED");
   });
 
-  it('2. blocks submit when the project has no role', async () => {
-    const { accessToken } = await makeProducer(NORM_VERIFIED, { verified: true });
-    const project = await createDraftWithRole(accessToken, /* withRole */ false);
+  it("2. blocks submit when the project has no role", async () => {
+    const { accessToken } = await makeProducer(NORM_VERIFIED, {
+      verified: true,
+    });
+    const project = await createDraftWithRole(
+      accessToken,
+      /* withRole */ false,
+    );
 
     const res = await request(ctx.app.getHttpServer())
       .post(`/v1/projects/${project.id}/submit`)
-      .set('Authorization', `Bearer ${accessToken}`)
+      .set("Authorization", `Bearer ${accessToken}`)
       .expect(409);
-    expect(res.body.code).toBe('PROJECT_REQUIRES_ROLE');
+    expect(res.body.code).toBe("PROJECT_REQUIRES_ROLE");
   });
 
-  it('3. submits DRAFT → PENDING_REVIEW + freezes roles when verified + has role', async () => {
-    const { accessToken } = await makeProducer(NORM_VERIFIED, { verified: true });
+  it("3. submits DRAFT → PENDING_REVIEW + freezes roles when verified + has role", async () => {
+    const { accessToken } = await makeProducer(NORM_VERIFIED, {
+      verified: true,
+    });
     const project = await createDraftWithRole(accessToken);
 
     const submitted = await request(ctx.app.getHttpServer())
       .post(`/v1/projects/${project.id}/submit`)
-      .set('Authorization', `Bearer ${accessToken}`)
+      .set("Authorization", `Bearer ${accessToken}`)
       .expect(201);
 
     const view = submitted.body as ProjectView;
-    expect(view.status).toBe('PENDING_REVIEW');
+    expect(view.status).toBe("PENDING_REVIEW");
     expect(view.rolesFrozen).toBe(true);
   });
 
-  it('4. admin approves PENDING_REVIEW → PUBLISHED + canSearchTalent flips + firstProjectApprovedAt set', async () => {
+  it("4. admin approves PENDING_REVIEW → PUBLISHED + canSearchTalent flips + firstProjectApprovedAt set", async () => {
     const { accessToken: prodToken, producerId } = await makeProducer(
       NORM_VERIFIED,
       { verified: true },
@@ -245,18 +261,18 @@ describe('integration — Sprint 3: submit / approve / reject / search-gate flow
     const project = await createDraftWithRole(prodToken);
     await request(ctx.app.getHttpServer())
       .post(`/v1/projects/${project.id}/submit`)
-      .set('Authorization', `Bearer ${prodToken}`)
+      .set("Authorization", `Bearer ${prodToken}`)
       .expect(201);
 
     const before = Date.now();
     const approved = await request(ctx.app.getHttpServer())
       .post(`/v1/admin/projects/${project.id}/approve`)
-      .set('Authorization', `Bearer ${adminToken}`)
+      .set("Authorization", `Bearer ${adminToken}`)
       .expect(200);
     const after = Date.now();
 
     const view = approved.body as ProjectView;
-    expect(view.status).toBe('PUBLISHED');
+    expect(view.status).toBe("PUBLISHED");
     expect(view.moderatedAt).toBeTruthy();
     expect(view.moderatedBy).toBeTruthy();
 
@@ -270,7 +286,7 @@ describe('integration — Sprint 3: submit / approve / reject / search-gate flow
     expect(ts).toBeLessThanOrEqual(after);
   });
 
-  it('5. publishing producer can search talent (gate open)', async () => {
+  it("5. publishing producer can search talent (gate open)", async () => {
     const { accessToken: prodToken } = await makeProducer(NORM_VERIFIED, {
       verified: true,
     });
@@ -279,38 +295,38 @@ describe('integration — Sprint 3: submit / approve / reject / search-gate flow
     const project = await createDraftWithRole(prodToken);
     await request(ctx.app.getHttpServer())
       .post(`/v1/projects/${project.id}/submit`)
-      .set('Authorization', `Bearer ${prodToken}`)
+      .set("Authorization", `Bearer ${prodToken}`)
       .expect(201);
     await request(ctx.app.getHttpServer())
       .post(`/v1/admin/projects/${project.id}/approve`)
-      .set('Authorization', `Bearer ${adminToken}`)
+      .set("Authorization", `Bearer ${adminToken}`)
       .expect(200);
 
     const search = await request(ctx.app.getHttpServer())
-      .get('/v1/talents')
-      .set('Authorization', `Bearer ${prodToken}`)
+      .get("/v1/talents")
+      .set("Authorization", `Bearer ${prodToken}`)
       .expect(200);
 
-    expect(search.body).toHaveProperty('items');
+    expect(search.body).toHaveProperty("items");
     expect(Array.isArray(search.body.items)).toBe(true);
     expect(search.body.items.length).toBeGreaterThanOrEqual(1);
-    expect(search.body).toHaveProperty('nextCursor');
+    expect(search.body).toHaveProperty("nextCursor");
   });
 
-  it('6. non-publishing producer is blocked from talent search by canSearchTalent gate', async () => {
+  it("6. non-publishing producer is blocked from talent search by canSearchTalent gate", async () => {
     const { accessToken: prodToken } = await makeProducer(NORM_OTHER, {
       verified: true,
       canSearchTalent: false,
     });
 
     const res = await request(ctx.app.getHttpServer())
-      .get('/v1/talents')
-      .set('Authorization', `Bearer ${prodToken}`)
+      .get("/v1/talents")
+      .set("Authorization", `Bearer ${prodToken}`)
       .expect(403);
-    expect(res.body.code).toBe('PRODUCER_NOT_APPROVED_FOR_SEARCH');
+    expect(res.body.code).toBe("PRODUCER_NOT_APPROVED_FOR_SEARCH");
   });
 
-  it('7. admin rejects PENDING_REVIEW → REJECTED + persists rejectionReason', async () => {
+  it("7. admin rejects PENDING_REVIEW → REJECTED + persists rejectionReason", async () => {
     const { accessToken: prodToken } = await makeProducer(NORM_VERIFIED, {
       verified: true,
     });
@@ -318,23 +334,23 @@ describe('integration — Sprint 3: submit / approve / reject / search-gate flow
     const project = await createDraftWithRole(prodToken);
     await request(ctx.app.getHttpServer())
       .post(`/v1/projects/${project.id}/submit`)
-      .set('Authorization', `Bearer ${prodToken}`)
+      .set("Authorization", `Bearer ${prodToken}`)
       .expect(201);
 
-    const reason = 'الوصف يحتاج تفاصيل إضافية لكل دور';
+    const reason = "الوصف يحتاج تفاصيل إضافية لكل دور";
     const rejected = await request(ctx.app.getHttpServer())
       .post(`/v1/admin/projects/${project.id}/reject`)
-      .set('Authorization', `Bearer ${adminToken}`)
+      .set("Authorization", `Bearer ${adminToken}`)
       .send({ reason })
       .expect(200);
 
     const view = rejected.body as ProjectView;
-    expect(view.status).toBe('REJECTED');
+    expect(view.status).toBe("REJECTED");
     expect(view.rejectionReason).toBe(reason);
     expect(view.moderatedAt).toBeTruthy();
   });
 
-  it('8. patching a REJECTED project auto-bumps it to DRAFT and clears moderation metadata', async () => {
+  it("8. patching a REJECTED project auto-bumps it to DRAFT and clears moderation metadata", async () => {
     const { accessToken: prodToken } = await makeProducer(NORM_VERIFIED, {
       verified: true,
     });
@@ -342,27 +358,27 @@ describe('integration — Sprint 3: submit / approve / reject / search-gate flow
     const project = await createDraftWithRole(prodToken);
     await request(ctx.app.getHttpServer())
       .post(`/v1/projects/${project.id}/submit`)
-      .set('Authorization', `Bearer ${prodToken}`)
+      .set("Authorization", `Bearer ${prodToken}`)
       .expect(201);
     await request(ctx.app.getHttpServer())
       .post(`/v1/admin/projects/${project.id}/reject`)
-      .set('Authorization', `Bearer ${adminToken}`)
-      .send({ reason: 'يحتاج تعديل' })
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ reason: "يحتاج تعديل" })
       .expect(200);
 
     // Producer now patches the body — auto-bump should re-open the DRAFT.
     const patched = await request(ctx.app.getHttpServer())
       .patch(`/v1/projects/${project.id}`)
-      .set('Authorization', `Bearer ${prodToken}`)
-      .send({ title: 'تجربة أداء — معدّلة' })
+      .set("Authorization", `Bearer ${prodToken}`)
+      .send({ title: "تجربة أداء — معدّلة" })
       .expect(200);
 
     const view = patched.body as ProjectView;
-    expect(view.status).toBe('DRAFT');
+    expect(view.status).toBe("DRAFT");
     expect(view.rolesFrozen).toBe(false);
     expect(view.moderatedAt).toBeNull();
     expect(view.moderatedBy).toBeNull();
     expect(view.rejectionReason).toBeNull();
-    expect(view.title).toBe('تجربة أداء — معدّلة');
+    expect(view.title).toBe("تجربة أداء — معدّلة");
   });
 });

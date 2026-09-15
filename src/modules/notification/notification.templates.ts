@@ -1,4 +1,4 @@
-import type { NotificationType } from '@shared';
+import type { NotificationType } from "@shared";
 
 // =============================================================================
 // Notification rendering templates.
@@ -19,7 +19,7 @@ import type { NotificationType } from '@shared';
 //               are only used when the reason is present.
 // =============================================================================
 
-export type SupportedLocale = 'en' | 'ar';
+export type SupportedLocale = "en" | "ar";
 
 interface Template {
   readonly title: string;
@@ -39,85 +39,86 @@ type TemplatesByLocale = Record<NotificationType, Template>;
 const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
   en: {
     APPLICATION_SHORTLISTED: {
-      title: 'You were shortlisted',
-      body: '{producer} shortlisted you for {role} on {project}.',
+      title: "You were shortlisted",
+      body: "{producer} shortlisted you for {role} on {project}.",
     },
     APPLICATION_REJECTED: {
-      title: 'Application update',
-      body: '{producer} passed on your application for {role} on {project}.',
+      title: "Application update",
+      body: "{producer} passed on your application for {role} on {project}.",
     },
     APPLICATION_WITHDRAWN: {
-      title: 'Application withdrawn',
-      body: '{talent} withdrew their application for {role}.',
+      title: "Application withdrawn",
+      body: "{talent} withdrew their application for {role}.",
     },
     BOOKING_ISSUED: {
-      title: 'New booking offer',
-      body: '{producer} offered you {role} on {project}. Accept or decline to confirm.',
+      title: "New booking offer",
+      body: "{producer} offered you {role} on {project}. Accept or decline to confirm.",
     },
     BOOKING_ACCEPTED: {
-      title: 'Booking accepted',
-      body: '{talent} accepted your booking for {role}.',
+      title: "Booking accepted",
+      body: "{talent} accepted your booking for {role}.",
     },
     BOOKING_DECLINED: {
-      title: 'Booking declined',
-      body: '{talent} declined your booking for {role}.',
-      bodyWithReason: '{talent} declined your booking for {role}. Reason: {reason}',
+      title: "Booking declined",
+      body: "{talent} declined your booking for {role}.",
+      bodyWithReason:
+        "{talent} declined your booking for {role}. Reason: {reason}",
     },
     BOOKING_CANCELLED: {
-      title: 'Booking cancelled',
-      body: '{producer} cancelled your booking for {role} on {project}.',
+      title: "Booking cancelled",
+      body: "{producer} cancelled your booking for {role} on {project}.",
       bodyWithReason:
-        '{producer} cancelled your booking for {role} on {project}. Reason: {reason}',
+        "{producer} cancelled your booking for {role} on {project}. Reason: {reason}",
     },
     BOOKING_COMPLETED: {
-      title: 'Booking complete',
-      body: 'Your booking for {role} on {project} is now complete.',
+      title: "Booking complete",
+      body: "Your booking for {role} on {project} is now complete.",
     },
     MESSAGE_RECEIVED: {
-      title: 'New message',
-      body: '{talent} sent you a message about {role}.',
+      title: "New message",
+      body: "{talent} sent you a message about {role}.",
     },
     REVIEW_RECEIVED: {
-      title: 'New review',
-      body: '{talent} reviewed your work — tap to read.',
+      title: "New review",
+      body: "{talent} reviewed your work — tap to read.",
     },
     INVITE_RECEIVED: {
       title: "You're invited to apply",
-      body: '{producer} invited you to apply for {role} on {project}.',
+      body: "{producer} invited you to apply for {role} on {project}.",
     },
     ROLE_MATCHED: {
-      title: 'New role for you',
-      body: '{producer} is casting {role} on {project} — a match for your profile.',
+      title: "New role for you",
+      body: "{producer} is casting {role} on {project} — a match for your profile.",
     },
     TAPE_REQUESTED: {
-      title: 'Self-tape requested',
-      body: '{producer} asked for a self-tape for {role} on {project}.',
+      title: "Self-tape requested",
+      body: "{producer} asked for a self-tape for {role} on {project}.",
     },
     TAPE_SUBMITTED: {
-      title: 'Self-tape received',
-      body: '{talent} submitted their self-tape for {role}.',
+      title: "Self-tape received",
+      body: "{talent} submitted their self-tape for {role}.",
     },
     TAPE_DECLINED: {
-      title: 'Self-tape declined',
-      body: '{talent} declined the self-tape request for {role}.',
+      title: "Self-tape declined",
+      body: "{talent} declined the self-tape request for {role}.",
       bodyWithReason:
-        '{talent} declined the self-tape request for {role}. Reason: {reason}',
+        "{talent} declined the self-tape request for {role}. Reason: {reason}",
     },
     TAPE_CANCELLED: {
-      title: 'Self-tape cancelled',
-      body: '{producer} cancelled the self-tape request for {role}.',
+      title: "Self-tape cancelled",
+      body: "{producer} cancelled the self-tape request for {role}.",
     },
     // ON-SET Phase 6. No {kind} token: naming the document type on a lock
     // screen tells anyone glancing at the phone that this person submitted
     // a national ID.
     VERIFICATION_APPROVED: {
-      title: 'Verification approved',
-      body: 'Your verification was approved. Your document has been deleted.',
+      title: "Verification approved",
+      body: "Your verification was approved. Your document has been deleted.",
     },
     VERIFICATION_REJECTED: {
-      title: 'Verification needs another look',
-      body: 'We could not verify your submission. Open the app to try again.',
-      bodyWithReason: 'We could not verify your submission. {reason}',
+      title: "Verification needs another look",
+      body: "We could not verify your submission. Open the app to try again.",
+      bodyWithReason: "We could not verify your submission. {reason}",
     },
     // ON-SET Phase 7. Fires once per save, when the deadline enters the
     // final 24 hours. Names the role and project because that is what makes
@@ -126,8 +127,8 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
     // "today" because an hourly sweep over a rolling window genuinely
     // cannot promise a calendar day.
     SAVED_ROLE_DEADLINE: {
-      title: 'Closing soon',
-      body: 'Applications for {role} on {project} close within 24 hours.',
+      title: "Closing soon",
+      body: "Applications for {role} on {project} close within 24 hours.",
     },
     // --- ON-SET Phase 8: the scheduled family ---------------------------
     // These three are the only notifications nobody asked for at the moment
@@ -135,101 +136,101 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
     // a lead time you can still act on, an address you need on the day, and
     // a nudge that names who you worked with.
     SHOOT_REMINDER: {
-      title: 'Shoot in {days} days',
-      body: '{role} on {project} with {producer} starts in {days} days.',
+      title: "Shoot in {days} days",
+      body: "{role} on {project} with {producer} starts in {days} days.",
     },
     SHOOT_TODAY: {
-      title: 'Shoot day',
-      body: '{role} on {project} shoots today in {city}.',
-      bodyWithAddress: '{role} on {project} shoots today at {address}.',
+      title: "Shoot day",
+      body: "{role} on {project} shoots today in {city}.",
+      bodyWithAddress: "{role} on {project} shoots today at {address}.",
     },
     RATING_REMINDER: {
-      title: 'How did it go?',
-      body: 'Rate {producer} for {role} on {project}.',
+      title: "How did it go?",
+      body: "Rate {producer} for {role} on {project}.",
     },
   },
   ar: {
     APPLICATION_SHORTLISTED: {
-      title: 'تم اختيارك للقائمة المختصرة',
-      body: 'اختارتك {producer} في القائمة المختصرة لدور {role} في مشروع {project}.',
+      title: "تم اختيارك للقائمة المختصرة",
+      body: "اختارتك {producer} في القائمة المختصرة لدور {role} في مشروع {project}.",
     },
     APPLICATION_REJECTED: {
-      title: 'تحديث التقديم',
-      body: 'اعتذرت {producer} عن تقديمك لدور {role} في مشروع {project}.',
+      title: "تحديث التقديم",
+      body: "اعتذرت {producer} عن تقديمك لدور {role} في مشروع {project}.",
     },
     APPLICATION_WITHDRAWN: {
-      title: 'تم سحب التقديم',
-      body: 'سحب/سحبت {talent} تقديمه/تقديمها لدور {role}.',
+      title: "تم سحب التقديم",
+      body: "سحب/سحبت {talent} تقديمه/تقديمها لدور {role}.",
     },
     BOOKING_ISSUED: {
-      title: 'عرض حجز جديد',
-      body: 'عرضت عليك {producer} دور {role} في مشروع {project}. اقبل أو ارفض للتأكيد.',
+      title: "عرض حجز جديد",
+      body: "عرضت عليك {producer} دور {role} في مشروع {project}. اقبل أو ارفض للتأكيد.",
     },
     BOOKING_ACCEPTED: {
-      title: 'تم قبول الحجز',
-      body: 'قبل/قبلت {talent} حجزك لدور {role}.',
+      title: "تم قبول الحجز",
+      body: "قبل/قبلت {talent} حجزك لدور {role}.",
     },
     BOOKING_DECLINED: {
-      title: 'تم رفض الحجز',
-      body: 'رفض/رفضت {talent} حجزك لدور {role}.',
-      bodyWithReason: 'رفض/رفضت {talent} حجزك لدور {role}. السبب: {reason}',
+      title: "تم رفض الحجز",
+      body: "رفض/رفضت {talent} حجزك لدور {role}.",
+      bodyWithReason: "رفض/رفضت {talent} حجزك لدور {role}. السبب: {reason}",
     },
     BOOKING_CANCELLED: {
-      title: 'تم إلغاء الحجز',
-      body: 'ألغت {producer} حجزك لدور {role} في مشروع {project}.',
+      title: "تم إلغاء الحجز",
+      body: "ألغت {producer} حجزك لدور {role} في مشروع {project}.",
       bodyWithReason:
-        'ألغت {producer} حجزك لدور {role} في مشروع {project}. السبب: {reason}',
+        "ألغت {producer} حجزك لدور {role} في مشروع {project}. السبب: {reason}",
     },
     BOOKING_COMPLETED: {
-      title: 'انتهى الحجز',
-      body: 'حجزك لدور {role} في مشروع {project} اكتمل الآن.',
+      title: "انتهى الحجز",
+      body: "حجزك لدور {role} في مشروع {project} اكتمل الآن.",
     },
     MESSAGE_RECEIVED: {
-      title: 'رسالة جديدة',
-      body: 'بعت/بعتت {talent} رسالة بخصوص دور {role}.',
+      title: "رسالة جديدة",
+      body: "بعت/بعتت {talent} رسالة بخصوص دور {role}.",
     },
     REVIEW_RECEIVED: {
-      title: 'مراجعة جديدة',
-      body: 'قيّم/قيّمت {talent} شغلك — اضغط للقراءة.',
+      title: "مراجعة جديدة",
+      body: "قيّم/قيّمت {talent} شغلك — اضغط للقراءة.",
     },
     INVITE_RECEIVED: {
-      title: 'دعوة للتقديم',
-      body: 'دعتك {producer} للتقديم على دور {role} في مشروع {project}.',
+      title: "دعوة للتقديم",
+      body: "دعتك {producer} للتقديم على دور {role} في مشروع {project}.",
     },
     ROLE_MATCHED: {
-      title: 'دور جديد يناسبك',
-      body: '{producer} بتبحث عن {role} في مشروع {project} — مناسب لملفك.',
+      title: "دور جديد يناسبك",
+      body: "{producer} بتبحث عن {role} في مشروع {project} — مناسب لملفك.",
     },
     TAPE_REQUESTED: {
-      title: 'مطلوب سيلف تيب',
-      body: 'طلبت منك {producer} سيلف تيب لدور {role} في مشروع {project}.',
+      title: "مطلوب سيلف تيب",
+      body: "طلبت منك {producer} سيلف تيب لدور {role} في مشروع {project}.",
     },
     TAPE_SUBMITTED: {
-      title: 'وصل السيلف تيب',
-      body: 'بعت/بعتت {talent} السيلف تيب لدور {role}.',
+      title: "وصل السيلف تيب",
+      body: "بعت/بعتت {talent} السيلف تيب لدور {role}.",
     },
     TAPE_DECLINED: {
-      title: 'تم رفض طلب السيلف تيب',
-      body: 'اعتذر/اعتذرت {talent} عن طلب السيلف تيب لدور {role}.',
+      title: "تم رفض طلب السيلف تيب",
+      body: "اعتذر/اعتذرت {talent} عن طلب السيلف تيب لدور {role}.",
       bodyWithReason:
-        'اعتذر/اعتذرت {talent} عن طلب السيلف تيب لدور {role}. السبب: {reason}',
+        "اعتذر/اعتذرت {talent} عن طلب السيلف تيب لدور {role}. السبب: {reason}",
     },
     TAPE_CANCELLED: {
-      title: 'تم إلغاء طلب السيلف تيب',
-      body: 'ألغت {producer} طلب السيلف تيب لدور {role}.',
+      title: "تم إلغاء طلب السيلف تيب",
+      body: "ألغت {producer} طلب السيلف تيب لدور {role}.",
     },
     VERIFICATION_APPROVED: {
-      title: 'تم توثيق حسابك',
-      body: 'تمت الموافقة على التوثيق، واتمسحت صورة المستند.',
+      title: "تم توثيق حسابك",
+      body: "تمت الموافقة على التوثيق، واتمسحت صورة المستند.",
     },
     VERIFICATION_REJECTED: {
-      title: 'التوثيق محتاج مراجعة',
-      body: 'ماقدرناش نأكد المستند. افتح التطبيق وجرب تاني.',
-      bodyWithReason: 'ماقدرناش نأكد المستند. {reason}',
+      title: "التوثيق محتاج مراجعة",
+      body: "ماقدرناش نأكد المستند. افتح التطبيق وجرب تاني.",
+      bodyWithReason: "ماقدرناش نأكد المستند. {reason}",
     },
     SAVED_ROLE_DEADLINE: {
-      title: 'التقديم بيقفل قريب',
-      body: 'التقديم لدور {role} في {project} بيقفل خلال ٢٤ ساعة.',
+      title: "التقديم بيقفل قريب",
+      body: "التقديم لدور {role} في {project} بيقفل خلال ٢٤ ساعة.",
     },
     // --- ON-SET Phase 8: the scheduled family ---------------------------
     // {days} arrives as a Western numeral from the server. The surrounding
@@ -237,17 +238,17 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
     // rather than assuming Eastern-Arabic digits — the existing SAVED_ROLE
     // copy hard-codes ٢٤ because 24 is fixed there; here it is not.
     SHOOT_REMINDER: {
-      title: 'التصوير بعد {days} يوم',
-      body: 'دور {role} في {project} مع {producer} بيبدأ بعد {days} يوم.',
+      title: "التصوير بعد {days} يوم",
+      body: "دور {role} في {project} مع {producer} بيبدأ بعد {days} يوم.",
     },
     SHOOT_TODAY: {
-      title: 'النهارده يوم التصوير',
-      body: 'دور {role} في {project} بيتصور النهارده في {city}.',
-      bodyWithAddress: 'دور {role} في {project} بيتصور النهارده في {address}.',
+      title: "النهارده يوم التصوير",
+      body: "دور {role} في {project} بيتصور النهارده في {city}.",
+      bodyWithAddress: "دور {role} في {project} بيتصور النهارده في {address}.",
     },
     RATING_REMINDER: {
-      title: 'الشغل كان عامل إيه؟',
-      body: 'قيّم {producer} على دور {role} في {project}.',
+      title: "الشغل كان عامل إيه؟",
+      body: "قيّم {producer} على دور {role} في {project}.",
     },
   },
 };
@@ -287,7 +288,7 @@ function applyTokens(template: string, tokens: RenderTokens): string {
   // literal {token} placeholder if a payload is malformed.
   return template.replace(/\{(\w+)\}/g, (_, key: string) => {
     const value = tokens[key as keyof RenderTokens];
-    return value ?? '';
+    return value ?? "";
   });
 }
 
@@ -316,6 +317,6 @@ export function renderNotification(
 
 /** Narrow an arbitrary string to a supported locale, defaulting to 'en'. */
 export function coerceLocale(raw: string | null | undefined): SupportedLocale {
-  if (raw === 'ar' || raw === 'en') return raw;
-  return 'en';
+  if (raw === "ar" || raw === "en") return raw;
+  return "en";
 }

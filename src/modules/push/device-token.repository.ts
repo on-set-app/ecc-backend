@@ -1,11 +1,11 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable } from "@nestjs/common";
 import type {
   DeviceBuildType,
   DevicePlatform,
   DeviceToken,
-} from '@prisma/client';
+} from "@prisma/client";
 
-import { PrismaService } from '../../infra/prisma/prisma.service';
+import { PrismaService } from "../../infra/prisma/prisma.service";
 
 @Injectable()
 export class DeviceTokenRepository {

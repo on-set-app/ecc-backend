@@ -1,12 +1,12 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable } from "@nestjs/common";
 import type {
   Notification,
   NotificationPriority,
   NotificationType,
   Prisma,
-} from '@prisma/client';
+} from "@prisma/client";
 
-import { PrismaService } from '../../infra/prisma/prisma.service';
+import { PrismaService } from "../../infra/prisma/prisma.service";
 
 export interface ListForUserFilter {
   readonly unreadOnly: boolean;
@@ -50,7 +50,10 @@ export class NotificationRepository {
     });
   }
 
-  listForUser(userId: string, filter: ListForUserFilter): Promise<Notification[]> {
+  listForUser(
+    userId: string,
+    filter: ListForUserFilter,
+  ): Promise<Notification[]> {
     const where: Prisma.NotificationWhereInput = {
       userId,
       ...(filter.unreadOnly ? { readAt: null } : {}),
@@ -59,7 +62,7 @@ export class NotificationRepository {
       where,
       take: filter.limit + 1,
       ...(filter.cursorId ? { cursor: { id: filter.cursorId }, skip: 1 } : {}),
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     });
   }
 

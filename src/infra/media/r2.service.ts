@@ -1,16 +1,16 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger } from "@nestjs/common";
 import {
   PutObjectCommand,
   DeleteObjectCommand,
   GetObjectCommand,
   S3Client,
-} from '@aws-sdk/client-s3';
-import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { unlink } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+} from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { unlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-import { AppConfigService } from '../../config/config.service';
+import { AppConfigService } from "../../config/config.service";
 
 export interface PresignedPut {
   key: string;
@@ -25,7 +25,7 @@ const PRESIGN_TTL_SECONDS = 600;
 // Sentinel value used in .env / .env.example to mark a placeholder R2 setup.
 // When detected, R2Service skips real S3 client construction and returns
 // stub URLs that route to MediaDevStubController for local dev.
-const DEV_STUB_ACCOUNT_ID = 'dev-placeholder';
+const DEV_STUB_ACCOUNT_ID = "dev-placeholder";
 
 @Injectable()
 export class R2Service {
@@ -45,7 +45,7 @@ export class R2Service {
       this.client = null;
     } else {
       this.client = new S3Client({
-        region: 'auto',
+        region: "auto",
         endpoint: `https://${m.accountId}.r2.cloudflarestorage.com`,
         credentials: {
           accessKeyId: m.accessKeyId,
@@ -71,7 +71,7 @@ export class R2Service {
         uploadUrl: url,
         publicUrl: url,
         expiresAt,
-        headers: { 'Content-Type': params.contentType },
+        headers: { "Content-Type": params.contentType },
       };
     }
 
@@ -91,7 +91,7 @@ export class R2Service {
       uploadUrl,
       publicUrl: this.publicUrlFor(params.key),
       expiresAt,
-      headers: { 'Content-Type': params.contentType },
+      headers: { "Content-Type": params.contentType },
     };
   }
 
@@ -127,8 +127,8 @@ export class R2Service {
       // Mirror MediaDevStubController's filename rule.
       const filePath = join(
         tmpdir(),
-        'ecc-dev-uploads',
-        key.replace(/[^a-zA-Z0-9._-]+/g, '_'),
+        "ecc-dev-uploads",
+        key.replace(/[^a-zA-Z0-9._-]+/g, "_"),
       );
       await unlink(filePath).catch(() => {
         /* file may not exist; ignore */
@@ -141,7 +141,7 @@ export class R2Service {
   }
 
   publicUrlFor(key: string): string {
-    const base = this.config.media.publicBaseUrl.replace(/\/+$/, '');
+    const base = this.config.media.publicBaseUrl.replace(/\/+$/, "");
     // Encode each path segment so keys with slashes (e.g. talents/<id>/<ulid>.jpg)
     // map to a single safe URL segment for the dev stub controller.
     if (this.devStub) {

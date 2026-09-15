@@ -1,18 +1,20 @@
-import type { ProducerProfile } from '@prisma/client';
+import type { ProducerProfile } from "@prisma/client";
 
-import { TRUST_PAID_ATTESTATION_MIN_SAMPLE } from '@shared';
+import { TRUST_PAID_ATTESTATION_MIN_SAMPLE } from "@shared";
 
-import { paidOnTimePctOf, toProducerPublicView } from './producer.mapper';
+import { paidOnTimePctOf, toProducerPublicView } from "./producer.mapper";
 
-function makeProfile(overrides: Partial<ProducerProfile> = {}): ProducerProfile {
-  const now = new Date('2026-01-01T00:00:00Z');
+function makeProfile(
+  overrides: Partial<ProducerProfile> = {},
+): ProducerProfile {
+  const now = new Date("2026-01-01T00:00:00Z");
   return {
-    id: 'p1',
-    userId: 'u1',
-    companyName: 'Phoenix Pictures',
-    companyType: 'studio',
-    city: 'Cairo',
-    governorate: 'Cairo',
+    id: "p1",
+    userId: "u1",
+    companyName: "Phoenix Pictures",
+    companyType: "studio",
+    city: "Cairo",
+    governorate: "Cairo",
     website: null,
     logoUrl: null,
     foundedYear: null,
@@ -30,14 +32,16 @@ function makeProfile(overrides: Partial<ProducerProfile> = {}): ProducerProfile 
   };
 }
 
-describe('paidOnTimePctOf', () => {
-  it('returns null — not 0 — when nobody has attested', () => {
+describe("paidOnTimePctOf", () => {
+  it("returns null — not 0 — when nobody has attested", () => {
     // "0%" would read as "this producer never pays", which is a fabricated
     // accusation against someone who has simply never been asked.
-    expect(paidOnTimePctOf({ paidOnTimeCount: 0, paidAttestationCount: 0 })).toBeNull();
+    expect(
+      paidOnTimePctOf({ paidOnTimeCount: 0, paidAttestationCount: 0 }),
+    ).toBeNull();
   });
 
-  it('returns null below the minimum sample even when every answer was yes', () => {
+  it("returns null below the minimum sample even when every answer was yes", () => {
     // Below the threshold a single talent's answer is visible as a 100%/0%
     // swing, so the producer could work out who said it.
     const belowSample = TRUST_PAID_ATTESTATION_MIN_SAMPLE - 1;
@@ -49,7 +53,7 @@ describe('paidOnTimePctOf', () => {
     ).toBeNull();
   });
 
-  it('returns a percentage once the sample is large enough', () => {
+  it("returns a percentage once the sample is large enough", () => {
     expect(
       paidOnTimePctOf({
         paidOnTimeCount: TRUST_PAID_ATTESTATION_MIN_SAMPLE,
@@ -58,11 +62,13 @@ describe('paidOnTimePctOf', () => {
     ).toBe(100);
   });
 
-  it('rounds to a whole percentage', () => {
-    expect(paidOnTimePctOf({ paidOnTimeCount: 2, paidAttestationCount: 3 })).toBe(67);
+  it("rounds to a whole percentage", () => {
+    expect(
+      paidOnTimePctOf({ paidOnTimeCount: 2, paidAttestationCount: 3 }),
+    ).toBe(67);
   });
 
-  it('reports 0 honestly when the sample is large enough and every answer was no', () => {
+  it("reports 0 honestly when the sample is large enough and every answer was no", () => {
     // This 0 is a real measurement, unlike the null cases above.
     expect(
       paidOnTimePctOf({
@@ -73,8 +79,8 @@ describe('paidOnTimePctOf', () => {
   });
 });
 
-describe('toProducerPublicView trust surfaces', () => {
-  it('defaults trust facts to empty when the caller did not look them up', () => {
+describe("toProducerPublicView trust surfaces", () => {
+  it("defaults trust facts to empty when the caller did not look them up", () => {
     const view = toProducerPublicView(makeProfile());
 
     expect(view.referenceNumber).toBeNull();
@@ -82,19 +88,19 @@ describe('toProducerPublicView trust surfaces', () => {
     expect(view.projectsCount).toBe(0);
   });
 
-  it('renders the checked licence number and date when supplied', () => {
+  it("renders the checked licence number and date when supplied", () => {
     const view = toProducerPublicView(makeProfile(), {
-      referenceNumber: '4471',
-      verifiedAt: new Date('2026-06-12T00:00:00Z'),
+      referenceNumber: "4471",
+      verifiedAt: new Date("2026-06-12T00:00:00Z"),
       projectsCount: 7,
     });
 
-    expect(view.referenceNumber).toBe('4471');
-    expect(view.verifiedAt).toBe('2026-06-12T00:00:00.000Z');
+    expect(view.referenceNumber).toBe("4471");
+    expect(view.verifiedAt).toBe("2026-06-12T00:00:00.000Z");
     expect(view.projectsCount).toBe(7);
   });
 
-  it('gates paidOnTimePct through the sample-size rule', () => {
+  it("gates paidOnTimePct through the sample-size rule", () => {
     const view = toProducerPublicView(
       makeProfile({ paidOnTimeCount: 1, paidAttestationCount: 1 }),
     );

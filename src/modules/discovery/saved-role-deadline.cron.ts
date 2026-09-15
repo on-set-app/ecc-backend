@@ -1,7 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { Cron } from '@nestjs/schedule';
+import { Injectable, Logger } from "@nestjs/common";
+import { Cron } from "@nestjs/schedule";
 
-import { DiscoveryService } from './discovery.service';
+import { DiscoveryService } from "./discovery.service";
 
 /**
  * Hourly at :50, offset from the apply-deadline sweep at :35.
@@ -13,7 +13,7 @@ import { DiscoveryService } from './discovery.service';
  * `closedAt: null` predicate rather than being reminded about seconds after
  * it died.
  */
-export const SAVED_ROLE_DEADLINE_CRON = '50 * * * *';
+export const SAVED_ROLE_DEADLINE_CRON = "50 * * * *";
 
 /** Bounded like every other sweep — see ProjectDeadlineCron. */
 export const SAVED_ROLE_REMINDER_BATCH_LIMIT = 500;
@@ -38,7 +38,7 @@ export class SavedRoleDeadlineCron {
 
   constructor(private readonly discovery: DiscoveryService) {}
 
-  @Cron(SAVED_ROLE_DEADLINE_CRON, { name: 'saved-role-deadline' })
+  @Cron(SAVED_ROLE_DEADLINE_CRON, { name: "saved-role-deadline" })
   async runHourlySweep(): Promise<void> {
     try {
       const reminded = await this.discovery.sweepSavedRoleDeadlines(
@@ -46,17 +46,19 @@ export class SavedRoleDeadlineCron {
         SAVED_ROLE_REMINDER_BATCH_LIMIT,
       );
       if (reminded > 0) {
-        this.log.log(`Reminded ${reminded} talent(s) about a closing saved call`);
+        this.log.log(
+          `Reminded ${reminded} talent(s) about a closing saved call`,
+        );
       }
       if (reminded === SAVED_ROLE_REMINDER_BATCH_LIMIT) {
         // Say what was dropped. A silent cap reads as "everyone was told".
         this.log.warn(
           `Saved-call reminder hit its batch limit (${SAVED_ROLE_REMINDER_BATCH_LIMIT}) — ` +
-            'more saves are due and will be reminded on the next tick',
+            "more saves are due and will be reminded on the next tick",
         );
       }
     } catch (err) {
-      this.log.error('Saved-call deadline sweep failed', err as Error);
+      this.log.error("Saved-call deadline sweep failed", err as Error);
     }
   }
 }

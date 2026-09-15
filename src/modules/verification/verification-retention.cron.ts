@@ -1,10 +1,10 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { Cron } from '@nestjs/schedule';
+import { Injectable, Logger } from "@nestjs/common";
+import { Cron } from "@nestjs/schedule";
 
-import { VerificationService } from './verification.service';
+import { VerificationService } from "./verification.service";
 
 /** Hourly, offset off the hour so it never collides with the daily sweeps. */
-export const VERIFICATION_RETENTION_CRON = '20 * * * *';
+export const VERIFICATION_RETENTION_CRON = "20 * * * *";
 
 // =============================================================================
 // VerificationRetentionCron — destroys identity documents once a human has
@@ -30,17 +30,19 @@ export class VerificationRetentionCron {
 
   constructor(private readonly verifications: VerificationService) {}
 
-  @Cron(VERIFICATION_RETENTION_CRON, { name: 'verification-retention' })
+  @Cron(VERIFICATION_RETENTION_CRON, { name: "verification-retention" })
   async runSweep(): Promise<void> {
     try {
       const swept = await this.verifications.sweepDecidedDocuments();
       if (swept > 0) {
-        this.log.log(`Destroyed the stored document of ${swept} verification(s)`);
+        this.log.log(
+          `Destroyed the stored document of ${swept} verification(s)`,
+        );
       }
     } catch (err) {
       // Missing an hour beats crashing the process — the next run picks up
       // exactly the same rows, since nothing is stamped until it succeeds.
-      this.log.error('Verification retention sweep failed', err as Error);
+      this.log.error("Verification retention sweep failed", err as Error);
     }
   }
 }

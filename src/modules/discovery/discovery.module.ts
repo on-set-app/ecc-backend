@@ -1,14 +1,14 @@
-import { Module } from '@nestjs/common';
+import { Module } from "@nestjs/common";
 
-import { PrismaModule } from '../../infra/prisma/prisma.module';
-import { AvailabilityModule } from '../availability/availability.module';
-import { TalentModule } from '../talent/talent.module';
+import { PrismaModule } from "../../infra/prisma/prisma.module";
+import { AvailabilityModule } from "../availability/availability.module";
+import { TalentModule } from "../talent/talent.module";
 
-import { DiscoveryController } from './discovery.controller';
-import { DiscoveryRepository } from './discovery.repository';
-import { DiscoveryService } from './discovery.service';
-import { RoleMatchListener } from './role-match.listener';
-import { SavedRoleDeadlineCron } from './saved-role-deadline.cron';
+import { DiscoveryController } from "./discovery.controller";
+import { DiscoveryRepository } from "./discovery.repository";
+import { DiscoveryService } from "./discovery.service";
+import { RoleMatchListener } from "./role-match.listener";
+import { SavedRoleDeadlineCron } from "./saved-role-deadline.cron";
 
 // =============================================================================
 // DiscoveryModule — talent-side role browse (Sprint 5).

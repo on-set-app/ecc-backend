@@ -1,14 +1,14 @@
-import { Module } from '@nestjs/common';
+import { Module } from "@nestjs/common";
 
-import { PrismaModule } from '../../infra/prisma/prisma.module';
-import { BookingModule } from '../booking/booking.module';
-import { ProducerModule } from '../producer/producer.module';
-import { TalentModule } from '../talent/talent.module';
+import { PrismaModule } from "../../infra/prisma/prisma.module";
+import { BookingModule } from "../booking/booking.module";
+import { ProducerModule } from "../producer/producer.module";
+import { TalentModule } from "../talent/talent.module";
 
-import { MessagingController } from './messaging.controller';
-import { MessagingListener } from './messaging.listener';
-import { MessagingRepository } from './messaging.repository';
-import { MessagingService } from './messaging.service';
+import { MessagingController } from "./messaging.controller";
+import { MessagingListener } from "./messaging.listener";
+import { MessagingRepository } from "./messaging.repository";
+import { MessagingService } from "./messaging.service";
 
 // =============================================================================
 // MessagingModule — Sprint 6 wiring.

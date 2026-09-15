@@ -8,7 +8,7 @@
 // producer's dashboard says they are booked.
 // =============================================================================
 
-import { BookingStatuses, type BookingStatus } from '../enums';
+import { BookingStatuses, type BookingStatus } from "../enums";
 
 /**
  * A booking that still binds both sides.

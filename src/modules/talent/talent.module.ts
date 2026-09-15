@@ -1,12 +1,12 @@
-import { Module } from '@nestjs/common';
+import { Module } from "@nestjs/common";
 
-import { PrismaModule } from '../../infra/prisma/prisma.module';
-import { ProducerModule } from '../producer/producer.module';
+import { PrismaModule } from "../../infra/prisma/prisma.module";
+import { ProducerModule } from "../producer/producer.module";
 
-import { TalentSearchController } from './talent-search.controller';
-import { TalentController } from './talent.controller';
-import { TalentRepository } from './talent.repository';
-import { TalentService } from './talent.service';
+import { TalentSearchController } from "./talent-search.controller";
+import { TalentController } from "./talent.controller";
+import { TalentRepository } from "./talent.repository";
+import { TalentService } from "./talent.service";
 
 // ProducerModule is imported so TalentService can resolve ProducerRepository
 // for the canSearchTalent gate on talent search (Sprint 3). The same import

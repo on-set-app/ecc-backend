@@ -1,25 +1,25 @@
-import { Injectable } from '@nestjs/common';
-import { EventEmitter2 } from '@nestjs/event-emitter';
+import { Injectable } from "@nestjs/common";
+import { EventEmitter2 } from "@nestjs/event-emitter";
 
 import type {
   BookingRatingsView,
   CreateRatingInput,
   RatingCreatedPayload,
   RatingView,
-} from '@shared';
-import { Events, RatingDirections } from '@shared';
+} from "@shared";
+import { Events, RatingDirections } from "@shared";
 
-import { NotFoundError } from '../../common/errors/app-error';
+import { NotFoundError } from "../../common/errors/app-error";
 import {
   ReviewAlreadyExistsError,
   ReviewNotEligibleError,
-} from '../../common/errors/domain-errors';
-import { sanitizeMessageBody } from '../messaging/anti-leakage';
+} from "../../common/errors/domain-errors";
+import { sanitizeMessageBody } from "../messaging/anti-leakage";
 
-import { toRatingView } from './rating.mapper';
-import { RatingRepository, type BookingForRating } from './rating.repository';
+import { toRatingView } from "./rating.mapper";
+import { RatingRepository, type BookingForRating } from "./rating.repository";
 
-import type { RatingDirection } from '@prisma/client';
+import type { RatingDirection } from "@prisma/client";
 
 // =============================================================================
 // RatingService — Sprint 10 marketplace trust.
@@ -35,7 +35,7 @@ import type { RatingDirection } from '@prisma/client';
 //     until the caller has submitted their own.
 // =============================================================================
 
-type ParticipantSide = 'TALENT' | 'PRODUCER';
+type ParticipantSide = "TALENT" | "PRODUCER";
 
 @Injectable()
 export class RatingService {
@@ -51,9 +51,9 @@ export class RatingService {
   ): Promise<RatingView> {
     const { booking, side } = await this.expectParticipant(userId, bookingId);
 
-    if (booking.status !== 'COMPLETED') {
+    if (booking.status !== "COMPLETED") {
       throw new ReviewNotEligibleError(
-        'Ratings can only be submitted after the booking is completed.',
+        "Ratings can only be submitted after the booking is completed.",
       );
     }
 
@@ -61,7 +61,7 @@ export class RatingService {
     const existing = await this.repo.findByBooking(bookingId);
     if (existing.some((r) => r.direction === direction)) {
       throw new ReviewAlreadyExistsError(
-        'You have already rated this booking.',
+        "You have already rated this booking.",
       );
     }
 
@@ -85,9 +85,9 @@ export class RatingService {
       bookingId,
       applicationId: booking.applicationId,
       recipientUserId:
-        side === 'TALENT' ? booking.producer.userId : booking.talent.userId,
+        side === "TALENT" ? booking.producer.userId : booking.talent.userId,
       raterDisplayName:
-        side === 'TALENT'
+        side === "TALENT"
           ? booking.talent.displayName
           : booking.producer.companyName,
       roleTitle: booking.role.title,
@@ -124,19 +124,19 @@ export class RatingService {
     bookingId: string,
   ): Promise<{ booking: BookingForRating; side: ParticipantSide }> {
     const booking = await this.repo.findBooking(bookingId);
-    if (!booking) throw new NotFoundError('Booking not found');
+    if (!booking) throw new NotFoundError("Booking not found");
     if (booking.talent.userId === userId) {
-      return { booking, side: 'TALENT' };
+      return { booking, side: "TALENT" };
     }
     if (booking.producer.userId === userId) {
-      return { booking, side: 'PRODUCER' };
+      return { booking, side: "PRODUCER" };
     }
-    throw new NotFoundError('Booking not found');
+    throw new NotFoundError("Booking not found");
   }
 }
 
 function directionOf(side: ParticipantSide): RatingDirection {
-  return side === 'TALENT'
+  return side === "TALENT"
     ? RatingDirections.TalentRatesProducer
     : RatingDirections.ProducerRatesTalent;
 }

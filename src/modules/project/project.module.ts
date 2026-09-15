@@ -1,17 +1,17 @@
-import { Module } from '@nestjs/common';
+import { Module } from "@nestjs/common";
 
-import { R2Module } from '../../infra/media/r2.module';
-import { PrismaModule } from '../../infra/prisma/prisma.module';
-import { ProducerModule } from '../producer/producer.module';
+import { R2Module } from "../../infra/media/r2.module";
+import { PrismaModule } from "../../infra/prisma/prisma.module";
+import { ProducerModule } from "../producer/producer.module";
 
-import { ProjectAdminController } from './project-admin.controller';
-import { ProjectDeadlineCron } from './project-deadline.cron';
-import { ProjectReviewService } from './project-review.service';
-import { ProjectController } from './project.controller';
-import { ProjectRepository } from './project.repository';
-import { ProjectService } from './project.service';
-import { RoleController } from './role.controller';
-import { RoleRepository } from './role.repository';
+import { ProjectAdminController } from "./project-admin.controller";
+import { ProjectDeadlineCron } from "./project-deadline.cron";
+import { ProjectReviewService } from "./project-review.service";
+import { ProjectController } from "./project.controller";
+import { ProjectRepository } from "./project.repository";
+import { ProjectService } from "./project.service";
+import { RoleController } from "./role.controller";
+import { RoleRepository } from "./role.repository";
 
 // ProducerModule is imported so we can resolve ProducerRepository in
 // ProjectService (the cross-module ownership check). Sprint 3 will

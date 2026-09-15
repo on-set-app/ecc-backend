@@ -1,25 +1,25 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable } from "@nestjs/common";
 import type {
   ApplicationStatus,
   MessageKind,
   Prisma,
   Thread,
-} from '@prisma/client';
+} from "@prisma/client";
 
-import { ConversationStatuses, type ConversationStatus } from '@shared';
+import { ConversationStatuses, type ConversationStatus } from "@shared";
 
-import { PrismaService } from '../../infra/prisma/prisma.service';
+import { PrismaService } from "../../infra/prisma/prisma.service";
 
 import type {
   MessageWithFromUser,
   ThreadWithApplicationStatus,
   ThreadWithEmbeds,
-} from './messaging.mapper';
+} from "./messaging.mapper";
 
 export interface ListThreadsForUserFilter {
-  readonly side: 'TALENT' | 'PRODUCER';
+  readonly side: "TALENT" | "PRODUCER";
   readonly profileId: string;
-  readonly state?: 'open' | 'all';
+  readonly state?: "open" | "all";
   // ON-SET Phase 2: optional conversation-status filter (inbox
   // segments). Rides the composite
   // (talentId|producerId, conversationStatus, lastMessageAt) indexes so
@@ -90,8 +90,10 @@ export class MessagingRepository {
    */
   findById(
     id: string,
-    viewer: 'TALENT' | 'PRODUCER',
-  ): Promise<(ThreadWithApplicationStatus & { _count: { messages: number } }) | null> {
+    viewer: "TALENT" | "PRODUCER",
+  ): Promise<
+    (ThreadWithApplicationStatus & { _count: { messages: number } }) | null
+  > {
     return this.prisma.thread.findUnique({
       where: { id },
       include: this.threadDetailInclude(viewer),
@@ -123,7 +125,7 @@ export class MessagingRepository {
     filter: ListThreadsForUserFilter,
   ): Promise<(ThreadWithEmbeds & { _count: { messages: number } })[]> {
     const where: Prisma.ThreadWhereInput =
-      filter.side === 'TALENT'
+      filter.side === "TALENT"
         ? { talentId: filter.profileId }
         : { producerId: filter.profileId };
     // ARCHIVED threads are, by invariant, always closed — applying the
@@ -132,7 +134,7 @@ export class MessagingRepository {
     // open/closed distinction, so the closedAt narrowing only applies to
     // the non-archived statuses.
     if (
-      filter.state !== 'all' &&
+      filter.state !== "all" &&
       filter.status !== ConversationStatuses.Archived
     ) {
       where.closedAt = null;
@@ -144,10 +146,8 @@ export class MessagingRepository {
     return this.prisma.thread.findMany({
       where,
       take: filter.limit + 1,
-      ...(filter.cursorId
-        ? { cursor: { id: filter.cursorId }, skip: 1 }
-        : {}),
-      orderBy: [{ lastMessageAt: 'desc' }, { id: 'desc' }],
+      ...(filter.cursorId ? { cursor: { id: filter.cursorId }, skip: 1 } : {}),
+      orderBy: [{ lastMessageAt: "desc" }, { id: "desc" }],
       include: this.threadInclude(filter.side),
     }) as Promise<(ThreadWithEmbeds & { _count: { messages: number } })[]>;
   }
@@ -163,11 +163,11 @@ export class MessagingRepository {
    * promote to a materialized counter on the User row.
    */
   async countUnreadForUser(
-    side: 'TALENT' | 'PRODUCER',
+    side: "TALENT" | "PRODUCER",
     profileId: string,
   ): Promise<number> {
     const where: Prisma.ThreadWhereInput =
-      side === 'TALENT'
+      side === "TALENT"
         ? { talentId: profileId, closedAt: null }
         : { producerId: profileId, closedAt: null };
     const threads = await this.prisma.thread.findMany({
@@ -195,13 +195,13 @@ export class MessagingRepository {
     let total = 0;
     for (const t of threads) {
       const readAt =
-        side === 'TALENT' ? t.talentLastReadAt : t.producerLastReadAt;
+        side === "TALENT" ? t.talentLastReadAt : t.producerLastReadAt;
       const count = await this.prisma.message.count({
         where: {
           threadId: t.id,
           ...(readAt ? { createdAt: { gt: readAt } } : {}),
           // Don't count messages the user authored themselves.
-          NOT: { kind: 'USER', from: { role: side } },
+          NOT: { kind: "USER", from: { role: side } },
         },
       });
       total += count;
@@ -218,10 +218,8 @@ export class MessagingRepository {
     return this.prisma.message.findMany({
       where: { threadId: filter.threadId },
       take: filter.limit + 1,
-      ...(filter.cursorId
-        ? { cursor: { id: filter.cursorId }, skip: 1 }
-        : {}),
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      ...(filter.cursorId ? { cursor: { id: filter.cursorId }, skip: 1 } : {}),
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       include: this.messageFromInclude,
     });
   }
@@ -268,7 +266,7 @@ export class MessagingRepository {
           thread: { connect: { id: data.threadId } },
           from: { connect: { id: data.fromId } },
           to: { connect: { id: data.toId } },
-          kind: 'USER',
+          kind: "USER",
           body: data.body,
           flagged: data.flagged,
         },
@@ -296,7 +294,7 @@ export class MessagingRepository {
         data: {
           thread: { connect: { id: data.threadId } },
           to: { connect: { id: data.toId } },
-          kind: 'SYSTEM',
+          kind: "SYSTEM",
           body: data.body,
           systemEventType: data.systemEventType,
           booking: data.bookingId
@@ -314,14 +312,11 @@ export class MessagingRepository {
   }
 
   /** Mark caller's side as read up to NOW. */
-  markRead(
-    threadId: string,
-    side: 'TALENT' | 'PRODUCER',
-  ): Promise<Thread> {
+  markRead(threadId: string, side: "TALENT" | "PRODUCER"): Promise<Thread> {
     return this.prisma.thread.update({
       where: { id: threadId },
       data:
-        side === 'TALENT'
+        side === "TALENT"
           ? { talentLastReadAt: new Date() }
           : { producerLastReadAt: new Date() },
     });
@@ -384,7 +379,7 @@ export class MessagingRepository {
   // the single-thread read. Kept separate from the `application` select so
   // the two callers can differ ONLY in whether they hydrate the
   // application's lifecycle status — see threadInclude / threadDetailInclude.
-  private threadIncludeBase(viewer: 'TALENT' | 'PRODUCER') {
+  private threadIncludeBase(viewer: "TALENT" | "PRODUCER") {
     return {
       talent: {
         include: {
@@ -395,7 +390,7 @@ export class MessagingRepository {
             where: {
               deletedAt: null,
               isPrimary: true,
-              kind: 'IMAGE' as const,
+              kind: "IMAGE" as const,
             },
             take: 1,
             select: {
@@ -411,7 +406,7 @@ export class MessagingRepository {
       producer: { include: { user: { select: { id: true } } } },
       // Most-recent message — drives the inbox row preview
       messages: {
-        orderBy: { createdAt: 'desc' as const },
+        orderBy: { createdAt: "desc" as const },
         take: 1,
         select: {
           id: true,
@@ -427,7 +422,7 @@ export class MessagingRepository {
         select: {
           messages: {
             where: {
-              NOT: { kind: 'USER' as const, from: { role: viewer } },
+              NOT: { kind: "USER" as const, from: { role: viewer } },
             },
           },
         },
@@ -442,7 +437,7 @@ export class MessagingRepository {
   // The full `project: true` include below deliberately carries
   // shootStart/shootEnd/city — ThreadContextPreview surfaces them for
   // the thread-screen context strip, at zero extra query cost.
-  private threadInclude(viewer: 'TALENT' | 'PRODUCER') {
+  private threadInclude(viewer: "TALENT" | "PRODUCER") {
     return {
       application: {
         select: {
@@ -457,7 +452,7 @@ export class MessagingRepository {
   // Single-thread read include — adds the application's lifecycle status,
   // which ThreadDetailView surfaces so the thread screen can gate the
   // "Send booking offer" affordance without a second round-trip.
-  private threadDetailInclude(viewer: 'TALENT' | 'PRODUCER') {
+  private threadDetailInclude(viewer: "TALENT" | "PRODUCER") {
     return {
       application: {
         select: {
@@ -485,13 +480,13 @@ export class MessagingRepository {
    * caller does the per-row readAt comparison.
    */
   private unreadMessageCondition(
-    _side: 'TALENT' | 'PRODUCER',
+    _side: "TALENT" | "PRODUCER",
     _ctx: { talentLastReadAt: undefined; producerLastReadAt: undefined },
   ): Prisma.MessageWhereInput {
     return {};
   }
 
   /** Used by tests + service to assert `kind` is one of MessageKind. */
-  static readonly KIND_USER: MessageKind = 'USER';
-  static readonly KIND_SYSTEM: MessageKind = 'SYSTEM';
+  static readonly KIND_USER: MessageKind = "USER";
+  static readonly KIND_SYSTEM: MessageKind = "SYSTEM";
 }

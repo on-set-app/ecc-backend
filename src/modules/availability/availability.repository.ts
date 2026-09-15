@@ -1,6 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable } from "@nestjs/common";
 
-import { PrismaService } from '../../infra/prisma/prisma.service';
+import { PrismaService } from "../../infra/prisma/prisma.service";
 
 // =============================================================================
 // Availability persistence — ON-SET Phase 8.
@@ -65,7 +65,7 @@ export class AvailabilityRepository {
         date: { gte: dayToDbDate(from), lte: dayToDbDate(to) },
       },
       select: { date: true },
-      orderBy: { date: 'asc' },
+      orderBy: { date: "asc" },
     });
     return rows.map((r) => dbDateToDay(r.date));
   }
@@ -75,7 +75,7 @@ export class AvailabilityRepository {
     const rows = await this.prisma.talentUnavailableDay.findMany({
       where: { talentId, date: { gte: dayToDbDate(from) } },
       select: { date: true },
-      orderBy: { date: 'asc' },
+      orderBy: { date: "asc" },
     });
     return rows.map((r) => dbDateToDay(r.date));
   }
@@ -118,7 +118,7 @@ export class AvailabilityRepository {
    */
   async listAcceptedCommitments(talentId: string): Promise<CommitmentRow[]> {
     const rows = await this.prisma.booking.findMany({
-      where: { talentId, status: 'ACCEPTED' },
+      where: { talentId, status: "ACCEPTED" },
       select: {
         id: true,
         role: {

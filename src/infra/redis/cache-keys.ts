@@ -16,6 +16,6 @@ export const UNREAD_CACHE_TTL_SECONDS = 30;
 
 export const cacheKeys = {
   notificationUnread: (userId: string): string => `unread:notif:${userId}`,
-  threadUnread: (side: 'TALENT' | 'PRODUCER', profileId: string): string =>
+  threadUnread: (side: "TALENT" | "PRODUCER", profileId: string): string =>
     `unread:threads:${side}:${profileId}`,
 } as const;

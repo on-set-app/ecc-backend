@@ -4,8 +4,8 @@
  * into simple reference tables if/when we materialize them. Today the
  * taxonomy lives in @shared and this script only validates the dataset.
  */
-import { EgyptGovernorates, MajorCities, TalentSkillVocabulary } from '@shared';
-import type { PrismaClient } from '@prisma/client';
+import { EgyptGovernorates, MajorCities, TalentSkillVocabulary } from "@shared";
+import type { PrismaClient } from "@prisma/client";
 
 export async function seedTaxonomy(_prisma: PrismaClient): Promise<void> {
   void EgyptGovernorates;

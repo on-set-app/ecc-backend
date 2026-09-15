@@ -1,25 +1,35 @@
-import { Body, Controller, Delete, HttpCode, Patch, Post } from '@nestjs/common';
-import { z } from 'zod';
+import {
+  Body,
+  Controller,
+  Delete,
+  HttpCode,
+  Patch,
+  Post,
+} from "@nestjs/common";
+import { z } from "zod";
 
-import { RecordConsentInput } from '@shared';
+import { RecordConsentInput } from "@shared";
 
-import { CurrentUser, type AuthUser } from '../../common/decorators/current-user.decorator';
-import { RoleScope } from '../../common/decorators/role-scope.decorator';
-import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
+import {
+  CurrentUser,
+  type AuthUser,
+} from "../../common/decorators/current-user.decorator";
+import { RoleScope } from "../../common/decorators/role-scope.decorator";
+import { ZodValidationPipe } from "../../common/pipes/zod-validation.pipe";
 
-import { UsersService, type ConsentDocAcceptance } from './users.service';
+import { UsersService, type ConsentDocAcceptance } from "./users.service";
 
 // Sprint 6 polish: Mobile syncs the active i18n language so notifications
 // + system messages render in the user's actual app language. Default
 // User.locale was 'ar' — but a user who runs the app in English saw
 // system messages in Arabic. Mobile calls this on session hydrate.
 const SetLocaleInput = z.object({
-  locale: z.enum(['en', 'ar']),
+  locale: z.enum(["en", "ar"]),
 });
 type SetLocaleInput = z.infer<typeof SetLocaleInput>;
 
-@RoleScope('AUTH')
-@Controller({ path: 'me', version: '1' })
+@RoleScope("AUTH")
+@Controller({ path: "me", version: "1" })
 export class UsersController {
   constructor(private readonly users: UsersService) {}
 
@@ -32,7 +42,7 @@ export class UsersController {
   // Re-consent / legal-screen accept path (ON-SET Phase 3). The signup
   // funnel itself writes consent atomically inside POST /auth/otp/verify;
   // this endpoint covers version-bump re-acceptance for signed-in users.
-  @Post('consents')
+  @Post("consents")
   @HttpCode(204)
   async recordConsent(
     @CurrentUser() user: AuthUser,
@@ -40,20 +50,20 @@ export class UsersController {
   ): Promise<void> {
     const docs: ConsentDocAcceptance[] = [];
     if (body.termsVersion !== undefined) {
-      docs.push({ doc: 'TERMS', version: body.termsVersion });
+      docs.push({ doc: "TERMS", version: body.termsVersion });
     }
     if (body.privacyVersion !== undefined) {
-      docs.push({ doc: 'PRIVACY', version: body.privacyVersion });
+      docs.push({ doc: "PRIVACY", version: body.privacyVersion });
     }
     await this.users.recordConsent(user.userId, docs, body.locale);
   }
 
-  @Patch('locale')
+  @Patch("locale")
   @HttpCode(200)
   async setLocale(
     @CurrentUser() user: AuthUser,
     @Body(new ZodValidationPipe(SetLocaleInput)) body: SetLocaleInput,
-  ): Promise<{ locale: 'en' | 'ar' }> {
+  ): Promise<{ locale: "en" | "ar" }> {
     await this.users.setLocale(user.userId, body.locale);
     return { locale: body.locale };
   }

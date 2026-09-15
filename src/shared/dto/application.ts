@@ -1,6 +1,6 @@
-import { z } from 'zod';
+import { z } from "zod";
 
-import { ApplicationStatusValues } from '../enums';
+import { ApplicationStatusValues } from "../enums";
 
 // =============================================================================
 // Application — Sprint 4 marketplace loop.
@@ -26,11 +26,11 @@ export type CreateApplicationInput = z.infer<typeof CreateApplicationInput>;
 // Producer-side query for `GET /v1/projects/:id/applications`. Folder is a
 // stable mnemonic that maps to one or more underlying ApplicationStatus
 // values; see ApplicationService.listForProducer for the mapping.
-export const ApplicantSortValues = ['TRUST', 'NEWEST'] as const;
+export const ApplicantSortValues = ["TRUST", "NEWEST"] as const;
 export type ApplicantSort = (typeof ApplicantSortValues)[number];
 
 export const ListProjectApplicationsQuery = z.object({
-  folder: z.enum(['to_review', 'shortlist', 'booked', 'no']).optional(),
+  folder: z.enum(["to_review", "shortlist", "booked", "no"]).optional(),
   // ON-SET Phase 9 — narrow to one role. The dashboard's per-role rows
   // ("3 new · 2 with tapes") land here, and a row that opened the whole
   // project's applicants would make its own numbers unfindable.
@@ -44,7 +44,7 @@ export const ListProjectApplicationsQuery = z.object({
   //
   // Defaulting to TRUST is the product decision: the fair order is what a
   // producer sees unless they deliberately choose otherwise.
-  sort: z.enum(ApplicantSortValues).default('TRUST'),
+  sort: z.enum(ApplicantSortValues).default("TRUST"),
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });

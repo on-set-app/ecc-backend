@@ -1,8 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable } from "@nestjs/common";
 
-import { HUB_INVITATION_LIMIT } from '@shared';
+import { HUB_INVITATION_LIMIT } from "@shared";
 
-import { PrismaService } from '../../infra/prisma/prisma.service';
+import { PrismaService } from "../../infra/prisma/prisma.service";
 
 // =============================================================================
 // Hub persistence — ON-SET Phase 8.
@@ -76,10 +76,10 @@ export class HubRepository {
     return this.prisma.booking.findFirst({
       where: {
         talentId,
-        status: 'ACCEPTED',
+        status: "ACCEPTED",
         role: { project: { deletedAt: null, shootStart: { gte: now } } },
       },
-      orderBy: { role: { project: { shootStart: 'asc' } } },
+      orderBy: { role: { project: { shootStart: "asc" } } },
       select: {
         id: true,
         role: {
@@ -122,12 +122,12 @@ export class HubRepository {
           closedAt: null,
           project: {
             deletedAt: null,
-            status: 'PUBLISHED',
+            status: "PUBLISHED",
             applyDeadline: { gt: now },
           },
         },
       },
-      orderBy: { role: { project: { applyDeadline: 'asc' } } },
+      orderBy: { role: { project: { applyDeadline: "asc" } } },
       select: {
         role: {
           select: {
@@ -151,10 +151,10 @@ export class HubRepository {
     return this.prisma.invitation.findMany({
       where: {
         talentId,
-        status: 'PENDING',
+        status: "PENDING",
         role: { closedAt: null, project: { deletedAt: null } },
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: { createdAt: "desc" },
       take: HUB_INVITATION_LIMIT,
       select: {
         id: true,
@@ -187,7 +187,7 @@ export class HubRepository {
    */
   countPendingApplications(talentId: string): Promise<number> {
     return this.prisma.application.count({
-      where: { talentId, status: { in: ['SUBMITTED', 'SHORTLISTED'] } },
+      where: { talentId, status: { in: ["SUBMITTED", "SHORTLISTED"] } },
     });
   }
 
@@ -201,14 +201,14 @@ export class HubRepository {
   /** Self-tapes the talent has been asked for and not yet answered. */
   countTapesRequested(talentId: string): Promise<number> {
     return this.prisma.tapeRequest.count({
-      where: { talentId, status: 'REQUESTED' },
+      where: { talentId, status: "REQUESTED" },
     });
   }
 
   /** Bookings completed since `since` — the caller supplies the month start. */
   countCompletedSince(talentId: string, since: Date): Promise<number> {
     return this.prisma.booking.count({
-      where: { talentId, status: 'COMPLETED', completedAt: { gte: since } },
+      where: { talentId, status: "COMPLETED", completedAt: { gte: since } },
     });
   }
 }

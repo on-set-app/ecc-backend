@@ -1,9 +1,14 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable } from "@nestjs/common";
 
-import type { CreditList, CreditListQuery, CreditView, ProductionView } from '@shared';
+import type {
+  CreditList,
+  CreditListQuery,
+  CreditView,
+  ProductionView,
+} from "@shared";
 
-import { toCreditView, toProductionView } from './credits.mapper';
-import { CreditsRepository } from './credits.repository';
+import { toCreditView, toProductionView } from "./credits.mapper";
+import { CreditsRepository } from "./credits.repository";
 
 // =============================================================================
 // CreditsService — Phase 1 of the Credits/Productions refactor.
@@ -67,7 +72,8 @@ export class CreditsService {
     });
     const hasMore = rows.length > query.limit;
     const items = hasMore ? rows.slice(0, query.limit) : rows;
-    const nextCursor = hasMore && items.length > 0 ? items[items.length - 1].id : null;
+    const nextCursor =
+      hasMore && items.length > 0 ? items[items.length - 1].id : null;
     return {
       items: items.map(toCreditView),
       nextCursor,

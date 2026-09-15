@@ -1,22 +1,22 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable } from "@nestjs/common";
 import type {
   Application,
   BookingStatus,
   PayStatus,
   Prisma,
-} from '@prisma/client';
+} from "@prisma/client";
 
-import { PrismaService } from '../../infra/prisma/prisma.service';
+import { PrismaService } from "../../infra/prisma/prisma.service";
 
-import type { BookingWithEmbeds } from './booking.mapper';
+import type { BookingWithEmbeds } from "./booking.mapper";
 
 // Statuses that count as "this booking is still in motion" for the unique-
 // active guard. ISSUED = waiting for talent, ACCEPTED = green-lit. Any of
 // these means the producer can't issue a new booking for the same (role,
 // talent) pair without first cancelling.
 export const ACTIVE_BOOKING_STATUSES: readonly BookingStatus[] = [
-  'ISSUED',
-  'ACCEPTED',
+  "ISSUED",
+  "ACCEPTED",
 ] as const;
 
 export interface ListForActorFilter {
@@ -31,7 +31,7 @@ export interface ListForActorFilter {
 // validate the source application without re-loading the full record.
 export interface ApplicationForBookingPreflight {
   readonly id: string;
-  readonly status: Application['status'];
+  readonly status: Application["status"];
   readonly roleId: string;
   readonly talentId: string;
   readonly role: {
@@ -41,7 +41,7 @@ export interface ApplicationForBookingPreflight {
     readonly payAmountEgp: number | null;
     readonly project: {
       readonly id: string;
-      readonly status: Application['status'] | string;
+      readonly status: Application["status"] | string;
       readonly producerId: string;
     };
   };
@@ -121,10 +121,12 @@ export class BookingRepository {
    * `fullInclude` shape as every other read so `toBookingView` works
    * unmodified.
    */
-  findLatestForApplication(applicationId: string): Promise<BookingWithEmbeds | null> {
+  findLatestForApplication(
+    applicationId: string,
+  ): Promise<BookingWithEmbeds | null> {
     return this.prisma.booking.findFirst({
       where: { applicationId },
-      orderBy: { issuedAt: 'desc' },
+      orderBy: { issuedAt: "desc" },
       include: this.fullInclude,
     });
   }
@@ -146,7 +148,7 @@ export class BookingRepository {
       },
       take: filter.limit + 1,
       ...(filter.cursorId ? { cursor: { id: filter.cursorId }, skip: 1 } : {}),
-      orderBy: [{ issuedAt: 'desc' }, { id: 'desc' }],
+      orderBy: [{ issuedAt: "desc" }, { id: "desc" }],
       include: this.fullInclude,
     });
   }
@@ -161,13 +163,11 @@ export class BookingRepository {
         ...(filter.statuses.length > 0
           ? { status: { in: [...filter.statuses] } }
           : {}),
-        ...(filter.projectId
-          ? { role: { projectId: filter.projectId } }
-          : {}),
+        ...(filter.projectId ? { role: { projectId: filter.projectId } } : {}),
       },
       take: filter.limit + 1,
       ...(filter.cursorId ? { cursor: { id: filter.cursorId }, skip: 1 } : {}),
-      orderBy: [{ issuedAt: 'desc' }, { id: 'desc' }],
+      orderBy: [{ issuedAt: "desc" }, { id: "desc" }],
       include: this.fullInclude,
     });
   }
@@ -207,12 +207,12 @@ export class BookingRepository {
     return this.prisma.$transaction(async (tx) => {
       const updated = await tx.booking.update({
         where: { id: bookingId },
-        data: { status: 'ACCEPTED', acceptedAt: new Date() },
+        data: { status: "ACCEPTED", acceptedAt: new Date() },
         include: this.fullInclude,
       });
       await tx.application.update({
         where: { id: applicationId },
-        data: { status: 'BOOKED' },
+        data: { status: "BOOKED" },
       });
       return updated;
     });
@@ -265,7 +265,7 @@ export class BookingRepository {
       const updated = await tx.booking.update({
         where: { id: bookingId },
         data: {
-          status: 'DECLINED',
+          status: "DECLINED",
           declinedAt: new Date(),
           declineReason,
         },
@@ -295,7 +295,7 @@ export class BookingRepository {
       const updated = await tx.booking.update({
         where: { id: bookingId },
         data: {
-          status: 'CANCELLED',
+          status: "CANCELLED",
           cancelledAt: new Date(),
           cancellationReason,
         },
@@ -305,7 +305,7 @@ export class BookingRepository {
         where: { id: applicationId },
         data: {
           cancelledBookingCount: { increment: 1 },
-          ...(revertApplicationToShortlisted ? { status: 'SHORTLISTED' } : {}),
+          ...(revertApplicationToShortlisted ? { status: "SHORTLISTED" } : {}),
         },
       });
       return updated;
@@ -324,7 +324,7 @@ export class BookingRepository {
     const cutoff = new Date(Date.now() - graceWindowDays * 24 * 60 * 60 * 1000);
     return this.prisma.booking.findMany({
       where: {
-        status: 'ACCEPTED',
+        status: "ACCEPTED",
         role: {
           project: {
             shootEnd: { not: null, lt: cutoff },
@@ -342,13 +342,11 @@ export class BookingRepository {
    * stays BOOKED (it is the source-of-truth for the talent's "I worked this"
    * paper trail; future ratings hang off it).
    */
-  async completeInTransaction(
-    bookingId: string,
-  ): Promise<BookingWithEmbeds> {
+  async completeInTransaction(bookingId: string): Promise<BookingWithEmbeds> {
     return this.prisma.$transaction(async (tx) => {
       return tx.booking.update({
         where: { id: bookingId },
-        data: { status: 'COMPLETED', completedAt: new Date() },
+        data: { status: "COMPLETED", completedAt: new Date() },
         include: this.fullInclude,
       });
     });

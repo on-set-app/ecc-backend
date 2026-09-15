@@ -1,7 +1,7 @@
-import { Injectable } from '@nestjs/common';
-import type { Invitation, Prisma } from '@prisma/client';
+import { Injectable } from "@nestjs/common";
+import type { Invitation, Prisma } from "@prisma/client";
 
-import { PrismaService } from '../../infra/prisma/prisma.service';
+import { PrismaService } from "../../infra/prisma/prisma.service";
 
 // =============================================================================
 // InvitationRepository — data access for invite-to-apply.
@@ -112,10 +112,10 @@ export class InvitationRepository {
     filter: ListForTalentFilter,
   ): Promise<InvitationWithEmbeds[]> {
     return this.prisma.invitation.findMany({
-      where: { talentId: filter.talentId, status: 'PENDING' },
+      where: { talentId: filter.talentId, status: "PENDING" },
       take: filter.limit + 1,
       ...(filter.cursorId ? { cursor: { id: filter.cursorId }, skip: 1 } : {}),
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       include: INVITATION_EMBEDS,
     });
   }
@@ -123,7 +123,7 @@ export class InvitationRepository {
   decline(id: string): Promise<Invitation> {
     return this.prisma.invitation.update({
       where: { id },
-      data: { status: 'DECLINED', respondedAt: new Date() },
+      data: { status: "DECLINED", respondedAt: new Date() },
     });
   }
 
@@ -134,8 +134,8 @@ export class InvitationRepository {
    */
   async markAcceptedByPair(roleId: string, talentId: string): Promise<void> {
     await this.prisma.invitation.updateMany({
-      where: { roleId, talentId, status: 'PENDING' },
-      data: { status: 'ACCEPTED', respondedAt: new Date() },
+      where: { roleId, talentId, status: "PENDING" },
+      data: { status: "ACCEPTED", respondedAt: new Date() },
     });
   }
 }

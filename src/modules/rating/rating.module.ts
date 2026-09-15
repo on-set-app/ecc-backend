@@ -1,8 +1,8 @@
-import { Module } from '@nestjs/common';
+import { Module } from "@nestjs/common";
 
-import { RatingController } from './rating.controller';
-import { RatingRepository } from './rating.repository';
-import { RatingService } from './rating.service';
+import { RatingController } from "./rating.controller";
+import { RatingRepository } from "./rating.repository";
+import { RatingService } from "./rating.service";
 
 @Module({
   controllers: [RatingController],

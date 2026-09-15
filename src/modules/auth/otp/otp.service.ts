@@ -1,15 +1,15 @@
-import { randomInt, createHmac, timingSafeEqual } from 'node:crypto';
+import { randomInt, createHmac, timingSafeEqual } from "node:crypto";
 
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger } from "@nestjs/common";
 
-import { AppConfigService } from '../../../config/config.service';
+import { AppConfigService } from "../../../config/config.service";
 import {
   OtpExpiredError,
   OtpInvalidError,
   OtpTooManyAttemptsError,
-} from '../../../common/errors/domain-errors';
-import { RedisService } from '../../../infra/redis/redis.service';
-import { SMS_PORT, type SmsPort } from '../ports/sms.port';
+} from "../../../common/errors/domain-errors";
+import { RedisService } from "../../../infra/redis/redis.service";
+import { SMS_PORT, type SmsPort } from "../ports/sms.port";
 
 const MAX_CODE_ATTEMPTS = 5;
 
@@ -37,10 +37,17 @@ export class OtpService {
 
     await this.redis
       .getClient()
-      .set(this.codeKey(phone), JSON.stringify(payload), 'EX', this.config.otp.ttlSeconds);
+      .set(
+        this.codeKey(phone),
+        JSON.stringify(payload),
+        "EX",
+        this.config.otp.ttlSeconds,
+      );
 
     if (devCode) {
-      this.logger.warn(`DEV OTP bypass active — fixed code ${devCode} accepted for ${phone}`);
+      this.logger.warn(
+        `DEV OTP bypass active — fixed code ${devCode} accepted for ${phone}`,
+      );
       return;
     }
 
@@ -51,14 +58,14 @@ export class OtpService {
     const client = this.redis.getClient();
     const raw = await client.get(this.codeKey(phone));
     if (!raw) {
-      throw new OtpExpiredError('OTP expired or not requested');
+      throw new OtpExpiredError("OTP expired or not requested");
     }
 
     const stored = JSON.parse(raw) as StoredOtp;
 
     if (stored.attempts >= MAX_CODE_ATTEMPTS) {
       await client.del(this.codeKey(phone));
-      throw new OtpTooManyAttemptsError('Too many OTP attempts for this code');
+      throw new OtpTooManyAttemptsError("Too many OTP attempts for this code");
     }
 
     if (!this.hashesEqual(stored.hash, this.hash(code))) {
@@ -67,10 +74,10 @@ export class OtpService {
       await client.set(
         this.codeKey(phone),
         JSON.stringify(next),
-        'EX',
+        "EX",
         ttl > 0 ? ttl : this.config.otp.ttlSeconds,
       );
-      throw new OtpInvalidError('Incorrect OTP code');
+      throw new OtpInvalidError("Incorrect OTP code");
     }
 
     await client.del(this.codeKey(phone));
@@ -79,24 +86,28 @@ export class OtpService {
   private async enforceHourlyRateLimit(phone: string): Promise<void> {
     const client = this.redis.getClient();
     const key = this.rateLimitKey(phone);
-    const created = await client.set(key, '1', 'EX', 3600, 'NX');
+    const created = await client.set(key, "1", "EX", 3600, "NX");
     const count = created ? 1 : await client.incr(key);
     if (count > this.config.otp.maxPerHour) {
-      throw new OtpTooManyAttemptsError('Too many OTP requests; try again later');
+      throw new OtpTooManyAttemptsError(
+        "Too many OTP requests; try again later",
+      );
     }
   }
 
   private generateCode(): string {
-    return randomInt(0, 1_000_000).toString().padStart(6, '0');
+    return randomInt(0, 1_000_000).toString().padStart(6, "0");
   }
 
   private hash(code: string): string {
-    return createHmac('sha256', this.config.otp.hmacSecret).update(code).digest('hex');
+    return createHmac("sha256", this.config.otp.hmacSecret)
+      .update(code)
+      .digest("hex");
   }
 
   private hashesEqual(a: string, b: string): boolean {
     if (a.length !== b.length) return false;
-    return timingSafeEqual(Buffer.from(a, 'hex'), Buffer.from(b, 'hex'));
+    return timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
   }
 
   private codeKey(phone: string): string {

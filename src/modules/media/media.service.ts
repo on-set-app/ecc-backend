@@ -1,5 +1,5 @@
-import { Injectable } from '@nestjs/common';
-import { ulid } from 'ulid';
+import { Injectable } from "@nestjs/common";
+import { ulid } from "ulid";
 
 import {
   MEDIA_ALLOWED_AUDIO_TYPES,
@@ -20,9 +20,9 @@ import {
   type RegisterMediaInput,
   type ReorderMediaInput,
   type ShotType,
-} from '@shared';
+} from "@shared";
 
-import { NotFoundError } from '../../common/errors/app-error';
+import { NotFoundError } from "../../common/errors/app-error";
 import {
   MediaContentTypeUnsupportedError,
   MediaLimitReachedError,
@@ -33,13 +33,13 @@ import {
   MediaShowreelInvalidKindError,
   MediaTooLargeError,
   MediaUploadMismatchError,
-} from '../../common/errors/domain-errors';
-import { R2Service } from '../../infra/media/r2.service';
-import { TalentRepository } from '../talent/talent.repository';
-import { TalentService } from '../talent/talent.service';
+} from "../../common/errors/domain-errors";
+import { R2Service } from "../../infra/media/r2.service";
+import { TalentRepository } from "../talent/talent.repository";
+import { TalentService } from "../talent/talent.service";
 
-import { toMediaAssetView } from './media.mapper';
-import { MediaRepository } from './media.repository';
+import { toMediaAssetView } from "./media.mapper";
+import { MediaRepository } from "./media.repository";
 
 const ALLOWED_TYPES: Record<MediaKind, readonly string[]> = {
   IMAGE: MEDIA_ALLOWED_IMAGE_TYPES,
@@ -54,14 +54,14 @@ const MAX_BYTES: Record<MediaKind, number> = {
 };
 
 const EXTENSIONS: Record<string, string> = {
-  'image/jpeg': 'jpg',
-  'image/png': 'png',
-  'image/webp': 'webp',
-  'video/mp4': 'mp4',
-  'video/quicktime': 'mov',
-  'audio/mpeg': 'mp3',
-  'audio/mp4': 'm4a',
-  'audio/aac': 'aac',
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "video/mp4": "mp4",
+  "video/quicktime": "mov",
+  "audio/mpeg": "mp3",
+  "audio/mp4": "m4a",
+  "audio/aac": "aac",
 };
 
 @Injectable()
@@ -80,15 +80,15 @@ export class MediaService {
     const talent = await this.loadTalentId(userId);
     this.assertContentType(input.kind, input.contentType);
 
-    const isThumb = input.purpose === 'THUMBNAIL';
-    const isTape = input.purpose === 'TAPE';
+    const isThumb = input.purpose === "THUMBNAIL";
+    const isTape = input.purpose === "TAPE";
     if (isThumb) {
       // Thumbnails never become MediaAsset rows, so they don't count
       // toward the gallery cap. The DTO already constrains kind=IMAGE;
       // the 1MB cap is enforced here as well for defense in depth.
       if (input.sizeBytes > MEDIA_MAX_THUMB_BYTES) {
         throw new MediaTooLargeError(
-          'Media too large',
+          "Media too large",
           `THUMBNAIL size ${input.sizeBytes} exceeds limit ${MEDIA_MAX_THUMB_BYTES}.`,
         );
       }
@@ -96,10 +96,11 @@ export class MediaService {
       this.assertSize(input.kind, input.sizeBytes);
       // Tapes never become MediaAsset rows either (they live on the
       // TapeRequest), so — like thumbnails — they skip the gallery cap.
-      if (!isTape) await this.assertGalleryCapacity(talent, input.kind, input.shotType);
+      if (!isTape)
+        await this.assertGalleryCapacity(talent, input.kind, input.shotType);
     }
 
-    const ext = EXTENSIONS[input.contentType] ?? 'bin';
+    const ext = EXTENSIONS[input.contentType] ?? "bin";
     const segment = isThumb
       ? MEDIA_THUMB_KEY_SEGMENT
       : isTape
@@ -122,13 +123,16 @@ export class MediaService {
     };
   }
 
-  async register(userId: string, input: RegisterMediaInput): Promise<MediaAssetView> {
+  async register(
+    userId: string,
+    input: RegisterMediaInput,
+  ): Promise<MediaAssetView> {
     const talent = await this.loadTalentId(userId);
 
     if (!input.key.startsWith(`talent/${talent}/`)) {
       throw new MediaUploadMismatchError(
-        'Upload key mismatch',
-        'Registered key does not belong to this talent.',
+        "Upload key mismatch",
+        "Registered key does not belong to this talent.",
       );
     }
 
@@ -148,8 +152,8 @@ export class MediaService {
       !input.thumbKey.startsWith(`talent/${talent}/${MEDIA_THUMB_KEY_SEGMENT}/`)
     ) {
       throw new MediaUploadMismatchError(
-        'Upload key mismatch',
-        'Thumbnail key does not belong to this talent.',
+        "Upload key mismatch",
+        "Thumbnail key does not belong to this talent.",
       );
     }
 
@@ -157,8 +161,8 @@ export class MediaService {
     // cannot have been taken in the future.
     if (input.capturedAt && new Date(input.capturedAt).getTime() > Date.now()) {
       throw new MediaCapturedAtInvalidError(
-        'Invalid capture date',
-        'capturedAt cannot be in the future.',
+        "Invalid capture date",
+        "capturedAt cannot be in the future.",
       );
     }
 
@@ -189,9 +193,10 @@ export class MediaService {
   async remove(userId: string, id: string): Promise<void> {
     const talentId = await this.loadTalentId(userId);
     const asset = await this.repo.findById(id);
-    if (!asset || asset.deletedAt) throw new NotFoundError('Media asset not found');
+    if (!asset || asset.deletedAt)
+      throw new NotFoundError("Media asset not found");
     if (asset.talentId !== talentId) {
-      throw new MediaNotOwnedError('You do not own this media asset');
+      throw new MediaNotOwnedError("You do not own this media asset");
     }
     await this.repo.softDelete(id);
     // Deleting the showreel must not leave the profile reel-less while
@@ -207,7 +212,9 @@ export class MediaService {
     if (asset.thumbUrl) {
       // Poster thumbnails have no DB row of their own — same best-effort
       // cleanup as the main object.
-      await this.r2.deleteObject(this.keyFromUrl(asset.thumbUrl)).catch(() => undefined);
+      await this.r2
+        .deleteObject(this.keyFromUrl(asset.thumbUrl))
+        .catch(() => undefined);
     }
     // Same rationale as register() — completeness must reflect the loss.
     await this.talentService.recomputeCompletenessForTalent(talentId);
@@ -219,7 +226,10 @@ export class MediaService {
    * (missing, foreign, duplicate, AUDIO, deleted) is rejected so a stale
    * client refetches instead of silently corrupting the order.
    */
-  async reorder(userId: string, input: ReorderMediaInput): Promise<MediaAssetView[]> {
+  async reorder(
+    userId: string,
+    input: ReorderMediaInput,
+  ): Promise<MediaAssetView[]> {
     const talentId = await this.loadTalentId(userId);
     const current = await this.repo.listActiveGalleryByTalent(talentId);
 
@@ -231,8 +241,8 @@ export class MediaService {
       [...currentIds].every((id) => proposed.has(id));
     if (!setsMatch) {
       throw new MediaOrderInvalidError(
-        'Gallery order rejected',
-        'ids must be exactly the set of your active gallery assets.',
+        "Gallery order rejected",
+        "ids must be exactly the set of your active gallery assets.",
       );
     }
 
@@ -245,14 +255,15 @@ export class MediaService {
   async setPrimary(userId: string, id: string): Promise<void> {
     const talentId = await this.loadTalentId(userId);
     const asset = await this.repo.findById(id);
-    if (!asset || asset.deletedAt) throw new NotFoundError('Media asset not found');
+    if (!asset || asset.deletedAt)
+      throw new NotFoundError("Media asset not found");
     if (asset.talentId !== talentId) {
-      throw new MediaNotOwnedError('You do not own this media asset');
+      throw new MediaNotOwnedError("You do not own this media asset");
     }
-    if (asset.kind !== 'IMAGE') {
+    if (asset.kind !== "IMAGE") {
       throw new MediaPrimaryInvalidKindError(
-        'Cover must be a photo',
-        'Only IMAGE assets can be set as the profile cover.',
+        "Cover must be a photo",
+        "Only IMAGE assets can be set as the profile cover.",
       );
     }
     await this.repo.setPrimary(talentId, id);
@@ -268,14 +279,15 @@ export class MediaService {
   async setShowreel(userId: string, id: string): Promise<void> {
     const talentId = await this.loadTalentId(userId);
     const asset = await this.repo.findById(id);
-    if (!asset || asset.deletedAt) throw new NotFoundError('Media asset not found');
+    if (!asset || asset.deletedAt)
+      throw new NotFoundError("Media asset not found");
     if (asset.talentId !== talentId) {
-      throw new MediaNotOwnedError('You do not own this media asset');
+      throw new MediaNotOwnedError("You do not own this media asset");
     }
-    if (asset.kind !== 'VIDEO') {
+    if (asset.kind !== "VIDEO") {
       throw new MediaShowreelInvalidKindError(
-        'Showreel must be a video',
-        'Only VIDEO assets can be set as the profile showreel.',
+        "Showreel must be a video",
+        "Only VIDEO assets can be set as the profile showreel.",
       );
     }
     await this.repo.setShowreel(talentId, id);
@@ -291,7 +303,7 @@ export class MediaService {
 
   private async loadTalentId(userId: string): Promise<string> {
     const profile = await this.talent.findByUserId(userId);
-    if (!profile) throw new NotFoundError('Talent profile not found');
+    if (!profile) throw new NotFoundError("Talent profile not found");
     return profile.id;
   }
 
@@ -304,14 +316,14 @@ export class MediaService {
     kind: MediaKind,
     shotType?: ShotType,
   ): Promise<void> {
-    if (kind === 'AUDIO') return;
+    if (kind === "AUDIO") return;
     // Refreshing an occupied typed slot supersedes the asset already in it,
     // so the active count is unchanged — a talent sitting at the cap must
     // still be able to update their headshot instead of being told to
     // delete an unrelated portfolio photo first (review finding).
     if (
       isTypedShotType(shotType) &&
-      kind === 'IMAGE' &&
+      kind === "IMAGE" &&
       (await this.repo.countActiveBySlot(talentId, shotType)) > 0
     ) {
       return;
@@ -319,7 +331,7 @@ export class MediaService {
     const count = await this.repo.countActiveGalleryByTalent(talentId);
     if (count >= MEDIA_MAX_GALLERY_ASSETS_PER_TALENT) {
       throw new MediaLimitReachedError(
-        'Media limit reached',
+        "Media limit reached",
         `Maximum ${MEDIA_MAX_GALLERY_ASSETS_PER_TALENT} gallery assets per talent.`,
       );
     }
@@ -328,7 +340,7 @@ export class MediaService {
   private assertContentType(kind: MediaKind, contentType: string): void {
     if (!ALLOWED_TYPES[kind].includes(contentType)) {
       throw new MediaContentTypeUnsupportedError(
-        'Unsupported content type',
+        "Unsupported content type",
         `'${contentType}' is not allowed for ${kind}.`,
       );
     }
@@ -338,14 +350,14 @@ export class MediaService {
     const max = MAX_BYTES[kind];
     if (sizeBytes > max) {
       throw new MediaTooLargeError(
-        'Media too large',
+        "Media too large",
         `${kind} size ${sizeBytes} exceeds limit ${max}.`,
       );
     }
   }
 
   private keyFromUrl(url: string): string {
-    const base = this.r2.publicUrlFor('');
+    const base = this.r2.publicUrlFor("");
     return url.startsWith(base) ? url.slice(base.length) : url;
   }
 }

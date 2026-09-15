@@ -1,9 +1,9 @@
-import { z } from 'zod';
+import { z } from "zod";
 
 import {
   DISCOVER_QUERY_MAX_LENGTH,
   DISCOVER_QUERY_MIN_LENGTH,
-} from '../constants/discovery';
+} from "../constants/discovery";
 import {
   ApplicationStatusValues,
   DiscoverSortValues,
@@ -11,10 +11,10 @@ import {
   PayStatusValues,
   ProjectTypeValues,
   TalentCategoryValues,
-} from '../enums';
+} from "../enums";
 
-import { ConflictInfo } from './availability';
-import { TalentCategoryField } from './category';
+import { ConflictInfo } from "./availability";
+import { TalentCategoryField } from "./category";
 
 // =============================================================================
 // Discovery — Sprint 5 talent-side role browse.
@@ -44,7 +44,7 @@ export const DiscoverRolesQuery = z.object({
   // file is deliberate: the distinction only stays clear if it is visible.
   payStatus: z.enum(PayStatusValues).optional(),
   projectType: z.enum(ProjectTypeValues).optional(),
-  sort: z.enum(DiscoverSortValues).default('MATCH'),
+  sort: z.enum(DiscoverSortValues).default("MATCH"),
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });

@@ -1,11 +1,11 @@
-import { z } from 'zod';
+import { z } from "zod";
 import {
   InvitationStatusValues,
   PayStatusValues,
   TalentCategoryValues,
-} from '../enums';
+} from "../enums";
 
-import { ConflictInfo } from './availability';
+import { ConflictInfo } from "./availability";
 
 // =============================================================================
 // Invitation DTOs — Sprint 10 (invite-to-apply).
@@ -56,7 +56,9 @@ export const InvitationProducerPreview = z.object({
   companyName: z.string(),
   verified: z.boolean(),
 });
-export type InvitationProducerPreview = z.infer<typeof InvitationProducerPreview>;
+export type InvitationProducerPreview = z.infer<
+  typeof InvitationProducerPreview
+>;
 
 export const InvitationView = z.object({
   id: z.string(),

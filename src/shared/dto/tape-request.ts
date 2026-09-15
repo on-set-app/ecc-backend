@@ -1,11 +1,11 @@
-import { z } from 'zod';
+import { z } from "zod";
 import {
   TAPE_LIMIT_SEC_MAX,
   TAPE_LIMIT_SEC_MIN,
   TAPE_VERIFIED_LADDER_MAX,
-} from '../constants/tape';
-import { TapeRequestStatusValues } from '../enums';
-import { MEDIA_MAX_VIDEO_DURATION_MS } from './media';
+} from "../constants/tape";
+import { TapeRequestStatusValues } from "../enums";
+import { MEDIA_MAX_VIDEO_DURATION_MS } from "./media";
 
 // =============================================================================
 // Self-tape request DTOs — Sprint 11.
@@ -27,7 +27,7 @@ export const TAPE_LIST_MAX_LIMIT = 50;
 // R2 key segment for tape uploads: talent/{talentId}/tape/{ulid}.{ext}.
 // Mirrors MEDIA_THUMB_KEY_SEGMENT — the segment is the ownership boundary
 // checked on submit.
-export const TAPE_KEY_SEGMENT = 'tape';
+export const TAPE_KEY_SEGMENT = "tape";
 
 export const CreateTapeRequestInput = z.object({
   instructions: z.string().trim().min(1).max(TAPE_INSTRUCTIONS_MAX_LENGTH),
@@ -63,7 +63,12 @@ export const SubmitTapeInput = z.object({
 export type SubmitTapeInput = z.infer<typeof SubmitTapeInput>;
 
 export const DeclineTapeInput = z.object({
-  reason: z.string().trim().min(1).max(TAPE_DECLINE_REASON_MAX_LENGTH).optional(),
+  reason: z
+    .string()
+    .trim()
+    .min(1)
+    .max(TAPE_DECLINE_REASON_MAX_LENGTH)
+    .optional(),
 });
 export type DeclineTapeInput = z.infer<typeof DeclineTapeInput>;
 
@@ -97,7 +102,9 @@ export const TapeRequestProducerPreview = z.object({
   companyName: z.string(),
   verified: z.boolean(),
 });
-export type TapeRequestProducerPreview = z.infer<typeof TapeRequestProducerPreview>;
+export type TapeRequestProducerPreview = z.infer<
+  typeof TapeRequestProducerPreview
+>;
 
 export const TapeRequestTalentPreview = z.object({
   id: z.string(),

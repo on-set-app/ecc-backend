@@ -1,5 +1,5 @@
-import { Injectable } from '@nestjs/common';
-import type { ReportPriority } from '@prisma/client';
+import { Injectable } from "@nestjs/common";
+import type { ReportPriority } from "@prisma/client";
 
 import type {
   CreateReportInput,
@@ -7,14 +7,14 @@ import type {
   ReportListResult,
   ReportView,
   ResolveReportInput,
-} from '@shared';
+} from "@shared";
 
-import { NotFoundError } from '../../common/errors/app-error';
-import { decodeCursor, encodeCursor } from '../../common/pagination/cursor';
-import { sanitizeMessageBody } from '../messaging/anti-leakage';
+import { NotFoundError } from "../../common/errors/app-error";
+import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
+import { sanitizeMessageBody } from "../messaging/anti-leakage";
 
-import { toReportView } from './report.mapper';
-import { ReportRepository } from './report.repository';
+import { toReportView } from "./report.mapper";
+import { ReportRepository } from "./report.repository";
 
 // =============================================================================
 // ReportService — Phase 1 of the Reports + safety queue feature.
@@ -38,7 +38,10 @@ const HIGH_PRIORITY_REPORT_THRESHOLD = 3;
 export class ReportService {
   constructor(private readonly repo: ReportRepository) {}
 
-  async submit(reporterId: string, input: CreateReportInput): Promise<ReportView> {
+  async submit(
+    reporterId: string,
+    input: CreateReportInput,
+  ): Promise<ReportView> {
     // Dedup: same reporter + subject + OPEN → return existing.
     const existing = await this.repo.findOpenByReporterAndSubject(
       reporterId,
@@ -65,12 +68,15 @@ export class ReportService {
       input.subjectType,
       input.subjectId,
     );
-    let priority: ReportPriority = 'NORMAL';
-    if (input.reason === 'MINOR_SAFETY') {
-      priority = 'URGENT';
+    let priority: ReportPriority = "NORMAL";
+    if (input.reason === "MINOR_SAFETY") {
+      priority = "URGENT";
     } else if (existingOpenCount + 1 >= HIGH_PRIORITY_REPORT_THRESHOLD) {
-      priority = 'HIGH';
-      await this.repo.bumpPriorityForSubject(input.subjectType, input.subjectId);
+      priority = "HIGH";
+      await this.repo.bumpPriorityForSubject(
+        input.subjectType,
+        input.subjectId,
+      );
     }
 
     const created = await this.repo.create({
@@ -108,12 +114,12 @@ export class ReportService {
 
   async markReviewing(reportId: string): Promise<ReportView> {
     const existing = await this.repo.findById(reportId);
-    if (!existing) throw new NotFoundError('Report not found');
-    if (existing.status !== 'OPEN') {
+    if (!existing) throw new NotFoundError("Report not found");
+    if (existing.status !== "OPEN") {
       // Idempotent: re-marking a report that's already past OPEN is a no-op.
       return toReportView(existing);
     }
-    const updated = await this.repo.update(reportId, { status: 'REVIEWING' });
+    const updated = await this.repo.update(reportId, { status: "REVIEWING" });
     return toReportView(updated);
   }
 
@@ -123,15 +129,15 @@ export class ReportService {
     input: ResolveReportInput,
   ): Promise<ReportView> {
     const existing = await this.repo.findById(reportId);
-    if (!existing) throw new NotFoundError('Report not found');
+    if (!existing) throw new NotFoundError("Report not found");
 
-    if (input.action === 'RESOLVE_HIDE_SUBJECT') {
+    if (input.action === "RESOLVE_HIDE_SUBJECT") {
       await this.repo.hideSubject(existing.subjectType, existing.subjectId);
     }
     // RESOLVE_WARN action is purely AuditLog-side (handled by the controller
     // layer in Phase 2 since it owns the AuditLog write). No subject mutation.
 
-    const finalStatus = input.action === 'DISMISS' ? 'DISMISSED' : 'RESOLVED';
+    const finalStatus = input.action === "DISMISS" ? "DISMISSED" : "RESOLVED";
     const updated = await this.repo.update(reportId, {
       status: finalStatus,
       resolvedAt: new Date(),

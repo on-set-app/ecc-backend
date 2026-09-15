@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from "zod";
 
 export const CursorQuery = z.object({
   cursor: z.string().optional(),

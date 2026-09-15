@@ -1,12 +1,12 @@
-import { Module } from '@nestjs/common';
+import { Module } from "@nestjs/common";
 
-import { PrismaModule } from '../../infra/prisma/prisma.module';
-import { PushModule } from '../push/push.module';
+import { PrismaModule } from "../../infra/prisma/prisma.module";
+import { PushModule } from "../push/push.module";
 
-import { NotificationController } from './notification.controller';
-import { NotificationListener } from './notification.listener';
-import { NotificationRepository } from './notification.repository';
-import { NotificationService } from './notification.service';
+import { NotificationController } from "./notification.controller";
+import { NotificationListener } from "./notification.listener";
+import { NotificationRepository } from "./notification.repository";
+import { NotificationService } from "./notification.service";
 
 // =============================================================================
 // NotificationModule — Sprint 5 wiring.
@@ -23,7 +23,11 @@ import { NotificationService } from './notification.service';
 @Module({
   imports: [PrismaModule, PushModule],
   controllers: [NotificationController],
-  providers: [NotificationService, NotificationRepository, NotificationListener],
+  providers: [
+    NotificationService,
+    NotificationRepository,
+    NotificationListener,
+  ],
   exports: [NotificationService],
 })
 export class NotificationModule {}

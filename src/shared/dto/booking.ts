@@ -1,11 +1,8 @@
-import { z } from 'zod';
+import { z } from "zod";
 
-import {
-  BookingStatusValues,
-  PayStatusValues,
-} from '../enums';
+import { BookingStatusValues, PayStatusValues } from "../enums";
 
-import { ConflictInfo } from './availability';
+import { ConflictInfo } from "./availability";
 
 // =============================================================================
 // Booking — Sprint 5 aggregate.
@@ -78,7 +75,7 @@ export const ListBookingsForProducerQuery = z.object({
   // active = ISSUED + ACCEPTED, the producer's working set
   // completed = COMPLETED, the historical archive
   // cancelled = DECLINED + CANCELLED, the post-mortem bucket
-  folder: z.enum(['active', 'completed', 'cancelled']).optional(),
+  folder: z.enum(["active", "completed", "cancelled"]).optional(),
   // Scope to a single project when provided — useful when drilling in
   // from the producer's project detail screen.
   projectId: z.string().optional(),
@@ -93,7 +90,7 @@ export type ListBookingsForProducerQuery = z.infer<
 // doesn't need a separate route — but for symmetry and future flexibility
 // we expose `GET /v1/bookings/me` with a similar folder filter.
 export const ListBookingsForTalentQuery = z.object({
-  folder: z.enum(['active', 'completed', 'cancelled']).optional(),
+  folder: z.enum(["active", "completed", "cancelled"]).optional(),
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });

@@ -1,12 +1,12 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { EventEmitter2, OnEvent } from '@nestjs/event-emitter';
+import { Injectable, Logger } from "@nestjs/common";
+import { EventEmitter2, OnEvent } from "@nestjs/event-emitter";
 
-import type { ProjectApprovedPayload, RoleMatchedPayload } from '@shared';
-import { Events } from '@shared';
+import type { ProjectApprovedPayload, RoleMatchedPayload } from "@shared";
+import { Events } from "@shared";
 
-import { DiscoveryRepository } from './discovery.repository';
+import { DiscoveryRepository } from "./discovery.repository";
 
-import type { TalentCategory } from '@prisma/client';
+import type { TalentCategory } from "@prisma/client";
 
 // =============================================================================
 // RoleMatchListener — "new roles for you" job alerts.

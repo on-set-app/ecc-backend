@@ -1,4 +1,4 @@
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient } from "@prisma/client";
 
 let singleton: PrismaClient | undefined;
 
@@ -20,7 +20,7 @@ export async function withRollback<T>(
   fn: (tx: PrismaClient) => Promise<T>,
 ): Promise<T> {
   const prisma = getTestPrisma();
-  const ROLLBACK = Symbol('rollback');
+  const ROLLBACK = Symbol("rollback");
   let result: T;
   try {
     await prisma.$transaction(async (tx) => {

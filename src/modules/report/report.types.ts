@@ -1,7 +1,4 @@
-import type {
-  ReportPriority,
-  ReportStatus,
-} from '@prisma/client';
+import type { ReportPriority, ReportStatus } from "@prisma/client";
 
 export interface ReportListFilter {
   readonly status?: ReportStatus;

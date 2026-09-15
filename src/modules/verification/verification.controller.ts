@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post } from '@nestjs/common';
+import { Body, Controller, Get, Post } from "@nestjs/common";
 
 import {
   CreateVerificationDocUrlInput as CreateVerificationDocUrlInputSchema,
@@ -7,13 +7,16 @@ import {
   type CreateVerificationInput,
   type VerificationDocUrlView,
   type VerificationView,
-} from '@shared';
+} from "@shared";
 
-import { CurrentUser, type AuthUser } from '../../common/decorators/current-user.decorator';
-import { RoleScope } from '../../common/decorators/role-scope.decorator';
-import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
+import {
+  CurrentUser,
+  type AuthUser,
+} from "../../common/decorators/current-user.decorator";
+import { RoleScope } from "../../common/decorators/role-scope.decorator";
+import { ZodValidationPipe } from "../../common/pipes/zod-validation.pipe";
 
-import { VerificationService } from './verification.service';
+import { VerificationService } from "./verification.service";
 
 // =============================================================================
 // Self-service verification endpoints.
@@ -27,8 +30,8 @@ import { VerificationService } from './verification.service';
 // filing NATIONAL_ID, is rejected there with 403. Do not assume this
 // controller is still gated by role.
 // =============================================================================
-@RoleScope('AUTH')
-@Controller({ path: 'verifications', version: '1' })
+@RoleScope("AUTH")
+@Controller({ path: "verifications", version: "1" })
 export class VerificationController {
   constructor(private readonly verifications: VerificationService) {}
 
@@ -39,7 +42,7 @@ export class VerificationController {
    * talent-scoped and mints public URLs. Neither is right for a government
    * document.
    */
-  @Post('upload-url')
+  @Post("upload-url")
   async createDocUploadUrl(
     @CurrentUser() user: AuthUser,
     @Body(new ZodValidationPipe(CreateVerificationDocUrlInputSchema))
@@ -51,12 +54,13 @@ export class VerificationController {
   @Post()
   async submit(
     @CurrentUser() user: AuthUser,
-    @Body(new ZodValidationPipe(CreateVerificationInputSchema)) body: CreateVerificationInput,
+    @Body(new ZodValidationPipe(CreateVerificationInputSchema))
+    body: CreateVerificationInput,
   ): Promise<VerificationView> {
     return this.verifications.create(user.userId, body);
   }
 
-  @Get('me')
+  @Get("me")
   async listMine(@CurrentUser() user: AuthUser): Promise<VerificationView[]> {
     return this.verifications.listForUser(user.userId);
   }

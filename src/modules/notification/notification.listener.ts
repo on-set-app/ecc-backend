@@ -1,5 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { OnEvent } from '@nestjs/event-emitter';
+import { Injectable, Logger } from "@nestjs/common";
+import { OnEvent } from "@nestjs/event-emitter";
 
 import type {
   ApplicationStatusChangedPayload,
@@ -15,25 +15,25 @@ import type {
   ShootEventPayload,
   TapeRequestEventPayload,
   VerificationDecidedPayload,
-} from '@shared';
+} from "@shared";
 import {
   Events,
   isVerificationTalentKind,
   NotificationSubjectTypes,
   NotificationTypes,
   type VerificationKind,
-} from '@shared';
+} from "@shared";
 
-import { PrismaService } from '../../infra/prisma/prisma.service';
-import { PushService } from '../push/push.service';
+import { PrismaService } from "../../infra/prisma/prisma.service";
+import { PushService } from "../push/push.service";
 
-import { NotificationService } from './notification.service';
-import { classifyPriority, shouldPush } from './notification.priority';
+import { NotificationService } from "./notification.service";
+import { classifyPriority, shouldPush } from "./notification.priority";
 import {
   coerceLocale,
   renderNotification,
   type RenderTokens,
-} from './notification.templates';
+} from "./notification.templates";
 
 // =============================================================================
 // NotificationListener — single subscriber for every domain event that
@@ -203,7 +203,9 @@ export class NotificationListener {
   }
 
   @OnEvent(Events.TapeRequestSubmitted)
-  async onTapeRequestSubmitted(payload: TapeRequestEventPayload): Promise<void> {
+  async onTapeRequestSubmitted(
+    payload: TapeRequestEventPayload,
+  ): Promise<void> {
     await this.materializeTapeRequest(NotificationTypes.TapeSubmitted, payload);
   }
 
@@ -213,7 +215,9 @@ export class NotificationListener {
   }
 
   @OnEvent(Events.TapeRequestCancelled)
-  async onTapeRequestCancelled(payload: TapeRequestEventPayload): Promise<void> {
+  async onTapeRequestCancelled(
+    payload: TapeRequestEventPayload,
+  ): Promise<void> {
     await this.materializeTapeRequest(NotificationTypes.TapeCancelled, payload);
   }
 
@@ -265,7 +269,9 @@ export class NotificationListener {
   // --- Verification decisions (ON-SET Phase 6) -----------------------------
 
   @OnEvent(Events.VerificationApproved)
-  async onVerificationApproved(payload: VerificationDecidedPayload): Promise<void> {
+  async onVerificationApproved(
+    payload: VerificationDecidedPayload,
+  ): Promise<void> {
     await this.materializeVerification(
       NotificationTypes.VerificationApproved,
       payload,
@@ -273,7 +279,9 @@ export class NotificationListener {
   }
 
   @OnEvent(Events.VerificationRejected)
-  async onVerificationRejected(payload: VerificationDecidedPayload): Promise<void> {
+  async onVerificationRejected(
+    payload: VerificationDecidedPayload,
+  ): Promise<void> {
     await this.materializeVerification(
       NotificationTypes.VerificationRejected,
       payload,
@@ -298,8 +306,8 @@ export class NotificationListener {
       // to the talent identity screen would offer them a national-ID
       // capture they have no way to file.
       actionRoute: isVerificationTalentKind(payload.kind as VerificationKind)
-        ? '/verify-identity'
-        : '/verify-producer',
+        ? "/verify-identity"
+        : "/verify-producer",
     });
   }
 
@@ -359,7 +367,7 @@ export class NotificationListener {
         // Empty rather than absent when the producer left it blank: the
         // template picks its variant on truthiness, and an empty string
         // correctly selects the city-naming body.
-        address: payload.addressLine ?? '',
+        address: payload.addressLine ?? "",
       },
       subjectType: NotificationSubjectTypes.Booking,
       subjectId: payload.bookingId,
@@ -496,7 +504,7 @@ export class NotificationListener {
     }
   }
 
-  private async lookupLocale(userId: string): Promise<'en' | 'ar'> {
+  private async lookupLocale(userId: string): Promise<"en" | "ar"> {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: { locale: true },
@@ -517,7 +525,7 @@ export class NotificationListener {
       return `/applications/${applicationId}`;
     }
     // Talent perspective → "my applications" tab
-    return '/(tabs)/applications';
+    return "/(tabs)/applications";
   }
 
   private bookingActionRoute(

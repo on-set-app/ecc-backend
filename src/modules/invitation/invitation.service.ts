@@ -1,5 +1,5 @@
-import { Injectable } from '@nestjs/common';
-import { EventEmitter2 } from '@nestjs/event-emitter';
+import { Injectable } from "@nestjs/common";
+import { EventEmitter2 } from "@nestjs/event-emitter";
 
 import type {
   CreateInvitationInput,
@@ -7,23 +7,23 @@ import type {
   InvitationListResult,
   InvitationView,
   ListInvitationsQuery,
-} from '@shared';
-import { Events } from '@shared';
+} from "@shared";
+import { Events } from "@shared";
 
-import { ForbiddenError, NotFoundError } from '../../common/errors/app-error';
+import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
 import {
   InvitationExistsError,
   InvitationNotAllowedError,
   InvitationNotPendingError,
-} from '../../common/errors/domain-errors';
-import { decodeCursor, encodeCursor } from '../../common/pagination/cursor';
-import { ApplicationRepository } from '../application/application.repository';
-import { ConflictService } from '../availability/conflict.service';
-import { ProducerRepository } from '../producer/producer.repository';
-import { TalentRepository } from '../talent/talent.repository';
+} from "../../common/errors/domain-errors";
+import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
+import { ApplicationRepository } from "../application/application.repository";
+import { ConflictService } from "../availability/conflict.service";
+import { ProducerRepository } from "../producer/producer.repository";
+import { TalentRepository } from "../talent/talent.repository";
 
-import { toInvitationView } from './invitation.mapper';
-import { InvitationRepository } from './invitation.repository';
+import { toInvitationView } from "./invitation.mapper";
+import { InvitationRepository } from "./invitation.repository";
 
 // =============================================================================
 // InvitationService — Sprint 10 invite-to-apply.
@@ -58,15 +58,15 @@ export class InvitationService {
     input: CreateInvitationInput,
   ): Promise<InvitationView> {
     const producer = await this.producers.findByUserId(userId);
-    if (!producer) throw new ForbiddenError('Producer profile required');
+    if (!producer) throw new ForbiddenError("Producer profile required");
 
     const role = await this.repo.findRoleForInvite(input.roleId);
     if (!role || role.project.producerId !== producer.id) {
-      throw new NotFoundError('Role not found');
+      throw new NotFoundError("Role not found");
     }
-    if (role.project.status !== 'PUBLISHED' || role.closedAt !== null) {
+    if (role.project.status !== "PUBLISHED" || role.closedAt !== null) {
       throw new InvitationNotAllowedError(
-        'Invitations require an open role on a published project.',
+        "Invitations require an open role on a published project.",
       );
     }
 
@@ -74,11 +74,11 @@ export class InvitationService {
     const visibleToProducer =
       talent &&
       talent.deletedAt === null &&
-      talent.visibility === 'PUBLIC' &&
+      talent.visibility === "PUBLIC" &&
       !talent.blockedProducers.includes(producer.id) &&
-      (!talent.isMinor || talent.guardianConsentStatus === 'APPROVED');
+      (!talent.isMinor || talent.guardianConsentStatus === "APPROVED");
     if (!visibleToProducer) {
-      throw new NotFoundError('Talent not found');
+      throw new NotFoundError("Talent not found");
     }
 
     const applied = await this.applications.findByRoleAndTalent(
@@ -87,7 +87,7 @@ export class InvitationService {
     );
     if (applied) {
       throw new InvitationNotAllowedError(
-        'This talent has already applied to the role.',
+        "This talent has already applied to the role.",
       );
     }
 
@@ -97,7 +97,7 @@ export class InvitationService {
     );
     if (existing) {
       throw new InvitationExistsError(
-        'This talent has already been invited to the role.',
+        "This talent has already been invited to the role.",
       );
     }
 
@@ -127,7 +127,7 @@ export class InvitationService {
     query: ListInvitationsQuery,
   ): Promise<InvitationListResult> {
     const talent = await this.talents.findByUserId(userId);
-    if (!talent) throw new ForbiddenError('Talent profile required');
+    if (!talent) throw new ForbiddenError("Talent profile required");
     const cursorId = decodeCursor(query.cursor)?.id;
     const rows = await this.repo.listPendingForTalent({
       talentId: talent.id,
@@ -162,19 +162,19 @@ export class InvitationService {
 
   async decline(userId: string, invitationId: string): Promise<InvitationView> {
     const talent = await this.talents.findByUserId(userId);
-    if (!talent) throw new ForbiddenError('Talent profile required');
+    if (!talent) throw new ForbiddenError("Talent profile required");
     const invitation = await this.repo.findById(invitationId);
     if (!invitation || invitation.talentId !== talent.id) {
-      throw new NotFoundError('Invitation not found');
+      throw new NotFoundError("Invitation not found");
     }
-    if (invitation.status !== 'PENDING') {
+    if (invitation.status !== "PENDING") {
       throw new InvitationNotPendingError(
-        'This invitation has already been answered.',
+        "This invitation has already been answered.",
       );
     }
     await this.repo.decline(invitationId);
     const refreshed = await this.repo.findById(invitationId);
-    if (!refreshed) throw new NotFoundError('Invitation not found');
+    if (!refreshed) throw new NotFoundError("Invitation not found");
     return toInvitationView(refreshed);
   }
 }

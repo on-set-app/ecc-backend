@@ -1,5 +1,5 @@
-import { Injectable } from '@nestjs/common';
-import type { Prisma, ProjectStatus } from '@prisma/client';
+import { Injectable } from "@nestjs/common";
+import type { Prisma, ProjectStatus } from "@prisma/client";
 
 import {
   ApplicationStatuses,
@@ -7,11 +7,11 @@ import {
   type BookingStatus,
   type ProjectStats,
   TapeRequestStatuses,
-} from '@shared';
+} from "@shared";
 
-import { PrismaService } from '../../infra/prisma/prisma.service';
+import { PrismaService } from "../../infra/prisma/prisma.service";
 
-import type { ProjectWithRoles } from './project.mapper';
+import type { ProjectWithRoles } from "./project.mapper";
 
 /** One booking standing between a project and being closed. */
 export interface LiveBookingBlocker {
@@ -29,7 +29,9 @@ export interface CancelledTapeRequest {
   producerId: string;
   talent: { displayName: string; userId: string };
   producer: { companyName: string };
-  application: { role: { id: string; title: string; project: { title: string } } };
+  application: {
+    role: { id: string; title: string; project: { title: string } };
+  };
 }
 
 /**
@@ -56,7 +58,7 @@ export class ProjectRepository {
   findById(id: string): Promise<ProjectWithRoles | null> {
     return this.prisma.project.findFirst({
       where: { id, deletedAt: null },
-      include: { roles: { orderBy: { createdAt: 'asc' } } },
+      include: { roles: { orderBy: { createdAt: "asc" } } },
     });
   }
 
@@ -71,8 +73,8 @@ export class ProjectRepository {
         deletedAt: null,
         ...(filter.status ? { status: filter.status } : {}),
       },
-      orderBy: { createdAt: 'desc' },
-      include: { roles: { orderBy: { createdAt: 'asc' } } },
+      orderBy: { createdAt: "desc" },
+      include: { roles: { orderBy: { createdAt: "asc" } } },
     });
   }
 
@@ -82,14 +84,16 @@ export class ProjectRepository {
    * Prisma filter dialect) so admin callers can't smuggle `notIn`/`in`
    * filters that the API never advertises.
    */
-  listForAdmin(filter: { status?: ProjectStatus } = {}): Promise<ProjectWithRoles[]> {
+  listForAdmin(
+    filter: { status?: ProjectStatus } = {},
+  ): Promise<ProjectWithRoles[]> {
     return this.prisma.project.findMany({
       where: {
         deletedAt: null,
         ...(filter.status ? { status: filter.status } : {}),
       },
-      orderBy: { createdAt: 'desc' },
-      include: { roles: { orderBy: { createdAt: 'asc' } } },
+      orderBy: { createdAt: "desc" },
+      include: { roles: { orderBy: { createdAt: "asc" } } },
     });
   }
 
@@ -102,18 +106,21 @@ export class ProjectRepository {
   create(data: Prisma.ProjectCreateInput): Promise<ProjectWithRoles> {
     return this.prisma.project.create({
       data,
-      include: { roles: { orderBy: { createdAt: 'asc' } } },
+      include: { roles: { orderBy: { createdAt: "asc" } } },
     });
   }
 
-  update(id: string, data: Prisma.ProjectUpdateInput): Promise<ProjectWithRoles> {
+  update(
+    id: string,
+    data: Prisma.ProjectUpdateInput,
+  ): Promise<ProjectWithRoles> {
     return this.prisma.project.update({
       // Soft-delete guard: never resurrect a deleted project. If the project
       // was deleted between findById and update, Prisma throws P2025 which
       // the global filter maps to 404.
       where: { id, deletedAt: null },
       data,
-      include: { roles: { orderBy: { createdAt: 'asc' } } },
+      include: { roles: { orderBy: { createdAt: "asc" } } },
     });
   }
 
@@ -142,7 +149,7 @@ export class ProjectRepository {
         closedAt: null,
         project: {
           deletedAt: null,
-          status: 'PUBLISHED',
+          status: "PUBLISHED",
           applyDeadline: { not: null, lt: now },
         },
       },
@@ -179,7 +186,7 @@ export class ProjectRepository {
       const project = await tx.project.update({
         where: { id: projectId, deletedAt: null },
         data: { applyDeadline },
-        include: { roles: { orderBy: { createdAt: 'asc' } } },
+        include: { roles: { orderBy: { createdAt: "asc" } } },
       });
       return { reopened: result.count, project };
     });
@@ -208,7 +215,7 @@ export class ProjectRepository {
         role: { select: { id: true, title: true } },
         talent: { select: { id: true, displayName: true } },
       },
-      orderBy: [{ role: { title: 'asc' } }, { talent: { displayName: 'asc' } }],
+      orderBy: [{ role: { title: "asc" } }, { talent: { displayName: "asc" } }],
     });
   }
 
@@ -266,7 +273,13 @@ export class ProjectRepository {
           producer: { select: { companyName: true } },
           application: {
             select: {
-              role: { select: { id: true, title: true, project: { select: { title: true } } } },
+              role: {
+                select: {
+                  id: true,
+                  title: true,
+                  project: { select: { title: true } },
+                },
+              },
             },
           },
         },
@@ -274,14 +287,17 @@ export class ProjectRepository {
       if (tapeRequests.length > 0) {
         await tx.tapeRequest.updateMany({
           where: { id: { in: tapeRequests.map((r) => r.id) } },
-          data: { status: TapeRequestStatuses.Cancelled, cancelledAt: closedAt },
+          data: {
+            status: TapeRequestStatuses.Cancelled,
+            cancelledAt: closedAt,
+          },
         });
       }
 
       const project = await tx.project.update({
         where: { id: projectId, deletedAt: null },
-        data: { status: 'CLOSED', closedAt },
-        include: { roles: { orderBy: { createdAt: 'asc' } } },
+        data: { status: "CLOSED", closedAt },
+        include: { roles: { orderBy: { createdAt: "asc" } } },
       });
 
       return {
@@ -324,7 +340,7 @@ export class ProjectRepository {
         },
       },
       select: { id: true, title: true, projectId: true },
-      orderBy: { createdAt: 'asc' },
+      orderBy: { createdAt: "asc" },
     });
     if (roles.length === 0) return [];
     const roleIds = roles.map((r) => r.id);
@@ -332,17 +348,21 @@ export class ProjectRepository {
 
     const [byStatus, unseen, withTape] = await Promise.all([
       this.prisma.application.groupBy({
-        by: ['roleId', 'status'],
+        by: ["roleId", "status"],
         where: { roleId: { in: roleIds } },
         _count: { _all: true },
       }),
       this.prisma.application.groupBy({
-        by: ['roleId'],
-        where: { roleId: { in: roleIds }, producerSeenAt: null, status: { in: live } },
+        by: ["roleId"],
+        where: {
+          roleId: { in: roleIds },
+          producerSeenAt: null,
+          status: { in: live },
+        },
         _count: { _all: true },
       }),
       this.prisma.application.groupBy({
-        by: ['roleId'],
+        by: ["roleId"],
         where: { roleId: { in: roleIds }, hasTape: true, status: { in: live } },
         _count: { _all: true },
       }),
@@ -380,7 +400,8 @@ export class ProjectRepository {
       const booked = at(role.id, ApplicationStatuses.BOOKED);
       // The "No" folder is one bucket on screen, so it is one number here.
       const rejected =
-        at(role.id, ApplicationStatuses.REJECTED) + at(role.id, ApplicationStatuses.WITHDRAWN);
+        at(role.id, ApplicationStatuses.REJECTED) +
+        at(role.id, ApplicationStatuses.WITHDRAWN);
       const newCount = unseenCount.get(role.id) ?? 0;
 
       project.submitted += submitted;

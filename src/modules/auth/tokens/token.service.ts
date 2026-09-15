@@ -1,17 +1,17 @@
-import { createHash } from 'node:crypto';
+import { createHash } from "node:crypto";
 
-import { Injectable } from '@nestjs/common';
-import { JwtService } from '@nestjs/jwt';
-import { ulid } from 'ulid';
+import { Injectable } from "@nestjs/common";
+import { JwtService } from "@nestjs/jwt";
+import { ulid } from "ulid";
 
-import type { UserRole } from '@shared';
+import type { UserRole } from "@shared";
 
-import { AppConfigService } from '../../../config/config.service';
+import { AppConfigService } from "../../../config/config.service";
 import {
   RefreshTokenInvalidError,
   RefreshTokenReusedError,
-} from '../../../common/errors/domain-errors';
-import { PrismaService } from '../../../infra/prisma/prisma.service';
+} from "../../../common/errors/domain-errors";
+import { PrismaService } from "../../../infra/prisma/prisma.service";
 
 export interface TokenPair {
   accessToken: string;
@@ -22,14 +22,14 @@ export interface TokenPair {
 export interface AccessClaims {
   sub: string;
   role: UserRole;
-  typ: 'access';
+  typ: "access";
   jti: string;
 }
 
 export interface RefreshClaims {
   sub: string;
   role: UserRole;
-  typ: 'refresh';
+  typ: "refresh";
   jti: string;
   family: string;
 }
@@ -60,7 +60,12 @@ export class TokenService {
     const { accessTtl, refreshTtl } = this.ttlsFor(params.role);
 
     const accessToken = await this.jwt.signAsync(
-      { sub: params.userId, role: params.role, typ: 'access', jti: accessJti } satisfies AccessClaims,
+      {
+        sub: params.userId,
+        role: params.role,
+        typ: "access",
+        jti: accessJti,
+      } satisfies AccessClaims,
       {
         secret: this.config.auth.accessSecret,
         expiresIn: accessTtl,
@@ -71,7 +76,7 @@ export class TokenService {
       {
         sub: params.userId,
         role: params.role,
-        typ: 'refresh',
+        typ: "refresh",
         jti: refreshJti,
         family,
       } satisfies RefreshClaims,
@@ -107,7 +112,9 @@ export class TokenService {
    * invalid/foreign tokens — a logout must never fail or leak whether the
    * token was ever real.
    */
-  async revokeByRefreshToken(rawRefreshToken: string): Promise<{ userId: string } | null> {
+  async revokeByRefreshToken(
+    rawRefreshToken: string,
+  ): Promise<{ userId: string } | null> {
     let claims: RefreshClaims;
     try {
       claims = await this.jwt.verifyAsync<RefreshClaims>(rawRefreshToken, {
@@ -116,19 +123,22 @@ export class TokenService {
     } catch {
       return null;
     }
-    if (claims.typ !== 'refresh') return null;
+    if (claims.typ !== "refresh") return null;
     await this.revokeFamily(claims.family);
     return { userId: claims.sub };
   }
 
   private ttlsFor(role: UserRole): { accessTtl: string; refreshTtl: string } {
-    if (role === 'ADMIN') {
+    if (role === "ADMIN") {
       return {
         accessTtl: this.config.auth.adminAccessTtl,
         refreshTtl: this.config.auth.adminRefreshTtl,
       };
     }
-    return { accessTtl: this.config.auth.accessTtl, refreshTtl: this.config.auth.refreshTtl };
+    return {
+      accessTtl: this.config.auth.accessTtl,
+      refreshTtl: this.config.auth.refreshTtl,
+    };
   }
 
   /**
@@ -147,14 +157,14 @@ export class TokenService {
         secret: this.config.auth.refreshSecret,
       });
     } catch {
-      throw new RefreshTokenInvalidError('Invalid or expired refresh token');
+      throw new RefreshTokenInvalidError("Invalid or expired refresh token");
     }
 
-    if (claims.typ !== 'refresh') {
-      throw new RefreshTokenInvalidError('Token is not a refresh token');
+    if (claims.typ !== "refresh") {
+      throw new RefreshTokenInvalidError("Token is not a refresh token");
     }
     if (opts.allowRoles && !opts.allowRoles.includes(claims.role)) {
-      throw new RefreshTokenInvalidError('Refresh token not accepted here');
+      throw new RefreshTokenInvalidError("Refresh token not accepted here");
     }
 
     const jtiHash = this.hashJti(claims.jti);
@@ -164,10 +174,11 @@ export class TokenService {
     // losers get count === 0 and are treated as reuse.
     const decision = await this.prisma.$transaction(async (tx) => {
       const existing = await tx.refreshToken.findUnique({ where: { jtiHash } });
-      if (!existing) return { kind: 'invalid' as const };
-      if (existing.expiresAt.getTime() <= Date.now()) return { kind: 'invalid' as const };
+      if (!existing) return { kind: "invalid" as const };
+      if (existing.expiresAt.getTime() <= Date.now())
+        return { kind: "invalid" as const };
       if (existing.revokedAt) {
-        return { kind: 'reused' as const, family: existing.family };
+        return { kind: "reused" as const, family: existing.family };
       }
 
       const revoked = await tx.refreshToken.updateMany({
@@ -175,20 +186,22 @@ export class TokenService {
         data: { revokedAt: new Date() },
       });
       if (revoked.count === 0) {
-        return { kind: 'reused' as const, family: existing.family };
+        return { kind: "reused" as const, family: existing.family };
       }
-      return { kind: 'ok' as const, existing };
+      return { kind: "ok" as const, existing };
     });
 
-    if (decision.kind === 'invalid') {
-      throw new RefreshTokenInvalidError('Refresh token not recognized');
+    if (decision.kind === "invalid") {
+      throw new RefreshTokenInvalidError("Refresh token not recognized");
     }
-    if (decision.kind === 'reused') {
+    if (decision.kind === "reused") {
       await this.prisma.refreshToken.updateMany({
         where: { family: decision.family, revokedAt: null },
         data: { revokedAt: new Date() },
       });
-      throw new RefreshTokenReusedError('Refresh token reuse detected; family revoked');
+      throw new RefreshTokenReusedError(
+        "Refresh token reuse detected; family revoked",
+      );
     }
 
     const next = await this.issuePair({
@@ -228,7 +241,7 @@ export class TokenService {
   }
 
   private hashJti(jti: string): string {
-    return createHash('sha256').update(jti).digest('hex');
+    return createHash("sha256").update(jti).digest("hex");
   }
 }
 
@@ -238,13 +251,13 @@ function ttlToSeconds(ttl: string): number {
   const value = Number(match[1]);
   const unit = match[2];
   switch (unit) {
-    case 's':
+    case "s":
       return value;
-    case 'm':
+    case "m":
       return value * 60;
-    case 'h':
+    case "h":
       return value * 3600;
-    case 'd':
+    case "d":
       return value * 86400;
     default:
       return 900;

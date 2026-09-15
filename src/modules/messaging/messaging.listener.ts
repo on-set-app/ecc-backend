@@ -1,5 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { OnEvent } from '@nestjs/event-emitter';
+import { Injectable, Logger } from "@nestjs/common";
+import { OnEvent } from "@nestjs/event-emitter";
 
 import {
   ConversationStatuses,
@@ -7,17 +7,17 @@ import {
   type ApplicationStatusChangedPayload,
   type BookingEventPayload,
   type TapeRequestEventPayload,
-} from '@shared';
+} from "@shared";
 
-import { PrismaService } from '../../infra/prisma/prisma.service';
+import { PrismaService } from "../../infra/prisma/prisma.service";
 
-import { MessagingService } from './messaging.service';
+import { MessagingService } from "./messaging.service";
 import {
   CONTACT_REVEALED_KEY,
   type SupportedLocale,
   coerceLocale,
   renderSystemMessageBody,
-} from './messaging.system-templates';
+} from "./messaging.system-templates";
 
 // =============================================================================
 // MessagingListener — Sprint 6 cross-cutting writer.
@@ -78,7 +78,7 @@ export class MessagingListener {
         // need to badge them with their own action).
         const locale = await this.lookupLocale(payload.talentUserId);
         const body = renderSystemMessageBody(
-          'application.shortlisted',
+          "application.shortlisted",
           locale,
           {
             role: payload.roleTitle,
@@ -106,14 +106,14 @@ export class MessagingListener {
   async onApplicationRejected(
     payload: ApplicationStatusChangedPayload,
   ): Promise<void> {
-    await this.closeThreadSafely(payload.applicationId, 'rejected');
+    await this.closeThreadSafely(payload.applicationId, "rejected");
   }
 
   @OnEvent(Events.ApplicationWithdrawn)
   async onApplicationWithdrawn(
     payload: ApplicationStatusChangedPayload,
   ): Promise<void> {
-    await this.closeThreadSafely(payload.applicationId, 'withdrawn');
+    await this.closeThreadSafely(payload.applicationId, "withdrawn");
   }
 
   // ---------------------------------------------------------------------------
@@ -163,7 +163,9 @@ export class MessagingListener {
   }
 
   @OnEvent(Events.TapeRequestSubmitted)
-  async onTapeRequestSubmitted(payload: TapeRequestEventPayload): Promise<void> {
+  async onTapeRequestSubmitted(
+    payload: TapeRequestEventPayload,
+  ): Promise<void> {
     await this.narrateTapeRequest(Events.TapeRequestSubmitted, payload);
   }
 
@@ -173,7 +175,9 @@ export class MessagingListener {
   }
 
   @OnEvent(Events.TapeRequestCancelled)
-  async onTapeRequestCancelled(payload: TapeRequestEventPayload): Promise<void> {
+  async onTapeRequestCancelled(
+    payload: TapeRequestEventPayload,
+  ): Promise<void> {
     await this.narrateTapeRequest(Events.TapeRequestCancelled, payload);
   }
 
@@ -397,7 +401,7 @@ export class MessagingListener {
 
   private async closeThreadSafely(
     applicationId: string,
-    reason: 'rejected' | 'withdrawn',
+    reason: "rejected" | "withdrawn",
   ): Promise<void> {
     try {
       await this.messaging.closeThreadForApplication(applicationId);

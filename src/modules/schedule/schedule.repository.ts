@@ -1,6 +1,6 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable } from "@nestjs/common";
 
-import { PrismaService } from '../../infra/prisma/prisma.service';
+import { PrismaService } from "../../infra/prisma/prisma.service";
 
 // =============================================================================
 // Scheduled-notification persistence — ON-SET Phase 8.
@@ -76,7 +76,7 @@ export class ScheduleRepository {
   ): Promise<ShootDueRow[]> {
     return this.prisma.booking.findMany({
       where: {
-        status: 'ACCEPTED',
+        status: "ACCEPTED",
         shootReminderSentAt: null,
         role: {
           project: {
@@ -101,7 +101,7 @@ export class ScheduleRepository {
   findShootsToday(from: Date, to: Date, limit: number): Promise<ShootDueRow[]> {
     return this.prisma.booking.findMany({
       where: {
-        status: 'ACCEPTED',
+        status: "ACCEPTED",
         shootDayNotifiedAt: null,
         role: {
           project: {
@@ -129,13 +129,13 @@ export class ScheduleRepository {
   ): Promise<RatingDueRow[]> {
     return this.prisma.booking.findMany({
       where: {
-        status: 'COMPLETED',
+        status: "COMPLETED",
         ratingReminderSentAt: null,
         completedAt: { gte: completedFrom, lte: completedTo },
         // Nothing to nudge if they already reviewed. `none` on the scoped
         // direction rather than on ratings as a whole — the producer's
         // review of the talent is a different row and must not suppress it.
-        ratings: { none: { direction: 'TALENT_RATES_PRODUCER' } },
+        ratings: { none: { direction: "TALENT_RATES_PRODUCER" } },
       },
       select: {
         id: true,
@@ -157,7 +157,10 @@ export class ScheduleRepository {
   }
 
   /** Stamp shoot reminders as sent. Called before the events are emitted. */
-  async markShootRemindersSent(ids: readonly string[], now: Date): Promise<void> {
+  async markShootRemindersSent(
+    ids: readonly string[],
+    now: Date,
+  ): Promise<void> {
     if (ids.length === 0) return;
     await this.prisma.booking.updateMany({
       where: { id: { in: [...ids] }, shootReminderSentAt: null },
@@ -173,7 +176,10 @@ export class ScheduleRepository {
     });
   }
 
-  async markRatingRemindersSent(ids: readonly string[], now: Date): Promise<void> {
+  async markRatingRemindersSent(
+    ids: readonly string[],
+    now: Date,
+  ): Promise<void> {
     if (ids.length === 0) return;
     await this.prisma.booking.updateMany({
       where: { id: { in: [...ids] }, ratingReminderSentAt: null },

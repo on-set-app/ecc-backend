@@ -32,7 +32,8 @@ export class Rng {
   }
 
   pick<T>(items: readonly T[]): T {
-    if (items.length === 0) throw new Error('Rng.pick called with an empty list');
+    if (items.length === 0)
+      throw new Error("Rng.pick called with an empty list");
     return items[Math.floor(this.next() * items.length)]!;
   }
 
@@ -50,15 +51,23 @@ export class Rng {
   /** A date `minDaysAgo`–`maxDaysAgo` before `reference`, truncated to the minute. */
   pastDate(reference: Date, minDaysAgo: number, maxDaysAgo: number): Date {
     const days = this.int(minDaysAgo, maxDaysAgo);
-    const d = new Date(reference.getTime() - days * 86_400_000 - this.int(0, 1439) * 60_000);
+    const d = new Date(
+      reference.getTime() - days * 86_400_000 - this.int(0, 1439) * 60_000,
+    );
     d.setSeconds(0, 0);
     return d;
   }
 
   /** A date `minDaysAhead`–`maxDaysAhead` after `reference`, truncated to the minute. */
-  futureDate(reference: Date, minDaysAhead: number, maxDaysAhead: number): Date {
+  futureDate(
+    reference: Date,
+    minDaysAhead: number,
+    maxDaysAhead: number,
+  ): Date {
     const days = this.int(minDaysAhead, maxDaysAhead);
-    const d = new Date(reference.getTime() + days * 86_400_000 + this.int(0, 1439) * 60_000);
+    const d = new Date(
+      reference.getTime() + days * 86_400_000 + this.int(0, 1439) * 60_000,
+    );
     d.setSeconds(0, 0);
     return d;
   }

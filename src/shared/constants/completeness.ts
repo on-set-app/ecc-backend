@@ -8,22 +8,22 @@
 // =============================================================================
 
 export const MISSING_ITEM_KEYS = [
-  'headshot',
-  'full_body',
-  'profile_shot',
-  'three_quarter',
-  'digitals',
-  'showreel',
-  'bio',
-  'skills',
-  'attributes',
-  'primary_photo',
-  'voice_sample',
-  'social_links',
-  'languages',
-  'height',
-  'categories',
-  'display_name',
+  "headshot",
+  "full_body",
+  "profile_shot",
+  "three_quarter",
+  "digitals",
+  "showreel",
+  "bio",
+  "skills",
+  "attributes",
+  "primary_photo",
+  "voice_sample",
+  "social_links",
+  "languages",
+  "height",
+  "categories",
+  "display_name",
 ] as const satisfies readonly string[];
 export type MissingItemKey = (typeof MISSING_ITEM_KEYS)[number];
 

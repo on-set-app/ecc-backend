@@ -1,9 +1,9 @@
-import { z } from 'zod';
+import { z } from "zod";
 
-import { ProjectTypeValues } from '../enums';
+import { ProjectTypeValues } from "../enums";
 
-import { ProducerPublicView } from './producer';
-import { TalentPublicView } from './talent';
+import { ProducerPublicView } from "./producer";
+import { TalentPublicView } from "./talent";
 
 // =============================================================================
 // Credits & Productions — public profile work history.

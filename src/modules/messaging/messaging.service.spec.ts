@@ -1,4 +1,4 @@
-import { EventEmitter2 } from '@nestjs/event-emitter';
+import { EventEmitter2 } from "@nestjs/event-emitter";
 import type {
   Message,
   ProducerProfile,
@@ -6,21 +6,21 @@ import type {
   Role,
   TalentProfile,
   Thread,
-} from '@prisma/client';
+} from "@prisma/client";
 
-import { ForbiddenError, NotFoundError } from '../../common/errors/app-error';
-import { ThreadClosedError } from '../../common/errors/domain-errors';
-import type { CacheService } from '../../infra/redis/cache.service';
-import type { BookingService } from '../booking/booking.service';
-import type { ProducerRepository } from '../producer/producer.repository';
-import type { TalentRepository } from '../talent/talent.repository';
+import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
+import { ThreadClosedError } from "../../common/errors/domain-errors";
+import type { CacheService } from "../../infra/redis/cache.service";
+import type { BookingService } from "../booking/booking.service";
+import type { ProducerRepository } from "../producer/producer.repository";
+import type { TalentRepository } from "../talent/talent.repository";
 
 import type {
   MessageWithFromUser,
   ThreadWithApplicationStatus,
-} from './messaging.mapper';
-import type { MessagingRepository } from './messaging.repository';
-import { MessagingService } from './messaging.service';
+} from "./messaging.mapper";
+import type { MessagingRepository } from "./messaging.repository";
+import { MessagingService } from "./messaging.service";
 
 // =============================================================================
 // MessagingService unit spec — coverage for:
@@ -44,7 +44,7 @@ function makeRepo() {
     findByApplicationId: jest.fn(),
     findParticipants: jest
       .fn()
-      .mockResolvedValue({ talentId: 't1', producerId: 'p1' }),
+      .mockResolvedValue({ talentId: "t1", producerId: "p1" }),
     listForUser: jest.fn(),
     countUnreadForUser: jest.fn().mockResolvedValue(0),
     listMessages: jest.fn(),
@@ -71,14 +71,16 @@ function makeCache() {
 
 function makeTalentRepo(
   profile: { id: string; userId: string } | null = {
-    id: 't1',
-    userId: 'u-talent',
+    id: "t1",
+    userId: "u-talent",
   },
 ) {
   return {
-    findByUserId: jest.fn().mockImplementation((uid: string) =>
-      profile && profile.userId === uid ? profile : null,
-    ),
+    findByUserId: jest
+      .fn()
+      .mockImplementation((uid: string) =>
+        profile && profile.userId === uid ? profile : null,
+      ),
     findById: jest.fn(),
     create: jest.fn(),
     update: jest.fn(),
@@ -88,14 +90,16 @@ function makeTalentRepo(
 
 function makeProducerRepo(
   profile: { id: string; userId: string } | null = {
-    id: 'p1',
-    userId: 'u-prod',
+    id: "p1",
+    userId: "u-prod",
   },
 ) {
   return {
-    findByUserId: jest.fn().mockImplementation((uid: string) =>
-      profile && profile.userId === uid ? profile : null,
-    ),
+    findByUserId: jest
+      .fn()
+      .mockImplementation((uid: string) =>
+        profile && profile.userId === uid ? profile : null,
+      ),
     findById: jest.fn(),
     create: jest.fn(),
     update: jest.fn(),
@@ -104,16 +108,16 @@ function makeProducerRepo(
 
 function makeProject(): Project {
   return {
-    id: 'proj1',
-    producerId: 'p1',
-    title: 'Cairo Nights',
-    type: 'FILM',
-    description: 'desc',
+    id: "proj1",
+    producerId: "p1",
+    title: "Cairo Nights",
+    type: "FILM",
+    description: "desc",
     shootStart: null,
     shootEnd: null,
-    city: 'Cairo',
-    governorate: 'Cairo',
-    status: 'PUBLISHED',
+    city: "Cairo",
+    governorate: "Cairo",
+    status: "PUBLISHED",
     moderatedAt: null,
     moderatedBy: null,
     rejectionReason: null,
@@ -130,22 +134,22 @@ function makeProject(): Project {
 
 function makeRole(): Role & { project: Project } {
   return {
-    id: 'r1',
-    projectId: 'proj1',
-    title: 'Lead actor',
+    id: "r1",
+    projectId: "proj1",
+    title: "Lead actor",
     headcount: 1,
     gender: null,
     ageMin: 25,
     ageMax: 40,
-    category: 'ACTOR',
-    categories: ['ACTOR'],
+    category: "ACTOR",
+    categories: ["ACTOR"],
     preferredSkills: [],
     ageGroup: null,
     requiredSkills: [],
     dialects: [],
-    payStatus: 'PAID',
+    payStatus: "PAID",
     payAmountEgp: 50000,
-    description: 'role desc',
+    description: "role desc",
     closedAt: null,
     autoClosedAt: null,
     createdAt: new Date(),
@@ -157,58 +161,56 @@ function makeThreadRow(
   overrides: Partial<Thread> = {},
 ): ThreadWithApplicationStatus & { _count: { messages: number } } {
   return {
-    id: 'th1',
-    applicationId: 'a1',
-    talentId: 't1',
-    producerId: 'p1',
+    id: "th1",
+    applicationId: "a1",
+    talentId: "t1",
+    producerId: "p1",
     talentLastReadAt: null,
     producerLastReadAt: null,
     closedAt: null,
-    conversationStatus: 'PENDING',
-    lastMessageAt: new Date('2026-05-05'),
+    conversationStatus: "PENDING",
+    lastMessageAt: new Date("2026-05-05"),
     createdAt: new Date(),
     updatedAt: new Date(),
-    application: { id: 'a1', status: 'SHORTLISTED', role: makeRole() },
+    application: { id: "a1", status: "SHORTLISTED", role: makeRole() },
     talent: {
-      id: 't1',
-      displayName: 'Sara Test',
-      user: { id: 'u-talent' },
+      id: "t1",
+      displayName: "Sara Test",
+      user: { id: "u-talent" },
       mediaAssets: [],
       // unrelated TalentProfile fields cast away — the embed type only
       // requires the fields used by the mapper.
-    } as unknown as ThreadWithApplicationStatus['talent'],
+    } as unknown as ThreadWithApplicationStatus["talent"],
     producer: {
-      id: 'p1',
-      companyName: 'Mizan Studios',
+      id: "p1",
+      companyName: "Mizan Studios",
       verified: true,
-      user: { id: 'u-prod' },
-    } as unknown as ThreadWithApplicationStatus['producer'],
+      user: { id: "u-prod" },
+    } as unknown as ThreadWithApplicationStatus["producer"],
     messages: [],
     _count: { messages: 0 },
     ...overrides,
   };
 }
 
-function makeMessageRow(
-  overrides: Partial<Message> = {},
-): MessageWithFromUser {
+function makeMessageRow(overrides: Partial<Message> = {}): MessageWithFromUser {
   return {
-    id: 'm1',
-    threadId: 'th1',
-    fromId: 'u-talent',
-    toId: 'u-prod',
-    kind: 'USER',
-    body: 'hello',
+    id: "m1",
+    threadId: "th1",
+    fromId: "u-talent",
+    toId: "u-prod",
+    kind: "USER",
+    body: "hello",
     flagged: false,
     systemEventType: null,
     bookingId: null,
     createdAt: new Date(),
     from: {
-      id: 'u-talent',
-      role: 'TALENT',
-      talentProfile: { displayName: 'Sara Test' },
+      id: "u-talent",
+      role: "TALENT",
+      talentProfile: { displayName: "Sara Test" },
       producerProfile: null,
-    } as unknown as MessageWithFromUser['from'],
+    } as unknown as MessageWithFromUser["from"],
     ...overrides,
   };
 }
@@ -221,13 +223,15 @@ function makeBookingService() {
   };
 }
 
-function makeService(opts: {
-  repo?: ReturnType<typeof makeRepo>;
-  talents?: ReturnType<typeof makeTalentRepo>;
-  producers?: ReturnType<typeof makeProducerRepo>;
-  events?: { emit: jest.Mock };
-  bookingService?: ReturnType<typeof makeBookingService>;
-} = {}) {
+function makeService(
+  opts: {
+    repo?: ReturnType<typeof makeRepo>;
+    talents?: ReturnType<typeof makeTalentRepo>;
+    producers?: ReturnType<typeof makeProducerRepo>;
+    events?: { emit: jest.Mock };
+    bookingService?: ReturnType<typeof makeBookingService>;
+  } = {},
+) {
   const repo = opts.repo ?? makeRepo();
   const talents = opts.talents ?? makeTalentRepo();
   const producers = opts.producers ?? makeProducerRepo();
@@ -249,84 +253,84 @@ function makeService(opts: {
 // listThreads
 // =============================================================================
 
-describe('MessagingService.listThreads', () => {
-  it('throws ForbiddenError when actor has neither talent nor producer profile', async () => {
+describe("MessagingService.listThreads", () => {
+  it("throws ForbiddenError when actor has neither talent nor producer profile", async () => {
     const { service } = makeService({
       talents: makeTalentRepo(null),
       producers: makeProducerRepo(null),
     });
-    await expect(service.listThreads('u-noone', { limit: 20 })).rejects.toThrow(
+    await expect(service.listThreads("u-noone", { limit: 20 })).rejects.toThrow(
       ForbiddenError,
     );
   });
 
-  it('returns talent-perspective threads when actor is a talent', async () => {
+  it("returns talent-perspective threads when actor is a talent", async () => {
     const repo = makeRepo();
     repo.listForUser.mockResolvedValueOnce([makeThreadRow()]);
     const { service } = makeService({ repo });
-    const result = await service.listThreads('u-talent', { limit: 20 });
+    const result = await service.listThreads("u-talent", { limit: 20 });
     expect(repo.listForUser).toHaveBeenCalledWith(
-      expect.objectContaining({ side: 'TALENT', profileId: 't1' }),
+      expect.objectContaining({ side: "TALENT", profileId: "t1" }),
     );
-    expect(result.items[0].counterparty.role).toBe('PRODUCER');
+    expect(result.items[0].counterparty.role).toBe("PRODUCER");
   });
 
-  it('returns producer-perspective threads when actor is a producer', async () => {
+  it("returns producer-perspective threads when actor is a producer", async () => {
     const repo = makeRepo();
     repo.listForUser.mockResolvedValueOnce([makeThreadRow()]);
     const { service } = makeService({ repo });
-    const result = await service.listThreads('u-prod', { limit: 20 });
+    const result = await service.listThreads("u-prod", { limit: 20 });
     expect(repo.listForUser).toHaveBeenCalledWith(
-      expect.objectContaining({ side: 'PRODUCER', profileId: 'p1' }),
+      expect.objectContaining({ side: "PRODUCER", profileId: "p1" }),
     );
-    expect(result.items[0].counterparty.role).toBe('TALENT');
+    expect(result.items[0].counterparty.role).toBe("TALENT");
   });
 
-  it('emits nextCursor when limit + 1 rows returned', async () => {
+  it("emits nextCursor when limit + 1 rows returned", async () => {
     const repo = makeRepo();
     repo.listForUser.mockResolvedValueOnce([
-      makeThreadRow({ id: 'a' }),
-      makeThreadRow({ id: 'b' }),
-      makeThreadRow({ id: 'c' }),
+      makeThreadRow({ id: "a" }),
+      makeThreadRow({ id: "b" }),
+      makeThreadRow({ id: "c" }),
     ]);
     const { service } = makeService({ repo });
-    const result = await service.listThreads('u-talent', { limit: 2 });
+    const result = await service.listThreads("u-talent", { limit: 2 });
     expect(result.items).toHaveLength(2);
     expect(result.nextCursor).not.toBeNull();
   });
 
-  it('forwards state filter to the repository', async () => {
+  it("forwards state filter to the repository", async () => {
     const repo = makeRepo();
     repo.listForUser.mockResolvedValueOnce([]);
     const { service } = makeService({ repo });
-    await service.listThreads('u-talent', { state: 'all', limit: 20 });
+    await service.listThreads("u-talent", { state: "all", limit: 20 });
     expect(repo.listForUser).toHaveBeenCalledWith(
-      expect.objectContaining({ state: 'all' }),
+      expect.objectContaining({ state: "all" }),
     );
   });
 
-  it('forwards the conversation-status filter to the repository', async () => {
+  it("forwards the conversation-status filter to the repository", async () => {
     const repo = makeRepo();
     repo.listForUser.mockResolvedValueOnce([]);
     const { service } = makeService({ repo });
-    await service.listThreads('u-talent', { status: 'CONFIRMED', limit: 20 });
+    await service.listThreads("u-talent", { status: "CONFIRMED", limit: 20 });
     expect(repo.listForUser).toHaveBeenCalledWith(
-      expect.objectContaining({ status: 'CONFIRMED' }),
+      expect.objectContaining({ status: "CONFIRMED" }),
     );
   });
 
-  it('projects conversationStatus + shoot context onto ThreadView', async () => {
+  it("projects conversationStatus + shoot context onto ThreadView", async () => {
     const repo = makeRepo();
     repo.listForUser.mockResolvedValueOnce([
-      makeThreadRow({ conversationStatus: 'CONFIRMED' }),
+      makeThreadRow({ conversationStatus: "CONFIRMED" }),
     ]);
     const { service } = makeService({ repo });
-    const result = await service.listThreads('u-talent', { limit: 20 });
-    expect(result.items[0].conversationStatus).toBe('CONFIRMED');
+    const result = await service.listThreads("u-talent", { limit: 20 });
+    expect(result.items[0].conversationStatus).toBe("CONFIRMED");
     // makeProject fixture: shoot dates unset, city Cairo.
     expect(result.items[0].context.shootStart).toBeNull();
     expect(result.items[0].context.shootEnd).toBeNull();
-    expect(result.items[0].context.projectCity).toBe('Cairo');
+    expect(result.items[0].context.projectCity).toBe("Cairo");
   });
 });
 
@@ -334,50 +338,54 @@ describe('MessagingService.listThreads', () => {
 // getThread / listMessages — ownership leak guard
 // =============================================================================
 
-describe('MessagingService.getThread', () => {
-  it('returns 404 (not 403) when actor is not a thread participant', async () => {
+describe("MessagingService.getThread", () => {
+  it("returns 404 (not 403) when actor is not a thread participant", async () => {
     const repo = makeRepo();
-    repo.findById.mockResolvedValueOnce(makeThreadRow({ talentId: 't-other' }));
+    repo.findById.mockResolvedValueOnce(makeThreadRow({ talentId: "t-other" }));
     const { service } = makeService({ repo });
-    await expect(service.getThread('u-talent', 'th1')).rejects.toThrow(
+    await expect(service.getThread("u-talent", "th1")).rejects.toThrow(
       NotFoundError,
     );
   });
 
-  it('returns the thread when actor is the talent participant', async () => {
+  it("returns the thread when actor is the talent participant", async () => {
     const repo = makeRepo();
     repo.findById.mockResolvedValueOnce(makeThreadRow());
     const { service } = makeService({ repo });
-    const result = await service.getThread('u-talent', 'th1');
-    expect(result.id).toBe('th1');
-    expect(result.counterparty.role).toBe('PRODUCER');
+    const result = await service.getThread("u-talent", "th1");
+    expect(result.id).toBe("th1");
+    expect(result.counterparty.role).toBe("PRODUCER");
   });
 
-  it('embeds the application status and the latest booking', async () => {
+  it("embeds the application status and the latest booking", async () => {
     const repo = makeRepo();
     repo.findById.mockResolvedValueOnce(
-      makeThreadRow({ application: { id: 'a1', status: 'BOOKED', role: makeRole() } } as Partial<Thread>),
+      makeThreadRow({
+        application: { id: "a1", status: "BOOKED", role: makeRole() },
+      } as Partial<Thread>),
     );
     const bookingService = makeBookingService();
     bookingService.findLatestViewForApplication.mockResolvedValueOnce({
-      id: 'bk1',
+      id: "bk1",
     } as unknown);
     const { service } = makeService({ repo, bookingService });
 
-    const detail = await service.getThread('u-talent', 'th1');
+    const detail = await service.getThread("u-talent", "th1");
 
-    expect(bookingService.findLatestViewForApplication).toHaveBeenCalledWith('a1');
-    expect(detail.applicationStatus).toBe('BOOKED');
-    expect(detail.booking?.id).toBe('bk1');
+    expect(bookingService.findLatestViewForApplication).toHaveBeenCalledWith(
+      "a1",
+    );
+    expect(detail.applicationStatus).toBe("BOOKED");
+    expect(detail.booking?.id).toBe("bk1");
   });
 
-  it('embeds a null booking when the application has none', async () => {
+  it("embeds a null booking when the application has none", async () => {
     const repo = makeRepo();
     repo.findById.mockResolvedValueOnce(makeThreadRow());
     const { service } = makeService({ repo }); // booking service defaults to null
-    const detail = await service.getThread('u-talent', 'th1');
+    const detail = await service.getThread("u-talent", "th1");
     expect(detail.booking).toBeNull();
-    expect(detail.applicationStatus).toBe('SHORTLISTED');
+    expect(detail.applicationStatus).toBe("SHORTLISTED");
   });
 });
 
@@ -385,46 +393,46 @@ describe('MessagingService.getThread', () => {
 // sendMessage — the meaningful behaviors
 // =============================================================================
 
-describe('MessagingService.sendMessage', () => {
-  it('throws ThreadClosedError when the thread is closed', async () => {
+describe("MessagingService.sendMessage", () => {
+  it("throws ThreadClosedError when the thread is closed", async () => {
     const repo = makeRepo();
     repo.findById.mockResolvedValueOnce(
       makeThreadRow({ closedAt: new Date() }),
     );
     const { service } = makeService({ repo });
     await expect(
-      service.sendMessage('u-talent', 'th1', { body: 'hello' }),
+      service.sendMessage("u-talent", "th1", { body: "hello" }),
     ).rejects.toThrow(ThreadClosedError);
   });
 
-  it('persists clean body unchanged + does not flag', async () => {
+  it("persists clean body unchanged + does not flag", async () => {
     const repo = makeRepo();
     repo.findById.mockResolvedValueOnce(makeThreadRow());
     repo.appendUserMessageInTransaction.mockResolvedValueOnce(
-      makeMessageRow({ body: 'Are you available 12 May?' }),
+      makeMessageRow({ body: "Are you available 12 May?" }),
     );
     const { service } = makeService({ repo });
-    const result = await service.sendMessage('u-talent', 'th1', {
-      body: 'Are you available 12 May?',
+    const result = await service.sendMessage("u-talent", "th1", {
+      body: "Are you available 12 May?",
     });
     expect(repo.appendUserMessageInTransaction).toHaveBeenCalledWith(
       expect.objectContaining({
-        body: 'Are you available 12 May?',
+        body: "Are you available 12 May?",
         flagged: false,
       }),
     );
     expect(result.sanitization).toBeNull();
   });
 
-  it('sanitizes phone numbers + flags + returns sanitization report', async () => {
+  it("sanitizes phone numbers + flags + returns sanitization report", async () => {
     const repo = makeRepo();
     repo.findById.mockResolvedValueOnce(makeThreadRow());
     repo.appendUserMessageInTransaction.mockResolvedValueOnce(
-      makeMessageRow({ body: 'Call me at [hidden]', flagged: true }),
+      makeMessageRow({ body: "Call me at [hidden]", flagged: true }),
     );
     const { service } = makeService({ repo });
-    const result = await service.sendMessage('u-talent', 'th1', {
-      body: 'Call me at +201012345678',
+    const result = await service.sendMessage("u-talent", "th1", {
+      body: "Call me at +201012345678",
     });
     expect(repo.appendUserMessageInTransaction).toHaveBeenCalledWith(
       expect.objectContaining({ flagged: true }),
@@ -434,102 +442,102 @@ describe('MessagingService.sendMessage', () => {
         body: string;
       }
     ).body;
-    expect(sentBody).toContain('[hidden]');
-    expect(sentBody).not.toContain('201012345678');
+    expect(sentBody).toContain("[hidden]");
+    expect(sentBody).not.toContain("201012345678");
     expect(result.sanitization).not.toBeNull();
-    expect(result.sanitization?.detected).toContain('PHONE');
+    expect(result.sanitization?.detected).toContain("PHONE");
   });
 
-  it('rejects messages whose entire body was leakage', async () => {
+  it("rejects messages whose entire body was leakage", async () => {
     const repo = makeRepo();
     repo.findById.mockResolvedValueOnce(makeThreadRow());
     const { service } = makeService({ repo });
     await expect(
-      service.sendMessage('u-talent', 'th1', { body: '+201012345678' }),
+      service.sendMessage("u-talent", "th1", { body: "+201012345678" }),
     ).rejects.toThrow(ThreadClosedError);
     expect(repo.appendUserMessageInTransaction).not.toHaveBeenCalled();
   });
 
-  it('emits message.created with the recipient as the OTHER side', async () => {
+  it("emits message.created with the recipient as the OTHER side", async () => {
     const repo = makeRepo();
     repo.findById.mockResolvedValueOnce(makeThreadRow());
     repo.appendUserMessageInTransaction.mockResolvedValueOnce(
-      makeMessageRow({ id: 'm-new' }),
+      makeMessageRow({ id: "m-new" }),
     );
     const events = { emit: jest.fn() };
     const { service } = makeService({ repo, events });
-    await service.sendMessage('u-talent', 'th1', { body: 'hi there' });
+    await service.sendMessage("u-talent", "th1", { body: "hi there" });
     expect(events.emit).toHaveBeenCalledWith(
-      'message.created',
+      "message.created",
       expect.objectContaining({
-        messageId: 'm-new',
-        recipientUserId: 'u-prod',
-        fromId: 'u-talent',
+        messageId: "m-new",
+        recipientUserId: "u-prod",
+        fromId: "u-talent",
       }),
     );
   });
 
   // --- ON-SET Phase 2: CONFIRMED threads skip sanitization entirely ---------
 
-  it('stores a phone number verbatim on a CONFIRMED thread (no flag, no report)', async () => {
+  it("stores a phone number verbatim on a CONFIRMED thread (no flag, no report)", async () => {
     const repo = makeRepo();
     repo.findById.mockResolvedValueOnce(
-      makeThreadRow({ conversationStatus: 'CONFIRMED' }),
+      makeThreadRow({ conversationStatus: "CONFIRMED" }),
     );
     repo.appendUserMessageInTransaction.mockResolvedValueOnce(
-      makeMessageRow({ body: 'call me 01012345678' }),
+      makeMessageRow({ body: "call me 01012345678" }),
     );
     const { service } = makeService({ repo });
-    const result = await service.sendMessage('u-talent', 'th1', {
-      body: 'call me 01012345678',
+    const result = await service.sendMessage("u-talent", "th1", {
+      body: "call me 01012345678",
     });
     expect(repo.appendUserMessageInTransaction).toHaveBeenCalledWith(
       expect.objectContaining({
-        body: 'call me 01012345678',
+        body: "call me 01012345678",
         flagged: false,
       }),
     );
     expect(result.sanitization).toBeNull();
   });
 
-  it('accepts an all-leakage body on a CONFIRMED thread (empty-residual check skipped)', async () => {
+  it("accepts an all-leakage body on a CONFIRMED thread (empty-residual check skipped)", async () => {
     const repo = makeRepo();
     repo.findById.mockResolvedValueOnce(
-      makeThreadRow({ conversationStatus: 'CONFIRMED' }),
+      makeThreadRow({ conversationStatus: "CONFIRMED" }),
     );
     repo.appendUserMessageInTransaction.mockResolvedValueOnce(
-      makeMessageRow({ body: '+201012345678' }),
+      makeMessageRow({ body: "+201012345678" }),
     );
     const { service } = makeService({ repo });
-    const result = await service.sendMessage('u-talent', 'th1', {
-      body: '+201012345678',
+    const result = await service.sendMessage("u-talent", "th1", {
+      body: "+201012345678",
     });
     expect(repo.appendUserMessageInTransaction).toHaveBeenCalledWith(
-      expect.objectContaining({ body: '+201012345678', flagged: false }),
+      expect.objectContaining({ body: "+201012345678", flagged: false }),
     );
     expect(result.sanitization).toBeNull();
   });
 
-  it('still redacts + flags on a PENDING thread', async () => {
+  it("still redacts + flags on a PENDING thread", async () => {
     const repo = makeRepo();
     repo.findById.mockResolvedValueOnce(
-      makeThreadRow({ conversationStatus: 'PENDING' }),
+      makeThreadRow({ conversationStatus: "PENDING" }),
     );
     repo.appendUserMessageInTransaction.mockResolvedValueOnce(
-      makeMessageRow({ body: 'call me [hidden]', flagged: true }),
+      makeMessageRow({ body: "call me [hidden]", flagged: true }),
     );
     const { service } = makeService({ repo });
-    const result = await service.sendMessage('u-talent', 'th1', {
-      body: 'call me 01012345678',
+    const result = await service.sendMessage("u-talent", "th1", {
+      body: "call me 01012345678",
     });
     const sentBody = (
       repo.appendUserMessageInTransaction.mock.calls[0]?.[0] as {
         body: string;
       }
     ).body;
-    expect(sentBody).toContain('[hidden]');
-    expect(sentBody).not.toContain('01012345678');
-    expect(result.sanitization?.detected).toContain('PHONE');
+    expect(sentBody).toContain("[hidden]");
+    expect(sentBody).not.toContain("01012345678");
+    expect(result.sanitization?.detected).toContain("PHONE");
   });
 });
 
@@ -537,22 +545,22 @@ describe('MessagingService.sendMessage', () => {
 // appendSystemMessage — internal write path used by MessagingListener
 // =============================================================================
 
-describe('MessagingService.appendSystemMessage', () => {
-  it('persists bookingId on booking-narration system messages', async () => {
+describe("MessagingService.appendSystemMessage", () => {
+  it("persists bookingId on booking-narration system messages", async () => {
     const repo = makeRepo();
     repo.appendSystemMessageInTransaction.mockResolvedValueOnce(
       makeMessageRow(),
     );
     const { service } = makeService({ repo });
     await service.appendSystemMessage({
-      threadId: 'thread-1',
-      toId: 'user-1',
-      body: 'Booking offer sent',
-      systemEventType: 'booking.issued',
-      bookingId: 'booking-1',
+      threadId: "thread-1",
+      toId: "user-1",
+      body: "Booking offer sent",
+      systemEventType: "booking.issued",
+      bookingId: "booking-1",
     });
     expect(repo.appendSystemMessageInTransaction).toHaveBeenCalledWith(
-      expect.objectContaining({ bookingId: 'booking-1' }),
+      expect.objectContaining({ bookingId: "booking-1" }),
     );
   });
 });
@@ -561,38 +569,36 @@ describe('MessagingService.appendSystemMessage', () => {
 // markRead / unreadCount
 // =============================================================================
 
-describe('MessagingService.markRead', () => {
-  it('writes the talent side timestamp when actor is talent', async () => {
+describe("MessagingService.markRead", () => {
+  it("writes the talent side timestamp when actor is talent", async () => {
     const repo = makeRepo();
     repo.findById
       .mockResolvedValueOnce(makeThreadRow())
       .mockResolvedValueOnce(makeThreadRow({ talentLastReadAt: new Date() }));
     const { service } = makeService({ repo });
-    await service.markRead('u-talent', 'th1');
-    expect(repo.markRead).toHaveBeenCalledWith('th1', 'TALENT');
+    await service.markRead("u-talent", "th1");
+    expect(repo.markRead).toHaveBeenCalledWith("th1", "TALENT");
   });
 
-  it('writes the producer side timestamp when actor is producer', async () => {
+  it("writes the producer side timestamp when actor is producer", async () => {
     const repo = makeRepo();
     repo.findById
       .mockResolvedValueOnce(makeThreadRow())
-      .mockResolvedValueOnce(
-        makeThreadRow({ producerLastReadAt: new Date() }),
-      );
+      .mockResolvedValueOnce(makeThreadRow({ producerLastReadAt: new Date() }));
     const { service } = makeService({ repo });
-    await service.markRead('u-prod', 'th1');
-    expect(repo.markRead).toHaveBeenCalledWith('th1', 'PRODUCER');
+    await service.markRead("u-prod", "th1");
+    expect(repo.markRead).toHaveBeenCalledWith("th1", "PRODUCER");
   });
 });
 
-describe('MessagingService.unreadCount', () => {
-  it('returns the canonical total for the resolved side', async () => {
+describe("MessagingService.unreadCount", () => {
+  it("returns the canonical total for the resolved side", async () => {
     const repo = makeRepo();
     repo.countUnreadForUser.mockResolvedValueOnce(7);
     const { service } = makeService({ repo });
-    const result = await service.unreadCount('u-talent');
+    const result = await service.unreadCount("u-talent");
     expect(result.totalUnreadCount).toBe(7);
-    expect(repo.countUnreadForUser).toHaveBeenCalledWith('TALENT', 't1');
+    expect(repo.countUnreadForUser).toHaveBeenCalledWith("TALENT", "t1");
   });
 });
 
@@ -600,65 +606,65 @@ describe('MessagingService.unreadCount', () => {
 // Internal write path — ensureThreadForApplication / closeThreadForApplication
 // =============================================================================
 
-describe('MessagingService.ensureThreadForApplication', () => {
-  it('returns existing thread without re-creating on re-shortlist', async () => {
+describe("MessagingService.ensureThreadForApplication", () => {
+  it("returns existing thread without re-creating on re-shortlist", async () => {
     const repo = makeRepo();
     repo.findByApplicationId.mockResolvedValueOnce({
-      id: 'th-existing',
+      id: "th-existing",
     } as Thread);
     const { service } = makeService({ repo });
     const result = await service.ensureThreadForApplication({
-      applicationId: 'a1',
-      talentId: 't1',
-      producerId: 'p1',
+      applicationId: "a1",
+      talentId: "t1",
+      producerId: "p1",
     });
-    expect(result).toEqual({ id: 'th-existing', created: false });
+    expect(result).toEqual({ id: "th-existing", created: false });
     expect(repo.upsertThread).not.toHaveBeenCalled();
   });
 
-  it('creates a new thread on first shortlist', async () => {
+  it("creates a new thread on first shortlist", async () => {
     const repo = makeRepo();
     repo.findByApplicationId.mockResolvedValueOnce(null);
-    repo.upsertThread.mockResolvedValueOnce({ id: 'th-new' } as Thread);
+    repo.upsertThread.mockResolvedValueOnce({ id: "th-new" } as Thread);
     const { service } = makeService({ repo });
     const result = await service.ensureThreadForApplication({
-      applicationId: 'a1',
-      talentId: 't1',
-      producerId: 'p1',
+      applicationId: "a1",
+      talentId: "t1",
+      producerId: "p1",
     });
-    expect(result).toEqual({ id: 'th-new', created: true });
+    expect(result).toEqual({ id: "th-new", created: true });
   });
 });
 
-describe('MessagingService.closeThreadForApplication', () => {
-  it('no-ops when no thread exists for the application', async () => {
+describe("MessagingService.closeThreadForApplication", () => {
+  it("no-ops when no thread exists for the application", async () => {
     const repo = makeRepo();
     repo.findByApplicationId.mockResolvedValueOnce(null);
     const { service } = makeService({ repo });
-    await service.closeThreadForApplication('a-missing');
+    await service.closeThreadForApplication("a-missing");
     expect(repo.closeThread).not.toHaveBeenCalled();
   });
 
-  it('no-ops when the thread is already closed', async () => {
+  it("no-ops when the thread is already closed", async () => {
     const repo = makeRepo();
     repo.findByApplicationId.mockResolvedValueOnce({
-      id: 'th1',
+      id: "th1",
       closedAt: new Date(),
     } as Thread);
     const { service } = makeService({ repo });
-    await service.closeThreadForApplication('a1');
+    await service.closeThreadForApplication("a1");
     expect(repo.closeThread).not.toHaveBeenCalled();
   });
 
-  it('closes an open thread', async () => {
+  it("closes an open thread", async () => {
     const repo = makeRepo();
     repo.findByApplicationId.mockResolvedValueOnce({
-      id: 'th1',
+      id: "th1",
       closedAt: null,
     } as Thread);
     const { service } = makeService({ repo });
-    await service.closeThreadForApplication('a1');
-    expect(repo.closeThread).toHaveBeenCalledWith('th1');
+    await service.closeThreadForApplication("a1");
+    expect(repo.closeThread).toHaveBeenCalledWith("th1");
   });
 });
 
@@ -666,90 +672,94 @@ describe('MessagingService.closeThreadForApplication', () => {
 // setConversationStatus — ON-SET Phase 2 listener write path
 // =============================================================================
 
-describe('MessagingService.setConversationStatus', () => {
-  it('no-ops when no thread exists for the application', async () => {
+describe("MessagingService.setConversationStatus", () => {
+  it("no-ops when no thread exists for the application", async () => {
     const repo = makeRepo();
     repo.findByApplicationId.mockResolvedValueOnce(null);
     const { service } = makeService({ repo });
-    await service.setConversationStatus('a-missing', 'CONFIRMED');
+    await service.setConversationStatus("a-missing", "CONFIRMED");
     expect(repo.setConversationStatus).not.toHaveBeenCalled();
   });
 
-  it('stamps CONFIRMED on an open thread without closing it', async () => {
+  it("stamps CONFIRMED on an open thread without closing it", async () => {
     const repo = makeRepo();
     repo.findByApplicationId.mockResolvedValueOnce({
-      id: 'th1',
+      id: "th1",
       closedAt: null,
     } as Thread);
     const { service } = makeService({ repo });
-    await service.setConversationStatus('a1', 'CONFIRMED');
-    expect(repo.setConversationStatus).toHaveBeenCalledWith('th1', 'CONFIRMED', {
-      close: false,
-    });
+    await service.setConversationStatus("a1", "CONFIRMED");
+    expect(repo.setConversationStatus).toHaveBeenCalledWith(
+      "th1",
+      "CONFIRMED",
+      {
+        close: false,
+      },
+    );
   });
 
-  it('refuses to move a closed thread back to PENDING (declined after archive)', async () => {
+  it("refuses to move a closed thread back to PENDING (declined after archive)", async () => {
     const repo = makeRepo();
     repo.findByApplicationId.mockResolvedValueOnce({
-      id: 'th1',
+      id: "th1",
       closedAt: new Date(),
     } as Thread);
     const { service } = makeService({ repo });
-    await service.setConversationStatus('a1', 'PENDING');
+    await service.setConversationStatus("a1", "PENDING");
     expect(repo.setConversationStatus).not.toHaveBeenCalled();
   });
 
-  it('still stamps ARCHIVED on an already-closed thread (idempotent, no re-close)', async () => {
+  it("still stamps ARCHIVED on an already-closed thread (idempotent, no re-close)", async () => {
     const repo = makeRepo();
     repo.findByApplicationId.mockResolvedValueOnce({
-      id: 'th1',
+      id: "th1",
       closedAt: new Date(),
     } as Thread);
     const { service } = makeService({ repo });
-    await service.setConversationStatus('a1', 'ARCHIVED', { close: true });
+    await service.setConversationStatus("a1", "ARCHIVED", { close: true });
     // Status write still lands, but closedAt is NOT re-stamped — the
     // paper trail keeps the original closure time.
-    expect(repo.setConversationStatus).toHaveBeenCalledWith('th1', 'ARCHIVED', {
+    expect(repo.setConversationStatus).toHaveBeenCalledWith("th1", "ARCHIVED", {
       close: false,
     });
   });
 
-  it('closes in the same write when close is requested on an open thread', async () => {
+  it("closes in the same write when close is requested on an open thread", async () => {
     const repo = makeRepo();
     repo.findByApplicationId.mockResolvedValueOnce({
-      id: 'th1',
+      id: "th1",
       closedAt: null,
     } as Thread);
     const { service } = makeService({ repo });
-    await service.setConversationStatus('a1', 'ARCHIVED', { close: true });
-    expect(repo.setConversationStatus).toHaveBeenCalledWith('th1', 'ARCHIVED', {
+    await service.setConversationStatus("a1", "ARCHIVED", { close: true });
+    expect(repo.setConversationStatus).toHaveBeenCalledWith("th1", "ARCHIVED", {
       close: true,
     });
   });
 
-  it('reports whether a write happened (true applied / false refused)', async () => {
+  it("reports whether a write happened (true applied / false refused)", async () => {
     const repo = makeRepo();
     repo.findByApplicationId
-      .mockResolvedValueOnce({ id: 'th1', closedAt: null } as Thread)
-      .mockResolvedValueOnce({ id: 'th1', closedAt: new Date() } as Thread);
+      .mockResolvedValueOnce({ id: "th1", closedAt: null } as Thread)
+      .mockResolvedValueOnce({ id: "th1", closedAt: new Date() } as Thread);
     const { service } = makeService({ repo });
-    await expect(service.setConversationStatus('a1', 'CONFIRMED')).resolves.toBe(
-      true,
-    );
-    await expect(service.setConversationStatus('a1', 'CONFIRMED')).resolves.toBe(
-      false,
-    );
+    await expect(
+      service.setConversationStatus("a1", "CONFIRMED"),
+    ).resolves.toBe(true);
+    await expect(
+      service.setConversationStatus("a1", "CONFIRMED"),
+    ).resolves.toBe(false);
   });
 
-  it('onlyIfConfirmed skips a PENDING thread (cancel-from-ISSUED keeps the chat open)', async () => {
+  it("onlyIfConfirmed skips a PENDING thread (cancel-from-ISSUED keeps the chat open)", async () => {
     const repo = makeRepo();
     repo.findByApplicationId.mockResolvedValueOnce({
-      id: 'th1',
+      id: "th1",
       closedAt: null,
-      conversationStatus: 'PENDING',
+      conversationStatus: "PENDING",
     } as Thread);
     const { service } = makeService({ repo });
-    const applied = await service.setConversationStatus('a1', 'ARCHIVED', {
+    const applied = await service.setConversationStatus("a1", "ARCHIVED", {
       close: true,
       onlyIfConfirmed: true,
     });
@@ -757,20 +767,20 @@ describe('MessagingService.setConversationStatus', () => {
     expect(repo.setConversationStatus).not.toHaveBeenCalled();
   });
 
-  it('onlyIfConfirmed archives a CONFIRMED thread (cancel-after-accept)', async () => {
+  it("onlyIfConfirmed archives a CONFIRMED thread (cancel-after-accept)", async () => {
     const repo = makeRepo();
     repo.findByApplicationId.mockResolvedValueOnce({
-      id: 'th1',
+      id: "th1",
       closedAt: null,
-      conversationStatus: 'CONFIRMED',
+      conversationStatus: "CONFIRMED",
     } as Thread);
     const { service } = makeService({ repo });
-    const applied = await service.setConversationStatus('a1', 'ARCHIVED', {
+    const applied = await service.setConversationStatus("a1", "ARCHIVED", {
       close: true,
       onlyIfConfirmed: true,
     });
     expect(applied).toBe(true);
-    expect(repo.setConversationStatus).toHaveBeenCalledWith('th1', 'ARCHIVED', {
+    expect(repo.setConversationStatus).toHaveBeenCalledWith("th1", "ARCHIVED", {
       close: true,
     });
   });
@@ -780,42 +790,42 @@ describe('MessagingService.setConversationStatus', () => {
 // reopenForNewOffer — fresh offer on a booking-archived thread
 // =============================================================================
 
-describe('MessagingService.reopenForNewOffer', () => {
-  it('reopens a closed thread whose application is still SHORTLISTED', async () => {
+describe("MessagingService.reopenForNewOffer", () => {
+  it("reopens a closed thread whose application is still SHORTLISTED", async () => {
     const repo = makeRepo();
     repo.findByApplicationId.mockResolvedValueOnce({
-      id: 'th1',
+      id: "th1",
       closedAt: new Date(),
-      talentId: 't1',
-      producerId: 'p1',
-      application: { status: 'SHORTLISTED' },
+      talentId: "t1",
+      producerId: "p1",
+      application: { status: "SHORTLISTED" },
     } as unknown as Thread);
     const { service } = makeService({ repo });
-    await service.reopenForNewOffer('a1');
-    expect(repo.reopenThread).toHaveBeenCalledWith('th1');
+    await service.reopenForNewOffer("a1");
+    expect(repo.reopenThread).toHaveBeenCalledWith("th1");
   });
 
-  it('never reopens an application-terminal close (withdrawn)', async () => {
+  it("never reopens an application-terminal close (withdrawn)", async () => {
     const repo = makeRepo();
     repo.findByApplicationId.mockResolvedValueOnce({
-      id: 'th1',
+      id: "th1",
       closedAt: new Date(),
-      application: { status: 'WITHDRAWN' },
+      application: { status: "WITHDRAWN" },
     } as unknown as Thread);
     const { service } = makeService({ repo });
-    await service.reopenForNewOffer('a1');
+    await service.reopenForNewOffer("a1");
     expect(repo.reopenThread).not.toHaveBeenCalled();
   });
 
-  it('no-ops on an open thread', async () => {
+  it("no-ops on an open thread", async () => {
     const repo = makeRepo();
     repo.findByApplicationId.mockResolvedValueOnce({
-      id: 'th1',
+      id: "th1",
       closedAt: null,
-      application: { status: 'SHORTLISTED' },
+      application: { status: "SHORTLISTED" },
     } as unknown as Thread);
     const { service } = makeService({ repo });
-    await service.reopenForNewOffer('a1');
+    await service.reopenForNewOffer("a1");
     expect(repo.reopenThread).not.toHaveBeenCalled();
   });
 });

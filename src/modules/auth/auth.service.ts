@@ -1,5 +1,5 @@
-import { Injectable } from '@nestjs/common';
-import type { User } from '@prisma/client';
+import { Injectable } from "@nestjs/common";
+import type { User } from "@prisma/client";
 
 import type {
   OtpRequestInput,
@@ -8,20 +8,20 @@ import type {
   SetRoleInput,
   TokenPair,
   UserRole,
-} from '@shared';
-import { isKnownLegalVersion } from '@shared';
+} from "@shared";
+import { isKnownLegalVersion } from "@shared";
 
 import {
   AdminAuthRequiredError,
   ConsentVersionUnknownError,
   ProfileLockedRoleSwitchError,
-} from '../../common/errors/domain-errors';
-import { PrismaService } from '../../infra/prisma/prisma.service';
-import { UsersService } from '../users/users.service';
+} from "../../common/errors/domain-errors";
+import { PrismaService } from "../../infra/prisma/prisma.service";
+import { UsersService } from "../users/users.service";
 
-import { OtpService } from './otp/otp.service';
-import { TokenService } from './tokens/token.service';
-import { normalizeEgyptPhone } from './otp/phone';
+import { OtpService } from "./otp/otp.service";
+import { TokenService } from "./tokens/token.service";
+import { normalizeEgyptPhone } from "./otp/phone";
 
 export interface AuthContext {
   readonly userAgent?: string;
@@ -29,7 +29,7 @@ export interface AuthContext {
 }
 
 // The mobile doors. Admin accounts use /v1/admin/auth/* exclusively.
-const MOBILE_ROLES = ['TALENT', 'PRODUCER'] as const;
+const MOBILE_ROLES = ["TALENT", "PRODUCER"] as const;
 
 @Injectable()
 export class AuthService {
@@ -45,7 +45,10 @@ export class AuthService {
     await this.otp.request(phone);
   }
 
-  async verifyOtp(input: OtpVerifyInput, ctx: AuthContext = {}): Promise<TokenPair> {
+  async verifyOtp(
+    input: OtpVerifyInput,
+    ctx: AuthContext = {},
+  ): Promise<TokenPair> {
     const phone = normalizeEgyptPhone(input.phone);
 
     // Consent versions are validated BEFORE the OTP is consumed — a stale
@@ -59,8 +62,10 @@ export class AuthService {
 
     const user = await this.findOrCreateUserByPhone(phone);
 
-    if (user.role === 'ADMIN') {
-      throw new AdminAuthRequiredError('Admin accounts sign in through the back office.');
+    if (user.role === "ADMIN") {
+      throw new AdminAuthRequiredError(
+        "Admin accounts sign in through the back office.",
+      );
     }
 
     if (input.signup) {
@@ -92,8 +97,10 @@ export class AuthService {
       include: { talentProfile: true, producerProfile: true },
     });
 
-    if (user.role === 'ADMIN') {
-      throw new ProfileLockedRoleSwitchError('Admin accounts cannot change role via this endpoint.');
+    if (user.role === "ADMIN") {
+      throw new ProfileLockedRoleSwitchError(
+        "Admin accounts cannot change role via this endpoint.",
+      );
     }
 
     if (user.role === input.role && user.roleConfirmedAt !== null) {
@@ -110,17 +117,19 @@ export class AuthService {
       return this.reissueFor(user, ctx);
     }
 
-    const hasTalent = user.talentProfile !== null && user.talentProfile.deletedAt === null;
-    const hasProducer = user.producerProfile !== null && user.producerProfile.deletedAt === null;
+    const hasTalent =
+      user.talentProfile !== null && user.talentProfile.deletedAt === null;
+    const hasProducer =
+      user.producerProfile !== null && user.producerProfile.deletedAt === null;
 
-    if (input.role === 'TALENT' && hasProducer) {
+    if (input.role === "TALENT" && hasProducer) {
       throw new ProfileLockedRoleSwitchError(
-        'Cannot switch to TALENT while an active producer profile exists.',
+        "Cannot switch to TALENT while an active producer profile exists.",
       );
     }
-    if (input.role === 'PRODUCER' && hasTalent) {
+    if (input.role === "PRODUCER" && hasTalent) {
       throw new ProfileLockedRoleSwitchError(
-        'Cannot switch to PRODUCER while an active talent profile exists.',
+        "Cannot switch to PRODUCER while an active talent profile exists.",
       );
     }
 
@@ -141,9 +150,16 @@ export class AuthService {
     return this.reissueFor(updated, ctx);
   }
 
-  async refresh(input: RefreshInput, ctx: AuthContext = {}): Promise<TokenPair> {
-    const rotated = await this.tokens.rotate(input.refreshToken, ctx, { allowRoles: MOBILE_ROLES });
-    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: rotated.userId } });
+  async refresh(
+    input: RefreshInput,
+    ctx: AuthContext = {},
+  ): Promise<TokenPair> {
+    const rotated = await this.tokens.rotate(input.refreshToken, ctx, {
+      allowRoles: MOBILE_ROLES,
+    });
+    const user = await this.prisma.user.findUniqueOrThrow({
+      where: { id: rotated.userId },
+    });
 
     return {
       accessToken: rotated.accessToken,
@@ -173,7 +189,7 @@ export class AuthService {
     return this.prisma.user.upsert({
       where: { phone },
       update: {},
-      create: { phone, role: 'TALENT', locale: 'ar' },
+      create: { phone, role: "TALENT", locale: "ar" },
     });
   }
 
@@ -184,7 +200,7 @@ export class AuthService {
     for (const version of [consent.termsVersion, consent.privacyVersion]) {
       if (!isKnownLegalVersion(version)) {
         throw new ConsentVersionUnknownError(
-          'Unknown legal document version',
+          "Unknown legal document version",
           `Version ${version} is not an accepted legal document version.`,
         );
       }
@@ -200,13 +216,13 @@ export class AuthService {
    */
   private async applySignup(
     user: User,
-    signup: NonNullable<OtpVerifyInput['signup']>,
+    signup: NonNullable<OtpVerifyInput["signup"]>,
   ): Promise<void> {
     await this.users.recordConsent(
       user.id,
       [
-        { doc: 'TERMS', version: signup.consent.termsVersion },
-        { doc: 'PRIVACY', version: signup.consent.privacyVersion },
+        { doc: "TERMS", version: signup.consent.termsVersion },
+        { doc: "PRIVACY", version: signup.consent.privacyVersion },
       ],
       signup.consent.locale,
     );
@@ -219,7 +235,7 @@ export class AuthService {
   }
 }
 
-function toTokenUser(user: User): TokenPair['user'] {
+function toTokenUser(user: User): TokenPair["user"] {
   return {
     id: user.id,
     role: user.role,

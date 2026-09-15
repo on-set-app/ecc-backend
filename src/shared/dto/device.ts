@@ -1,6 +1,6 @@
-import { z } from 'zod';
+import { z } from "zod";
 
-import { DeviceBuildTypeValues, DevicePlatformValues } from '../enums';
+import { DeviceBuildTypeValues, DevicePlatformValues } from "../enums";
 
 // =============================================================================
 // Device push token DTOs — Sprint 7.
@@ -21,7 +21,7 @@ import { DeviceBuildTypeValues, DevicePlatformValues } from '../enums';
 export const RegisterDeviceInput = z.object({
   token: z.string().trim().min(1).max(200),
   platform: z.enum(DevicePlatformValues),
-  buildType: z.enum(DeviceBuildTypeValues).default('EXPO_GO'),
+  buildType: z.enum(DeviceBuildTypeValues).default("EXPO_GO"),
 });
 export type RegisterDeviceInput = z.infer<typeof RegisterDeviceInput>;
 

@@ -47,7 +47,10 @@ function overlap(want: readonly string[], have: ReadonlySet<string>): number {
  * not what a producer reading their own brief means.
  */
 export function countSkillHits(
-  role: { readonly requiredSkills: readonly string[]; readonly preferredSkills: readonly string[] },
+  role: {
+    readonly requiredSkills: readonly string[];
+    readonly preferredSkills: readonly string[];
+  },
   talentSkills: readonly string[],
 ): SkillHits {
   if (talentSkills.length === 0) return NO_SKILL_HITS;

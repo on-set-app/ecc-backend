@@ -2,7 +2,7 @@ import {
   NotificationPriorities,
   type NotificationPriority,
   type NotificationType,
-} from '@shared';
+} from "@shared";
 
 // =============================================================================
 // Notification priority classifier — ON-SET Phase 8.
@@ -80,7 +80,8 @@ const PRIORITY_BY_TYPE: Record<NotificationType, NotificationPriority> = {
  */
 export function classifyPriority(type: string): NotificationPriority {
   return (
-    PRIORITY_BY_TYPE[type as NotificationType] ?? NotificationPriorities.Standard
+    PRIORITY_BY_TYPE[type as NotificationType] ??
+    NotificationPriorities.Standard
   );
 }
 

@@ -1,10 +1,10 @@
-import { Reflector } from '@nestjs/core';
-import { JwtService } from '@nestjs/jwt';
+import { Reflector } from "@nestjs/core";
+import { JwtService } from "@nestjs/jwt";
 
-import type { AppConfigService } from '../../config/config.service';
-import { UnauthorizedError } from '../errors/app-error';
+import type { AppConfigService } from "../../config/config.service";
+import { UnauthorizedError } from "../errors/app-error";
 
-import { JwtAuthGuard } from './jwt-auth.guard';
+import { JwtAuthGuard } from "./jwt-auth.guard";
 
 // =============================================================================
 // JwtAuthGuard — every protected endpoint depends on this.
@@ -30,7 +30,7 @@ function makeJwt(verifyImpl: (t: string) => Promise<unknown>): JwtService {
 }
 
 const config = {
-  auth: { accessSecret: 'test-secret' },
+  auth: { accessSecret: "test-secret" },
 } as unknown as AppConfigService;
 
 function makeCtx(headers: Record<string, string | undefined> = {}): {
@@ -49,8 +49,8 @@ function makeCtx(headers: Record<string, string | undefined> = {}): {
   };
 }
 
-describe('JwtAuthGuard', () => {
-  it('bypasses verification on @Public() handlers', async () => {
+describe("JwtAuthGuard", () => {
+  it("bypasses verification on @Public() handlers", async () => {
     const guard = new JwtAuthGuard(
       makeReflector(true),
       makeJwt(async () => ({})),
@@ -62,7 +62,7 @@ describe('JwtAuthGuard', () => {
     expect(result).toBe(true);
   });
 
-  it('throws UnauthorizedError when the bearer header is missing', async () => {
+  it("throws UnauthorizedError when the bearer header is missing", async () => {
     const guard = new JwtAuthGuard(
       makeReflector(false),
       makeJwt(async () => ({})),
@@ -74,7 +74,7 @@ describe('JwtAuthGuard', () => {
     );
   });
 
-  it('throws UnauthorizedError when bearer scheme is missing or wrong', async () => {
+  it("throws UnauthorizedError when bearer scheme is missing or wrong", async () => {
     const guard = new JwtAuthGuard(
       makeReflector(false),
       makeJwt(async () => ({})),
@@ -83,28 +83,30 @@ describe('JwtAuthGuard', () => {
 
     // No scheme — just the token alone.
     await expect(
-      guard.canActivate(makeCtx({ authorization: 'sometoken' }) as never),
+      guard.canActivate(makeCtx({ authorization: "sometoken" }) as never),
     ).rejects.toBeInstanceOf(UnauthorizedError);
 
     // Wrong scheme.
     await expect(
       guard.canActivate(
-        makeCtx({ authorization: 'Basic dXNlcjpwYXNz' }) as never,
+        makeCtx({ authorization: "Basic dXNlcjpwYXNz" }) as never,
       ),
     ).rejects.toBeInstanceOf(UnauthorizedError);
   });
 
-  it('throws UnauthorizedError when verifyAsync rejects (invalid/expired token)', async () => {
+  it("throws UnauthorizedError when verifyAsync rejects (invalid/expired token)", async () => {
     const guard = new JwtAuthGuard(
       makeReflector(false),
       makeJwt(async () => {
-        throw new Error('jwt expired');
+        throw new Error("jwt expired");
       }),
       config,
     );
 
     await expect(
-      guard.canActivate(makeCtx({ authorization: 'Bearer xxx.yyy.zzz' }) as never),
+      guard.canActivate(
+        makeCtx({ authorization: "Bearer xxx.yyy.zzz" }) as never,
+      ),
     ).rejects.toBeInstanceOf(UnauthorizedError);
   });
 
@@ -112,30 +114,32 @@ describe('JwtAuthGuard', () => {
     const guard = new JwtAuthGuard(
       makeReflector(false),
       makeJwt(async () => ({
-        sub: 'u1',
-        role: 'PRODUCER',
-        typ: 'refresh', // wrong type
-        jti: 'r1',
+        sub: "u1",
+        role: "PRODUCER",
+        typ: "refresh", // wrong type
+        jti: "r1",
       })),
       config,
     );
 
     await expect(
-      guard.canActivate(makeCtx({ authorization: 'Bearer xxx.yyy.zzz' }) as never),
+      guard.canActivate(
+        makeCtx({ authorization: "Bearer xxx.yyy.zzz" }) as never,
+      ),
     ).rejects.toBeInstanceOf(UnauthorizedError);
   });
 
-  it('accepts a valid access token and attaches { userId, role } to req.user', async () => {
-    const ctx = makeCtx({ authorization: 'Bearer xxx.yyy.zzz' });
+  it("accepts a valid access token and attaches { userId, role } to req.user", async () => {
+    const ctx = makeCtx({ authorization: "Bearer xxx.yyy.zzz" });
     // Capture the request reference so we can assert req.user.
     const req = ctx.switchToHttp().getRequest() as { user?: unknown };
     const guard = new JwtAuthGuard(
       makeReflector(false),
       makeJwt(async () => ({
-        sub: 'u1',
-        role: 'TALENT',
-        typ: 'access',
-        jti: 'a1',
+        sub: "u1",
+        role: "TALENT",
+        typ: "access",
+        jti: "a1",
       })),
       config,
     );
@@ -143,6 +147,6 @@ describe('JwtAuthGuard', () => {
     const result = await guard.canActivate(ctx as never);
 
     expect(result).toBe(true);
-    expect(req.user).toEqual({ userId: 'u1', role: 'TALENT' });
+    expect(req.user).toEqual({ userId: "u1", role: "TALENT" });
   });
 });

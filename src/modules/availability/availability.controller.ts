@@ -1,4 +1,12 @@
-import { Body, Controller, Delete, Get, HttpCode, Put, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Put,
+  Query,
+} from "@nestjs/common";
 
 import {
   ListUnavailableDaysQuery as ListUnavailableDaysQuerySchema,
@@ -6,17 +14,17 @@ import {
   type ListUnavailableDaysQuery,
   type MutateUnavailableDaysInput,
   type UnavailableDaysResult,
-} from '@shared';
+} from "@shared";
 
 import {
   CurrentUser,
   type AuthUser,
-} from '../../common/decorators/current-user.decorator';
-import { RoleScope } from '../../common/decorators/role-scope.decorator';
-import { Roles } from '../../common/decorators/roles.decorator';
-import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
+} from "../../common/decorators/current-user.decorator";
+import { RoleScope } from "../../common/decorators/role-scope.decorator";
+import { Roles } from "../../common/decorators/roles.decorator";
+import { ZodValidationPipe } from "../../common/pipes/zod-validation.pipe";
 
-import { AvailabilityService } from './availability.service';
+import { AvailabilityService } from "./availability.service";
 
 // =============================================================================
 // AvailabilityController — the talent's own calendar (ON-SET Phase 8).
@@ -28,9 +36,9 @@ import { AvailabilityService } from './availability.service';
 // PUT rather than POST for the block route because the operation is
 // idempotent — sending the same days twice leaves the same state.
 // =============================================================================
-@RoleScope('TALENT')
-@Controller({ path: 'talents/me/unavailable-days', version: '1' })
-@Roles('TALENT')
+@RoleScope("TALENT")
+@Controller({ path: "talents/me/unavailable-days", version: "1" })
+@Roles("TALENT")
 export class AvailabilityController {
   constructor(private readonly availability: AvailabilityService) {}
 

@@ -1,5 +1,5 @@
-import { Injectable } from '@nestjs/common';
-import { EventEmitter2 } from '@nestjs/event-emitter';
+import { Injectable } from "@nestjs/common";
+import { EventEmitter2 } from "@nestjs/event-emitter";
 
 import {
   Events,
@@ -10,9 +10,9 @@ import {
   toPlatformDay,
   type RatingReminderPayload,
   type ShootEventPayload,
-} from '@shared';
+} from "@shared";
 
-import { ScheduleRepository } from './schedule.repository';
+import { ScheduleRepository } from "./schedule.repository";
 
 // =============================================================================
 // ScheduleService — the three scheduled notification sweeps (ON-SET Phase 8).
@@ -90,9 +90,7 @@ export class ScheduleService {
   async sweepShootDay(now: Date, limit: number): Promise<number> {
     const today = toPlatformDay(now);
     const from = platformDayStartUtc(today);
-    const to = new Date(
-      platformDayStartUtc(nextDay(today)).getTime() - 1,
-    );
+    const to = new Date(platformDayStartUtc(nextDay(today)).getTime() - 1);
     const due = await this.repo.findShootsToday(from, to, limit);
     if (due.length === 0) return 0;
 
@@ -159,6 +157,6 @@ export class ScheduleService {
 
 /** `YYYY-MM-DD` plus one day. Calendar arithmetic; the UTC is not a timezone. */
 function nextDay(day: string): string {
-  const [y, m, d] = day.split('-').map(Number);
+  const [y, m, d] = day.split("-").map(Number);
   return new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
 }

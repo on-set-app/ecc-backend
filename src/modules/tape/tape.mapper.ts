@@ -1,17 +1,17 @@
-import type { TapeRequest } from '@prisma/client';
+import type { TapeRequest } from "@prisma/client";
 
 import type {
   TapeRequestStatus,
   TapeRequestView,
   TapeSlateSnapshot,
-} from '@shared';
+} from "@shared";
 import {
   TAPE_LIMIT_SEC_DEFAULT,
   TAPE_RETENTION_DAYS,
   TapeSlateSnapshot as TapeSlateSnapshotSchema,
-} from '@shared';
+} from "@shared";
 
-import type { TapeRequestWithEmbeds } from './tape.repository';
+import type { TapeRequestWithEmbeds } from "./tape.repository";
 
 // =============================================================================
 // Resolved streaming URLs for one request.
@@ -31,7 +31,10 @@ export interface TapeStreamUrls {
   readonly thumbUrl: string | null;
 }
 
-export const NO_TAPE_STREAM: TapeStreamUrls = { videoUrl: null, thumbUrl: null };
+export const NO_TAPE_STREAM: TapeStreamUrls = {
+  videoUrl: null,
+  thumbUrl: null,
+};
 
 export function toTapeRequestView(
   tr: TapeRequestWithEmbeds | TapeRequest,
@@ -84,7 +87,9 @@ export function toTapeRequestView(
       ? {
           id: embeds.talent.id,
           displayName: embeds.talent.displayName,
-          primaryPhotoUrl: headshot ? (headshot.thumbUrl ?? headshot.url) : null,
+          primaryPhotoUrl: headshot
+            ? (headshot.thumbUrl ?? headshot.url)
+            : null,
         }
       : null,
   };

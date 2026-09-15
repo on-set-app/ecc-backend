@@ -1,4 +1,4 @@
-import type { ExternalCredit, MediaAsset, TalentProfile } from '@prisma/client';
+import type { ExternalCredit, MediaAsset, TalentProfile } from "@prisma/client";
 
 import type {
   Dialect,
@@ -9,13 +9,13 @@ import type {
   TalentPublicView,
   TalentSearchRow,
   VoiceSample,
-} from '@shared';
-import { normalizeTalentCategories, SkillPick, SocialLink } from '@shared';
+} from "@shared";
+import { normalizeTalentCategories, SkillPick, SocialLink } from "@shared";
 
-import { ageBucketOf, ageFromDob } from './helpers/age';
-import { computeCompleteness } from './helpers/completeness';
-import { lastActiveBucket } from './helpers/last-active';
-import { buildVerifiedCount } from './helpers/verified-count';
+import { ageBucketOf, ageFromDob } from "./helpers/age";
+import { computeCompleteness } from "./helpers/completeness";
+import { lastActiveBucket } from "./helpers/last-active";
+import { buildVerifiedCount } from "./helpers/verified-count";
 
 export type TalentWithMedia = TalentProfile & {
   mediaAssets?: MediaAsset[];
@@ -23,7 +23,9 @@ export type TalentWithMedia = TalentProfile & {
 };
 
 /** Explicit field mapping — never spread the Prisma row into the view. */
-export function toExternalCreditView(credit: ExternalCredit): ExternalCreditView {
+export function toExternalCreditView(
+  credit: ExternalCredit,
+): ExternalCreditView {
   return {
     id: credit.id,
     title: credit.title,
@@ -59,14 +61,17 @@ export function toTalentPublicView(
   const age = hideAge ? null : ageFromDob(talent.dob);
   const ageBucket = age === null ? null : ageBucketOf(age);
   const assets = (talent.mediaAssets ?? []).filter((m) => m.deletedAt === null);
-  const primary = assets.find((m) => m.isPrimary && m.kind === 'IMAGE');
-  const city = talent.locationPrecision === 'GOVERNORATE' ? null : talent.city;
+  const primary = assets.find((m) => m.isPrimary && m.kind === "IMAGE");
+  const city = talent.locationPrecision === "GOVERNORATE" ? null : talent.city;
 
   // Active AUDIO assets with a dialect tag become voiceSamples. Newest-first
   // so the latest take wins if a dialect somehow has multiple active rows
   // (the createAndEnforcePrimary trigger should keep this to one each).
   const voiceSamples: VoiceSample[] = assets
-    .filter((m): m is MediaAsset & { dialect: string } => m.kind === 'AUDIO' && !!m.dialect)
+    .filter(
+      (m): m is MediaAsset & { dialect: string } =>
+        m.kind === "AUDIO" && !!m.dialect,
+    )
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
     .map((m) => ({
       dialect: m.dialect as Dialect,
@@ -78,10 +83,11 @@ export function toTalentPublicView(
   // field mapping (never spread the Prisma row); AUDIO stays out — it is
   // exposed via voiceSamples above.
   const media: MediaAssetView[] = assets
-    .filter((m) => m.kind === 'IMAGE' || m.kind === 'VIDEO')
+    .filter((m) => m.kind === "IMAGE" || m.kind === "VIDEO")
     .sort(
       (a, b) =>
-        a.position - b.position || a.createdAt.getTime() - b.createdAt.getTime(),
+        a.position - b.position ||
+        a.createdAt.getTime() - b.createdAt.getTime(),
     )
     .map((m) => ({
       id: m.id,
@@ -111,7 +117,10 @@ export function toTalentPublicView(
   // assets this mapper already received (the stored `completeness` score
   // is what the write paths persisted — the two can briefly drift until
   // the next write, which is the accepted Phase 4 trade).
-  const { missingItems } = computeCompleteness(talent, talent.mediaAssets ?? []);
+  const { missingItems } = computeCompleteness(
+    talent,
+    talent.mediaAssets ?? [],
+  );
 
   // Self-added external credits, newest first. The relation is only
   // loaded on single-profile reads — tolerate undefined (create path,
@@ -141,7 +150,9 @@ export function toTalentPublicView(
     ageBucket,
     primaryPhotoUrl: primary?.url ?? null,
     verified: opts.verified ?? false,
-    idVerifiedAt: talent.idVerifiedAt ? talent.idVerifiedAt.toISOString() : null,
+    idVerifiedAt: talent.idVerifiedAt
+      ? talent.idVerifiedAt.toISOString()
+      : null,
     // Computed, never stored: the ladder must reflect the profile as it is
     // right now. The frozen copy on a self-tape slate is the deliberate
     // exception — see tape/helpers/slate.ts.
@@ -186,7 +197,9 @@ export function toTalentPublicView(
           scars: talent.scars ?? null,
           // Body location is only meaningful with the tattoo flag on —
           // a retracted tattoo must not leave its location behind.
-          tattooLocation: talent.hasTattoo ? (talent.tattooLocation ?? null) : null,
+          tattooLocation: talent.hasTattoo
+            ? (talent.tattooLocation ?? null)
+            : null,
           maritalStatus: talent.maritalStatus ?? null,
           educationLevel: talent.educationLevel ?? null,
           fears: talent.fears,
@@ -210,8 +223,8 @@ export function toTalentSearchRow(
   const age = hideAge ? null : ageFromDob(talent.dob);
   const ageBucket = age === null ? null : ageBucketOf(age);
   const assets = (talent.mediaAssets ?? []).filter((m) => m.deletedAt === null);
-  const primary = assets.find((m) => m.isPrimary && m.kind === 'IMAGE');
-  const city = talent.locationPrecision === 'GOVERNORATE' ? null : talent.city;
+  const primary = assets.find((m) => m.isPrimary && m.kind === "IMAGE");
+  const city = talent.locationPrecision === "GOVERNORATE" ? null : talent.city;
   return {
     id: talent.id,
     displayName: talent.displayName,

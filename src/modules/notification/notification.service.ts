@@ -1,24 +1,30 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable } from "@nestjs/common";
 
 import type {
   ListNotificationsQuery,
   NotificationListResult,
   NotificationView,
   UnreadCountResult,
-} from '@shared';
-import { NotificationSubjectTypeValues, type NotificationSubjectType } from '@shared';
+} from "@shared";
+import {
+  NotificationSubjectTypeValues,
+  type NotificationSubjectType,
+} from "@shared";
 
-import { NotFoundError } from '../../common/errors/app-error';
-import { decodeCursor, encodeCursor } from '../../common/pagination/cursor';
-import { cacheKeys, UNREAD_CACHE_TTL_SECONDS } from '../../infra/redis/cache-keys';
-import { CacheService } from '../../infra/redis/cache.service';
+import { NotFoundError } from "../../common/errors/app-error";
+import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
+import {
+  cacheKeys,
+  UNREAD_CACHE_TTL_SECONDS,
+} from "../../infra/redis/cache-keys";
+import { CacheService } from "../../infra/redis/cache.service";
 
 import {
   NotificationRepository,
   type CreateNotificationData,
-} from './notification.repository';
+} from "./notification.repository";
 
-import type { Notification } from '@prisma/client';
+import type { Notification } from "@prisma/client";
 
 // =============================================================================
 // NotificationService — orchestrates the user-facing notification feed.
@@ -57,7 +63,9 @@ export class NotificationService {
       limit: query.limit,
     });
     const hasMore = rows.length > query.limit;
-    const items = (hasMore ? rows.slice(0, query.limit) : rows).map(toNotificationView);
+    const items = (hasMore ? rows.slice(0, query.limit) : rows).map(
+      toNotificationView,
+    );
     const nextCursor =
       hasMore && items.length > 0
         ? encodeCursor({ id: items[items.length - 1].id })
@@ -78,7 +86,7 @@ export class NotificationService {
   async markAsRead(userId: string, id: string): Promise<NotificationView> {
     // Ownership check first — never act on someone else's row.
     const existing = await this.repo.findByIdForUser(id, userId);
-    if (!existing) throw new NotFoundError('Notification not found');
+    if (!existing) throw new NotFoundError("Notification not found");
     if (existing.readAt !== null) {
       // Already read → return existing (idempotent). Mobile clients can
       // hit this on stale cache flush without provoking a 4xx.
@@ -88,7 +96,7 @@ export class NotificationService {
     if (!updated) {
       // Race: another request flipped it just now. Return current state.
       const refetched = await this.repo.findByIdForUser(id, userId);
-      if (!refetched) throw new NotFoundError('Notification not found');
+      if (!refetched) throw new NotFoundError("Notification not found");
       return toNotificationView(refetched);
     }
     await this.cache.invalidate(cacheKeys.notificationUnread(userId));
@@ -134,11 +142,11 @@ function toNotificationView(row: Notification): NotificationView {
   // the API contract restricts it to NotificationSubjectTypeValues. If a
   // listener wrote something unexpected we still surface it as 'application'
   // so the mobile client doesn't choke on validation.
-  const subjectType = (NotificationSubjectTypeValues as readonly string[]).includes(
-    row.subjectType,
-  )
+  const subjectType = (
+    NotificationSubjectTypeValues as readonly string[]
+  ).includes(row.subjectType)
     ? (row.subjectType as NotificationSubjectType)
-    : 'application';
+    : "application";
 
   return {
     id: row.id,

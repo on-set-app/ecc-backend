@@ -6,7 +6,7 @@ import {
   Param,
   Post,
   Query,
-} from '@nestjs/common';
+} from "@nestjs/common";
 
 import {
   CreateInvitationInput as CreateInvitationInputSchema,
@@ -15,14 +15,17 @@ import {
   type InvitationListResult,
   type InvitationView,
   type ListInvitationsQuery,
-} from '@shared';
+} from "@shared";
 
-import { CurrentUser, type AuthUser } from '../../common/decorators/current-user.decorator';
-import { RoleScope } from '../../common/decorators/role-scope.decorator';
-import { Roles } from '../../common/decorators/roles.decorator';
-import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
+import {
+  CurrentUser,
+  type AuthUser,
+} from "../../common/decorators/current-user.decorator";
+import { RoleScope } from "../../common/decorators/role-scope.decorator";
+import { Roles } from "../../common/decorators/roles.decorator";
+import { ZodValidationPipe } from "../../common/pipes/zod-validation.pipe";
 
-import { InvitationService } from './invitation.service';
+import { InvitationService } from "./invitation.service";
 
 // =============================================================================
 // InvitationController — invite-to-apply routes.
@@ -31,13 +34,13 @@ import { InvitationService } from './invitation.service';
 //   POST /v1/invitations/:id/decline (TALENT)  explicit decline
 // Acceptance has no route — applying to the role marks it ACCEPTED.
 // =============================================================================
-@RoleScope('AUTH')
-@Controller({ path: 'invitations', version: '1' })
+@RoleScope("AUTH")
+@Controller({ path: "invitations", version: "1" })
 export class InvitationController {
   constructor(private readonly invitations: InvitationService) {}
 
   @Post()
-  @Roles('PRODUCER')
+  @Roles("PRODUCER")
   @HttpCode(201)
   create(
     @CurrentUser() user: AuthUser,
@@ -47,8 +50,8 @@ export class InvitationController {
     return this.invitations.invite(user.userId, body);
   }
 
-  @Get('me')
-  @Roles('TALENT')
+  @Get("me")
+  @Roles("TALENT")
   listMine(
     @CurrentUser() user: AuthUser,
     @Query(new ZodValidationPipe(ListInvitationsQuerySchema))
@@ -57,11 +60,11 @@ export class InvitationController {
     return this.invitations.listMine(user.userId, query);
   }
 
-  @Post(':id/decline')
-  @Roles('TALENT')
+  @Post(":id/decline")
+  @Roles("TALENT")
   decline(
     @CurrentUser() user: AuthUser,
-    @Param('id') id: string,
+    @Param("id") id: string,
   ): Promise<InvitationView> {
     return this.invitations.decline(user.userId, id);
   }

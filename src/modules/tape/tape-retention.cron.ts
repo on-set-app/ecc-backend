@@ -1,13 +1,13 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { Cron } from '@nestjs/schedule';
+import { Injectable, Logger } from "@nestjs/common";
+import { Cron } from "@nestjs/schedule";
 
-import { TAPE_RETENTION_DAYS } from '@shared';
+import { TAPE_RETENTION_DAYS } from "@shared";
 
 import {
   TapeService,
   TAPE_RETENTION_BATCH_LIMIT,
   TAPE_RETENTION_CRON,
-} from './tape.service';
+} from "./tape.service";
 
 // =============================================================================
 // TapeRetentionCron — daily sweep that deletes the media of self-tapes
@@ -34,7 +34,7 @@ export class TapeRetentionCron {
 
   constructor(private readonly tapes: TapeService) {}
 
-  @Cron(TAPE_RETENTION_CRON, { name: 'tape-retention' })
+  @Cron(TAPE_RETENTION_CRON, { name: "tape-retention" })
   async runDailySweep(): Promise<void> {
     try {
       const { expired, deleteFailures } = await this.tapes.sweepExpiredTapes(
@@ -47,7 +47,7 @@ export class TapeRetentionCron {
         );
       }
     } catch (err) {
-      this.log.error('Tape retention sweep failed', err as Error);
+      this.log.error("Tape retention sweep failed", err as Error);
     }
   }
 }

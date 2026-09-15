@@ -1,6 +1,6 @@
-import { Injectable } from '@nestjs/common';
-import { EventEmitter2 } from '@nestjs/event-emitter';
-import type { BookingStatus } from '@prisma/client';
+import { Injectable } from "@nestjs/common";
+import { EventEmitter2 } from "@nestjs/event-emitter";
+import type { BookingStatus } from "@prisma/client";
 
 import {
   Events,
@@ -14,23 +14,23 @@ import {
   type IssueBookingInput,
   type ListBookingsForProducerQuery,
   type ListBookingsForTalentQuery,
-} from '@shared';
+} from "@shared";
 
-import { ForbiddenError, NotFoundError } from '../../common/errors/app-error';
+import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
 import {
   BookingActiveConflictError,
   BookingAttestationExistsError,
   BookingAttestationNotAllowedError,
   BookingInvalidTransitionError,
   BookingNotAllowedError,
-} from '../../common/errors/domain-errors';
-import { decodeCursor, encodeCursor } from '../../common/pagination/cursor';
-import { ConflictService } from '../availability/conflict.service';
-import { ProducerRepository } from '../producer/producer.repository';
-import { TalentRepository } from '../talent/talent.repository';
+} from "../../common/errors/domain-errors";
+import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
+import { ConflictService } from "../availability/conflict.service";
+import { ProducerRepository } from "../producer/producer.repository";
+import { TalentRepository } from "../talent/talent.repository";
 
-import { toBookingView, type BookingWithEmbeds } from './booking.mapper';
-import { BookingRepository } from './booking.repository';
+import { toBookingView, type BookingWithEmbeds } from "./booking.mapper";
+import { BookingRepository } from "./booking.repository";
 
 // =============================================================================
 // BookingService — Sprint 5 aggregate root for the booking state machine.
@@ -70,12 +70,12 @@ import { BookingRepository } from './booking.repository';
 // =============================================================================
 
 const FOLDER_TO_STATUSES: Record<
-  NonNullable<ListBookingsForProducerQuery['folder']>,
+  NonNullable<ListBookingsForProducerQuery["folder"]>,
   readonly BookingStatus[]
 > = {
-  active: ['ISSUED', 'ACCEPTED'],
-  completed: ['COMPLETED'],
-  cancelled: ['DECLINED', 'CANCELLED'],
+  active: ["ISSUED", "ACCEPTED"],
+  completed: ["COMPLETED"],
+  cancelled: ["DECLINED", "CANCELLED"],
 };
 
 @Injectable()
@@ -108,24 +108,24 @@ export class BookingService {
   ): Promise<BookingView> {
     const producer = await this.producers.findByUserId(userId);
     if (!producer) {
-      throw new ForbiddenError('Producer profile required to book');
+      throw new ForbiddenError("Producer profile required to book");
     }
 
     const app = await this.repo.findApplicationForIssue(applicationId);
     if (!app) {
-      throw new NotFoundError('Application not found');
+      throw new NotFoundError("Application not found");
     }
 
     // Ownership: producer must own the project
     if (app.role.project.producerId !== producer.id) {
       // 404 not 403 — don't leak existence of someone else's application
-      throw new NotFoundError('Application not found');
+      throw new NotFoundError("Application not found");
     }
 
     // Source application must be SHORTLISTED. SUBMITTED → must shortlist
     // first (forces deliberate review). REJECTED/WITHDRAWN/BOOKED are
     // terminal/active and don't make sense as booking sources.
-    if (app.status !== 'SHORTLISTED') {
+    if (app.status !== "SHORTLISTED") {
       throw new BookingNotAllowedError(
         `Can only book from SHORTLISTED applications (current: ${app.status.toLowerCase()})`,
       );
@@ -135,10 +135,10 @@ export class BookingService {
     // existing bookings (pay snapshot freezes terms), but offering a new
     // booking on a closed role is wrong.
     if (app.role.closedAt !== null) {
-      throw new BookingNotAllowedError('This role is closed');
+      throw new BookingNotAllowedError("This role is closed");
     }
-    if (app.role.project.status !== 'PUBLISHED') {
-      throw new BookingNotAllowedError('This role is not currently published');
+    if (app.role.project.status !== "PUBLISHED") {
+      throw new BookingNotAllowedError("This role is not currently published");
     }
 
     // Active-booking dedup: producer must cancel the existing offer first.
@@ -157,7 +157,7 @@ export class BookingService {
       role: { connect: { id: app.roleId } },
       talent: { connect: { id: app.talentId } },
       producer: { connect: { id: producer.id } },
-      status: 'ISSUED',
+      status: "ISSUED",
       agreedPayStatus: app.role.payStatus,
       agreedPayAmountEgp: app.role.payAmountEgp,
       note: input.note ?? null,
@@ -168,7 +168,7 @@ export class BookingService {
       recipientUserId: await this.lookupTalentUserId(created.talentId),
     });
 
-    return toBookingView(created, 'full', { viewer: 'producer' });
+    return toBookingView(created, "full", { viewer: "producer" });
   }
 
   /**
@@ -182,12 +182,12 @@ export class BookingService {
     input: CancelBookingInput,
   ): Promise<BookingView> {
     const booking = await this.expectProducerOwnership(userId, bookingId);
-    if (booking.status !== 'ISSUED' && booking.status !== 'ACCEPTED') {
+    if (booking.status !== "ISSUED" && booking.status !== "ACCEPTED") {
       throw new BookingInvalidTransitionError(
         `Cannot cancel booking in ${booking.status.toLowerCase()} state`,
       );
     }
-    const wasAccepted = booking.status === 'ACCEPTED';
+    const wasAccepted = booking.status === "ACCEPTED";
     const updated = await this.repo.cancelInTransaction(
       booking.id,
       booking.applicationId,
@@ -202,7 +202,7 @@ export class BookingService {
       reason: input.reason,
     });
 
-    return toBookingView(updated, 'full', { viewer: 'producer' });
+    return toBookingView(updated, "full", { viewer: "producer" });
   }
 
   /**
@@ -215,7 +215,7 @@ export class BookingService {
     _input: CompleteBookingInput,
   ): Promise<BookingView> {
     const booking = await this.expectProducerOwnership(userId, bookingId);
-    if (booking.status !== 'ACCEPTED') {
+    if (booking.status !== "ACCEPTED") {
       throw new BookingInvalidTransitionError(
         `Can only complete ACCEPTED bookings (current: ${booking.status.toLowerCase()})`,
       );
@@ -226,7 +226,7 @@ export class BookingService {
       recipientUserId: await this.lookupTalentUserId(updated.talentId),
     });
 
-    return toBookingView(updated, 'full', { viewer: 'producer' });
+    return toBookingView(updated, "full", { viewer: "producer" });
   }
 
   /**
@@ -243,7 +243,8 @@ export class BookingService {
   async autoCompleteEligibleBookings(
     graceWindowDays: number,
   ): Promise<{ count: number; failed: number }> {
-    const eligible = await this.repo.findEligibleForAutoComplete(graceWindowDays);
+    const eligible =
+      await this.repo.findEligibleForAutoComplete(graceWindowDays);
     let count = 0;
     let failed = 0;
     for (const booking of eligible) {
@@ -268,7 +269,7 @@ export class BookingService {
     bookingId: string,
   ): Promise<BookingView> {
     const booking = await this.expectProducerOwnership(userId, bookingId);
-    return toBookingView(booking, 'full', { viewer: 'producer' });
+    return toBookingView(booking, "full", { viewer: "producer" });
   }
 
   /** Producer-side list with folder filter and optional projectId scope. */
@@ -278,7 +279,7 @@ export class BookingService {
   ): Promise<BookingListResult> {
     const producer = await this.producers.findByUserId(userId);
     if (!producer) {
-      throw new ForbiddenError('Producer profile required');
+      throw new ForbiddenError("Producer profile required");
     }
     const cursorId = decodeCursor(query.cursor)?.id;
     const statuses =
@@ -289,7 +290,7 @@ export class BookingService {
       limit: query.limit,
       projectId: query.projectId,
     });
-    return this.paginate(rows, query.limit, 'producer');
+    return this.paginate(rows, query.limit, "producer");
   }
 
   // ===========================================================================
@@ -299,7 +300,7 @@ export class BookingService {
   /** Talent accepts a booking offer. ISSUED → ACCEPTED. */
   async accept(userId: string, bookingId: string): Promise<BookingView> {
     const booking = await this.expectTalentOwnership(userId, bookingId);
-    if (booking.status !== 'ISSUED') {
+    if (booking.status !== "ISSUED") {
       throw new BookingInvalidTransitionError(
         `Can only accept ISSUED bookings (current: ${booking.status.toLowerCase()})`,
       );
@@ -313,7 +314,7 @@ export class BookingService {
       recipientUserId: await this.lookupProducerUserId(updated.producerId),
     });
 
-    return toBookingView(updated, 'full', { viewer: 'talent' });
+    return toBookingView(updated, "full", { viewer: "talent" });
   }
 
   /** Talent declines a booking offer. ISSUED → DECLINED. */
@@ -323,7 +324,7 @@ export class BookingService {
     input: DeclineBookingInput,
   ): Promise<BookingView> {
     const booking = await this.expectTalentOwnership(userId, bookingId);
-    if (booking.status !== 'ISSUED') {
+    if (booking.status !== "ISSUED") {
       throw new BookingInvalidTransitionError(
         `Can only decline ISSUED bookings (current: ${booking.status.toLowerCase()})`,
       );
@@ -339,7 +340,7 @@ export class BookingService {
       reason: input.reason,
     });
 
-    return toBookingView(updated, 'full', { viewer: 'talent' });
+    return toBookingView(updated, "full", { viewer: "talent" });
   }
 
   /**
@@ -362,14 +363,14 @@ export class BookingService {
   ): Promise<BookingView> {
     const booking = await this.expectTalentOwnership(userId, bookingId);
 
-    if (booking.status !== 'COMPLETED' || booking.agreedPayStatus !== 'PAID') {
+    if (booking.status !== "COMPLETED" || booking.agreedPayStatus !== "PAID") {
       throw new BookingAttestationNotAllowedError(
-        'Payment attestation is only available on completed paid bookings',
+        "Payment attestation is only available on completed paid bookings",
       );
     }
     if (booking.paidOnTime !== null) {
       throw new BookingAttestationExistsError(
-        'This booking has already been attested',
+        "This booking has already been attested",
       );
     }
 
@@ -379,7 +380,7 @@ export class BookingService {
       input.paidOnTime,
     );
 
-    return toBookingView(updated, 'full', { viewer: 'talent' });
+    return toBookingView(updated, "full", { viewer: "talent" });
   }
 
   /**
@@ -399,14 +400,14 @@ export class BookingService {
   ): Promise<BookingView> {
     const booking = await this.expectTalentOwnership(userId, bookingId);
     const conflict =
-      booking.status === 'ISSUED'
+      booking.status === "ISSUED"
         ? await this.conflicts.checkOne(booking.talentId, {
             id: booking.role.projectId,
             shootStart: booking.role.project.shootStart,
             shootEnd: booking.role.project.shootEnd,
           })
         : null;
-    return toBookingView(booking, 'full', { viewer: 'talent', conflict });
+    return toBookingView(booking, "full", { viewer: "talent", conflict });
   }
 
   /** Talent-side list (used inside the applications screen + detail). */
@@ -416,7 +417,7 @@ export class BookingService {
   ): Promise<BookingListResult> {
     const talent = await this.talents.findByUserId(userId);
     if (!talent) {
-      throw new ForbiddenError('Talent profile required');
+      throw new ForbiddenError("Talent profile required");
     }
     const cursorId = decodeCursor(query.cursor)?.id;
     const statuses =
@@ -426,7 +427,7 @@ export class BookingService {
       cursorId,
       limit: query.limit,
     });
-    return this.paginate(rows, query.limit, 'talent');
+    return this.paginate(rows, query.limit, "talent");
   }
 
   /**
@@ -445,7 +446,7 @@ export class BookingService {
     // Viewer deliberately left 'unknown': this card renders inside a thread
     // that BOTH parties read, so there is no single audience to reveal the
     // shoot address to. The talent sees it on their booking detail instead.
-    return row ? toBookingView(row, 'role') : null;
+    return row ? toBookingView(row, "role") : null;
   }
 
   // ===========================================================================
@@ -455,7 +456,7 @@ export class BookingService {
   private paginate(
     rows: BookingWithEmbeds[],
     limit: number,
-    embed: 'talent' | 'producer',
+    embed: "talent" | "producer",
   ): BookingListResult {
     const hasMore = rows.length > limit;
     // The embed axis and the viewer axis coincide on the list reads — a
@@ -478,12 +479,12 @@ export class BookingService {
   ): Promise<BookingWithEmbeds> {
     const producer = await this.producers.findByUserId(userId);
     if (!producer) {
-      throw new ForbiddenError('Producer profile required');
+      throw new ForbiddenError("Producer profile required");
     }
     const booking = await this.repo.findById(bookingId);
-    if (!booking) throw new NotFoundError('Booking not found');
+    if (!booking) throw new NotFoundError("Booking not found");
     if (booking.producerId !== producer.id) {
-      throw new NotFoundError('Booking not found');
+      throw new NotFoundError("Booking not found");
     }
     return booking;
   }
@@ -494,12 +495,12 @@ export class BookingService {
   ): Promise<BookingWithEmbeds> {
     const talent = await this.talents.findByUserId(userId);
     if (!talent) {
-      throw new ForbiddenError('Talent profile required');
+      throw new ForbiddenError("Talent profile required");
     }
     const booking = await this.repo.findById(bookingId);
-    if (!booking) throw new NotFoundError('Booking not found');
+    if (!booking) throw new NotFoundError("Booking not found");
     if (booking.talentId !== talent.id) {
-      throw new NotFoundError('Booking not found');
+      throw new NotFoundError("Booking not found");
     }
     return booking;
   }
@@ -515,7 +516,7 @@ export class BookingService {
     if (!talent) {
       // This should never happen — the talent must exist for the booking
       // to exist in the first place — but guard just in case.
-      throw new NotFoundError('Talent not found while emitting event');
+      throw new NotFoundError("Talent not found while emitting event");
     }
     return talent.userId;
   }
@@ -523,7 +524,7 @@ export class BookingService {
   private async lookupProducerUserId(producerId: string): Promise<string> {
     const producer = await this.producers.findById(producerId);
     if (!producer) {
-      throw new NotFoundError('Producer not found while emitting event');
+      throw new NotFoundError("Producer not found while emitting event");
     }
     return producer.userId;
   }

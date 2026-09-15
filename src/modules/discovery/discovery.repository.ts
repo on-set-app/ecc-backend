@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable } from "@nestjs/common";
 import type {
   ApplicationStatus,
   Gender,
@@ -9,9 +9,9 @@ import type {
   ProjectType,
   Role,
   TalentCategory,
-} from '@prisma/client';
+} from "@prisma/client";
 
-import { PrismaService } from '../../infra/prisma/prisma.service';
+import { PrismaService } from "../../infra/prisma/prisma.service";
 
 /**
  * Facets a talent can narrow the feed by. Note that `payStatus` appears
@@ -71,7 +71,7 @@ export class DiscoveryRepository {
       where: {
         id,
         closedAt: null,
-        project: { deletedAt: null, status: 'PUBLISHED' },
+        project: { deletedAt: null, status: "PUBLISHED" },
       },
       include: { project: { include: { producer: true } } },
     });
@@ -119,7 +119,7 @@ export class DiscoveryRepository {
       closedAt: null,
       project: {
         deletedAt: null,
-        status: 'PUBLISHED',
+        status: "PUBLISHED",
         ...(filter.governorate ? { governorate: filter.governorate } : {}),
         ...(filter.projectType ? { type: filter.projectType } : {}),
       },
@@ -139,11 +139,16 @@ export class DiscoveryRepository {
       ...(filter.q
         ? {
             OR: [
-              { title: { contains: filter.q, mode: 'insensitive' as const } },
-              { description: { contains: filter.q, mode: 'insensitive' as const } },
+              { title: { contains: filter.q, mode: "insensitive" as const } },
+              {
+                description: {
+                  contains: filter.q,
+                  mode: "insensitive" as const,
+                },
+              },
               {
                 project: {
-                  title: { contains: filter.q, mode: 'insensitive' as const },
+                  title: { contains: filter.q, mode: "insensitive" as const },
                 },
               },
             ],
@@ -156,10 +161,8 @@ export class DiscoveryRepository {
     return this.prisma.role.findMany({
       where: this.buildOpenWhere(filter),
       take: filter.limit + 1,
-      ...(filter.cursorId
-        ? { cursor: { id: filter.cursorId }, skip: 1 }
-        : {}),
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      ...(filter.cursorId ? { cursor: { id: filter.cursorId }, skip: 1 } : {}),
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       include: { project: { include: { producer: true } } },
     });
   }
@@ -181,7 +184,7 @@ export class DiscoveryRepository {
     return this.prisma.role.findMany({
       where: this.buildOpenWhere(filter),
       take: candidateLimit + 1,
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       include: { project: { include: { producer: true } } },
     });
   }
@@ -241,9 +244,12 @@ export class DiscoveryRepository {
       where: { talentId, role: { project: { deletedAt: null } } },
       take: limit + 1,
       ...(cursorId
-        ? { cursor: { talentId_roleId: { talentId, roleId: cursorId } }, skip: 1 }
+        ? {
+            cursor: { talentId_roleId: { talentId, roleId: cursorId } },
+            skip: 1,
+          }
         : {}),
-      orderBy: [{ createdAt: 'desc' }, { roleId: 'desc' }],
+      orderBy: [{ createdAt: "desc" }, { roleId: "desc" }],
       select: {
         role: { include: { project: { include: { producer: true } } } },
       },
@@ -290,7 +296,7 @@ export class DiscoveryRepository {
           closedAt: null,
           project: {
             deletedAt: null,
-            status: 'PUBLISHED',
+            status: "PUBLISHED",
             applyDeadline: { gt: now, lte: until },
           },
         },
@@ -313,7 +319,10 @@ export class DiscoveryRepository {
    * crash mid-fan-out loses at most the remainder of one batch instead of
    * re-notifying everyone on the next tick.
    */
-  async markDeadlineNotified(savedRoleIds: readonly string[], now: Date): Promise<void> {
+  async markDeadlineNotified(
+    savedRoleIds: readonly string[],
+    now: Date,
+  ): Promise<void> {
     if (savedRoleIds.length === 0) return;
     await this.prisma.savedRole.updateMany({
       where: { id: { in: [...savedRoleIds] }, deadlineNotifiedAt: null },
@@ -334,7 +343,7 @@ export class DiscoveryRepository {
     }>
   > {
     return this.prisma.role.findMany({
-      where: { projectId, closedAt: null, project: { status: 'PUBLISHED' } },
+      where: { projectId, closedAt: null, project: { status: "PUBLISHED" } },
       select: {
         id: true,
         title: true,
@@ -362,15 +371,15 @@ export class DiscoveryRepository {
     return this.prisma.talentProfile.findMany({
       where: {
         deletedAt: null,
-        visibility: 'PUBLIC',
+        visibility: "PUBLIC",
         categories: { hasSome: categories },
         OR: [
           { isMinor: false },
-          { AND: [{ isMinor: true }, { guardianConsentStatus: 'APPROVED' }] },
+          { AND: [{ isMinor: true }, { guardianConsentStatus: "APPROVED" }] },
         ],
       },
       select: { userId: true, categories: true },
-      orderBy: { lastActiveAt: 'desc' },
+      orderBy: { lastActiveAt: "desc" },
       take: cap,
     });
   }

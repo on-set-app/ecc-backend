@@ -1,15 +1,15 @@
-import { Module } from '@nestjs/common';
+import { Module } from "@nestjs/common";
 
-import { PrismaModule } from '../../infra/prisma/prisma.module';
-import { AvailabilityModule } from '../availability/availability.module';
-import { ProducerModule } from '../producer/producer.module';
-import { TalentModule } from '../talent/talent.module';
+import { PrismaModule } from "../../infra/prisma/prisma.module";
+import { AvailabilityModule } from "../availability/availability.module";
+import { ProducerModule } from "../producer/producer.module";
+import { TalentModule } from "../talent/talent.module";
 
-import { BookingAutoCompleteCron } from './booking-auto-complete.cron';
-import { BookingProducerController } from './booking-producer.controller';
-import { BookingController } from './booking.controller';
-import { BookingRepository } from './booking.repository';
-import { BookingService } from './booking.service';
+import { BookingAutoCompleteCron } from "./booking-auto-complete.cron";
+import { BookingProducerController } from "./booking-producer.controller";
+import { BookingController } from "./booking.controller";
+import { BookingRepository } from "./booking.repository";
+import { BookingService } from "./booking.service";
 
 // =============================================================================
 // BookingModule — Sprint 5 wiring.

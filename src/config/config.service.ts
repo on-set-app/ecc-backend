@@ -1,12 +1,14 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable } from "@nestjs/common";
 
-import { parseEnv, type AppConfig } from './env.schema';
+import { parseEnv, type AppConfig } from "./env.schema";
 
 @Injectable()
 export class AppConfigService {
   private constructor(private readonly config: AppConfig) {}
 
-  static fromProcessEnv(raw: NodeJS.ProcessEnv = process.env): AppConfigService {
+  static fromProcessEnv(
+    raw: NodeJS.ProcessEnv = process.env,
+  ): AppConfigService {
     return new AppConfigService(parseEnv(raw));
   }
 
@@ -14,7 +16,7 @@ export class AppConfigService {
     return new AppConfigService(config);
   }
 
-  get env(): AppConfig['env'] {
+  get env(): AppConfig["env"] {
     return this.config.env;
   }
 
@@ -22,7 +24,7 @@ export class AppConfigService {
     return this.config.port;
   }
 
-  get logLevel(): AppConfig['logLevel'] {
+  get logLevel(): AppConfig["logLevel"] {
     return this.config.logLevel;
   }
 
@@ -34,47 +36,47 @@ export class AppConfigService {
     return this.config.sentryDsn;
   }
 
-  get db(): AppConfig['db'] {
+  get db(): AppConfig["db"] {
     return this.config.db;
   }
 
-  get redis(): AppConfig['redis'] {
+  get redis(): AppConfig["redis"] {
     return this.config.redis;
   }
 
-  get auth(): AppConfig['auth'] {
+  get auth(): AppConfig["auth"] {
     return this.config.auth;
   }
 
-  get sms(): AppConfig['sms'] {
+  get sms(): AppConfig["sms"] {
     return this.config.sms;
   }
 
-  get media(): AppConfig['media'] {
+  get media(): AppConfig["media"] {
     return this.config.media;
   }
 
-  get otp(): AppConfig['otp'] {
+  get otp(): AppConfig["otp"] {
     return this.config.otp;
   }
 
-  get plans(): AppConfig['plans'] {
+  get plans(): AppConfig["plans"] {
     return this.config.plans;
   }
 
-  get rateLimits(): AppConfig['rateLimits'] {
+  get rateLimits(): AppConfig["rateLimits"] {
     return this.config.rateLimits;
   }
 
-  get support(): AppConfig['support'] {
+  get support(): AppConfig["support"] {
     return this.config.support;
   }
 
   isProduction(): boolean {
-    return this.config.env === 'production';
+    return this.config.env === "production";
   }
 
   isTest(): boolean {
-    return this.config.env === 'test';
+    return this.config.env === "test";
   }
 }

@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from "zod";
 
 // =============================================================================
 // Reports + safety queue DTOs.
@@ -10,36 +10,42 @@ import { z } from 'zod';
 // =============================================================================
 
 export const ReportSubjectTypeValues = [
-  'TALENT_PROFILE',
-  'PRODUCER_PROFILE',
-  'PROJECT',
-  'MESSAGE',
+  "TALENT_PROFILE",
+  "PRODUCER_PROFILE",
+  "PROJECT",
+  "MESSAGE",
 ] as const;
 export type ReportSubjectType = (typeof ReportSubjectTypeValues)[number];
 
 export const ReportReasonValues = [
-  'SPAM',
-  'HARASSMENT',
-  'FAKE_PROFILE',
-  'OFF_PLATFORM_CONTACT',
-  'INAPPROPRIATE_CONTENT',
-  'MINOR_SAFETY',
-  'OTHER',
+  "SPAM",
+  "HARASSMENT",
+  "FAKE_PROFILE",
+  "OFF_PLATFORM_CONTACT",
+  "INAPPROPRIATE_CONTENT",
+  "MINOR_SAFETY",
+  "OTHER",
 ] as const;
 export type ReportReason = (typeof ReportReasonValues)[number];
 
-export const ReportStatusValues = ['OPEN', 'REVIEWING', 'RESOLVED', 'DISMISSED'] as const;
+export const ReportStatusValues = [
+  "OPEN",
+  "REVIEWING",
+  "RESOLVED",
+  "DISMISSED",
+] as const;
 export type ReportStatus = (typeof ReportStatusValues)[number];
 
-export const ReportPriorityValues = ['NORMAL', 'HIGH', 'URGENT'] as const;
+export const ReportPriorityValues = ["NORMAL", "HIGH", "URGENT"] as const;
 export type ReportPriority = (typeof ReportPriorityValues)[number];
 
 export const ReportResolutionActionValues = [
-  'DISMISS',
-  'RESOLVE_HIDE_SUBJECT',
-  'RESOLVE_WARN',
+  "DISMISS",
+  "RESOLVE_HIDE_SUBJECT",
+  "RESOLVE_WARN",
 ] as const;
-export type ReportResolutionAction = (typeof ReportResolutionActionValues)[number];
+export type ReportResolutionAction =
+  (typeof ReportResolutionActionValues)[number];
 
 export const CreateReportInput = z.object({
   subjectType: z.enum(ReportSubjectTypeValues),

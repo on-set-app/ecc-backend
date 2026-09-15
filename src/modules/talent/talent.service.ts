@@ -1,6 +1,6 @@
-import { Injectable } from '@nestjs/common';
-import { EventEmitter2 } from '@nestjs/event-emitter';
-import type { TalentProfile } from '@prisma/client';
+import { Injectable } from "@nestjs/common";
+import { EventEmitter2 } from "@nestjs/event-emitter";
+import type { TalentProfile } from "@prisma/client";
 
 import type {
   CreateTalentProfileInput,
@@ -11,36 +11,38 @@ import type {
   TalentSearchResult,
   UpdateTalentPrivacyInput,
   UpdateTalentProfileInput,
-} from '@shared';
-import { EXTERNAL_CREDITS_MAX, Events, type ProfileUpdatedPayload } from '@shared';
-
+} from "@shared";
 import {
-  NotFoundError,
-} from '../../common/errors/app-error';
+  EXTERNAL_CREDITS_MAX,
+  Events,
+  type ProfileUpdatedPayload,
+} from "@shared";
+
+import { NotFoundError } from "../../common/errors/app-error";
 import {
   ProducerNotApprovedForSearchError,
   ProducerProfileRequiredError,
   TalentExternalCreditLimitError,
   TalentProfileExistsError,
-} from '../../common/errors/domain-errors';
-import { decodeCursor, encodeCursor } from '../../common/pagination/cursor';
-import { ProducerRepository } from '../producer/producer.repository';
+} from "../../common/errors/domain-errors";
+import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
+import { ProducerRepository } from "../producer/producer.repository";
 
-import { computeCompleteness } from './helpers/completeness';
-import { isMinor } from './helpers/age';
-import { slugBaseFromDisplayName } from './helpers/slug';
+import { computeCompleteness } from "./helpers/completeness";
+import { isMinor } from "./helpers/age";
+import { slugBaseFromDisplayName } from "./helpers/slug";
 import {
   toExternalCreditView,
   toTalentPublicView,
   toTalentSearchRow,
   type TalentWithMedia,
-} from './talent.mapper';
-import { TalentRepository } from './talent.repository';
+} from "./talent.mapper";
+import { TalentRepository } from "./talent.repository";
 
 // Comp-card write of travelReadiness also derives the legacy boolean so
 // old clients filtering on openToTravel keep working (schema comment
 // mandates Phase 4 wires this).
-const TRAVEL_READINESS_HOME_ONLY = 'OWN_GOVERNORATE';
+const TRAVEL_READINESS_HOME_ONLY = "OWN_GOVERNORATE";
 
 @Injectable()
 export class TalentService {
@@ -52,10 +54,15 @@ export class TalentService {
     private readonly events: EventEmitter2,
   ) {}
 
-  async createForUser(userId: string, input: CreateTalentProfileInput): Promise<TalentProfile> {
+  async createForUser(
+    userId: string,
+    input: CreateTalentProfileInput,
+  ): Promise<TalentProfile> {
     const existing = await this.repo.findByUserId(userId);
     if (existing) {
-      throw new TalentProfileExistsError('Talent profile already exists for this user');
+      throw new TalentProfileExistsError(
+        "Talent profile already exists for this user",
+      );
     }
 
     const dob = new Date(input.dob);
@@ -72,7 +79,10 @@ export class TalentService {
     // A profile is created with zero media, so only profile-side items can
     // score. The computed `skills` mirror (not input.skills) is what gets
     // stored — score it, too.
-    const { score: completeness } = computeCompleteness({ ...input, skills }, []);
+    const { score: completeness } = computeCompleteness(
+      { ...input, skills },
+      [],
+    );
 
     // travelReadiness is the new source of truth for travel intent; the
     // legacy boolean is derived on every write of it.
@@ -90,42 +100,64 @@ export class TalentService {
         // Phase 3 wizard asks governorate only; the column stays NOT NULL,
         // so an omitted city is stored as '' (views render it as-is and
         // clients hide empty cities).
-        city: input.city ?? '',
+        city: input.city ?? "",
         governorate: input.governorate,
         categories: input.categories,
         heightCm: input.heightCm,
         languages: input.languages,
         dialects: input.dialects,
         skills,
-        ...(input.skillsDetailed !== undefined && { skillsDetailed: input.skillsDetailed }),
+        ...(input.skillsDetailed !== undefined && {
+          skillsDetailed: input.skillsDetailed,
+        }),
         ...(input.stageName !== undefined && { stageName: input.stageName }),
         ...(input.weightKg !== undefined && { weightKg: input.weightKg }),
         openToTravel,
         bio: input.bio,
-        ...(input.socialLinks !== undefined && { socialLinks: input.socialLinks }),
+        ...(input.socialLinks !== undefined && {
+          socialLinks: input.socialLinks,
+        }),
         // Comp-card attributes (Phase 4) — explicit spreads, never a blind
         // spread of the input.
         ...(input.skinTone !== undefined && { skinTone: input.skinTone }),
-        ...(input.clothingSize !== undefined && { clothingSize: input.clothingSize }),
+        ...(input.clothingSize !== undefined && {
+          clothingSize: input.clothingSize,
+        }),
         ...(input.shoeSizeEu !== undefined && { shoeSizeEu: input.shoeSizeEu }),
         ...(input.hairColor !== undefined && { hairColor: input.hairColor }),
-        ...(input.hairTexture !== undefined && { hairTexture: input.hairTexture }),
+        ...(input.hairTexture !== undefined && {
+          hairTexture: input.hairTexture,
+        }),
         ...(input.hairLength !== undefined && { hairLength: input.hairLength }),
         ...(input.eyeColor !== undefined && { eyeColor: input.eyeColor }),
         ...(input.hasTattoo !== undefined && { hasTattoo: input.hasTattoo }),
         ...(input.hasTattoo === false
-        ? { tattooLocation: null }
-        : input.tattooLocation !== undefined && { tattooLocation: input.tattooLocation }),
+          ? { tattooLocation: null }
+          : input.tattooLocation !== undefined && {
+              tattooLocation: input.tattooLocation,
+            }),
         ...(input.eyewear !== undefined && { eyewear: input.eyewear }),
         ...(input.hasBraces !== undefined && { hasBraces: input.hasBraces }),
-        ...(input.isUnionMember !== undefined && { isUnionMember: input.isUnionMember }),
-        ...(input.hasPassport !== undefined && { hasPassport: input.hasPassport }),
-        ...(input.travelReadiness !== undefined && { travelReadiness: input.travelReadiness }),
+        ...(input.isUnionMember !== undefined && {
+          isUnionMember: input.isUnionMember,
+        }),
+        ...(input.hasPassport !== undefined && {
+          hasPassport: input.hasPassport,
+        }),
+        ...(input.travelReadiness !== undefined && {
+          travelReadiness: input.travelReadiness,
+        }),
         ...(input.fears !== undefined && { fears: input.fears ?? [] }),
-        ...(input.lookChanges !== undefined && { lookChanges: input.lookChanges ?? [] }),
+        ...(input.lookChanges !== undefined && {
+          lookChanges: input.lookChanges ?? [],
+        }),
         ...(input.bloodType !== undefined && { bloodType: input.bloodType }),
-        ...(input.maritalStatus !== undefined && { maritalStatus: input.maritalStatus }),
-        ...(input.educationLevel !== undefined && { educationLevel: input.educationLevel }),
+        ...(input.maritalStatus !== undefined && {
+          maritalStatus: input.maritalStatus,
+        }),
+        ...(input.educationLevel !== undefined && {
+          educationLevel: input.educationLevel,
+        }),
         ...(input.allergies !== undefined && { allergies: input.allergies }),
         ...(input.scars !== undefined && { scars: input.scars }),
         isMinor: minor,
@@ -135,9 +167,12 @@ export class TalentService {
     );
   }
 
-  async updateOwn(userId: string, input: UpdateTalentProfileInput): Promise<TalentProfile> {
+  async updateOwn(
+    userId: string,
+    input: UpdateTalentProfileInput,
+  ): Promise<TalentProfile> {
     const current = await this.repo.findByUserId(userId);
-    if (!current) throw new NotFoundError('Talent profile not found');
+    if (!current) throw new NotFoundError("Talent profile not found");
 
     // Same mirror rule as createForUser: a skillsDetailed write also
     // rewrites the legacy skills column.
@@ -150,30 +185,48 @@ export class TalentService {
     // the post-write state — including every comp-card attribute it counts.
     const merged: TalentWithMedia = {
       ...current,
-      ...(input.displayName !== undefined && { displayName: input.displayName }),
+      ...(input.displayName !== undefined && {
+        displayName: input.displayName,
+      }),
       ...(input.bio !== undefined && { bio: input.bio ?? null }),
       ...(input.categories !== undefined && { categories: input.categories }),
       ...(skills !== undefined && { skills }),
       ...(input.languages !== undefined && { languages: input.languages }),
       ...(input.dialects !== undefined && { dialects: input.dialects }),
       ...(input.heightCm !== undefined && { heightCm: input.heightCm ?? null }),
-      ...(input.socialLinks !== undefined && { socialLinks: input.socialLinks }),
+      ...(input.socialLinks !== undefined && {
+        socialLinks: input.socialLinks,
+      }),
       ...(input.skinTone !== undefined && { skinTone: input.skinTone }),
-      ...(input.clothingSize !== undefined && { clothingSize: input.clothingSize }),
+      ...(input.clothingSize !== undefined && {
+        clothingSize: input.clothingSize,
+      }),
       ...(input.shoeSizeEu !== undefined && { shoeSizeEu: input.shoeSizeEu }),
       ...(input.hairColor !== undefined && { hairColor: input.hairColor }),
-      ...(input.hairTexture !== undefined && { hairTexture: input.hairTexture }),
+      ...(input.hairTexture !== undefined && {
+        hairTexture: input.hairTexture,
+      }),
       ...(input.hairLength !== undefined && { hairLength: input.hairLength }),
       ...(input.eyeColor !== undefined && { eyeColor: input.eyeColor }),
       ...(input.hasTattoo !== undefined && { hasTattoo: input.hasTattoo }),
       ...(input.eyewear !== undefined && { eyewear: input.eyewear }),
       ...(input.hasBraces !== undefined && { hasBraces: input.hasBraces }),
-      ...(input.isUnionMember !== undefined && { isUnionMember: input.isUnionMember }),
-      ...(input.hasPassport !== undefined && { hasPassport: input.hasPassport }),
-      ...(input.travelReadiness !== undefined && { travelReadiness: input.travelReadiness }),
+      ...(input.isUnionMember !== undefined && {
+        isUnionMember: input.isUnionMember,
+      }),
+      ...(input.hasPassport !== undefined && {
+        hasPassport: input.hasPassport,
+      }),
+      ...(input.travelReadiness !== undefined && {
+        travelReadiness: input.travelReadiness,
+      }),
       ...(input.bloodType !== undefined && { bloodType: input.bloodType }),
-      ...(input.maritalStatus !== undefined && { maritalStatus: input.maritalStatus }),
-      ...(input.educationLevel !== undefined && { educationLevel: input.educationLevel }),
+      ...(input.maritalStatus !== undefined && {
+        maritalStatus: input.maritalStatus,
+      }),
+      ...(input.educationLevel !== undefined && {
+        educationLevel: input.educationLevel,
+      }),
       ...(input.allergies !== undefined && { allergies: input.allergies }),
       ...(input.scars !== undefined && { scars: input.scars }),
     };
@@ -184,44 +237,70 @@ export class TalentService {
     );
 
     const updated = await this.repo.update(current.id, {
-      ...(input.displayName !== undefined && { displayName: input.displayName }),
+      ...(input.displayName !== undefined && {
+        displayName: input.displayName,
+      }),
       ...(input.bio !== undefined && { bio: input.bio }),
       ...(input.categories !== undefined && { categories: input.categories }),
       ...(skills !== undefined && { skills }),
-      ...(input.skillsDetailed !== undefined && { skillsDetailed: input.skillsDetailed }),
+      ...(input.skillsDetailed !== undefined && {
+        skillsDetailed: input.skillsDetailed,
+      }),
       ...(input.stageName !== undefined && { stageName: input.stageName }),
       ...(input.weightKg !== undefined && { weightKg: input.weightKg }),
       ...(input.languages !== undefined && { languages: input.languages }),
       ...(input.dialects !== undefined && { dialects: input.dialects }),
       ...(input.heightCm !== undefined && { heightCm: input.heightCm }),
       ...(input.city !== undefined && { city: input.city }),
-      ...(input.governorate !== undefined && { governorate: input.governorate }),
+      ...(input.governorate !== undefined && {
+        governorate: input.governorate,
+      }),
       ...(input.gender !== undefined && { gender: input.gender }),
-      ...(input.openToTravel !== undefined && { openToTravel: input.openToTravel }),
+      ...(input.openToTravel !== undefined && {
+        openToTravel: input.openToTravel,
+      }),
       // Full-array replace, same semantics as skills/languages.
-      ...(input.socialLinks !== undefined && { socialLinks: input.socialLinks }),
+      ...(input.socialLinks !== undefined && {
+        socialLinks: input.socialLinks,
+      }),
       // Comp-card attributes (Phase 4) — explicit spreads, never a blind
       // spread of the input.
       ...(input.skinTone !== undefined && { skinTone: input.skinTone }),
-      ...(input.clothingSize !== undefined && { clothingSize: input.clothingSize }),
+      ...(input.clothingSize !== undefined && {
+        clothingSize: input.clothingSize,
+      }),
       ...(input.shoeSizeEu !== undefined && { shoeSizeEu: input.shoeSizeEu }),
       ...(input.hairColor !== undefined && { hairColor: input.hairColor }),
-      ...(input.hairTexture !== undefined && { hairTexture: input.hairTexture }),
+      ...(input.hairTexture !== undefined && {
+        hairTexture: input.hairTexture,
+      }),
       ...(input.hairLength !== undefined && { hairLength: input.hairLength }),
       ...(input.eyeColor !== undefined && { eyeColor: input.eyeColor }),
       ...(input.hasTattoo !== undefined && { hasTattoo: input.hasTattoo }),
       ...(input.hasTattoo === false
         ? { tattooLocation: null }
-        : input.tattooLocation !== undefined && { tattooLocation: input.tattooLocation }),
+        : input.tattooLocation !== undefined && {
+            tattooLocation: input.tattooLocation,
+          }),
       ...(input.eyewear !== undefined && { eyewear: input.eyewear }),
       ...(input.hasBraces !== undefined && { hasBraces: input.hasBraces }),
-      ...(input.isUnionMember !== undefined && { isUnionMember: input.isUnionMember }),
-      ...(input.hasPassport !== undefined && { hasPassport: input.hasPassport }),
+      ...(input.isUnionMember !== undefined && {
+        isUnionMember: input.isUnionMember,
+      }),
+      ...(input.hasPassport !== undefined && {
+        hasPassport: input.hasPassport,
+      }),
       ...(input.fears !== undefined && { fears: input.fears ?? [] }),
-      ...(input.lookChanges !== undefined && { lookChanges: input.lookChanges ?? [] }),
+      ...(input.lookChanges !== undefined && {
+        lookChanges: input.lookChanges ?? [],
+      }),
       ...(input.bloodType !== undefined && { bloodType: input.bloodType }),
-      ...(input.maritalStatus !== undefined && { maritalStatus: input.maritalStatus }),
-      ...(input.educationLevel !== undefined && { educationLevel: input.educationLevel }),
+      ...(input.maritalStatus !== undefined && {
+        maritalStatus: input.maritalStatus,
+      }),
+      ...(input.educationLevel !== undefined && {
+        educationLevel: input.educationLevel,
+      }),
       ...(input.allergies !== undefined && { allergies: input.allergies }),
       ...(input.scars !== undefined && { scars: input.scars }),
       // travelReadiness last so its derived openToTravel wins over any
@@ -250,9 +329,12 @@ export class TalentService {
     return updated;
   }
 
-  async updatePrivacy(userId: string, input: UpdateTalentPrivacyInput): Promise<TalentProfile> {
+  async updatePrivacy(
+    userId: string,
+    input: UpdateTalentPrivacyInput,
+  ): Promise<TalentProfile> {
     const current = await this.repo.findByUserId(userId);
-    if (!current) throw new NotFoundError('Talent profile not found');
+    if (!current) throw new NotFoundError("Talent profile not found");
     return this.repo.update(current.id, {
       ...(input.visibility !== undefined && { visibility: input.visibility }),
       ...(input.hideAge !== undefined && { hideAge: input.hideAge }),
@@ -262,18 +344,24 @@ export class TalentService {
     });
   }
 
-  async blockProducer(userId: string, producerId: string): Promise<TalentProfile> {
+  async blockProducer(
+    userId: string,
+    producerId: string,
+  ): Promise<TalentProfile> {
     const current = await this.repo.findByUserId(userId);
-    if (!current) throw new NotFoundError('Talent profile not found');
+    if (!current) throw new NotFoundError("Talent profile not found");
     if (current.blockedProducers.includes(producerId)) return current;
     return this.repo.update(current.id, {
       blockedProducers: { set: [...current.blockedProducers, producerId] },
     });
   }
 
-  async unblockProducer(userId: string, producerId: string): Promise<TalentProfile> {
+  async unblockProducer(
+    userId: string,
+    producerId: string,
+  ): Promise<TalentProfile> {
     const current = await this.repo.findByUserId(userId);
-    if (!current) throw new NotFoundError('Talent profile not found');
+    if (!current) throw new NotFoundError("Talent profile not found");
     const next = current.blockedProducers.filter((id) => id !== producerId);
     if (next.length === current.blockedProducers.length) return current;
     return this.repo.update(current.id, { blockedProducers: { set: next } });
@@ -281,7 +369,7 @@ export class TalentService {
 
   async getOwn(userId: string): Promise<TalentProfile> {
     const profile = await this.repo.findByUserId(userId);
-    if (!profile) throw new NotFoundError('Talent profile not found');
+    if (!profile) throw new NotFoundError("Talent profile not found");
     return profile;
   }
 
@@ -291,9 +379,13 @@ export class TalentService {
    * progress ring and completenessHint reflect the new state without
    * requiring an unrelated PATCH /talents/me from the client.
    */
-  async recomputeCompletenessForTalent(talentId: string): Promise<TalentProfile> {
-    const talent = (await this.repo.findById(talentId)) as TalentWithMedia | null;
-    if (!talent) throw new NotFoundError('Talent profile not found');
+  async recomputeCompletenessForTalent(
+    talentId: string,
+  ): Promise<TalentProfile> {
+    const talent = (await this.repo.findById(
+      talentId,
+    )) as TalentWithMedia | null;
+    if (!talent) throw new NotFoundError("Talent profile not found");
 
     // The v2 helper filters soft-deleted assets itself — pass the raw rows.
     const { score: completeness } = computeCompleteness(
@@ -310,7 +402,7 @@ export class TalentService {
     input: ExternalCreditInput,
   ): Promise<ExternalCreditView> {
     const current = await this.repo.findByUserId(userId);
-    if (!current) throw new NotFoundError('Talent profile not found');
+    if (!current) throw new NotFoundError("Talent profile not found");
 
     const created = await this.repo.createExternalCredit(
       current.id,
@@ -325,7 +417,7 @@ export class TalentService {
     );
     if (!created) {
       throw new TalentExternalCreditLimitError(
-        'External credit limit reached',
+        "External credit limit reached",
         `Maximum ${EXTERNAL_CREDITS_MAX} external credits per talent.`,
       );
     }
@@ -335,9 +427,9 @@ export class TalentService {
   /** 404 on both "not found" and "not owned" — no ownership leak. */
   async deleteExternalCredit(userId: string, creditId: string): Promise<void> {
     const current = await this.repo.findByUserId(userId);
-    if (!current) throw new NotFoundError('Talent profile not found');
+    if (!current) throw new NotFoundError("Talent profile not found");
     const deleted = await this.repo.deleteExternalCredit(current.id, creditId);
-    if (deleted === 0) throw new NotFoundError('External credit not found');
+    if (deleted === 0) throw new NotFoundError("External credit not found");
   }
 
   /**
@@ -352,18 +444,26 @@ export class TalentService {
    * Everything answers 404, never 403: a distinguishable "hidden" status is
    * an existence oracle that confirms "this person had an account here".
    */
-  private assertReadableByViewer(talent: TalentWithMedia, isOwner: boolean): void {
+  private assertReadableByViewer(
+    talent: TalentWithMedia,
+    isOwner: boolean,
+  ): void {
     if (isOwner) return;
-    if (talent.deletedAt !== null) throw new NotFoundError('Talent profile not found');
-    if (talent.visibility !== 'PUBLIC') throw new NotFoundError('Talent profile not found');
-    if (talent.isMinor && talent.guardianConsentStatus !== 'APPROVED') {
-      throw new NotFoundError('Talent profile not found');
+    if (talent.deletedAt !== null)
+      throw new NotFoundError("Talent profile not found");
+    if (talent.visibility !== "PUBLIC")
+      throw new NotFoundError("Talent profile not found");
+    if (talent.isMinor && talent.guardianConsentStatus !== "APPROVED") {
+      throw new NotFoundError("Talent profile not found");
     }
   }
 
-  async getPublicView(id: string, viewerUserId?: string): Promise<TalentPublicView> {
+  async getPublicView(
+    id: string,
+    viewerUserId?: string,
+  ): Promise<TalentPublicView> {
     const talent = (await this.repo.findById(id)) as TalentWithMedia | null;
-    if (!talent) throw new NotFoundError('Talent profile not found');
+    if (!talent) throw new NotFoundError("Talent profile not found");
 
     const isOwner = viewerUserId === talent.userId;
     this.assertReadableByViewer(talent, isOwner);
@@ -375,9 +475,12 @@ export class TalentService {
    * Share-slug read (Phase 4). Identical payload + visibility branching as
    * getPublicView — only the lookup key differs.
    */
-  async getPublicViewBySlug(slug: string, viewerUserId?: string): Promise<TalentPublicView> {
+  async getPublicViewBySlug(
+    slug: string,
+    viewerUserId?: string,
+  ): Promise<TalentPublicView> {
     const talent = (await this.repo.findBySlug(slug)) as TalentWithMedia | null;
-    if (!talent) throw new NotFoundError('Talent profile not found');
+    if (!talent) throw new NotFoundError("Talent profile not found");
 
     const isOwner = viewerUserId === talent.userId;
     this.assertReadableByViewer(talent, isOwner);
@@ -395,14 +498,19 @@ export class TalentService {
    * `limit + 1` rows so we can compute `nextCursor` without a count query;
    * if fewer than `limit + 1` rows came back, we're at the end.
    */
-  async search(userId: string, query: TalentSearchQuery): Promise<TalentSearchResult> {
+  async search(
+    userId: string,
+    query: TalentSearchQuery,
+  ): Promise<TalentSearchResult> {
     const producer = await this.producers.findByUserId(userId);
     if (!producer) {
-      throw new ProducerProfileRequiredError('Producer profile required to search talent');
+      throw new ProducerProfileRequiredError(
+        "Producer profile required to search talent",
+      );
     }
     if (!producer.canSearchTalent) {
       throw new ProducerNotApprovedForSearchError(
-        'Publish your first project to unlock talent search',
+        "Publish your first project to unlock talent search",
       );
     }
     const cursorPayload = decodeCursor(query.cursor);
@@ -413,11 +521,19 @@ export class TalentService {
     const now = new Date();
     const dobMin =
       query.ageMax !== undefined
-        ? new Date(now.getFullYear() - query.ageMax - 1, now.getMonth(), now.getDate())
+        ? new Date(
+            now.getFullYear() - query.ageMax - 1,
+            now.getMonth(),
+            now.getDate(),
+          )
         : undefined;
     const dobMax =
       query.ageMin !== undefined
-        ? new Date(now.getFullYear() - query.ageMin, now.getMonth(), now.getDate())
+        ? new Date(
+            now.getFullYear() - query.ageMin,
+            now.getMonth(),
+            now.getDate(),
+          )
         : undefined;
     const rows = await this.repo.search({
       category: query.category,
@@ -431,10 +547,13 @@ export class TalentService {
       requestingProducerId: producer.id,
     });
     const hasMore = rows.length > query.limit;
-    const items = (hasMore ? rows.slice(0, query.limit) : rows) as TalentWithMedia[];
-    const nextCursor = hasMore && items.length > 0
-      ? encodeCursor({ id: items[items.length - 1].id })
-      : null;
+    const items = (
+      hasMore ? rows.slice(0, query.limit) : rows
+    ) as TalentWithMedia[];
+    const nextCursor =
+      hasMore && items.length > 0
+        ? encodeCursor({ id: items[items.length - 1].id })
+        : null;
     return {
       items: items.map((t) => toTalentSearchRow(t)),
       nextCursor,

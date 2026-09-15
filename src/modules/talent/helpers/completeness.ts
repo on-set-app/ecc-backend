@@ -1,4 +1,4 @@
-import type { MissingItemKey } from '@shared';
+import type { MissingItemKey } from "@shared";
 
 // =============================================================================
 // Completeness v2 (ON-SET Phase 4) — weighted comp-card completeness.
@@ -67,24 +67,24 @@ export interface CompletenessResult {
 // The 18 G2 hub fields counted toward the `attributes` item. A boolean
 // false is a real answer ("no tattoo") — only null/undefined is unfilled.
 const ATTRIBUTE_FIELDS = [
-  'skinTone',
-  'clothingSize',
-  'shoeSizeEu',
-  'hairColor',
-  'hairTexture',
-  'hairLength',
-  'eyeColor',
-  'travelReadiness',
-  'eyewear',
-  'bloodType',
-  'maritalStatus',
-  'educationLevel',
-  'allergies',
-  'scars',
-  'hasTattoo',
-  'hasBraces',
-  'isUnionMember',
-  'hasPassport',
+  "skinTone",
+  "clothingSize",
+  "shoeSizeEu",
+  "hairColor",
+  "hairTexture",
+  "hairLength",
+  "eyeColor",
+  "travelReadiness",
+  "eyewear",
+  "bloodType",
+  "maritalStatus",
+  "educationLevel",
+  "allergies",
+  "scars",
+  "hasTattoo",
+  "hasBraces",
+  "isUnionMember",
+  "hasPassport",
 ] as const satisfies readonly (keyof CompletenessProfileInput)[];
 
 /** `attributes` counts filled once at least this many of the 18 are set. */
@@ -103,7 +103,7 @@ function hasActiveImageShot(
   media: readonly CompletenessMediaInput[],
   shotType: string,
 ): boolean {
-  return media.some((m) => m.kind === 'IMAGE' && m.shotType === shotType);
+  return media.some((m) => m.kind === "IMAGE" && m.shotType === shotType);
 }
 
 function attributesFilledCount(profile: CompletenessProfileInput): number {
@@ -116,22 +116,78 @@ function attributesFilledCount(profile: CompletenessProfileInput): number {
 // Plan §2.4 table — order matters: missingItems ties (equal weight) break
 // by this table order. Weights sum to exactly 100.
 const ITEMS: readonly CompletenessItem[] = [
-  { key: 'display_name', weight: 5, filled: (p) => !!p.displayName && p.displayName.trim().length >= 2 },
-  { key: 'bio', weight: 10, filled: (p) => !!p.bio && p.bio.trim().length > 0 },
-  { key: 'categories', weight: 5, filled: (p) => (p.categories?.length ?? 0) > 0 },
-  { key: 'skills', weight: 10, filled: (p) => (p.skills?.length ?? 0) >= 3 },
-  { key: 'languages', weight: 5, filled: (p) => (p.languages?.length ?? 0) > 0 },
-  { key: 'height', weight: 5, filled: (p) => typeof p.heightCm === 'number' && p.heightCm > 0 },
-  { key: 'headshot', weight: 10, filled: (_, m) => hasActiveImageShot(m, 'HEADSHOT') },
-  { key: 'full_body', weight: 5, filled: (_, m) => hasActiveImageShot(m, 'FULL_BODY') },
-  { key: 'profile_shot', weight: 5, filled: (_, m) => hasActiveImageShot(m, 'PROFILE') },
-  { key: 'three_quarter', weight: 5, filled: (_, m) => hasActiveImageShot(m, 'THREE_QUARTER') },
-  { key: 'digitals', weight: 5, filled: (_, m) => hasActiveImageShot(m, 'DIGITALS') },
-  { key: 'showreel', weight: 5, filled: (_, m) => m.some((a) => a.kind === 'VIDEO' && a.isShowreel) },
-  { key: 'primary_photo', weight: 5, filled: (_, m) => m.some((a) => a.kind === 'IMAGE' && a.isPrimary) },
-  { key: 'voice_sample', weight: 5, filled: (_, m) => m.some((a) => a.kind === 'AUDIO') },
-  { key: 'social_links', weight: 5, filled: (p) => Array.isArray(p.socialLinks) && p.socialLinks.length > 0 },
-  { key: 'attributes', weight: 10, filled: (p) => attributesFilledCount(p) >= ATTRIBUTES_FILLED_MIN },
+  {
+    key: "display_name",
+    weight: 5,
+    filled: (p) => !!p.displayName && p.displayName.trim().length >= 2,
+  },
+  { key: "bio", weight: 10, filled: (p) => !!p.bio && p.bio.trim().length > 0 },
+  {
+    key: "categories",
+    weight: 5,
+    filled: (p) => (p.categories?.length ?? 0) > 0,
+  },
+  { key: "skills", weight: 10, filled: (p) => (p.skills?.length ?? 0) >= 3 },
+  {
+    key: "languages",
+    weight: 5,
+    filled: (p) => (p.languages?.length ?? 0) > 0,
+  },
+  {
+    key: "height",
+    weight: 5,
+    filled: (p) => typeof p.heightCm === "number" && p.heightCm > 0,
+  },
+  {
+    key: "headshot",
+    weight: 10,
+    filled: (_, m) => hasActiveImageShot(m, "HEADSHOT"),
+  },
+  {
+    key: "full_body",
+    weight: 5,
+    filled: (_, m) => hasActiveImageShot(m, "FULL_BODY"),
+  },
+  {
+    key: "profile_shot",
+    weight: 5,
+    filled: (_, m) => hasActiveImageShot(m, "PROFILE"),
+  },
+  {
+    key: "three_quarter",
+    weight: 5,
+    filled: (_, m) => hasActiveImageShot(m, "THREE_QUARTER"),
+  },
+  {
+    key: "digitals",
+    weight: 5,
+    filled: (_, m) => hasActiveImageShot(m, "DIGITALS"),
+  },
+  {
+    key: "showreel",
+    weight: 5,
+    filled: (_, m) => m.some((a) => a.kind === "VIDEO" && a.isShowreel),
+  },
+  {
+    key: "primary_photo",
+    weight: 5,
+    filled: (_, m) => m.some((a) => a.kind === "IMAGE" && a.isPrimary),
+  },
+  {
+    key: "voice_sample",
+    weight: 5,
+    filled: (_, m) => m.some((a) => a.kind === "AUDIO"),
+  },
+  {
+    key: "social_links",
+    weight: 5,
+    filled: (p) => Array.isArray(p.socialLinks) && p.socialLinks.length > 0,
+  },
+  {
+    key: "attributes",
+    weight: 10,
+    filled: (p) => attributesFilledCount(p) >= ATTRIBUTES_FILLED_MIN,
+  },
 ];
 
 export function computeCompleteness(

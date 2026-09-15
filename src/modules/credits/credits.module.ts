@@ -1,9 +1,9 @@
-import { Module } from '@nestjs/common';
+import { Module } from "@nestjs/common";
 
-import { PrismaModule } from '../../infra/prisma/prisma.module';
+import { PrismaModule } from "../../infra/prisma/prisma.module";
 
-import { CreditsRepository } from './credits.repository';
-import { CreditsService } from './credits.service';
+import { CreditsRepository } from "./credits.repository";
+import { CreditsService } from "./credits.service";
 
 @Module({
   imports: [PrismaModule],

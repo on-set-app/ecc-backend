@@ -1,11 +1,11 @@
-import { Injectable } from '@nestjs/common';
-import type { Application, ApplicationStatus, Prisma } from '@prisma/client';
+import { Injectable } from "@nestjs/common";
+import type { Application, ApplicationStatus, Prisma } from "@prisma/client";
 
-import { PrismaService } from '../../infra/prisma/prisma.service';
+import { PrismaService } from "../../infra/prisma/prisma.service";
 
-import type { ApplicationWithEmbeds } from './application.mapper';
+import type { ApplicationWithEmbeds } from "./application.mapper";
 
-import { countSkillHits, type ApplicantSort } from '@shared';
+import { countSkillHits, type ApplicantSort } from "@shared";
 
 export interface ListForProducerFilter {
   readonly projectId: string;
@@ -37,22 +37,22 @@ export interface ListForProducerFilter {
 // waiting rather than burying them under whoever applied this morning.
 // =============================================================================
 const TRUST_ORDER: Prisma.ApplicationOrderByWithRelationInput[] = [
-  { talent: { idVerifiedAt: { sort: 'desc', nulls: 'last' } } },
-  { hasTape: 'desc' },
+  { talent: { idVerifiedAt: { sort: "desc", nulls: "last" } } },
+  { hasTape: "desc" },
   // ON-SET Phase 9: skill overlap, BELOW verification and tape and above
   // nothing but recency. It is a tiebreak — how well someone matches the
   // brief must never outrank having proved who they are or having done the
   // work that was asked of them.
-  { requiredSkillHits: 'desc' },
-  { preferredSkillHits: 'desc' },
-  { createdAt: 'asc' },
-  { id: 'asc' },
+  { requiredSkillHits: "desc" },
+  { preferredSkillHits: "desc" },
+  { createdAt: "asc" },
+  { id: "asc" },
 ];
 
 /** Pre-Phase-6 recency order, kept so producers mid-casting can switch back. */
 const NEWEST_ORDER: Prisma.ApplicationOrderByWithRelationInput[] = [
-  { createdAt: 'desc' },
-  { id: 'desc' },
+  { createdAt: "desc" },
+  { id: "desc" },
 ];
 
 /**
@@ -66,7 +66,7 @@ const APPLICATION_EMBEDS = {
   talent: {
     include: {
       mediaAssets: {
-        where: { deletedAt: null, isPrimary: true, kind: 'IMAGE' },
+        where: { deletedAt: null, isPrimary: true, kind: "IMAGE" },
         take: 1,
       },
     },
@@ -94,8 +94,8 @@ export class ApplicationRepository {
       include: {
         ...APPLICATION_EMBEDS,
         bookings: {
-          where: { status: { not: 'DECLINED' } },
-          orderBy: { issuedAt: 'desc' },
+          where: { status: { not: "DECLINED" } },
+          orderBy: { issuedAt: "desc" },
           take: 1,
         },
       },
@@ -176,14 +176,11 @@ export class ApplicationRepository {
    * pull in RoleRepository's race-resistant updateMany guards we don't
    * need here.
    */
-  findRoleForApply(roleId: string): Promise<
-    | {
-        id: string;
-        closedAt: Date | null;
-        project: { status: string };
-      }
-    | null
-  > {
+  findRoleForApply(roleId: string): Promise<{
+    id: string;
+    closedAt: Date | null;
+    project: { status: string };
+  } | null> {
     return this.prisma.role.findUnique({
       where: { id: roleId },
       select: {
@@ -226,7 +223,7 @@ export class ApplicationRepository {
       where: { talentId },
       take: limit + 1,
       ...(cursorId ? { cursor: { id: cursorId }, skip: 1 } : {}),
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       include: APPLICATION_EMBEDS,
     });
   }
@@ -239,7 +236,10 @@ export class ApplicationRepository {
    * projectId and get an empty 200 instead of a 404. Cheap enough to run
    * unconditionally rather than only on the empty branch.
    */
-  async producerOwnsProject(producerId: string, projectId: string): Promise<boolean> {
+  async producerOwnsProject(
+    producerId: string,
+    projectId: string,
+  ): Promise<boolean> {
     const count = await this.prisma.project.count({
       where: { id: projectId, producerId, deletedAt: null },
     });
@@ -251,7 +251,9 @@ export class ApplicationRepository {
    * filtered by status (folder). The status filter is `in` so one folder can
    * map to several statuses ("No" = REJECTED + WITHDRAWN).
    */
-  listForProducer(filter: ListForProducerFilter): Promise<ApplicationWithEmbeds[]> {
+  listForProducer(
+    filter: ListForProducerFilter,
+  ): Promise<ApplicationWithEmbeds[]> {
     return this.prisma.application.findMany({
       where: {
         // projectId stays in the predicate even when roleId narrows it — a
@@ -259,14 +261,16 @@ export class ApplicationRepository {
         // widen the query to someone else's applicants.
         role: { projectId: filter.projectId },
         ...(filter.roleId ? { roleId: filter.roleId } : {}),
-        ...(filter.statuses.length > 0 ? { status: { in: [...filter.statuses] } } : {}),
+        ...(filter.statuses.length > 0
+          ? { status: { in: [...filter.statuses] } }
+          : {}),
       },
       take: filter.limit + 1,
       ...(filter.cursorId ? { cursor: { id: filter.cursorId }, skip: 1 } : {}),
       // Both orders end in a unique tiebreak on id, which is what makes
       // cursor pagination stable — without it, ties would let a row appear
       // on two consecutive pages or on neither.
-      orderBy: filter.sort === 'NEWEST' ? NEWEST_ORDER : TRUST_ORDER,
+      orderBy: filter.sort === "NEWEST" ? NEWEST_ORDER : TRUST_ORDER,
       include: APPLICATION_EMBEDS,
     });
   }

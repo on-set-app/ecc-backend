@@ -1,7 +1,10 @@
-import type { Project, Role } from '@prisma/client';
+import type { Project, Role } from "@prisma/client";
 
-import { DiscoveryService } from './discovery.service';
-import type { DiscoverableRoleRow, DiscoveryRepository } from './discovery.repository';
+import { DiscoveryService } from "./discovery.service";
+import type {
+  DiscoverableRoleRow,
+  DiscoveryRepository,
+} from "./discovery.repository";
 
 // =============================================================================
 // DiscoveryService — covers the read path:
@@ -38,14 +41,14 @@ function makeRepo() {
  */
 function makeProfile(overrides: Record<string, unknown> = {}) {
   return {
-    id: 't1',
-    userId: 'u1',
-    categories: ['ACTOR'],
+    id: "t1",
+    userId: "u1",
+    categories: ["ACTOR"],
     skills: [],
-    gender: 'MALE',
-    dialects: ['EGYPTIAN'],
-    governorate: 'Cairo',
-    dob: new Date('1996-01-01T00:00:00Z'),
+    gender: "MALE",
+    dialects: ["EGYPTIAN"],
+    governorate: "Cairo",
+    dob: new Date("1996-01-01T00:00:00Z"),
     ...overrides,
   };
 }
@@ -60,36 +63,39 @@ function makeEvents() {
   return { emit: jest.fn() };
 }
 
-function makeRow(overrides: Partial<Role> & { id: string }, project?: Partial<Project>): DiscoverableRoleRow {
-  const base: Omit<Role, 'id'> = {
-    projectId: 'pr1',
-    title: 'Lead role',
+function makeRow(
+  overrides: Partial<Role> & { id: string },
+  project?: Partial<Project>,
+): DiscoverableRoleRow {
+  const base: Omit<Role, "id"> = {
+    projectId: "pr1",
+    title: "Lead role",
     headcount: 1,
-    gender: 'MALE',
+    gender: "MALE",
     ageMin: 25,
     ageMax: 40,
-    category: 'ACTOR',
+    category: "ACTOR",
     requiredSkills: [],
     dialects: [],
-    payStatus: 'PAID',
+    payStatus: "PAID",
     payAmountEgp: 50000,
-    description: 'Description text',
+    description: "Description text",
     closedAt: null,
     autoClosedAt: null,
-    createdAt: new Date('2026-05-01T00:00:00Z'),
-  } as unknown as Omit<Role, 'id'>;
+    createdAt: new Date("2026-05-01T00:00:00Z"),
+  } as unknown as Omit<Role, "id">;
   return {
     ...base,
     ...overrides,
     project: {
-      id: 'pr1',
-      producerId: 'p1',
-      title: 'Test Project',
-      type: 'FILM',
-      description: 'Project description',
-      city: 'Cairo',
-      governorate: 'Cairo',
-      status: 'PUBLISHED',
+      id: "pr1",
+      producerId: "p1",
+      title: "Test Project",
+      type: "FILM",
+      description: "Project description",
+      city: "Cairo",
+      governorate: "Cairo",
+      status: "PUBLISHED",
       shootStart: null,
       shootEnd: null,
       applyDeadline: null,
@@ -103,12 +109,12 @@ function makeRow(overrides: Partial<Role> & { id: string }, project?: Partial<Pr
       // Producer joined by the repo include — embedded directly so the
       // mapper can read role.project.producer.{id,companyName,verified}.
       producer: {
-        id: 'p1',
-        userId: 'u-prod',
-        companyName: 'Test Studio',
-        companyType: 'studio',
-        city: 'Cairo',
-        governorate: 'Cairo',
+        id: "p1",
+        userId: "u-prod",
+        companyName: "Test Studio",
+        companyType: "studio",
+        city: "Cairo",
+        governorate: "Cairo",
         verified: true,
         canSearchTalent: true,
         firstProjectApprovedAt: null,
@@ -130,11 +136,13 @@ function makeRow(overrides: Partial<Role> & { id: string }, project?: Partial<Pr
 function makeConflicts() {
   return {
     loadSchedule: jest.fn().mockResolvedValue({ commitments: [] }),
-    check: jest.fn().mockReturnValue({ status: 'NONE', items: [] }),
+    check: jest.fn().mockReturnValue({ status: "NONE", items: [] }),
   };
 }
 
-function makeService(talentProfile: { id: string; userId: string } | null = null) {
+function makeService(
+  talentProfile: { id: string; userId: string } | null = null,
+) {
   const repo = makeRepo();
   const talents = makeTalents(talentProfile);
   const events = makeEvents();
@@ -148,106 +156,111 @@ function makeService(talentProfile: { id: string; userId: string } | null = null
   return { svc, repo, talents, events, conflicts };
 }
 
-describe('DiscoveryService.listOpenRoles', () => {
-  it('returns empty + null cursor when repo returns no rows', async () => {
+describe("DiscoveryService.listOpenRoles", () => {
+  it("returns empty + null cursor when repo returns no rows", async () => {
     const { svc, repo } = makeService();
     repo.listOpen.mockResolvedValue([]);
 
-    const result = await svc.listOpenRoles('u1', { limit: 20, sort: 'NEWEST' });
+    const result = await svc.listOpenRoles("u1", { limit: 20, sort: "NEWEST" });
 
     expect(result.items).toEqual([]);
     expect(result.nextCursor).toBeNull();
   });
 
-  it('returns all items + null cursor when repo returns fewer than limit + 1', async () => {
+  it("returns all items + null cursor when repo returns fewer than limit + 1", async () => {
     const { svc, repo } = makeService();
-    repo.listOpen.mockResolvedValue([makeRow({ id: 'r1' }), makeRow({ id: 'r2' })]);
+    repo.listOpen.mockResolvedValue([
+      makeRow({ id: "r1" }),
+      makeRow({ id: "r2" }),
+    ]);
 
-    const result = await svc.listOpenRoles('u1', { limit: 20, sort: 'NEWEST' });
+    const result = await svc.listOpenRoles("u1", { limit: 20, sort: "NEWEST" });
 
     expect(result.items).toHaveLength(2);
     expect(result.nextCursor).toBeNull();
   });
 
-  it('caps at limit and emits nextCursor when repo returns limit + 1', async () => {
+  it("caps at limit and emits nextCursor when repo returns limit + 1", async () => {
     const { svc, repo } = makeService();
-    const rows = Array.from({ length: 21 }, (_, i) => makeRow({ id: `r${i + 1}` }));
+    const rows = Array.from({ length: 21 }, (_, i) =>
+      makeRow({ id: `r${i + 1}` }),
+    );
     repo.listOpen.mockResolvedValue(rows);
 
-    const result = await svc.listOpenRoles('u1', { limit: 20, sort: 'NEWEST' });
+    const result = await svc.listOpenRoles("u1", { limit: 20, sort: "NEWEST" });
 
     expect(result.items).toHaveLength(20);
     expect(result.nextCursor).not.toBeNull();
   });
 
-  it('forwards filters to the repository (category / gender / governorate / cursor)', async () => {
+  it("forwards filters to the repository (category / gender / governorate / cursor)", async () => {
     const { svc, repo } = makeService();
     repo.listOpen.mockResolvedValue([]);
 
-    await svc.listOpenRoles('u1', {
+    await svc.listOpenRoles("u1", {
       limit: 10,
-      sort: 'NEWEST',
-      category: 'MODEL',
-      gender: 'FEMALE',
-      governorate: 'Alexandria',
+      sort: "NEWEST",
+      category: "MODEL",
+      gender: "FEMALE",
+      governorate: "Alexandria",
       // base64url-encoded `{id:"r-prev"}` cursor
-      cursor: Buffer.from('{"id":"r-prev"}', 'utf8').toString('base64url'),
+      cursor: Buffer.from('{"id":"r-prev"}', "utf8").toString("base64url"),
     });
 
     expect(repo.listOpen).toHaveBeenCalledWith(
       expect.objectContaining({
         limit: 10,
-        category: 'MODEL',
-        gender: 'FEMALE',
-        governorate: 'Alexandria',
-        cursorId: 'r-prev',
+        category: "MODEL",
+        gender: "FEMALE",
+        governorate: "Alexandria",
+        cursorId: "r-prev",
       }),
     );
   });
 
-  it('maps role + project to DiscoverRoleView wire shape', async () => {
+  it("maps role + project to DiscoverRoleView wire shape", async () => {
     const { svc, repo } = makeService();
     repo.listOpen.mockResolvedValue([
       makeRow(
         {
-          id: 'r1',
-          title: 'Hero role',
+          id: "r1",
+          title: "Hero role",
           payAmountEgp: 75000,
-          description: 'Detailed description',
+          description: "Detailed description",
         },
-        { title: 'Heroes Movie', type: 'FILM', city: 'Cairo' },
+        { title: "Heroes Movie", type: "FILM", city: "Cairo" },
       ),
     ]);
 
-    const result = await svc.listOpenRoles('u1', { limit: 20, sort: 'NEWEST' });
+    const result = await svc.listOpenRoles("u1", { limit: 20, sort: "NEWEST" });
 
     expect(result.items[0]).toEqual(
       expect.objectContaining({
-        id: 'r1',
-        title: 'Hero role',
-        category: 'ACTOR',
-        gender: 'MALE',
+        id: "r1",
+        title: "Hero role",
+        category: "ACTOR",
+        gender: "MALE",
         ageMin: 25,
         ageMax: 40,
-        payStatus: 'PAID',
+        payStatus: "PAID",
         payAmountEgp: 75000,
         headcount: 1,
-        description: 'Detailed description',
+        description: "Detailed description",
         project: expect.objectContaining({
-          id: 'pr1',
-          title: 'Heroes Movie',
-          type: 'FILM',
-          city: 'Cairo',
+          id: "pr1",
+          title: "Heroes Movie",
+          type: "FILM",
+          city: "Cairo",
         }),
       }),
     );
   });
 
-  it('passes undefined cursorId when no cursor provided', async () => {
+  it("passes undefined cursorId when no cursor provided", async () => {
     const { svc, repo } = makeService();
     repo.listOpen.mockResolvedValue([]);
 
-    await svc.listOpenRoles('u1', { limit: 20, sort: 'NEWEST' });
+    await svc.listOpenRoles("u1", { limit: 20, sort: "NEWEST" });
 
     expect(repo.listOpen).toHaveBeenCalledWith(
       expect.objectContaining({ cursorId: undefined }),
@@ -259,51 +272,59 @@ describe('DiscoveryService.listOpenRoles', () => {
 // ON-SET Phase 7 — best-match ranking, filters, cursors, saved drafts.
 // =============================================================================
 
-describe('DiscoveryService — sort=MATCH', () => {
-  it('ranks a role the talent fits above one they do not', () => {
+describe("DiscoveryService — sort=MATCH", () => {
+  it("ranks a role the talent fits above one they do not", () => {
     // Guards against the ranking being a no-op. A sort that compiles and
     // returns rows in the order it received them looks identical to a
     // working one from the outside.
     const { svc, repo } = makeService(makeProfile());
     repo.listOpenCandidates.mockResolvedValue([
-      makeRow({ id: 'poor', gender: 'FEMALE', createdAt: new Date('2026-05-02') }),
-      makeRow({ id: 'good', gender: 'MALE', createdAt: new Date('2026-05-01') }),
+      makeRow({
+        id: "poor",
+        gender: "FEMALE",
+        createdAt: new Date("2026-05-02"),
+      }),
+      makeRow({
+        id: "good",
+        gender: "MALE",
+        createdAt: new Date("2026-05-01"),
+      }),
     ]);
 
-    return svc.listOpenRoles('u1', { limit: 20, sort: 'MATCH' }).then((r) => {
-      expect(r.items.map((i) => i.id)).toEqual(['good', 'poor']);
+    return svc.listOpenRoles("u1", { limit: 20, sort: "MATCH" }).then((r) => {
+      expect(r.items.map((i) => i.id)).toEqual(["good", "poor"]);
       expect(r.items[0].matchPct).toBeGreaterThan(r.items[1].matchPct!);
     });
   });
 
-  it('does not reorder for pay — the two roles score identically', async () => {
+  it("does not reorder for pay — the two roles score identically", async () => {
     // The anti-pay-to-win rule at the service boundary. Both roles are the
     // same fit; only the money differs. Order must fall through to the
     // createdAt tiebreaker, not to the amount.
     const { svc, repo } = makeService(makeProfile());
     repo.listOpenCandidates.mockResolvedValue([
       makeRow({
-        id: 'cheap',
-        payStatus: 'UNPAID',
+        id: "cheap",
+        payStatus: "UNPAID",
         payAmountEgp: null,
-        createdAt: new Date('2026-05-02'),
+        createdAt: new Date("2026-05-02"),
       }),
       makeRow({
-        id: 'rich',
-        payStatus: 'PAID',
+        id: "rich",
+        payStatus: "PAID",
         payAmountEgp: 900000,
-        createdAt: new Date('2026-05-01'),
+        createdAt: new Date("2026-05-01"),
       }),
     ]);
 
-    const result = await svc.listOpenRoles('u1', { limit: 20, sort: 'MATCH' });
+    const result = await svc.listOpenRoles("u1", { limit: 20, sort: "MATCH" });
 
     expect(result.items[0].matchPct).toBe(result.items[1].matchPct);
     // Newer first, because the scores tied — the amount never entered it.
-    expect(result.items.map((i) => i.id)).toEqual(['cheap', 'rich']);
+    expect(result.items.map((i) => i.id)).toEqual(["cheap", "rich"]);
   });
 
-  it('reports truncated when the candidate window fills', async () => {
+  it("reports truncated when the candidate window fills", async () => {
     const { svc, repo } = makeService(makeProfile());
     // 201 rows = DISCOVER_MATCH_CANDIDATE_LIMIT + 1, the repo's "there is
     // more" signal.
@@ -311,46 +332,49 @@ describe('DiscoveryService — sort=MATCH', () => {
       Array.from({ length: 201 }, (_, i) => makeRow({ id: `r${i}` })),
     );
 
-    const result = await svc.listOpenRoles('u1', { limit: 20, sort: 'MATCH' });
+    const result = await svc.listOpenRoles("u1", { limit: 20, sort: "MATCH" });
 
     expect(result.truncated).toBe(true);
   });
 
-  it('reports truncated false when every open role fits in the window', async () => {
+  it("reports truncated false when every open role fits in the window", async () => {
     const { svc, repo } = makeService(makeProfile());
-    repo.listOpenCandidates.mockResolvedValue([makeRow({ id: 'r1' })]);
+    repo.listOpenCandidates.mockResolvedValue([makeRow({ id: "r1" })]);
 
-    const result = await svc.listOpenRoles('u1', { limit: 20, sort: 'MATCH' });
+    const result = await svc.listOpenRoles("u1", { limit: 20, sort: "MATCH" });
 
     expect(result.truncated).toBe(false);
   });
 
-  it('falls back to newest-first for a caller with no talent profile', async () => {
+  it("falls back to newest-first for a caller with no talent profile", async () => {
     // A producer peeking at the talent surface has nothing to be matched
     // against. Returning roles beats returning an error or an empty feed.
     const { svc, repo } = makeService(null);
-    repo.listOpen.mockResolvedValue([makeRow({ id: 'r1' })]);
+    repo.listOpen.mockResolvedValue([makeRow({ id: "r1" })]);
 
-    const result = await svc.listOpenRoles('u-prod', { limit: 20, sort: 'MATCH' });
+    const result = await svc.listOpenRoles("u-prod", {
+      limit: 20,
+      sort: "MATCH",
+    });
 
     expect(repo.listOpenCandidates).not.toHaveBeenCalled();
     expect(repo.listOpen).toHaveBeenCalled();
     expect(result.items[0].matchPct).toBeNull();
   });
 
-  it('advances through the window by offset without repeating a row', async () => {
+  it("advances through the window by offset without repeating a row", async () => {
     const { svc, repo } = makeService(makeProfile());
     const rows = Array.from({ length: 5 }, (_, i) =>
       makeRow({ id: `r${i}`, createdAt: new Date(2026, 4, 10 - i) }),
     );
     repo.listOpenCandidates.mockResolvedValue(rows);
 
-    const first = await svc.listOpenRoles('u1', { limit: 2, sort: 'MATCH' });
+    const first = await svc.listOpenRoles("u1", { limit: 2, sort: "MATCH" });
     expect(first.nextCursor).not.toBeNull();
 
-    const second = await svc.listOpenRoles('u1', {
+    const second = await svc.listOpenRoles("u1", {
       limit: 2,
-      sort: 'MATCH',
+      sort: "MATCH",
       cursor: first.nextCursor!,
     });
 
@@ -362,158 +386,175 @@ describe('DiscoveryService — sort=MATCH', () => {
   });
 });
 
-describe('DiscoveryService — cursor / sort mismatch', () => {
-  it('rejects a MATCH cursor replayed under sort=NEWEST', async () => {
+describe("DiscoveryService — cursor / sort mismatch", () => {
+  it("rejects a MATCH cursor replayed under sort=NEWEST", async () => {
     // Silently reinterpreting the offset as a keyset id would skip or
     // repeat rows at the exact moment the user flipped the sort pill.
     const { svc } = makeService(makeProfile());
     const matchCursor = Buffer.from(
-      JSON.stringify({ id: 'r1', sortValue: 20 }),
-      'utf8',
-    ).toString('base64url');
+      JSON.stringify({ id: "r1", sortValue: 20 }),
+      "utf8",
+    ).toString("base64url");
 
     await expect(
-      svc.listOpenRoles('u1', { limit: 20, sort: 'NEWEST', cursor: matchCursor }),
+      svc.listOpenRoles("u1", {
+        limit: 20,
+        sort: "NEWEST",
+        cursor: matchCursor,
+      }),
     ).rejects.toThrow(/sort/i);
   });
 
-  it('rejects a NEWEST cursor replayed under sort=MATCH', async () => {
+  it("rejects a NEWEST cursor replayed under sort=MATCH", async () => {
     const { svc } = makeService(makeProfile());
-    const keysetCursor = Buffer.from('{"id":"r1"}', 'utf8').toString('base64url');
+    const keysetCursor = Buffer.from('{"id":"r1"}', "utf8").toString(
+      "base64url",
+    );
 
     await expect(
-      svc.listOpenRoles('u1', { limit: 20, sort: 'MATCH', cursor: keysetCursor }),
+      svc.listOpenRoles("u1", {
+        limit: 20,
+        sort: "MATCH",
+        cursor: keysetCursor,
+      }),
     ).rejects.toThrow(/sort/i);
   });
 });
 
-describe('DiscoveryService — filters', () => {
-  it('forwards q / payStatus / projectType to the repository', async () => {
+describe("DiscoveryService — filters", () => {
+  it("forwards q / payStatus / projectType to the repository", async () => {
     const { svc, repo } = makeService(makeProfile());
     repo.listOpenCandidates.mockResolvedValue([]);
 
-    await svc.listOpenRoles('u1', {
+    await svc.listOpenRoles("u1", {
       limit: 20,
-      sort: 'MATCH',
-      q: 'cairo',
-      payStatus: 'PAID',
-      projectType: 'FILM',
+      sort: "MATCH",
+      q: "cairo",
+      payStatus: "PAID",
+      projectType: "FILM",
     });
 
     expect(repo.listOpenCandidates).toHaveBeenCalledWith(
-      expect.objectContaining({ q: 'cairo', payStatus: 'PAID', projectType: 'FILM' }),
+      expect.objectContaining({
+        q: "cairo",
+        payStatus: "PAID",
+        projectType: "FILM",
+      }),
       200,
     );
   });
 });
 
-describe('DiscoveryService — saved drafts', () => {
-  it('marks rows the talent has saved', async () => {
+describe("DiscoveryService — saved drafts", () => {
+  it("marks rows the talent has saved", async () => {
     const { svc, repo } = makeService(makeProfile());
-    repo.listOpen.mockResolvedValue([makeRow({ id: 'r1' }), makeRow({ id: 'r2' })]);
-    repo.findSavedRoleIds.mockResolvedValue(new Set(['r2']));
+    repo.listOpen.mockResolvedValue([
+      makeRow({ id: "r1" }),
+      makeRow({ id: "r2" }),
+    ]);
+    repo.findSavedRoleIds.mockResolvedValue(new Set(["r2"]));
 
-    const result = await svc.listOpenRoles('u1', { limit: 20, sort: 'NEWEST' });
+    const result = await svc.listOpenRoles("u1", { limit: 20, sort: "NEWEST" });
 
-    expect(result.items.find((i) => i.id === 'r1')!.savedByMe).toBe(false);
-    expect(result.items.find((i) => i.id === 'r2')!.savedByMe).toBe(true);
+    expect(result.items.find((i) => i.id === "r1")!.savedByMe).toBe(false);
+    expect(result.items.find((i) => i.id === "r2")!.savedByMe).toBe(true);
   });
 
-  it('reports the saved total on the drafts read and never on the feed', async () => {
+  it("reports the saved total on the drafts read and never on the feed", async () => {
     // The Drafts badge needs a count; the feed does not. Running a COUNT(*)
     // on every page of an infinite scroll to feed a badge nobody sees while
     // scrolling would be a real query for a decorative number.
     const { svc, repo } = makeService(makeProfile());
     repo.countSaved.mockResolvedValue(7);
-    repo.listSaved.mockResolvedValue([{ role: makeRow({ id: 'r1' }) }]);
-    repo.listOpen.mockResolvedValue([makeRow({ id: 'r1' })]);
+    repo.listSaved.mockResolvedValue([{ role: makeRow({ id: "r1" }) }]);
+    repo.listOpen.mockResolvedValue([makeRow({ id: "r1" })]);
 
-    const drafts = await svc.listSavedRoles('u1', 20, undefined);
-    const feed = await svc.listOpenRoles('u1', { limit: 20, sort: 'NEWEST' });
+    const drafts = await svc.listSavedRoles("u1", 20, undefined);
+    const feed = await svc.listOpenRoles("u1", { limit: 20, sort: "NEWEST" });
 
     expect(drafts.total).toBe(7);
     expect(feed.total).toBeNull();
   });
 
-  it('keeps a closed role in the drafts list, marked closed', async () => {
+  it("keeps a closed role in the drafts list, marked closed", async () => {
     // The whole point of the drafts read. A saved item that vanishes when
     // the call closes reads as data loss; one struck through reads as
     // information.
-    const closed = new Date('2026-06-01T00:00:00Z');
+    const closed = new Date("2026-06-01T00:00:00Z");
     const { svc, repo } = makeService(makeProfile());
     repo.listSaved.mockResolvedValue([
-      { role: makeRow({ id: 'r-closed', closedAt: closed }) },
+      { role: makeRow({ id: "r-closed", closedAt: closed }) },
     ]);
 
-    const result = await svc.listSavedRoles('u1', 20, undefined);
+    const result = await svc.listSavedRoles("u1", 20, undefined);
 
     expect(result.items).toHaveLength(1);
     expect(result.items[0].closedAt).toBe(closed.toISOString());
     expect(result.items[0].savedByMe).toBe(true);
   });
 
-  it('refuses to save a role that is not open', async () => {
+  it("refuses to save a role that is not open", async () => {
     const { svc, repo } = makeService(makeProfile());
     repo.findOpenById.mockResolvedValue(null);
 
-    await expect(svc.saveRole('u1', 'r-closed')).rejects.toThrow(/not found/i);
+    await expect(svc.saveRole("u1", "r-closed")).rejects.toThrow(/not found/i);
     expect(repo.saveRole).not.toHaveBeenCalled();
   });
 
-  it('unsaves without checking whether the role is still open', async () => {
+  it("unsaves without checking whether the role is still open", async () => {
     // A role that closes while saved must still be removable, or it is
     // trapped in the talent's drafts forever.
     const { svc, repo } = makeService(makeProfile());
     repo.findOpenById.mockResolvedValue(null);
 
-    await svc.unsaveRole('u1', 'r-closed');
+    await svc.unsaveRole("u1", "r-closed");
 
-    expect(repo.unsaveRole).toHaveBeenCalledWith('t1', 'r-closed');
+    expect(repo.unsaveRole).toHaveBeenCalledWith("t1", "r-closed");
     expect(repo.findOpenById).not.toHaveBeenCalled();
   });
 });
 
-describe('DiscoveryService.sweepSavedRoleDeadlines', () => {
+describe("DiscoveryService.sweepSavedRoleDeadlines", () => {
   const due = [
     {
-      id: 's1',
-      roleId: 'r1',
-      role: { title: 'Lead', project: { title: 'Cairo Nights' } },
-      talent: { userId: 'u-talent' },
+      id: "s1",
+      roleId: "r1",
+      role: { title: "Lead", project: { title: "Cairo Nights" } },
+      talent: { userId: "u-talent" },
     },
   ];
 
-  it('stamps the rows BEFORE emitting, so a mid-fan-out crash cannot re-notify', async () => {
+  it("stamps the rows BEFORE emitting, so a mid-fan-out crash cannot re-notify", async () => {
     const order: string[] = [];
     const { svc, repo, events } = makeService(makeProfile());
     repo.findSavedRolesDueForReminder.mockResolvedValue(due);
     repo.markDeadlineNotified.mockImplementation(async () => {
-      order.push('stamp');
+      order.push("stamp");
     });
     events.emit.mockImplementation(() => {
-      order.push('emit');
+      order.push("emit");
       return true;
     });
 
     const count = await svc.sweepSavedRoleDeadlines(new Date(), 500);
 
     expect(count).toBe(1);
-    expect(order).toEqual(['stamp', 'emit']);
+    expect(order).toEqual(["stamp", "emit"]);
   });
 
-  it('looks exactly 24 hours ahead', async () => {
-    const now = new Date('2026-08-07T10:00:00Z');
+  it("looks exactly 24 hours ahead", async () => {
+    const now = new Date("2026-08-07T10:00:00Z");
     const { svc, repo } = makeService(makeProfile());
     await svc.sweepSavedRoleDeadlines(now, 500);
 
     expect(repo.findSavedRolesDueForReminder).toHaveBeenCalledWith(
       now,
-      new Date('2026-08-08T10:00:00Z'),
+      new Date("2026-08-08T10:00:00Z"),
       500,
     );
   });
 
-  it('emits nothing and writes nothing when nothing is due', async () => {
+  it("emits nothing and writes nothing when nothing is due", async () => {
     const { svc, repo, events } = makeService(makeProfile());
     const count = await svc.sweepSavedRoleDeadlines(new Date(), 500);
 
@@ -531,61 +572,65 @@ describe('DiscoveryService.sweepSavedRoleDeadlines', () => {
 // schedule load. The maths itself is covered in shared/scheduling.
 // =============================================================================
 
-describe('discover feed conflict flag', () => {
-  it('is null for a caller with no talent profile', async () => {
+describe("discover feed conflict flag", () => {
+  it("is null for a caller with no talent profile", async () => {
     // A producer peeking at the talent surface has no calendar. Null renders
     // as no chip, which is the one value that cannot read as "you are free".
     const { svc, repo } = makeService(null);
-    repo.listOpen.mockResolvedValue([makeRow({ id: 'cr1' })]);
+    repo.listOpen.mockResolvedValue([makeRow({ id: "cr1" })]);
 
-    const result = await svc.listOpenRoles('u-prod', {
-      sort: 'NEWEST',
+    const result = await svc.listOpenRoles("u-prod", {
+      sort: "NEWEST",
       limit: 20,
     } as never);
 
     expect(result.items[0].conflict).toBeNull();
   });
 
-  it('loads the schedule ONCE for a whole page, not once per row', async () => {
+  it("loads the schedule ONCE for a whole page, not once per row", async () => {
     const { svc, repo, conflicts } = makeService(makeProfile());
-    repo.listOpen.mockResolvedValue([makeRow({ id: 'cr2' }), makeRow({ id: 'cr3' }), makeRow({ id: 'cr4' })]);
+    repo.listOpen.mockResolvedValue([
+      makeRow({ id: "cr2" }),
+      makeRow({ id: "cr3" }),
+      makeRow({ id: "cr4" }),
+    ]);
 
-    await svc.listOpenRoles('u1', { sort: 'NEWEST', limit: 20 } as never);
+    await svc.listOpenRoles("u1", { sort: "NEWEST", limit: 20 } as never);
 
     expect(conflicts.loadSchedule).toHaveBeenCalledTimes(1);
     expect(conflicts.check).toHaveBeenCalledTimes(3);
   });
 
-  it('carries the verdict onto every row', async () => {
+  it("carries the verdict onto every row", async () => {
     const { svc, repo, conflicts } = makeService(makeProfile());
-    repo.listOpen.mockResolvedValue([makeRow({ id: 'cr5' })]);
-    conflicts.check.mockReturnValue({ status: 'UNKNOWN', items: [] });
+    repo.listOpen.mockResolvedValue([makeRow({ id: "cr5" })]);
+    conflicts.check.mockReturnValue({ status: "UNKNOWN", items: [] });
 
-    const result = await svc.listOpenRoles('u1', {
-      sort: 'NEWEST',
+    const result = await svc.listOpenRoles("u1", {
+      sort: "NEWEST",
       limit: 20,
     } as never);
 
-    expect(result.items[0].conflict).toEqual({ status: 'UNKNOWN', items: [] });
+    expect(result.items[0].conflict).toEqual({ status: "UNKNOWN", items: [] });
   });
 
-  it('passes the row project so a role cannot conflict with its own project', async () => {
+  it("passes the row project so a role cannot conflict with its own project", async () => {
     const { svc, repo, conflicts } = makeService(makeProfile());
-    repo.listOpen.mockResolvedValue([makeRow({ id: 'cr6' })]);
+    repo.listOpen.mockResolvedValue([makeRow({ id: "cr6" })]);
 
-    await svc.listOpenRoles('u1', { sort: 'NEWEST', limit: 20 } as never);
+    await svc.listOpenRoles("u1", { sort: "NEWEST", limit: 20 } as never);
 
     expect(conflicts.check).toHaveBeenCalledWith(
       { commitments: [] },
-      expect.objectContaining({ id: 'pr1' }),
+      expect.objectContaining({ id: "pr1" }),
     );
   });
 
-  it('skips the schedule load entirely when the page is empty', async () => {
+  it("skips the schedule load entirely when the page is empty", async () => {
     const { svc, repo, conflicts } = makeService(makeProfile());
     repo.listOpen.mockResolvedValue([]);
 
-    await svc.listOpenRoles('u1', { sort: 'NEWEST', limit: 20 } as never);
+    await svc.listOpenRoles("u1", { sort: "NEWEST", limit: 20 } as never);
 
     expect(conflicts.loadSchedule).not.toHaveBeenCalled();
   });

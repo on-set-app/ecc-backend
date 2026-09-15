@@ -1,6 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger } from "@nestjs/common";
 
-import { RedisService } from './redis.service';
+import { RedisService } from "./redis.service";
 
 // =============================================================================
 // CacheService — cache-aside over Redis, fail-open by design.
@@ -35,7 +35,7 @@ export class CacheService {
     try {
       await this.redis
         .getClient()
-        .set(key, JSON.stringify(value), 'EX', ttlSeconds);
+        .set(key, JSON.stringify(value), "EX", ttlSeconds);
     } catch (err) {
       this.logger.warn(`Cache write failed for ${key}: ${messageOf(err)}`);
     }
@@ -48,7 +48,7 @@ export class CacheService {
       await this.redis.getClient().del(...keys);
     } catch (err) {
       this.logger.warn(
-        `Cache invalidation failed for ${keys.join(', ')}: ${messageOf(err)}`,
+        `Cache invalidation failed for ${keys.join(", ")}: ${messageOf(err)}`,
       );
     }
   }

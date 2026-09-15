@@ -1,12 +1,14 @@
-import 'reflect-metadata';
+import "reflect-metadata";
 
-import { NestFactory } from '@nestjs/core';
+import { NestFactory } from "@nestjs/core";
 
-import { AppModule } from '../src/app.module';
-import { auditRoleScopes } from '../src/common/bootstrap/role-scope-audit';
+import { AppModule } from "../src/app.module";
+import { auditRoleScopes } from "../src/common/bootstrap/role-scope-audit";
 
 async function main(): Promise<void> {
-  const app = await NestFactory.create(AppModule, { logger: ['error', 'warn'] });
+  const app = await NestFactory.create(AppModule, {
+    logger: ["error", "warn"],
+  });
   const result = auditRoleScopes(app);
   await app.close();
 

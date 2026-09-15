@@ -1,6 +1,6 @@
-import { ErrorCodes } from '@shared';
+import { ErrorCodes } from "@shared";
 
-import { AppError } from './app-error';
+import { AppError } from "./app-error";
 
 export class OtpInvalidError extends AppError {
   readonly code = ErrorCodes.OTP_INVALID;

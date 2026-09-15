@@ -1,10 +1,10 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { OnEvent } from '@nestjs/event-emitter';
+import { Injectable, Logger } from "@nestjs/common";
+import { OnEvent } from "@nestjs/event-emitter";
 
-import type { ApplicationSubmittedPayload } from '@shared';
-import { Events } from '@shared';
+import type { ApplicationSubmittedPayload } from "@shared";
+import { Events } from "@shared";
 
-import { InvitationRepository } from './invitation.repository';
+import { InvitationRepository } from "./invitation.repository";
 
 // =============================================================================
 // InvitationListener — implicit acceptance.

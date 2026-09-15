@@ -1,6 +1,6 @@
-import { createParamDecorator, type ExecutionContext } from '@nestjs/common';
-import type { UserRole } from '@shared';
-import type { Request } from 'express';
+import { createParamDecorator, type ExecutionContext } from "@nestjs/common";
+import type { UserRole } from "@shared";
+import type { Request } from "express";
 
 export interface AuthUser {
   readonly userId: string;

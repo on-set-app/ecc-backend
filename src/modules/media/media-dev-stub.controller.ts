@@ -8,16 +8,16 @@ import {
   Param,
   Req,
   Res,
-} from '@nestjs/common';
-import { createReadStream, existsSync, mkdirSync } from 'node:fs';
-import { writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import type { Request, Response } from 'express';
+} from "@nestjs/common";
+import { createReadStream, existsSync, mkdirSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { Request, Response } from "express";
 
-import { Public } from '../../common/decorators/public.decorator';
-import { RoleScope } from '../../common/decorators/role-scope.decorator';
-import { R2Service } from '../../infra/media/r2.service';
+import { Public } from "../../common/decorators/public.decorator";
+import { RoleScope } from "../../common/decorators/role-scope.decorator";
+import { R2Service } from "../../infra/media/r2.service";
 
 // =============================================================================
 // Dev-only media stub.
@@ -34,7 +34,7 @@ import { R2Service } from '../../infra/media/r2.service';
 // route is harmless even when the module is loaded.
 // =============================================================================
 
-const STORAGE_DIR = join(tmpdir(), 'ecc-dev-uploads');
+const STORAGE_DIR = join(tmpdir(), "ecc-dev-uploads");
 
 function ensureStorage(): void {
   if (!existsSync(STORAGE_DIR)) {
@@ -46,25 +46,25 @@ function ensureStorage(): void {
 // '_' for the URL while keeping the original key inside the DB.
 function safeFilename(encodedKey: string): string {
   const decoded = decodeURIComponent(encodedKey);
-  return decoded.replace(/[^a-zA-Z0-9._-]+/g, '_');
+  return decoded.replace(/[^a-zA-Z0-9._-]+/g, "_");
 }
 
-@RoleScope('PUBLIC')
-@Controller({ path: 'media/dev', version: '1' })
+@RoleScope("PUBLIC")
+@Controller({ path: "media/dev", version: "1" })
 export class MediaDevStubController {
   constructor(private readonly r2: R2Service) {}
 
   @Public()
-  @All(':encodedKey')
+  @All(":encodedKey")
   async putOrGet(
-    @Param('encodedKey') encodedKey: string,
+    @Param("encodedKey") encodedKey: string,
     @Req() req: Request,
     @Res({ passthrough: false }) res: Response,
   ): Promise<void> {
     // Production safety: this whole controller is a no-op unless R2 is in
     // dev-placeholder mode. Real R2 deployments never use these routes.
     if (!this.r2.isDevStub()) {
-      throw new HttpException('Not Found', HttpStatus.NOT_FOUND);
+      throw new HttpException("Not Found", HttpStatus.NOT_FOUND);
     }
 
     ensureStorage();
@@ -74,12 +74,12 @@ export class MediaDevStubController {
     // dump everything to disk. We don't sniff content-type or validate size
     // here — the backend's media.service has already gated those at the
     // presigned-URL step.
-    if (req.method === 'PUT' || req.method === 'POST') {
+    if (req.method === "PUT" || req.method === "POST") {
       const chunks: Buffer[] = [];
       await new Promise<void>((resolve, reject) => {
-        req.on('data', (chunk: Buffer) => chunks.push(chunk));
-        req.on('end', resolve);
-        req.on('error', reject);
+        req.on("data", (chunk: Buffer) => chunks.push(chunk));
+        req.on("end", resolve);
+        req.on("error", reject);
       });
       const buffer = Buffer.concat(chunks);
       await writeFile(filePath, buffer);
@@ -89,19 +89,22 @@ export class MediaDevStubController {
 
     // GET: stream the stored bytes back. No range support — only used for
     // preview/avatar rendering in dev.
-    if (req.method === 'GET') {
+    if (req.method === "GET") {
       if (!existsSync(filePath)) {
-        throw new HttpException('Not Found', HttpStatus.NOT_FOUND);
+        throw new HttpException("Not Found", HttpStatus.NOT_FOUND);
       }
       // Best-effort content-type guess — most uploads will be jpeg/png/webp.
       const ct = guessContentType(encodedKey);
-      res.setHeader('Content-Type', ct);
-      res.setHeader('Cache-Control', 'no-cache');
+      res.setHeader("Content-Type", ct);
+      res.setHeader("Cache-Control", "no-cache");
       createReadStream(filePath).pipe(res);
       return;
     }
 
-    throw new HttpException('Method Not Allowed', HttpStatus.METHOD_NOT_ALLOWED);
+    throw new HttpException(
+      "Method Not Allowed",
+      HttpStatus.METHOD_NOT_ALLOWED,
+    );
   }
 
   // The above @All catches any /media/dev/:key. This bare GET is here only
@@ -115,11 +118,11 @@ export class MediaDevStubController {
 
 function guessContentType(encodedKey: string): string {
   const lower = encodedKey.toLowerCase();
-  if (lower.endsWith('.png')) return 'image/png';
-  if (lower.endsWith('.webp')) return 'image/webp';
-  if (lower.endsWith('.mp4')) return 'video/mp4';
-  if (lower.endsWith('.mov')) return 'video/quicktime';
-  if (lower.endsWith('.mp3')) return 'audio/mpeg';
-  if (lower.endsWith('.aac') || lower.endsWith('.m4a')) return 'audio/aac';
-  return 'image/jpeg';
+  if (lower.endsWith(".png")) return "image/png";
+  if (lower.endsWith(".webp")) return "image/webp";
+  if (lower.endsWith(".mp4")) return "video/mp4";
+  if (lower.endsWith(".mov")) return "video/quicktime";
+  if (lower.endsWith(".mp3")) return "audio/mpeg";
+  if (lower.endsWith(".aac") || lower.endsWith(".m4a")) return "audio/aac";
+  return "image/jpeg";
 }

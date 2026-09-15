@@ -1,5 +1,5 @@
-import { Injectable } from '@nestjs/common';
-import type { Prisma, User } from '@prisma/client';
+import { Injectable } from "@nestjs/common";
+import type { Prisma, User } from "@prisma/client";
 
 import {
   ADMIN_USER_RECENT_LIMIT,
@@ -15,16 +15,16 @@ import {
   type BookingStatus,
   type UserRole,
   type VerificationStatus,
-} from '@shared';
+} from "@shared";
 
-import { NotFoundError } from '../../../common/errors/app-error';
-import { SuspensionInvalidTransitionError } from '../../../common/errors/domain-errors';
-import { PrismaService } from '../../../infra/prisma/prisma.service';
-import { normalizeEgyptPhone } from '../../auth/otp/phone';
-import { toMediaAssetView } from '../../media/media.mapper';
-import { toProjectView } from '../../project/project.mapper';
-import { toReportView } from '../../report/report.mapper';
-import { toVerificationView } from '../../verification/verification.mapper';
+import { NotFoundError } from "../../../common/errors/app-error";
+import { SuspensionInvalidTransitionError } from "../../../common/errors/domain-errors";
+import { PrismaService } from "../../../infra/prisma/prisma.service";
+import { normalizeEgyptPhone } from "../../auth/otp/phone";
+import { toMediaAssetView } from "../../media/media.mapper";
+import { toProjectView } from "../../project/project.mapper";
+import { toReportView } from "../../report/report.mapper";
+import { toVerificationView } from "../../verification/verification.mapper";
 
 // One page per person. Read-only: interventions (suspend etc.) are separate
 // endpoints so this surface can never accidentally mutate.
@@ -33,7 +33,9 @@ const USER_WITH_PROFILES = {
   producerProfile: true,
 } satisfies Prisma.UserInclude;
 
-type UserWithProfiles = Prisma.UserGetPayload<{ include: typeof USER_WITH_PROFILES }>;
+type UserWithProfiles = Prisma.UserGetPayload<{
+  include: typeof USER_WITH_PROFILES;
+}>;
 
 const LOCAL_EGYPT_PHONE = /^(\+20|0)?1[0125]\d{8}$/;
 
@@ -53,7 +55,7 @@ export class AdminUsersService {
       this.prisma.user.findMany({
         where,
         include: USER_WITH_PROFILES,
-        orderBy: { createdAt: 'desc' },
+        orderBy: { createdAt: "desc" },
         skip,
         take: query.pageSize,
       }),
@@ -65,7 +67,9 @@ export class AdminUsersService {
     // round-trips on every list load.
     const latestStatuses = await this.latestVerificationStatuses(rows);
     const items = await Promise.all(
-      rows.map((row) => this.toSummary(row, latestStatuses.get(row.id) ?? null)),
+      rows.map((row) =>
+        this.toSummary(row, latestStatuses.get(row.id) ?? null),
+      ),
     );
     return { items, total, page: query.page, pageSize: query.pageSize };
   }
@@ -78,32 +82,41 @@ export class AdminUsersService {
   private async latestVerificationStatuses(
     rows: readonly UserWithProfiles[],
   ): Promise<Map<string, VerificationStatus>> {
-    const userIds = rows.filter((row) => !row.producerProfile).map((row) => row.id);
+    const userIds = rows
+      .filter((row) => !row.producerProfile)
+      .map((row) => row.id);
     if (userIds.length === 0) return new Map();
 
     const verifications = await this.prisma.verification.findMany({
       where: { userId: { in: userIds } },
-      orderBy: { createdAt: 'asc' },
+      orderBy: { createdAt: "asc" },
       select: { userId: true, status: true },
     });
 
     const latest = new Map<string, VerificationStatus>();
     for (const verification of verifications) {
-      latest.set(verification.userId, verification.status as VerificationStatus);
+      latest.set(
+        verification.userId,
+        verification.status as VerificationStatus,
+      );
     }
     return latest;
   }
 
   private searchClauses(q: string): Prisma.UserWhereInput[] {
     const phone = LOCAL_EGYPT_PHONE.test(q) ? normalizeEgyptPhone(q) : null;
-    const contains = { contains: q, mode: 'insensitive' as const };
+    const contains = { contains: q, mode: "insensitive" as const };
     return [
       { id: q },
       ...(phone ? [{ phone }] : []),
       { phone: { contains: q } },
       { email: contains },
       { fullName: contains },
-      { talentProfile: { OR: [{ displayName: contains }, { stageName: contains }] } },
+      {
+        talentProfile: {
+          OR: [{ displayName: contains }, { stageName: contains }],
+        },
+      },
       { producerProfile: { companyName: contains } },
     ];
   }
@@ -113,7 +126,7 @@ export class AdminUsersService {
       where: { id: userId },
       include: USER_WITH_PROFILES,
     });
-    if (!user) throw new NotFoundError('User not found');
+    if (!user) throw new NotFoundError("User not found");
 
     const talentId = user.talentProfile?.id ?? null;
     const producerId = user.producerProfile?.id ?? null;
@@ -137,52 +150,70 @@ export class AdminUsersService {
     ] = await Promise.all([
       this.prisma.verification.findFirst({
         where: { userId },
-        orderBy: { createdAt: 'desc' },
+        orderBy: { createdAt: "desc" },
         select: { status: true },
       }),
-      producerId ? this.prisma.project.count({ where: { producerId, deletedAt: null } }) : 0,
+      producerId
+        ? this.prisma.project.count({ where: { producerId, deletedAt: null } })
+        : 0,
       talentId ? this.prisma.application.count({ where: { talentId } }) : 0,
-      this.prisma.booking.count({ where: this.bookingWhere(talentId, producerId) }),
-      this.prisma.rating.count({ where: this.ratingsReceivedWhere(talentId, producerId) }),
+      this.prisma.booking.count({
+        where: this.bookingWhere(talentId, producerId),
+      }),
+      this.prisma.rating.count({
+        where: this.ratingsReceivedWhere(talentId, producerId),
+      }),
       this.prisma.report.count({ where: { reporterId: userId } }),
       this.prisma.report.count({ where: receivedWhere }),
       this.prisma.report.findMany({
         where: receivedWhere,
-        orderBy: { createdAt: 'desc' },
+        orderBy: { createdAt: "desc" },
         take: ADMIN_USER_RECENT_LIMIT,
       }),
       this.prisma.report.findMany({
         where: { reporterId: userId },
-        orderBy: { createdAt: 'desc' },
+        orderBy: { createdAt: "desc" },
         take: ADMIN_USER_RECENT_LIMIT,
       }),
       this.prisma.verification.findMany({
         where: { userId },
-        orderBy: { createdAt: 'desc' },
+        orderBy: { createdAt: "desc" },
         take: ADMIN_USER_RECENT_LIMIT,
       }),
       producerId
         ? this.prisma.project.findMany({
             where: { producerId, deletedAt: null },
-            orderBy: { createdAt: 'desc' },
+            orderBy: { createdAt: "desc" },
             take: ADMIN_USER_RECENT_LIMIT,
-            include: { roles: { orderBy: { createdAt: 'asc' } } },
+            include: { roles: { orderBy: { createdAt: "asc" } } },
           })
         : [],
       talentId
         ? this.prisma.application.findMany({
             where: { talentId },
-            orderBy: { createdAt: 'desc' },
+            orderBy: { createdAt: "desc" },
             take: ADMIN_USER_RECENT_LIMIT,
-            include: { role: { select: { title: true, project: { select: { id: true, title: true } } } } },
+            include: {
+              role: {
+                select: {
+                  title: true,
+                  project: { select: { id: true, title: true } },
+                },
+              },
+            },
           })
         : [],
       this.prisma.booking.findMany({
         where: this.bookingWhere(talentId, producerId),
-        orderBy: { issuedAt: 'desc' },
+        orderBy: { issuedAt: "desc" },
         take: ADMIN_USER_RECENT_LIMIT,
         include: {
-          role: { select: { title: true, project: { select: { id: true, title: true } } } },
+          role: {
+            select: {
+              title: true,
+              project: { select: { id: true, title: true } },
+            },
+          },
           producer: { select: { companyName: true } },
           talent: { select: { displayName: true } },
         },
@@ -192,7 +223,7 @@ export class AdminUsersService {
       talentId
         ? this.prisma.mediaAsset.findMany({
             where: { talentId, deletedAt: null },
-            orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
+            orderBy: [{ position: "asc" }, { createdAt: "asc" }],
           })
         : [],
     ]);
@@ -220,14 +251,24 @@ export class AdminUsersService {
             governorate: user.producerProfile.governorate,
             verified: user.producerProfile.verified,
             canSearchTalent: user.producerProfile.canSearchTalent,
-            firstProjectApprovedAt: user.producerProfile.firstProjectApprovedAt?.toISOString() ?? null,
+            firstProjectApprovedAt:
+              user.producerProfile.firstProjectApprovedAt?.toISOString() ??
+              null,
             ratingAvg: user.producerProfile.ratingAvg ?? null,
             ratingCount: user.producerProfile.ratingCount,
           }
         : null,
       media: mediaAssets.map(toMediaAssetView),
-      latestVerificationStatus: (latestVerification?.status as VerificationStatus | undefined) ?? null,
-      counts: { projects, applications, bookings, ratingsReceived, reportsFiled, reportsReceived },
+      latestVerificationStatus:
+        (latestVerification?.status as VerificationStatus | undefined) ?? null,
+      counts: {
+        projects,
+        applications,
+        bookings,
+        ratingsReceived,
+        reportsFiled,
+        reportsReceived,
+      },
       recent: {
         reportsReceived: recentReportsReceived.map(toReportView),
         reportsFiled: recentReportsFiled.map(toReportView),
@@ -250,7 +291,9 @@ export class AdminUsersService {
             roleTitle: b.role.title,
             projectId: b.role.project.id,
             projectTitle: b.role.project.title,
-            counterpart: talentId ? b.producer.companyName : b.talent.displayName,
+            counterpart: talentId
+              ? b.producer.companyName
+              : b.talent.displayName,
             issuedAt: b.issuedAt.toISOString(),
           }),
         ),
@@ -269,20 +312,30 @@ export class AdminUsersService {
     input: SuspendUserInput,
   ): Promise<AdminUserSummary> {
     const user = await this.findOrThrow(userId);
-    if (user.role === 'ADMIN') {
-      throw new SuspensionInvalidTransitionError('Admin accounts cannot be suspended here');
+    if (user.role === "ADMIN") {
+      throw new SuspensionInvalidTransitionError(
+        "Admin accounts cannot be suspended here",
+      );
     }
     if (user.suspendedAt) {
-      throw new SuspensionInvalidTransitionError('Account is already suspended');
+      throw new SuspensionInvalidTransitionError(
+        "Account is already suspended",
+      );
     }
     // Conditional write: if another admin suspended in between, the count is
     // 0 and the loser gets the same 409 instead of silently overwriting.
     const { count } = await this.prisma.user.updateMany({
       where: { id: userId, suspendedAt: null },
-      data: { suspendedAt: new Date(), suspendedBy: adminUserId, suspensionReason: input.reason },
+      data: {
+        suspendedAt: new Date(),
+        suspendedBy: adminUserId,
+        suspensionReason: input.reason,
+      },
     });
     if (count === 0) {
-      throw new SuspensionInvalidTransitionError('Account is already suspended');
+      throw new SuspensionInvalidTransitionError(
+        "Account is already suspended",
+      );
     }
     return this.toSummary(await this.findOrThrow(userId));
   }
@@ -290,14 +343,14 @@ export class AdminUsersService {
   async unsuspend(userId: string): Promise<AdminUserSummary> {
     const user = await this.findOrThrow(userId);
     if (!user.suspendedAt) {
-      throw new SuspensionInvalidTransitionError('Account is not suspended');
+      throw new SuspensionInvalidTransitionError("Account is not suspended");
     }
     const { count } = await this.prisma.user.updateMany({
       where: { id: userId, suspendedAt: { not: null } },
       data: { suspendedAt: null, suspendedBy: null, suspensionReason: null },
     });
     if (count === 0) {
-      throw new SuspensionInvalidTransitionError('Account is not suspended');
+      throw new SuspensionInvalidTransitionError("Account is not suspended");
     }
     return this.toSummary(await this.findOrThrow(userId));
   }
@@ -307,39 +360,43 @@ export class AdminUsersService {
       where: { id: userId },
       include: USER_WITH_PROFILES,
     });
-    if (!user) throw new NotFoundError('User not found');
+    if (!user) throw new NotFoundError("User not found");
     return user;
   }
 
   /** A report's subject → the person behind it. */
-  async resolveSubject(query: AdminResolveSubjectQuery): Promise<AdminUserSummary> {
+  async resolveSubject(
+    query: AdminResolveSubjectQuery,
+  ): Promise<AdminUserSummary> {
     const userId = await this.subjectOwnerUserId(query);
-    if (!userId) throw new NotFoundError('Report subject not found');
+    if (!userId) throw new NotFoundError("Report subject not found");
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       include: USER_WITH_PROFILES,
     });
-    if (!user) throw new NotFoundError('Report subject not found');
+    if (!user) throw new NotFoundError("Report subject not found");
     return this.toSummary(user);
   }
 
-  private async subjectOwnerUserId(query: AdminResolveSubjectQuery): Promise<string | null> {
+  private async subjectOwnerUserId(
+    query: AdminResolveSubjectQuery,
+  ): Promise<string | null> {
     switch (query.subjectType) {
-      case 'TALENT_PROFILE': {
+      case "TALENT_PROFILE": {
         const row = await this.prisma.talentProfile.findUnique({
           where: { id: query.subjectId },
           select: { userId: true },
         });
         return row?.userId ?? null;
       }
-      case 'PRODUCER_PROFILE': {
+      case "PRODUCER_PROFILE": {
         const row = await this.prisma.producerProfile.findUnique({
           where: { id: query.subjectId },
           select: { userId: true },
         });
         return row?.userId ?? null;
       }
-      case 'PROJECT': {
+      case "PROJECT": {
         const [row] = await this.prisma.project.findMany({
           where: { id: query.subjectId },
           select: { producer: { select: { userId: true } } },
@@ -347,7 +404,7 @@ export class AdminUsersService {
         });
         return row?.producer.userId ?? null;
       }
-      case 'MESSAGE': {
+      case "MESSAGE": {
         const row = await this.prisma.message.findUnique({
           where: { id: query.subjectId },
           select: { fromId: true },
@@ -371,7 +428,9 @@ export class AdminUsersService {
       email: user.email ?? null,
       fullName: user.fullName ?? null,
       displayName:
-        user.talentProfile?.displayName ?? user.producerProfile?.companyName ?? null,
+        user.talentProfile?.displayName ??
+        user.producerProfile?.companyName ??
+        null,
       verified,
       createdAt: user.createdAt.toISOString(),
       deletedAt: user.deletedAt?.toISOString() ?? null,
@@ -385,19 +444,23 @@ export class AdminUsersService {
     latestVerificationStatus?: VerificationStatus | null,
   ): Promise<boolean> {
     if (user.producerProfile) return user.producerProfile.verified;
-    if (latestVerificationStatus !== undefined) return latestVerificationStatus === 'APPROVED';
+    if (latestVerificationStatus !== undefined)
+      return latestVerificationStatus === "APPROVED";
     const latest = await this.prisma.verification.findFirst({
       where: { userId: user.id },
-      orderBy: { createdAt: 'desc' },
+      orderBy: { createdAt: "desc" },
       select: { status: true },
     });
-    return latest?.status === 'APPROVED';
+    return latest?.status === "APPROVED";
   }
 
-  private bookingWhere(talentId: string | null, producerId: string | null): Prisma.BookingWhereInput {
+  private bookingWhere(
+    talentId: string | null,
+    producerId: string | null,
+  ): Prisma.BookingWhereInput {
     if (talentId) return { talentId };
     if (producerId) return { producerId };
-    return { id: '__none__' };
+    return { id: "__none__" };
   }
 
   private ratingsReceivedWhere(
@@ -406,9 +469,9 @@ export class AdminUsersService {
   ): Prisma.RatingWhereInput {
     // direction tells who is being rated; a talent receives PRODUCER_RATES_TALENT
     // ratings and vice versa. Filtering by the profile id alone overcounts.
-    if (talentId) return { talentId, direction: 'PRODUCER_RATES_TALENT' };
-    if (producerId) return { producerId, direction: 'TALENT_RATES_PRODUCER' };
-    return { id: '__none__' };
+    if (talentId) return { talentId, direction: "PRODUCER_RATES_TALENT" };
+    if (producerId) return { producerId, direction: "TALENT_RATES_PRODUCER" };
+    return { id: "__none__" };
   }
 
   private async reportsReceivedWhere(
@@ -416,18 +479,22 @@ export class AdminUsersService {
     producerId: string | null,
   ): Promise<Prisma.ReportWhereInput> {
     const or: Prisma.ReportWhereInput[] = [];
-    if (talentId) or.push({ subjectType: 'TALENT_PROFILE', subjectId: talentId });
+    if (talentId)
+      or.push({ subjectType: "TALENT_PROFILE", subjectId: talentId });
     if (producerId) {
-      or.push({ subjectType: 'PRODUCER_PROFILE', subjectId: producerId });
+      or.push({ subjectType: "PRODUCER_PROFILE", subjectId: producerId });
       const projects = await this.prisma.project.findMany({
         where: { producerId },
         select: { id: true },
       });
       if (projects.length) {
-        or.push({ subjectType: 'PROJECT', subjectId: { in: projects.map((p) => p.id) } });
+        or.push({
+          subjectType: "PROJECT",
+          subjectId: { in: projects.map((p) => p.id) },
+        });
       }
     }
-    return or.length ? { OR: or } : { id: '__none__' };
+    return or.length ? { OR: or } : { id: "__none__" };
   }
 }
 

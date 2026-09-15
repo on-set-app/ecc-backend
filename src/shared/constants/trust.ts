@@ -33,7 +33,7 @@ export const TRUST_PAID_ATTESTATION_MIN_SAMPLE = 3;
  * media assets, they are never public, and they belong to a user rather than
  * to a talent profile (producers file them too).
  */
-export const VERIFICATION_DOC_KEY_PREFIX = 'private/identity';
+export const VERIFICATION_DOC_KEY_PREFIX = "private/identity";
 
 /** A phone photo of an ID or a licence PDF. Generous, but not a video. */
 export const VERIFICATION_DOC_MAX_BYTES = 8 * 1024 * 1024;

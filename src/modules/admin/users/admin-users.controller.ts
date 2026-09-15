@@ -1,4 +1,12 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  Post,
+  Query,
+} from "@nestjs/common";
 
 import {
   AdminResolveSubjectQuery as AdminResolveSubjectQuerySchema,
@@ -12,16 +20,22 @@ import {
   type AdminUserSummary,
   type SuspendUserInput,
   type UnsuspendUserInput,
-} from '@shared';
+} from "@shared";
 
-import { AuditCtx } from '../../../common/decorators/audit-context.decorator';
-import { CurrentUser, type AuthUser } from '../../../common/decorators/current-user.decorator';
-import { RoleScope } from '../../../common/decorators/role-scope.decorator';
-import { Roles } from '../../../common/decorators/roles.decorator';
-import { ZodValidationPipe } from '../../../common/pipes/zod-validation.pipe';
-import { AuditService, type AuditRequestContext } from '../../../infra/audit/audit.service';
+import { AuditCtx } from "../../../common/decorators/audit-context.decorator";
+import {
+  CurrentUser,
+  type AuthUser,
+} from "../../../common/decorators/current-user.decorator";
+import { RoleScope } from "../../../common/decorators/role-scope.decorator";
+import { Roles } from "../../../common/decorators/roles.decorator";
+import { ZodValidationPipe } from "../../../common/pipes/zod-validation.pipe";
+import {
+  AuditService,
+  type AuditRequestContext,
+} from "../../../infra/audit/audit.service";
 
-import { AdminUsersService } from './admin-users.service';
+import { AdminUsersService } from "./admin-users.service";
 
 // =============================================================================
 // AdminUsersController — user lookup (MVP M6). Read-only.
@@ -32,9 +46,9 @@ import { AdminUsersService } from './admin-users.service';
 //   POST /v1/admin/users/:id/suspend   reason required; refuses admins (audited)
 //   POST /v1/admin/users/:id/unsuspend optional note (audited)
 // =============================================================================
-@RoleScope('ADMIN')
-@Controller({ path: 'admin/users', version: '1' })
-@Roles('ADMIN')
+@RoleScope("ADMIN")
+@Controller({ path: "admin/users", version: "1" })
+@Roles("ADMIN")
 export class AdminUsersController {
   constructor(
     private readonly users: AdminUsersService,
@@ -43,55 +57,72 @@ export class AdminUsersController {
 
   @Get()
   async list(
-    @Query(new ZodValidationPipe(AdminUserListQuerySchema)) query: AdminUserListQuery,
+    @Query(new ZodValidationPipe(AdminUserListQuerySchema))
+    query: AdminUserListQuery,
   ): Promise<AdminUserList> {
     return this.users.list(query);
   }
 
-  @Get('resolve')
+  @Get("resolve")
   async resolve(
-    @Query(new ZodValidationPipe(AdminResolveSubjectQuerySchema)) query: AdminResolveSubjectQuery,
+    @Query(new ZodValidationPipe(AdminResolveSubjectQuerySchema))
+    query: AdminResolveSubjectQuery,
   ): Promise<AdminUserSummary> {
     return this.users.resolveSubject(query);
   }
 
-  @Get(':id')
+  @Get(":id")
   async detail(
-    @Param('id') id: string,
+    @Param("id") id: string,
     @CurrentUser() admin: AuthUser,
     @AuditCtx() ctx: AuditRequestContext,
   ): Promise<AdminUserDetail> {
     const detail = await this.users.getDetail(id);
-    await this.audit.log(admin.userId, 'admin.user_viewed', 'user', id, undefined, ctx);
+    await this.audit.log(
+      admin.userId,
+      "admin.user_viewed",
+      "user",
+      id,
+      undefined,
+      ctx,
+    );
     return detail;
   }
 
-  @Post(':id/suspend')
+  @Post(":id/suspend")
   @HttpCode(200)
   async suspend(
-    @Param('id') id: string,
+    @Param("id") id: string,
     @CurrentUser() admin: AuthUser,
     @Body(new ZodValidationPipe(SuspendUserInputSchema)) body: SuspendUserInput,
     @AuditCtx() ctx: AuditRequestContext,
   ): Promise<AdminUserSummary> {
     const summary = await this.users.suspend(id, admin.userId, body);
-    await this.audit.log(admin.userId, 'admin.user_suspend', 'user', id, { reason: body.reason }, ctx);
+    await this.audit.log(
+      admin.userId,
+      "admin.user_suspend",
+      "user",
+      id,
+      { reason: body.reason },
+      ctx,
+    );
     return summary;
   }
 
-  @Post(':id/unsuspend')
+  @Post(":id/unsuspend")
   @HttpCode(200)
   async unsuspend(
-    @Param('id') id: string,
+    @Param("id") id: string,
     @CurrentUser() admin: AuthUser,
-    @Body(new ZodValidationPipe(UnsuspendUserInputSchema)) body: UnsuspendUserInput,
+    @Body(new ZodValidationPipe(UnsuspendUserInputSchema))
+    body: UnsuspendUserInput,
     @AuditCtx() ctx: AuditRequestContext,
   ): Promise<AdminUserSummary> {
     const summary = await this.users.unsuspend(id);
     await this.audit.log(
       admin.userId,
-      'admin.user_unsuspend',
-      'user',
+      "admin.user_unsuspend",
+      "user",
       id,
       { note: body.note ?? null },
       ctx,

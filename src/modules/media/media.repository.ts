@@ -1,13 +1,13 @@
-import { Injectable } from '@nestjs/common';
-import type { MediaAsset, Prisma } from '@prisma/client';
+import { Injectable } from "@nestjs/common";
+import type { MediaAsset, Prisma } from "@prisma/client";
 
-import { isTypedShotType, type ShotType } from '@shared';
+import { isTypedShotType, type ShotType } from "@shared";
 
-import { PrismaService } from '../../infra/prisma/prisma.service';
+import { PrismaService } from "../../infra/prisma/prisma.service";
 
 // The public gallery is IMAGE + VIDEO; AUDIO (voice samples) is keyed by
 // dialect and never competes for gallery slots or ordering.
-const GALLERY_KINDS = ['IMAGE', 'VIDEO'] as const;
+const GALLERY_KINDS = ["IMAGE", "VIDEO"] as const;
 
 // Typed comp-card slot list is shared (shared/dto/media.ts) — the service
 // needs the same set to exempt slot replacement from the gallery cap.
@@ -21,14 +21,14 @@ export class MediaRepository {
       where: { talentId, deletedAt: null },
       // Talent-controlled order; createdAt tie-break keeps legacy rows
       // (all position 0 before the backfill migration) stable.
-      orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
+      orderBy: [{ position: "asc" }, { createdAt: "asc" }],
     });
   }
 
   listActiveGalleryByTalent(talentId: string): Promise<MediaAsset[]> {
     return this.prisma.mediaAsset.findMany({
       where: { talentId, deletedAt: null, kind: { in: [...GALLERY_KINDS] } },
-      orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
+      orderBy: [{ position: "asc" }, { createdAt: "asc" }],
     });
   }
 
@@ -46,7 +46,7 @@ export class MediaRepository {
    */
   countActiveBySlot(talentId: string, shotType: ShotType): Promise<number> {
     return this.prisma.mediaAsset.count({
-      where: { talentId, deletedAt: null, kind: 'IMAGE', shotType },
+      where: { talentId, deletedAt: null, kind: "IMAGE", shotType },
     });
   }
 
@@ -56,7 +56,7 @@ export class MediaRepository {
 
   async createAndEnforcePrimary(
     talentId: string,
-    data: Omit<Prisma.MediaAssetUncheckedCreateInput, 'talentId'>,
+    data: Omit<Prisma.MediaAssetUncheckedCreateInput, "talentId">,
   ): Promise<MediaAsset> {
     return this.prisma.$transaction(async (tx) => {
       if (data.isPrimary) {
@@ -69,11 +69,11 @@ export class MediaRepository {
       // existing dialect supersedes the old one (soft-delete it). This
       // keeps the talent's voice library tidy and avoids duplicates
       // showing up on the public profile.
-      if (data.kind === 'AUDIO' && data.dialect) {
+      if (data.kind === "AUDIO" && data.dialect) {
         await tx.mediaAsset.updateMany({
           where: {
             talentId,
-            kind: 'AUDIO',
+            kind: "AUDIO",
             dialect: data.dialect,
             deletedAt: null,
           },
@@ -84,11 +84,11 @@ export class MediaRepository {
       // AUDIO per-dialect. OTHER (portfolio) and untyped legacy images
       // are exempt and only bounded by the gallery cap.
       let inheritPrimary = false;
-      if (data.kind === 'IMAGE' && isTypedShotType(data.shotType)) {
+      if (data.kind === "IMAGE" && isTypedShotType(data.shotType)) {
         const superseded = await tx.mediaAsset.findMany({
           where: {
             talentId,
-            kind: 'IMAGE',
+            kind: "IMAGE",
             shotType: data.shotType,
             deletedAt: null,
           },
@@ -102,7 +102,7 @@ export class MediaRepository {
         await tx.mediaAsset.updateMany({
           where: {
             talentId,
-            kind: 'IMAGE',
+            kind: "IMAGE",
             shotType: data.shotType,
             deletedAt: null,
           },
@@ -113,7 +113,7 @@ export class MediaRepository {
       // becomes the showreel without an extra tap. Later videos leave the
       // flag alone (POST /media/:id/showreel reassigns it explicitly).
       let isShowreel = data.isShowreel === true;
-      if (data.kind === 'VIDEO' && !isShowreel) {
+      if (data.kind === "VIDEO" && !isShowreel) {
         const activeShowreels = await tx.mediaAsset.count({
           where: { talentId, isShowreel: true, deletedAt: null },
         });
@@ -122,9 +122,13 @@ export class MediaRepository {
       // New gallery assets append at the end of the talent's order.
       // AUDIO keeps position 0 — it's never rendered by position.
       let position = 0;
-      if (data.kind !== 'AUDIO') {
+      if (data.kind !== "AUDIO") {
         const max = await tx.mediaAsset.aggregate({
-          where: { talentId, deletedAt: null, kind: { in: [...GALLERY_KINDS] } },
+          where: {
+            talentId,
+            deletedAt: null,
+            kind: { in: [...GALLERY_KINDS] },
+          },
           _max: { position: true },
         });
         position = (max._max.position ?? -1) + 1;
@@ -199,8 +203,8 @@ export class MediaRepository {
       });
       if (activeShowreels > 0) return;
       const oldest = await tx.mediaAsset.findFirst({
-        where: { talentId, kind: 'VIDEO', deletedAt: null },
-        orderBy: { createdAt: 'asc' },
+        where: { talentId, kind: "VIDEO", deletedAt: null },
+        orderBy: { createdAt: "asc" },
       });
       if (!oldest) return;
       await tx.mediaAsset.update({

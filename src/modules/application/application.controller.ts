@@ -6,7 +6,7 @@ import {
   Param,
   Post,
   Query,
-} from '@nestjs/common';
+} from "@nestjs/common";
 
 import {
   CreateApplicationInput as CreateApplicationInputSchema,
@@ -15,15 +15,18 @@ import {
   type ApplicationView,
   type CreateApplicationInput,
   type ListProjectApplicationsQuery,
-} from '@shared';
-import { z } from 'zod';
+} from "@shared";
+import { z } from "zod";
 
-import { CurrentUser, type AuthUser } from '../../common/decorators/current-user.decorator';
-import { RoleScope } from '../../common/decorators/role-scope.decorator';
-import { Roles } from '../../common/decorators/roles.decorator';
-import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
+import {
+  CurrentUser,
+  type AuthUser,
+} from "../../common/decorators/current-user.decorator";
+import { RoleScope } from "../../common/decorators/role-scope.decorator";
+import { Roles } from "../../common/decorators/roles.decorator";
+import { ZodValidationPipe } from "../../common/pipes/zod-validation.pipe";
 
-import { ApplicationService } from './application.service';
+import { ApplicationService } from "./application.service";
 
 // Talent-side query for "my applications" list — bare cursor pagination,
 // no folder filter. Inline because it's only used here.
@@ -43,36 +46,40 @@ type ListMyApplicationsQuery = z.infer<typeof ListMyApplicationsQuery>;
 // All endpoints require role=TALENT. Producer-facing endpoints live on
 // ApplicationProducerController.
 // =============================================================================
-@RoleScope('TALENT')
-@Controller({ version: '1' })
-@Roles('TALENT')
+@RoleScope("TALENT")
+@Controller({ version: "1" })
+@Roles("TALENT")
 export class ApplicationController {
   constructor(private readonly applications: ApplicationService) {}
 
-  @Post('roles/:roleId/applications')
+  @Post("roles/:roleId/applications")
   async apply(
     @CurrentUser() user: AuthUser,
-    @Param('roleId') roleId: string,
+    @Param("roleId") roleId: string,
     @Body(new ZodValidationPipe(CreateApplicationInputSchema))
     body: CreateApplicationInput,
   ): Promise<ApplicationView> {
     return this.applications.apply(user.userId, roleId, body);
   }
 
-  @Get('applications/me')
+  @Get("applications/me")
   async listMine(
     @CurrentUser() user: AuthUser,
     @Query(new ZodValidationPipe(ListMyApplicationsQuery))
     query: ListMyApplicationsQuery,
   ): Promise<ApplicationListResult> {
-    return this.applications.listForTalent(user.userId, query.cursor, query.limit);
+    return this.applications.listForTalent(
+      user.userId,
+      query.cursor,
+      query.limit,
+    );
   }
 
-  @Post('applications/:id/withdraw')
+  @Post("applications/:id/withdraw")
   @HttpCode(200)
   async withdraw(
     @CurrentUser() user: AuthUser,
-    @Param('id') id: string,
+    @Param("id") id: string,
   ): Promise<ApplicationView> {
     return this.applications.withdraw(user.userId, id);
   }

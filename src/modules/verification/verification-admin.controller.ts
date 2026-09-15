@@ -1,4 +1,12 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  Post,
+  Query,
+} from "@nestjs/common";
 
 import {
   ApproveVerificationInput as ApproveVerificationInputSchema,
@@ -12,20 +20,26 @@ import {
   type RejectVerificationInput,
   type VerificationDocumentView,
   type VerificationView,
-} from '@shared';
+} from "@shared";
 
-import { AuditCtx } from '../../common/decorators/audit-context.decorator';
-import { CurrentUser, type AuthUser } from '../../common/decorators/current-user.decorator';
-import { RoleScope } from '../../common/decorators/role-scope.decorator';
-import { Roles } from '../../common/decorators/roles.decorator';
-import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
-import { AuditService, type AuditRequestContext } from '../../infra/audit/audit.service';
+import { AuditCtx } from "../../common/decorators/audit-context.decorator";
+import {
+  CurrentUser,
+  type AuthUser,
+} from "../../common/decorators/current-user.decorator";
+import { RoleScope } from "../../common/decorators/role-scope.decorator";
+import { Roles } from "../../common/decorators/roles.decorator";
+import { ZodValidationPipe } from "../../common/pipes/zod-validation.pipe";
+import {
+  AuditService,
+  type AuditRequestContext,
+} from "../../infra/audit/audit.service";
 
-import { VerificationService } from './verification.service';
+import { VerificationService } from "./verification.service";
 
-@RoleScope('ADMIN')
-@Controller({ path: 'admin/verifications', version: '1' })
-@Roles('ADMIN')
+@RoleScope("ADMIN")
+@Controller({ path: "admin/verifications", version: "1" })
+@Roles("ADMIN")
 export class VerificationAdminController {
   constructor(
     private readonly verifications: VerificationService,
@@ -34,7 +48,8 @@ export class VerificationAdminController {
 
   @Get()
   async list(
-    @Query(new ZodValidationPipe(ListVerificationsQuerySchema)) query: ListVerificationsQuery,
+    @Query(new ZodValidationPipe(ListVerificationsQuerySchema))
+    query: ListVerificationsQuery,
   ): Promise<AdminVerificationView[]> {
     return this.verifications.listForAdmin({ status: query.status });
   }
@@ -45,9 +60,9 @@ export class VerificationAdminController {
    * enough that a URL pasted into a ticket is dead before anyone else opens
    * it. 410 once retention has destroyed the object.
    */
-  @Get(':id/document')
+  @Get(":id/document")
   async readDocument(
-    @Param('id') id: string,
+    @Param("id") id: string,
     @Query(new ZodValidationPipe(ReadVerificationDocumentQuerySchema))
     query: ReadVerificationDocumentQuery,
     @CurrentUser() admin: AuthUser,
@@ -56,8 +71,8 @@ export class VerificationAdminController {
     const view = await this.verifications.readDocument(id, query.side);
     await this.audit.log(
       admin.userId,
-      'admin.verification_document_read',
-      'verification',
+      "admin.verification_document_read",
+      "verification",
       id,
       { side: query.side },
       ctx,
@@ -65,10 +80,10 @@ export class VerificationAdminController {
     return view;
   }
 
-  @Post(':id/approve')
+  @Post(":id/approve")
   @HttpCode(200)
   async approve(
-    @Param('id') id: string,
+    @Param("id") id: string,
     @CurrentUser() admin: AuthUser,
     @Body(new ZodValidationPipe(ApproveVerificationInputSchema))
     body: ApproveVerificationInput,
@@ -77,8 +92,8 @@ export class VerificationAdminController {
     const updated = await this.verifications.approve(id, admin.userId, body);
     await this.audit.log(
       admin.userId,
-      'admin.verification_approve',
-      'verification',
+      "admin.verification_approve",
+      "verification",
       id,
       { referenceNumber: body.referenceNumber ?? null },
       ctx,
@@ -86,19 +101,20 @@ export class VerificationAdminController {
     return updated;
   }
 
-  @Post(':id/reject')
+  @Post(":id/reject")
   @HttpCode(200)
   async reject(
-    @Param('id') id: string,
+    @Param("id") id: string,
     @CurrentUser() admin: AuthUser,
-    @Body(new ZodValidationPipe(RejectVerificationInputSchema)) body: RejectVerificationInput,
+    @Body(new ZodValidationPipe(RejectVerificationInputSchema))
+    body: RejectVerificationInput,
     @AuditCtx() ctx: AuditRequestContext,
   ): Promise<VerificationView> {
     const updated = await this.verifications.reject(id, admin.userId, body);
     await this.audit.log(
       admin.userId,
-      'admin.verification_reject',
-      'verification',
+      "admin.verification_reject",
+      "verification",
       id,
       { reason: body.reason },
       ctx,

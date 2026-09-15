@@ -1,6 +1,6 @@
-import { Injectable } from '@nestjs/common';
-import { EventEmitter2 } from '@nestjs/event-emitter';
-import type { ApplicationStatus, TalentProfile } from '@prisma/client';
+import { Injectable } from "@nestjs/common";
+import { EventEmitter2 } from "@nestjs/event-emitter";
+import type { ApplicationStatus, TalentProfile } from "@prisma/client";
 
 import {
   ageFromDob,
@@ -14,18 +14,18 @@ import {
   type DiscoverRolesResult,
   type SavedRoleDeadlinePayload,
   type TalentMatchInput,
-} from '@shared';
+} from "@shared";
 
-import { NotFoundError, ValidationError } from '../../common/errors/app-error';
-import { decodeCursor, encodeCursor } from '../../common/pagination/cursor';
-import { ConflictService } from '../availability/conflict.service';
-import { TalentRepository } from '../talent/talent.repository';
+import { NotFoundError, ValidationError } from "../../common/errors/app-error";
+import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
+import { ConflictService } from "../availability/conflict.service";
+import { TalentRepository } from "../talent/talent.repository";
 
 import {
   DiscoveryRepository,
   type DiscoverFilter,
   type DiscoverableRoleRow,
-} from './discovery.repository';
+} from "./discovery.repository";
 
 // =============================================================================
 // DiscoveryService — talent-side role browse.
@@ -95,8 +95,8 @@ export class DiscoveryService {
     // A caller with no talent profile has nothing to match against. Falling
     // back to newest-first beats returning an empty feed or a 400 — a
     // producer peeking at the talent surface should see roles, not an error.
-    const sort = query.sort === 'MATCH' && actor.match ? 'MATCH' : 'NEWEST';
-    return sort === 'MATCH'
+    const sort = query.sort === "MATCH" && actor.match ? "MATCH" : "NEWEST";
+    return sort === "MATCH"
       ? this.listByMatch(filter, actor, query.cursor)
       : this.listByNewest(filter, actor, query.cursor);
   }
@@ -111,12 +111,16 @@ export class DiscoveryService {
     cursor: string | undefined,
   ): Promise<DiscoverRolesResult> {
     const decoded = decodeCursor(cursor);
-    if (decoded && decoded.sortValue !== undefined && decoded.sortValue !== null) {
+    if (
+      decoded &&
+      decoded.sortValue !== undefined &&
+      decoded.sortValue !== null
+    ) {
       // The cursor was minted under sort=MATCH. Reinterpreting it as a
       // keyset id would silently skip or repeat rows at the exact moment
       // the user flipped the sort pill — the least forgivable pagination
       // bug, because it looks like data loss.
-      throw new ValidationError('Cursor does not match the requested sort');
+      throw new ValidationError("Cursor does not match the requested sort");
     }
     const rows = await this.repo.listOpen({ ...filter, cursorId: decoded?.id });
     const hasMore = rows.length > filter.limit;
@@ -195,7 +199,7 @@ export class DiscoveryService {
     cursor: string | undefined,
   ): Promise<DiscoverRolesResult> {
     const actor = await this.resolveActor(userId);
-    if (!actor.talentId) throw new NotFoundError('Talent profile not found');
+    if (!actor.talentId) throw new NotFoundError("Talent profile not found");
     const decoded = decodeCursor(cursor);
     const [rows, total] = await Promise.all([
       this.repo.listSaved(actor.talentId, limit, decoded?.id),
@@ -224,9 +228,9 @@ export class DiscoveryService {
    */
   async saveRole(userId: string, roleId: string): Promise<void> {
     const actor = await this.resolveActor(userId);
-    if (!actor.talentId) throw new NotFoundError('Talent profile not found');
+    if (!actor.talentId) throw new NotFoundError("Talent profile not found");
     const role = await this.repo.findOpenById(roleId);
-    if (!role) throw new NotFoundError('Role not found');
+    if (!role) throw new NotFoundError("Role not found");
     await this.repo.saveRole(actor.talentId, roleId);
   }
 
@@ -237,7 +241,7 @@ export class DiscoveryService {
    */
   async unsaveRole(userId: string, roleId: string): Promise<void> {
     const actor = await this.resolveActor(userId);
-    if (!actor.talentId) throw new NotFoundError('Talent profile not found');
+    if (!actor.talentId) throw new NotFoundError("Talent profile not found");
     await this.repo.unsaveRole(actor.talentId, roleId);
   }
 
@@ -248,7 +252,7 @@ export class DiscoveryService {
    */
   async getOpenRole(userId: string, id: string): Promise<DiscoverRoleView> {
     const row = await this.repo.findOpenById(id);
-    if (!row) throw new NotFoundError('Role not found');
+    if (!row) throw new NotFoundError("Role not found");
     const actor = await this.resolveActor(userId);
     const [view] = await this.toViews([row], actor);
     return view;
@@ -351,7 +355,9 @@ export class DiscoveryService {
     return rows.map((row) =>
       toDiscoverRoleView(row, {
         myStatus: statuses.get(row.id) ?? null,
-        matchPct: scores ? (scores.get(row.id) ?? null) : this.scoreFor(row, actor),
+        matchPct: scores
+          ? (scores.get(row.id) ?? null)
+          : this.scoreFor(row, actor),
         savedByMe: allSaved || saved.has(row.id),
         // Null only when the caller has no talent profile — there is no
         // calendar to check against. Otherwise always a real verdict,
@@ -403,10 +409,14 @@ function decodeMatchOffset(cursor: string | undefined): number {
   const decoded = decodeCursor(cursor);
   if (!decoded) return 0;
   const { sortValue } = decoded;
-  if (typeof sortValue !== 'number' || !Number.isInteger(sortValue) || sortValue < 0) {
+  if (
+    typeof sortValue !== "number" ||
+    !Number.isInteger(sortValue) ||
+    sortValue < 0
+  ) {
     // A keyset cursor minted under sort=NEWEST. See listByNewest for why
     // silently reinterpreting it is worse than a 400.
-    throw new ValidationError('Cursor does not match the requested sort');
+    throw new ValidationError("Cursor does not match the requested sort");
   }
   return sortValue;
 }

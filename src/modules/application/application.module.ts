@@ -1,14 +1,14 @@
-import { Module } from '@nestjs/common';
+import { Module } from "@nestjs/common";
 
-import { PrismaModule } from '../../infra/prisma/prisma.module';
-import { ProducerModule } from '../producer/producer.module';
-import { TalentModule } from '../talent/talent.module';
+import { PrismaModule } from "../../infra/prisma/prisma.module";
+import { ProducerModule } from "../producer/producer.module";
+import { TalentModule } from "../talent/talent.module";
 
-import { ApplicationProducerController } from './application-producer.controller';
-import { ApplicationController } from './application.controller';
-import { ApplicationListener } from './application.listener';
-import { ApplicationRepository } from './application.repository';
-import { ApplicationService } from './application.service';
+import { ApplicationProducerController } from "./application-producer.controller";
+import { ApplicationController } from "./application.controller";
+import { ApplicationListener } from "./application.listener";
+import { ApplicationRepository } from "./application.repository";
+import { ApplicationService } from "./application.service";
 
 // =============================================================================
 // ApplicationModule — Sprint 4 marketplace loop wiring.

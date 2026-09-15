@@ -1,8 +1,8 @@
-import { z } from 'zod';
+import { z } from "zod";
 
-import { VerificationStatusValues } from '../enums';
+import { VerificationStatusValues } from "../enums";
 
-import { ProjectView } from './project';
+import { ProjectView } from "./project";
 
 // =============================================================================
 // Admin project review (GET /v1/admin/projects/:id). Mirror in
@@ -13,9 +13,9 @@ import { ProjectView } from './project';
 // legitimate rate discussions.
 // =============================================================================
 export const ScamSignalKindValues = [
-  'PAYMENT_REQUEST',
-  'CONTACT_DETAILS',
-  'OFF_PLATFORM_MESSAGING',
+  "PAYMENT_REQUEST",
+  "CONTACT_DETAILS",
+  "OFF_PLATFORM_MESSAGING",
 ] as const;
 export type ScamSignalKind = (typeof ScamSignalKindValues)[number];
 

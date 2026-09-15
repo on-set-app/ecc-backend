@@ -1,10 +1,10 @@
-import { Module } from '@nestjs/common';
+import { Module } from "@nestjs/common";
 
-import { PrismaModule } from '../../infra/prisma/prisma.module';
+import { PrismaModule } from "../../infra/prisma/prisma.module";
 
-import { DeviceTokenRepository } from './device-token.repository';
-import { PushController } from './push.controller';
-import { PushService } from './push.service';
+import { DeviceTokenRepository } from "./device-token.repository";
+import { PushController } from "./push.controller";
+import { PushService } from "./push.service";
 
 // =============================================================================
 // PushModule — Sprint 7 push delivery.

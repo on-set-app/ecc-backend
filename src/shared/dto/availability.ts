@@ -1,10 +1,10 @@
-import { z } from 'zod';
+import { z } from "zod";
 
 import {
   CALENDAR_DAY_PATTERN,
   UNAVAILABLE_DAYS_MAX_PER_REQUEST,
-} from '../constants/schedule';
-import { ConflictCheckValues, ConflictKindValues } from '../enums';
+} from "../constants/schedule";
+import { ConflictCheckValues, ConflictKindValues } from "../enums";
 
 // =============================================================================
 // Availability + conflict DTOs — ON-SET Phase 8.
@@ -34,16 +34,16 @@ import { ConflictCheckValues, ConflictKindValues } from '../enums';
 export const CalendarDay = z
   .string()
   .trim()
-  .regex(CALENDAR_DAY_PATTERN, 'must be a YYYY-MM-DD date')
+  .regex(CALENDAR_DAY_PATTERN, "must be a YYYY-MM-DD date")
   .refine((value) => {
-    const [y, m, d] = value.split('-').map(Number);
+    const [y, m, d] = value.split("-").map(Number);
     const parsed = new Date(Date.UTC(y, m - 1, d));
     return (
       parsed.getUTCFullYear() === y &&
       parsed.getUTCMonth() === m - 1 &&
       parsed.getUTCDate() === d
     );
-  }, 'must be a real calendar date');
+  }, "must be a real calendar date");
 export type CalendarDay = z.infer<typeof CalendarDay>;
 
 // ---------------------------------------------------------------------------

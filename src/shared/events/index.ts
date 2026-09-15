@@ -10,57 +10,57 @@
 // =============================================================================
 
 export const Events = {
-  UserCreated: 'user.created',
-  UserDeleted: 'user.deleted',
-  ProfileUpdated: 'profile.updated',
-  ProjectSubmitted: 'project.submitted',
-  ProjectApproved: 'project.approved',
-  ProjectRejected: 'project.rejected',
-  ApplicationSubmitted: 'application.submitted',
-  ApplicationShortlisted: 'application.shortlisted',
-  ApplicationRejected: 'application.rejected',
-  ApplicationWithdrawn: 'application.withdrawn',
-  ApplicationStatusChanged: 'application.status_changed',
-  BookingIssued: 'booking.issued',
-  BookingAccepted: 'booking.accepted',
-  BookingDeclined: 'booking.declined',
-  BookingCancelled: 'booking.cancelled',
-  BookingCompleted: 'booking.completed',
+  UserCreated: "user.created",
+  UserDeleted: "user.deleted",
+  ProfileUpdated: "profile.updated",
+  ProjectSubmitted: "project.submitted",
+  ProjectApproved: "project.approved",
+  ProjectRejected: "project.rejected",
+  ApplicationSubmitted: "application.submitted",
+  ApplicationShortlisted: "application.shortlisted",
+  ApplicationRejected: "application.rejected",
+  ApplicationWithdrawn: "application.withdrawn",
+  ApplicationStatusChanged: "application.status_changed",
+  BookingIssued: "booking.issued",
+  BookingAccepted: "booking.accepted",
+  BookingDeclined: "booking.declined",
+  BookingCancelled: "booking.cancelled",
+  BookingCompleted: "booking.completed",
   // Sprint 6: messaging — fired when a USER message lands. The notification
   // listener wakes the recipient's bell badge; the messaging UI itself
   // does not depend on this (it polls the thread directly while open).
-  MessageCreated: 'message.created',
-  MessageFlagged: 'message.flagged',
+  MessageCreated: "message.created",
+  MessageFlagged: "message.flagged",
   // Verification review decisions. `VerificationApproved` was declared back
   // in Sprint 6 and never emitted or listened to; ON-SET Phase 6 is what
   // finally wired it up and added its rejection counterpart. Both carry
   // VerificationDecidedPayload, so the listener branches on event name.
-  VerificationApproved: 'verification.approved',
-  VerificationRejected: 'verification.rejected',
+  VerificationApproved: "verification.approved",
+  VerificationRejected: "verification.rejected",
   // ON-SET Phase 7: a role the talent saved to drafts enters the final 24
   // hours before its apply deadline. Emitted by the saved-role sweep, one
   // per save, at most once per save (deadlineNotifiedAt is the dedup).
-  SavedRoleDeadline: 'saved_role.deadline',
+  SavedRoleDeadline: "saved_role.deadline",
   // ON-SET Phase 8: the scheduled family. All three are emitted by a cron
   // sweep, one per booking, at most once per booking — the dedup lives in a
   // dedicated stamp column on Booking, not in the event bus.
-  ShootReminder: 'shoot.reminder',
-  ShootToday: 'shoot.today',
-  RatingReminder: 'rating.reminder',
+  ShootReminder: "shoot.reminder",
+  ShootToday: "shoot.today",
+  RatingReminder: "rating.reminder",
   // Sprint 10: ratings — fired after a rating row + cached aggregates
   // commit. The notification listener notifies the ratee.
-  RatingCreated: 'rating.created',
+  RatingCreated: "rating.created",
   // Sprint 10: invite-to-apply — producer invited a talent to a role.
-  InvitationCreated: 'invitation.created',
+  InvitationCreated: "invitation.created",
   // Sprint 10: per-recipient role-match alert fanned out on project approval.
-  RoleMatched: 'role.matched',
+  RoleMatched: "role.matched",
   // Sprint 11: self-tape request lifecycle. Every transition emits the
   // same TapeRequestEventPayload shape so the notification listener can
   // branch on event name only (same convention as bookings).
-  TapeRequestCreated: 'tape_request.created',
-  TapeRequestSubmitted: 'tape_request.submitted',
-  TapeRequestDeclined: 'tape_request.declined',
-  TapeRequestCancelled: 'tape_request.cancelled',
+  TapeRequestCreated: "tape_request.created",
+  TapeRequestSubmitted: "tape_request.submitted",
+  TapeRequestDeclined: "tape_request.declined",
+  TapeRequestCancelled: "tape_request.cancelled",
 } as const;
 
 export type EventName = (typeof Events)[keyof typeof Events];
@@ -159,7 +159,6 @@ export interface MessageCreatedPayload {
   roleTitle: string;
   projectTitle: string;
 }
-
 
 // Sprint 10: emitted after a rating is persisted and the subject's cached
 // aggregates are updated. recipientUserId is the RATEE; raterDisplayName

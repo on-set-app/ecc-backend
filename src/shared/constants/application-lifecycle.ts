@@ -7,7 +7,7 @@
 // promoted to the shared tree before a second copy could drift from it.
 // =============================================================================
 
-import { ApplicationStatuses, type ApplicationStatus } from '../enums';
+import { ApplicationStatuses, type ApplicationStatus } from "../enums";
 
 /**
  * An application that is still in play.

@@ -1,4 +1,4 @@
-import { ErrorCodes, type ErrorCode } from '@shared';
+import { ErrorCodes, type ErrorCode } from "@shared";
 
 export type ErrorParams = Record<string, unknown>;
 

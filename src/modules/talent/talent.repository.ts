@@ -1,13 +1,13 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable } from "@nestjs/common";
 import type {
   ExternalCredit,
   Gender,
   Prisma,
   TalentCategory,
   TalentProfile,
-} from '@prisma/client';
+} from "@prisma/client";
 
-import { PrismaService } from '../../infra/prisma/prisma.service';
+import { PrismaService } from "../../infra/prisma/prisma.service";
 
 // Single-profile reads carry the full media gallery plus the self-added
 // external credits (newest first — the emission order on the public view).
@@ -15,7 +15,7 @@ import { PrismaService } from '../../infra/prisma/prisma.service';
 // primary headshot (see search()).
 const PROFILE_INCLUDE = {
   mediaAssets: true,
-  externalCredits: { orderBy: { createdAt: 'desc' } },
+  externalCredits: { orderBy: { createdAt: "desc" } },
 } as const satisfies Prisma.TalentProfileInclude;
 
 export interface TalentSearchFilter {
@@ -84,7 +84,10 @@ export class TalentRepository {
   // photo as missing while emitting the stored completeness — so a PATCH on
   // a finished profile answered "100% complete" and "you're missing a
   // headshot" in the same body (review finding).
-  update(id: string, data: Prisma.TalentProfileUpdateInput): Promise<TalentProfile> {
+  update(
+    id: string,
+    data: Prisma.TalentProfileUpdateInput,
+  ): Promise<TalentProfile> {
     return this.prisma.talentProfile.update({
       where: { id },
       data,
@@ -100,7 +103,7 @@ export class TalentRepository {
    */
   createExternalCredit(
     talentId: string,
-    data: Omit<Prisma.ExternalCreditUncheckedCreateInput, 'talentId'>,
+    data: Omit<Prisma.ExternalCreditUncheckedCreateInput, "talentId">,
     max: number,
   ): Promise<ExternalCredit | null> {
     return this.prisma.$transaction(async (tx) => {
@@ -115,7 +118,10 @@ export class TalentRepository {
    * rows removed — 0 means "not found or not owned" and the service 404s
    * without leaking which of the two it was.
    */
-  async deleteExternalCredit(talentId: string, creditId: string): Promise<number> {
+  async deleteExternalCredit(
+    talentId: string,
+    creditId: string,
+  ): Promise<number> {
     const result = await this.prisma.externalCredit.deleteMany({
       where: { id: creditId, talentId },
     });
@@ -144,14 +150,14 @@ export class TalentRepository {
       // Tightened from `not HIDDEN` to strict PUBLIC — APPLICATIONS_ONLY
       // talents are visible to producers they've already engaged with via
       // an application, not to the open producer-search directory.
-      visibility: 'PUBLIC',
+      visibility: "PUBLIC",
       // Reciprocal block: talent put this producer on their block list.
       NOT: { blockedProducers: { has: filter.requestingProducerId } },
       // Safety: minors only surface when their guardian consent is on file
       // and approved. Adults are unaffected.
       OR: [
         { isMinor: false },
-        { AND: [{ isMinor: true }, { guardianConsentStatus: 'APPROVED' }] },
+        { AND: [{ isMinor: true }, { guardianConsentStatus: "APPROVED" }] },
       ],
       ...(filter.category ? { categories: { has: filter.category } } : {}),
       ...(filter.gender ? { gender: filter.gender } : {}),
@@ -175,19 +181,17 @@ export class TalentRepository {
     return this.prisma.talentProfile.findMany({
       where,
       take: filter.limit + 1, // +1 to detect "has more"
-      ...(filter.cursorId
-        ? { cursor: { id: filter.cursorId }, skip: 1 }
-        : {}),
+      ...(filter.cursorId ? { cursor: { id: filter.cursorId }, skip: 1 } : {}),
       // Recency-of-activity beats chronological for casting — dormant
       // profiles waste producer time. id DESC tie-break keeps cursor
       // pagination stable when many talents share the same lastActiveAt.
-      orderBy: [{ lastActiveAt: 'desc' }, { id: 'desc' }],
+      orderBy: [{ lastActiveAt: "desc" }, { id: "desc" }],
       // The search row only ever projects the primary headshot — loading
       // the full gallery (every image/video/audio row) per result was the
       // most expensive part of this query at scale.
       include: {
         mediaAssets: {
-          where: { deletedAt: null, isPrimary: true, kind: 'IMAGE' },
+          where: { deletedAt: null, isPrimary: true, kind: "IMAGE" },
           take: 1,
         },
       },

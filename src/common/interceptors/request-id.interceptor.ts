@@ -3,12 +3,12 @@ import {
   ExecutionContext,
   Injectable,
   type NestInterceptor,
-} from '@nestjs/common';
-import type { Request, Response } from 'express';
-import { type Observable } from 'rxjs';
-import { ulid } from 'ulid';
+} from "@nestjs/common";
+import type { Request, Response } from "express";
+import { type Observable } from "rxjs";
+import { ulid } from "ulid";
 
-export const REQUEST_ID_HEADER = 'x-request-id';
+export const REQUEST_ID_HEADER = "x-request-id";
 
 @Injectable()
 export class RequestIdInterceptor implements NestInterceptor {
@@ -28,5 +28,10 @@ export class RequestIdInterceptor implements NestInterceptor {
 }
 
 function isValidId(id: string | undefined): id is string {
-  return typeof id === 'string' && id.length > 0 && id.length <= 128 && /^[A-Za-z0-9_-]+$/.test(id);
+  return (
+    typeof id === "string" &&
+    id.length > 0 &&
+    id.length <= 128 &&
+    /^[A-Za-z0-9_-]+$/.test(id)
+  );
 }

@@ -15,4 +15,4 @@ export const BOOKING_AUTO_COMPLETE_GRACE_DAYS = 7;
  * after most shoots wrap, before any morning notification windows.
  * Format is standard 5-field cron (minute hour day month weekday).
  */
-export const BOOKING_AUTO_COMPLETE_CRON = '0 3 * * *';
+export const BOOKING_AUTO_COMPLETE_CRON = "0 3 * * *";

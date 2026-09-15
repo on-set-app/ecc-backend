@@ -5,23 +5,23 @@ import {
   HttpCode,
   Param,
   Post,
-} from '@nestjs/common';
+} from "@nestjs/common";
 
 import {
   RegisterDeviceInput as RegisterDeviceInputSchema,
   type RegisterDeviceInput,
   type RegisterDeviceResult,
   type RevokeDeviceResult,
-} from '@shared';
+} from "@shared";
 
 import {
   CurrentUser,
   type AuthUser,
-} from '../../common/decorators/current-user.decorator';
-import { RoleScope } from '../../common/decorators/role-scope.decorator';
-import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
+} from "../../common/decorators/current-user.decorator";
+import { RoleScope } from "../../common/decorators/role-scope.decorator";
+import { ZodValidationPipe } from "../../common/pipes/zod-validation.pipe";
 
-import { DeviceTokenRepository } from './device-token.repository';
+import { DeviceTokenRepository } from "./device-token.repository";
 
 // =============================================================================
 // PushController — Sprint 7 device token registration.
@@ -34,8 +34,8 @@ import { DeviceTokenRepository } from './device-token.repository';
 // the upsert + listLiveForUser pattern. No producer/talent split.
 // =============================================================================
 
-@RoleScope('AUTH')
-@Controller({ path: 'me/devices', version: '1' })
+@RoleScope("AUTH")
+@Controller({ path: "me/devices", version: "1" })
 export class PushController {
   constructor(private readonly devices: DeviceTokenRepository) {}
 
@@ -55,11 +55,11 @@ export class PushController {
     return { ok: true };
   }
 
-  @Delete(':token')
+  @Delete(":token")
   @HttpCode(200)
   async revoke(
     @CurrentUser() _user: AuthUser,
-    @Param('token') token: string,
+    @Param("token") token: string,
   ): Promise<RevokeDeviceResult> {
     // No ownership check — token is a secret; if the caller knows the
     // token, they can revoke it. The token-uniqueness guarantee from

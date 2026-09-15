@@ -1,7 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
-import type { Prisma } from '@prisma/client';
+import { Injectable, Logger } from "@nestjs/common";
+import type { Prisma } from "@prisma/client";
 
-import { PrismaService } from '../prisma/prisma.service';
+import { PrismaService } from "../prisma/prisma.service";
 
 /** Caller context worth keeping on an audit row — who acted from where. */
 export interface AuditRequestContext {

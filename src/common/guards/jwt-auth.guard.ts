@@ -3,21 +3,21 @@ import {
   type ExecutionContext,
   Injectable,
   Inject,
-} from '@nestjs/common';
-import { Reflector } from '@nestjs/core';
-import { JwtService } from '@nestjs/jwt';
-import type { Request } from 'express';
+} from "@nestjs/common";
+import { Reflector } from "@nestjs/core";
+import { JwtService } from "@nestjs/jwt";
+import type { Request } from "express";
 
-import { AppConfigService } from '../../config/config.service';
-import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
-import { UnauthorizedError } from '../errors/app-error';
+import { AppConfigService } from "../../config/config.service";
+import { IS_PUBLIC_KEY } from "../decorators/public.decorator";
+import { UnauthorizedError } from "../errors/app-error";
 
-import type { AuthUser } from '../decorators/current-user.decorator';
+import type { AuthUser } from "../decorators/current-user.decorator";
 
 export interface AccessTokenClaims {
   sub: string;
-  role: AuthUser['role'];
-  typ: 'access';
+  role: AuthUser["role"];
+  typ: "access";
   jti: string;
   iat?: number;
   exp?: number;
@@ -41,7 +41,7 @@ export class JwtAuthGuard implements CanActivate {
     const req = ctx.switchToHttp().getRequest<Request>();
     const token = this.extractBearer(req);
     if (!token) {
-      throw new UnauthorizedError('Missing access token');
+      throw new UnauthorizedError("Missing access token");
     }
 
     let claims: AccessTokenClaims;
@@ -50,11 +50,11 @@ export class JwtAuthGuard implements CanActivate {
         secret: this.config.auth.accessSecret,
       });
     } catch {
-      throw new UnauthorizedError('Invalid or expired access token');
+      throw new UnauthorizedError("Invalid or expired access token");
     }
 
-    if (claims.typ !== 'access') {
-      throw new UnauthorizedError('Token is not an access token');
+    if (claims.typ !== "access") {
+      throw new UnauthorizedError("Token is not an access token");
     }
 
     req.user = { userId: claims.sub, role: claims.role };
@@ -62,10 +62,10 @@ export class JwtAuthGuard implements CanActivate {
   }
 
   private extractBearer(req: Request): string | undefined {
-    const header = req.header('authorization');
+    const header = req.header("authorization");
     if (!header) return undefined;
-    const [scheme, token] = header.split(' ');
-    if (scheme?.toLowerCase() !== 'bearer' || !token) return undefined;
+    const [scheme, token] = header.split(" ");
+    if (scheme?.toLowerCase() !== "bearer" || !token) return undefined;
     return token;
   }
 }

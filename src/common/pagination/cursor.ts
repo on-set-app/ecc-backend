@@ -1,4 +1,4 @@
-import { ValidationError } from '../errors/app-error';
+import { ValidationError } from "../errors/app-error";
 
 export interface CursorPayload {
   readonly id: string;
@@ -6,25 +6,27 @@ export interface CursorPayload {
 }
 
 export function encodeCursor(payload: CursorPayload): string {
-  return Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  return Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
 }
 
-export function decodeCursor(cursor: string | undefined): CursorPayload | undefined {
+export function decodeCursor(
+  cursor: string | undefined,
+): CursorPayload | undefined {
   if (!cursor) return undefined;
   try {
-    const json = Buffer.from(cursor, 'base64url').toString('utf8');
+    const json = Buffer.from(cursor, "base64url").toString("utf8");
     const parsed = JSON.parse(json) as unknown;
     if (
-      typeof parsed === 'object' &&
+      typeof parsed === "object" &&
       parsed !== null &&
-      'id' in parsed &&
-      typeof (parsed as { id: unknown }).id === 'string'
+      "id" in parsed &&
+      typeof (parsed as { id: unknown }).id === "string"
     ) {
       return parsed as CursorPayload;
     }
-    throw new Error('cursor payload missing id');
+    throw new Error("cursor payload missing id");
   } catch {
-    throw new ValidationError('Invalid pagination cursor');
+    throw new ValidationError("Invalid pagination cursor");
   }
 }
 

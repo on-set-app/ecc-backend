@@ -1,12 +1,12 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes } from "node:crypto";
 
-import type { PrismaClient } from '@prisma/client';
+import type { PrismaClient } from "@prisma/client";
 
-import { ADMIN_PASSWORD_MIN_LENGTH, AdminEmail } from '@shared';
+import { ADMIN_PASSWORD_MIN_LENGTH, AdminEmail } from "@shared";
 
-import { hashPassword, type HashPasswordOptions } from '../auth/password';
+import { hashPassword, type HashPasswordOptions } from "../auth/password";
 
-export type ProvisioningPrisma = Pick<PrismaClient, 'user' | 'refreshToken'>;
+export type ProvisioningPrisma = Pick<PrismaClient, "user" | "refreshToken">;
 
 export interface ProvisionAdminInput {
   email: string;
@@ -45,15 +45,21 @@ export async function provisionAdmin(
 
   const password = input.password ?? generatePassword();
   if (password.length < ADMIN_PASSWORD_MIN_LENGTH) {
-    throw new Error(`Password must be at least ${ADMIN_PASSWORD_MIN_LENGTH} characters`);
+    throw new Error(
+      `Password must be at least ${ADMIN_PASSWORD_MIN_LENGTH} characters`,
+    );
   }
 
   const existing = await prisma.user.findUnique({ where: { email } });
-  if (existing && existing.role !== 'ADMIN') {
-    throw new Error(`${email} already exists with role ${existing.role}; refusing to promote`);
+  if (existing && existing.role !== "ADMIN") {
+    throw new Error(
+      `${email} already exists with role ${existing.role}; refusing to promote`,
+    );
   }
   if (existing && !input.resetPassword) {
-    throw new Error(`${email} is already an admin; pass --reset-password to rotate its password`);
+    throw new Error(
+      `${email} is already an admin; pass --reset-password to rotate its password`,
+    );
   }
 
   const passwordHash = await hashPassword(password, input.hashOptions);
@@ -76,9 +82,9 @@ export async function provisionAdmin(
     data: {
       email,
       fullName: input.fullName,
-      role: 'ADMIN',
+      role: "ADMIN",
       roleConfirmedAt: new Date(),
-      locale: 'en',
+      locale: "en",
       passwordHash,
     },
   });
@@ -86,5 +92,5 @@ export async function provisionAdmin(
 }
 
 function generatePassword(): string {
-  return randomBytes(GENERATED_PASSWORD_BYTES).toString('base64url');
+  return randomBytes(GENERATED_PASSWORD_BYTES).toString("base64url");
 }

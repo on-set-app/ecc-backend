@@ -1,11 +1,11 @@
-import { z } from 'zod';
-import { UserRoleValues } from '../enums';
-import { SafeNameField } from './name';
+import { z } from "zod";
+import { UserRoleValues } from "../enums";
+import { SafeNameField } from "./name";
 
 const EgyptPhone = z
   .string()
   .trim()
-  .regex(/^(\+20|0)?1[0125]\d{8}$/, 'Invalid Egyptian mobile number');
+  .regex(/^(\+20|0)?1[0125]\d{8}$/, "Invalid Egyptian mobile number");
 
 export const OtpRequestInput = z.object({
   phone: EgyptPhone,
@@ -25,7 +25,7 @@ export type OtpRequestInput = z.infer<typeof OtpRequestInput>;
 export const SignupConsentInput = z.object({
   termsVersion: z.string().trim().min(1).max(40),
   privacyVersion: z.string().trim().min(1).max(40),
-  locale: z.enum(['en', 'ar']),
+  locale: z.enum(["en", "ar"]),
 });
 export type SignupConsentInput = z.infer<typeof SignupConsentInput>;
 
@@ -48,12 +48,15 @@ export const RecordConsentInput = z
   .object({
     termsVersion: z.string().trim().min(1).max(40).optional(),
     privacyVersion: z.string().trim().min(1).max(40).optional(),
-    locale: z.enum(['en', 'ar']),
+    locale: z.enum(["en", "ar"]),
   })
-  .refine((v) => v.termsVersion !== undefined || v.privacyVersion !== undefined, {
-    message: 'At least one document version is required',
-    path: ['termsVersion'],
-  });
+  .refine(
+    (v) => v.termsVersion !== undefined || v.privacyVersion !== undefined,
+    {
+      message: "At least one document version is required",
+      path: ["termsVersion"],
+    },
+  );
 export type RecordConsentInput = z.infer<typeof RecordConsentInput>;
 
 export const TokenPair = z.object({
@@ -74,15 +77,15 @@ export const RefreshInput = z.object({
 });
 export type RefreshInput = z.infer<typeof RefreshInput>;
 
-type SelectableRole = Exclude<(typeof UserRoleValues)[number], 'ADMIN'>;
+type SelectableRole = Exclude<(typeof UserRoleValues)[number], "ADMIN">;
 const SelectableRoleValues = UserRoleValues.filter(
-  (r): r is SelectableRole => r !== 'ADMIN',
+  (r): r is SelectableRole => r !== "ADMIN",
 ) as [SelectableRole, ...SelectableRole[]];
 
 // Account types confirmable from the Phase 3 welcome screen. KID_TALENT is
 // deliberately absent until the Phase 10 guardian flow ships — the input
 // boundary is the kid-funnel gate.
-const ConfirmableAccountTypeValues = ['ADULT_TALENT', 'AGENT_CLIENT'] as const;
+const ConfirmableAccountTypeValues = ["ADULT_TALENT", "AGENT_CLIENT"] as const;
 
 export const SetRoleInput = z
   .object({
@@ -91,11 +94,11 @@ export const SetRoleInput = z
   })
   .superRefine((data, ctx) => {
     if (data.accountType === undefined) return;
-    const expected = data.role === 'TALENT' ? 'ADULT_TALENT' : 'AGENT_CLIENT';
+    const expected = data.role === "TALENT" ? "ADULT_TALENT" : "AGENT_CLIENT";
     if (data.accountType !== expected) {
       ctx.addIssue({
-        code: 'custom',
-        path: ['accountType'],
+        code: "custom",
+        path: ["accountType"],
         message: `accountType ${data.accountType} does not match role ${data.role}`,
       });
     }

@@ -1,16 +1,16 @@
-import { z } from 'zod';
+import { z } from "zod";
 
 import {
   VERIFICATION_DOC_MAX_BYTES,
   VERIFICATION_REFERENCE_MAX_LENGTH,
-} from '../constants/trust';
+} from "../constants/trust";
 import {
   isVerificationLinkKind,
   isVerificationTwoSidedKind,
   UserRoleValues,
   VerificationKindValues,
   VerificationStatusValues,
-} from '../enums';
+} from "../enums";
 
 // =============================================================================
 // Verification DTOs.
@@ -34,9 +34,9 @@ import {
 
 /** Content types a reviewer can actually read. */
 export const VerificationDocContentTypeValues = [
-  'image/jpeg',
-  'image/png',
-  'application/pdf',
+  "image/jpeg",
+  "image/png",
+  "application/pdf",
 ] as const;
 
 export const CreateVerificationDocUrlInput = z.object({
@@ -84,14 +84,14 @@ export const CreateVerificationInput = z
       if (!value.documentUrl) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          path: ['documentUrl'],
+          path: ["documentUrl"],
           message: `${value.kind} requires documentUrl`,
         });
       }
       if (value.documentKey || value.backKey) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          path: ['documentKey'],
+          path: ["documentKey"],
           message: `${value.kind} is a link kind and cannot carry an uploaded document`,
         });
       }
@@ -101,7 +101,7 @@ export const CreateVerificationInput = z
     if (!value.documentKey) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        path: ['documentKey'],
+        path: ["documentKey"],
         message: `${value.kind} requires an uploaded document`,
       });
     }
@@ -109,14 +109,14 @@ export const CreateVerificationInput = z
       // The whole point of the split: a scan must never be reachable by URL.
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        path: ['documentUrl'],
+        path: ["documentUrl"],
         message: `${value.kind} is a document kind and cannot carry a public URL`,
       });
     }
     if (value.backKey && !isVerificationTwoSidedKind(value.kind)) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        path: ['backKey'],
+        path: ["backKey"],
         message: `${value.kind} has no reverse side`,
       });
     }
@@ -157,7 +157,9 @@ export const AdminVerificationApplicant = z.object({
   fullName: z.string().nullable(),
   phone: z.string().nullable(),
 });
-export type AdminVerificationApplicant = z.infer<typeof AdminVerificationApplicant>;
+export type AdminVerificationApplicant = z.infer<
+  typeof AdminVerificationApplicant
+>;
 
 export const AdminVerificationView = VerificationView.extend({
   applicant: AdminVerificationApplicant,
@@ -194,12 +196,12 @@ export const RejectVerificationInput = z.object({
 export type RejectVerificationInput = z.infer<typeof RejectVerificationInput>;
 
 /** Admin-only: which side of a two-sided document to read. */
-export const VerificationDocumentSideValues = ['front', 'back'] as const;
+export const VerificationDocumentSideValues = ["front", "back"] as const;
 export type VerificationDocumentSide =
   (typeof VerificationDocumentSideValues)[number];
 
 export const ReadVerificationDocumentQuery = z.object({
-  side: z.enum(VerificationDocumentSideValues).default('front'),
+  side: z.enum(VerificationDocumentSideValues).default("front"),
 });
 export type ReadVerificationDocumentQuery = z.infer<
   typeof ReadVerificationDocumentQuery

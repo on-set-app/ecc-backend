@@ -1,4 +1,12 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  Post,
+  Query,
+} from "@nestjs/common";
 
 import {
   ListProjectsAdminQuery as ListProjectsAdminQuerySchema,
@@ -7,17 +15,23 @@ import {
   type ListProjectsAdminQuery,
   type ProjectView,
   type RejectProjectInput,
-} from '@shared';
+} from "@shared";
 
-import { AuditCtx } from '../../common/decorators/audit-context.decorator';
-import { CurrentUser, type AuthUser } from '../../common/decorators/current-user.decorator';
-import { RoleScope } from '../../common/decorators/role-scope.decorator';
-import { Roles } from '../../common/decorators/roles.decorator';
-import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
-import { AuditService, type AuditRequestContext } from '../../infra/audit/audit.service';
+import { AuditCtx } from "../../common/decorators/audit-context.decorator";
+import {
+  CurrentUser,
+  type AuthUser,
+} from "../../common/decorators/current-user.decorator";
+import { RoleScope } from "../../common/decorators/role-scope.decorator";
+import { Roles } from "../../common/decorators/roles.decorator";
+import { ZodValidationPipe } from "../../common/pipes/zod-validation.pipe";
+import {
+  AuditService,
+  type AuditRequestContext,
+} from "../../infra/audit/audit.service";
 
-import { ProjectReviewService } from './project-review.service';
-import { ProjectService } from './project.service';
+import { ProjectReviewService } from "./project-review.service";
+import { ProjectService } from "./project.service";
 
 // =============================================================================
 // ProjectAdminController — Sprint 3 admin moderation surface.
@@ -34,9 +48,9 @@ import { ProjectService } from './project.service';
 // Submit (DRAFT → PENDING_REVIEW) lives on the producer-facing
 // ProjectController; close-role lands in Sprint 4.
 // =============================================================================
-@RoleScope('ADMIN')
-@Controller({ path: 'admin/projects', version: '1' })
-@Roles('ADMIN')
+@RoleScope("ADMIN")
+@Controller({ path: "admin/projects", version: "1" })
+@Roles("ADMIN")
 export class ProjectAdminController {
   constructor(
     private readonly projects: ProjectService,
@@ -52,8 +66,8 @@ export class ProjectAdminController {
     return this.projects.listForAdmin(query);
   }
 
-  @Get(':id')
-  async getForReview(@Param('id') id: string): Promise<AdminProjectReviewView> {
+  @Get(":id")
+  async getForReview(@Param("id") id: string): Promise<AdminProjectReviewView> {
     return this.review.getForAdminReview(id);
   }
 
@@ -62,15 +76,22 @@ export class ProjectAdminController {
    * resource, not creating a new one. The transactional side effect (flip
    * canSearchTalent on the producer profile) lands inside the service.
    */
-  @Post(':id/approve')
+  @Post(":id/approve")
   @HttpCode(200)
   async approve(
-    @Param('id') id: string,
+    @Param("id") id: string,
     @CurrentUser() admin: AuthUser,
     @AuditCtx() ctx: AuditRequestContext,
   ): Promise<ProjectView> {
     const updated = await this.projects.approve(id, admin.userId);
-    await this.audit.log(admin.userId, 'admin.project_approve', 'project', id, undefined, ctx);
+    await this.audit.log(
+      admin.userId,
+      "admin.project_approve",
+      "project",
+      id,
+      undefined,
+      ctx,
+    );
     return updated;
   }
 
@@ -79,19 +100,20 @@ export class ProjectAdminController {
    * project so the producer sees it on the next read (and the mobile detail
    * screen renders the rejection banner from `ProjectView.rejectionReason`).
    */
-  @Post(':id/reject')
+  @Post(":id/reject")
   @HttpCode(200)
   async reject(
-    @Param('id') id: string,
+    @Param("id") id: string,
     @CurrentUser() admin: AuthUser,
-    @Body(new ZodValidationPipe(RejectProjectInputSchema)) body: RejectProjectInput,
+    @Body(new ZodValidationPipe(RejectProjectInputSchema))
+    body: RejectProjectInput,
     @AuditCtx() ctx: AuditRequestContext,
   ): Promise<ProjectView> {
     const updated = await this.projects.reject(id, admin.userId, body);
     await this.audit.log(
       admin.userId,
-      'admin.project_reject',
-      'project',
+      "admin.project_reject",
+      "project",
       id,
       { reason: body.reason },
       ctx,

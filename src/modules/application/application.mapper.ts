@@ -5,14 +5,14 @@ import type {
   Project,
   Role,
   TalentProfile,
-} from '@prisma/client';
+} from "@prisma/client";
 
 import type {
   ApplicationRolePreview,
   ApplicationSkillMatch,
   ApplicationTalentPreview,
   ApplicationView,
-} from '@shared';
+} from "@shared";
 
 // =============================================================================
 // Application read-model assembly.
@@ -30,7 +30,7 @@ export type ApplicationWithEmbeds = Application & {
   // latest non-DECLINED booking so the wire view can expose
   // `activeBookingId`. List paths intentionally omit it (cost) — those
   // surfaces don't need to deep-link from a row to a single booking.
-  bookings?: Pick<Booking, 'id'>[];
+  bookings?: Pick<Booking, "id">[];
 };
 
 function ageFrom(dob: Date | null): number | null {
@@ -49,7 +49,7 @@ function ageFrom(dob: Date | null): number | null {
 
 function pickPrimaryPhoto(media: MediaAsset[]): string | null {
   const primary = media.find(
-    (m) => m.isPrimary && m.kind === 'IMAGE' && m.deletedAt === null,
+    (m) => m.isPrimary && m.kind === "IMAGE" && m.deletedAt === null,
   );
   // Application rows render the photo as a small avatar — prefer the
   // thumbnail; fall back to full-size for legacy rows without one.
@@ -102,10 +102,7 @@ export function toRolePreview(
  * that disagreed with the position of that row would be worse than no
  * number at all.
  */
-function toSkillMatch(
-  app: Application,
-  role: Role,
-): ApplicationSkillMatch {
+function toSkillMatch(app: Application, role: Role): ApplicationSkillMatch {
   return {
     requiredHits: app.requiredSkillHits,
     requiredTotal: role.requiredSkills.length,
@@ -121,7 +118,7 @@ function toSkillMatch(
  */
 export function toApplicationView(
   app: ApplicationWithEmbeds,
-  embed: 'none' | 'talent' | 'producer' = 'none',
+  embed: "none" | "talent" | "producer" = "none",
 ): ApplicationView {
   return {
     id: app.id,
@@ -132,10 +129,11 @@ export function toApplicationView(
     selectedMediaIds: [...app.selectedMediaIds],
     createdAt: app.createdAt.toISOString(),
     updatedAt: app.updatedAt.toISOString(),
-    talent: embed === 'producer' ? toTalentPreview(app.talent) : null,
-    role: embed === 'talent' ? toRolePreview(app.role) : null,
-    activeBookingId: app.bookings && app.bookings.length > 0 ? app.bookings[0].id : null,
+    talent: embed === "producer" ? toTalentPreview(app.talent) : null,
+    role: embed === "talent" ? toRolePreview(app.role) : null,
+    activeBookingId:
+      app.bookings && app.bookings.length > 0 ? app.bookings[0].id : null,
     hasTape: app.hasTape,
-    skillMatch: embed === 'producer' ? toSkillMatch(app, app.role) : null,
+    skillMatch: embed === "producer" ? toSkillMatch(app, app.role) : null,
   };
 }

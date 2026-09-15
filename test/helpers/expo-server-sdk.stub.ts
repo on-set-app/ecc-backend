@@ -24,12 +24,12 @@ export interface ExpoPushMessage {
 }
 
 export interface ExpoPushSuccessTicket {
-  status: 'ok';
+  status: "ok";
   id: string;
 }
 
 export interface ExpoPushErrorTicket {
-  status: 'error';
+  status: "error";
   message: string;
   details?: { error?: string };
 }
@@ -45,7 +45,7 @@ export class Expo {
   /** Mirrors the real validator closely enough that a malformed token in a
    *  fixture is still rejected, and the revoke path still gets exercised. */
   static isExpoPushToken(token: unknown): boolean {
-    return typeof token === 'string' && EXPO_TOKEN_RE.test(token);
+    return typeof token === "string" && EXPO_TOKEN_RE.test(token);
   }
 
   /** The real client splits at 100; keeping that bound means a fixture large
@@ -60,9 +60,14 @@ export class Expo {
   }
 
   /** Accepts everything. No network. */
-  sendPushNotificationsAsync(messages: ExpoPushMessage[]): Promise<ExpoPushTicket[]> {
+  sendPushNotificationsAsync(
+    messages: ExpoPushMessage[],
+  ): Promise<ExpoPushTicket[]> {
     return Promise.resolve(
-      messages.map((_, i) => ({ status: 'ok' as const, id: `stub-ticket-${i}` })),
+      messages.map((_, i) => ({
+        status: "ok" as const,
+        id: `stub-ticket-${i}`,
+      })),
     );
   }
 }

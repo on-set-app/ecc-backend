@@ -1,8 +1,8 @@
-import { z } from 'zod';
+import { z } from "zod";
 
-import { ValidationError } from '../errors/app-error';
+import { ValidationError } from "../errors/app-error";
 
-import { ZodValidationPipe } from './zod-validation.pipe';
+import { ZodValidationPipe } from "./zod-validation.pipe";
 
 // =============================================================================
 // ZodValidationPipe — covers all 3 control branches:
@@ -11,19 +11,22 @@ import { ZodValidationPipe } from './zod-validation.pipe';
 //   3. Non-Zod throw — re-thrown unchanged (so unrelated bugs aren't masked)
 // =============================================================================
 
-const meta = { type: 'body', metatype: undefined, data: undefined } as never;
+const meta = { type: "body", metatype: undefined, data: undefined } as never;
 
-describe('ZodValidationPipe', () => {
-  it('returns the parsed value on a valid input', () => {
-    const schema = z.object({ phone: z.string().min(1), age: z.number().int() });
+describe("ZodValidationPipe", () => {
+  it("returns the parsed value on a valid input", () => {
+    const schema = z.object({
+      phone: z.string().min(1),
+      age: z.number().int(),
+    });
     const pipe = new ZodValidationPipe(schema);
 
-    const result = pipe.transform({ phone: '+201234567890', age: 25 }, meta);
+    const result = pipe.transform({ phone: "+201234567890", age: 25 }, meta);
 
-    expect(result).toEqual({ phone: '+201234567890', age: 25 });
+    expect(result).toEqual({ phone: "+201234567890", age: 25 });
   });
 
-  it('coerces / strips per the schema (does not pass extras through)', () => {
+  it("coerces / strips per the schema (does not pass extras through)", () => {
     const schema = z.object({ a: z.string() });
     const pipe = new ZodValidationPipe(schema);
 
@@ -32,17 +35,23 @@ describe('ZodValidationPipe', () => {
     const passthrough = z.object({ a: z.string() }).passthrough();
     const pipe2 = new ZodValidationPipe(passthrough);
 
-    expect(pipe.transform({ a: 'x' }, meta)).toEqual({ a: 'x' });
-    expect(pipe2.transform({ a: 'x', extra: true }, meta)).toEqual({ a: 'x', extra: true });
+    expect(pipe.transform({ a: "x" }, meta)).toEqual({ a: "x" });
+    expect(pipe2.transform({ a: "x", extra: true }, meta)).toEqual({
+      a: "x",
+      extra: true,
+    });
   });
 
-  it('throws ValidationError carrying issues[] when Zod parse fails', () => {
-    const schema = z.object({ phone: z.string().min(1), age: z.number().int() });
+  it("throws ValidationError carrying issues[] when Zod parse fails", () => {
+    const schema = z.object({
+      phone: z.string().min(1),
+      age: z.number().int(),
+    });
     const pipe = new ZodValidationPipe(schema);
 
     let thrown: unknown;
     try {
-      pipe.transform({ phone: '', age: 'not-a-number' }, meta);
+      pipe.transform({ phone: "", age: "not-a-number" }, meta);
     } catch (err) {
       thrown = err;
     }
@@ -57,15 +66,15 @@ describe('ZodValidationPipe', () => {
     expect((issues as unknown[]).length).toBeGreaterThan(0);
   });
 
-  it('re-throws non-Zod errors unchanged so unrelated bugs surface raw', () => {
+  it("re-throws non-Zod errors unchanged so unrelated bugs surface raw", () => {
     const exploding = {
       parse: () => {
-        throw new TypeError('upstream bug');
+        throw new TypeError("upstream bug");
       },
     } as never;
     const pipe = new ZodValidationPipe(exploding);
 
     expect(() => pipe.transform({}, meta)).toThrow(TypeError);
-    expect(() => pipe.transform({}, meta)).toThrow('upstream bug');
+    expect(() => pipe.transform({}, meta)).toThrow("upstream bug");
   });
 });

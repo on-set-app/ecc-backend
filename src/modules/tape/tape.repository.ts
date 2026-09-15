@@ -1,7 +1,7 @@
-import { Injectable } from '@nestjs/common';
-import type { Prisma, TapeRequest, TapeRequestStatus } from '@prisma/client';
+import { Injectable } from "@nestjs/common";
+import type { Prisma, TapeRequest, TapeRequestStatus } from "@prisma/client";
 
-import { PrismaService } from '../../infra/prisma/prisma.service';
+import { PrismaService } from "../../infra/prisma/prisma.service";
 
 // =============================================================================
 // TapeRequestRepository — data access for self-tape requests.
@@ -36,7 +36,7 @@ const TAPE_REQUEST_EMBEDS = {
       displayName: true,
       userId: true,
       mediaAssets: {
-        where: { deletedAt: null, isPrimary: true, kind: 'IMAGE' as const },
+        where: { deletedAt: null, isPrimary: true, kind: "IMAGE" as const },
         take: 1,
         select: { url: true, thumbUrl: true },
       },
@@ -126,16 +126,20 @@ export class TapeRequestRepository {
         id: true,
         talent: { select: { userId: true } },
         role: {
-          select: { project: { select: { producer: { select: { userId: true } } } } },
+          select: {
+            project: { select: { producer: { select: { userId: true } } } },
+          },
         },
       },
     });
   }
 
   /** The one-open-request-per-application guard. */
-  findRequestedByApplication(applicationId: string): Promise<TapeRequest | null> {
+  findRequestedByApplication(
+    applicationId: string,
+  ): Promise<TapeRequest | null> {
     return this.prisma.tapeRequest.findFirst({
-      where: { applicationId, status: 'REQUESTED' },
+      where: { applicationId, status: "REQUESTED" },
     });
   }
 
@@ -193,7 +197,7 @@ export class TapeRequestRepository {
    */
   countCompletedBookings(talentId: string): Promise<number> {
     return this.prisma.booking.count({
-      where: { talentId, status: 'COMPLETED' },
+      where: { talentId, status: "COMPLETED" },
     });
   }
 
@@ -205,12 +209,12 @@ export class TapeRequestRepository {
   listExpirable(cutoff: Date, limit: number): Promise<ExpirableTapeRow[]> {
     return this.prisma.tapeRequest.findMany({
       where: {
-        status: 'SUBMITTED',
+        status: "SUBMITTED",
         submittedAt: { lt: cutoff },
         expiredAt: null,
       },
       take: limit,
-      orderBy: { submittedAt: 'asc' },
+      orderBy: { submittedAt: "asc" },
       select: { id: true, videoKey: true, thumbKey: true },
     });
   }
@@ -243,10 +247,13 @@ export class TapeRequestRepository {
     filter: ListForTalentFilter,
   ): Promise<TapeRequestWithEmbeds[]> {
     return this.prisma.tapeRequest.findMany({
-      where: { talentId: filter.talentId, status: filter.status ?? 'REQUESTED' },
+      where: {
+        talentId: filter.talentId,
+        status: filter.status ?? "REQUESTED",
+      },
       take: filter.limit + 1,
       ...(filter.cursorId ? { cursor: { id: filter.cursorId }, skip: 1 } : {}),
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       include: TAPE_REQUEST_EMBEDS,
     });
   }
@@ -258,7 +265,7 @@ export class TapeRequestRepository {
   listByApplication(applicationId: string): Promise<TapeRequestWithEmbeds[]> {
     return this.prisma.tapeRequest.findMany({
       where: { applicationId },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       include: TAPE_REQUEST_EMBEDS,
     });
   }

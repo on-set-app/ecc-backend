@@ -1,6 +1,6 @@
-import { MATCH_TIER_GOOD, MATCH_TIER_STRONG } from '../constants/discovery';
+import { MATCH_TIER_GOOD, MATCH_TIER_STRONG } from "../constants/discovery";
 
-import type { Dialect, Gender, TalentCategory } from '../enums';
+import type { Dialect, Gender, TalentCategory } from "../enums";
 
 // =============================================================================
 // Role-fit scoring (ON-SET Phase 7) — "how well does this role fit me?"
@@ -71,14 +71,20 @@ export interface TalentMatchInput {
  */
 type FacetScore = number | null;
 
-function scoreCategory(role: RoleMatchInput, talent: TalentMatchInput): FacetScore {
+function scoreCategory(
+  role: RoleMatchInput,
+  talent: TalentMatchInput,
+): FacetScore {
   // Role.category is NOT NULL in the schema and categories[] is backfilled
   // from it, so this facet is never null. That guarantee is what keeps the
   // denominator in scoreRoleForTalent from ever reaching zero.
   return intersects(role.categories, talent.categories) ? 1 : 0;
 }
 
-function scoreSkills(role: RoleMatchInput, talent: TalentMatchInput): FacetScore {
+function scoreSkills(
+  role: RoleMatchInput,
+  talent: TalentMatchInput,
+): FacetScore {
   if (role.requiredSkills.length === 0) return null;
   const have = new Set(talent.skills);
   const hits = role.requiredSkills.filter((s) => have.has(s)).length;
@@ -87,7 +93,10 @@ function scoreSkills(role: RoleMatchInput, talent: TalentMatchInput): FacetScore
   return hits / role.requiredSkills.length;
 }
 
-function scoreGender(role: RoleMatchInput, talent: TalentMatchInput): FacetScore {
+function scoreGender(
+  role: RoleMatchInput,
+  talent: TalentMatchInput,
+): FacetScore {
   if (role.gender === null) return null;
   return role.gender === talent.gender ? 1 : 0;
 }
@@ -102,12 +111,18 @@ function scoreAge(role: RoleMatchInput, talent: TalentMatchInput): FacetScore {
   return aboveMin && belowMax ? 1 : 0;
 }
 
-function scoreLocation(role: RoleMatchInput, talent: TalentMatchInput): FacetScore {
+function scoreLocation(
+  role: RoleMatchInput,
+  talent: TalentMatchInput,
+): FacetScore {
   // Always specified — a project always carries a governorate.
   return role.governorate === talent.governorate ? 1 : 0;
 }
 
-function scoreDialect(role: RoleMatchInput, talent: TalentMatchInput): FacetScore {
+function scoreDialect(
+  role: RoleMatchInput,
+  talent: TalentMatchInput,
+): FacetScore {
   if (role.dialects.length === 0) return null;
   return intersects(role.dialects, talent.dialects) ? 1 : 0;
 }
@@ -158,24 +173,30 @@ export function scoreRoleForTalent(
   return Math.round((weighted / denominator) * 100);
 }
 
-export type MatchTier = 'STRONG' | 'GOOD' | 'NONE';
+export type MatchTier = "STRONG" | "GOOD" | "NONE";
 
 /** Tier for a score. `null` (no talent profile) is not a weak match — it is no match data. */
 export function matchTier(matchPct: number | null): MatchTier {
-  if (matchPct === null) return 'NONE';
-  if (matchPct >= MATCH_TIER_STRONG) return 'STRONG';
-  if (matchPct >= MATCH_TIER_GOOD) return 'GOOD';
-  return 'NONE';
+  if (matchPct === null) return "NONE";
+  if (matchPct >= MATCH_TIER_STRONG) return "STRONG";
+  if (matchPct >= MATCH_TIER_GOOD) return "GOOD";
+  return "NONE";
 }
 
 /** Years elapsed since `dob`, or null when there is no usable date. */
-export function ageFromDob(dob: Date | null | undefined, now: Date): number | null {
+export function ageFromDob(
+  dob: Date | null | undefined,
+  now: Date,
+): number | null {
   if (!dob) return null;
   const time = dob.getTime();
   if (Number.isNaN(time)) return null;
   let age = now.getUTCFullYear() - dob.getUTCFullYear();
   const monthDelta = now.getUTCMonth() - dob.getUTCMonth();
-  if (monthDelta < 0 || (monthDelta === 0 && now.getUTCDate() < dob.getUTCDate())) {
+  if (
+    monthDelta < 0 ||
+    (monthDelta === 0 && now.getUTCDate() < dob.getUTCDate())
+  ) {
     age -= 1;
   }
   return age >= 0 ? age : null;

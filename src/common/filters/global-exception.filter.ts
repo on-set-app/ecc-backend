@@ -4,13 +4,13 @@ import {
   type ExceptionFilter,
   HttpException,
   Logger,
-} from '@nestjs/common';
-import { ErrorCodes } from '@shared';
-import { Prisma } from '@prisma/client';
-import type { Request, Response } from 'express';
-import { ZodError } from 'zod';
+} from "@nestjs/common";
+import { ErrorCodes } from "@shared";
+import { Prisma } from "@prisma/client";
+import type { Request, Response } from "express";
+import { ZodError } from "zod";
 
-import { AppError } from '../errors/app-error';
+import { AppError } from "../errors/app-error";
 
 export interface ErrorEnvelope {
   type: string;
@@ -23,7 +23,7 @@ export interface ErrorEnvelope {
   timestamp: string;
 }
 
-const ERROR_BASE_URL = 'https://api.eccasting.com/errors/';
+const ERROR_BASE_URL = "https://api.eccasting.com/errors/";
 
 @Catch()
 export class GlobalExceptionFilter implements ExceptionFilter {
@@ -40,7 +40,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
   }
 
   private toEnvelope(exception: unknown, req: Request): ErrorEnvelope {
-    const requestId = req.requestId ?? 'unknown';
+    const requestId = req.requestId ?? "unknown";
     const timestamp = new Date().toISOString();
 
     if (exception instanceof AppError) {
@@ -50,7 +50,9 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         status: exception.status,
         title: exception.title,
         detail: exception.message,
-        params: Object.keys(exception.params).length ? exception.params : undefined,
+        params: Object.keys(exception.params).length
+          ? exception.params
+          : undefined,
         requestId,
         timestamp,
       };
@@ -61,7 +63,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         type: `${ERROR_BASE_URL}${ErrorCodes.VALIDATION_FAILED}`,
         code: ErrorCodes.VALIDATION_FAILED,
         status: 400,
-        title: 'Request validation failed',
+        title: "Request validation failed",
         detail: exception.issues[0]?.message,
         params: { issues: exception.issues },
         requestId,
@@ -76,7 +78,10 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     if (exception instanceof HttpException) {
       const status = exception.getStatus();
       const body = exception.getResponse();
-      const title = typeof body === 'string' ? body : (body as { message?: string }).message ?? exception.message;
+      const title =
+        typeof body === "string"
+          ? body
+          : ((body as { message?: string }).message ?? exception.message);
       return {
         type: `${ERROR_BASE_URL}HTTP_${status}`,
         code: `HTTP_${status}`,
@@ -91,7 +96,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       type: `${ERROR_BASE_URL}${ErrorCodes.INTERNAL_ERROR}`,
       code: ErrorCodes.INTERNAL_ERROR,
       status: 500,
-      title: 'Internal server error',
+      title: "Internal server error",
       requestId,
       timestamp,
     };
@@ -103,22 +108,22 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     timestamp: string,
   ): ErrorEnvelope {
     switch (exception.code) {
-      case 'P2002':
+      case "P2002":
         return {
           type: `${ERROR_BASE_URL}${ErrorCodes.CONFLICT}`,
           code: ErrorCodes.CONFLICT,
           status: 409,
-          title: 'Unique constraint violation',
+          title: "Unique constraint violation",
           params: { target: exception.meta?.target },
           requestId,
           timestamp,
         };
-      case 'P2025':
+      case "P2025":
         return {
           type: `${ERROR_BASE_URL}${ErrorCodes.NOT_FOUND}`,
           code: ErrorCodes.NOT_FOUND,
           status: 404,
-          title: 'Resource not found',
+          title: "Resource not found",
           requestId,
           timestamp,
         };
@@ -127,7 +132,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
           type: `${ERROR_BASE_URL}${ErrorCodes.INTERNAL_ERROR}`,
           code: ErrorCodes.INTERNAL_ERROR,
           status: 500,
-          title: 'Database error',
+          title: "Database error",
           params: { prismaCode: exception.code },
           requestId,
           timestamp,
@@ -144,7 +149,9 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       return;
     }
     if (envelope.status >= 400) {
-      this.logger.debug(`[${envelope.requestId}] ${envelope.code}: ${envelope.title}`);
+      this.logger.debug(
+        `[${envelope.requestId}] ${envelope.code}: ${envelope.title}`,
+      );
     }
   }
 }

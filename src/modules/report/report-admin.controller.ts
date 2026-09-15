@@ -1,4 +1,12 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  Post,
+  Query,
+} from "@nestjs/common";
 
 import {
   ReportListQuery as ReportListQuerySchema,
@@ -7,16 +15,22 @@ import {
   type ReportListResult,
   type ReportView,
   type ResolveReportInput,
-} from '@shared';
+} from "@shared";
 
-import { AuditCtx } from '../../common/decorators/audit-context.decorator';
-import { CurrentUser, type AuthUser } from '../../common/decorators/current-user.decorator';
-import { RoleScope } from '../../common/decorators/role-scope.decorator';
-import { Roles } from '../../common/decorators/roles.decorator';
-import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
-import { AuditService, type AuditRequestContext } from '../../infra/audit/audit.service';
+import { AuditCtx } from "../../common/decorators/audit-context.decorator";
+import {
+  CurrentUser,
+  type AuthUser,
+} from "../../common/decorators/current-user.decorator";
+import { RoleScope } from "../../common/decorators/role-scope.decorator";
+import { Roles } from "../../common/decorators/roles.decorator";
+import { ZodValidationPipe } from "../../common/pipes/zod-validation.pipe";
+import {
+  AuditService,
+  type AuditRequestContext,
+} from "../../infra/audit/audit.service";
 
-import { ReportService } from './report.service';
+import { ReportService } from "./report.service";
 
 // =============================================================================
 // ReportAdminController — moderation queue surface.
@@ -31,9 +45,9 @@ import { ReportService } from './report.service';
 // AuditLog write happens here (not in the service) so we can capture
 // the admin's user id, the action, and the report id together.
 // =============================================================================
-@RoleScope('ADMIN')
-@Controller({ path: 'admin/reports', version: '1' })
-@Roles('ADMIN')
+@RoleScope("ADMIN")
+@Controller({ path: "admin/reports", version: "1" })
+@Roles("ADMIN")
 export class ReportAdminController {
   constructor(
     private readonly reports: ReportService,
@@ -47,31 +61,39 @@ export class ReportAdminController {
     return this.reports.listForAdmin(query);
   }
 
-  @Post(':id/review')
+  @Post(":id/review")
   @HttpCode(200)
   async review(
-    @Param('id') id: string,
+    @Param("id") id: string,
     @CurrentUser() admin: AuthUser,
     @AuditCtx() ctx: AuditRequestContext,
   ): Promise<ReportView> {
     const updated = await this.reports.markReviewing(id);
-    await this.audit.log(admin.userId, 'report.reviewing', 'report', id, undefined, ctx);
+    await this.audit.log(
+      admin.userId,
+      "report.reviewing",
+      "report",
+      id,
+      undefined,
+      ctx,
+    );
     return updated;
   }
 
-  @Post(':id/resolve')
+  @Post(":id/resolve")
   @HttpCode(200)
   async resolve(
-    @Param('id') id: string,
+    @Param("id") id: string,
     @CurrentUser() admin: AuthUser,
-    @Body(new ZodValidationPipe(ResolveReportInputSchema)) body: ResolveReportInput,
+    @Body(new ZodValidationPipe(ResolveReportInputSchema))
+    body: ResolveReportInput,
     @AuditCtx() ctx: AuditRequestContext,
   ): Promise<ReportView> {
     const updated = await this.reports.resolve(id, admin.userId, body);
     await this.audit.log(
       admin.userId,
       `report.${body.action.toLowerCase()}`,
-      'report',
+      "report",
       id,
       { action: body.action, resolutionNote: body.resolutionNote ?? null },
       ctx,

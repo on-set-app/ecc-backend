@@ -1,14 +1,14 @@
-import type { TalentProfile } from '@prisma/client';
+import type { TalentProfile } from "@prisma/client";
 
-import { NotFoundError } from '../../common/errors/app-error';
+import { NotFoundError } from "../../common/errors/app-error";
 import {
   TalentExternalCreditLimitError,
   TalentProfileExistsError,
-} from '../../common/errors/domain-errors';
-import type { ProducerRepository } from '../producer/producer.repository';
+} from "../../common/errors/domain-errors";
+import type { ProducerRepository } from "../producer/producer.repository";
 
-import { TalentService } from './talent.service';
-import type { TalentRepository } from './talent.repository';
+import { TalentService } from "./talent.service";
+import type { TalentRepository } from "./talent.repository";
 
 type RepoMock = {
   findByUserId: jest.Mock;
@@ -26,11 +26,13 @@ type RepoMock = {
 // a stub that will throw if accidentally invoked.
 function makeProducerStub(verifiedAndSearchable = false) {
   return {
-    findByUserId: jest.fn().mockResolvedValue(
-      verifiedAndSearchable
-        ? { id: 'p1', userId: 'u1', verified: true, canSearchTalent: true }
-        : null,
-    ),
+    findByUserId: jest
+      .fn()
+      .mockResolvedValue(
+        verifiedAndSearchable
+          ? { id: "p1", userId: "u1", verified: true, canSearchTalent: true }
+          : null,
+      ),
     findById: jest.fn(),
     create: jest.fn(),
     update: jest.fn(),
@@ -51,17 +53,17 @@ function makeRepo(): RepoMock {
 }
 
 function baseProfile(overrides: Partial<TalentProfile> = {}): TalentProfile {
-  const now = new Date('2026-04-18T00:00:00Z');
+  const now = new Date("2026-04-18T00:00:00Z");
   return {
-    id: 't1',
-    userId: 'u1',
-    displayName: 'Layla',
+    id: "t1",
+    userId: "u1",
+    displayName: "Layla",
     bio: null,
-    categories: ['ACTOR'],
-    gender: 'FEMALE',
-    dob: new Date('2000-04-18'),
-    city: 'Cairo',
-    governorate: 'Cairo',
+    categories: ["ACTOR"],
+    gender: "FEMALE",
+    dob: new Date("2000-04-18"),
+    city: "Cairo",
+    governorate: "Cairo",
     heightCm: null,
     languages: [],
     dialects: [],
@@ -70,9 +72,9 @@ function baseProfile(overrides: Partial<TalentProfile> = {}): TalentProfile {
     openToTravel: false,
     completeness: 0,
     lastActiveAt: now,
-    visibility: 'PUBLIC',
+    visibility: "PUBLIC",
     hideAge: false,
-    locationPrecision: 'CITY',
+    locationPrecision: "CITY",
     blockedProducers: [],
     socialLinks: [],
     isMinor: false,
@@ -120,28 +122,30 @@ function baseProfile(overrides: Partial<TalentProfile> = {}): TalentProfile {
 // ON-SET Phase 9: TalentService emits ProfileUpdated when skills change so
 // the application module can re-score the talent's live applications.
 function makeEventsStub() {
-  return { emit: jest.fn() } as unknown as import('@nestjs/event-emitter').EventEmitter2;
+  return {
+    emit: jest.fn(),
+  } as unknown as import("@nestjs/event-emitter").EventEmitter2;
 }
 
-describe('TalentService', () => {
-  it('creates a profile and marks minors', async () => {
+describe("TalentService", () => {
+  it("creates a profile and marks minors", async () => {
     const repo = makeRepo();
     repo.findByUserId.mockResolvedValue(null);
-    repo.create.mockImplementation(async (data) => ({ id: 't1', ...data }));
+    repo.create.mockImplementation(async (data) => ({ id: "t1", ...data }));
 
     const svc = new TalentService(
-    repo as unknown as TalentRepository,
-    makeProducerStub() as unknown as ProducerRepository,
-    makeEventsStub(),
-  );
-    const created = await svc.createForUser('u1', {
-      displayName: 'Omar',
-      dob: '2012-01-01T00:00:00Z',
-      gender: 'MALE',
-      city: 'Giza',
-      governorate: 'Giza',
-      categories: ['ACTOR'],
-      languages: ['ar'],
+      repo as unknown as TalentRepository,
+      makeProducerStub() as unknown as ProducerRepository,
+      makeEventsStub(),
+    );
+    const created = await svc.createForUser("u1", {
+      displayName: "Omar",
+      dob: "2012-01-01T00:00:00Z",
+      gender: "MALE",
+      city: "Giza",
+      governorate: "Giza",
+      categories: ["ACTOR"],
+      languages: ["ar"],
       dialects: [],
       skills: [],
       openToTravel: false,
@@ -151,10 +155,10 @@ describe('TalentService', () => {
     expect((created as unknown as { isMinor: boolean }).isMinor).toBe(true);
   });
 
-  it('mirrors skillsDetailed into the legacy skills column and defaults city (Phase 3 funnel)', async () => {
+  it("mirrors skillsDetailed into the legacy skills column and defaults city (Phase 3 funnel)", async () => {
     const repo = makeRepo();
     repo.findByUserId.mockResolvedValue(null);
-    repo.create.mockImplementation(async (data) => ({ id: 't1', ...data }));
+    repo.create.mockImplementation(async (data) => ({ id: "t1", ...data }));
 
     const svc = new TalentService(
       repo as unknown as TalentRepository,
@@ -163,107 +167,119 @@ describe('TalentService', () => {
     );
     // Canonical taxonomy values: 'جيتار' takes a PRO level; 'طبخ' is
     // unleveled (Practical group).
-    await svc.createForUser('u1', {
-      displayName: 'Sara',
-      dob: '1994-03-18T00:00:00Z',
-      gender: 'FEMALE',
-      governorate: 'Cairo',
-      categories: ['ACTOR'],
-      languages: ['ar'],
+    await svc.createForUser("u1", {
+      displayName: "Sara",
+      dob: "1994-03-18T00:00:00Z",
+      gender: "FEMALE",
+      governorate: "Cairo",
+      categories: ["ACTOR"],
+      languages: ["ar"],
       dialects: [],
       skills: [],
-      skillsDetailed: [{ skill: 'جيتار', level: 'احترافي' }, { skill: 'طبخ' }],
-      stageName: 'Sara Star',
+      skillsDetailed: [{ skill: "جيتار", level: "احترافي" }, { skill: "طبخ" }],
+      stageName: "Sara Star",
       weightKg: 60,
       openToTravel: false,
     });
 
     const data = repo.create.mock.calls[0][0];
-    expect(data.skills).toEqual(['جيتار', 'طبخ']);
+    expect(data.skills).toEqual(["جيتار", "طبخ"]);
     expect(data.skillsDetailed).toEqual([
-      { skill: 'جيتار', level: 'احترافي' },
-      { skill: 'طبخ' },
+      { skill: "جيتار", level: "احترافي" },
+      { skill: "طبخ" },
     ]);
-    expect(data.city).toBe('');
-    expect(data.stageName).toBe('Sara Star');
+    expect(data.city).toBe("");
+    expect(data.stageName).toBe("Sara Star");
     expect(data.weightKg).toBe(60);
   });
 
-  it('mirrors skillsDetailed on update too', async () => {
+  it("mirrors skillsDetailed on update too", async () => {
     const repo = makeRepo();
     repo.findByUserId.mockResolvedValue(
       baseProfile({ mediaAssets: [] } as unknown as TalentProfile),
     );
-    repo.update.mockImplementation(async (id, data) => ({ ...baseProfile(), ...data, id }));
+    repo.update.mockImplementation(async (id, data) => ({
+      ...baseProfile(),
+      ...data,
+      id,
+    }));
 
     const svc = new TalentService(
       repo as unknown as TalentRepository,
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
     );
-    await svc.updateOwn('u1', {
-      skillsDetailed: [{ skill: 'بيانو', level: 'هوبي' }],
+    await svc.updateOwn("u1", {
+      skillsDetailed: [{ skill: "بيانو", level: "هوبي" }],
     });
 
     const data = repo.update.mock.calls[0][1];
-    expect(data.skills).toEqual(['بيانو']);
-    expect(data.skillsDetailed).toEqual([{ skill: 'بيانو', level: 'هوبي' }]);
+    expect(data.skills).toEqual(["بيانو"]);
+    expect(data.skillsDetailed).toEqual([{ skill: "بيانو", level: "هوبي" }]);
   });
 
   // ON-SET Phase 9 — the link that keeps the applicant ranking honest. The
   // application module listens for this; without the emit, a talent who adds
   // a skill keeps ranking on every sent application as though they had not.
-  it('emits ProfileUpdated with the post-write skills when they change', async () => {
+  it("emits ProfileUpdated with the post-write skills when they change", async () => {
     const repo = makeRepo();
     repo.findByUserId.mockResolvedValue(baseProfile());
-    repo.update.mockImplementation(async (id, data) => ({ ...baseProfile(), ...data, id }));
+    repo.update.mockImplementation(async (id, data) => ({
+      ...baseProfile(),
+      ...data,
+      id,
+    }));
     const events = { emit: jest.fn() };
 
     const svc = new TalentService(
       repo as unknown as TalentRepository,
       makeProducerStub() as unknown as ProducerRepository,
-      events as unknown as import('@nestjs/event-emitter').EventEmitter2,
+      events as unknown as import("@nestjs/event-emitter").EventEmitter2,
     );
-    await svc.updateOwn('u1', { skills: ['بيانو'] });
+    await svc.updateOwn("u1", { skills: ["بيانو"] });
 
     expect(events.emit).toHaveBeenCalledWith(
-      'profile.updated',
-      expect.objectContaining({ userId: 'u1', skills: ['بيانو'] }),
+      "profile.updated",
+      expect.objectContaining({ userId: "u1", skills: ["بيانو"] }),
     );
   });
 
-  it('does NOT emit when the patch left skills alone', async () => {
+  it("does NOT emit when the patch left skills alone", async () => {
     const repo = makeRepo();
     repo.findByUserId.mockResolvedValue(baseProfile());
-    repo.update.mockImplementation(async (id, data) => ({ ...baseProfile(), ...data, id }));
+    repo.update.mockImplementation(async (id, data) => ({
+      ...baseProfile(),
+      ...data,
+      id,
+    }));
     const events = { emit: jest.fn() };
 
     const svc = new TalentService(
       repo as unknown as TalentRepository,
       makeProducerStub() as unknown as ProducerRepository,
-      events as unknown as import('@nestjs/event-emitter').EventEmitter2,
+      events as unknown as import("@nestjs/event-emitter").EventEmitter2,
     );
-    await svc.updateOwn('u1', { bio: 'مجرد تحديث نبذة' });
+    await svc.updateOwn("u1", { bio: "مجرد تحديث نبذة" });
 
     expect(events.emit).not.toHaveBeenCalled();
   });
 
-  it('rejects duplicate profile creation', async () => {
+  it("rejects duplicate profile creation", async () => {
     const repo = makeRepo();
     repo.findByUserId.mockResolvedValue(baseProfile());
     const svc = new TalentService(
-    repo as unknown as TalentRepository,
-    makeProducerStub() as unknown as ProducerRepository,
-    makeEventsStub(),
-  );
+      repo as unknown as TalentRepository,
+      makeProducerStub() as unknown as ProducerRepository,
+      makeEventsStub(),
+    );
     await expect(
-      svc.createForUser('u1', {
-        displayName: 'x',
-        dob: '2000-01-01T00:00:00Z',
-        gender: 'MALE',
-        city: 'Cairo',
-        governorate: 'Cairo',
-        categories: ['ACTOR'],
+      svc.createForUser("u1", {
+        displayName: "x",
+        dob: "2000-01-01T00:00:00Z",
+        gender: "MALE",
+        city: "Cairo",
+        governorate: "Cairo",
+        categories: ["ACTOR"],
         languages: [],
         dialects: [],
         skills: [],
@@ -272,116 +288,132 @@ describe('TalentService', () => {
     ).rejects.toBeInstanceOf(TalentProfileExistsError);
   });
 
-  it('updates own profile and recomputes completeness', async () => {
+  it("updates own profile and recomputes completeness", async () => {
     const repo = makeRepo();
-    repo.findByUserId.mockResolvedValue(baseProfile({ mediaAssets: [] } as unknown as TalentProfile));
-    repo.update.mockImplementation(async (id, data) => ({ ...baseProfile(), ...data, id }));
+    repo.findByUserId.mockResolvedValue(
+      baseProfile({ mediaAssets: [] } as unknown as TalentProfile),
+    );
+    repo.update.mockImplementation(async (id, data) => ({
+      ...baseProfile(),
+      ...data,
+      id,
+    }));
 
     const svc = new TalentService(
-    repo as unknown as TalentRepository,
-    makeProducerStub() as unknown as ProducerRepository,
-    makeEventsStub(),
-  );
-    const updated = await svc.updateOwn('u1', {
-      displayName: 'New Name',
-      bio: 'A longer bio that exceeds the twenty character threshold.',
-      categories: ['ACTOR'],
-      skills: ['a', 'b', 'c'],
-      languages: ['ar'],
+      repo as unknown as TalentRepository,
+      makeProducerStub() as unknown as ProducerRepository,
+      makeEventsStub(),
+    );
+    const updated = await svc.updateOwn("u1", {
+      displayName: "New Name",
+      bio: "A longer bio that exceeds the twenty character threshold.",
+      categories: ["ACTOR"],
+      skills: ["a", "b", "c"],
+      languages: ["ar"],
     });
 
-    expect((updated as unknown as { completeness: number }).completeness).toBeGreaterThan(0);
+    expect(
+      (updated as unknown as { completeness: number }).completeness,
+    ).toBeGreaterThan(0);
   });
 
-  it('throws NotFound when updating a non-existent profile', async () => {
+  it("throws NotFound when updating a non-existent profile", async () => {
     const repo = makeRepo();
     repo.findByUserId.mockResolvedValue(null);
     const svc = new TalentService(
-    repo as unknown as TalentRepository,
-    makeProducerStub() as unknown as ProducerRepository,
-    makeEventsStub(),
-  );
-    await expect(svc.updateOwn('u1', { bio: 'x' })).rejects.toBeInstanceOf(NotFoundError);
+      repo as unknown as TalentRepository,
+      makeProducerStub() as unknown as ProducerRepository,
+      makeEventsStub(),
+    );
+    await expect(svc.updateOwn("u1", { bio: "x" })).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
   });
 
-  it('public view hides age for minors', async () => {
+  it("public view hides age for minors", async () => {
     const repo = makeRepo();
     // Guardian consent on file — the profile is publicly readable and the
     // age is still suppressed. (An UNCONSENTED minor is not readable at
     // all; that is asserted separately below.)
     repo.findById.mockResolvedValue(
-      baseProfile({ isMinor: true, guardianConsentStatus: 'APPROVED' }),
+      baseProfile({ isMinor: true, guardianConsentStatus: "APPROVED" }),
     );
     const svc = new TalentService(
-    repo as unknown as TalentRepository,
-    makeProducerStub() as unknown as ProducerRepository,
-    makeEventsStub(),
-  );
-    const view = await svc.getPublicView('t1');
+      repo as unknown as TalentRepository,
+      makeProducerStub() as unknown as ProducerRepository,
+      makeEventsStub(),
+    );
+    const view = await svc.getPublicView("t1");
     expect(view.age).toBeNull();
     expect(view.ageBucket).toBeNull();
   });
 
-  it('public view hides city when locationPrecision=GOVERNORATE', async () => {
+  it("public view hides city when locationPrecision=GOVERNORATE", async () => {
     const repo = makeRepo();
-    repo.findById.mockResolvedValue(baseProfile({ locationPrecision: 'GOVERNORATE' }));
+    repo.findById.mockResolvedValue(
+      baseProfile({ locationPrecision: "GOVERNORATE" }),
+    );
     const svc = new TalentService(
-    repo as unknown as TalentRepository,
-    makeProducerStub() as unknown as ProducerRepository,
-    makeEventsStub(),
-  );
-    const view = await svc.getPublicView('t1');
+      repo as unknown as TalentRepository,
+      makeProducerStub() as unknown as ProducerRepository,
+      makeEventsStub(),
+    );
+    const view = await svc.getPublicView("t1");
     expect(view.city).toBeNull();
   });
 
-  it('hides (404s) the public view when profile is HIDDEN and viewer is not owner', async () => {
+  it("hides (404s) the public view when profile is HIDDEN and viewer is not owner", async () => {
     const repo = makeRepo();
-    repo.findById.mockResolvedValue(baseProfile({ visibility: 'HIDDEN' }));
+    repo.findById.mockResolvedValue(baseProfile({ visibility: "HIDDEN" }));
     const svc = new TalentService(
-    repo as unknown as TalentRepository,
-    makeProducerStub() as unknown as ProducerRepository,
-    makeEventsStub(),
-  );
-    await expect(svc.getPublicView('t1', 'otherUser')).rejects.toBeInstanceOf(NotFoundError);
+      repo as unknown as TalentRepository,
+      makeProducerStub() as unknown as ProducerRepository,
+      makeEventsStub(),
+    );
+    await expect(svc.getPublicView("t1", "otherUser")).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
   });
 
-  it('hides the public view from non-owners for every non-PUBLIC state', async () => {
+  it("hides the public view from non-owners for every non-PUBLIC state", async () => {
     // Parity with producer search (talent.repository search()): soft-deleted,
     // APPLICATIONS_ONLY and unconsented-minor profiles are all unreadable to
     // a non-owner. The share slug turns the id into a URL people paste into
     // chats, so these two paths have to agree.
     const cases = [
-      { deletedAt: new Date('2026-01-01T00:00:00Z') },
-      { visibility: 'APPLICATIONS_ONLY' as const },
+      { deletedAt: new Date("2026-01-01T00:00:00Z") },
+      { visibility: "APPLICATIONS_ONLY" as const },
       { isMinor: true, guardianConsentStatus: null },
-      { isMinor: true, guardianConsentStatus: 'PENDING' as const },
+      { isMinor: true, guardianConsentStatus: "PENDING" as const },
     ];
     for (const overrides of cases) {
       const repo = makeRepo();
       repo.findById.mockResolvedValue(baseProfile(overrides));
       repo.findBySlug.mockResolvedValue(baseProfile(overrides));
       const svc = new TalentService(
-      repo as unknown as TalentRepository,
-      makeProducerStub() as unknown as ProducerRepository,
-      makeEventsStub(),
-    );
-      await expect(svc.getPublicView('t1', 'otherUser')).rejects.toBeInstanceOf(NotFoundError);
+        repo as unknown as TalentRepository,
+        makeProducerStub() as unknown as ProducerRepository,
+        makeEventsStub(),
+      );
+      await expect(svc.getPublicView("t1", "otherUser")).rejects.toBeInstanceOf(
+        NotFoundError,
+      );
       await expect(
-        svc.getPublicViewBySlug('some-slug', 'otherUser'),
+        svc.getPublicViewBySlug("some-slug", "otherUser"),
       ).rejects.toBeInstanceOf(NotFoundError);
     }
   });
 
-  it('redacts sensitive comp-card attributes from non-owners', async () => {
+  it("redacts sensitive comp-card attributes from non-owners", async () => {
     const sensitive = {
-      bloodType: 'O_POS' as const,
-      allergies: 'peanuts',
-      scars: 'left forearm',
+      bloodType: "O_POS" as const,
+      allergies: "peanuts",
+      scars: "left forearm",
       hasTattoo: true,
-      tattooLocation: 'inner wrist',
-      maritalStatus: 'SINGLE' as const,
-      educationLevel: 'BACHELORS' as const,
-      fears: ['مرتفعات'],
+      tattooLocation: "inner wrist",
+      maritalStatus: "SINGLE" as const,
+      educationLevel: "BACHELORS" as const,
+      fears: ["مرتفعات"],
     };
     const repo = makeRepo();
     repo.findById.mockResolvedValue(baseProfile(sensitive));
@@ -391,7 +423,7 @@ describe('TalentService', () => {
       makeEventsStub(),
     );
 
-    const stranger = await svc.getPublicView('t1', 'otherUser');
+    const stranger = await svc.getPublicView("t1", "otherUser");
     expect(stranger.bloodType).toBeNull();
     expect(stranger.allergies).toBeNull();
     expect(stranger.scars).toBeNull();
@@ -402,93 +434,113 @@ describe('TalentService', () => {
     // Casting-relevant attributes stay public.
     expect(stranger.hasTattoo).toBe(true);
 
-    const owner = await svc.getPublicView('t1', 'u1');
-    expect(owner.bloodType).toBe('O_POS');
-    expect(owner.allergies).toBe('peanuts');
-    expect(owner.fears).toEqual(['مرتفعات']);
-    expect(owner.tattooLocation).toBe('inner wrist');
+    const owner = await svc.getPublicView("t1", "u1");
+    expect(owner.bloodType).toBe("O_POS");
+    expect(owner.allergies).toBe("peanuts");
+    expect(owner.fears).toEqual(["مرتفعات"]);
+    expect(owner.tattooLocation).toBe("inner wrist");
   });
 
-  it('allows owner to view a HIDDEN profile', async () => {
+  it("allows owner to view a HIDDEN profile", async () => {
     const repo = makeRepo();
-    repo.findById.mockResolvedValue(baseProfile({ visibility: 'HIDDEN' }));
+    repo.findById.mockResolvedValue(baseProfile({ visibility: "HIDDEN" }));
     const svc = new TalentService(
-    repo as unknown as TalentRepository,
-    makeProducerStub() as unknown as ProducerRepository,
-    makeEventsStub(),
-  );
-    const view = await svc.getPublicView('t1', 'u1');
-    expect(view.id).toBe('t1');
+      repo as unknown as TalentRepository,
+      makeProducerStub() as unknown as ProducerRepository,
+      makeEventsStub(),
+    );
+    const view = await svc.getPublicView("t1", "u1");
+    expect(view.id).toBe("t1");
   });
 
-  it('blocks a producer by appending to blockedProducers', async () => {
+  it("blocks a producer by appending to blockedProducers", async () => {
     const repo = makeRepo();
-    repo.findByUserId.mockResolvedValue(baseProfile({ blockedProducers: ['p1'] }));
-    repo.update.mockImplementation(async (id, data) => ({ ...baseProfile(), ...data, id }));
+    repo.findByUserId.mockResolvedValue(
+      baseProfile({ blockedProducers: ["p1"] }),
+    );
+    repo.update.mockImplementation(async (id, data) => ({
+      ...baseProfile(),
+      ...data,
+      id,
+    }));
 
     const svc = new TalentService(
-    repo as unknown as TalentRepository,
-    makeProducerStub() as unknown as ProducerRepository,
-    makeEventsStub(),
-  );
-    await svc.blockProducer('u1', 'p2');
+      repo as unknown as TalentRepository,
+      makeProducerStub() as unknown as ProducerRepository,
+      makeEventsStub(),
+    );
+    await svc.blockProducer("u1", "p2");
 
-    expect(repo.update).toHaveBeenCalledWith('t1', {
-      blockedProducers: { set: ['p1', 'p2'] },
+    expect(repo.update).toHaveBeenCalledWith("t1", {
+      blockedProducers: { set: ["p1", "p2"] },
     });
   });
 
-  it('block is idempotent when producer already blocked', async () => {
+  it("block is idempotent when producer already blocked", async () => {
     const repo = makeRepo();
-    repo.findByUserId.mockResolvedValue(baseProfile({ blockedProducers: ['p1'] }));
+    repo.findByUserId.mockResolvedValue(
+      baseProfile({ blockedProducers: ["p1"] }),
+    );
     const svc = new TalentService(
-    repo as unknown as TalentRepository,
-    makeProducerStub() as unknown as ProducerRepository,
-    makeEventsStub(),
-  );
-    await svc.blockProducer('u1', 'p1');
+      repo as unknown as TalentRepository,
+      makeProducerStub() as unknown as ProducerRepository,
+      makeEventsStub(),
+    );
+    await svc.blockProducer("u1", "p1");
     expect(repo.update).not.toHaveBeenCalled();
   });
 
-  it('unblocks a producer by removing from blockedProducers', async () => {
+  it("unblocks a producer by removing from blockedProducers", async () => {
     const repo = makeRepo();
-    repo.findByUserId.mockResolvedValue(baseProfile({ blockedProducers: ['p1', 'p2'] }));
-    repo.update.mockImplementation(async (id, data) => ({ ...baseProfile(), ...data, id }));
+    repo.findByUserId.mockResolvedValue(
+      baseProfile({ blockedProducers: ["p1", "p2"] }),
+    );
+    repo.update.mockImplementation(async (id, data) => ({
+      ...baseProfile(),
+      ...data,
+      id,
+    }));
 
     const svc = new TalentService(
-    repo as unknown as TalentRepository,
-    makeProducerStub() as unknown as ProducerRepository,
-    makeEventsStub(),
-  );
-    await svc.unblockProducer('u1', 'p1');
+      repo as unknown as TalentRepository,
+      makeProducerStub() as unknown as ProducerRepository,
+      makeEventsStub(),
+    );
+    await svc.unblockProducer("u1", "p1");
 
-    expect(repo.update).toHaveBeenCalledWith('t1', {
-      blockedProducers: { set: ['p2'] },
+    expect(repo.update).toHaveBeenCalledWith("t1", {
+      blockedProducers: { set: ["p2"] },
     });
   });
 
-  it('unblock is idempotent when producer not blocked', async () => {
+  it("unblock is idempotent when producer not blocked", async () => {
     const repo = makeRepo();
-    repo.findByUserId.mockResolvedValue(baseProfile({ blockedProducers: ['p1'] }));
+    repo.findByUserId.mockResolvedValue(
+      baseProfile({ blockedProducers: ["p1"] }),
+    );
     const svc = new TalentService(
-    repo as unknown as TalentRepository,
-    makeProducerStub() as unknown as ProducerRepository,
-    makeEventsStub(),
-  );
-    await svc.unblockProducer('u1', 'p2');
+      repo as unknown as TalentRepository,
+      makeProducerStub() as unknown as ProducerRepository,
+      makeEventsStub(),
+    );
+    await svc.unblockProducer("u1", "p2");
     expect(repo.update).not.toHaveBeenCalled();
   });
 
-  it('block/unblock throw NotFound when profile missing', async () => {
+  it("block/unblock throw NotFound when profile missing", async () => {
     const repo = makeRepo();
     repo.findByUserId.mockResolvedValue(null);
     const svc = new TalentService(
-    repo as unknown as TalentRepository,
-    makeProducerStub() as unknown as ProducerRepository,
-    makeEventsStub(),
-  );
-    await expect(svc.blockProducer('u1', 'p1')).rejects.toBeInstanceOf(NotFoundError);
-    await expect(svc.unblockProducer('u1', 'p1')).rejects.toBeInstanceOf(NotFoundError);
+      repo as unknown as TalentRepository,
+      makeProducerStub() as unknown as ProducerRepository,
+      makeEventsStub(),
+    );
+    await expect(svc.blockProducer("u1", "p1")).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    await expect(svc.unblockProducer("u1", "p1")).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
   });
 });
 
@@ -496,7 +548,7 @@ describe('TalentService', () => {
 // ON-SET Phase 4 — slug generation, travelReadiness→openToTravel derivation,
 // comp-card passthrough, by-slug reads, external credits.
 // =============================================================================
-describe('TalentService — Phase 4 comp-card', () => {
+describe("TalentService — Phase 4 comp-card", () => {
   function makeSvc(repo: RepoMock) {
     return new TalentService(
       repo as unknown as TalentRepository,
@@ -507,12 +559,12 @@ describe('TalentService — Phase 4 comp-card', () => {
 
   function createInput(overrides: Record<string, unknown> = {}) {
     return {
-      displayName: 'Layla Hassan',
-      dob: '1994-03-18T00:00:00Z',
-      gender: 'FEMALE',
-      governorate: 'Cairo',
-      categories: ['ACTOR'],
-      languages: ['ar'],
+      displayName: "Layla Hassan",
+      dob: "1994-03-18T00:00:00Z",
+      gender: "FEMALE",
+      governorate: "Cairo",
+      categories: ["ACTOR"],
+      languages: ["ar"],
       dialects: [],
       skills: [],
       openToTravel: false,
@@ -520,96 +572,104 @@ describe('TalentService — Phase 4 comp-card', () => {
     } as never;
   }
 
-  it('passes the slug base derived from displayName to the repository create', async () => {
+  it("passes the slug base derived from displayName to the repository create", async () => {
     const repo = makeRepo();
     repo.findByUserId.mockResolvedValue(null);
-    repo.create.mockImplementation(async (data) => ({ id: 't1', ...data }));
+    repo.create.mockImplementation(async (data) => ({ id: "t1", ...data }));
     const svc = makeSvc(repo);
 
-    await svc.createForUser('u1', createInput());
+    await svc.createForUser("u1", createInput());
 
-    expect(repo.create.mock.calls[0][1]).toBe('layla-hassan');
+    expect(repo.create.mock.calls[0][1]).toBe("layla-hassan");
   });
 
-  it('derives an Arabic slug base and the talent fallback for degenerate names', async () => {
+  it("derives an Arabic slug base and the talent fallback for degenerate names", async () => {
     const repo = makeRepo();
     repo.findByUserId.mockResolvedValue(null);
-    repo.create.mockImplementation(async (data) => ({ id: 't1', ...data }));
+    repo.create.mockImplementation(async (data) => ({ id: "t1", ...data }));
     const svc = makeSvc(repo);
 
-    await svc.createForUser('u1', createInput({ displayName: 'ليلى حسن' }));
-    expect(repo.create.mock.calls[0][1]).toBe('ليلى-حسن');
+    await svc.createForUser("u1", createInput({ displayName: "ليلى حسن" }));
+    expect(repo.create.mock.calls[0][1]).toBe("ليلى-حسن");
 
-    await svc.createForUser('u2', createInput({ displayName: '@#' }));
-    expect(repo.create.mock.calls[1][1]).toBe('talent');
+    await svc.createForUser("u2", createInput({ displayName: "@#" }));
+    expect(repo.create.mock.calls[1][1]).toBe("talent");
   });
 
-  it('derives openToTravel from travelReadiness on create', async () => {
+  it("derives openToTravel from travelReadiness on create", async () => {
     const repo = makeRepo();
     repo.findByUserId.mockResolvedValue(null);
-    repo.create.mockImplementation(async (data) => ({ id: 't1', ...data }));
+    repo.create.mockImplementation(async (data) => ({ id: "t1", ...data }));
     const svc = makeSvc(repo);
 
     await svc.createForUser(
-      'u1',
-      createInput({ travelReadiness: 'ALL_EGYPT', openToTravel: false }),
+      "u1",
+      createInput({ travelReadiness: "ALL_EGYPT", openToTravel: false }),
     );
     expect(repo.create.mock.calls[0][0]).toMatchObject({
-      travelReadiness: 'ALL_EGYPT',
+      travelReadiness: "ALL_EGYPT",
       openToTravel: true,
     });
 
     await svc.createForUser(
-      'u2',
-      createInput({ travelReadiness: 'OWN_GOVERNORATE', openToTravel: true }),
+      "u2",
+      createInput({ travelReadiness: "OWN_GOVERNORATE", openToTravel: true }),
     );
     expect(repo.create.mock.calls[1][0]).toMatchObject({
-      travelReadiness: 'OWN_GOVERNORATE',
+      travelReadiness: "OWN_GOVERNORATE",
       openToTravel: false,
     });
   });
 
-  it('derives openToTravel from travelReadiness on update (derived wins over the legacy boolean)', async () => {
+  it("derives openToTravel from travelReadiness on update (derived wins over the legacy boolean)", async () => {
     const repo = makeRepo();
     repo.findByUserId.mockResolvedValue(
       baseProfile({ mediaAssets: [] } as unknown as TalentProfile),
     );
-    repo.update.mockImplementation(async (id, data) => ({ ...baseProfile(), ...data, id }));
+    repo.update.mockImplementation(async (id, data) => ({
+      ...baseProfile(),
+      ...data,
+      id,
+    }));
     const svc = makeSvc(repo);
 
-    await svc.updateOwn('u1', {
-      travelReadiness: 'INTERNATIONAL',
+    await svc.updateOwn("u1", {
+      travelReadiness: "INTERNATIONAL",
       openToTravel: false,
     } as never);
 
     expect(repo.update.mock.calls[0][1]).toMatchObject({
-      travelReadiness: 'INTERNATIONAL',
+      travelReadiness: "INTERNATIONAL",
       openToTravel: true,
     });
   });
 
-  it('passes comp-card attributes through on update and scores the attributes item at ≥8 fields', async () => {
+  it("passes comp-card attributes through on update and scores the attributes item at ≥8 fields", async () => {
     const repo = makeRepo();
     repo.findByUserId.mockResolvedValue(
       baseProfile({ mediaAssets: [] } as unknown as TalentProfile),
     );
-    repo.update.mockImplementation(async (id, data) => ({ ...baseProfile(), ...data, id }));
+    repo.update.mockImplementation(async (id, data) => ({
+      ...baseProfile(),
+      ...data,
+      id,
+    }));
     const svc = makeSvc(repo);
 
-    await svc.updateOwn('u1', {
-      skinTone: 'WHEAT',
-      clothingSize: 'M',
+    await svc.updateOwn("u1", {
+      skinTone: "WHEAT",
+      clothingSize: "M",
       shoeSizeEu: 42,
-      hairColor: 'BLACK',
-      hairTexture: 'WAVY',
-      hairLength: 'SHORT',
-      eyeColor: 'BROWN',
+      hairColor: "BLACK",
+      hairTexture: "WAVY",
+      hairLength: "SHORT",
+      eyeColor: "BROWN",
       hasTattoo: false,
     } as never);
 
     const data = repo.update.mock.calls[0][1];
     expect(data).toMatchObject({
-      skinTone: 'WHEAT',
+      skinTone: "WHEAT",
       shoeSizeEu: 42,
       hasTattoo: false,
     });
@@ -618,25 +678,27 @@ describe('TalentService — Phase 4 comp-card', () => {
     expect(data.completeness).toBe(20);
   });
 
-  it('getPublicViewBySlug mirrors by-id branching (404 miss, 404 hidden, owner allowed)', async () => {
+  it("getPublicViewBySlug mirrors by-id branching (404 miss, 404 hidden, owner allowed)", async () => {
     const repo = makeRepo();
     repo.findBySlug.mockResolvedValue(null);
     const svc = makeSvc(repo);
-    await expect(svc.getPublicViewBySlug('nope')).rejects.toBeInstanceOf(NotFoundError);
+    await expect(svc.getPublicViewBySlug("nope")).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
 
-    repo.findBySlug.mockResolvedValue(baseProfile({ visibility: 'HIDDEN' }));
+    repo.findBySlug.mockResolvedValue(baseProfile({ visibility: "HIDDEN" }));
     // 404, not 403: a distinguishable "hidden" status confirms the slug
     // belongs to a real account to anyone holding a stale share link.
     await expect(
-      svc.getPublicViewBySlug('layla-abc123', 'otherUser'),
+      svc.getPublicViewBySlug("layla-abc123", "otherUser"),
     ).rejects.toBeInstanceOf(NotFoundError);
 
-    const view = await svc.getPublicViewBySlug('layla-abc123', 'u1');
-    expect(view.id).toBe('t1');
+    const view = await svc.getPublicViewBySlug("layla-abc123", "u1");
+    expect(view.id).toBe("t1");
   });
 });
 
-describe('TalentService — external credits', () => {
+describe("TalentService — external credits", () => {
   function makeSvc(repo: RepoMock) {
     return new TalentService(
       repo as unknown as TalentRepository,
@@ -645,32 +707,32 @@ describe('TalentService — external credits', () => {
     );
   }
 
-  it('creates a credit under the cap and returns the mapped view', async () => {
+  it("creates a credit under the cap and returns the mapped view", async () => {
     const repo = makeRepo();
     repo.findByUserId.mockResolvedValue(baseProfile());
     repo.createExternalCredit.mockResolvedValue({
-      id: 'ec1',
-      talentId: 't1',
-      title: 'Feature film',
-      url: 'https://vimeo.com/x',
+      id: "ec1",
+      talentId: "t1",
+      title: "Feature film",
+      url: "https://vimeo.com/x",
       year: 2024,
       client: null,
       note: null,
-      createdAt: new Date('2026-08-01T00:00:00Z'),
+      createdAt: new Date("2026-08-01T00:00:00Z"),
     });
     const svc = makeSvc(repo);
 
-    const view = await svc.addExternalCredit('u1', {
-      title: 'Feature film',
-      url: 'https://vimeo.com/x',
+    const view = await svc.addExternalCredit("u1", {
+      title: "Feature film",
+      url: "https://vimeo.com/x",
       year: 2024,
     });
 
     expect(repo.createExternalCredit).toHaveBeenCalledWith(
-      't1',
+      "t1",
       {
-        title: 'Feature film',
-        url: 'https://vimeo.com/x',
+        title: "Feature film",
+        url: "https://vimeo.com/x",
         year: 2024,
         client: null,
         note: null,
@@ -678,49 +740,51 @@ describe('TalentService — external credits', () => {
       10,
     );
     expect(view).toEqual({
-      id: 'ec1',
-      title: 'Feature film',
-      url: 'https://vimeo.com/x',
+      id: "ec1",
+      title: "Feature film",
+      url: "https://vimeo.com/x",
       year: 2024,
       client: null,
       note: null,
     });
   });
 
-  it('throws TalentExternalCreditLimitError when the cap is reached', async () => {
+  it("throws TalentExternalCreditLimitError when the cap is reached", async () => {
     const repo = makeRepo();
     repo.findByUserId.mockResolvedValue(baseProfile());
     repo.createExternalCredit.mockResolvedValue(null); // repo signals cap hit
     const svc = makeSvc(repo);
 
     await expect(
-      svc.addExternalCredit('u1', { title: 'One too many' }),
+      svc.addExternalCredit("u1", { title: "One too many" }),
     ).rejects.toBeInstanceOf(TalentExternalCreditLimitError);
   });
 
-  it('deletes an owned credit and 404s on not-found-or-not-owned', async () => {
+  it("deletes an owned credit and 404s on not-found-or-not-owned", async () => {
     const repo = makeRepo();
     repo.findByUserId.mockResolvedValue(baseProfile());
     repo.deleteExternalCredit.mockResolvedValueOnce(1);
     const svc = makeSvc(repo);
 
-    await expect(svc.deleteExternalCredit('u1', 'ec1')).resolves.toBeUndefined();
-    expect(repo.deleteExternalCredit).toHaveBeenCalledWith('t1', 'ec1');
+    await expect(
+      svc.deleteExternalCredit("u1", "ec1"),
+    ).resolves.toBeUndefined();
+    expect(repo.deleteExternalCredit).toHaveBeenCalledWith("t1", "ec1");
 
     repo.deleteExternalCredit.mockResolvedValueOnce(0);
-    await expect(svc.deleteExternalCredit('u1', 'ec-foreign')).rejects.toBeInstanceOf(
-      NotFoundError,
-    );
+    await expect(
+      svc.deleteExternalCredit("u1", "ec-foreign"),
+    ).rejects.toBeInstanceOf(NotFoundError);
   });
 
-  it('404s when the caller has no talent profile', async () => {
+  it("404s when the caller has no talent profile", async () => {
     const repo = makeRepo();
     repo.findByUserId.mockResolvedValue(null);
     const svc = makeSvc(repo);
     await expect(
-      svc.addExternalCredit('u1', { title: 'No profile' }),
+      svc.addExternalCredit("u1", { title: "No profile" }),
     ).rejects.toBeInstanceOf(NotFoundError);
-    await expect(svc.deleteExternalCredit('u1', 'ec1')).rejects.toBeInstanceOf(
+    await expect(svc.deleteExternalCredit("u1", "ec1")).rejects.toBeInstanceOf(
       NotFoundError,
     );
   });
@@ -729,7 +793,7 @@ describe('TalentService — external credits', () => {
 // =============================================================================
 // Sprint 3 — TalentService.search + canSearchTalent gate
 // =============================================================================
-describe('TalentService.search', () => {
+describe("TalentService.search", () => {
   // We need access to the actual error classes here; import dynamically so
   // we don't reorder the file's import block.
   // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -737,9 +801,10 @@ describe('TalentService.search', () => {
     ProducerNotApprovedForSearchError,
     ProducerProfileRequiredError,
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-  } = require('../../common/errors/domain-errors') as typeof import('../../common/errors/domain-errors');
+  } =
+    require("../../common/errors/domain-errors") as typeof import("../../common/errors/domain-errors");
 
-  it('throws ProducerProfileRequiredError when actor has no producer profile', async () => {
+  it("throws ProducerProfileRequiredError when actor has no producer profile", async () => {
     const repo = makeRepo();
     const producers = makeProducerStub(false); // no profile
     producers.findByUserId.mockResolvedValue(null);
@@ -750,17 +815,17 @@ describe('TalentService.search', () => {
     );
 
     await expect(
-      svc.search('u1', { limit: 20 } as never),
+      svc.search("u1", { limit: 20 } as never),
     ).rejects.toBeInstanceOf(ProducerProfileRequiredError);
     expect(repo.search).not.toHaveBeenCalled();
   });
 
-  it('throws ProducerNotApprovedForSearchError when canSearchTalent is false', async () => {
+  it("throws ProducerNotApprovedForSearchError when canSearchTalent is false", async () => {
     const repo = makeRepo();
     const producers = makeProducerStub(false);
     producers.findByUserId.mockResolvedValue({
-      id: 'p1',
-      userId: 'u1',
+      id: "p1",
+      userId: "u1",
       verified: true,
       canSearchTalent: false, // gate is closed
     });
@@ -771,23 +836,23 @@ describe('TalentService.search', () => {
     );
 
     await expect(
-      svc.search('u1', { limit: 20 } as never),
+      svc.search("u1", { limit: 20 } as never),
     ).rejects.toBeInstanceOf(ProducerNotApprovedForSearchError);
     expect(repo.search).not.toHaveBeenCalled();
   });
 
-  it('returns paginated results when gate is open', async () => {
+  it("returns paginated results when gate is open", async () => {
     const repo = makeRepo();
     // 21 rows (limit + 1) so the service knows there's more.
     const fakeRows = Array.from({ length: 21 }, (_, i) => ({
       id: `t${i + 1}`,
       userId: `u${i + 1}`,
       displayName: `Talent ${i + 1}`,
-      categories: ['ACTOR'],
-      gender: 'FEMALE',
-      city: 'Cairo',
-      governorate: 'Cairo',
-      visibility: 'PUBLIC',
+      categories: ["ACTOR"],
+      gender: "FEMALE",
+      city: "Cairo",
+      governorate: "Cairo",
+      visibility: "PUBLIC",
       languages: [],
       dialects: [],
       skills: [],
@@ -796,9 +861,9 @@ describe('TalentService.search', () => {
       isMinor: false,
       blockedProducers: [],
       hideAge: false,
-      locationPrecision: 'CITY',
+      locationPrecision: "CITY",
       completeness: 50,
-      dob: new Date('2000-01-01'),
+      dob: new Date("2000-01-01"),
       createdAt: new Date(),
       updatedAt: new Date(),
       deletedAt: null,
@@ -815,7 +880,7 @@ describe('TalentService.search', () => {
       makeEventsStub(),
     );
 
-    const result = await svc.search('u1', { limit: 20 } as never);
+    const result = await svc.search("u1", { limit: 20 } as never);
 
     expect(repo.search).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -827,7 +892,7 @@ describe('TalentService.search', () => {
     expect(result.nextCursor).not.toBeNull();
   });
 
-  it('returns null nextCursor when fewer rows than limit are returned', async () => {
+  it("returns null nextCursor when fewer rows than limit are returned", async () => {
     const repo = makeRepo();
     repo.search.mockResolvedValue([]); // zero rows
     const producers = makeProducerStub(true);
@@ -837,19 +902,19 @@ describe('TalentService.search', () => {
       makeEventsStub(),
     );
 
-    const result = await svc.search('u1', { limit: 20 } as never);
+    const result = await svc.search("u1", { limit: 20 } as never);
 
     expect(result.items).toEqual([]);
     expect(result.nextCursor).toBeNull();
   });
 
-  it('converts ageMin/ageMax to dob bounds and passes them to the repo', async () => {
+  it("converts ageMin/ageMax to dob bounds and passes them to the repo", async () => {
     const repo = makeRepo();
     repo.search.mockResolvedValue([]);
     const producers = makeProducerStub(true);
     producers.findByUserId.mockResolvedValue({
-      id: 'p1',
-      userId: 'u1',
+      id: "p1",
+      userId: "u1",
       verified: true,
       canSearchTalent: true,
     });
@@ -859,7 +924,7 @@ describe('TalentService.search', () => {
       makeEventsStub(),
     );
 
-    await svc.search('u1', {
+    await svc.search("u1", {
       ageMin: 25,
       ageMax: 35,
       limit: 20,
@@ -875,13 +940,13 @@ describe('TalentService.search', () => {
     expect(callArg.dobMax.getFullYear()).toBe(now.getFullYear() - 25);
   });
 
-  it('passes openToTravel through to the repo when set', async () => {
+  it("passes openToTravel through to the repo when set", async () => {
     const repo = makeRepo();
     repo.search.mockResolvedValue([]);
     const producers = makeProducerStub(true);
     producers.findByUserId.mockResolvedValue({
-      id: 'p1',
-      userId: 'u1',
+      id: "p1",
+      userId: "u1",
       verified: true,
       canSearchTalent: true,
     });
@@ -891,20 +956,20 @@ describe('TalentService.search', () => {
       makeEventsStub(),
     );
 
-    await svc.search('u1', { openToTravel: true, limit: 20 } as never);
+    await svc.search("u1", { openToTravel: true, limit: 20 } as never);
 
     expect(repo.search).toHaveBeenCalledWith(
       expect.objectContaining({ openToTravel: true }),
     );
   });
 
-  it('passes the requesting producer id to the repo so reciprocal blocks can be honored', async () => {
+  it("passes the requesting producer id to the repo so reciprocal blocks can be honored", async () => {
     const repo = makeRepo();
     repo.search.mockResolvedValue([]);
     const producers = makeProducerStub(true);
     producers.findByUserId.mockResolvedValue({
-      id: 'p1',
-      userId: 'u1',
+      id: "p1",
+      userId: "u1",
       verified: true,
       canSearchTalent: true,
     });
@@ -914,36 +979,36 @@ describe('TalentService.search', () => {
       makeEventsStub(),
     );
 
-    await svc.search('u1', { limit: 20 } as never);
+    await svc.search("u1", { limit: 20 } as never);
 
     expect(repo.search).toHaveBeenCalledWith(
-      expect.objectContaining({ requestingProducerId: 'p1' }),
+      expect.objectContaining({ requestingProducerId: "p1" }),
     );
   });
 
-  it('projects results to the compact TalentSearchRow shape (no bio / skills / voiceSamples)', async () => {
+  it("projects results to the compact TalentSearchRow shape (no bio / skills / voiceSamples)", async () => {
     const repo = makeRepo();
     repo.search.mockResolvedValue([
       {
-        id: 't1',
-        userId: 'u1',
-        displayName: 'Sara',
-        categories: ['ACTOR'],
-        gender: 'FEMALE',
-        city: 'Cairo',
-        governorate: 'Cairo',
-        visibility: 'PUBLIC',
-        languages: ['Arabic'],
-        dialects: ['EGYPTIAN'],
-        skills: ['stage-combat'],
-        bio: 'A long bio that should not appear in the search row.',
+        id: "t1",
+        userId: "u1",
+        displayName: "Sara",
+        categories: ["ACTOR"],
+        gender: "FEMALE",
+        city: "Cairo",
+        governorate: "Cairo",
+        visibility: "PUBLIC",
+        languages: ["Arabic"],
+        dialects: ["EGYPTIAN"],
+        skills: ["stage-combat"],
+        bio: "A long bio that should not appear in the search row.",
         heightCm: 170,
         isMinor: false,
         blockedProducers: [],
         hideAge: false,
-        locationPrecision: 'CITY',
+        locationPrecision: "CITY",
         completeness: 80,
-        dob: new Date('1995-06-12T00:00:00Z'),
+        dob: new Date("1995-06-12T00:00:00Z"),
         createdAt: new Date(),
         updatedAt: new Date(),
         deletedAt: null,
@@ -959,17 +1024,17 @@ describe('TalentService.search', () => {
       makeEventsStub(),
     );
 
-    const result = await svc.search('u1', { limit: 20 } as never);
+    const result = await svc.search("u1", { limit: 20 } as never);
 
     expect(result.items).toHaveLength(1);
     const row = result.items[0]!;
-    expect(row).not.toHaveProperty('bio');
-    expect(row).not.toHaveProperty('skills');
-    expect(row).not.toHaveProperty('voiceSamples');
+    expect(row).not.toHaveProperty("bio");
+    expect(row).not.toHaveProperty("skills");
+    expect(row).not.toHaveProperty("voiceSamples");
     expect(row).toMatchObject({
-      id: 't1',
-      displayName: 'Sara',
-      governorate: 'Cairo',
+      id: "t1",
+      displayName: "Sara",
+      governorate: "Cairo",
     });
   });
 });

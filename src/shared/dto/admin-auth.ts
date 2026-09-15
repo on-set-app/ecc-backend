@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import { z } from "zod";
 
 // =============================================================================
 // Admin back-office auth (/v1/admin/auth/*). Mirror in ecc-admin/src/shared
@@ -20,7 +20,7 @@ export const AdminMeView = z.object({
   id: z.string(),
   email: z.string(),
   fullName: z.string().nullable(),
-  role: z.literal('ADMIN'),
+  role: z.literal("ADMIN"),
   locale: z.string(),
 });
 export type AdminMeView = z.infer<typeof AdminMeView>;

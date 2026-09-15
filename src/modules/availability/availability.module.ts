@@ -1,12 +1,12 @@
-import { Module } from '@nestjs/common';
+import { Module } from "@nestjs/common";
 
-import { PrismaModule } from '../../infra/prisma/prisma.module';
-import { TalentModule } from '../talent/talent.module';
+import { PrismaModule } from "../../infra/prisma/prisma.module";
+import { TalentModule } from "../talent/talent.module";
 
-import { AvailabilityController } from './availability.controller';
-import { AvailabilityRepository } from './availability.repository';
-import { AvailabilityService } from './availability.service';
-import { ConflictService } from './conflict.service';
+import { AvailabilityController } from "./availability.controller";
+import { AvailabilityRepository } from "./availability.repository";
+import { AvailabilityService } from "./availability.service";
+import { ConflictService } from "./conflict.service";
 
 // =============================================================================
 // AvailabilityModule — ON-SET Phase 8.

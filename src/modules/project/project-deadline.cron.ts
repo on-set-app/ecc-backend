@@ -1,7 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { Cron } from '@nestjs/schedule';
+import { Injectable, Logger } from "@nestjs/common";
+import { Cron } from "@nestjs/schedule";
 
-import { ProjectService } from './project.service';
+import { ProjectService } from "./project.service";
 
 /**
  * Hourly, not daily.
@@ -14,7 +14,7 @@ import { ProjectService } from './project.service';
  * Offset to :35 so it does not contend with the other sweeps (tape
  * retention, verification retention, booking auto-complete) on the hour.
  */
-export const PROJECT_DEADLINE_CRON = '35 * * * *';
+export const PROJECT_DEADLINE_CRON = "35 * * * *";
 
 /**
  * Bounded like every other sweep in this codebase. An unbounded UPDATE
@@ -48,7 +48,7 @@ export class ProjectDeadlineCron {
 
   constructor(private readonly projects: ProjectService) {}
 
-  @Cron(PROJECT_DEADLINE_CRON, { name: 'project-apply-deadline' })
+  @Cron(PROJECT_DEADLINE_CRON, { name: "project-apply-deadline" })
   async runHourlySweep(): Promise<void> {
     try {
       const closed = await this.projects.closeRolesPastDeadline(
@@ -63,11 +63,11 @@ export class ProjectDeadlineCron {
         // letting a silent cap read as "everything is caught up".
         this.log.warn(
           `Deadline sweep hit its batch limit (${DEADLINE_AUTOCLOSE_BATCH_LIMIT}) — ` +
-            'more roles remain past deadline and will close on the next tick',
+            "more roles remain past deadline and will close on the next tick",
         );
       }
     } catch (err) {
-      this.log.error('Apply-deadline sweep failed', err as Error);
+      this.log.error("Apply-deadline sweep failed", err as Error);
     }
   }
 }

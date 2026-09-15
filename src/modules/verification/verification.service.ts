@@ -1,7 +1,10 @@
-import { Injectable, Logger } from '@nestjs/common';
-import { EventEmitter2 } from '@nestjs/event-emitter';
-import type { Verification, VerificationStatus as PrismaStatus } from '@prisma/client';
-import { ulid } from 'ulid';
+import { Injectable, Logger } from "@nestjs/common";
+import { EventEmitter2 } from "@nestjs/event-emitter";
+import type {
+  Verification,
+  VerificationStatus as PrismaStatus,
+} from "@prisma/client";
+import { ulid } from "ulid";
 
 import {
   Events,
@@ -18,23 +21,26 @@ import {
   type VerificationKind,
   type VerificationStatus,
   type VerificationView,
-} from '@shared';
+} from "@shared";
 
-import { NotFoundError } from '../../common/errors/app-error';
+import { NotFoundError } from "../../common/errors/app-error";
 import {
   VerificationDocumentGoneError,
   VerificationDocumentMismatchError,
   VerificationKindNotAllowedError,
   VerificationNotPendingError,
   VerificationPendingExistsError,
-} from '../../common/errors/domain-errors';
-import { PrismaService } from '../../infra/prisma/prisma.service';
-import { R2Service } from '../../infra/media/r2.service';
+} from "../../common/errors/domain-errors";
+import { PrismaService } from "../../infra/prisma/prisma.service";
+import { R2Service } from "../../infra/media/r2.service";
 
-import type { AdminVerificationView } from '@shared';
+import type { AdminVerificationView } from "@shared";
 
-import { toAdminVerificationView, toVerificationView } from './verification.mapper';
-import { VerificationRepository } from './verification.repository';
+import {
+  toAdminVerificationView,
+  toVerificationView,
+} from "./verification.mapper";
+import { VerificationRepository } from "./verification.repository";
 
 // =============================================================================
 // Verification service (ON-SET Phase 6).
@@ -62,9 +68,9 @@ import { VerificationRepository } from './verification.repository';
 export const VERIFICATION_RETENTION_BATCH_LIMIT = 200;
 
 const EXTENSIONS: Record<string, string> = {
-  'image/jpeg': 'jpg',
-  'image/png': 'png',
-  'application/pdf': 'pdf',
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "application/pdf": "pdf",
 };
 
 @Injectable()
@@ -89,7 +95,7 @@ export class VerificationService {
     userId: string,
     input: CreateVerificationDocUrlInput,
   ): Promise<VerificationDocUrlView> {
-    const ext = EXTENSIONS[input.contentType] ?? 'bin';
+    const ext = EXTENSIONS[input.contentType] ?? "bin";
     const key = `${VERIFICATION_DOC_KEY_PREFIX}/${userId}/${ulid()}.${ext}`;
 
     const presigned = await this.r2.createPresignedPut({
@@ -126,7 +132,7 @@ export class VerificationService {
     const existing = await this.repo.findPendingForUser(userId);
     if (existing) {
       throw new VerificationPendingExistsError(
-        'A verification request is already pending review',
+        "A verification request is already pending review",
       );
     }
 
@@ -138,8 +144,8 @@ export class VerificationService {
     for (const key of [input.documentKey, input.backKey]) {
       if (key && !key.startsWith(prefix)) {
         throw new VerificationDocumentMismatchError(
-          'Document key mismatch',
-          'Submitted document does not belong to this user.',
+          "Document key mismatch",
+          "Submitted document does not belong to this user.",
         );
       }
     }
@@ -165,7 +171,9 @@ export class VerificationService {
   async listForAdmin(filter: {
     status?: VerificationStatus;
   }): Promise<AdminVerificationView[]> {
-    const rows = await this.repo.list({ status: filter.status as PrismaStatus | undefined });
+    const rows = await this.repo.list({
+      status: filter.status as PrismaStatus | undefined,
+    });
     return rows.map(toAdminVerificationView);
   }
 
@@ -179,19 +187,19 @@ export class VerificationService {
     side: VerificationDocumentSide,
   ): Promise<VerificationDocumentView> {
     const v = await this.repo.findById(verificationId);
-    if (!v) throw new NotFoundError('Verification not found');
+    if (!v) throw new NotFoundError("Verification not found");
 
-    const key = side === 'back' ? v.backKey : v.documentKey;
+    const key = side === "back" ? v.backKey : v.documentKey;
     if (!key) {
       // Either this kind never had a document, or retention destroyed it.
       // 410 for the second case is the honest answer — it existed and we
       // deleted it on purpose. The mapper's `documentDeletedAt` tells the
       // reviewer which of the two happened.
       throw new VerificationDocumentGoneError(
-        'Document unavailable',
+        "Document unavailable",
         v.documentDeletedAt
-          ? 'The document was deleted after review.'
-          : 'This verification has no stored document.',
+          ? "The document was deleted after review."
+          : "This verification has no stored document.",
       );
     }
 
@@ -229,7 +237,7 @@ export class VerificationService {
       const next = await tx.verification.update({
         where: { id: verificationId },
         data: {
-          status: 'APPROVED',
+          status: "APPROVED",
           reviewedAt: now,
           reviewedBy: adminUserId,
           rejectionReason: null,
@@ -279,7 +287,7 @@ export class VerificationService {
   ): Promise<VerificationView> {
     const v = await this.expectPending(verificationId);
     const updated = await this.repo.update(verificationId, {
-      status: 'REJECTED',
+      status: "REJECTED",
       reviewedAt: new Date(),
       reviewedBy: adminUserId,
       rejectionReason: input.reason,
@@ -316,8 +324,8 @@ export class VerificationService {
     let swept = 0;
 
     for (const row of rows) {
-      const keys = [row.documentKey, row.backKey].filter(
-        (k): k is string => Boolean(k),
+      const keys = [row.documentKey, row.backKey].filter((k): k is string =>
+        Boolean(k),
       );
 
       let allDeleted = true;
@@ -373,7 +381,7 @@ export class VerificationService {
 
     if (!profile) {
       throw new VerificationKindNotAllowedError(
-        'Verification kind not allowed',
+        "Verification kind not allowed",
         wantsTalent
           ? `${kind} may only be filed by a talent.`
           : `${kind} may only be filed by a producer.`,
@@ -383,8 +391,8 @@ export class VerificationService {
 
   private async expectPending(id: string): Promise<Verification> {
     const v = await this.repo.findById(id);
-    if (!v) throw new NotFoundError('Verification not found');
-    if (v.status !== 'PENDING') {
+    if (!v) throw new NotFoundError("Verification not found");
+    if (v.status !== "PENDING") {
       throw new VerificationNotPendingError(
         `Verification already ${v.status.toLowerCase()}`,
       );

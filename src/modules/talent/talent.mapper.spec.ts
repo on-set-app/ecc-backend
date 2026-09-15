@@ -1,50 +1,53 @@
-import type { MediaAsset } from '@prisma/client';
+import type { MediaAsset } from "@prisma/client";
 
 import {
   toTalentPublicView,
   toTalentSearchRow,
   type TalentWithMedia,
-} from './talent.mapper';
+} from "./talent.mapper";
 
 function image(overrides: Partial<MediaAsset> = {}): MediaAsset {
   return {
-    id: 'm1',
-    talentId: 't1',
-    kind: 'IMAGE',
-    url: 'https://media/headshot.jpg',
+    id: "m1",
+    talentId: "t1",
+    kind: "IMAGE",
+    url: "https://media/headshot.jpg",
     thumbUrl: null,
     durationMs: null,
     sizeBytes: 1024,
-    mimeType: 'image/jpeg',
+    mimeType: "image/jpeg",
     isPrimary: true,
     isShowreel: false,
     dialect: null,
     position: 0,
     shotType: null,
     capturedAt: null,
-    createdAt: new Date('2026-04-18T00:00:00Z'),
+    createdAt: new Date("2026-04-18T00:00:00Z"),
     deletedAt: null,
     ...overrides,
   };
 }
 
-function audio(dialect: string, overrides: Partial<MediaAsset> = {}): MediaAsset {
+function audio(
+  dialect: string,
+  overrides: Partial<MediaAsset> = {},
+): MediaAsset {
   return {
     id: `audio-${dialect}`,
-    talentId: 't1',
-    kind: 'AUDIO',
+    talentId: "t1",
+    kind: "AUDIO",
     url: `https://media/voice-${dialect.toLowerCase()}.mp3`,
     thumbUrl: null,
     durationMs: 12000,
     sizeBytes: 200_000,
-    mimeType: 'audio/mpeg',
+    mimeType: "audio/mpeg",
     isPrimary: false,
     isShowreel: false,
     dialect,
     position: 0,
     shotType: null,
     capturedAt: null,
-    createdAt: new Date('2026-04-19T00:00:00Z'),
+    createdAt: new Date("2026-04-19T00:00:00Z"),
     deletedAt: null,
     ...overrides,
   };
@@ -52,27 +55,27 @@ function audio(dialect: string, overrides: Partial<MediaAsset> = {}): MediaAsset
 
 function talent(mediaAssets: MediaAsset[]): TalentWithMedia {
   return {
-    id: 't1',
-    userId: 'u1',
-    displayName: 'Mario T',
-    dob: new Date('1995-06-12T00:00:00Z'),
-    gender: 'MALE',
-    city: 'Cairo',
-    governorate: 'Cairo',
-    categories: ['ACTOR'],
+    id: "t1",
+    userId: "u1",
+    displayName: "Mario T",
+    dob: new Date("1995-06-12T00:00:00Z"),
+    gender: "MALE",
+    city: "Cairo",
+    governorate: "Cairo",
+    categories: ["ACTOR"],
     skills: [],
-    languages: ['Arabic'],
-    dialects: ['EGYPTIAN'],
+    languages: ["Arabic"],
+    dialects: ["EGYPTIAN"],
     heightCm: null,
     bio: null,
     hideAge: false,
     isMinor: false,
-    visibility: 'PUBLIC',
-    locationPrecision: 'CITY',
+    visibility: "PUBLIC",
+    locationPrecision: "CITY",
     blockedProducers: [],
     completeness: 50,
     openToTravel: false,
-    lastActiveAt: new Date('2026-05-01T00:00:00Z'),
+    lastActiveAt: new Date("2026-05-01T00:00:00Z"),
     createdAt: new Date(),
     updatedAt: new Date(),
     deletedAt: null,
@@ -80,89 +83,89 @@ function talent(mediaAssets: MediaAsset[]): TalentWithMedia {
   } as unknown as TalentWithMedia;
 }
 
-describe('toTalentPublicView — voiceSamples', () => {
-  it('returns an empty array when there are no audio assets', () => {
+describe("toTalentPublicView — voiceSamples", () => {
+  it("returns an empty array when there are no audio assets", () => {
     const view = toTalentPublicView(talent([image()]));
     expect(view.voiceSamples).toEqual([]);
-    expect(view.primaryPhotoUrl).toBe('https://media/headshot.jpg');
+    expect(view.primaryPhotoUrl).toBe("https://media/headshot.jpg");
   });
 
-  it('exposes one VoiceSample per active dialect-tagged AUDIO asset', () => {
+  it("exposes one VoiceSample per active dialect-tagged AUDIO asset", () => {
     const view = toTalentPublicView(
-      talent([image(), audio('EGYPTIAN'), audio('LEVANTINE')]),
+      talent([image(), audio("EGYPTIAN"), audio("LEVANTINE")]),
     );
     expect(view.voiceSamples).toHaveLength(2);
     const dialects = view.voiceSamples.map((s) => s.dialect).sort();
-    expect(dialects).toEqual(['EGYPTIAN', 'LEVANTINE']);
+    expect(dialects).toEqual(["EGYPTIAN", "LEVANTINE"]);
     expect(view.voiceSamples[0]?.url).toMatch(/^https:\/\/media\/voice-/);
     expect(view.voiceSamples[0]?.durationMs).toBe(12000);
   });
 
-  it('skips soft-deleted audio assets', () => {
+  it("skips soft-deleted audio assets", () => {
     const view = toTalentPublicView(
       talent([
-        audio('EGYPTIAN', { deletedAt: new Date('2026-04-30T00:00:00Z') }),
-        audio('LEVANTINE'),
+        audio("EGYPTIAN", { deletedAt: new Date("2026-04-30T00:00:00Z") }),
+        audio("LEVANTINE"),
       ]),
     );
     expect(view.voiceSamples).toHaveLength(1);
-    expect(view.voiceSamples[0]?.dialect).toBe('LEVANTINE');
+    expect(view.voiceSamples[0]?.dialect).toBe("LEVANTINE");
   });
 
-  it('skips audio assets with no dialect tag (legacy / mis-uploaded)', () => {
+  it("skips audio assets with no dialect tag (legacy / mis-uploaded)", () => {
     const view = toTalentPublicView(
-      talent([audio('EGYPTIAN', { dialect: null })]),
+      talent([audio("EGYPTIAN", { dialect: null })]),
     );
     expect(view.voiceSamples).toEqual([]);
   });
 
-  it('orders newest-first', () => {
+  it("orders newest-first", () => {
     const view = toTalentPublicView(
       talent([
-        audio('EGYPTIAN', { createdAt: new Date('2026-04-19T00:00:00Z') }),
-        audio('LEVANTINE', { createdAt: new Date('2026-05-02T00:00:00Z') }),
+        audio("EGYPTIAN", { createdAt: new Date("2026-04-19T00:00:00Z") }),
+        audio("LEVANTINE", { createdAt: new Date("2026-05-02T00:00:00Z") }),
       ]),
     );
-    expect(view.voiceSamples[0]?.dialect).toBe('LEVANTINE'); // newer
-    expect(view.voiceSamples[1]?.dialect).toBe('EGYPTIAN');
+    expect(view.voiceSamples[0]?.dialect).toBe("LEVANTINE"); // newer
+    expect(view.voiceSamples[1]?.dialect).toBe("EGYPTIAN");
   });
 });
 
-describe('toTalentPublicView — media gallery', () => {
-  it('orders media by position, tie-broken by createdAt', () => {
+describe("toTalentPublicView — media gallery", () => {
+  it("orders media by position, tie-broken by createdAt", () => {
     const view = toTalentPublicView(
       talent([
-        image({ id: 'b', position: 1 }),
-        image({ id: 'a', position: 0 }),
+        image({ id: "b", position: 1 }),
+        image({ id: "a", position: 0 }),
         image({
-          id: 'c',
+          id: "c",
           position: 1,
-          createdAt: new Date('2026-04-17T00:00:00Z'), // older than b
+          createdAt: new Date("2026-04-17T00:00:00Z"), // older than b
         }),
       ]),
     );
-    expect(view.media.map((m) => m.id)).toEqual(['a', 'c', 'b']);
+    expect(view.media.map((m) => m.id)).toEqual(["a", "c", "b"]);
   });
 
-  it('excludes AUDIO and soft-deleted assets from media', () => {
+  it("excludes AUDIO and soft-deleted assets from media", () => {
     const view = toTalentPublicView(
       talent([
-        image({ id: 'img' }),
-        audio('EGYPTIAN'),
-        image({ id: 'gone', deletedAt: new Date() }),
+        image({ id: "img" }),
+        audio("EGYPTIAN"),
+        image({ id: "gone", deletedAt: new Date() }),
       ]),
     );
-    expect(view.media.map((m) => m.id)).toEqual(['img']);
+    expect(view.media.map((m) => m.id)).toEqual(["img"]);
   });
 
-  it('includes VIDEO assets with their thumbUrl and duration', () => {
+  it("includes VIDEO assets with their thumbUrl and duration", () => {
     const view = toTalentPublicView(
       talent([
         image({
-          id: 'v1',
-          kind: 'VIDEO',
-          url: 'https://media/tape.mp4',
-          thumbUrl: 'https://media/tape-poster.jpg',
+          id: "v1",
+          kind: "VIDEO",
+          url: "https://media/tape.mp4",
+          thumbUrl: "https://media/tape-poster.jpg",
           durationMs: 30_000,
           isPrimary: false,
           position: 1,
@@ -170,13 +173,13 @@ describe('toTalentPublicView — media gallery', () => {
       ]),
     );
     expect(view.media[0]).toMatchObject({
-      kind: 'VIDEO',
-      thumbUrl: 'https://media/tape-poster.jpg',
+      kind: "VIDEO",
+      thumbUrl: "https://media/tape-poster.jpg",
       durationMs: 30_000,
     });
   });
 
-  it('returns media: [] when mediaAssets is undefined (create path)', () => {
+  it("returns media: [] when mediaAssets is undefined (create path)", () => {
     const t = talent([]);
     const bare = { ...t, mediaAssets: undefined } as TalentWithMedia;
     const view = toTalentPublicView(bare);
@@ -184,86 +187,97 @@ describe('toTalentPublicView — media gallery', () => {
   });
 });
 
-describe('toTalentPublicView — socialLinks + openToTravel', () => {
-  it('surfaces openToTravel', () => {
+describe("toTalentPublicView — socialLinks + openToTravel", () => {
+  it("surfaces openToTravel", () => {
     const t = talent([]);
     const traveller = { ...t, openToTravel: true } as TalentWithMedia;
     expect(toTalentPublicView(traveller).openToTravel).toBe(true);
     expect(toTalentPublicView(t).openToTravel).toBe(false);
   });
 
-  it('passes through a valid socialLinks jsonb array in stored order', () => {
+  it("passes through a valid socialLinks jsonb array in stored order", () => {
     const t = talent([]);
     const links = [
-      { platform: 'TIKTOK', url: 'https://tiktok.com/@mario' },
-      { platform: 'INSTAGRAM', url: 'https://instagram.com/mario' },
+      { platform: "TIKTOK", url: "https://tiktok.com/@mario" },
+      { platform: "INSTAGRAM", url: "https://instagram.com/mario" },
     ];
-    const withLinks = { ...t, socialLinks: links } as unknown as TalentWithMedia;
+    const withLinks = {
+      ...t,
+      socialLinks: links,
+    } as unknown as TalentWithMedia;
     expect(toTalentPublicView(withLinks).socialLinks).toEqual(links);
   });
 
-  it('degrades malformed socialLinks jsonb to [] instead of throwing', () => {
+  it("degrades malformed socialLinks jsonb to [] instead of throwing", () => {
     const t = talent([]);
-    for (const bad of ['not-an-array', [{ platform: 'MYSPACE', url: 'x' }], 42]) {
+    for (const bad of [
+      "not-an-array",
+      [{ platform: "MYSPACE", url: "x" }],
+      42,
+    ]) {
       const broken = { ...t, socialLinks: bad } as unknown as TalentWithMedia;
       expect(toTalentPublicView(broken).socialLinks).toEqual([]);
     }
   });
 });
 
-describe('toTalentPublicView — missingItems (completeness v2)', () => {
-  it('emits unfilled keys ordered weight desc then table order', () => {
+describe("toTalentPublicView — missingItems (completeness v2)", () => {
+  it("emits unfilled keys ordered weight desc then table order", () => {
     // Fixture fills: display_name, categories, languages; media adds a
     // primary IMAGE (untyped) → primary_photo. Everything else is missing.
     const view = toTalentPublicView(talent([image()]));
     expect(view.missingItems).toEqual([
-      'bio',
-      'skills',
-      'headshot',
-      'attributes',
-      'height',
-      'full_body',
-      'profile_shot',
-      'three_quarter',
-      'digitals',
-      'showreel',
-      'voice_sample',
-      'social_links',
+      "bio",
+      "skills",
+      "headshot",
+      "attributes",
+      "height",
+      "full_body",
+      "profile_shot",
+      "three_quarter",
+      "digitals",
+      "showreel",
+      "voice_sample",
+      "social_links",
     ]);
   });
 
-  it('drops typed-slot keys as matching active images arrive and showreel with a flagged video', () => {
+  it("drops typed-slot keys as matching active images arrive and showreel with a flagged video", () => {
     const view = toTalentPublicView(
       talent([
-        image({ id: 'h', shotType: 'HEADSHOT' }),
+        image({ id: "h", shotType: "HEADSHOT" }),
         image({
-          id: 'reel',
-          kind: 'VIDEO',
+          id: "reel",
+          kind: "VIDEO",
           isPrimary: false,
           isShowreel: true,
           position: 1,
         }),
       ]),
     );
-    expect(view.missingItems).not.toContain('headshot');
-    expect(view.missingItems).not.toContain('showreel');
-    expect(view.missingItems).not.toContain('primary_photo');
+    expect(view.missingItems).not.toContain("headshot");
+    expect(view.missingItems).not.toContain("showreel");
+    expect(view.missingItems).not.toContain("primary_photo");
   });
 
-  it('ignores soft-deleted assets when computing missingItems', () => {
+  it("ignores soft-deleted assets when computing missingItems", () => {
     const view = toTalentPublicView(
-      talent([image({ shotType: 'HEADSHOT', deletedAt: new Date() })]),
+      talent([image({ shotType: "HEADSHOT", deletedAt: new Date() })]),
     );
-    expect(view.missingItems).toContain('headshot');
-    expect(view.missingItems).toContain('primary_photo');
+    expect(view.missingItems).toContain("headshot");
+    expect(view.missingItems).toContain("primary_photo");
   });
 });
 
-describe('toTalentPublicView — externalCredits', () => {
-  function credit(id: string, createdAt: string, overrides: Record<string, unknown> = {}) {
+describe("toTalentPublicView — externalCredits", () => {
+  function credit(
+    id: string,
+    createdAt: string,
+    overrides: Record<string, unknown> = {},
+  ) {
     return {
       id,
-      talentId: 't1',
+      talentId: "t1",
       title: `Credit ${id}`,
       url: null,
       year: null,
@@ -274,96 +288,96 @@ describe('toTalentPublicView — externalCredits', () => {
     };
   }
 
-  it('tolerates an unloaded relation as []', () => {
+  it("tolerates an unloaded relation as []", () => {
     const view = toTalentPublicView(talent([]));
     expect(view.externalCredits).toEqual([]);
   });
 
-  it('maps loaded credits newest-first with explicit fields only', () => {
+  it("maps loaded credits newest-first with explicit fields only", () => {
     const t = {
       ...talent([]),
       externalCredits: [
-        credit('old', '2026-07-01T00:00:00Z'),
-        credit('new', '2026-08-01T00:00:00Z', {
-          url: 'https://vimeo.com/x',
+        credit("old", "2026-07-01T00:00:00Z"),
+        credit("new", "2026-08-01T00:00:00Z", {
+          url: "https://vimeo.com/x",
           year: 2025,
-          client: 'Studio Misr',
-          note: 'Lead role',
+          client: "Studio Misr",
+          note: "Lead role",
         }),
       ],
     } as unknown as TalentWithMedia;
     const view = toTalentPublicView(t);
-    expect(view.externalCredits.map((c) => c.id)).toEqual(['new', 'old']);
+    expect(view.externalCredits.map((c) => c.id)).toEqual(["new", "old"]);
     expect(view.externalCredits[0]).toEqual({
-      id: 'new',
-      title: 'Credit new',
-      url: 'https://vimeo.com/x',
+      id: "new",
+      title: "Credit new",
+      url: "https://vimeo.com/x",
       year: 2025,
-      client: 'Studio Misr',
-      note: 'Lead role',
+      client: "Studio Misr",
+      note: "Lead role",
     });
     // Prisma-only columns must not leak into the view.
-    expect(view.externalCredits[0]).not.toHaveProperty('talentId');
-    expect(view.externalCredits[0]).not.toHaveProperty('createdAt');
+    expect(view.externalCredits[0]).not.toHaveProperty("talentId");
+    expect(view.externalCredits[0]).not.toHaveProperty("createdAt");
   });
 });
 
-describe('toTalentSearchRow', () => {
-  it('returns the compact projection with privacy invariants applied', () => {
+describe("toTalentSearchRow", () => {
+  it("returns the compact projection with privacy invariants applied", () => {
     const row = toTalentSearchRow(talent([image()]));
     // Strictly smaller than TalentPublicView — no bio / skills / dialects /
     // voiceSamples / completeness exposed in the search row.
-    expect(row).not.toHaveProperty('bio');
-    expect(row).not.toHaveProperty('skills');
-    expect(row).not.toHaveProperty('dialects');
-    expect(row).not.toHaveProperty('voiceSamples');
-    expect(row).not.toHaveProperty('completeness');
+    expect(row).not.toHaveProperty("bio");
+    expect(row).not.toHaveProperty("skills");
+    expect(row).not.toHaveProperty("dialects");
+    expect(row).not.toHaveProperty("voiceSamples");
+    expect(row).not.toHaveProperty("completeness");
     expect(row).toMatchObject({
-      id: 't1',
-      displayName: 'Mario T',
-      categories: ['ACTOR'],
-      governorate: 'Cairo',
-      city: 'Cairo',
-      primaryPhotoUrl: 'https://media/headshot.jpg',
+      id: "t1",
+      displayName: "Mario T",
+      categories: ["ACTOR"],
+      governorate: "Cairo",
+      city: "Cairo",
+      primaryPhotoUrl: "https://media/headshot.jpg",
       verified: false,
     });
     // lastActiveBucket comes from a date-relative helper; assert the shape
     // rather than the specific bucket so the test doesn't break with
     // each passing day.
-    expect(['today', 'this_week', 'this_month', 'older']).toContain(
+    expect(["today", "this_week", "this_month", "older"]).toContain(
       row.lastActiveBucket,
     );
     expect(row.ageBucket).not.toBeNull();
   });
 
-  it('masks city to null when locationPrecision = GOVERNORATE', () => {
+  it("masks city to null when locationPrecision = GOVERNORATE", () => {
     const t = talent([]);
-    const masked = { ...t, locationPrecision: 'GOVERNORATE' as const };
+    const masked = { ...t, locationPrecision: "GOVERNORATE" as const };
     const row = toTalentSearchRow(masked as TalentWithMedia);
     expect(row.city).toBeNull();
-    expect(row.governorate).toBe('Cairo');
+    expect(row.governorate).toBe("Cairo");
   });
 
-  it('nulls ageBucket when hideAge is true', () => {
+  it("nulls ageBucket when hideAge is true", () => {
     const t = talent([]);
     const hidden = { ...t, hideAge: true };
     const row = toTalentSearchRow(hidden as TalentWithMedia);
     expect(row.ageBucket).toBeNull();
   });
 
-  it('nulls ageBucket when isMinor (consent-approved or not)', () => {
+  it("nulls ageBucket when isMinor (consent-approved or not)", () => {
     const t = talent([]);
     const minor = { ...t, isMinor: true };
     const row = toTalentSearchRow(minor as TalentWithMedia);
     expect(row.ageBucket).toBeNull();
   });
 
-  it('falls back to null primaryPhotoUrl when there is no primary IMAGE', () => {
-    const row = toTalentSearchRow(talent([audio('EGYPTIAN')]));
+  it("falls back to null primaryPhotoUrl when there is no primary IMAGE", () => {
+    const row = toTalentSearchRow(talent([audio("EGYPTIAN")]));
     expect(row.primaryPhotoUrl).toBeNull();
   });
 
-  it('respects the verified opt override', () => {
+  it("respects the verified opt override", () => {
     const row = toTalentSearchRow(talent([image()]), { verified: true });
     expect(row.verified).toBe(true);
   });

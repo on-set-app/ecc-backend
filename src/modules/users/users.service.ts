@@ -1,10 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable } from "@nestjs/common";
 
-import { isKnownLegalVersion, type ConsentDoc } from '@shared';
+import { isKnownLegalVersion, type ConsentDoc } from "@shared";
 
-import { NotFoundError } from '../../common/errors/app-error';
-import { ConsentVersionUnknownError } from '../../common/errors/domain-errors';
-import { PrismaService } from '../../infra/prisma/prisma.service';
+import { NotFoundError } from "../../common/errors/app-error";
+import { ConsentVersionUnknownError } from "../../common/errors/domain-errors";
+import { PrismaService } from "../../infra/prisma/prisma.service";
 
 export interface ConsentDocAcceptance {
   readonly doc: ConsentDoc;
@@ -24,12 +24,12 @@ export class UsersService {
   async recordConsent(
     userId: string,
     docs: readonly ConsentDocAcceptance[],
-    locale: 'en' | 'ar',
+    locale: "en" | "ar",
   ): Promise<void> {
     for (const { doc, version } of docs) {
       if (!isKnownLegalVersion(version)) {
         throw new ConsentVersionUnknownError(
-          'Unknown legal document version',
+          "Unknown legal document version",
           `Version ${version} is not an accepted ${doc} version.`,
         );
       }
@@ -45,7 +45,7 @@ export class UsersService {
    * notifications + system messages matches what they actually see in
    * the app. No-op if the locale already matches.
    */
-  async setLocale(userId: string, locale: 'en' | 'ar'): Promise<void> {
+  async setLocale(userId: string, locale: "en" | "ar"): Promise<void> {
     await this.prisma.user.update({
       where: { id: userId },
       data: { locale },
@@ -54,7 +54,7 @@ export class UsersService {
 
   async softDeleteAccount(userId: string): Promise<void> {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    if (!user || user.deletedAt) throw new NotFoundError('User not found');
+    if (!user || user.deletedAt) throw new NotFoundError("User not found");
 
     const now = new Date();
 
@@ -65,7 +65,7 @@ export class UsersService {
       }),
       this.prisma.talentProfile.updateMany({
         where: { userId, deletedAt: null },
-        data: { deletedAt: now, visibility: 'HIDDEN' },
+        data: { deletedAt: now, visibility: "HIDDEN" },
       }),
       this.prisma.producerProfile.updateMany({
         where: { userId, deletedAt: null },

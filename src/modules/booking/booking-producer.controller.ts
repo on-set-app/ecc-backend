@@ -6,7 +6,7 @@ import {
   Param,
   Post,
   Query,
-} from '@nestjs/common';
+} from "@nestjs/common";
 
 import {
   CancelBookingInput as CancelBookingInputSchema,
@@ -19,17 +19,17 @@ import {
   type CompleteBookingInput,
   type IssueBookingInput,
   type ListBookingsForProducerQuery,
-} from '@shared';
+} from "@shared";
 
 import {
   CurrentUser,
   type AuthUser,
-} from '../../common/decorators/current-user.decorator';
-import { RoleScope } from '../../common/decorators/role-scope.decorator';
-import { Roles } from '../../common/decorators/roles.decorator';
-import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
+} from "../../common/decorators/current-user.decorator";
+import { RoleScope } from "../../common/decorators/role-scope.decorator";
+import { Roles } from "../../common/decorators/roles.decorator";
+import { ZodValidationPipe } from "../../common/pipes/zod-validation.pipe";
 
-import { BookingService } from './booking.service';
+import { BookingService } from "./booking.service";
 
 // =============================================================================
 // BookingProducerController — producer surface (Sprint 5).
@@ -45,23 +45,23 @@ import { BookingService } from './booking.service';
 // `@Roles` scoping rule clean per-controller and avoids per-method guards.
 // =============================================================================
 
-@RoleScope('PRODUCER')
-@Controller({ version: '1' })
-@Roles('PRODUCER')
+@RoleScope("PRODUCER")
+@Controller({ version: "1" })
+@Roles("PRODUCER")
 export class BookingProducerController {
   constructor(private readonly bookings: BookingService) {}
 
-  @Post('applications/:id/book')
+  @Post("applications/:id/book")
   async issue(
     @CurrentUser() user: AuthUser,
-    @Param('id') applicationId: string,
+    @Param("id") applicationId: string,
     @Body(new ZodValidationPipe(IssueBookingInputSchema))
     body: IssueBookingInput,
   ): Promise<BookingView> {
     return this.bookings.issue(user.userId, applicationId, body);
   }
 
-  @Get('bookings')
+  @Get("bookings")
   async list(
     @CurrentUser() user: AuthUser,
     @Query(new ZodValidationPipe(ListBookingsForProducerQuerySchema))
@@ -70,30 +70,30 @@ export class BookingProducerController {
     return this.bookings.listForProducer(user.userId, query);
   }
 
-  @Get('bookings/:id')
+  @Get("bookings/:id")
   async getOne(
     @CurrentUser() user: AuthUser,
-    @Param('id') bookingId: string,
+    @Param("id") bookingId: string,
   ): Promise<BookingView> {
     return this.bookings.getOneForProducer(user.userId, bookingId);
   }
 
-  @Post('bookings/:id/cancel')
+  @Post("bookings/:id/cancel")
   @HttpCode(200)
   async cancel(
     @CurrentUser() user: AuthUser,
-    @Param('id') bookingId: string,
+    @Param("id") bookingId: string,
     @Body(new ZodValidationPipe(CancelBookingInputSchema))
     body: CancelBookingInput,
   ): Promise<BookingView> {
     return this.bookings.cancel(user.userId, bookingId, body);
   }
 
-  @Post('bookings/:id/complete')
+  @Post("bookings/:id/complete")
   @HttpCode(200)
   async complete(
     @CurrentUser() user: AuthUser,
-    @Param('id') bookingId: string,
+    @Param("id") bookingId: string,
     @Body(new ZodValidationPipe(CompleteBookingInputSchema))
     body: CompleteBookingInput,
   ): Promise<BookingView> {

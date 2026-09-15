@@ -1,37 +1,40 @@
-import { AppConfigService } from './config.service';
+import { AppConfigService } from "./config.service";
 
 const validEnv = (): NodeJS.ProcessEnv => ({
-  NODE_ENV: 'test',
-  PORT: '4000',
-  DATABASE_URL: 'postgresql://user:pass@localhost:5432/ecc_test',
-  REDIS_URL: 'redis://localhost:6379/0',
-  JWT_ACCESS_SECRET: 'a'.repeat(32),
-  JWT_REFRESH_SECRET: 'b'.repeat(32),
-  OTP_HMAC_SECRET: 'o'.repeat(32),
-  SMS_PROVIDER: 'stub',
-  R2_ACCOUNT_ID: 'acct',
-  R2_ACCESS_KEY_ID: 'key',
-  R2_SECRET_ACCESS_KEY: 'secret',
-  R2_BUCKET: 'ecc-media',
-  R2_PUBLIC_BASE_URL: 'https://media.example.com',
-  CORS_ALLOWED_ORIGINS: 'https://app.example.com, https://admin.example.com',
+  NODE_ENV: "test",
+  PORT: "4000",
+  DATABASE_URL: "postgresql://user:pass@localhost:5432/ecc_test",
+  REDIS_URL: "redis://localhost:6379/0",
+  JWT_ACCESS_SECRET: "a".repeat(32),
+  JWT_REFRESH_SECRET: "b".repeat(32),
+  OTP_HMAC_SECRET: "o".repeat(32),
+  SMS_PROVIDER: "stub",
+  R2_ACCOUNT_ID: "acct",
+  R2_ACCESS_KEY_ID: "key",
+  R2_SECRET_ACCESS_KEY: "secret",
+  R2_BUCKET: "ecc-media",
+  R2_PUBLIC_BASE_URL: "https://media.example.com",
+  CORS_ALLOWED_ORIGINS: "https://app.example.com, https://admin.example.com",
 });
 
-describe('AppConfigService', () => {
-  describe('fromProcessEnv', () => {
-    it('parses a valid env into a grouped config', () => {
+describe("AppConfigService", () => {
+  describe("fromProcessEnv", () => {
+    it("parses a valid env into a grouped config", () => {
       const svc = AppConfigService.fromProcessEnv(validEnv());
 
-      expect(svc.env).toBe('test');
+      expect(svc.env).toBe("test");
       expect(svc.port).toBe(4000);
       expect(svc.db.url).toMatch(/^postgresql:/);
       expect(svc.redis.url).toMatch(/^redis:/);
       expect(svc.auth.accessSecret.length).toBeGreaterThanOrEqual(32);
-      expect(svc.media.bucket).toBe('ecc-media');
-      expect(svc.corsOrigins).toEqual(['https://app.example.com', 'https://admin.example.com']);
+      expect(svc.media.bucket).toBe("ecc-media");
+      expect(svc.corsOrigins).toEqual([
+        "https://app.example.com",
+        "https://admin.example.com",
+      ]);
     });
 
-    it('applies defaults for optional fields', () => {
+    it("applies defaults for optional fields", () => {
       const env = validEnv();
       delete env.PORT;
       delete env.OTP_TTL_SECONDS;
@@ -42,65 +45,78 @@ describe('AppConfigService', () => {
       const svc = AppConfigService.fromProcessEnv(env);
 
       expect(svc.port).toBe(3000);
-      expect(svc.logLevel).toBe('info');
+      expect(svc.logLevel).toBe("info");
       expect(svc.otp.ttlSeconds).toBe(300);
       expect(svc.otp.maxPerHour).toBe(5);
       expect(svc.rateLimits.searchPerHour).toBe(120);
     });
 
-    it('reports NODE_ENV helpers', () => {
+    it("reports NODE_ENV helpers", () => {
       const svc = AppConfigService.fromProcessEnv({
         ...validEnv(),
-        NODE_ENV: 'production',
+        NODE_ENV: "production",
       });
       expect(svc.isProduction()).toBe(true);
       expect(svc.isTest()).toBe(false);
     });
 
-    it('throws a descriptive error when a required secret is missing', () => {
+    it("throws a descriptive error when a required secret is missing", () => {
       const env = validEnv();
       delete env.JWT_ACCESS_SECRET;
 
-      expect(() => AppConfigService.fromProcessEnv(env)).toThrow(/JWT_ACCESS_SECRET/);
+      expect(() => AppConfigService.fromProcessEnv(env)).toThrow(
+        /JWT_ACCESS_SECRET/,
+      );
     });
 
-    it('throws when JWT secret is too short', () => {
-      expect(() =>
-        AppConfigService.fromProcessEnv({ ...validEnv(), JWT_REFRESH_SECRET: 'short' }),
-      ).toThrow(/JWT_REFRESH_SECRET/);
-    });
-
-    it('rejects placeholder secrets even when length is valid', () => {
+    it("throws when JWT secret is too short", () => {
       expect(() =>
         AppConfigService.fromProcessEnv({
           ...validEnv(),
-          JWT_ACCESS_SECRET: 'replace_me_with_a_32_byte_minimum_random_string',
+          JWT_REFRESH_SECRET: "short",
+        }),
+      ).toThrow(/JWT_REFRESH_SECRET/);
+    });
+
+    it("rejects placeholder secrets even when length is valid", () => {
+      expect(() =>
+        AppConfigService.fromProcessEnv({
+          ...validEnv(),
+          JWT_ACCESS_SECRET: "replace_me_with_a_32_byte_minimum_random_string",
         }),
       ).toThrow(/JWT_ACCESS_SECRET/);
     });
 
-    it('requires OTP_HMAC_SECRET distinct from JWT secrets at startup', () => {
+    it("requires OTP_HMAC_SECRET distinct from JWT secrets at startup", () => {
       const env = validEnv();
       delete env.OTP_HMAC_SECRET;
-      expect(() => AppConfigService.fromProcessEnv(env)).toThrow(/OTP_HMAC_SECRET/);
+      expect(() => AppConfigService.fromProcessEnv(env)).toThrow(
+        /OTP_HMAC_SECRET/,
+      );
     });
 
-    it('throws when DATABASE_URL is malformed', () => {
+    it("throws when DATABASE_URL is malformed", () => {
       expect(() =>
-        AppConfigService.fromProcessEnv({ ...validEnv(), DATABASE_URL: 'not-a-url' }),
+        AppConfigService.fromProcessEnv({
+          ...validEnv(),
+          DATABASE_URL: "not-a-url",
+        }),
       ).toThrow(/DATABASE_URL/);
     });
 
-    it('throws when SMS_PROVIDER is unsupported', () => {
+    it("throws when SMS_PROVIDER is unsupported", () => {
       expect(() =>
-        AppConfigService.fromProcessEnv({ ...validEnv(), SMS_PROVIDER: 'pony-express' }),
+        AppConfigService.fromProcessEnv({
+          ...validEnv(),
+          SMS_PROVIDER: "pony-express",
+        }),
       ).toThrow(/SMS_PROVIDER/);
     });
 
-    it('parses empty CORS_ALLOWED_ORIGINS to an empty list', () => {
+    it("parses empty CORS_ALLOWED_ORIGINS to an empty list", () => {
       const svc = AppConfigService.fromProcessEnv({
         ...validEnv(),
-        CORS_ALLOWED_ORIGINS: '',
+        CORS_ALLOWED_ORIGINS: "",
       });
       expect(svc.corsOrigins).toEqual([]);
     });

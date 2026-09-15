@@ -1,6 +1,6 @@
-import type { PrismaService } from '../../infra/prisma/prisma.service';
+import type { PrismaService } from "../../infra/prisma/prisma.service";
 
-import { MediaRepository } from './media.repository';
+import { MediaRepository } from "./media.repository";
 
 // =============================================================================
 // MediaRepository spec — Phase 4 transactional invariants that live below
@@ -12,7 +12,9 @@ import { MediaRepository } from './media.repository';
 
 function makePrisma() {
   const mediaAsset = {
-    create: jest.fn().mockImplementation(async ({ data }: { data: unknown }) => data),
+    create: jest
+      .fn()
+      .mockImplementation(async ({ data }: { data: unknown }) => data),
     update: jest.fn().mockResolvedValue(undefined),
     updateMany: jest.fn().mockResolvedValue({ count: 0 }),
     count: jest.fn().mockResolvedValue(0),
@@ -23,7 +25,7 @@ function makePrisma() {
   const prisma = {
     mediaAsset,
     $transaction: jest.fn().mockImplementation(async (arg: unknown) => {
-      if (typeof arg === 'function') return arg({ mediaAsset });
+      if (typeof arg === "function") return arg({ mediaAsset });
       return Promise.all(arg as Promise<unknown>[]);
     }),
   };
@@ -37,8 +39,8 @@ function makeRepo() {
 }
 
 const baseCreate = {
-  kind: 'IMAGE',
-  url: 'https://media/x.jpg',
+  kind: "IMAGE",
+  url: "https://media/x.jpg",
   thumbUrl: null,
   isPrimary: false,
   durationMs: null,
@@ -49,122 +51,136 @@ const baseCreate = {
   capturedAt: null,
 } as const;
 
-describe('MediaRepository.createAndEnforcePrimary — typed-slot supersede', () => {
-  it.each(['HEADSHOT', 'FULL_BODY', 'PROFILE', 'THREE_QUARTER', 'DIGITALS'] as const)(
-    'soft-deletes the previous active %s before creating the new one',
+describe("MediaRepository.createAndEnforcePrimary — typed-slot supersede", () => {
+  it.each([
+    "HEADSHOT",
+    "FULL_BODY",
+    "PROFILE",
+    "THREE_QUARTER",
+    "DIGITALS",
+  ] as const)(
+    "soft-deletes the previous active %s before creating the new one",
     async (shotType) => {
       const { repo, mediaAsset } = makeRepo();
-      await repo.createAndEnforcePrimary('t1', { ...baseCreate, shotType });
+      await repo.createAndEnforcePrimary("t1", { ...baseCreate, shotType });
       expect(mediaAsset.updateMany).toHaveBeenCalledWith({
-        where: { talentId: 't1', kind: 'IMAGE', shotType, deletedAt: null },
+        where: { talentId: "t1", kind: "IMAGE", shotType, deletedAt: null },
         data: { deletedAt: expect.any(Date) },
       });
     },
   );
 
-  it('does not supersede OTHER or untyped images', async () => {
+  it("does not supersede OTHER or untyped images", async () => {
     const { repo, mediaAsset } = makeRepo();
-    await repo.createAndEnforcePrimary('t1', { ...baseCreate, shotType: 'OTHER' });
-    await repo.createAndEnforcePrimary('t1', { ...baseCreate });
+    await repo.createAndEnforcePrimary("t1", {
+      ...baseCreate,
+      shotType: "OTHER",
+    });
+    await repo.createAndEnforcePrimary("t1", { ...baseCreate });
     // No soft-delete updateMany fired (isPrimary is false, kind is IMAGE).
     expect(mediaAsset.updateMany).not.toHaveBeenCalled();
   });
 
-  it('does not run the slot supersede for VIDEO assets', async () => {
+  it("does not run the slot supersede for VIDEO assets", async () => {
     const { repo, mediaAsset } = makeRepo();
     mediaAsset.count.mockResolvedValue(1); // showreel already exists
-    await repo.createAndEnforcePrimary('t1', { ...baseCreate, kind: 'VIDEO' });
+    await repo.createAndEnforcePrimary("t1", { ...baseCreate, kind: "VIDEO" });
     expect(mediaAsset.updateMany).not.toHaveBeenCalled();
   });
 });
 
-describe('MediaRepository.createAndEnforcePrimary — showreel auto-designation', () => {
-  it('marks the first active VIDEO as the showreel', async () => {
+describe("MediaRepository.createAndEnforcePrimary — showreel auto-designation", () => {
+  it("marks the first active VIDEO as the showreel", async () => {
     const { repo, mediaAsset } = makeRepo();
     mediaAsset.count.mockResolvedValue(0); // no active showreel yet
-    const created = await repo.createAndEnforcePrimary('t1', {
+    const created = await repo.createAndEnforcePrimary("t1", {
       ...baseCreate,
-      kind: 'VIDEO',
+      kind: "VIDEO",
     });
     expect((created as { isShowreel: boolean }).isShowreel).toBe(true);
   });
 
-  it('leaves later videos unflagged when a showreel already exists', async () => {
+  it("leaves later videos unflagged when a showreel already exists", async () => {
     const { repo, mediaAsset } = makeRepo();
     mediaAsset.count.mockResolvedValue(1);
-    const created = await repo.createAndEnforcePrimary('t1', {
+    const created = await repo.createAndEnforcePrimary("t1", {
       ...baseCreate,
-      kind: 'VIDEO',
+      kind: "VIDEO",
     });
     expect((created as { isShowreel: boolean }).isShowreel).toBe(false);
   });
 
-  it('never auto-flags IMAGE assets', async () => {
+  it("never auto-flags IMAGE assets", async () => {
     const { repo, mediaAsset } = makeRepo();
-    const created = await repo.createAndEnforcePrimary('t1', { ...baseCreate });
+    const created = await repo.createAndEnforcePrimary("t1", { ...baseCreate });
     expect((created as { isShowreel: boolean }).isShowreel).toBe(false);
     expect(mediaAsset.count).not.toHaveBeenCalled();
   });
 });
 
-describe('MediaRepository.setShowreel', () => {
-  it('demotes other showreels and promotes the target atomically', async () => {
+describe("MediaRepository.setShowreel", () => {
+  it("demotes other showreels and promotes the target atomically", async () => {
     const { repo, mediaAsset } = makeRepo();
-    await repo.setShowreel('t1', 'm2');
+    await repo.setShowreel("t1", "m2");
     expect(mediaAsset.updateMany).toHaveBeenCalledWith({
-      where: { talentId: 't1', isShowreel: true, deletedAt: null, NOT: { id: 'm2' } },
+      where: {
+        talentId: "t1",
+        isShowreel: true,
+        deletedAt: null,
+        NOT: { id: "m2" },
+      },
       data: { isShowreel: false },
     });
     expect(mediaAsset.updateMany).toHaveBeenCalledWith({
-      where: { id: 'm2', talentId: 't1', deletedAt: null },
+      where: { id: "m2", talentId: "t1", deletedAt: null },
       data: { isShowreel: true },
     });
   });
 });
 
-describe('MediaRepository.promoteOldestVideoToShowreel', () => {
-  it('promotes the oldest active VIDEO when no showreel remains', async () => {
+describe("MediaRepository.promoteOldestVideoToShowreel", () => {
+  it("promotes the oldest active VIDEO when no showreel remains", async () => {
     const { repo, mediaAsset } = makeRepo();
     mediaAsset.count.mockResolvedValue(0);
-    mediaAsset.findFirst.mockResolvedValue({ id: 'oldest-video' });
-    await repo.promoteOldestVideoToShowreel('t1');
+    mediaAsset.findFirst.mockResolvedValue({ id: "oldest-video" });
+    await repo.promoteOldestVideoToShowreel("t1");
     expect(mediaAsset.findFirst).toHaveBeenCalledWith({
-      where: { talentId: 't1', kind: 'VIDEO', deletedAt: null },
-      orderBy: { createdAt: 'asc' },
+      where: { talentId: "t1", kind: "VIDEO", deletedAt: null },
+      orderBy: { createdAt: "asc" },
     });
     expect(mediaAsset.update).toHaveBeenCalledWith({
-      where: { id: 'oldest-video' },
+      where: { id: "oldest-video" },
       data: { isShowreel: true },
     });
   });
 
-  it('is a no-op when an active showreel still exists', async () => {
+  it("is a no-op when an active showreel still exists", async () => {
     const { repo, mediaAsset } = makeRepo();
     mediaAsset.count.mockResolvedValue(1);
-    await repo.promoteOldestVideoToShowreel('t1');
+    await repo.promoteOldestVideoToShowreel("t1");
     expect(mediaAsset.findFirst).not.toHaveBeenCalled();
     expect(mediaAsset.update).not.toHaveBeenCalled();
   });
 
-  it('is a no-op when the talent has no remaining videos', async () => {
+  it("is a no-op when the talent has no remaining videos", async () => {
     const { repo, mediaAsset } = makeRepo();
     mediaAsset.count.mockResolvedValue(0);
     mediaAsset.findFirst.mockResolvedValue(null);
-    await repo.promoteOldestVideoToShowreel('t1');
+    await repo.promoteOldestVideoToShowreel("t1");
     expect(mediaAsset.update).not.toHaveBeenCalled();
   });
 });
 
-describe('MediaRepository.createAndEnforcePrimary — cover photo across a slot replace', () => {
-  it('carries isPrimary to the replacement when the superseded slot held the cover', async () => {
+describe("MediaRepository.createAndEnforcePrimary — cover photo across a slot replace", () => {
+  it("carries isPrimary to the replacement when the superseded slot held the cover", async () => {
     const { repo, mediaAsset } = makeRepo();
     // The outgoing HEADSHOT was the profile's cover photo.
     mediaAsset.findMany.mockResolvedValue([{ isPrimary: true }]);
 
-    const created = (await repo.createAndEnforcePrimary('t1', {
-      kind: 'IMAGE',
-      url: 'https://media/new-headshot.jpg',
-      shotType: 'HEADSHOT',
+    const created = (await repo.createAndEnforcePrimary("t1", {
+      kind: "IMAGE",
+      url: "https://media/new-headshot.jpg",
+      shotType: "HEADSHOT",
       isPrimary: false,
     } as never)) as { isPrimary: boolean };
 
@@ -173,14 +189,14 @@ describe('MediaRepository.createAndEnforcePrimary — cover photo across a slot 
     expect(created.isPrimary).toBe(true);
   });
 
-  it('leaves isPrimary false when the superseded slot was not the cover', async () => {
+  it("leaves isPrimary false when the superseded slot was not the cover", async () => {
     const { repo, mediaAsset } = makeRepo();
     mediaAsset.findMany.mockResolvedValue([{ isPrimary: false }]);
 
-    const created = (await repo.createAndEnforcePrimary('t1', {
-      kind: 'IMAGE',
-      url: 'https://media/new-headshot.jpg',
-      shotType: 'HEADSHOT',
+    const created = (await repo.createAndEnforcePrimary("t1", {
+      kind: "IMAGE",
+      url: "https://media/new-headshot.jpg",
+      shotType: "HEADSHOT",
       isPrimary: false,
     } as never)) as { isPrimary: boolean };
 

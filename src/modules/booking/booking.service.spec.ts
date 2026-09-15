@@ -1,26 +1,26 @@
-import { EventEmitter2 } from '@nestjs/event-emitter';
+import { EventEmitter2 } from "@nestjs/event-emitter";
 import type {
   Booking,
   ProducerProfile,
   Project,
   Role,
   TalentProfile,
-} from '@prisma/client';
+} from "@prisma/client";
 
-import { ForbiddenError, NotFoundError } from '../../common/errors/app-error';
+import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
 import {
   BookingActiveConflictError,
   BookingAttestationExistsError,
   BookingAttestationNotAllowedError,
   BookingInvalidTransitionError,
   BookingNotAllowedError,
-} from '../../common/errors/domain-errors';
-import type { ProducerRepository } from '../producer/producer.repository';
-import type { TalentRepository } from '../talent/talent.repository';
+} from "../../common/errors/domain-errors";
+import type { ProducerRepository } from "../producer/producer.repository";
+import type { TalentRepository } from "../talent/talent.repository";
 
-import type { BookingWithEmbeds } from './booking.mapper';
-import type { BookingRepository } from './booking.repository';
-import { BookingService } from './booking.service';
+import type { BookingWithEmbeds } from "./booking.mapper";
+import type { BookingRepository } from "./booking.repository";
+import { BookingService } from "./booking.service";
 
 // =============================================================================
 // BookingService spec — covers every transition in the state machine, every
@@ -58,7 +58,10 @@ function makeBookingRepo() {
 }
 
 function makeTalentRepo(
-  profile: Partial<TalentProfile> | null = { id: 't1', userId: 'u-talent' } as TalentProfile,
+  profile: Partial<TalentProfile> | null = {
+    id: "t1",
+    userId: "u-talent",
+  } as TalentProfile,
 ) {
   return {
     findByUserId: jest.fn().mockResolvedValue(profile),
@@ -70,7 +73,10 @@ function makeTalentRepo(
 }
 
 function makeProducerRepo(
-  profile: Partial<ProducerProfile> | null = { id: 'p1', userId: 'u-prod' } as ProducerProfile,
+  profile: Partial<ProducerProfile> | null = {
+    id: "p1",
+    userId: "u-prod",
+  } as ProducerProfile,
 ) {
   return {
     findByUserId: jest.fn().mockResolvedValue(profile),
@@ -82,16 +88,16 @@ function makeProducerRepo(
 
 function makeProject(overrides: Partial<Project> = {}): Project {
   return {
-    id: 'proj1',
-    producerId: 'p1',
-    title: 'Cairo Nights',
-    type: 'FILM',
-    description: 'desc',
+    id: "proj1",
+    producerId: "p1",
+    title: "Cairo Nights",
+    type: "FILM",
+    description: "desc",
     shootStart: null,
     shootEnd: null,
-    city: 'Cairo',
-    governorate: 'Cairo',
-    status: 'PUBLISHED',
+    city: "Cairo",
+    governorate: "Cairo",
+    status: "PUBLISHED",
     moderatedAt: null,
     moderatedBy: null,
     rejectionReason: null,
@@ -109,22 +115,22 @@ function makeProject(overrides: Partial<Project> = {}): Project {
 
 function makeRole(overrides: Partial<Role> = {}): Role & { project: Project } {
   return {
-    id: 'r1',
-    projectId: 'proj1',
-    title: 'Lead actor',
+    id: "r1",
+    projectId: "proj1",
+    title: "Lead actor",
     headcount: 1,
     gender: null,
     ageMin: 25,
     ageMax: 40,
-    category: 'ACTOR',
-    categories: ['ACTOR'],
+    category: "ACTOR",
+    categories: ["ACTOR"],
     preferredSkills: [],
     ageGroup: null,
     requiredSkills: [],
     dialects: [],
-    payStatus: 'PAID',
+    payStatus: "PAID",
     payAmountEgp: 50000,
-    description: 'role desc',
+    description: "role desc",
     closedAt: null,
     autoClosedAt: null,
     createdAt: new Date(),
@@ -137,26 +143,26 @@ function makeTalent(overrides: Partial<TalentProfile> = {}): TalentProfile & {
   mediaAssets: never[];
 } {
   return {
-    id: 't1',
-    userId: 'u-talent',
-    displayName: 'Mario Talent',
+    id: "t1",
+    userId: "u-talent",
+    displayName: "Mario Talent",
     bio: null,
-    categories: ['ACTOR'],
-    gender: 'MALE',
-    dob: new Date('1995-01-01'),
-    city: 'Cairo',
-    governorate: 'Cairo',
+    categories: ["ACTOR"],
+    gender: "MALE",
+    dob: new Date("1995-01-01"),
+    city: "Cairo",
+    governorate: "Cairo",
     heightCm: 180,
-    languages: ['ar'],
-    dialects: ['EGYPTIAN'],
+    languages: ["ar"],
+    dialects: ["EGYPTIAN"],
     skills: [],
     skillsDetailed: [],
     openToTravel: false,
     completeness: 80,
     lastActiveAt: new Date(),
-    visibility: 'PUBLIC',
+    visibility: "PUBLIC",
     hideAge: false,
-    locationPrecision: 'CITY',
+    locationPrecision: "CITY",
     blockedProducers: [],
     socialLinks: [],
     isMinor: false,
@@ -202,14 +208,16 @@ function makeTalent(overrides: Partial<TalentProfile> = {}): TalentProfile & {
   };
 }
 
-function makeProducer(overrides: Partial<ProducerProfile> = {}): ProducerProfile {
+function makeProducer(
+  overrides: Partial<ProducerProfile> = {},
+): ProducerProfile {
   return {
-    id: 'p1',
-    userId: 'u-prod',
-    companyName: 'Mizan Studios',
-    companyType: 'studio',
-    city: 'Cairo',
-    governorate: 'Cairo',
+    id: "p1",
+    userId: "u-prod",
+    companyName: "Mizan Studios",
+    companyType: "studio",
+    city: "Cairo",
+    governorate: "Cairo",
     website: null,
     logoUrl: null,
     foundedYear: null,
@@ -231,18 +239,18 @@ function makeProducer(overrides: Partial<ProducerProfile> = {}): ProducerProfile
 
 function makeBookingRow(overrides: Partial<Booking> = {}): BookingWithEmbeds {
   return {
-    id: 'b1',
-    applicationId: 'a1',
-    roleId: 'r1',
-    talentId: 't1',
-    producerId: 'p1',
-    status: 'ISSUED',
-    agreedPayStatus: 'PAID',
+    id: "b1",
+    applicationId: "a1",
+    roleId: "r1",
+    talentId: "t1",
+    producerId: "p1",
+    status: "ISSUED",
+    agreedPayStatus: "PAID",
     agreedPayAmountEgp: 50000,
     note: null,
     cancellationReason: null,
     declineReason: null,
-    issuedAt: new Date('2026-01-01'),
+    issuedAt: new Date("2026-01-01"),
     acceptedAt: null,
     declinedAt: null,
     cancelledAt: null,
@@ -260,7 +268,6 @@ function makeBookingRow(overrides: Partial<Booking> = {}): BookingWithEmbeds {
   };
 }
 
-
 /**
  * ON-SET Phase 8 conflict checker. Defaults to a clean calendar so existing
  * tests are unaffected; the conflict-specific tests below override it.
@@ -268,18 +275,20 @@ function makeBookingRow(overrides: Partial<Booking> = {}): BookingWithEmbeds {
 function makeConflicts() {
   return {
     loadSchedule: jest.fn().mockResolvedValue({ commitments: [] }),
-    check: jest.fn().mockReturnValue({ status: 'NONE', items: [] }),
-    checkOne: jest.fn().mockResolvedValue({ status: 'NONE', items: [] }),
+    check: jest.fn().mockReturnValue({ status: "NONE", items: [] }),
+    checkOne: jest.fn().mockResolvedValue({ status: "NONE", items: [] }),
   };
 }
 
-function makeService(overrides: {
-  bookings?: ReturnType<typeof makeBookingRepo>;
-  talents?: ReturnType<typeof makeTalentRepo>;
-  producers?: ReturnType<typeof makeProducerRepo>;
-  events?: { emit: jest.Mock };
-  conflicts?: ReturnType<typeof makeConflicts>;
-} = {}) {
+function makeService(
+  overrides: {
+    bookings?: ReturnType<typeof makeBookingRepo>;
+    talents?: ReturnType<typeof makeTalentRepo>;
+    producers?: ReturnType<typeof makeProducerRepo>;
+    events?: { emit: jest.Mock };
+    conflicts?: ReturnType<typeof makeConflicts>;
+  } = {},
+) {
   const bookings = overrides.bookings ?? makeBookingRepo();
   const talents = overrides.talents ?? makeTalentRepo();
   const producers = overrides.producers ?? makeProducerRepo();
@@ -299,164 +308,178 @@ function makeService(overrides: {
 // issue()
 // =============================================================================
 
-describe('BookingService.issue', () => {
-  function preflight(overrides: Partial<{
-    status: string;
-    role: { closedAt: Date | null; payStatus: string; payAmountEgp: number | null; project: { status: string; producerId: string } };
-  }> = {}) {
-    return {
-      id: 'a1',
-      status: 'SHORTLISTED',
-      roleId: 'r1',
-      talentId: 't1',
+describe("BookingService.issue", () => {
+  function preflight(
+    overrides: Partial<{
+      status: string;
       role: {
-        id: 'r1',
+        closedAt: Date | null;
+        payStatus: string;
+        payAmountEgp: number | null;
+        project: { status: string; producerId: string };
+      };
+    }> = {},
+  ) {
+    return {
+      id: "a1",
+      status: "SHORTLISTED",
+      roleId: "r1",
+      talentId: "t1",
+      role: {
+        id: "r1",
         closedAt: null,
-        payStatus: 'PAID',
+        payStatus: "PAID",
         payAmountEgp: 50000,
-        project: { id: 'proj1', status: 'PUBLISHED', producerId: 'p1' },
+        project: { id: "proj1", status: "PUBLISHED", producerId: "p1" },
         ...(overrides.role ?? {}),
       },
       ...overrides,
     };
   }
 
-  it('throws ForbiddenError when actor is not a producer', async () => {
+  it("throws ForbiddenError when actor is not a producer", async () => {
     const { service } = makeService({ producers: makeProducerRepo(null) });
     await expect(
-      service.issue('u-not-prod', 'a1', { note: 'ok' }),
+      service.issue("u-not-prod", "a1", { note: "ok" }),
     ).rejects.toThrow(ForbiddenError);
   });
 
-  it('throws NotFoundError when application does not exist', async () => {
+  it("throws NotFoundError when application does not exist", async () => {
     const bookings = makeBookingRepo();
     bookings.findApplicationForIssue.mockResolvedValueOnce(null);
     const { service } = makeService({ bookings });
-    await expect(service.issue('u-prod', 'missing', {})).rejects.toThrow(
+    await expect(service.issue("u-prod", "missing", {})).rejects.toThrow(
       NotFoundError,
     );
   });
 
-  it('returns 404 (not 403) when producer does not own the application', async () => {
+  it("returns 404 (not 403) when producer does not own the application", async () => {
     const bookings = makeBookingRepo();
     bookings.findApplicationForIssue.mockResolvedValueOnce(
-      preflight({ role: { closedAt: null, payStatus: 'PAID', payAmountEgp: 50000, project: { status: 'PUBLISHED', producerId: 'p-other' } } }),
+      preflight({
+        role: {
+          closedAt: null,
+          payStatus: "PAID",
+          payAmountEgp: 50000,
+          project: { status: "PUBLISHED", producerId: "p-other" },
+        },
+      }),
     );
     const { service } = makeService({ bookings });
-    await expect(service.issue('u-prod', 'a1', {})).rejects.toThrow(
+    await expect(service.issue("u-prod", "a1", {})).rejects.toThrow(
       NotFoundError,
     );
   });
 
-  it('blocks issuing from a SUBMITTED application — must shortlist first', async () => {
+  it("blocks issuing from a SUBMITTED application — must shortlist first", async () => {
     const bookings = makeBookingRepo();
     bookings.findApplicationForIssue.mockResolvedValueOnce(
-      preflight({ status: 'SUBMITTED' }),
+      preflight({ status: "SUBMITTED" }),
     );
     const { service } = makeService({ bookings });
-    await expect(service.issue('u-prod', 'a1', {})).rejects.toThrow(
+    await expect(service.issue("u-prod", "a1", {})).rejects.toThrow(
       BookingNotAllowedError,
     );
   });
 
-  it('blocks issuing on a closed role', async () => {
+  it("blocks issuing on a closed role", async () => {
     const bookings = makeBookingRepo();
     bookings.findApplicationForIssue.mockResolvedValueOnce(
       preflight({
         role: {
           closedAt: new Date(),
-          payStatus: 'PAID',
+          payStatus: "PAID",
           payAmountEgp: 50000,
-          project: { status: 'PUBLISHED', producerId: 'p1' },
+          project: { status: "PUBLISHED", producerId: "p1" },
         },
       }),
     );
     const { service } = makeService({ bookings });
-    await expect(service.issue('u-prod', 'a1', {})).rejects.toThrow(
+    await expect(service.issue("u-prod", "a1", {})).rejects.toThrow(
       BookingNotAllowedError,
     );
   });
 
-  it('blocks issuing on a non-PUBLISHED project', async () => {
+  it("blocks issuing on a non-PUBLISHED project", async () => {
     const bookings = makeBookingRepo();
     bookings.findApplicationForIssue.mockResolvedValueOnce(
       preflight({
         role: {
           closedAt: null,
-          payStatus: 'PAID',
+          payStatus: "PAID",
           payAmountEgp: 50000,
-          project: { status: 'DRAFT', producerId: 'p1' },
+          project: { status: "DRAFT", producerId: "p1" },
         },
       }),
     );
     const { service } = makeService({ bookings });
-    await expect(service.issue('u-prod', 'a1', {})).rejects.toThrow(
+    await expect(service.issue("u-prod", "a1", {})).rejects.toThrow(
       BookingNotAllowedError,
     );
   });
 
-  it('throws BookingActiveConflictError when an ISSUED booking already exists', async () => {
+  it("throws BookingActiveConflictError when an ISSUED booking already exists", async () => {
     const bookings = makeBookingRepo();
     bookings.findApplicationForIssue.mockResolvedValueOnce(preflight());
     bookings.findActiveByRoleAndTalent.mockResolvedValueOnce({
-      id: 'b-existing',
-      status: 'ISSUED',
+      id: "b-existing",
+      status: "ISSUED",
     });
     const { service } = makeService({ bookings });
-    await expect(service.issue('u-prod', 'a1', {})).rejects.toThrow(
+    await expect(service.issue("u-prod", "a1", {})).rejects.toThrow(
       BookingActiveConflictError,
     );
   });
 
-  it('snapshots pay terms from the role at issue time', async () => {
+  it("snapshots pay terms from the role at issue time", async () => {
     const bookings = makeBookingRepo();
     bookings.findApplicationForIssue.mockResolvedValueOnce(
       preflight({
         role: {
           closedAt: null,
-          payStatus: 'PAID',
+          payStatus: "PAID",
           payAmountEgp: 75000,
-          project: { status: 'PUBLISHED', producerId: 'p1' },
+          project: { status: "PUBLISHED", producerId: "p1" },
         },
       }),
     );
     bookings.findActiveByRoleAndTalent.mockResolvedValueOnce(null);
     bookings.issueInTransaction.mockResolvedValueOnce(
-      makeBookingRow({ agreedPayStatus: 'PAID', agreedPayAmountEgp: 75000 }),
+      makeBookingRow({ agreedPayStatus: "PAID", agreedPayAmountEgp: 75000 }),
     );
     const { service } = makeService({ bookings });
-    const result = await service.issue('u-prod', 'a1', { note: 'shoot 5/4' });
-    expect(result.agreedPayStatus).toBe('PAID');
+    const result = await service.issue("u-prod", "a1", { note: "shoot 5/4" });
+    expect(result.agreedPayStatus).toBe("PAID");
     expect(result.agreedPayAmountEgp).toBe(75000);
     // Verify the snapshot was passed to the repository, not derived later
     expect(bookings.issueInTransaction).toHaveBeenCalledWith(
-      'a1',
+      "a1",
       expect.objectContaining({
-        agreedPayStatus: 'PAID',
+        agreedPayStatus: "PAID",
         agreedPayAmountEgp: 75000,
-        note: 'shoot 5/4',
+        note: "shoot 5/4",
       }),
     );
   });
 
-  it('emits booking.issued with the talent as recipient', async () => {
+  it("emits booking.issued with the talent as recipient", async () => {
     const bookings = makeBookingRepo();
     bookings.findApplicationForIssue.mockResolvedValueOnce(preflight());
     bookings.findActiveByRoleAndTalent.mockResolvedValueOnce(null);
     bookings.issueInTransaction.mockResolvedValueOnce(makeBookingRow());
     const events = { emit: jest.fn() };
     const talents = makeTalentRepo({
-      id: 't1',
-      userId: 'u-talent',
+      id: "t1",
+      userId: "u-talent",
     } as TalentProfile);
     const { service } = makeService({ bookings, events, talents });
-    await service.issue('u-prod', 'a1', {});
+    await service.issue("u-prod", "a1", {});
     expect(events.emit).toHaveBeenCalledWith(
-      'booking.issued',
+      "booking.issued",
       expect.objectContaining({
-        bookingId: 'b1',
-        recipientUserId: 'u-talent',
-        roleTitle: 'Lead actor',
+        bookingId: "b1",
+        recipientUserId: "u-talent",
+        roleTitle: "Lead actor",
       }),
     );
   });
@@ -466,43 +489,49 @@ describe('BookingService.issue', () => {
 // accept()
 // =============================================================================
 
-describe('BookingService.accept', () => {
-  it('throws NotFoundError if booking belongs to another talent', async () => {
-    const bookings = makeBookingRepo();
-    bookings.findById.mockResolvedValueOnce(makeBookingRow({ talentId: 't-other' }));
-    const { service } = makeService({ bookings });
-    await expect(service.accept('u-talent', 'b1')).rejects.toThrow(NotFoundError);
-  });
-
-  it('rejects accept on non-ISSUED booking', async () => {
+describe("BookingService.accept", () => {
+  it("throws NotFoundError if booking belongs to another talent", async () => {
     const bookings = makeBookingRepo();
     bookings.findById.mockResolvedValueOnce(
-      makeBookingRow({ status: 'ACCEPTED', acceptedAt: new Date() }),
+      makeBookingRow({ talentId: "t-other" }),
     );
     const { service } = makeService({ bookings });
-    await expect(service.accept('u-talent', 'b1')).rejects.toThrow(
+    await expect(service.accept("u-talent", "b1")).rejects.toThrow(
+      NotFoundError,
+    );
+  });
+
+  it("rejects accept on non-ISSUED booking", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValueOnce(
+      makeBookingRow({ status: "ACCEPTED", acceptedAt: new Date() }),
+    );
+    const { service } = makeService({ bookings });
+    await expect(service.accept("u-talent", "b1")).rejects.toThrow(
       BookingInvalidTransitionError,
     );
   });
 
-  it('flips Booking → ACCEPTED + Application → BOOKED + emits to producer', async () => {
+  it("flips Booking → ACCEPTED + Application → BOOKED + emits to producer", async () => {
     const bookings = makeBookingRepo();
-    bookings.findById.mockResolvedValueOnce(makeBookingRow({ status: 'ISSUED' }));
+    bookings.findById.mockResolvedValueOnce(
+      makeBookingRow({ status: "ISSUED" }),
+    );
     bookings.acceptInTransaction.mockResolvedValueOnce(
-      makeBookingRow({ status: 'ACCEPTED', acceptedAt: new Date() }),
+      makeBookingRow({ status: "ACCEPTED", acceptedAt: new Date() }),
     );
     const events = { emit: jest.fn() };
     const producers = makeProducerRepo({
-      id: 'p1',
-      userId: 'u-prod',
+      id: "p1",
+      userId: "u-prod",
     } as ProducerProfile);
     const { service } = makeService({ bookings, events, producers });
-    const result = await service.accept('u-talent', 'b1');
-    expect(result.status).toBe('ACCEPTED');
-    expect(bookings.acceptInTransaction).toHaveBeenCalledWith('b1', 'a1');
+    const result = await service.accept("u-talent", "b1");
+    expect(result.status).toBe("ACCEPTED");
+    expect(bookings.acceptInTransaction).toHaveBeenCalledWith("b1", "a1");
     expect(events.emit).toHaveBeenCalledWith(
-      'booking.accepted',
-      expect.objectContaining({ recipientUserId: 'u-prod' }),
+      "booking.accepted",
+      expect.objectContaining({ recipientUserId: "u-prod" }),
     );
   });
 });
@@ -511,42 +540,44 @@ describe('BookingService.accept', () => {
 // decline()
 // =============================================================================
 
-describe('BookingService.decline', () => {
-  it('rejects decline on non-ISSUED booking', async () => {
+describe("BookingService.decline", () => {
+  it("rejects decline on non-ISSUED booking", async () => {
     const bookings = makeBookingRepo();
     bookings.findById.mockResolvedValueOnce(
-      makeBookingRow({ status: 'CANCELLED' }),
+      makeBookingRow({ status: "CANCELLED" }),
     );
     const { service } = makeService({ bookings });
-    await expect(service.decline('u-talent', 'b1', {})).rejects.toThrow(
+    await expect(service.decline("u-talent", "b1", {})).rejects.toThrow(
       BookingInvalidTransitionError,
     );
   });
 
-  it('forwards decline reason and emits to producer', async () => {
+  it("forwards decline reason and emits to producer", async () => {
     const bookings = makeBookingRepo();
-    bookings.findById.mockResolvedValueOnce(makeBookingRow({ status: 'ISSUED' }));
+    bookings.findById.mockResolvedValueOnce(
+      makeBookingRow({ status: "ISSUED" }),
+    );
     bookings.declineInTransaction.mockResolvedValueOnce(
       makeBookingRow({
-        status: 'DECLINED',
-        declineReason: 'schedule conflict',
+        status: "DECLINED",
+        declineReason: "schedule conflict",
         declinedAt: new Date(),
       }),
     );
     const events = { emit: jest.fn() };
     const { service } = makeService({ bookings, events });
-    const result = await service.decline('u-talent', 'b1', {
-      reason: 'schedule conflict',
+    const result = await service.decline("u-talent", "b1", {
+      reason: "schedule conflict",
     });
-    expect(result.declineReason).toBe('schedule conflict');
+    expect(result.declineReason).toBe("schedule conflict");
     expect(bookings.declineInTransaction).toHaveBeenCalledWith(
-      'b1',
-      'a1',
-      'schedule conflict',
+      "b1",
+      "a1",
+      "schedule conflict",
     );
     expect(events.emit).toHaveBeenCalledWith(
-      'booking.declined',
-      expect.objectContaining({ reason: 'schedule conflict' }),
+      "booking.declined",
+      expect.objectContaining({ reason: "schedule conflict" }),
     );
   });
 });
@@ -555,66 +586,70 @@ describe('BookingService.decline', () => {
 // cancel()
 // =============================================================================
 
-describe('BookingService.cancel', () => {
-  it('rejects cancel on terminal-state booking', async () => {
+describe("BookingService.cancel", () => {
+  it("rejects cancel on terminal-state booking", async () => {
     const bookings = makeBookingRepo();
     bookings.findById.mockResolvedValueOnce(
-      makeBookingRow({ status: 'COMPLETED' }),
+      makeBookingRow({ status: "COMPLETED" }),
     );
     const { service } = makeService({ bookings });
-    await expect(service.cancel('u-prod', 'b1', {})).rejects.toThrow(
+    await expect(service.cancel("u-prod", "b1", {})).rejects.toThrow(
       BookingInvalidTransitionError,
     );
   });
 
-  it('does NOT revert app to SHORTLISTED when cancelling an ISSUED booking', async () => {
-    const bookings = makeBookingRepo();
-    bookings.findById.mockResolvedValueOnce(makeBookingRow({ status: 'ISSUED' }));
-    bookings.cancelInTransaction.mockResolvedValueOnce(
-      makeBookingRow({ status: 'CANCELLED' }),
-    );
-    const { service } = makeService({ bookings });
-    await service.cancel('u-prod', 'b1', { reason: 'budget' });
-    expect(bookings.cancelInTransaction).toHaveBeenCalledWith(
-      'b1',
-      'a1',
-      false, // do NOT revert — app was already SHORTLISTED
-      'budget',
-    );
-  });
-
-  it('reverts app to SHORTLISTED when cancelling an ACCEPTED booking', async () => {
+  it("does NOT revert app to SHORTLISTED when cancelling an ISSUED booking", async () => {
     const bookings = makeBookingRepo();
     bookings.findById.mockResolvedValueOnce(
-      makeBookingRow({ status: 'ACCEPTED', acceptedAt: new Date() }),
+      makeBookingRow({ status: "ISSUED" }),
     );
     bookings.cancelInTransaction.mockResolvedValueOnce(
-      makeBookingRow({ status: 'CANCELLED' }),
+      makeBookingRow({ status: "CANCELLED" }),
     );
     const { service } = makeService({ bookings });
-    await service.cancel('u-prod', 'b1', { reason: 'gig pulled' });
+    await service.cancel("u-prod", "b1", { reason: "budget" });
     expect(bookings.cancelInTransaction).toHaveBeenCalledWith(
-      'b1',
-      'a1',
-      true, // revert — app was BOOKED, must drop back to SHORTLISTED
-      'gig pulled',
+      "b1",
+      "a1",
+      false, // do NOT revert — app was already SHORTLISTED
+      "budget",
     );
   });
 
-  it('emits booking.cancelled to the talent with the reason', async () => {
+  it("reverts app to SHORTLISTED when cancelling an ACCEPTED booking", async () => {
     const bookings = makeBookingRepo();
-    bookings.findById.mockResolvedValueOnce(makeBookingRow({ status: 'ISSUED' }));
+    bookings.findById.mockResolvedValueOnce(
+      makeBookingRow({ status: "ACCEPTED", acceptedAt: new Date() }),
+    );
     bookings.cancelInTransaction.mockResolvedValueOnce(
-      makeBookingRow({ status: 'CANCELLED', cancellationReason: 'budget' }),
+      makeBookingRow({ status: "CANCELLED" }),
+    );
+    const { service } = makeService({ bookings });
+    await service.cancel("u-prod", "b1", { reason: "gig pulled" });
+    expect(bookings.cancelInTransaction).toHaveBeenCalledWith(
+      "b1",
+      "a1",
+      true, // revert — app was BOOKED, must drop back to SHORTLISTED
+      "gig pulled",
+    );
+  });
+
+  it("emits booking.cancelled to the talent with the reason", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValueOnce(
+      makeBookingRow({ status: "ISSUED" }),
+    );
+    bookings.cancelInTransaction.mockResolvedValueOnce(
+      makeBookingRow({ status: "CANCELLED", cancellationReason: "budget" }),
     );
     const events = { emit: jest.fn() };
     const { service } = makeService({ bookings, events });
-    await service.cancel('u-prod', 'b1', { reason: 'budget' });
+    await service.cancel("u-prod", "b1", { reason: "budget" });
     expect(events.emit).toHaveBeenCalledWith(
-      'booking.cancelled',
+      "booking.cancelled",
       expect.objectContaining({
-        recipientUserId: 'u-talent',
-        reason: 'budget',
+        recipientUserId: "u-talent",
+        reason: "budget",
       }),
     );
   });
@@ -624,31 +659,33 @@ describe('BookingService.cancel', () => {
 // complete()
 // =============================================================================
 
-describe('BookingService.complete', () => {
-  it('rejects complete on non-ACCEPTED booking', async () => {
+describe("BookingService.complete", () => {
+  it("rejects complete on non-ACCEPTED booking", async () => {
     const bookings = makeBookingRepo();
-    bookings.findById.mockResolvedValueOnce(makeBookingRow({ status: 'ISSUED' }));
+    bookings.findById.mockResolvedValueOnce(
+      makeBookingRow({ status: "ISSUED" }),
+    );
     const { service } = makeService({ bookings });
-    await expect(service.complete('u-prod', 'b1', {})).rejects.toThrow(
+    await expect(service.complete("u-prod", "b1", {})).rejects.toThrow(
       BookingInvalidTransitionError,
     );
   });
 
-  it('flips ACCEPTED → COMPLETED and emits to talent', async () => {
+  it("flips ACCEPTED → COMPLETED and emits to talent", async () => {
     const bookings = makeBookingRepo();
     bookings.findById.mockResolvedValueOnce(
-      makeBookingRow({ status: 'ACCEPTED' }),
+      makeBookingRow({ status: "ACCEPTED" }),
     );
     bookings.completeInTransaction.mockResolvedValueOnce(
-      makeBookingRow({ status: 'COMPLETED', completedAt: new Date() }),
+      makeBookingRow({ status: "COMPLETED", completedAt: new Date() }),
     );
     const events = { emit: jest.fn() };
     const { service } = makeService({ bookings, events });
-    const result = await service.complete('u-prod', 'b1', {});
-    expect(result.status).toBe('COMPLETED');
+    const result = await service.complete("u-prod", "b1", {});
+    expect(result.status).toBe("COMPLETED");
     expect(events.emit).toHaveBeenCalledWith(
-      'booking.completed',
-      expect.objectContaining({ recipientUserId: 'u-talent' }),
+      "booking.completed",
+      expect.objectContaining({ recipientUserId: "u-talent" }),
     );
   });
 });
@@ -657,15 +694,15 @@ describe('BookingService.complete', () => {
 // list*()
 // =============================================================================
 
-describe('BookingService.listForProducer', () => {
+describe("BookingService.listForProducer", () => {
   it('maps "active" folder to ISSUED + ACCEPTED statuses', async () => {
     const bookings = makeBookingRepo();
     bookings.listForProducer.mockResolvedValueOnce([]);
     const { service } = makeService({ bookings });
-    await service.listForProducer('u-prod', { folder: 'active', limit: 20 });
+    await service.listForProducer("u-prod", { folder: "active", limit: 20 });
     expect(bookings.listForProducer).toHaveBeenCalledWith(
-      'p1',
-      expect.objectContaining({ statuses: ['ISSUED', 'ACCEPTED'] }),
+      "p1",
+      expect.objectContaining({ statuses: ["ISSUED", "ACCEPTED"] }),
     );
   });
 
@@ -673,50 +710,50 @@ describe('BookingService.listForProducer', () => {
     const bookings = makeBookingRepo();
     bookings.listForProducer.mockResolvedValueOnce([]);
     const { service } = makeService({ bookings });
-    await service.listForProducer('u-prod', {
-      folder: 'cancelled',
+    await service.listForProducer("u-prod", {
+      folder: "cancelled",
       limit: 20,
     });
     expect(bookings.listForProducer).toHaveBeenCalledWith(
-      'p1',
-      expect.objectContaining({ statuses: ['DECLINED', 'CANCELLED'] }),
+      "p1",
+      expect.objectContaining({ statuses: ["DECLINED", "CANCELLED"] }),
     );
   });
 
-  it('returns nextCursor when limit + 1 rows come back from the repo', async () => {
+  it("returns nextCursor when limit + 1 rows come back from the repo", async () => {
     const bookings = makeBookingRepo();
     bookings.listForProducer.mockResolvedValueOnce([
-      makeBookingRow({ id: 'b1' }),
-      makeBookingRow({ id: 'b2' }),
-      makeBookingRow({ id: 'b3' }),
+      makeBookingRow({ id: "b1" }),
+      makeBookingRow({ id: "b2" }),
+      makeBookingRow({ id: "b3" }),
     ]);
     const { service } = makeService({ bookings });
-    const result = await service.listForProducer('u-prod', { limit: 2 });
+    const result = await service.listForProducer("u-prod", { limit: 2 });
     expect(result.items).toHaveLength(2);
     expect(result.nextCursor).not.toBeNull();
   });
 });
 
-describe('BookingService.listForTalent', () => {
-  it('throws ForbiddenError when actor has no talent profile', async () => {
+describe("BookingService.listForTalent", () => {
+  it("throws ForbiddenError when actor has no talent profile", async () => {
     const { service } = makeService({ talents: makeTalentRepo(null) });
-    await expect(service.listForTalent('u-noone', { limit: 20 })).rejects.toThrow(
-      ForbiddenError,
-    );
+    await expect(
+      service.listForTalent("u-noone", { limit: 20 }),
+    ).rejects.toThrow(ForbiddenError);
   });
 
-  it('returns empty list with null cursor when no rows', async () => {
+  it("returns empty list with null cursor when no rows", async () => {
     const bookings = makeBookingRepo();
     bookings.listForTalent.mockResolvedValueOnce([]);
     const { service } = makeService({ bookings });
-    const result = await service.listForTalent('u-talent', { limit: 20 });
+    const result = await service.listForTalent("u-talent", { limit: 20 });
     expect(result.items).toEqual([]);
     expect(result.nextCursor).toBeNull();
   });
 });
 
-describe('BookingService.autoCompleteEligibleBookings', () => {
-  it('returns zero when there are no eligible bookings', async () => {
+describe("BookingService.autoCompleteEligibleBookings", () => {
+  it("returns zero when there are no eligible bookings", async () => {
     const bookings = makeBookingRepo();
     bookings.findEligibleForAutoComplete.mockResolvedValue([]);
     const { service } = makeService({ bookings });
@@ -729,14 +766,22 @@ describe('BookingService.autoCompleteEligibleBookings', () => {
     expect(bookings.completeInTransaction).not.toHaveBeenCalled();
   });
 
-  it('completes each eligible booking and emits BookingCompleted per row', async () => {
+  it("completes each eligible booking and emits BookingCompleted per row", async () => {
     const bookings = makeBookingRepo();
-    const row1 = makeBookingRow({ id: 'b1', status: 'ACCEPTED' });
-    const row2 = makeBookingRow({ id: 'b2', status: 'ACCEPTED' });
+    const row1 = makeBookingRow({ id: "b1", status: "ACCEPTED" });
+    const row2 = makeBookingRow({ id: "b2", status: "ACCEPTED" });
     bookings.findEligibleForAutoComplete.mockResolvedValue([row1, row2]);
     bookings.completeInTransaction
-      .mockResolvedValueOnce({ ...row1, status: 'COMPLETED', completedAt: new Date() })
-      .mockResolvedValueOnce({ ...row2, status: 'COMPLETED', completedAt: new Date() });
+      .mockResolvedValueOnce({
+        ...row1,
+        status: "COMPLETED",
+        completedAt: new Date(),
+      })
+      .mockResolvedValueOnce({
+        ...row2,
+        status: "COMPLETED",
+        completedAt: new Date(),
+      });
     const events = { emit: jest.fn() };
     const { service } = makeService({ bookings, events });
 
@@ -747,21 +792,29 @@ describe('BookingService.autoCompleteEligibleBookings', () => {
     expect(bookings.completeInTransaction).toHaveBeenCalledTimes(2);
     // Two BookingCompleted events emitted (one per row).
     const completedEmits = events.emit.mock.calls.filter(
-      ([event]) => event === 'booking.completed',
+      ([event]) => event === "booking.completed",
     );
     expect(completedEmits).toHaveLength(2);
   });
 
-  it('isolates per-booking failures so one bad row does not stall the sweep', async () => {
+  it("isolates per-booking failures so one bad row does not stall the sweep", async () => {
     const bookings = makeBookingRepo();
-    const row1 = makeBookingRow({ id: 'b1', status: 'ACCEPTED' });
-    const row2 = makeBookingRow({ id: 'b2', status: 'ACCEPTED' });
-    const row3 = makeBookingRow({ id: 'b3', status: 'ACCEPTED' });
+    const row1 = makeBookingRow({ id: "b1", status: "ACCEPTED" });
+    const row2 = makeBookingRow({ id: "b2", status: "ACCEPTED" });
+    const row3 = makeBookingRow({ id: "b3", status: "ACCEPTED" });
     bookings.findEligibleForAutoComplete.mockResolvedValue([row1, row2, row3]);
     bookings.completeInTransaction
-      .mockResolvedValueOnce({ ...row1, status: 'COMPLETED', completedAt: new Date() })
-      .mockRejectedValueOnce(new Error('row 2 update failed'))
-      .mockResolvedValueOnce({ ...row3, status: 'COMPLETED', completedAt: new Date() });
+      .mockResolvedValueOnce({
+        ...row1,
+        status: "COMPLETED",
+        completedAt: new Date(),
+      })
+      .mockRejectedValueOnce(new Error("row 2 update failed"))
+      .mockResolvedValueOnce({
+        ...row3,
+        status: "COMPLETED",
+        completedAt: new Date(),
+      });
     const { service } = makeService({ bookings });
 
     const result = await service.autoCompleteEligibleBookings(7);
@@ -776,27 +829,30 @@ describe('BookingService.autoCompleteEligibleBookings', () => {
 // surface into booking (per ADR-003: services are the contact point).
 // =============================================================================
 
-describe('BookingService.findLatestViewForApplication', () => {
-  it('returns the newest booking as a view with role preview', async () => {
+describe("BookingService.findLatestViewForApplication", () => {
+  it("returns the newest booking as a view with role preview", async () => {
     const bookings = makeBookingRepo();
-    const bookingRowWithRole = makeBookingRow({ id: 'b-latest', applicationId: 'app-1' });
+    const bookingRowWithRole = makeBookingRow({
+      id: "b-latest",
+      applicationId: "app-1",
+    });
     bookings.findLatestForApplication.mockResolvedValue(bookingRowWithRole);
     const { service } = makeService({ bookings });
 
-    const view = await service.findLatestViewForApplication('app-1');
+    const view = await service.findLatestViewForApplication("app-1");
 
-    expect(bookings.findLatestForApplication).toHaveBeenCalledWith('app-1');
+    expect(bookings.findLatestForApplication).toHaveBeenCalledWith("app-1");
     expect(view?.id).toBe(bookingRowWithRole.id);
     expect(view?.role?.title).toBeDefined();
   });
 
-  it('returns null when the application has no bookings', async () => {
+  it("returns null when the application has no bookings", async () => {
     const bookings = makeBookingRepo();
     bookings.findLatestForApplication.mockResolvedValue(null);
     const { service } = makeService({ bookings });
 
     await expect(
-      service.findLatestViewForApplication('app-1'),
+      service.findLatestViewForApplication("app-1"),
     ).resolves.toBeNull();
   });
 });
@@ -805,73 +861,79 @@ describe('BookingService.findLatestViewForApplication', () => {
 // attestPayment() — ON-SET Phase 6 paid-on-time attestation
 // =============================================================================
 
-describe('BookingService.attestPayment', () => {
+describe("BookingService.attestPayment", () => {
   function completedPaid(overrides: Partial<Booking> = {}) {
     return makeBookingRow({
-      status: 'COMPLETED',
-      agreedPayStatus: 'PAID',
-      completedAt: new Date('2026-07-01'),
+      status: "COMPLETED",
+      agreedPayStatus: "PAID",
+      completedAt: new Date("2026-07-01"),
       ...overrides,
     });
   }
 
-  it('records the answer and returns the updated booking', async () => {
+  it("records the answer and returns the updated booking", async () => {
     const bookings = makeBookingRepo();
     bookings.findById.mockResolvedValue(completedPaid());
     bookings.attestPaymentInTransaction.mockResolvedValue(
-      completedPaid({ paidOnTime: true, paidOnTimeAt: new Date('2026-07-02') }),
+      completedPaid({ paidOnTime: true, paidOnTimeAt: new Date("2026-07-02") }),
     );
     const { service } = makeService({ bookings });
 
-    const view = await service.attestPayment('u-talent', 'b1', { paidOnTime: true });
+    const view = await service.attestPayment("u-talent", "b1", {
+      paidOnTime: true,
+    });
 
     expect(view.paidOnTime).toBe(true);
-    expect(bookings.attestPaymentInTransaction).toHaveBeenCalledWith('b1', 'p1', true);
+    expect(bookings.attestPaymentInTransaction).toHaveBeenCalledWith(
+      "b1",
+      "p1",
+      true,
+    );
   });
 
   it('refuses an unpaid booking — "paid on time" has no meaning there', async () => {
     const bookings = makeBookingRepo();
     bookings.findById.mockResolvedValue(
-      completedPaid({ agreedPayStatus: 'UNPAID', agreedPayAmountEgp: null }),
+      completedPaid({ agreedPayStatus: "UNPAID", agreedPayAmountEgp: null }),
     );
     const { service } = makeService({ bookings });
 
     await expect(
-      service.attestPayment('u-talent', 'b1', { paidOnTime: false }),
+      service.attestPayment("u-talent", "b1", { paidOnTime: false }),
     ).rejects.toBeInstanceOf(BookingAttestationNotAllowedError);
     expect(bookings.attestPaymentInTransaction).not.toHaveBeenCalled();
   });
 
-  it('refuses a booking that has not completed yet', async () => {
+  it("refuses a booking that has not completed yet", async () => {
     const bookings = makeBookingRepo();
     bookings.findById.mockResolvedValue(
-      completedPaid({ status: 'ACCEPTED', completedAt: null }),
+      completedPaid({ status: "ACCEPTED", completedAt: null }),
     );
     const { service } = makeService({ bookings });
 
     await expect(
-      service.attestPayment('u-talent', 'b1', { paidOnTime: true }),
+      service.attestPayment("u-talent", "b1", { paidOnTime: true }),
     ).rejects.toBeInstanceOf(BookingAttestationNotAllowedError);
   });
 
-  it('is write-once — a producer cannot lobby for a revised answer', async () => {
+  it("is write-once — a producer cannot lobby for a revised answer", async () => {
     const bookings = makeBookingRepo();
     bookings.findById.mockResolvedValue(completedPaid({ paidOnTime: false }));
     const { service } = makeService({ bookings });
 
     await expect(
-      service.attestPayment('u-talent', 'b1', { paidOnTime: true }),
+      service.attestPayment("u-talent", "b1", { paidOnTime: true }),
     ).rejects.toBeInstanceOf(BookingAttestationExistsError);
     expect(bookings.attestPaymentInTransaction).not.toHaveBeenCalled();
   });
 
   it("refuses another talent's booking", async () => {
     const bookings = makeBookingRepo();
-    bookings.findById.mockResolvedValue(completedPaid({ talentId: 't-other' }));
+    bookings.findById.mockResolvedValue(completedPaid({ talentId: "t-other" }));
     const { service } = makeService({ bookings });
 
     await expect(
-      service.attestPayment('u-talent', 'b1', { paidOnTime: true }),
+      service.attestPayment("u-talent", "b1", { paidOnTime: true }),
     ).rejects.toBeInstanceOf(NotFoundError);
   });
 });
@@ -885,159 +947,159 @@ describe('BookingService.attestPayment', () => {
 // worth a test of its own.
 // =============================================================================
 
-const ADDRESSED_PROJECT = { addressLine: '12 Zamalek St, Cairo' };
+const ADDRESSED_PROJECT = { addressLine: "12 Zamalek St, Cairo" };
 
-function addressedBooking(status: Booking['status']): BookingWithEmbeds {
+function addressedBooking(status: Booking["status"]): BookingWithEmbeds {
   return {
     ...makeBookingRow({ status }),
     role: { ...makeRole(), project: makeProject(ADDRESSED_PROJECT) },
   };
 }
 
-describe('shoot address reveal', () => {
-  it('reveals the address to the booked talent once ACCEPTED', async () => {
+describe("shoot address reveal", () => {
+  it("reveals the address to the booked talent once ACCEPTED", async () => {
     const bookings = makeBookingRepo();
-    bookings.findById.mockResolvedValue(addressedBooking('ACCEPTED'));
+    bookings.findById.mockResolvedValue(addressedBooking("ACCEPTED"));
     const { service } = makeService({ bookings });
 
-    const view = await service.getOneForTalent('u-t', 'b1');
+    const view = await service.getOneForTalent("u-t", "b1");
 
-    expect(view.role?.addressLine).toBe('12 Zamalek St, Cairo');
+    expect(view.role?.addressLine).toBe("12 Zamalek St, Cairo");
   });
 
-  it('still reveals it after the booking COMPLETES', async () => {
+  it("still reveals it after the booking COMPLETES", async () => {
     // They were already there. Withdrawing it afterwards would break the
     // record of a job they did.
     const bookings = makeBookingRepo();
-    bookings.findById.mockResolvedValue(addressedBooking('COMPLETED'));
+    bookings.findById.mockResolvedValue(addressedBooking("COMPLETED"));
     const { service } = makeService({ bookings });
 
-    expect((await service.getOneForTalent('u-t', 'b1')).role?.addressLine).toBe(
-      '12 Zamalek St, Cairo',
+    expect((await service.getOneForTalent("u-t", "b1")).role?.addressLine).toBe(
+      "12 Zamalek St, Cairo",
     );
   });
 
-  it('withholds it on an ISSUED offer the talent has not accepted', async () => {
+  it("withholds it on an ISSUED offer the talent has not accepted", async () => {
     // Nobody has established a reason to hand out a location yet.
     const bookings = makeBookingRepo();
-    bookings.findById.mockResolvedValue(addressedBooking('ISSUED'));
+    bookings.findById.mockResolvedValue(addressedBooking("ISSUED"));
     const { service } = makeService({ bookings });
 
     expect(
-      (await service.getOneForTalent('u-t', 'b1')).role?.addressLine,
+      (await service.getOneForTalent("u-t", "b1")).role?.addressLine,
     ).toBeNull();
   });
 
-  it('withholds it once the talent has DECLINED', async () => {
+  it("withholds it once the talent has DECLINED", async () => {
     const bookings = makeBookingRepo();
-    bookings.findById.mockResolvedValue(addressedBooking('DECLINED'));
+    bookings.findById.mockResolvedValue(addressedBooking("DECLINED"));
     const { service } = makeService({ bookings });
 
     expect(
-      (await service.getOneForTalent('u-t', 'b1')).role?.addressLine,
+      (await service.getOneForTalent("u-t", "b1")).role?.addressLine,
     ).toBeNull();
   });
 
-  it('withholds it once the producer has CANCELLED', async () => {
+  it("withholds it once the producer has CANCELLED", async () => {
     const bookings = makeBookingRepo();
-    bookings.findById.mockResolvedValue(addressedBooking('CANCELLED'));
+    bookings.findById.mockResolvedValue(addressedBooking("CANCELLED"));
     const { service } = makeService({ bookings });
 
     expect(
-      (await service.getOneForTalent('u-t', 'b1')).role?.addressLine,
+      (await service.getOneForTalent("u-t", "b1")).role?.addressLine,
     ).toBeNull();
   });
 
-  it('withholds it from the producer-side read even when ACCEPTED', async () => {
+  it("withholds it from the producer-side read even when ACCEPTED", async () => {
     // Not a leak so much as a boundary: the producer reads their own shoot
     // address from ProjectView, and this preview has one reveal rule.
     const bookings = makeBookingRepo();
-    bookings.findById.mockResolvedValue(addressedBooking('ACCEPTED'));
+    bookings.findById.mockResolvedValue(addressedBooking("ACCEPTED"));
     const { service } = makeService({ bookings });
 
     expect(
-      (await service.getOneForProducer('u-p', 'b1')).role?.addressLine,
+      (await service.getOneForProducer("u-p", "b1")).role?.addressLine,
     ).toBeNull();
   });
 
-  it('withholds it from the thread offer card, which both parties read', async () => {
+  it("withholds it from the thread offer card, which both parties read", async () => {
     const bookings = makeBookingRepo();
     bookings.findLatestForApplication.mockResolvedValue(
-      addressedBooking('ACCEPTED'),
+      addressedBooking("ACCEPTED"),
     );
     const { service } = makeService({ bookings });
 
-    const view = await service.findLatestViewForApplication('a1');
+    const view = await service.findLatestViewForApplication("a1");
 
     expect(view?.role?.addressLine).toBeNull();
   });
 
-  it('reveals it in a talent-side LIST of accepted bookings', async () => {
+  it("reveals it in a talent-side LIST of accepted bookings", async () => {
     const bookings = makeBookingRepo();
-    bookings.listForTalent.mockResolvedValue([addressedBooking('ACCEPTED')]);
+    bookings.listForTalent.mockResolvedValue([addressedBooking("ACCEPTED")]);
     const { service } = makeService({ bookings });
 
-    const result = await service.listForTalent('u-t', { limit: 20 } as never);
+    const result = await service.listForTalent("u-t", { limit: 20 } as never);
 
-    expect(result.items[0].role?.addressLine).toBe('12 Zamalek St, Cairo');
+    expect(result.items[0].role?.addressLine).toBe("12 Zamalek St, Cairo");
   });
 
-  it('withholds it in a producer-side LIST of accepted bookings', async () => {
+  it("withholds it in a producer-side LIST of accepted bookings", async () => {
     const bookings = makeBookingRepo();
-    bookings.listForProducer.mockResolvedValue([addressedBooking('ACCEPTED')]);
+    bookings.listForProducer.mockResolvedValue([addressedBooking("ACCEPTED")]);
     const { service } = makeService({ bookings });
 
-    const result = await service.listForProducer('u-p', { limit: 20 } as never);
+    const result = await service.listForProducer("u-p", { limit: 20 } as never);
 
     expect(result.items[0].role?.addressLine).toBeNull();
   });
 });
 
-describe('booking conflict check', () => {
-  it('checks an ISSUED offer, because that is where Accept lives', async () => {
+describe("booking conflict check", () => {
+  it("checks an ISSUED offer, because that is where Accept lives", async () => {
     const bookings = makeBookingRepo();
-    bookings.findById.mockResolvedValue(makeBookingRow({ status: 'ISSUED' }));
+    bookings.findById.mockResolvedValue(makeBookingRow({ status: "ISSUED" }));
     const conflicts = makeConflicts();
     conflicts.checkOne.mockResolvedValue({
-      status: 'CONFLICT',
+      status: "CONFLICT",
       items: [
         {
-          kind: 'BOOKING',
-          bookingId: 'other',
-          projectId: 'p9',
-          projectTitle: 'Ramadan Ad',
-          start: '2026-09-12',
-          end: '2026-09-14',
+          kind: "BOOKING",
+          bookingId: "other",
+          projectId: "p9",
+          projectTitle: "Ramadan Ad",
+          start: "2026-09-12",
+          end: "2026-09-14",
         },
       ],
     });
     const { service } = makeService({ bookings, conflicts });
 
-    const view = await service.getOneForTalent('u-t', 'b1');
+    const view = await service.getOneForTalent("u-t", "b1");
 
-    expect(view.conflict?.status).toBe('CONFLICT');
-    expect(view.conflict?.items[0].projectTitle).toBe('Ramadan Ad');
+    expect(view.conflict?.status).toBe("CONFLICT");
+    expect(view.conflict?.items[0].projectTitle).toBe("Ramadan Ad");
   });
 
-  it('does not check an ACCEPTED booking', async () => {
+  it("does not check an ACCEPTED booking", async () => {
     // The decision has been made. Warning about a clash they committed to
     // would be a warning about their own past choice.
     const bookings = makeBookingRepo();
-    bookings.findById.mockResolvedValue(makeBookingRow({ status: 'ACCEPTED' }));
+    bookings.findById.mockResolvedValue(makeBookingRow({ status: "ACCEPTED" }));
     const conflicts = makeConflicts();
     const { service } = makeService({ bookings, conflicts });
 
-    const view = await service.getOneForTalent('u-t', 'b1');
+    const view = await service.getOneForTalent("u-t", "b1");
 
     expect(conflicts.checkOne).not.toHaveBeenCalled();
     expect(view.conflict).toBeNull();
   });
 
-  it('leaves conflict null on the producer-side read', async () => {
+  it("leaves conflict null on the producer-side read", async () => {
     const bookings = makeBookingRepo();
-    bookings.findById.mockResolvedValue(makeBookingRow({ status: 'ISSUED' }));
+    bookings.findById.mockResolvedValue(makeBookingRow({ status: "ISSUED" }));
     const { service } = makeService({ bookings });
 
-    expect((await service.getOneForProducer('u-p', 'b1')).conflict).toBeNull();
+    expect((await service.getOneForProducer("u-p", "b1")).conflict).toBeNull();
   });
 });

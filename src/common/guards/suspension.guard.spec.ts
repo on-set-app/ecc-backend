@@ -1,15 +1,15 @@
-import type { ExecutionContext } from '@nestjs/common';
+import type { ExecutionContext } from "@nestjs/common";
 
-import { AccountSuspendedError } from '../errors/domain-errors';
-import type { AppConfigService } from '../../config/config.service';
-import type { PrismaService } from '../../infra/prisma/prisma.service';
+import { AccountSuspendedError } from "../errors/domain-errors";
+import type { AppConfigService } from "../../config/config.service";
+import type { PrismaService } from "../../infra/prisma/prisma.service";
 
-import { SuspensionGuard } from './suspension.guard';
+import { SuspensionGuard } from "./suspension.guard";
 
 function mockCtx(
   user: { userId: string; role: string } | undefined,
-  method = 'POST',
-  path = '/v1/projects',
+  method = "POST",
+  path = "/v1/projects",
 ): ExecutionContext {
   return {
     switchToHttp: () => ({
@@ -19,19 +19,23 @@ function mockCtx(
     }),
     getHandler: () => () => undefined,
     getClass: () => class {},
-    getType: () => 'http',
+    getType: () => "http",
   } as unknown as ExecutionContext;
 }
 
-function makeGuard(suspended: { suspendedAt: Date; suspensionReason: string | null } | null) {
+function makeGuard(
+  suspended: { suspendedAt: Date; suspensionReason: string | null } | null,
+) {
   const prisma = {
     user: {
-      findUnique: jest.fn().mockResolvedValue(
-        suspended ? suspended : { suspendedAt: null, suspensionReason: null },
-      ),
+      findUnique: jest
+        .fn()
+        .mockResolvedValue(
+          suspended ? suspended : { suspendedAt: null, suspensionReason: null },
+        ),
     },
   };
-  const config = { support: { contactEmail: 'support@test.local' } };
+  const config = { support: { contactEmail: "support@test.local" } };
   const guard = new SuspensionGuard(
     prisma as unknown as PrismaService,
     config as unknown as AppConfigService,
@@ -39,58 +43,77 @@ function makeGuard(suspended: { suspendedAt: Date; suspensionReason: string | nu
   return { guard, prisma };
 }
 
-const TALENT = { userId: 'u1', role: 'TALENT' };
+const TALENT = { userId: "u1", role: "TALENT" };
 
-describe('SuspensionGuard', () => {
-  it('lets anonymous requests through without a lookup', async () => {
+describe("SuspensionGuard", () => {
+  it("lets anonymous requests through without a lookup", async () => {
     const { guard, prisma } = makeGuard(null);
     await expect(guard.canActivate(mockCtx(undefined))).resolves.toBe(true);
     expect(prisma.user.findUnique).not.toHaveBeenCalled();
   });
 
-  it('lets reads through without a lookup, even for a suspended user', async () => {
-    const { guard, prisma } = makeGuard({ suspendedAt: new Date(), suspensionReason: 'spam' });
-    await expect(guard.canActivate(mockCtx(TALENT, 'GET', '/v1/projects'))).resolves.toBe(true);
+  it("lets reads through without a lookup, even for a suspended user", async () => {
+    const { guard, prisma } = makeGuard({
+      suspendedAt: new Date(),
+      suspensionReason: "spam",
+    });
+    await expect(
+      guard.canActivate(mockCtx(TALENT, "GET", "/v1/projects")),
+    ).resolves.toBe(true);
     expect(prisma.user.findUnique).not.toHaveBeenCalled();
   });
 
-  it('lets an active user write', async () => {
+  it("lets an active user write", async () => {
     const { guard } = makeGuard(null);
-    await expect(guard.canActivate(mockCtx(TALENT, 'POST', '/v1/applications'))).resolves.toBe(
-      true,
-    );
+    await expect(
+      guard.canActivate(mockCtx(TALENT, "POST", "/v1/applications")),
+    ).resolves.toBe(true);
   });
 
-  it('refuses a write from a suspended user with the reason and appeal contact', async () => {
+  it("refuses a write from a suspended user with the reason and appeal contact", async () => {
     const { guard } = makeGuard({
-      suspendedAt: new Date('2026-08-21T10:00:00Z'),
-      suspensionReason: 'Repeated off-platform payment requests',
+      suspendedAt: new Date("2026-08-21T10:00:00Z"),
+      suspensionReason: "Repeated off-platform payment requests",
     });
 
     const err = await guard
-      .canActivate(mockCtx(TALENT, 'POST', '/v1/applications'))
+      .canActivate(mockCtx(TALENT, "POST", "/v1/applications"))
       .catch((e: unknown) => e);
 
     expect(err).toBeInstanceOf(AccountSuspendedError);
     const suspended = err as AccountSuspendedError;
     expect(suspended.params).toEqual({
-      reason: 'Repeated off-platform payment requests',
-      suspendedAt: '2026-08-21T10:00:00.000Z',
-      appealContact: 'support@test.local',
+      reason: "Repeated off-platform payment requests",
+      suspendedAt: "2026-08-21T10:00:00.000Z",
+      appealContact: "support@test.local",
     });
-    expect(suspended.message).toContain('support@test.local');
+    expect(suspended.message).toContain("support@test.local");
   });
 
-  it('still lets a suspended user delete their own account (data rights)', async () => {
-    const { guard, prisma } = makeGuard({ suspendedAt: new Date(), suspensionReason: 'x' });
-    await expect(guard.canActivate(mockCtx(TALENT, 'DELETE', '/v1/me'))).resolves.toBe(true);
+  it("still lets a suspended user delete their own account (data rights)", async () => {
+    const { guard, prisma } = makeGuard({
+      suspendedAt: new Date(),
+      suspensionReason: "x",
+    });
+    await expect(
+      guard.canActivate(mockCtx(TALENT, "DELETE", "/v1/me")),
+    ).resolves.toBe(true);
     expect(prisma.user.findUnique).not.toHaveBeenCalled();
   });
 
-  it('never blocks admins (they are suspended through provisioning, not here)', async () => {
-    const { guard, prisma } = makeGuard({ suspendedAt: new Date(), suspensionReason: 'x' });
+  it("never blocks admins (they are suspended through provisioning, not here)", async () => {
+    const { guard, prisma } = makeGuard({
+      suspendedAt: new Date(),
+      suspensionReason: "x",
+    });
     await expect(
-      guard.canActivate(mockCtx({ userId: 'adm', role: 'ADMIN' }, 'POST', '/v1/admin/projects/p/approve')),
+      guard.canActivate(
+        mockCtx(
+          { userId: "adm", role: "ADMIN" },
+          "POST",
+          "/v1/admin/projects/p/approve",
+        ),
+      ),
     ).resolves.toBe(true);
     expect(prisma.user.findUnique).not.toHaveBeenCalled();
   });
