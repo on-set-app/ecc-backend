@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import type { Prisma, ProjectStatus } from "@prisma/client";
+import type { Prisma, Project, ProjectStatus } from "@prisma/client";
 
 import {
   ApplicationStatuses,
@@ -127,6 +127,17 @@ export class ProjectRepository {
   // ===========================================================================
   // Apply deadlines (ON-SET Phase 7)
   // ===========================================================================
+
+  /**
+   * Q2.7 (QA P-24): a producer can discard a draft. Soft delete — every
+   * read already filters `deletedAt: null`, and the row keeps its history.
+   */
+  softDelete(id: string): Promise<Project> {
+    return this.prisma.project.update({
+      where: { id },
+      data: { deletedAt: new Date() },
+    });
+  }
 
   /**
    * Close every still-open role whose project's apply deadline — or whose

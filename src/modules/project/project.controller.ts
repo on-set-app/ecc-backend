@@ -1,5 +1,6 @@
 import {
   Body,
+  Delete,
   Controller,
   Get,
   HttpCode,
@@ -170,6 +171,16 @@ export class ProjectController {
    * DRAFT/REJECTED, and extending a deadline is by definition something you
    * do to a live casting call.
    */
+  /** Q2.7 (QA P-24): discard a DRAFT or REJECTED project. 409 otherwise. */
+  @Delete(":id")
+  @HttpCode(204)
+  async remove(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+  ): Promise<void> {
+    await this.projects.deleteDraft(user.userId, id);
+  }
+
   /**
    * ON-SET Phase 9 — wrap a published project.
    *

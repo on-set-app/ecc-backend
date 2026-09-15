@@ -35,6 +35,7 @@ function makeRepo() {
     update: jest.fn(),
     // ON-SET Phase 7 — apply-deadline sweep + reopen.
     closeRolesPastDeadline: jest.fn(),
+    softDelete: jest.fn(),
     reopenAutoClosedRoles: jest.fn(),
     // ON-SET Phase 9 — close.
     findLiveBookings: jest.fn().mockResolvedValue([]),
@@ -487,6 +488,31 @@ describe("ProjectService.update", () => {
       shootStart: null,
       shootEnd: null,
     });
+  });
+});
+
+describe("ProjectService.deleteDraft (Q2.7, QA P-24)", () => {
+  it("soft-deletes a DRAFT the actor owns", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow({ status: "DRAFT" })));
+    await svc.deleteDraft("u1", "pr1");
+    expect(repo.softDelete).toHaveBeenCalledWith("pr1");
+  });
+
+  it("also lets a REJECTED project go", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow({ status: "REJECTED" })));
+    await svc.deleteDraft("u1", "pr1");
+    expect(repo.softDelete).toHaveBeenCalledWith("pr1");
+  });
+
+  it("refuses anything that reached moderation or went live", async () => {
+    for (const status of ["PENDING_REVIEW", "PUBLISHED", "CLOSED"] as const) {
+      const { svc, repo } = makeService();
+      repo.findById.mockResolvedValue(withRoles(makeProjectRow({ status })));
+      await expect(svc.deleteDraft("u1", "pr1")).rejects.toBeInstanceOf(ProjectNotEditableError);
+      expect(repo.softDelete).not.toHaveBeenCalled();
+    }
   });
 });
 

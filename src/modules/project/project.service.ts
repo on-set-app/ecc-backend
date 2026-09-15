@@ -254,6 +254,20 @@ export class ProjectService {
     return toProjectView(updated);
   }
 
+  /**
+   * Q2.7 (QA P-24): discard a draft. Only DRAFT and REJECTED — anything that
+   * reached moderation or went live keeps its record (close it instead).
+   */
+  async deleteDraft(userId: string, projectId: string): Promise<void> {
+    const project = await this.expectOwnership(userId, projectId);
+    if (project.status !== "DRAFT" && project.status !== "REJECTED") {
+      throw new ProjectNotEditableError(
+        `Only drafts can be deleted (project is ${project.status.toLowerCase()})`,
+      );
+    }
+    await this.repo.softDelete(project.id);
+  }
+
   /** Producer dashboard list — own projects, newest first. */
   async listMine(
     userId: string,
