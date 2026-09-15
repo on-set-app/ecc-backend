@@ -30,12 +30,15 @@ import { REQUEST_ID_HEADER } from "../../common/interceptors/request-id.intercep
             ],
             censor: "[REDACTED]",
           },
-          transport: config.isProduction()
-            ? undefined
-            : {
-                target: "pino-pretty",
-                options: { singleLine: true, translateTime: "SYS:standard" },
-              },
+          // pino-pretty is a dev dependency: only the development shell gets
+          // it. Staging and production ship JSON lines to the log drain.
+          transport:
+            config.env === "development"
+              ? {
+                  target: "pino-pretty",
+                  options: { singleLine: true, translateTime: "SYS:standard" },
+                }
+              : undefined,
           serializers: {
             req: (req: { id?: string; method?: string; url?: string }) => ({
               id: req.id,
