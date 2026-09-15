@@ -478,6 +478,11 @@ export class MessagingService {
         ? thread.talentId === profileId
         : thread.producerId === profileId;
     if (!ownsThread) throw new NotFoundError("Thread not found");
+    // Q1.7 (QA F-09): a rejected talent is off the thread entirely — 404,
+    // not a read-only archive they can keep opening by id.
+    if (side === "TALENT" && thread.application.status === "REJECTED") {
+      throw new NotFoundError("Thread not found");
+    }
     return { thread, side };
   }
 }

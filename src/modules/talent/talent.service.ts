@@ -18,6 +18,7 @@ import {
   type ProfileUpdatedPayload,
 } from "@shared";
 
+import type { AuthUser } from "../../common/decorators/current-user.decorator";
 import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
 import { NotFoundError } from "../../common/errors/app-error";
 import {
@@ -464,15 +465,57 @@ export class TalentService {
 
   async getPublicView(
     id: string,
-    viewerUserId?: string,
+    viewer?: AuthUser,
   ): Promise<TalentPublicView> {
     const talent = (await this.repo.findById(id)) as TalentWithMedia | null;
     if (!talent) throw new NotFoundError("Talent profile not found");
+    return this.viewFor(talent, viewer);
+  }
 
-    const isOwner = viewerUserId === talent.userId;
+  /**
+   * Q1.7 (QA F-21 / P-14). The visibility predicates above are about the
+   * talent; these two are about the producer looking:
+   *   - a producer the talent has blocked gets 404, exactly as search
+   *     already omits her (an existence oracle otherwise)
+   *   - a producer who has not unlocked talent search cannot open full
+   *     profiles by deep link either — unless the talent applied to one of
+   *     their projects, which is the applicant-review path
+   */
+  private async viewFor(
+    talent: TalentWithMedia,
+    viewer: AuthUser | undefined,
+  ): Promise<TalentPublicView> {
+    const isOwner = viewer?.userId === talent.userId;
     this.assertReadableByViewer(talent, isOwner);
-
+    if (viewer && viewer.role === "PRODUCER" && !isOwner) {
+      await this.assertProducerMayView(talent, viewer.userId);
+    }
     return toTalentPublicView(talent, { viewerIsOwner: isOwner });
+  }
+
+  private async assertProducerMayView(
+    talent: TalentWithMedia,
+    producerUserId: string,
+  ): Promise<void> {
+    const producer = await this.producers.findByUserId(producerUserId);
+    if (!producer) {
+      throw new ProducerNotApprovedForSearchError(
+        "Publish your first project to view talent profiles",
+      );
+    }
+    if (talent.blockedProducers.includes(producer.id)) {
+      throw new NotFoundError("Talent profile not found");
+    }
+    if (producer.canSearchTalent) return;
+    const applied = await this.repo.hasApplicationToProducer(
+      talent.id,
+      producer.id,
+    );
+    if (!applied) {
+      throw new ProducerNotApprovedForSearchError(
+        "Publish your first project to view talent profiles",
+      );
+    }
   }
 
   /**
@@ -481,15 +524,11 @@ export class TalentService {
    */
   async getPublicViewBySlug(
     slug: string,
-    viewerUserId?: string,
+    viewer?: AuthUser,
   ): Promise<TalentPublicView> {
     const talent = (await this.repo.findBySlug(slug)) as TalentWithMedia | null;
     if (!talent) throw new NotFoundError("Talent profile not found");
-
-    const isOwner = viewerUserId === talent.userId;
-    this.assertReadableByViewer(talent, isOwner);
-
-    return toTalentPublicView(talent, { viewerIsOwner: isOwner });
+    return this.viewFor(talent, viewer);
   }
 
   /**

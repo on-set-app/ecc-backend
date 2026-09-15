@@ -136,6 +136,6 @@ export class TalentController {
     @Param("id") id: string,
     @CurrentUser() viewer: AuthUser | undefined,
   ): Promise<TalentPublicView> {
-    return this.talent.getPublicView(id, viewer?.userId);
+    return this.talent.getPublicView(id, viewer);
   }
 }

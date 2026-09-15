@@ -1,6 +1,11 @@
 import type { Application, Project, Role, TalentProfile } from "@prisma/client";
 
-import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
+import {
+  ForbiddenError,
+  NotFoundError,
+  ValidationError,
+} from "../../common/errors/app-error";
+import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import {
   ApplicationExistsError,
   ApplicationNotAllowedError,
@@ -539,6 +544,32 @@ describe("ApplicationView.skillMatch", () => {
 });
 
 describe("ApplicationService.listForProducer", () => {
+  it("refuses a cursor minted under a different sort (Q1.7, QA F-11)", async () => {
+    const { svc, repo } = makeService();
+    repo.listForProducer.mockResolvedValue([]);
+    await expect(
+      svc.listForProducer("u-prod", "pr1", {
+        limit: 20,
+        sort: "TRUST",
+        cursor: encodeCursor({ id: "a1", sortValue: "NEWEST" }),
+      }),
+    ).rejects.toBeInstanceOf(ValidationError);
+    expect(repo.listForProducer).not.toHaveBeenCalled();
+  });
+
+  it("stamps the sort into the next cursor", async () => {
+    const { svc, repo } = makeService();
+    repo.listForProducer.mockResolvedValue([makeEmbed(), makeEmbed()]);
+    const result = await svc.listForProducer("u-prod", "pr1", {
+      limit: 1,
+      sort: "NEWEST",
+    });
+    expect(result.nextCursor).not.toBeNull();
+    expect(decodeCursor(result.nextCursor ?? undefined)).toMatchObject({
+      sortValue: "NEWEST",
+    });
+  });
+
   it("maps folder=to_review → status filter SUBMITTED only", async () => {
     const { svc, repo } = makeService();
     repo.listForProducer.mockResolvedValue([]);

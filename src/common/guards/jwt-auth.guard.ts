@@ -39,9 +39,15 @@ export class JwtAuthGuard implements CanActivate {
       ctx.getHandler(),
       ctx.getClass(),
     ]);
-    if (isPublic) return true;
-
     const req = ctx.switchToHttp().getRequest<Request>();
+    if (isPublic) {
+      // Public routes still want to know who is asking when a token is
+      // present (owner-vs-visitor rendering, producer gating on talent
+      // profiles). Best effort: a bad or locked token means "anonymous".
+      req.user = await this.optionalUser(req);
+      return true;
+    }
+
     const token = this.extractBearer(req);
     if (!token) {
       throw new UnauthorizedError("Missing access token");
@@ -73,6 +79,22 @@ export class JwtAuthGuard implements CanActivate {
 
     req.user = { userId: claims.sub, role: claims.role };
     return true;
+  }
+
+  private async optionalUser(req: Request): Promise<AuthUser | undefined> {
+    const token = this.extractBearer(req);
+    if (!token) return undefined;
+    try {
+      const claims = await this.jwt.verifyAsync<AccessTokenClaims>(token, {
+        secret: this.config.auth.accessSecret,
+      });
+      if (claims.typ !== "access") return undefined;
+      const status = await this.principals.getStatus(claims.sub);
+      if (!status || status.deletedAt) return undefined;
+      return { userId: claims.sub, role: claims.role };
+    } catch {
+      return undefined;
+    }
   }
 
   private extractBearer(req: Request): string | undefined {

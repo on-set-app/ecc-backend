@@ -250,4 +250,58 @@ describe("JwtAuthGuard", () => {
       ).resolves.toBe(true);
     });
   });
+
+  describe("@Public() routes with an optional bearer (Q1.7)", () => {
+    const VALID = async () => ({
+      sub: "u1",
+      role: "PRODUCER",
+      typ: "access",
+      jti: "a1",
+    });
+
+    it("attaches the user when a valid token is sent", async () => {
+      const ctx = makeCtx({ authorization: "Bearer xxx.yyy.zzz" });
+      const req = ctx.switchToHttp().getRequest() as { user?: unknown };
+      const guard = new JwtAuthGuard(
+        makeReflector(true),
+        makeJwt(VALID),
+        config,
+        activePrincipals(),
+      );
+      await expect(guard.canActivate(ctx as never)).resolves.toBe(true);
+      expect(req.user).toEqual({ userId: "u1", role: "PRODUCER" });
+    });
+
+    it("stays anonymous on an invalid token instead of failing the request", async () => {
+      const ctx = makeCtx({ authorization: "Bearer broken" });
+      const req = ctx.switchToHttp().getRequest() as { user?: unknown };
+      const guard = new JwtAuthGuard(
+        makeReflector(true),
+        makeJwt(async () => {
+          throw new Error("jwt malformed");
+        }),
+        config,
+        activePrincipals(),
+      );
+      await expect(guard.canActivate(ctx as never)).resolves.toBe(true);
+      expect(req.user).toBeUndefined();
+    });
+
+    it("stays anonymous for a locked (deleted) account", async () => {
+      const ctx = makeCtx({ authorization: "Bearer xxx.yyy.zzz" });
+      const req = ctx.switchToHttp().getRequest() as { user?: unknown };
+      const guard = new JwtAuthGuard(
+        makeReflector(true),
+        makeJwt(VALID),
+        config,
+        makePrincipals({
+          deletedAt: "2026-09-15T10:00:00.000Z",
+          suspendedAt: null,
+          suspensionReason: null,
+        }) as unknown as PrincipalStatusService,
+      );
+      await expect(guard.canActivate(ctx as never)).resolves.toBe(true);
+      expect(req.user).toBeUndefined();
+    });
+  });
 });

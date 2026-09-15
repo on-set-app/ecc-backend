@@ -2,6 +2,7 @@ import type { TalentProfile } from "@prisma/client";
 
 import { NotFoundError } from "../../common/errors/app-error";
 import {
+  ProducerNotApprovedForSearchError,
   TalentExternalCreditLimitError,
   TalentProfileExistsError,
 } from "../../common/errors/domain-errors";
@@ -19,6 +20,7 @@ type RepoMock = {
   search: jest.Mock;
   createExternalCredit: jest.Mock;
   deleteExternalCredit: jest.Mock;
+  hasApplicationToProducer: jest.Mock;
 };
 
 // Sprint 3: TalentService now requires ProducerRepository for the
@@ -49,6 +51,7 @@ function makeRepo(): RepoMock {
     search: jest.fn(),
     createExternalCredit: jest.fn(),
     deleteExternalCredit: jest.fn(),
+    hasApplicationToProducer: jest.fn().mockResolvedValue(false),
   };
 }
 
@@ -390,7 +393,7 @@ describe("TalentService", () => {
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
     );
-    await expect(svc.getPublicView("t1", "otherUser")).rejects.toBeInstanceOf(
+    await expect(svc.getPublicView("t1", { userId: "otherUser", role: "TALENT" })).rejects.toBeInstanceOf(
       NotFoundError,
     );
   });
@@ -415,11 +418,11 @@ describe("TalentService", () => {
         makeProducerStub() as unknown as ProducerRepository,
         makeEventsStub(),
       );
-      await expect(svc.getPublicView("t1", "otherUser")).rejects.toBeInstanceOf(
+      await expect(svc.getPublicView("t1", { userId: "otherUser", role: "TALENT" })).rejects.toBeInstanceOf(
         NotFoundError,
       );
       await expect(
-        svc.getPublicViewBySlug("some-slug", "otherUser"),
+        svc.getPublicViewBySlug("some-slug", { userId: "otherUser", role: "TALENT" }),
       ).rejects.toBeInstanceOf(NotFoundError);
     }
   });
@@ -443,7 +446,7 @@ describe("TalentService", () => {
       makeEventsStub(),
     );
 
-    const stranger = await svc.getPublicView("t1", "otherUser");
+    const stranger = await svc.getPublicView("t1", { userId: "otherUser", role: "TALENT" });
     expect(stranger.bloodType).toBeNull();
     expect(stranger.allergies).toBeNull();
     expect(stranger.scars).toBeNull();
@@ -454,7 +457,7 @@ describe("TalentService", () => {
     // Casting-relevant attributes stay public.
     expect(stranger.hasTattoo).toBe(true);
 
-    const owner = await svc.getPublicView("t1", "u1");
+    const owner = await svc.getPublicView("t1", { userId: "u1", role: "TALENT" });
     expect(owner.bloodType).toBe("O_POS");
     expect(owner.allergies).toBe("peanuts");
     expect(owner.fears).toEqual(["مرتفعات"]);
@@ -469,7 +472,7 @@ describe("TalentService", () => {
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
     );
-    const view = await svc.getPublicView("t1", "u1");
+    const view = await svc.getPublicView("t1", { userId: "u1", role: "TALENT" });
     expect(view.id).toBe("t1");
   });
 
@@ -710,10 +713,10 @@ describe("TalentService — Phase 4 comp-card", () => {
     // 404, not 403: a distinguishable "hidden" status confirms the slug
     // belongs to a real account to anyone holding a stale share link.
     await expect(
-      svc.getPublicViewBySlug("layla-abc123", "otherUser"),
+      svc.getPublicViewBySlug("layla-abc123", { userId: "otherUser", role: "TALENT" }),
     ).rejects.toBeInstanceOf(NotFoundError);
 
-    const view = await svc.getPublicViewBySlug("layla-abc123", "u1");
+    const view = await svc.getPublicViewBySlug("layla-abc123", { userId: "u1", role: "TALENT" });
     expect(view.id).toBe("t1");
   });
 });
@@ -1056,5 +1059,85 @@ describe("TalentService.search", () => {
       displayName: "Sara",
       governorate: "Cairo",
     });
+  });
+});
+
+// =============================================================================
+// Q1.7 (QA F-21 / P-14) — who may open a full talent profile
+// =============================================================================
+
+describe("TalentService.getPublicView — producer gating", () => {
+  function producerStub(
+    profile: { id: string; userId: string; canSearchTalent: boolean } | null,
+  ) {
+    return { findByUserId: jest.fn().mockResolvedValue(profile) };
+  }
+  function makeSvc(repo: RepoMock, producer: ReturnType<typeof producerStub>) {
+    return new TalentService(
+      repo as unknown as TalentRepository,
+      producer as unknown as ProducerRepository,
+      makeEventsStub(),
+    );
+  }
+  const PRODUCER_VIEWER = { userId: "u-prod", role: "PRODUCER" as const };
+
+  it("hides the profile (404) from a producer the talent has blocked", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(baseProfile({ blockedProducers: ["p9"] }));
+    const svc = makeSvc(
+      repo,
+      producerStub({ id: "p9", userId: "u-prod", canSearchTalent: true }),
+    );
+    await expect(
+      svc.getPublicView("t1", PRODUCER_VIEWER),
+    ).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("refuses a producer who has not unlocked talent search and has no applicant relation", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(baseProfile());
+    const svc = makeSvc(
+      repo,
+      producerStub({ id: "p9", userId: "u-prod", canSearchTalent: false }),
+    );
+    await expect(
+      svc.getPublicView("t1", PRODUCER_VIEWER),
+    ).rejects.toBeInstanceOf(ProducerNotApprovedForSearchError);
+    expect(repo.hasApplicationToProducer).toHaveBeenCalledWith("t1", "p9");
+  });
+
+  it("lets an unapproved producer review a talent who applied to them", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(baseProfile());
+    repo.hasApplicationToProducer.mockResolvedValue(true);
+    const svc = makeSvc(
+      repo,
+      producerStub({ id: "p9", userId: "u-prod", canSearchTalent: false }),
+    );
+    const view = await svc.getPublicView("t1", PRODUCER_VIEWER);
+    expect(view.id).toBe("t1");
+  });
+
+  it("lets an approved producer through without the applicant lookup", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(baseProfile());
+    const svc = makeSvc(
+      repo,
+      producerStub({ id: "p9", userId: "u-prod", canSearchTalent: true }),
+    );
+    await expect(
+      svc.getPublicView("t1", PRODUCER_VIEWER),
+    ).resolves.toMatchObject({ id: "t1" });
+    expect(repo.hasApplicationToProducer).not.toHaveBeenCalled();
+  });
+
+  it("never consults the producer repo for talent or anonymous viewers", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(baseProfile());
+    const producer = producerStub(null);
+    const svc = makeSvc(repo, producer);
+    await svc.getPublicView("t1", { userId: "u-other", role: "TALENT" });
+    await svc.getPublicView("t1", undefined);
+    expect(producer.findByUserId).not.toHaveBeenCalled();
   });
 });

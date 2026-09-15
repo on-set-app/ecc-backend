@@ -16,7 +16,11 @@ import {
 } from "@shared";
 
 import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
-import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
+import {
+  ForbiddenError,
+  NotFoundError,
+  ValidationError,
+} from "../../common/errors/app-error";
 import {
   ApplicationExistsError,
   ApplicationNotAllowedError,
@@ -249,7 +253,14 @@ export class ApplicationService {
     if (!(await this.repo.producerOwnsProject(producer.id, projectId))) {
       throw new NotFoundError("Project not found");
     }
-    const cursorId = decodeCursor(query.cursor)?.id;
+    // Q1.7 (QA F-11): a cursor minted under one sort replayed under another
+    // resumes from an arbitrary position — skipped or repeated applicants.
+    // Cursors carry their sort; pre-Q1.7 cursors (no sortValue) are TRUST.
+    const decoded = decodeCursor(query.cursor);
+    if (decoded && (decoded.sortValue ?? "TRUST") !== query.sort) {
+      throw new ValidationError("Cursor does not match the requested sort");
+    }
+    const cursorId = decoded?.id;
     const statuses =
       query.folder === undefined ? [] : FOLDER_TO_STATUSES[query.folder];
     const rows = await this.repo.listForProducer({
@@ -266,7 +277,10 @@ export class ApplicationService {
     );
     const nextCursor =
       hasMore && items.length > 0
-        ? encodeCursor({ id: items[items.length - 1].id })
+        ? encodeCursor({
+            id: items[items.length - 1].id,
+            sortValue: query.sort,
+          })
         : null;
     return { items, nextCursor };
   }

@@ -37,6 +37,20 @@ export interface TalentSearchFilter {
 export class TalentRepository {
   constructor(private readonly prisma: PrismaService) {}
 
+  /**
+   * Q1.7: has this talent applied to any of the producer's projects? Lets a
+   * producer who has not unlocked search still review their own applicants.
+   */
+  async hasApplicationToProducer(
+    talentId: string,
+    producerId: string,
+  ): Promise<boolean> {
+    const count = await this.prisma.application.count({
+      where: { talentId, role: { project: { producerId } } },
+    });
+    return count > 0;
+  }
+
   findByUserId(userId: string): Promise<TalentProfile | null> {
     return this.prisma.talentProfile.findUnique({
       where: { userId },

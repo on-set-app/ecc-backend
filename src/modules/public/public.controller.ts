@@ -38,7 +38,7 @@ export class PublicController {
     // APPLICATIONS_ONLY is intentionally permissive here — getPublicView only
     // gates on HIDDEN, and that pre-existing visibility contract carries over
     // to the embedded credits panel.
-    const bareView = await this.talent.getPublicView(id, viewer?.userId);
+    const bareView = await this.talent.getPublicView(id, viewer);
     // Credits are additive to the profile — degrade gracefully on transient
     // DB hiccups so the rest of the page still renders.
     const embedded = await this.credits
@@ -55,10 +55,7 @@ export class PublicController {
   ): Promise<TalentPublicProfile> {
     // Same payload + branching as the by-id read — only the lookup key
     // differs (share links carry the slug, not the cuid).
-    const bareView = await this.talent.getPublicViewBySlug(
-      slug,
-      viewer?.userId,
-    );
+    const bareView = await this.talent.getPublicViewBySlug(slug, viewer);
     const embedded = await this.credits
       .getEmbeddedCreditsForTalent(bareView.id)
       .catch(() => ({ credits: [], creditsTotal: 0 }));
@@ -75,7 +72,7 @@ export class PublicController {
     // Re-use getPublicView so visibility rules (HIDDEN profiles) still gate
     // access to the talent's work history. If the bare view is forbidden,
     // the credits drilldown is too — without us re-implementing the check.
-    await this.talent.getPublicView(id, viewer?.userId);
+    await this.talent.getPublicView(id, viewer);
     return this.credits.listCreditsForTalent(id, query);
   }
 

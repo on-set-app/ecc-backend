@@ -348,6 +348,23 @@ describe("MessagingService.getThread", () => {
     );
   });
 
+  it("returns 404 to a rejected talent, while the producer keeps the archive (Q1.7, QA F-09)", async () => {
+    const repo = makeRepo();
+    const rejected = makeThreadRow({
+      application: { id: "a1", status: "REJECTED", role: makeRole() },
+    } as Partial<Thread>);
+    repo.findById.mockResolvedValue(rejected);
+    const { service } = makeService({ repo });
+    await expect(service.getThread("u-talent", "th1")).rejects.toThrow(
+      NotFoundError,
+    );
+    await expect(
+      service.listMessages("u-talent", "th1", { limit: 20 }),
+    ).rejects.toThrow(NotFoundError);
+    const forProducer = await service.getThread("u-prod", "th1");
+    expect(forProducer.id).toBe("th1");
+  });
+
   it("returns the thread when actor is the talent participant", async () => {
     const repo = makeRepo();
     repo.findById.mockResolvedValueOnce(makeThreadRow());
