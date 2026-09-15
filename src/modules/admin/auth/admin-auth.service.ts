@@ -11,6 +11,7 @@ import { AdminEmail } from "@shared";
 
 import {
   AdminInvalidCredentialsError,
+  AdminLoginLockedError,
   RefreshTokenInvalidError,
 } from "../../../common/errors/domain-errors";
 import {
@@ -64,7 +65,15 @@ export class AdminAuthService {
 
     if (await this.isLocked(email)) {
       await this.auditLoginFailure(null, email, "locked", ctx);
-      throw new AdminInvalidCredentialsError("Invalid email or password");
+      // Q1.10 (QA A-03): after the threshold the operator must be told they
+      // are locked out, or a correct password looks like a wrong one for
+      // 15 minutes. Per-email, post-threshold only: no enumeration.
+      const retryAfterSeconds = await this.lockSecondsLeft(email);
+      throw new AdminLoginLockedError(
+        "Too many attempts",
+        `Too many failed sign-in attempts. Try again in ${Math.max(1, Math.ceil(retryAfterSeconds / 60))} minutes.`,
+        { retryAfterSeconds },
+      );
     }
 
     const user = await this.prisma.user.findUnique({ where: { email } });
@@ -151,6 +160,11 @@ export class AdminAuthService {
     if (!user.passwordHash) return "no_password";
     if (!matches) return "bad_password";
     return null;
+  }
+
+  private async lockSecondsLeft(email: string): Promise<number> {
+    const ttl = await this.redis.getClient().ttl(LOCKOUT_KEY_PREFIX + email);
+    return ttl > 0 ? ttl : LOCKOUT_WINDOW_SECONDS;
   }
 
   private async isLocked(email: string): Promise<boolean> {

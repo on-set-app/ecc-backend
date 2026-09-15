@@ -1,5 +1,8 @@
 import { RefreshTokenInvalidError } from "../../../common/errors/domain-errors";
-import { AdminInvalidCredentialsError } from "../../../common/errors/domain-errors";
+import {
+  AdminInvalidCredentialsError,
+  AdminLoginLockedError,
+} from "../../../common/errors/domain-errors";
 import type { AuditService } from "../../../infra/audit/audit.service";
 import type { PrismaService } from "../../../infra/prisma/prisma.service";
 import type { RedisService } from "../../../infra/redis/redis.service";
@@ -47,6 +50,7 @@ function makeDeps() {
     incr: jest.fn().mockResolvedValue(1),
     expire: jest.fn().mockResolvedValue(1),
     del: jest.fn().mockResolvedValue(1),
+    ttl: jest.fn().mockResolvedValue(900),
   };
   const redis = { getClient: () => redisClient };
   const service = new AdminAuthService(
@@ -213,13 +217,16 @@ describe("AdminAuthService.login per-email lockout", () => {
     const { prisma, tokens, audit, redisClient, service } = makeDeps();
     prisma.user.findUnique.mockResolvedValue(await makeAdminRow());
     redisClient.get.mockResolvedValue("10");
+    redisClient.ttl.mockResolvedValue(600);
 
-    await expect(
-      service.login(
-        { email: "ops@onset.test", password: "hunter2-hunter2" },
-        CTX,
-      ),
-    ).rejects.toBeInstanceOf(AdminInvalidCredentialsError);
+    const err = await service
+      .login({ email: "ops@onset.test", password: "hunter2-hunter2" }, CTX)
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(AdminLoginLockedError);
+    expect((err as AdminLoginLockedError).params).toEqual({
+      retryAfterSeconds: 600,
+    });
+    expect((err as AdminLoginLockedError).message).toContain("10 minutes");
 
     expect(tokens.issuePair).not.toHaveBeenCalled();
     expect(prisma.user.findUnique).not.toHaveBeenCalled();

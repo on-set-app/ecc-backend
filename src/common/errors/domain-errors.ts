@@ -52,6 +52,11 @@ export class AccountLockedError extends AppError {
   readonly status = 403;
 }
 
+export class AdminLoginLockedError extends AppError {
+  readonly code = ErrorCodes.ADMIN_LOGIN_LOCKED;
+  readonly status = 429;
+}
+
 export class ReportSubjectInvalidError extends AppError {
   readonly code = ErrorCodes.REPORT_SUBJECT_INVALID;
   readonly status = 400;

@@ -133,6 +133,9 @@ export const ErrorCodes = {
   // are rejected and the OTP door returns this until an admin restores it or
   // the erasure job removes it.
   ACCOUNT_LOCKED: "ACCOUNT_LOCKED",
+  // Q1.10 (QA A-03): per-email lockout is visible to the operator — after the
+  // threshold only, so it is not an enumeration oracle.
+  ADMIN_LOGIN_LOCKED: "ADMIN_LOGIN_LOCKED",
   // Q1.8 (QA F-20 / A-01): reports need a real subject that is not the
   // reporter, and a resolution is written once.
   REPORT_SUBJECT_INVALID: "REPORT_SUBJECT_INVALID",

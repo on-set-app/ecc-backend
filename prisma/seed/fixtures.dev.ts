@@ -31,6 +31,9 @@ export const E2E_ACCOUNTS = {
   TALENT_PRIMARY: "+201000000010",
   TALENT_SECONDARY: "+201000000011",
   ADMIN: "+201000000099",
+  // Q1.10 (QA A-04): never a single admin — one stray call locked the only
+  // one out. Production gets two through `pnpm admin:create` at cut-over.
+  ADMIN_SECOND: "+201000000098",
 } as const;
 
 // The dev admin signs in to the back-office (ecc-admin) with this email and
@@ -39,6 +42,7 @@ export const E2E_ACCOUNTS = {
 // must not resurrect a known admin login. Production admins are created with
 // `pnpm admin:create`.
 export const E2E_ADMIN_EMAIL = "admin@onset.dev";
+export const E2E_ADMIN_SECOND_EMAIL = "ops@onset.dev";
 export const SEED_ADMIN_PASSWORD_ENV = "SEED_ADMIN_PASSWORD";
 
 export async function seedDevFixtures(prisma: PrismaClient): Promise<void> {
@@ -220,19 +224,33 @@ async function seedAdmin(prisma: PrismaClient): Promise<void> {
       `[seed] ${SEED_ADMIN_PASSWORD_ENV} not set — dev admin has no back-office password`,
     );
   }
-  await prisma.user.upsert({
-    where: { phone: E2E_ACCOUNTS.ADMIN },
-    update: { email: E2E_ADMIN_EMAIL, passwordHash },
-    create: {
+  const admins = [
+    {
       phone: E2E_ACCOUNTS.ADMIN,
       email: E2E_ADMIN_EMAIL,
-      passwordHash,
-      role: "ADMIN",
-      locale: "ar",
       fullName: "مشرف الاختبار",
-      roleConfirmedAt: new Date(),
     },
-  });
+    {
+      phone: E2E_ACCOUNTS.ADMIN_SECOND,
+      email: E2E_ADMIN_SECOND_EMAIL,
+      fullName: "مشرف الاختبار الثاني",
+    },
+  ];
+  for (const admin of admins) {
+    await prisma.user.upsert({
+      where: { phone: admin.phone },
+      update: { email: admin.email, passwordHash },
+      create: {
+        phone: admin.phone,
+        email: admin.email,
+        passwordHash,
+        role: "ADMIN",
+        locale: "ar",
+        fullName: admin.fullName,
+        roleConfirmedAt: new Date(),
+      },
+    });
+  }
 }
 
 // =============================================================================
