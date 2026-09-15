@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { EgyptGovernorates } from "../taxonomy/egypt";
 import {
   DialectValues,
   GenderValues,
@@ -27,7 +28,9 @@ import { MEDIA_ALLOWED_IMAGE_TYPES, MEDIA_MAX_IMAGE_BYTES } from "./media";
 const Title = z.string().trim().min(2).max(120);
 const Description = z.string().trim().min(10).max(5000);
 const City = z.string().trim().min(1).max(80);
-const Governorate = z.string().trim().min(1).max(80);
+// Q2.9 (QA P-38/V-05/V-06/T-07): a governorate is a key from the taxonomy,
+// not free text. Clients localise the label.
+const Governorate = z.enum(EgyptGovernorates);
 
 // ON-SET Phase 8 — the street address of the shoot.
 //

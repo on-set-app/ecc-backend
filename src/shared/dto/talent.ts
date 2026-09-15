@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { EgyptGovernorates } from "../taxonomy/egypt";
 import {
   BloodTypeValues,
   ClothingSizeValues,
@@ -262,7 +263,8 @@ export const CreateTalentProfileInput = z.object({
   // Phase 3 wizard asks governorate only; city stays optional (stored as
   // '' when absent — the column is NOT NULL and views render it as-is).
   city: z.string().trim().min(1).optional(),
-  governorate: z.string().trim().min(1),
+  // Q2.9: taxonomy key, localised client-side.
+  governorate: z.enum(EgyptGovernorates),
   // Accepts legacy category values from shipped clients; always stores
   // canonical (min/max bound the RAW input — normalization may dedupe
   // two legacy values into one canonical, which is fine). Max 6 = the
@@ -333,7 +335,7 @@ export const TalentSearchQuery = z
   .object({
     category: TalentCategoryField.optional(),
     gender: z.enum(GenderValues).optional(),
-    governorate: z.string().trim().min(1).max(80).optional(),
+    governorate: z.enum(EgyptGovernorates).optional(),
     // Inclusive age range (years). The repo converts these to dob bounds
     // server-side using the current date. Both optional; either / both /
     // neither are valid. Min/max bound mirrors the talent intake form.

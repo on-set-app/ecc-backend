@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { EgyptGovernorates } from "../taxonomy/egypt";
 import { MEDIA_ALLOWED_IMAGE_TYPES, MEDIA_MAX_IMAGE_BYTES } from "./media";
 
 export const ProducerCompanyTypeValues = [
@@ -60,7 +61,8 @@ export const CreateProducerProfileInput = z.object({
   companyName: z.string().trim().min(2).max(120),
   companyType: z.enum(ProducerCompanyTypeValues),
   city: z.string().trim().min(1),
-  governorate: z.string().trim().min(1),
+  // Q2.9: taxonomy key, localised client-side.
+  governorate: z.enum(EgyptGovernorates),
   website: z.string().url().optional(),
   foundedYear: FoundedYear.optional(),
 });

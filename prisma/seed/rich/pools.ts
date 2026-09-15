@@ -90,7 +90,7 @@ export interface Place {
 export const PLACES: readonly Place[] = [
   {
     city: "القاهرة",
-    governorate: "القاهرة",
+    governorate: "Cairo",
     streets: [
       "١٢ شارع شامبليون، وسط البلد",
       "٤ شارع مراد، جاردن سيتي",
@@ -99,7 +99,7 @@ export const PLACES: readonly Place[] = [
   },
   {
     city: "الجيزة",
-    governorate: "الجيزة",
+    governorate: "Giza",
     streets: [
       "٧ شارع الهرم، الهرم",
       "استوديو الجيزة، شارع الملك فيصل",
@@ -108,38 +108,38 @@ export const PLACES: readonly Place[] = [
   },
   {
     city: "الإسكندرية",
-    governorate: "الإسكندرية",
+    governorate: "Alexandria",
     streets: ["٥ طريق الكورنيش، سيدي جابر", "١٨ شارع فؤاد، محطة الرمل"],
   },
   {
     city: "المنصورة",
-    governorate: "الدقهلية",
+    governorate: "Dakahlia",
     streets: ["٩ شارع الجمهورية، وسط المنصورة"],
   },
   {
     city: "أسوان",
-    governorate: "أسوان",
+    governorate: "Aswan",
     streets: ["كورنيش النيل، أمام جزيرة إلفنتين"],
   },
   {
     city: "الأقصر",
-    governorate: "الأقصر",
+    governorate: "Luxor",
     streets: ["شارع المعبد، البر الشرقي"],
   },
-  { city: "بورسعيد", governorate: "بورسعيد", streets: ["١٤ شارع الجمهورية"] },
+  { city: "بورسعيد", governorate: "Port Said", streets: ["١٤ شارع الجمهورية"] },
   {
     city: "الغردقة",
-    governorate: "البحر الأحمر",
+    governorate: "Red Sea",
     streets: ["طريق شيراتون، الممشى السياحي"],
   },
   {
     city: "شرم الشيخ",
-    governorate: "جنوب سيناء",
+    governorate: "South Sinai",
     streets: ["خليج نعمة، الممر التجاري"],
   },
   {
     city: "6 أكتوبر",
-    governorate: "الجيزة",
+    governorate: "Giza",
     streets: ["استوديو مدينة الإنتاج الإعلامي، المحور المركزي"],
   },
 ];

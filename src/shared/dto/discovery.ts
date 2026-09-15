@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { EgyptGovernorates } from "../taxonomy/egypt";
 import {
   DISCOVER_QUERY_MAX_LENGTH,
   DISCOVER_QUERY_MIN_LENGTH,
@@ -29,7 +30,7 @@ export const DiscoverRolesQuery = z.object({
   // Accepts legacy values from shipped clients; normalized to canonical.
   category: TalentCategoryField.optional(),
   gender: z.enum(GenderValues).optional(),
-  governorate: z.string().trim().min(1).max(80).optional(),
+  governorate: z.enum(EgyptGovernorates).optional(),
   // --- ON-SET Phase 7 -------------------------------------------------
   // Free text across role title, role description and project title.
   q: z

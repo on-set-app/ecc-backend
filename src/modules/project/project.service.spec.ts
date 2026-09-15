@@ -170,7 +170,7 @@ const validInput = {
   type: "FILM" as const,
   description: "وصف للمشروع تجريبي للاختبار.",
   city: "Cairo",
-  governorate: "Cairo",
+  governorate: "Cairo" as const,
 };
 
 describe("ProjectService.createForUser", () => {
