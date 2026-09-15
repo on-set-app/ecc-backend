@@ -1,16 +1,16 @@
-import 'reflect-metadata';
+import "reflect-metadata";
 
-import { VersioningType } from '@nestjs/common';
-import { NestFactory } from '@nestjs/core';
-import type { NestExpressApplication } from '@nestjs/platform-express';
-import helmet from 'helmet';
-import { Logger } from 'nestjs-pino';
+import { VersioningType } from "@nestjs/common";
+import { NestFactory } from "@nestjs/core";
+import type { NestExpressApplication } from "@nestjs/platform-express";
+import helmet from "helmet";
+import { Logger } from "nestjs-pino";
 
-import { AppModule } from './app.module';
-import { auditRoleScopes } from './common/bootstrap/role-scope-audit';
-import { AppConfigService } from './config/config.service';
-import { parseEnv } from './config/env.schema';
-import { initSentry } from './infra/observability/sentry';
+import { AppModule } from "./app.module";
+import { auditRoleScopes } from "./common/bootstrap/role-scope-audit";
+import { AppConfigService } from "./config/config.service";
+import { parseEnv } from "./config/env.schema";
+import { initSentry } from "./infra/observability/sentry";
 
 async function bootstrap(): Promise<void> {
   const bootConfig = parseEnv(process.env);
@@ -27,33 +27,35 @@ async function bootstrap(): Promise<void> {
   app.use(
     helmet({
       contentSecurityPolicy: false,
-      crossOriginResourcePolicy: { policy: 'same-site' },
+      crossOriginResourcePolicy: { policy: "same-site" },
     }),
   );
 
   app.enableCors({
     origin: config.corsOrigins.length ? [...config.corsOrigins] : false,
     credentials: true,
-    methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
-    exposedHeaders: ['x-request-id'],
+    methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    exposedHeaders: ["x-request-id"],
   });
 
-  app.setGlobalPrefix('', { exclude: [] });
-  app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
+  app.setGlobalPrefix("", { exclude: [] });
+  app.enableVersioning({ type: VersioningType.URI, defaultVersion: "1" });
 
-  app.useBodyParser('json', { limit: '1mb' });
-  app.useBodyParser('urlencoded', { limit: '1mb', extended: true });
+  app.useBodyParser("json", { limit: "1mb" });
+  app.useBodyParser("urlencoded", { limit: "1mb", extended: true });
 
   app.enableShutdownHooks();
 
+  // Fail closed: a route without a scope would be refused by RoleScopeGuard
+  // at runtime anyway, but a boot failure is impossible to miss.
   const auditResult = auditRoleScopes(app);
-  if (process.env.ROLE_SCOPE_ENFORCEMENT === 'strict' && auditResult.missing.length > 0) {
+  if (auditResult.missing.length > 0) {
     throw new Error(
-      `Refusing to start: ${auditResult.missing.length} endpoints missing @RoleScope (strict mode)`,
+      `Refusing to start: ${auditResult.missing.length} endpoints missing @RoleScope`,
     );
   }
 
-  await app.listen(config.port, '0.0.0.0');
+  await app.listen(config.port, "0.0.0.0");
 
   const logger = app.get(Logger);
   logger.log(`API listening on :${config.port} [${config.env}]`);
