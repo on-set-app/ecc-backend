@@ -66,6 +66,8 @@ const PRIORITY_BY_TYPE: Record<NotificationType, NotificationPriority> = {
   // publish that matches, and pushing it is the single fastest way to make
   // a talent mute the app — which would also mute BOOKING_ISSUED.
   ROLE_MATCHED: NotificationPriorities.Silent,
+  // A shoot that moved changes the applicant's plans: instant.
+  PROJECT_DATES_CHANGED: NotificationPriorities.Instant,
   // A nudge to leave a review. It is, by definition, not urgent; a phone
   // that buzzes for this has taught its owner that buzzing means nothing.
   RATING_REMINDER: NotificationPriorities.Silent,

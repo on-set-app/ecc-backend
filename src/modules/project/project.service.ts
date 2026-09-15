@@ -27,6 +27,7 @@ import {
   UpdateProjectInput,
   UpdateRoleInput,
   type RoleSkillsUpdatedPayload,
+  type ProjectDatesChangedPayload,
 } from "@shared";
 
 import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
@@ -222,7 +223,11 @@ export class ProjectService {
   ): Promise<ProjectView> {
     const project = await this.expectOwnership(userId, projectId);
     const isResubmittingFromRejection = project.status === "REJECTED";
-    if (project.status !== "DRAFT" && !isResubmittingFromRejection) {
+    // Decision G (2026-09-15, QA P-44): a live casting call is editable.
+    // Text goes back through moderation; dates, deadline, address and cover
+    // apply at once, and applicants hear about a moved shoot.
+    const isLive = project.status === "PUBLISHED";
+    if (project.status !== "DRAFT" && !isResubmittingFromRejection && !isLive) {
       throw new ProjectNotEditableError(
         `Project not editable while ${project.status.toLowerCase()}`,
       );
@@ -251,8 +256,60 @@ export class ProjectService {
       patch.moderatedBy = null;
       patch.rejectionReason = null;
     }
+    let datesMoved = false;
+    if (isLive) {
+      if (this.textChanged(project, input)) {
+        patch.status = "PENDING_REVIEW";
+        patch.moderatedAt = null;
+        patch.moderatedBy = null;
+        patch.rejectionReason = null;
+      }
+      datesMoved = this.shootDatesMoved(project, input);
+    }
     const updated = await this.repo.update(project.id, patch);
+    if (datesMoved) await this.notifyApplicantsOfDateMove(userId, updated);
     return toProjectView(updated);
+  }
+
+  /** Decision G: title or description differs from what is live (both stored redacted). */
+  private textChanged(
+    current: { title: string; description: string },
+    input: { title?: string; description?: string },
+  ): boolean {
+    return (
+      (input.title !== undefined && redactContactDetails(input.title) !== current.title) ||
+      (input.description !== undefined &&
+        redactContactDetails(input.description) !== current.description)
+    );
+  }
+
+  private shootDatesMoved(project: ProjectWithRoles, input: UpdateProjectInput): boolean {
+    const moved = (field: "shootStart" | "shootEnd"): boolean => {
+      const value = input[field];
+      if (value === undefined) return false;
+      const next = value === null ? null : new Date(value).getTime();
+      const prev = project[field]?.getTime() ?? null;
+      return next !== prev;
+    };
+    return moved("shootStart") || moved("shootEnd");
+  }
+
+  private async notifyApplicantsOfDateMove(
+    userId: string,
+    project: ProjectWithRoles,
+  ): Promise<void> {
+    const recipients = await this.repo.findLiveApplicants(project.id);
+    if (recipients.length === 0) return;
+    const producer = await this.producers.findByUserId(userId);
+    const payload: ProjectDatesChangedPayload = {
+      projectId: project.id,
+      projectTitle: project.title,
+      producerCompanyName: producer?.companyName ?? "",
+      shootStart: project.shootStart?.toISOString() ?? null,
+      shootEnd: project.shootEnd?.toISOString() ?? null,
+      recipients,
+    };
+    this.events.emit(Events.ProjectDatesChanged, payload);
   }
 
   /**
@@ -886,7 +943,11 @@ export class ProjectService {
     input: AddRoleInput,
   ): Promise<RoleView> {
     const project = await this.expectOwnership(userId, projectId);
-    if (project.status !== "DRAFT" || project.rolesFrozen) {
+    // Decision G: a live call can grow a role; it goes live at once.
+    const editable =
+      project.status === "PUBLISHED" ||
+      (project.status === "DRAFT" && !project.rolesFrozen);
+    if (!editable) {
       throw new ProjectNotEditableError(
         `Cannot add role while project is ${project.status.toLowerCase()}`,
       );
@@ -929,7 +990,10 @@ export class ProjectService {
     // RoleWithProject is the role row with the parent project joined on
     // `.project` — fields are flat, not nested under `role`.
     const role = await this.expectRoleOwnership(userId, roleId);
-    if (role.project.status !== "DRAFT" || role.project.rolesFrozen) {
+    // Decision G: live roles are editable; a text change sends the project
+    // back through moderation like a project text change does.
+    const isLive = role.project.status === "PUBLISHED";
+    if (!isLive && (role.project.status !== "DRAFT" || role.project.rolesFrozen)) {
       throw new RoleNotEditableError(
         `Role not editable while project is ${role.project.status.toLowerCase()}`,
       );
@@ -939,6 +1003,14 @@ export class ProjectService {
       role.id,
       this.toRolePatchData(input),
     );
+    if (isLive && this.textChanged(role, input)) {
+      await this.repo.update(role.project.id, {
+        status: "PENDING_REVIEW",
+        moderatedAt: null,
+        moderatedBy: null,
+        rejectionReason: null,
+      });
+    }
     if (input.requiredSkills !== undefined || input.preferredSkills !== undefined) {
       // Q2.8 (QA P-26): stored hit counts are sort keys; re-score them
       // against the new lists so no row reads "3/1 must-have".

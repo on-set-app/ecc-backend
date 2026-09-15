@@ -16,6 +16,8 @@ export const Events = {
   ProjectSubmitted: "project.submitted",
   ProjectApproved: "project.approved",
   ProjectRejected: "project.rejected",
+  // Decision G (2026-09-15): a PUBLISHED project's shoot dates moved.
+  ProjectDatesChanged: "project.dates_changed",
   ApplicationSubmitted: "application.submitted",
   ApplicationShortlisted: "application.shortlisted",
   ApplicationRejected: "application.rejected",
@@ -300,4 +302,14 @@ export interface RoleSkillsUpdatedPayload {
   roleId: string;
   requiredSkills: readonly string[];
   preferredSkills: readonly string[];
+}
+
+export interface ProjectDatesChangedPayload {
+  projectId: string;
+  projectTitle: string;
+  producerCompanyName: string;
+  shootStart: string | null;
+  shootEnd: string | null;
+  /** Every live applicant, with the application the notification links to. */
+  recipients: ReadonlyArray<{ userId: string; applicationId: string }>;
 }

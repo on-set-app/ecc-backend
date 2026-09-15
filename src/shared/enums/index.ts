@@ -313,6 +313,8 @@ export const NotificationTypeValues = [
   "INVITE_RECEIVED",
   // Sprint 10: a newly-published role matches the talent's categories.
   "ROLE_MATCHED",
+  // Decision G: a live project's shoot dates moved.
+  "PROJECT_DATES_CHANGED",
   // Sprint 11: producer requested a self-tape from an applicant.
   "TAPE_REQUESTED",
   // Sprint 11: talent submitted the requested self-tape.
@@ -349,6 +351,7 @@ export const NotificationTypes = {
   ReviewReceived: "REVIEW_RECEIVED",
   InviteReceived: "INVITE_RECEIVED",
   RoleMatched: "ROLE_MATCHED",
+  ProjectDatesChanged: "PROJECT_DATES_CHANGED",
   TapeRequested: "TAPE_REQUESTED",
   TapeSubmitted: "TAPE_SUBMITTED",
   TapeDeclined: "TAPE_DECLINED",

@@ -3,10 +3,11 @@ import type { Prisma, Project, ProjectStatus } from "@prisma/client";
 
 import {
   ApplicationStatuses,
+  LIVE_APPLICATION_STATUSES,
+  TapeRequestStatuses,
   type ApplicationStatus,
   type BookingStatus,
   type ProjectStats,
-  TapeRequestStatuses,
 } from "@shared";
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
@@ -127,6 +128,20 @@ export class ProjectRepository {
   // ===========================================================================
   // Apply deadlines (ON-SET Phase 7)
   // ===========================================================================
+
+  /**
+   * Decision G: who to tell when a live project's shoot dates move — every
+   * talent with a live application on any of its roles.
+   */
+  async findLiveApplicants(
+    projectId: string,
+  ): Promise<Array<{ userId: string; applicationId: string }>> {
+    const rows = await this.prisma.application.findMany({
+      where: { role: { projectId }, status: { in: [...LIVE_APPLICATION_STATUSES] } },
+      select: { id: true, talent: { select: { userId: true } } },
+    });
+    return rows.map((r) => ({ userId: r.talent.userId, applicationId: r.id }));
+  }
 
   /**
    * Q2.7 (QA P-24): a producer can discard a draft. Soft delete — every

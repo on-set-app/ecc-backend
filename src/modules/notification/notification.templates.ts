@@ -90,6 +90,10 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
       title: "New role for you",
       body: "{producer} is casting {role} on {project} — a match for your profile.",
     },
+    PROJECT_DATES_CHANGED: {
+      title: "Shoot dates changed",
+      body: "{producer} moved the shoot for {project} — check the new dates.",
+    },
     TAPE_REQUESTED: {
       title: "Self-tape requested",
       body: "{producer} asked for a self-tape for {role} on {project}.",
@@ -200,6 +204,10 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
     ROLE_MATCHED: {
       title: "دور جديد يناسبك",
       body: "{producer} بتبحث عن {role} في مشروع {project} — مناسب لملفك.",
+    },
+    PROJECT_DATES_CHANGED: {
+      title: "تغيّرت مواعيد التصوير",
+      body: "{producer} غيّر مواعيد تصوير {project} — راجع المواعيد الجديدة.",
     },
     TAPE_REQUESTED: {
       title: "مطلوب سيلف تيب",

@@ -36,6 +36,7 @@ function makeRepo() {
     // ON-SET Phase 7 — apply-deadline sweep + reopen.
     closeRolesPastDeadline: jest.fn(),
     softDelete: jest.fn(),
+    findLiveApplicants: jest.fn().mockResolvedValue([]),
     reopenAutoClosedRoles: jest.fn(),
     // ON-SET Phase 9 — close.
     findLiveBookings: jest.fn().mockResolvedValue([]),
@@ -347,17 +348,16 @@ describe("ProjectService — cover image", () => {
     expect(r2.publicUrlFor).not.toHaveBeenCalled();
   });
 
-  it("cannot be swapped once the project is published", async () => {
-    // This is the whole moderation story: the cover is frozen in exactly the
-    // states where an admin has already looked at it.
+  it("can be swapped on a live project — a cover is not text (decision G)", async () => {
     const { svc, repo } = makeService();
-    repo.findById.mockResolvedValue(
-      withRoles(makeProjectRow({ status: "PUBLISHED" })),
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow({ status: "PUBLISHED" })));
+    repo.update.mockResolvedValue(withRoles(makeProjectRow({ status: "PUBLISHED" })));
+    await svc.update("u1", "pr1", { coverKey: "project/pr1/cover/new.jpg" });
+    expect(repo.update).toHaveBeenCalledWith(
+      "pr1",
+      expect.objectContaining({ coverUrl: expect.stringContaining("new.jpg") }),
     );
-
-    await expect(
-      svc.update("u1", "pr1", { coverKey: "project/pr1/cover/new.jpg" }),
-    ).rejects.toBeInstanceOf(ProjectNotEditableError);
+    expect(repo.update.mock.calls[0][1].status).toBeUndefined();
   });
 });
 
@@ -388,15 +388,69 @@ describe("ProjectService.update", () => {
     expect(repo.update).not.toHaveBeenCalled();
   });
 
-  it("throws PROJECT_NOT_EDITABLE on PUBLISHED", async () => {
+  it("sends a live project back to review when its title or description changes (decision G)", async () => {
     const { svc, repo } = makeService();
-    repo.findById.mockResolvedValue(
-      withRoles(makeProjectRow({ status: "PUBLISHED" })),
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow({ status: "PUBLISHED" })));
+    repo.update.mockResolvedValue(
+      withRoles(makeProjectRow({ status: "PENDING_REVIEW", title: "New title" })),
     );
+    await svc.update("u1", "pr1", { title: "New title" });
+    expect(repo.update).toHaveBeenCalledWith(
+      "pr1",
+      expect.objectContaining({ title: "New title", status: "PENDING_REVIEW", moderatedAt: null }),
+    );
+  });
 
-    await expect(
-      svc.update("u1", "pr1", { title: "late edit" }),
-    ).rejects.toBeInstanceOf(ProjectNotEditableError);
+  it("applies a deadline or address change to a live project without re-review", async () => {
+    const { svc, repo } = makeService();
+    const live = makeProjectRow({ status: "PUBLISHED" });
+    repo.findById.mockResolvedValue(withRoles(live));
+    repo.update.mockResolvedValue(withRoles(live));
+    await svc.update("u1", "pr1", { title: live.title, addressLine: "12 Nile St" });
+    const patch = repo.update.mock.calls[0][1];
+    expect(patch.status).toBeUndefined();
+    expect(patch.addressLine).toBe("12 Nile St");
+    const emit = (svc as unknown as { events: { emit: jest.Mock } }).events.emit;
+    expect(emit).not.toHaveBeenCalledWith("project.dates_changed", expect.anything());
+  });
+
+  it("tells every live applicant when a live project's shoot dates move", async () => {
+    const { svc, repo } = makeService();
+    const DAY = 24 * 60 * 60 * 1000;
+    const live = makeProjectRow({
+      status: "PUBLISHED",
+      shootStart: new Date(Date.now() + 30 * DAY),
+      shootEnd: new Date(Date.now() + 32 * DAY),
+    });
+    repo.findById.mockResolvedValue(withRoles(live));
+    const moved = {
+      ...live,
+      shootStart: new Date(Date.now() + 40 * DAY),
+      shootEnd: new Date(Date.now() + 42 * DAY),
+    };
+    repo.update.mockResolvedValue(withRoles(moved));
+    repo.findLiveApplicants.mockResolvedValue([{ userId: "u-t1", applicationId: "a1" }]);
+    await svc.update("u1", "pr1", {
+      shootStart: moved.shootStart.toISOString(),
+      shootEnd: moved.shootEnd.toISOString(),
+    });
+    const emit = (svc as unknown as { events: { emit: jest.Mock } }).events.emit;
+    expect(emit).toHaveBeenCalledWith(
+      "project.dates_changed",
+      expect.objectContaining({
+        projectId: "pr1",
+        recipients: [{ userId: "u-t1", applicationId: "a1" }],
+      }),
+    );
+    expect(repo.update.mock.calls[0][1].status).toBeUndefined();
+  });
+
+  it("still refuses PUBLISHED projects nothing else in the pipeline can edit — CLOSED and PENDING_REVIEW stay frozen", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow({ status: "PENDING_REVIEW" })));
+    await expect(svc.update("u1", "pr1", { title: "x" })).rejects.toBeInstanceOf(
+      ProjectNotEditableError,
+    );
   });
 
   it("throws PROJECT_NOT_EDITABLE on CLOSED", async () => {
@@ -722,16 +776,15 @@ describe("ProjectService.addRole", () => {
     expect(roleRepo.create).not.toHaveBeenCalled();
   });
 
-  it("rejects ADD when project is PUBLISHED (frozen)", async () => {
+  it("adds a role to a live project — it goes live at once (decision G)", async () => {
     const { svc, repo, roleRepo } = makeService();
     repo.findById.mockResolvedValue(
       withRoles(makeProjectRow({ status: "PUBLISHED", rolesFrozen: true })),
     );
-
-    await expect(
-      svc.addRole("u1", "pr1", validAddRoleInput),
-    ).rejects.toBeInstanceOf(ProjectNotEditableError);
-    expect(roleRepo.create).not.toHaveBeenCalled();
+    roleRepo.create.mockResolvedValue(makeRoleRow());
+    const view = await svc.addRole("u1", "pr1", validAddRoleInput);
+    expect(view.id).toBe("r1");
+    expect(roleRepo.create).toHaveBeenCalled();
   });
 
   it("rejects ADD when DRAFT but rolesFrozen flag is set (defensive)", async () => {
@@ -853,17 +906,30 @@ describe("ProjectService.updateRole", () => {
     expect(emit).not.toHaveBeenCalledWith("role.skills_updated", expect.anything());
   });
 
-  it("rejects PATCH on a role whose parent project is PUBLISHED", async () => {
-    const { svc, roleRepo } = makeService();
+  it("patches a live role; a text change sends the project back to review (decision G)", async () => {
+    const { svc, roleRepo, repo } = makeService();
     roleRepo.findByIdWithProject.mockResolvedValue({
-      ...makeRoleRow(),
-      project: makeProjectRow({ status: "PUBLISHED", rolesFrozen: true }),
+      ...makeRoleRow({ requiredSkills: [], preferredSkills: [] }),
+      project: makeProjectRow({ status: "PUBLISHED" }),
     });
+    roleRepo.update.mockResolvedValue(makeRoleRow({ title: "Lead (revised)" }));
+    await svc.updateRole("u1", "r1", { title: "Lead (revised)" });
+    expect(roleRepo.update).toHaveBeenCalled();
+    expect(repo.update).toHaveBeenCalledWith(
+      "pr1",
+      expect.objectContaining({ status: "PENDING_REVIEW" }),
+    );
+  });
 
-    await expect(
-      svc.updateRole("u1", "r1", { title: "late edit" }),
-    ).rejects.toBeInstanceOf(RoleNotEditableError);
-    expect(roleRepo.update).not.toHaveBeenCalled();
+  it("patches a live role's pay without re-review", async () => {
+    const { svc, roleRepo, repo } = makeService();
+    roleRepo.findByIdWithProject.mockResolvedValue({
+      ...makeRoleRow({ requiredSkills: [], preferredSkills: [], payStatus: "PAID", payAmountEgp: 1000 }),
+      project: makeProjectRow({ status: "PUBLISHED" }),
+    });
+    roleRepo.update.mockResolvedValue(makeRoleRow({ payAmountEgp: 2000 }));
+    await svc.updateRole("u1", "r1", { payAmountEgp: 2000 });
+    expect(repo.update).not.toHaveBeenCalled();
   });
 
   it("rejects PATCH on a role whose parent project is PENDING_REVIEW", async () => {

@@ -223,3 +223,29 @@ describe("notification delivery tier", () => {
     expect(pushed.priority).toBe(recorded.priority);
   });
 });
+
+describe("NotificationListener.onProjectDatesChanged (decision G)", () => {
+  it("writes one row per live applicant, linked to their application", async () => {
+    const { listener, notifications } = makeListener();
+    await listener.onProjectDatesChanged({
+      projectId: "proj-1",
+      projectTitle: "Cairo Nights",
+      producerCompanyName: "Mizan Studios",
+      shootStart: null,
+      shootEnd: null,
+      recipients: [
+        { userId: "user-1", applicationId: "app-1" },
+        { userId: "user-2", applicationId: "app-2" },
+      ],
+    });
+    expect(notifications.record).toHaveBeenCalledTimes(2);
+    expect(notifications.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "PROJECT_DATES_CHANGED",
+        userId: "user-2",
+        subjectId: "app-2",
+        actionRoute: "/applications/app-2",
+      }),
+    );
+  });
+});

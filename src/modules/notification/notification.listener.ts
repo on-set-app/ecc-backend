@@ -8,6 +8,7 @@ import type {
   InvitationCreatedPayload,
   NotificationSubjectType,
   NotificationType,
+  ProjectDatesChangedPayload,
   RatingCreatedPayload,
   RatingReminderPayload,
   RoleMatchedPayload,
@@ -151,6 +152,22 @@ export class NotificationListener {
   // ---------------------------------------------------------------------------
   // Role-match alerts (Sprint 10)
   // ---------------------------------------------------------------------------
+
+  // Decision G: a live project's shoot dates moved — every live applicant
+  // gets one row linking to their application.
+  @OnEvent(Events.ProjectDatesChanged)
+  async onProjectDatesChanged(payload: ProjectDatesChangedPayload): Promise<void> {
+    for (const recipient of payload.recipients) {
+      await this.materialize({
+        type: NotificationTypes.ProjectDatesChanged,
+        recipientUserId: recipient.userId,
+        tokens: { project: payload.projectTitle, producer: payload.producerCompanyName },
+        subjectType: NotificationSubjectTypes.Application,
+        subjectId: recipient.applicationId,
+        actionRoute: `/applications/${recipient.applicationId}`,
+      });
+    }
+  }
 
   @OnEvent(Events.RoleMatched)
   async onRoleMatched(payload: RoleMatchedPayload): Promise<void> {

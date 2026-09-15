@@ -137,6 +137,9 @@ enum NotificationType {
   INVITE_RECEIVED
   // Sprint 10: new published role matches the talent's categories
   ROLE_MATCHED
+  // Decision G (2026-09-15): a live project's shoot dates moved; every
+  // live applicant is told.
+  PROJECT_DATES_CHANGED
   // Sprint 11: self-tape (audition tape) request lifecycle
   TAPE_REQUESTED
   TAPE_SUBMITTED
