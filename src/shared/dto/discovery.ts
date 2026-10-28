@@ -11,6 +11,7 @@ import {
   GenderValues,
   PayStatusValues,
   ProjectTypeValues,
+  ShootModeValues,
   TalentCategoryValues,
 } from "../enums";
 
@@ -94,6 +95,10 @@ export const DiscoverRoleProject = z.object({
   coverUrl: z.string().url().nullable(),
   shootStart: z.string().datetime().nullable(),
   shootEnd: z.string().datetime().nullable(),
+  // Production round 1 — DAYS: the shoot is exactly shootDays (YYYY-MM-DD);
+  // RANGE: every day in shootStart..shootEnd, shootDays [].
+  shootMode: z.enum(ShootModeValues),
+  shootDays: z.array(z.string()),
   // ON-SET Phase 7 — applications close at this instant. The client derives
   // the countdown itself rather than being handed a `daysLeft` integer: a
   // derived count is stale the moment the response is cached, and a feed

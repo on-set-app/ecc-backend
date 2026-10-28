@@ -5,6 +5,7 @@ import {
   ConversationStatusValues,
   LeakageKindValues,
   MessageKindValues,
+  ShootModeValues,
   ThreadStateValues,
 } from "../enums";
 
@@ -102,6 +103,10 @@ export const ThreadContextPreview = z.object({
   // already hydrates (no extra query).
   shootStart: z.string().datetime().nullable(),
   shootEnd: z.string().datetime().nullable(),
+  // Production round 1 — DAYS: the shoot is exactly shootDays (YYYY-MM-DD);
+  // RANGE: every day in shootStart..shootEnd, shootDays [].
+  shootMode: z.enum(ShootModeValues),
+  shootDays: z.array(z.string()),
   projectCity: z.string().nullable(),
 });
 export type ThreadContextPreview = z.infer<typeof ThreadContextPreview>;

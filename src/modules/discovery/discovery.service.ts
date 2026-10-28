@@ -477,6 +477,8 @@ function toDiscoverRoleView(
       coverUrl: row.project.coverUrl ?? null,
       shootStart: row.project.shootStart?.toISOString() ?? null,
       shootEnd: row.project.shootEnd?.toISOString() ?? null,
+      shootMode: row.project.shootMode,
+      shootDays: row.project.shootDays,
       applyDeadline: row.project.applyDeadline?.toISOString() ?? null,
       producer: {
         id: row.project.producer.id,

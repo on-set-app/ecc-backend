@@ -80,8 +80,13 @@ export function toBookingRolePreview(
     city: role.project.city,
     governorate: role.project.governorate,
     addressLine: revealAddress ? role.project.addressLine : null,
+    // The pin is the address in another form — same flag, same audience.
+    lat: revealAddress ? role.project.lat : null,
+    lng: revealAddress ? role.project.lng : null,
     shootStart: role.project.shootStart?.toISOString() ?? null,
     shootEnd: role.project.shootEnd?.toISOString() ?? null,
+    shootMode: role.project.shootMode,
+    shootDays: role.project.shootDays,
   };
 }
 

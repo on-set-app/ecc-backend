@@ -113,6 +113,8 @@ export function toThreadContext(
     // survive a future optional-city migration without a wire break.
     shootStart: role.project.shootStart?.toISOString() ?? null,
     shootEnd: role.project.shootEnd?.toISOString() ?? null,
+    shootMode: role.project.shootMode,
+    shootDays: role.project.shootDays,
     projectCity: role.project.city ?? null,
   };
 }

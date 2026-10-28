@@ -7,6 +7,7 @@ import {
   type PayStatus,
   type ProjectStatus,
   type ProjectType,
+  type ShootMode,
   type ProjectView,
   type RoleAgeGroup,
   type RoleView,
@@ -65,9 +66,14 @@ export function toProjectView(project: ProjectWithRoles): ProjectView {
     coverUrl: project.coverUrl ?? null,
     shootStart: project.shootStart ? project.shootStart.toISOString() : null,
     shootEnd: project.shootEnd ? project.shootEnd.toISOString() : null,
+    shootMode: project.shootMode as ShootMode,
+    shootDays: project.shootDays,
     applyDeadline: project.applyDeadline
       ? project.applyDeadline.toISOString()
       : null,
+    // Same audience rule as addressLine above — owner and admins only.
+    lat: project.lat ?? null,
+    lng: project.lng ?? null,
     status: project.status as ProjectStatus,
     rolesFrozen: project.rolesFrozen,
     moderatedAt: project.moderatedAt ? project.moderatedAt.toISOString() : null,

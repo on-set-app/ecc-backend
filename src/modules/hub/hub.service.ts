@@ -110,8 +110,12 @@ function toNextShoot(row: HubShootRow): HubNextShoot | null {
     // is an ACCEPTED booking held by the requesting talent, which is exactly
     // the audience the reveal rule permits.
     addressLine: project.addressLine,
+    lat: project.lat,
+    lng: project.lng,
     shootStart: project.shootStart.toISOString(),
     shootEnd: project.shootEnd?.toISOString() ?? null,
+    shootMode: project.shootMode,
+    shootDays: project.shootDays,
   };
 }
 

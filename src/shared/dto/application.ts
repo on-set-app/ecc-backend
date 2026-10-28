@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { ApplicationStatusValues } from "../enums";
+import { ApplicationStatusValues, ShootModeValues } from "../enums";
 
 // =============================================================================
 // Application — Sprint 4 marketplace loop.
@@ -90,6 +90,10 @@ export const ApplicationRolePreview = z.object({
   // Null on the projects published before dates were required at submit.
   shootStart: z.string().datetime().nullable(),
   shootEnd: z.string().datetime().nullable(),
+  // Production round 1 — DAYS: the shoot is exactly shootDays (YYYY-MM-DD);
+  // RANGE: every day in shootStart..shootEnd, shootDays [].
+  shootMode: z.enum(ShootModeValues),
+  shootDays: z.array(z.string()),
   applyDeadline: z.string().datetime().nullable(),
 });
 export type ApplicationRolePreview = z.infer<typeof ApplicationRolePreview>;

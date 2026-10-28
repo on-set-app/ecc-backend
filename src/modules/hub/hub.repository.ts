@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 
-import { HUB_INVITATION_LIMIT } from "@shared";
+import { HUB_INVITATION_LIMIT, type ShootMode } from "@shared";
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
@@ -29,8 +29,12 @@ export type HubShootRow = {
       city: string;
       governorate: string;
       addressLine: string | null;
+      lat: number | null;
+      lng: number | null;
       shootStart: Date | null;
       shootEnd: Date | null;
+      shootMode: ShootMode;
+      shootDays: string[];
       producer: { companyName: string };
     };
   };
@@ -55,6 +59,8 @@ export type HubInvitationRow = {
       title: string;
       shootStart: Date | null;
       shootEnd: Date | null;
+      shootMode: ShootMode;
+      shootDays: string[];
     };
   };
   producer: { companyName: string };
@@ -93,8 +99,14 @@ export class HubRepository {
                 city: true,
                 governorate: true,
                 addressLine: true,
+                // Revealed on the same grounds as addressLine: this row is
+                // an ACCEPTED booking by construction.
+                lat: true,
+                lng: true,
                 shootStart: true,
                 shootEnd: true,
+                shootMode: true,
+                shootDays: true,
                 producer: { select: { companyName: true } },
               },
             },
@@ -169,6 +181,8 @@ export class HubRepository {
                 title: true,
                 shootStart: true,
                 shootEnd: true,
+                shootMode: true,
+                shootDays: true,
               },
             },
           },

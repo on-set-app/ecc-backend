@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { ShootModeValues } from "../enums";
+
 import { ConflictInfo } from "./availability";
 
 // =============================================================================
@@ -35,8 +37,15 @@ export const HubNextShoot = z.object({
   city: z.string(),
   governorate: z.string(),
   addressLine: z.string().nullable(),
+  // Production round 1 — the map pin, revealed on exactly the same grounds.
+  lat: z.number().nullable(),
+  lng: z.number().nullable(),
   shootStart: z.string().datetime(),
   shootEnd: z.string().datetime().nullable(),
+  // Production round 1 — DAYS: the shoot is exactly shootDays (YYYY-MM-DD);
+  // RANGE: every day in shootStart..shootEnd, shootDays [].
+  shootMode: z.enum(ShootModeValues),
+  shootDays: z.array(z.string()),
 });
 export type HubNextShoot = z.infer<typeof HubNextShoot>;
 

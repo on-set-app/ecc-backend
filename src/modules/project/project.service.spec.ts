@@ -2,7 +2,11 @@ import type { Project, ProducerProfile, Role } from "@prisma/client";
 
 import type { AddRoleInput } from "@shared";
 
-import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
+import {
+  ForbiddenError,
+  NotFoundError,
+  ValidationError,
+} from "../../common/errors/app-error";
 import {
   ProducerNotVerifiedError,
   ProducerProfileRequiredError,
@@ -77,6 +81,10 @@ function makeProjectRow(overrides: Partial<Project> = {}): Project {
     description: "وصف للمشروع تجريبي للاختبار.",
     shootStart: null,
     shootEnd: null,
+    shootMode: "RANGE",
+    shootDays: [],
+    lat: null,
+    lng: null,
     city: "Cairo",
     governorate: "Cairo",
     status: "DRAFT",
@@ -358,6 +366,86 @@ describe("ProjectService — cover image", () => {
       expect.objectContaining({ coverUrl: expect.stringContaining("new.jpg") }),
     );
     expect(repo.update.mock.calls[0][1].status).toBeUndefined();
+  });
+});
+
+describe("ProjectService — shoot days + pin (production round 1)", () => {
+  it("stores DAYS sorted with a derived window on create", async () => {
+    const { svc, repo } = makeService();
+    repo.create.mockResolvedValue(withRoles(makeProjectRow()));
+    await svc.createForUser("u1", {
+      ...validInput,
+      shootMode: "DAYS",
+      shootDays: ["2027-06-20", "2027-06-10"],
+      lat: 30.0444,
+      lng: 31.2357,
+    });
+    expect(repo.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        shootMode: "DAYS",
+        shootDays: ["2027-06-10", "2027-06-20"],
+        shootStart: new Date("2027-06-10T00:00:00.000Z"),
+        shootEnd: new Date("2027-06-20T00:00:00.000Z"),
+        lat: 30.0444,
+        lng: 31.2357,
+      }),
+    );
+  });
+
+  it("defaults to RANGE with no days on create", async () => {
+    const { svc, repo } = makeService();
+    repo.create.mockResolvedValue(withRoles(makeProjectRow()));
+    await svc.createForUser("u1", validInput);
+    expect(repo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ shootMode: "RANGE", shootDays: [], lat: null, lng: null }),
+    );
+  });
+
+  it("switching a patch to RANGE clears the stored days", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(
+      withRoles(makeProjectRow({ shootMode: "DAYS", shootDays: ["2027-06-10"] })),
+    );
+    repo.update.mockResolvedValue(withRoles(makeProjectRow()));
+    await svc.update("u1", "pr1", {
+      shootMode: "RANGE",
+      shootStart: "2027-06-10T00:00:00.000Z",
+      shootEnd: "2027-06-12T00:00:00.000Z",
+    });
+    expect(repo.update.mock.calls[0][1]).toEqual(
+      expect.objectContaining({ shootMode: "RANGE", shootDays: [] }),
+    );
+  });
+
+  it("refuses moving the window of a DAYS project without restating the mode", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(
+      withRoles(makeProjectRow({ shootMode: "DAYS", shootDays: ["2027-06-10"] })),
+    );
+    await expect(
+      svc.update("u1", "pr1", { shootStart: "2027-07-01T00:00:00.000Z" }),
+    ).rejects.toBeInstanceOf(ValidationError);
+    expect(repo.update).not.toHaveBeenCalled();
+  });
+
+  it("tells live applicants when a middle shoot day moves (bounds unchanged)", async () => {
+    const { svc, repo } = makeService();
+    const live = makeProjectRow({
+      status: "PUBLISHED",
+      shootMode: "DAYS",
+      shootDays: ["2027-06-10", "2027-06-15", "2027-06-20"],
+      shootStart: new Date("2027-06-10T00:00:00.000Z"),
+      shootEnd: new Date("2027-06-20T00:00:00.000Z"),
+    });
+    repo.findById.mockResolvedValue(withRoles(live));
+    repo.update.mockResolvedValue(withRoles(live));
+    repo.findLiveApplicants.mockResolvedValue([{ userId: "u-t1", applicationId: "a1" }]);
+    await svc.update("u1", "pr1", {
+      shootMode: "DAYS",
+      shootDays: ["2027-06-10", "2027-06-17", "2027-06-20"],
+    });
+    const emit = (svc as unknown as { events: { emit: jest.Mock } }).events.emit;
+    expect(emit).toHaveBeenCalledWith("project.dates_changed", expect.anything());
   });
 });
 
@@ -733,6 +821,7 @@ describe("ProjectService.update — merged shoot-date validation", () => {
 const validAddRoleInput: AddRoleInput = {
   title: "بطل أول",
   headcount: 1,
+  gender: "MALE",
   category: "ACTOR",
   requiredSkills: [],
   preferredSkills: [],

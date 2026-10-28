@@ -28,6 +28,9 @@ import {
   UpdateRoleInput,
   type RoleSkillsUpdatedPayload,
   type ProjectDatesChangedPayload,
+  ShootModes,
+  deriveShootWindow,
+  normalizeShootDays,
 } from "@shared";
 
 import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
@@ -173,8 +176,11 @@ export class ProjectService {
    */
   async createForUser(
     userId: string,
-    input: CreateProjectInput,
+    rawInput: CreateProjectInput,
   ): Promise<ProjectView> {
+    // Idempotent re-derivation — the schema already ran it, but the service
+    // is the write path and must not depend on which caller parsed the body.
+    const input = deriveShootWindow(rawInput);
     const producer = await this.producers.findByUserId(userId);
     if (!producer) {
       throw new ProducerProfileRequiredError(
@@ -199,6 +205,13 @@ export class ProjectService {
       shootStart: input.shootStart ? new Date(input.shootStart) : null,
       shootEnd: input.shootEnd ? new Date(input.shootEnd) : null,
       applyDeadline: input.applyDeadline ? new Date(input.applyDeadline) : null,
+      shootMode: input.shootMode ?? ShootModes.Range,
+      shootDays:
+        input.shootMode === ShootModes.Days
+          ? normalizeShootDays(input.shootDays ?? [])
+          : [],
+      lat: input.lat ?? null,
+      lng: input.lng ?? null,
     });
     // Repo returns ProjectWithRoles (empty array) — no cast needed.
     return toProjectView(created);
@@ -219,8 +232,9 @@ export class ProjectService {
   async update(
     userId: string,
     projectId: string,
-    input: UpdateProjectInput,
+    rawInput: UpdateProjectInput,
   ): Promise<ProjectView> {
+    const input = deriveShootWindow(rawInput);
     const project = await this.expectOwnership(userId, projectId);
     const isResubmittingFromRejection = project.status === "REJECTED";
     // Decision G (2026-09-15, QA P-44): a live casting call is editable.
@@ -236,6 +250,7 @@ export class ProjectService {
     // UpdateProjectInput only catches mismatches when both fields appear in
     // the same patch. A producer could otherwise smuggle an invalid pair
     // across two patches (set start, then set end < existing start).
+    this.assertShootModePatch(project, input);
     this.assertMergedShootDates(project, input);
     const patch = this.toPatchData(input);
     // Key → URL happens here, not in toPatchData, because it needs the
@@ -291,7 +306,36 @@ export class ProjectService {
       const prev = project[field]?.getTime() ?? null;
       return next !== prev;
     };
-    return moved("shootStart") || moved("shootEnd");
+    // A DAYS project can move a middle day without touching either bound —
+    // the applicant's plans changed all the same.
+    const daysMoved =
+      input.shootDays !== undefined &&
+      normalizeShootDays(input.shootDays).join(",") !== project.shootDays.join(",");
+    return moved("shootStart") || moved("shootEnd") || daysMoved;
+  }
+
+  /**
+   * Production round 1: on a DAYS project the window is derived from the
+   * days, so a patch that moves shootStart/shootEnd without restating the
+   * mode would leave the two out of step. The client must either send the
+   * days (shootMode DAYS) or switch the project to RANGE.
+   */
+  private assertShootModePatch(
+    project: ProjectWithRoles,
+    input: UpdateProjectInput,
+  ): void {
+    const touchesWindow =
+      input.shootStart !== undefined || input.shootEnd !== undefined;
+    if (
+      project.shootMode === ShootModes.Days &&
+      input.shootMode === undefined &&
+      touchesWindow
+    ) {
+      throw new ValidationError(
+        "Request validation failed",
+        "shootStart/shootEnd are derived from shootDays — send shootMode with the patch",
+      );
+    }
   }
 
   private async notifyApplicantsOfDateMove(
@@ -861,6 +905,17 @@ export class ProjectService {
       data.applyDeadline =
         input.applyDeadline === null ? null : new Date(input.applyDeadline);
     }
+    if (input.shootMode !== undefined) {
+      data.shootMode = input.shootMode;
+      // RANGE clears the list; DAYS stores it canonical (sorted, unique).
+      data.shootDays =
+        input.shootMode === ShootModes.Days
+          ? normalizeShootDays(input.shootDays ?? [])
+          : [];
+    }
+    // The refine guarantees lat and lng arrive together.
+    if (input.lat !== undefined) data.lat = input.lat;
+    if (input.lng !== undefined) data.lng = input.lng;
     return data;
   }
 
