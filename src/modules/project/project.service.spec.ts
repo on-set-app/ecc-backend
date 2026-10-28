@@ -1010,6 +1010,20 @@ describe("ProjectService.updateRole", () => {
     );
   });
 
+  it("patches a role on a PUBLISHED project even though submit froze its roles", async () => {
+    const { svc, roleRepo, repo } = makeService();
+    roleRepo.findByIdWithProject.mockResolvedValue({
+      ...makeRoleRow({ requiredSkills: [], preferredSkills: [] }),
+      project: makeProjectRow({ status: "PUBLISHED", rolesFrozen: true }),
+    });
+    roleRepo.update.mockResolvedValue(makeRoleRow({ headcount: 3 }));
+    const view = await svc.updateRole("u1", "r1", { headcount: 3 });
+    expect(view.headcount).toBe(3);
+    expect(roleRepo.update).toHaveBeenCalled();
+    // A headcount change is not text: no re-review (decision G rule).
+    expect(repo.update).not.toHaveBeenCalled();
+  });
+
   it("patches a live role's pay without re-review", async () => {
     const { svc, roleRepo, repo } = makeService();
     roleRepo.findByIdWithProject.mockResolvedValue({

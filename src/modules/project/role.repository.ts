@@ -1,6 +1,11 @@
 import { Injectable } from "@nestjs/common";
 import type { Prisma, Project, Role } from "@prisma/client";
 
+import { NotFoundError } from "../../common/errors/app-error";
+import {
+  RoleNotDeletableError,
+  RoleNotEditableError,
+} from "../../common/errors/domain-errors";
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
 /**
@@ -35,50 +40,48 @@ export class RoleRepository {
    * Update by id, GUARDED against a concurrent project-status flip.
    *
    * The race we close: the service reads role+project (findByIdWithProject),
-   * confirms the project is DRAFT + !rolesFrozen, then writes the patch. In
-   * Sprint 2 nothing could flip the status between read and write. In Sprint
-   * 3 the producer's own submit() call (or an admin approve()) can flip
-   * DRAFT → PENDING_REVIEW concurrently — without a row-level guard the
-   * role patch would slip through after the freeze should have applied.
+   * confirms the project is editable, then writes the patch. Between the two
+   * the producer's own submit() or an admin action can flip the status —
+   * without a row-level guard the patch would slip through after the freeze.
    *
-   * Implementation: `updateMany` with a relation-filter where predicate.
-   * If the parent project is no longer DRAFT-and-unfrozen at write time the
-   * UPDATE matches zero rows; we then re-read and throw RoleNotEditableError
-   * so the caller surfaces the same error a service-layer guard would have.
+   * The predicate mirrors ProjectService.updateRole exactly: a PUBLISHED
+   * project's roles are editable regardless of rolesFrozen (decision G —
+   * submit sets rolesFrozen and approval never clears it, so testing the
+   * flag here refused every live edit), and a DRAFT's only while unfrozen.
+   * PENDING_REVIEW / CLOSED / REJECTED match nothing.
    *
-   * Returns the freshly-read row (Prisma's updateMany doesn't return data).
-   * The extra read is cheap (PK lookup) and keeps the caller signature
-   * unchanged — they still receive a Role.
+   * `updateMany` with a relation filter: zero rows matched means the project
+   * left an editable state (409 RoleNotEditableError) or the role vanished
+   * (404). Returns the freshly-read row — updateMany doesn't return data.
    */
   async update(id: string, data: Prisma.RoleUpdateInput): Promise<Role> {
     const result = await this.prisma.role.updateMany({
       where: {
         id,
-        project: { deletedAt: null, status: "DRAFT", rolesFrozen: false },
+        project: {
+          deletedAt: null,
+          OR: [
+            { status: "PUBLISHED" },
+            { status: "DRAFT", rolesFrozen: false },
+          ],
+        },
       },
       data: data as Prisma.RoleUpdateManyMutationInput,
     });
     if (result.count === 0) {
-      // Distinguish missing/already-deleted from "found but project locked":
-      // a fresh read tells us which. If the role still exists, the project
-      // was locked between read and write — surface that as a state error.
       const fresh = await this.findByIdWithProject(id);
-      if (!fresh) {
-        // Re-throw via the service layer's NotFound path. We rely on the
-        // upstream findByIdWithProject result to be non-null; if a
-        // concurrent delete raced us, escalate a Prisma-style not-found.
-        throw new Error("ROLE_NOT_FOUND");
-      }
-      throw new Error("PROJECT_NOT_EDITABLE_RACE");
+      if (!fresh) throw new NotFoundError("Role not found");
+      throw new RoleNotEditableError(
+        "Role not editable — the project changed state while saving",
+      );
     }
-    const fresh = await this.prisma.role.findUniqueOrThrow({ where: { id } });
-    return fresh;
+    return this.prisma.role.findUniqueOrThrow({ where: { id } });
   }
 
   /**
    * Hard delete — same race-resistant pattern as update(). Producer must be
    * acting on a DRAFT, unfrozen project; if that's no longer true at write
-   * time, deleteMany matches zero rows and we surface PROJECT_NOT_EDITABLE_RACE.
+   * time, deleteMany matches zero rows and we surface a 409 RoleNotDeletableError.
    */
   async delete(id: string): Promise<void> {
     const result = await this.prisma.role.deleteMany({
@@ -89,8 +92,10 @@ export class RoleRepository {
     });
     if (result.count === 0) {
       const fresh = await this.findByIdWithProject(id);
-      if (!fresh) throw new Error("ROLE_NOT_FOUND");
-      throw new Error("PROJECT_NOT_EDITABLE_RACE");
+      if (!fresh) throw new NotFoundError("Role not found");
+      throw new RoleNotDeletableError(
+        "Role cannot be deleted — the project changed state; close it instead",
+      );
     }
   }
 }
