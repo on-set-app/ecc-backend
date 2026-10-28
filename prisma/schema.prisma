@@ -83,6 +83,17 @@ enum ProjectType {
   EVENT
   MUSIC_VIDEO
   WEB
+  // Production round 1 — short films are their own call, not FILM.
+  SHORT_FILM
+}
+
+// Production round 1 — how a project's shoot dates are expressed.
+// RANGE: every day from shootStart to shootEnd. DAYS: only the listed
+// shootDays; shootStart/shootEnd are kept = min/max so every sweep that
+// reads the window keeps working, and day-sensitive readers use the list.
+enum ShootMode {
+  RANGE
+  DAYS
 }
 
 enum PayStatus {
@@ -604,6 +615,11 @@ model Project {
   description     String
   shootStart      DateTime?
   shootEnd        DateTime?
+  // Production round 1. RANGE = every day in shootStart..shootEnd. DAYS =
+  // only `shootDays` (YYYY-MM-DD, Cairo calendar days, sorted, unique);
+  // shootStart/shootEnd are then derived = first/last day.
+  shootMode       ShootMode       @default(RANGE)
+  shootDays       String[]        @default([])
   city            String
   governorate     String
   // ON-SET Phase 8: street address of the shoot. The ONLY non-public field on
@@ -612,6 +628,10 @@ model Project {
   // in a public or discovery read; revealed to a talent only once they hold
   // an ACCEPTED booking on this project (see BookingMapper).
   addressLine     String?
+  // Production round 1: the map pin. Exactly as private as addressLine —
+  // owner + talent holding an ACCEPTED booking only. Both set or both null.
+  lat             Float?
+  lng             Float?
   status          ProjectStatus   @default(DRAFT)
   // ON-SET Phase 2: application deadline (Phase 7 wires countdown chips +
   // auto-close cron). NULL = no deadline.
