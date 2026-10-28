@@ -1,5 +1,7 @@
 import { Injectable } from "@nestjs/common";
 
+import type { ShootMode } from "@shared";
+
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
 // =============================================================================
@@ -22,6 +24,8 @@ export interface CommitmentRow {
   readonly projectTitle: string;
   readonly shootStart: Date | null;
   readonly shootEnd: Date | null;
+  readonly shootMode: ShootMode;
+  readonly shootDays: string[];
 }
 
 /**
@@ -129,6 +133,8 @@ export class AvailabilityRepository {
                 title: true,
                 shootStart: true,
                 shootEnd: true,
+                shootMode: true,
+                shootDays: true,
               },
             },
           },
@@ -141,6 +147,8 @@ export class AvailabilityRepository {
       projectTitle: r.role.project.title,
       shootStart: r.role.project.shootStart,
       shootEnd: r.role.project.shootEnd,
+      shootMode: r.role.project.shootMode,
+      shootDays: r.role.project.shootDays,
     }));
   }
 }

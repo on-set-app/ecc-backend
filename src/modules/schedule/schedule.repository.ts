@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import type { Prisma } from "@prisma/client";
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
@@ -58,6 +59,43 @@ const SHOOT_SELECT = {
   talent: { select: { userId: true } },
 } as const;
 
+/**
+ * Production round 1 — separate shoot days. A shootMode DAYS project shoots
+ * on every listed day, so its booking is due again on each one. `day` is the
+ * listed day (YYYY-MM-DD) the sweep is looking for, null when its window
+ * holds none; `restampBefore` re-arms a booking whose stamp is older than the
+ * cutoff (an earlier day's notice) while still deduplicating within a day.
+ * RANGE projects only ever match on shootStart, so for them the re-arm can
+ * never fire twice.
+ */
+export interface ShootDayOptions {
+  readonly day: string | null;
+  readonly restampBefore: Date;
+}
+
+function dueStamp(
+  field: "shootReminderSentAt" | "shootDayNotifiedAt",
+  options?: ShootDayOptions,
+): Prisma.BookingWhereInput {
+  if (!options) return { [field]: null };
+  return {
+    OR: [{ [field]: null }, { [field]: { lt: options.restampBefore } }],
+  };
+}
+
+function shootMatch(
+  shootStart: Prisma.DateTimeNullableFilter,
+  options?: ShootDayOptions,
+): Prisma.ProjectWhereInput {
+  if (!options?.day) return { shootStart };
+  return {
+    OR: [
+      { shootStart },
+      { shootMode: "DAYS", shootDays: { has: options.day } },
+    ],
+  };
+}
+
 @Injectable()
 export class ScheduleRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -73,15 +111,16 @@ export class ScheduleRepository {
     from: Date,
     to: Date,
     limit: number,
+    options?: ShootDayOptions,
   ): Promise<ShootDueRow[]> {
     return this.prisma.booking.findMany({
       where: {
         status: "ACCEPTED",
-        shootReminderSentAt: null,
+        ...dueStamp("shootReminderSentAt", options),
         role: {
           project: {
             deletedAt: null,
-            shootStart: { gt: from, lte: to },
+            ...shootMatch({ gt: from, lte: to }, options),
           },
         },
       },
@@ -98,15 +137,20 @@ export class ScheduleRepository {
    * a `DATE()` cast: casting the column would discard the index the P2
    * migration added on Project(shootStart).
    */
-  findShootsToday(from: Date, to: Date, limit: number): Promise<ShootDueRow[]> {
+  findShootsToday(
+    from: Date,
+    to: Date,
+    limit: number,
+    options?: ShootDayOptions,
+  ): Promise<ShootDueRow[]> {
     return this.prisma.booking.findMany({
       where: {
         status: "ACCEPTED",
-        shootDayNotifiedAt: null,
+        ...dueStamp("shootDayNotifiedAt", options),
         role: {
           project: {
             deletedAt: null,
-            shootStart: { gte: from, lte: to },
+            ...shootMatch({ gte: from, lte: to }, options),
           },
         },
       },
@@ -160,18 +204,35 @@ export class ScheduleRepository {
   async markShootRemindersSent(
     ids: readonly string[],
     now: Date,
+    restampBefore?: Date,
   ): Promise<void> {
     if (ids.length === 0) return;
     await this.prisma.booking.updateMany({
-      where: { id: { in: [...ids] }, shootReminderSentAt: null },
+      where: {
+        id: { in: [...ids] },
+        ...dueStamp(
+          "shootReminderSentAt",
+          restampBefore ? { day: null, restampBefore } : undefined,
+        ),
+      },
       data: { shootReminderSentAt: now },
     });
   }
 
-  async markShootDayNotified(ids: readonly string[], now: Date): Promise<void> {
+  async markShootDayNotified(
+    ids: readonly string[],
+    now: Date,
+    restampBefore?: Date,
+  ): Promise<void> {
     if (ids.length === 0) return;
     await this.prisma.booking.updateMany({
-      where: { id: { in: [...ids] }, shootDayNotifiedAt: null },
+      where: {
+        id: { in: [...ids] },
+        ...dueStamp(
+          "shootDayNotifiedAt",
+          restampBefore ? { day: null, restampBefore } : undefined,
+        ),
+      },
       data: { shootDayNotifiedAt: now },
     });
   }

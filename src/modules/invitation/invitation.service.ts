@@ -150,6 +150,8 @@ export class InvitationService {
           id: inv.role.project.id,
           shootStart: inv.role.project.shootStart,
           shootEnd: inv.role.project.shootEnd,
+          shootMode: inv.role.project.shootMode,
+          shootDays: inv.role.project.shootDays,
         }),
       ),
     );

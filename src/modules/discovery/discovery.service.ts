@@ -367,6 +367,8 @@ export class DiscoveryService {
               id: row.project.id,
               shootStart: row.project.shootStart,
               shootEnd: row.project.shootEnd,
+              shootMode: row.project.shootMode,
+              shootDays: row.project.shootDays,
             })
           : null,
       }),

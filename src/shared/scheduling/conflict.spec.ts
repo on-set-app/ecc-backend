@@ -305,3 +305,92 @@ describe("detectConflicts", () => {
     expect(result.status).toBe("CONFLICT");
   });
 });
+
+// =============================================================================
+// Production round 1 — a DAYS project is the set of its days, not min..max.
+// =============================================================================
+describe("separate shoot days (shootMode DAYS)", () => {
+  const days = ["2027-05-02", "2027-05-10"];
+
+  it("projectDayWindow keeps the day list for DAYS and drops it for RANGE", () => {
+    const at = (d: string) => new Date(`${d}T00:00:00.000Z`);
+    expect(
+      projectDayWindow(at("2027-05-02"), at("2027-05-10"), "DAYS", [
+        "2027-05-10",
+        "2027-05-02",
+      ]),
+    ).toEqual({ start: "2027-05-02", end: "2027-05-10", days });
+    expect(
+      projectDayWindow(at("2027-05-02"), at("2027-05-10"), "RANGE", days),
+    ).toEqual({ start: "2027-05-02", end: "2027-05-10" });
+  });
+
+  it("DAYS with an empty list falls back to the stored window", () => {
+    const at = (d: string) => new Date(`${d}T00:00:00.000Z`);
+    expect(
+      projectDayWindow(at("2027-05-02"), at("2027-05-03"), "DAYS", []),
+    ).toEqual({ start: "2027-05-02", end: "2027-05-03" });
+  });
+
+  it("a gap day is not a clash (DAYS vs RANGE)", () => {
+    const shoot = { start: "2027-05-02", end: "2027-05-10", days };
+    expect(
+      windowsOverlap(shoot, { start: "2027-05-05", end: "2027-05-06" }),
+    ).toBe(false);
+    expect(
+      windowsOverlap({ start: "2027-05-05", end: "2027-05-06" }, shoot),
+    ).toBe(false);
+  });
+
+  it("a listed day inside a range is a clash", () => {
+    const shoot = { start: "2027-05-02", end: "2027-05-10", days };
+    expect(
+      windowsOverlap(shoot, { start: "2027-05-09", end: "2027-05-12" }),
+    ).toBe(true);
+  });
+
+  it("two DAYS projects clash only on a shared day", () => {
+    const a = { start: "2027-05-02", end: "2027-05-10", days };
+    const b = {
+      start: "2027-05-03",
+      end: "2027-05-09",
+      days: ["2027-05-03", "2027-05-09"],
+    };
+    const c = {
+      start: "2027-05-03",
+      end: "2027-05-10",
+      days: ["2027-05-03", "2027-05-10"],
+    };
+    expect(windowsOverlap(a, b)).toBe(false);
+    expect(windowsOverlap(a, c)).toBe(true);
+  });
+
+  it("RANGE vs RANGE is unchanged", () => {
+    expect(
+      windowsOverlap(
+        { start: "2027-05-02", end: "2027-05-10" },
+        { start: "2027-05-05", end: "2027-05-06" },
+      ),
+    ).toBe(true);
+  });
+
+  it("detectConflicts ignores a booking whose days straddle the candidate", () => {
+    const booking = {
+      kind: "BOOKING" as const,
+      bookingId: "b1",
+      projectId: "p1",
+      projectTitle: "Last Call",
+      start: "2027-05-02",
+      end: "2027-05-10",
+      days,
+    };
+    expect(
+      detectConflicts({ start: "2027-05-04", end: "2027-05-06" }, [booking])
+        .status,
+    ).toBe("NONE");
+    expect(
+      detectConflicts({ start: "2027-05-10", end: "2027-05-11" }, [booking])
+        .status,
+    ).toBe("CONFLICT");
+  });
+});

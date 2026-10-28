@@ -275,7 +275,63 @@ describe("sweep isolation", () => {
     await service.sweepShootReminders(NOW, 500);
     await service.sweepShootDay(NOW, 500);
 
-    expect(repo.markShootRemindersSent).toHaveBeenCalledWith(["b1"], NOW);
-    expect(repo.markShootDayNotified).toHaveBeenCalledWith(["b1"], NOW);
+    expect(repo.markShootRemindersSent).toHaveBeenCalledWith(
+      ["b1"],
+      NOW,
+      expect.any(Date),
+    );
+    expect(repo.markShootDayNotified).toHaveBeenCalledWith(
+      ["b1"],
+      NOW,
+      expect.any(Date),
+    );
+  });
+});
+
+// =============================================================================
+// Production round 1 — separate shoot days (shootMode DAYS). Every listed day
+// is a shoot day; gap days are not.
+// =============================================================================
+describe("separate shoot days", () => {
+  it("shoot-day sweep also matches DAYS projects listing today, and re-arms once per day", async () => {
+    const { service, repo } = makeService();
+
+    await service.sweepShootDay(NOW, 500);
+
+    const [from, , , options] = repo.findShootsToday.mock.calls[0];
+    // NOW is 12:00 Cairo on 2026-09-10.
+    expect(options).toEqual({ day: "2026-09-10", restampBefore: from });
+  });
+
+  it("re-stamps with the same cutoff it queried with", async () => {
+    const repo = makeRepo();
+    repo.findShootsToday.mockResolvedValue([shootRow("b1", null)]);
+    const { service } = makeService(repo);
+
+    await service.sweepShootDay(NOW, 500);
+
+    const [from] = repo.findShootsToday.mock.calls[0];
+    expect(repo.markShootDayNotified).toHaveBeenCalledWith(["b1"], NOW, from);
+  });
+
+  it("reminder sweep names the listed day whose start falls in its window", async () => {
+    const { service, repo } = makeService();
+    const atMidnightWindow = new Date("2026-09-10T00:00:00.000Z");
+
+    await service.sweepShootReminders(atMidnightWindow, 500);
+
+    const options = repo.findShootsDueForReminder.mock.calls[0][3];
+    expect(options.day).toBe("2026-09-12");
+    expect(options.restampBefore.toISOString()).toBe(
+      "2026-09-09T12:00:00.000Z",
+    );
+  });
+
+  it("reminder sweep names no day when its window holds no day start", async () => {
+    const { service, repo } = makeService();
+
+    await service.sweepShootReminders(NOW, 500);
+
+    expect(repo.findShootsDueForReminder.mock.calls[0][3].day).toBeNull();
   });
 });

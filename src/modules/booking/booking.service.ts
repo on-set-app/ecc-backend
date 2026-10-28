@@ -419,6 +419,8 @@ export class BookingService {
             id: booking.role.projectId,
             shootStart: booking.role.project.shootStart,
             shootEnd: booking.role.project.shootEnd,
+            shootMode: booking.role.project.shootMode,
+            shootDays: booking.role.project.shootDays,
           })
         : null;
     return toBookingView(booking, "full", { viewer: "talent", conflict });

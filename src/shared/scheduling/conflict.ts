@@ -1,6 +1,11 @@
 import { PLATFORM_TIMEZONE } from "../constants/schedule";
 import type { ConflictInfo, ConflictItem } from "../dto/availability";
-import { ConflictChecks, ConflictKinds } from "../enums";
+import {
+  ConflictChecks,
+  ConflictKinds,
+  ShootModes,
+  type ShootMode,
+} from "../enums";
 
 // =============================================================================
 // Schedule conflict detection — ON-SET Phase 8. BACKEND ONLY.
@@ -103,10 +108,17 @@ export function platformMonthStart(instant: Date): string {
   return `${toPlatformDay(instant).slice(0, 7)}-01`;
 }
 
-/** An inclusive span of calendar days. A single day has start === end. */
+/**
+ * An inclusive span of calendar days. A single day has start === end.
+ *
+ * `days`, when present, narrows the span to exactly those days (sorted,
+ * unique, all within start..end) — a shootMode DAYS project. A window without
+ * it is every day from start to end.
+ */
 export interface DayWindow {
   readonly start: string;
   readonly end: string;
+  readonly days?: readonly string[];
 }
 
 /**
@@ -137,7 +149,17 @@ export interface Commitment extends DayWindow {
 export function projectDayWindow(
   shootStart: Date | null,
   shootEnd: Date | null,
+  shootMode: ShootMode = ShootModes.Range,
+  shootDays: readonly string[] = [],
 ): DayWindow | null {
+  // Production round 1: a DAYS project is the set of its days. The list is
+  // authoritative — shootStart/shootEnd are derived from it on write — so an
+  // empty list (never written by the API) falls back to the stored window
+  // rather than reporting "no dates".
+  if (shootMode === ShootModes.Days && shootDays.length > 0) {
+    const days = [...new Set(shootDays)].sort();
+    return { start: days[0], end: days[days.length - 1], days };
+  }
   if (!shootStart) return null;
   const start = toPlatformDay(shootStart);
   const end = shootEnd ? toPlatformDay(shootEnd) : start;
@@ -152,7 +174,14 @@ export function projectDayWindow(
  * date parsing, and therefore no timezone, enters this comparison.
  */
 export function windowsOverlap(a: DayWindow, b: DayWindow): boolean {
-  return a.start <= b.end && b.start <= a.end;
+  if (!(a.start <= b.end && b.start <= a.end)) return false;
+  // Production round 1: separate shoot days. A gap day between two listed
+  // days is free — reporting it as a clash would be exactly the over-report
+  // that teaches users to dismiss the warning.
+  if (a.days && b.days) return a.days.some((day) => b.days!.includes(day));
+  if (a.days) return a.days.some((day) => b.start <= day && day <= b.end);
+  if (b.days) return b.days.some((day) => a.start <= day && day <= a.end);
+  return true;
 }
 
 /**

@@ -26,6 +26,8 @@ export type InvitationWithEmbeds = Prisma.InvitationGetPayload<{
             title: true;
             shootStart: true;
             shootEnd: true;
+            shootMode: true;
+            shootDays: true;
           };
         };
       };
@@ -44,7 +46,14 @@ const INVITATION_EMBEDS = {
       payStatus: true,
       payAmountEgp: true,
       project: {
-        select: { id: true, title: true, shootStart: true, shootEnd: true },
+        select: {
+          id: true,
+          title: true,
+          shootStart: true,
+          shootEnd: true,
+          shootMode: true,
+          shootDays: true,
+        },
       },
     },
   },

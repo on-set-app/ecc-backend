@@ -35,6 +35,8 @@ import { ScheduleRepository } from "./schedule.repository";
 
 const MS_PER_HOUR = 60 * 60 * 1000;
 const MS_PER_DAY = 24 * MS_PER_HOUR;
+/** A reminder stamp older than this belongs to an earlier listed day. */
+const REMINDER_REARM_MS = 12 * MS_PER_HOUR;
 
 @Injectable()
 export class ScheduleService {
@@ -54,12 +56,22 @@ export class ScheduleService {
   async sweepShootReminders(now: Date, limit: number): Promise<number> {
     const to = new Date(now.getTime() + SHOOT_REMINDER_LEAD_DAYS * MS_PER_DAY);
     const from = new Date(to.getTime() - MS_PER_HOUR);
-    const due = await this.repo.findShootsDueForReminder(from, to, limit);
+    // Production round 1: a DAYS project's listed day is stored as that
+    // day's T00:00Z — the same instant a RANGE shootStart carries — so the
+    // day whose start lands in this window is the one being reminded about.
+    // Listed days are >= 24h apart, so a stamp older than half a day belongs
+    // to an earlier day and re-arms the booking.
+    const restampBefore = new Date(now.getTime() - REMINDER_REARM_MS);
+    const due = await this.repo.findShootsDueForReminder(from, to, limit, {
+      day: dayStartingIn(from, to),
+      restampBefore,
+    });
     if (due.length === 0) return 0;
 
     await this.repo.markShootRemindersSent(
       due.map((d) => d.id),
       now,
+      restampBefore,
     );
     for (const row of due) {
       const payload: ShootEventPayload = {
@@ -91,12 +103,18 @@ export class ScheduleService {
     const today = toPlatformDay(now);
     const from = platformDayStartUtc(today);
     const to = new Date(platformDayStartUtc(nextDay(today)).getTime() - 1);
-    const due = await this.repo.findShootsToday(from, to, limit);
+    // Production round 1: a DAYS project is due on every listed day, so a
+    // stamp from before today re-arms it; today's stamp still deduplicates.
+    const due = await this.repo.findShootsToday(from, to, limit, {
+      day: today,
+      restampBefore: from,
+    });
     if (due.length === 0) return 0;
 
     await this.repo.markShootDayNotified(
       due.map((d) => d.id),
       now,
+      from,
     );
     for (const row of due) {
       const payload: ShootEventPayload = {
@@ -159,4 +177,15 @@ export class ScheduleService {
 function nextDay(day: string): string {
   const [y, m, d] = day.split("-").map(Number);
   return new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
+}
+
+/**
+ * The `YYYY-MM-DD` whose stored instant (T00:00Z, the encoding every shoot
+ * date uses) falls in `(from, to]`, or null. The window is one hour, so at
+ * most one day qualifies.
+ */
+function dayStartingIn(from: Date, to: Date): string | null {
+  const day = to.toISOString().slice(0, 10);
+  const start = new Date(`${day}T00:00:00.000Z`).getTime();
+  return start > from.getTime() && start <= to.getTime() ? day : null;
 }
