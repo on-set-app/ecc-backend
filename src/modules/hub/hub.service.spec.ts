@@ -19,7 +19,7 @@ const NOW = new Date("2026-09-10T09:00:00Z");
 
 function makeRepo() {
   return {
-    findNextShoot: jest.fn().mockResolvedValue(null),
+    findUpcomingShoots: jest.fn().mockResolvedValue([]),
     findNextDeadline: jest.fn().mockResolvedValue(null),
     listPendingInvitations: jest.fn().mockResolvedValue([]),
     countPendingApplications: jest.fn().mockResolvedValue(0),
@@ -120,7 +120,7 @@ describe("HubService.load", () => {
 
     await service.load("u1", NOW);
 
-    expect(repo.findNextShoot).toHaveBeenCalledTimes(1);
+    expect(repo.findUpcomingShoots).toHaveBeenCalledTimes(1);
     expect(repo.findNextDeadline).toHaveBeenCalledTimes(1);
     expect(repo.listPendingInvitations).toHaveBeenCalledTimes(1);
     expect(repo.countPendingApplications).toHaveBeenCalledTimes(1);
@@ -147,7 +147,7 @@ describe("HubService.load", () => {
     // Every row this query returns is an ACCEPTED booking held by the
     // requesting talent — the audience the reveal rule permits.
     const repo = makeRepo();
-    repo.findNextShoot.mockResolvedValue(shootRow);
+    repo.findUpcomingShoots.mockResolvedValue([shootRow]);
     const { service } = makeService(repo);
 
     const hub = await service.load("u1", NOW);
@@ -169,16 +169,97 @@ describe("HubService.load", () => {
 
   it("degrades to no next shoot if the row somehow lacks a start date", async () => {
     const repo = makeRepo();
-    repo.findNextShoot.mockResolvedValue({
-      ...shootRow,
-      role: {
-        ...shootRow.role,
-        project: { ...shootRow.role.project, shootStart: null },
+    repo.findUpcomingShoots.mockResolvedValue([
+      {
+        ...shootRow,
+        role: {
+          ...shootRow.role,
+          project: { ...shootRow.role.project, shootStart: null },
+        },
       },
-    });
+    ]);
     const { service } = makeService(repo);
 
     expect((await service.load("u1", NOW)).nextShoot).toBeNull();
+  });
+
+  describe("which shoot is next (production round 1 review)", () => {
+    function row(
+      id: string,
+      project: Partial<(typeof shootRow)["role"]["project"]> & {
+        shootMode?: "RANGE" | "DAYS";
+        shootDays?: string[];
+      },
+    ) {
+      return {
+        ...shootRow,
+        id,
+        role: {
+          ...shootRow.role,
+          project: {
+            ...shootRow.role.project,
+            shootMode: "RANGE" as const,
+            shootDays: [] as string[],
+            ...project,
+          },
+        },
+      };
+    }
+
+    it("DAYS: reports the next listed day, not the (past) first day", async () => {
+      const repo = makeRepo();
+      repo.findUpcomingShoots.mockResolvedValue([
+        row("bk-days", {
+          shootMode: "DAYS",
+          shootDays: ["2026-09-05", "2026-09-12", "2026-09-25"],
+          shootStart: new Date("2026-09-05T00:00:00.000Z"),
+          shootEnd: new Date("2026-09-25T00:00:00.000Z"),
+        }),
+      ]);
+      const { service } = makeService(repo);
+
+      const next = (await service.load("u1", NOW)).nextShoot;
+      expect(next?.bookingId).toBe("bk-days");
+      expect(next?.shootStart).toBe("2026-09-12T00:00:00.000Z");
+      expect(next?.shootEnd).toBe("2026-09-25T00:00:00.000Z");
+      expect(next?.shootDays).toEqual(["2026-09-05", "2026-09-12", "2026-09-25"]);
+    });
+
+    it("RANGE mid-shoot still counts, and reports today", async () => {
+      const repo = makeRepo();
+      repo.findUpcomingShoots.mockResolvedValue([
+        row("bk-mid", {
+          shootStart: new Date("2026-09-08T00:00:00.000Z"),
+          shootEnd: new Date("2026-09-12T00:00:00.000Z"),
+        }),
+      ]);
+      const { service } = makeService(repo);
+
+      const next = (await service.load("u1", NOW)).nextShoot;
+      expect(next?.bookingId).toBe("bk-mid");
+      expect(next?.shootStart).toBe("2026-09-10T00:00:00.000Z");
+    });
+
+    it("picks the earliest next day across modes, not the earliest start", async () => {
+      const repo = makeRepo();
+      // Ordered by shootStart the DAYS project comes first, but its next
+      // listed day (the 25th) is after the RANGE shoot starting the 20th.
+      repo.findUpcomingShoots.mockResolvedValue([
+        row("bk-days", {
+          shootMode: "DAYS",
+          shootDays: ["2026-09-05", "2026-09-25"],
+          shootStart: new Date("2026-09-05T00:00:00.000Z"),
+          shootEnd: new Date("2026-09-25T00:00:00.000Z"),
+        }),
+        row("bk-range", {}),
+      ]);
+      const { service } = makeService(repo);
+
+      const next = (await service.load("u1", NOW)).nextShoot;
+      expect(next?.bookingId).toBe("bk-range");
+      // An unshifted start keeps its original instant.
+      expect(next?.shootStart).toBe("2026-09-20T08:00:00.000Z");
+    });
   });
 
   it("checks every invitation against ONE pre-loaded schedule", async () => {

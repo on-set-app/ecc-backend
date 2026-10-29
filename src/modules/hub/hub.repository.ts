@@ -1,6 +1,10 @@
 import { Injectable } from "@nestjs/common";
 
-import { HUB_INVITATION_LIMIT, type ShootMode } from "@shared";
+import {
+  HUB_INVITATION_LIMIT,
+  shootEndCutoff,
+  type ShootMode,
+} from "@shared";
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
@@ -66,26 +70,42 @@ export type HubInvitationRow = {
   producer: { companyName: string };
 };
 
+/** Live bookings scanned for the next shoot — far above any real talent's. */
+const HUB_SHOOT_CANDIDATE_LIMIT = 20;
+
 @Injectable()
 export class HubRepository {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * The next confirmed shoot.
+   * Candidates for the next confirmed shoot: every ACCEPTED booking whose
+   * shoot has not ended — its last day (shootEnd; a one-day shoot's
+   * shootStart) is today or later in Cairo. That keeps a shoot already under
+   * way and a DAYS project whose first day has passed; the service picks the
+   * one whose next shoot day is soonest, which SQL cannot order by for a
+   * DAYS list.
    *
-   * Ordered by the project's shoot start, which is why Project(shootStart)
-   * exists. `gte: now` rather than `gt` so a shoot starting today — the one
-   * the talent most needs on their home screen — is still "next" rather than
-   * already past.
+   * Ordered by shootStart (indexed) and bounded: a talent holds a handful of
+   * live bookings, and for RANGE shoots start order IS next-day order.
    */
-  findNextShoot(talentId: string, now: Date): Promise<HubShootRow | null> {
-    return this.prisma.booking.findFirst({
+  findUpcomingShoots(talentId: string, now: Date): Promise<HubShootRow[]> {
+    const todayStart = shootEndCutoff(now);
+    return this.prisma.booking.findMany({
       where: {
         talentId,
         status: "ACCEPTED",
-        role: { project: { deletedAt: null, shootStart: { gte: now } } },
+        role: {
+          project: {
+            deletedAt: null,
+            OR: [
+              { shootEnd: { gte: todayStart } },
+              { shootEnd: null, shootStart: { gte: todayStart } },
+            ],
+          },
+        },
       },
       orderBy: { role: { project: { shootStart: "asc" } } },
+      take: HUB_SHOOT_CANDIDATE_LIMIT,
       select: {
         id: true,
         role: {

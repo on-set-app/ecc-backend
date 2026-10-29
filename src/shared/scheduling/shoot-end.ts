@@ -1,4 +1,9 @@
-import { platformDayStartUtc, shiftPlatformDay, toPlatformDay } from "./conflict";
+import {
+  platformDayStartUtc,
+  shiftPlatformDay,
+  toPlatformDay,
+  type DayWindow,
+} from "./conflict";
 
 // =============================================================================
 // When a shoot is over — the ONE rule every "has the shoot ended" reader uses
@@ -35,4 +40,21 @@ export function hasShootEnded(shootEnd: Date, now: Date = new Date()): boolean {
 /** The instant the shoot ends: the start of the Cairo day after its last day. */
 export function shootEndsAt(shootEnd: Date): Date {
   return platformDayStartUtc(shiftPlatformDay(toPlatformDay(shootEnd), 1));
+}
+
+/**
+ * The next shoot day on or after `today` (both `YYYY-MM-DD`, platform time),
+ * or null when the shoot is over or has no dates.
+ *
+ * RANGE: the start while it is ahead, today while it is under way. DAYS: the
+ * first listed day that is today or later — a gap day is not a shoot day.
+ */
+export function nextShootDay(
+  window: DayWindow | null,
+  today: string,
+): string | null {
+  if (!window) return null;
+  if (window.days) return window.days.find((day) => day >= today) ?? null;
+  if (window.end < today) return null;
+  return window.start >= today ? window.start : today;
 }

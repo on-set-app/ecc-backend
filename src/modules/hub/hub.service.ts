@@ -1,8 +1,12 @@
 import { Injectable } from "@nestjs/common";
 
 import {
+  nextShootDay,
   platformDayStartUtc,
   platformMonthStart,
+  projectDayWindow,
+  shootDayToIso,
+  toPlatformDay,
   type HubInvitation,
   type HubNextDeadline,
   type HubNextShoot,
@@ -49,7 +53,7 @@ export class HubService {
     const monthStart = platformDayStartUtc(platformMonthStart(now));
 
     const [
-      shoot,
+      shoots,
       deadline,
       invitations,
       pendingApplications,
@@ -58,7 +62,7 @@ export class HubService {
       completedThisMonth,
       schedule,
     ] = await Promise.all([
-      this.repo.findNextShoot(talent.id, now),
+      this.repo.findUpcomingShoots(talent.id, now),
       this.repo.findNextDeadline(talent.id, now),
       this.repo.listPendingInvitations(talent.id),
       this.repo.countPendingApplications(talent.id),
@@ -69,7 +73,7 @@ export class HubService {
     ]);
 
     return {
-      nextShoot: shoot ? toNextShoot(shoot) : null,
+      nextShoot: pickNextShoot(shoots, toPlatformDay(now)),
       nextDeadline: deadline ? toNextDeadline(deadline) : null,
       invitations: invitations.map((inv) =>
         toHubInvitation(
@@ -93,12 +97,40 @@ export class HubService {
   }
 }
 
-function toNextShoot(row: HubShootRow): HubNextShoot | null {
+/**
+ * The booking whose next shoot day is soonest. Ties keep the query's
+ * shootStart order. A row with no shoot day left (or no dates at all) is
+ * skipped rather than reported.
+ */
+function pickNextShoot(
+  rows: readonly HubShootRow[],
+  today: string,
+): HubNextShoot | null {
+  let best: { row: HubShootRow; day: string } | null = null;
+  for (const row of rows) {
+    const p = row.role.project;
+    const day = nextShootDay(
+      projectDayWindow(p.shootStart, p.shootEnd, p.shootMode, p.shootDays),
+      today,
+    );
+    if (day && (!best || day < best.day)) best = { row, day };
+  }
+  return best ? toNextShoot(best.row, best.day) : null;
+}
+
+/**
+ * `shootStart` on the hub card is the NEXT shoot day: a DAYS project's
+ * upcoming listed day, or today for a RANGE shoot already under way — the
+ * card's countdown and date span then describe what is left. A shoot that
+ * has not started keeps its stored instant. shootEnd/shootDays are the
+ * project's own.
+ */
+function toNextShoot(row: HubShootRow, nextDay: string): HubNextShoot | null {
   const project = row.role.project;
-  // The query already required a non-null shootStart; this narrows the type
-  // without asserting, and degrades to "no next shoot" rather than throwing
-  // if the predicate ever drifts from the mapper.
+  // A row only gets here with a next shoot day, so it has dates; this
+  // narrows the type without asserting.
   if (!project.shootStart) return null;
+  const startsNext = toPlatformDay(project.shootStart) === nextDay;
   return {
     bookingId: row.id,
     roleId: row.role.id,
@@ -114,7 +146,9 @@ function toNextShoot(row: HubShootRow): HubNextShoot | null {
     addressLine: project.addressLine,
     lat: project.lat,
     lng: project.lng,
-    shootStart: project.shootStart.toISOString(),
+    shootStart: startsNext
+      ? project.shootStart.toISOString()
+      : shootDayToIso(nextDay),
     shootEnd: project.shootEnd?.toISOString() ?? null,
     shootMode: project.shootMode,
     shootDays: project.shootDays,

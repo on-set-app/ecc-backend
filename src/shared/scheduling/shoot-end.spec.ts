@@ -1,7 +1,12 @@
 import { shootDayToIso } from "../dto/project";
 
 import { platformDayStartUtc } from "./conflict";
-import { hasShootEnded, shootEndCutoff, shootEndsAt } from "./shoot-end";
+import {
+  hasShootEnded,
+  nextShootDay,
+  shootEndCutoff,
+  shootEndsAt,
+} from "./shoot-end";
 
 // =============================================================================
 // When a shoot is over. shootEnd is the LAST shoot day, stored as an instant
@@ -118,5 +123,41 @@ describe("shootEndCutoff — the SQL bound: ended ⇔ shootEnd < cutoff", () => 
     expect(platformDayStartUtc("2026-10-26").toISOString()).toBe(
       "2026-10-25T21:00:00.000Z",
     );
+  });
+});
+
+describe("nextShootDay — the next (or current) shoot day on or after today", () => {
+  it("RANGE before it starts: the start day", () => {
+    expect(nextShootDay({ start: "2026-09-20", end: "2026-09-22" }, "2026-09-10")).toBe(
+      "2026-09-20",
+    );
+  });
+
+  it("RANGE mid-shoot: today still counts", () => {
+    expect(nextShootDay({ start: "2026-09-08", end: "2026-09-12" }, "2026-09-10")).toBe(
+      "2026-09-10",
+    );
+    expect(nextShootDay({ start: "2026-09-08", end: "2026-09-10" }, "2026-09-10")).toBe(
+      "2026-09-10",
+    );
+  });
+
+  it("RANGE that has ended: none", () => {
+    expect(nextShootDay({ start: "2026-09-01", end: "2026-09-09" }, "2026-09-10")).toBeNull();
+  });
+
+  it("DAYS: the first listed day ≥ today, skipping gap days", () => {
+    const window = {
+      start: "2026-09-05",
+      end: "2026-09-25",
+      days: ["2026-09-05", "2026-09-12", "2026-09-25"],
+    };
+    expect(nextShootDay(window, "2026-09-10")).toBe("2026-09-12");
+    expect(nextShootDay(window, "2026-09-12")).toBe("2026-09-12");
+    expect(nextShootDay(window, "2026-09-26")).toBeNull();
+  });
+
+  it("no dates: none", () => {
+    expect(nextShootDay(null, "2026-09-10")).toBeNull();
   });
 });
