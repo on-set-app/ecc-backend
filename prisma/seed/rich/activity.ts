@@ -156,7 +156,8 @@ export async function seedProjects(
           projectId: project.id,
           title: roleTemplate.title,
           headcount: rng.int(1, 6),
-          gender: rng.pick(["MALE", "FEMALE", "OTHER"] as const),
+          // Production round 1 (decision 4): a role targets men or women.
+          gender: rng.pick(["MALE", "FEMALE"] as const),
           ageMin: isKidRole ? 7 : rng.int(18, 30),
           ageMax: isKidRole ? 10 : rng.int(35, 60),
           category: roleTemplate.category as never,
@@ -170,7 +171,10 @@ export async function seedProjects(
             ["EGYPTIAN", "MSA", "LEVANTINE"],
             rng.int(1, 2),
           ) as never,
-          payStatus: roleTemplate.payStatus as never,
+          // Production round 1 (decision 6): roles are PAID or UNPAID; the
+          // pools keep their legacy DEFERRED/BARTER flavour, written as UNPAID
+          // exactly as the migration rewrote existing rows.
+          payStatus: paid ? "PAID" : "UNPAID",
           payAmountEgp: paid ? rng.int(1, 40) * 2500 : null,
           description: roleTemplate.description,
           closedAt: status === "CLOSED" ? rng.pastDate(now, 1, 30) : null,

@@ -57,6 +57,16 @@ function daysFromNow(days: number): Date {
   return new Date(Date.now() + days * DAY_MS);
 }
 
+/** `YYYY-MM-DD` `days` from now — a shootMode DAYS entry. */
+function shootDayFromNow(days: number): string {
+  return daysFromNow(days).toISOString().slice(0, 10);
+}
+
+// Production round 1 — the map pins. Private like addressLine: only the
+// owner and talent with an ACCEPTED booking ever see them.
+const CROSSROADS_PIN = { lat: 30.0444, lng: 31.2357 }; // Downtown Cairo
+const LAST_CALL_PIN = { lat: 30.0131, lng: 31.2089 }; // Giza, near Dokki
+
 async function main(): Promise<void> {
   const prisma = new PrismaClient();
   const media = new MediaFactory(process.env.SEED_MEDIA_FORCE === "1");
@@ -331,8 +341,11 @@ async function seedCrossroads(
         "Independent feature about three strangers whose paths cross over a single weekend in downtown Cairo. Mix of dialogue and physical-action scenes.",
       city: "Cairo",
       governorate: "Cairo",
+      // A continuous block — shootMode RANGE.
+      shootMode: "RANGE",
       shootStart: daysFromNow(45),
       shootEnd: daysFromNow(80),
+      ...CROSSROADS_PIN,
       applyDeadline: daysFromNow(21),
       roles: {
         create: [
@@ -392,11 +405,13 @@ async function seedLastCall(
       title: "Last Call",
       type: "COMMERCIAL",
       description:
-        "60-second spot for a regional coffee brand: a late-night barista and the regular who never orders the same thing twice. One shoot day, studio interior.",
+        "60-second spot for a regional coffee brand: a late-night barista and the regular who never orders the same thing twice. Two separate shoot days, studio interior.",
       city: "Giza",
       governorate: "Giza",
-      shootStart: daysFromNow(20),
-      shootEnd: daysFromNow(20),
+      // Two separate days with a gap — shootMode DAYS. shootStart/shootEnd
+      // are first/last day at T00:00Z, as the API derives them.
+      ...lastCallSchedule(),
+      ...LAST_CALL_PIN,
       applyDeadline: daysFromNow(10),
       roles: {
         create: [
@@ -509,3 +524,19 @@ void main().catch((err) => {
   console.error("[seed-english-demo] failed", err);
   process.exit(1);
 });
+
+/** "Last Call" shoots on two separate days, three days apart. */
+function lastCallSchedule(): {
+  shootMode: "DAYS";
+  shootDays: string[];
+  shootStart: Date;
+  shootEnd: Date;
+} {
+  const shootDays = [shootDayFromNow(20), shootDayFromNow(23)];
+  return {
+    shootMode: "DAYS",
+    shootDays,
+    shootStart: new Date(`${shootDays[0]}T00:00:00.000Z`),
+    shootEnd: new Date(`${shootDays[1]}T00:00:00.000Z`),
+  };
+}
