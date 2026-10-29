@@ -10,6 +10,8 @@ import {
   type ProjectStats,
 } from "@shared";
 
+import { NotFoundError } from "../../common/errors/app-error";
+import { ProjectNotEditableError } from "../../common/errors/domain-errors";
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
 import type { ProjectWithRoles } from "./project.mapper";
@@ -111,10 +113,32 @@ export class ProjectRepository {
     });
   }
 
-  update(
+  /**
+   * `expectStatus` guards the write on the status the caller decided it from
+   * (same race-resistant pattern as RoleRepository.update): a close, reject
+   * or submit landing between the service's read and this write matches zero
+   * rows and surfaces as 409 instead of a stale patch — e.g. a "live" edit
+   * writing PENDING_REVIEW over a project that was just CLOSED.
+   */
+  async update(
     id: string,
     data: Prisma.ProjectUpdateInput,
+    options: { expectStatus?: ProjectStatus } = {},
   ): Promise<ProjectWithRoles> {
+    if (options.expectStatus) {
+      const result = await this.prisma.project.updateMany({
+        where: { id, deletedAt: null, status: options.expectStatus },
+        data: data as Prisma.ProjectUpdateManyMutationInput,
+      });
+      const fresh = await this.findById(id);
+      if (!fresh) throw new NotFoundError("Project not found");
+      if (result.count === 0) {
+        throw new ProjectNotEditableError(
+          "Project not editable — it changed state while saving",
+        );
+      }
+      return fresh;
+    }
     return this.prisma.project.update({
       // Soft-delete guard: never resurrect a deleted project. If the project
       // was deleted between findById and update, Prisma throws P2025 which

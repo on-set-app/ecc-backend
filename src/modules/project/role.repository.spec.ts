@@ -15,14 +15,19 @@ import { RoleRepository } from "./role.repository";
 // =============================================================================
 
 function makePrisma() {
-  return {
-    role: {
-      updateMany: jest.fn(),
-      deleteMany: jest.fn(),
-      findFirst: jest.fn(),
-      findUniqueOrThrow: jest.fn(),
-    },
+  const role = {
+    updateMany: jest.fn(),
+    deleteMany: jest.fn(),
+    findFirst: jest.fn(),
+    findUniqueOrThrow: jest.fn(),
   };
+  const project = { updateMany: jest.fn() };
+  // The transaction hands the callback the same delegates; a throw inside it
+  // is what rolls the role write back in Postgres.
+  const $transaction = jest.fn(async (cb: (tx: unknown) => unknown) =>
+    cb({ role, project }),
+  );
+  return { role, project, $transaction };
 }
 
 function makeRepo() {
@@ -72,6 +77,40 @@ describe("RoleRepository.update", () => {
     await expect(repo.update("r1", { title: "x" })).rejects.toBeInstanceOf(
       NotFoundError,
     );
+  });
+});
+
+describe("RoleRepository.update — sending the live project back to review", () => {
+  it("writes the role and flips the project in one transaction, only while PUBLISHED", async () => {
+    const { repo, prisma } = makeRepo();
+    prisma.role.updateMany.mockResolvedValue({ count: 1 });
+    prisma.project.updateMany.mockResolvedValue({ count: 1 });
+    prisma.role.findUniqueOrThrow.mockResolvedValue({ id: "r1", title: "x" });
+
+    await repo.update("r1", { title: "x" }, { sendProjectToReview: "pr1" });
+
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(prisma.project.updateMany).toHaveBeenCalledWith({
+      where: { id: "pr1", status: "PUBLISHED", deletedAt: null },
+      data: {
+        status: "PENDING_REVIEW",
+        moderatedAt: null,
+        moderatedBy: null,
+        rejectionReason: null,
+      },
+    });
+  });
+
+  it("rolls the role edit back with 409 when the project left PUBLISHED mid-save", async () => {
+    const { repo, prisma } = makeRepo();
+    prisma.role.updateMany.mockResolvedValue({ count: 1 });
+    prisma.project.updateMany.mockResolvedValue({ count: 0 });
+
+    const err = await repo
+      .update("r1", { title: "x" }, { sendProjectToReview: "pr1" })
+      .catch((e) => e);
+    expect(err).toBeInstanceOf(RoleNotEditableError);
+    expect(prisma.role.findUniqueOrThrow).not.toHaveBeenCalled();
   });
 });
 

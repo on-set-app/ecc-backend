@@ -281,7 +281,11 @@ export class ProjectService {
       }
       datesMoved = this.shootDatesMoved(project, input);
     }
-    const updated = await this.repo.update(project.id, patch);
+    // Guarded on the status every decision above was made from: a close or
+    // reject landing since the read turns into a 409, not a stale write.
+    const updated = await this.repo.update(project.id, patch, {
+      expectStatus: project.status,
+    });
     if (datesMoved) await this.notifyApplicantsOfDateMove(userId, updated);
     return toProjectView(updated);
   }
@@ -1054,18 +1058,13 @@ export class ProjectService {
       );
     }
     this.assertMergedRoleInvariants(role, input);
-    const updated = await this.roles.update(
-      role.id,
-      this.toRolePatchData(input),
-    );
-    if (isLive && this.textChanged(role, input)) {
-      await this.repo.update(role.project.id, {
-        status: "PENDING_REVIEW",
-        moderatedAt: null,
-        moderatedBy: null,
-        rejectionReason: null,
-      });
-    }
+    const patch = this.toRolePatchData(input);
+    const updated =
+      isLive && this.textChanged(role, input)
+        ? await this.roles.update(role.id, patch, {
+            sendProjectToReview: role.project.id,
+          })
+        : await this.roles.update(role.id, patch);
     if (input.requiredSkills !== undefined || input.preferredSkills !== undefined) {
       // Q2.8 (QA P-26): stored hit counts are sort keys; re-score them
       // against the new lists so no row reads "3/1 must-have".

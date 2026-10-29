@@ -16,6 +16,11 @@ import { PrismaService } from "../../infra/prisma/prisma.service";
  */
 export type RoleWithProject = Role & { project: Project };
 
+export interface RoleUpdateOptions {
+  /** Project id to flip PUBLISHED → PENDING_REVIEW atomically with the write. */
+  readonly sendProjectToReview?: string;
+}
+
 @Injectable()
 export class RoleRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -54,8 +59,48 @@ export class RoleRepository {
    * left an editable state (409 RoleNotEditableError) or the role vanished
    * (404). Returns the freshly-read row — updateMany doesn't return data.
    */
-  async update(id: string, data: Prisma.RoleUpdateInput): Promise<Role> {
-    const result = await this.prisma.role.updateMany({
+  async update(
+    id: string,
+    data: Prisma.RoleUpdateInput,
+    options: RoleUpdateOptions = {},
+  ): Promise<Role> {
+    const { sendProjectToReview } = options;
+    if (!sendProjectToReview) {
+      await this.guardedWrite(this.prisma, id, data);
+      return this.prisma.role.findUniqueOrThrow({ where: { id } });
+    }
+    // Decision G: a text edit on a live role sends the project back to
+    // review. Role write + status flip share a transaction, and the flip is
+    // guarded on PUBLISHED: if a close/reject landed after the role guard
+    // passed, the flip matches nothing and the throw rolls the role edit
+    // back — the two can never diverge, and a closed project is never
+    // resurrected into the moderation queue.
+    return this.prisma.$transaction(async (tx) => {
+      await this.guardedWrite(tx, id, data);
+      const flipped = await tx.project.updateMany({
+        where: { id: sendProjectToReview, status: "PUBLISHED", deletedAt: null },
+        data: {
+          status: "PENDING_REVIEW",
+          moderatedAt: null,
+          moderatedBy: null,
+          rejectionReason: null,
+        },
+      });
+      if (flipped.count === 0) {
+        throw new RoleNotEditableError(
+          "Role not editable — the project changed state while saving",
+        );
+      }
+      return tx.role.findUniqueOrThrow({ where: { id } });
+    });
+  }
+
+  private async guardedWrite(
+    client: Pick<Prisma.TransactionClient, "role">,
+    id: string,
+    data: Prisma.RoleUpdateInput,
+  ): Promise<void> {
+    const result = await client.role.updateMany({
       where: {
         id,
         project: {
@@ -75,7 +120,6 @@ export class RoleRepository {
         "Role not editable — the project changed state while saving",
       );
     }
-    return this.prisma.role.findUniqueOrThrow({ where: { id } });
   }
 
   /**

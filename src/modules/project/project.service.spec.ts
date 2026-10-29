@@ -174,6 +174,9 @@ function makeService(
   return { svc, repo, roleRepo, producers, prisma, r2 };
 }
 
+// ProjectService.update always guards its write on the status it read.
+const GUARDED_WRITE = { expectStatus: expect.any(String) };
+
 const validInput = {
   title: "تجربة أداء",
   type: "FILM" as const,
@@ -274,10 +277,10 @@ describe("ProjectService — the shoot address", () => {
     await svc.update("u1", "pr1", { addressLine: "5 شارع قصر النيل" });
     expect(repo.update).toHaveBeenCalledWith("pr1", {
       addressLine: "5 شارع قصر النيل",
-    });
+    }, GUARDED_WRITE);
 
     await svc.update("u1", "pr1", { addressLine: null });
-    expect(repo.update).toHaveBeenLastCalledWith("pr1", { addressLine: null });
+    expect(repo.update).toHaveBeenLastCalledWith("pr1", { addressLine: null }, GUARDED_WRITE);
   });
 });
 
@@ -321,7 +324,7 @@ describe("ProjectService — cover image", () => {
 
     expect(repo.update).toHaveBeenCalledWith("pr1", {
       coverUrl: "https://cdn.example/project/pr1/cover/abc.jpg",
-    });
+    }, GUARDED_WRITE);
   });
 
   it("refuses a key minted for someone else's project", async () => {
@@ -352,7 +355,7 @@ describe("ProjectService — cover image", () => {
 
     await svc.update("u1", "pr1", { coverKey: null });
 
-    expect(repo.update).toHaveBeenCalledWith("pr1", { coverUrl: null });
+    expect(repo.update).toHaveBeenCalledWith("pr1", { coverUrl: null }, GUARDED_WRITE);
     expect(r2.publicUrlFor).not.toHaveBeenCalled();
   });
 
@@ -364,6 +367,7 @@ describe("ProjectService — cover image", () => {
     expect(repo.update).toHaveBeenCalledWith(
       "pr1",
       expect.objectContaining({ coverUrl: expect.stringContaining("new.jpg") }),
+      GUARDED_WRITE,
     );
     expect(repo.update.mock.calls[0][1].status).toBeUndefined();
   });
@@ -461,7 +465,22 @@ describe("ProjectService.update", () => {
 
     expect(view.title).toBe("عنوان جديد");
     expect(producers.findByUserId).toHaveBeenCalled();
-    expect(repo.update).toHaveBeenCalledWith("pr1", { title: "عنوان جديد" });
+    expect(repo.update).toHaveBeenCalledWith("pr1", { title: "عنوان جديد" }, GUARDED_WRITE);
+  });
+
+  it("guards the write on the status the edit was decided from (stale-read race)", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow({ status: "PUBLISHED" })));
+    repo.update.mockRejectedValue(new ProjectNotEditableError("changed state"));
+
+    await expect(
+      svc.update("u1", "pr1", { title: "New title" }),
+    ).rejects.toBeInstanceOf(ProjectNotEditableError);
+    expect(repo.update).toHaveBeenCalledWith(
+      "pr1",
+      expect.objectContaining({ status: "PENDING_REVIEW" }),
+      { expectStatus: "PUBLISHED" },
+    );
   });
 
   it("throws PROJECT_NOT_EDITABLE on PENDING_REVIEW", async () => {
@@ -486,6 +505,7 @@ describe("ProjectService.update", () => {
     expect(repo.update).toHaveBeenCalledWith(
       "pr1",
       expect.objectContaining({ title: "New title", status: "PENDING_REVIEW", moderatedAt: null }),
+      GUARDED_WRITE,
     );
   });
 
@@ -586,6 +606,7 @@ describe("ProjectService.update", () => {
         moderatedBy: null,
         rejectionReason: null,
       }),
+      GUARDED_WRITE,
     );
     expect(result.status).toBe("DRAFT");
   });
@@ -629,7 +650,7 @@ describe("ProjectService.update", () => {
     expect(repo.update).toHaveBeenCalledWith("pr1", {
       shootStart: null,
       shootEnd: null,
-    });
+    }, GUARDED_WRITE);
   });
 });
 
@@ -787,7 +808,7 @@ describe("ProjectService.update — merged shoot-date validation", () => {
 
     await svc.update("u1", "pr1", { shootStart: null });
 
-    expect(repo.update).toHaveBeenCalledWith("pr1", { shootStart: null });
+    expect(repo.update).toHaveBeenCalledWith("pr1", { shootStart: null }, GUARDED_WRITE);
   });
 
   it("allows a patch that updates one end of the range to a still-valid value", async () => {
@@ -1003,11 +1024,15 @@ describe("ProjectService.updateRole", () => {
     });
     roleRepo.update.mockResolvedValue(makeRoleRow({ title: "Lead (revised)" }));
     await svc.updateRole("u1", "r1", { title: "Lead (revised)" });
-    expect(roleRepo.update).toHaveBeenCalled();
-    expect(repo.update).toHaveBeenCalledWith(
-      "pr1",
-      expect.objectContaining({ status: "PENDING_REVIEW" }),
+    // The flip rides the role write's transaction and is guarded on
+    // PUBLISHED there — never a separate, unguarded project write that a
+    // concurrent close could be overwritten by.
+    expect(roleRepo.update).toHaveBeenCalledWith(
+      "r1",
+      expect.objectContaining({ title: "Lead (revised)" }),
+      { sendProjectToReview: "pr1" },
     );
+    expect(repo.update).not.toHaveBeenCalled();
   });
 
   it("patches a role on a PUBLISHED project even though submit froze its roles", async () => {
@@ -1634,6 +1659,7 @@ describe("ProjectService — merged deadline vs shootStart", () => {
       expect.objectContaining({
         applyDeadline: new Date("2020-01-01T00:00:00.000Z"),
       }),
+      GUARDED_WRITE,
     );
   });
 });
@@ -1772,7 +1798,7 @@ describe("ProjectService — shoot dates at submit", () => {
 
     await svc.update("u1", "pr1", { title: "Renamed" });
 
-    expect(repo.update).toHaveBeenCalledWith("pr1", { title: "Renamed" });
+    expect(repo.update).toHaveBeenCalledWith("pr1", { title: "Renamed" }, GUARDED_WRITE);
   });
 
   it("reports the missing dates before validating the deadline", async () => {
