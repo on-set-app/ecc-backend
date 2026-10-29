@@ -8,6 +8,7 @@ import {
   type ApplicationStatus,
   type BookingStatus,
   type ProjectStats,
+  shootEndCutoff,
 } from "@shared";
 
 import { NotFoundError } from "../../common/errors/app-error";
@@ -205,7 +206,8 @@ export class ProjectRepository {
           // still listed with "Apply" months after the shoot.
           OR: [
             { applyDeadline: { not: null, lt: now } },
-            { shootEnd: { not: null, lt: now } },
+            // Ended = the last shoot day is over in Cairo, not its T00:00Z.
+            { shootEnd: { not: null, lt: shootEndCutoff(now) } },
           ],
         },
       },

@@ -14,6 +14,7 @@ import {
   type ApplicationView,
   type CreateApplicationInput,
   type ListProjectApplicationsQuery,
+  hasShootEnded,
 } from "@shared";
 
 import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
@@ -429,7 +430,7 @@ export class ApplicationService {
     }
     // Q1.5 (QA T-18): between sweeps an ended shoot is still closedAt=null.
     const shootEnd = role.project.shootEnd;
-    if (shootEnd && shootEnd.getTime() < Date.now()) {
+    if (shootEnd && hasShootEnded(shootEnd, new Date())) {
       throw new ApplicationNotAllowedError(
         "This role's shoot has already ended",
       );

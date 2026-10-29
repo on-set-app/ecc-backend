@@ -740,6 +740,42 @@ describe("BookingService.complete", () => {
     expect(result.status).toBe("COMPLETED");
   });
 
+  describe("on the last shoot day (shootEnd stored at T00:00Z of that day)", () => {
+    afterEach(() => jest.useRealTimers());
+    const lastDayBooking = () => ({
+      ...makeBookingRow({ status: "ACCEPTED" }),
+      role: {
+        ...makeRole(),
+        project: makeProject({
+          shootStart: new Date("2026-01-13T00:00:00.000Z"),
+          shootEnd: new Date("2026-01-15T00:00:00.000Z"),
+        }),
+      },
+    });
+
+    it("refuses while the last day is still running in Cairo (UTC+2)", async () => {
+      jest.useFakeTimers({ now: new Date("2026-01-15T21:30:00.000Z") });
+      const bookings = makeBookingRepo();
+      bookings.findById.mockResolvedValueOnce(lastDayBooking());
+      const { service } = makeService({ bookings });
+      await expect(service.complete("u-prod", "b1", {})).rejects.toThrow(
+        BookingInvalidTransitionError,
+      );
+    });
+
+    it("completes from the start of the next Cairo day", async () => {
+      jest.useFakeTimers({ now: new Date("2026-01-15T22:00:00.000Z") });
+      const bookings = makeBookingRepo();
+      bookings.findById.mockResolvedValueOnce(lastDayBooking());
+      bookings.completeInTransaction.mockResolvedValueOnce(
+        makeBookingRow({ status: "COMPLETED", completedAt: new Date() }),
+      );
+      const { service } = makeService({ bookings });
+      const result = await service.complete("u-prod", "b1", {});
+      expect(result.status).toBe("COMPLETED");
+    });
+  });
+
   it("rejects complete on non-ACCEPTED booking", async () => {
     const bookings = makeBookingRepo();
     bookings.findById.mockResolvedValueOnce(

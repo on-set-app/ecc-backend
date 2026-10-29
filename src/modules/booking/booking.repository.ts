@@ -6,6 +6,8 @@ import type {
   Prisma,
 } from "@prisma/client";
 
+import { shootEndCutoff } from "@shared";
+
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
 import type { BookingWithEmbeds } from "./booking.mapper";
@@ -321,7 +323,8 @@ export class BookingRepository {
   async findEligibleForAutoComplete(
     graceWindowDays: number,
   ): Promise<BookingWithEmbeds[]> {
-    const cutoff = new Date(Date.now() - graceWindowDays * 24 * 60 * 60 * 1000);
+    // Whole Cairo days counted from the END of the last shoot day.
+    const cutoff = shootEndCutoff(new Date(), graceWindowDays);
     return this.prisma.booking.findMany({
       where: {
         status: "ACCEPTED",

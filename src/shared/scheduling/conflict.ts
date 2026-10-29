@@ -66,14 +66,17 @@ export function toPlatformDay(instant: Date): string {
  * previous month into this one.
  *
  * Method: assume UTC midnight, measure how far that instant's platform-time
- * rendering sits from UTC, then subtract. One correction is enough because
- * the zone offset is constant across the hours involved — the only case that
- * would need iterating is a day whose midnight falls inside a DST transition,
- * and Egypt's transitions land on days this is never called for.
+ * rendering sits from UTC, then subtract — and re-measure the offset at the
+ * candidate. The second pass matters on Egypt's spring-forward day (last
+ * Friday of April, 00:00 → 01:00): its midnight does not exist, the first
+ * pass lands an hour early on the previous day, and the re-measured offset
+ * moves it to the day's real first instant (01:00 local). On every other day
+ * both passes agree.
  */
 export function platformDayStartUtc(day: string): Date {
   const assumed = new Date(`${day}T00:00:00.000Z`);
-  return new Date(assumed.getTime() - platformOffsetMs(assumed));
+  const first = new Date(assumed.getTime() - platformOffsetMs(assumed));
+  return new Date(assumed.getTime() - platformOffsetMs(first));
 }
 
 /** How far ahead of UTC platform time is at `instant`, in milliseconds. */
@@ -214,8 +217,16 @@ export function collapseBlockedDays(days: readonly string[]): DayWindow[] {
  * cannot shift a result. It is arithmetic on a date, not a conversion.
  */
 function nextDay(day: string): string {
+  return shiftPlatformDay(day, 1);
+}
+
+/**
+ * The calendar day `days` after (or, negative, before) `day`. Calendar
+ * arithmetic only, through `Date.UTC` — see `nextDay`.
+ */
+export function shiftPlatformDay(day: string, days: number): string {
   const [y, m, d] = day.split("-").map(Number);
-  const next = new Date(Date.UTC(y, m - 1, d + 1));
+  const next = new Date(Date.UTC(y, m - 1, d + days));
   const pad = (n: number): string => String(n).padStart(2, "0");
   return `${next.getUTCFullYear()}-${pad(next.getUTCMonth() + 1)}-${pad(
     next.getUTCDate(),

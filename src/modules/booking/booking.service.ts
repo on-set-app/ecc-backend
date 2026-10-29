@@ -14,6 +14,8 @@ import {
   type IssueBookingInput,
   type ListBookingsForProducerQuery,
   type ListBookingsForTalentQuery,
+  hasShootEnded,
+  toPlatformDay,
 } from "@shared";
 
 import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
@@ -227,10 +229,12 @@ export class BookingService {
     // trusted; one with dates must be over.
     const shootEnd =
       booking.role.project.shootEnd ?? booking.role.project.shootStart;
-    if (shootEnd && shootEnd.getTime() > Date.now()) {
+    // Over = the last shoot day has ended in Cairo (shootEnd is stored at
+    // T00:00Z of that day, so a raw instant compare opened it a day early).
+    if (shootEnd && !hasShootEnded(shootEnd, new Date())) {
       throw new BookingInvalidTransitionError(
         "Cannot complete a booking before the shoot ends",
-        `The shoot ends on ${shootEnd.toISOString().slice(0, 10)}.`,
+        `The shoot ends on ${toPlatformDay(shootEnd)}.`,
         { shootEnd: shootEnd.toISOString() },
       );
     }

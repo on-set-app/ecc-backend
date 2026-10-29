@@ -329,6 +329,39 @@ describe("ApplicationService.apply", () => {
     expect(repo.create).not.toHaveBeenCalled();
   });
 
+  describe("on the last shoot day (shootEnd stored at T00:00Z of that day)", () => {
+    afterEach(() => jest.useRealTimers());
+    const lastDayRole = () => ({
+      id: "r1",
+      closedAt: null,
+      project: {
+        status: "PUBLISHED",
+        shootEnd: new Date("2026-07-15T00:00:00.000Z"),
+      },
+    });
+
+    it("still accepts applications until the Cairo day ends (UTC+3)", async () => {
+      jest.useFakeTimers({ now: new Date("2026-07-15T20:30:00.000Z") });
+      const { svc, repo } = makeService();
+      repo.findByRoleAndTalent.mockResolvedValue(null);
+      repo.findRoleForApply.mockResolvedValue(lastDayRole());
+      repo.findRoleSkills.mockResolvedValue(null);
+      repo.create.mockResolvedValue(makeEmbed());
+      await svc.apply("u-talent", "r1", { selectedMediaIds: [] });
+      expect(repo.create).toHaveBeenCalled();
+    });
+
+    it("blocks from the first instant of the next Cairo day", async () => {
+      jest.useFakeTimers({ now: new Date("2026-07-15T21:00:00.000Z") });
+      const { svc, repo } = makeService();
+      repo.findByRoleAndTalent.mockResolvedValue(null);
+      repo.findRoleForApply.mockResolvedValue(lastDayRole());
+      await expect(
+        svc.apply("u-talent", "r1", { selectedMediaIds: [] }),
+      ).rejects.toBeInstanceOf(ApplicationNotAllowedError);
+    });
+  });
+
   it("blocks apply when selected media are not owned by the talent", async () => {
     const { svc, repo } = makeService({
       talent: {

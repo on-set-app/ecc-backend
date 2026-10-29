@@ -3,7 +3,8 @@
 // =============================================================================
 
 /**
- * How many days after `Project.shootEnd` an ACCEPTED booking auto-flips
+ * How many whole Cairo days after the shoot ends (the end of its last day —
+ * see shared/scheduling/shoot-end.ts) an ACCEPTED booking auto-flips
  * to COMPLETED. Window is generous on purpose: gives talent time to
  * dispute the wrap and producer time to cancel; ECC has no payment leg
  * so there's no money escrow to time against.

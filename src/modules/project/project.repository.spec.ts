@@ -14,6 +14,7 @@ import { ProjectRepository } from "./project.repository";
 
 function makePrisma() {
   return {
+    role: { findMany: jest.fn(), updateMany: jest.fn() },
     project: {
       update: jest.fn(),
       updateMany: jest.fn(),
@@ -75,5 +76,23 @@ describe("ProjectRepository.update — expected-status guard", () => {
 
     expect(prisma.project.update).toHaveBeenCalled();
     expect(prisma.project.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("ProjectRepository.closeRolesPastDeadline — ended shoots", () => {
+  it("closes a role only once its last shoot day has ended in Cairo", async () => {
+    const { repo, prisma } = makeRepo();
+    prisma.role.findMany.mockResolvedValue([]);
+    // 23:30 on 2026-01-15 in Cairo (UTC+2): a shoot whose last day is the
+    // 15th (shootEnd 2026-01-15T00:00Z) is still running.
+    const now = new Date("2026-01-15T21:30:00.000Z");
+
+    await repo.closeRolesPastDeadline(now, 50);
+
+    const or = prisma.role.findMany.mock.calls[0][0].where.project.OR;
+    expect(or).toContainEqual({ applyDeadline: { not: null, lt: now } });
+    expect(or).toContainEqual({
+      shootEnd: { not: null, lt: new Date("2026-01-14T22:00:00.000Z") },
+    });
   });
 });
