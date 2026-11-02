@@ -982,6 +982,10 @@ model Verification {
   @@index([status, createdAt])
   // Retention sweep: decided rows whose document is still stored.
   @@index([status, documentDeletedAt])
+  // QA 2026-11-02: a partial unique index `Verification_userId_pending_key` (one PENDING request per user) lives in
+  // migration 20261102120000_qa_state_race_guards. Prisma cannot express it,
+  // so it is intentionally absent here and must not be "cleaned up" by a
+  // db pull.
 }
 
 // --- Booking -------------------------------------------------------------
@@ -1065,6 +1069,10 @@ model Booking {
   @@index([status, shootReminderSentAt])
   @@index([status, shootDayNotifiedAt])
   @@index([status, completedAt])
+  // QA 2026-11-02: a partial unique index `Booking_applicationId_active_key` (one ISSUED/ACCEPTED offer per application) lives in
+  // migration 20261102120000_qa_state_race_guards. Prisma cannot express it,
+  // so it is intentionally absent here and must not be "cleaned up" by a
+  // db pull.
 }
 
 // --- Notification --------------------------------------------------------
@@ -1215,6 +1223,10 @@ model Report {
   @@index([subjectType, subjectId, status])
   @@index([status, priority, createdAt])
   @@index([reporterId, createdAt])
+  // QA 2026-11-02: a partial unique index `Report_reporter_subject_open_key` (one OPEN/REVIEWING report per reporter and subject) lives in
+  // migration 20261102120000_qa_state_race_guards. Prisma cannot express it,
+  // so it is intentionally absent here and must not be "cleaned up" by a
+  // db pull.
 }
 
 // --- Audit log -----------------------------------------------------------
@@ -1326,6 +1338,10 @@ model TapeRequest {
   @@index([status, submittedAt, expiredAt])
   @@index([talentId, status, createdAt])
   @@index([producerId, createdAt])
+  // QA 2026-11-02: a partial unique index `TapeRequest_applicationId_requested_key` (one REQUESTED request per application) lives in
+  // migration 20261102120000_qa_state_race_guards. Prisma cannot express it,
+  // so it is intentionally absent here and must not be "cleaned up" by a
+  // db pull.
 }
 
 // --- ON-SET Phase 2 satellites -------------------------------------------
