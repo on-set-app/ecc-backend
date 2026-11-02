@@ -38,7 +38,10 @@ describe("InvalidInputMiddleware", () => {
   });
 
   it.each([
-    ["an encoded NUL in the path", { originalUrl: "/v1/public/talents/%00?x=1" }],
+    [
+      "an encoded NUL in the path",
+      { originalUrl: "/v1/public/talents/%00?x=1" },
+    ],
     ["a malformed escape in the path", { originalUrl: "/v1/talents/%E0%A4%A" }],
     ["a NUL in a query value", { query: { cursor: "a\u0000b" } }],
     ["a NUL deep in a JSON body", { body: { roles: [{ title: "x\u0000" }] } }],

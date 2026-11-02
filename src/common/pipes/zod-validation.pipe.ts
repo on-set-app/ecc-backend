@@ -3,11 +3,7 @@ import {
   type PipeTransform,
   type ArgumentMetadata,
 } from "@nestjs/common";
-import {
-  ErrorCodes,
-  ISSUE_APP_CODE_PARAM,
-  type ErrorCode,
-} from "@shared";
+import { ErrorCodes, ISSUE_APP_CODE_PARAM, type ErrorCode } from "@shared";
 import { ZodError, type ZodIssue, type ZodSchema } from "zod";
 
 import { CodedValidationError, ValidationError } from "../errors/app-error";
@@ -42,13 +38,9 @@ export class ZodValidationPipe<T> implements PipeTransform<unknown, T> {
             { field: first.path.join("."), issues: err.issues },
           );
         }
-        throw new ValidationError(
-          "Request validation failed",
-          first?.message,
-          {
-            issues: err.issues,
-          },
-        );
+        throw new ValidationError("Request validation failed", first?.message, {
+          issues: err.issues,
+        });
       }
       throw err;
     }
