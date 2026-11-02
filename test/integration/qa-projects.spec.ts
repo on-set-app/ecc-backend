@@ -289,4 +289,48 @@ describe("integration — QA 2026-11-02 projects slice", () => {
       expect(past.body.code).toBe("PROJECT_DATE_IN_PAST");
     });
   });
+
+  // ===========================================================================
+  // Public talent profile + invalid path ids
+  // ===========================================================================
+  describe("public talent profile", () => {
+    it("returns only the public subset to an anonymous caller", async () => {
+      const talent = await makeTalent("+201033330000", "FEMALE");
+      await prisma.talentProfile.update({
+        where: { id: talent.talentId },
+        data: {
+          socialLinks: [
+            { platform: "INSTAGRAM", url: "https://instagram.com/x" },
+          ],
+          maritalStatus: "SINGLE",
+          fears: ["مرتفعات"],
+        },
+      });
+      for (const path of [
+        `/v1/public/talents/${talent.talentId}`,
+        `/v1/talents/${talent.talentId}`,
+      ]) {
+        const res = await http().get(path).expect(200);
+        expect(res.body).toMatchObject({
+          weightKg: null,
+          allergies: null,
+          bloodType: null,
+          maritalStatus: null,
+          fears: [],
+          socialLinks: [],
+        });
+      }
+    });
+
+    it.each([
+      "/v1/public/talents/%00",
+      "/v1/talents/%00",
+      "/v1/public/producers/%00",
+      "/v1/public/talents/by-slug/a%00b",
+    ])("answers %s with 400, not 500", async (path) => {
+      const res = await http().get(path);
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe("VALIDATION_FAILED");
+    });
+  });
 });
