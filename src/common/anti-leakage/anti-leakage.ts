@@ -65,10 +65,87 @@ const PHONE_REGEX =
   // [\s.-] separator INSIDE the country-prefix group so the regex
   // does not consume a leading space when no country prefix appears
   // (would corrupt sentence padding around redacted phones).
-  // Then 1[0125] (carrier). Then 8 more digits with optional [\s.-]
-  // separators. Arabic-Indic digits are normalized to ASCII before
-  // this regex runs.
-  /(?:(?:\+?20|00\s?20)[\s.-]?)?(?:0?1[0125])(?:[\s.-]?\d){8}/g;
+  // Then 1[0125] (carrier). Then 8 more digits, each optionally preceded by
+  // up to three separator characters (QA 2026-11-02: `010/1234/5678`,
+  // `010_1234_5678` and double spaces all got through a one-char [\s.-]).
+  // Arabic-Indic digits are normalized to ASCII before this regex runs.
+  /(?:(?:\+?20|00\s?20)[\s.-]?)?(?:0?1[0125])(?:[\s./_()\-\u2013\u2014]{0,3}\d){8}/g;
+
+/**
+ * Any other international number: `+44 7911 123456`, `+1 (415) 555-2671`,
+ * `00971 50 123 4567`. An explicit `+` or `00` prefix is what separates a
+ * phone number from a budget or a date, so 8–15 digits after one is enough.
+ */
+const FOREIGN_PHONE_REGEX =
+  /(?:\+|(?<![\w])00)\s?[1-9](?:[\s./_()\-\u2013\u2014]{0,3}\d){7,14}/g;
+
+/**
+ * Digits spelled out in English or Egyptian Arabic, possibly mixed with
+ * numerals: `zero one zero 1234 five six seven eight`,
+ * `صفر واحد صفر ...`. Eight or more tokens in a row, at least three of them
+ * words — "one or two scenes" and plain budgets stay untouched.
+ */
+const DIGIT_WORDS = [
+  "zero",
+  "oh",
+  "one",
+  "two",
+  "three",
+  "four",
+  "five",
+  "six",
+  "seven",
+  "eight",
+  "nine",
+  "صفر",
+  "واحد",
+  "اثنين",
+  "اتنين",
+  "اثنان",
+  "ثلاثة",
+  "تلاتة",
+  "ثلاث",
+  "تلات",
+  "أربعة",
+  "اربعة",
+  "أربع",
+  "اربع",
+  "خمسة",
+  "خمس",
+  "ستة",
+  "ست",
+  "سبعة",
+  "سبع",
+  "ثمانية",
+  "تمانية",
+  "ثمان",
+  "تمان",
+  "تسعة",
+  "تسع",
+].sort((a, b) => b.length - a.length);
+const DIGIT_TOKEN = `(?:${DIGIT_WORDS.join("|")}|\\d)`;
+const SPELLED_DIGITS_MIN_TOKENS = 8;
+const SPELLED_DIGITS_MIN_WORDS = 3;
+const SPELLED_DIGITS_REGEX = new RegExp(
+  `(?<![\\p{L}\\p{N}])${DIGIT_TOKEN}(?:[\\s,.\\-_/]{0,3}${DIGIT_TOKEN}){${SPELLED_DIGITS_MIN_TOKENS - 1},}(?![\\p{L}\\p{N}])`,
+  "giu",
+);
+const DIGIT_WORD_REGEX = new RegExp(`(?:${DIGIT_WORDS.join("|")})`, "giu");
+
+/**
+ * A handle announced by its platform: `insta: nadia_q`, `snap: nadia`,
+ * `انستا nadia_q`. Only the handle is replaced, so the sentence still reads.
+ * Unambiguous platform names accept a bare space before a handle-shaped
+ * word; short or everyday words (`ig`, `snap`, `fb`, `x`) need a
+ * `:`/`-`/`=`/`@`.
+ */
+const SOCIAL_STRONG =
+  "instagram|insta|snapchat|tiktok|telegram|whatsapp|facebook|twitter|threads|انستجرام|انستغرام|انستا|سناب شات|سناب|تيك توك|تيكتوك|تليجرام|تلجرام|فيسبوك|فيس|واتساب|واتس";
+const SOCIAL_WEAK = "ig|snap|sc|fb|tg|wa|tt|x";
+const SOCIAL_HANDLE_REGEX = new RegExp(
+  `(?<![\\p{L}\\p{N}_])(?:(?:${SOCIAL_STRONG})(\\s*[:=\\-\u2013@]?\\s*)|(?:${SOCIAL_WEAK})(\\s*[:=\\-\u2013@]\\s*))(@?[A-Za-z0-9_][A-Za-z0-9_.]{1,29})(?![\\w.])`,
+  "giu",
+);
 
 /**
  * Email — RFC-pragmatic, not RFC-strict. Catches `me@gmail.com`,
@@ -92,7 +169,7 @@ const EMAIL_REGEX = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
  * vectors.
  */
 const URL_REGEX =
-  /(?:https?:\/\/|www\.|wa\.me\/|t\.me\/|bit\.ly\/|tinyurl\.com\/)[\w./?#&=%+-]*[\w/?#&=%+-]|(?:\b[\w-]+\.(?:com|net|me|io|co|org|app|link|gg)\b(?:\/[\w./?#&=%+-]*)?)/gi;
+  /(?:https?:\/\/|www\.|wa\.me\/|t\.me\/|bit\.ly\/|tinyurl\.com\/)[\w./?#&=%+-]*[\w/?#&=%+-]|(?:\b[\w-]+\.(?:com|net|me|io|co|org|app|link|gg|ee|ly|tv|eg|bio|page|site|xyz|ai|info)\b(?:\/[\w./?#&=%+-]*)?)/gi;
 
 /**
  * Social handles: `@nadia.qa`, `@salma_t`. Instagram/TikTok/X handles are
@@ -234,12 +311,15 @@ export function sanitizeMessageBody(rawBody: string): SanitizationResult {
   const shadow = normalizeDigits(rawBody);
   const ranges: Array<{ start: number; end: number; kind: LeakageKind }> = [];
 
-  collectRanges(shadow, PHONE_REGEX, "PHONE", ranges);
+  collectPhones(shadow, ranges);
+  collectRanges(shadow, FOREIGN_PHONE_REGEX, "PHONE", ranges);
+  collectSpelledDigits(shadow, ranges);
   collectRanges(shadow, EMAIL_REGEX, "EMAIL", ranges);
   collectSpelledEmailAt(shadow, ranges);
   collectRanges(shadow, SPELLED_EMAIL_DOT_REGEX, "EMAIL", ranges);
   collectRanges(shadow, URL_REGEX, "URL", ranges);
   collectRanges(shadow, HANDLE_REGEX, "URL", ranges);
+  collectSocialHandles(shadow, ranges);
 
   if (ranges.length === 0) {
     return { body: rawBody, detected: [], blocked: false };
@@ -277,6 +357,63 @@ export function redactContactDetails<T extends string | null | undefined>(
 ): T {
   if (text === null || text === undefined) return text;
   return sanitizeMessageBody(text).body as T;
+}
+
+type LeakRange = { start: number; end: number; kind: LeakageKind };
+
+/**
+ * Egyptian numbers, minus the one shape the wider separator set would
+ * otherwise eat: a slash date followed by a time (`15/10/2026 12:30`). A
+ * number written with slashes starts with a 3-digit carrier group; a date
+ * starts with a 1–2 digit day.
+ */
+function collectPhones(source: string, out: LeakRange[]): void {
+  PHONE_REGEX.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = PHONE_REGEX.exec(source)) !== null) {
+    const whole = match[0];
+    const firstGroup = /\d+/.exec(whole)?.[0] ?? "";
+    if (whole.includes("/") && firstGroup.length < 3) continue;
+    out.push({
+      start: match.index,
+      end: match.index + whole.length,
+      kind: "PHONE",
+    });
+  }
+}
+
+function collectSpelledDigits(source: string, out: LeakRange[]): void {
+  SPELLED_DIGITS_REGEX.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = SPELLED_DIGITS_REGEX.exec(source)) !== null) {
+    const whole = match[0];
+    const words = whole.match(DIGIT_WORD_REGEX)?.length ?? 0;
+    if (words < SPELLED_DIGITS_MIN_WORDS) continue;
+    out.push({
+      start: match.index,
+      end: match.index + whole.length,
+      kind: "PHONE",
+    });
+  }
+}
+
+/**
+ * With only a space between platform and word ("on tiktok please"), the word
+ * is prose unless it looks like a handle: `@`-prefixed, or carrying a digit,
+ * `_` or `.`.
+ */
+const HANDLE_SHAPE_REGEX = /^@|[0-9_.]/;
+
+function collectSocialHandles(source: string, out: LeakRange[]): void {
+  SOCIAL_HANDLE_REGEX.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = SOCIAL_HANDLE_REGEX.exec(source)) !== null) {
+    const [whole, strongSep, , handle] = match;
+    const bareSpace = strongSep !== undefined && strongSep.trim() === "";
+    if (bareSpace && !HANDLE_SHAPE_REGEX.test(handle)) continue;
+    const end = match.index + whole.length;
+    out.push({ start: end - handle.length, end, kind: "URL" });
+  }
 }
 
 function collectSpelledEmailAt(

@@ -256,3 +256,78 @@ describe("redactContactDetails — field helper", () => {
     expect(redactContactDetails(undefined)).toBeUndefined();
   });
 });
+
+// QA 2026-11-02: separators, foreign numbers, spelled-out digits and
+// social-handle prefixes all slipped through.
+describe("sanitizeMessageBody — QA 2026-11-02 evasions", () => {
+  it.each([
+    ["call 010/1234/5678 now", "call [hidden] now"],
+    ["010_1234_5678", "[hidden]"],
+    ["010  1234  5678", "[hidden]"],
+    ["010 - 1234 - 5678", "[hidden]"],
+    ["(010) 1234 5678", "([hidden]"],
+    ["٠١٠/١٢٣٤/٥٦٧٨", "[hidden]"],
+  ])("redacts an Egyptian number written as %j", (input, expected) => {
+    const r = sanitizeMessageBody(input);
+    expect(r.body).toBe(expected);
+    expect(r.detected).toEqual(["PHONE"]);
+  });
+
+  it.each([
+    "+44 7911 123456",
+    "+1 (415) 555-2671",
+    "+971501234567",
+    "00971 50 123 4567",
+  ])("redacts the foreign number %j", (input) => {
+    const r = sanitizeMessageBody(`reach me ${input} please`);
+    expect(r.body).toBe("reach me [hidden] please");
+    expect(r.detected).toEqual(["PHONE"]);
+  });
+
+  it.each([
+    "zero one zero one two three four five six seven eight",
+    "zero one zero, 1234, five six seven eight",
+    "صفر واحد صفر واحد اتنين تلاتة اربعة خمسة ستة سبعة تمانية",
+  ])("redacts spelled-out digits %j", (input) => {
+    const r = sanitizeMessageBody(`number: ${input}`);
+    expect(r.body).toBe("number: [hidden]");
+    expect(r.detected).toEqual(["PHONE"]);
+  });
+
+  it.each([
+    ["insta: nadia_q", "insta: [hidden]"],
+    ["instagram nadia.q", "instagram [hidden]"],
+    ["snap: nadia", "snap: [hidden]"],
+    ["snapchat nadia22", "snapchat [hidden]"],
+    ["IG: nadia.q", "IG: [hidden]"],
+    ["tiktok - nadia", "tiktok - [hidden]"],
+    ["انستا nadia_q", "انستا [hidden]"],
+    ["سناب: nadia", "سناب: [hidden]"],
+  ])("redacts the handle in %j", (input, expected) => {
+    const r = sanitizeMessageBody(input);
+    expect(r.body).toBe(expected);
+    expect(r.detected).toEqual(["URL"]);
+  });
+
+  it.each(["linktr.ee/nadia", "beacons.ai/nadia", "nadia.bio", "bit.ly/x1"])(
+    "redacts the link %j",
+    (input) => {
+      const r = sanitizeMessageBody(`see ${input}`);
+      expect(r.body).toBe("see [hidden]");
+      expect(r.detected).toEqual(["URL"]);
+    },
+  );
+
+  it.each([
+    "Shoot 15/10/2026 12:30 at the studio",
+    "Snap a photo of the set at 5/12",
+    "Need someone who can count one two three on cue",
+    "Budget 1500000 EGP, 10 years experience, since 1985",
+    "Shoot dates: 2026-11-02 and 2026-11-05",
+    "I have one or two scenes",
+  ])("leaves %j alone", (input) => {
+    const r = sanitizeMessageBody(input);
+    expect(r.body).toBe(input);
+    expect(r.detected).toEqual([]);
+  });
+});
