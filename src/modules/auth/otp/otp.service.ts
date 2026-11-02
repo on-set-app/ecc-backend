@@ -1,4 +1,4 @@
-import { randomInt, createHmac, timingSafeEqual } from "node:crypto";
+import { randomInt, createHmac } from "node:crypto";
 
 import { Inject, Injectable, Logger } from "@nestjs/common";
 
@@ -17,6 +17,36 @@ interface StoredOtp {
   hash: string;
   attempts: number;
 }
+
+const VERIFY_OUTCOME = {
+  OK: "OK",
+  EXPIRED: "EXPIRED",
+  TOO_MANY: "TOO_MANY",
+  INVALID: "INVALID",
+} as const;
+
+type VerifyOutcome = (typeof VERIFY_OUTCOME)[keyof typeof VERIFY_OUTCOME];
+
+// KEYS[1] = otp:<phone>, ARGV[1] = HMAC of the candidate, ARGV[2] = cap.
+// Comparing HMACs with == is fine here: the candidate is hashed with a
+// server secret before it arrives, so the comparison time says nothing
+// about the stored code.
+const VERIFY_SCRIPT = `
+local raw = redis.call('GET', KEYS[1])
+if not raw then return '${VERIFY_OUTCOME.EXPIRED}' end
+local stored = cjson.decode(raw)
+if stored.attempts >= tonumber(ARGV[2]) then
+  redis.call('DEL', KEYS[1])
+  return '${VERIFY_OUTCOME.TOO_MANY}'
+end
+if stored.hash == ARGV[1] then
+  redis.call('DEL', KEYS[1])
+  return '${VERIFY_OUTCOME.OK}'
+end
+stored.attempts = stored.attempts + 1
+redis.call('SET', KEYS[1], cjson.encode(stored), 'KEEPTTL')
+return '${VERIFY_OUTCOME.INVALID}'
+`;
 
 @Injectable()
 export class OtpService {
@@ -54,33 +84,39 @@ export class OtpService {
     await this.sms.sendOtp(phone, code);
   }
 
+  /**
+   * Check a code in ONE Redis round trip.
+   *
+   * QA 2026-11-02 (P0): this used to GET the entry, compare in Node and SET
+   * attempts+1. Parallel guesses all read the same count, so 25-30 wrong
+   * codes were evaluated against a 5-attempt cap, and parallel correct codes
+   * each passed and each minted tokens. The script runs atomically inside
+   * Redis: every call sees the count the previous one wrote, and a correct
+   * code is deleted in the same step that accepts it, so it is single-use.
+   */
   async verify(phone: string, code: string): Promise<void> {
-    const client = this.redis.getClient();
-    const raw = await client.get(this.codeKey(phone));
-    if (!raw) {
-      throw new OtpExpiredError("OTP expired or not requested");
-    }
-
-    const stored = JSON.parse(raw) as StoredOtp;
-
-    if (stored.attempts >= MAX_CODE_ATTEMPTS) {
-      await client.del(this.codeKey(phone));
-      throw new OtpTooManyAttemptsError("Too many OTP attempts for this code");
-    }
-
-    if (!this.hashesEqual(stored.hash, this.hash(code))) {
-      const next: StoredOtp = { ...stored, attempts: stored.attempts + 1 };
-      const ttl = await client.ttl(this.codeKey(phone));
-      await client.set(
+    const outcome = (await this.redis
+      .getClient()
+      .eval(
+        VERIFY_SCRIPT,
+        1,
         this.codeKey(phone),
-        JSON.stringify(next),
-        "EX",
-        ttl > 0 ? ttl : this.config.otp.ttlSeconds,
-      );
-      throw new OtpInvalidError("Incorrect OTP code");
-    }
+        this.hash(code),
+        String(MAX_CODE_ATTEMPTS),
+      )) as VerifyOutcome;
 
-    await client.del(this.codeKey(phone));
+    switch (outcome) {
+      case VERIFY_OUTCOME.OK:
+        return;
+      case VERIFY_OUTCOME.EXPIRED:
+        throw new OtpExpiredError("OTP expired or not requested");
+      case VERIFY_OUTCOME.TOO_MANY:
+        throw new OtpTooManyAttemptsError(
+          "Too many OTP attempts for this code",
+        );
+      default:
+        throw new OtpInvalidError("Incorrect OTP code");
+    }
   }
 
   private async enforceHourlyRateLimit(phone: string): Promise<void> {
@@ -103,11 +139,6 @@ export class OtpService {
     return createHmac("sha256", this.config.otp.hmacSecret)
       .update(code)
       .digest("hex");
-  }
-
-  private hashesEqual(a: string, b: string): boolean {
-    if (a.length !== b.length) return false;
-    return timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
   }
 
   private codeKey(phone: string): string {
