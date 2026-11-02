@@ -3,6 +3,8 @@ import type { Prisma, User } from "@prisma/client";
 
 import {
   ADMIN_USER_RECENT_LIMIT,
+  hiddenFilterValue,
+  type HiddenState,
   type AdminResolveSubjectQuery,
   type AdminUserApplicationRow,
   type AdminUserBookingRow,
@@ -47,11 +49,17 @@ export class AdminUsersService {
     private readonly principals: PrincipalStatusService,
   ) {}
 
-  /** Everyone newest-first; `q` narrows, `role` filters. Offset-paged. */
+  /** Everyone newest-first; `q` narrows, `role`/`hidden` filter. Offset-paged. */
   async list(query: AdminUserListQuery): Promise<AdminUserList> {
+    const hidden = hiddenFilterValue(query.hidden);
+    // AND, not spread: both the search and the hidden filter are ORs.
+    const and: Prisma.UserWhereInput[] = [
+      ...(query.q ? [{ OR: this.searchClauses(query.q) }] : []),
+      ...(hidden === undefined ? [] : [hiddenProfileWhere(hidden)]),
+    ];
     const where: Prisma.UserWhereInput = {
       ...(query.role ? { role: query.role } : {}),
-      ...(query.q ? { OR: this.searchClauses(query.q) } : {}),
+      ...(and.length ? { AND: and } : {}),
     };
     const skip = (query.page - 1) * query.pageSize;
 
@@ -109,11 +117,16 @@ export class AdminUsersService {
 
   private searchClauses(q: string): Prisma.UserWhereInput[] {
     const phone = LOCAL_EGYPT_PHONE.test(q) ? normalizeEgyptPhone(q) : null;
-    const contains = { contains: q, mode: "insensitive" as const };
+    // QA 2026-11-02: Prisma's `contains` becomes ILIKE '%q%' without
+    // escaping, so "%" matched everyone and "_" any character.
+    const contains = {
+      contains: escapeLikePattern(q),
+      mode: "insensitive" as const,
+    };
     return [
       { id: q },
       ...(phone ? [{ phone }] : []),
-      { phone: { contains: q } },
+      { phone: { contains: escapeLikePattern(q) } },
       { email: contains },
       { fullName: contains },
       {
@@ -244,6 +257,8 @@ export class AdminUsersService {
             governorate: user.talentProfile.governorate,
             categories: [...user.talentProfile.categories],
             dob: user.talentProfile.dob.toISOString(),
+            visibility: user.talentProfile.visibility,
+            ...hiddenStateOf(user.talentProfile),
           }
         : null,
       producerProfile: user.producerProfile
@@ -260,6 +275,7 @@ export class AdminUsersService {
               null,
             ratingAvg: user.producerProfile.ratingAvg ?? null,
             ratingCount: user.producerProfile.ratingCount,
+            ...hiddenStateOf(user.producerProfile),
           }
         : null,
       media: mediaAssets.map(toMediaAssetView),
@@ -364,8 +380,11 @@ export class AdminUsersService {
   /**
    * Undo a self-delete (decision H: locked, restorable, erased later).
    * Only the profiles that went down with the account (same `deletedAt`
-   * instant) come back; a talent profile stays HIDDEN until its owner
-   * republishes it, and old sessions stay revoked — the user signs in again.
+   * instant) come back, and old sessions stay revoked — the user signs in
+   * again. QA 2026-11-02: self-delete forces the talent profile HIDDEN, so
+   * restore puts it back to PUBLIC (the default) — otherwise a "restored"
+   * talent stayed invisible with nothing telling them why. A moderation
+   * hide (hiddenAt) is separate and survives the restore.
    */
   async restore(userId: string): Promise<AdminUserSummary> {
     const user = await this.findOrThrow(userId);
@@ -380,7 +399,7 @@ export class AdminUsersService {
       }),
       this.prisma.talentProfile.updateMany({
         where: { userId, deletedAt: lockedAt },
-        data: { deletedAt: null },
+        data: { deletedAt: null, visibility: "PUBLIC" },
       }),
       this.prisma.producerProfile.updateMany({
         where: { userId, deletedAt: lockedAt },
@@ -535,6 +554,45 @@ export class AdminUsersService {
     }
     return or.length ? { OR: or } : { id: "__none__" };
   }
+}
+
+/** Escape ILIKE metacharacters so the admin's query is matched literally. */
+export function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+function hiddenProfileWhere(hidden: boolean): Prisma.UserWhereInput {
+  if (hidden) {
+    return {
+      OR: [
+        { talentProfile: { hiddenAt: { not: null } } },
+        { producerProfile: { hiddenAt: { not: null } } },
+      ],
+    };
+  }
+  return {
+    AND: [
+      { OR: [{ talentProfile: null }, { talentProfile: { hiddenAt: null } }] },
+      {
+        OR: [
+          { producerProfile: null },
+          { producerProfile: { hiddenAt: null } },
+        ],
+      },
+    ],
+  };
+}
+
+function hiddenStateOf(profile: {
+  hiddenAt: Date | null;
+  hiddenReason: string | null;
+  hiddenBy: string | null;
+}): HiddenState {
+  return {
+    hiddenAt: profile.hiddenAt?.toISOString() ?? null,
+    hiddenReason: profile.hiddenReason,
+    hiddenBy: profile.hiddenBy,
+  };
 }
 
 export type { User };

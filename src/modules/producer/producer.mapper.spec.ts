@@ -9,6 +9,9 @@ function makeProfile(
 ): ProducerProfile {
   const now = new Date("2026-01-01T00:00:00Z");
   return {
+    hiddenAt: null,
+    hiddenReason: null,
+    hiddenBy: null,
     id: "p1",
     userId: "u1",
     companyName: "Phoenix Pictures",

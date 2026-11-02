@@ -1,7 +1,8 @@
 import { z } from "zod";
 
-import { VerificationStatusValues } from "../enums";
+import { ProjectStatusValues, VerificationStatusValues } from "../enums";
 
+import { HiddenFilter, HiddenState } from "./admin-moderation";
 import { ProjectView } from "./project";
 
 // =============================================================================
@@ -50,6 +51,28 @@ export const AdminProjectProducerView = z.object({
 });
 export type AdminProjectProducerView = z.infer<typeof AdminProjectProducerView>;
 
+// QA 2026-11-02: a project that was approved before and came back to review
+// (a live edit) is "edited"; `changes` lists what moved since that approval.
+export const ProjectReviewChange = z.object({
+  /** "title", "roles[Lead].payAmountEgp", "roles[Extra]" (added/removed). */
+  field: z.string(),
+  before: z.string().nullable(),
+  after: z.string().nullable(),
+});
+export type ProjectReviewChange = z.infer<typeof ProjectReviewChange>;
+
+export const AdminProjectReReview = z.object({
+  edited: z.boolean(),
+  lastApprovedAt: z.string().datetime().nullable(),
+  changes: z.array(ProjectReviewChange),
+});
+export type AdminProjectReReview = z.infer<typeof AdminProjectReReview>;
+
+export const AdminProjectModerator = z.object({
+  userId: z.string(),
+  email: z.string().nullable(),
+});
+
 export const AdminProjectReviewView = z.object({
   project: ProjectView,
   producer: AdminProjectProducerView,
@@ -59,8 +82,24 @@ export const AdminProjectReviewView = z.object({
     producerUnverified: z.boolean(),
     producerHasRejections: z.boolean(),
   }),
+  review: AdminProjectReReview,
+  hidden: HiddenState,
+  /** Who made the last decision, when there was one. */
+  moderator: AdminProjectModerator.nullable(),
 });
 export type AdminProjectReviewView = z.infer<typeof AdminProjectReviewView>;
+
+// GET /v1/admin/projects — the queue. Oldest first so nobody waits longest.
+export const AdminProjectListQuery = z.object({
+  status: z.enum(ProjectStatusValues).optional(),
+  hidden: HiddenFilter,
+});
+export type AdminProjectListQuery = z.infer<typeof AdminProjectListQuery>;
+
+export const AdminProjectListItem = ProjectView.extend({
+  edited: z.boolean(),
+}).merge(HiddenState);
+export type AdminProjectListItem = z.infer<typeof AdminProjectListItem>;
 
 /** Accounts younger than this are flagged as new to the reviewer. */
 export const PRODUCER_NEW_ACCOUNT_DAYS = 7;

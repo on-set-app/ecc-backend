@@ -1,8 +1,10 @@
 import { Injectable } from "@nestjs/common";
 import type { Prisma, Report, ReportStatus } from "@prisma/client";
 
-import { NotFoundError } from "../../common/errors/app-error";
+import type { AdminReportSubject } from "@shared";
+
 import { PrismaService } from "../../infra/prisma/prisma.service";
+import { CONTACT_REDACTION_MARKER } from "../moderation/moderation.constants";
 
 import type { ReportListFilter } from "./report.types";
 
@@ -103,7 +105,53 @@ export class ReportRepository {
     });
   }
 
-  listForAdmin(filter: ReportListFilter): Promise<Report[]> {
+  update(id: string, data: Prisma.ReportUpdateInput): Promise<Report> {
+    return this.prisma.report.update({ where: { id }, data });
+  }
+
+  /**
+   * QA 2026-11-02: claim the decision. A conditional write on the
+   * still-undecided statuses, so of N parallel resolves exactly one gets
+   * count 1 and runs side effects; the rest see 0 and answer 409.
+   */
+  async claimResolution(
+    id: string,
+    data: {
+      status: "RESOLVED" | "DISMISSED";
+      resolvedBy: string;
+      resolutionNote: string | null;
+    },
+  ): Promise<boolean> {
+    const { count } = await this.prisma.report.updateMany({
+      where: { id, status: { in: ["OPEN", "REVIEWING"] } },
+      data: { ...data, resolvedAt: new Date() },
+    });
+    return count === 1;
+  }
+
+  /**
+   * Messages have no hide state, so "Hide the subject" on a MESSAGE redacts
+   * the body in place; the thread keeps its shape for context.
+   */
+  async redactMessage(
+    messageId: string,
+  ): Promise<{ fromId: string | null; threadId: string } | null> {
+    const message = await this.prisma.message.findUnique({
+      where: { id: messageId },
+      select: { fromId: true, threadId: true },
+    });
+    if (!message) return null;
+    await this.prisma.message.updateMany({
+      where: { id: messageId },
+      data: { body: CONTACT_REDACTION_MARKER },
+    });
+    return message;
+  }
+
+  /** Admin queue rows with the reporter's public identity. */
+  listForAdminWithReporter(
+    filter: ReportListFilter,
+  ): Promise<ReportWithReporter[]> {
     return this.prisma.report.findMany({
       where: {
         ...(filter.status ? { status: filter.status } : {}),
@@ -114,56 +162,136 @@ export class ReportRepository {
       orderBy: [{ priority: "desc" }, { createdAt: "asc" }, { id: "asc" }],
       take: filter.limit + 1,
       ...(filter.cursorId ? { cursor: { id: filter.cursorId }, skip: 1 } : {}),
+      include: { reporter: { select: REPORTER_SELECT } },
     });
   }
 
-  update(id: string, data: Prisma.ReportUpdateInput): Promise<Report> {
-    return this.prisma.report.update({ where: { id }, data });
-  }
-
   /**
-   * Resolution actions: soft-delete the offending subject. Each branch
-   * sets `deletedAt = now()` on the right table; messages don't have a
-   * `deletedAt`, so we fall back to setting body to `[hidden]`.
+   * One preview per subject on the page, batched per subject type so a page
+   * of 50 reports costs at most four reads.
    */
-  async hideSubject(
-    subjectType: Report["subjectType"],
-    subjectId: string,
-  ): Promise<void> {
-    // Q1.8 (QA A-02): hiding nothing must not read as "resolved".
-    if ((await this.findSubjectOwner(subjectType, subjectId)) === null) {
-      throw new NotFoundError("Report subject not found");
+  async describeSubjects(
+    rows: readonly Pick<Report, "subjectType" | "subjectId">[],
+  ): Promise<Map<string, AdminReportSubject>> {
+    const ids = (type: Report["subjectType"]) => [
+      ...new Set(
+        rows.filter((r) => r.subjectType === type).map((r) => r.subjectId),
+      ),
+    ];
+    const [talents, producers, projects, messages] = await Promise.all([
+      this.prisma.talentProfile.findMany({
+        where: { id: { in: ids("TALENT_PROFILE") } },
+        select: {
+          id: true,
+          userId: true,
+          displayName: true,
+          bio: true,
+          hiddenAt: true,
+        },
+      }),
+      this.prisma.producerProfile.findMany({
+        where: { id: { in: ids("PRODUCER_PROFILE") } },
+        select: {
+          id: true,
+          userId: true,
+          companyName: true,
+          companyType: true,
+          hiddenAt: true,
+        },
+      }),
+      this.prisma.project.findMany({
+        where: { id: { in: ids("PROJECT") } },
+        select: {
+          id: true,
+          title: true,
+          description: true,
+          hiddenAt: true,
+          producer: { select: { userId: true } },
+        },
+      }),
+      this.prisma.message.findMany({
+        where: { id: { in: ids("MESSAGE") } },
+        select: { id: true, fromId: true, body: true },
+      }),
+    ]);
+
+    const out = new Map<string, AdminReportSubject>();
+    for (const t of talents) {
+      out.set(subjectKey("TALENT_PROFILE", t.id), {
+        exists: true,
+        title: t.displayName,
+        excerpt: excerpt(t.bio),
+        ownerUserId: t.userId,
+        projectId: null,
+        hiddenAt: t.hiddenAt?.toISOString() ?? null,
+      });
     }
-    const now = new Date();
-    switch (subjectType) {
-      case "TALENT_PROFILE":
-        await this.prisma.talentProfile.updateMany({
-          where: { id: subjectId, deletedAt: null },
-          data: { deletedAt: now },
-        });
-        return;
-      case "PRODUCER_PROFILE":
-        await this.prisma.producerProfile.updateMany({
-          where: { id: subjectId, deletedAt: null },
-          data: { deletedAt: now },
-        });
-        return;
-      case "PROJECT":
-        await this.prisma.project.updateMany({
-          where: { id: subjectId, deletedAt: null },
-          data: { deletedAt: now },
-        });
-        return;
-      case "MESSAGE":
-        // Messages don't carry `deletedAt`; redact the body so the thread
-        // history stays intact for context but the offending content is gone.
-        await this.prisma.message.updateMany({
-          where: { id: subjectId },
-          data: { body: "[hidden]" },
-        });
-        return;
+    for (const p of producers) {
+      out.set(subjectKey("PRODUCER_PROFILE", p.id), {
+        exists: true,
+        title: p.companyName,
+        excerpt: p.companyType,
+        ownerUserId: p.userId,
+        projectId: null,
+        hiddenAt: p.hiddenAt?.toISOString() ?? null,
+      });
     }
+    for (const p of projects) {
+      out.set(subjectKey("PROJECT", p.id), {
+        exists: true,
+        title: p.title,
+        excerpt: excerpt(p.description),
+        ownerUserId: p.producer.userId,
+        projectId: p.id,
+        hiddenAt: p.hiddenAt?.toISOString() ?? null,
+      });
+    }
+    for (const m of messages) {
+      out.set(subjectKey("MESSAGE", m.id), {
+        exists: true,
+        title: null,
+        excerpt: excerpt(m.body),
+        ownerUserId: m.fromId,
+        projectId: null,
+        hiddenAt: null,
+      });
+    }
+    return out;
   }
+}
+
+const REPORTER_SELECT = {
+  id: true,
+  role: true,
+  phone: true,
+  fullName: true,
+  talentProfile: { select: { displayName: true } },
+  producerProfile: { select: { companyName: true } },
+} satisfies Prisma.UserSelect;
+
+export type ReportWithReporter = Report & {
+  reporter: Prisma.UserGetPayload<{ select: typeof REPORTER_SELECT }>;
+};
+
+const EXCERPT_MAX = 280;
+
+export function subjectKey(type: string, id: string): string {
+  return `${type}:${id}`;
+}
+
+export const MISSING_SUBJECT: AdminReportSubject = {
+  exists: false,
+  title: null,
+  excerpt: null,
+  ownerUserId: null,
+  projectId: null,
+  hiddenAt: null,
+};
+
+function excerpt(text: string | null | undefined): string | null {
+  if (!text) return null;
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > EXCERPT_MAX ? `${flat.slice(0, EXCERPT_MAX)}…` : flat;
 }
 
 // Re-export Prisma type for callers that don't want to import from @prisma/client.

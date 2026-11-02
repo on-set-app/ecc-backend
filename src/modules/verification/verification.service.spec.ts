@@ -28,6 +28,8 @@ function makeRepo() {
     findPendingForUser: jest.fn(),
     list: jest.fn(),
     update: jest.fn(),
+    decide: jest.fn().mockResolvedValue(true),
+    reviewers: jest.fn().mockResolvedValue(new Map()),
     listDecidedWithDocuments: jest.fn().mockResolvedValue([]),
   };
 }
@@ -36,7 +38,7 @@ function makePrisma() {
   // Minimal $transaction mock — runs the callback with a tx that delegates
   // back to top-level mock functions. Lets the service drive an atomic
   // approve flow without booting a real DB.
-  const verification = { update: jest.fn() };
+  const verification = { update: jest.fn(), findUniqueOrThrow: jest.fn() };
   const producerProfile = {
     updateMany: jest.fn().mockResolvedValue({ count: 0 }),
     // The kind assertion reads this outside the transaction.
@@ -267,7 +269,7 @@ describe("VerificationService", () => {
       const { svc, repo, prisma } = make();
       const pending = makeRow();
       repo.findById.mockResolvedValue(pending);
-      prisma.verification.update.mockResolvedValue({
+      prisma.verification.findUniqueOrThrow.mockResolvedValue({
         ...pending,
         status: "APPROVED" as const,
         reviewedBy: "admin1",
@@ -277,7 +279,13 @@ describe("VerificationService", () => {
       const view = await svc.approve("v1", "admin1");
 
       expect(view.status).toBe("APPROVED");
-      expect(view.reviewedBy).toBe("admin1");
+      // QA 2026-11-02: the owner view never carries the admin's id.
+      expect(view.reviewedBy).toBeNull();
+      expect(repo.decide).toHaveBeenCalledWith(
+        "v1",
+        expect.objectContaining({ status: "APPROVED", reviewedBy: "admin1" }),
+        expect.anything(),
+      );
       expect(prisma.producerProfile.updateMany).toHaveBeenCalledWith({
         where: { userId: "u1", deletedAt: null },
         data: { verified: true },
@@ -290,7 +298,7 @@ describe("VerificationService", () => {
       const { svc, repo, prisma } = make();
       const pending = makeRow({ kind: "NATIONAL_ID" });
       repo.findById.mockResolvedValue(pending);
-      prisma.verification.update.mockResolvedValue({
+      prisma.verification.findUniqueOrThrow.mockResolvedValue({
         ...pending,
         status: "APPROVED" as const,
       });
@@ -308,7 +316,7 @@ describe("VerificationService", () => {
     it("records the reviewer-entered reference number", async () => {
       const { svc, repo, prisma } = make();
       repo.findById.mockResolvedValue(makeRow({ kind: "FILM_SYNDICATE" }));
-      prisma.verification.update.mockResolvedValue(
+      prisma.verification.findUniqueOrThrow.mockResolvedValue(
         makeRow({ status: "APPROVED", referenceNumber: "4471" }),
       );
 
@@ -317,17 +325,17 @@ describe("VerificationService", () => {
       });
 
       expect(view.referenceNumber).toBe("4471");
-      expect(prisma.verification.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({ referenceNumber: "4471" }),
-        }),
+      expect(repo.decide).toHaveBeenCalledWith(
+        "v1",
+        expect.objectContaining({ referenceNumber: "4471" }),
+        expect.anything(),
       );
     });
 
     it("emits the approval event so the user is notified", async () => {
       const { svc, repo, prisma, events } = make();
       repo.findById.mockResolvedValue(makeRow());
-      prisma.verification.update.mockResolvedValue(
+      prisma.verification.findUniqueOrThrow.mockResolvedValue(
         makeRow({ status: "APPROVED" }),
       );
 
@@ -351,6 +359,18 @@ describe("VerificationService", () => {
       );
     });
 
+    it("the loser of a parallel decision gets 409 and emits nothing", async () => {
+      const { svc, repo, prisma, events } = make();
+      repo.findById.mockResolvedValue(makeRow());
+      repo.decide.mockResolvedValue(false);
+
+      await expect(svc.approve("v1", "admin1")).rejects.toBeInstanceOf(
+        VerificationNotPendingError,
+      );
+      expect(prisma.producerProfile.updateMany).not.toHaveBeenCalled();
+      expect(events.emit).not.toHaveBeenCalled();
+    });
+
     it("throws NotFoundError when the verification does not exist", async () => {
       const { svc, repo } = make();
       repo.findById.mockResolvedValue(null);
@@ -363,9 +383,9 @@ describe("VerificationService", () => {
 
   describe("reject", () => {
     it("flips status REJECTED with reviewer + reason", async () => {
-      const { svc, repo } = make();
+      const { svc, repo, prisma } = make();
       repo.findById.mockResolvedValue(makeRow());
-      repo.update.mockResolvedValue(
+      prisma.verification.findUniqueOrThrow.mockResolvedValue(
         makeRow({
           status: "REJECTED",
           reviewedBy: "admin1",
@@ -383,9 +403,11 @@ describe("VerificationService", () => {
     });
 
     it("emits the rejection event carrying the reason", async () => {
-      const { svc, repo, events } = make();
+      const { svc, repo, prisma, events } = make();
       repo.findById.mockResolvedValue(makeRow());
-      repo.update.mockResolvedValue(makeRow({ status: "REJECTED" }));
+      prisma.verification.findUniqueOrThrow.mockResolvedValue(
+        makeRow({ status: "REJECTED" }),
+      );
 
       await svc.reject("v1", "admin1", { reason: "Blurry" });
 
@@ -393,6 +415,16 @@ describe("VerificationService", () => {
         "verification.rejected",
         expect.objectContaining({ recipientUserId: "u1", reason: "Blurry" }),
       );
+    });
+
+    it("the loser of a parallel reject gets 409 and emits nothing", async () => {
+      const { svc, repo, events } = make();
+      repo.findById.mockResolvedValue(makeRow());
+      repo.decide.mockResolvedValue(false);
+      await expect(
+        svc.reject("v1", "admin1", { reason: "Blurry" }),
+      ).rejects.toBeInstanceOf(VerificationNotPendingError);
+      expect(events.emit).not.toHaveBeenCalled();
     });
 
     it("refuses to reject a non-pending verification", async () => {
@@ -548,9 +580,25 @@ describe("VerificationService", () => {
             role: "TALENT",
             fullName: "Sara Test",
             phone: "+201000000010",
+            talentProfile: {
+              id: "t1",
+              displayName: "Sara",
+              dob: new Date("1995-05-05T00:00:00Z"),
+              mediaAssets: [{ url: "https://cdn/p.jpg", thumbUrl: null }],
+            },
+            producerProfile: null,
           },
+          reviewedBy: "admin1",
         },
       ]);
+      repo.reviewers.mockResolvedValue(
+        new Map([
+          [
+            "admin1",
+            { userId: "admin1", email: "a@onset.dev", fullName: null },
+          ],
+        ]),
+      );
 
       const [item] = await svc.listForAdmin({ status: "PENDING" });
 
@@ -561,6 +609,29 @@ describe("VerificationService", () => {
         phone: "+201000000010",
       });
       expect(item).not.toHaveProperty("documentKey");
+      // QA 2026-11-02: who the document should match, and who decided.
+      expect(item?.profile).toEqual({
+        kind: "TALENT",
+        id: "t1",
+        displayName: "Sara",
+        photoUrl: "https://cdn/p.jpg",
+        dob: "1995-05-05",
+      });
+      expect(item?.reviewer).toEqual({
+        userId: "admin1",
+        email: "a@onset.dev",
+        fullName: null,
+      });
+      expect(item?.reviewedBy).toBe("admin1");
+    });
+
+    it("the owner list never carries the reviewing admin's id", async () => {
+      const { svc, repo } = make();
+      repo.listForUser.mockResolvedValue([
+        makeRow({ status: "APPROVED", reviewedBy: "admin1" }),
+      ]);
+      const [mine] = await svc.listForUser("u1");
+      expect(mine?.reviewedBy).toBeNull();
     });
   });
 });

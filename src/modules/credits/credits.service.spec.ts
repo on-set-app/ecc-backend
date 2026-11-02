@@ -33,6 +33,9 @@ function makeProducer(
 ): ProducerProfile {
   const now = new Date("2026-01-01T00:00:00Z");
   return {
+    hiddenAt: null,
+    hiddenReason: null,
+    hiddenBy: null,
     id: "p1",
     userId: "pu1",
     companyName: "Phoenix Pictures",
@@ -60,6 +63,10 @@ function makeProducer(
 function makeProject(overrides: Partial<Project> = {}): Project {
   const now = new Date("2026-04-01T00:00:00Z");
   return {
+    hiddenAt: null,
+    hiddenReason: null,
+    hiddenBy: null,
+    approvedSnapshot: null,
     id: "proj1",
     producerId: "p1",
     firstPublishedAt: null,

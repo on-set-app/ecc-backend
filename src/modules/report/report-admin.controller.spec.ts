@@ -3,6 +3,10 @@ import type { ReportService } from "./report.service";
 import type { AuditService } from "../../infra/audit/audit.service";
 import type { AuthUser } from "../../common/decorators/current-user.decorator";
 
+// The moderation services inject PushService for DI, which imports the
+// ESM-only expo-server-sdk; jest's CommonJS transform cannot load it.
+jest.mock("expo-server-sdk", () => ({ Expo: class {} }));
+
 const admin: AuthUser = { userId: "admin-1", role: "ADMIN" } as AuthUser;
 const ctx = { ip: "41.35.0.1", userAgent: "AdminWeb/1.0" };
 
@@ -50,7 +54,7 @@ describe("ReportAdminController audit trail", () => {
       "report.dismiss",
       "report",
       "r1",
-      { action: "DISMISS", resolutionNote: "ok" },
+      { action: "DISMISS", reason: null, resolutionNote: "ok" },
       ctx,
     );
   });

@@ -115,6 +115,10 @@ function makeProducerRepo(
 
 function makeProject(): Project {
   return {
+    hiddenAt: null,
+    hiddenReason: null,
+    hiddenBy: null,
+    approvedSnapshot: null,
     id: "proj1",
     producerId: "p1",
     firstPublishedAt: null,

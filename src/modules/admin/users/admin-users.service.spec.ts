@@ -193,6 +193,24 @@ describe("AdminUsersService.list", () => {
     );
   });
 
+  it("escapes LIKE wildcards so % and _ match literally", async () => {
+    const { prisma, service } = makeService();
+
+    await service.list({ ...page1, q: "50%_off" });
+
+    const where = JSON.stringify(prisma.user.findMany.mock.calls[0][0].where);
+    expect(where).toContain(JSON.stringify("50\\%\\_off"));
+  });
+
+  it("filters to accounts with a moderation-hidden profile", async () => {
+    const { prisma, service } = makeService();
+
+    await service.list({ ...page1, hidden: "true" });
+
+    const where = JSON.stringify(prisma.user.findMany.mock.calls[0][0].where);
+    expect(where).toContain('"hiddenAt":{"not":null}');
+  });
+
   it("treats an exact id as a match too", async () => {
     const { prisma, service } = makeService();
 
@@ -546,9 +564,10 @@ describe("AdminUsersService.restore (decision H — undo a self-delete)", () => 
       where: { id: "u1", deletedAt: LOCKED_AT },
       data: { deletedAt: null },
     });
+    // QA 2026-11-02: self-delete forced visibility HIDDEN; restore resets it.
     expect(prisma.talentProfile.updateMany).toHaveBeenCalledWith({
       where: { userId: "u1", deletedAt: LOCKED_AT },
-      data: { deletedAt: null },
+      data: { deletedAt: null, visibility: "PUBLIC" },
     });
     expect(prisma.producerProfile.updateMany).toHaveBeenCalledWith({
       where: { userId: "u1", deletedAt: LOCKED_AT },

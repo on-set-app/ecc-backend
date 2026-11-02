@@ -9,10 +9,11 @@ import {
 } from "@nestjs/common";
 
 import {
-  ListProjectsAdminQuery as ListProjectsAdminQuerySchema,
+  AdminProjectListQuery as AdminProjectListQuerySchema,
   RejectProjectInput as RejectProjectInputSchema,
+  type AdminProjectListItem,
+  type AdminProjectListQuery,
   type AdminProjectReviewView,
-  type ListProjectsAdminQuery,
   type ProjectView,
   type RejectProjectInput,
 } from "@shared";
@@ -30,8 +31,10 @@ import {
   type AuditRequestContext,
 } from "../../infra/audit/audit.service";
 
+import { MODERATION_AUDIT_ACTIONS } from "../moderation/moderation.constants";
+
+import { ProjectModerationService } from "./project-moderation.service";
 import { ProjectReviewService } from "./project-review.service";
-import { ProjectService } from "./project.service";
 
 // =============================================================================
 // ProjectAdminController — Sprint 3 admin moderation surface.
@@ -40,10 +43,14 @@ import { ProjectService } from "./project.service";
 // VerificationAdminController so the admin UX (whichever client implements
 // it) sees a consistent moderation contract:
 //
-//   GET   /v1/admin/projects[?status=...]       — moderation queue
+//   GET   /v1/admin/projects[?status=&hidden=]  — moderation queue, oldest first
 //   GET   /v1/admin/projects/:id                — review detail + producer + signals
 //   POST  /v1/admin/projects/:id/approve        — DRAFT moderation pass
 //   POST  /v1/admin/projects/:id/reject         — with required reason
+//
+// QA 2026-11-02: decisions go through ProjectModerationService — one winner
+// under parallel calls (losers 409), producer notified, audit row only for
+// the winner. Hide/unhide is /v1/admin/moderation (any subject type).
 //
 // Submit (DRAFT → PENDING_REVIEW) lives on the producer-facing
 // ProjectController; close-role lands in Sprint 4.
@@ -53,16 +60,16 @@ import { ProjectService } from "./project.service";
 @Roles("ADMIN")
 export class ProjectAdminController {
   constructor(
-    private readonly projects: ProjectService,
+    private readonly projects: ProjectModerationService,
     private readonly audit: AuditService,
     private readonly review: ProjectReviewService,
   ) {}
 
   @Get()
   async list(
-    @Query(new ZodValidationPipe(ListProjectsAdminQuerySchema))
-    query: ListProjectsAdminQuery,
-  ): Promise<ProjectView[]> {
+    @Query(new ZodValidationPipe(AdminProjectListQuerySchema))
+    query: AdminProjectListQuery,
+  ): Promise<AdminProjectListItem[]> {
     return this.projects.listForAdmin(query);
   }
 
@@ -86,7 +93,7 @@ export class ProjectAdminController {
     const updated = await this.projects.approve(id, admin.userId);
     await this.audit.log(
       admin.userId,
-      "admin.project_approve",
+      MODERATION_AUDIT_ACTIONS.PROJECT_APPROVE,
       "project",
       id,
       undefined,
@@ -112,7 +119,7 @@ export class ProjectAdminController {
     const updated = await this.projects.reject(id, admin.userId, body);
     await this.audit.log(
       admin.userId,
-      "admin.project_reject",
+      MODERATION_AUDIT_ACTIONS.PROJECT_REJECT,
       "project",
       id,
       { reason: body.reason },

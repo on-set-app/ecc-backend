@@ -148,6 +148,8 @@ export const VerificationView = z.object({
   note: z.string().nullable(),
   status: z.enum(VerificationStatusValues),
   reviewedAt: z.string().datetime().nullable(),
+  // QA 2026-11-02: always null outside /v1/admin/** — an admin's user id is
+  // not the applicant's business. Admin rows carry `reviewer` instead.
   reviewedBy: z.string().nullable(),
   expiresAt: z.string().datetime().nullable(),
   createdAt: z.string().datetime(),
@@ -171,8 +173,33 @@ export type AdminVerificationApplicant = z.infer<
   typeof AdminVerificationApplicant
 >;
 
+// QA 2026-11-02: the reviewer needs to see WHO the document should match —
+// the profile name, photo and date of birth — and who decided, when.
+export const AdminVerificationProfile = z.object({
+  kind: z.enum(["TALENT", "PRODUCER"]),
+  /** TalentProfile.id or ProducerProfile.id. */
+  id: z.string(),
+  /** Talent displayName or producer companyName. */
+  displayName: z.string(),
+  photoUrl: z.string().nullable(),
+  /** Calendar date (YYYY-MM-DD), talents only — never a timestamp. */
+  dob: z.string().nullable(),
+});
+export type AdminVerificationProfile = z.infer<typeof AdminVerificationProfile>;
+
+export const AdminVerificationReviewer = z.object({
+  userId: z.string(),
+  email: z.string().nullable(),
+  fullName: z.string().nullable(),
+});
+export type AdminVerificationReviewer = z.infer<
+  typeof AdminVerificationReviewer
+>;
+
 export const AdminVerificationView = VerificationView.extend({
   applicant: AdminVerificationApplicant,
+  profile: AdminVerificationProfile.nullable(),
+  reviewer: AdminVerificationReviewer.nullable(),
 });
 export type AdminVerificationView = z.infer<typeof AdminVerificationView>;
 
