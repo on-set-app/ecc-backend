@@ -1,11 +1,12 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { Cron } from "@nestjs/schedule";
 
+import { CRON_JOB_NAMES, CRON_LOCK_TTL } from "../../infra/cron/cron.constants";
 import {
-  CRON_LOCK_TTL,
+  type CronJob,
+  type CronJobSource,
   CronLockService,
-  Locked,
-} from "../../infra/redis/cron-lock.service";
+} from "../../infra/cron/cron-lock.service";
 
 import {
   BOOKING_AUTO_COMPLETE_CRON,
@@ -26,33 +27,44 @@ import { BookingService } from "./booking.service";
 // Failure mode: per-booking errors are isolated inside the service so one
 // bad row doesn't stall the sweep. The cron itself swallows any service-
 // level error and logs it; we'd rather miss a day's sweep than crash the
-// process.
+// process. Called over HTTP (Cloud Scheduler), the error propagates instead
+// so the job is retried and alerted on.
 // =============================================================================
 
 @Injectable()
-export class BookingAutoCompleteCron {
+export class BookingAutoCompleteCron implements CronJobSource {
   private readonly log = new Logger(BookingAutoCompleteCron.name);
 
   constructor(
     private readonly bookings: BookingService,
-    readonly locks: CronLockService,
+    private readonly locks: CronLockService,
   ) {}
 
-  @Cron(BOOKING_AUTO_COMPLETE_CRON, { name: "booking-auto-complete" })
-  @Locked("booking-auto-complete", CRON_LOCK_TTL.daily)
+  private readonly job: CronJob = {
+    name: CRON_JOB_NAMES.BOOKING_AUTO_COMPLETE,
+    lockTtlMs: CRON_LOCK_TTL.daily,
+    sweep: () => this.sweep(),
+  };
+
+  cronJobs(): readonly CronJob[] {
+    return [this.job];
+  }
+
+  @Cron(BOOKING_AUTO_COMPLETE_CRON, {
+    name: CRON_JOB_NAMES.BOOKING_AUTO_COMPLETE,
+  })
   async runDailySweep(): Promise<void> {
-    try {
-      const { count, failed } =
-        await this.bookings.autoCompleteEligibleBookings(
-          BOOKING_AUTO_COMPLETE_GRACE_DAYS,
-        );
-      if (count > 0 || failed > 0) {
-        this.log.log(
-          `Auto-completed ${count} booking(s); ${failed} failed (grace=${BOOKING_AUTO_COMPLETE_GRACE_DAYS}d)`,
-        );
-      }
-    } catch (err) {
-      this.log.error("Auto-complete sweep failed", err as Error);
+    await this.locks.runInProcess(this.job);
+  }
+
+  private async sweep(): Promise<void> {
+    const { count, failed } = await this.bookings.autoCompleteEligibleBookings(
+      BOOKING_AUTO_COMPLETE_GRACE_DAYS,
+    );
+    if (count > 0 || failed > 0) {
+      this.log.log(
+        `Auto-completed ${count} booking(s); ${failed} failed (grace=${BOOKING_AUTO_COMPLETE_GRACE_DAYS}d)`,
+      );
     }
   }
 }

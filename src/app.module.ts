@@ -19,6 +19,8 @@ import { RolesGuard } from "./common/guards/roles.guard";
 import { RequestIdInterceptor } from "./common/interceptors/request-id.interceptor";
 import { AppConfigModule } from "./config/config.module";
 import { AuditModule } from "./infra/audit/audit.module";
+import { CRON_MODES, resolveCronMode } from "./infra/cron/cron.constants";
+import { CronLockModule } from "./infra/cron/cron-lock.module";
 import { AppLoggerModule } from "./infra/logger/logger.module";
 import { PrincipalModule } from "./infra/principal/principal.module";
 import { PrismaModule } from "./infra/prisma/prisma.module";
@@ -29,6 +31,7 @@ import { AdminModule } from "./modules/admin/admin.module";
 import { ApplicationModule } from "./modules/application/application.module";
 import { AuthModule } from "./modules/auth/auth.module";
 import { BookingModule } from "./modules/booking/booking.module";
+import { CronModule } from "./modules/cron/cron.module";
 import { AvailabilityModule } from "./modules/availability/availability.module";
 import { HubModule } from "./modules/hub/hub.module";
 import { ScheduleModule as OnsetScheduleModule } from "./modules/schedule/schedule.module";
@@ -58,11 +61,15 @@ import { VerificationModule } from "./modules/verification/verification.module";
     AuditModule,
     RedisModule,
     PrincipalModule,
+    CronLockModule,
     EventEmitterModule.forRoot({ wildcard: true, delimiter: "." }),
-    // Daily booking auto-complete sweep + future scheduled jobs. Registers
-    // the Nest scheduler so @Cron decorators on @Injectable providers fire
-    // in-process. Single-instance assumption today; revisit if we go HA.
-    ScheduleModule.forRoot(),
+    // The @Cron timers fire only in CRON_MODE=in-process (local development).
+    // On Cloud Run (CRON_MODE=http, the production default) CPU exists only
+    // during a request, so Cloud Scheduler calls /v1/internal/cron/:name
+    // instead, and a warm instance must not also fire the old timers.
+    ...(resolveCronMode(process.env) === CRON_MODES.IN_PROCESS
+      ? [ScheduleModule.forRoot()]
+      : []),
     JwtModule.register({}),
     ThrottlerModule.forRootAsync({
       imports: [RedisModule],
@@ -105,6 +112,7 @@ import { VerificationModule } from "./modules/verification/verification.module";
     ModerationModule,
     UsersModule,
     HealthModule,
+    CronModule,
   ],
   providers: [
     { provide: APP_INTERCEPTOR, useClass: RequestIdInterceptor },

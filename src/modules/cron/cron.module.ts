@@ -1,0 +1,55 @@
+import { Module } from "@nestjs/common";
+import { OAuth2Client } from "google-auth-library";
+
+import type { CronJobSource } from "../../infra/cron/cron-lock.service";
+import { BookingAutoCompleteCron } from "../booking/booking-auto-complete.cron";
+import { BookingModule } from "../booking/booking.module";
+import { SavedRoleDeadlineCron } from "../discovery/saved-role-deadline.cron";
+import { DiscoveryModule } from "../discovery/discovery.module";
+import { ProjectDeadlineCron } from "../project/project-deadline.cron";
+import { ProjectModule } from "../project/project.module";
+import { ScheduleCron } from "../schedule/schedule.cron";
+import { ScheduleModule } from "../schedule/schedule.module";
+import { TapeRetentionCron } from "../tape/tape-retention.cron";
+import { TapeModule } from "../tape/tape.module";
+import { VerificationRetentionCron } from "../verification/verification-retention.cron";
+import { VerificationModule } from "../verification/verification.module";
+
+import { CronDispatcher } from "./cron-dispatcher.service";
+import { CronInvokerGuard } from "./cron-invoker.guard";
+import { CronController } from "./cron.controller";
+import { CRON_ID_TOKEN_VERIFIER, CRON_JOB_SOURCES } from "./cron.tokens";
+
+// The sources are listed here, explicitly: CronDispatcher refuses to boot if
+// they do not cover CRON_JOB_NAMES exactly.
+const SOURCES = [
+  ScheduleCron,
+  VerificationRetentionCron,
+  ProjectDeadlineCron,
+  SavedRoleDeadlineCron,
+  BookingAutoCompleteCron,
+  TapeRetentionCron,
+] as const;
+
+@Module({
+  imports: [
+    ScheduleModule,
+    VerificationModule,
+    ProjectModule,
+    DiscoveryModule,
+    BookingModule,
+    TapeModule,
+  ],
+  controllers: [CronController],
+  providers: [
+    CronDispatcher,
+    CronInvokerGuard,
+    { provide: CRON_ID_TOKEN_VERIFIER, useFactory: () => new OAuth2Client() },
+    {
+      provide: CRON_JOB_SOURCES,
+      inject: [...SOURCES],
+      useFactory: (...sources: CronJobSource[]) => sources,
+    },
+  ],
+})
+export class CronModule {}

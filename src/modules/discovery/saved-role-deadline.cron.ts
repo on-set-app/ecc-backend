@@ -1,11 +1,12 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { Cron } from "@nestjs/schedule";
 
+import { CRON_JOB_NAMES, CRON_LOCK_TTL } from "../../infra/cron/cron.constants";
 import {
-  CRON_LOCK_TTL,
+  type CronJob,
+  type CronJobSource,
   CronLockService,
-  Locked,
-} from "../../infra/redis/cron-lock.service";
+} from "../../infra/cron/cron-lock.service";
 
 import { DiscoveryService } from "./discovery.service";
 
@@ -36,39 +37,47 @@ export const SAVED_ROLE_REMINDER_BATCH_LIMIT = 500;
 // unsaves and re-saves gets a fresh row and therefore a fresh reminder,
 // which is the right answer — they re-expressed the interest.
 //
-// Failure mode: errors logged and swallowed. Missing an hour beats crashing.
+// Failure mode: in-process, errors are logged and swallowed; over HTTP they
+// propagate so Cloud Scheduler retries and alerts.
 // =============================================================================
 @Injectable()
-export class SavedRoleDeadlineCron {
+export class SavedRoleDeadlineCron implements CronJobSource {
   private readonly log = new Logger(SavedRoleDeadlineCron.name);
 
   constructor(
     private readonly discovery: DiscoveryService,
-    readonly locks: CronLockService,
+    private readonly locks: CronLockService,
   ) {}
 
-  @Cron(SAVED_ROLE_DEADLINE_CRON, { name: "saved-role-deadline" })
-  @Locked("saved-role-deadline", CRON_LOCK_TTL.hourly)
+  private readonly job: CronJob = {
+    name: CRON_JOB_NAMES.SAVED_ROLE_DEADLINE,
+    lockTtlMs: CRON_LOCK_TTL.hourly,
+    sweep: () => this.sweep(),
+  };
+
+  cronJobs(): readonly CronJob[] {
+    return [this.job];
+  }
+
+  @Cron(SAVED_ROLE_DEADLINE_CRON, { name: CRON_JOB_NAMES.SAVED_ROLE_DEADLINE })
   async runHourlySweep(): Promise<void> {
-    try {
-      const reminded = await this.discovery.sweepSavedRoleDeadlines(
-        new Date(),
-        SAVED_ROLE_REMINDER_BATCH_LIMIT,
+    await this.locks.runInProcess(this.job);
+  }
+
+  private async sweep(): Promise<void> {
+    const reminded = await this.discovery.sweepSavedRoleDeadlines(
+      new Date(),
+      SAVED_ROLE_REMINDER_BATCH_LIMIT,
+    );
+    if (reminded > 0) {
+      this.log.log(`Reminded ${reminded} talent(s) about a closing saved call`);
+    }
+    if (reminded === SAVED_ROLE_REMINDER_BATCH_LIMIT) {
+      // Say what was dropped. A silent cap reads as "everyone was told".
+      this.log.warn(
+        `Saved-call reminder hit its batch limit (${SAVED_ROLE_REMINDER_BATCH_LIMIT}) — ` +
+          "more saves are due and will be reminded on the next tick",
       );
-      if (reminded > 0) {
-        this.log.log(
-          `Reminded ${reminded} talent(s) about a closing saved call`,
-        );
-      }
-      if (reminded === SAVED_ROLE_REMINDER_BATCH_LIMIT) {
-        // Say what was dropped. A silent cap reads as "everyone was told".
-        this.log.warn(
-          `Saved-call reminder hit its batch limit (${SAVED_ROLE_REMINDER_BATCH_LIMIT}) — ` +
-            "more saves are due and will be reminded on the next tick",
-        );
-      }
-    } catch (err) {
-      this.log.error("Saved-call deadline sweep failed", err as Error);
     }
   }
 }

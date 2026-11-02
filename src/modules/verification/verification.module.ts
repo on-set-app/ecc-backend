@@ -17,6 +17,6 @@ import { VerificationService } from "./verification.service";
     VerificationRepository,
     VerificationRetentionCron,
   ],
-  exports: [VerificationService],
+  exports: [VerificationService, VerificationRetentionCron],
 })
 export class VerificationModule {}

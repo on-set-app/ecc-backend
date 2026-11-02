@@ -1,11 +1,12 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { Cron } from "@nestjs/schedule";
 
+import { CRON_JOB_NAMES, CRON_LOCK_TTL } from "../../infra/cron/cron.constants";
 import {
-  CRON_LOCK_TTL,
+  type CronJob,
+  type CronJobSource,
   CronLockService,
-  Locked,
-} from "../../infra/redis/cron-lock.service";
+} from "../../infra/cron/cron-lock.service";
 
 import { ProjectService } from "./project.service";
 
@@ -45,39 +46,49 @@ export const DEADLINE_AUTOCLOSE_BATCH_LIMIT = 500;
 // `closedAt: null` in the predicate means a second run in the same hour
 // matches nothing.
 //
-// Failure mode: errors are logged and swallowed. Missing an hour beats
-// crashing the process; the next tick catches up.
+// Failure mode: in-process, errors are logged and swallowed (missing an hour
+// beats crashing the process; the next tick catches up). Over HTTP they
+// propagate so Cloud Scheduler retries and alerts.
 // =============================================================================
 @Injectable()
-export class ProjectDeadlineCron {
+export class ProjectDeadlineCron implements CronJobSource {
   private readonly log = new Logger(ProjectDeadlineCron.name);
 
   constructor(
     private readonly projects: ProjectService,
-    readonly locks: CronLockService,
+    private readonly locks: CronLockService,
   ) {}
 
-  @Cron(PROJECT_DEADLINE_CRON, { name: "project-apply-deadline" })
-  @Locked("project-apply-deadline", CRON_LOCK_TTL.hourly)
+  private readonly job: CronJob = {
+    name: CRON_JOB_NAMES.PROJECT_APPLY_DEADLINE,
+    lockTtlMs: CRON_LOCK_TTL.hourly,
+    sweep: () => this.sweep(),
+  };
+
+  cronJobs(): readonly CronJob[] {
+    return [this.job];
+  }
+
+  @Cron(PROJECT_DEADLINE_CRON, { name: CRON_JOB_NAMES.PROJECT_APPLY_DEADLINE })
   async runHourlySweep(): Promise<void> {
-    try {
-      const closed = await this.projects.closeRolesPastDeadline(
-        new Date(),
-        DEADLINE_AUTOCLOSE_BATCH_LIMIT,
+    await this.locks.runInProcess(this.job);
+  }
+
+  private async sweep(): Promise<void> {
+    const closed = await this.projects.closeRolesPastDeadline(
+      new Date(),
+      DEADLINE_AUTOCLOSE_BATCH_LIMIT,
+    );
+    if (closed > 0) {
+      this.log.log(`Auto-closed ${closed} role(s) past their apply deadline`);
+    }
+    if (closed === DEADLINE_AUTOCLOSE_BATCH_LIMIT) {
+      // The batch filled, so there is more waiting. Say so rather than
+      // letting a silent cap read as "everything is caught up".
+      this.log.warn(
+        `Deadline sweep hit its batch limit (${DEADLINE_AUTOCLOSE_BATCH_LIMIT}) — ` +
+          "more roles remain past deadline and will close on the next tick",
       );
-      if (closed > 0) {
-        this.log.log(`Auto-closed ${closed} role(s) past their apply deadline`);
-      }
-      if (closed === DEADLINE_AUTOCLOSE_BATCH_LIMIT) {
-        // The batch filled, so there is more waiting. Say so rather than
-        // letting a silent cap read as "everything is caught up".
-        this.log.warn(
-          `Deadline sweep hit its batch limit (${DEADLINE_AUTOCLOSE_BATCH_LIMIT}) — ` +
-            "more roles remain past deadline and will close on the next tick",
-        );
-      }
-    } catch (err) {
-      this.log.error("Apply-deadline sweep failed", err as Error);
     }
   }
 }

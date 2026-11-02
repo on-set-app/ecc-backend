@@ -1,11 +1,12 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { Cron } from "@nestjs/schedule";
 
+import { CRON_JOB_NAMES, CRON_LOCK_TTL } from "../../infra/cron/cron.constants";
 import {
-  CRON_LOCK_TTL,
+  type CronJob,
+  type CronJobSource,
   CronLockService,
-  Locked,
-} from "../../infra/redis/cron-lock.service";
+} from "../../infra/cron/cron-lock.service";
 
 import { VerificationService } from "./verification.service";
 
@@ -31,28 +32,37 @@ export const VERIFICATION_RETENTION_CRON = "20 * * * *";
 // =============================================================================
 
 @Injectable()
-export class VerificationRetentionCron {
+export class VerificationRetentionCron implements CronJobSource {
   private readonly log = new Logger(VerificationRetentionCron.name);
 
   constructor(
     private readonly verifications: VerificationService,
-    readonly locks: CronLockService,
+    private readonly locks: CronLockService,
   ) {}
 
-  @Cron(VERIFICATION_RETENTION_CRON, { name: "verification-retention" })
-  @Locked("verification-retention", CRON_LOCK_TTL.hourly)
+  private readonly job: CronJob = {
+    name: CRON_JOB_NAMES.VERIFICATION_RETENTION,
+    lockTtlMs: CRON_LOCK_TTL.hourly,
+    sweep: () => this.sweep(),
+  };
+
+  cronJobs(): readonly CronJob[] {
+    return [this.job];
+  }
+
+  // A failed run is retried safely: the next run picks up exactly the same
+  // rows, since nothing is stamped until it succeeds.
+  @Cron(VERIFICATION_RETENTION_CRON, {
+    name: CRON_JOB_NAMES.VERIFICATION_RETENTION,
+  })
   async runSweep(): Promise<void> {
-    try {
-      const swept = await this.verifications.sweepDecidedDocuments();
-      if (swept > 0) {
-        this.log.log(
-          `Destroyed the stored document of ${swept} verification(s)`,
-        );
-      }
-    } catch (err) {
-      // Missing an hour beats crashing the process — the next run picks up
-      // exactly the same rows, since nothing is stamped until it succeeds.
-      this.log.error("Verification retention sweep failed", err as Error);
+    await this.locks.runInProcess(this.job);
+  }
+
+  private async sweep(): Promise<void> {
+    const swept = await this.verifications.sweepDecidedDocuments();
+    if (swept > 0) {
+      this.log.log(`Destroyed the stored document of ${swept} verification(s)`);
     }
   }
 }
