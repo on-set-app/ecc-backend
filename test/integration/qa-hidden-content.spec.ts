@@ -247,8 +247,10 @@ describe("integration — hidden content stays out of public reads", () => {
     const pub = await http()
       .get(`/v1/public/talents/${talent.talentId}`)
       .expect(200);
-    expect(pub.body.hiddenAt).toBeNull();
-    expect(pub.body.hiddenReason).toBeNull();
+    // N-6 allow-list: owner-only keys are absent, not null, off the owner.
+    expect(pub.body).not.toHaveProperty("hiddenAt");
+    expect(pub.body).not.toHaveProperty("hiddenReason");
+    expect(pub.body.missingItems).toEqual([]);
   });
 
   it("the producer sees their hidden project marked, without the admin id", async () => {
