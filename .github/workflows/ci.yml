@@ -4,6 +4,9 @@ on:
   push:
     branches: [main, "feat/**"]
   pull_request:
+  # Run by hand, and by deploy workflows that must pass CI first.
+  workflow_dispatch:
+  workflow_call:
 
 concurrency:
   group: ci-${{ github.ref }}
