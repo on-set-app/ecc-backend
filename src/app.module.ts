@@ -31,6 +31,7 @@ import { DiscoveryModule } from "./modules/discovery/discovery.module";
 import { HealthModule } from "./modules/health/health.module";
 import { MediaModule } from "./modules/media/media.module";
 import { MessagingModule } from "./modules/messaging/messaging.module";
+import { ModerationModule } from "./modules/moderation/moderation.module";
 import { NotificationModule } from "./modules/notification/notification.module";
 import { ProducerModule } from "./modules/producer/producer.module";
 import { PushModule } from "./modules/push/push.module";
@@ -96,6 +97,7 @@ import { VerificationModule } from "./modules/verification/verification.module";
     TapeModule,
     ReportModule,
     NotificationModule,
+    ModerationModule,
     UsersModule,
     HealthModule,
   ],

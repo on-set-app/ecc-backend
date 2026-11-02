@@ -145,6 +145,10 @@ export const ErrorCodes = {
   MEDIA_UPLOAD_MISSING: "MEDIA_UPLOAD_MISSING",
   MEDIA_ALREADY_REGISTERED: "MEDIA_ALREADY_REGISTERED",
   TAPE_TOO_LONG: "TAPE_TOO_LONG",
+  // QA 2026-11-02 (moderation): hide is reversible and written once per
+  // state — hiding a hidden subject or unhiding a visible one is a conflict.
+  CONTENT_ALREADY_HIDDEN: "CONTENT_ALREADY_HIDDEN",
+  CONTENT_NOT_HIDDEN: "CONTENT_NOT_HIDDEN",
 } as const;
 
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];
