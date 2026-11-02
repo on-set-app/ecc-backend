@@ -31,6 +31,7 @@ import {
   VerificationNotPendingError,
   VerificationPendingExistsError,
 } from "../../common/errors/domain-errors";
+import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { PrismaService } from "../../infra/prisma/prisma.service";
 import { R2Service } from "../../infra/media/r2.service";
 
@@ -131,9 +132,7 @@ export class VerificationService {
 
     const existing = await this.repo.findPendingForUser(userId);
     if (existing) {
-      throw new VerificationPendingExistsError(
-        "A verification request is already pending review",
-      );
+      throw this.pendingExists();
     }
 
     // Prefix ownership. The DTO guarantees a key is present for document
@@ -150,14 +149,22 @@ export class VerificationService {
       }
     }
 
-    const created = await this.repo.create({
-      user: { connect: { id: userId } },
-      kind: input.kind,
-      documentUrl: input.documentUrl ?? null,
-      documentKey: input.documentKey ?? null,
-      backKey: input.backKey ?? null,
-      note: input.note ?? null,
-    });
+    let created: Verification;
+    try {
+      created = await this.repo.create({
+        user: { connect: { id: userId } },
+        kind: input.kind,
+        documentUrl: input.documentUrl ?? null,
+        documentKey: input.documentKey ?? null,
+        backKey: input.backKey ?? null,
+        note: input.note ?? null,
+      });
+    } catch (err) {
+      // QA 2026-11-02: parallel submits all passed the check above. The
+      // partial unique index (userId) WHERE status = 'PENDING' admits one.
+      if (isUniqueViolation(err)) throw this.pendingExists();
+      throw err;
+    }
     return toVerificationView(created);
   }
 
@@ -387,6 +394,12 @@ export class VerificationService {
           : `${kind} may only be filed by a producer.`,
       );
     }
+  }
+
+  private pendingExists(): VerificationPendingExistsError {
+    return new VerificationPendingExistsError(
+      "A verification request is already pending review",
+    );
   }
 
   private async expectPending(id: string): Promise<Verification> {
