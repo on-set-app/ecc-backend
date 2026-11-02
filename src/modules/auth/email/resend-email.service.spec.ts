@@ -1,0 +1,94 @@
+import type { AppConfigService } from "../../../config/config.service";
+
+import { RESEND_API_BASE, ResendEmailService } from "./resend-email.service";
+
+function makeConfig(apiKey: string | null = "re_key") {
+  return {
+    email: {
+      provider: "resend",
+      resendApiKey: apiKey ?? undefined,
+      from: "ON-SET <no-reply@on-set.app>",
+    },
+  } as unknown as AppConfigService;
+}
+
+function mockFetch(status = 200, body = '{"id":"em_1"}') {
+  const fetchMock = jest
+    .fn()
+    .mockResolvedValue({ ok: status < 400, status, text: async () => body });
+  global.fetch = fetchMock as unknown as typeof fetch;
+  return fetchMock;
+}
+
+describe("ResendEmailService.sendLoginCode", () => {
+  it("POSTs one email to Resend with Bearer auth, from the configured sender", async () => {
+    const fetchMock = mockFetch();
+    const service = new ResendEmailService(makeConfig());
+
+    await service.sendLoginCode({
+      to: "james@demo.on-set.app",
+      code: "482913",
+      locale: "en",
+      expiresInMinutes: 5,
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(`${RESEND_API_BASE}/emails`);
+    expect(init.method).toBe("POST");
+    const headers = init.headers as Record<string, string>;
+    expect(headers.Authorization).toBe("Bearer re_key");
+    expect(headers["Content-Type"]).toBe("application/json");
+    const body = JSON.parse(init.body as string) as Record<string, unknown>;
+    expect(body.from).toBe("ON-SET <no-reply@on-set.app>");
+    expect(body.to).toEqual(["james@demo.on-set.app"]);
+    expect(body.subject).toContain("482913");
+    expect(body.text).toContain("482913");
+    expect(body.html).toContain("482913");
+  });
+
+  it("renders the template in the requested locale", async () => {
+    const fetchMock = mockFetch();
+    const service = new ResendEmailService(makeConfig());
+
+    await service.sendLoginCode({
+      to: "a@b.co",
+      code: "111111",
+      locale: "ar",
+      expiresInMinutes: 5,
+    });
+
+    const body = JSON.parse(
+      (fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string,
+    ) as { html: string };
+    expect(body.html).toContain('lang="ar"');
+  });
+
+  it("throws when Resend refuses, so the caller never claims a code was sent", async () => {
+    mockFetch(422, '{"message":"domain not verified"}');
+    const service = new ResendEmailService(makeConfig());
+
+    await expect(
+      service.sendLoginCode({
+        to: "a@b.co",
+        code: "111111",
+        locale: "en",
+        expiresInMinutes: 5,
+      }),
+    ).rejects.toThrow(/422/);
+  });
+
+  it("throws when no API key is configured", async () => {
+    mockFetch();
+    const service = new ResendEmailService(makeConfig(null));
+
+    await expect(
+      service.sendLoginCode({
+        to: "a@b.co",
+        code: "111111",
+        locale: "en",
+        expiresInMinutes: 5,
+      }),
+    ).rejects.toThrow(/RESEND_API_KEY/);
+  });
+});

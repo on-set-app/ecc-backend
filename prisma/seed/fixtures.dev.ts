@@ -9,8 +9,8 @@
  *      ratings, conversations, tapes, verifications, reports).
  *   2. E2E test accounts — named producers, talents, one admin, and
  *      pre-built sample projects in every ProjectStatus the UI renders.
- *      Phones documented in the constants below; OTP is `000000` in dev
- *      (set OTP_DEV_FIXED_CODE=000000 in .env).
+ *      Sign-in emails documented in E2E_EMAILS below; the code is `000000`
+ *      in dev (set OTP_DEV_FIXED_CODE=000000 in .env).
  */
 import type { PrismaClient } from "@prisma/client";
 
@@ -24,6 +24,16 @@ import { seedE2eGalleries, seedRichFixtures } from "./rich";
 // digits in the UI (e.g. "01000000001"); the +20 prefix is added by the
 // app's mobile number widget.
 // =============================================================================
+
+// Sign-in addresses for the named accounts (email + code since 2026-11-02;
+// the dev code is still 000000 via OTP_DEV_FIXED_CODE). Phones stay on the
+// rows as contact details.
+export const E2E_EMAILS = {
+  PRODUCER_VERIFIED: "studio@demo.on-set.app",
+  PRODUCER_UNVERIFIED: "newproducer@demo.on-set.app",
+  TALENT_PRIMARY: "sara@demo.on-set.app",
+  TALENT_SECONDARY: "mohamed@demo.on-set.app",
+} as const;
 
 export const E2E_ACCOUNTS = {
   PRODUCER_VERIFIED: "+201000000001",
@@ -44,6 +54,9 @@ export const E2E_ACCOUNTS = {
 export const E2E_ADMIN_EMAIL = "admin@onset.dev";
 export const E2E_ADMIN_SECOND_EMAIL = "ops@onset.dev";
 export const SEED_ADMIN_PASSWORD_ENV = "SEED_ADMIN_PASSWORD";
+
+// Seeded sign-in addresses count as proven (trust ladder slot 1).
+const SEED_EMAIL_VERIFIED_AT = new Date("2026-11-02T00:00:00Z");
 
 export async function seedDevFixtures(prisma: PrismaClient): Promise<void> {
   if (process.env.NODE_ENV === "production") {
@@ -79,9 +92,14 @@ export async function seedDevFixtures(prisma: PrismaClient): Promise<void> {
 async function seedVerifiedProducer(prisma: PrismaClient): Promise<void> {
   const user = await prisma.user.upsert({
     where: { phone: E2E_ACCOUNTS.PRODUCER_VERIFIED },
-    update: {},
+    update: {
+      email: E2E_EMAILS.PRODUCER_VERIFIED,
+      emailVerifiedAt: SEED_EMAIL_VERIFIED_AT,
+    },
     create: {
       phone: E2E_ACCOUNTS.PRODUCER_VERIFIED,
+      email: E2E_EMAILS.PRODUCER_VERIFIED,
+      emailVerifiedAt: SEED_EMAIL_VERIFIED_AT,
       role: "PRODUCER",
       locale: "ar",
       producerProfile: {
@@ -104,9 +122,14 @@ async function seedVerifiedProducer(prisma: PrismaClient): Promise<void> {
 async function seedUnverifiedProducer(prisma: PrismaClient): Promise<void> {
   await prisma.user.upsert({
     where: { phone: E2E_ACCOUNTS.PRODUCER_UNVERIFIED },
-    update: {},
+    update: {
+      email: E2E_EMAILS.PRODUCER_UNVERIFIED,
+      emailVerifiedAt: SEED_EMAIL_VERIFIED_AT,
+    },
     create: {
       phone: E2E_ACCOUNTS.PRODUCER_UNVERIFIED,
+      email: E2E_EMAILS.PRODUCER_UNVERIFIED,
+      emailVerifiedAt: SEED_EMAIL_VERIFIED_AT,
       role: "PRODUCER",
       locale: "ar",
       producerProfile: {
@@ -127,9 +150,14 @@ async function seedTalents(prisma: PrismaClient): Promise<void> {
   // matches for her on every search.
   await prisma.user.upsert({
     where: { phone: E2E_ACCOUNTS.TALENT_PRIMARY },
-    update: {},
+    update: {
+      email: E2E_EMAILS.TALENT_PRIMARY,
+      emailVerifiedAt: SEED_EMAIL_VERIFIED_AT,
+    },
     create: {
       phone: E2E_ACCOUNTS.TALENT_PRIMARY,
+      email: E2E_EMAILS.TALENT_PRIMARY,
+      emailVerifiedAt: SEED_EMAIL_VERIFIED_AT,
       role: "TALENT",
       locale: "ar",
       talentProfile: {
@@ -164,9 +192,14 @@ async function seedTalents(prisma: PrismaClient): Promise<void> {
   // Fits the "Mughtaez" + "Coffee ad male" + "TV adventure series" profiles.
   await prisma.user.upsert({
     where: { phone: E2E_ACCOUNTS.TALENT_SECONDARY },
-    update: {},
+    update: {
+      email: E2E_EMAILS.TALENT_SECONDARY,
+      emailVerifiedAt: SEED_EMAIL_VERIFIED_AT,
+    },
     create: {
       phone: E2E_ACCOUNTS.TALENT_SECONDARY,
+      email: E2E_EMAILS.TALENT_SECONDARY,
+      emailVerifiedAt: SEED_EMAIL_VERIFIED_AT,
       role: "TALENT",
       locale: "ar",
       talentProfile: {

@@ -15,7 +15,8 @@ export const EGYPT_PHONE_INVALID_MESSAGE = "Invalid Egyptian mobile number";
 const ARABIC_INDIC_ZERO = 0x0660;
 const PERSIAN_ZERO = 0x06f0;
 
-function toAsciiDigits(input: string): string {
+/** Arabic-Indic and Persian digits → ASCII; everything else untouched. */
+export function toAsciiDigits(input: string): string {
   return input.replace(/[٠-٩۰-۹]/g, (ch) => {
     const code = ch.charCodeAt(0);
     const base = code >= PERSIAN_ZERO ? PERSIAN_ZERO : ARABIC_INDIC_ZERO;

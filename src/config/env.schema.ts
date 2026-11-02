@@ -22,13 +22,6 @@ const optionalString = z.preprocess(
   z.string().optional(),
 );
 
-// Env flags are strings; only "true" and "1" switch one on.
-const ENV_FLAG_TRUE_VALUES: ReadonlySet<string> = new Set(["true", "1"]);
-const EnvFlag = z
-  .string()
-  .optional()
-  .transform((v) => v !== undefined && ENV_FLAG_TRUE_VALUES.has(v.trim()));
-
 const EnvObject = z.object({
   NODE_ENV: z
     .enum(["development", "test", "staging", "production"])
@@ -82,19 +75,14 @@ const EnvObject = z.object({
 
   OTP_HMAC_SECRET: Secret,
 
-  // Phone OTP sign-in. Off by default: login is email + OTP, and the SMS
-  // port stays in place behind this flag. Only when it is on does production
-  // refuse the stub provider.
-  PHONE_OTP_ENABLED: EnvFlag,
-  // Decision C (2026-09-15): Twilio. The stub logs the code and is refused
-  // in production below while phone OTP is enabled.
-  SMS_PROVIDER: z.enum(["twilio", "stub"]).default("stub"),
-  TWILIO_ACCOUNT_SID: z.string().optional(),
-  TWILIO_AUTH_TOKEN: z.string().optional(),
-  // Either a Messaging Service SID or a plain sender (alphanumeric ID or
-  // E.164 number); the Messaging Service wins when both are set.
-  TWILIO_MESSAGING_SERVICE_SID: z.string().optional(),
-  SMS_FROM: z.string().optional(),
+  // 2026-11-02: login codes go by email through Resend (EU region domain).
+  // Without a key the backend logs the code instead of sending it — fine for
+  // development and tests, refused in production below.
+  RESEND_API_KEY: z.preprocess(
+    (v) => (v === "" ? undefined : v),
+    z.string().min(1).optional(),
+  ),
+  EMAIL_FROM: z.string().min(3).default("ON-SET <no-reply@on-set.app>"),
 
   R2_ACCOUNT_ID: z.string().min(1),
   R2_ACCESS_KEY_ID: z.string().min(1),
@@ -118,6 +106,11 @@ const EnvObject = z.object({
 
   OTP_TTL_SECONDS: z.coerce.number().int().positive().default(300),
   OTP_MAX_PER_HOUR: z.coerce.number().int().positive().default(5),
+  // Per source IP, across addresses. Generous: Egyptian mobile carriers put
+  // many people behind one address.
+  OTP_MAX_PER_IP_PER_HOUR: z.coerce.number().int().positive().default(30),
+  // A new code for the same address cannot be sent sooner than this.
+  OTP_RESEND_COOLDOWN_SECONDS: z.coerce.number().int().min(0).default(30),
   OTP_DEV_FIXED_CODE: z.preprocess(
     (v) => (v === "" ? undefined : v),
     z
@@ -145,35 +138,12 @@ const EnvObject = z.object({
 });
 
 export const EnvSchema = EnvObject.superRefine((env, ctx) => {
-  if (env.SMS_PROVIDER === "twilio") {
-    for (const key of ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN"] as const) {
-      if (!env[key]) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: [key],
-          message: "required when SMS_PROVIDER=twilio",
-        });
-      }
-    }
-    if (!env.TWILIO_MESSAGING_SERVICE_SID && !env.SMS_FROM) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["SMS_FROM"],
-        message:
-          "set SMS_FROM or TWILIO_MESSAGING_SERVICE_SID when SMS_PROVIDER=twilio",
-      });
-    }
-  }
-  if (
-    env.NODE_ENV === "production" &&
-    env.PHONE_OTP_ENABLED &&
-    env.SMS_PROVIDER === "stub"
-  ) {
+  if (env.NODE_ENV === "production" && !env.RESEND_API_KEY) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
-      path: ["SMS_PROVIDER"],
+      path: ["RESEND_API_KEY"],
       message:
-        "the stub SMS provider cannot run in production with PHONE_OTP_ENABLED — nobody could sign in by phone",
+        "required in production — without it login codes are only logged and nobody could sign in",
     });
   }
   // Without these, the cron endpoint refuses every call and no sweep runs.
@@ -242,16 +212,11 @@ export interface AppConfig {
     readonly adminAccessTtl: string;
     readonly adminRefreshTtl: string;
   };
-  readonly sms: {
-    /** Phone OTP sign-in; off (undefined) by default: login is email + OTP. */
-    readonly phoneOtpEnabled?: boolean;
-    readonly provider: Env["SMS_PROVIDER"];
-    readonly from: string | undefined;
-    readonly twilio: {
-      readonly accountSid: string | undefined;
-      readonly authToken: string | undefined;
-      readonly messagingServiceSid: string | undefined;
-    };
+  readonly email: {
+    readonly provider: "resend" | "log";
+    readonly resendApiKey: string | undefined;
+    /** RFC 5322 sender, e.g. `ON-SET <no-reply@on-set.app>`. */
+    readonly from: string;
   };
   readonly media: {
     readonly accountId: string;
@@ -265,6 +230,8 @@ export interface AppConfig {
   readonly otp: {
     readonly ttlSeconds: number;
     readonly maxPerHour: number;
+    readonly maxPerIpPerHour: number;
+    readonly resendCooldownSeconds: number;
     readonly hmacSecret: string;
     readonly devFixedCode: string | undefined;
   };
@@ -305,15 +272,10 @@ export function buildAppConfig(env: Env): AppConfig {
       adminAccessTtl: env.JWT_ADMIN_ACCESS_TTL,
       adminRefreshTtl: env.JWT_ADMIN_REFRESH_TTL,
     },
-    sms: {
-      phoneOtpEnabled: env.PHONE_OTP_ENABLED,
-      provider: env.SMS_PROVIDER,
-      from: env.SMS_FROM,
-      twilio: {
-        accountSid: env.TWILIO_ACCOUNT_SID,
-        authToken: env.TWILIO_AUTH_TOKEN,
-        messagingServiceSid: env.TWILIO_MESSAGING_SERVICE_SID,
-      },
+    email: {
+      provider: env.RESEND_API_KEY ? "resend" : "log",
+      resendApiKey: env.RESEND_API_KEY,
+      from: env.EMAIL_FROM,
     },
     media: {
       accountId: env.R2_ACCOUNT_ID,
@@ -326,6 +288,8 @@ export function buildAppConfig(env: Env): AppConfig {
     otp: {
       ttlSeconds: env.OTP_TTL_SECONDS,
       maxPerHour: env.OTP_MAX_PER_HOUR,
+      maxPerIpPerHour: env.OTP_MAX_PER_IP_PER_HOUR,
+      resendCooldownSeconds: env.OTP_RESEND_COOLDOWN_SECONDS,
       hmacSecret: env.OTP_HMAC_SECRET,
       devFixedCode:
         env.NODE_ENV === "production" ? undefined : env.OTP_DEV_FIXED_CODE,

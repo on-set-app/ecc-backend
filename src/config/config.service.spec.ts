@@ -8,7 +8,6 @@ const validEnv = (): NodeJS.ProcessEnv => ({
   JWT_ACCESS_SECRET: "a".repeat(32),
   JWT_REFRESH_SECRET: "b".repeat(32),
   OTP_HMAC_SECRET: "o".repeat(32),
-  SMS_PROVIDER: "stub",
   R2_ACCOUNT_ID: "acct",
   R2_ACCESS_KEY_ID: "key",
   R2_SECRET_ACCESS_KEY: "secret",
@@ -23,6 +22,7 @@ const productionEnv = (): NodeJS.ProcessEnv => ({
   CRON_OIDC_AUDIENCE: "https://api-xyz.a.run.app",
   CRON_INVOKER_EMAIL: "scheduler@proj.iam.gserviceaccount.com",
   PROXY_SHARED_SECRET: "p".repeat(32),
+  RESEND_API_KEY: "re_test_key",
 });
 
 describe("AppConfigService", () => {
@@ -60,31 +60,9 @@ describe("AppConfigService", () => {
     });
 
     it("reports NODE_ENV helpers", () => {
-      const svc = AppConfigService.fromProcessEnv({
-        ...productionEnv(),
-        SMS_PROVIDER: "twilio",
-        TWILIO_ACCOUNT_SID: "ACtest",
-        TWILIO_AUTH_TOKEN: "token",
-        SMS_FROM: "ONSET",
-      });
+      const svc = AppConfigService.fromProcessEnv(productionEnv());
       expect(svc.isProduction()).toBe(true);
       expect(svc.isTest()).toBe(false);
-      expect(svc.sms.twilio.accountSid).toBe("ACtest");
-    });
-
-    it("refuses the stub SMS provider in production when phone OTP is on", () => {
-      expect(() =>
-        AppConfigService.fromProcessEnv({
-          ...productionEnv(),
-          PHONE_OTP_ENABLED: "true",
-        }),
-      ).toThrow(/SMS_PROVIDER/);
-    });
-
-    it("boots in production without SMS or Twilio while phone OTP is off (the default)", () => {
-      const svc = AppConfigService.fromProcessEnv(productionEnv());
-      expect(svc.sms.phoneOtpEnabled).toBe(false);
-      expect(svc.sms.provider).toBe("stub");
     });
 
     it("treats REDIS_URL as optional", () => {
@@ -135,21 +113,37 @@ describe("AppConfigService", () => {
       ).toThrow(/PROXY_SHARED_SECRET/);
     });
 
-    it("requires Twilio credentials and a sender when SMS_PROVIDER=twilio", () => {
-      expect(() =>
-        AppConfigService.fromProcessEnv({
-          ...validEnv(),
-          SMS_PROVIDER: "twilio",
-        }),
-      ).toThrow(/TWILIO_ACCOUNT_SID/);
-      expect(() =>
-        AppConfigService.fromProcessEnv({
-          ...validEnv(),
-          SMS_PROVIDER: "twilio",
-          TWILIO_ACCOUNT_SID: "AC",
-          TWILIO_AUTH_TOKEN: "t",
-        }),
-      ).toThrow(/SMS_FROM/);
+    it("sends login codes through Resend when RESEND_API_KEY is set", () => {
+      const svc = AppConfigService.fromProcessEnv({
+        ...validEnv(),
+        RESEND_API_KEY: "re_test_key",
+        EMAIL_FROM: "ON-SET <no-reply@on-set.app>",
+      });
+      expect(svc.email).toEqual({
+        provider: "resend",
+        resendApiKey: "re_test_key",
+        from: "ON-SET <no-reply@on-set.app>",
+      });
+    });
+
+    it("logs login codes instead of sending them when no key is set (dev, tests)", () => {
+      const svc = AppConfigService.fromProcessEnv(validEnv());
+      expect(svc.email.provider).toBe("log");
+      expect(svc.email.from).toBe("ON-SET <no-reply@on-set.app>");
+    });
+
+    it("refuses the log email adapter in production (nobody could sign in)", () => {
+      const env = productionEnv();
+      delete env.RESEND_API_KEY;
+      expect(() => AppConfigService.fromProcessEnv(env)).toThrow(
+        /RESEND_API_KEY/,
+      );
+    });
+
+    it("applies the login-code abuse defaults", () => {
+      const svc = AppConfigService.fromProcessEnv(validEnv());
+      expect(svc.otp.resendCooldownSeconds).toBe(30);
+      expect(svc.otp.maxPerIpPerHour).toBe(30);
     });
 
     it("throws a descriptive error when a required secret is missing", () => {
@@ -194,15 +188,6 @@ describe("AppConfigService", () => {
           DATABASE_URL: "not-a-url",
         }),
       ).toThrow(/DATABASE_URL/);
-    });
-
-    it("throws when SMS_PROVIDER is unsupported", () => {
-      expect(() =>
-        AppConfigService.fromProcessEnv({
-          ...validEnv(),
-          SMS_PROVIDER: "pony-express",
-        }),
-      ).toThrow(/SMS_PROVIDER/);
     });
 
     it("parses empty CORS_ALLOWED_ORIGINS to an empty list", () => {

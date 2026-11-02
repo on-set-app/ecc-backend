@@ -26,6 +26,7 @@ import { cloudLoggingLevel } from "./cloud-logging";
               "req.body.code",
               "req.body.otp",
               "req.body.phone",
+              "req.body.email",
               "req.body.accessToken",
               "req.body.refreshToken",
               'res.headers["set-cookie"]',

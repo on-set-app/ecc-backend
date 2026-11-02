@@ -52,7 +52,7 @@ describe("integration — Sprint 3: submit / approve / reject / search-gate flow
   });
 
   beforeEach(async () => {
-    ctx.sms.clear();
+    ctx.email.clear();
     await redis.getClient().flushdb();
     // Hard-clean every Sprint 3 row on the user phones so reruns are stable.
     await prisma.role.deleteMany();

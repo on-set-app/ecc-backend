@@ -12,7 +12,6 @@ import {
 } from "./env.schema";
 
 type MediaConfig = AppConfig["media"] & { readonly endpoint: string };
-type SmsConfig = AppConfig["sms"] & { readonly phoneOtpEnabled: boolean };
 
 @Injectable()
 export class AppConfigService {
@@ -78,9 +77,8 @@ export class AppConfigService {
     return this.config.auth;
   }
 
-  get sms(): SmsConfig {
-    const sms = this.config.sms;
-    return { ...sms, phoneOtpEnabled: sms.phoneOtpEnabled ?? false };
+  get email(): AppConfig["email"] {
+    return this.config.email;
   }
 
   get media(): MediaConfig {

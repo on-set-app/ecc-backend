@@ -4,22 +4,20 @@ import { JwtModule } from "@nestjs/jwt";
 import { AppConfigModule } from "../../config/config.module";
 import { AppConfigService } from "../../config/config.service";
 import { PrismaModule } from "../../infra/prisma/prisma.module";
-import { RedisModule } from "../../infra/redis/redis.module";
 import { UsersModule } from "../users/users.module";
 
 import { AuthController } from "./auth.controller";
 import { AuthService } from "./auth.service";
 import { OtpService } from "./otp/otp.service";
-import { SMS_PORT } from "./ports/sms.port";
-import { StubSmsService } from "./sms/stub-sms.service";
-import { TwilioSmsService } from "./sms/twilio-sms.service";
+import { LogEmailService } from "./email/log-email.service";
+import { ResendEmailService } from "./email/resend-email.service";
+import { EMAIL_PORT } from "./ports/email.port";
 import { TokenService } from "./tokens/token.service";
 
 @Module({
   imports: [
     AppConfigModule,
     PrismaModule,
-    RedisModule,
     JwtModule.register({}),
     UsersModule,
   ],
@@ -28,18 +26,18 @@ import { TokenService } from "./tokens/token.service";
     AuthService,
     OtpService,
     TokenService,
-    StubSmsService,
-    TwilioSmsService,
+    LogEmailService,
+    ResendEmailService,
     {
-      provide: SMS_PORT,
-      // Decision C: Twilio in staging/production, the logging stub in dev.
-      // env.schema refuses the stub when NODE_ENV=production.
-      inject: [AppConfigService, StubSmsService, TwilioSmsService],
+      provide: EMAIL_PORT,
+      // Resend when RESEND_API_KEY is set, the logging adapter otherwise.
+      // env.schema refuses a missing key when NODE_ENV=production.
+      inject: [AppConfigService, LogEmailService, ResendEmailService],
       useFactory: (
         config: AppConfigService,
-        stub: StubSmsService,
-        twilio: TwilioSmsService,
-      ) => (config.sms.provider === "twilio" ? twilio : stub),
+        log: LogEmailService,
+        resend: ResendEmailService,
+      ) => (config.email.provider === "resend" ? resend : log),
     },
   ],
   exports: [AuthService, TokenService],

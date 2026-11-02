@@ -1,0 +1,345 @@
+import {
+  OtpExpiredError,
+  OtpInvalidError,
+  OtpResendCooldownError,
+  OtpTooManyAttemptsError,
+} from "../../src/common/errors/domain-errors";
+import { AppConfigService } from "../../src/config/config.service";
+import type { AppConfig } from "../../src/config/env.schema";
+import { PrismaService } from "../../src/infra/prisma/prisma.service";
+import { OtpService } from "../../src/modules/auth/otp/otp.service";
+import { createTestApp, CapturingEmail, type TestApp } from "../helpers/test-app";
+
+// =============================================================================
+// Login codes on Postgres (2026-11-02).
+// -----------------------------------------------------------------------------
+// Ported from the Redis/Lua suite. The guarantees under test — an atomic
+// attempt cap, a single-use code, expiry, and request limits per email and
+// per IP — only hold if the database enforces them, so these run against a
+// real Postgres with parallel requests (Promise.all), never a fake.
+// =============================================================================
+
+const MAX_ATTEMPTS = 5;
+
+describe("integration — OtpService on Postgres", () => {
+  let ctx: TestApp;
+  let prisma: PrismaService;
+  let seq = 0;
+  let email: string;
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+    prisma = ctx.app.get(PrismaService);
+  });
+
+  afterAll(async () => {
+    await prisma.emailOtp.deleteMany({
+      where: { email: { startsWith: "otp-spec-" } },
+    });
+    await prisma.authRateLimit.deleteMany({
+      where: { key: { contains: "otp-spec-" } },
+    });
+    await ctx.close();
+  });
+
+  beforeEach(() => {
+    seq += 1;
+    email = `otp-spec-${process.pid}-${seq}@example.test`;
+  });
+
+  function makeService(
+    overrides: Partial<AppConfig["otp"]> = {},
+  ): { service: OtpService; mail: CapturingEmail } {
+    const base = ctx.app.get(AppConfigService);
+    // OtpService reads only `otp`; the rest of the config is irrelevant here.
+    const config = {
+      otp: {
+        ...base.otp,
+        devFixedCode: undefined,
+        maxPerHour: 50,
+        maxPerIpPerHour: 1000,
+        resendCooldownSeconds: 0,
+        ...overrides,
+      },
+    } as unknown as AppConfigService;
+    const mail = new CapturingEmail();
+    return { service: new OtpService(prisma, config, mail), mail };
+  }
+
+  async function requestCode(service: OtpService, mail: CapturingEmail) {
+    await service.request(email, { locale: "ar", ip: "10.0.0.1" });
+    const correct = mail.lastCodeFor(email);
+    const wrong = correct === "000000" ? "000001" : "000000";
+    return { correct, wrong };
+  }
+
+  it("stores only a hash, sends the code by email in the given locale, and sets the TTL", async () => {
+    const { service, mail } = makeService();
+
+    await service.request(email, { locale: "en", ip: "10.0.0.1" });
+
+    const sent = mail.lastFor(email);
+    expect(sent.code).toMatch(/^\d{6}$/);
+    expect(sent.locale).toBe("en");
+    expect(sent.expiresInMinutes).toBe(5);
+    const row = await prisma.emailOtp.findUniqueOrThrow({ where: { email } });
+    expect(row.codeHash).not.toContain(sent.code);
+    expect(row.attempts).toBe(0);
+    const ttlMs = row.expiresAt.getTime() - Date.now();
+    expect(ttlMs).toBeGreaterThan(290_000);
+    expect(ttlMs).toBeLessThanOrEqual(300_000);
+  });
+
+  it("verifies the correct code once and deletes it", async () => {
+    const { service, mail } = makeService();
+    const { correct } = await requestCode(service, mail);
+
+    await service.verify(email, correct);
+
+    expect(await prisma.emailOtp.findUnique({ where: { email } })).toBeNull();
+    await expect(service.verify(email, correct)).rejects.toBeInstanceOf(
+      OtpExpiredError,
+    );
+  });
+
+  it("throws OtpExpiredError when no code was requested", async () => {
+    const { service } = makeService();
+    await expect(service.verify(email, "123456")).rejects.toBeInstanceOf(
+      OtpExpiredError,
+    );
+  });
+
+  it("refuses an expired code even when it is correct", async () => {
+    const { service, mail } = makeService();
+    const { correct } = await requestCode(service, mail);
+    await prisma.emailOtp.update({
+      where: { email },
+      data: { expiresAt: new Date(Date.now() - 1_000) },
+    });
+
+    await expect(service.verify(email, correct)).rejects.toBeInstanceOf(
+      OtpExpiredError,
+    );
+  });
+
+  it("counts a wrong code and keeps the expiry", async () => {
+    const { service, mail } = makeService();
+    const { wrong } = await requestCode(service, mail);
+    const before = await prisma.emailOtp.findUniqueOrThrow({ where: { email } });
+
+    await expect(service.verify(email, wrong)).rejects.toBeInstanceOf(
+      OtpInvalidError,
+    );
+
+    const after = await prisma.emailOtp.findUniqueOrThrow({ where: { email } });
+    expect(after.attempts).toBe(1);
+    expect(after.expiresAt).toEqual(before.expiresAt);
+  });
+
+  it("locks the code after MAX_ATTEMPTS wrong guesses, even for the right one", async () => {
+    const { service, mail } = makeService();
+    const { correct, wrong } = await requestCode(service, mail);
+
+    for (let i = 0; i < MAX_ATTEMPTS; i++) {
+      await expect(service.verify(email, wrong)).rejects.toBeInstanceOf(
+        OtpInvalidError,
+      );
+    }
+    await expect(service.verify(email, correct)).rejects.toBeInstanceOf(
+      OtpTooManyAttemptsError,
+    );
+  });
+
+  it("evaluates at most MAX_ATTEMPTS of 30 parallel wrong guesses", async () => {
+    const { service, mail } = makeService();
+    const { correct, wrong } = await requestCode(service, mail);
+
+    const results = await Promise.allSettled(
+      Array.from({ length: 30 }, () => service.verify(email, wrong)),
+    );
+
+    const invalid = results.filter(
+      (r) => r.status === "rejected" && r.reason instanceof OtpInvalidError,
+    );
+    expect(invalid).toHaveLength(MAX_ATTEMPTS);
+    await expect(service.verify(email, correct)).rejects.toBeInstanceOf(
+      OtpExpiredError,
+    );
+  });
+
+  it("never lets a correct code through once 30 parallel guesses used the budget", async () => {
+    const { service, mail } = makeService();
+    const { correct, wrong } = await requestCode(service, mail);
+
+    // The right code hidden among wrong ones: it may win only if it is one
+    // of the first MAX_ATTEMPTS evaluated, and then exactly once.
+    const guesses = Array.from({ length: 30 }, (_, i) =>
+      i === 29 ? correct : wrong,
+    );
+    const results = await Promise.allSettled(
+      guesses.map((g) => service.verify(email, g)),
+    );
+
+    const evaluated = results.filter(
+      (r) =>
+        r.status === "fulfilled" ||
+        (r.status === "rejected" && r.reason instanceof OtpInvalidError),
+    );
+    expect(evaluated.length).toBeLessThanOrEqual(MAX_ATTEMPTS);
+    expect(
+      results.filter((r) => r.status === "fulfilled").length,
+    ).toBeLessThanOrEqual(1);
+  });
+
+  it("accepts a correct code exactly once under 10 parallel verifies", async () => {
+    const { service, mail } = makeService();
+    const { correct } = await requestCode(service, mail);
+
+    const results = await Promise.allSettled(
+      Array.from({ length: 10 }, () => service.verify(email, correct)),
+    );
+
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(
+      results.every(
+        (r) =>
+          r.status === "fulfilled" ||
+          r.reason instanceof OtpExpiredError ||
+          r.reason instanceof OtpTooManyAttemptsError,
+      ),
+    ).toBe(true);
+  });
+
+  it("a checked-but-unconsumed code can be consumed exactly once", async () => {
+    const { service, mail } = makeService();
+    const { correct } = await requestCode(service, mail);
+
+    const hash = await service.check(email, correct);
+    const results = await Promise.allSettled(
+      Array.from({ length: 10 }, () => service.consume(email, hash)),
+    );
+
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+  });
+
+  it("enforces the hourly limit per email", async () => {
+    const { service } = makeService({ maxPerHour: 2 });
+
+    await service.request(email, { locale: "ar", ip: "10.0.0.2" });
+    await service.request(email, { locale: "ar", ip: "10.0.0.3" });
+    await expect(
+      service.request(email, { locale: "ar", ip: "10.0.0.4" }),
+    ).rejects.toBeInstanceOf(OtpTooManyAttemptsError);
+  });
+
+  it("enforces the per-email limit atomically under 20 parallel requests", async () => {
+    const { service, mail } = makeService({ maxPerHour: 3 });
+
+    const results = await Promise.allSettled(
+      Array.from({ length: 20 }, (_, i) =>
+        service.request(email, { locale: "ar", ip: `10.1.0.${i}` }),
+      ),
+    );
+
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(3);
+    expect(mail.countFor(email)).toBe(3);
+  });
+
+  it("enforces the hourly limit per IP across addresses, atomically", async () => {
+    const { service } = makeService({ maxPerIpPerHour: 4 });
+    const ip = `10.2.${process.pid % 250}.${seq % 250}`;
+
+    const results = await Promise.allSettled(
+      Array.from({ length: 12 }, (_, i) =>
+        service.request(`otp-spec-ip-${seq}-${i}@example.test`, {
+          locale: "ar",
+          ip,
+        }),
+      ),
+    );
+
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(4);
+    expect(
+      results
+        .filter((r) => r.status === "rejected")
+        .every(
+          (r) =>
+            (r as PromiseRejectedResult).reason instanceof
+            OtpTooManyAttemptsError,
+        ),
+    ).toBe(true);
+  });
+
+  it("refuses a resend inside the cooldown and says when to retry", async () => {
+    const { service, mail } = makeService({ resendCooldownSeconds: 30 });
+
+    await service.request(email, { locale: "ar", ip: "10.0.0.5" });
+    const err = await service
+      .request(email, { locale: "ar", ip: "10.0.0.5" })
+      .catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(OtpResendCooldownError);
+    expect(
+      (err as OtpResendCooldownError).params.retryAfterSeconds,
+    ).toBeGreaterThan(0);
+    expect(mail.countFor(email)).toBe(1);
+  });
+
+  it("sends exactly one code under parallel resends inside the cooldown", async () => {
+    const { service, mail } = makeService({ resendCooldownSeconds: 30 });
+
+    await Promise.allSettled(
+      Array.from({ length: 10 }, () =>
+        service.request(email, { locale: "ar", ip: "10.0.0.6" }),
+      ),
+    );
+
+    expect(mail.countFor(email)).toBe(1);
+  });
+
+  it("a resend after the cooldown replaces the code and resets attempts", async () => {
+    const { service, mail } = makeService({ resendCooldownSeconds: 30 });
+    const { correct: first, wrong } = await requestCode(service, mail);
+    await expect(service.verify(email, wrong)).rejects.toBeInstanceOf(
+      OtpInvalidError,
+    );
+    await prisma.emailOtp.update({
+      where: { email },
+      data: { lastSentAt: new Date(Date.now() - 31_000) },
+    });
+
+    await service.request(email, { locale: "ar", ip: "10.0.0.7" });
+    const second = mail.lastCodeFor(email);
+
+    const row = await prisma.emailOtp.findUniqueOrThrow({ where: { email } });
+    expect(row.attempts).toBe(0);
+    if (second !== first) {
+      await expect(service.verify(email, first)).rejects.toBeInstanceOf(
+        OtpInvalidError,
+      );
+    }
+    await service.verify(email, second);
+  });
+
+  it("lets the user ask again at once when the email could not be sent", async () => {
+    const { service, mail } = makeService({ resendCooldownSeconds: 30 });
+    mail.failNext();
+
+    await expect(
+      service.request(email, { locale: "ar", ip: "10.0.0.8" }),
+    ).rejects.toThrow();
+    expect(await prisma.emailOtp.findUnique({ where: { email } })).toBeNull();
+
+    await service.request(email, { locale: "ar", ip: "10.0.0.8" });
+    expect(mail.countFor(email)).toBe(1);
+  });
+
+  it("stores the dev fixed code and sends nothing when OTP_DEV_FIXED_CODE is set", async () => {
+    const { service, mail } = makeService({ devFixedCode: "000000" });
+
+    await service.request(email, { locale: "ar", ip: "10.0.0.9" });
+
+    expect(mail.countFor(email)).toBe(0);
+    await service.verify(email, "000000");
+  });
+});

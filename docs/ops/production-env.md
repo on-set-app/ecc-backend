@@ -7,7 +7,7 @@ the blueprint (`render.yaml`).
 
 | Variable | Required | Notes |
 |---|---|---|
-| `NODE_ENV` | yes | `production` (the SMS stub is refused here). |
+| `NODE_ENV` | yes | `production` (refused without `RESEND_API_KEY`: login codes would only be logged). |
 | `PORT` | yes | `3000`; Render sets it from the blueprint. |
 | `DATABASE_URL` | yes | Render Postgres internal URL. |
 | `REDIS_URL` | yes | Render Key Value internal URL (`noeviction`). |
@@ -15,13 +15,13 @@ the blueprint (`render.yaml`).
 | `JWT_ACCESS_TTL` / `JWT_REFRESH_TTL` | no | Defaults `15m` / `30d`. |
 | `JWT_ADMIN_ACCESS_TTL` / `JWT_ADMIN_REFRESH_TTL` | no | Defaults `10m` / `12h`. |
 | `SUPPORT_CONTACT_EMAIL` | no | Shown to suspended users. |
-| `SMS_PROVIDER` | yes | `twilio`. |
-| `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | yes | From the Twilio console. |
-| `TWILIO_MESSAGING_SERVICE_SID` or `SMS_FROM` | one of | Messaging Service wins. Egypt: register an alphanumeric sender ID (`ONSET`) with Twilio before launch; lead time is weeks. |
+| `RESEND_API_KEY` | yes | Resend API key with send access. Login codes go by email (2026-11-02). Create the sending domain `on-set.app` in the **EU (eu-west-1)** region and verify its SPF/DKIM DNS records before launch. |
+| `EMAIL_FROM` | no | Default `ON-SET <no-reply@on-set.app>`; must be on the verified domain. |
 | `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_PUBLIC_BASE_URL` | yes | Cloudflare R2. Never `dev-placeholder` outside development. Enable object versioning on the bucket (see backup runbook). |
 | `SENTRY_DSN` | recommended | Errors and traces. |
 | `LOG_LEVEL` | no | `info`. |
-| `OTP_TTL_SECONDS`, `OTP_MAX_PER_HOUR` | no | Defaults 300 / 5. |
+| `OTP_TTL_SECONDS`, `OTP_MAX_PER_HOUR` | no | Defaults 300 / 5 (per email). |
+| `OTP_MAX_PER_IP_PER_HOUR`, `OTP_RESEND_COOLDOWN_SECONDS` | no | Defaults 30 / 30. Codes and limits live in Postgres (`EmailOtp`, `AuthRateLimit`), not Redis. |
 | `OTP_DEV_FIXED_CODE` | **must be empty** | A fixed code in production is an open door. |
 | `CORS_ALLOWED_ORIGINS` | yes | The admin panel origin(s) on Vercel. |
 | `SEED_ADMIN_PASSWORD` | **must be empty** | Admins are created with `pnpm admin:create`, twice (decision A-04). |

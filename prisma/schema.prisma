@@ -336,10 +336,22 @@ enum ConsentDoc {
 
 model User {
   id              String    @id @default(cuid())
+  // Contact number. Since the email-login switch (2026-11-02) it is typed in
+  // onboarding and NOT verified by SMS, so phoneVerifiedAt stays NULL for
+  // those rows; it is never shown to the other side before a booking is
+  // ACCEPTED. Kept unique: admin tooling and the seeds key on it.
   phone           String?   @unique
+  phoneVerifiedAt DateTime?
+  // Sign-in identity for talents and producers (email + one-time code) and
+  // for admins (email + password). Always stored trimmed and lower-cased;
+  // a hand-written unique index on lower("email") (migration
+  // 20261102130000_email_auth) makes the uniqueness case-insensitive even
+  // for a row written around the DTO edge.
   email           String?   @unique
+  // Set the first time the owner proves the address with a login code.
+  emailVerifiedAt DateTime?
   // Admin back-office sign-in (scrypt, self-describing format). NULL for
-  // every talent/producer — they authenticate by phone + OTP only.
+  // every talent/producer — they authenticate by email + OTP only.
   passwordHash    String?
   // Admin suspension (back-office M7). A suspended account can sign in and
   // read; every write is refused with ACCOUNT_SUSPENDED. Reason is shown to
@@ -442,6 +454,35 @@ model RevokedTokenFamily {
   createdAt DateTime @default(now())
 
   @@index([expiresAt])
+}
+
+// --- Email login codes (2026-11-02) ----------------------------------------
+// One live code per address. Replaces the Redis `otp:<phone>` keys: every
+// guarantee the old Lua script gave (atomic attempt cap, single-use code,
+// expiry) is enforced by conditional UPDATE/DELETE … RETURNING in
+// OtpService, which Postgres serialises on the row lock.
+model EmailOtp {
+  email      String   @id
+  // HMAC-SHA256 of the code with OTP_HMAC_SECRET; the code itself is never stored.
+  codeHash   String
+  attempts   Int      @default(0)
+  expiresAt  DateTime
+  // Resend cooldown anchor.
+  lastSentAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+
+  @@index([expiresAt])
+}
+
+// Fixed-window counters for the login-code request limits (per email, per
+// IP). key = "<scope>:<subject>". Incremented with one INSERT … ON CONFLICT
+// statement so parallel requests cannot all read the same count.
+model AuthRateLimit {
+  key         String   @id
+  count       Int
+  windowStart DateTime
+
+  @@index([windowStart])
 }
 
 // --- Talent --------------------------------------------------------------

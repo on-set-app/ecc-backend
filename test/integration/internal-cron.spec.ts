@@ -4,9 +4,9 @@ import request from "supertest";
 
 import { AppModule } from "../../src/app.module";
 import { CronLockService } from "../../src/infra/cron/cron-lock.service";
-import { SMS_PORT } from "../../src/modules/auth/ports/sms.port";
+import { EMAIL_PORT } from "../../src/modules/auth/ports/email.port";
 import { CRON_ID_TOKEN_VERIFIER } from "../../src/modules/cron/cron.tokens";
-import { CapturingSms } from "../helpers/test-app";
+import { CapturingEmail } from "../helpers/test-app";
 
 // POST /v1/internal/cron/:name, end to end: guard, dispatcher, the real
 // Postgres advisory lock and a real sweep. Google's token check is replaced
@@ -52,8 +52,8 @@ describe("internal cron endpoint", () => {
     process.env.CRON_OIDC_AUDIENCE = AUDIENCE;
     process.env.CRON_INVOKER_EMAIL = INVOKER;
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
-      .overrideProvider(SMS_PORT)
-      .useValue(new CapturingSms())
+      .overrideProvider(EMAIL_PORT)
+      .useValue(new CapturingEmail())
       .overrideProvider(CRON_ID_TOKEN_VERIFIER)
       .useValue(fakeVerifier)
       .compile();

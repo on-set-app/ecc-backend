@@ -2,49 +2,68 @@ import { VersioningType, type INestApplication } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 
 import { AppModule } from "../../src/app.module";
-import { SMS_PORT, type SmsPort } from "../../src/modules/auth/ports/sms.port";
+import {
+  EMAIL_PORT,
+  type EmailPort,
+  type LoginCodeEmail,
+} from "../../src/modules/auth/ports/email.port";
 
-function normalizePhone(phone: string): string {
-  const digits = phone.replace(/\D/g, "");
-  if (digits.startsWith("20")) return `+${digits}`;
-  if (digits.startsWith("0")) return `+20${digits.slice(1)}`;
-  return `+20${digits}`;
-}
+/** Records every login-code email instead of sending it. */
+export class CapturingEmail implements EmailPort {
+  private readonly sent: LoginCodeEmail[] = [];
+  private failures = 0;
 
-export class CapturingSms implements SmsPort {
-  private readonly codes = new Map<string, string>();
-
-  async sendOtp(phone: string, code: string): Promise<void> {
-    this.codes.set(normalizePhone(phone), code);
+  async sendLoginCode(message: LoginCodeEmail): Promise<void> {
+    if (this.failures > 0) {
+      this.failures -= 1;
+      throw new Error("simulated delivery failure");
+    }
+    this.sent.push(message);
   }
 
-  lastCodeFor(phone: string): string {
-    const code = this.codes.get(normalizePhone(phone));
-    if (!code) {
-      throw new Error(`No OTP code captured for phone ${phone}`);
+  /** Make the next send throw, as a refused delivery would. */
+  failNext(): void {
+    this.failures += 1;
+  }
+
+  lastFor(email: string): LoginCodeEmail {
+    const key = email.trim().toLowerCase();
+    const found = [...this.sent].reverse().find((m) => m.to === key);
+    if (!found) {
+      throw new Error(`No login code captured for ${email}`);
     }
-    return code;
+    return found;
+  }
+
+  lastCodeFor(email: string): string {
+    return this.lastFor(email).code;
+  }
+
+  countFor(email: string): number {
+    const key = email.trim().toLowerCase();
+    return this.sent.filter((m) => m.to === key).length;
   }
 
   clear(): void {
-    this.codes.clear();
+    this.sent.length = 0;
+    this.failures = 0;
   }
 }
 
 export interface TestApp {
   readonly app: INestApplication;
-  readonly sms: CapturingSms;
+  readonly email: CapturingEmail;
   close(): Promise<void>;
 }
 
 export async function createTestApp(): Promise<TestApp> {
-  const sms = new CapturingSms();
+  const email = new CapturingEmail();
 
   const moduleRef = await Test.createTestingModule({
     imports: [AppModule],
   })
-    .overrideProvider(SMS_PORT)
-    .useValue(sms)
+    .overrideProvider(EMAIL_PORT)
+    .useValue(email)
     .compile();
 
   const app = moduleRef.createNestApplication({ logger: false });
@@ -53,7 +72,7 @@ export async function createTestApp(): Promise<TestApp> {
 
   return {
     app,
-    sms,
+    email,
     close: async () => {
       await app.close();
     },

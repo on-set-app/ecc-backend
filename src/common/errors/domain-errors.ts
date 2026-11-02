@@ -17,6 +17,21 @@ export class OtpTooManyAttemptsError extends AppError {
   readonly status = 429;
 }
 
+export class OtpResendCooldownError extends AppError {
+  readonly code = ErrorCodes.OTP_RESEND_COOLDOWN;
+  readonly status = 429;
+}
+
+export class SignupRequiredError extends AppError {
+  readonly code = ErrorCodes.SIGNUP_REQUIRED;
+  readonly status = 409;
+}
+
+export class PhoneInUseError extends AppError {
+  readonly code = ErrorCodes.PHONE_IN_USE;
+  readonly status = 409;
+}
+
 export class RefreshTokenInvalidError extends AppError {
   readonly code = ErrorCodes.REFRESH_TOKEN_INVALID;
   readonly status = 401;

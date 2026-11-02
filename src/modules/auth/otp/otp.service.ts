@@ -1,132 +1,266 @@
-import { randomInt, createHmac } from "node:crypto";
+import { createHmac, randomInt, timingSafeEqual } from "node:crypto";
 
 import { Inject, Injectable, Logger } from "@nestjs/common";
+import { Prisma } from "@prisma/client";
+
+import type { LoginLocale } from "@shared";
 
 import { AppConfigService } from "../../../config/config.service";
 import {
   OtpExpiredError,
   OtpInvalidError,
+  OtpResendCooldownError,
   OtpTooManyAttemptsError,
 } from "../../../common/errors/domain-errors";
-import { RedisService } from "../../../infra/redis/redis.service";
-import { SMS_PORT, type SmsPort } from "../ports/sms.port";
+import { PrismaService } from "../../../infra/prisma/prisma.service";
+import { redactEmail } from "../email/redact-email";
+import { EMAIL_PORT, type EmailPort } from "../ports/email.port";
 
-const MAX_CODE_ATTEMPTS = 5;
+import {
+  MAX_CODE_ATTEMPTS,
+  RATE_LIMIT_SCOPES,
+  RATE_LIMIT_WINDOW_SECONDS,
+} from "./otp.constants";
 
-interface StoredOtp {
-  hash: string;
-  attempts: number;
+// =============================================================================
+// Login codes on Postgres (2026-11-02; were Redis keys + a Lua script).
+// -----------------------------------------------------------------------------
+// Every guarantee the Lua script gave is kept, each by ONE conditional
+// statement that Postgres serialises on the row lock — never read-then-write
+// in Node:
+//
+//   * attempt cap   — `UPDATE … SET attempts = attempts + 1 WHERE attempts < cap
+//                     RETURNING`: a guess is compared only after it won one of
+//                     the `cap` slots, so 30 parallel guesses evaluate 5.
+//   * single use    — `DELETE … WHERE codeHash = … RETURNING`: of N parallel
+//                     correct verifies exactly one deletes the row.
+//   * expiry        — every statement filters on expiresAt.
+//   * request limits — `INSERT … ON CONFLICT DO UPDATE … RETURNING count`
+//                     per email and per IP; the resend cooldown is the
+//                     WHERE of the code upsert itself.
+//
+// Verification is split into check() and consume() so the auth service can
+// answer SIGNUP_REQUIRED for an unknown address without burning the code.
+// Times are passed from Node as UTC (the columns are `timestamp(3)` in UTC).
+// =============================================================================
+
+export interface OtpRequestContext {
+  readonly locale: LoginLocale;
+  readonly ip?: string;
 }
 
-const VERIFY_OUTCOME = {
-  OK: "OK",
-  EXPIRED: "EXPIRED",
-  TOO_MANY: "TOO_MANY",
-  INVALID: "INVALID",
-} as const;
-
-type VerifyOutcome = (typeof VERIFY_OUTCOME)[keyof typeof VERIFY_OUTCOME];
-
-// KEYS[1] = otp:<phone>, ARGV[1] = HMAC of the candidate, ARGV[2] = cap.
-// Comparing HMACs with == is fine here: the candidate is hashed with a
-// server secret before it arrives, so the comparison time says nothing
-// about the stored code.
-const VERIFY_SCRIPT = `
-local raw = redis.call('GET', KEYS[1])
-if not raw then return '${VERIFY_OUTCOME.EXPIRED}' end
-local stored = cjson.decode(raw)
-if stored.attempts >= tonumber(ARGV[2]) then
-  redis.call('DEL', KEYS[1])
-  return '${VERIFY_OUTCOME.TOO_MANY}'
-end
-if stored.hash == ARGV[1] then
-  redis.call('DEL', KEYS[1])
-  return '${VERIFY_OUTCOME.OK}'
-end
-stored.attempts = stored.attempts + 1
-redis.call('SET', KEYS[1], cjson.encode(stored), 'KEEPTTL')
-return '${VERIFY_OUTCOME.INVALID}'
-`;
+function utc(date: Date): Prisma.Sql {
+  return Prisma.sql`(${date.toISOString()}::timestamptz AT TIME ZONE 'UTC')`;
+}
 
 @Injectable()
 export class OtpService {
   private readonly logger = new Logger(OtpService.name);
 
   constructor(
-    private readonly redis: RedisService,
+    private readonly prisma: PrismaService,
     private readonly config: AppConfigService,
-    @Inject(SMS_PORT) private readonly sms: SmsPort,
+    @Inject(EMAIL_PORT) private readonly email: EmailPort,
   ) {}
 
-  async request(phone: string): Promise<void> {
-    await this.enforceHourlyRateLimit(phone);
+  async request(email: string, ctx: OtpRequestContext): Promise<void> {
+    const now = this.now();
+    // Read-only pre-check so a resend tap inside the cooldown does not spend
+    // the hourly budget. The upsert below re-checks atomically.
+    await this.assertOutsideCooldown(email, now);
+
+    if (ctx.ip) {
+      await this.consumeRateLimit(
+        `${RATE_LIMIT_SCOPES.IP}:${ctx.ip}`,
+        this.config.otp.maxPerIpPerHour,
+        now,
+      );
+    }
+    await this.consumeRateLimit(
+      `${RATE_LIMIT_SCOPES.EMAIL}:${email}`,
+      this.config.otp.maxPerHour,
+      now,
+    );
 
     const devCode = this.config.otp.devFixedCode;
     const code = devCode ?? this.generateCode();
-    const payload: StoredOtp = { hash: this.hash(code), attempts: 0 };
-
-    await this.redis
-      .getClient()
-      .set(
-        this.codeKey(phone),
-        JSON.stringify(payload),
-        "EX",
-        this.config.otp.ttlSeconds,
-      );
+    const stored = await this.storeCode(email, this.hash(code), now);
+    if (!stored) {
+      throw await this.cooldownError(email, now);
+    }
 
     if (devCode) {
       this.logger.warn(
-        `DEV OTP bypass active — fixed code ${devCode} accepted for ${phone}`,
+        `DEV OTP bypass active — fixed code ${devCode} accepted for ${redactEmail(email)}`,
       );
       return;
     }
 
-    await this.sms.sendOtp(phone, code);
-  }
-
-  /**
-   * Check a code in ONE Redis round trip.
-   *
-   * QA 2026-11-02 (P0): this used to GET the entry, compare in Node and SET
-   * attempts+1. Parallel guesses all read the same count, so 25-30 wrong
-   * codes were evaluated against a 5-attempt cap, and parallel correct codes
-   * each passed and each minted tokens. The script runs atomically inside
-   * Redis: every call sees the count the previous one wrote, and a correct
-   * code is deleted in the same step that accepts it, so it is single-use.
-   */
-  async verify(phone: string, code: string): Promise<void> {
-    const outcome = (await this.redis
-      .getClient()
-      .eval(
-        VERIFY_SCRIPT,
-        1,
-        this.codeKey(phone),
-        this.hash(code),
-        String(MAX_CODE_ATTEMPTS),
-      )) as VerifyOutcome;
-
-    switch (outcome) {
-      case VERIFY_OUTCOME.OK:
-        return;
-      case VERIFY_OUTCOME.EXPIRED:
-        throw new OtpExpiredError("OTP expired or not requested");
-      case VERIFY_OUTCOME.TOO_MANY:
-        throw new OtpTooManyAttemptsError(
-          "Too many OTP attempts for this code",
-        );
-      default:
-        throw new OtpInvalidError("Incorrect OTP code");
+    try {
+      await this.email.sendLoginCode({
+        to: email,
+        code,
+        locale: ctx.locale,
+        expiresInMinutes: Math.max(
+          1,
+          Math.round(this.config.otp.ttlSeconds / 60),
+        ),
+      });
+    } catch (err) {
+      // Nothing arrived, so nothing should block an immediate retry.
+      await this.prisma.emailOtp.deleteMany({
+        where: { email, codeHash: this.hash(code) },
+      });
+      throw err;
     }
   }
 
-  private async enforceHourlyRateLimit(phone: string): Promise<void> {
-    const client = this.redis.getClient();
-    const key = this.rateLimitKey(phone);
-    const created = await client.set(key, "1", "EX", 3600, "NX");
-    const count = created ? 1 : await client.incr(key);
-    if (count > this.config.otp.maxPerHour) {
+  /** check() + consume(): the plain single-step verification. */
+  async verify(email: string, code: string): Promise<void> {
+    const codeHash = await this.check(email, code);
+    await this.consume(email, codeHash);
+  }
+
+  /**
+   * Spend one attempt and compare. Returns the stored hash on a match (for
+   * consume()); throws OTP_INVALID / OTP_EXPIRED / OTP_TOO_MANY_ATTEMPTS.
+   * The code stays live until consume() — check() alone never logs anyone in.
+   */
+  async check(email: string, code: string): Promise<string> {
+    const now = this.now();
+    const slots = await this.prisma.$queryRaw<Array<{ codeHash: string }>>`
+      UPDATE "EmailOtp"
+      SET "attempts" = "attempts" + 1
+      WHERE "email" = ${email}
+        AND "expiresAt" > ${utc(now)}
+        AND "attempts" < ${MAX_CODE_ATTEMPTS}
+      RETURNING "codeHash"`;
+
+    const slot = slots[0];
+    if (!slot) {
+      throw await this.noSlotError(email, now);
+    }
+    if (!sameHash(slot.codeHash, this.hash(code))) {
+      throw new OtpInvalidError("Incorrect OTP code");
+    }
+    return slot.codeHash;
+  }
+
+  /** Delete the checked code; exactly one of any parallel callers succeeds. */
+  async consume(email: string, codeHash: string): Promise<void> {
+    const deleted = await this.prisma.$executeRaw`
+      DELETE FROM "EmailOtp"
+      WHERE "email" = ${email} AND "codeHash" = ${codeHash}`;
+    if (deleted === 0) {
+      throw new OtpExpiredError("OTP expired or already used");
+    }
+  }
+
+  /** Seam for tests that need to move time. */
+  protected now(): Date {
+    return new Date();
+  }
+
+  private async noSlotError(email: string, now: Date): Promise<Error> {
+    const row = await this.prisma.emailOtp.findUnique({ where: { email } });
+    if (!row || row.expiresAt.getTime() <= now.getTime()) {
+      if (row) await this.prisma.emailOtp.deleteMany({ where: { email } });
+      return new OtpExpiredError("OTP expired or not requested");
+    }
+    // Attempts exhausted: drop the code, like the Lua script did.
+    await this.prisma.emailOtp.deleteMany({ where: { email } });
+    return new OtpTooManyAttemptsError("Too many OTP attempts for this code");
+  }
+
+  private async storeCode(
+    email: string,
+    codeHash: string,
+    now: Date,
+  ): Promise<boolean> {
+    const expiresAt = new Date(now.getTime() + this.config.otp.ttlSeconds * 1000);
+    const cooldownCutoff = new Date(
+      now.getTime() - this.config.otp.resendCooldownSeconds * 1000,
+    );
+    const rows = await this.prisma.$queryRaw<Array<{ email: string }>>`
+      INSERT INTO "EmailOtp" ("email", "codeHash", "attempts", "expiresAt", "lastSentAt", "createdAt")
+      VALUES (${email}, ${codeHash}, 0, ${utc(expiresAt)}, ${utc(now)}, ${utc(now)})
+      ON CONFLICT ("email") DO UPDATE
+      SET "codeHash" = EXCLUDED."codeHash",
+          "attempts" = 0,
+          "expiresAt" = EXCLUDED."expiresAt",
+          "lastSentAt" = EXCLUDED."lastSentAt",
+          "createdAt" = EXCLUDED."createdAt"
+      WHERE "EmailOtp"."lastSentAt" <= ${utc(cooldownCutoff)}
+      RETURNING "email"`;
+    return rows.length > 0;
+  }
+
+  private async assertOutsideCooldown(email: string, now: Date): Promise<void> {
+    const row = await this.prisma.emailOtp.findUnique({
+      where: { email },
+      select: { lastSentAt: true },
+    });
+    if (row && this.cooldownLeft(row.lastSentAt, now) > 0) {
+      throw await this.cooldownError(email, now);
+    }
+  }
+
+  private async cooldownError(email: string, now: Date): Promise<Error> {
+    const row = await this.prisma.emailOtp.findUnique({
+      where: { email },
+      select: { lastSentAt: true },
+    });
+    const retryAfterSeconds = row
+      ? Math.max(1, this.cooldownLeft(row.lastSentAt, now))
+      : 1;
+    return new OtpResendCooldownError(
+      "Code sent recently",
+      `A code was just sent. Try again in ${retryAfterSeconds} seconds.`,
+      { retryAfterSeconds },
+    );
+  }
+
+  private cooldownLeft(lastSentAt: Date, now: Date): number {
+    const readyAt =
+      lastSentAt.getTime() + this.config.otp.resendCooldownSeconds * 1000;
+    return Math.ceil((readyAt - now.getTime()) / 1000);
+  }
+
+  /** Fixed one-hour window; one statement, so parallel requests cannot share a count. */
+  private async consumeRateLimit(
+    key: string,
+    limit: number,
+    now: Date,
+  ): Promise<void> {
+    const windowCutoff = new Date(
+      now.getTime() - RATE_LIMIT_WINDOW_SECONDS * 1000,
+    );
+    const rows = await this.prisma.$queryRaw<
+      Array<{ count: number; windowStart: Date }>
+    >`
+      INSERT INTO "AuthRateLimit" ("key", "count", "windowStart")
+      VALUES (${key}, 1, ${utc(now)})
+      ON CONFLICT ("key") DO UPDATE
+      SET "count" = CASE WHEN "AuthRateLimit"."windowStart" <= ${utc(windowCutoff)}
+                         THEN 1 ELSE "AuthRateLimit"."count" + 1 END,
+          "windowStart" = CASE WHEN "AuthRateLimit"."windowStart" <= ${utc(windowCutoff)}
+                               THEN ${utc(now)} ELSE "AuthRateLimit"."windowStart" END
+      RETURNING "count", "windowStart"`;
+    const row = rows[0]!;
+    if (row.count > limit) {
+      const retryAfterSeconds = Math.max(
+        1,
+        Math.ceil(
+          (row.windowStart.getTime() +
+            RATE_LIMIT_WINDOW_SECONDS * 1000 -
+            now.getTime()) /
+            1000,
+        ),
+      );
       throw new OtpTooManyAttemptsError(
         "Too many OTP requests; try again later",
+        undefined,
+        { retryAfterSeconds },
       );
     }
   }
@@ -140,12 +274,10 @@ export class OtpService {
       .update(code)
       .digest("hex");
   }
+}
 
-  private codeKey(phone: string): string {
-    return `otp:${phone}`;
-  }
-
-  private rateLimitKey(phone: string): string {
-    return `otp:rl:${phone}`;
-  }
+function sameHash(a: string, b: string): boolean {
+  const left = Buffer.from(a, "hex");
+  const right = Buffer.from(b, "hex");
+  return left.length === right.length && timingSafeEqual(left, right);
 }
