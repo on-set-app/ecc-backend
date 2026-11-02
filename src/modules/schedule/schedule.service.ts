@@ -13,6 +13,7 @@ import {
 } from "@shared";
 
 import { ScheduleRepository } from "./schedule.repository";
+import { emitSettled } from "../../common/events/emit-settled";
 
 // =============================================================================
 // ScheduleService — the three scheduled notification sweeps (ON-SET Phase 8).
@@ -87,7 +88,7 @@ export class ScheduleService {
         addressLine: null,
         leadDays: SHOOT_REMINDER_LEAD_DAYS,
       };
-      this.events.emit(Events.ShootReminder, payload);
+      await emitSettled(this.events, Events.ShootReminder, payload);
     }
     return due.length;
   }
@@ -128,7 +129,7 @@ export class ScheduleService {
         addressLine: row.role.project.addressLine,
         leadDays: 0,
       };
-      this.events.emit(Events.ShootToday, payload);
+      await emitSettled(this.events, Events.ShootToday, payload);
     }
     return due.length;
   }
@@ -167,7 +168,7 @@ export class ScheduleService {
         projectTitle: row.role.project.title,
         producerCompanyName: row.role.project.producer.companyName,
       };
-      this.events.emit(Events.RatingReminder, payload);
+      await emitSettled(this.events, Events.RatingReminder, payload);
     }
     return due.length;
   }

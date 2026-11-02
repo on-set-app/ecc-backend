@@ -73,6 +73,7 @@ import {
   type LiveBookingBlocker,
 } from "./project.repository";
 import { RoleRepository, type RoleWithProject } from "./role.repository";
+import { emitSettled } from "../../common/events/emit-settled";
 
 /** Mirrors MEDIA_ALLOWED_IMAGE_TYPES, which the cover input already enums. */
 const COVER_EXTENSIONS: Record<
@@ -444,7 +445,7 @@ export class ProjectService {
       shootEnd: project.shootEnd?.toISOString() ?? null,
       recipients,
     };
-    this.events.emit(Events.ProjectDatesChanged, payload);
+    await emitSettled(this.events, Events.ProjectDatesChanged, payload);
   }
 
   /**
@@ -724,7 +725,7 @@ export class ProjectService {
     // that then rolled back would tell talents their tape request was
     // cancelled when it is still open on their screen.
     for (const request of result.cancelledTapeRequests) {
-      this.events.emit(Events.TapeRequestCancelled, {
+      await emitSettled(this.events, Events.TapeRequestCancelled, {
         tapeRequestId: request.id,
         applicationId: request.applicationId,
         roleId: request.application.role.id,
@@ -1084,7 +1085,7 @@ export class ProjectService {
         requiredSkills: updated.requiredSkills,
         preferredSkills: updated.preferredSkills,
       };
-      this.events.emit(Events.RoleSkillsUpdated, payload);
+      await emitSettled(this.events, Events.RoleSkillsUpdated, payload);
     }
     return toRoleView(updated);
   }

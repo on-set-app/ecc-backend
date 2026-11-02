@@ -26,6 +26,7 @@ import {
   type DiscoverFilter,
   type DiscoverableRoleRow,
 } from "./discovery.repository";
+import { emitSettled } from "../../common/events/emit-settled";
 
 // =============================================================================
 // DiscoveryService — talent-side role browse.
@@ -285,7 +286,7 @@ export class DiscoveryService {
         roleTitle: row.role.title,
         projectTitle: row.role.project.title,
       };
-      this.events.emit(Events.SavedRoleDeadline, payload);
+      await emitSettled(this.events, Events.SavedRoleDeadline, payload);
     }
     return due.length;
   }

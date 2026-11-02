@@ -137,9 +137,9 @@ function baseProfile(overrides: Partial<TalentProfile> = {}): TalentProfile {
 // the application module can re-score the talent's live applications.
 function makeEventsStub() {
   return {
-    emit: jest.fn(),
+    emitAsync: jest.fn(),
   } as unknown as import("@nestjs/event-emitter").EventEmitter2 & {
-    emit: jest.Mock;
+    emitAsync: jest.Mock;
   };
 }
 
@@ -245,7 +245,7 @@ describe("TalentService", () => {
       ...data,
       id,
     }));
-    const events = { emit: jest.fn() };
+    const events = { emitAsync: jest.fn() };
 
     const svc = new TalentService(
       repo as unknown as TalentRepository,
@@ -254,7 +254,7 @@ describe("TalentService", () => {
     );
     await svc.updateOwn("u1", { skills: ["بيانو"] });
 
-    expect(events.emit).toHaveBeenCalledWith(
+    expect(events.emitAsync).toHaveBeenCalledWith(
       "profile.updated",
       expect.objectContaining({ userId: "u1", skills: ["بيانو"] }),
     );
@@ -268,7 +268,7 @@ describe("TalentService", () => {
       ...data,
       id,
     }));
-    const events = { emit: jest.fn() };
+    const events = { emitAsync: jest.fn() };
 
     const svc = new TalentService(
       repo as unknown as TalentRepository,
@@ -277,7 +277,7 @@ describe("TalentService", () => {
     );
     await svc.updateOwn("u1", { bio: "مجرد تحديث نبذة" });
 
-    expect(events.emit).not.toHaveBeenCalled();
+    expect(events.emitAsync).not.toHaveBeenCalled();
   });
 
   it("redacts contact details from the bio (Q1.3, QA T-19)", async () => {
@@ -524,7 +524,7 @@ describe("TalentService", () => {
     await svc.blockProducer("u1", "p2");
     expect(repo.addBlockedProducer).toHaveBeenCalledWith("t1", "p2");
     expect(repo.update).not.toHaveBeenCalled();
-    expect(events.emit).toHaveBeenCalledWith("talent.blocked_producer", {
+    expect(events.emitAsync).toHaveBeenCalledWith("talent.blocked_producer", {
       talentId: "t1",
       producerId: "p2",
     });
@@ -533,14 +533,14 @@ describe("TalentService", () => {
   it("block is idempotent when producer already blocked", async () => {
     const { svc, events } = blockService(false);
     await svc.blockProducer("u1", "p1");
-    expect(events.emit).not.toHaveBeenCalled();
+    expect(events.emitAsync).not.toHaveBeenCalled();
   });
 
   it("unblocks a producer with an atomic remove and tells messaging", async () => {
     const { svc, repo, events } = blockService(true);
     await svc.unblockProducer("u1", "p1");
     expect(repo.removeBlockedProducer).toHaveBeenCalledWith("t1", "p1");
-    expect(events.emit).toHaveBeenCalledWith("talent.unblocked_producer", {
+    expect(events.emitAsync).toHaveBeenCalledWith("talent.unblocked_producer", {
       talentId: "t1",
       producerId: "p1",
     });
@@ -549,7 +549,28 @@ describe("TalentService", () => {
   it("unblock is idempotent when producer not blocked", async () => {
     const { svc, events } = blockService(false);
     await svc.unblockProducer("u1", "p2");
-    expect(events.emit).not.toHaveBeenCalled();
+    expect(events.emitAsync).not.toHaveBeenCalled();
+  });
+
+  // Cloud Run: CPU exists only while the request is open, so the thread
+  // close/reopen must finish before the response, not after it.
+  it("waits for the block listeners before answering", async () => {
+    const { svc, events } = blockService(true);
+    let listenersDone = false;
+    events.emitAsync.mockImplementation(async () => {
+      await new Promise((r) => setTimeout(r, 5));
+      listenersDone = true;
+    });
+    await svc.blockProducer("u1", "p2");
+    expect(listenersDone).toBe(true);
+  });
+
+  it("still answers when an unblock listener fails", async () => {
+    const { svc, events } = blockService(true);
+    events.emitAsync.mockRejectedValue(new Error("reopen failed"));
+    await expect(svc.unblockProducer("u1", "p1")).resolves.toMatchObject({
+      id: "t1",
+    });
   });
 
   it("block/unblock throw NotFound when profile missing", async () => {

@@ -248,14 +248,14 @@ function makeService(
     repo?: ReturnType<typeof makeRepo>;
     talents?: ReturnType<typeof makeTalentRepo>;
     producers?: ReturnType<typeof makeProducerRepo>;
-    events?: { emit: jest.Mock };
+    events?: { emitAsync: jest.Mock };
     bookingService?: ReturnType<typeof makeBookingService>;
   } = {},
 ) {
   const repo = opts.repo ?? makeRepo();
   const talents = opts.talents ?? makeTalentRepo();
   const producers = opts.producers ?? makeProducerRepo();
-  const events = opts.events ?? { emit: jest.fn() };
+  const events = opts.events ?? { emitAsync: jest.fn() };
   const bookingService = opts.bookingService ?? makeBookingService();
   const cache = makeCache();
   const service = new MessagingService(
@@ -505,10 +505,10 @@ describe("MessagingService.sendMessage", () => {
     repo.appendUserMessageInTransaction.mockResolvedValueOnce(
       makeMessageRow({ id: "m-new" }),
     );
-    const events = { emit: jest.fn() };
+    const events = { emitAsync: jest.fn() };
     const { service } = makeService({ repo, events });
     await service.sendMessage("u-talent", "th1", { body: "hi there" });
-    expect(events.emit).toHaveBeenCalledWith(
+    expect(events.emitAsync).toHaveBeenCalledWith(
       "message.created",
       expect.objectContaining({
         messageId: "m-new",

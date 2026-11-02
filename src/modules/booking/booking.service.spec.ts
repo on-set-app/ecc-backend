@@ -302,14 +302,14 @@ function makeService(
     bookings?: ReturnType<typeof makeBookingRepo>;
     talents?: ReturnType<typeof makeTalentRepo>;
     producers?: ReturnType<typeof makeProducerRepo>;
-    events?: { emit: jest.Mock };
+    events?: { emitAsync: jest.Mock };
     conflicts?: ReturnType<typeof makeConflicts>;
   } = {},
 ) {
   const bookings = overrides.bookings ?? makeBookingRepo();
   const talents = overrides.talents ?? makeTalentRepo();
   const producers = overrides.producers ?? makeProducerRepo();
-  const events = overrides.events ?? { emit: jest.fn() };
+  const events = overrides.events ?? { emitAsync: jest.fn() };
   const conflicts = overrides.conflicts ?? makeConflicts();
   const service = new BookingService(
     bookings as unknown as BookingRepository,
@@ -501,14 +501,14 @@ describe("BookingService.issue", () => {
     bookings.findApplicationForIssue.mockResolvedValueOnce(preflight());
     bookings.findActiveByRoleAndTalent.mockResolvedValueOnce(null);
     bookings.issueInTransaction.mockResolvedValueOnce(makeBookingRow());
-    const events = { emit: jest.fn() };
+    const events = { emitAsync: jest.fn() };
     const talents = makeTalentRepo({
       id: "t1",
       userId: "u-talent",
     } as TalentProfile);
     const { service } = makeService({ bookings, events, talents });
     await service.issue("u-prod", "a1", {});
-    expect(events.emit).toHaveBeenCalledWith(
+    expect(events.emitAsync).toHaveBeenCalledWith(
       "booking.issued",
       expect.objectContaining({
         bookingId: "b1",
@@ -555,7 +555,7 @@ describe("BookingService.accept", () => {
       kind: "OK",
       booking: makeBookingRow({ status: "ACCEPTED", acceptedAt: new Date() }),
     });
-    const events = { emit: jest.fn() };
+    const events = { emitAsync: jest.fn() };
     const producers = makeProducerRepo({
       id: "p1",
       userId: "u-prod",
@@ -564,7 +564,7 @@ describe("BookingService.accept", () => {
     const result = await service.accept("u-talent", "b1");
     expect(result.status).toBe("ACCEPTED");
     expect(bookings.acceptInTransaction).toHaveBeenCalledWith("b1", "a1", "r1");
-    expect(events.emit).toHaveBeenCalledWith(
+    expect(events.emitAsync).toHaveBeenCalledWith(
       "booking.accepted",
       expect.objectContaining({ recipientUserId: "u-prod" }),
     );
@@ -599,7 +599,7 @@ describe("BookingService.decline", () => {
         declinedAt: new Date(),
       }),
     );
-    const events = { emit: jest.fn() };
+    const events = { emitAsync: jest.fn() };
     const { service } = makeService({ bookings, events });
     const result = await service.decline("u-talent", "b1", {
       reason: "schedule conflict",
@@ -610,7 +610,7 @@ describe("BookingService.decline", () => {
       "a1",
       "schedule conflict",
     );
-    expect(events.emit).toHaveBeenCalledWith(
+    expect(events.emitAsync).toHaveBeenCalledWith(
       "booking.declined",
       expect.objectContaining({ reason: "schedule conflict" }),
     );
@@ -677,10 +677,10 @@ describe("BookingService.cancel", () => {
     bookings.cancelInTransaction.mockResolvedValueOnce(
       makeBookingRow({ status: "CANCELLED", cancellationReason: "budget" }),
     );
-    const events = { emit: jest.fn() };
+    const events = { emitAsync: jest.fn() };
     const { service } = makeService({ bookings, events });
     await service.cancel("u-prod", "b1", { reason: "budget" });
-    expect(events.emit).toHaveBeenCalledWith(
+    expect(events.emitAsync).toHaveBeenCalledWith(
       "booking.cancelled",
       expect.objectContaining({
         recipientUserId: "u-talent",
@@ -809,11 +809,11 @@ describe("BookingService.complete", () => {
     bookings.completeInTransaction.mockResolvedValueOnce(
       makeBookingRow({ status: "COMPLETED", completedAt: new Date() }),
     );
-    const events = { emit: jest.fn() };
+    const events = { emitAsync: jest.fn() };
     const { service } = makeService({ bookings, events });
     const result = await service.complete("u-prod", "b1", {});
     expect(result.status).toBe("COMPLETED");
-    expect(events.emit).toHaveBeenCalledWith(
+    expect(events.emitAsync).toHaveBeenCalledWith(
       "booking.completed",
       expect.objectContaining({ recipientUserId: "u-talent" }),
     );
@@ -912,7 +912,7 @@ describe("BookingService.autoCompleteEligibleBookings", () => {
         status: "COMPLETED",
         completedAt: new Date(),
       });
-    const events = { emit: jest.fn() };
+    const events = { emitAsync: jest.fn() };
     const { service } = makeService({ bookings, events });
 
     const result = await service.autoCompleteEligibleBookings(7);
@@ -921,7 +921,7 @@ describe("BookingService.autoCompleteEligibleBookings", () => {
     expect(result.failed).toBe(0);
     expect(bookings.completeInTransaction).toHaveBeenCalledTimes(2);
     // Two BookingCompleted events emitted (one per row).
-    const completedEmits = events.emit.mock.calls.filter(
+    const completedEmits = events.emitAsync.mock.calls.filter(
       ([event]) => event === "booking.completed",
     );
     expect(completedEmits).toHaveLength(2);
@@ -1293,10 +1293,10 @@ describe("BookingService — guarded transitions (QA 2026-11-02)", () => {
       makeBookingRow({ status: "ISSUED" }),
     );
     bookings.acceptInTransaction.mockResolvedValueOnce({ kind });
-    const events = { emit: jest.fn() };
+    const events = { emitAsync: jest.fn() };
     const { service } = makeService({ bookings, events });
     await expect(service.accept("u-talent", "b1")).rejects.toThrow(error);
-    expect(events.emit).not.toHaveBeenCalled();
+    expect(events.emitAsync).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -1308,14 +1308,14 @@ describe("BookingService — guarded transitions (QA 2026-11-02)", () => {
       const bookings = makeBookingRepo();
       bookings.findById.mockResolvedValueOnce(makeBookingRow({ status }));
       bookings[repoMethod].mockResolvedValueOnce(null);
-      const events = { emit: jest.fn() };
+      const events = { emitAsync: jest.fn() };
       const { service } = makeService({ bookings, events });
       const call =
         verb === "cancel"
           ? service.cancel("u-prod", "b1", {})
           : service.decline("u-talent", "b1", {});
       await expect(call).rejects.toThrow(BookingInvalidTransitionError);
-      expect(events.emit).not.toHaveBeenCalled();
+      expect(events.emitAsync).not.toHaveBeenCalled();
     },
   );
 

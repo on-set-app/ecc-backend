@@ -7,6 +7,7 @@ import { Events } from "@shared";
 import { DiscoveryRepository } from "./discovery.repository";
 
 import type { Gender, TalentCategory } from "@prisma/client";
+import { emitSettled } from "../../common/events/emit-settled";
 
 // =============================================================================
 // RoleMatchListener — "new roles for you" job alerts.
@@ -114,7 +115,7 @@ export class RoleMatchListener {
           roleTitle: matchedRole.title,
           producerCompanyName: matchedRole.project.producer.companyName,
         };
-        this.events.emit(Events.RoleMatched, event);
+        await emitSettled(this.events, Events.RoleMatched, event);
       }
     } catch (err) {
       this.logger.error(

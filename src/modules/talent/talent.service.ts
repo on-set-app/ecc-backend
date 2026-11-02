@@ -44,6 +44,7 @@ import {
   type TalentWithMedia,
 } from "./talent.mapper";
 import { TalentRepository } from "./talent.repository";
+import { emitSettled } from "../../common/events/emit-settled";
 
 // Comp-card write of travelReadiness also derives the legacy boolean so
 // old clients filtering on openToTravel keep working (schema comment
@@ -337,7 +338,7 @@ export class TalentService {
         talentId: updated.id,
         skills: updated.skills,
       };
-      this.events.emit(Events.ProfileUpdated, payload);
+      await emitSettled(this.events, Events.ProfileUpdated, payload);
     }
 
     return updated;
@@ -383,7 +384,7 @@ export class TalentService {
         talentId: current.id,
         producerId,
       };
-      this.events.emit(Events.TalentBlockedProducer, payload);
+      await emitSettled(this.events, Events.TalentBlockedProducer, payload);
     }
     return (await this.repo.findById(current.id)) ?? current;
   }
@@ -404,7 +405,7 @@ export class TalentService {
         talentId: current.id,
         producerId,
       };
-      this.events.emit(Events.TalentUnblockedProducer, payload);
+      await emitSettled(this.events, Events.TalentUnblockedProducer, payload);
     }
     return (await this.repo.findById(current.id)) ?? current;
   }

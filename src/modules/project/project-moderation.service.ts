@@ -19,6 +19,7 @@ import { ModerationNotifier } from "../moderation/moderation-notifier.service";
 
 import { buildApprovedSnapshot } from "./project-review-diff";
 import { toProjectView, type ProjectWithRoles } from "./project.mapper";
+import { emitSettled } from "../../common/events/emit-settled";
 
 const WITH_ROLES = {
   roles: { orderBy: { createdAt: "asc" } },
@@ -110,7 +111,7 @@ export class ProjectModerationService {
       projectId: result.id,
       producerId: result.producerId,
     };
-    this.events.emit(Events.ProjectApproved, approvedPayload);
+    await emitSettled(this.events, Events.ProjectApproved, approvedPayload);
     await this.notifier.projectApproved(await this.ownerUserId(result), result);
     return toProjectView(result, "ADMIN");
   }

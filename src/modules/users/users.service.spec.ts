@@ -30,7 +30,7 @@ type PrismaMock = {
 
 const principals = { invalidate: jest.fn().mockResolvedValue(undefined) };
 const PRINCIPALS = principals as unknown as PrincipalStatusService;
-const EVENTS = { emit: jest.fn() } as unknown as EventEmitter2;
+const EVENTS = { emitAsync: jest.fn() } as unknown as EventEmitter2;
 
 function makePrisma(): PrismaMock {
   const prisma: PrismaMock = {

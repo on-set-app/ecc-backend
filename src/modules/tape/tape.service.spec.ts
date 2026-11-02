@@ -177,7 +177,7 @@ function makeService(
       contentType: "video/mp4",
     }),
   };
-  const events = { emit: jest.fn() };
+  const events = { emitAsync: jest.fn() };
   const service = new TapeService(
     repo as unknown as TapeRequestRepository,
     producers as unknown as ProducerRepository,
@@ -196,7 +196,7 @@ describe("TapeService.create", () => {
     const view = await service.create("u-prod", "app1", CREATE_INPUT);
     expect(view.id).toBe("tr1");
     expect(view.role?.projectTitle).toBe("Cairo Nights");
-    expect(events.emit).toHaveBeenCalledWith(
+    expect(events.emitAsync).toHaveBeenCalledWith(
       Events.TapeRequestCreated,
       expect.objectContaining({
         tapeRequestId: "tr1",
@@ -338,7 +338,7 @@ describe("TapeService.submit", () => {
       }),
     );
     expect(view.status).toBe("SUBMITTED");
-    expect(events.emit).toHaveBeenCalledWith(
+    expect(events.emitAsync).toHaveBeenCalledWith(
       Events.TapeRequestSubmitted,
       expect.objectContaining({ recipientUserId: "u-prod" }),
     );
@@ -507,7 +507,7 @@ describe("TapeService.decline", () => {
     expect(updateArg.status).toBe("DECLINED");
     expect(updateArg.declineReason).not.toContain("01012345678");
     expect(updateArg.declineReason).toContain("[hidden]");
-    expect(events.emit).toHaveBeenCalledWith(
+    expect(events.emitAsync).toHaveBeenCalledWith(
       Events.TapeRequestDeclined,
       expect.objectContaining({
         recipientUserId: "u-prod",
@@ -523,7 +523,7 @@ describe("TapeService.decline", () => {
       "tr1",
       expect.objectContaining({ status: "DECLINED", declineReason: null }),
     );
-    expect(events.emit).toHaveBeenCalledWith(
+    expect(events.emitAsync).toHaveBeenCalledWith(
       Events.TapeRequestDeclined,
       expect.not.objectContaining({ reason: expect.anything() }),
     );
@@ -551,7 +551,7 @@ describe("TapeService.cancel", () => {
       }),
     );
     expect(view.status).toBe("CANCELLED");
-    expect(events.emit).toHaveBeenCalledWith(
+    expect(events.emitAsync).toHaveBeenCalledWith(
       Events.TapeRequestCancelled,
       expect.objectContaining({ recipientUserId: "u-talent" }),
     );
@@ -718,7 +718,7 @@ describe("TapeService — answering a request that was already answered (QA 2026
     await expect(service.decline("u-talent", "tr1", {})).rejects.toBeInstanceOf(
       TapeRequestInvalidTransitionError,
     );
-    expect(events.emit).not.toHaveBeenCalled();
+    expect(events.emitAsync).not.toHaveBeenCalled();
   });
 });
 
