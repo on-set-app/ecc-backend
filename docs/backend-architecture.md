@@ -77,11 +77,10 @@ egyptian-casting-platform/
 │   │   │       ├── completeness/
 │   │   │       └── notifications/
 │   │   ├── test/
-│   │   │   ├── e2e/
-│   │   │   ├── integration/
+│   │   │   ├── integration/               # in-process app + real DB/Redis
 │   │   │   ├── fixtures/                  # factories
 │   │   │   ├── helpers/
-│   │   │   └── jest-e2e.config.ts
+│   │   │   └── jest-integration.config.cjs
 │   │   ├── Dockerfile
 │   │   ├── nest-cli.json
 │   │   ├── tsconfig.json
