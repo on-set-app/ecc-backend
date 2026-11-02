@@ -20,10 +20,12 @@ describe("DiscoveryRepository — ended-shoot filter", () => {
     await repo.listOpen({ limit: 10 });
 
     const where = prisma.role.findMany.mock.calls[0][0].where;
-    expect(where.project.OR).toEqual([
-      { shootEnd: null },
-      // ended ⇔ shootEnd < start of today (Cairo) — so listed ⇔ shootEnd ≥ it.
-      { shootEnd: { gte: new Date("2026-07-14T21:00:00.000Z") } },
-    ]);
+    expect(where.project.AND).toContainEqual({
+      OR: [
+        { shootEnd: null },
+        // ended ⇔ shootEnd < start of today (Cairo) — so listed ⇔ shootEnd ≥ it.
+        { shootEnd: { gte: new Date("2026-07-14T21:00:00.000Z") } },
+      ],
+    });
   });
 });

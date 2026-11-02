@@ -11,9 +11,11 @@ import type {
   TalentCategory,
 } from "@prisma/client";
 
-import { shootEndCutoff } from "@shared";
-
 import { PrismaService } from "../../infra/prisma/prisma.service";
+import {
+  openRoleProjectWhere,
+  openRoleWhere,
+} from "../project/open-role.predicate";
 
 /**
  * Facets a talent can narrow the feed by. Note that `payStatus` appears
@@ -70,11 +72,9 @@ export class DiscoveryRepository {
    */
   findOpenById(id: string): Promise<DiscoverableRoleRow | null> {
     return this.prisma.role.findFirst({
-      where: {
-        id,
-        closedAt: null,
-        project: { deletedAt: null, status: "PUBLISHED" },
-      },
+      // QA 2026-11-02: same "open" as the feed — a suspended producer's or a
+      // lapsed-deadline role must not open from a stale link either.
+      where: { id, ...openRoleWhere(new Date()) },
       include: { project: { include: { producer: true } } },
     });
   }
@@ -120,14 +120,10 @@ export class DiscoveryRepository {
     return {
       closedAt: null,
       project: {
-        deletedAt: null,
-        status: "PUBLISHED",
-        // Q1.5 (QA T-18): the hourly sweep closes ended roles; this keeps
-        // them out of the feed in the meantime.
-        OR: [
-          { shootEnd: null },
-          { shootEnd: { gte: shootEndCutoff(new Date()) } },
-        ],
+        // Q1.5 (QA T-18) + QA 2026-11-02: ended shoots, lapsed deadlines and
+        // suspended/deleted producers are out of the feed at once, not at
+        // the next hourly sweep. See open-role.predicate.ts.
+        ...openRoleProjectWhere(new Date()),
         ...(filter.governorate ? { governorate: filter.governorate } : {}),
         ...(filter.projectType ? { type: filter.projectType } : {}),
       },
@@ -351,7 +347,7 @@ export class DiscoveryRepository {
     }>
   > {
     return this.prisma.role.findMany({
-      where: { projectId, closedAt: null, project: { status: "PUBLISHED" } },
+      where: { projectId, ...openRoleWhere(new Date()) },
       select: {
         id: true,
         title: true,

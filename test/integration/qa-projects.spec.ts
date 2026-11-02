@@ -333,4 +333,49 @@ describe("integration — QA 2026-11-02 projects slice", () => {
       expect(res.body.code).toBe("VALIDATION_FAILED");
     });
   });
+
+  // ===========================================================================
+  // Discovery: suspended/deleted producers and lapsed deadlines
+  // ===========================================================================
+  describe("discovery", () => {
+    async function feedIds(token: string): Promise<string[]> {
+      const res = await http()
+        .get("/v1/discover/roles")
+        .set("Authorization", `Bearer ${token}`)
+        .expect(200);
+      return (res.body.items as Array<{ id: string }>).map((r) => r.id);
+    }
+
+    it.each([
+      ["suspended", { suspendedAt: new Date() }],
+      ["deleted", { deletedAt: new Date() }],
+    ])(
+      "drops a %s producer's calls from the feed and the role detail",
+      async (_label, userPatch) => {
+        const { producer, roleId } = await livePublishedProject();
+        const talent = await makeTalent("+201044440000", "MALE");
+        expect(await feedIds(talent.token)).toContain(roleId);
+
+        await prisma.user.update({
+          where: { id: producer.id },
+          data: userPatch,
+        });
+        expect(await feedIds(talent.token)).not.toContain(roleId);
+        await http()
+          .get(`/v1/discover/roles/${roleId}`)
+          .set("Authorization", `Bearer ${talent.token}`)
+          .expect(404);
+      },
+    );
+
+    it("drops a role the moment its apply deadline passes, before the sweep", async () => {
+      const { projectId, roleId } = await livePublishedProject();
+      const talent = await makeTalent("+201055550000", "MALE");
+      await prisma.project.update({
+        where: { id: projectId },
+        data: { applyDeadline: new Date(Date.now() - 60_000) },
+      });
+      expect(await feedIds(talent.token)).not.toContain(roleId);
+    });
+  });
 });
