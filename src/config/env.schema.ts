@@ -1,5 +1,11 @@
 import { z } from "zod";
 
+import {
+  CRON_MODES,
+  type CronMode,
+  resolveCronMode,
+} from "../infra/cron/cron.constants";
+
 const PLACEHOLDER_RE =
   /(replace[_-]?me|placeholder|changeme|change[_-]?this|your[_-]?secret[_-]?here)/i;
 
@@ -11,6 +17,18 @@ const Secret = z
       "must not contain a placeholder value (replace_me, changeme, placeholder, …)",
   });
 
+const optionalString = z.preprocess(
+  (v) => (v === "" ? undefined : v),
+  z.string().optional(),
+);
+
+// Env flags are strings; only "true" and "1" switch one on.
+const ENV_FLAG_TRUE_VALUES: ReadonlySet<string> = new Set(["true", "1"]);
+const EnvFlag = z
+  .string()
+  .optional()
+  .transform((v) => v !== undefined && ENV_FLAG_TRUE_VALUES.has(v.trim()));
+
 const EnvObject = z.object({
   NODE_ENV: z
     .enum(["development", "test", "staging", "production"])
@@ -19,7 +37,37 @@ const EnvObject = z.object({
 
   DATABASE_URL: z.string().url(),
 
-  REDIS_URL: z.string().url(),
+  // Optional since the Cloud Run move: nothing outside auth uses Redis, and
+  // auth connects lazily, only when it is set.
+  REDIS_URL: z.preprocess(
+    (v) => (v === "" ? undefined : v),
+    z.string().url().optional(),
+  ),
+
+  // Who fires the sweeps: Cloud Scheduler over HTTP (production default) or
+  // @nestjs/schedule timers inside the process (everything else).
+  CRON_MODE: z.preprocess(
+    (v) => (v === "" ? undefined : v),
+    z.enum([CRON_MODES.HTTP, CRON_MODES.IN_PROCESS]).optional(),
+  ),
+  // POST /v1/internal/cron/:name accepts only a Google OIDC token minted for
+  // this audience (the Cloud Run service URL) by this service account.
+  CRON_OIDC_AUDIENCE: optionalString,
+  CRON_INVOKER_EMAIL: z.preprocess(
+    (v) => (v === "" ? undefined : v),
+    z.string().email().optional(),
+  ),
+
+  // Shared with the Cloudflare Worker in front of the API. When a request
+  // carries it, the Worker's X-Client-IP header is trusted as the client IP.
+  PROXY_SHARED_SECRET: z.preprocess(
+    (v) => (v === "" ? undefined : v),
+    Secret.optional(),
+  ),
+
+  // Build identity, reported by /v1/health/live so a deploy gate can check
+  // the right revision is answering.
+  GIT_SHA: optionalString,
 
   JWT_ACCESS_SECRET: Secret,
   JWT_REFRESH_SECRET: Secret,
@@ -30,12 +78,16 @@ const EnvObject = z.object({
   JWT_ADMIN_ACCESS_TTL: z.string().default("10m"),
   JWT_ADMIN_REFRESH_TTL: z.string().default("12h"),
   // Shown to suspended users as the appeal route.
-  SUPPORT_CONTACT_EMAIL: z.string().email().default("support@onset.app"),
+  SUPPORT_CONTACT_EMAIL: z.string().email().default("support@on-set.app"),
 
   OTP_HMAC_SECRET: Secret,
 
+  // Phone OTP sign-in. Off by default: login is email + OTP, and the SMS
+  // port stays in place behind this flag. Only when it is on does production
+  // refuse the stub provider.
+  PHONE_OTP_ENABLED: EnvFlag,
   // Decision C (2026-09-15): Twilio. The stub logs the code and is refused
-  // in production below — nobody outside development could sign in with it.
+  // in production below while phone OTP is enabled.
   SMS_PROVIDER: z.enum(["twilio", "stub"]).default("stub"),
   TWILIO_ACCOUNT_SID: z.string().optional(),
   TWILIO_AUTH_TOKEN: z.string().optional(),
@@ -49,6 +101,12 @@ const EnvObject = z.object({
   R2_SECRET_ACCESS_KEY: z.string().min(1),
   R2_BUCKET: z.string().min(1),
   R2_PUBLIC_BASE_URL: z.string().url(),
+  // S3 API endpoint. Defaults to https://<account>.r2.cloudflarestorage.com;
+  // set it for a jurisdiction bucket (https://<account>.eu.r2.cloudflarestorage.com).
+  R2_ENDPOINT: z.preprocess(
+    (v) => (v === "" ? undefined : v),
+    z.string().url().optional(),
+  ),
 
   SENTRY_DSN: z.preprocess(
     (v) => (v === "" ? undefined : v),
@@ -106,17 +164,56 @@ export const EnvSchema = EnvObject.superRefine((env, ctx) => {
       });
     }
   }
-  if (env.NODE_ENV === "production" && env.SMS_PROVIDER === "stub") {
+  if (
+    env.NODE_ENV === "production" &&
+    env.PHONE_OTP_ENABLED &&
+    env.SMS_PROVIDER === "stub"
+  ) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ["SMS_PROVIDER"],
       message:
-        "the stub SMS provider cannot run in production — nobody could sign in",
+        "the stub SMS provider cannot run in production with PHONE_OTP_ENABLED — nobody could sign in by phone",
     });
+  }
+  // Without these, the cron endpoint refuses every call and no sweep runs.
+  if (env.NODE_ENV === "production" && cronModeOf(env) === CRON_MODES.HTTP) {
+    for (const key of ["CRON_OIDC_AUDIENCE", "CRON_INVOKER_EMAIL"] as const) {
+      if (!env[key]) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [key],
+          message: "required in production when CRON_MODE=http",
+        });
+      }
+    }
   }
 });
 
+function cronModeOf(env: z.infer<typeof EnvObject>): CronMode {
+  return resolveCronMode({ NODE_ENV: env.NODE_ENV, CRON_MODE: env.CRON_MODE });
+}
+
 export type Env = z.infer<typeof EnvSchema>;
+
+export interface CronConfig {
+  readonly mode: CronMode;
+  readonly oidcAudience: string | undefined;
+  readonly invokerEmail: string | undefined;
+}
+
+export interface ProxyConfig {
+  /** Unset: the X-Client-IP header is never trusted. */
+  readonly sharedSecret: string | undefined;
+}
+
+export interface BuildConfig {
+  readonly gitSha: string | undefined;
+}
+
+export function r2EndpointFor(accountId: string): string {
+  return `https://${accountId}.r2.cloudflarestorage.com`;
+}
 
 export interface AppConfig {
   readonly env: Env["NODE_ENV"];
@@ -128,8 +225,15 @@ export interface AppConfig {
     readonly url: string;
   };
   readonly redis: {
-    readonly url: string;
+    /** Unset when the deployment runs without Redis. */
+    readonly url: string | undefined;
   };
+  // The deploy-time groups below are optional in the type so hand-built
+  // fixtures (AppConfigService.fromValues) need not spell them out;
+  // buildAppConfig always fills them and AppConfigService applies defaults.
+  readonly cron?: CronConfig;
+  readonly proxy?: ProxyConfig;
+  readonly build?: BuildConfig;
   readonly auth: {
     readonly accessSecret: string;
     readonly refreshSecret: string;
@@ -139,6 +243,8 @@ export interface AppConfig {
     readonly adminRefreshTtl: string;
   };
   readonly sms: {
+    /** Phone OTP sign-in; off (undefined) by default: login is email + OTP. */
+    readonly phoneOtpEnabled?: boolean;
     readonly provider: Env["SMS_PROVIDER"];
     readonly from: string | undefined;
     readonly twilio: {
@@ -153,6 +259,8 @@ export interface AppConfig {
     readonly secretAccessKey: string;
     readonly bucket: string;
     readonly publicBaseUrl: string;
+    /** S3 API endpoint; defaults to the account's global R2 endpoint. */
+    readonly endpoint?: string;
   };
   readonly otp: {
     readonly ttlSeconds: number;
@@ -182,6 +290,13 @@ export function buildAppConfig(env: Env): AppConfig {
     sentryDsn: env.SENTRY_DSN,
     db: { url: env.DATABASE_URL },
     redis: { url: env.REDIS_URL },
+    cron: {
+      mode: cronModeOf(env),
+      oidcAudience: env.CRON_OIDC_AUDIENCE,
+      invokerEmail: env.CRON_INVOKER_EMAIL,
+    },
+    proxy: { sharedSecret: env.PROXY_SHARED_SECRET },
+    build: { gitSha: env.GIT_SHA },
     auth: {
       accessSecret: env.JWT_ACCESS_SECRET,
       refreshSecret: env.JWT_REFRESH_SECRET,
@@ -191,6 +306,7 @@ export function buildAppConfig(env: Env): AppConfig {
       adminRefreshTtl: env.JWT_ADMIN_REFRESH_TTL,
     },
     sms: {
+      phoneOtpEnabled: env.PHONE_OTP_ENABLED,
       provider: env.SMS_PROVIDER,
       from: env.SMS_FROM,
       twilio: {
@@ -205,6 +321,7 @@ export function buildAppConfig(env: Env): AppConfig {
       secretAccessKey: env.R2_SECRET_ACCESS_KEY,
       bucket: env.R2_BUCKET,
       publicBaseUrl: env.R2_PUBLIC_BASE_URL,
+      endpoint: env.R2_ENDPOINT ?? r2EndpointFor(env.R2_ACCOUNT_ID),
     },
     otp: {
       ttlSeconds: env.OTP_TTL_SECONDS,

@@ -17,6 +17,14 @@ const validEnv = (): NodeJS.ProcessEnv => ({
   CORS_ALLOWED_ORIGINS: "https://app.example.com, https://admin.example.com",
 });
 
+const productionEnv = (): NodeJS.ProcessEnv => ({
+  ...validEnv(),
+  NODE_ENV: "production",
+  CRON_OIDC_AUDIENCE: "https://api-xyz.a.run.app",
+  CRON_INVOKER_EMAIL: "scheduler@proj.iam.gserviceaccount.com",
+  PROXY_SHARED_SECRET: "p".repeat(32),
+});
+
 describe("AppConfigService", () => {
   describe("fromProcessEnv", () => {
     it("parses a valid env into a grouped config", () => {
@@ -53,8 +61,7 @@ describe("AppConfigService", () => {
 
     it("reports NODE_ENV helpers", () => {
       const svc = AppConfigService.fromProcessEnv({
-        ...validEnv(),
-        NODE_ENV: "production",
+        ...productionEnv(),
         SMS_PROVIDER: "twilio",
         TWILIO_ACCOUNT_SID: "ACtest",
         TWILIO_AUTH_TOKEN: "token",
@@ -65,13 +72,67 @@ describe("AppConfigService", () => {
       expect(svc.sms.twilio.accountSid).toBe("ACtest");
     });
 
-    it("refuses the stub SMS provider in production (nobody could sign in)", () => {
+    it("refuses the stub SMS provider in production when phone OTP is on", () => {
+      expect(() =>
+        AppConfigService.fromProcessEnv({
+          ...productionEnv(),
+          PHONE_OTP_ENABLED: "true",
+        }),
+      ).toThrow(/SMS_PROVIDER/);
+    });
+
+    it("boots in production without SMS or Twilio while phone OTP is off (the default)", () => {
+      const svc = AppConfigService.fromProcessEnv(productionEnv());
+      expect(svc.sms.phoneOtpEnabled).toBe(false);
+      expect(svc.sms.provider).toBe("stub");
+    });
+
+    it("treats REDIS_URL as optional", () => {
+      const env = validEnv();
+      delete env.REDIS_URL;
+      expect(AppConfigService.fromProcessEnv(env).redis.url).toBeUndefined();
+    });
+
+    it("requires the cron OIDC audience and invoker in production (cron over HTTP)", () => {
+      const env = productionEnv();
+      delete env.CRON_OIDC_AUDIENCE;
+      delete env.CRON_INVOKER_EMAIL;
+      expect(() => AppConfigService.fromProcessEnv(env)).toThrow(
+        /CRON_OIDC_AUDIENCE[\s\S]*CRON_INVOKER_EMAIL/,
+      );
+    });
+
+    it("exposes the cron, proxy, build and R2 endpoint settings", () => {
+      const svc = AppConfigService.fromProcessEnv({
+        ...productionEnv(),
+        GIT_SHA: "abc1234",
+        R2_ENDPOINT: "https://acct.eu.r2.cloudflarestorage.com",
+      });
+      expect(svc.cron).toEqual({
+        mode: "http",
+        oidcAudience: "https://api-xyz.a.run.app",
+        invokerEmail: "scheduler@proj.iam.gserviceaccount.com",
+      });
+      expect(svc.proxy.sharedSecret).toBe("p".repeat(32));
+      expect(svc.build.gitSha).toBe("abc1234");
+      expect(svc.media.endpoint).toBe(
+        "https://acct.eu.r2.cloudflarestorage.com",
+      );
+    });
+
+    it("defaults the R2 endpoint to the account's global endpoint", () => {
+      const svc = AppConfigService.fromProcessEnv(validEnv());
+      expect(svc.media.endpoint).toBe("https://acct.r2.cloudflarestorage.com");
+      expect(svc.cron.mode).toBe("in-process");
+    });
+
+    it("rejects a short PROXY_SHARED_SECRET", () => {
       expect(() =>
         AppConfigService.fromProcessEnv({
           ...validEnv(),
-          NODE_ENV: "production",
+          PROXY_SHARED_SECRET: "short",
         }),
-      ).toThrow(/SMS_PROVIDER/);
+      ).toThrow(/PROXY_SHARED_SECRET/);
     });
 
     it("requires Twilio credentials and a sender when SMS_PROVIDER=twilio", () => {
