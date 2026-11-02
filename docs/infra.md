@@ -87,7 +87,6 @@ Local secrets live in `~/.config/on-set/secrets.env` (mode 600), never in git, a
    - **Supabase**: project `on-set-prod` in the Souvie org, region `eu-central-1`
      (Frankfurt, next to Cloud Run). Note the transaction pooler (`:6543`) and session
      pooler (`:5432`) URLs.
-   - **Upstash Redis**: database `on-set-prod`, AWS `eu-central-1`, TLS on, eviction off.
    - **R2 API token**: Object Read & Write, scoped to `on-set-media-prod`.
    - **Resend**: Resend's free plan allows one domain per team and souvie.app already
      uses it, so create a second team "ON-SET" (free, 3,000 emails/month) and add
@@ -99,7 +98,6 @@ Local secrets live in `~/.config/on-set/secrets.env` (mode 600), never in git, a
    add() { printf %s "$2" | gcloud secrets versions add "$1" --project on-set-prod --data-file=- >/dev/null && echo "set $1"; }
    add database-url        "postgresql://postgres.<ref>:<pw-urlencoded>@aws-0-eu-central-1.pooler.supabase.com:6543/postgres?pgbouncer=true&connection_limit=5"
    add database-url-direct "postgresql://postgres.<ref>:<pw-urlencoded>@aws-0-eu-central-1.pooler.supabase.com:5432/postgres"
-   add redis-url           "rediss://default:<token>@<name>.upstash.io:6379"
    add jwt-access-secret   "$(openssl rand -base64 48)"
    add jwt-refresh-secret  "$(openssl rand -base64 48)"
    add otp-hmac-secret     "$(openssl rand -base64 48)"
@@ -108,14 +106,13 @@ Local secrets live in `~/.config/on-set/secrets.env` (mode 600), never in git, a
    add sentry-dsn-api      "$(cd infra/envs/prod && tofu output -json sentry_dsns | jq -r .api)"
    add resend-api-key      "<Resend ON-SET team key, sending access, domain on-set.app>"
    PROXY=$(openssl rand -hex 32); add proxy-shared-secret "$PROXY"
-   # Only while SMS_PROVIDER=twilio:
-   add twilio-account-sid "<sid>"; add twilio-auth-token "<token>"
    ```
    Every secret `deploy.yml` maps must have a version before the first deploy.
 7. **GitHub** (`on-set-app/ecc-backend` → Settings):
    - Variables: `GCP_WIF_PROVIDER` (= `tofu output -raw workload_identity_provider`),
-     `API_RUN_URL` (= `tofu output -raw api_run_url`), `SMS_PROVIDER` (`twilio` until the
-     email-OTP change lands), optional `SMS_FROM`.
+     `API_RUN_URL` (= `tofu output -raw api_run_url`). Login is email + OTP, so no SMS
+     provider or Twilio secrets (decided 2026-11-02). No Redis either: OTP, lockout and
+     rate limits live in Postgres or in memory.
    - Secrets: `CLOUDFLARE_API_TOKEN` (Workers Scripts Edit on the account, Workers Routes
      Edit + DNS Edit on `on-set.app`), and for the drift check read-only
      `CLOUDFLARE_API_TOKEN_READ` and `SENTRY_AUTH_TOKEN_READ`.
@@ -201,7 +198,7 @@ listeners, which change 2 fixes. Compared with the alternatives:
 | Cloud Tasks for push sends | $0 (1M ops free) | Only if request latency needs it |
 | Worker service, min 1, CPU always on (1 vCPU, 512 MiB, europe-west3) | ≈ $60–70 (≈ $35 at 0.5 vCPU), plus BullMQ's idle Redis polling: ~100–300k commands/day per queue, $6–18 on Upstash pay-as-you-go | Not justified at this scale |
 
-**Redis: keep it for TestFlight on Upstash, remove it later.** What uses it today:
+**Superseded 2026-11-02: no Redis at all; the analysis below is kept for the record.** **Redis: keep it for TestFlight on Upstash, remove it later.** What uses it today:
 OTP codes and per-number limits (`otp.service.ts`), admin login lockout, the throttler's
 storage (one `EVAL` per request), `CacheService` (principal status, unread counts: a
 `GET` on most authenticated requests), cron locks, and `/v1/health/ready`.
@@ -268,7 +265,7 @@ on the same billing account and Cloudflare account. "Light load" ≈ 500 daily u
 | Secret Manager (13 secrets) | ~$0.50 | ~$0.50 |
 | Cloud Scheduler (8 jobs) | $0.50 | $0.50 |
 | Monitoring, logging, egress | $0 | ~$1 |
-| Upstash Redis | $0 | ~$8 (or $10 fixed) |
+| Upstash Redis | not used | not used |
 | R2 (10 GB free, no egress fees) | $0 | ~$0.60 |
 | Workers (api proxy + admin) | $0 | $0 (or $5 Workers Paid past 100k requests/day) |
 | Supabase | $0 on Free | $25 Pro (see below) |

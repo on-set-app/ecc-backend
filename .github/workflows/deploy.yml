@@ -104,9 +104,7 @@ jobs:
 
       - name: Deploy new revision without traffic
         env:
-          SMS_PROVIDER: ${{ vars.SMS_PROVIDER || 'twilio' }}
           API_RUN_URL: ${{ vars.API_RUN_URL }}
-          SMS_FROM: ${{ vars.SMS_FROM }}
         run: |
           TAG="sha-${GITHUB_SHA::7}"
           # '@' separates entries so values may contain commas (gcloud's ^delim^ syntax).
@@ -115,19 +113,14 @@ jobs:
           ENV_VARS+="@CORS_ALLOWED_ORIGINS=https://admin.on-set.app"
           ENV_VARS+="@SUPPORT_CONTACT_EMAIL=support@on-set.app@EMAIL_FROM=ON-SET <no-reply@on-set.app>"
           ENV_VARS+="@CRON_INVOKER_EMAIL=${SCHEDULER_SA}@CRON_OIDC_AUDIENCE=${API_RUN_URL}"
-          ENV_VARS+="@SMS_PROVIDER=${SMS_PROVIDER}"
-          [ -n "$SMS_FROM" ] && ENV_VARS+="@SMS_FROM=${SMS_FROM}"
 
           # Every secret named here must already have a version, or the deploy fails.
-          SECRETS="DATABASE_URL=database-url:latest,REDIS_URL=redis-url:latest"
+          SECRETS="DATABASE_URL=database-url:latest"
           SECRETS+=",JWT_ACCESS_SECRET=jwt-access-secret:latest,JWT_REFRESH_SECRET=jwt-refresh-secret:latest"
           SECRETS+=",OTP_HMAC_SECRET=otp-hmac-secret:latest"
           SECRETS+=",R2_ACCESS_KEY_ID=r2-access-key-id:latest,R2_SECRET_ACCESS_KEY=r2-secret-access-key:latest"
           SECRETS+=",SENTRY_DSN=sentry-dsn-api:latest,RESEND_API_KEY=resend-api-key:latest"
           SECRETS+=",PROXY_SHARED_SECRET=proxy-shared-secret:latest"
-          if [ "$SMS_PROVIDER" = "twilio" ]; then
-            SECRETS+=",TWILIO_ACCOUNT_SID=twilio-account-sid:latest,TWILIO_AUTH_TOKEN=twilio-auth-token:latest"
-          fi
 
           # `node dist/main.js` replaces the image CMD (no migrate at boot; see the step above).
           gcloud run deploy api --region "$GCP_REGION" --image "$IMAGE:$GITHUB_SHA" \

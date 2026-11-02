@@ -22,7 +22,6 @@ locals {
   secret_names = [
     "database-url",        # Supabase transaction pooler (:6543, ?pgbouncer=true), runtime
     "database-url-direct", # Supabase session pooler (:5432), prisma migrate only
-    "redis-url",           # Upstash rediss:// URL
     "jwt-access-secret",
     "jwt-refresh-secret",
     "otp-hmac-secret",
@@ -31,8 +30,6 @@ locals {
     "sentry-dsn-api",
     "resend-api-key",      # email OTP (TestFlight login)
     "proxy-shared-secret", # api-proxy Worker -> Cloud Run (docs/infra.md, "Client IP")
-    "twilio-account-sid",  # only while SMS_PROVIDER=twilio
-    "twilio-auth-token",
   ]
 }
 

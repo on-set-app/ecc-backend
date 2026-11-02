@@ -14,3 +14,7 @@ coverage/
 .idea/
 prisma/migrations/dev.db*
 .superpowers/
+
+# OpenTofu plan files and Supabase CLI cache
+tfplan
+supabase/.temp/
