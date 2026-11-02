@@ -1,4 +1,4 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable } from "@nestjs/common";
 import { OnEvent } from "@nestjs/event-emitter";
 
 import type {
@@ -6,7 +6,6 @@ import type {
   BookingEventPayload,
   MessageCreatedPayload,
   InvitationCreatedPayload,
-  NotificationSubjectType,
   NotificationType,
   ProjectDatesChangedPayload,
   RatingCreatedPayload,
@@ -26,24 +25,20 @@ import {
 } from "@shared";
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
-import { PushService } from "../push/push.service";
-
-import { NotificationService } from "./notification.service";
-import { classifyPriority, shouldPush } from "./notification.priority";
 import {
-  coerceLocale,
-  renderNotification,
-  type RenderTokens,
-} from "./notification.templates";
+  NotificationSender,
+  type SendNotificationArgs,
+} from "./notification.sender";
+import type { RenderTokens } from "./notification.templates";
 
 // =============================================================================
 // NotificationListener — single subscriber for every domain event that
 // surfaces in the notification feed.
 // -----------------------------------------------------------------------------
 // All handlers share the same shape:
-//   1. Resolve recipient locale via PrismaService (cheap lookup on User)
-//   2. Render title/body from notification.templates using the locale
-//   3. Persist via NotificationService.record
+//   1. Map the event payload to a type + template tokens + deep link
+//   2. Hand it to NotificationSender, which renders, stores (with the
+//      tokens, for read-time re-rendering) and pushes
 //
 // Errors inside a handler MUST NOT propagate — domain transactions have
 // already committed by the time the event fires. We log + swallow so a
@@ -55,12 +50,9 @@ import {
 
 @Injectable()
 export class NotificationListener {
-  private readonly logger = new Logger(NotificationListener.name);
-
   constructor(
-    private readonly notifications: NotificationService,
+    private readonly sender: NotificationSender,
     private readonly prisma: PrismaService,
-    private readonly push: PushService,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -468,70 +460,8 @@ export class NotificationListener {
     });
   }
 
-  private async materialize(args: {
-    type: NotificationType;
-    recipientUserId: string;
-    tokens: RenderTokens;
-    // Derived from the shared enum rather than re-listed by hand — the
-    // hand-written union that used to sit here had already drifted.
-    subjectType: NotificationSubjectType;
-    subjectId: string;
-    actionRoute: string | null;
-  }): Promise<void> {
-    try {
-      const locale = await this.lookupLocale(args.recipientUserId);
-      const rendered = renderNotification(args.type, locale, args.tokens);
-      // ON-SET Phase 8: classified ONCE, here, and used for both the stored
-      // row and the push. Deriving it twice would let the bell row claim a
-      // tier the delivery did not honour.
-      const priority = classifyPriority(args.type);
-      await this.notifications.record({
-        userId: args.recipientUserId,
-        type: args.type,
-        priority,
-        title: rendered.title,
-        body: rendered.body,
-        subjectType: args.subjectType,
-        subjectId: args.subjectId,
-        actionRoute: args.actionRoute,
-      });
-      // Sprint 7: fan out to every live device of the recipient. The
-      // bell row above is the source of truth — push delivery is a
-      // best-effort layer on top, errors are caught + logged inside
-      // PushService and never propagate to break this materialize().
-      //
-      // ON-SET Phase 8: SILENT stops here. The row above already landed, so
-      // the user finds it the next time they open the bell — which is the
-      // entire point of the tier. Returning early rather than sending a
-      // muted push also saves the fan-out for the notifications that are
-      // highest-volume and least urgent.
-      if (!shouldPush(priority)) return;
-      await this.push.fanOut({
-        recipientUserId: args.recipientUserId,
-        priority,
-        title: rendered.title,
-        body: rendered.body,
-        actionRoute: args.actionRoute,
-        subjectType: args.subjectType,
-        subjectId: args.subjectId,
-      });
-    } catch (err) {
-      // Swallow to keep notification failures from masquerading as the
-      // original domain operation failing. Surface in logs for ops review.
-      this.logger.error(
-        `Failed to materialize ${args.type} notification for user ${args.recipientUserId}: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
-      );
-    }
-  }
-
-  private async lookupLocale(userId: string): Promise<"en" | "ar"> {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: { locale: true },
-    });
-    return coerceLocale(user?.locale);
+  private materialize(args: SendNotificationArgs): Promise<void> {
+    return this.sender.send(args);
   }
 
   // Deep-link routes are mobile route paths. They keep the listener

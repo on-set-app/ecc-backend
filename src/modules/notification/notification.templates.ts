@@ -1,11 +1,15 @@
 import type { NotificationType } from "@shared";
 
+import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
+
 // =============================================================================
 // Notification rendering templates.
 // -----------------------------------------------------------------------------
-// Title/body strings are baked at write time using the recipient's locale.
-// Live for a long time in the database, so renames are breaking. Adding a
-// new locale: copy the `en` block to a new key and translate in place.
+// Rendered TWICE: at write time in the recipient's locale (the stored
+// fallback, and the push), and again at read time from the row's stored
+// params in the reader's CURRENT locale — so switching language re-renders
+// the whole feed. Adding a new locale: copy the `en` block to a new key and
+// translate in place.
 //
 // Templates are deliberately short — they appear in a list row at ~16pt,
 // so anything past ~80 chars in the body wraps awkwardly on small phones.
@@ -16,7 +20,11 @@ import type { NotificationType } from "@shared";
 //   {producer}  producer company name (e.g. "Mizan Studios")
 //   {talent}    talent display name (e.g. "Mario Sobhy")
 //   {reason}    optional decline/cancel reason; templates that include it
-//               are only used when the reason is present.
+//               are only used when the reason is present. Contact details
+//               are redacted at render time — the reason is free text.
+//   {subjectLabel} / {subjectQuoted}
+//               derived from the subjectType / subjectTitle params of the
+//               moderation family; never passed directly.
 // =============================================================================
 
 export type SupportedLocale = "en" | "ar";
@@ -117,7 +125,7 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
     // a national ID.
     VERIFICATION_APPROVED: {
       title: "Verification approved",
-      body: "Your verification was approved. Your document has been deleted.",
+      body: "Your verification was approved. Your account now shows as verified.",
     },
     VERIFICATION_REJECTED: {
       title: "Verification needs another look",
@@ -152,38 +160,74 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
       title: "How did it go?",
       body: "Rate {producer} for {role} on {project}.",
     },
+    // --- QA 2026-11-02: moderation outcomes -----------------------------
+    // Written by the admin modules. CONTENT_* name the subject by a
+    // localized noun ({subjectLabel}, derived from subjectType) and its
+    // title when it has one; REPORT_RESOLVED goes to the reporter and never
+    // names the subject — the reported person must stay anonymous to them
+    // and vice versa.
+    PROJECT_APPROVED: {
+      title: "Your project is live",
+      body: "{project} was approved and is now visible to talent.",
+    },
+    PROJECT_REJECTED: {
+      title: "Your project needs changes",
+      body: "{project} wasn't approved. Open the app for details.",
+      bodyWithReason: "{project} wasn't approved. Reason: {reason}",
+    },
+    MODERATION_WARNING: {
+      title: "A note from moderation",
+      body: "We reviewed a report about your account. Please follow the community guidelines.",
+      bodyWithReason: "We reviewed a report about your account: {reason}",
+    },
+    CONTENT_HIDDEN: {
+      title: "Content hidden",
+      body: "Your {subjectLabel}{subjectQuoted} was hidden after a review. Contact support with any questions.",
+    },
+    CONTENT_RESTORED: {
+      title: "Content restored",
+      body: "Your {subjectLabel}{subjectQuoted} is visible again.",
+    },
+    REPORT_RESOLVED: {
+      title: "Your report was reviewed",
+      body: "Thanks for reporting. Our team reviewed it and took action where needed.",
+    },
   },
+  // Arabic copy is gender-neutral: an actor's name never drives a gendered
+  // verb ("قبل/قبلت" read as a form, not a sentence), and the reader is
+  // never addressed with a gendered imperative. Passive and nominal
+  // constructions ("تم قبول…", "رسالة جديدة من…") carry the sentence.
   ar: {
     APPLICATION_SHORTLISTED: {
       title: "تم اختيارك للقائمة المختصرة",
-      body: "اختارتك {producer} في القائمة المختصرة لدور {role} في مشروع {project}.",
+      body: "تم اختيارك في القائمة المختصرة لدور {role} في مشروع {project} من {producer}.",
     },
     APPLICATION_REJECTED: {
       title: "تحديث التقديم",
-      body: "اعتذرت {producer} عن تقديمك لدور {role} في مشروع {project}.",
+      body: "ماتمش اختيار تقديمك لدور {role} في مشروع {project} من {producer}.",
     },
     APPLICATION_WITHDRAWN: {
       title: "تم سحب التقديم",
-      body: "سحب/سحبت {talent} تقديمه/تقديمها لدور {role}.",
+      body: "تم سحب تقديم {talent} لدور {role}.",
     },
     BOOKING_ISSUED: {
       title: "عرض حجز جديد",
-      body: "عرضت عليك {producer} دور {role} في مشروع {project}. اقبل أو ارفض للتأكيد.",
+      body: "عرض من {producer} لدور {role} في مشروع {project}. مستنيين ردك بالقبول أو الرفض.",
     },
     BOOKING_ACCEPTED: {
       title: "تم قبول الحجز",
-      body: "قبل/قبلت {talent} حجزك لدور {role}.",
+      body: "تم قبول حجزك لدور {role} من {talent}.",
     },
     BOOKING_DECLINED: {
       title: "تم رفض الحجز",
-      body: "رفض/رفضت {talent} حجزك لدور {role}.",
-      bodyWithReason: "رفض/رفضت {talent} حجزك لدور {role}. السبب: {reason}",
+      body: "تم رفض حجزك لدور {role} من {talent}.",
+      bodyWithReason: "تم رفض حجزك لدور {role} من {talent}. السبب: {reason}",
     },
     BOOKING_CANCELLED: {
       title: "تم إلغاء الحجز",
-      body: "ألغت {producer} حجزك لدور {role} في مشروع {project}.",
+      body: "تم إلغاء حجزك لدور {role} في مشروع {project} من {producer}.",
       bodyWithReason:
-        "ألغت {producer} حجزك لدور {role} في مشروع {project}. السبب: {reason}",
+        "تم إلغاء حجزك لدور {role} في مشروع {project} من {producer}. السبب: {reason}",
     },
     BOOKING_COMPLETED: {
       title: "انتهى الحجز",
@@ -191,50 +235,50 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
     },
     MESSAGE_RECEIVED: {
       title: "رسالة جديدة",
-      body: "بعت/بعتت {talent} رسالة بخصوص دور {role}.",
+      body: "رسالة جديدة من {talent} بخصوص دور {role}.",
     },
     REVIEW_RECEIVED: {
-      title: "مراجعة جديدة",
-      body: "قيّم/قيّمت {talent} شغلك — اضغط للقراءة.",
+      title: "تقييم جديد",
+      body: "وصلك تقييم جديد من {talent} — التفاصيل في التطبيق.",
     },
     INVITE_RECEIVED: {
       title: "دعوة للتقديم",
-      body: "دعتك {producer} للتقديم على دور {role} في مشروع {project}.",
+      body: "دعوة من {producer} للتقديم على دور {role} في مشروع {project}.",
     },
     ROLE_MATCHED: {
       title: "دور جديد يناسبك",
-      body: "{producer} بتبحث عن {role} في مشروع {project} — مناسب لملفك.",
+      body: "دور {role} في مشروع {project} من {producer} مناسب لملفك.",
     },
     PROJECT_DATES_CHANGED: {
       title: "تغيّرت مواعيد التصوير",
-      body: "{producer} غيّر مواعيد تصوير {project} — راجع المواعيد الجديدة.",
+      body: "تم تغيير مواعيد تصوير {project} من {producer} — المواعيد الجديدة في التطبيق.",
     },
     TAPE_REQUESTED: {
       title: "مطلوب سيلف تيب",
-      body: "طلبت منك {producer} سيلف تيب لدور {role} في مشروع {project}.",
+      body: "طلب سيلف تيب من {producer} لدور {role} في مشروع {project}.",
     },
     TAPE_SUBMITTED: {
       title: "وصل السيلف تيب",
-      body: "بعت/بعتت {talent} السيلف تيب لدور {role}.",
+      body: "وصل السيلف تيب من {talent} لدور {role}.",
     },
     TAPE_DECLINED: {
-      title: "تم رفض طلب السيلف تيب",
-      body: "اعتذر/اعتذرت {talent} عن طلب السيلف تيب لدور {role}.",
+      title: "تم الاعتذار عن السيلف تيب",
+      body: "تم الاعتذار عن طلب السيلف تيب لدور {role} من {talent}.",
       bodyWithReason:
-        "اعتذر/اعتذرت {talent} عن طلب السيلف تيب لدور {role}. السبب: {reason}",
+        "تم الاعتذار عن طلب السيلف تيب لدور {role} من {talent}. السبب: {reason}",
     },
     TAPE_CANCELLED: {
       title: "تم إلغاء طلب السيلف تيب",
-      body: "ألغت {producer} طلب السيلف تيب لدور {role}.",
+      body: "تم إلغاء طلب السيلف تيب لدور {role} من {producer}.",
     },
     VERIFICATION_APPROVED: {
       title: "تم توثيق حسابك",
-      body: "تمت الموافقة على التوثيق، واتمسحت صورة المستند.",
+      body: "تمت الموافقة على التوثيق، وحسابك بقى موثّق.",
     },
     VERIFICATION_REJECTED: {
       title: "التوثيق محتاج مراجعة",
-      body: "ماقدرناش نأكد المستند. افتح التطبيق وجرب تاني.",
-      bodyWithReason: "ماقدرناش نأكد المستند. {reason}",
+      body: "ماقدرناش نأكد التوثيق. المحاولة متاحة تاني من التطبيق.",
+      bodyWithReason: "ماقدرناش نأكد التوثيق. {reason}",
     },
     SAVED_ROLE_DEADLINE: {
       title: "التقديم بيقفل قريب",
@@ -256,7 +300,34 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
     },
     RATING_REMINDER: {
       title: "الشغل كان عامل إيه؟",
-      body: "قيّم {producer} على دور {role} في {project}.",
+      body: "تقييم {producer} على دور {role} في {project} متاح دلوقتي.",
+    },
+    // --- QA 2026-11-02: moderation outcomes -----------------------------
+    PROJECT_APPROVED: {
+      title: "مشروعك اتنشر",
+      body: "تمت الموافقة على {project} وبقى ظاهر للمواهب.",
+    },
+    PROJECT_REJECTED: {
+      title: "مشروعك محتاج تعديل",
+      body: "ماتمتش الموافقة على {project}. التفاصيل في التطبيق.",
+      bodyWithReason: "ماتمتش الموافقة على {project}. السبب: {reason}",
+    },
+    MODERATION_WARNING: {
+      title: "تنبيه من فريق المراجعة",
+      body: "راجعنا بلاغ عن حسابك. الالتزام بإرشادات المجتمع مطلوب.",
+      bodyWithReason: "راجعنا بلاغ عن حسابك: {reason}",
+    },
+    CONTENT_HIDDEN: {
+      title: "تم إخفاء محتوى",
+      body: "تم إخفاء {subjectLabel}{subjectQuoted} بعد المراجعة. فريق الدعم موجود لأي استفسار.",
+    },
+    CONTENT_RESTORED: {
+      title: "المحتوى ظاهر تاني",
+      body: "تمت إعادة إظهار {subjectLabel}{subjectQuoted}.",
+    },
+    REPORT_RESOLVED: {
+      title: "تمت مراجعة بلاغك",
+      body: "شكراً على البلاغ. فريقنا راجعه واتخذ الإجراء المناسب.",
     },
   },
 };
@@ -283,6 +354,60 @@ export interface RenderTokens {
   address?: string;
   /** City, so the shoot-day body has something to say when address is empty. */
   city?: string;
+  // --- QA 2026-11-02 (moderation outcomes) --------------------------------
+  /**
+   * What was hidden or restored, as a ReportSubjectType value
+   * (TALENT_PROFILE | PRODUCER_PROFILE | PROJECT | MESSAGE). Rendered as a
+   * localized noun, never verbatim.
+   */
+  subjectType?: string;
+  /** Its title or name, when it has one (a message does not). */
+  subjectTitle?: string;
+}
+
+// Possessive nouns for the moderation family's {subjectLabel}. Unknown or
+// missing subject types fall back to the generic "content" so a new report
+// subject never renders an enum value at a user.
+const SUBJECT_LABELS: Record<SupportedLocale, Record<string, string>> = {
+  en: {
+    TALENT_PROFILE: "profile",
+    PRODUCER_PROFILE: "profile",
+    PROJECT: "project",
+    MESSAGE: "message",
+  },
+  ar: {
+    TALENT_PROFILE: "ملفك",
+    PRODUCER_PROFILE: "ملفك",
+    PROJECT: "مشروعك",
+    MESSAGE: "رسالتك",
+  },
+};
+const SUBJECT_LABEL_FALLBACK: Record<SupportedLocale, string> = {
+  en: "content",
+  ar: "المحتوى",
+};
+
+type DerivedTokens = RenderTokens & {
+  subjectLabel?: string;
+  subjectQuoted?: string;
+};
+
+function deriveTokens(
+  locale: SupportedLocale,
+  tokens: RenderTokens,
+): DerivedTokens {
+  const title = tokens.subjectTitle?.trim();
+  const quoted = title ? (locale === "ar" ? ` «${title}»` : ` “${title}”`) : "";
+  return {
+    ...tokens,
+    // The reason is the one free-text token a person typed; it reaches a
+    // lock screen, so it gets the same contact redaction as chat.
+    reason: redactContactDetails(tokens.reason),
+    subjectLabel:
+      (tokens.subjectType && SUBJECT_LABELS[locale][tokens.subjectType]) ??
+      SUBJECT_LABEL_FALLBACK[locale],
+    subjectQuoted: quoted,
+  };
 }
 
 export interface RenderedNotification {
@@ -290,12 +415,12 @@ export interface RenderedNotification {
   readonly body: string;
 }
 
-function applyTokens(template: string, tokens: RenderTokens): string {
+function applyTokens(template: string, tokens: DerivedTokens): string {
   // Naive {token} replacement; templates are static so no escaping needed.
   // Missing tokens fall through as empty strings to avoid leaking the
   // literal {token} placeholder if a payload is malformed.
   return template.replace(/\{(\w+)\}/g, (_, key: string) => {
-    const value = tokens[key as keyof RenderTokens];
+    const value = tokens[key as keyof DerivedTokens];
     return value ?? "";
   });
 }
@@ -312,14 +437,15 @@ export function renderNotification(
 ): RenderedNotification {
   const localeTemplates = TEMPLATES[locale] ?? TEMPLATES.en;
   const tpl = localeTemplates[type];
+  const derived = deriveTokens(TEMPLATES[locale] ? locale : "en", tokens);
   // Variant selection is deliberately ordered and mutually exclusive: no
   // template defines both, and a reason is the more specific signal.
   let body = tpl.body;
-  if (tokens.reason && tpl.bodyWithReason) body = tpl.bodyWithReason;
-  else if (tokens.address && tpl.bodyWithAddress) body = tpl.bodyWithAddress;
+  if (derived.reason && tpl.bodyWithReason) body = tpl.bodyWithReason;
+  else if (derived.address && tpl.bodyWithAddress) body = tpl.bodyWithAddress;
   return {
-    title: applyTokens(tpl.title, tokens),
-    body: applyTokens(body, tokens),
+    title: applyTokens(tpl.title, derived),
+    body: applyTokens(body, derived),
   };
 }
 
@@ -327,4 +453,35 @@ export function renderNotification(
 export function coerceLocale(raw: string | null | undefined): SupportedLocale {
   if (raw === "ar" || raw === "en") return raw;
   return "en";
+}
+
+const RENDER_TOKEN_KEYS = [
+  "role",
+  "project",
+  "producer",
+  "talent",
+  "reason",
+  "days",
+  "address",
+  "city",
+  "subjectType",
+  "subjectTitle",
+] as const satisfies ReadonlyArray<keyof RenderTokens>;
+
+/**
+ * Narrow a stored `params` JSON value back to RenderTokens. Anything that is
+ * not an object of strings is ignored key by key; a non-object returns null
+ * so the caller falls back to the row's stored title/body.
+ */
+export function toRenderTokens(raw: unknown): RenderTokens | null {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    return null;
+  }
+  const source = raw as Record<string, unknown>;
+  const tokens: RenderTokens = {};
+  for (const key of RENDER_TOKEN_KEYS) {
+    const value = source[key];
+    if (typeof value === "string") tokens[key] = value;
+  }
+  return tokens;
 }

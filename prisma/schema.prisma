@@ -166,6 +166,13 @@ enum NotificationType {
   SHOOT_REMINDER
   SHOOT_TODAY
   RATING_REMINDER
+  // QA 2026-11-02: moderation outcomes, written by the admin modules.
+  PROJECT_APPROVED
+  PROJECT_REJECTED
+  MODERATION_WARNING
+  CONTENT_HIDDEN
+  CONTENT_RESTORED
+  REPORT_RESOLVED
 }
 
 // ON-SET Phase 8: how urgently a notification reaches the phone. Decided at
@@ -924,6 +931,10 @@ model Message {
   // (e.g. 'booking.issued', 'booking.cancelled'). NULL for USER messages.
   // Used by mobile to render a distinct icon/style per system event kind.
   systemEventType String?
+  // QA 2026-11-02: SYSTEM-message template tokens. When set, the body is
+  // rendered at read time for the VIEWER (their locale and their side of the
+  // thread); `body` stays as the write-time fallback for older rows.
+  systemParams    Json?
   // For SYSTEM messages narrating a booking event: the booking this
   // message references. Lets mobile render an interactive offer card
   // anchored to the real Booking aggregate. NULL for USER messages and
@@ -1087,6 +1098,11 @@ model Notification {
   subjectType String
   subjectId   String
   actionRoute String?
+  // QA 2026-11-02: the template tokens the row was written with. When set,
+  // title/body are re-rendered at read time in the reader's CURRENT locale;
+  // the stored title/body are the write-time fallback (and what rows written
+  // before this column existed still show).
+  params      Json?
   // ON-SET Phase 8: delivery tier, decided at write time. Existing rows
   // backfill to STANDARD — the tier that pushes but does not shout, which is
   // the only safe assumption about a notification nobody classified.

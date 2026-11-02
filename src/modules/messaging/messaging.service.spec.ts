@@ -208,6 +208,7 @@ function makeMessageRow(overrides: Partial<Message> = {}): MessageWithFromUser {
     toId: "u-prod",
     kind: "USER",
     body: "hello",
+    systemParams: null,
     flagged: false,
     systemEventType: null,
     bookingId: null,
