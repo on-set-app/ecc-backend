@@ -7,8 +7,10 @@ import type {
   InvitationListResult,
   InvitationView,
   ListInvitationsQuery,
+  ListSentInvitationsQuery,
+  SentInvitationListResult,
 } from "@shared";
-import { Events } from "@shared";
+import { Events, SENT_INVITATIONS_MAX } from "@shared";
 
 import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
 import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
@@ -23,7 +25,7 @@ import { ConflictService } from "../availability/conflict.service";
 import { ProducerRepository } from "../producer/producer.repository";
 import { TalentRepository } from "../talent/talent.repository";
 
-import { toInvitationView } from "./invitation.mapper";
+import { toInvitationView, toSentInvitationItem } from "./invitation.mapper";
 import { InvitationRepository } from "./invitation.repository";
 
 // =============================================================================
@@ -163,6 +165,27 @@ export class InvitationService {
         ? encodeCursor({ id: items[items.length - 1].id })
         : null;
     return { items, nextCursor };
+  }
+
+  /**
+   * Producer-side: the invitations the caller has sent one talent, any
+   * status, so the invite sheet can show "Invited" after a restart. Scoped
+   * to the caller's producer id — a talentId of someone they never invited
+   * simply returns no items (no visibility oracle).
+   */
+  async listSent(
+    userId: string,
+    query: ListSentInvitationsQuery,
+  ): Promise<SentInvitationListResult> {
+    const producer = await this.producers.findByUserId(userId);
+    if (!producer) throw new ForbiddenError("Producer profile required");
+    const rows = await this.repo.listSentByProducer({
+      producerId: producer.id,
+      talentId: query.talentId,
+      roleId: query.roleId,
+      limit: SENT_INVITATIONS_MAX,
+    });
+    return { items: rows.map(toSentInvitationItem) };
   }
 
   async decline(userId: string, invitationId: string): Promise<InvitationView> {

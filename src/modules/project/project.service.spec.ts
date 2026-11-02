@@ -58,6 +58,8 @@ function makeRoleRepo() {
     create: jest.fn(),
     update: jest.fn(),
     delete: jest.fn(),
+    close: jest.fn(),
+    reopen: jest.fn(),
   };
 }
 
@@ -1517,6 +1519,129 @@ describe("ProjectService.deleteRole", () => {
       NotFoundError,
     );
   });
+});
+
+// =============================================================================
+// Close / reopen a single role (ON-SET producer screens)
+// =============================================================================
+describe("ProjectService.closeRole", () => {
+  it("closes an open role on a live project and returns the RoleView", async () => {
+    const { svc, roleRepo, repo } = makeService();
+    roleRepo.findByIdWithProject.mockResolvedValue({
+      ...makeRoleRow(),
+      project: makeProjectRow({ status: "PUBLISHED", rolesFrozen: true }),
+    });
+    const closedAt = new Date("2026-11-02T10:00:00Z");
+    roleRepo.close.mockResolvedValue(makeRoleRow({ closedAt }));
+
+    const view = await svc.closeRole("u1", "r1");
+
+    expect(roleRepo.close).toHaveBeenCalledWith("r1", expect.any(Date));
+    expect(view.closedAt).toBe(closedAt.toISOString());
+    // Closing is not a content change — the project stays live.
+    expect(roleRepo.update).not.toHaveBeenCalled();
+    expect(repo.update).not.toHaveBeenCalled();
+  });
+
+  it("is idempotent: an already-closed role comes back unchanged", async () => {
+    const { svc, roleRepo } = makeService();
+    const closedAt = new Date("2026-11-01T10:00:00Z");
+    roleRepo.findByIdWithProject.mockResolvedValue({
+      ...makeRoleRow({ closedAt }),
+      project: makeProjectRow({ status: "CLOSED" }),
+    });
+
+    const view = await svc.closeRole("u1", "r1");
+
+    expect(view.closedAt).toBe(closedAt.toISOString());
+    expect(roleRepo.close).not.toHaveBeenCalled();
+  });
+
+  it.each(["DRAFT", "PENDING_REVIEW", "REJECTED"] as const)(
+    "refuses an open role on a %s project (409 ROLE_NOT_CLOSABLE)",
+    async (status) => {
+      const { svc, roleRepo } = makeService();
+      roleRepo.findByIdWithProject.mockResolvedValue({
+        ...makeRoleRow(),
+        project: makeProjectRow({ status }),
+      });
+      await expect(svc.closeRole("u1", "r1")).rejects.toMatchObject({
+        code: "ROLE_NOT_CLOSABLE",
+        status: 409,
+      });
+      expect(roleRepo.close).not.toHaveBeenCalled();
+    },
+  );
+
+  it("404s on another producer's role", async () => {
+    const { svc, roleRepo } = makeService();
+    roleRepo.findByIdWithProject.mockResolvedValue({
+      ...makeRoleRow(),
+      project: makeProjectRow({ producerId: "p-other", status: "PUBLISHED" }),
+    });
+    await expect(svc.closeRole("u1", "r1")).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+  });
+});
+
+describe("ProjectService.reopenRole", () => {
+  const FUTURE = new Date(Date.now() + 30 * 24 * 3600 * 1000);
+  const PAST = new Date(Date.now() - 24 * 3600 * 1000);
+
+  function closedRoleOn(project: Partial<Project>) {
+    return {
+      ...makeRoleRow({ closedAt: new Date("2026-11-01T10:00:00Z") }),
+      project: makeProjectRow({ status: "PUBLISHED", ...project }),
+    };
+  }
+
+  it("reopens a closed role on a live project that hasn't ended", async () => {
+    const { svc, roleRepo } = makeService();
+    roleRepo.findByIdWithProject.mockResolvedValue(
+      closedRoleOn({
+        shootEnd: FUTURE,
+        applyDeadline: FUTURE,
+      } as Partial<Project>),
+    );
+    roleRepo.reopen.mockResolvedValue(makeRoleRow({ closedAt: null }));
+
+    const view = await svc.reopenRole("u1", "r1");
+
+    expect(roleRepo.reopen).toHaveBeenCalledWith("r1", expect.any(Date));
+    expect(view.closedAt).toBeNull();
+  });
+
+  it("is idempotent: an open role comes back unchanged", async () => {
+    const { svc, roleRepo } = makeService();
+    roleRepo.findByIdWithProject.mockResolvedValue({
+      ...makeRoleRow(),
+      project: makeProjectRow({ status: "PUBLISHED" }),
+    });
+    const view = await svc.reopenRole("u1", "r1");
+    expect(view.closedAt).toBeNull();
+    expect(roleRepo.reopen).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the project is closed", { status: "CLOSED" }, "PROJECT_NOT_PUBLISHED"],
+    ["the shoot has ended", { shootEnd: PAST }, "SHOOT_ENDED"],
+    ["the apply deadline passed", { applyDeadline: PAST }, "DEADLINE_PASSED"],
+  ] as const)(
+    "refuses when %s (409 ROLE_NOT_REOPENABLE)",
+    async (_label, project, reason) => {
+      const { svc, roleRepo } = makeService();
+      roleRepo.findByIdWithProject.mockResolvedValue(
+        closedRoleOn(project as Partial<Project>),
+      );
+      await expect(svc.reopenRole("u1", "r1")).rejects.toMatchObject({
+        code: "ROLE_NOT_REOPENABLE",
+        status: 409,
+        params: { reason },
+      });
+      expect(roleRepo.reopen).not.toHaveBeenCalled();
+    },
+  );
 });
 
 // =============================================================================

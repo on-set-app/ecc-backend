@@ -28,6 +28,7 @@ import {
   ShootModes,
   ADULT_MIN_AGE,
   deriveShootWindow,
+  hasShootEnded,
   isAdultAgeRangeValid,
   isProjectCityValid,
   normalizeShootDays,
@@ -54,8 +55,10 @@ import {
   ProjectNotDeletableError,
   ProjectRequiresRoleError,
   RoleAgeBelowAdultError,
+  RoleNotClosableError,
   RoleNotDeletableError,
   RoleNotEditableError,
+  RoleNotReopenableError,
 } from "../../common/errors/domain-errors";
 import { R2Service } from "../../infra/media/r2.service";
 import { ProducerRepository } from "../producer/producer.repository";
@@ -1125,6 +1128,62 @@ export class ProjectService {
       );
     }
     await this.roles.delete(role.id);
+  }
+
+  /**
+   * The producer stops casting one role on a live project. Only `closedAt`
+   * is set — no review (nothing public changed except that it stopped
+   * taking work), and applications keep their status, the same as a
+   * project close: a SUBMITTED applicant on a closed role stays SUBMITTED
+   * and can still be reviewed, while apply, invite and new booking offers
+   * all refuse a closed role. Idempotent.
+   */
+  async closeRole(userId: string, roleId: string): Promise<RoleView> {
+    const role = await this.expectRoleOwnership(userId, roleId);
+    if (role.closedAt !== null) return toRoleView(role);
+    if (role.project.status !== "PUBLISHED") {
+      // DRAFT roles are deleted, not closed; PENDING_REVIEW/REJECTED are
+      // already off discovery and belong to moderation until they return.
+      throw new RoleNotClosableError(
+        `Only a role on a published project can be closed (this one is ${role.project.status.toLowerCase()})`,
+      );
+    }
+    return toRoleView(await this.roles.close(role.id, new Date()));
+  }
+
+  /**
+   * Undo closeRole. Allowed only where the role could actually take
+   * applications again — otherwise a "reopened" role would be listed
+   * nowhere and refuse every apply. A lapsed deadline is the project's to
+   * fix (POST /projects/:id/reopen-applications), so it is refused here.
+   * Idempotent; no review, for the same reason as close.
+   */
+  async reopenRole(userId: string, roleId: string): Promise<RoleView> {
+    const role = await this.expectRoleOwnership(userId, roleId);
+    if (role.closedAt === null) return toRoleView(role);
+    const { project } = role;
+    const now = new Date();
+    const refuse = (reason: string, detail: string): never => {
+      throw new RoleNotReopenableError("Role cannot be reopened", detail, {
+        reason,
+      });
+    };
+    if (project.status !== "PUBLISHED") {
+      refuse(
+        "PROJECT_NOT_PUBLISHED",
+        `Only a role on a published project can be reopened (this one is ${project.status.toLowerCase()})`,
+      );
+    }
+    if (project.shootEnd && hasShootEnded(project.shootEnd, now)) {
+      refuse("SHOOT_ENDED", "This project's shoot has already ended");
+    }
+    if (project.applyDeadline && project.applyDeadline <= now) {
+      refuse(
+        "DEADLINE_PASSED",
+        "The application deadline has passed — extend it to reopen roles",
+      );
+    }
+    return toRoleView(await this.roles.reopen(role.id, now));
   }
 
   // ===========================================================================

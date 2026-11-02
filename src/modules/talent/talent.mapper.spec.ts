@@ -232,6 +232,15 @@ describe("toTalentPublicView — socialLinks + openToTravel", () => {
     expect(pub.weightKg).toBeNull();
   });
 
+  // The producer invite sheet marks roles whose gender doesn't match the
+  // talent, so every audience carries it (it is not a health field).
+  it("carries gender to every audience", () => {
+    const t = talent([]);
+    for (const audience of ["OWNER", "CASTING", "PUBLIC"] as const) {
+      expect(toTalentPublicView(t, { audience }).gender).toBe("MALE");
+    }
+  });
+
   it("degrades malformed socialLinks jsonb to [] instead of throwing", () => {
     const t = talent([]);
     for (const bad of [

@@ -25,6 +25,7 @@ import { NotFoundError } from "../../common/errors/app-error";
 import {
   ContentHiddenByModerationError,
   ProducerNotApprovedForSearchError,
+  ProducerNotVerifiedError,
   ProducerProfileRequiredError,
   TalentExternalCreditLimitError,
   TalentProfileExistsError,
@@ -558,6 +559,14 @@ export class TalentService {
       producer.id,
     );
     if (!applied) {
+      // Same gate, more specific code: an unverified producer cannot publish
+      // (submit requires verification), so "publish first" is a dead end
+      // for them — verifying is the step that unlocks this.
+      if (!producer.verified) {
+        throw new ProducerNotVerifiedError(
+          "Verify your account to view talent profiles",
+        );
+      }
       throw new ProducerNotApprovedForSearchError(
         "Publish your first project to view talent profiles",
       );

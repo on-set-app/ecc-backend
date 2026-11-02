@@ -85,3 +85,29 @@ export const InvitationListResult = z.object({
   nextCursor: z.string().nullable(),
 });
 export type InvitationListResult = z.infer<typeof InvitationListResult>;
+
+// Producer-side: the invitations this producer has sent one talent, so the
+// invite sheet can mark roles "Invited" after an app restart. One invitation
+// ever per (role, talent), so per talent this is bounded by the producer's
+// role count; the cap only guards against a pathological account.
+export const SENT_INVITATIONS_MAX = 200;
+
+export const ListSentInvitationsQuery = z.object({
+  talentId: z.string().trim().min(1),
+  roleId: z.string().trim().min(1).optional(),
+});
+export type ListSentInvitationsQuery = z.infer<typeof ListSentInvitationsQuery>;
+
+export const SentInvitationItem = z.object({
+  id: z.string(),
+  roleId: z.string(),
+  talentId: z.string(),
+  status: z.enum(InvitationStatusValues),
+  createdAt: z.string().datetime(),
+});
+export type SentInvitationItem = z.infer<typeof SentInvitationItem>;
+
+export const SentInvitationListResult = z.object({
+  items: z.array(SentInvitationItem),
+});
+export type SentInvitationListResult = z.infer<typeof SentInvitationListResult>;
