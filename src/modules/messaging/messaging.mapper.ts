@@ -140,6 +140,7 @@ export function toCounterpartyPreview(
     // Producer is the counterparty. We don't carry producer logos yet,
     // so avatarUrl is null. Verified flag is the trust signal.
     return {
+      profileId: thread.producerId,
       displayName: thread.producer.companyName,
       avatarUrl: null,
       role: "PRODUCER",
@@ -147,6 +148,7 @@ export function toCounterpartyPreview(
     };
   }
   return {
+    profileId: thread.talentId,
     displayName: thread.talent.displayName,
     avatarUrl: pickPrimaryPhoto(thread.talent.mediaAssets ?? []),
     role: "TALENT",

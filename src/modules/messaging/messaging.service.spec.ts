@@ -290,6 +290,8 @@ describe("MessagingService.listThreads", () => {
       expect.objectContaining({ side: "TALENT", profileId: "t1" }),
     );
     expect(result.items[0].counterparty.role).toBe("PRODUCER");
+    // The talent's Block menu needs the producer PROFILE id.
+    expect(result.items[0].counterparty.profileId).toBe("p1");
   });
 
   it("returns producer-perspective threads when actor is a producer", async () => {
@@ -301,6 +303,7 @@ describe("MessagingService.listThreads", () => {
       expect.objectContaining({ side: "PRODUCER", profileId: "p1" }),
     );
     expect(result.items[0].counterparty.role).toBe("TALENT");
+    expect(result.items[0].counterparty.profileId).toBe("t1");
   });
 
   it("emits nextCursor when limit + 1 rows returned", async () => {
@@ -389,6 +392,7 @@ describe("MessagingService.getThread", () => {
     const result = await service.getThread("u-talent", "th1");
     expect(result.id).toBe("th1");
     expect(result.counterparty.role).toBe("PRODUCER");
+    expect(result.counterparty.profileId).toBe("p1");
   });
 
   it("embeds the application status and the latest booking", async () => {
