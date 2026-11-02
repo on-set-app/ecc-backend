@@ -61,6 +61,23 @@ describe("ModerationNotifier", () => {
     );
   });
 
+  it("tells a message author their message was hidden, linking the thread", async () => {
+    const { notifier, notifications } = make("en");
+    await notifier.contentHidden(
+      "u1",
+      { kind: "MESSAGE", messageId: "m1", threadId: "th1" },
+      "Abusive language",
+    );
+    expect(notifications.record.mock.calls[0][0]).toEqual(
+      expect.objectContaining({
+        subjectType: "message",
+        subjectId: "m1",
+        actionRoute: "/threads/th1",
+        body: "An admin hid one of your messages: Abusive language",
+      }),
+    );
+  });
+
   it("never throws: the decision has already committed", async () => {
     const { notifier, notifications } = make("en");
     notifications.record.mockRejectedValue(new Error("db down"));

@@ -34,6 +34,7 @@ const visibility = { hide: jest.fn().mockResolvedValue({}) };
 const notifier = {
   warning: jest.fn().mockResolvedValue(undefined),
   reportResolved: jest.fn().mockResolvedValue(undefined),
+  contentHidden: jest.fn().mockResolvedValue(undefined),
 };
 
 function makeService(repo: RepoMock): ReportService {
@@ -56,7 +57,9 @@ function makeRepo(): RepoMock {
     update: jest.fn(),
     findSubjectOwner: jest.fn().mockResolvedValue({ ownerUserId: "u-subject" }),
     claimResolution: jest.fn().mockResolvedValue(true),
-    redactMessage: jest.fn().mockResolvedValue(undefined),
+    redactMessage: jest
+      .fn()
+      .mockResolvedValue({ fromId: "u-author", threadId: "th1" }),
     listForAdminWithReporter: jest.fn().mockResolvedValue([]),
     describeSubjects: jest.fn().mockResolvedValue(new Map()),
   };
@@ -251,6 +254,11 @@ describe("ReportService.resolve", () => {
     });
     expect(repo.redactMessage).toHaveBeenCalledWith("m1");
     expect(visibility.hide).not.toHaveBeenCalled();
+    expect(notifier.contentHidden).toHaveBeenCalledWith(
+      "u-author",
+      { kind: "MESSAGE", messageId: "m1", threadId: "th1" },
+      "Abuse",
+    );
   });
 
   it("RESOLVE_WARN warns the person behind the subject", async () => {

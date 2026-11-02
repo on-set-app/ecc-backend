@@ -132,11 +132,19 @@ export class ReportRepository {
    * Messages have no hide state, so "Hide the subject" on a MESSAGE redacts
    * the body in place; the thread keeps its shape for context.
    */
-  async redactMessage(messageId: string): Promise<void> {
+  async redactMessage(
+    messageId: string,
+  ): Promise<{ fromId: string | null; threadId: string } | null> {
+    const message = await this.prisma.message.findUnique({
+      where: { id: messageId },
+      select: { fromId: true, threadId: true },
+    });
+    if (!message) return null;
     await this.prisma.message.updateMany({
       where: { id: messageId },
       data: { body: CONTACT_REDACTION_MARKER },
     });
+    return message;
   }
 
   /** Admin queue rows with the reporter's public identity. */

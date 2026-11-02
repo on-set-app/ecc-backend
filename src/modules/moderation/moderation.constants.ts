@@ -20,16 +20,16 @@ export const HIDEABLE_AUDIT_SUBJECT = {
 } as const satisfies Record<string, string>;
 
 /**
- * Notification.subjectType for moderation rows. These are outside the
- * mobile NotificationSubjectType union on purpose (the read mapper folds
- * them to "application"); the deep link travels in actionRoute.
+ * Notification.subjectType for moderation rows — the subject types the
+ * lifecycle slice adds to NotificationSubjectType (project, profile,
+ * message, report). Until that merges, the read mapper folds them to
+ * "application"; the deep link travels in actionRoute either way.
  */
 export const MODERATION_NOTIFICATION_SUBJECTS = {
   PROJECT: "project",
-  TALENT_PROFILE: "talent_profile",
-  PRODUCER_PROFILE: "producer_profile",
+  PROFILE: "profile",
+  MESSAGE: "message",
   REPORT: "report",
-  USER: "user",
 } as const satisfies Record<string, string>;
 
 /** Mobile (Expo Router) deep links for moderation outcomes. */

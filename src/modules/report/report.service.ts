@@ -239,7 +239,18 @@ export class ReportService {
         return;
       case "RESOLVE_HIDE_SUBJECT":
         if (report.subjectType === "MESSAGE") {
-          await this.repo.redactMessage(report.subjectId);
+          const message = await this.repo.redactMessage(report.subjectId);
+          if (message?.fromId) {
+            await this.notifier.contentHidden(
+              message.fromId,
+              {
+                kind: "MESSAGE",
+                messageId: report.subjectId,
+                threadId: message.threadId,
+              },
+              reason,
+            );
+          }
           return;
         }
         await this.visibility.hide(
