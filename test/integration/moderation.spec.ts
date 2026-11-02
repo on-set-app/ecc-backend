@@ -37,6 +37,9 @@ describe("integration — moderation", () => {
   beforeEach(async () => {
     await redis.getClient().flushdb();
     await prisma.notification.deleteMany();
+    await prisma.bookingAttention.deleteMany();
+    await prisma.booking.deleteMany();
+    await prisma.application.deleteMany();
     await prisma.auditLog.deleteMany();
     await prisma.report.deleteMany();
     await prisma.verification.deleteMany();
@@ -86,7 +89,11 @@ describe("integration — moderation", () => {
       },
     });
     const pair = await tokens.issuePair({ userId: user.id, role: "PRODUCER" });
-    return { userId: user.id, producerId: producer.id, token: pair.accessToken };
+    return {
+      userId: user.id,
+      producerId: producer.id,
+      token: pair.accessToken,
+    };
   }
 
   async function makeTalent(displayName = "Talent One") {
@@ -176,7 +183,9 @@ describe("integration — moderation", () => {
     });
     expect(notes.map((n) => n.type)).toEqual(["PROJECT_APPROVED"]);
     expect(
-      await prisma.auditLog.count({ where: { action: "admin.project_approve" } }),
+      await prisma.auditLog.count({
+        where: { action: "admin.project_approve" },
+      }),
     ).toBe(1);
     const after = await prisma.project.findUniqueOrThrow({
       where: { id: project.id },
@@ -280,9 +289,9 @@ describe("integration — moderation", () => {
       .expect(200);
     const row = list.body.find((p: { id: string }) => p.id === older.id);
     expect(row.edited).toBe(true);
-    expect(list.body.find((p: { id: string }) => p.id === newer.id).edited).toBe(
-      false,
-    );
+    expect(
+      list.body.find((p: { id: string }) => p.id === newer.id).edited,
+    ).toBe(false);
 
     const review = await http()
       .get(`/v1/admin/projects/${older.id}`)
@@ -370,7 +379,10 @@ describe("integration — moderation", () => {
       .set("Authorization", `Bearer ${admin.token}`)
       .expect(200);
     expect(list.body[0].reviewer).toEqual(
-      expect.objectContaining({ userId: admin.userId, email: "admin@onset.test" }),
+      expect.objectContaining({
+        userId: admin.userId,
+        email: "admin@onset.test",
+      }),
     );
     expect(list.body[0].profile).toEqual(
       expect.objectContaining({
@@ -413,10 +425,13 @@ describe("integration — moderation", () => {
   // 4. Reports — submit/resolve races, warn, hide/unhide, drawer data
   // ===========================================================================
 
-  async function fileReport(reporterToken: string, subject: {
-    subjectType: string;
-    subjectId: string;
-  }) {
+  async function fileReport(
+    reporterToken: string,
+    subject: {
+      subjectType: string;
+      subjectId: string;
+    },
+  ) {
     const res = await http()
       .post("/v1/reports")
       .set("Authorization", `Bearer ${reporterToken}`)
@@ -533,7 +548,9 @@ describe("integration — moderation", () => {
       .get("/v1/admin/projects?hidden=true")
       .set("Authorization", `Bearer ${admin.token}`)
       .expect(200);
-    expect(filtered.body.map((p: { id: string }) => p.id)).toEqual([project.id]);
+    expect(filtered.body.map((p: { id: string }) => p.id)).toEqual([
+      project.id,
+    ]);
     expect(filtered.body[0].hiddenAt).not.toBeNull();
     const visible = await http()
       .get("/v1/admin/projects?hidden=false")
@@ -691,9 +708,9 @@ describe("integration — moderation", () => {
       .get(`/v1/admin/audit?actorId=${other.userId}`)
       .set("Authorization", `Bearer ${admin.token}`)
       .expect(200);
-    expect(byActor.body.items.map((r: { action: string }) => r.action)).toEqual([
-      "admin.project_reject",
-    ]);
+    expect(byActor.body.items.map((r: { action: string }) => r.action)).toEqual(
+      ["admin.project_reject"],
+    );
     expect(byActor.body.items[0].actor).toEqual(
       expect.objectContaining({ email: "second@onset.test" }),
     );
@@ -702,9 +719,9 @@ describe("integration — moderation", () => {
       .get(`/v1/admin/audit?subjectType=project&subjectId=${p1.id}`)
       .set("Authorization", `Bearer ${admin.token}`)
       .expect(200);
-    expect(bySubject.body.items.map((r: { action: string }) => r.action)).toEqual([
-      "admin.project_approve",
-    ]);
+    expect(
+      bySubject.body.items.map((r: { action: string }) => r.action),
+    ).toEqual(["admin.project_approve"]);
 
     const byAction = await http()
       .get("/v1/admin/audit?action=admin.project_reject")
@@ -716,5 +733,85 @@ describe("integration — moderation", () => {
       .get("/v1/admin/audit")
       .set("Authorization", `Bearer ${producer.token}`)
       .expect(403);
+  });
+
+  // ===========================================================================
+  // 7. Bookings needing attention (lifecycle writes rows; admin resolves)
+  // ===========================================================================
+
+  it("lists open booking-attention rows and resolves each once", async () => {
+    const admin = await makeAdmin();
+    const producer = await makeProducer();
+    const talent = await makeTalent("Gone Talent");
+    const project = await makePendingProject(producer.producerId);
+    const [role] = await prisma.role.findMany({
+      where: { projectId: project.id },
+    });
+    const application = await prisma.application.create({
+      data: { roleId: role.id, talentId: talent.talentId, status: "BOOKED" },
+    });
+    const booking = await prisma.booking.create({
+      data: {
+        applicationId: application.id,
+        roleId: role.id,
+        talentId: talent.talentId,
+        producerId: producer.producerId,
+        status: "ACCEPTED",
+        agreedPayStatus: "PAID",
+        agreedPayAmountEgp: 5000,
+      },
+    });
+    await prisma.user.update({
+      where: { id: talent.userId },
+      data: { deletedAt: new Date() },
+    });
+    const row = await prisma.bookingAttention.create({
+      data: { bookingId: booking.id, reason: "ACCOUNT_DELETED" },
+    });
+
+    const open = await http()
+      .get("/v1/admin/booking-attention")
+      .set("Authorization", `Bearer ${admin.token}`)
+      .expect(200);
+    expect(open.body.total).toBe(1);
+    expect(open.body.items[0].booking).toEqual(
+      expect.objectContaining({
+        id: booking.id,
+        projectTitle: "Cairo Nights",
+        roleTitle: "Lead",
+      }),
+    );
+    expect(open.body.items[0].booking.talent.deletedAt).not.toBeNull();
+
+    const responses = await Promise.all(
+      Array.from({ length: PARALLEL }, () =>
+        http()
+          .post(`/v1/admin/booking-attention/${row.id}/resolve`)
+          .set("Authorization", `Bearer ${admin.token}`)
+          .send({ note: "Called the producer" }),
+      ),
+    );
+    expect(statuses(responses)).toEqual([200, 409, 409, 409, 409]);
+    expect(
+      await prisma.auditLog.count({
+        where: { action: "admin.booking_attention_resolve" },
+      }),
+    ).toBe(1);
+
+    const resolved = await http()
+      .get("/v1/admin/booking-attention?state=resolved")
+      .set("Authorization", `Bearer ${admin.token}`)
+      .expect(200);
+    expect(resolved.body.items[0].resolvedBy).toEqual(
+      expect.objectContaining({
+        userId: admin.userId,
+        email: "admin@onset.test",
+      }),
+    );
+    const stillOpen = await http()
+      .get("/v1/admin/booking-attention")
+      .set("Authorization", `Bearer ${admin.token}`)
+      .expect(200);
+    expect(stillOpen.body.total).toBe(0);
   });
 });

@@ -1082,6 +1082,8 @@ model Booking {
   // cached avg on the profile is recomputed via the same service path.
   ratings Rating[]
   systemMessages Message[]
+  // Lifecycle slice (stub here, see BookingAttention): admin follow-ups.
+  attention BookingAttention[]
 
   @@index([talentId, status, issuedAt])
   @@index([producerId, status, issuedAt])
@@ -1429,4 +1431,26 @@ model ExternalCredit {
   createdAt DateTime      @default(now())
 
   @@index([talentId])
+}
+
+// --- QA 2026-11-02: bookings needing admin attention ----------------------
+// Owned by the lifecycle slice (migration 20261102113408_booking_attention).
+// The moderation slice carries this STUB of the expected shape so the admin
+// queue builds before the merge; at merge keep lifecycle's definition and
+// drop migration 20261102120300_booking_attention_stub.
+enum BookingAttentionReason {
+  ACCOUNT_DELETED
+}
+
+model BookingAttention {
+  id         String                 @id @default(cuid())
+  bookingId  String
+  booking    Booking                @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  reason     BookingAttentionReason
+  createdAt  DateTime               @default(now())
+  resolvedAt DateTime?
+  resolvedBy String?
+
+  @@index([resolvedAt, createdAt])
+  @@index([bookingId])
 }

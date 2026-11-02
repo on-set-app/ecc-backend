@@ -149,6 +149,8 @@ export const ErrorCodes = {
   // state — hiding a hidden subject or unhiding a visible one is a conflict.
   CONTENT_ALREADY_HIDDEN: "CONTENT_ALREADY_HIDDEN",
   CONTENT_NOT_HIDDEN: "CONTENT_NOT_HIDDEN",
+  // A booking-attention row is resolved once.
+  BOOKING_ATTENTION_RESOLVED: "BOOKING_ATTENTION_RESOLVED",
 } as const;
 
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];
