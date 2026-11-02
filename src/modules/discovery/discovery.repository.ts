@@ -390,6 +390,7 @@ export class DiscoveryRepository {
       .findMany({
         where: {
           deletedAt: null,
+          hiddenAt: null,
           visibility: "PUBLIC",
           categories: { hasSome: categories },
           NOT: { blockedProducers: { has: producerId } },

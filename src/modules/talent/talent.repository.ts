@@ -187,6 +187,8 @@ export class TalentRepository {
   search(filter: TalentSearchFilter): Promise<TalentProfile[]> {
     const where: Prisma.TalentProfileWhereInput = {
       deletedAt: null,
+      // QA 2026-11-02: a profile hidden by moderation is out of the directory.
+      hiddenAt: null,
       // Tightened from `not HIDDEN` to strict PUBLIC — APPLICATIONS_ONLY
       // talents are visible to producers they've already engaged with via
       // an application, not to the open producer-search directory.

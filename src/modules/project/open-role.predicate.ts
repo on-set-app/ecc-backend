@@ -13,7 +13,8 @@ import { shootEndCutoff } from "@shared";
  *   - the shoot has not ended (Cairo calendar) — the hourly sweep closes
  *     these, this keeps them out in the meantime;
  *   - the apply deadline has not passed — same, without waiting an hour;
- *   - the producer behind it is neither deleted nor suspended.
+ *   - the producer behind it is neither deleted nor suspended;
+ *   - neither the project nor the producer profile is hidden by moderation.
  *
  * `project` filters are combined with AND so callers can still spread their
  * own project-level facets (governorate, type) next to this.
@@ -21,6 +22,7 @@ import { shootEndCutoff } from "@shared";
 export function openRoleProjectWhere(now: Date): Prisma.ProjectWhereInput {
   return {
     deletedAt: null,
+    hiddenAt: null,
     status: "PUBLISHED",
     AND: [
       { OR: [{ shootEnd: null }, { shootEnd: { gte: shootEndCutoff(now) } }] },
@@ -28,6 +30,7 @@ export function openRoleProjectWhere(now: Date): Prisma.ProjectWhereInput {
     ],
     producer: {
       deletedAt: null,
+      hiddenAt: null,
       user: { deletedAt: null, suspendedAt: null },
     },
   };

@@ -21,8 +21,10 @@ export interface RoleForApply {
     readonly shootEnd: Date | null;
     readonly applyDeadline: Date | null;
     readonly deletedAt: Date | null;
+    readonly hiddenAt: Date | null;
     readonly producer: {
       readonly deletedAt: Date | null;
+      readonly hiddenAt: Date | null;
       readonly user: {
         readonly deletedAt: Date | null;
         readonly suspendedAt: Date | null;
@@ -260,9 +262,11 @@ export class ApplicationRepository {
             shootEnd: true,
             applyDeadline: true,
             deletedAt: true,
+            hiddenAt: true,
             producer: {
               select: {
                 deletedAt: true,
+                hiddenAt: true,
                 user: { select: { deletedAt: true, suspendedAt: true } },
               },
             },

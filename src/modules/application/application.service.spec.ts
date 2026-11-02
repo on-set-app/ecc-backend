@@ -37,7 +37,12 @@ const LIVE_PROJECT = {
   shootEnd: null as Date | null,
   applyDeadline: null as Date | null,
   deletedAt: null as Date | null,
-  producer: { deletedAt: null, user: { deletedAt: null, suspendedAt: null } },
+  hiddenAt: null as Date | null,
+  producer: {
+    deletedAt: null,
+    hiddenAt: null as Date | null,
+    user: { deletedAt: null, suspendedAt: null },
+  },
 };
 
 function makeAppRepo() {
@@ -1056,6 +1061,16 @@ describe("ApplicationService — QA 2026-11-02", () => {
     };
   }
 
+  it("refuses apply to a project hidden by moderation (QA 2026-11-02)", async () => {
+    const { svc, repo } = makeService();
+    repo.findByRoleAndTalent.mockResolvedValue(null);
+    repo.findRoleForApply.mockResolvedValue(openRole({ hiddenAt: new Date() }));
+    await expect(
+      svc.apply("u-talent", "r1", { selectedMediaIds: [] }),
+    ).rejects.toBeInstanceOf(RoleNotOpenError);
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
   it("refuses apply once applyDeadline has passed, before the sweep runs", async () => {
     const { svc, repo } = makeService();
     repo.findByRoleAndTalent.mockResolvedValue(null);
@@ -1080,6 +1095,14 @@ describe("ApplicationService — QA 2026-11-02", () => {
     [
       "deleted profile",
       { deletedAt: new Date(), user: { deletedAt: null, suspendedAt: null } },
+    ],
+    [
+      "hidden profile",
+      {
+        deletedAt: null,
+        hiddenAt: new Date(),
+        user: { deletedAt: null, suspendedAt: null },
+      },
     ],
   ] as const)(
     "refuses apply when the producer has a %s",

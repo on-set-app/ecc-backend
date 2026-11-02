@@ -468,7 +468,7 @@ export class TalentService {
     isOwner: boolean,
   ): void {
     if (isOwner) return;
-    if (talent.deletedAt !== null)
+    if (talent.deletedAt !== null || talent.hiddenAt !== null)
       throw new NotFoundError("Talent profile not found");
     if (talent.visibility !== "PUBLIC")
       throw new NotFoundError("Talent profile not found");

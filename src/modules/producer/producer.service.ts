@@ -193,7 +193,9 @@ export class ProducerService {
 
   async getPublicView(id: string): Promise<ProducerPublicView> {
     const profile = await this.repo.findById(id);
-    if (!profile) throw new NotFoundError("Producer profile not found");
+    // QA 2026-11-02: a profile hidden by moderation reads as missing.
+    if (!profile || profile.hiddenAt)
+      throw new NotFoundError("Producer profile not found");
     const trust = await this.repo.findTrustFacts(profile);
     return toProducerPublicView(profile, trust);
   }
@@ -211,7 +213,7 @@ export class ProducerService {
     // Soft-deleted producers should 404 on their own public profile page —
     // unlike the talent-credits side, where a deleted producer's name is
     // still allowed to appear as part of the talent's work history.
-    if (!profile || profile.deletedAt)
+    if (!profile || profile.deletedAt || profile.hiddenAt)
       throw new NotFoundError("Producer profile not found");
     const trust = await this.repo.findTrustFacts(profile);
     return {

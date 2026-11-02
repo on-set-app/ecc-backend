@@ -459,7 +459,12 @@ export class ApplicationService {
       throw new NotFoundError("Role not found");
     }
     const { project } = role;
-    if (project.status !== "PUBLISHED" || project.deletedAt !== null) {
+    // A project hidden by moderation reads as not open, like the feed.
+    if (
+      project.status !== "PUBLISHED" ||
+      project.deletedAt !== null ||
+      project.hiddenAt !== null
+    ) {
       throw new RoleNotOpenError(
         "This role is not currently accepting applications",
       );
@@ -477,12 +482,13 @@ export class ApplicationService {
     if (project.shootEnd && hasShootEnded(project.shootEnd, now)) {
       throw new RoleNotOpenError("This role's shoot has already ended");
     }
-    // A deleted or suspended producer stops accepting applications. The
-    // message does not say which: their account state is not the talent's
-    // to learn.
+    // A deleted, suspended or hidden producer stops accepting applications.
+    // The message does not say which: their account state is not the
+    // talent's to learn.
     const owner = project.producer;
     if (
       owner.deletedAt !== null ||
+      owner.hiddenAt !== null ||
       owner.user.deletedAt !== null ||
       owner.user.suspendedAt !== null
     ) {
