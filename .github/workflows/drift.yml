@@ -21,8 +21,9 @@ concurrency:
 jobs:
   plan:
     name: tofu plan (prod)
-    # Skipped until the first apply has set the WIF provider variable.
-    if: vars.GCP_WIF_PROVIDER != ''
+    # Skipped until the first apply has set the WIF provider variable and the read-only
+    # Cloudflare/Sentry tokens exist (then set the DRIFT_ENABLED variable to true).
+    if: vars.GCP_WIF_PROVIDER != '' && vars.DRIFT_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
