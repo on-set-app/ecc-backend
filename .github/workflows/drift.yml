@@ -1,0 +1,64 @@
+name: Drift check
+
+# Ported from Souvie. Once a day, compare the real Google Cloud, Cloudflare and Sentry setup
+# with infra/. Read-only: `tofu plan` as a viewer account, without taking the state lock.
+# A difference (someone changed a dashboard, or an apply was skipped) fails the run, and
+# GitHub emails the repository admins about a failed scheduled workflow.
+
+on:
+  schedule:
+    - cron: '30 5 * * *' # 05:30 UTC, after Souvie's check
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # Workload Identity Federation (no stored Google keys)
+
+concurrency:
+  group: drift
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: tofu plan (prod)
+    # Skipped until the first apply has set the WIF provider variable and the read-only
+    # Cloudflare/Sentry tokens exist (then set the DRIFT_ENABLED variable to true).
+    if: vars.GCP_WIF_PROVIDER != '' && vars.DRIFT_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: infra/envs/prod
+    env:
+      # Read-only tokens for the drift check (docs/infra.md lists their permissions).
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN_READ }}
+      SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN_READ }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ci-drift-reader@on-set-prod.iam.gserviceaccount.com
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: 1.13.2
+          tofu_wrapper: false
+      - run: tofu init -input=false -lockfile=readonly
+      - name: Plan
+        run: |
+          set +e
+          tofu plan -lock=false -input=false -no-color -detailed-exitcode > plan.txt 2>&1
+          CODE=$?
+          set -e
+          # Only the resource lines and the summary go to the run page, never attribute values.
+          {
+            echo "## Drift check"
+            echo '```'
+            grep -E '^  # |^Plan:|^No changes|^Error' plan.txt || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          case "$CODE" in
+            0) echo "No drift: the real setup matches infra/." ;;
+            2) echo "::error::Drift: the real setup differs from infra/. See the run summary, then run tofu plan locally."; exit 1 ;;
+            *) grep -E '^Error|^│ Error' plan.txt | head -20; echo "::error::tofu plan failed (code $CODE)"; exit 1 ;;
+          esac

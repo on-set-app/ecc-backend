@@ -1,0 +1,16 @@
+{
+  // Front door for the API: api.on-set.app -> Cloud Run (index.js explains why).
+  // Deployed by .github/workflows/deploy.yml. The custom domain creates its DNS record.
+  "$schema": "https://unpkg.com/wrangler@4.153.0/config-schema.json",
+  "name": "on-set-api-proxy",
+  "main": "index.js",
+  "compatibility_date": "2026-10-01",
+  "routes": [{ "pattern": "api.on-set.app", "custom_domain": true }],
+  "workers_dev": false,
+  "vars": {
+    // `tofu output -raw api_run_url` after the first apply. Not a secret.
+    "ORIGIN": "",
+  },
+  // Secret (wrangler secret put PROXY_SECRET): the same value as GCP secret proxy-shared-secret.
+  "observability": { "enabled": true },
+}

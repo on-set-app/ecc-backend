@@ -1,0 +1,167 @@
+name: Deploy
+
+# Ported from Souvie's deploy.yml. On every push to main (or by hand on main):
+#   1. ci.yml must pass (unit, integration, migration replay, image build)
+#   2. build the image once, push it to Artifact Registry
+#   3. run `prisma migrate deploy` as a Cloud Run job (session pooler URL), and stop on failure
+#   4. roll out a tagged revision with no traffic, health-gate it, then move traffic
+#   5. deploy the api.on-set.app proxy Worker when it changed
+# Infra itself (infra/) is applied by hand: `tofu apply` (docs/infra.md).
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Deploys never overlap.
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write # Workload Identity Federation, no stored Google keys
+
+env:
+  GCP_PROJECT: on-set-prod
+  GCP_REGION: europe-west3
+  # projects/<number>/locations/global/workloadIdentityPools/github/providers/github-oidc
+  # (`tofu output -raw workload_identity_provider`), set as a repository variable.
+  WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+  DEPLOYER_SA: ci-deployer@on-set-prod.iam.gserviceaccount.com
+  RUNTIME_SA: api-runtime@on-set-prod.iam.gserviceaccount.com
+  SCHEDULER_SA: scheduler-invoker@on-set-prod.iam.gserviceaccount.com
+  IMAGE: europe-west3-docker.pkg.dev/on-set-prod/on-set/api
+  CLOUDFLARE_ACCOUNT_ID: 0ea4043f28dd0355d2a7bba7472611ff
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      api: ${{ steps.filter.outputs.api }}
+      proxy: ${{ steps.filter.outputs.proxy }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        with:
+          filters: |
+            api:
+              - 'src/**'
+              - 'prisma/**'
+              - 'package.json'
+              - 'pnpm-lock.yaml'
+              - 'Dockerfile'
+              - 'tsconfig*.json'
+              - 'nest-cli.json'
+              - '.github/workflows/deploy.yml'
+            proxy:
+              - 'infra/workers/api-proxy/**'
+
+  api:
+    name: Deploy API to Cloud Run
+    needs: [ci, changes]
+    if: needs.changes.outputs.api == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check repository variables
+        env:
+          GCP_WIF_PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+          API_RUN_URL: ${{ vars.API_RUN_URL }}
+        run: |
+          missing=0
+          for v in GCP_WIF_PROVIDER API_RUN_URL; do
+            if [ -z "${!v}" ]; then echo "::error::Repository variable $v is not set (docs/infra.md)"; missing=1; fi
+          done
+          exit $missing
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.DEPLOYER_SA }}
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+      - name: Build and push image
+        run: |
+          gcloud auth configure-docker ${GCP_REGION}-docker.pkg.dev --quiet
+          docker build -t "$IMAGE:$GITHUB_SHA" .
+          docker push "$IMAGE:$GITHUB_SHA"
+
+      # The Dockerfile's CMD runs `prisma migrate deploy` on every container start; on Cloud
+      # Run that would slow every cold start and run against the transaction pooler, which
+      # migrations cannot use. Migrations run once here instead, over the session pooler.
+      - name: Apply database migrations (Cloud Run job)
+        run: |
+          gcloud run jobs deploy migrate --region "$GCP_REGION" --image "$IMAGE:$GITHUB_SHA" \
+            --service-account "$RUNTIME_SA" --cpu 1 --memory 512Mi --task-timeout 10m --max-retries 0 \
+            --command node_modules/.bin/prisma --args "migrate,deploy,--schema=prisma/schema.prisma" \
+            --set-secrets "DATABASE_URL=database-url-direct:latest" \
+            --quiet
+          gcloud run jobs execute migrate --region "$GCP_REGION" --wait --quiet
+
+      - name: Deploy new revision without traffic
+        env:
+          API_RUN_URL: ${{ vars.API_RUN_URL }}
+        run: |
+          TAG="sha-${GITHUB_SHA::7}"
+          # '@' separates entries so values may contain commas (gcloud's ^delim^ syntax).
+          ENV_VARS="^@^NODE_ENV=production@LOG_LEVEL=info@GIT_SHA=${GITHUB_SHA::7}"
+          ENV_VARS+="@R2_ACCOUNT_ID=${CLOUDFLARE_ACCOUNT_ID}@R2_BUCKET=on-set-media-prod@R2_PUBLIC_BASE_URL=https://media.on-set.app"
+          ENV_VARS+="@CORS_ALLOWED_ORIGINS=https://admin.on-set.app"
+          ENV_VARS+="@SUPPORT_CONTACT_EMAIL=support@on-set.app@EMAIL_FROM=ON-SET <no-reply@on-set.app>"
+          ENV_VARS+="@CRON_INVOKER_EMAIL=${SCHEDULER_SA}@CRON_OIDC_AUDIENCE=${API_RUN_URL}"
+
+          # Every secret named here must already have a version, or the deploy fails.
+          SECRETS="DATABASE_URL=database-url:latest"
+          SECRETS+=",JWT_ACCESS_SECRET=jwt-access-secret:latest,JWT_REFRESH_SECRET=jwt-refresh-secret:latest"
+          SECRETS+=",OTP_HMAC_SECRET=otp-hmac-secret:latest"
+          SECRETS+=",R2_ACCESS_KEY_ID=r2-access-key-id:latest,R2_SECRET_ACCESS_KEY=r2-secret-access-key:latest"
+          SECRETS+=",SENTRY_DSN=sentry-dsn-api:latest,RESEND_API_KEY=resend-api-key:latest"
+          SECRETS+=",PROXY_SHARED_SECRET=proxy-shared-secret:latest"
+
+          # `node dist/main.js` replaces the image CMD (no migrate at boot; see the step above).
+          gcloud run deploy api --region "$GCP_REGION" --image "$IMAGE:$GITHUB_SHA" \
+            --command node --args dist/main.js \
+            --update-env-vars "$ENV_VARS" --update-secrets "$SECRETS" \
+            --no-traffic --tag "$TAG" --quiet
+          URL=$(gcloud run services describe api --region "$GCP_REGION" --format=json \
+            | python3 -c "import json,sys;t=[x for x in json.load(sys.stdin)['status']['traffic'] if x.get('tag')=='$TAG'];print(t[0]['url'])")
+          echo "TAG_URL=$URL" >> "$GITHUB_ENV"
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+      - name: Health gate
+        run: |
+          for i in $(seq 1 15); do
+            # /v1/health/ready pings Postgres and Redis, so a wrong secret fails here.
+            if curl -fsS "$TAG_URL/v1/health/ready"; then exit 0; fi
+            sleep 4
+          done
+          echo "::error::New revision failed /v1/health/ready; traffic stays on the previous revision"
+          exit 1
+      - name: Send traffic to the new revision
+        run: gcloud run services update-traffic api --region "$GCP_REGION" --to-tags "$TAG=100" --quiet
+
+  proxy:
+    name: Deploy api.on-set.app proxy Worker
+    needs: [ci, changes]
+    if: needs.changes.outputs.proxy == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: wrangler deploy
+        working-directory: infra/workers/api-proxy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          API_RUN_URL: ${{ vars.API_RUN_URL }}
+        run: |
+          test -n "$API_RUN_URL" || { echo "::error::Repository variable API_RUN_URL is not set"; exit 1; }
+          npx --yes wrangler@4.153.0 deploy --var "ORIGIN:${API_RUN_URL}"
+      - name: Health
+        run: |
+          for i in $(seq 1 10); do curl -fsS https://api.on-set.app/v1/health/live && exit 0; sleep 6; done; exit 1
