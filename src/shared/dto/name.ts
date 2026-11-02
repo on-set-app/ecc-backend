@@ -18,3 +18,17 @@ export function SafeNameField(min: number, max: number) {
     .transform((value) => value.replace(/[\p{Cc}\p{Cf}]/gu, ""))
     .pipe(z.string().trim().min(min).max(max));
 }
+
+// QA 2026-11-02: display and company names render on other people's
+// screens (and in the admin web panel). Markup has no place in a name, so
+// anything that looks like a tag is refused rather than escaped downstream.
+const HTML_TAG_CHARS = /[<>]/;
+
+export function SafeDisplayNameField(min: number, max: number) {
+  return SafeNameField(min, max).refine(
+    (value) => !HTML_TAG_CHARS.test(value),
+    {
+      message: "Names cannot contain < or >",
+    },
+  );
+}

@@ -1243,3 +1243,54 @@ describe("TalentService.getPublicView — audiences (QA 2026-11-02)", () => {
     expect(view.socialLinks).toEqual(LINKS);
   });
 });
+
+// QA 2026-11-02: displayName, stage name and self-added credits are public
+// text that never went through the contact-detail redaction.
+describe("TalentService — redaction of public text (QA 2026-11-02)", () => {
+  function svcWith(repo: RepoMock) {
+    return new TalentService(
+      repo as unknown as TalentRepository,
+      makeProducerStub() as unknown as ProducerRepository,
+      makeEventsStub(),
+    );
+  }
+
+  it("redacts displayName and stageName on update", async () => {
+    const repo = makeRepo();
+    repo.findByUserId.mockResolvedValue(baseProfile());
+    repo.update.mockResolvedValue(baseProfile());
+    await svcWith(repo).updateOwn("u1", {
+      displayName: "Layla 01012345678",
+      stageName: "Layla snap: layla_x",
+    });
+    expect(repo.update.mock.calls[0][1]).toMatchObject({
+      displayName: "Layla [hidden]",
+      stageName: "Layla snap: [hidden]",
+    });
+  });
+
+  it("redacts an external credit's title, client and note", async () => {
+    const repo = makeRepo();
+    repo.findByUserId.mockResolvedValue(baseProfile());
+    repo.createExternalCredit.mockResolvedValue({
+      id: "c1",
+      talentId: "t1",
+      title: "x",
+      url: null,
+      year: null,
+      client: null,
+      note: null,
+      createdAt: new Date(),
+    });
+    await svcWith(repo).addExternalCredit("u1", {
+      title: "Ad for 01012345678",
+      client: "wa.me/201012345678",
+      note: "mail me nadia@gmail.com",
+    });
+    expect(repo.createExternalCredit.mock.calls[0][1]).toMatchObject({
+      title: "Ad for [hidden]",
+      client: "[hidden]",
+      note: "mail me [hidden]",
+    });
+  });
+});

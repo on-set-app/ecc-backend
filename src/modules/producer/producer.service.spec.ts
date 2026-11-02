@@ -351,3 +351,34 @@ describe("ProducerService", () => {
     });
   });
 });
+
+// QA 2026-11-02: companyName is public (cards, threads, notifications) and
+// was never redacted.
+describe("ProducerService — companyName redaction", () => {
+  it("redacts contact details on create and update", async () => {
+    const repo = makeRepo();
+    repo.findByUserId.mockResolvedValueOnce(null);
+    repo.create.mockResolvedValue(baseProfile());
+    const svc = new ProducerService(
+      repo as unknown as ProducerRepository,
+      makeR2Stub(),
+      makePlanConfigStub(),
+    );
+    await svc.createForUser("u1", {
+      companyName: "Acme 01012345678",
+      companyType: "studio",
+      city: "Cairo",
+      governorate: "Cairo",
+    });
+    expect(repo.create.mock.calls[0][0]).toMatchObject({
+      companyName: "Acme [hidden]",
+    });
+
+    repo.findByUserId.mockResolvedValue(baseProfile());
+    repo.update.mockResolvedValue(baseProfile());
+    await svc.updateOwn("u1", { companyName: "Acme insta: acme_eg" });
+    expect(repo.update.mock.calls[0][1]).toMatchObject({
+      companyName: "Acme insta: [hidden]",
+    });
+  });
+});
