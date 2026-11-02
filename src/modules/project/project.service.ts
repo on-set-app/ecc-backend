@@ -8,7 +8,6 @@ import {
   CreateProjectCoverUrlInput,
   PROJECT_COVER_KEY_SEGMENT,
   ProjectCoverUrlView,
-  type ProjectApprovedPayload,
   type TapeRequestEventPayload,
   AddRoleInput,
   CLOSE_BLOCKERS_NAMED_MAX,
@@ -16,12 +15,10 @@ import {
   LIVE_APPLICATION_STATUSES,
   LIVE_BOOKING_STATUSES,
   ListMyProjectsQuery,
-  ListProjectsAdminQuery,
   MarkApplicationsSeenInput,
   MarkApplicationsSeenResult,
   ProjectStats,
   ProjectView,
-  RejectProjectInput,
   ReopenApplicationsInput,
   RoleView,
   UpdateProjectInput,
@@ -61,7 +58,6 @@ import {
   RoleNotEditableError,
 } from "../../common/errors/domain-errors";
 import { R2Service } from "../../infra/media/r2.service";
-import { PrismaService } from "../../infra/prisma/prisma.service";
 import { ProducerRepository } from "../producer/producer.repository";
 
 import {
@@ -101,10 +97,6 @@ export class ProjectService {
     private readonly repo: ProjectRepository,
     private readonly roles: RoleRepository,
     private readonly producers: ProducerRepository,
-    // PrismaService is required for the approve() transaction — we need to
-    // atomically flip project.status AND producer.canSearchTalent so the gate
-    // never observes an inconsistent intermediate state.
-    private readonly prisma: PrismaService,
     private readonly events: EventEmitter2,
     // ON-SET Phase 9 — cover images. The producer's presign path lives here
     // rather than in MediaService: that controller is @Roles('TALENT') at
@@ -857,131 +849,6 @@ export class ProjectService {
    */
   closeRolesPastDeadline(now: Date, limit: number): Promise<number> {
     return this.repo.closeRolesPastDeadline(now, limit);
-  }
-
-  /**
-   * Admin-only: approve a PENDING_REVIEW project. Atomically:
-   *   - Project: status → PUBLISHED, moderatedAt = now, moderatedBy = adminId
-   *   - Producer: canSearchTalent = true; firstProjectApprovedAt = now
-   *               (only if currently null — first approval is a one-way unlock)
-   *
-   * Wrapped in `prisma.$transaction` so the talent-search gate never observes
-   * a published project without the corresponding producer flag (and vice
-   * versa). Without the transaction a crash between the two writes would
-   * leave the system in an unrecoverable inconsistent state.
-   */
-  async approve(projectId: string, adminUserId: string): Promise<ProjectView> {
-    const project = await this.expectPendingReview(projectId);
-    const moderatedAt = new Date();
-    const result = await this.prisma.$transaction(async (tx) => {
-      // Guarded on PENDING_REVIEW so two approvals racing each other (or an
-      // approve racing a reject) commit once; the loser gets a 409 and its
-      // side effects never run.
-      const flipped = await tx.project.updateMany({
-        where: { id: project.id, deletedAt: null, status: "PENDING_REVIEW" },
-        data: {
-          status: "PUBLISHED",
-          moderatedAt,
-          moderatedBy: adminUserId,
-          rejectionReason: null,
-          // QA 2026-11-02 (P0): set once, never cleared — "was ever public"
-          // is what makes a project undeletable.
-          ...(project.firstPublishedAt === null
-            ? { firstPublishedAt: moderatedAt }
-            : {}),
-        },
-      });
-      if (flipped.count === 0) {
-        throw new ProjectInvalidTransitionError(
-          "Project is no longer pending review",
-        );
-      }
-      const next = await tx.project.findUniqueOrThrow({
-        where: { id: project.id },
-        include: { roles: { orderBy: { createdAt: "asc" } } },
-      });
-      // Read the producer's existing firstProjectApprovedAt so we only set
-      // it on the FIRST approval — the timestamp is meant to be a one-way
-      // unlock marker, not a per-approval audit trail. canSearchTalent is
-      // a true→true no-op on subsequent approvals.
-      const existing = await tx.producerProfile.findUnique({
-        where: { id: project.producerId },
-        select: { firstProjectApprovedAt: true },
-      });
-      await tx.producerProfile.update({
-        where: { id: project.producerId },
-        data: {
-          canSearchTalent: true,
-          ...(existing?.firstProjectApprovedAt === null
-            ? { firstProjectApprovedAt: moderatedAt }
-            : {}),
-        },
-      });
-      return next;
-    });
-    // Sprint 10: the discovery listener fans out ROLE_MATCHED alerts to
-    // talents whose profile matches the newly-published roles. Emitted
-    // after the transaction commits so subscribers always see PUBLISHED.
-    const approvedPayload: ProjectApprovedPayload = {
-      projectId: result.id,
-      producerId: result.producerId,
-    };
-    this.events.emit(Events.ProjectApproved, approvedPayload);
-    return toProjectView(result);
-  }
-
-  /**
-   * Admin-only: reject a PENDING_REVIEW project with a reason. Producer
-   * sees the reason on next read + can resubmit by patching (auto-bump in
-   * update()).
-   *
-   * No transaction needed — this is a single-row update; producer flags
-   * stay untouched (they only flip on approval).
-   */
-  async reject(
-    projectId: string,
-    adminUserId: string,
-    input: RejectProjectInput,
-  ): Promise<ProjectView> {
-    const project = await this.expectPendingReview(projectId);
-    const updated = await this.repo.update(project.id, {
-      status: "REJECTED",
-      moderatedAt: new Date(),
-      moderatedBy: adminUserId,
-      rejectionReason: input.reason,
-      // Roles stay frozen until the producer resubmits via update() — the
-      // auto-bump in update() unfreezes them, see the body of update().
-    });
-    return toProjectView(updated);
-  }
-
-  /**
-   * Admin-only: read the moderation queue. Defaults to all statuses; pass
-   * `status: 'PENDING_REVIEW'` for the standard queue view.
-   */
-  async listForAdmin(query: ListProjectsAdminQuery): Promise<ProjectView[]> {
-    const rows = await this.repo.listForAdmin({
-      status: query.status as ProjectStatus | undefined,
-    });
-    return rows.map(toProjectView);
-  }
-
-  /**
-   * Loads a project + asserts it's in PENDING_REVIEW. 404 on missing/deleted,
-   * 409 on wrong status. Used by approve/reject — the actor is already
-   * known to be ADMIN at the controller layer.
-   */
-  private async expectPendingReview(
-    projectId: string,
-  ): Promise<ProjectWithRoles> {
-    const project = await this.repo.findById(projectId);
-    if (!project) throw new NotFoundError("Project not found");
-    if (project.status !== "PENDING_REVIEW") {
-      throw new ProjectInvalidTransitionError(
-        `Project is ${project.status.toLowerCase()}, not pending review`,
-      );
-    }
-    return project;
   }
 
   // ===========================================================================

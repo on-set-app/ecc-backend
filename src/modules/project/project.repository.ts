@@ -83,25 +83,6 @@ export class ProjectRepository {
   }
 
   /**
-   * Admin moderation queue. Mirrors verification.repository.list signature.
-   * Status is constrained to a single ProjectStatus enum value (not the full
-   * Prisma filter dialect) so admin callers can't smuggle `notIn`/`in`
-   * filters that the API never advertises.
-   */
-  listForAdmin(
-    filter: { status?: ProjectStatus } = {},
-  ): Promise<ProjectWithRoles[]> {
-    return this.prisma.project.findMany({
-      where: {
-        deletedAt: null,
-        ...(filter.status ? { status: filter.status } : {}),
-      },
-      orderBy: { createdAt: "desc" },
-      include: { roles: { orderBy: { createdAt: "asc" } } },
-    });
-  }
-
-  /**
    * Create returns the eagerly-loaded ProjectWithRoles shape — keeps the
    * mapper free of `as ProjectWithRoles` casts and matches what every other
    * read returns. roles[] is empty by definition (cuid-generated id; nothing

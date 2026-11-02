@@ -34,7 +34,6 @@ function makeRepo() {
   return {
     findById: jest.fn(),
     listForProducer: jest.fn(),
-    listForAdmin: jest.fn(),
     create: jest.fn(),
     update: jest.fn(),
     // ON-SET Phase 7 — apply-deadline sweep + reopen.
@@ -127,35 +126,12 @@ function makeRoleRow(overrides: Partial<Role> = {}): Role {
   } as Role;
 }
 
-// PrismaService stub — only used by Sprint 3 transactional methods (approve).
-// $transaction runs the provided callback with a tx object that proxies back
-// to the same delegate mocks. Tests that exercise approve() should override
-// the producer profile + project find/update on this instance.
-function makePrismaStub() {
-  const producerProfile = {
-    findUnique: jest.fn(),
-    update: jest.fn(),
-    updateMany: jest.fn(),
-  };
-  const project = {
-    update: jest.fn(),
-    updateMany: jest.fn().mockResolvedValue({ count: 1 }),
-    findFirst: jest.fn(),
-    findUniqueOrThrow: jest.fn(),
-  };
-  const $transaction = jest.fn(async (cb: (tx: unknown) => unknown) =>
-    cb({ project, producerProfile }),
-  );
-  return { project, producerProfile, $transaction };
-}
-
 function makeService(
   profile: Partial<ProducerProfile> | null = { id: "p1", userId: "u1" },
 ) {
   const repo = makeRepo();
   const roleRepo = makeRoleRepo();
   const producers = makeProducerRepo(profile);
-  const prisma = makePrismaStub();
   const events = { emit: jest.fn() };
   const r2 = {
     createPresignedPut: jest.fn(async ({ key }: { key: string }) => ({
@@ -176,11 +152,10 @@ function makeService(
     repo as unknown as ProjectRepository,
     roleRepo as unknown as RoleRepository,
     producers as unknown as ProducerRepository,
-    prisma as unknown as ConstructorParameters<typeof ProjectService>[3],
-    events as unknown as ConstructorParameters<typeof ProjectService>[4],
-    r2 as unknown as ConstructorParameters<typeof ProjectService>[5],
+    events as unknown as ConstructorParameters<typeof ProjectService>[3],
+    r2 as unknown as ConstructorParameters<typeof ProjectService>[4],
   );
-  return { svc, repo, roleRepo, producers, prisma, r2 };
+  return { svc, repo, roleRepo, producers, r2 };
 }
 
 // ProjectService.update always guards its write on the status it read.
@@ -1545,7 +1520,8 @@ describe("ProjectService.deleteRole", () => {
 });
 
 // =============================================================================
-// Sprint 3 — submit / approve / reject / listForAdmin
+// Sprint 3 — submit (approve / reject / listForAdmin moved to
+// ProjectModerationService, QA 2026-11-02)
 // =============================================================================
 describe("ProjectService.submit", () => {
   it("flips DRAFT → PENDING_REVIEW + freezes roles when producer is verified and project has a role", async () => {
@@ -1649,227 +1625,6 @@ describe("ProjectService.submit", () => {
     await expect(svc.submit("u1", "pr1")).rejects.toBeInstanceOf(
       ForbiddenError,
     );
-  });
-});
-
-describe("ProjectService.approve", () => {
-  it("flips PENDING_REVIEW → PUBLISHED + sets canSearchTalent + records firstProjectApprovedAt on first approval", async () => {
-    const { svc, repo, prisma } = makeService({
-      id: "p1",
-      userId: "u1",
-      verified: true,
-    });
-    repo.findById.mockResolvedValue(
-      withRoles(makeProjectRow({ status: "PENDING_REVIEW" }), [makeRoleRow()]),
-    );
-    prisma.producerProfile.findUnique.mockResolvedValue({
-      firstProjectApprovedAt: null,
-    });
-    prisma.project.findUniqueOrThrow.mockResolvedValue(
-      withRoles(makeProjectRow({ status: "PUBLISHED" }), [makeRoleRow()]),
-    );
-    prisma.producerProfile.update.mockResolvedValue({});
-
-    const result = await svc.approve("pr1", "admin-1");
-
-    expect(prisma.$transaction).toHaveBeenCalled();
-    expect(prisma.project.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: "pr1", deletedAt: null, status: "PENDING_REVIEW" },
-        data: expect.objectContaining({
-          status: "PUBLISHED",
-          moderatedBy: "admin-1",
-          rejectionReason: null,
-          firstPublishedAt: expect.any(Date),
-        }),
-      }),
-    );
-    expect(prisma.producerProfile.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { id: "p1" },
-        data: expect.objectContaining({
-          canSearchTalent: true,
-          firstProjectApprovedAt: expect.any(Date),
-        }),
-      }),
-    );
-    expect(result.status).toBe("PUBLISHED");
-  });
-
-  it("does NOT overwrite firstProjectApprovedAt on subsequent approvals (one-way unlock)", async () => {
-    const { svc, repo, prisma } = makeService({
-      id: "p1",
-      userId: "u1",
-      verified: true,
-    });
-    repo.findById.mockResolvedValue(
-      withRoles(makeProjectRow({ status: "PENDING_REVIEW" }), [makeRoleRow()]),
-    );
-    const firstApproved = new Date("2026-01-01T00:00:00Z");
-    prisma.producerProfile.findUnique.mockResolvedValue({
-      firstProjectApprovedAt: firstApproved,
-    });
-    prisma.project.findUniqueOrThrow.mockResolvedValue(
-      withRoles(makeProjectRow({ status: "PUBLISHED" }), [makeRoleRow()]),
-    );
-    prisma.producerProfile.update.mockResolvedValue({});
-
-    await svc.approve("pr1", "admin-1");
-
-    // canSearchTalent still set (no-op when already true), but
-    // firstProjectApprovedAt MUST NOT appear in the data payload.
-    const call = prisma.producerProfile.update.mock.calls[0][0] as {
-      data: object;
-    };
-    expect(call.data).toEqual(
-      expect.objectContaining({ canSearchTalent: true }),
-    );
-    expect(call.data).not.toHaveProperty("firstProjectApprovedAt");
-  });
-
-  it("keeps the first firstPublishedAt on a re-approval", async () => {
-    const { svc, repo, prisma } = makeService();
-    repo.findById.mockResolvedValue(
-      withRoles(
-        makeProjectRow({
-          status: "PENDING_REVIEW",
-          firstPublishedAt: new Date("2026-10-01T00:00:00Z"),
-        }),
-        [makeRoleRow()],
-      ),
-    );
-    prisma.producerProfile.findUnique.mockResolvedValue({
-      firstProjectApprovedAt: new Date("2026-10-01T00:00:00Z"),
-    });
-    prisma.project.findUniqueOrThrow.mockResolvedValue(
-      withRoles(makeProjectRow({ status: "PUBLISHED" }), [makeRoleRow()]),
-    );
-    await svc.approve("pr1", "admin-1");
-    const call = prisma.project.updateMany.mock.calls[0][0] as {
-      data: object;
-    };
-    expect(call.data).not.toHaveProperty("firstPublishedAt");
-  });
-
-  it("lets only one of two racing approvals through (409 for the loser, no side effects)", async () => {
-    const { svc, repo, prisma } = makeService();
-    repo.findById.mockResolvedValue(
-      withRoles(makeProjectRow({ status: "PENDING_REVIEW" }), [makeRoleRow()]),
-    );
-    prisma.producerProfile.findUnique.mockResolvedValue({
-      firstProjectApprovedAt: null,
-    });
-    prisma.project.findUniqueOrThrow.mockResolvedValue(
-      withRoles(makeProjectRow({ status: "PUBLISHED" }), [makeRoleRow()]),
-    );
-    prisma.project.updateMany
-      .mockResolvedValueOnce({ count: 1 })
-      .mockResolvedValueOnce({ count: 0 });
-    const results = await Promise.allSettled([
-      svc.approve("pr1", "admin-1"),
-      svc.approve("pr1", "admin-2"),
-    ]);
-    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
-    const rejected = results.find((r) => r.status === "rejected") as
-      | PromiseRejectedResult
-      | undefined;
-    expect(rejected?.reason).toBeInstanceOf(ProjectInvalidTransitionError);
-    expect(prisma.producerProfile.update).toHaveBeenCalledTimes(1);
-  });
-
-  it("throws ProjectInvalidTransitionError when status is not PENDING_REVIEW", async () => {
-    const { svc, repo } = makeService();
-    repo.findById.mockResolvedValue(
-      withRoles(makeProjectRow({ status: "DRAFT" }), [makeRoleRow()]),
-    );
-    await expect(svc.approve("pr1", "admin-1")).rejects.toBeInstanceOf(
-      ProjectInvalidTransitionError,
-    );
-  });
-
-  it("throws NotFoundError when the project does not exist", async () => {
-    const { svc, repo } = makeService();
-    repo.findById.mockResolvedValue(null);
-    await expect(svc.approve("pr1", "admin-1")).rejects.toBeInstanceOf(
-      NotFoundError,
-    );
-  });
-});
-
-describe("ProjectService.reject", () => {
-  it("flips PENDING_REVIEW → REJECTED + records reason + admin id", async () => {
-    const { svc, repo } = makeService();
-    repo.findById.mockResolvedValue(
-      withRoles(makeProjectRow({ status: "PENDING_REVIEW" }), [makeRoleRow()]),
-    );
-    repo.update.mockImplementation(async (_id, data) =>
-      withRoles(makeProjectRow({ status: "REJECTED", ...data }), [
-        makeRoleRow(),
-      ]),
-    );
-
-    const result = await svc.reject("pr1", "admin-1", {
-      reason: "Add age range to the lead role.",
-    });
-
-    expect(repo.update).toHaveBeenCalledWith(
-      "pr1",
-      expect.objectContaining({
-        status: "REJECTED",
-        moderatedBy: "admin-1",
-        rejectionReason: "Add age range to the lead role.",
-      }),
-    );
-    expect(result.status).toBe("REJECTED");
-    expect(result.rejectionReason).toBe("Add age range to the lead role.");
-  });
-
-  it("throws ProjectInvalidTransitionError when status is not PENDING_REVIEW", async () => {
-    const { svc, repo } = makeService();
-    repo.findById.mockResolvedValue(
-      withRoles(makeProjectRow({ status: "PUBLISHED" }), [makeRoleRow()]),
-    );
-    await expect(
-      svc.reject("pr1", "admin-1", { reason: "something" }),
-    ).rejects.toBeInstanceOf(ProjectInvalidTransitionError);
-  });
-
-  it("throws NotFoundError when the project does not exist", async () => {
-    const { svc, repo } = makeService();
-    repo.findById.mockResolvedValue(null);
-    await expect(
-      svc.reject("pr1", "admin-1", { reason: "something" }),
-    ).rejects.toBeInstanceOf(NotFoundError);
-  });
-});
-
-describe("ProjectService.listForAdmin", () => {
-  it("delegates to repo.listForAdmin with the supplied status filter", async () => {
-    const { svc, repo } = makeService();
-    repo.listForAdmin.mockResolvedValue([
-      withRoles(makeProjectRow({ id: "pr1", status: "PENDING_REVIEW" }), [
-        makeRoleRow(),
-      ]),
-      withRoles(makeProjectRow({ id: "pr2", status: "PENDING_REVIEW" }), [
-        makeRoleRow(),
-      ]),
-    ]);
-
-    const rows = await svc.listForAdmin({ status: "PENDING_REVIEW" });
-
-    expect(repo.listForAdmin).toHaveBeenCalledWith({
-      status: "PENDING_REVIEW",
-    });
-    expect(rows).toHaveLength(2);
-  });
-
-  it("passes undefined status when query omits it (returns all statuses)", async () => {
-    const { svc, repo } = makeService();
-    repo.listForAdmin.mockResolvedValue([]);
-
-    await svc.listForAdmin({});
-
-    expect(repo.listForAdmin).toHaveBeenCalledWith({ status: undefined });
   });
 });
 
