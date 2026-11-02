@@ -23,6 +23,7 @@ import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
 import { TapeTooLongError } from "../../common/errors/domain-errors";
 import {
   MediaUploadMismatchError,
+  MediaUploadMissingError,
   TapeRequestExistsError,
   TapeRequestInvalidTransitionError,
   TapeRequestNotAllowedError,
@@ -76,6 +77,16 @@ export const TAPE_RETENTION_BATCH_LIMIT = 200;
 export const TAPE_RETENTION_CRON = "0 4 * * *";
 
 const TAPE_DURATION_TOLERANCE_SEC = 1;
+
+/**
+ * `key` sits directly under `prefix` as one flat segment. `startsWith` alone
+ * accepted `talent/t1/tape/../../t2/tape/x.mp4`.
+ */
+function isFlatKeyUnder(key: string, prefix: string): boolean {
+  if (!key.startsWith(prefix)) return false;
+  const rest = key.slice(prefix.length);
+  return rest.length > 0 && !rest.includes("/") && !rest.startsWith(".");
+}
 
 @Injectable()
 export class TapeService {
@@ -237,7 +248,9 @@ export class TapeService {
     );
     this.expectRequested(request);
 
-    if (!input.tapeKey.startsWith(`talent/${talentId}/${TAPE_KEY_SEGMENT}/`)) {
+    if (
+      !isFlatKeyUnder(input.tapeKey, `talent/${talentId}/${TAPE_KEY_SEGMENT}/`)
+    ) {
       throw new MediaUploadMismatchError(
         "Upload key mismatch",
         "Tape key does not belong to this talent.",
@@ -245,7 +258,8 @@ export class TapeService {
     }
     if (
       input.thumbKey &&
-      !input.thumbKey.startsWith(
+      !isFlatKeyUnder(
+        input.thumbKey,
         `talent/${talentId}/${MEDIA_THUMB_KEY_SEGMENT}/`,
       )
     ) {
@@ -258,16 +272,18 @@ export class TapeService {
     // Q1.6 (QA F-16): the limit is the producer's contract. One second of
     // slack absorbs container rounding on the client.
     const limitSec = request.tapeLimitSec ?? TAPE_LIMIT_SEC_DEFAULT;
-    if (
-      input.durationMs !== undefined &&
-      input.durationMs > (limitSec + TAPE_DURATION_TOLERANCE_SEC) * 1000
-    ) {
+    if (input.durationMs > (limitSec + TAPE_DURATION_TOLERANCE_SEC) * 1000) {
       throw new TapeTooLongError(
         "Tape too long",
         `This request allows ${limitSec} seconds; the tape runs ${Math.round(input.durationMs / 1000)}.`,
         { tapeLimitSec: limitSec, durationMs: input.durationMs },
       );
     }
+
+    // QA 2026-11-02: the bytes must actually be there. A ghost key flipped
+    // hasTape (a ranking boost) and left the producer a dead player.
+    await this.assertUploaded(input.tapeKey);
+    if (input.thumbKey) await this.assertUploaded(input.thumbKey);
 
     // Freeze the slate as of RIGHT NOW. It is a record of who this talent
     // was on the day they taped — later profile edits must not rewrite a
@@ -286,7 +302,7 @@ export class TapeService {
       // audition, which is exactly what Phase 5 removed.
       videoKey: input.tapeKey,
       thumbKey: input.thumbKey ?? null,
-      durationMs: input.durationMs ?? null,
+      durationMs: input.durationMs,
       slateSnapshot: slateTalent
         ? buildSlateSnapshot(slateTalent, creditsCount, now)
         : undefined,
@@ -308,6 +324,16 @@ export class TapeService {
       updated,
       await this.resolveStreamUrls(updated, true),
     );
+  }
+
+  private async assertUploaded(key: string): Promise<void> {
+    const head = await this.r2.headObject(key);
+    if (!head.exists) {
+      throw new MediaUploadMissingError(
+        "Upload not found",
+        "Upload the file to the presigned URL before submitting the tape.",
+      );
+    }
   }
 
   /**

@@ -1,4 +1,4 @@
-import { CreateTapeRequestInput } from "./tape-request";
+import { CreateTapeRequestInput, SubmitTapeInput } from "./tape-request";
 
 // Q1.5 (QA F-15): a self-tape request cannot be overdue on arrival.
 describe("CreateTapeRequestInput.dueAt", () => {
@@ -19,5 +19,20 @@ describe("CreateTapeRequestInput.dueAt", () => {
 
   it("stays optional", () => {
     expect(CreateTapeRequestInput.safeParse(base).success).toBe(true);
+  });
+});
+
+// QA 2026-11-02: omitting durationMs skipped the producer's length limit.
+describe("SubmitTapeInput.durationMs", () => {
+  it("is required", () => {
+    expect(
+      SubmitTapeInput.safeParse({ tapeKey: "talent/t1/tape/a.mp4" }).success,
+    ).toBe(false);
+    expect(
+      SubmitTapeInput.safeParse({
+        tapeKey: "talent/t1/tape/a.mp4",
+        durationMs: 12_000,
+      }).success,
+    ).toBe(true);
   });
 });

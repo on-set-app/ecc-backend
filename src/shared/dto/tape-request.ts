@@ -61,12 +61,9 @@ export const SubmitTapeInput = z.object({
   // Optional poster thumbnail key (purpose THUMBNAIL) under
   // talent/{talentId}/thumb/.
   thumbKey: z.string().trim().min(1).optional(),
-  durationMs: z
-    .number()
-    .int()
-    .positive()
-    .max(MEDIA_MAX_VIDEO_DURATION_MS)
-    .optional(),
+  // QA 2026-11-02: required. Omitting it skipped the producer's length
+  // limit entirely.
+  durationMs: z.number().int().positive().max(MEDIA_MAX_VIDEO_DURATION_MS),
 });
 export type SubmitTapeInput = z.infer<typeof SubmitTapeInput>;
 
