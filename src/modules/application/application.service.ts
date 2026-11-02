@@ -16,6 +16,7 @@ import {
   type CreateApplicationInput,
   type ListProjectApplicationsQuery,
   hasShootEnded,
+  isAdultAgeRangeValid,
 } from "@shared";
 
 import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
@@ -166,12 +167,13 @@ export class ApplicationService {
     const role = await this.findOpenRole(roleId);
 
     // Decision F (2026-09-15, QA F-13/T-20/P-27): gender and age stay soft —
-    // the producer sees the mismatch — but a minor is hard-blocked from any
-    // role that is not explicitly for kids, until kid accounts exist.
+    // the producer sees the mismatch — but a minor is hard-blocked. Since
+    // 2026-11-02 ON-SET has no minor roles, so a legacy KID row is no
+    // exception.
     const age = ageFrom(talent.dob ?? null);
     const isMinor =
       talent.isMinor === true || (age !== null && age < TALENT_MIN_AGE_YEARS);
-    if (isMinor && role.ageGroup !== "KID") {
+    if (isMinor) {
       throw new ApplicationNotAllowedError("This role is for adult talent");
     }
 
@@ -492,6 +494,14 @@ export class ApplicationService {
       owner.user.deletedAt !== null ||
       owner.user.suspendedAt !== null
     ) {
+      throw new RoleNotOpenError(
+        "This role is not currently accepting applications",
+      );
+    }
+    // Decision 2026-11-02: no minor roles. A legacy role whose range goes
+    // below 18 stays closed to applications until the close-minor-roles
+    // script (or the owner) closes it.
+    if (!isAdultAgeRangeValid({ ageMin: role.ageMin, ageMax: role.ageMax })) {
       throw new RoleNotOpenError(
         "This role is not currently accepting applications",
       );

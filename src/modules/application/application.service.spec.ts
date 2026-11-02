@@ -312,7 +312,9 @@ describe("ApplicationService.apply", () => {
     expect(repo.create).not.toHaveBeenCalled();
   });
 
-  it("lets a minor apply to a KID role", async () => {
+  // 2026-11-02 decision: ON-SET has no minor roles, so a legacy KID row
+  // does not let a minor in either.
+  it("hard-blocks a minor even from a legacy KID role", async () => {
     const dob = new Date();
     dob.setUTCFullYear(dob.getUTCFullYear() - 12);
     const { svc, repo } = makeService({
@@ -323,13 +325,39 @@ describe("ApplicationService.apply", () => {
       id: "r1",
       closedAt: null,
       ageGroup: "KID",
+      ageMin: null,
+      ageMax: null,
       project: { ...LIVE_PROJECT },
     });
-    repo.findRoleSkills.mockResolvedValue(null);
-    repo.create.mockResolvedValue(makeEmbed());
-    await svc.apply("u-talent", "r1", { selectedMediaIds: [] });
-    expect(repo.create).toHaveBeenCalled();
+    await expect(
+      svc.apply("u-talent", "r1", { selectedMediaIds: [] }),
+    ).rejects.toBeInstanceOf(ApplicationNotAllowedError);
+    expect(repo.create).not.toHaveBeenCalled();
   });
+
+  it.each([
+    [14, 17],
+    [null, 16],
+    [16, null],
+  ])(
+    "refuses an adult's apply on a role targeting under-18s (%p-%p)",
+    async (ageMin, ageMax) => {
+      const { svc, repo } = makeService();
+      repo.findByRoleAndTalent.mockResolvedValue(null);
+      repo.findRoleForApply.mockResolvedValue({
+        id: "r1",
+        closedAt: null,
+        ageGroup: null,
+        ageMin,
+        ageMax,
+        project: { ...LIVE_PROJECT },
+      });
+      await expect(
+        svc.apply("u-talent", "r1", { selectedMediaIds: [] }),
+      ).rejects.toBeInstanceOf(RoleNotOpenError);
+      expect(repo.create).not.toHaveBeenCalled();
+    },
+  );
 
   it("blocks apply when the project's shoot has already ended (Q1.5, QA T-18)", async () => {
     const { svc, repo } = makeService();

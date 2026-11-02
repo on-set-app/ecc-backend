@@ -26,7 +26,7 @@ import {
   type RoleSkillsUpdatedPayload,
   type ProjectDatesChangedPayload,
   ShootModes,
-  ADULT_MIN_AGE,
+  ROLE_AGE_BELOW_ADULT_MESSAGE,
   deriveShootWindow,
   hasShootEnded,
   isAdultAgeRangeValid,
@@ -571,6 +571,10 @@ export class ProjectService {
       throw new ProjectRequiresRoleError(
         "Project must have at least one role to submit",
       );
+    }
+    // A draft saved before the no-minor-roles decision can still hold one.
+    if (project.roles.some((r) => !isAdultAgeRangeValid(r))) {
+      throw new RoleAgeBelowAdultError(ROLE_AGE_BELOW_ADULT_MESSAGE);
     }
     // ON-SET Phase 7: the apply deadline is checked HERE and not on every
     // DRAFT patch. A draft can sit for weeks between the first save and the
@@ -1183,6 +1187,11 @@ export class ProjectService {
         "The application deadline has passed — extend it to reopen roles",
       );
     }
+    // A legacy role closed for targeting minors stays closed until its
+    // range is fixed (decision 2026-11-02: no minor roles).
+    if (!isAdultAgeRangeValid(role)) {
+      throw new RoleAgeBelowAdultError(ROLE_AGE_BELOW_ADULT_MESSAGE);
+    }
     return toRoleView(await this.roles.reopen(role.id, now));
   }
 
@@ -1274,19 +1283,10 @@ export class ProjectService {
     ) {
       throw new RoleNotEditableError("ageMax must be on or after ageMin");
     }
-    // QA 2026-11-02: ADULT plus an under-18 bound can arrive in two patches.
-    const mergedAgeGroup =
-      input.ageGroup === undefined ? role.ageGroup : input.ageGroup;
-    if (
-      !isAdultAgeRangeValid({
-        ageGroup: mergedAgeGroup,
-        ageMin: mergedAgeMin,
-        ageMax: mergedAgeMax,
-      })
-    ) {
-      throw new RoleAgeBelowAdultError(
-        `An ADULT role must target ages ${ADULT_MIN_AGE} and over`,
-      );
+    // An under-18 bound can arrive in a patch that does not repeat the other
+    // bound; the merged range is what must target 18+ (no minor roles).
+    if (!isAdultAgeRangeValid({ ageMin: mergedAgeMin, ageMax: mergedAgeMax })) {
+      throw new RoleAgeBelowAdultError(ROLE_AGE_BELOW_ADULT_MESSAGE);
     }
     const mergedPayStatus =
       input.payStatus === undefined ? role.payStatus : input.payStatus;

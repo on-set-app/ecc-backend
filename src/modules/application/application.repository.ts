@@ -16,6 +16,8 @@ export interface RoleForApply {
   readonly id: string;
   readonly closedAt: Date | null;
   readonly ageGroup: string | null;
+  readonly ageMin: number | null;
+  readonly ageMax: number | null;
   readonly project: {
     readonly status: string;
     readonly shootEnd: Date | null;
@@ -256,6 +258,8 @@ export class ApplicationRepository {
         id: true,
         closedAt: true,
         ageGroup: true,
+        ageMin: true,
+        ageMax: true,
         project: {
           select: {
             status: true,

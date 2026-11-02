@@ -101,4 +101,27 @@ describe("ADULT roles target 18+", () => {
     const r = UpdateRoleInput.safeParse({ ageGroup: "ADULT", ageMin: 12 });
     expect(appCodes(r)).toContain("ROLE_AGE_BELOW_ADULT");
   });
+
+  // 2026-11-02 decision: ON-SET has no minor roles, whatever the ageGroup.
+  it("rejects an under-18 range with no ageGroup", () => {
+    const r = AddRoleInput.safeParse({ ...ROLE, ageMin: 14, ageMax: 17 });
+    expect(appCodes(r)).toContain("ROLE_AGE_BELOW_ADULT");
+  });
+
+  it("rejects an under-18 ageMax alone", () => {
+    const r = AddRoleInput.safeParse({ ...ROLE, ageMax: 16 });
+    expect(appCodes(r)).toContain("ROLE_AGE_BELOW_ADULT");
+  });
+
+  it("rejects an under-18 bound in a patch without ageGroup", () => {
+    const r = UpdateRoleInput.safeParse({ ageMin: 12 });
+    expect(appCodes(r)).toContain("ROLE_AGE_BELOW_ADULT");
+  });
+
+  it("refuses ageGroup KID on create and update", () => {
+    expect(AddRoleInput.safeParse({ ...ROLE, ageGroup: "KID" }).success).toBe(
+      false,
+    );
+    expect(UpdateRoleInput.safeParse({ ageGroup: "KID" }).success).toBe(false);
+  });
 });

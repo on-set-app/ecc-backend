@@ -439,24 +439,25 @@ export const RejectProjectInput = z.object({
 });
 export type RejectProjectInput = z.infer<typeof RejectProjectInput>;
 
-// QA 2026-11-02: an ADULT role cannot target minors — a seeded "ADULT" role
-// for ages 14–17 was publishable. Exported for the merged-state re-check.
+// QA 2026-11-02: a seeded "ADULT" role for ages 14–17 was publishable.
+// Decision 2026-11-02: ON-SET has no minor roles at all, so every role
+// targets 18+ whatever its (legacy) ageGroup says. Exported for the
+// merged-state re-check and the apply-time guard.
 export const ADULT_MIN_AGE = 18;
 
 export function isAdultAgeRangeValid(d: {
-  ageGroup?: string | null;
   ageMin?: number | null;
   ageMax?: number | null;
 }): boolean {
-  if (d.ageGroup !== "ADULT") return true;
   const below = (n: number | null | undefined): boolean =>
     n !== null && n !== undefined && n < ADULT_MIN_AGE;
   return !below(d.ageMin) && !below(d.ageMax);
 }
 
+export const ROLE_AGE_BELOW_ADULT_MESSAGE = `A role must target ages ${ADULT_MIN_AGE} and over`;
+
 function refineAdultAge(
   d: {
-    ageGroup?: string | null;
     ageMin?: number | null;
     ageMax?: number | null;
   },
@@ -467,7 +468,7 @@ function refineAdultAge(
       ctx,
       ["ageMin"],
       ErrorCodes.ROLE_AGE_BELOW_ADULT,
-      `An ADULT role must target ages ${ADULT_MIN_AGE} and over`,
+      ROLE_AGE_BELOW_ADULT_MESSAGE,
     );
   }
 }
@@ -495,9 +496,8 @@ export const AddRoleInput = z
       .array(z.string().trim().min(1).max(60))
       .max(20)
       .default([]),
-    // ON-SET Phase 9 — KID is rejected at the boundary until the kid-account
-    // work lands in Phase 10. Accepting it now would let a producer publish a
-    // casting call for minors that nothing downstream is built to protect.
+    // KID is rejected at the boundary: ON-SET has no minor roles (decision
+    // 2026-11-02). The enum value stays in the DB for legacy rows only.
     ageGroup: z.literal("ADULT").optional(),
     dialects: z.array(z.enum(DialectValues)).max(5).default([]),
     // Production round 1 (decision 6): PAID or UNPAID only on write.

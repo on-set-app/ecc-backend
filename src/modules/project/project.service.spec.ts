@@ -1290,6 +1290,24 @@ describe("ProjectService.updateRole", () => {
     expect(roleRepo.update).not.toHaveBeenCalled();
   });
 
+  it("refuses an under-18 bound on a role with no ageGroup", async () => {
+    const { svc, roleRepo } = makeService();
+    roleRepo.findByIdWithProject.mockResolvedValue({
+      ...makeRoleRow({
+        requiredSkills: [],
+        preferredSkills: [],
+        ageGroup: null,
+        ageMin: 20,
+        ageMax: 30,
+      }),
+      project: makeProjectRow(),
+    });
+    await expect(
+      svc.updateRole("u1", "r1", { ageMin: 15 }),
+    ).rejects.toMatchObject({ code: "ROLE_AGE_BELOW_ADULT", status: 400 });
+    expect(roleRepo.update).not.toHaveBeenCalled();
+  });
+
   it("rejects PATCH on a role whose parent project is PENDING_REVIEW", async () => {
     const { svc, roleRepo } = makeService();
     roleRepo.findByIdWithProject.mockResolvedValue({
@@ -1642,6 +1660,47 @@ describe("ProjectService.reopenRole", () => {
       expect(roleRepo.reopen).not.toHaveBeenCalled();
     },
   );
+
+  it("refuses a legacy role that targets under-18s (no minor roles)", async () => {
+    const { svc, roleRepo } = makeService();
+    roleRepo.findByIdWithProject.mockResolvedValue({
+      ...makeRoleRow({
+        closedAt: new Date("2026-11-01T10:00:00Z"),
+        ageMin: 10,
+        ageMax: 14,
+      }),
+      project: makeProjectRow({ status: "PUBLISHED" }),
+    });
+    await expect(svc.reopenRole("u1", "r1")).rejects.toMatchObject({
+      code: "ROLE_AGE_BELOW_ADULT",
+      status: 400,
+    });
+    expect(roleRepo.reopen).not.toHaveBeenCalled();
+  });
+});
+
+describe("ProjectService.submit with a legacy minor role", () => {
+  it("refuses with ROLE_AGE_BELOW_ADULT", async () => {
+    const { svc, repo } = makeService({
+      id: "p1",
+      userId: "u1",
+      verified: true,
+    });
+    repo.findById.mockResolvedValue(
+      withRoles(
+        makeProjectRow({
+          status: "DRAFT",
+          shootStart: new Date("2030-06-01T08:00:00Z"),
+        }),
+        [makeRoleRow({ ageMin: 8, ageMax: 12 })],
+      ),
+    );
+    await expect(svc.submit("u1", "pr1")).rejects.toMatchObject({
+      code: "ROLE_AGE_BELOW_ADULT",
+      status: 400,
+    });
+    expect(repo.update).not.toHaveBeenCalled();
+  });
 });
 
 // =============================================================================
