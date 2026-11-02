@@ -11,8 +11,8 @@ import {
 import {
   ReportListQuery as ReportListQuerySchema,
   ResolveReportInput as ResolveReportInputSchema,
+  type AdminReportListResult,
   type ReportListQuery,
-  type ReportListResult,
   type ReportView,
   type ResolveReportInput,
 } from "@shared";
@@ -57,7 +57,7 @@ export class ReportAdminController {
   @Get()
   async list(
     @Query(new ZodValidationPipe(ReportListQuerySchema)) query: ReportListQuery,
-  ): Promise<ReportListResult> {
+  ): Promise<AdminReportListResult> {
     return this.reports.listForAdmin(query);
   }
 
@@ -95,7 +95,11 @@ export class ReportAdminController {
       `report.${body.action.toLowerCase()}`,
       "report",
       id,
-      { action: body.action, resolutionNote: body.resolutionNote ?? null },
+      {
+        action: body.action,
+        reason: body.reason ?? null,
+        resolutionNote: body.resolutionNote ?? null,
+      },
       ctx,
     );
     return updated;

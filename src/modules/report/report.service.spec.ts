@@ -6,8 +6,15 @@ import {
   ReportSubjectInvalidError,
 } from "../../common/errors/domain-errors";
 
+import type { ContentVisibilityService } from "../moderation/content-visibility.service";
+import type { ModerationNotifier } from "../moderation/moderation-notifier.service";
+
 import { ReportService } from "./report.service";
 import type { ReportRepository } from "./report.repository";
+
+// The moderation services inject PushService for DI, which imports the
+// ESM-only expo-server-sdk; jest's CommonJS transform cannot load it.
+jest.mock("expo-server-sdk", () => ({ Expo: class {} }));
 
 type RepoMock = {
   findById: jest.Mock;
@@ -15,11 +22,29 @@ type RepoMock = {
   countOpenForSubject: jest.Mock;
   create: jest.Mock;
   bumpPriorityForSubject: jest.Mock;
-  listForAdmin: jest.Mock;
   update: jest.Mock;
-  hideSubject: jest.Mock;
   findSubjectOwner: jest.Mock;
+  claimResolution: jest.Mock;
+  redactMessage: jest.Mock;
+  listForAdminWithReporter: jest.Mock;
+  describeSubjects: jest.Mock;
 };
+
+const visibility = { hide: jest.fn().mockResolvedValue({}) };
+const notifier = {
+  warning: jest.fn().mockResolvedValue(undefined),
+  reportResolved: jest.fn().mockResolvedValue(undefined),
+};
+
+function makeService(repo: RepoMock): ReportService {
+  return new ReportService(
+    repo as unknown as ReportRepository,
+    visibility as unknown as ContentVisibilityService,
+    notifier as unknown as ModerationNotifier,
+  );
+}
+
+beforeEach(() => jest.clearAllMocks());
 
 function makeRepo(): RepoMock {
   return {
@@ -28,10 +53,12 @@ function makeRepo(): RepoMock {
     countOpenForSubject: jest.fn().mockResolvedValue(0),
     create: jest.fn(),
     bumpPriorityForSubject: jest.fn().mockResolvedValue({ count: 0 }),
-    listForAdmin: jest.fn(),
     update: jest.fn(),
-    hideSubject: jest.fn().mockResolvedValue(undefined),
     findSubjectOwner: jest.fn().mockResolvedValue({ ownerUserId: "u-subject" }),
+    claimResolution: jest.fn().mockResolvedValue(true),
+    redactMessage: jest.fn().mockResolvedValue(undefined),
+    listForAdminWithReporter: jest.fn().mockResolvedValue([]),
+    describeSubjects: jest.fn().mockResolvedValue(new Map()),
   };
 }
 
@@ -59,7 +86,7 @@ describe("ReportService.submit", () => {
   it("creates a NORMAL-priority report when this is the first against the subject", async () => {
     const repo = makeRepo();
     repo.create.mockResolvedValue(row());
-    const svc = new ReportService(repo as unknown as ReportRepository);
+    const svc = makeService(repo);
 
     const result = await svc.submit("u-rep", {
       subjectType: "TALENT_PROFILE",
@@ -81,7 +108,7 @@ describe("ReportService.submit", () => {
     const repo = makeRepo();
     const existing = row({ id: "r-existing", priority: "HIGH" });
     repo.findOpenByReporterAndSubject.mockResolvedValue(existing);
-    const svc = new ReportService(repo as unknown as ReportRepository);
+    const svc = makeService(repo);
 
     const result = await svc.submit("u-rep", {
       subjectType: "TALENT_PROFILE",
@@ -96,7 +123,7 @@ describe("ReportService.submit", () => {
   it("escalates MINOR_SAFETY to URGENT regardless of subject report count", async () => {
     const repo = makeRepo();
     repo.create.mockResolvedValue(row({ priority: "URGENT" }));
-    const svc = new ReportService(repo as unknown as ReportRepository);
+    const svc = makeService(repo);
 
     await svc.submit("u-rep", {
       subjectType: "TALENT_PROFILE",
@@ -115,7 +142,7 @@ describe("ReportService.submit", () => {
     const repo = makeRepo();
     repo.countOpenForSubject.mockResolvedValue(2); // this submission will be the 3rd
     repo.create.mockResolvedValue(row({ priority: "HIGH" }));
-    const svc = new ReportService(repo as unknown as ReportRepository);
+    const svc = makeService(repo);
 
     await svc.submit("u-rep", {
       subjectType: "TALENT_PROFILE",
@@ -137,7 +164,7 @@ describe("ReportService.submit", () => {
     repo.create.mockResolvedValue(
       row({ flagged: true, notes: "call me [hidden]" }),
     );
-    const svc = new ReportService(repo as unknown as ReportRepository);
+    const svc = makeService(repo);
 
     await svc.submit("u-rep", {
       subjectType: "TALENT_PROFILE",
@@ -159,7 +186,7 @@ describe("ReportService.markReviewing", () => {
   it("throws NotFound when the report does not exist", async () => {
     const repo = makeRepo();
     repo.findById.mockResolvedValue(null);
-    const svc = new ReportService(repo as unknown as ReportRepository);
+    const svc = makeService(repo);
     await expect(svc.markReviewing("r1")).rejects.toBeInstanceOf(NotFoundError);
   });
 
@@ -167,7 +194,7 @@ describe("ReportService.markReviewing", () => {
     const repo = makeRepo();
     repo.findById.mockResolvedValue(row({ status: "OPEN" }));
     repo.update.mockResolvedValue(row({ status: "REVIEWING" }));
-    const svc = new ReportService(repo as unknown as ReportRepository);
+    const svc = makeService(repo);
 
     const result = await svc.markReviewing("r1");
 
@@ -178,7 +205,7 @@ describe("ReportService.markReviewing", () => {
   it("is idempotent — re-marking a non-OPEN report is a no-op", async () => {
     const repo = makeRepo();
     repo.findById.mockResolvedValue(row({ status: "REVIEWING" }));
-    const svc = new ReportService(repo as unknown as ReportRepository);
+    const svc = makeService(repo);
 
     await svc.markReviewing("r1");
 
@@ -187,43 +214,117 @@ describe("ReportService.markReviewing", () => {
 });
 
 describe("ReportService.resolve", () => {
-  it("hides the subject when action is RESOLVE_HIDE_SUBJECT", async () => {
+  it("hides the subject reversibly when action is RESOLVE_HIDE_SUBJECT", async () => {
     const repo = makeRepo();
-    repo.findById.mockResolvedValue(row({ status: "REVIEWING" }));
-    repo.update.mockResolvedValue(row({ status: "RESOLVED" }));
-    const svc = new ReportService(repo as unknown as ReportRepository);
+    repo.findById
+      .mockResolvedValueOnce(row({ status: "REVIEWING" }))
+      .mockResolvedValueOnce(row({ status: "RESOLVED" }));
+    const svc = makeService(repo);
 
-    await svc.resolve("r1", "admin1", { action: "RESOLVE_HIDE_SUBJECT" });
+    await svc.resolve("r1", "admin1", {
+      action: "RESOLVE_HIDE_SUBJECT",
+      reason: "Fake profile",
+    });
 
-    expect(repo.hideSubject).toHaveBeenCalledWith("TALENT_PROFILE", "t1");
-    expect(repo.update).toHaveBeenCalledWith(
+    expect(repo.claimResolution).toHaveBeenCalledWith(
       "r1",
-      expect.objectContaining({ status: "RESOLVED" }),
+      expect.objectContaining({ status: "RESOLVED", resolvedBy: "admin1" }),
     );
+    expect(visibility.hide).toHaveBeenCalledWith(
+      "TALENT_PROFILE",
+      "t1",
+      "admin1",
+      "Fake profile",
+      { tolerateAlreadyHidden: true },
+    );
+    expect(notifier.reportResolved).toHaveBeenCalledWith("u-rep", "r1");
+  });
+
+  it("redacts a MESSAGE subject (messages have no hide state)", async () => {
+    const repo = makeRepo();
+    repo.findById
+      .mockResolvedValueOnce(row({ subjectType: "MESSAGE", subjectId: "m1" }))
+      .mockResolvedValueOnce(row({ status: "RESOLVED" }));
+    await makeService(repo).resolve("r1", "admin1", {
+      action: "RESOLVE_HIDE_SUBJECT",
+      reason: "Abuse",
+    });
+    expect(repo.redactMessage).toHaveBeenCalledWith("m1");
+    expect(visibility.hide).not.toHaveBeenCalled();
+  });
+
+  it("RESOLVE_WARN warns the person behind the subject", async () => {
+    const repo = makeRepo();
+    repo.findById
+      .mockResolvedValueOnce(row())
+      .mockResolvedValueOnce(row({ status: "RESOLVED" }));
+    await makeService(repo).resolve("r1", "admin1", {
+      action: "RESOLVE_WARN",
+      reason: "Be respectful",
+    });
+    expect(notifier.warning).toHaveBeenCalledWith(
+      "u-subject",
+      "r1",
+      "Be respectful",
+    );
+    expect(visibility.hide).not.toHaveBeenCalled();
   });
 
   it("marks DISMISSED when action is DISMISS, no subject mutation", async () => {
     const repo = makeRepo();
-    repo.findById.mockResolvedValue(row({ status: "REVIEWING" }));
-    repo.update.mockResolvedValue(row({ status: "DISMISSED" }));
-    const svc = new ReportService(repo as unknown as ReportRepository);
+    repo.findById
+      .mockResolvedValueOnce(row({ status: "REVIEWING" }))
+      .mockResolvedValueOnce(row({ status: "DISMISSED" }));
+    const svc = makeService(repo);
 
     await svc.resolve("r1", "admin1", { action: "DISMISS" });
 
-    expect(repo.hideSubject).not.toHaveBeenCalled();
-    expect(repo.update).toHaveBeenCalledWith(
+    expect(visibility.hide).not.toHaveBeenCalled();
+    expect(notifier.warning).not.toHaveBeenCalled();
+    expect(repo.claimResolution).toHaveBeenCalledWith(
       "r1",
       expect.objectContaining({ status: "DISMISSED" }),
     );
   });
 
+  it("the loser of a parallel resolve gets 409 and runs no side effects", async () => {
+    const repo = makeRepo();
+    repo.findById
+      .mockResolvedValueOnce(row())
+      .mockResolvedValueOnce(
+        row({ status: "RESOLVED", resolvedAt: new Date() }),
+      );
+    repo.claimResolution.mockResolvedValue(false);
+    await expect(
+      makeService(repo).resolve("r1", "admin1", {
+        action: "RESOLVE_WARN",
+        reason: "Be respectful",
+      }),
+    ).rejects.toBeInstanceOf(ReportAlreadyResolvedError);
+    expect(notifier.warning).not.toHaveBeenCalled();
+    expect(notifier.reportResolved).not.toHaveBeenCalled();
+  });
+
   it("throws NotFound when the report does not exist", async () => {
     const repo = makeRepo();
     repo.findById.mockResolvedValue(null);
-    const svc = new ReportService(repo as unknown as ReportRepository);
+    const svc = makeService(repo);
     await expect(
       svc.resolve("r1", "admin1", { action: "DISMISS" }),
     ).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("404s before claiming when the subject is gone", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(row());
+    repo.findSubjectOwner.mockResolvedValue(null);
+    await expect(
+      makeService(repo).resolve("r1", "admin1", {
+        action: "RESOLVE_HIDE_SUBJECT",
+        reason: "Gone",
+      }),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    expect(repo.claimResolution).not.toHaveBeenCalled();
   });
 });
 
@@ -235,7 +336,7 @@ describe("ReportService.submit — subject checks", () => {
   it("404s when the subject does not exist", async () => {
     const repo = makeRepo();
     repo.findSubjectOwner.mockResolvedValue(null);
-    const svc = new ReportService(repo as unknown as ReportRepository);
+    const svc = makeService(repo);
     await expect(
       svc.submit("u-rep", {
         subjectType: "TALENT_PROFILE",
@@ -249,7 +350,7 @@ describe("ReportService.submit — subject checks", () => {
   it("refuses a self-report", async () => {
     const repo = makeRepo();
     repo.findSubjectOwner.mockResolvedValue({ ownerUserId: "u-rep" });
-    const svc = new ReportService(repo as unknown as ReportRepository);
+    const svc = makeService(repo);
     await expect(
       svc.submit("u-rep", {
         subjectType: "TALENT_PROFILE",
@@ -267,11 +368,11 @@ describe("ReportService.resolve — once", () => {
     repo.findById.mockResolvedValue(
       row({ status: "RESOLVED", resolvedAt: new Date() }),
     );
-    const svc = new ReportService(repo as unknown as ReportRepository);
+    const svc = makeService(repo);
     await expect(
       svc.resolve("r1", "adm", { action: "DISMISS" }),
     ).rejects.toBeInstanceOf(ReportAlreadyResolvedError);
-    expect(repo.update).not.toHaveBeenCalled();
-    expect(repo.hideSubject).not.toHaveBeenCalled();
+    expect(repo.claimResolution).not.toHaveBeenCalled();
+    expect(visibility.hide).not.toHaveBeenCalled();
   });
 });

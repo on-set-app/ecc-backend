@@ -1,10 +1,11 @@
 import { Injectable } from "@nestjs/common";
-import type { ReportPriority } from "@prisma/client";
+import { Prisma, type Report, type ReportPriority } from "@prisma/client";
 
 import type {
+  AdminReportListResult,
+  AdminReportView,
   CreateReportInput,
   ReportListQuery,
-  ReportListResult,
   ReportView,
   ResolveReportInput,
 } from "@shared";
@@ -17,8 +18,16 @@ import {
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import { sanitizeMessageBody } from "../../common/anti-leakage/anti-leakage";
 
+import { ContentVisibilityService } from "../moderation/content-visibility.service";
+import { ModerationNotifier } from "../moderation/moderation-notifier.service";
+
 import { toReportView } from "./report.mapper";
-import { ReportRepository } from "./report.repository";
+import {
+  MISSING_SUBJECT,
+  ReportRepository,
+  subjectKey,
+  type ReportWithReporter,
+} from "./report.repository";
 
 // =============================================================================
 // ReportService — Phase 1 of the Reports + safety queue feature.
@@ -30,6 +39,10 @@ import { ReportRepository } from "./report.repository";
 // within priority), mark REVIEWING, resolve via DISMISS / HIDE_SUBJECT /
 // WARN. Resolution actions log to AuditLog (Phase 2 wire-up).
 //
+// QA 2026-11-02: the decision is claimed with a conditional write (one
+// winner under parallel resolves); HIDE is the reversible hidden state, not
+// deletedAt; WARN notifies the subject; the reporter hears the outcome.
+//
 // Auto-priority on submit:
 //   - MINOR_SAFETY → URGENT (always)
 //   - 3rd+ OPEN report on same subject → HIGH (also bumps existing
@@ -40,7 +53,11 @@ const HIGH_PRIORITY_REPORT_THRESHOLD = 3;
 
 @Injectable()
 export class ReportService {
-  constructor(private readonly repo: ReportRepository) {}
+  constructor(
+    private readonly repo: ReportRepository,
+    private readonly visibility: ContentVisibilityService,
+    private readonly notifier: ModerationNotifier,
+  ) {}
 
   async submit(
     reporterId: string,
@@ -93,22 +110,34 @@ export class ReportService {
       );
     }
 
-    const created = await this.repo.create({
-      reporterId,
-      subjectType: input.subjectType,
-      subjectId: input.subjectId,
-      reason: input.reason,
-      notes: sanitized.body,
-      flagged,
-      priority,
-    });
-
-    return toReportView(created);
+    try {
+      const created = await this.repo.create({
+        reporterId,
+        subjectType: input.subjectType,
+        subjectId: input.subjectId,
+        reason: input.reason,
+        notes: sanitized.body,
+        flagged,
+        priority,
+      });
+      return toReportView(created);
+    } catch (err: unknown) {
+      // Parallel double-tap: the partial unique index (one OPEN report per
+      // reporter + subject) let one insert through. The others return it.
+      if (!isUniqueViolation(err)) throw err;
+      const winner = await this.repo.findOpenByReporterAndSubject(
+        reporterId,
+        input.subjectType,
+        input.subjectId,
+      );
+      if (!winner) throw err;
+      return toReportView(winner);
+    }
   }
 
-  async listForAdmin(query: ReportListQuery): Promise<ReportListResult> {
+  async listForAdmin(query: ReportListQuery): Promise<AdminReportListResult> {
     const cursorId = decodeCursor(query.cursor)?.id;
-    const rows = await this.repo.listForAdmin({
+    const rows = await this.repo.listForAdminWithReporter({
       status: query.status,
       priority: query.priority,
       cursorId,
@@ -120,8 +149,17 @@ export class ReportService {
       hasMore && items.length > 0
         ? encodeCursor({ id: items[items.length - 1].id })
         : null;
+    const subjects = await this.repo.describeSubjects(items);
     return {
-      items: items.map(toReportView),
+      items: items.map(
+        (row): AdminReportView => ({
+          ...toReportView(row),
+          reporter: reporterOf(row),
+          subject:
+            subjects.get(subjectKey(row.subjectType, row.subjectId)) ??
+            MISSING_SUBJECT,
+        }),
+      ),
       nextCursor,
     };
   }
@@ -147,26 +185,100 @@ export class ReportService {
     // Q1.8 (QA A-01): a decision is written once. Re-resolving rewrote a
     // HIDE into DISMISSED while the subject stayed hidden.
     if (existing.status === "RESOLVED" || existing.status === "DISMISSED") {
-      throw new ReportAlreadyResolvedError(
-        "Report already resolved",
-        `This report was ${existing.status.toLowerCase()} on ${existing.resolvedAt?.toISOString() ?? "an earlier date"}.`,
-        { status: existing.status },
-      );
+      throw alreadyResolved(existing);
     }
 
-    if (input.action === "RESOLVE_HIDE_SUBJECT") {
-      await this.repo.hideSubject(existing.subjectType, existing.subjectId);
+    // Q1.8 (QA A-02): hiding or warning nothing must not read as resolved,
+    // so the subject is checked before the decision is claimed.
+    const owner =
+      input.action === "DISMISS"
+        ? null
+        : await this.repo.findSubjectOwner(
+            existing.subjectType,
+            existing.subjectId,
+          );
+    if (input.action !== "DISMISS" && owner === null) {
+      throw new NotFoundError("Report subject not found");
     }
-    // RESOLVE_WARN action is purely AuditLog-side (handled by the controller
-    // layer in Phase 2 since it owns the AuditLog write). No subject mutation.
 
-    const finalStatus = input.action === "DISMISS" ? "DISMISSED" : "RESOLVED";
-    const updated = await this.repo.update(reportId, {
-      status: finalStatus,
-      resolvedAt: new Date(),
-      resolver: { connect: { id: adminUserId } },
+    const won = await this.repo.claimResolution(reportId, {
+      status: input.action === "DISMISS" ? "DISMISSED" : "RESOLVED",
+      resolvedBy: adminUserId,
       resolutionNote: input.resolutionNote ?? null,
     });
+    if (!won) throw alreadyResolved(await this.repo.findById(reportId));
+
+    // Side effects for the winner only.
+    await this.applyAction(
+      existing,
+      adminUserId,
+      input,
+      owner?.ownerUserId ?? null,
+    );
+    await this.notifier.reportResolved(existing.reporterId, reportId);
+
+    const updated = await this.repo.findById(reportId);
+    if (!updated) throw new NotFoundError("Report not found");
     return toReportView(updated);
   }
+
+  private async applyAction(
+    report: Report,
+    adminUserId: string,
+    input: ResolveReportInput,
+    ownerUserId: string | null,
+  ): Promise<void> {
+    const reason = input.reason ?? undefined;
+    switch (input.action) {
+      case "DISMISS":
+        return;
+      case "RESOLVE_WARN":
+        if (ownerUserId) {
+          await this.notifier.warning(ownerUserId, report.id, reason);
+        }
+        return;
+      case "RESOLVE_HIDE_SUBJECT":
+        if (report.subjectType === "MESSAGE") {
+          await this.repo.redactMessage(report.subjectId);
+          return;
+        }
+        await this.visibility.hide(
+          report.subjectType,
+          report.subjectId,
+          adminUserId,
+          reason ?? "",
+          { tolerateAlreadyHidden: true },
+        );
+        return;
+    }
+  }
+}
+
+function alreadyResolved(report: Report | null): ReportAlreadyResolvedError {
+  const status = report?.status ?? "RESOLVED";
+  return new ReportAlreadyResolvedError(
+    "Report already resolved",
+    `This report was ${status.toLowerCase()} on ${report?.resolvedAt?.toISOString() ?? "an earlier date"}.`,
+    { status },
+  );
+}
+
+function reporterOf(row: ReportWithReporter): AdminReportView["reporter"] {
+  const r = row.reporter;
+  return {
+    userId: r.id,
+    role: r.role,
+    displayName:
+      r.talentProfile?.displayName ??
+      r.producerProfile?.companyName ??
+      r.fullName ??
+      null,
+    phone: r.phone,
+  };
+}
+
+function isUniqueViolation(err: unknown): boolean {
+  return (
+    err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002"
+  );
 }

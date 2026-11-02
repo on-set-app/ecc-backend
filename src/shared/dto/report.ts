@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { ModerationReason } from "./admin-moderation";
+
 // =============================================================================
 // Reports + safety queue DTOs.
 // -----------------------------------------------------------------------------
@@ -87,8 +89,61 @@ export type ReportListResult = {
   nextCursor: string | null;
 };
 
-export const ResolveReportInput = z.object({
-  action: z.enum(ReportResolutionActionValues),
-  resolutionNote: z.string().trim().max(500).optional(),
-});
+// QA 2026-11-02: `reason` is what the subject is told (warning text, or why
+// their content was hidden). Required for RESOLVE_WARN and
+// RESOLVE_HIDE_SUBJECT; trimmed, so whitespace-only fails. `resolutionNote`
+// stays internal.
+export const ResolveReportInput = z
+  .object({
+    action: z.enum(ReportResolutionActionValues),
+    resolutionNote: z.string().trim().max(500).optional(),
+    reason: ModerationReason.optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.action !== "DISMISS" && !value.reason) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["reason"],
+        message: `${value.action} requires a reason the subject will see`,
+      });
+    }
+  });
 export type ResolveReportInput = z.infer<typeof ResolveReportInput>;
+
+// --- Admin queue rows (QA 2026-11-02) ----------------------------------------
+// The drawer needs who filed it and what was reported, without a second
+// lookup per row.
+
+export const AdminReportReporter = z.object({
+  userId: z.string(),
+  role: z.string(),
+  /** Talent displayName / producer companyName / legal name, in that order. */
+  displayName: z.string().nullable(),
+  phone: z.string().nullable(),
+});
+export type AdminReportReporter = z.infer<typeof AdminReportReporter>;
+
+export const AdminReportSubject = z.object({
+  exists: z.boolean(),
+  /** Profile name, project title, or "Message" for a message. */
+  title: z.string().nullable(),
+  /** Short preview of the reported content (bio, description, message). */
+  excerpt: z.string().nullable(),
+  /** The person behind it — the admin "Open subject" target for profiles/messages. */
+  ownerUserId: z.string().nullable(),
+  /** Set for PROJECT subjects — "Open subject" goes to the project review page. */
+  projectId: z.string().nullable(),
+  hiddenAt: z.string().datetime().nullable(),
+});
+export type AdminReportSubject = z.infer<typeof AdminReportSubject>;
+
+export const AdminReportView = ReportView.extend({
+  reporter: AdminReportReporter.nullable(),
+  subject: AdminReportSubject,
+});
+export type AdminReportView = z.infer<typeof AdminReportView>;
+
+export type AdminReportListResult = {
+  items: AdminReportView[];
+  nextCursor: string | null;
+};
