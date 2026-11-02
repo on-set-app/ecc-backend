@@ -218,6 +218,7 @@ describe("integration — Sprint 4: application flow (apply / shortlist / reject
       .send({
         title: "Role",
         headcount: 1,
+        gender: "MALE",
         category: "ACTOR",
         requiredSkills: [],
         dialects: [],
