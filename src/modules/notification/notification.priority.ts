@@ -71,6 +71,16 @@ const PRIORITY_BY_TYPE: Record<NotificationType, NotificationPriority> = {
   // A nudge to leave a review. It is, by definition, not urgent; a phone
   // that buzzes for this has taught its owner that buzzing means nothing.
   RATING_REMINDER: NotificationPriorities.Silent,
+
+  // --- QA 2026-11-02: moderation outcomes --------------------------------
+  // A producer waits on review; a takedown must reach the owner before they
+  // wonder where their listing went.
+  PROJECT_APPROVED: NotificationPriorities.Instant,
+  PROJECT_REJECTED: NotificationPriorities.Instant,
+  CONTENT_HIDDEN: NotificationPriorities.Instant,
+  MODERATION_WARNING: NotificationPriorities.Standard,
+  CONTENT_RESTORED: NotificationPriorities.Standard,
+  REPORT_RESOLVED: NotificationPriorities.Standard,
 };
 
 /**

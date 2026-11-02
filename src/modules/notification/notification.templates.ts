@@ -152,6 +152,36 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
       title: "How did it go?",
       body: "Rate {producer} for {role} on {project}.",
     },
+    // --- QA 2026-11-02: moderation outcomes ------------------------------
+    // {subject} is pre-phrased by the caller ("your profile", 'your project
+    // "X"') so the sentence reads naturally in both locales.
+    PROJECT_APPROVED: {
+      title: "Your project is live",
+      body: "{project} passed review and is now visible to talent.",
+    },
+    PROJECT_REJECTED: {
+      title: "Your project needs changes",
+      body: "{project} was not approved. Open it to see what to fix.",
+      bodyWithReason: "{project} was not approved: {reason}",
+    },
+    MODERATION_WARNING: {
+      title: "A warning on your account",
+      body: "A report about your account was upheld. Please follow the community guidelines.",
+      bodyWithReason: "A report about your account was upheld: {reason}",
+    },
+    CONTENT_HIDDEN: {
+      title: "Content hidden",
+      body: "An admin hid {subject} after a review. Others can no longer see it.",
+      bodyWithReason: "An admin hid {subject}: {reason}",
+    },
+    CONTENT_RESTORED: {
+      title: "Visible again",
+      body: "An admin restored {subject}. Others can see it again.",
+    },
+    REPORT_RESOLVED: {
+      title: "Your report was reviewed",
+      body: "Thanks for reporting. Our team reviewed it and acted where needed.",
+    },
   },
   ar: {
     APPLICATION_SHORTLISTED: {
@@ -258,6 +288,34 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
       title: "الشغل كان عامل إيه؟",
       body: "قيّم {producer} على دور {role} في {project}.",
     },
+    // --- QA 2026-11-02: moderation outcomes ------------------------------
+    PROJECT_APPROVED: {
+      title: "مشروعك اتنشر",
+      body: "{project} عدّى المراجعة وبقى ظاهر للمواهب.",
+    },
+    PROJECT_REJECTED: {
+      title: "مشروعك محتاج تعديل",
+      body: "{project} ماتوافقش عليه. افتحه وشوف المطلوب.",
+      bodyWithReason: "{project} ماتوافقش عليه: {reason}",
+    },
+    MODERATION_WARNING: {
+      title: "تنبيه على حسابك",
+      body: "اتأكدنا من بلاغ عن حسابك. من فضلك التزم بإرشادات المنصة.",
+      bodyWithReason: "اتأكدنا من بلاغ عن حسابك: {reason}",
+    },
+    CONTENT_HIDDEN: {
+      title: "اتخفى محتوى ليك",
+      body: "الإدارة خبّت {subject} بعد مراجعة، ومابقاش ظاهر لحد.",
+      bodyWithReason: "الإدارة خبّت {subject}: {reason}",
+    },
+    CONTENT_RESTORED: {
+      title: "المحتوى رجع يظهر",
+      body: "الإدارة رجّعت {subject}، وبقى ظاهر تاني.",
+    },
+    REPORT_RESOLVED: {
+      title: "راجعنا البلاغ",
+      body: "شكرًا على البلاغ. الفريق راجعه واتصرف لو كان فيه داعي.",
+    },
   },
 };
 
@@ -283,6 +341,8 @@ export interface RenderTokens {
   address?: string;
   /** City, so the shoot-day body has something to say when address is empty. */
   city?: string;
+  /** QA 2026-11-02: moderated thing, pre-phrased per locale by the caller. */
+  subject?: string;
 }
 
 export interface RenderedNotification {

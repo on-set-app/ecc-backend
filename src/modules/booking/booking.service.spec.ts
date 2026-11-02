@@ -88,6 +88,10 @@ function makeProducerRepo(
 
 function makeProject(overrides: Partial<Project> = {}): Project {
   return {
+    hiddenAt: null,
+    hiddenReason: null,
+    hiddenBy: null,
+    approvedSnapshot: null,
     id: "proj1",
     producerId: "p1",
     title: "Cairo Nights",
@@ -147,6 +151,9 @@ function makeTalent(overrides: Partial<TalentProfile> = {}): TalentProfile & {
   mediaAssets: never[];
 } {
   return {
+    hiddenAt: null,
+    hiddenReason: null,
+    hiddenBy: null,
     id: "t1",
     userId: "u-talent",
     displayName: "Mario Talent",
@@ -216,6 +223,9 @@ function makeProducer(
   overrides: Partial<ProducerProfile> = {},
 ): ProducerProfile {
   return {
+    hiddenAt: null,
+    hiddenReason: null,
+    hiddenBy: null,
     id: "p1",
     userId: "u-prod",
     companyName: "Mizan Studios",

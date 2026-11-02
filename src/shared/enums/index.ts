@@ -364,6 +364,13 @@ export const NotificationTypeValues = [
   "SHOOT_REMINDER", // T-2 days before a confirmed shoot
   "SHOOT_TODAY", // shoot-day morning, carries the address
   "RATING_REMINDER", // nudge to review a counterparty after completion
+  // QA 2026-11-02: moderation outcomes, written by the admin back office.
+  "PROJECT_APPROVED", // a producer's project passed review
+  "PROJECT_REJECTED", // a producer's project was rejected, with the reason
+  "MODERATION_WARNING", // a report against the user was upheld with a warning
+  "CONTENT_HIDDEN", // an admin hid the user's profile or project
+  "CONTENT_RESTORED", // an admin unhid it
+  "REPORT_RESOLVED", // the reporter's report reached a decision
 ] as const;
 export type NotificationType = (typeof NotificationTypeValues)[number];
 
@@ -391,6 +398,12 @@ export const NotificationTypes = {
   ShootReminder: "SHOOT_REMINDER",
   ShootToday: "SHOOT_TODAY",
   RatingReminder: "RATING_REMINDER",
+  ProjectApproved: "PROJECT_APPROVED",
+  ProjectRejected: "PROJECT_REJECTED",
+  ModerationWarning: "MODERATION_WARNING",
+  ContentHidden: "CONTENT_HIDDEN",
+  ContentRestored: "CONTENT_RESTORED",
+  ReportResolved: "REPORT_RESOLVED",
 } as const satisfies Record<string, NotificationType>;
 
 // --- ON-SET Phase 8: notification priority -----------------------------------

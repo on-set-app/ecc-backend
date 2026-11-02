@@ -166,6 +166,13 @@ enum NotificationType {
   SHOOT_REMINDER
   SHOOT_TODAY
   RATING_REMINDER
+  // QA 2026-11-02: moderation outcomes (shared with the lifecycle slice).
+  PROJECT_APPROVED
+  PROJECT_REJECTED
+  MODERATION_WARNING
+  CONTENT_HIDDEN
+  CONTENT_RESTORED
+  REPORT_RESOLVED
 }
 
 // ON-SET Phase 8: how urgently a notification reaches the phone. Decided at
@@ -535,6 +542,13 @@ model TalentProfile {
   // RATING_RECOMMEND_MIN_COUNT so one review can't read "100%".
   ratingRecommendPct Int?
 
+  // QA 2026-11-02: moderation takedown. A reversible hidden state, distinct
+  // from deletedAt: the owner still sees the item (marked hidden), public
+  // reads skip it, and an admin can unhide. hiddenBy is the admin user id.
+  hiddenAt     DateTime?
+  hiddenReason String?
+  hiddenBy     String?
+
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
@@ -546,6 +560,7 @@ model TalentProfile {
   // ON-SET Phase 6: trust-first applicant order, primary sort key.
   @@index([idVerifiedAt])
   @@index([deletedAt])
+  @@index([hiddenAt])
   // Talent search uses (deletedAt IS NULL, lastActiveAt DESC, id DESC) as
   // the dominant access path. Full B-tree index — the deletedAt leading
   // column lets the planner skip soft-deleted rows.
@@ -596,12 +611,20 @@ model ProducerProfile {
   paidOnTimeCount      Int @default(0)
   paidAttestationCount Int @default(0)
 
+  // QA 2026-11-02: moderation takedown. A reversible hidden state, distinct
+  // from deletedAt: the owner still sees the item (marked hidden), public
+  // reads skip it, and an admin can unhide. hiddenBy is the admin user id.
+  hiddenAt     DateTime?
+  hiddenReason String?
+  hiddenBy     String?
+
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
 
   @@index([governorate])
   @@index([deletedAt])
+  @@index([hiddenAt])
 }
 
 // --- Project & Role ------------------------------------------------------
@@ -649,6 +672,15 @@ model Project {
   // work ended, not by when the project was drafted — and CLOSED rows that
   // predate this column read as NULL rather than as "closed at the epoch".
   closedAt        DateTime?
+  // QA 2026-11-02: moderation takedown. A reversible hidden state, distinct
+  // from deletedAt: the owner still sees the item (marked hidden), public
+  // reads skip it, and an admin can unhide. hiddenBy is the admin user id.
+  hiddenAt        DateTime?
+  hiddenReason    String?
+  hiddenBy        String?
+  // QA 2026-11-02: what the reviewer approved last time, so a re-review can
+  // show an "Edited" diff. Written only by the admin approve path.
+  approvedSnapshot Json?
 
   roles Role[]
 
@@ -659,6 +691,7 @@ model Project {
   @@index([status, createdAt])
   @@index([producerId, status])
   @@index([deletedAt])
+  @@index([hiddenAt])
   // ON-SET Phase 7: the hourly auto-close sweep scans
   // status = PUBLISHED AND applyDeadline < now() — a full scan without this.
   @@index([status, applyDeadline])

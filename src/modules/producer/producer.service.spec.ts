@@ -37,6 +37,9 @@ function baseProfile(
 ): ProducerProfile {
   const now = new Date("2026-04-18T00:00:00Z");
   return {
+    hiddenAt: null,
+    hiddenReason: null,
+    hiddenBy: null,
     id: "p1",
     userId: "u1",
     companyName: "Acme",

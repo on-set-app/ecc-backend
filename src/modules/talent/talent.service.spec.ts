@@ -58,6 +58,9 @@ function makeRepo(): RepoMock {
 function baseProfile(overrides: Partial<TalentProfile> = {}): TalentProfile {
   const now = new Date("2026-04-18T00:00:00Z");
   return {
+    hiddenAt: null,
+    hiddenReason: null,
+    hiddenBy: null,
     id: "t1",
     userId: "u1",
     displayName: "Layla",
