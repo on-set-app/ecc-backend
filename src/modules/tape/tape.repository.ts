@@ -1,5 +1,9 @@
 import { Injectable } from "@nestjs/common";
-import type { Prisma, TapeRequest, TapeRequestStatus } from "@prisma/client";
+import {
+  Prisma,
+  type TapeRequest,
+  type TapeRequestStatus,
+} from "@prisma/client";
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
@@ -252,6 +256,32 @@ export class TapeRequestRepository {
       data,
       include: TAPE_REQUEST_EMBEDS,
     });
+  }
+
+  /**
+   * Answer an open request: the write matches only while the row is still
+   * REQUESTED, so of a parallel submit/decline/cancel exactly one lands
+   * (QA 2026-11-02). Returns null for the losers.
+   */
+  async updateIfRequested(
+    id: string,
+    data: Prisma.TapeRequestUpdateInput,
+  ): Promise<TapeRequestWithEmbeds | null> {
+    try {
+      return await this.prisma.tapeRequest.update({
+        where: { id, status: "REQUESTED" },
+        data,
+        include: TAPE_REQUEST_EMBEDS,
+      });
+    } catch (err) {
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === "P2025"
+      ) {
+        return null;
+      }
+      throw err;
+    }
   }
 
   /** Talent-side inbox, newest first, cursor + 1 row. */

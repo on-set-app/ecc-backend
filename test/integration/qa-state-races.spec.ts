@@ -628,6 +628,33 @@ describe("integration — QA 2026-11-02 state races", () => {
       }
     });
 
+    it("decline and cancel sent together: one wins", async () => {
+      const producer = await makeProducer();
+      const talent = await makeTalent();
+      const { roleId } = await makeRole(producer);
+      const appId = await makeApplication(roleId, talent);
+      const created = await post(
+        `/v1/applications/${appId}/tape-requests`,
+        producer,
+        { instructions: "Read the attached scene" },
+      ).expect(201);
+      const id = created.body.id as string;
+
+      const responses = await Promise.all(
+        Array.from({ length: 10 }, (_, i) =>
+          i % 2 === 0
+            ? post(`/v1/tape-requests/${id}/decline`, talent, {})
+            : post(`/v1/tape-requests/${id}/cancel`, producer, {}),
+        ),
+      );
+      // These two POSTs answer 201 (no @HttpCode on the controller).
+      expect(responses.filter((r) => r.status === 201)).toHaveLength(1);
+      for (const r of responses.filter((x) => x.status !== 201)) {
+        expect(r.status).toBe(409);
+        expect(r.body.code).toBe("TAPE_REQUEST_INVALID_TRANSITION");
+      }
+    });
+
     it("a tape request on a CLOSED project is refused with 409", async () => {
       const producer = await makeProducer();
       const talent = await makeTalent();

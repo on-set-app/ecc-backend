@@ -291,7 +291,7 @@ export class TapeService {
       this.repo.countCompletedBookings(talentId),
     ]);
 
-    const updated = await this.repo.update(tapeRequestId, {
+    const updated = await this.answerRequested(tapeRequestId, {
       status: "SUBMITTED",
       submittedAt: now,
       // Keys, not URLs. The read path signs these per response; a stored
@@ -356,7 +356,7 @@ export class TapeService {
     const sanitized =
       input.reason !== undefined ? sanitizeMessageBody(input.reason) : null;
 
-    const updated = await this.repo.update(tapeRequestId, {
+    const updated = await this.answerRequested(tapeRequestId, {
       status: "DECLINED",
       declinedAt: new Date(),
       declineReason: sanitized?.body ?? null,
@@ -383,7 +383,7 @@ export class TapeService {
     }
     this.expectRequested(request);
 
-    const updated = await this.repo.update(tapeRequestId, {
+    const updated = await this.answerRequested(tapeRequestId, {
       status: "CANCELLED",
       cancelledAt: new Date(),
     });
@@ -479,6 +479,24 @@ export class TapeService {
       throw new NotFoundError("Tape request not found");
     }
     return { request, talentId: talent.id };
+  }
+
+  /**
+   * The guarded write behind submit/decline/cancel. expectRequested is the
+   * friendly read; this is what holds when two answers race (one wins, the
+   * rest get the same 409 a late answer gets).
+   */
+  private async answerRequested(
+    tapeRequestId: string,
+    data: Parameters<TapeRequestRepository["updateIfRequested"]>[1],
+  ): Promise<TapeRequestWithEmbeds> {
+    const updated = await this.repo.updateIfRequested(tapeRequestId, data);
+    if (!updated) {
+      throw new TapeRequestInvalidTransitionError(
+        "This self-tape request has already been answered or cancelled.",
+      );
+    }
+    return updated;
   }
 
   private expectRequested(request: TapeRequestWithEmbeds): void {
