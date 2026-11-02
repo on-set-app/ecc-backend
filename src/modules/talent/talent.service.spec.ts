@@ -1170,7 +1170,12 @@ describe("TalentService.getPublicView — audiences (QA 2026-11-02)", () => {
   const LINKS = [{ platform: "INSTAGRAM", url: "https://instagram.com/layla" }];
   function makeSvc(
     repo: RepoMock,
-    producer: { id: string; userId: string; canSearchTalent: boolean } | null,
+    producer: {
+      id: string;
+      userId: string;
+      canSearchTalent: boolean;
+      verified?: boolean;
+    } | null,
   ) {
     return new TalentService(
       repo as unknown as TalentRepository,
@@ -1202,7 +1207,7 @@ describe("TalentService.getPublicView — audiences (QA 2026-11-02)", () => {
     expect(view.heightCm).toBe(170);
   });
 
-  it("gives an approved producer the casting view without contact links", async () => {
+  it("gives a verified producer the casting view without contact links", async () => {
     const repo = makeRepo();
     repo.findById.mockResolvedValue(profile());
     repo.hasAcceptedBookingWithProducer.mockResolvedValue(false);
@@ -1210,6 +1215,7 @@ describe("TalentService.getPublicView — audiences (QA 2026-11-02)", () => {
       id: "p9",
       userId: "u-prod",
       canSearchTalent: true,
+      verified: true,
     }).getPublicView("t1", { userId: "u-prod", role: "PRODUCER" });
     expect(view.weightKg).toBe(60);
     expect(view.socialLinks).toEqual([]);
@@ -1217,6 +1223,23 @@ describe("TalentService.getPublicView — audiences (QA 2026-11-02)", () => {
       "t1",
       "p9",
     );
+  });
+
+  // QA 2026-11-02 (N-6): weight is for wardrobe and casting, so only a
+  // verified producer gets it (an unverified one reaches a profile only
+  // through their own applicants).
+  it("keeps weight from an unverified producer", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(profile());
+    repo.hasApplicationToProducer.mockResolvedValue(true);
+    const view = await makeSvc(repo, {
+      id: "p9",
+      userId: "u-prod",
+      canSearchTalent: false,
+      verified: false,
+    }).getPublicView("t1", { userId: "u-prod", role: "PRODUCER" });
+    expect(view.weightKg).toBeNull();
+    expect(view.heightCm).toBe(170);
   });
 
   it("reveals social links to a producer holding an ACCEPTED booking", async () => {

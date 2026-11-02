@@ -37,37 +37,118 @@ export function toExternalCreditView(
   };
 }
 
-// Comp-card fields that are NOT safe to hand an unauthenticated caller.
-// Health data (bloodType, allergies) is special-category under Egypt's PDPL
-// 151/2020; scars + tattooLocation are body-identifying marks; fears,
-// maritalStatus and educationLevel are personal circumstances the casting
-// use case does not need in public. All of them stay fully readable and
-// editable by the owner (the hub sends `viewerIsOwner`), and nothing here
-// changes the view's SHAPE — the fields are emitted as null/[] so existing
-// clients keep parsing the same schema.
-const PRIVATE_ATTRIBUTE_NULLS = {
-  bloodType: null,
-  allergies: null,
-  scars: null,
-  tattooLocation: null,
-  maritalStatus: null,
-  educationLevel: null,
-} as const;
-
 /**
  * Who is looking (QA 2026-11-02):
  *   - OWNER   — everything.
- *   - CASTING — a producer past the block + search-lock gates, or an admin:
- *               the comp card without the private attributes above. Social
- *               links (off-platform contact) only with `revealContact`.
- *   - PUBLIC  — anonymous share links and other talents: CASTING minus
- *               weight and social links. A producer who drops their token to
- *               get round a block or the search lock lands here.
- * Fields are nulled, never removed, so every audience parses one schema.
- * The one exception is the optional `blockedProducerIds`, which only the
- * owner view carries at all.
+ *   - CASTING — a producer past the block + search-lock gates, or an admin.
+ *               Weight only with `revealWeight` (verified producers and
+ *               admins: wardrobe and casting need it); social links
+ *               (off-platform contact) only with `revealContact`.
+ *   - PUBLIC  — anonymous share links and other talents. A producer who
+ *               drops their token to get round a block or the search lock
+ *               lands here.
  */
 export type TalentViewAudience = "OWNER" | "CASTING" | "PUBLIC";
+
+/**
+ * N-6: the non-owner views are an ALLOW-LIST of the owner view, never the
+ * owner view with fields filtered out — a column added to the profile
+ * reaches producers or the public only once someone adds it here.
+ */
+const SHARED_KEYS = [
+  "id",
+  "displayName",
+  "stageName",
+  "slug",
+  "bio",
+  "categories",
+  "skills",
+  "skillsDetailed",
+  "languages",
+  "dialects",
+  "voiceSamples",
+  "heightCm",
+  // Every audience: a casting attribute, not a health field.
+  "gender",
+  "governorate",
+  "city",
+  "age",
+  "ageBucket",
+  "primaryPhotoUrl",
+  "verified",
+  "idVerifiedAt",
+  "verifiedCount",
+  "completeness",
+  "lastActiveBucket",
+  "openToTravel",
+  "ratingAvg",
+  "ratingCount",
+  "recommendPct",
+  "media",
+  "externalCredits",
+  // Comp-card attributes (self-declared, public by product decision).
+  "skinTone",
+  "clothingSize",
+  "shoeSizeEu",
+  "hairColor",
+  "hairTexture",
+  "hairLength",
+  "eyeColor",
+  "hasTattoo",
+  "eyewear",
+  "hasBraces",
+  "isUnionMember",
+  "hasPassport",
+  "travelReadiness",
+  "lookChanges",
+] as const satisfies readonly (keyof TalentPublicView)[];
+
+/**
+ * Keys the mobile schema requires on every view but only the owner sees
+ * filled: emitted empty so every audience parses one schema. Health data
+ * (bloodType, allergies) is special-category under Egypt's PDPL 151/2020;
+ * scars + tattooLocation are body-identifying marks; fears, maritalStatus
+ * and educationLevel are personal circumstances casting does not need;
+ * missingItems is the owner's own to-do list. Owner-only keys the mobile
+ * schema does not require (hiddenAt, hiddenReason, blockedProducerIds) are
+ * left out altogether.
+ */
+type OwnerOnlyKey =
+  | "bloodType"
+  | "allergies"
+  | "scars"
+  | "tattooLocation"
+  | "maritalStatus"
+  | "educationLevel"
+  | "fears"
+  | "missingItems"
+  | "weightKg"
+  | "socialLinks";
+
+function ownerOnlyEmpty(): Pick<TalentPublicView, OwnerOnlyKey> {
+  return {
+    bloodType: null,
+    allergies: null,
+    scars: null,
+    tattooLocation: null,
+    maritalStatus: null,
+    educationLevel: null,
+    fears: [],
+    missingItems: [],
+    weightKg: null,
+    socialLinks: [],
+  };
+}
+
+function pickShared(
+  view: TalentPublicView,
+): Pick<TalentPublicView, (typeof SHARED_KEYS)[number]> {
+  const out: Partial<TalentPublicView> = {};
+  for (const key of SHARED_KEYS) {
+    (out as Record<string, unknown>)[key] = view[key];
+  }
+  return out as Pick<TalentPublicView, (typeof SHARED_KEYS)[number]>;
+}
 
 export function toTalentPublicView(
   talent: TalentWithMedia,
@@ -77,14 +158,30 @@ export function toTalentPublicView(
     viewerIsOwner?: boolean;
     audience?: TalentViewAudience;
     revealContact?: boolean;
+    /** CASTING only: verified producers and admins see weight. */
+    revealWeight?: boolean;
   } = {},
 ): TalentPublicView {
   const audience: TalentViewAudience = opts.viewerIsOwner
     ? "OWNER"
     : (opts.audience ?? "CASTING");
-  const isOwner = audience === "OWNER";
-  const showContact =
-    isOwner || (audience === "CASTING" && opts.revealContact === true);
+  const owner = toOwnerView(talent, opts.verified ?? false);
+  if (audience === "OWNER") return owner;
+  const casting = audience === "CASTING";
+  return {
+    ...ownerOnlyEmpty(),
+    socialLinks:
+      casting && opts.revealContact === true ? owner.socialLinks : [],
+    weightKg: casting && opts.revealWeight === true ? owner.weightKg : null,
+    ...pickShared(owner),
+  };
+}
+
+/** Everything the talent can see about themselves. */
+function toOwnerView(
+  talent: TalentWithMedia,
+  verified: boolean,
+): TalentPublicView {
   const hideAge = talent.hideAge || talent.isMinor;
   const age = hideAge ? null : ageFromDob(talent.dob);
   const ageBucket = age === null ? null : ageBucketOf(age);
@@ -178,7 +275,7 @@ export function toTalentPublicView(
     age,
     ageBucket,
     primaryPhotoUrl: primary?.url ?? null,
-    verified: opts.verified ?? false,
+    verified,
     idVerifiedAt: talent.idVerifiedAt
       ? talent.idVerifiedAt.toISOString()
       : null,
@@ -195,15 +292,14 @@ export function toTalentPublicView(
     lastActiveBucket: lastActiveBucket(talent.lastActiveAt),
     openToTravel: talent.openToTravel,
     media,
-    socialLinks: showContact && socialLinks.success ? socialLinks.data : [],
+    socialLinks: socialLinks.success ? socialLinks.data : [],
     // Null until the first rating so clients hide stars, not show 0.0.
     ratingAvg: talent.ratingCount > 0 ? talent.ratingAvg : null,
     ratingCount: talent.ratingCount,
     recommendPct: talent.ratingRecommendPct ?? null,
     externalCredits,
     missingItems,
-    // Comp-card attributes (self-declared, public by product decision).
-    weightKg: audience === "PUBLIC" ? null : (talent.weightKg ?? null),
+    weightKg: talent.weightKg ?? null,
     skinTone: talent.skinTone ?? null,
     clothingSize: talent.clothingSize ?? null,
     shoeSizeEu: talent.shoeSizeEu ?? null,
@@ -218,30 +314,18 @@ export function toTalentPublicView(
     hasPassport: talent.hasPassport ?? null,
     travelReadiness: talent.travelReadiness ?? null,
     lookChanges: talent.lookChanges,
-    // Owner sees everything; everyone else gets the redacted shape.
-    ...(isOwner
-      ? {
-          bloodType: talent.bloodType ?? null,
-          allergies: talent.allergies ?? null,
-          scars: talent.scars ?? null,
-          // Body location is only meaningful with the tattoo flag on —
-          // a retracted tattoo must not leave its location behind.
-          tattooLocation: talent.hasTattoo
-            ? (talent.tattooLocation ?? null)
-            : null,
-          maritalStatus: talent.maritalStatus ?? null,
-          educationLevel: talent.educationLevel ?? null,
-          fears: talent.fears,
-          hiddenAt: talent.hiddenAt?.toISOString() ?? null,
-          hiddenReason: talent.hiddenReason ?? null,
-          blockedProducerIds: [...talent.blockedProducers],
-        }
-      : {
-          ...PRIVATE_ATTRIBUTE_NULLS,
-          fears: [],
-          hiddenAt: null,
-          hiddenReason: null,
-        }),
+    bloodType: talent.bloodType ?? null,
+    allergies: talent.allergies ?? null,
+    scars: talent.scars ?? null,
+    // Body location is only meaningful with the tattoo flag on — a
+    // retracted tattoo must not leave its location behind.
+    tattooLocation: talent.hasTattoo ? (talent.tattooLocation ?? null) : null,
+    maritalStatus: talent.maritalStatus ?? null,
+    educationLevel: talent.educationLevel ?? null,
+    fears: talent.fears,
+    hiddenAt: talent.hiddenAt?.toISOString() ?? null,
+    hiddenReason: talent.hiddenReason ?? null,
+    blockedProducerIds: [...talent.blockedProducers],
   };
 }
 

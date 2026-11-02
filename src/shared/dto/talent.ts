@@ -467,9 +467,11 @@ export const TalentPublicView = z.object({
   // Completeness v2: stable keys (shared/constants/completeness.ts) for
   // whatever the profile is still missing, ordered by weight desc.
   // Clients localize; unknown keys must be tolerated (forward-compat).
+  // Owner only: [] for every other audience.
   missingItems: z.array(z.string()),
   // Phase 4 comp-card attributes — self-declared, public by product
   // decision (mirrors the prototype's public comp-card + spec grid).
+  // weightKg: owner, admins and verified producers only; null otherwise.
   weightKg: z.number().int().nullable(),
   skinTone: z.enum(SkinToneValues).nullable(),
   clothingSize: z.enum(ClothingSizeValues).nullable(),
@@ -493,9 +495,10 @@ export const TalentPublicView = z.object({
   allergies: z.string().nullable(),
   scars: z.string().nullable(),
   // QA 2026-11-02: an admin hid this profile (reversible). Owner view only;
-  // null for everyone else, who cannot open a hidden profile anyway.
-  hiddenAt: z.string().datetime().nullable(),
-  hiddenReason: z.string().nullable(),
+  // the keys are ABSENT for everyone else (N-6 allow-list), who cannot open
+  // a hidden profile anyway.
+  hiddenAt: z.string().datetime().nullable().optional(),
+  hiddenReason: z.string().nullable().optional(),
   // Owner view only: the producer profile ids this talent blocked, for the
   // Blocked list and the thread Block/Unblock toggle. The key is ABSENT
   // (not empty) for every other audience — a producer must never learn

@@ -274,7 +274,9 @@ describe("toTalentPublicView — missingItems (completeness v2)", () => {
   it("emits unfilled keys ordered weight desc then table order", () => {
     // Fixture fills: display_name, categories, languages; media adds a
     // primary IMAGE (untyped) → primary_photo. Everything else is missing.
-    const view = toTalentPublicView(talent([image()]));
+    const view = toTalentPublicView(talent([image()]), {
+      audience: "OWNER",
+    });
     expect(view.missingItems).toEqual([
       "bio",
       "skills",
@@ -303,6 +305,7 @@ describe("toTalentPublicView — missingItems (completeness v2)", () => {
           position: 1,
         }),
       ]),
+      { audience: "OWNER" },
     );
     expect(view.missingItems).not.toContain("headshot");
     expect(view.missingItems).not.toContain("showreel");
@@ -312,6 +315,7 @@ describe("toTalentPublicView — missingItems (completeness v2)", () => {
   it("ignores soft-deleted assets when computing missingItems", () => {
     const view = toTalentPublicView(
       talent([image({ shotType: "HEADSHOT", deletedAt: new Date() })]),
+      { audience: "OWNER" },
     );
     expect(view.missingItems).toContain("headshot");
     expect(view.missingItems).toContain("primary_photo");
@@ -429,5 +433,130 @@ describe("toTalentSearchRow", () => {
   it("respects the verified opt override", () => {
     const row = toTalentSearchRow(talent([image()]), { verified: true });
     expect(row.verified).toBe(true);
+  });
+});
+
+// QA 2026-11-02 (N-6): every non-owner view is built from an allow-list, so a
+// new column never reaches producers or the public by default.
+describe("toTalentPublicView — non-owner allow-list", () => {
+  const NON_OWNER_KEYS = [
+    "id",
+    "displayName",
+    "stageName",
+    "slug",
+    "bio",
+    "categories",
+    "skills",
+    "skillsDetailed",
+    "languages",
+    "dialects",
+    "voiceSamples",
+    "heightCm",
+    "gender",
+    "governorate",
+    "city",
+    "age",
+    "ageBucket",
+    "primaryPhotoUrl",
+    "verified",
+    "idVerifiedAt",
+    "verifiedCount",
+    "completeness",
+    "lastActiveBucket",
+    "openToTravel",
+    "ratingAvg",
+    "ratingCount",
+    "recommendPct",
+    "media",
+    "socialLinks",
+    "externalCredits",
+    "missingItems",
+    "weightKg",
+    "skinTone",
+    "clothingSize",
+    "shoeSizeEu",
+    "hairColor",
+    "hairTexture",
+    "hairLength",
+    "eyeColor",
+    "hasTattoo",
+    "tattooLocation",
+    "eyewear",
+    "hasBraces",
+    "isUnionMember",
+    "hasPassport",
+    "travelReadiness",
+    "fears",
+    "lookChanges",
+    "bloodType",
+    "maritalStatus",
+    "educationLevel",
+    "allergies",
+    "scars",
+  ].sort();
+
+  function full(): TalentWithMedia {
+    return {
+      ...talent([image()]),
+      weightKg: 70,
+      bloodType: "A_POS",
+      allergies: "nuts",
+      fears: ["heights"],
+      hiddenAt: new Date("2026-11-01T00:00:00Z"),
+      hiddenReason: "review",
+      blockedProducers: ["p1"],
+    } as unknown as TalentWithMedia;
+  }
+
+  it.each(["CASTING", "PUBLIC"] as const)(
+    "gives %s exactly the allow-listed keys",
+    (audience) => {
+      const view = toTalentPublicView(full(), {
+        audience,
+        revealContact: true,
+        revealWeight: true,
+      });
+      expect(Object.keys(view).sort()).toEqual(NON_OWNER_KEYS);
+    },
+  );
+
+  it.each(["CASTING", "PUBLIC"] as const)(
+    "keeps owner-only fields away from %s",
+    (audience) => {
+      const view = toTalentPublicView(full(), {
+        audience,
+        revealContact: true,
+        revealWeight: true,
+      });
+      expect(view.missingItems).toEqual([]);
+      expect(view).not.toHaveProperty("hiddenAt");
+      expect(view).not.toHaveProperty("hiddenReason");
+      expect(view).not.toHaveProperty("blockedProducerIds");
+      expect(view.bloodType).toBeNull();
+      expect(view.allergies).toBeNull();
+      expect(view.fears).toEqual([]);
+    },
+  );
+
+  it("gives weight to a casting viewer only when revealed (verified producer)", () => {
+    expect(toTalentPublicView(full(), { audience: "CASTING" }).weightKg).toBe(
+      null,
+    );
+    expect(
+      toTalentPublicView(full(), { audience: "CASTING", revealWeight: true })
+        .weightKg,
+    ).toBe(70);
+    expect(
+      toTalentPublicView(full(), { audience: "PUBLIC", revealWeight: true })
+        .weightKg,
+    ).toBeNull();
+  });
+
+  it("still gives the owner the owner-only fields", () => {
+    const view = toTalentPublicView(full(), { audience: "OWNER" });
+    expect(view.missingItems.length).toBeGreaterThan(0);
+    expect(view.hiddenReason).toBe("review");
+    expect(view.weightKg).toBe(70);
+    expect(view.allergies).toBe("nuts");
   });
 });

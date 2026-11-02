@@ -527,21 +527,25 @@ export class TalentService {
     this.assertReadableByViewer(talent, isOwner);
     if (isOwner) return toTalentPublicView(talent, { audience: "OWNER" });
     if (viewer?.role === "PRODUCER") {
-      const producerId = await this.assertProducerMayView(
-        talent,
-        viewer.userId,
-      );
+      const producer = await this.assertProducerMayView(talent, viewer.userId);
       // Contact stays hidden until a booking is confirmed (product rule).
       const revealContact = await this.repo.hasAcceptedBookingWithProducer(
         talent.id,
-        producerId,
+        producer.id,
       );
-      return toTalentPublicView(talent, { audience: "CASTING", revealContact });
+      return toTalentPublicView(talent, {
+        audience: "CASTING",
+        revealContact,
+        // Wardrobe and casting need weight; an unverified producer only
+        // reaches a profile through their own applicants (N-6).
+        revealWeight: producer.verified,
+      });
     }
     if (viewer?.role === "ADMIN") {
       return toTalentPublicView(talent, {
         audience: "CASTING",
         revealContact: true,
+        revealWeight: true,
       });
     }
     // QA 2026-11-02: anonymous (share links — and any producer who drops
@@ -550,11 +554,11 @@ export class TalentService {
     return toTalentPublicView(talent, { audience: "PUBLIC" });
   }
 
-  /** Returns the viewing producer's id once every gate has passed. */
+  /** Returns the viewing producer once every gate has passed. */
   private async assertProducerMayView(
     talent: TalentWithMedia,
     producerUserId: string,
-  ): Promise<string> {
+  ): Promise<{ id: string; verified: boolean }> {
     const producer = await this.producers.findByUserId(producerUserId);
     if (!producer) {
       throw new ProducerNotApprovedForSearchError(
@@ -564,7 +568,8 @@ export class TalentService {
     if (talent.blockedProducers.includes(producer.id)) {
       throw new NotFoundError("Talent profile not found");
     }
-    if (producer.canSearchTalent) return producer.id;
+    const viewing = { id: producer.id, verified: producer.verified === true };
+    if (producer.canSearchTalent) return viewing;
     const applied = await this.repo.hasApplicationToProducer(
       talent.id,
       producer.id,
@@ -582,7 +587,7 @@ export class TalentService {
         "Publish your first project to view talent profiles",
       );
     }
-    return producer.id;
+    return viewing;
   }
 
   /**
