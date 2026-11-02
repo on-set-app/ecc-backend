@@ -68,8 +68,11 @@ const PHONE_REGEX =
   // Then 1[0125] (carrier). Then 8 more digits, each optionally preceded by
   // up to three separator characters (QA 2026-11-02: `010/1234/5678`,
   // `010_1234_5678` and double spaces all got through a one-char [\s.-]).
+  // QA 2026-11-02 (N-2): the carrier group may be split too
+  // (`0 1 0 1 2 3 …`), but only when it starts with the 0 — a bare
+  // `1 2 3 4 …` is a list, not a phone.
   // Arabic-Indic digits are normalized to ASCII before this regex runs.
-  /(?:(?:\+?20|00\s?20)[\s.-]?)?(?:0?1[0125])(?:[\s./_()\-\u2013\u2014]{0,3}\d){8}/g;
+  /(?:(?:\+?2[\s.-]?0|00\s?2[\s.-]?0)[\s.-]?)?(?:0[\s./_()\-\u2013\u2014]{0,3}1[\s./_()\-\u2013\u2014]{0,3}[0125]|1[0125])(?:[\s./_()\-\u2013\u2014]{0,3}\d){8}/g;
 
 /**
  * Any other international number: `+44 7911 123456`, `+1 (415) 555-2671`,
@@ -372,8 +375,13 @@ function collectPhones(source: string, out: LeakRange[]): void {
   let match: RegExpExecArray | null;
   while ((match = PHONE_REGEX.exec(source)) !== null) {
     const whole = match[0];
-    const firstGroup = /\d+/.exec(whole)?.[0] ?? "";
-    if (whole.includes("/") && firstGroup.length < 3) continue;
+    const groups = whole.match(/\d+/g) ?? [];
+    const firstGroup = groups[0] ?? "";
+    // One digit per group is a number typed digit by digit, never a date.
+    const digitByDigit = groups.every((g) => g.length === 1);
+    if (whole.includes("/") && firstGroup.length < 3 && !digitByDigit) {
+      continue;
+    }
     out.push({
       start: match.index,
       end: match.index + whole.length,

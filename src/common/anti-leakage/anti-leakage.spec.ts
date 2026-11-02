@@ -331,3 +331,39 @@ describe("sanitizeMessageBody — QA 2026-11-02 evasions", () => {
     expect(r.detected).toEqual([]);
   });
 });
+
+// QA 2026-11-02 (N-2): one space between every digit got through, because
+// the carrier group `01X` had to be typed without separators.
+describe("sanitizeMessageBody — digit-by-digit separators", () => {
+  it.each([
+    "0 1 0 1 2 3 4 5 6 7 8",
+    "0-1-0-1-2-3-4-5-6-7-8",
+    "0.1.0.1.2.3.4.5.6.7.8",
+    "0/1/0/1/2/3/4/5/6/7/8",
+    "0 1 0-1 2.3 4 5-6 7 8",
+    "01 0 1234 5678",
+    "0 10 1234 5678",
+    "+2 0 1 0 1 2 3 4 5 6 7 8",
+    "٠ ١ ٠ ١ ٢ ٣ ٤ ٥ ٦ ٧ ٨",
+    "۰ ۱ ۰ ۱ ۲ ۳ ۴ ۵ ۶ ۷ ۸",
+  ])("redacts %j", (phone) => {
+    const r = sanitizeMessageBody(`كلمني على ${phone} please`);
+    expect(r.detected).toEqual(["PHONE"]);
+    expect(r.body).toBe("كلمني على [hidden] please");
+  });
+
+  it.each([
+    "Fee 5 000 EGP per shooting day",
+    "الأجر ٥ ٠٠٠ جنيه في اليوم",
+    "Budget 10 000 000 EGP total",
+    "Shoot on 12 10 2026, call time 7 30",
+    "Ages 18 to 25, 2 or 3 days",
+    "Scenes 1 2 3 4 5 6 7 8 9 10 are outdoors",
+    "عمري ٢٥ سنة وطولي ١٧٠ سم",
+    "Shoot 01 10 2026 to 15 10 2026",
+  ])("leaves %j alone", (input) => {
+    const r = sanitizeMessageBody(input);
+    expect(r.detected).toEqual([]);
+    expect(r.body).toBe(input);
+  });
+});
