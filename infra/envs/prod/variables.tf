@@ -50,9 +50,8 @@ variable "resend_dkim_public_key" {
   default     = "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQC22FJckcoj6939GHRcYkiHseaV7fMugTLocqfwq6gkioJzrjIQHsUPFjWXGnLotlxg/jHSoWbjrLmvbMTqKSGW3DWCl/srz1czhV4Cx/uadTtBQXAltlRIJerJNuZvuYYmYA6TAcxJyg98KA5bNZeUtuZSGXc8Av5X1sTDrOxDBQIDAQAB"
 }
 
-# The backend's /v1/internal/cron/* endpoints do not exist yet (docs/infra.md, "Backend
-# changes"). Jobs are created paused; flip this to false in the apply that follows that deploy.
+# The cron endpoints shipped with the first deploy (2026-11-02), so jobs run by default.
 variable "cron_jobs_paused" {
   type    = bool
-  default = true
+  default = false
 }
