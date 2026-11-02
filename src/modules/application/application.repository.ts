@@ -1,11 +1,35 @@
 import { Injectable } from "@nestjs/common";
-import type { Application, ApplicationStatus, Prisma } from "@prisma/client";
+import type {
+  Application,
+  ApplicationStatus,
+  MediaAsset,
+  Prisma,
+} from "@prisma/client";
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
 import type { ApplicationWithEmbeds } from "./application.mapper";
 
 import { countSkillHits, type ApplicantSort } from "@shared";
+
+export interface RoleForApply {
+  readonly id: string;
+  readonly closedAt: Date | null;
+  readonly ageGroup: string | null;
+  readonly project: {
+    readonly status: string;
+    readonly shootEnd: Date | null;
+    readonly applyDeadline: Date | null;
+    readonly deletedAt: Date | null;
+    readonly producer: {
+      readonly deletedAt: Date | null;
+      readonly user: {
+        readonly deletedAt: Date | null;
+        readonly suspendedAt: Date | null;
+      };
+    };
+  };
+}
 
 export interface ListForProducerFilter {
   readonly projectId: string;
@@ -215,19 +239,27 @@ export class ApplicationRepository {
    * pull in RoleRepository's race-resistant updateMany guards we don't
    * need here.
    */
-  findRoleForApply(roleId: string): Promise<{
-    id: string;
-    closedAt: Date | null;
-    ageGroup: string | null;
-    project: { status: string; shootEnd: Date | null };
-  } | null> {
+  findRoleForApply(roleId: string): Promise<RoleForApply | null> {
     return this.prisma.role.findUnique({
       where: { id: roleId },
       select: {
         id: true,
         closedAt: true,
         ageGroup: true,
-        project: { select: { status: true, shootEnd: true } },
+        project: {
+          select: {
+            status: true,
+            shootEnd: true,
+            applyDeadline: true,
+            deletedAt: true,
+            producer: {
+              select: {
+                deletedAt: true,
+                user: { select: { deletedAt: true, suspendedAt: true } },
+              },
+            },
+          },
+        },
       },
     });
   }
@@ -239,14 +271,58 @@ export class ApplicationRepository {
     });
   }
 
-  update(
+  /**
+   * Status-guarded transition: moves the application only if it is still in
+   * one of `from`. Returns null when it was not, so N parallel requests have
+   * exactly one winner (QA 2026-11-02).
+   *
+   * With `cancelIssuedOffers`, any ISSUED offer on the application is
+   * cancelled in the same transaction. An offer must not outlive the
+   * shortlist it was made from: a withdrawn, rejected or un-shortlisted
+   * application used to keep a live offer that the talent could still
+   * accept, which flipped it straight to BOOKED.
+   *
+   * Lock order matches BookingRepository (Application → Booking), so this
+   * queues behind a concurrent accept rather than deadlocking with it.
+   */
+  async transition(
     id: string,
-    data: Prisma.ApplicationUpdateInput,
-  ): Promise<ApplicationWithEmbeds> {
-    return this.prisma.application.update({
-      where: { id },
-      data,
-      include: APPLICATION_EMBEDS,
+    from: readonly ApplicationStatus[],
+    to: ApplicationStatus,
+    opts: { readonly cancelIssuedOffers: boolean },
+  ): Promise<ApplicationWithEmbeds | null> {
+    return this.prisma.$transaction(async (tx) => {
+      const moved = await tx.application.updateMany({
+        where: { id, status: { in: [...from] } },
+        data: { status: to },
+      });
+      if (moved.count === 0) return null;
+      if (opts.cancelIssuedOffers) {
+        await tx.booking.updateMany({
+          where: { applicationId: id, status: "ISSUED" },
+          data: { status: "CANCELLED", cancelledAt: new Date() },
+        });
+      }
+      return tx.application.findUniqueOrThrow({
+        where: { id },
+        include: APPLICATION_EMBEDS,
+      });
+    });
+  }
+
+  /**
+   * The talent's media rows behind an application's selectedMediaIds, for
+   * the owning producer's detail read. Scoped to the applicant's own,
+   * non-deleted assets: an id the talent later deleted drops out rather than
+   * resolving to a dead link.
+   */
+  findSelectedMedia(
+    talentId: string,
+    mediaIds: readonly string[],
+  ): Promise<MediaAsset[]> {
+    if (mediaIds.length === 0) return Promise.resolve([]);
+    return this.prisma.mediaAsset.findMany({
+      where: { id: { in: [...mediaIds] }, talentId, deletedAt: null },
     });
   }
 

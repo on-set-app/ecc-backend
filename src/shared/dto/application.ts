@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { ApplicationStatusValues, ShootModeValues } from "../enums";
+import { MediaAssetView } from "./media";
 
 // =============================================================================
 // Application — Sprint 4 marketplace loop.
@@ -150,6 +151,13 @@ export const ApplicationView = z.object({
   // ON-SET Phase 9 — null on the talent's own view and on the bare write
   // response; see ApplicationSkillMatch for why.
   skillMatch: ApplicationSkillMatch.nullable(),
+  // QA 2026-11-02 — the media the talent attached (selectedMediaIds,
+  // resolved). Filled ONLY on the owning producer's detail read
+  // (GET /v1/applications/:id); null on every list and on the talent's own
+  // views. Order follows selectedMediaIds; ids the talent has since deleted
+  // are dropped. URLs are the same public media URLs the talent's profile
+  // serves, so no signing or expiry applies.
+  selectedMedia: z.array(MediaAssetView).nullable(),
 });
 export type ApplicationView = z.infer<typeof ApplicationView>;
 

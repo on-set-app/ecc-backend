@@ -8,7 +8,9 @@ import {
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import {
   ApplicationExistsError,
+  ApplicationInvalidTransitionError,
   ApplicationNotAllowedError,
+  RoleNotOpenError,
 } from "../../common/errors/domain-errors";
 import type { ProducerRepository } from "../producer/producer.repository";
 import type { TalentRepository } from "../talent/talent.repository";
@@ -27,13 +29,24 @@ import type { ApplicationRepository } from "./application.repository";
 //   shortlist() / reject()  source-status guards
 // =============================================================================
 
+// The open-role read's project projection, as findRoleForApply returns it
+// for a live call whose producer is in good standing.
+const LIVE_PROJECT = {
+  status: "PUBLISHED",
+  shootEnd: null as Date | null,
+  applyDeadline: null as Date | null,
+  deletedAt: null as Date | null,
+  producer: { deletedAt: null, user: { deletedAt: null, suspendedAt: null } },
+};
+
 function makeAppRepo() {
   return {
     findById: jest.fn(),
     findByRoleAndTalent: jest.fn(),
     findRoleForApply: jest.fn(),
     create: jest.fn(),
-    update: jest.fn(),
+    transition: jest.fn(),
+    findSelectedMedia: jest.fn().mockResolvedValue([]),
     listForTalent: jest.fn(),
     listForProducer: jest.fn(),
     // ON-SET Phase 9 — ownership is now checked up front rather than
@@ -253,11 +266,11 @@ describe("ApplicationService.apply", () => {
     repo.findRoleForApply.mockResolvedValue({
       id: "r1",
       closedAt: null,
-      project: { status: "DRAFT" },
+      project: { ...LIVE_PROJECT, status: "DRAFT" },
     });
     await expect(
       svc.apply("u-talent", "r1", { selectedMediaIds: [] }),
-    ).rejects.toBeInstanceOf(ApplicationNotAllowedError);
+    ).rejects.toBeInstanceOf(RoleNotOpenError);
     expect(repo.create).not.toHaveBeenCalled();
   });
 
@@ -267,11 +280,11 @@ describe("ApplicationService.apply", () => {
     repo.findRoleForApply.mockResolvedValue({
       id: "r1",
       closedAt: new Date(),
-      project: { status: "PUBLISHED" },
+      project: { ...LIVE_PROJECT },
     });
     await expect(
       svc.apply("u-talent", "r1", { selectedMediaIds: [] }),
-    ).rejects.toBeInstanceOf(ApplicationNotAllowedError);
+    ).rejects.toBeInstanceOf(RoleNotOpenError);
   });
 
   it("hard-blocks a minor from a role that is not for kids (decision F, QA P-27)", async () => {
@@ -285,7 +298,7 @@ describe("ApplicationService.apply", () => {
       id: "r1",
       closedAt: null,
       ageGroup: null,
-      project: { status: "PUBLISHED", shootEnd: null },
+      project: { ...LIVE_PROJECT },
     });
     await expect(
       svc.apply("u-talent", "r1", { selectedMediaIds: [] }),
@@ -304,7 +317,7 @@ describe("ApplicationService.apply", () => {
       id: "r1",
       closedAt: null,
       ageGroup: "KID",
-      project: { status: "PUBLISHED", shootEnd: null },
+      project: { ...LIVE_PROJECT },
     });
     repo.findRoleSkills.mockResolvedValue(null);
     repo.create.mockResolvedValue(makeEmbed());
@@ -319,13 +332,13 @@ describe("ApplicationService.apply", () => {
       id: "r1",
       closedAt: null,
       project: {
-        status: "PUBLISHED",
+        ...LIVE_PROJECT,
         shootEnd: new Date(Date.now() - 24 * 60 * 60 * 1000),
       },
     });
     await expect(
       svc.apply("u-talent", "r1", { selectedMediaIds: [] }),
-    ).rejects.toBeInstanceOf(ApplicationNotAllowedError);
+    ).rejects.toBeInstanceOf(RoleNotOpenError);
     expect(repo.create).not.toHaveBeenCalled();
   });
 
@@ -335,7 +348,7 @@ describe("ApplicationService.apply", () => {
       id: "r1",
       closedAt: null,
       project: {
-        status: "PUBLISHED",
+        ...LIVE_PROJECT,
         shootEnd: new Date("2026-07-15T00:00:00.000Z"),
       },
     });
@@ -358,7 +371,7 @@ describe("ApplicationService.apply", () => {
       repo.findRoleForApply.mockResolvedValue(lastDayRole());
       await expect(
         svc.apply("u-talent", "r1", { selectedMediaIds: [] }),
-      ).rejects.toBeInstanceOf(ApplicationNotAllowedError);
+      ).rejects.toBeInstanceOf(RoleNotOpenError);
     });
   });
 
@@ -375,7 +388,7 @@ describe("ApplicationService.apply", () => {
     repo.findRoleForApply.mockResolvedValue({
       id: "r1",
       closedAt: null,
-      project: { status: "PUBLISHED" },
+      project: { ...LIVE_PROJECT },
     });
     await expect(
       svc.apply("u-talent", "r1", {
@@ -396,7 +409,7 @@ describe("ApplicationService.apply", () => {
     repo.findRoleForApply.mockResolvedValue({
       id: "r1",
       closedAt: null,
-      project: { status: "PUBLISHED" },
+      project: { ...LIVE_PROJECT },
     });
     repo.create.mockResolvedValue(makeEmbed({ note: "I am perfect for this" }));
 
@@ -429,7 +442,7 @@ describe("ApplicationService.apply", () => {
     repo.findRoleForApply.mockResolvedValue({
       id: "r1",
       closedAt: null,
-      project: { status: "PUBLISHED" },
+      project: { ...LIVE_PROJECT },
     });
     repo.create.mockResolvedValue(makeEmbed({ note: "x" }));
 
@@ -450,13 +463,18 @@ describe("ApplicationService.withdraw", () => {
   it("flips SUBMITTED → WITHDRAWN for the owning talent", async () => {
     const { svc, repo } = makeService();
     repo.findById.mockResolvedValue(makeEmbed({ status: "SUBMITTED" }));
-    repo.update.mockImplementation(async (_id, data) =>
-      makeEmbed({ status: data.status as Application["status"] }),
+    repo.transition.mockImplementation(async (_id, _from, to) =>
+      makeEmbed({ status: to as Application["status"] }),
     );
 
     const view = await svc.withdraw("u-talent", "a1");
 
-    expect(repo.update).toHaveBeenCalledWith("a1", { status: "WITHDRAWN" });
+    expect(repo.transition).toHaveBeenCalledWith(
+      "a1",
+      expect.any(Array),
+      "WITHDRAWN",
+      expect.anything(),
+    );
     expect(view.status).toBe("WITHDRAWN");
   });
 
@@ -464,7 +482,7 @@ describe("ApplicationService.withdraw", () => {
     const { svc, repo } = makeService();
     repo.findById.mockResolvedValue(makeEmbed({ status: "BOOKED" }));
     await expect(svc.withdraw("u-talent", "a1")).rejects.toBeInstanceOf(
-      ApplicationNotAllowedError,
+      ApplicationInvalidTransitionError,
     );
   });
 
@@ -481,13 +499,18 @@ describe("ApplicationService.shortlist", () => {
   it("flips SUBMITTED → SHORTLISTED for the owning producer", async () => {
     const { svc, repo } = makeService();
     repo.findById.mockResolvedValue(makeEmbed({ status: "SUBMITTED" }));
-    repo.update.mockImplementation(async (_id, data) =>
-      makeEmbed({ status: data.status as Application["status"] }),
+    repo.transition.mockImplementation(async (_id, _from, to) =>
+      makeEmbed({ status: to as Application["status"] }),
     );
 
     const view = await svc.shortlist("u-prod", "a1");
 
-    expect(repo.update).toHaveBeenCalledWith("a1", { status: "SHORTLISTED" });
+    expect(repo.transition).toHaveBeenCalledWith(
+      "a1",
+      expect.any(Array),
+      "SHORTLISTED",
+      expect.anything(),
+    );
     expect(view.status).toBe("SHORTLISTED");
   });
 
@@ -495,7 +518,7 @@ describe("ApplicationService.shortlist", () => {
     const { svc, repo } = makeService();
     repo.findById.mockResolvedValue(makeEmbed({ status: "SHORTLISTED" }));
     await expect(svc.shortlist("u-prod", "a1")).rejects.toBeInstanceOf(
-      ApplicationNotAllowedError,
+      ApplicationInvalidTransitionError,
     );
   });
 
@@ -514,8 +537,8 @@ describe("ApplicationService.reject", () => {
     async (status) => {
       const { svc, repo } = makeService();
       repo.findById.mockResolvedValue(makeEmbed({ status }));
-      repo.update.mockImplementation(async (_id, data) =>
-        makeEmbed({ status: data.status as Application["status"] }),
+      repo.transition.mockImplementation(async (_id, _from, to) =>
+        makeEmbed({ status: to as Application["status"] }),
       );
 
       const view = await svc.reject("u-prod", "a1");
@@ -528,7 +551,7 @@ describe("ApplicationService.reject", () => {
     const { svc, repo } = makeService();
     repo.findById.mockResolvedValue(makeEmbed({ status: "BOOKED" }));
     await expect(svc.reject("u-prod", "a1")).rejects.toBeInstanceOf(
-      ApplicationNotAllowedError,
+      ApplicationInvalidTransitionError,
     );
   });
 
@@ -536,7 +559,7 @@ describe("ApplicationService.reject", () => {
     const { svc, repo } = makeService();
     repo.findById.mockResolvedValue(makeEmbed({ status: "WITHDRAWN" }));
     await expect(svc.reject("u-prod", "a1")).rejects.toBeInstanceOf(
-      ApplicationNotAllowedError,
+      ApplicationInvalidTransitionError,
     );
   });
 });
@@ -828,12 +851,17 @@ describe("ApplicationService.unshortlist", () => {
   it("moves a SHORTLISTED application back to SUBMITTED", async () => {
     const { svc, repo } = makeService();
     repo.findById.mockResolvedValue(makeEmbed({ status: "SHORTLISTED" }));
-    repo.update.mockResolvedValue(makeEmbed({ status: "SUBMITTED" }));
+    repo.transition.mockResolvedValue(makeEmbed({ status: "SUBMITTED" }));
 
     const view = await svc.unshortlist("u-prod", "a1");
 
     expect(view.status).toBe("SUBMITTED");
-    expect(repo.update).toHaveBeenCalledWith("a1", { status: "SUBMITTED" });
+    expect(repo.transition).toHaveBeenCalledWith(
+      "a1",
+      expect.any(Array),
+      "SUBMITTED",
+      expect.anything(),
+    );
   });
 
   it("emits nothing — a retraction notification is worse than silence", async () => {
@@ -842,7 +870,7 @@ describe("ApplicationService.unshortlist", () => {
     // a producer who genuinely changed their mind rejects, which does notify.
     const { svc, repo, events } = makeService();
     repo.findById.mockResolvedValue(makeEmbed({ status: "SHORTLISTED" }));
-    repo.update.mockResolvedValue(makeEmbed({ status: "SUBMITTED" }));
+    repo.transition.mockResolvedValue(makeEmbed({ status: "SUBMITTED" }));
 
     await svc.unshortlist("u-prod", "a1");
 
@@ -856,9 +884,9 @@ describe("ApplicationService.unshortlist", () => {
       repo.findById.mockResolvedValue(makeEmbed({ status }));
 
       await expect(svc.unshortlist("u-prod", "a1")).rejects.toBeInstanceOf(
-        ApplicationNotAllowedError,
+        ApplicationInvalidTransitionError,
       );
-      expect(repo.update).not.toHaveBeenCalled();
+      expect(repo.transition).not.toHaveBeenCalled();
     },
   );
 
@@ -871,7 +899,7 @@ describe("ApplicationService.unshortlist", () => {
     await expect(svc.unshortlist("u-prod", "a1")).rejects.toBeInstanceOf(
       NotFoundError,
     );
-    expect(repo.update).not.toHaveBeenCalled();
+    expect(repo.transition).not.toHaveBeenCalled();
   });
 });
 
@@ -893,7 +921,7 @@ describe("ApplicationService.apply — skill scoring", () => {
     svc.repo.findRoleForApply.mockResolvedValue({
       id: "r1",
       closedAt: null,
-      project: { status: "PUBLISHED" },
+      project: { ...LIVE_PROJECT },
     });
     svc.repo.findRoleSkills.mockResolvedValue(roleSkills);
     svc.repo.create.mockResolvedValue(makeEmbed());
@@ -980,5 +1008,150 @@ describe("ApplicationService.rescoreForTalent", () => {
       ["تمثيل"],
       ["SUBMITTED", "SHORTLISTED"],
     );
+  });
+});
+
+// =============================================================================
+// QA 2026-11-02 — stale state at apply time, guarded transitions.
+// =============================================================================
+describe("ApplicationService — QA 2026-11-02", () => {
+  function openRole(project: Partial<typeof LIVE_PROJECT> = {}) {
+    return {
+      id: "r1",
+      closedAt: null,
+      ageGroup: null,
+      project: { ...LIVE_PROJECT, ...project },
+    };
+  }
+
+  it("refuses apply once applyDeadline has passed, before the sweep runs", async () => {
+    const { svc, repo } = makeService();
+    repo.findByRoleAndTalent.mockResolvedValue(null);
+    repo.findRoleForApply.mockResolvedValue(
+      openRole({ applyDeadline: new Date(Date.now() - 1000) }),
+    );
+    await expect(
+      svc.apply("u-talent", "r1", { selectedMediaIds: [] }),
+    ).rejects.toBeInstanceOf(RoleNotOpenError);
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "suspended user",
+      { deletedAt: null, user: { deletedAt: null, suspendedAt: new Date() } },
+    ],
+    [
+      "deleted user",
+      { deletedAt: null, user: { deletedAt: new Date(), suspendedAt: null } },
+    ],
+    [
+      "deleted profile",
+      { deletedAt: new Date(), user: { deletedAt: null, suspendedAt: null } },
+    ],
+  ] as const)(
+    "refuses apply when the producer has a %s",
+    async (_label, producer) => {
+      const { svc, repo } = makeService();
+      repo.findByRoleAndTalent.mockResolvedValue(null);
+      repo.findRoleForApply.mockResolvedValue(
+        openRole({ producer: producer as never }),
+      );
+      await expect(
+        svc.apply("u-talent", "r1", { selectedMediaIds: [] }),
+      ).rejects.toBeInstanceOf(RoleNotOpenError);
+    },
+  );
+
+  it("maps a lost unique-pair race to APPLICATION_EXISTS", async () => {
+    const { svc, repo } = makeService();
+    repo.findByRoleAndTalent.mockResolvedValue(null);
+    repo.findRoleForApply.mockResolvedValue(openRole());
+    const { Prisma } = jest.requireActual("@prisma/client");
+    repo.create.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError("dup", {
+        code: "P2002",
+        clientVersion: "5",
+      }),
+    );
+    await expect(
+      svc.apply("u-talent", "r1", { selectedMediaIds: [] }),
+    ).rejects.toBeInstanceOf(ApplicationExistsError);
+  });
+
+  it("refuses to shortlist on a CLOSED project", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(
+      makeEmbed({ status: "SUBMITTED" }, "CLOSED"),
+    );
+    await expect(svc.shortlist("u-prod", "a1")).rejects.toBeInstanceOf(
+      RoleNotOpenError,
+    );
+    expect(repo.transition).not.toHaveBeenCalled();
+  });
+
+  it("reports a lost race as a 409 transition conflict", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(makeEmbed({ status: "SUBMITTED" }));
+    repo.transition.mockResolvedValue(null);
+    await expect(svc.shortlist("u-prod", "a1")).rejects.toBeInstanceOf(
+      ApplicationInvalidTransitionError,
+    );
+  });
+
+  it.each([
+    ["withdraw", "SHORTLISTED", true],
+    ["reject", "SHORTLISTED", true],
+    ["unshortlist", "SHORTLISTED", true],
+    ["shortlist", "SUBMITTED", false],
+  ] as const)(
+    "%s cancels ISSUED offers: %s → %s",
+    async (verb, status, cancels) => {
+      const { svc, repo } = makeService();
+      repo.findById.mockResolvedValue(makeEmbed({ status }));
+      repo.transition.mockImplementation(async (_id, _from, to) =>
+        makeEmbed({ status: to as Application["status"] }),
+      );
+      const actor = verb === "withdraw" ? "u-talent" : "u-prod";
+      await svc[verb](actor, "a1");
+      expect(repo.transition).toHaveBeenCalledWith(
+        "a1",
+        expect.any(Array),
+        expect.any(String),
+        { cancelIssuedOffers: cancels },
+      );
+    },
+  );
+
+  it("producer detail resolves attached media in the order the talent chose", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(
+      makeEmbed({ selectedMediaIds: ["m2", "gone", "m1"] }),
+    );
+    const asset = (id: string) => ({
+      id,
+      kind: "IMAGE",
+      url: `https://cdn.test/${id}.jpg`,
+      thumbUrl: null,
+      durationMs: null,
+      sizeBytes: null,
+      mimeType: "image/jpeg",
+      isPrimary: false,
+      isShowreel: false,
+      dialect: null,
+      shotType: null,
+      capturedAt: null,
+      createdAt: new Date("2026-01-01"),
+    });
+    repo.findSelectedMedia.mockResolvedValue([asset("m1"), asset("m2")]);
+
+    const view = await svc.getOneForProducer("u-prod", "a1");
+
+    expect(repo.findSelectedMedia).toHaveBeenCalledWith("t1", [
+      "m2",
+      "gone",
+      "m1",
+    ]);
+    expect(view.selectedMedia?.map((m) => m.id)).toEqual(["m2", "m1"]);
   });
 });

@@ -25,8 +25,11 @@ import {
 } from "../../common/errors/app-error";
 import {
   ApplicationExistsError,
+  ApplicationInvalidTransitionError,
   ApplicationNotAllowedError,
+  RoleNotOpenError,
 } from "../../common/errors/domain-errors";
+import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import { ProducerRepository } from "../producer/producer.repository";
 import { TalentRepository } from "../talent/talent.repository";
@@ -37,6 +40,7 @@ import {
   type ApplicationWithEmbeds,
 } from "./application.mapper";
 import { ApplicationRepository } from "./application.repository";
+import { assertProjectOpen } from "./project-open";
 
 // =============================================================================
 // ApplicationService — aggregate root for the application's state machine.
@@ -65,6 +69,17 @@ import { ApplicationRepository } from "./application.repository";
 // talentId]) DB constraint — talent must wait for the producer to delete or
 // for a future "re-open" affordance. This is intentional UX (single-pair).
 // =============================================================================
+
+// Statuses an application can leave the running from (withdraw / reject).
+const LEAVABLE: readonly ApplicationStatus[] = ["SUBMITTED", "SHORTLISTED"];
+
+// Moving to one of these takes the application off the shortlist, so any
+// ISSUED offer made from it is cancelled in the same transaction.
+const OFFER_CANCELLING_TARGETS: readonly ApplicationStatus[] = [
+  "WITHDRAWN",
+  "REJECTED",
+  "SUBMITTED",
+];
 
 const FOLDER_TO_STATUSES: Record<
   NonNullable<ListProjectApplicationsQuery["folder"]>,
@@ -168,14 +183,26 @@ export class ApplicationService {
       ? countSkillHits(roleSkills, talent.skills ?? [])
       : NO_SKILL_HITS;
 
-    const created = await this.repo.create({
-      role: { connect: { id: role.id } },
-      talent: { connect: { id: talent.id } },
-      // Q1.3: one contact-leak policy — notes are redacted like chat.
-      note: redactContactDetails(input.note) ?? null,
-      selectedMediaIds: input.selectedMediaIds,
-      ...hits,
-    });
+    let created: ApplicationWithEmbeds;
+    try {
+      created = await this.repo.create({
+        role: { connect: { id: role.id } },
+        talent: { connect: { id: talent.id } },
+        // Q1.3: one contact-leak policy — notes are redacted like chat.
+        note: redactContactDetails(input.note) ?? null,
+        selectedMediaIds: input.selectedMediaIds,
+        ...hits,
+      });
+    } catch (err) {
+      // Parallel applies all pass the existence check above; the
+      // (roleId, talentId) unique key settles it. Same answer as the check.
+      if (isUniqueViolation(err)) {
+        throw new ApplicationExistsError(
+          "You have already applied to this role",
+        );
+      }
+      throw err;
+    }
 
     // Sprint 10: lets the invitation listener flip a PENDING invite for
     // this (role, talent) pair to ACCEPTED without coupling the modules.
@@ -223,12 +250,12 @@ export class ApplicationService {
     applicationId: string,
   ): Promise<ApplicationView> {
     const app = await this.expectTalentOwnership(userId, applicationId);
-    if (app.status !== "SUBMITTED" && app.status !== "SHORTLISTED") {
-      throw new ApplicationNotAllowedError(
-        `Cannot withdraw application in ${app.status.toLowerCase()} state`,
-      );
-    }
-    const updated = await this.repo.update(app.id, { status: "WITHDRAWN" });
+    const updated = await this.transition(
+      app,
+      LEAVABLE,
+      "WITHDRAWN",
+      "withdraw",
+    );
     // Notify producer that the talent walked away — they need to know so
     // they can re-shortlist or re-pivot. Recipient is the project owner.
     await this.emitStatusEvent(
@@ -304,7 +331,13 @@ export class ApplicationService {
     applicationId: string,
   ): Promise<ApplicationView> {
     const app = await this.expectProducerOwnership(userId, applicationId);
-    return toApplicationView(app, "producer");
+    // QA 2026-11-02: the producer could not see what the talent attached.
+    // Only the detail read resolves the media; list rows stay lean.
+    const media = await this.repo.findSelectedMedia(
+      app.talentId,
+      app.selectedMediaIds,
+    );
+    return toApplicationView(app, "producer", { selectedMedia: media });
   }
 
   /** Producer transitions: SUBMITTED → SHORTLISTED. */
@@ -313,12 +346,15 @@ export class ApplicationService {
     applicationId: string,
   ): Promise<ApplicationView> {
     const app = await this.expectProducerOwnership(userId, applicationId);
-    if (app.status !== "SUBMITTED") {
-      throw new ApplicationNotAllowedError(
-        `Can only shortlist SUBMITTED applications (current: ${app.status.toLowerCase()})`,
-      );
-    }
-    const updated = await this.repo.update(app.id, { status: "SHORTLISTED" });
+    // QA 2026-11-02: shortlisting opens a thread with the talent, so a
+    // closed or unpublished call must not start new conversations.
+    assertProjectOpen(app.role.project);
+    const updated = await this.transition(
+      app,
+      ["SUBMITTED"],
+      "SHORTLISTED",
+      "shortlist",
+    );
     await this.emitStatusEvent(
       Events.ApplicationShortlisted,
       updated,
@@ -333,12 +369,7 @@ export class ApplicationService {
     applicationId: string,
   ): Promise<ApplicationView> {
     const app = await this.expectProducerOwnership(userId, applicationId);
-    if (app.status !== "SUBMITTED" && app.status !== "SHORTLISTED") {
-      throw new ApplicationNotAllowedError(
-        `Cannot reject application in ${app.status.toLowerCase()} state`,
-      );
-    }
-    const updated = await this.repo.update(app.id, { status: "REJECTED" });
+    const updated = await this.transition(app, LEAVABLE, "REJECTED", "reject");
     await this.emitStatusEvent(Events.ApplicationRejected, updated, "talent");
     return toApplicationView(updated, "producer");
   }
@@ -361,19 +392,20 @@ export class ApplicationService {
    *
    * The thread that shortlisting opened is left alone. A conversation both
    * sides have had is not the producer's to delete, and messages already
-   * sent do not become un-sent because the folder changed.
+   * sent do not become un-sent because the folder changed. An ISSUED offer
+   * is NOT left alone: it was made from the shortlist, so it is cancelled.
    */
   async unshortlist(
     userId: string,
     applicationId: string,
   ): Promise<ApplicationView> {
     const app = await this.expectProducerOwnership(userId, applicationId);
-    if (app.status !== "SHORTLISTED") {
-      throw new ApplicationNotAllowedError(
-        `Can only unshortlist SHORTLISTED applications (current: ${app.status.toLowerCase()})`,
-      );
-    }
-    const updated = await this.repo.update(app.id, { status: "SUBMITTED" });
+    const updated = await this.transition(
+      app,
+      ["SHORTLISTED"],
+      "SUBMITTED",
+      "unshortlist",
+    );
     return toApplicationView(updated, "producer");
   }
 
@@ -423,22 +455,65 @@ export class ApplicationService {
     if (!role) {
       throw new NotFoundError("Role not found");
     }
-    if (role.project.status !== "PUBLISHED") {
-      throw new ApplicationNotAllowedError(
+    const { project } = role;
+    if (project.status !== "PUBLISHED" || project.deletedAt !== null) {
+      throw new RoleNotOpenError(
         "This role is not currently accepting applications",
       );
     }
     if (role.closedAt !== null) {
-      throw new ApplicationNotAllowedError("This role is closed");
+      throw new RoleNotOpenError("This role is closed");
+    }
+    const now = new Date();
+    // QA 2026-11-02: the deadline sweep is hourly, so between sweeps a
+    // lapsed deadline still read as open. Checked at apply time instead.
+    if (project.applyDeadline && project.applyDeadline <= now) {
+      throw new RoleNotOpenError("The deadline for this role has passed");
     }
     // Q1.5 (QA T-18): between sweeps an ended shoot is still closedAt=null.
-    const shootEnd = role.project.shootEnd;
-    if (shootEnd && hasShootEnded(shootEnd, new Date())) {
-      throw new ApplicationNotAllowedError(
-        "This role's shoot has already ended",
+    if (project.shootEnd && hasShootEnded(project.shootEnd, now)) {
+      throw new RoleNotOpenError("This role's shoot has already ended");
+    }
+    // A deleted or suspended producer stops accepting applications. The
+    // message does not say which: their account state is not the talent's
+    // to learn.
+    const owner = project.producer;
+    if (
+      owner.deletedAt !== null ||
+      owner.user.deletedAt !== null ||
+      owner.user.suspendedAt !== null
+    ) {
+      throw new RoleNotOpenError(
+        "This role is not currently accepting applications",
       );
     }
     return { id: role.id, ageGroup: role.ageGroup };
+  }
+
+  /**
+   * Run a status-guarded transition and turn "lost the race / wrong state"
+   * into a 409. `from` is checked again inside the write, so the read in
+   * the caller is only the fast path.
+   */
+  private async transition(
+    app: ApplicationWithEmbeds,
+    from: readonly ApplicationStatus[],
+    to: ApplicationStatus,
+    verb: string,
+  ): Promise<ApplicationWithEmbeds> {
+    const updated = from.includes(app.status)
+      ? await this.repo.transition(app.id, from, to, {
+          cancelIssuedOffers: OFFER_CANCELLING_TARGETS.includes(to),
+        })
+      : null;
+    if (!updated) {
+      throw new ApplicationInvalidTransitionError(
+        `Cannot ${verb} this application`,
+        `Cannot ${verb} an application that is ${app.status.toLowerCase()}.`,
+        { status: app.status },
+      );
+    }
+    return updated;
   }
 
   /** Talent ownership check — application's talentId === actor's talent.id. */
