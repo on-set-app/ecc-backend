@@ -42,12 +42,12 @@ variable "sentry_team" {
   default = "on-set"
 }
 
-# Resend shows this key after the domain is added (Domains > on-set.app > DKIM TXT).
-# Null until then: the Resend DNS records are skipped.
+# From Resend (team on-set, domain on-set.app, eu-west-1), added 2026-11-02. A public
+# key, not a secret. Null skips the Resend records.
 variable "resend_dkim_public_key" {
   description = "The p=... value of Resend's resend._domainkey TXT record for on-set.app"
   type        = string
-  default     = null
+  default     = "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQC22FJckcoj6939GHRcYkiHseaV7fMugTLocqfwq6gkioJzrjIQHsUPFjWXGnLotlxg/jHSoWbjrLmvbMTqKSGW3DWCl/srz1czhV4Cx/uadTtBQXAltlRIJerJNuZvuYYmYA6TAcxJyg98KA5bNZeUtuZSGXc8Av5X1sTDrOxDBQIDAQAB"
 }
 
 # The backend's /v1/internal/cron/* endpoints do not exist yet (docs/infra.md, "Backend
