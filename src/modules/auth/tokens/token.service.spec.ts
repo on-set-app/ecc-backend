@@ -3,6 +3,7 @@ import { JwtService } from "@nestjs/jwt";
 import type { AppConfig } from "../../../config/env.schema";
 import { AppConfigService } from "../../../config/config.service";
 import {
+  AccountLockedError,
   RefreshTokenInvalidError,
   RefreshTokenReusedError,
 } from "../../../common/errors/domain-errors";
@@ -88,14 +89,23 @@ function makePrismaShim() {
     ),
   };
 
+  const deletedUsers = new Set<string>();
+  const user = {
+    findUnique: jest.fn(async ({ where }: { where: { id: string } }) => ({
+      id: where.id,
+      deletedAt: deletedUsers.has(where.id) ? new Date() : null,
+    })),
+  };
+
   const api = {
     refreshToken,
+    user,
     $transaction: jest.fn(
       <T>(fn: (tx: { refreshToken: typeof refreshToken }) => Promise<T>) =>
         fn({ refreshToken }),
     ),
   };
-  return { api, rows };
+  return { api, rows, deletedUsers };
 }
 
 function makeConfig(): AppConfigService {
@@ -148,13 +158,13 @@ describe("TokenService", () => {
   function makeService() {
     const config = makeConfig();
     const jwt = new JwtService({});
-    const { api, rows } = makePrismaShim();
+    const { api, rows, deletedUsers } = makePrismaShim();
     const service = new TokenService(
       jwt,
       config,
       api as unknown as PrismaService,
     );
-    return { service, api, rows, jwt, config };
+    return { service, api, rows, jwt, config, deletedUsers };
   }
 
   it("issues an access/refresh pair and persists the refresh jti", async () => {
@@ -196,6 +206,18 @@ describe("TokenService", () => {
 
     const active = [...rows.values()].filter((r) => r.revokedAt === null);
     expect(active).toHaveLength(0);
+  });
+
+  it("answers ACCOUNT_LOCKED for a deleted account instead of REFRESH_TOKEN_REUSED", async () => {
+    const { service, rows, deletedUsers } = makeService();
+    const first = await service.issuePair({ userId: "u1", role: "TALENT" });
+    // Self-delete revokes every refresh token and stamps deletedAt.
+    for (const row of rows.values()) row.revokedAt = new Date();
+    deletedUsers.add("u1");
+
+    await expect(service.rotate(first.refreshToken)).rejects.toBeInstanceOf(
+      AccountLockedError,
+    );
   });
 
   it("rejects an unknown refresh token", async () => {

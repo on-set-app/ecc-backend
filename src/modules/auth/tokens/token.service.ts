@@ -8,6 +8,7 @@ import type { UserRole } from "@shared";
 
 import { AppConfigService } from "../../../config/config.service";
 import {
+  AccountLockedError,
   RefreshTokenInvalidError,
   RefreshTokenReusedError,
 } from "../../../common/errors/domain-errors";
@@ -165,6 +166,24 @@ export class TokenService {
     }
     if (opts.allowRoles && !opts.allowRoles.includes(claims.role)) {
       throw new RefreshTokenInvalidError("Refresh token not accepted here");
+    }
+
+    // QA 2026-11-02: a deleted (locked) account's tokens were all revoked by
+    // the delete, so rotation used to report REFRESH_TOKEN_REUSED — a
+    // security alarm for what is an ordinary locked account. Name the lock,
+    // the same code the OTP door returns, so the client can say so.
+    const principal = await this.prisma.user.findUnique({
+      where: { id: claims.sub },
+      select: { deletedAt: true },
+    });
+    if (!principal) {
+      throw new RefreshTokenInvalidError("Refresh token not recognized");
+    }
+    if (principal.deletedAt) {
+      throw new AccountLockedError(
+        "Account locked",
+        "This account was deleted and is locked. Contact support to restore it.",
+      );
     }
 
     const jtiHash = this.hashJti(claims.jti);
