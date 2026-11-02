@@ -4,10 +4,14 @@ import type { Prisma, Project, Role } from "@prisma/client";
 import { NotFoundError } from "../../common/errors/app-error";
 import {
   ProjectNotEditableError,
+  RoleNotClosableError,
   RoleNotDeletableError,
   RoleNotEditableError,
+  RoleNotReopenableError,
 } from "../../common/errors/domain-errors";
 import { PrismaService } from "../../infra/prisma/prisma.service";
+
+import { openRoleProjectWhere } from "./open-role.predicate";
 
 /**
  * Role lookups always need the parent project — ownership lives on the
@@ -147,6 +151,65 @@ export class RoleRepository {
         "Role not editable — the project changed state while saving",
       );
     }
+  }
+
+  /**
+   * Close one role on a live project. Guarded on `closedAt: null` and a
+   * PUBLISHED parent so a concurrent project close/reject cannot be undone
+   * by a stale read. Only `closedAt` changes: applications, invitations and
+   * bookings keep their own state, exactly as with a project close.
+   *
+   * Zero rows matched and the role is already closed (a second tap, or the
+   * deadline sweep got there first) is success — close is idempotent.
+   */
+  async close(id: string, closedAt: Date): Promise<Role> {
+    const result = await this.prisma.role.updateMany({
+      where: {
+        id,
+        closedAt: null,
+        project: { deletedAt: null, status: "PUBLISHED" },
+      },
+      data: { closedAt },
+    });
+    if (result.count === 0) {
+      const fresh = await this.findByIdWithProject(id);
+      if (!fresh) throw new NotFoundError("Role not found");
+      if (fresh.closedAt === null) {
+        throw new RoleNotClosableError(
+          "Role cannot be closed — the project changed state",
+        );
+      }
+    }
+    return this.prisma.role.findUniqueOrThrow({ where: { id } });
+  }
+
+  /**
+   * Reopen one closed role. Guarded on the same "open to talent" predicate
+   * discovery and the apply path use, so a reopened role is never one that
+   * would be listed and then refused. Clears `autoClosedAt` too: once open,
+   * the role is no longer one the deadline sweep closed.
+   */
+  async reopen(id: string, now: Date): Promise<Role> {
+    const result = await this.prisma.role.updateMany({
+      where: {
+        id,
+        closedAt: { not: null },
+        project: openRoleProjectWhere(now),
+      },
+      data: { closedAt: null, autoClosedAt: null },
+    });
+    if (result.count === 0) {
+      const fresh = await this.findByIdWithProject(id);
+      if (!fresh) throw new NotFoundError("Role not found");
+      if (fresh.closedAt !== null) {
+        throw new RoleNotReopenableError(
+          "Role cannot be reopened — the project changed state",
+          undefined,
+          { reason: "CHANGED" },
+        );
+      }
+    }
+    return this.prisma.role.findUniqueOrThrow({ where: { id } });
   }
 
   /**

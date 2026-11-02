@@ -304,6 +304,22 @@ export class RoleAlreadyClosedError extends AppError {
   readonly status = 409;
 }
 
+/** Close-role on a project that isn't live (DRAFT roles are deleted instead). */
+export class RoleNotClosableError extends AppError {
+  readonly code = ErrorCodes.ROLE_NOT_CLOSABLE;
+  readonly status = 409;
+}
+
+/**
+ * Reopen-role where the role could not take applications anyway.
+ * `params.reason`: PROJECT_NOT_PUBLISHED | SHOOT_ENDED | DEADLINE_PASSED
+ * (extend the deadline with reopen-applications instead) | CHANGED (raced).
+ */
+export class RoleNotReopenableError extends AppError {
+  readonly code = ErrorCodes.ROLE_NOT_REOPENABLE;
+  readonly status = 409;
+}
+
 /**
  * ON-SET Phase 7 — a deadline in the past where a future one is required.
  * Raised at submit (a draft that sat too long) and at reopen (a "fix" that

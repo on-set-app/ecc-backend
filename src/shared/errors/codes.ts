@@ -110,6 +110,9 @@ export const ErrorCodes = {
   ROLE_NOT_EDITABLE: "ROLE_NOT_EDITABLE",
   ROLE_NOT_DELETABLE: "ROLE_NOT_DELETABLE",
   ROLE_ALREADY_CLOSED: "ROLE_ALREADY_CLOSED",
+  // Producer closes / reopens a single role on a live project.
+  ROLE_NOT_CLOSABLE: "ROLE_NOT_CLOSABLE",
+  ROLE_NOT_REOPENABLE: "ROLE_NOT_REOPENABLE",
   // QA 2026-11-02 (P0): a project that was ever published, or that has any
   // application, keeps its record — the owner closes it instead.
   PROJECT_NOT_DELETABLE: "PROJECT_NOT_DELETABLE",
