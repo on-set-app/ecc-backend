@@ -918,7 +918,9 @@ describe("MessagingService per-viewer projection", () => {
     );
   });
 
-  it("keeps the stored body for SYSTEM rows written without tokens", async () => {
+  // N-9: the stored body was rendered for the recipient, so it named the
+  // wrong actor for the other side. A row without tokens reads neutral.
+  it("renders a neutral line for SYSTEM rows written without tokens", async () => {
     const repo = makeRepo();
     repo.findById.mockResolvedValueOnce(makeThreadRow());
     repo.listMessages.mockResolvedValueOnce([
@@ -926,7 +928,11 @@ describe("MessagingService per-viewer projection", () => {
     ]);
     const { service } = makeService({ repo });
     const result = await service.listMessages("u-prod", "th1", { limit: 20 });
-    expect(result.items[0]?.body).toBe(shortlistLine.body);
+    expect(result.items[0]?.body).not.toBe(shortlistLine.body);
+    expect([
+      "Added to the shortlist.",
+      "تمت الإضافة للقائمة المختصرة.",
+    ]).toContain(result.items[0]?.body);
   });
 
   it("takes each inbox row's unread count from the read-mark-aware query", async () => {

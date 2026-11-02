@@ -11,7 +11,9 @@ import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
 // QA 2026-11-02: the tokens are stored on the row (Message.systemParams)
 // and the line is rendered at READ time for the viewer — their locale and
 // their side of the thread. Message.body keeps the write-time rendering
-// (recipient's locale and side) as the fallback for older rows.
+// (recipient's locale and side); it is never shown to a viewer, because it
+// names the wrong actor for the other side (N-9). A row without tokens
+// renders a neutral line instead.
 //
 // Tokens (same as notification templates):
 //   {role}     {project}     {producer}     {talent}     {reason}
@@ -213,6 +215,75 @@ const TEMPLATES: Record<
   },
 };
 
+// QA 2026-11-02 (N-9): the line for a row with no tokens. Rows written
+// before systemParams existed stored a body rendered for the recipient, so
+// showing it to the other side named the wrong actor ("You cancelled…").
+// These name nobody and address nobody, in either locale.
+const NEUTRAL: Record<SupportedLocale, Record<SystemEventKey, string>> = {
+  en: {
+    "application.shortlisted": "Added to the shortlist.",
+    "booking.issued": "Booking offer sent.",
+    "booking.accepted": "Booking accepted.",
+    "booking.declined": "Booking declined.",
+    "booking.cancelled": "Booking cancelled.",
+    "booking.completed": "Booking marked complete.",
+    "tape_request.created": "Self-tape requested.",
+    "tape_request.submitted": "Self-tape sent.",
+    "tape_request.declined": "Self-tape request turned down.",
+    "tape_request.cancelled": "Self-tape request withdrawn.",
+    "contact.revealed": TEMPLATES.en["contact.revealed"].TALENT.body,
+  },
+  ar: {
+    "application.shortlisted": "تمت الإضافة للقائمة المختصرة.",
+    "booking.issued": "تم إرسال عرض حجز.",
+    "booking.accepted": "تم قبول الحجز.",
+    "booking.declined": "تم رفض الحجز.",
+    "booking.cancelled": "تم إلغاء الحجز.",
+    "booking.completed": "تم تأكيد اكتمال الحجز.",
+    "tape_request.created": "تم طلب سيلف تيب.",
+    "tape_request.submitted": "تم إرسال السيلف تيب.",
+    "tape_request.declined": "تم الاعتذار عن طلب السيلف تيب.",
+    "tape_request.cancelled": "تم سحب طلب السيلف تيب.",
+    "contact.revealed": TEMPLATES.ar["contact.revealed"].TALENT.body,
+  },
+};
+
+/**
+ * Stored in Message.systemParams by scripts/backfill-system-params.ts when
+ * a legacy row's tokens cannot be inferred: the row is processed, and it
+ * renders the neutral line.
+ */
+export const SYSTEM_PARAMS_NEUTRAL = { fallback: "NEUTRAL" } as const;
+
+function isNeutralMarker(raw: Record<string, unknown>): boolean {
+  return raw.fallback === SYSTEM_PARAMS_NEUTRAL.fallback;
+}
+
+/** True for an event that has a SYSTEM line template. */
+export function isSystemEventKey(eventName: string): boolean {
+  return systemEventKeyOf(eventName) !== null;
+}
+
+function systemEventKeyOf(eventName: string): SystemEventKey | null {
+  return (SYSTEM_EVENT_KEYS as readonly string[]).includes(eventName)
+    ? (eventName as SystemEventKey)
+    : null;
+}
+
+function genericLine(locale: SupportedLocale): string {
+  return locale === "ar" ? "تحديث على الحجز" : "Booking update";
+}
+
+/** The side-agnostic line for a SYSTEM row without tokens (N-9). */
+export function renderNeutralSystemMessageBody(
+  eventName: string,
+  locale: SupportedLocale,
+): string {
+  const key = systemEventKeyOf(eventName);
+  if (!key) return genericLine(locale);
+  return (NEUTRAL[locale] ?? NEUTRAL.en)[key];
+}
+
 export interface SystemTokens {
   role?: string;
   project?: string;
@@ -243,14 +314,10 @@ export function renderSystemMessageBody(
   tokens: SystemTokens,
   audience: SystemAudience,
 ): string {
-  const key = (SYSTEM_EVENT_KEYS as readonly string[]).includes(eventName)
-    ? (eventName as SystemEventKey)
-    : null;
-  if (!key) {
-    // Unknown event — return a minimal generic line in the right
-    // locale. Should never trigger in practice; defensive.
-    return locale === "ar" ? "تحديث على الحجز" : "Booking update";
-  }
+  const key = systemEventKeyOf(eventName);
+  // Unknown event — a minimal generic line in the right locale. Should
+  // never trigger in practice; defensive.
+  if (!key) return genericLine(locale);
   const localeTemplates = TEMPLATES[locale] ?? TEMPLATES.en;
   const tpl = localeTemplates[key][audience];
   // The reason is free text a person typed: same contact redaction as chat.
@@ -267,12 +334,16 @@ const SYSTEM_TOKEN_KEYS = [
   "reason",
 ] as const satisfies ReadonlyArray<keyof SystemTokens>;
 
-/** Narrow a stored `systemParams` JSON value back to SystemTokens. */
+/**
+ * Narrow a stored `systemParams` JSON value back to SystemTokens. Null when
+ * there are none to render with: no value, or the backfill's neutral marker.
+ */
 export function toSystemTokens(raw: unknown): SystemTokens | null {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
     return null;
   }
   const source = raw as Record<string, unknown>;
+  if (isNeutralMarker(source)) return null;
   const tokens: SystemTokens = {};
   for (const key of SYSTEM_TOKEN_KEYS) {
     const value = source[key];

@@ -29,6 +29,7 @@
     "db:seed": "tsx prisma/seed/index.ts",
     "admin:create": "tsx scripts/create-admin.ts",
     "data:close-minor-roles": "tsx scripts/close-minor-roles.ts",
+    "data:backfill-system-params": "tsx scripts/backfill-system-params.ts",
     "db:studio": "prisma studio --schema=prisma/schema.prisma"
   },
   "dependencies": {

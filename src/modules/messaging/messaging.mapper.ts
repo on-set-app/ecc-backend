@@ -18,6 +18,7 @@ import type {
 
 import {
   renderSystemMessageBody,
+  renderNeutralSystemMessageBody,
   toSystemTokens,
   type SupportedLocale,
 } from "./messaging.system-templates";
@@ -170,7 +171,9 @@ export interface MessageViewer {
 /**
  * The text of a message as THIS viewer should read it. USER bodies are
  * verbatim. SYSTEM lines carrying tokens are rendered for the viewer's side
- * and locale; older SYSTEM rows without tokens fall back to the stored body.
+ * and locale; SYSTEM rows without tokens get a neutral, side-agnostic line
+ * (N-9) — the stored body was rendered for the recipient and names the
+ * wrong actor for the other side.
  */
 export function messageBodyFor(
   message: Pick<Message, "kind" | "body" | "systemEventType" | "systemParams">,
@@ -180,7 +183,12 @@ export function messageBodyFor(
     return message.body;
   }
   const tokens = toSystemTokens(message.systemParams);
-  if (!tokens) return message.body;
+  if (!tokens) {
+    return renderNeutralSystemMessageBody(
+      message.systemEventType,
+      viewer.locale,
+    );
+  }
   return renderSystemMessageBody(
     message.systemEventType,
     viewer.locale,
