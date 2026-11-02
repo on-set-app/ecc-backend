@@ -523,6 +523,7 @@ model TalentProfile {
   savedRoles      SavedRole[]
   unavailableDays TalentUnavailableDay[]
   externalCredits ExternalCredit[]
+  roleMatchAlerts RoleMatchAlert[]
 
   // Sprint 8: cached reputation. Recomputed in the same transaction as
   // every Rating insert/delete so high-fan-out reads (discovery feed,
@@ -649,6 +650,11 @@ model Project {
   // work ended, not by when the project was drafted — and CLOSED rows that
   // predate this column read as NULL rather than as "closed at the epoch".
   closedAt        DateTime?
+  // QA 2026-11-02 (P0): when this project first went live. Set once by the
+  // first approval and never cleared, so a project that was published,
+  // edited back into review, rejected and bumped to DRAFT still remembers
+  // it was public — and can never be deleted (close it instead).
+  firstPublishedAt DateTime?
 
   roles Role[]
 
@@ -711,6 +717,7 @@ model Role {
   bookings     Booking[]
   invitations  Invitation[]
   savedBy      SavedRole[]
+  matchAlerts  RoleMatchAlert[]
 
   createdAt DateTime @default(now())
 
@@ -1365,6 +1372,22 @@ model UserConsent {
 
 // Bookmarked roles ("Saved drafts", Phase 7 Discover). Unique pair makes
 // the bookmark toggle a natural upsert/delete.
+// QA 2026-11-02: one ROLE_MATCHED alert per talent per role, ever. The
+// fan-out used to re-send on every approval (a live edit sends a project back
+// to review, so re-approval is routine). A row here means "this talent has
+// already been told about this role".
+model RoleMatchAlert {
+  id        String        @id @default(cuid())
+  roleId    String
+  role      Role          @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  talentId  String
+  talent    TalentProfile @relation(fields: [talentId], references: [id], onDelete: Cascade)
+  createdAt DateTime      @default(now())
+
+  @@unique([roleId, talentId])
+  @@index([talentId])
+}
+
 model SavedRole {
   id        String        @id @default(cuid())
   talentId  String

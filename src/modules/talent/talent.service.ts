@@ -96,7 +96,8 @@ export class TalentService {
     return this.repo.create(
       {
         user: { connect: { id: userId } },
-        displayName: input.displayName,
+        // QA 2026-11-02: names are public text — same redaction as the bio.
+        displayName: redactContactDetails(input.displayName),
         dob,
         gender: input.gender,
         // Phase 3 wizard asks governorate only; the column stays NOT NULL,
@@ -112,7 +113,9 @@ export class TalentService {
         ...(input.skillsDetailed !== undefined && {
           skillsDetailed: input.skillsDetailed,
         }),
-        ...(input.stageName !== undefined && { stageName: input.stageName }),
+        ...(input.stageName !== undefined && {
+          stageName: redactContactDetails(input.stageName),
+        }),
         ...(input.weightKg !== undefined && { weightKg: input.weightKg }),
         openToTravel,
         // Q1.3: a public bio must not carry contact details (same rule as chat).
@@ -166,7 +169,7 @@ export class TalentService {
         isMinor: minor,
         completeness,
       },
-      slugBaseFromDisplayName(input.displayName),
+      slugBaseFromDisplayName(redactContactDetails(input.displayName)),
     );
   }
 
@@ -189,7 +192,7 @@ export class TalentService {
     const merged: TalentWithMedia = {
       ...current,
       ...(input.displayName !== undefined && {
-        displayName: input.displayName,
+        displayName: redactContactDetails(input.displayName),
       }),
       ...(input.bio !== undefined && {
         bio: redactContactDetails(input.bio) ?? null,
@@ -243,7 +246,7 @@ export class TalentService {
 
     const updated = await this.repo.update(current.id, {
       ...(input.displayName !== undefined && {
-        displayName: input.displayName,
+        displayName: redactContactDetails(input.displayName),
       }),
       ...(input.bio !== undefined && { bio: redactContactDetails(input.bio) }),
       ...(input.categories !== undefined && { categories: input.categories }),
@@ -251,7 +254,9 @@ export class TalentService {
       ...(input.skillsDetailed !== undefined && {
         skillsDetailed: input.skillsDetailed,
       }),
-      ...(input.stageName !== undefined && { stageName: input.stageName }),
+      ...(input.stageName !== undefined && {
+        stageName: redactContactDetails(input.stageName),
+      }),
       ...(input.weightKg !== undefined && { weightKg: input.weightKg }),
       ...(input.languages !== undefined && { languages: input.languages }),
       ...(input.dialects !== undefined && { dialects: input.dialects }),
@@ -412,11 +417,12 @@ export class TalentService {
     const created = await this.repo.createExternalCredit(
       current.id,
       {
-        title: input.title,
+        // QA 2026-11-02: public text, so the same redaction as the bio.
+        title: redactContactDetails(input.title),
         url: input.url ?? null,
         year: input.year ?? null,
-        client: input.client ?? null,
-        note: input.note ?? null,
+        client: redactContactDetails(input.client) ?? null,
+        note: redactContactDetails(input.note) ?? null,
       },
       EXTERNAL_CREDITS_MAX,
     );
@@ -487,16 +493,36 @@ export class TalentService {
   ): Promise<TalentPublicView> {
     const isOwner = viewer?.userId === talent.userId;
     this.assertReadableByViewer(talent, isOwner);
-    if (viewer && viewer.role === "PRODUCER" && !isOwner) {
-      await this.assertProducerMayView(talent, viewer.userId);
+    if (isOwner) return toTalentPublicView(talent, { audience: "OWNER" });
+    if (viewer?.role === "PRODUCER") {
+      const producerId = await this.assertProducerMayView(
+        talent,
+        viewer.userId,
+      );
+      // Contact stays hidden until a booking is confirmed (product rule).
+      const revealContact = await this.repo.hasAcceptedBookingWithProducer(
+        talent.id,
+        producerId,
+      );
+      return toTalentPublicView(talent, { audience: "CASTING", revealContact });
     }
-    return toTalentPublicView(talent, { viewerIsOwner: isOwner });
+    if (viewer?.role === "ADMIN") {
+      return toTalentPublicView(talent, {
+        audience: "CASTING",
+        revealContact: true,
+      });
+    }
+    // QA 2026-11-02: anonymous (share links — and any producer who drops
+    // their token to dodge a block or the search lock) and other talents get
+    // the public subset only.
+    return toTalentPublicView(talent, { audience: "PUBLIC" });
   }
 
+  /** Returns the viewing producer's id once every gate has passed. */
   private async assertProducerMayView(
     talent: TalentWithMedia,
     producerUserId: string,
-  ): Promise<void> {
+  ): Promise<string> {
     const producer = await this.producers.findByUserId(producerUserId);
     if (!producer) {
       throw new ProducerNotApprovedForSearchError(
@@ -506,7 +532,7 @@ export class TalentService {
     if (talent.blockedProducers.includes(producer.id)) {
       throw new NotFoundError("Talent profile not found");
     }
-    if (producer.canSearchTalent) return;
+    if (producer.canSearchTalent) return producer.id;
     const applied = await this.repo.hasApplicationToProducer(
       talent.id,
       producer.id,
@@ -516,6 +542,7 @@ export class TalentService {
         "Publish your first project to view talent profiles",
       );
     }
+    return producer.id;
   }
 
   /**

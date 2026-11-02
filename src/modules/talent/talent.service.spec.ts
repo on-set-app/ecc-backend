@@ -3,6 +3,7 @@ import type { TalentProfile } from "@prisma/client";
 import { NotFoundError } from "../../common/errors/app-error";
 import {
   ProducerNotApprovedForSearchError,
+  ProducerProfileRequiredError,
   TalentExternalCreditLimitError,
   TalentProfileExistsError,
 } from "../../common/errors/domain-errors";
@@ -21,6 +22,7 @@ type RepoMock = {
   createExternalCredit: jest.Mock;
   deleteExternalCredit: jest.Mock;
   hasApplicationToProducer: jest.Mock;
+  hasAcceptedBookingWithProducer: jest.Mock;
 };
 
 // Sprint 3: TalentService now requires ProducerRepository for the
@@ -52,6 +54,7 @@ function makeRepo(): RepoMock {
     createExternalCredit: jest.fn(),
     deleteExternalCredit: jest.fn(),
     hasApplicationToProducer: jest.fn().mockResolvedValue(false),
+    hasAcceptedBookingWithProducer: jest.fn().mockResolvedValue(false),
   };
 }
 
@@ -835,16 +838,6 @@ describe("TalentService — external credits", () => {
 // Sprint 3 — TalentService.search + canSearchTalent gate
 // =============================================================================
 describe("TalentService.search", () => {
-  // We need access to the actual error classes here; import dynamically so
-  // we don't reorder the file's import block.
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const {
-    ProducerNotApprovedForSearchError,
-    ProducerProfileRequiredError,
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-  } =
-    require("../../common/errors/domain-errors") as typeof import("../../common/errors/domain-errors");
-
   it("throws ProducerProfileRequiredError when actor has no producer profile", async () => {
     const repo = makeRepo();
     const producers = makeProducerStub(false); // no profile
@@ -1157,5 +1150,138 @@ describe("TalentService.getPublicView — producer gating", () => {
     await svc.getPublicView("t1", { userId: "u-other", role: "TALENT" });
     await svc.getPublicView("t1", undefined);
     expect(producer.findByUserId).not.toHaveBeenCalled();
+  });
+});
+
+// QA 2026-11-02: `/public/talents/:id` and `/talents/:id` without a token
+// returned the casting view — weight, social links — so a blocked or
+// search-locked producer only had to drop their token. Anonymous and talent
+// viewers now get the public subset; social links (off-platform contact)
+// reach a producer only once they hold an ACCEPTED booking with the talent.
+describe("TalentService.getPublicView — audiences (QA 2026-11-02)", () => {
+  const LINKS = [{ platform: "INSTAGRAM", url: "https://instagram.com/layla" }];
+  function makeSvc(
+    repo: RepoMock,
+    producer: { id: string; userId: string; canSearchTalent: boolean } | null,
+  ) {
+    return new TalentService(
+      repo as unknown as TalentRepository,
+      {
+        findByUserId: jest.fn().mockResolvedValue(producer),
+      } as unknown as ProducerRepository,
+      makeEventsStub(),
+    );
+  }
+  function profile() {
+    return baseProfile({
+      weightKg: 60,
+      heightCm: 170,
+      socialLinks: LINKS,
+    } as Partial<TalentProfile>);
+  }
+
+  it.each([
+    ["an anonymous viewer", undefined],
+    ["another talent", { userId: "u-other", role: "TALENT" as const }],
+  ])("gives %s the public subset", async (_label, viewer) => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(profile());
+    const view = await makeSvc(repo, null).getPublicView("t1", viewer);
+    expect(view.weightKg).toBeNull();
+    expect(view.socialLinks).toEqual([]);
+    expect(view.bloodType).toBeNull();
+    // Casting basics stay.
+    expect(view.heightCm).toBe(170);
+  });
+
+  it("gives an approved producer the casting view without contact links", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(profile());
+    repo.hasAcceptedBookingWithProducer.mockResolvedValue(false);
+    const view = await makeSvc(repo, {
+      id: "p9",
+      userId: "u-prod",
+      canSearchTalent: true,
+    }).getPublicView("t1", { userId: "u-prod", role: "PRODUCER" });
+    expect(view.weightKg).toBe(60);
+    expect(view.socialLinks).toEqual([]);
+    expect(repo.hasAcceptedBookingWithProducer).toHaveBeenCalledWith(
+      "t1",
+      "p9",
+    );
+  });
+
+  it("reveals social links to a producer holding an ACCEPTED booking", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(profile());
+    repo.hasAcceptedBookingWithProducer.mockResolvedValue(true);
+    const view = await makeSvc(repo, {
+      id: "p9",
+      userId: "u-prod",
+      canSearchTalent: true,
+    }).getPublicView("t1", { userId: "u-prod", role: "PRODUCER" });
+    expect(view.socialLinks).toEqual(LINKS);
+  });
+
+  it("still gives the owner everything", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(profile());
+    const view = await makeSvc(repo, null).getPublicView("t1", {
+      userId: "u1",
+      role: "TALENT",
+    });
+    expect(view.weightKg).toBe(60);
+    expect(view.socialLinks).toEqual(LINKS);
+  });
+});
+
+// QA 2026-11-02: displayName, stage name and self-added credits are public
+// text that never went through the contact-detail redaction.
+describe("TalentService — redaction of public text (QA 2026-11-02)", () => {
+  function svcWith(repo: RepoMock) {
+    return new TalentService(
+      repo as unknown as TalentRepository,
+      makeProducerStub() as unknown as ProducerRepository,
+      makeEventsStub(),
+    );
+  }
+
+  it("redacts displayName and stageName on update", async () => {
+    const repo = makeRepo();
+    repo.findByUserId.mockResolvedValue(baseProfile());
+    repo.update.mockResolvedValue(baseProfile());
+    await svcWith(repo).updateOwn("u1", {
+      displayName: "Layla 01012345678",
+      stageName: "Layla snap: layla_x",
+    });
+    expect(repo.update.mock.calls[0][1]).toMatchObject({
+      displayName: "Layla [hidden]",
+      stageName: "Layla snap: [hidden]",
+    });
+  });
+
+  it("redacts an external credit's title, client and note", async () => {
+    const repo = makeRepo();
+    repo.findByUserId.mockResolvedValue(baseProfile());
+    repo.createExternalCredit.mockResolvedValue({
+      id: "c1",
+      talentId: "t1",
+      title: "x",
+      url: null,
+      year: null,
+      client: null,
+      note: null,
+      createdAt: new Date(),
+    });
+    await svcWith(repo).addExternalCredit("u1", {
+      title: "Ad for 01012345678",
+      client: "wa.me/201012345678",
+      note: "mail me nadia@gmail.com",
+    });
+    expect(repo.createExternalCredit.mock.calls[0][1]).toMatchObject({
+      title: "Ad for [hidden]",
+      client: "[hidden]",
+      note: "mail me [hidden]",
+    });
   });
 });

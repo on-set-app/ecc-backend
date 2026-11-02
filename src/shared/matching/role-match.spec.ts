@@ -207,3 +207,27 @@ describe("ageFromDob", () => {
     expect(ageFromDob(new Date("2030-01-01T00:00:00Z"), now)).toBeNull();
   });
 });
+
+// QA 2026-11-02: gender weighs 0.15, so a role matching on everything else
+// scored 85% — "Strong match" — for the other gender. Gender is advisory
+// (applying is allowed), but Strong is a promise it cannot keep.
+describe("scoreRoleForTalent — gender mismatch is never Strong", () => {
+  it("caps a mismatch below the Strong tier however well the rest fits", () => {
+    const role = makeRole({
+      gender: "FEMALE",
+      requiredSkills: ["acting"],
+      dialects: ["EGYPTIAN"],
+      ageMin: 20,
+      ageMax: 40,
+    });
+    const talent = makeTalent({ gender: "MALE", skills: ["acting"] });
+    const pct = scoreRoleForTalent(role, talent);
+    expect(matchTier(pct)).not.toBe("STRONG");
+  });
+
+  it("still lets a matching gender reach Strong", () => {
+    const role = makeRole({ gender: "MALE", requiredSkills: ["acting"] });
+    const talent = makeTalent({ gender: "MALE", skills: ["acting"] });
+    expect(matchTier(scoreRoleForTalent(role, talent))).toBe("STRONG");
+  });
+});

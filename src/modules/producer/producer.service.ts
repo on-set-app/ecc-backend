@@ -16,6 +16,7 @@ import {
 } from "@shared";
 import { ulid } from "ulid";
 
+import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
 import { NotFoundError } from "../../common/errors/app-error";
 import {
   ProducerLogoKeyInvalidError,
@@ -65,7 +66,7 @@ export class ProducerService {
     }
     return this.repo.create({
       user: { connect: { id: userId } },
-      companyName: input.companyName,
+      companyName: redactContactDetails(input.companyName),
       companyType: input.companyType,
       city: input.city,
       governorate: input.governorate,
@@ -82,7 +83,7 @@ export class ProducerService {
     if (!current) throw new NotFoundError("Producer profile not found");
     return this.repo.update(current.id, {
       ...(input.companyName !== undefined && {
-        companyName: input.companyName,
+        companyName: redactContactDetails(input.companyName),
       }),
       ...(input.companyType !== undefined && {
         companyType: input.companyType,

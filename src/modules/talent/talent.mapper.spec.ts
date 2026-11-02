@@ -205,7 +205,31 @@ describe("toTalentPublicView — socialLinks + openToTravel", () => {
       ...t,
       socialLinks: links,
     } as unknown as TalentWithMedia;
-    expect(toTalentPublicView(withLinks).socialLinks).toEqual(links);
+    expect(
+      toTalentPublicView(withLinks, { audience: "OWNER" }).socialLinks,
+    ).toEqual(links);
+  });
+
+  it("keeps socialLinks (contact) from casting and public audiences unless revealed", () => {
+    const links = [{ platform: "TIKTOK", url: "https://tiktok.com/@mario" }];
+    const withLinks = {
+      ...talent([]),
+      socialLinks: links,
+      weightKg: 70,
+    } as unknown as TalentWithMedia;
+    expect(toTalentPublicView(withLinks).socialLinks).toEqual([]);
+    expect(
+      toTalentPublicView(withLinks, {
+        audience: "CASTING",
+        revealContact: true,
+      }).socialLinks,
+    ).toEqual(links);
+    const pub = toTalentPublicView(withLinks, {
+      audience: "PUBLIC",
+      revealContact: true,
+    });
+    expect(pub.socialLinks).toEqual([]);
+    expect(pub.weightKg).toBeNull();
   });
 
   it("degrades malformed socialLinks jsonb to [] instead of throwing", () => {

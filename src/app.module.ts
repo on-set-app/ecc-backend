@@ -1,4 +1,8 @@
-import { Module } from "@nestjs/common";
+import {
+  type MiddlewareConsumer,
+  Module,
+  type NestModule,
+} from "@nestjs/common";
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from "@nestjs/core";
 import { EventEmitterModule } from "@nestjs/event-emitter";
 import { JwtModule } from "@nestjs/jwt";
@@ -7,6 +11,7 @@ import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
 import { ThrottlerStorageRedisService } from "@nest-lab/throttler-storage-redis";
 
 import { GlobalExceptionFilter } from "./common/filters/global-exception.filter";
+import { InvalidInputMiddleware } from "./common/middleware/invalid-input.middleware";
 import { JwtAuthGuard } from "./common/guards/jwt-auth.guard";
 import { RoleScopeGuard } from "./common/guards/role-scope.guard";
 import { SuspensionGuard } from "./common/guards/suspension.guard";
@@ -110,4 +115,9 @@ import { VerificationModule } from "./modules/verification/verification.module";
     { provide: APP_GUARD, useClass: SuspensionGuard },
   ],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer): void {
+    // QA 2026-11-02: NUL bytes in a path, query or body → 400, not 500.
+    consumer.apply(InvalidInputMiddleware).forRoutes("*");
+  }
+}

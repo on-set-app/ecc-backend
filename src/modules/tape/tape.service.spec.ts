@@ -171,6 +171,11 @@ function makeService(
       Promise.resolve(`https://cdn.test/${key}?sig=abc`),
     ),
     deleteObject: jest.fn().mockResolvedValue(undefined),
+    headObject: jest.fn().mockResolvedValue({
+      exists: true,
+      contentLength: 1024,
+      contentType: "video/mp4",
+    }),
   };
   const events = { emit: jest.fn() };
   const service = new TapeService(
@@ -442,6 +447,32 @@ describe("TapeService.submit", () => {
         thumbKey: "talent/t-other/thumb/01DEF.jpg",
       }),
     ).rejects.toBeInstanceOf(MediaUploadMismatchError);
+  });
+
+  // QA 2026-11-02: a key that was never uploaded set hasTape (a ranking
+  // boost) and gave the producer a dead player.
+  it("refuses a tape key with nothing uploaded behind it", async () => {
+    const { service, repo, r2 } = makeService();
+    r2.headObject.mockResolvedValueOnce({
+      exists: false,
+      contentLength: null,
+      contentType: null,
+    });
+    await expect(
+      service.submit("u-talent", "tr1", SUBMIT_INPUT),
+    ).rejects.toMatchObject({ code: "MEDIA_UPLOAD_MISSING" });
+    expect(repo.update).not.toHaveBeenCalled();
+  });
+
+  it("refuses a key that only starts with the talent's tape prefix", async () => {
+    const { service, repo } = makeService();
+    await expect(
+      service.submit("u-talent", "tr1", {
+        ...SUBMIT_INPUT,
+        tapeKey: "talent/t1/tape/../../t-other/tape/x.mp4",
+      }),
+    ).rejects.toBeInstanceOf(MediaUploadMismatchError);
+    expect(repo.update).not.toHaveBeenCalled();
   });
 
   it("404s on another talent's tape request", async () => {

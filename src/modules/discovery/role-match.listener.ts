@@ -6,15 +6,23 @@ import { Events } from "@shared";
 
 import { DiscoveryRepository } from "./discovery.repository";
 
-import type { TalentCategory } from "@prisma/client";
+import type { Gender, TalentCategory } from "@prisma/client";
 
 // =============================================================================
 // RoleMatchListener — "new roles for you" job alerts.
 // -----------------------------------------------------------------------------
 // On project approval, match the project's open roles against search-
-// visible talents by category and emit one RoleMatched event per talent
-// (the notification listener renders + pushes it). One alert per talent
-// per project — never one per role — to keep the bell useful.
+// visible talents by category AND gender and emit one RoleMatched event per
+// talent (the notification listener renders + pushes it). One alert per
+// talent per approval — never one per role — to keep the bell useful.
+//
+// QA 2026-11-02:
+//   - gender is advisory for applying, but an alert is the platform saying
+//     "this is for you", so it never goes to a mismatched gender;
+//   - a live edit sends a project back to review, so re-approval is routine
+//     and used to re-alert everyone. Each (talent, role) pair is now alerted
+//     at most once, ever (RoleMatchAlert); a re-approval only tells people
+//     about roles they have not heard about yet.
 //
 // The fan-out is capped: when a match set is huge we alert the most
 // recently active talents and log the truncation. Errors are swallowed —
@@ -23,6 +31,20 @@ import type { TalentCategory } from "@prisma/client";
 
 /** Most-recently-active talents alerted when a match set exceeds this. */
 export const ROLE_MATCH_FANOUT_CAP = 200;
+
+type OpenRole = Awaited<
+  ReturnType<DiscoveryRepository["listOpenRolesForProject"]>
+>[number];
+
+function roleFits(
+  role: OpenRole,
+  talent: { gender: Gender; categories: TalentCategory[] },
+): boolean {
+  const genderOk = role.gender === null || role.gender === talent.gender;
+  return (
+    genderOk && talent.categories.includes(role.category as TalentCategory)
+  );
+}
 
 @Injectable()
 export class RoleMatchListener {
@@ -45,20 +67,45 @@ export class RoleMatchListener {
       const matches = await this.repo.findMatchingTalentUsers(
         categories,
         ROLE_MATCH_FANOUT_CAP,
+        payload.producerId,
       );
       if (matches.length === ROLE_MATCH_FANOUT_CAP) {
         this.logger.warn(
           `Role-match fan-out for project ${payload.projectId} hit the cap (${ROLE_MATCH_FANOUT_CAP}) — least-active matches were not alerted.`,
         );
       }
+      if (matches.length === 0) return;
 
+      const told = await this.repo.findRoleMatchAlerts(
+        roles.map((r) => r.id),
+        matches.map((m) => m.talentId),
+      );
+      const toldKeys = new Set(told.map((a) => `${a.roleId}:${a.talentId}`));
+
+      const pending: Array<{
+        match: (typeof matches)[number];
+        fresh: OpenRole[];
+      }> = [];
       for (const match of matches) {
-        // Deep-link to the first role that actually matches this talent's
-        // categories so the tap lands on something relevant.
-        const matchedRole =
-          roles.find((r) =>
-            match.categories.includes(r.category as TalentCategory),
-          ) ?? roles[0];
+        const fresh = roles.filter(
+          (r) =>
+            roleFits(r, match) && !toldKeys.has(`${r.id}:${match.talentId}`),
+        );
+        if (fresh.length > 0) pending.push({ match, fresh });
+      }
+      if (pending.length === 0) return;
+
+      // Recorded before emitting: a duplicate push is worse than a missed
+      // one, same rule as the saved-role deadline reminder.
+      await this.repo.recordRoleMatchAlerts(
+        pending.flatMap(({ match, fresh }) =>
+          fresh.map((r) => ({ roleId: r.id, talentId: match.talentId })),
+        ),
+      );
+
+      for (const { match, fresh } of pending) {
+        // Deep-link to the first role that fits this talent.
+        const matchedRole = fresh[0];
         const event: RoleMatchedPayload = {
           recipientUserId: match.userId,
           projectId: payload.projectId,

@@ -53,10 +53,35 @@ const PRIVATE_ATTRIBUTE_NULLS = {
   educationLevel: null,
 } as const;
 
+/**
+ * Who is looking (QA 2026-11-02):
+ *   - OWNER   — everything.
+ *   - CASTING — a producer past the block + search-lock gates, or an admin:
+ *               the comp card without the private attributes above. Social
+ *               links (off-platform contact) only with `revealContact`.
+ *   - PUBLIC  — anonymous share links and other talents: CASTING minus
+ *               weight and social links. A producer who drops their token to
+ *               get round a block or the search lock lands here.
+ * Fields are nulled, never removed, so every audience parses one schema.
+ */
+export type TalentViewAudience = "OWNER" | "CASTING" | "PUBLIC";
+
 export function toTalentPublicView(
   talent: TalentWithMedia,
-  opts: { verified?: boolean; viewerIsOwner?: boolean } = {},
+  opts: {
+    verified?: boolean;
+    /** @deprecated Use `audience: "OWNER"`. */
+    viewerIsOwner?: boolean;
+    audience?: TalentViewAudience;
+    revealContact?: boolean;
+  } = {},
 ): TalentPublicView {
+  const audience: TalentViewAudience = opts.viewerIsOwner
+    ? "OWNER"
+    : (opts.audience ?? "CASTING");
+  const isOwner = audience === "OWNER";
+  const showContact =
+    isOwner || (audience === "CASTING" && opts.revealContact === true);
   const hideAge = talent.hideAge || talent.isMinor;
   const age = hideAge ? null : ageFromDob(talent.dob);
   const ageBucket = age === null ? null : ageBucketOf(age);
@@ -166,7 +191,7 @@ export function toTalentPublicView(
     lastActiveBucket: lastActiveBucket(talent.lastActiveAt),
     openToTravel: talent.openToTravel,
     media,
-    socialLinks: socialLinks.success ? socialLinks.data : [],
+    socialLinks: showContact && socialLinks.success ? socialLinks.data : [],
     // Null until the first rating so clients hide stars, not show 0.0.
     ratingAvg: talent.ratingCount > 0 ? talent.ratingAvg : null,
     ratingCount: talent.ratingCount,
@@ -174,7 +199,7 @@ export function toTalentPublicView(
     externalCredits,
     missingItems,
     // Comp-card attributes (self-declared, public by product decision).
-    weightKg: talent.weightKg ?? null,
+    weightKg: audience === "PUBLIC" ? null : (talent.weightKg ?? null),
     skinTone: talent.skinTone ?? null,
     clothingSize: talent.clothingSize ?? null,
     shoeSizeEu: talent.shoeSizeEu ?? null,
@@ -190,7 +215,7 @@ export function toTalentPublicView(
     travelReadiness: talent.travelReadiness ?? null,
     lookChanges: talent.lookChanges,
     // Owner sees everything; everyone else gets the redacted shape.
-    ...(opts.viewerIsOwner
+    ...(isOwner
       ? {
           bloodType: talent.bloodType ?? null,
           allergies: talent.allergies ?? null,

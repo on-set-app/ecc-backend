@@ -40,6 +40,7 @@ function makeRepo() {
     // ON-SET Phase 7 — apply-deadline sweep + reopen.
     closeRolesPastDeadline: jest.fn(),
     softDelete: jest.fn(),
+    softDeleteDraft: jest.fn().mockResolvedValue(true),
     findLiveApplicants: jest.fn().mockResolvedValue([]),
     reopenAutoClosedRoles: jest.fn(),
     // ON-SET Phase 9 — close.
@@ -93,6 +94,7 @@ function makeProjectRow(overrides: Partial<Project> = {}): Project {
     rejectionReason: null,
     rolesFrozen: false,
     closedAt: null,
+    firstPublishedAt: null,
     createdAt: new Date("2026-05-01T00:00:00Z"),
     updatedAt: new Date("2026-05-01T00:00:00Z"),
     deletedAt: null,
@@ -137,7 +139,9 @@ function makePrismaStub() {
   };
   const project = {
     update: jest.fn(),
+    updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     findFirst: jest.fn(),
+    findUniqueOrThrow: jest.fn(),
   };
   const $transaction = jest.fn(async (cb: (tx: unknown) => unknown) =>
     cb({ project, producerProfile }),
@@ -162,6 +166,11 @@ function makeService(
       headers: {},
     })),
     publicUrlFor: jest.fn((key: string) => `https://cdn.example/${key}`),
+    headObject: jest.fn().mockResolvedValue({
+      exists: true,
+      contentLength: 1024,
+      contentType: "image/jpeg",
+    }),
   };
   const svc = new ProjectService(
     repo as unknown as ProjectRepository,
@@ -375,21 +384,69 @@ describe("ProjectService — cover image", () => {
     expect(r2.publicUrlFor).not.toHaveBeenCalled();
   });
 
-  it("can be swapped on a live project — a cover is not text (decision G)", async () => {
+  it("sends a live project back to review when its cover is swapped (QA 2026-11-02)", async () => {
     const { svc, repo } = makeService();
     repo.findById.mockResolvedValue(
       withRoles(makeProjectRow({ status: "PUBLISHED" })),
     );
     repo.update.mockResolvedValue(
-      withRoles(makeProjectRow({ status: "PUBLISHED" })),
+      withRoles(makeProjectRow({ status: "PENDING_REVIEW" })),
     );
     await svc.update("u1", "pr1", { coverKey: "project/pr1/cover/new.jpg" });
     expect(repo.update).toHaveBeenCalledWith(
       "pr1",
-      expect.objectContaining({ coverUrl: expect.stringContaining("new.jpg") }),
+      expect.objectContaining({
+        coverUrl: expect.stringContaining("new.jpg"),
+        status: "PENDING_REVIEW",
+      }),
       GUARDED_WRITE,
     );
-    expect(repo.update.mock.calls[0][1].status).toBeUndefined();
+  });
+
+  it("sends a live project back to review when its cover is removed", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(
+      withRoles(
+        makeProjectRow({
+          status: "PUBLISHED",
+          coverUrl: "https://cdn.example/project/pr1/cover/old.jpg",
+        }),
+      ),
+    );
+    repo.update.mockResolvedValue(
+      withRoles(makeProjectRow({ status: "PENDING_REVIEW" })),
+    );
+    await svc.update("u1", "pr1", { coverKey: null });
+    expect(repo.update.mock.calls[0][1]).toMatchObject({
+      coverUrl: null,
+      status: "PENDING_REVIEW",
+    });
+  });
+
+  it("refuses a cover key that was never uploaded", async () => {
+    const { svc, repo, r2 } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
+    r2.headObject.mockResolvedValue({
+      exists: false,
+      contentLength: null,
+      contentType: null,
+    });
+    await expect(
+      svc.update("u1", "pr1", { coverKey: "project/pr1/cover/ghost.jpg" }),
+    ).rejects.toMatchObject({ code: "MEDIA_UPLOAD_MISSING" });
+    expect(repo.update).not.toHaveBeenCalled();
+  });
+
+  it("presigns a cover for a live project too (the PATCH sends it to review)", async () => {
+    const { svc, repo, r2 } = makeService();
+    repo.findById.mockResolvedValue(
+      withRoles(makeProjectRow({ status: "PUBLISHED" })),
+    );
+    await svc.createCoverUploadUrl("u1", "pr1", {
+      contentType: "image/png",
+      sizeBytes: 1024,
+    });
+    expect(r2.createPresignedPut).toHaveBeenCalled();
   });
 });
 
@@ -556,6 +613,46 @@ describe("ProjectService.update", () => {
       }),
       GUARDED_WRITE,
     );
+  });
+
+  it.each([
+    ["city", { city: "Maadi" }],
+    ["governorate + city", { governorate: "Giza" as const, city: "Giza" }],
+    ["type", { type: "TV" as const }],
+  ])(
+    "sends a live project back to review when its %s changes (QA 2026-11-02)",
+    async (_label, patch) => {
+      const { svc, repo } = makeService();
+      repo.findById.mockResolvedValue(
+        withRoles(makeProjectRow({ status: "PUBLISHED" })),
+      );
+      repo.update.mockResolvedValue(
+        withRoles(makeProjectRow({ status: "PENDING_REVIEW" })),
+      );
+      await svc.update("u1", "pr1", patch);
+      expect(repo.update.mock.calls[0][1].status).toBe("PENDING_REVIEW");
+    },
+  );
+
+  it("refuses a city that does not belong to the stored governorate", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
+    await expect(
+      svc.update("u1", "pr1", { city: "Sheikh Zayed" }),
+    ).rejects.toMatchObject({ code: "PROJECT_CITY_INVALID", status: 400 });
+  });
+
+  it("refuses to move a live project's deadline into the past", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(
+      withRoles(makeProjectRow({ status: "PUBLISHED" })),
+    );
+    await expect(
+      svc.update("u1", "pr1", {
+        applyDeadline: new Date(Date.now() - 60_000).toISOString(),
+      }),
+    ).rejects.toMatchObject({ code: "PROJECT_DEADLINE_PASSED" });
+    expect(repo.update).not.toHaveBeenCalled();
   });
 
   it("applies a deadline or address change to a live project without re-review", async () => {
@@ -726,7 +823,7 @@ describe("ProjectService.deleteDraft (Q2.7, QA P-24)", () => {
       withRoles(makeProjectRow({ status: "DRAFT" })),
     );
     await svc.deleteDraft("u1", "pr1");
-    expect(repo.softDelete).toHaveBeenCalledWith("pr1");
+    expect(repo.softDeleteDraft).toHaveBeenCalledWith("pr1");
   });
 
   it("also lets a REJECTED project go", async () => {
@@ -735,7 +832,37 @@ describe("ProjectService.deleteDraft (Q2.7, QA P-24)", () => {
       withRoles(makeProjectRow({ status: "REJECTED" })),
     );
     await svc.deleteDraft("u1", "pr1");
-    expect(repo.softDelete).toHaveBeenCalledWith("pr1");
+    expect(repo.softDeleteDraft).toHaveBeenCalledWith("pr1");
+  });
+
+  it("refuses a DRAFT that was published before (QA 2026-11-02 P0)", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(
+      withRoles(
+        makeProjectRow({
+          status: "DRAFT",
+          firstPublishedAt: new Date("2026-10-01T00:00:00Z"),
+        }),
+      ),
+    );
+    await expect(svc.deleteDraft("u1", "pr1")).rejects.toMatchObject({
+      code: "PROJECT_NOT_DELETABLE",
+      status: 409,
+      params: { reason: "EVER_PUBLISHED" },
+    });
+    expect(repo.softDeleteDraft).not.toHaveBeenCalled();
+  });
+
+  it("refuses a draft whose guarded write finds applications", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(
+      withRoles(makeProjectRow({ status: "DRAFT" })),
+    );
+    repo.softDeleteDraft.mockResolvedValue(false);
+    await expect(svc.deleteDraft("u1", "pr1")).rejects.toMatchObject({
+      code: "PROJECT_NOT_DELETABLE",
+      params: { reason: "HAS_APPLICATIONS" },
+    });
   });
 
   it("refuses anything that reached moderation or went live", async () => {
@@ -946,6 +1073,7 @@ describe("ProjectService.addRole", () => {
         payStatus: "PAID",
         payAmountEgp: 50000,
       }),
+      {},
     );
   });
 
@@ -961,7 +1089,7 @@ describe("ProjectService.addRole", () => {
     expect(roleRepo.create).not.toHaveBeenCalled();
   });
 
-  it("adds a role to a live project — it goes live at once (decision G)", async () => {
+  it("adds a role to a live project and sends the project back to review (QA 2026-11-02)", async () => {
     const { svc, repo, roleRepo } = makeService();
     repo.findById.mockResolvedValue(
       withRoles(makeProjectRow({ status: "PUBLISHED", rolesFrozen: true })),
@@ -969,7 +1097,17 @@ describe("ProjectService.addRole", () => {
     roleRepo.create.mockResolvedValue(makeRoleRow());
     const view = await svc.addRole("u1", "pr1", validAddRoleInput);
     expect(view.id).toBe("r1");
-    expect(roleRepo.create).toHaveBeenCalled();
+    expect(roleRepo.create).toHaveBeenCalledWith(expect.anything(), {
+      sendProjectToReview: "pr1",
+    });
+  });
+
+  it("adds a role to a draft without touching review", async () => {
+    const { svc, repo, roleRepo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
+    roleRepo.create.mockResolvedValue(makeRoleRow());
+    await svc.addRole("u1", "pr1", validAddRoleInput);
+    expect(roleRepo.create).toHaveBeenCalledWith(expect.anything(), {});
   });
 
   it("rejects ADD when DRAFT but rolesFrozen flag is set (defensive)", async () => {
@@ -1132,20 +1270,47 @@ describe("ProjectService.updateRole", () => {
     expect(repo.update).not.toHaveBeenCalled();
   });
 
-  it("patches a live role's pay without re-review", async () => {
-    const { svc, roleRepo, repo } = makeService();
+  it.each([
+    ["pay", { payAmountEgp: 2000 }],
+    ["gender", { gender: "FEMALE" as const }],
+    ["age", { ageMin: 30 }],
+  ])(
+    "sends the project back to review when a live role's %s changes (QA 2026-11-02)",
+    async (_label, patch) => {
+      const { svc, roleRepo } = makeService();
+      roleRepo.findByIdWithProject.mockResolvedValue({
+        ...makeRoleRow({
+          requiredSkills: [],
+          preferredSkills: [],
+          payStatus: "PAID",
+          payAmountEgp: 1000,
+        }),
+        project: makeProjectRow({ status: "PUBLISHED" }),
+      });
+      roleRepo.update.mockResolvedValue(makeRoleRow());
+      await svc.updateRole("u1", "r1", patch);
+      expect(roleRepo.update).toHaveBeenCalledWith("r1", expect.anything(), {
+        sendProjectToReview: "pr1",
+      });
+    },
+  );
+
+  it("refuses an under-18 bound on an ADULT role patched across two calls", async () => {
+    const { svc, roleRepo } = makeService();
     roleRepo.findByIdWithProject.mockResolvedValue({
       ...makeRoleRow({
         requiredSkills: [],
         preferredSkills: [],
-        payStatus: "PAID",
-        payAmountEgp: 1000,
+        ageGroup: "ADULT",
+        ageMin: 20,
+        ageMax: 30,
       }),
-      project: makeProjectRow({ status: "PUBLISHED" }),
+      project: makeProjectRow(),
     });
-    roleRepo.update.mockResolvedValue(makeRoleRow({ payAmountEgp: 2000 }));
-    await svc.updateRole("u1", "r1", { payAmountEgp: 2000 });
-    expect(repo.update).not.toHaveBeenCalled();
+    await expect(
+      svc.updateRole("u1", "r1", { ageMin: 15 }),
+    ).rejects.toMatchObject({ code: "ROLE_AGE_BELOW_ADULT", status: 400 });
+    expect(roleRepo.update).not.toHaveBeenCalled();
   });
 
   it("rejects PATCH on a role whose parent project is PENDING_REVIEW", async () => {
@@ -1295,6 +1460,23 @@ describe("ProjectService.deleteRole", () => {
     await svc.deleteRole("u1", "r1");
 
     expect(roleRepo.delete).toHaveBeenCalledWith("r1");
+  });
+
+  it("refuses a role on a DRAFT that was once published (QA 2026-11-02 P0)", async () => {
+    const { svc, roleRepo } = makeService();
+    roleRepo.findByIdWithProject.mockResolvedValue({
+      ...makeRoleRow(),
+      project: makeProjectRow({
+        status: "DRAFT",
+        firstPublishedAt: new Date("2026-10-01T00:00:00Z"),
+      }),
+    });
+    await expect(svc.deleteRole("u1", "r1")).rejects.toMatchObject({
+      code: "ROLE_NOT_DELETABLE",
+      status: 409,
+      params: { reason: "EVER_PUBLISHED" },
+    });
+    expect(roleRepo.delete).not.toHaveBeenCalled();
   });
 
   it("rejects DELETE on PENDING_REVIEW (admin must act, role data is in flight)", async () => {
@@ -1483,24 +1665,22 @@ describe("ProjectService.approve", () => {
     prisma.producerProfile.findUnique.mockResolvedValue({
       firstProjectApprovedAt: null,
     });
-    prisma.project.update.mockImplementation(
-      async ({ data }: { data: object }) =>
-        withRoles(makeProjectRow({ status: "PUBLISHED", ...data }), [
-          makeRoleRow(),
-        ]),
+    prisma.project.findUniqueOrThrow.mockResolvedValue(
+      withRoles(makeProjectRow({ status: "PUBLISHED" }), [makeRoleRow()]),
     );
     prisma.producerProfile.update.mockResolvedValue({});
 
     const result = await svc.approve("pr1", "admin-1");
 
     expect(prisma.$transaction).toHaveBeenCalled();
-    expect(prisma.project.update).toHaveBeenCalledWith(
+    expect(prisma.project.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "pr1", deletedAt: null },
+        where: { id: "pr1", deletedAt: null, status: "PENDING_REVIEW" },
         data: expect.objectContaining({
           status: "PUBLISHED",
           moderatedBy: "admin-1",
           rejectionReason: null,
+          firstPublishedAt: expect.any(Date),
         }),
       }),
     );
@@ -1529,11 +1709,8 @@ describe("ProjectService.approve", () => {
     prisma.producerProfile.findUnique.mockResolvedValue({
       firstProjectApprovedAt: firstApproved,
     });
-    prisma.project.update.mockImplementation(
-      async ({ data }: { data: object }) =>
-        withRoles(makeProjectRow({ status: "PUBLISHED", ...data }), [
-          makeRoleRow(),
-        ]),
+    prisma.project.findUniqueOrThrow.mockResolvedValue(
+      withRoles(makeProjectRow({ status: "PUBLISHED" }), [makeRoleRow()]),
     );
     prisma.producerProfile.update.mockResolvedValue({});
 
@@ -1548,6 +1725,56 @@ describe("ProjectService.approve", () => {
       expect.objectContaining({ canSearchTalent: true }),
     );
     expect(call.data).not.toHaveProperty("firstProjectApprovedAt");
+  });
+
+  it("keeps the first firstPublishedAt on a re-approval", async () => {
+    const { svc, repo, prisma } = makeService();
+    repo.findById.mockResolvedValue(
+      withRoles(
+        makeProjectRow({
+          status: "PENDING_REVIEW",
+          firstPublishedAt: new Date("2026-10-01T00:00:00Z"),
+        }),
+        [makeRoleRow()],
+      ),
+    );
+    prisma.producerProfile.findUnique.mockResolvedValue({
+      firstProjectApprovedAt: new Date("2026-10-01T00:00:00Z"),
+    });
+    prisma.project.findUniqueOrThrow.mockResolvedValue(
+      withRoles(makeProjectRow({ status: "PUBLISHED" }), [makeRoleRow()]),
+    );
+    await svc.approve("pr1", "admin-1");
+    const call = prisma.project.updateMany.mock.calls[0][0] as {
+      data: object;
+    };
+    expect(call.data).not.toHaveProperty("firstPublishedAt");
+  });
+
+  it("lets only one of two racing approvals through (409 for the loser, no side effects)", async () => {
+    const { svc, repo, prisma } = makeService();
+    repo.findById.mockResolvedValue(
+      withRoles(makeProjectRow({ status: "PENDING_REVIEW" }), [makeRoleRow()]),
+    );
+    prisma.producerProfile.findUnique.mockResolvedValue({
+      firstProjectApprovedAt: null,
+    });
+    prisma.project.findUniqueOrThrow.mockResolvedValue(
+      withRoles(makeProjectRow({ status: "PUBLISHED" }), [makeRoleRow()]),
+    );
+    prisma.project.updateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockResolvedValueOnce({ count: 0 });
+    const results = await Promise.allSettled([
+      svc.approve("pr1", "admin-1"),
+      svc.approve("pr1", "admin-2"),
+    ]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    const rejected = results.find((r) => r.status === "rejected") as
+      | PromiseRejectedResult
+      | undefined;
+    expect(rejected?.reason).toBeInstanceOf(ProjectInvalidTransitionError);
+    expect(prisma.producerProfile.update).toHaveBeenCalledTimes(1);
   });
 
   it("throws ProjectInvalidTransitionError when status is not PENDING_REVIEW", async () => {

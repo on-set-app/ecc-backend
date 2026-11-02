@@ -68,7 +68,17 @@ export const CreateVerificationInput = z
   .object({
     kind: z.enum(VerificationKindValues),
     /** LINK kinds only. */
-    documentUrl: z.string().trim().url().max(2048).optional(),
+    // QA 2026-11-02: `javascript:` parsed as a URL and reached the admin
+    // panel as a clickable link. Web links only.
+    documentUrl: z
+      .string()
+      .trim()
+      .url()
+      .max(2048)
+      .refine((url) => /^https?:\/\//i.test(url), {
+        message: "documentUrl must be an http(s) link",
+      })
+      .optional(),
     /** DOCUMENT kinds only — a private object key from /verifications/upload-url. */
     documentKey: z.string().trim().min(1).max(512).optional(),
     /** NATIONAL_ID only — the reverse side. */

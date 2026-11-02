@@ -11,9 +11,11 @@ import type {
   TalentCategory,
 } from "@prisma/client";
 
-import { shootEndCutoff } from "@shared";
-
 import { PrismaService } from "../../infra/prisma/prisma.service";
+import {
+  openRoleProjectWhere,
+  openRoleWhere,
+} from "../project/open-role.predicate";
 
 /**
  * Facets a talent can narrow the feed by. Note that `payStatus` appears
@@ -70,11 +72,9 @@ export class DiscoveryRepository {
    */
   findOpenById(id: string): Promise<DiscoverableRoleRow | null> {
     return this.prisma.role.findFirst({
-      where: {
-        id,
-        closedAt: null,
-        project: { deletedAt: null, status: "PUBLISHED" },
-      },
+      // QA 2026-11-02: same "open" as the feed — a suspended producer's or a
+      // lapsed-deadline role must not open from a stale link either.
+      where: { id, ...openRoleWhere(new Date()) },
       include: { project: { include: { producer: true } } },
     });
   }
@@ -120,14 +120,10 @@ export class DiscoveryRepository {
     return {
       closedAt: null,
       project: {
-        deletedAt: null,
-        status: "PUBLISHED",
-        // Q1.5 (QA T-18): the hourly sweep closes ended roles; this keeps
-        // them out of the feed in the meantime.
-        OR: [
-          { shootEnd: null },
-          { shootEnd: { gte: shootEndCutoff(new Date()) } },
-        ],
+        // Q1.5 (QA T-18) + QA 2026-11-02: ended shoots, lapsed deadlines and
+        // suspended/deleted producers are out of the feed at once, not at
+        // the next hourly sweep. See open-role.predicate.ts.
+        ...openRoleProjectWhere(new Date()),
         ...(filter.governorate ? { governorate: filter.governorate } : {}),
         ...(filter.projectType ? { type: filter.projectType } : {}),
       },
@@ -340,22 +336,25 @@ export class DiscoveryRepository {
 
   /**
    * Open roles of one project with the fields the role-match fan-out
-   * needs (category for matching, title + producer name for rendering).
+   * needs (category + gender for matching, title + producer name for
+   * rendering).
    */
   listOpenRolesForProject(projectId: string): Promise<
     Array<{
       id: string;
       title: string;
       category: string;
+      gender: Gender | null;
       project: { id: string; title: string; producer: { companyName: string } };
     }>
   > {
     return this.prisma.role.findMany({
-      where: { projectId, closedAt: null, project: { status: "PUBLISHED" } },
+      where: { projectId, ...openRoleWhere(new Date()) },
       select: {
         id: true,
         title: true,
         category: true,
+        gender: true,
         project: {
           select: {
             id: true,
@@ -364,31 +363,73 @@ export class DiscoveryRepository {
           },
         },
       },
+      orderBy: { createdAt: "asc" },
     });
   }
 
   /**
    * Talents eligible for a role-match alert: search-visible profiles whose
-   * categories overlap the published roles'. Most-recently-active first so
-   * the fan-out cap keeps the engaged users when a match set is huge.
+   * categories overlap the published roles', who have not blocked this
+   * producer. Most-recently-active first so the fan-out cap keeps the
+   * engaged users when a match set is huge. Gender is matched per role by
+   * the listener.
    */
   findMatchingTalentUsers(
     categories: TalentCategory[],
     cap: number,
-  ): Promise<Array<{ userId: string; categories: TalentCategory[] }>> {
-    return this.prisma.talentProfile.findMany({
-      where: {
-        deletedAt: null,
-        visibility: "PUBLIC",
-        categories: { hasSome: categories },
-        OR: [
-          { isMinor: false },
-          { AND: [{ isMinor: true }, { guardianConsentStatus: "APPROVED" }] },
-        ],
-      },
-      select: { userId: true, categories: true },
-      orderBy: { lastActiveAt: "desc" },
-      take: cap,
+    producerId: string,
+  ): Promise<
+    Array<{
+      userId: string;
+      talentId: string;
+      gender: Gender;
+      categories: TalentCategory[];
+    }>
+  > {
+    return this.prisma.talentProfile
+      .findMany({
+        where: {
+          deletedAt: null,
+          visibility: "PUBLIC",
+          categories: { hasSome: categories },
+          NOT: { blockedProducers: { has: producerId } },
+          user: { deletedAt: null },
+          OR: [
+            { isMinor: false },
+            { AND: [{ isMinor: true }, { guardianConsentStatus: "APPROVED" }] },
+          ],
+        },
+        select: { id: true, userId: true, gender: true, categories: true },
+        orderBy: { lastActiveAt: "desc" },
+        take: cap,
+      })
+      .then((rows) =>
+        rows.map(({ id, ...rest }) => ({ ...rest, talentId: id })),
+      );
+  }
+
+  /** (role, talent) pairs among these that were already alerted. */
+  findRoleMatchAlerts(
+    roleIds: readonly string[],
+    talentIds: readonly string[],
+  ): Promise<Array<{ roleId: string; talentId: string }>> {
+    if (roleIds.length === 0 || talentIds.length === 0) {
+      return Promise.resolve([]);
+    }
+    return this.prisma.roleMatchAlert.findMany({
+      where: { roleId: { in: [...roleIds] }, talentId: { in: [...talentIds] } },
+      select: { roleId: true, talentId: true },
+    });
+  }
+
+  /** Idempotent — the (roleId, talentId) unique key absorbs a replay. */
+  async recordRoleMatchAlerts(
+    pairs: ReadonlyArray<{ roleId: string; talentId: string }>,
+  ): Promise<void> {
+    if (pairs.length === 0) return;
+    await this.prisma.roleMatchAlert.createMany({
+      data: [...pairs],
+      skipDuplicates: true,
     });
   }
 }

@@ -27,7 +27,7 @@ import { FEAR_CHIPS, LOOK_CHANGE_CHIPS } from "../taxonomy/attributes";
 import { SKILL_LEVELS, skillMeta } from "../taxonomy/skills";
 import { TalentCategoryField } from "./category";
 import { MediaAssetView } from "./media";
-import { SafeNameField } from "./name";
+import { SafeDisplayNameField, SafeNameField } from "./name";
 
 // =============================================================================
 // Structured skills (ON-SET Phase 3) — canonical Arabic values from
@@ -247,8 +247,23 @@ export function isAdultDob(iso: string, now: Date = new Date()): boolean {
   return dob <= cutoff && dob >= oldest;
 }
 
+// QA 2026-11-02: skills and languages were unbounded — element length and
+// list size both. Skills match the role-side bound (60); languages are
+// short labels.
+export const TALENT_SKILL_MAX_LENGTH = 60;
+export const TALENT_SKILLS_MAX = 30;
+export const TALENT_LANGUAGE_MAX_LENGTH = 40;
+export const TALENT_LANGUAGES_MAX = 20;
+const SkillList = z
+  .array(z.string().trim().min(1).max(TALENT_SKILL_MAX_LENGTH))
+  .max(TALENT_SKILLS_MAX);
+const LanguageList = z
+  .array(z.string().trim().min(1).max(TALENT_LANGUAGE_MAX_LENGTH))
+  .max(TALENT_LANGUAGES_MAX);
+
 export const CreateTalentProfileInput = z.object({
-  displayName: z.string().trim().min(2).max(80),
+  // QA 2026-11-02: bidi controls stripped, markup refused.
+  displayName: SafeDisplayNameField(2, 80),
   // Phase 3 funnel: stage name collected at signup, distinct from the
   // User.fullName legal name. Display precedence (stageName || fullName)
   // is applied client-side when composing displayName.
@@ -276,9 +291,9 @@ export const CreateTalentProfileInput = z.object({
     .transform((values) => normalizeTalentCategories(values)),
   heightCm: z.number().int().min(100).max(230).optional(),
   weightKg: z.number().int().min(30).max(200).optional(),
-  languages: z.array(z.string()).default([]),
+  languages: LanguageList.default([]),
   dialects: z.array(z.enum(DialectValues)).default([]),
-  skills: z.array(z.string()).max(30).default([]),
+  skills: SkillList.default([]),
   skillsDetailed: SkillsDetailedInput.optional(),
   openToTravel: z.boolean().default(false),
   // Nullable like the comp-card fields: a cleared bio must erase, not
@@ -305,9 +320,9 @@ export const UpdateTalentProfileInput =
     // Q1.9 (QA F-08): date of birth is set once. A PATCH that carries it used
     // to answer 200 and drop the field, so the client believed the edit saved.
     dob: z.undefined({ invalid_type_error: "dob is immutable" }),
-    languages: z.array(z.string()).optional(),
+    languages: LanguageList.optional(),
     dialects: z.array(z.enum(DialectValues)).optional(),
-    skills: z.array(z.string()).max(30).optional(),
+    skills: SkillList.optional(),
     openToTravel: z.boolean().optional(),
   });
 export type UpdateTalentProfileInput = z.infer<typeof UpdateTalentProfileInput>;

@@ -29,7 +29,10 @@ import {
   type RoleSkillsUpdatedPayload,
   type ProjectDatesChangedPayload,
   ShootModes,
+  ADULT_MIN_AGE,
   deriveShootWindow,
+  isAdultAgeRangeValid,
+  isProjectCityValid,
   normalizeShootDays,
 } from "@shared";
 
@@ -40,8 +43,10 @@ import {
   ValidationError,
 } from "../../common/errors/app-error";
 import {
+  MediaUploadMissingError,
   ProducerNotVerifiedError,
   ProducerProfileRequiredError,
+  ProjectCityInvalidError,
   ProjectCoverKeyInvalidError,
   ProjectDeadlinePassedError,
   ProjectHasLiveBookingsError,
@@ -49,7 +54,9 @@ import {
   ProjectInvalidTransitionError,
   ProjectNotEditableError,
   ProjectNothingToReopenError,
+  ProjectNotDeletableError,
   ProjectRequiresRoleError,
+  RoleAgeBelowAdultError,
   RoleNotDeletableError,
   RoleNotEditableError,
 } from "../../common/errors/domain-errors";
@@ -140,9 +147,14 @@ export class ProjectService {
     };
   }
 
-  /** DRAFT and REJECTED are the two states `update()` accepts. */
+  /**
+   * The states `update()` accepts. PUBLISHED included (QA 2026-11-02): the
+   * presign used to refuse a live project while PATCH coverKey accepted one,
+   * so the cover changed without review. Now both accept it and the PATCH
+   * sends the project back to review.
+   */
   private assertCoverEditable(status: ProjectStatus): void {
-    if (status !== "DRAFT" && status !== "REJECTED") {
+    if (status !== "DRAFT" && status !== "REJECTED" && status !== "PUBLISHED") {
       throw new ProjectNotEditableError(
         `Cover not editable while project is ${status.toLowerCase()}`,
       );
@@ -156,14 +168,31 @@ export class ProjectService {
    * talent's media — is a request to publish an object this producer does
    * not own.
    */
-  private coverUrlFromKey(projectId: string, key: string): string {
+  private async coverUrlFromKey(
+    projectId: string,
+    key: string,
+  ): Promise<string> {
     const prefix = `project/${projectId}/${PROJECT_COVER_KEY_SEGMENT}/`;
     // `startsWith` alone would accept a traversal-ish suffix, so the
     // remainder must also be a single flat segment.
     const rest = key.startsWith(prefix) ? key.slice(prefix.length) : null;
-    if (rest === null || rest.length === 0 || rest.includes("/")) {
+    if (
+      rest === null ||
+      rest.length === 0 ||
+      rest.includes("/") ||
+      rest.startsWith(".")
+    ) {
       throw new ProjectCoverKeyInvalidError(
         "Cover key does not belong to this project",
+      );
+    }
+    // QA 2026-11-02: an arbitrary key under the prefix stored a cover URL
+    // that 404s. The object must actually have been uploaded.
+    const head = await this.r2.headObject(key);
+    if (!head.exists) {
+      throw new MediaUploadMissingError(
+        "Upload not found",
+        "Upload the cover to the presigned URL before saving it.",
       );
     }
     return this.r2.publicUrlFor(key);
@@ -252,14 +281,18 @@ export class ProjectService {
     // across two patches (set start, then set end < existing start).
     this.assertShootModePatch(project, input);
     this.assertMergedShootDates(project, input);
+    this.assertMergedCity(project, input);
+    if (isLive) this.assertLiveDeadline(input);
     const patch = this.toPatchData(input);
     // Key → URL happens here, not in toPatchData, because it needs the
     // project id to check the prefix against.
+    let nextCoverUrl: string | null | undefined;
     if (input.coverKey !== undefined) {
-      patch.coverUrl =
+      nextCoverUrl =
         input.coverKey === null
           ? null
-          : this.coverUrlFromKey(project.id, input.coverKey);
+          : await this.coverUrlFromKey(project.id, input.coverKey);
+      patch.coverUrl = nextCoverUrl;
     }
     if (isResubmittingFromRejection) {
       // Auto-bump: clear moderation metadata + return to DRAFT in the same
@@ -273,7 +306,10 @@ export class ProjectService {
     }
     let datesMoved = false;
     if (isLive) {
-      if (this.textChanged(project, input)) {
+      if (
+        this.textChanged(project, input) ||
+        this.liveContentChanged(project, input, nextCoverUrl)
+      ) {
         patch.status = "PENDING_REVIEW";
         patch.moderatedAt = null;
         patch.moderatedBy = null;
@@ -301,6 +337,57 @@ export class ProjectService {
       (input.description !== undefined &&
         redactContactDetails(input.description) !== current.description)
     );
+  }
+
+  /**
+   * QA 2026-11-02: the rest of what a live casting call publishes — its
+   * cover (swapped or removed), where it shoots and what kind of production
+   * it is. Any change goes back through moderation like a text change.
+   */
+  private liveContentChanged(
+    current: ProjectWithRoles,
+    input: UpdateProjectInput,
+    nextCoverUrl: string | null | undefined,
+  ): boolean {
+    const differs = <T>(next: T | undefined, prev: T): boolean =>
+      next !== undefined && next !== prev;
+    return (
+      differs(nextCoverUrl, current.coverUrl) ||
+      differs(input.city, current.city) ||
+      differs(input.governorate, current.governorate) ||
+      differs(input.type, current.type)
+    );
+  }
+
+  /**
+   * A live call's deadline is a promise to talent already reading it: it
+   * cannot move into the past (the DTO allows a day of slack for drafts).
+   */
+  private assertLiveDeadline(input: UpdateProjectInput): void {
+    if (
+      input.applyDeadline !== undefined &&
+      input.applyDeadline !== null &&
+      new Date(input.applyDeadline).getTime() <= Date.now()
+    ) {
+      throw new ProjectDeadlinePassedError(
+        "Application deadline must be in the future",
+      );
+    }
+  }
+
+  /** City and governorate can move in separate patches; check the pair. */
+  private assertMergedCity(
+    project: ProjectWithRoles,
+    input: UpdateProjectInput,
+  ): void {
+    if (input.city === undefined && input.governorate === undefined) return;
+    const city = input.city ?? project.city;
+    const governorate = input.governorate ?? project.governorate;
+    if (!isProjectCityValid(city, governorate)) {
+      throw new ProjectCityInvalidError(
+        "city must be a city of the project's governorate",
+      );
+    }
   }
 
   private shootDatesMoved(
@@ -376,7 +463,23 @@ export class ProjectService {
         `Only drafts can be deleted (project is ${project.status.toLowerCase()})`,
       );
     }
-    await this.repo.softDelete(project.id);
+    // QA 2026-11-02 (P0): a draft that was once live, or that holds any
+    // application, carries other people's history. Close it instead.
+    if (project.firstPublishedAt !== null) {
+      throw this.notDeletable("EVER_PUBLISHED");
+    }
+    const deleted = await this.repo.softDeleteDraft(project.id);
+    if (!deleted) throw this.notDeletable("HAS_APPLICATIONS");
+  }
+
+  private notDeletable(
+    reason: "EVER_PUBLISHED" | "HAS_APPLICATIONS",
+  ): ProjectNotDeletableError {
+    return new ProjectNotDeletableError(
+      "Project cannot be deleted",
+      "This project was published or has applications — close it instead",
+      { reason },
+    );
   }
 
   /** Producer dashboard list — own projects, newest first. */
@@ -771,14 +874,30 @@ export class ProjectService {
     const project = await this.expectPendingReview(projectId);
     const moderatedAt = new Date();
     const result = await this.prisma.$transaction(async (tx) => {
-      const next = await tx.project.update({
-        where: { id: project.id, deletedAt: null },
+      // Guarded on PENDING_REVIEW so two approvals racing each other (or an
+      // approve racing a reject) commit once; the loser gets a 409 and its
+      // side effects never run.
+      const flipped = await tx.project.updateMany({
+        where: { id: project.id, deletedAt: null, status: "PENDING_REVIEW" },
         data: {
           status: "PUBLISHED",
           moderatedAt,
           moderatedBy: adminUserId,
           rejectionReason: null,
+          // QA 2026-11-02 (P0): set once, never cleared — "was ever public"
+          // is what makes a project undeletable.
+          ...(project.firstPublishedAt === null
+            ? { firstPublishedAt: moderatedAt }
+            : {}),
         },
+      });
+      if (flipped.count === 0) {
+        throw new ProjectInvalidTransitionError(
+          "Project is no longer pending review",
+        );
+      }
+      const next = await tx.project.findUniqueOrThrow({
+        where: { id: project.id },
         include: { roles: { orderBy: { createdAt: "asc" } } },
       });
       // Read the producer's existing firstProjectApprovedAt so we only set
@@ -1007,7 +1126,7 @@ export class ProjectService {
     input: AddRoleInput,
   ): Promise<RoleView> {
     const project = await this.expectOwnership(userId, projectId);
-    // Decision G: a live call can grow a role; it goes live at once.
+    // Decision G: a live call can grow a role (and goes back to review).
     const editable =
       project.status === "PUBLISHED" ||
       (project.status === "DRAFT" && !project.rolesFrozen);
@@ -1016,28 +1135,34 @@ export class ProjectService {
         `Cannot add role while project is ${project.status.toLowerCase()}`,
       );
     }
-    const created = await this.roles.create({
-      project: { connect: { id: project.id } },
-      title: redactContactDetails(input.title),
-      headcount: input.headcount,
-      gender: input.gender ?? null,
-      ageMin: input.ageMin ?? null,
-      ageMax: input.ageMax ?? null,
-      category: input.category,
-      // ON-SET Phase 2: categories[] is the canonical targeting field; the
-      // scalar stays in lockstep (= categories[0]) for shipped clients.
-      // Multi-category role composition arrives in Phase 9.
-      categories: [input.category],
-      requiredSkills: input.requiredSkills,
-      preferredSkills: input.preferredSkills,
-      // Only ADULT is writable; the schema rejects KID until kid accounts
-      // ship. Undefined stays NULL — "the producer did not say".
-      ageGroup: input.ageGroup ?? null,
-      dialects: input.dialects,
-      payStatus: input.payStatus,
-      payAmountEgp: input.payAmountEgp ?? null,
-      description: redactContactDetails(input.description),
-    });
+    // QA 2026-11-02: a new role on a live call is new public content, so the
+    // project goes back to review with it (one transaction, guarded).
+    const isLive = project.status === "PUBLISHED";
+    const created = await this.roles.create(
+      {
+        project: { connect: { id: project.id } },
+        title: redactContactDetails(input.title),
+        headcount: input.headcount,
+        gender: input.gender ?? null,
+        ageMin: input.ageMin ?? null,
+        ageMax: input.ageMax ?? null,
+        category: input.category,
+        // ON-SET Phase 2: categories[] is the canonical targeting field; the
+        // scalar stays in lockstep (= categories[0]) for shipped clients.
+        // Multi-category role composition arrives in Phase 9.
+        categories: [input.category],
+        requiredSkills: input.requiredSkills,
+        preferredSkills: input.preferredSkills,
+        // Only ADULT is writable; the schema rejects KID until kid accounts
+        // ship. Undefined stays NULL — "the producer did not say".
+        ageGroup: input.ageGroup ?? null,
+        dialects: input.dialects,
+        payStatus: input.payStatus,
+        payAmountEgp: input.payAmountEgp ?? null,
+        description: redactContactDetails(input.description),
+      },
+      isLive ? { sendProjectToReview: project.id } : {},
+    );
     return toRoleView(created);
   }
 
@@ -1068,7 +1193,8 @@ export class ProjectService {
     this.assertMergedRoleInvariants(role, input);
     const patch = this.toRolePatchData(input);
     const updated =
-      isLive && this.textChanged(role, input)
+      isLive &&
+      (this.textChanged(role, input) || this.roleTermsChanged(role, input))
         ? await this.roles.update(role.id, patch, {
             sendProjectToReview: role.project.id,
           })
@@ -1090,6 +1216,26 @@ export class ProjectService {
   }
 
   /**
+   * QA 2026-11-02: who a live role is for and what it pays are as public as
+   * its text — pay, gender and age changes go back to review too.
+   */
+  private roleTermsChanged(
+    role: RoleWithProject,
+    input: UpdateRoleInput,
+  ): boolean {
+    const differs = <T>(next: T | undefined, prev: T): boolean =>
+      next !== undefined && next !== prev;
+    return (
+      differs(input.payStatus, role.payStatus) ||
+      differs(input.payAmountEgp, role.payAmountEgp) ||
+      differs(input.gender, role.gender) ||
+      differs(input.ageMin, role.ageMin) ||
+      differs(input.ageMax, role.ageMax) ||
+      differs(input.ageGroup, role.ageGroup)
+    );
+  }
+
+  /**
    * Hard-delete a role. Allowed only on DRAFT projects — once a project
    * has been submitted or published, role removal must use close-role
    * (Sprint 4) so applicants see a closedAt rather than a 404.
@@ -1099,6 +1245,16 @@ export class ProjectService {
     if (role.project.status !== "DRAFT" || role.project.rolesFrozen) {
       throw new RoleNotDeletableError(
         `Role cannot be deleted while project is ${role.project.status.toLowerCase()} — close it instead`,
+      );
+    }
+    // QA 2026-11-02 (P0): the role row is what applications, threads and
+    // bookings hang off — deleting it cascades through all of them. A role
+    // on a project that was ever live is history, whatever the status now.
+    if (role.project.firstPublishedAt !== null) {
+      throw new RoleNotDeletableError(
+        "Role cannot be deleted — the project was published; close it instead",
+        undefined,
+        { reason: "EVER_PUBLISHED" },
       );
     }
     await this.roles.delete(role.id);
@@ -1191,6 +1347,20 @@ export class ProjectService {
       mergedAgeMin > mergedAgeMax
     ) {
       throw new RoleNotEditableError("ageMax must be on or after ageMin");
+    }
+    // QA 2026-11-02: ADULT plus an under-18 bound can arrive in two patches.
+    const mergedAgeGroup =
+      input.ageGroup === undefined ? role.ageGroup : input.ageGroup;
+    if (
+      !isAdultAgeRangeValid({
+        ageGroup: mergedAgeGroup,
+        ageMin: mergedAgeMin,
+        ageMax: mergedAgeMax,
+      })
+    ) {
+      throw new RoleAgeBelowAdultError(
+        `An ADULT role must target ages ${ADULT_MIN_AGE} and over`,
+      );
     }
     const mergedPayStatus =
       input.payStatus === undefined ? role.payStatus : input.payStatus;
