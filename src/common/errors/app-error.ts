@@ -37,6 +37,25 @@ export class ValidationError extends AppError {
   readonly status = 400;
 }
 
+/**
+ * A 400 whose code is a specific domain rule rather than the generic
+ * VALIDATION_FAILED — raised by the validation pipe for refines built with
+ * `addCodedIssue`, and by services re-checking the same rule against merged
+ * state.
+ */
+export class CodedValidationError extends AppError {
+  readonly status = 400;
+
+  constructor(
+    readonly code: ErrorCode,
+    title: string,
+    detail?: string,
+    params: ErrorParams = {},
+  ) {
+    super(title, detail, params);
+  }
+}
+
 export class ConflictError extends AppError {
   readonly code = ErrorCodes.CONFLICT;
   readonly status = 409;

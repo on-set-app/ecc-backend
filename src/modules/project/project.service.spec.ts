@@ -166,6 +166,11 @@ function makeService(
       headers: {},
     })),
     publicUrlFor: jest.fn((key: string) => `https://cdn.example/${key}`),
+    headObject: jest.fn().mockResolvedValue({
+      exists: true,
+      contentLength: 1024,
+      contentType: "image/jpeg",
+    }),
   };
   const svc = new ProjectService(
     repo as unknown as ProjectRepository,
@@ -379,21 +384,69 @@ describe("ProjectService — cover image", () => {
     expect(r2.publicUrlFor).not.toHaveBeenCalled();
   });
 
-  it("can be swapped on a live project — a cover is not text (decision G)", async () => {
+  it("sends a live project back to review when its cover is swapped (QA 2026-11-02)", async () => {
     const { svc, repo } = makeService();
     repo.findById.mockResolvedValue(
       withRoles(makeProjectRow({ status: "PUBLISHED" })),
     );
     repo.update.mockResolvedValue(
-      withRoles(makeProjectRow({ status: "PUBLISHED" })),
+      withRoles(makeProjectRow({ status: "PENDING_REVIEW" })),
     );
     await svc.update("u1", "pr1", { coverKey: "project/pr1/cover/new.jpg" });
     expect(repo.update).toHaveBeenCalledWith(
       "pr1",
-      expect.objectContaining({ coverUrl: expect.stringContaining("new.jpg") }),
+      expect.objectContaining({
+        coverUrl: expect.stringContaining("new.jpg"),
+        status: "PENDING_REVIEW",
+      }),
       GUARDED_WRITE,
     );
-    expect(repo.update.mock.calls[0][1].status).toBeUndefined();
+  });
+
+  it("sends a live project back to review when its cover is removed", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(
+      withRoles(
+        makeProjectRow({
+          status: "PUBLISHED",
+          coverUrl: "https://cdn.example/project/pr1/cover/old.jpg",
+        }),
+      ),
+    );
+    repo.update.mockResolvedValue(
+      withRoles(makeProjectRow({ status: "PENDING_REVIEW" })),
+    );
+    await svc.update("u1", "pr1", { coverKey: null });
+    expect(repo.update.mock.calls[0][1]).toMatchObject({
+      coverUrl: null,
+      status: "PENDING_REVIEW",
+    });
+  });
+
+  it("refuses a cover key that was never uploaded", async () => {
+    const { svc, repo, r2 } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
+    r2.headObject.mockResolvedValue({
+      exists: false,
+      contentLength: null,
+      contentType: null,
+    });
+    await expect(
+      svc.update("u1", "pr1", { coverKey: "project/pr1/cover/ghost.jpg" }),
+    ).rejects.toMatchObject({ code: "MEDIA_UPLOAD_MISSING" });
+    expect(repo.update).not.toHaveBeenCalled();
+  });
+
+  it("presigns a cover for a live project too (the PATCH sends it to review)", async () => {
+    const { svc, repo, r2 } = makeService();
+    repo.findById.mockResolvedValue(
+      withRoles(makeProjectRow({ status: "PUBLISHED" })),
+    );
+    await svc.createCoverUploadUrl("u1", "pr1", {
+      contentType: "image/png",
+      sizeBytes: 1024,
+    });
+    expect(r2.createPresignedPut).toHaveBeenCalled();
   });
 });
 
@@ -560,6 +613,46 @@ describe("ProjectService.update", () => {
       }),
       GUARDED_WRITE,
     );
+  });
+
+  it.each([
+    ["city", { city: "Maadi" }],
+    ["governorate + city", { governorate: "Giza" as const, city: "Giza" }],
+    ["type", { type: "SERIES" as const }],
+  ])(
+    "sends a live project back to review when its %s changes (QA 2026-11-02)",
+    async (_label, patch) => {
+      const { svc, repo } = makeService();
+      repo.findById.mockResolvedValue(
+        withRoles(makeProjectRow({ status: "PUBLISHED" })),
+      );
+      repo.update.mockResolvedValue(
+        withRoles(makeProjectRow({ status: "PENDING_REVIEW" })),
+      );
+      await svc.update("u1", "pr1", patch);
+      expect(repo.update.mock.calls[0][1].status).toBe("PENDING_REVIEW");
+    },
+  );
+
+  it("refuses a city that does not belong to the stored governorate", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
+    await expect(
+      svc.update("u1", "pr1", { city: "Sheikh Zayed" }),
+    ).rejects.toMatchObject({ code: "PROJECT_CITY_INVALID", status: 400 });
+  });
+
+  it("refuses to move a live project's deadline into the past", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(
+      withRoles(makeProjectRow({ status: "PUBLISHED" })),
+    );
+    await expect(
+      svc.update("u1", "pr1", {
+        applyDeadline: new Date(Date.now() - 60_000).toISOString(),
+      }),
+    ).rejects.toMatchObject({ code: "PROJECT_DEADLINE_PASSED" });
+    expect(repo.update).not.toHaveBeenCalled();
   });
 
   it("applies a deadline or address change to a live project without re-review", async () => {
@@ -980,6 +1073,7 @@ describe("ProjectService.addRole", () => {
         payStatus: "PAID",
         payAmountEgp: 50000,
       }),
+      {},
     );
   });
 
@@ -995,7 +1089,7 @@ describe("ProjectService.addRole", () => {
     expect(roleRepo.create).not.toHaveBeenCalled();
   });
 
-  it("adds a role to a live project — it goes live at once (decision G)", async () => {
+  it("adds a role to a live project and sends the project back to review (QA 2026-11-02)", async () => {
     const { svc, repo, roleRepo } = makeService();
     repo.findById.mockResolvedValue(
       withRoles(makeProjectRow({ status: "PUBLISHED", rolesFrozen: true })),
@@ -1003,7 +1097,17 @@ describe("ProjectService.addRole", () => {
     roleRepo.create.mockResolvedValue(makeRoleRow());
     const view = await svc.addRole("u1", "pr1", validAddRoleInput);
     expect(view.id).toBe("r1");
-    expect(roleRepo.create).toHaveBeenCalled();
+    expect(roleRepo.create).toHaveBeenCalledWith(expect.anything(), {
+      sendProjectToReview: "pr1",
+    });
+  });
+
+  it("adds a role to a draft without touching review", async () => {
+    const { svc, repo, roleRepo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
+    roleRepo.create.mockResolvedValue(makeRoleRow());
+    await svc.addRole("u1", "pr1", validAddRoleInput);
+    expect(roleRepo.create).toHaveBeenCalledWith(expect.anything(), {});
   });
 
   it("rejects ADD when DRAFT but rolesFrozen flag is set (defensive)", async () => {
@@ -1166,20 +1270,47 @@ describe("ProjectService.updateRole", () => {
     expect(repo.update).not.toHaveBeenCalled();
   });
 
-  it("patches a live role's pay without re-review", async () => {
-    const { svc, roleRepo, repo } = makeService();
+  it.each([
+    ["pay", { payAmountEgp: 2000 }],
+    ["gender", { gender: "FEMALE" as const }],
+    ["age", { ageMin: 30 }],
+  ])(
+    "sends the project back to review when a live role's %s changes (QA 2026-11-02)",
+    async (_label, patch) => {
+      const { svc, roleRepo } = makeService();
+      roleRepo.findByIdWithProject.mockResolvedValue({
+        ...makeRoleRow({
+          requiredSkills: [],
+          preferredSkills: [],
+          payStatus: "PAID",
+          payAmountEgp: 1000,
+        }),
+        project: makeProjectRow({ status: "PUBLISHED" }),
+      });
+      roleRepo.update.mockResolvedValue(makeRoleRow());
+      await svc.updateRole("u1", "r1", patch);
+      expect(roleRepo.update).toHaveBeenCalledWith("r1", expect.anything(), {
+        sendProjectToReview: "pr1",
+      });
+    },
+  );
+
+  it("refuses an under-18 bound on an ADULT role patched across two calls", async () => {
+    const { svc, roleRepo } = makeService();
     roleRepo.findByIdWithProject.mockResolvedValue({
       ...makeRoleRow({
         requiredSkills: [],
         preferredSkills: [],
-        payStatus: "PAID",
-        payAmountEgp: 1000,
+        ageGroup: "ADULT",
+        ageMin: 20,
+        ageMax: 30,
       }),
-      project: makeProjectRow({ status: "PUBLISHED" }),
+      project: makeProjectRow(),
     });
-    roleRepo.update.mockResolvedValue(makeRoleRow({ payAmountEgp: 2000 }));
-    await svc.updateRole("u1", "r1", { payAmountEgp: 2000 });
-    expect(repo.update).not.toHaveBeenCalled();
+    await expect(
+      svc.updateRole("u1", "r1", { ageMin: 15 }),
+    ).rejects.toMatchObject({ code: "ROLE_AGE_BELOW_ADULT", status: 400 });
+    expect(roleRepo.update).not.toHaveBeenCalled();
   });
 
   it("rejects PATCH on a role whose parent project is PENDING_REVIEW", async () => {

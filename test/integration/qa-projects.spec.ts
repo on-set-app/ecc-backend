@@ -228,4 +228,65 @@ describe("integration — QA 2026-11-02 projects slice", () => {
       expect(row.firstPublishedAt).toBeInstanceOf(Date);
     });
   });
+
+  // ===========================================================================
+  // Live edits go back to review; coded validation errors
+  // ===========================================================================
+  describe("live edits", () => {
+    it("sends the project back to review when a live role's pay changes", async () => {
+      const { producer, projectId, roleId } = await livePublishedProject();
+      await http()
+        .patch(`/v1/roles/${roleId}`)
+        .set("Authorization", `Bearer ${producer.token}`)
+        .send({ payAmountEgp: 60000 })
+        .expect(200);
+      const row = await prisma.project.findUniqueOrThrow({
+        where: { id: projectId },
+      });
+      expect(row.status).toBe("PENDING_REVIEW");
+    });
+
+    it("sends the project back to review when a role is added to it", async () => {
+      const { producer, projectId } = await livePublishedProject();
+      await http()
+        .post(`/v1/projects/${projectId}/roles`)
+        .set("Authorization", `Bearer ${producer.token}`)
+        .send({ ...ROLE_BODY, title: "Second role" })
+        .expect(201);
+      const row = await prisma.project.findUniqueOrThrow({
+        where: { id: projectId },
+      });
+      expect(row.status).toBe("PENDING_REVIEW");
+    });
+
+    it("sends the project back to review when its city changes", async () => {
+      const { producer, projectId } = await livePublishedProject();
+      const res = await http()
+        .patch(`/v1/projects/${projectId}`)
+        .set("Authorization", `Bearer ${producer.token}`)
+        .send({ city: "Maadi" })
+        .expect(200);
+      expect(res.body.status).toBe("PENDING_REVIEW");
+    });
+
+    it("answers a free-text city and a past shoot date with their own codes", async () => {
+      const producer = await makeProducer();
+      const city = await http()
+        .post("/v1/projects")
+        .set("Authorization", `Bearer ${producer.token}`)
+        .send({ ...PROJECT_BODY, city: "call 01012345678" })
+        .expect(400);
+      expect(city.body.code).toBe("PROJECT_CITY_INVALID");
+      const past = await http()
+        .post("/v1/projects")
+        .set("Authorization", `Bearer ${producer.token}`)
+        .send({
+          ...PROJECT_BODY,
+          shootStart: "2020-01-01T00:00:00.000Z",
+          shootEnd: "2020-01-02T00:00:00.000Z",
+        })
+        .expect(400);
+      expect(past.body.code).toBe("PROJECT_DATE_IN_PAST");
+    });
+  });
 });

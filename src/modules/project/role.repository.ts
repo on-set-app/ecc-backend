@@ -3,6 +3,7 @@ import type { Prisma, Project, Role } from "@prisma/client";
 
 import { NotFoundError } from "../../common/errors/app-error";
 import {
+  ProjectNotEditableError,
   RoleNotDeletableError,
   RoleNotEditableError,
 } from "../../common/errors/domain-errors";
@@ -37,8 +38,43 @@ export class RoleRepository {
     });
   }
 
-  create(data: Prisma.RoleCreateInput): Promise<Role> {
-    return this.prisma.role.create({ data });
+  /**
+   * QA 2026-11-02: with `sendProjectToReview`, the new role and the
+   * PUBLISHED → PENDING_REVIEW flip commit together. The flip is guarded on
+   * PUBLISHED, so a close/reject landing first rolls the role back (409).
+   */
+  async create(
+    data: Prisma.RoleCreateInput,
+    options: RoleUpdateOptions = {},
+  ): Promise<Role> {
+    const { sendProjectToReview } = options;
+    if (!sendProjectToReview) return this.prisma.role.create({ data });
+    return this.prisma.$transaction(async (tx) => {
+      const role = await tx.role.create({ data });
+      await this.flipToReview(tx, sendProjectToReview, () => {
+        throw new ProjectNotEditableError(
+          "Project not editable — it changed state while saving",
+        );
+      });
+      return role;
+    });
+  }
+
+  private async flipToReview(
+    tx: Prisma.TransactionClient,
+    projectId: string,
+    onLostRace: () => never,
+  ): Promise<void> {
+    const flipped = await tx.project.updateMany({
+      where: { id: projectId, status: "PUBLISHED", deletedAt: null },
+      data: {
+        status: "PENDING_REVIEW",
+        moderatedAt: null,
+        moderatedBy: null,
+        rejectionReason: null,
+      },
+    });
+    if (flipped.count === 0) onLostRace();
   }
 
   /**
@@ -77,24 +113,11 @@ export class RoleRepository {
     // resurrected into the moderation queue.
     return this.prisma.$transaction(async (tx) => {
       await this.guardedWrite(tx, id, data);
-      const flipped = await tx.project.updateMany({
-        where: {
-          id: sendProjectToReview,
-          status: "PUBLISHED",
-          deletedAt: null,
-        },
-        data: {
-          status: "PENDING_REVIEW",
-          moderatedAt: null,
-          moderatedBy: null,
-          rejectionReason: null,
-        },
-      });
-      if (flipped.count === 0) {
+      await this.flipToReview(tx, sendProjectToReview, () => {
         throw new RoleNotEditableError(
           "Role not editable — the project changed state while saving",
         );
-      }
+      });
       return tx.role.findUniqueOrThrow({ where: { id } });
     });
   }

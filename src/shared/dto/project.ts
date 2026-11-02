@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-import { EgyptGovernorates } from "../taxonomy/egypt";
+import { ErrorCodes } from "../errors/codes";
+import { EgyptGovernorates, MajorCities } from "../taxonomy/egypt";
 import {
   DialectValues,
   GenderValues,
@@ -17,6 +18,7 @@ import {
 } from "../enums";
 
 import { TalentCategoryField } from "./category";
+import { addCodedIssue } from "./common";
 import { MEDIA_ALLOWED_IMAGE_TYPES, MEDIA_MAX_IMAGE_BYTES } from "./media";
 
 // =============================================================================
@@ -32,10 +34,49 @@ import { MEDIA_ALLOWED_IMAGE_TYPES, MEDIA_MAX_IMAGE_BYTES } from "./media";
 // the rendered string, so no extra tagging is needed at the data layer.
 const Title = z.string().trim().min(2).max(120);
 const Description = z.string().trim().min(10).max(5000);
+// QA 2026-11-02: city is a taxonomy value too (the app picks it from
+// MajorCities), never free text — free text was a public field nobody
+// redacted. Shape-checked here, membership in `refineCity` so the error
+// carries PROJECT_CITY_INVALID instead of a generic enum message.
 const City = z.string().trim().min(1).max(80);
 // Q2.9 (QA P-38/V-05/V-06/T-07): a governorate is a key from the taxonomy,
 // not free text. Clients localise the label.
 const Governorate = z.enum(EgyptGovernorates);
+
+/** Every city the taxonomy knows, across all governorates. */
+const TAXONOMY_CITIES: ReadonlySet<string> = new Set(
+  Object.values(MajorCities).flat(),
+);
+
+/**
+ * A taxonomy city — and, when the governorate is known, one of ITS cities.
+ * Exported for the service, which re-checks against merged DB state when a
+ * patch moves only one of the two.
+ */
+export function isProjectCityValid(
+  city: string,
+  governorate?: string | null,
+): boolean {
+  if (!TAXONOMY_CITIES.has(city)) return false;
+  if (!governorate) return true;
+  const cities = MajorCities[governorate as keyof typeof MajorCities];
+  return cities !== undefined && cities.includes(city);
+}
+
+function refineCity(
+  d: { city?: string; governorate?: string },
+  ctx: z.RefinementCtx,
+): void {
+  if (d.city === undefined) return;
+  if (!isProjectCityValid(d.city, d.governorate)) {
+    addCodedIssue(
+      ctx,
+      ["city"],
+      ErrorCodes.PROJECT_CITY_INVALID,
+      "city must be a city of the project's governorate",
+    );
+  }
+}
 
 // ON-SET Phase 8 — the street address of the shoot.
 //
@@ -115,11 +156,14 @@ function refineScheduleNotPast(
   for (const field of SCHEDULE_FIELDS) {
     const value = d[field];
     if (typeof value === "string" && !isNotInThePast(value)) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: [field],
-        message: `${field} cannot be in the past`,
-      });
+      // QA 2026-11-02: coded, so the app shows its own copy rather than
+      // this English string.
+      addCodedIssue(
+        ctx,
+        [field],
+        ErrorCodes.PROJECT_DATE_IN_PAST,
+        `${field} cannot be in the past`,
+      );
     }
   }
 }
@@ -272,6 +316,7 @@ export const CreateProjectInput = z
   })
   .superRefine(refineShootMode)
   .superRefine(refineLatLngPair)
+  .superRefine(refineCity)
   .transform((d) => deriveShootWindow(d))
   .refine(
     (d) =>
@@ -321,6 +366,7 @@ export const UpdateProjectInput = z
   })
   .superRefine(refineShootMode)
   .superRefine(refineLatLngPair)
+  .superRefine(refineCity)
   .transform((d) => deriveShootWindow(d))
   .refine(
     (d) => {
@@ -393,6 +439,39 @@ export const RejectProjectInput = z.object({
 });
 export type RejectProjectInput = z.infer<typeof RejectProjectInput>;
 
+// QA 2026-11-02: an ADULT role cannot target minors — a seeded "ADULT" role
+// for ages 14–17 was publishable. Exported for the merged-state re-check.
+export const ADULT_MIN_AGE = 18;
+
+export function isAdultAgeRangeValid(d: {
+  ageGroup?: string | null;
+  ageMin?: number | null;
+  ageMax?: number | null;
+}): boolean {
+  if (d.ageGroup !== "ADULT") return true;
+  const below = (n: number | null | undefined): boolean =>
+    n !== null && n !== undefined && n < ADULT_MIN_AGE;
+  return !below(d.ageMin) && !below(d.ageMax);
+}
+
+function refineAdultAge(
+  d: {
+    ageGroup?: string | null;
+    ageMin?: number | null;
+    ageMax?: number | null;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  if (!isAdultAgeRangeValid(d)) {
+    addCodedIssue(
+      ctx,
+      ["ageMin"],
+      ErrorCodes.ROLE_AGE_BELOW_ADULT,
+      `An ADULT role must target ages ${ADULT_MIN_AGE} and over`,
+    );
+  }
+}
+
 // =============================================================================
 // AddRoleInput — nested-create body. Used at POST /projects/:id/roles.
 // =============================================================================
@@ -444,7 +523,8 @@ export const AddRoleInput = z
   .refine((d) => d.payStatus === "PAID" || d.payAmountEgp === undefined, {
     path: ["payAmountEgp"],
     message: "payAmountEgp only applies when payStatus is PAID",
-  });
+  })
+  .superRefine(refineAdultAge);
 export type AddRoleInput = z.infer<typeof AddRoleInput>;
 
 // UpdateRoleInput is `AddRoleInput.partial()` minus the cross-field refinements
@@ -522,7 +602,8 @@ export const UpdateRoleInput = z
       path: ["payAmountEgp"],
       message: "payAmountEgp must be cleared when payStatus is not PAID",
     },
-  );
+  )
+  .superRefine(refineAdultAge);
 export type UpdateRoleInput = z.infer<typeof UpdateRoleInput>;
 
 // =============================================================================

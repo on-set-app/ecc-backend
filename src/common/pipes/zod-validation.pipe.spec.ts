@@ -1,6 +1,8 @@
 import { z } from "zod";
 
-import { ValidationError } from "../errors/app-error";
+import { addCodedIssue } from "@shared";
+
+import { CodedValidationError, ValidationError } from "../errors/app-error";
 
 import { ZodValidationPipe } from "./zod-validation.pipe";
 
@@ -76,5 +78,40 @@ describe("ZodValidationPipe", () => {
 
     expect(() => pipe.transform({}, meta)).toThrow(TypeError);
     expect(() => pipe.transform({}, meta)).toThrow("upstream bug");
+  });
+
+  // QA 2026-11-02: "shootStart cannot be in the past" reached the app as raw
+  // English. A refine that names a domain code surfaces as that code.
+  it("surfaces a coded refine as its own error code, still 400", () => {
+    const schema = z.object({ when: z.string() }).superRefine((_d, ctx) => {
+      addCodedIssue(ctx, ["when"], "PROJECT_DATE_IN_PAST", "when is past");
+    });
+    const pipe = new ZodValidationPipe(schema);
+
+    let thrown: unknown;
+    try {
+      pipe.transform({ when: "x" }, meta);
+    } catch (err) {
+      thrown = err;
+    }
+
+    expect(thrown).toBeInstanceOf(CodedValidationError);
+    expect(thrown).toMatchObject({
+      code: "PROJECT_DATE_IN_PAST",
+      status: 400,
+      params: { field: "when" },
+    });
+  });
+
+  it("keeps VALIDATION_FAILED when a shape error comes before the coded one", () => {
+    const schema = z
+      .object({ when: z.string(), n: z.number() })
+      .superRefine((_d, ctx) => {
+        addCodedIssue(ctx, ["when"], "PROJECT_DATE_IN_PAST", "when is past");
+      });
+    const pipe = new ZodValidationPipe(schema);
+    expect(() => pipe.transform({ when: 1, n: 1 }, meta)).toThrow(
+      ValidationError,
+    );
   });
 });
