@@ -65,7 +65,8 @@ export class ReportRepository {
         reporterId,
         subjectType,
         subjectId,
-        status: "OPEN",
+        // Matches the partial unique index Report_reporter_subject_open_key.
+        status: { in: ["OPEN", "REVIEWING"] },
       },
     });
   }
