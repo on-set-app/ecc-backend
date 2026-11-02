@@ -6,6 +6,7 @@ import {
   type InvitationStatus,
   type InvitationView,
   type PayStatus,
+  type SentInvitationItem,
 } from "@shared";
 
 import type { InvitationWithEmbeds } from "./invitation.repository";
@@ -48,5 +49,16 @@ export function toInvitationView(
     // passes a real check; a producer reading their own sent invitations has
     // no calendar for this to be about.
     conflict,
+  };
+}
+
+/** Slim producer-side row: enough to mark a role "Invited". */
+export function toSentInvitationItem(inv: Invitation): SentInvitationItem {
+  return {
+    id: inv.id,
+    roleId: inv.roleId,
+    talentId: inv.talentId,
+    status: inv.status as InvitationStatus,
+    createdAt: inv.createdAt.toISOString(),
   };
 }

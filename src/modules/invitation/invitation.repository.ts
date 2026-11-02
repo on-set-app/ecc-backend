@@ -129,6 +129,24 @@ export class InvitationRepository {
     });
   }
 
+  /** Producer-side: what this producer sent one talent, newest first. */
+  listSentByProducer(filter: {
+    producerId: string;
+    talentId: string;
+    roleId?: string;
+    limit: number;
+  }): Promise<Invitation[]> {
+    return this.prisma.invitation.findMany({
+      where: {
+        producerId: filter.producerId,
+        talentId: filter.talentId,
+        ...(filter.roleId ? { roleId: filter.roleId } : {}),
+      },
+      take: filter.limit,
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    });
+  }
+
   decline(id: string): Promise<Invitation> {
     return this.prisma.invitation.update({
       where: { id },

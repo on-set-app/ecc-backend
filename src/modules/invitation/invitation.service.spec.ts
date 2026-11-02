@@ -101,6 +101,7 @@ function makeService(
     findById: jest.fn().mockResolvedValue(makeInvitationRow()),
     create: jest.fn().mockResolvedValue(makeInvitationRow()),
     listPendingForTalent: jest.fn().mockResolvedValue([]),
+    listSentByProducer: jest.fn().mockResolvedValue([]),
     decline: jest.fn().mockResolvedValue(undefined),
     markAcceptedByPair: jest.fn(),
   };
@@ -311,5 +312,51 @@ describe("invitation conflict flag", () => {
     const view = await service.invite("u-p", { roleId: "r1", talentId: "t1" });
 
     expect(view.conflict).toBeNull();
+  });
+});
+
+describe("InvitationService.listSent", () => {
+  it("returns the caller's sent invitations for one talent, slim shape", async () => {
+    const { service, repo } = makeService();
+    repo.listSentByProducer.mockResolvedValue([
+      makeInvitationRow({ status: "ACCEPTED" }),
+    ]);
+
+    const result = await service.listSent("u-prod", { talentId: "t1" });
+
+    expect(repo.listSentByProducer).toHaveBeenCalledWith(
+      expect.objectContaining({ producerId: "p1", talentId: "t1" }),
+    );
+    expect(result).toEqual({
+      items: [
+        {
+          id: "inv1",
+          roleId: "r1",
+          talentId: "t1",
+          status: "ACCEPTED",
+          createdAt: "2026-01-01T10:00:00.000Z",
+        },
+      ],
+    });
+  });
+
+  it("passes an optional roleId filter through", async () => {
+    const { service, repo } = makeService();
+    await service.listSent("u-prod", { talentId: "t1", roleId: "r9" });
+    expect(repo.listSentByProducer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        producerId: "p1",
+        talentId: "t1",
+        roleId: "r9",
+      }),
+    );
+  });
+
+  it("403s a caller without a producer profile", async () => {
+    const { service, producers } = makeService();
+    producers.findByUserId.mockResolvedValue(null);
+    await expect(
+      service.listSent("u-x", { talentId: "t1" }),
+    ).rejects.toBeInstanceOf(ForbiddenError);
   });
 });
