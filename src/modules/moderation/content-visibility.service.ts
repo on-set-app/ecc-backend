@@ -21,8 +21,9 @@ import {
 // (`updateMany where hiddenAt IS NULL` / `IS NOT NULL`), so two admins
 // racing produce one winner and one 409; only the winner notifies the owner.
 //
-// Public reads filtering on `hiddenAt IS NULL` live with the owning slices
-// (discovery, talent search, public profile) — see the moderation report.
+// Public reads filter on `hiddenAt IS NULL` in the owning modules: the
+// open-role predicate (feed, role detail, ROLE_MATCHED), apply, talent
+// search and the public talent and producer profiles.
 // =============================================================================
 
 export class ContentAlreadyHiddenError extends AppError {
