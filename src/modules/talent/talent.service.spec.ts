@@ -22,6 +22,8 @@ type RepoMock = {
   search: jest.Mock;
   createExternalCredit: jest.Mock;
   deleteExternalCredit: jest.Mock;
+  addBlockedProducer: jest.Mock;
+  removeBlockedProducer: jest.Mock;
   hasApplicationToProducer: jest.Mock;
   hasAcceptedBookingWithProducer: jest.Mock;
 };
@@ -56,6 +58,8 @@ function makeRepo(): RepoMock {
     deleteExternalCredit: jest.fn(),
     hasApplicationToProducer: jest.fn().mockResolvedValue(false),
     hasAcceptedBookingWithProducer: jest.fn().mockResolvedValue(false),
+    addBlockedProducer: jest.fn(),
+    removeBlockedProducer: jest.fn(),
   };
 }
 
@@ -134,7 +138,9 @@ function baseProfile(overrides: Partial<TalentProfile> = {}): TalentProfile {
 function makeEventsStub() {
   return {
     emit: jest.fn(),
-  } as unknown as import("@nestjs/event-emitter").EventEmitter2;
+  } as unknown as import("@nestjs/event-emitter").EventEmitter2 & {
+    emit: jest.Mock;
+  };
 }
 
 describe("TalentService", () => {
@@ -495,78 +501,55 @@ describe("TalentService", () => {
     expect(view.id).toBe("t1");
   });
 
-  it("blocks a producer by appending to blockedProducers", async () => {
+  // QA 2026-11-02 (N-5): block and unblock are single atomic array updates
+  // (array_append / array_remove), so parallel calls cannot overwrite each
+  // other. The repository reports whether the row actually changed.
+  function blockService(changed: boolean) {
     const repo = makeRepo();
-    repo.findByUserId.mockResolvedValue(
-      baseProfile({ blockedProducers: ["p1"] }),
-    );
-    repo.update.mockImplementation(async (id, data) => ({
-      ...baseProfile(),
-      ...data,
-      id,
-    }));
-
+    repo.findByUserId.mockResolvedValue(baseProfile());
+    repo.findById.mockResolvedValue(baseProfile());
+    repo.addBlockedProducer.mockResolvedValue(changed);
+    repo.removeBlockedProducer.mockResolvedValue(changed);
+    const events = makeEventsStub();
     const svc = new TalentService(
       repo as unknown as TalentRepository,
       makeProducerStub() as unknown as ProducerRepository,
-      makeEventsStub(),
+      events,
     );
-    await svc.blockProducer("u1", "p2");
+    return { svc, repo, events };
+  }
 
-    expect(repo.update).toHaveBeenCalledWith("t1", {
-      blockedProducers: { set: ["p1", "p2"] },
+  it("blocks a producer with an atomic append and tells messaging", async () => {
+    const { svc, repo, events } = blockService(true);
+    await svc.blockProducer("u1", "p2");
+    expect(repo.addBlockedProducer).toHaveBeenCalledWith("t1", "p2");
+    expect(repo.update).not.toHaveBeenCalled();
+    expect(events.emit).toHaveBeenCalledWith("talent.blocked_producer", {
+      talentId: "t1",
+      producerId: "p2",
     });
   });
 
   it("block is idempotent when producer already blocked", async () => {
-    const repo = makeRepo();
-    repo.findByUserId.mockResolvedValue(
-      baseProfile({ blockedProducers: ["p1"] }),
-    );
-    const svc = new TalentService(
-      repo as unknown as TalentRepository,
-      makeProducerStub() as unknown as ProducerRepository,
-      makeEventsStub(),
-    );
+    const { svc, events } = blockService(false);
     await svc.blockProducer("u1", "p1");
-    expect(repo.update).not.toHaveBeenCalled();
+    expect(events.emit).not.toHaveBeenCalled();
   });
 
-  it("unblocks a producer by removing from blockedProducers", async () => {
-    const repo = makeRepo();
-    repo.findByUserId.mockResolvedValue(
-      baseProfile({ blockedProducers: ["p1", "p2"] }),
-    );
-    repo.update.mockImplementation(async (id, data) => ({
-      ...baseProfile(),
-      ...data,
-      id,
-    }));
-
-    const svc = new TalentService(
-      repo as unknown as TalentRepository,
-      makeProducerStub() as unknown as ProducerRepository,
-      makeEventsStub(),
-    );
+  it("unblocks a producer with an atomic remove and tells messaging", async () => {
+    const { svc, repo, events } = blockService(true);
     await svc.unblockProducer("u1", "p1");
-
-    expect(repo.update).toHaveBeenCalledWith("t1", {
-      blockedProducers: { set: ["p2"] },
+    expect(repo.removeBlockedProducer).toHaveBeenCalledWith("t1", "p1");
+    expect(events.emit).toHaveBeenCalledWith("talent.unblocked_producer", {
+      talentId: "t1",
+      producerId: "p1",
     });
   });
 
   it("unblock is idempotent when producer not blocked", async () => {
-    const repo = makeRepo();
-    repo.findByUserId.mockResolvedValue(
-      baseProfile({ blockedProducers: ["p1"] }),
-    );
-    const svc = new TalentService(
-      repo as unknown as TalentRepository,
-      makeProducerStub() as unknown as ProducerRepository,
-      makeEventsStub(),
-    );
+    const { svc, events } = blockService(false);
     await svc.unblockProducer("u1", "p2");
-    expect(repo.update).not.toHaveBeenCalled();
+    expect(events.emit).not.toHaveBeenCalled();
   });
 
   it("block/unblock throw NotFound when profile missing", async () => {

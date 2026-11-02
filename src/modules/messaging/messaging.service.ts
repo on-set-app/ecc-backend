@@ -43,7 +43,10 @@ import {
   type ThreadWithApplicationStatus,
   type ThreadWithEmbeds,
 } from "./messaging.mapper";
-import { deriveConversation } from "./messaging.conversation";
+import {
+  deriveConversation,
+  deriveConversationAfterUnblock,
+} from "./messaging.conversation";
 import { coerceLocale } from "./messaging.system-templates";
 import { MessagingRepository } from "./messaging.repository";
 
@@ -380,6 +383,29 @@ export class MessagingService {
     }
     if (open.length > 0)
       await this.invalidateThreadUnread(talentId, producerId);
+  }
+
+  /**
+   * Unblock (QA 2026-11-02, N-3): reopen the threads the block closed, where
+   * the application and booking state would have them open. Each thread is
+   * re-derived under its row lock through the same path booking events use,
+   * so a thread that should stay archived (withdrawn, completed, cancelled
+   * after acceptance) stays archived.
+   */
+  async reopenThreadsBetween(
+    talentId: string,
+    producerId: string,
+  ): Promise<void> {
+    const closed = await this.repo.findClosedBetween(talentId, producerId);
+    let reopened = false;
+    for (const thread of closed) {
+      const result = await this.repo.syncConversation(
+        thread.applicationId,
+        deriveConversationAfterUnblock,
+      );
+      if (result && result.after.open && !result.before.open) reopened = true;
+    }
+    if (reopened) await this.invalidateThreadUnread(talentId, producerId);
   }
 
   /**

@@ -17,6 +17,7 @@ import {
   Events,
   type ProfileUpdatedPayload,
   type TalentBlockedProducerPayload,
+  type TalentUnblockedProducerPayload,
 } from "@shared";
 
 import type { AuthUser } from "../../common/decorators/current-user.decorator";
@@ -374,17 +375,17 @@ export class TalentService {
   ): Promise<TalentProfile> {
     const current = await this.repo.findByUserId(userId);
     if (!current) throw new NotFoundError("Talent profile not found");
-    if (current.blockedProducers.includes(producerId)) return current;
-    const updated = await this.repo.update(current.id, {
-      blockedProducers: { set: [...current.blockedProducers, producerId] },
-    });
-    // Messaging closes the open threads between the pair.
-    const payload: TalentBlockedProducerPayload = {
-      talentId: current.id,
-      producerId,
-    };
-    this.events.emit(Events.TalentBlockedProducer, payload);
-    return updated;
+    // One atomic append (N-5): parallel blocks no longer overwrite each other.
+    const added = await this.repo.addBlockedProducer(current.id, producerId);
+    if (added) {
+      // Messaging closes the open threads between the pair.
+      const payload: TalentBlockedProducerPayload = {
+        talentId: current.id,
+        producerId,
+      };
+      this.events.emit(Events.TalentBlockedProducer, payload);
+    }
+    return (await this.repo.findById(current.id)) ?? current;
   }
 
   async unblockProducer(
@@ -393,9 +394,19 @@ export class TalentService {
   ): Promise<TalentProfile> {
     const current = await this.repo.findByUserId(userId);
     if (!current) throw new NotFoundError("Talent profile not found");
-    const next = current.blockedProducers.filter((id) => id !== producerId);
-    if (next.length === current.blockedProducers.length) return current;
-    return this.repo.update(current.id, { blockedProducers: { set: next } });
+    const removed = await this.repo.removeBlockedProducer(
+      current.id,
+      producerId,
+    );
+    if (removed) {
+      // Messaging reopens what the block closed, where still live (N-3).
+      const payload: TalentUnblockedProducerPayload = {
+        talentId: current.id,
+        producerId,
+      };
+      this.events.emit(Events.TalentUnblockedProducer, payload);
+    }
+    return (await this.repo.findById(current.id)) ?? current;
   }
 
   async getOwn(userId: string): Promise<TalentProfile> {

@@ -24,6 +24,7 @@ import type {
   ThreadWithApplicationStatus,
 } from "./messaging.mapper";
 import type { MessagingRepository } from "./messaging.repository";
+import { deriveConversationAfterUnblock } from "./messaging.conversation";
 import { MessagingService } from "./messaging.service";
 
 // =============================================================================
@@ -62,6 +63,8 @@ function makeRepo() {
     setConversationStatus: jest.fn(),
     reopenThread: jest.fn(),
     findOpenBetween: jest.fn().mockResolvedValue([]),
+    findClosedBetween: jest.fn().mockResolvedValue([]),
+    syncConversation: jest.fn(),
   };
 }
 
@@ -1003,5 +1006,35 @@ describe("MessagingService blocks", () => {
     await service.closeThreadsBetween("t1", "p1");
     expect(repo.closeThread).toHaveBeenCalledWith("th1");
     expect(repo.closeThread).toHaveBeenCalledWith("th2");
+  });
+
+  it("re-derives every closed thread between the two on unblock", async () => {
+    const repo = makeRepo();
+    repo.findClosedBetween.mockResolvedValue([
+      { applicationId: "a1" },
+      { applicationId: "a2" },
+    ]);
+    repo.syncConversation
+      .mockResolvedValueOnce({
+        threadId: "th1",
+        before: { status: "ARCHIVED", open: false },
+        after: { status: "PENDING", open: true },
+      })
+      .mockResolvedValueOnce({
+        threadId: "th2",
+        before: { status: "ARCHIVED", open: false },
+        after: { status: "ARCHIVED", open: false },
+      });
+    const { service } = makeService({ repo });
+    await service.reopenThreadsBetween("t1", "p1");
+    expect(repo.findClosedBetween).toHaveBeenCalledWith("t1", "p1");
+    expect(repo.syncConversation).toHaveBeenCalledWith(
+      "a1",
+      deriveConversationAfterUnblock,
+    );
+    expect(repo.syncConversation).toHaveBeenCalledWith(
+      "a2",
+      deriveConversationAfterUnblock,
+    );
   });
 });

@@ -124,6 +124,34 @@ export class TalentRepository {
   // photo as missing while emitting the stored completeness — so a PATCH on
   // a finished profile answered "100% complete" and "you're missing a
   // headshot" in the same body (review finding).
+  /**
+   * QA 2026-11-02 (N-5): add a producer to the block list in ONE statement.
+   * A read-modify-write `set` lost concurrent blocks; `array_append` under
+   * the row's own write lock cannot, and the `NOT ... = ANY` guard keeps the
+   * list free of duplicates. Returns true when the list changed.
+   */
+  async addBlockedProducer(id: string, producerId: string): Promise<boolean> {
+    const changed = await this.prisma.$executeRaw`
+      UPDATE "TalentProfile"
+      SET "blockedProducers" = array_append("blockedProducers", ${producerId}),
+          "updatedAt" = NOW()
+      WHERE "id" = ${id} AND NOT (${producerId} = ANY("blockedProducers"))`;
+    return changed > 0;
+  }
+
+  /** The unblock half of addBlockedProducer: one atomic `array_remove`. */
+  async removeBlockedProducer(
+    id: string,
+    producerId: string,
+  ): Promise<boolean> {
+    const changed = await this.prisma.$executeRaw`
+      UPDATE "TalentProfile"
+      SET "blockedProducers" = array_remove("blockedProducers", ${producerId}),
+          "updatedAt" = NOW()
+      WHERE "id" = ${id} AND ${producerId} = ANY("blockedProducers")`;
+    return changed > 0;
+  }
+
   update(
     id: string,
     data: Prisma.TalentProfileUpdateInput,

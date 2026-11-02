@@ -6,6 +6,7 @@ import {
   type ApplicationStatusChangedPayload,
   type BookingEventPayload,
   type TalentBlockedProducerPayload,
+  type TalentUnblockedProducerPayload,
   type TapeRequestEventPayload,
 } from "@shared";
 
@@ -34,6 +35,7 @@ import {
 //                               state (messaging.conversation.ts) ·
 //                               contact.revealed when that confirms it
 //   talent.blocked_producer   → close every thread between the pair
+//   talent.unblocked_producer → re-derive those threads; reopen the live ones
 //
 // All handlers swallow + log errors so a malformed payload or template
 // can't break the original domain transaction (which has already
@@ -110,6 +112,25 @@ export class MessagingListener {
     } catch (err) {
       this.logger.error(
         `closeThreadsBetween failed for talent ${payload.talentId}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+  }
+
+  // QA 2026-11-02 (N-3): an unblock reopens what the block closed.
+  @OnEvent(Events.TalentUnblockedProducer)
+  async onTalentUnblockedProducer(
+    payload: TalentUnblockedProducerPayload,
+  ): Promise<void> {
+    try {
+      await this.messaging.reopenThreadsBetween(
+        payload.talentId,
+        payload.producerId,
+      );
+    } catch (err) {
+      this.logger.error(
+        `reopenThreadsBetween failed for talent ${payload.talentId}: ${
           err instanceof Error ? err.message : String(err)
         }`,
       );

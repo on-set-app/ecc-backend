@@ -122,6 +122,28 @@ export class MessagingRepository {
     });
   }
 
+  /**
+   * QA 2026-11-02 (N-3): closed threads between the pair that an unblock may
+   * reopen. A thread whose talent or producer account is deleted or
+   * suspended was closed for that reason, not the block, and stays shut.
+   */
+  findClosedBetween(
+    talentId: string,
+    producerId: string,
+  ): Promise<Array<{ applicationId: string }>> {
+    const liveUser = { deletedAt: null, suspendedAt: null };
+    return this.prisma.thread.findMany({
+      where: {
+        talentId,
+        producerId,
+        closedAt: { not: null },
+        talent: { deletedAt: null, user: liveUser },
+        producer: { deletedAt: null, user: liveUser },
+      },
+      select: { applicationId: true },
+    });
+  }
+
   /** Resolve a thread by application id (the natural unique key). */
   // Application status rides along so the service can distinguish
   // booking-lifecycle closes (reopenable while SHORTLISTED) from

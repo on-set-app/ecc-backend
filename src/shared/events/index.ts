@@ -69,6 +69,11 @@ export const Events = {
   // QA 2026-11-02: a talent blocked a producer. The messaging listener closes
   // every thread between the two. Emitted by TalentService.blockProducer.
   TalentBlockedProducer: "talent.blocked_producer",
+  // QA 2026-11-02 (N-3): the talent removed a producer from their block
+  // list. The messaging listener reopens the threads the block closed, where
+  // the application and booking state would have them open. Emitted by
+  // TalentService.unblockProducer.
+  TalentUnblockedProducer: "talent.unblocked_producer",
 } as const;
 
 export type EventName = (typeof Events)[keyof typeof Events];
@@ -199,6 +204,10 @@ export interface TalentBlockedProducerPayload {
   talentId: string;
   producerId: string;
 }
+
+// QA 2026-11-02 (N-3): emitted after a talent removes a producer from their
+// block list. Same shape as the block payload.
+export type TalentUnblockedProducerPayload = TalentBlockedProducerPayload;
 
 // Sprint 10: emitted by ProjectService.approve after the publish commit.
 export interface ProjectApprovedPayload {

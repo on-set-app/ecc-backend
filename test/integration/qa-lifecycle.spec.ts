@@ -312,6 +312,119 @@ describe("integration — QA lifecycle slice", () => {
     expect(view.body.state).toBe("CLOSED");
   });
 
+  // QA 2026-11-02 (N-3): unblocking reopens what the block closed.
+  it("an unblock reopens the thread the block closed", async () => {
+    const w = await seed();
+    const threadId = await shortlist(w);
+    const auth = `Bearer ${w.talentToken}`;
+
+    await request(server())
+      .post("/v1/talents/me/block")
+      .set("Authorization", auth)
+      .send({ producerId: w.producerId })
+      .expect((res) => {
+        if (res.status >= 300) throw new Error(`block ${res.status}`);
+      });
+    await eventually(
+      () => prisma.thread.findUniqueOrThrow({ where: { id: threadId } }),
+      (t) => t.closedAt !== null,
+    );
+
+    await request(server())
+      .delete(`/v1/talents/me/block/${w.producerId}`)
+      .set("Authorization", auth)
+      .expect((res) => {
+        if (res.status >= 300) throw new Error(`unblock ${res.status}`);
+      });
+    const reopened = await eventually(
+      () => prisma.thread.findUniqueOrThrow({ where: { id: threadId } }),
+      (t) => t.closedAt === null,
+    );
+    expect(reopened.closedAt).toBeNull();
+    expect(reopened.conversationStatus).toBe("PENDING");
+
+    await request(server())
+      .post(`/v1/threads/${threadId}/messages`)
+      .set("Authorization", `Bearer ${w.producerToken}`)
+      .send({ body: "hello again" })
+      .expect(201);
+  });
+
+  it("an unblock leaves a thread for a withdrawn application closed", async () => {
+    const w = await seed();
+    const threadId = await shortlist(w);
+    const auth = `Bearer ${w.talentToken}`;
+    await request(server())
+      .post("/v1/talents/me/block")
+      .set("Authorization", auth)
+      .send({ producerId: w.producerId });
+    await prisma.application.update({
+      where: { id: w.applicationId },
+      data: { status: "WITHDRAWN" },
+    });
+    await request(server())
+      .delete(`/v1/talents/me/block/${w.producerId}`)
+      .set("Authorization", auth);
+    await new Promise((r) => setTimeout(r, 300));
+    const thread = await prisma.thread.findUniqueOrThrow({
+      where: { id: threadId },
+    });
+    expect(thread.closedAt).not.toBeNull();
+  });
+
+  // QA 2026-11-02 (N-5): parallel blocks used to overwrite each other.
+  it("parallel blocks and unblocks never lose an update", async () => {
+    const w = await seed();
+    const others = await Promise.all(
+      [1, 2, 3, 4, 5].map(async (i) => {
+        const user = await prisma.user.create({
+          data: {
+            phone: `+20107780010${i}`,
+            role: "PRODUCER",
+            roleConfirmedAt: new Date(),
+          },
+        });
+        const p = await prisma.producerProfile.create({
+          data: {
+            userId: user.id,
+            companyName: `Studio ${i}`,
+            companyType: "PRODUCTION_HOUSE",
+            city: "Cairo",
+            governorate: "Cairo",
+          },
+        });
+        return p.id;
+      }),
+    );
+    const auth = `Bearer ${w.talentToken}`;
+    const block = (producerId: string) =>
+      request(server())
+        .post("/v1/talents/me/block")
+        .set("Authorization", auth)
+        .send({ producerId });
+
+    // The same producer twice in the batch: the dedupe guard holds.
+    await Promise.all([...others, others[0], w.producerId].map(block));
+    let row = await prisma.talentProfile.findUniqueOrThrow({
+      where: { id: w.talentId },
+    });
+    expect([...row.blockedProducers].sort()).toEqual(
+      [...others, w.producerId].sort(),
+    );
+
+    await Promise.all(
+      others.map((id) =>
+        request(server())
+          .delete(`/v1/talents/me/block/${id}`)
+          .set("Authorization", auth),
+      ),
+    );
+    row = await prisma.talentProfile.findUniqueOrThrow({
+      where: { id: w.talentId },
+    });
+    expect(row.blockedProducers).toEqual([w.producerId]);
+  });
+
   // ===========================================================================
   // Account deletion
   // ===========================================================================
