@@ -20,6 +20,8 @@ export interface AccessTokenClaims {
   role: AuthUser["role"];
   typ: "access";
   jti: string;
+  /** Session family (QA 2026-11-02); absent on tokens minted before it. */
+  fam?: string;
   iat?: number;
   exp?: number;
 }
@@ -77,6 +79,12 @@ export class JwtAuthGuard implements CanActivate {
       );
     }
 
+    // A logged-out (or reuse-revoked) session's access token stops here
+    // rather than at expiry.
+    if (claims.fam && (await this.principals.isFamilyRevoked(claims.fam))) {
+      throw new UnauthorizedError("Session has been revoked");
+    }
+
     req.user = { userId: claims.sub, role: claims.role };
     return true;
   }
@@ -91,6 +99,9 @@ export class JwtAuthGuard implements CanActivate {
       if (claims.typ !== "access") return undefined;
       const status = await this.principals.getStatus(claims.sub);
       if (!status || status.deletedAt) return undefined;
+      if (claims.fam && (await this.principals.isFamilyRevoked(claims.fam))) {
+        return undefined;
+      }
       return { userId: claims.sub, role: claims.role };
     } catch {
       return undefined;

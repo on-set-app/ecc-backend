@@ -6,6 +6,7 @@ import { PushModule } from "../push/push.module";
 import { NotificationController } from "./notification.controller";
 import { NotificationListener } from "./notification.listener";
 import { NotificationRepository } from "./notification.repository";
+import { NotificationSender } from "./notification.sender";
 import { NotificationService } from "./notification.service";
 
 // =============================================================================
@@ -27,7 +28,8 @@ import { NotificationService } from "./notification.service";
     NotificationService,
     NotificationRepository,
     NotificationListener,
+    NotificationSender,
   ],
-  exports: [NotificationService],
+  exports: [NotificationService, NotificationSender],
 })
 export class NotificationModule {}

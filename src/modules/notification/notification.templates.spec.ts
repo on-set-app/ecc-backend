@@ -1,3 +1,5 @@
+import { NotificationTypeValues } from "@shared";
+
 import { coerceLocale, renderNotification } from "./notification.templates";
 
 // =============================================================================
@@ -76,5 +78,114 @@ describe("coerceLocale", () => {
     expect(coerceLocale(null)).toBe("en");
     expect(coerceLocale(undefined)).toBe("en");
     expect(coerceLocale("")).toBe("en");
+  });
+});
+
+// =============================================================================
+// QA 2026-11-02 — locale, gender and moderation coverage.
+// =============================================================================
+
+describe("renderNotification — every type, both locales", () => {
+  const ALL_TOKENS = {
+    role: "R",
+    project: "P",
+    producer: "Prod",
+    talent: "Tal",
+    reason: "because",
+    days: "2",
+    city: "Cairo",
+    address: "1 Nile St",
+    subjectType: "PROJECT",
+    subjectTitle: "Night Shift",
+  };
+
+  it.each(
+    NotificationTypeValues.flatMap((t) => [
+      [t, "en"],
+      [t, "ar"],
+    ]),
+  )(
+    "%s/%s renders with no placeholder and no slash-gender wording",
+    (type, locale) => {
+      const result = renderNotification(
+        type as (typeof NotificationTypeValues)[number],
+        locale as "en" | "ar",
+        ALL_TOKENS,
+      );
+      expect(result.title.length).toBeGreaterThan(0);
+      expect(result.body.length).toBeGreaterThan(0);
+      expect(`${result.title} ${result.body}`).not.toMatch(/\{\w+\}/);
+      // "قبل/قبلت" style wording reads as a form, not a sentence.
+      expect(`${result.title} ${result.body}`).not.toContain("/");
+    },
+  );
+});
+
+describe("VERIFICATION_APPROVED copy", () => {
+  it("does not claim a document was deleted", () => {
+    const en = renderNotification("VERIFICATION_APPROVED", "en", {});
+    const ar = renderNotification("VERIFICATION_APPROVED", "ar", {});
+    expect(en.body.toLowerCase()).not.toContain("deleted");
+    expect(en.body.toLowerCase()).not.toContain("document");
+    expect(ar.body).not.toContain("اتمسحت");
+    expect(ar.body).not.toContain("المستند");
+  });
+});
+
+describe("moderation outcome templates", () => {
+  it("names the hidden subject with a localized noun and its title", () => {
+    const en = renderNotification("CONTENT_HIDDEN", "en", {
+      subjectType: "PROJECT",
+      subjectTitle: "Night Shift",
+    });
+    expect(en.body).toContain("project");
+    expect(en.body).toContain("Night Shift");
+    const ar = renderNotification("CONTENT_HIDDEN", "ar", {
+      subjectType: "PROJECT",
+      subjectTitle: "Night Shift",
+    });
+    expect(ar.body).toContain("مشروعك");
+    expect(ar.body).toContain("Night Shift");
+  });
+
+  it("drops the quotes when the subject has no title", () => {
+    const en = renderNotification("CONTENT_RESTORED", "en", {
+      subjectType: "MESSAGE",
+    });
+    expect(en.body).toContain("message");
+    expect(en.body).not.toContain("“");
+    expect(en.body).not.toContain("  ");
+  });
+
+  it("includes the reason on PROJECT_REJECTED and MODERATION_WARNING", () => {
+    expect(
+      renderNotification("PROJECT_REJECTED", "en", {
+        project: "Night Shift",
+        reason: "Missing pay details",
+      }).body,
+    ).toContain("Missing pay details");
+    expect(
+      renderNotification("MODERATION_WARNING", "ar", { reason: "لغة مسيئة" })
+        .body,
+    ).toContain("لغة مسيئة");
+  });
+
+  it("REPORT_RESOLVED never names the subject", () => {
+    const en = renderNotification("REPORT_RESOLVED", "en", {
+      subjectTitle: "Secret Name",
+    });
+    expect(en.body).not.toContain("Secret Name");
+  });
+});
+
+describe("reason redaction", () => {
+  it("hides contact details inside a free-text reason", () => {
+    const result = renderNotification("BOOKING_DECLINED", "en", {
+      role: "Extra",
+      talent: "Mario",
+      reason: "call me on 01012345678 instead",
+    });
+    expect(result.body).not.toContain("01012345678");
+    expect(result.body).toContain("[hidden]");
   });
 });

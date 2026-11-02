@@ -24,6 +24,13 @@ import {
   type CreateNotificationData,
 } from "./notification.repository";
 
+import {
+  coerceLocale,
+  renderNotification,
+  toRenderTokens,
+  type SupportedLocale,
+} from "./notification.templates";
+
 import type { Notification } from "@prisma/client";
 
 // =============================================================================
@@ -63,8 +70,9 @@ export class NotificationService {
       limit: query.limit,
     });
     const hasMore = rows.length > query.limit;
-    const items = (hasMore ? rows.slice(0, query.limit) : rows).map(
-      toNotificationView,
+    const locale = await this.readerLocale(userId);
+    const items = (hasMore ? rows.slice(0, query.limit) : rows).map((row) =>
+      toNotificationView(row, locale),
     );
     const nextCursor =
       hasMore && items.length > 0
@@ -87,20 +95,21 @@ export class NotificationService {
     // Ownership check first — never act on someone else's row.
     const existing = await this.repo.findByIdForUser(id, userId);
     if (!existing) throw new NotFoundError("Notification not found");
+    const locale = await this.readerLocale(userId);
     if (existing.readAt !== null) {
       // Already read → return existing (idempotent). Mobile clients can
       // hit this on stale cache flush without provoking a 4xx.
-      return toNotificationView(existing);
+      return toNotificationView(existing, locale);
     }
     const updated = await this.repo.markAsRead(id);
     if (!updated) {
       // Race: another request flipped it just now. Return current state.
       const refetched = await this.repo.findByIdForUser(id, userId);
       if (!refetched) throw new NotFoundError("Notification not found");
-      return toNotificationView(refetched);
+      return toNotificationView(refetched, locale);
     }
     await this.cache.invalidate(cacheKeys.notificationUnread(userId));
-    return toNotificationView(updated);
+    return toNotificationView(updated, locale);
   }
 
   async markAllAsRead(userId: string): Promise<{ updatedCount: number }> {
@@ -116,7 +125,11 @@ export class NotificationService {
   async record(data: CreateNotificationData): Promise<NotificationView> {
     const created = await this.repo.create(data);
     await this.cache.invalidate(cacheKeys.notificationUnread(data.userId));
-    return toNotificationView(created);
+    return toNotificationView(created, null);
+  }
+
+  private async readerLocale(userId: string): Promise<SupportedLocale> {
+    return coerceLocale(await this.repo.findUserLocale(userId));
   }
 
   /**
@@ -137,7 +150,25 @@ export class NotificationService {
 // Mapper kept inline because Notification rows have no joined relations.
 // ---------------------------------------------------------------------------
 
-function toNotificationView(row: Notification): NotificationView {
+/**
+ * `locale` null means "as stored" (the write path, which just rendered it).
+ * Otherwise a row carrying params is re-rendered in that locale, so a user
+ * who switches language reads their whole feed in the new one. Rows written
+ * before params existed keep their stored strings.
+ */
+function renderedText(
+  row: Notification,
+  locale: SupportedLocale | null,
+): { title: string; body: string } {
+  const tokens = locale ? toRenderTokens(row.params) : null;
+  if (!locale || !tokens) return { title: row.title, body: row.body };
+  return renderNotification(row.type, locale, tokens);
+}
+
+function toNotificationView(
+  row: Notification,
+  locale: SupportedLocale | null,
+): NotificationView {
   // Defensive narrowing: subjectType in the DB is a free-form string, but
   // the API contract restricts it to NotificationSubjectTypeValues. If a
   // listener wrote something unexpected we still surface it as 'application'
@@ -151,8 +182,7 @@ function toNotificationView(row: Notification): NotificationView {
   return {
     id: row.id,
     type: row.type,
-    title: row.title,
-    body: row.body,
+    ...renderedText(row, locale),
     subjectType,
     subjectId: row.subjectId,
     actionRoute: row.actionRoute,

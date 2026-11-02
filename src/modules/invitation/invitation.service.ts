@@ -10,6 +10,7 @@ import type {
 } from "@shared";
 import { Events } from "@shared";
 
+import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
 import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
 import {
   InvitationExistsError,
@@ -105,7 +106,9 @@ export class InvitationService {
       roleId: input.roleId,
       talentId: input.talentId,
       producerId: producer.id,
-      note: input.note ?? null,
+      // Same contact-leak policy as chat and application notes: a note is
+      // read before any booking, so contact details stay hidden.
+      note: redactContactDetails(input.note) ?? null,
     });
 
     const payload: InvitationCreatedPayload = {

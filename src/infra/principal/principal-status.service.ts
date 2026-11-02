@@ -51,6 +51,21 @@ export class PrincipalStatusService {
     );
   }
 
+  /**
+   * QA 2026-11-02: access tokens are stateless, so logging out (or a
+   * detected refresh reuse) left the session's access token working until
+   * it expired. The family is flagged for the access-token lifetime and the
+   * guard refuses tokens carrying it. Fail-open, like every cache read: a
+   * Redis outage degrades to the old expiry-bound behaviour.
+   */
+  markFamilyRevoked(family: string, ttlSeconds: number): Promise<void> {
+    return this.cache.setFlag(cacheKeys.revokedFamily(family), ttlSeconds);
+  }
+
+  isFamilyRevoked(family: string): Promise<boolean> {
+    return this.cache.hasFlag(cacheKeys.revokedFamily(family));
+  }
+
   invalidate(userId: string): Promise<void> {
     return this.cache.invalidate(cacheKeys.principalStatus(userId));
   }

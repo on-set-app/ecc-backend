@@ -66,6 +66,9 @@ export const Events = {
   TapeRequestSubmitted: "tape_request.submitted",
   TapeRequestDeclined: "tape_request.declined",
   TapeRequestCancelled: "tape_request.cancelled",
+  // QA 2026-11-02: a talent blocked a producer. The messaging listener closes
+  // every thread between the two. Emitted by TalentService.blockProducer.
+  TalentBlockedProducer: "talent.blocked_producer",
 } as const;
 
 export type EventName = (typeof Events)[keyof typeof Events];
@@ -189,6 +192,12 @@ export interface InvitationCreatedPayload {
   producerCompanyName: string;
   roleTitle: string;
   projectTitle: string;
+}
+
+// QA 2026-11-02: emitted after a talent adds a producer to their block list.
+export interface TalentBlockedProducerPayload {
+  talentId: string;
+  producerId: string;
 }
 
 // Sprint 10: emitted by ProjectService.approve after the publish commit.

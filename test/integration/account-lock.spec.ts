@@ -108,11 +108,13 @@ describe("integration — account lock (delete → refused → restore → back)
       .send({ locale: "en" })
       .expect(401);
 
-    // Sessions are gone too.
-    await request(server())
+    // Sessions are gone too, and the refresh names the lock rather than
+    // reporting token reuse (QA 2026-11-02).
+    const refresh = await request(server())
       .post("/v1/auth/refresh")
       .send({ refreshToken: pair.refreshToken })
-      .expect(401);
+      .expect(403);
+    expect(refresh.body.code).toBe("ACCOUNT_LOCKED");
 
     // The OTP door names the lock instead of minting a fresh session.
     const locked = await otpLogin();

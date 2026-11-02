@@ -28,6 +28,13 @@ export interface CreateNotificationData {
    * a classification decision could go unmade without anyone noticing.
    */
   readonly priority: NotificationPriority;
+  /**
+   * QA 2026-11-02: the template tokens title/body were rendered from. When
+   * present the row is re-rendered at read time in the reader's current
+   * locale; title/body stay as the fallback. Optional so existing callers
+   * that only have rendered strings keep working unchanged.
+   */
+  readonly params?: Readonly<Record<string, string | undefined>> | null;
 }
 
 @Injectable()
@@ -92,8 +99,18 @@ export class NotificationRepository {
         subjectType: data.subjectType,
         subjectId: data.subjectId,
         actionRoute: data.actionRoute ?? null,
+        ...(data.params ? { params: stripUndefined(data.params) } : {}),
       },
     });
+  }
+
+  /** The reader's language, for read-time rendering. */
+  async findUserLocale(userId: string): Promise<string | null> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { locale: true },
+    });
+    return user?.locale ?? null;
   }
 
   /**
@@ -121,4 +138,16 @@ export class NotificationRepository {
     });
     return result.count;
   }
+}
+
+// JSON columns cannot hold `undefined`; drop absent tokens rather than let
+// Prisma reject the write.
+function stripUndefined(
+  params: Readonly<Record<string, string | undefined>>,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(params)) {
+    if (typeof value === "string") out[key] = value;
+  }
+  return out;
 }

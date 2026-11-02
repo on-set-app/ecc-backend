@@ -1,11 +1,18 @@
 import { Injectable } from "@nestjs/common";
 
-import { isKnownLegalVersion, type ConsentDoc } from "@shared";
+import { EventEmitter2 } from "@nestjs/event-emitter";
+
+import { Events, isKnownLegalVersion, type ConsentDoc } from "@shared";
 
 import { NotFoundError } from "../../common/errors/app-error";
-import { ConsentVersionUnknownError } from "../../common/errors/domain-errors";
+import {
+  AccountSuspendedError,
+  ConsentVersionUnknownError,
+} from "../../common/errors/domain-errors";
 import { PrincipalStatusService } from "../../infra/principal/principal-status.service";
 import { PrismaService } from "../../infra/prisma/prisma.service";
+
+import { closeAccountActivity } from "./account-closure";
 
 export interface ConsentDocAcceptance {
   readonly doc: ConsentDoc;
@@ -17,6 +24,7 @@ export class UsersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly principals: PrincipalStatusService,
+    private readonly events: EventEmitter2,
   ) {}
 
   /**
@@ -61,31 +69,63 @@ export class UsersService {
    * are hidden, sessions revoked and every guard refuses the user from the
    * next request on; an admin can restore it, and the erasure job (D4)
    * removes it for good after the retention window.
+   *
+   * QA 2026-11-02: the lock now also winds down what the account was part
+   * of (see account-closure.ts) in the same transaction, and a SUSPENDED
+   * account cannot delete itself — deleting would hide the suspension from
+   * the admin user page, so the app points the user to support instead.
    */
   async softDeleteAccount(userId: string): Promise<void> {
-    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      include: {
+        talentProfile: { select: { id: true } },
+        producerProfile: { select: { id: true } },
+      },
+    });
     if (!user || user.deletedAt) throw new NotFoundError("User not found");
+    if (user.suspendedAt) {
+      throw new AccountSuspendedError(
+        "Account suspended",
+        "A suspended account cannot be deleted. Contact support.",
+      );
+    }
 
     const now = new Date();
 
-    await this.prisma.$transaction([
-      this.prisma.user.update({
+    const events = await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({
         where: { id: userId },
         data: { deletedAt: now },
-      }),
-      this.prisma.talentProfile.updateMany({
+      });
+      await tx.talentProfile.updateMany({
         where: { userId, deletedAt: null },
         data: { deletedAt: now, visibility: "HIDDEN" },
-      }),
-      this.prisma.producerProfile.updateMany({
+      });
+      await tx.producerProfile.updateMany({
         where: { userId, deletedAt: null },
         data: { deletedAt: now },
-      }),
-      this.prisma.refreshToken.updateMany({
+      });
+      await tx.refreshToken.updateMany({
         where: { userId, revokedAt: null },
         data: { revokedAt: now },
-      }),
-    ]);
+      });
+      return closeAccountActivity(tx, {
+        userId,
+        talentId: user.talentProfile?.id ?? null,
+        producerId: user.producerProfile?.id ?? null,
+        now,
+      });
+    });
     await this.principals.invalidate(userId);
+
+    // After commit, through the ordinary paths: the notification listener
+    // tells the other side, and the messaging listener narrates.
+    for (const payload of events.bookingsCancelled) {
+      this.events.emit(Events.BookingCancelled, payload);
+    }
+    for (const payload of events.applicationsWithdrawn) {
+      this.events.emit(Events.ApplicationWithdrawn, payload);
+    }
   }
 }

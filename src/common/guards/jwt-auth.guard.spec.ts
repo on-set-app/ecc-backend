@@ -305,3 +305,46 @@ describe("JwtAuthGuard", () => {
     });
   });
 });
+
+describe("JwtAuthGuard — revoked session family (QA 2026-11-02)", () => {
+  const WITH_FAMILY = async () => ({
+    sub: "u1",
+    role: "TALENT",
+    typ: "access",
+    jti: "a1",
+    fam: "fam-1",
+  });
+
+  function principalsWithRevoked(revoked: boolean) {
+    return {
+      ...makePrincipals(),
+      isFamilyRevoked: jest.fn().mockResolvedValue(revoked),
+    };
+  }
+
+  it("refuses an access token whose session family was revoked (logout)", async () => {
+    const principals = principalsWithRevoked(true);
+    const guard = new JwtAuthGuard(
+      makeReflector(false),
+      makeJwt(WITH_FAMILY),
+      config,
+      principals as unknown as PrincipalStatusService,
+    );
+    await expect(
+      guard.canActivate(makeCtx({ authorization: "Bearer x.y.z" }) as never),
+    ).rejects.toBeInstanceOf(UnauthorizedError);
+    expect(principals.isFamilyRevoked).toHaveBeenCalledWith("fam-1");
+  });
+
+  it("accepts it while the family is live", async () => {
+    const guard = new JwtAuthGuard(
+      makeReflector(false),
+      makeJwt(WITH_FAMILY),
+      config,
+      principalsWithRevoked(false) as unknown as PrincipalStatusService,
+    );
+    await expect(
+      guard.canActivate(makeCtx({ authorization: "Bearer x.y.z" }) as never),
+    ).resolves.toBe(true);
+  });
+});

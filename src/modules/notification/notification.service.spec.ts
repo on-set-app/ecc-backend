@@ -19,6 +19,7 @@ function makeRepo() {
     create: jest.fn(),
     markAsRead: jest.fn(),
     markAllAsRead: jest.fn(),
+    findUserLocale: jest.fn().mockResolvedValue("en"),
   };
 }
 
@@ -33,6 +34,7 @@ function makeRow(overrides: Partial<Notification> = {}): Notification {
     subjectId: "b1",
     actionRoute: "/bookings/b1",
     priority: "STANDARD",
+    params: null,
     readAt: null,
     createdAt: new Date("2026-01-01T10:00:00Z"),
     ...overrides,
@@ -160,6 +162,52 @@ describe("NotificationService.record", () => {
     expect(result.type).toBe("BOOKING_ACCEPTED");
     expect(repo.create).toHaveBeenCalledWith(
       expect.objectContaining({ type: "BOOKING_ACCEPTED" }),
+    );
+  });
+});
+
+describe("NotificationService — read-time locale rendering", () => {
+  it("re-renders a row with params in the reader's current locale", async () => {
+    const { service, repo } = makeService();
+    // Written while the user ran the app in Arabic…
+    repo.listForUser.mockResolvedValueOnce([
+      makeRow({
+        title: "عرض حجز جديد",
+        body: "عرض من ميزان لدور بطولة في مشروع ليالي.",
+        params: { producer: "Mizan", role: "Lead", project: "Cairo Nights" },
+      }),
+    ]);
+    // …and read after switching to English.
+    repo.findUserLocale.mockResolvedValueOnce("en");
+    const result = await service.list("u1", { limit: 20 });
+    expect(result.items[0]?.title).toBe("New booking offer");
+    expect(result.items[0]?.body).toContain("Mizan");
+    expect(result.items[0]?.body).toContain("Cairo Nights");
+  });
+
+  it("keeps the stored title/body for rows written without params", async () => {
+    const { service, repo } = makeService();
+    repo.listForUser.mockResolvedValueOnce([makeRow()]);
+    repo.findUserLocale.mockResolvedValueOnce("ar");
+    const result = await service.list("u1", { limit: 20 });
+    expect(result.items[0]?.title).toBe("New booking offer");
+  });
+
+  it("passes params through to the repository on record()", async () => {
+    const { service, repo } = makeService();
+    repo.create.mockResolvedValueOnce(makeRow({ params: { role: "Lead" } }));
+    await service.record({
+      userId: "u1",
+      type: "BOOKING_ISSUED",
+      priority: "INSTANT",
+      title: "t",
+      body: "b",
+      subjectType: "booking",
+      subjectId: "b1",
+      params: { role: "Lead" },
+    });
+    expect(repo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ params: { role: "Lead" } }),
     );
   });
 });

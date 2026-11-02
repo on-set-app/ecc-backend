@@ -9,7 +9,11 @@ import type {
 } from "@prisma/client";
 
 import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
-import { ThreadClosedError } from "../../common/errors/domain-errors";
+import {
+  MessageOnlyContactError,
+  ThreadBlockedError,
+  ThreadClosedError,
+} from "../../common/errors/domain-errors";
 import type { CacheService } from "../../infra/redis/cache.service";
 import type { BookingService } from "../booking/booking.service";
 import type { ProducerRepository } from "../producer/producer.repository";
@@ -47,6 +51,8 @@ function makeRepo() {
       .mockResolvedValue({ talentId: "t1", producerId: "p1" }),
     listForUser: jest.fn(),
     countUnreadForUser: jest.fn().mockResolvedValue(0),
+    countUnreadByThread: jest.fn().mockResolvedValue(new Map()),
+    findUserLocale: jest.fn().mockResolvedValue("en"),
     listMessages: jest.fn(),
     upsertThread: jest.fn(),
     appendUserMessageInTransaction: jest.fn(),
@@ -55,6 +61,7 @@ function makeRepo() {
     closeThread: jest.fn(),
     setConversationStatus: jest.fn(),
     reopenThread: jest.fn(),
+    findOpenBetween: jest.fn().mockResolvedValue([]),
   };
 }
 
@@ -206,6 +213,7 @@ function makeMessageRow(overrides: Partial<Message> = {}): MessageWithFromUser {
     toId: "u-prod",
     kind: "USER",
     body: "hello",
+    systemParams: null,
     flagged: false,
     systemEventType: null,
     bookingId: null,
@@ -476,7 +484,7 @@ describe("MessagingService.sendMessage", () => {
     const { service } = makeService({ repo });
     await expect(
       service.sendMessage("u-talent", "th1", { body: "+201012345678" }),
-    ).rejects.toThrow(ThreadClosedError);
+    ).rejects.toThrow(MessageOnlyContactError);
     expect(repo.appendUserMessageInTransaction).not.toHaveBeenCalled();
   });
 
@@ -854,3 +862,138 @@ describe("MessagingService.reopenForNewOffer", () => {
 
 // Use unused imports to prevent compile warnings on type-only test fixtures.
 declare const _unused: TalentProfile | ProducerProfile;
+
+// =============================================================================
+// QA 2026-11-02 — per-viewer SYSTEM lines + read-mark-aware unread counts
+// =============================================================================
+
+describe("MessagingService per-viewer projection", () => {
+  const shortlistLine = makeMessageRow({
+    id: "m-sys",
+    kind: "SYSTEM",
+    fromId: null,
+    toId: "u-talent",
+    // Written for the talent, in Arabic.
+    body: "تم اختيارك في القائمة المختصرة لدور Lead من Mizan Studios.",
+    systemEventType: "application.shortlisted",
+    systemParams: {
+      producer: "Mizan Studios",
+      talent: "Sara Test",
+      role: "Lead",
+    },
+  });
+
+  it("renders a SYSTEM line for the producer's side and locale", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValueOnce(makeThreadRow());
+    repo.listMessages.mockResolvedValueOnce([{ ...shortlistLine, from: null }]);
+    repo.findUserLocale.mockResolvedValueOnce("en");
+    const { service } = makeService({ repo });
+    const result = await service.listMessages("u-prod", "th1", { limit: 20 });
+    expect(result.items[0]?.body).toBe(
+      "You shortlisted Sara Test for Lead. Send a message to get started.",
+    );
+  });
+
+  it("renders the same row for the talent in their own locale", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValueOnce(makeThreadRow());
+    repo.listMessages.mockResolvedValueOnce([{ ...shortlistLine, from: null }]);
+    repo.findUserLocale.mockResolvedValueOnce("en");
+    const { service } = makeService({ repo });
+    const result = await service.listMessages("u-talent", "th1", { limit: 20 });
+    expect(result.items[0]?.body).toBe(
+      "Mizan Studios shortlisted you for Lead. Send a message to introduce yourself.",
+    );
+  });
+
+  it("keeps the stored body for SYSTEM rows written without tokens", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValueOnce(makeThreadRow());
+    repo.listMessages.mockResolvedValueOnce([
+      { ...shortlistLine, systemParams: null, from: null },
+    ]);
+    const { service } = makeService({ repo });
+    const result = await service.listMessages("u-prod", "th1", { limit: 20 });
+    expect(result.items[0]?.body).toBe(shortlistLine.body);
+  });
+
+  it("takes each inbox row's unread count from the read-mark-aware query", async () => {
+    const repo = makeRepo();
+    repo.listForUser.mockResolvedValueOnce([makeThreadRow({ id: "th1" })]);
+    repo.countUnreadByThread.mockResolvedValueOnce(new Map([["th1", 3]]));
+    const { service } = makeService({ repo });
+    const result = await service.listThreads("u-talent", { limit: 20 });
+    expect(result.items[0]?.unreadCount).toBe(3);
+    expect(repo.countUnreadByThread).toHaveBeenCalledWith("TALENT", [
+      { id: "th1", readAt: null },
+    ]);
+  });
+});
+
+// =============================================================================
+// QA 2026-11-02 — blocks
+// =============================================================================
+
+function blockedThread(overrides: Partial<ThreadWithApplicationStatus> = {}) {
+  const row = makeThreadRow(overrides);
+  return {
+    ...row,
+    talent: { ...row.talent, blockedProducers: ["p1"] },
+  } as ThreadWithApplicationStatus;
+}
+
+describe("MessagingService blocks", () => {
+  it.each([
+    ["the talent", "u-talent"],
+    ["the producer", "u-prod"],
+  ])(
+    "refuses a message from %s once the talent blocked the producer",
+    async (_who, userId) => {
+      const repo = makeRepo();
+      repo.findById.mockResolvedValueOnce(blockedThread());
+      const { service } = makeService({ repo });
+      await expect(
+        service.sendMessage(userId, "th1", { body: "hello" }),
+      ).rejects.toThrow(ThreadBlockedError);
+      expect(repo.appendUserMessageInTransaction).not.toHaveBeenCalled();
+    },
+  );
+
+  it("shows a blocked thread as CLOSED", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValueOnce(blockedThread());
+    const { service } = makeService({ repo });
+    const view = await service.getThread("u-prod", "th1");
+    expect(view.state).toBe("CLOSED");
+  });
+
+  it("does not open a thread between blocked parties", async () => {
+    const repo = makeRepo();
+    repo.findByApplicationId.mockResolvedValueOnce(null);
+    const talents = makeTalentRepo();
+    talents.findById.mockResolvedValueOnce({
+      id: "t1",
+      blockedProducers: ["p1"],
+    });
+    const { service } = makeService({ repo, talents });
+    const result = await service.ensureThreadForApplication({
+      applicationId: "a1",
+      talentId: "t1",
+      producerId: "p1",
+    });
+    expect(result).toBeNull();
+    expect(repo.upsertThread).not.toHaveBeenCalled();
+  });
+
+  it("closes every open thread between the two on block", async () => {
+    const repo = makeRepo();
+    repo.findOpenBetween = jest
+      .fn()
+      .mockResolvedValue([{ id: "th1" }, { id: "th2" }]);
+    const { service } = makeService({ repo });
+    await service.closeThreadsBetween("t1", "p1");
+    expect(repo.closeThread).toHaveBeenCalledWith("th1");
+    expect(repo.closeThread).toHaveBeenCalledWith("th2");
+  });
+});

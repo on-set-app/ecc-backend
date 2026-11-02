@@ -1,7 +1,12 @@
+import type { EventEmitter2 } from "@nestjs/event-emitter";
+
 import { LEGAL_DOC_VERSIONS } from "@shared";
 
 import { NotFoundError } from "../../common/errors/app-error";
-import { ConsentVersionUnknownError } from "../../common/errors/domain-errors";
+import {
+  AccountSuspendedError,
+  ConsentVersionUnknownError,
+} from "../../common/errors/domain-errors";
 import type { PrincipalStatusService } from "../../infra/principal/principal-status.service";
 import type { PrismaService } from "../../infra/prisma/prisma.service";
 
@@ -13,21 +18,50 @@ type PrismaMock = {
   talentProfile: { updateMany: jest.Mock };
   producerProfile: { updateMany: jest.Mock };
   refreshToken: { updateMany: jest.Mock };
+  booking: { findMany: jest.Mock; updateMany: jest.Mock };
+  bookingAttention: { createMany: jest.Mock };
+  tapeRequest: { updateMany: jest.Mock };
+  thread: { updateMany: jest.Mock };
+  project: { findMany: jest.Mock; updateMany: jest.Mock };
+  role: { updateMany: jest.Mock };
+  application: { findMany: jest.Mock; updateMany: jest.Mock };
   $transaction: jest.Mock;
 };
 
 const principals = { invalidate: jest.fn().mockResolvedValue(undefined) };
 const PRINCIPALS = principals as unknown as PrincipalStatusService;
+const EVENTS = { emit: jest.fn() } as unknown as EventEmitter2;
 
 function makePrisma(): PrismaMock {
-  return {
+  const prisma: PrismaMock = {
     user: { findUnique: jest.fn(), update: jest.fn() },
     userConsent: { createMany: jest.fn().mockResolvedValue({ count: 0 }) },
     talentProfile: { updateMany: jest.fn() },
     producerProfile: { updateMany: jest.fn() },
     refreshToken: { updateMany: jest.fn() },
-    $transaction: jest.fn().mockResolvedValue([]),
+    booking: {
+      findMany: jest.fn().mockResolvedValue([]),
+      updateMany: jest.fn(),
+    },
+    bookingAttention: { createMany: jest.fn() },
+    tapeRequest: { updateMany: jest.fn() },
+    thread: { updateMany: jest.fn() },
+    project: {
+      findMany: jest.fn().mockResolvedValue([]),
+      updateMany: jest.fn(),
+    },
+    role: { updateMany: jest.fn() },
+    application: {
+      findMany: jest.fn().mockResolvedValue([]),
+      updateMany: jest.fn(),
+    },
+    // Interactive transaction: run the callback against the same mock.
+    $transaction: jest.fn(),
   };
+  prisma.$transaction.mockImplementation(
+    (fn: (tx: PrismaMock) => Promise<unknown>) => fn(prisma),
+  );
+  return prisma;
 }
 
 describe("UsersService.recordConsent", () => {
@@ -36,6 +70,7 @@ describe("UsersService.recordConsent", () => {
     const svc = new UsersService(
       prisma as unknown as PrismaService,
       PRINCIPALS,
+      EVENTS,
     );
 
     await svc.recordConsent(
@@ -70,6 +105,7 @@ describe("UsersService.recordConsent", () => {
     const svc = new UsersService(
       prisma as unknown as PrismaService,
       PRINCIPALS,
+      EVENTS,
     );
 
     await expect(
@@ -90,11 +126,18 @@ describe("UsersService.recordConsent", () => {
 describe("UsersService.softDeleteAccount", () => {
   it("soft-deletes user, profiles, and revokes refresh tokens in a single transaction", async () => {
     const prisma = makePrisma();
-    prisma.user.findUnique.mockResolvedValue({ id: "u1", deletedAt: null });
+    prisma.user.findUnique.mockResolvedValue({
+      id: "u1",
+      deletedAt: null,
+      suspendedAt: null,
+      talentProfile: { id: "t1" },
+      producerProfile: null,
+    });
 
     const svc = new UsersService(
       prisma as unknown as PrismaService,
       PRINCIPALS,
+      EVENTS,
     );
     await svc.softDeleteAccount("u1");
 
@@ -117,6 +160,7 @@ describe("UsersService.softDeleteAccount", () => {
     const svc = new UsersService(
       prisma as unknown as PrismaService,
       PRINCIPALS,
+      EVENTS,
     );
     await expect(svc.softDeleteAccount("u1")).rejects.toBeInstanceOf(
       NotFoundError,
@@ -132,9 +176,30 @@ describe("UsersService.softDeleteAccount", () => {
     const svc = new UsersService(
       prisma as unknown as PrismaService,
       PRINCIPALS,
+      EVENTS,
     );
     await expect(svc.softDeleteAccount("u1")).rejects.toBeInstanceOf(
       NotFoundError,
     );
+  });
+});
+
+describe("UsersService.softDeleteAccount — suspension (QA 2026-11-02)", () => {
+  it("refuses a suspended account and writes nothing", async () => {
+    const prisma = makePrisma();
+    prisma.user.findUnique.mockResolvedValue({
+      id: "u1",
+      deletedAt: null,
+      suspendedAt: new Date(),
+    });
+    const svc = new UsersService(
+      prisma as unknown as PrismaService,
+      PRINCIPALS,
+      EVENTS,
+    );
+    await expect(svc.softDeleteAccount("u1")).rejects.toBeInstanceOf(
+      AccountSuspendedError,
+    );
+    expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 });

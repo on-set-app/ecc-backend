@@ -20,12 +20,6 @@ import { AccountSuspendedError } from "../errors/domain-errors";
 // =============================================================================
 const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
-// Writes a suspended user may still perform: deleting their own account is a
-// data-subject right, not a platform action.
-const ALLOWED_WRITES: ReadonlyArray<{ method: string; path: RegExp }> = [
-  { method: "DELETE", path: /^\/v1\/me\/?$/ },
-];
-
 @Injectable()
 export class SuspensionGuard implements CanActivate {
   constructor(
@@ -37,14 +31,10 @@ export class SuspensionGuard implements CanActivate {
     const req = ctx.switchToHttp().getRequest<Request>();
     const user = req.user;
     if (!user || user.role === "ADMIN") return true;
+    // No write exemptions. Self-delete used to be one (as a data right),
+    // but deleting locks the account and hid the suspension from the admin
+    // user page; a suspended user deletes through support (QA 2026-11-02).
     if (READ_METHODS.has(req.method)) return true;
-    if (
-      ALLOWED_WRITES.some(
-        (rule) => rule.method === req.method && rule.path.test(req.path),
-      )
-    ) {
-      return true;
-    }
 
     const status = await this.principals.getStatus(user.userId);
     if (!status?.suspendedAt) return true;

@@ -88,15 +88,16 @@ describe("SuspensionGuard", () => {
     expect(suspended.message).toContain("support@test.local");
   });
 
-  it("still lets a suspended user delete their own account (data rights)", async () => {
-    const { guard, principals } = makeGuard({
+  it("refuses a suspended user's self-delete (QA 2026-11-02 decision)", async () => {
+    // Deleting would lock the account and hide the suspension from the
+    // admin user page; a suspended user goes through support instead.
+    const { guard } = makeGuard({
       suspendedAt: new Date(),
       suspensionReason: "x",
     });
     await expect(
       guard.canActivate(mockCtx(TALENT, "DELETE", "/v1/me")),
-    ).resolves.toBe(true);
-    expect(principals.getStatus).not.toHaveBeenCalled();
+    ).rejects.toBeInstanceOf(AccountSuspendedError);
   });
 
   it("never blocks admins (they are suspended through provisioning, not here)", async () => {

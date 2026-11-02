@@ -19,7 +19,11 @@ import {
 } from "@shared";
 
 import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
-import { ThreadClosedError } from "../../common/errors/domain-errors";
+import {
+  MessageOnlyContactError,
+  ThreadBlockedError,
+  ThreadClosedError,
+} from "../../common/errors/domain-errors";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import {
   cacheKeys,
@@ -32,10 +36,15 @@ import { TalentRepository } from "../talent/talent.repository";
 
 import { sanitizeMessageBody } from "../../common/anti-leakage/anti-leakage";
 import {
+  isBlocked,
   toMessageView,
   toThreadView,
+  type MessageViewer,
   type ThreadWithApplicationStatus,
+  type ThreadWithEmbeds,
 } from "./messaging.mapper";
+import { deriveConversation } from "./messaging.conversation";
+import { coerceLocale } from "./messaging.system-templates";
 import { MessagingRepository } from "./messaging.repository";
 
 // =============================================================================
@@ -87,6 +96,7 @@ export class MessagingService {
     query: ListThreadsQuery,
   ): Promise<ThreadListResult> {
     const { side, profileId } = await this.resolveSide(userId);
+    const viewer = await this.viewerFor(userId, side);
     const cursorId = decodeCursor(query.cursor)?.id;
     const rows = await this.repo.listForUser({
       side,
@@ -97,8 +107,10 @@ export class MessagingService {
       limit: query.limit,
     });
     const hasMore = rows.length > query.limit;
-    const items = (hasMore ? rows.slice(0, query.limit) : rows).map((r) =>
-      toThreadView(r, side),
+    const page = hasMore ? rows.slice(0, query.limit) : rows;
+    const unread = await this.unreadByThread(side, page);
+    const items = page.map((r) =>
+      toThreadView(r, viewer, unread.get(r.id) ?? 0),
     );
     const nextCursor =
       hasMore && items.length > 0
@@ -122,7 +134,7 @@ export class MessagingService {
       thread.applicationId,
     );
     return {
-      ...toThreadView(thread, side),
+      ...(await this.threadViewFor(userId, thread, side)),
       applicationStatus: thread.application.status,
       booking,
     };
@@ -134,7 +146,8 @@ export class MessagingService {
     threadId: string,
     query: ListMessagesQuery,
   ): Promise<MessageListResult> {
-    await this.expectViewerSide(userId, threadId);
+    const { side } = await this.expectViewerSide(userId, threadId);
+    const viewer = await this.viewerFor(userId, side);
     const cursorId = decodeCursor(query.cursor)?.id;
     const rows = await this.repo.listMessages({
       threadId,
@@ -142,8 +155,8 @@ export class MessagingService {
       limit: query.limit,
     });
     const hasMore = rows.length > query.limit;
-    const items = (hasMore ? rows.slice(0, query.limit) : rows).map(
-      toMessageView,
+    const items = (hasMore ? rows.slice(0, query.limit) : rows).map((m) =>
+      toMessageView(m, viewer),
     );
     const nextCursor =
       hasMore && items.length > 0
@@ -163,6 +176,13 @@ export class MessagingService {
     input: SendMessageInput,
   ): Promise<SendMessageResult> {
     const { thread, side } = await this.expectViewerSide(userId, threadId);
+    // A block silences the thread in both directions. Checked before the
+    // closed guard so the client learns WHY it cannot write.
+    if (isBlocked(thread)) {
+      throw new ThreadBlockedError(
+        "Messaging is not available between these accounts.",
+      );
+    }
     if (thread.closedAt !== null) {
       throw new ThreadClosedError(
         "This thread is closed — no new messages can be sent.",
@@ -195,7 +215,7 @@ export class MessagingService {
       // already passed the schema's non-empty check.)
       const residual = sanitization.body.replace(/\[hidden\]/g, "").trim();
       if (residual.length === 0) {
-        throw new ThreadClosedError(
+        throw new MessageOnlyContactError(
           "Message has no content after removing contact details.",
         );
       }
@@ -242,7 +262,7 @@ export class MessagingService {
     }
 
     return {
-      message: toMessageView(message),
+      message: toMessageView(message, null),
       sanitization:
         sanitization && sanitization.detected.length > 0
           ? {
@@ -261,9 +281,9 @@ export class MessagingService {
       side === "TALENT" ? thread.talentId : thread.producerId;
     await this.cache.invalidate(cacheKeys.threadUnread(side, readerProfileId));
     // Re-read so the unread count + lastReadAt-derived state are fresh.
-    const refreshed = await this.repo.findById(threadId, side);
+    const refreshed = await this.repo.findById(threadId);
     if (!refreshed) throw new NotFoundError("Thread not found");
-    return toThreadView(refreshed, side);
+    return this.threadViewFor(userId, refreshed, side);
   }
 
   /** Total unread across all open threads — drives the messages-tab badge. */
@@ -286,7 +306,7 @@ export class MessagingService {
     applicationId: string;
     talentId: string;
     producerId: string;
-  }): Promise<{ id: string; created: boolean }> {
+  }): Promise<{ id: string; created: boolean } | null> {
     const existing = await this.repo.findByApplicationId(args.applicationId);
     if (existing) {
       // Re-open if it was closed (e.g. talent withdrew, then re-applied
@@ -294,6 +314,9 @@ export class MessagingService {
       // but the listener stays correct if it ever does).
       return { id: existing.id, created: false };
     }
+    // No new conversation between blocked parties (null = no thread).
+    const talent = await this.talents.findById(args.talentId);
+    if (talent?.blockedProducers?.includes(args.producerId)) return null;
     const thread = await this.repo.upsertThread({
       applicationId: args.applicationId,
       talentId: args.talentId,
@@ -313,6 +336,7 @@ export class MessagingService {
     toId: string;
     body: string;
     systemEventType: string;
+    systemParams?: Readonly<Record<string, string | undefined>>;
     bookingId?: string;
   }): Promise<void> {
     await this.repo.appendSystemMessageInTransaction(args);
@@ -338,6 +362,55 @@ export class MessagingService {
     if (!thread || thread.closedAt !== null) return;
     await this.repo.closeThread(thread.id);
     await this.invalidateThreadUnread(thread.talentId, thread.producerId);
+  }
+
+  /**
+   * Block (QA 2026-11-02): close every open thread between a talent and a
+   * producer. Called by the listener on talent.blocked_producer. Reads and
+   * sends are also guarded at request time (isBlocked), so a missed event
+   * can never leave a blocked pair able to message.
+   */
+  async closeThreadsBetween(
+    talentId: string,
+    producerId: string,
+  ): Promise<void> {
+    const open = await this.repo.findOpenBetween(talentId, producerId);
+    for (const thread of open) {
+      await this.repo.closeThread(thread.id);
+    }
+    if (open.length > 0)
+      await this.invalidateThreadUnread(talentId, producerId);
+  }
+
+  /**
+   * QA 2026-11-02: bring the thread in line with the committed booking state
+   * (see messaging.conversation.ts). Called by the listener on every booking
+   * event instead of applying a per-event transition, so out-of-order events
+   * can no longer leave a live offer next to a closed thread. Returns TRUE
+   * when this call moved the thread INTO CONFIRMED — the cue for the
+   * contact.revealed notice, which must appear once and only on a thread
+   * both sides can write in.
+   */
+  async syncConversationWithBooking(applicationId: string): Promise<boolean> {
+    const result = await this.repo.syncConversation(
+      applicationId,
+      deriveConversation,
+    );
+    if (!result) return false;
+    if (result.before.open !== result.after.open) {
+      const participants = await this.repo.findParticipants(result.threadId);
+      if (participants) {
+        await this.invalidateThreadUnread(
+          participants.talentId,
+          participants.producerId,
+        );
+      }
+    }
+    return (
+      result.after.open &&
+      result.after.status === ConversationStatuses.Confirmed &&
+      result.before.status !== ConversationStatuses.Confirmed
+    );
   }
 
   /**
@@ -412,6 +485,40 @@ export class MessagingService {
   // Helpers
   // ===========================================================================
 
+  /** The reader's side + language, for per-viewer projection. */
+  private async viewerFor(
+    userId: string,
+    side: ViewerSide,
+  ): Promise<MessageViewer> {
+    return {
+      side,
+      locale: coerceLocale(await this.repo.findUserLocale(userId)),
+    };
+  }
+
+  private unreadByThread(
+    side: ViewerSide,
+    threads: readonly ThreadWithEmbeds[],
+  ): Promise<Map<string, number>> {
+    return this.repo.countUnreadByThread(
+      side,
+      threads.map((t) => ({
+        id: t.id,
+        readAt: side === "TALENT" ? t.talentLastReadAt : t.producerLastReadAt,
+      })),
+    );
+  }
+
+  private async threadViewFor(
+    userId: string,
+    thread: ThreadWithEmbeds,
+    side: ViewerSide,
+  ): Promise<ThreadView> {
+    const viewer = await this.viewerFor(userId, side);
+    const unread = await this.unreadByThread(side, [thread]);
+    return toThreadView(thread, viewer, unread.get(thread.id) ?? 0);
+  }
+
   /**
    * Unread badge served cache-aside — polled by the messages tab and
    * inbox on every focus, so a 30s cache absorbs almost all of it.
@@ -467,11 +574,11 @@ export class MessagingService {
     userId: string,
     threadId: string,
   ): Promise<{
-    thread: ThreadWithApplicationStatus & { _count: { messages: number } };
+    thread: ThreadWithApplicationStatus;
     side: ViewerSide;
   }> {
     const { side, profileId } = await this.resolveSide(userId);
-    const thread = await this.repo.findById(threadId, side);
+    const thread = await this.repo.findById(threadId);
     if (!thread) throw new NotFoundError("Thread not found");
     const ownsThread =
       side === "TALENT"

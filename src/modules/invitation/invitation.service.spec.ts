@@ -143,6 +143,17 @@ describe("InvitationService.invite", () => {
     );
   });
 
+  it("redacts contact details from the note before storing it", async () => {
+    const { service, repo } = makeService();
+    await service.invite("u-prod", {
+      ...INPUT,
+      note: "Call me on 01012345678 to talk",
+    });
+    const stored = (repo.create.mock.calls[0]?.[0] as { note: string }).note;
+    expect(stored).not.toContain("01012345678");
+    expect(stored).toContain("[hidden]");
+  });
+
   it("requires a producer profile", async () => {
     const { service, producers } = makeService();
     producers.findByUserId.mockResolvedValueOnce(null);

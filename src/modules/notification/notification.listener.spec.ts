@@ -25,6 +25,7 @@ import type { PrismaService } from "../../infra/prisma/prisma.service";
 import type { PushService } from "../push/push.service";
 
 import { NotificationListener } from "./notification.listener";
+import { NotificationSender } from "./notification.sender";
 import type { NotificationService } from "./notification.service";
 
 // =============================================================================
@@ -60,10 +61,14 @@ function makeListener() {
   const prisma = makePrisma();
   const notifications = makeNotifications();
   const push = makePush();
-  const listener = new NotificationListener(
+  const sender = new NotificationSender(
     notifications as unknown as NotificationService,
     prisma as unknown as PrismaService,
     push as unknown as PushService,
+  );
+  const listener = new NotificationListener(
+    sender,
+    prisma as unknown as PrismaService,
   );
   return { listener, prisma, notifications, push };
 }
@@ -245,6 +250,23 @@ describe("NotificationListener.onProjectDatesChanged (decision G)", () => {
         userId: "user-2",
         subjectId: "app-2",
         actionRoute: "/applications/app-2",
+      }),
+    );
+  });
+});
+
+describe("NotificationListener stores template params", () => {
+  it("records the tokens so the feed can re-render in another locale", async () => {
+    const { listener, prisma, notifications } = makeListener();
+    prisma.thread.findUnique.mockResolvedValue(null);
+    await listener.onBookingDeclined({ ...bookingPayload, reason: "busy" });
+    expect(notifications.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        params: expect.objectContaining({
+          role: "Lead",
+          talent: "Mario Sobhy",
+          reason: "busy",
+        }),
       }),
     );
   });

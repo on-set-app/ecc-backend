@@ -1,13 +1,17 @@
 import type { EventName } from "@shared";
 
+import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
+
 // =============================================================================
 // SYSTEM message templates — Sprint 6.
 // -----------------------------------------------------------------------------
 // Inline narrations rendered inside the chat thread when a booking
 // transitions or the application is shortlisted. Distinct from
 // notification templates (those go to the bell feed; these go inline).
-// Both are rendered server-side at the recipient's locale and stored
-// verbatim in Message.body.
+// QA 2026-11-02: the tokens are stored on the row (Message.systemParams)
+// and the line is rendered at READ time for the viewer — their locale and
+// their side of the thread. Message.body keeps the write-time rendering
+// (recipient's locale and side) as the fallback for older rows.
 //
 // Tokens (same as notification templates):
 //   {role}     {project}     {producer}     {talent}     {reason}
@@ -15,9 +19,26 @@ import type { EventName } from "@shared";
 
 export type SupportedLocale = "en" | "ar";
 
+/** Whose side of the thread the line is rendered for. */
+export type SystemAudience = "TALENT" | "PRODUCER";
+
 interface Template {
   readonly body: string;
   readonly bodyWithReason?: string;
+}
+
+// QA 2026-11-02: every line is written once per side. Both participants read
+// the same row, so a single talent-addressed line ("shortlisted you… send a
+// message") showed up on the producer's screen too. The actor reads their
+// own action in the second person ("You cancelled the booking"); the other
+// side reads it with the actor's name.
+interface AudienceTemplates {
+  readonly TALENT: Template;
+  readonly PRODUCER: Template;
+}
+
+function both(template: Template): AudienceTemplates {
+  return { TALENT: template, PRODUCER: template };
 }
 
 // ON-SET Phase 2: synthetic template key — NOT a domain event. The
@@ -50,84 +71,145 @@ const SYSTEM_EVENT_KEYS = [
 
 type SystemEventKey = (typeof SYSTEM_EVENT_KEYS)[number];
 
-const TEMPLATES: Record<SupportedLocale, Record<SystemEventKey, Template>> = {
+// Arabic is gender-neutral by construction: the reader's own actions use the
+// second-person past ("قبلت", "ألغيت", "بعت"), which is written the same for
+// a man and a woman, and the other party's actions use passive or nominal
+// forms ("تم قبول الحجز من…") so the actor's name never drives a gendered
+// verb. No slash wording.
+const TEMPLATES: Record<
+  SupportedLocale,
+  Record<SystemEventKey, AudienceTemplates>
+> = {
   en: {
     "application.shortlisted": {
-      body: "{producer} shortlisted you for {role}. Send a message to introduce yourself.",
+      TALENT: {
+        body: "{producer} shortlisted you for {role}. Send a message to introduce yourself.",
+      },
+      PRODUCER: {
+        body: "You shortlisted {talent} for {role}. Send a message to get started.",
+      },
     },
     "booking.issued": {
-      body: "{producer} sent a booking offer for {role}.",
+      TALENT: { body: "{producer} sent you a booking offer for {role}." },
+      PRODUCER: { body: "You sent {talent} a booking offer for {role}." },
     },
     "booking.accepted": {
-      body: "{talent} accepted the booking.",
+      TALENT: { body: "You accepted the booking for {role}." },
+      PRODUCER: { body: "{talent} accepted the booking for {role}." },
     },
     "booking.declined": {
-      body: "{talent} declined the booking.",
-      bodyWithReason: "{talent} declined the booking. Reason: {reason}",
+      TALENT: {
+        body: "You declined the booking.",
+        bodyWithReason: "You declined the booking. Reason: {reason}",
+      },
+      PRODUCER: {
+        body: "{talent} declined the booking.",
+        bodyWithReason: "{talent} declined the booking. Reason: {reason}",
+      },
     },
     "booking.cancelled": {
-      body: "{producer} cancelled the booking.",
-      bodyWithReason: "{producer} cancelled the booking. Reason: {reason}",
+      TALENT: {
+        body: "{producer} cancelled the booking.",
+        bodyWithReason: "{producer} cancelled the booking. Reason: {reason}",
+      },
+      PRODUCER: {
+        body: "You cancelled the booking.",
+        bodyWithReason: "You cancelled the booking. Reason: {reason}",
+      },
     },
-    "booking.completed": {
-      body: "Booking marked complete.",
-    },
+    "booking.completed": both({ body: "Booking marked complete." }),
     "tape_request.created": {
-      body: "{producer} asked for a self-tape for {role}.",
+      TALENT: { body: "{producer} asked you for a self-tape for {role}." },
+      PRODUCER: { body: "You asked {talent} for a self-tape for {role}." },
     },
     "tape_request.submitted": {
-      body: "{talent} sent their self-tape.",
+      TALENT: { body: "You sent your self-tape." },
+      PRODUCER: { body: "{talent} sent their self-tape." },
     },
     "tape_request.declined": {
-      body: "{talent} turned down the self-tape request.",
-      bodyWithReason:
-        "{talent} turned down the self-tape request. Reason: {reason}",
+      TALENT: {
+        body: "You turned down the self-tape request.",
+        bodyWithReason:
+          "You turned down the self-tape request. Reason: {reason}",
+      },
+      PRODUCER: {
+        body: "{talent} turned down the self-tape request.",
+        bodyWithReason:
+          "{talent} turned down the self-tape request. Reason: {reason}",
+      },
     },
     "tape_request.cancelled": {
-      body: "{producer} withdrew the self-tape request.",
+      TALENT: { body: "{producer} withdrew the self-tape request." },
+      PRODUCER: { body: "You withdrew the self-tape request." },
     },
-    "contact.revealed": {
+    "contact.revealed": both({
       body: "Booking confirmed — you can now share phone numbers and contact details in this chat.",
-    },
+    }),
   },
   ar: {
     "application.shortlisted": {
-      body: "اختارتك {producer} في القائمة المختصرة لدور {role}. ابعت رسالة تعريفية.",
+      TALENT: {
+        body: "تم اختيارك في القائمة المختصرة لدور {role} من {producer}. رسالة تعريف قصيرة بتفرق.",
+      },
+      PRODUCER: {
+        body: "اخترت {talent} للقائمة المختصرة لدور {role}. المحادثة مفتوحة دلوقتي.",
+      },
     },
     "booking.issued": {
-      body: "أرسلت {producer} عرض حجز لدور {role}.",
+      TALENT: { body: "وصلك عرض حجز من {producer} لدور {role}." },
+      PRODUCER: { body: "بعت عرض حجز لـ{talent} لدور {role}." },
     },
     "booking.accepted": {
-      body: "قبل/قبلت {talent} الحجز.",
+      TALENT: { body: "قبلت الحجز لدور {role}." },
+      PRODUCER: { body: "تم قبول الحجز لدور {role} من {talent}." },
     },
     "booking.declined": {
-      body: "رفض/رفضت {talent} الحجز.",
-      bodyWithReason: "رفض/رفضت {talent} الحجز. السبب: {reason}",
+      TALENT: {
+        body: "رفضت الحجز.",
+        bodyWithReason: "رفضت الحجز. السبب: {reason}",
+      },
+      PRODUCER: {
+        body: "تم رفض الحجز من {talent}.",
+        bodyWithReason: "تم رفض الحجز من {talent}. السبب: {reason}",
+      },
     },
     "booking.cancelled": {
-      body: "ألغت {producer} الحجز.",
-      bodyWithReason: "ألغت {producer} الحجز. السبب: {reason}",
+      TALENT: {
+        body: "تم إلغاء الحجز من {producer}.",
+        bodyWithReason: "تم إلغاء الحجز من {producer}. السبب: {reason}",
+      },
+      PRODUCER: {
+        body: "ألغيت الحجز.",
+        bodyWithReason: "ألغيت الحجز. السبب: {reason}",
+      },
     },
-    "booking.completed": {
-      body: "تم تأكيد اكتمال الحجز.",
-    },
+    "booking.completed": both({ body: "تم تأكيد اكتمال الحجز." }),
     "tape_request.created": {
-      body: "طلبت {producer} سيلف تيب لدور {role}.",
+      TALENT: { body: "طلب سيلف تيب من {producer} لدور {role}." },
+      PRODUCER: { body: "طلبت سيلف تيب من {talent} لدور {role}." },
     },
     "tape_request.submitted": {
-      body: "بعت/بعتت {talent} السيلف تيب.",
+      TALENT: { body: "بعت السيلف تيب." },
+      PRODUCER: { body: "وصل السيلف تيب من {talent}." },
     },
     "tape_request.declined": {
-      body: "اعتذر/اعتذرت {talent} عن طلب السيلف تيب.",
-      bodyWithReason:
-        "اعتذر/اعتذرت {talent} عن طلب السيلف تيب. السبب: {reason}",
+      TALENT: {
+        body: "اعتذرت عن طلب السيلف تيب.",
+        bodyWithReason: "اعتذرت عن طلب السيلف تيب. السبب: {reason}",
+      },
+      PRODUCER: {
+        body: "تم الاعتذار عن طلب السيلف تيب من {talent}.",
+        bodyWithReason:
+          "تم الاعتذار عن طلب السيلف تيب من {talent}. السبب: {reason}",
+      },
     },
     "tape_request.cancelled": {
-      body: "سحبت {producer} طلب السيلف تيب.",
+      TALENT: { body: "تم سحب طلب السيلف تيب من {producer}." },
+      PRODUCER: { body: "سحبت طلب السيلف تيب." },
     },
-    "contact.revealed": {
+    "contact.revealed": both({
       body: "تم تأكيد الحجز — تقدروا دلوقتي تتبادلوا أرقام التليفون وبيانات التواصل هنا.",
-    },
+    }),
   },
 };
 
@@ -147,18 +229,19 @@ function applyTokens(template: string, tokens: SystemTokens): string {
 }
 
 /**
- * Render a SYSTEM message body for the given upstream event in the
- * recipient's locale. Returns null if the event has no template
- * (caller should skip writing a message rather than persist a generic
- * fallback that could ship as the wrong-language string in prod).
+ * Render a SYSTEM message body for the given upstream event, in `locale`,
+ * for the `audience` side of the thread. Called at write time (the stored
+ * fallback, rendered for the recipient) and again at read time for the
+ * viewer, from the row's stored tokens.
  *
  * Accepts either a domain event name or the synthetic
  * CONTACT_REVEALED_KEY (the only template with no backing domain event).
  */
 export function renderSystemMessageBody(
-  eventName: EventName | typeof CONTACT_REVEALED_KEY,
+  eventName: EventName | typeof CONTACT_REVEALED_KEY | string,
   locale: SupportedLocale,
   tokens: SystemTokens,
+  audience: SystemAudience,
 ): string {
   const key = (SYSTEM_EVENT_KEYS as readonly string[]).includes(eventName)
     ? (eventName as SystemEventKey)
@@ -169,10 +252,33 @@ export function renderSystemMessageBody(
     return locale === "ar" ? "تحديث على الحجز" : "Booking update";
   }
   const localeTemplates = TEMPLATES[locale] ?? TEMPLATES.en;
-  const tpl = localeTemplates[key];
-  const body =
-    tokens.reason && tpl.bodyWithReason ? tpl.bodyWithReason : tpl.body;
-  return applyTokens(body, tokens);
+  const tpl = localeTemplates[key][audience];
+  // The reason is free text a person typed: same contact redaction as chat.
+  const reason = redactContactDetails(tokens.reason);
+  const body = reason && tpl.bodyWithReason ? tpl.bodyWithReason : tpl.body;
+  return applyTokens(body, { ...tokens, reason });
+}
+
+const SYSTEM_TOKEN_KEYS = [
+  "role",
+  "project",
+  "producer",
+  "talent",
+  "reason",
+] as const satisfies ReadonlyArray<keyof SystemTokens>;
+
+/** Narrow a stored `systemParams` JSON value back to SystemTokens. */
+export function toSystemTokens(raw: unknown): SystemTokens | null {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    return null;
+  }
+  const source = raw as Record<string, unknown>;
+  const tokens: SystemTokens = {};
+  for (const key of SYSTEM_TOKEN_KEYS) {
+    const value = source[key];
+    if (typeof value === "string") tokens[key] = value;
+  }
+  return tokens;
 }
 
 export function coerceLocale(raw: string | null | undefined): SupportedLocale {

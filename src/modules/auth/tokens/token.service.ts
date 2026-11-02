@@ -8,9 +8,11 @@ import type { UserRole } from "@shared";
 
 import { AppConfigService } from "../../../config/config.service";
 import {
+  AccountLockedError,
   RefreshTokenInvalidError,
   RefreshTokenReusedError,
 } from "../../../common/errors/domain-errors";
+import { PrincipalStatusService } from "../../../infra/principal/principal-status.service";
 import { PrismaService } from "../../../infra/prisma/prisma.service";
 
 export interface TokenPair {
@@ -24,6 +26,8 @@ export interface AccessClaims {
   role: UserRole;
   typ: "access";
   jti: string;
+  // Session family, so revoking the family can stop its access tokens too.
+  fam: string;
 }
 
 export interface RefreshClaims {
@@ -45,6 +49,7 @@ export class TokenService {
     private readonly jwt: JwtService,
     private readonly config: AppConfigService,
     private readonly prisma: PrismaService,
+    private readonly principals: PrincipalStatusService,
   ) {}
 
   async issuePair(params: {
@@ -65,6 +70,7 @@ export class TokenService {
         role: params.role,
         typ: "access",
         jti: accessJti,
+        fam: family,
       } satisfies AccessClaims,
       {
         secret: this.config.auth.accessSecret,
@@ -167,6 +173,24 @@ export class TokenService {
       throw new RefreshTokenInvalidError("Refresh token not accepted here");
     }
 
+    // QA 2026-11-02: a deleted (locked) account's tokens were all revoked by
+    // the delete, so rotation used to report REFRESH_TOKEN_REUSED — a
+    // security alarm for what is an ordinary locked account. Name the lock,
+    // the same code the OTP door returns, so the client can say so.
+    const principal = await this.prisma.user.findUnique({
+      where: { id: claims.sub },
+      select: { deletedAt: true },
+    });
+    if (!principal) {
+      throw new RefreshTokenInvalidError("Refresh token not recognized");
+    }
+    if (principal.deletedAt) {
+      throw new AccountLockedError(
+        "Account locked",
+        "This account was deleted and is locked. Contact support to restore it.",
+      );
+    }
+
     const jtiHash = this.hashJti(claims.jti);
 
     // Compare-and-swap: atomically revoke the presented token if it is still
@@ -195,10 +219,7 @@ export class TokenService {
       throw new RefreshTokenInvalidError("Refresh token not recognized");
     }
     if (decision.kind === "reused") {
-      await this.prisma.refreshToken.updateMany({
-        where: { family: decision.family, revokedAt: null },
-        data: { revokedAt: new Date() },
-      });
+      await this.revokeFamily(decision.family);
       throw new RefreshTokenReusedError(
         "Refresh token reuse detected; family revoked",
       );
@@ -231,6 +252,16 @@ export class TokenService {
       where: { family, revokedAt: null },
       data: { revokedAt: new Date() },
     });
+    await this.principals.markFamilyRevoked(family, this.longestAccessTtl());
+  }
+
+  // The flag must outlive every access token the family could have minted;
+  // the role is not known here, so take the longer of the two TTLs.
+  private longestAccessTtl(): number {
+    return Math.max(
+      ttlToSeconds(this.config.auth.accessTtl),
+      ttlToSeconds(this.config.auth.adminAccessTtl),
+    );
   }
 
   async revokeAllForUser(userId: string): Promise<void> {

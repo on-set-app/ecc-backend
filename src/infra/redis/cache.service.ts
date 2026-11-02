@@ -42,6 +42,25 @@ export class CacheService {
     return value;
   }
 
+  /** Set a presence flag with a TTL. Fail-open: a Redis error is logged. */
+  async setFlag(key: string, ttlSeconds: number): Promise<void> {
+    try {
+      await this.redis.getClient().set(key, "1", "EX", ttlSeconds);
+    } catch (err) {
+      this.logger.warn(`Flag write failed for ${key}: ${messageOf(err)}`);
+    }
+  }
+
+  /** Is the flag set? Fail-open: a Redis error reads as "not set". */
+  async hasFlag(key: string): Promise<boolean> {
+    try {
+      return (await this.redis.getClient().exists(key)) === 1;
+    } catch (err) {
+      this.logger.warn(`Flag read failed for ${key}: ${messageOf(err)}`);
+      return false;
+    }
+  }
+
   async invalidate(...keys: string[]): Promise<void> {
     if (keys.length === 0) return;
     try {

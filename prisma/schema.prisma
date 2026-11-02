@@ -166,6 +166,13 @@ enum NotificationType {
   SHOOT_REMINDER
   SHOOT_TODAY
   RATING_REMINDER
+  // QA 2026-11-02: moderation outcomes, written by the admin modules.
+  PROJECT_APPROVED
+  PROJECT_REJECTED
+  MODERATION_WARNING
+  CONTENT_HIDDEN
+  CONTENT_RESTORED
+  REPORT_RESOLVED
 }
 
 // ON-SET Phase 8: how urgently a notification reaches the phone. Decided at
@@ -931,6 +938,10 @@ model Message {
   // (e.g. 'booking.issued', 'booking.cancelled'). NULL for USER messages.
   // Used by mobile to render a distinct icon/style per system event kind.
   systemEventType String?
+  // QA 2026-11-02: SYSTEM-message template tokens. When set, the body is
+  // rendered at read time for the VIEWER (their locale and their side of the
+  // thread); `body` stays as the write-time fallback for older rows.
+  systemParams    Json?
   // For SYSTEM messages narrating a booking event: the booking this
   // message references. Lets mobile render an interactive offer card
   // anchored to the real Booking aggregate. NULL for USER messages and
@@ -1055,6 +1066,9 @@ model Booking {
   shootDayNotifiedAt   DateTime?
   ratingReminderSentAt DateTime?
 
+  // QA 2026-11-02: set when this booking needs an admin (see below).
+  attention BookingAttention?
+
   // Sprint 8: 0..2 reviews per booking (one per direction). Cascade
   // delete so an admin purging a booking sweeps its reviews too — the
   // cached avg on the profile is recomputed via the same service path.
@@ -1082,6 +1096,27 @@ model Booking {
   // db pull.
 }
 
+// QA 2026-11-02: an ACCEPTED booking that needs a person. Today the only
+// reason is that the talent or the producer deleted their account: the
+// booking is not cancelled (the other side cleared that day and must hear it
+// from someone), so it is queued for an admin instead of silently orphaned.
+// A separate row, not columns on Booking, so the queue is one index scan and
+// resolving a flag keeps its history.
+model BookingAttention {
+  id         String    @id @default(cuid())
+  bookingId  String    @unique
+  booking    Booking   @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  // BookingAttentionReason value (shared/constants/account-lifecycle).
+  reason     String
+  // Whose account triggered it, for the admin's context.
+  userId     String?
+  createdAt  DateTime  @default(now())
+  resolvedAt DateTime?
+  resolvedBy String?
+
+  @@index([resolvedAt, createdAt])
+}
+
 // --- Notification --------------------------------------------------------
 // Pre-rendered persistence for in-app notifications. Title/body are baked
 // at write time using the recipient's locale so list-rendering on mobile
@@ -1102,6 +1137,11 @@ model Notification {
   subjectType String
   subjectId   String
   actionRoute String?
+  // QA 2026-11-02: the template tokens the row was written with. When set,
+  // title/body are re-rendered at read time in the reader's CURRENT locale;
+  // the stored title/body are the write-time fallback (and what rows written
+  // before this column existed still show).
+  params      Json?
   // ON-SET Phase 8: delivery tier, decided at write time. Existing rows
   // backfill to STANDARD — the tier that pushes but does not shout, which is
   // the only safe assumption about a notification nobody classified.
