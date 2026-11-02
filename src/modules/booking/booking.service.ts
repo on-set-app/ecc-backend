@@ -216,7 +216,7 @@ export class BookingService {
       booking.id,
       booking.applicationId,
       booking.status,
-      input.reason ?? null,
+      redactContactDetails(input.reason) ?? null,
     );
     if (!updated) {
       throw this.staleTransition("cancel");
@@ -224,7 +224,7 @@ export class BookingService {
 
     await this.emitBookingEvent(Events.BookingCancelled, updated, {
       recipientUserId: await this.lookupTalentUserId(updated.talentId),
-      reason: input.reason,
+      reason: redactContactDetails(input.reason),
     });
 
     return toBookingView(updated, "full", { viewer: "producer" });
@@ -394,7 +394,7 @@ export class BookingService {
     const updated = await this.repo.declineInTransaction(
       booking.id,
       booking.applicationId,
-      input.reason ?? null,
+      redactContactDetails(input.reason) ?? null,
     );
     if (!updated) {
       throw this.staleTransition("decline");
@@ -402,7 +402,7 @@ export class BookingService {
 
     await this.emitBookingEvent(Events.BookingDeclined, updated, {
       recipientUserId: await this.lookupProducerUserId(updated.producerId),
-      reason: input.reason,
+      reason: redactContactDetails(input.reason),
     });
 
     return toBookingView(updated, "full", { viewer: "talent" });

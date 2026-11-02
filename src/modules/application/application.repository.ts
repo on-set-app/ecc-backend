@@ -298,23 +298,33 @@ export class ApplicationRepository {
     from: readonly ApplicationStatus[],
     to: ApplicationStatus,
     opts: { readonly cancelIssuedOffers: boolean },
-  ): Promise<ApplicationWithEmbeds | null> {
+  ): Promise<{
+    application: ApplicationWithEmbeds;
+    cancelledBookingIds: string[];
+  } | null> {
     return this.prisma.$transaction(async (tx) => {
       const moved = await tx.application.updateMany({
         where: { id, status: { in: [...from] } },
         data: { status: to },
       });
       if (moved.count === 0) return null;
+      let cancelledBookingIds: string[] = [];
       if (opts.cancelIssuedOffers) {
-        await tx.booking.updateMany({
+        const issued = await tx.booking.findMany({
           where: { applicationId: id, status: "ISSUED" },
+          select: { id: true },
+        });
+        cancelledBookingIds = issued.map((b) => b.id);
+        await tx.booking.updateMany({
+          where: { id: { in: cancelledBookingIds }, status: "ISSUED" },
           data: { status: "CANCELLED", cancelledAt: new Date() },
         });
       }
-      return tx.application.findUniqueOrThrow({
+      const application = await tx.application.findUniqueOrThrow({
         where: { id },
         include: APPLICATION_EMBEDS,
       });
+      return { application, cancelledBookingIds };
     });
   }
 

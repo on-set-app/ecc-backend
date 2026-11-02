@@ -30,7 +30,10 @@ import {
 import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import { R2Service } from "../../infra/media/r2.service";
-import { sanitizeMessageBody } from "../../common/anti-leakage/anti-leakage";
+import {
+  redactContactDetails,
+  sanitizeMessageBody,
+} from "../../common/anti-leakage/anti-leakage";
 import { assertProjectOpen } from "../application/project-open";
 import { ProducerRepository } from "../producer/producer.repository";
 import { TalentRepository } from "../talent/talent.repository";
@@ -184,8 +187,8 @@ export class TapeService {
         applicationId,
         talentId: application.talentId,
         producerId: producer.id,
-        instructions: input.instructions,
-        sides: input.sides ?? null,
+        instructions: redactContactDetails(input.instructions),
+        sides: redactContactDetails(input.sides) ?? null,
         dueAt: input.dueAt ? new Date(input.dueAt) : null,
         // NULL means "service default"; the view resolves it on the way out.
         tapeLimitSec: input.tapeLimitSec ?? null,

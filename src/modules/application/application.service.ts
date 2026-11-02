@@ -10,6 +10,7 @@ import {
   NO_SKILL_HITS,
   type ApplicationListResult,
   type ApplicationStatusChangedPayload,
+  type BookingEventPayload,
   type ApplicationSubmittedPayload,
   type ApplicationView,
   type CreateApplicationInput,
@@ -400,12 +401,14 @@ export class ApplicationService {
     applicationId: string,
   ): Promise<ApplicationView> {
     const app = await this.expectProducerOwnership(userId, applicationId);
-    const updated = await this.transition(
-      app,
-      ["SHORTLISTED"],
-      "SUBMITTED",
-      "unshortlist",
-    );
+    const { application: updated, cancelledBookingIds } =
+      await this.transitionCancellingOffers(
+        app,
+        ["SHORTLISTED"],
+        "SUBMITTED",
+        "unshortlist",
+      );
+    await this.emitOfferCancelled(updated, cancelledBookingIds);
     return toApplicationView(updated, "producer");
   }
 
@@ -501,6 +504,29 @@ export class ApplicationService {
     to: ApplicationStatus,
     verb: string,
   ): Promise<ApplicationWithEmbeds> {
+    const { application } = await this.transitionCancellingOffers(
+      app,
+      from,
+      to,
+      verb,
+    );
+    return application;
+  }
+
+  /**
+   * `transition`, also returning the ids of the ISSUED offers it cancelled.
+   * Withdraw and reject need no booking event for those: their own status
+   * event already notifies and closes the thread. Unshortlist does.
+   */
+  private async transitionCancellingOffers(
+    app: ApplicationWithEmbeds,
+    from: readonly ApplicationStatus[],
+    to: ApplicationStatus,
+    verb: string,
+  ): Promise<{
+    application: ApplicationWithEmbeds;
+    cancelledBookingIds: string[];
+  }> {
     const updated = from.includes(app.status)
       ? await this.repo.transition(app.id, from, to, {
           cancelIssuedOffers: OFFER_CANCELLING_TARGETS.includes(to),
@@ -597,5 +623,30 @@ export class ApplicationService {
       talentDisplayName: app.talent.displayName,
     };
     this.events.emit(event, payload);
+  }
+
+  /** Tells the talent an offer went away with the shortlist it came from. */
+  private async emitOfferCancelled(
+    app: ApplicationWithEmbeds,
+    bookingIds: readonly string[],
+  ): Promise<void> {
+    if (bookingIds.length === 0 || !app.talent.userId) return;
+    const producer = await this.producers.findById(app.role.project.producerId);
+    if (!producer) return;
+    for (const bookingId of bookingIds) {
+      const payload: BookingEventPayload = {
+        bookingId,
+        applicationId: app.id,
+        roleId: app.roleId,
+        talentId: app.talentId,
+        producerId: producer.id,
+        recipientUserId: app.talent.userId,
+        roleTitle: app.role.title,
+        projectTitle: app.role.project.title,
+        producerCompanyName: producer.companyName,
+        talentDisplayName: app.talent.displayName,
+      };
+      this.events.emit(Events.BookingCancelled, payload);
+    }
   }
 }

@@ -1,5 +1,6 @@
 import type { Application, Project, Role, TalentProfile } from "@prisma/client";
 
+import { Events } from "@shared";
 import {
   ForbiddenError,
   NotFoundError,
@@ -463,9 +464,10 @@ describe("ApplicationService.withdraw", () => {
   it("flips SUBMITTED → WITHDRAWN for the owning talent", async () => {
     const { svc, repo } = makeService();
     repo.findById.mockResolvedValue(makeEmbed({ status: "SUBMITTED" }));
-    repo.transition.mockImplementation(async (_id, _from, to) =>
-      makeEmbed({ status: to as Application["status"] }),
-    );
+    repo.transition.mockImplementation(async (_id, _from, to) => ({
+      application: makeEmbed({ status: to as Application["status"] }),
+      cancelledBookingIds: [],
+    }));
 
     const view = await svc.withdraw("u-talent", "a1");
 
@@ -499,9 +501,10 @@ describe("ApplicationService.shortlist", () => {
   it("flips SUBMITTED → SHORTLISTED for the owning producer", async () => {
     const { svc, repo } = makeService();
     repo.findById.mockResolvedValue(makeEmbed({ status: "SUBMITTED" }));
-    repo.transition.mockImplementation(async (_id, _from, to) =>
-      makeEmbed({ status: to as Application["status"] }),
-    );
+    repo.transition.mockImplementation(async (_id, _from, to) => ({
+      application: makeEmbed({ status: to as Application["status"] }),
+      cancelledBookingIds: [],
+    }));
 
     const view = await svc.shortlist("u-prod", "a1");
 
@@ -537,9 +540,10 @@ describe("ApplicationService.reject", () => {
     async (status) => {
       const { svc, repo } = makeService();
       repo.findById.mockResolvedValue(makeEmbed({ status }));
-      repo.transition.mockImplementation(async (_id, _from, to) =>
-        makeEmbed({ status: to as Application["status"] }),
-      );
+      repo.transition.mockImplementation(async (_id, _from, to) => ({
+        application: makeEmbed({ status: to as Application["status"] }),
+        cancelledBookingIds: [],
+      }));
 
       const view = await svc.reject("u-prod", "a1");
 
@@ -851,7 +855,10 @@ describe("ApplicationService.unshortlist", () => {
   it("moves a SHORTLISTED application back to SUBMITTED", async () => {
     const { svc, repo } = makeService();
     repo.findById.mockResolvedValue(makeEmbed({ status: "SHORTLISTED" }));
-    repo.transition.mockResolvedValue(makeEmbed({ status: "SUBMITTED" }));
+    repo.transition.mockResolvedValue({
+      application: makeEmbed({ status: "SUBMITTED" }),
+      cancelledBookingIds: [],
+    });
 
     const view = await svc.unshortlist("u-prod", "a1");
 
@@ -870,11 +877,36 @@ describe("ApplicationService.unshortlist", () => {
     // a producer who genuinely changed their mind rejects, which does notify.
     const { svc, repo, events } = makeService();
     repo.findById.mockResolvedValue(makeEmbed({ status: "SHORTLISTED" }));
-    repo.transition.mockResolvedValue(makeEmbed({ status: "SUBMITTED" }));
+    repo.transition.mockResolvedValue({
+      application: makeEmbed({ status: "SUBMITTED" }),
+      cancelledBookingIds: [],
+    });
 
     await svc.unshortlist("u-prod", "a1");
 
     expect(events.emit).not.toHaveBeenCalled();
+  });
+
+  it("tells the talent when it cancels their live offer", async () => {
+    const { svc, repo, producers, events } = makeService();
+    producers.findById.mockResolvedValue({
+      id: "p1",
+      userId: "u-prod",
+      companyName: "Acme",
+    });
+    repo.findById.mockResolvedValue(makeEmbed({ status: "SHORTLISTED" }));
+    repo.transition.mockResolvedValue({
+      application: makeEmbed({ status: "SUBMITTED" }),
+      cancelledBookingIds: ["b1"],
+    });
+
+    await svc.unshortlist("u-prod", "a1");
+
+    expect(events.emit).toHaveBeenCalledTimes(1);
+    expect(events.emit).toHaveBeenCalledWith(
+      Events.BookingCancelled,
+      expect.objectContaining({ bookingId: "b1", applicationId: "a1" }),
+    );
   });
 
   it.each(["SUBMITTED", "BOOKED", "REJECTED", "WITHDRAWN"] as const)(
@@ -1109,9 +1141,10 @@ describe("ApplicationService — QA 2026-11-02", () => {
     async (verb, status, cancels) => {
       const { svc, repo } = makeService();
       repo.findById.mockResolvedValue(makeEmbed({ status }));
-      repo.transition.mockImplementation(async (_id, _from, to) =>
-        makeEmbed({ status: to as Application["status"] }),
-      );
+      repo.transition.mockImplementation(async (_id, _from, to) => ({
+        application: makeEmbed({ status: to as Application["status"] }),
+        cancelledBookingIds: [],
+      }));
       const actor = verb === "withdraw" ? "u-talent" : "u-prod";
       await svc[verb](actor, "a1");
       expect(repo.transition).toHaveBeenCalledWith(

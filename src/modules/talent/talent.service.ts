@@ -16,6 +16,7 @@ import {
   EXTERNAL_CREDITS_MAX,
   Events,
   type ProfileUpdatedPayload,
+  type TalentBlockedProducerPayload,
 } from "@shared";
 
 import type { AuthUser } from "../../common/decorators/current-user.decorator";
@@ -361,9 +362,16 @@ export class TalentService {
     const current = await this.repo.findByUserId(userId);
     if (!current) throw new NotFoundError("Talent profile not found");
     if (current.blockedProducers.includes(producerId)) return current;
-    return this.repo.update(current.id, {
+    const updated = await this.repo.update(current.id, {
       blockedProducers: { set: [...current.blockedProducers, producerId] },
     });
+    // Messaging closes the open threads between the pair.
+    const payload: TalentBlockedProducerPayload = {
+      talentId: current.id,
+      producerId,
+    };
+    this.events.emit(Events.TalentBlockedProducer, payload);
+    return updated;
   }
 
   async unblockProducer(
