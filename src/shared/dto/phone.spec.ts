@@ -1,4 +1,4 @@
-import { OtpRequestInput, OtpVerifyInput } from "./auth";
+import { SetPhoneInput } from "./auth";
 import { EgyptPhone, toEgyptE164 } from "./phone";
 
 // =============================================================================
@@ -56,11 +56,8 @@ describe("EgyptPhone schema", () => {
     expect(EgyptPhone.parse("٠١٠ ١٢٣٤ ٥٦٧٨")).toBe(E164);
   });
 
-  it("is what the auth inputs use", () => {
-    expect(OtpRequestInput.parse({ phone: "00201012345678" }).phone).toBe(E164);
-    expect(
-      OtpVerifyInput.parse({ phone: "201012345678", code: "123456" }).phone,
-    ).toBe(E164);
+  it("is what the onboarding phone input uses", () => {
+    expect(SetPhoneInput.parse({ phone: "00201012345678" }).phone).toBe(E164);
   });
 
   it("refuses an invalid number with the same message", () => {

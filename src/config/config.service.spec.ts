@@ -8,7 +8,6 @@ const validEnv = (): NodeJS.ProcessEnv => ({
   JWT_ACCESS_SECRET: "a".repeat(32),
   JWT_REFRESH_SECRET: "b".repeat(32),
   OTP_HMAC_SECRET: "o".repeat(32),
-  SMS_PROVIDER: "stub",
   R2_ACCOUNT_ID: "acct",
   R2_ACCESS_KEY_ID: "key",
   R2_SECRET_ACCESS_KEY: "secret",
@@ -55,40 +54,44 @@ describe("AppConfigService", () => {
       const svc = AppConfigService.fromProcessEnv({
         ...validEnv(),
         NODE_ENV: "production",
-        SMS_PROVIDER: "twilio",
-        TWILIO_ACCOUNT_SID: "ACtest",
-        TWILIO_AUTH_TOKEN: "token",
-        SMS_FROM: "ONSET",
+        RESEND_API_KEY: "re_test_key",
       });
       expect(svc.isProduction()).toBe(true);
       expect(svc.isTest()).toBe(false);
-      expect(svc.sms.twilio.accountSid).toBe("ACtest");
     });
 
-    it("refuses the stub SMS provider in production (nobody could sign in)", () => {
+    it("sends login codes through Resend when RESEND_API_KEY is set", () => {
+      const svc = AppConfigService.fromProcessEnv({
+        ...validEnv(),
+        RESEND_API_KEY: "re_test_key",
+        EMAIL_FROM: "ON-SET <no-reply@on-set.app>",
+      });
+      expect(svc.email).toEqual({
+        provider: "resend",
+        resendApiKey: "re_test_key",
+        from: "ON-SET <no-reply@on-set.app>",
+      });
+    });
+
+    it("logs login codes instead of sending them when no key is set (dev, tests)", () => {
+      const svc = AppConfigService.fromProcessEnv(validEnv());
+      expect(svc.email.provider).toBe("log");
+      expect(svc.email.from).toBe("ON-SET <no-reply@on-set.app>");
+    });
+
+    it("refuses the log email adapter in production (nobody could sign in)", () => {
       expect(() =>
         AppConfigService.fromProcessEnv({
           ...validEnv(),
           NODE_ENV: "production",
         }),
-      ).toThrow(/SMS_PROVIDER/);
+      ).toThrow(/RESEND_API_KEY/);
     });
 
-    it("requires Twilio credentials and a sender when SMS_PROVIDER=twilio", () => {
-      expect(() =>
-        AppConfigService.fromProcessEnv({
-          ...validEnv(),
-          SMS_PROVIDER: "twilio",
-        }),
-      ).toThrow(/TWILIO_ACCOUNT_SID/);
-      expect(() =>
-        AppConfigService.fromProcessEnv({
-          ...validEnv(),
-          SMS_PROVIDER: "twilio",
-          TWILIO_ACCOUNT_SID: "AC",
-          TWILIO_AUTH_TOKEN: "t",
-        }),
-      ).toThrow(/SMS_FROM/);
+    it("applies the login-code abuse defaults", () => {
+      const svc = AppConfigService.fromProcessEnv(validEnv());
+      expect(svc.otp.resendCooldownSeconds).toBe(30);
+      expect(svc.otp.maxPerIpPerHour).toBe(30);
     });
 
     it("throws a descriptive error when a required secret is missing", () => {
@@ -133,15 +136,6 @@ describe("AppConfigService", () => {
           DATABASE_URL: "not-a-url",
         }),
       ).toThrow(/DATABASE_URL/);
-    });
-
-    it("throws when SMS_PROVIDER is unsupported", () => {
-      expect(() =>
-        AppConfigService.fromProcessEnv({
-          ...validEnv(),
-          SMS_PROVIDER: "pony-express",
-        }),
-      ).toThrow(/SMS_PROVIDER/);
     });
 
     it("parses empty CORS_ALLOWED_ORIGINS to an empty list", () => {

@@ -23,14 +23,22 @@ export default async function globalSetup(): Promise<void> {
   process.env.JWT_REFRESH_TTL ??= "30d";
   process.env.OTP_HMAC_SECRET ??=
     "integration_test_otp_hmac_secret_value_min_32_chars";
-  process.env.SMS_PROVIDER ??= "stub";
+  // No RESEND_API_KEY: the app wires the log adapter; tests override the
+  // email port with a capturing one (test/helpers/test-app.ts).
+  process.env.RESEND_API_KEY = "";
+  // Integration suites sign in many times per address; the cooldown has its
+  // own test in email-otp.spec.ts with an explicit value.
+  process.env.OTP_RESEND_COOLDOWN_SECONDS = "0";
+  // Every suite signs in from 127.0.0.1; the per-IP limit is tested on its
+  // own with an explicit value.
+  process.env.OTP_MAX_PER_IP_PER_HOUR = "100000";
   // Force the dev OTP bypass OFF for integration runs.
   //
   // Prisma's client loads the project's .env when it initialises, which
   // happens during app bootstrap — after this file has run. So deleting the
   // variable here would not stick: .env would put OTP_DEV_FIXED_CODE=000000
   // straight back, otp.service would short-circuit, and no code would ever
-  // reach the SmsPort. That is exactly what made the auth-flow suite fail
+  // reach the EmailPort. That is exactly what made the auth-flow suite fail
   // while the endpoint still answered 204.
   //
   // dotenv never overwrites a variable that is already set, so assigning the

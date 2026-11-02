@@ -126,14 +126,10 @@ function makeConfig(): AppConfigService {
       adminAccessTtl: "10m",
       adminRefreshTtl: "12h",
     },
-    sms: {
-      provider: "stub",
-      from: undefined,
-      twilio: {
-        accountSid: undefined,
-        authToken: undefined,
-        messagingServiceSid: undefined,
-      },
+    email: {
+      provider: "log",
+      resendApiKey: undefined,
+      from: "ON-SET <no-reply@on-set.app>",
     },
     media: {
       accountId: "a",
@@ -145,6 +141,8 @@ function makeConfig(): AppConfigService {
     otp: {
       ttlSeconds: 300,
       maxPerHour: 5,
+      maxPerIpPerHour: 30,
+      resendCooldownSeconds: 30,
       hmacSecret: "o".repeat(32),
       devFixedCode: undefined,
     },

@@ -4,6 +4,7 @@ import {
   AccountLockedError,
   AdminAuthRequiredError,
   ConsentVersionUnknownError,
+  SignupRequiredError,
 } from "../../common/errors/domain-errors";
 import type { PrismaService } from "../../infra/prisma/prisma.service";
 import type { UsersService } from "../users/users.service";
@@ -13,17 +14,20 @@ import type { OtpService } from "./otp/otp.service";
 import type { TokenService } from "./tokens/token.service";
 
 // =============================================================================
-// AuthService spec — ON-SET Phase 3 signup/consent path on OTP verify +
-// accountType on role confirm. Login (no signup block) must stay
-// byte-identical to the pre-Phase-3 behavior.
+// AuthService spec — email + one-time code login (2026-11-02), the signup
+// consent path on verify, and accountType on role confirm.
 // =============================================================================
 
 const PAIR = { accessToken: "a", refreshToken: "r", expiresIn: 900 };
+const EMAIL = "sara@demo.on-set.app";
+const CODE_HASH = "hash-of-code";
 
 function makeUser(overrides: Record<string, unknown> = {}) {
   return {
     id: "user-1",
-    phone: "+201000000001",
+    phone: "+201000000010",
+    email: EMAIL,
+    emailVerifiedAt: new Date("2026-11-01T00:00:00Z"),
     role: "TALENT",
     roleConfirmedAt: null,
     accountType: null,
@@ -38,7 +42,11 @@ function makeDeps() {
   const prisma = {
     user: {
       findUnique: jest.fn().mockResolvedValue(makeUser()),
-      create: jest.fn().mockResolvedValue(makeUser()),
+      create: jest
+        .fn()
+        .mockImplementation(({ data }) =>
+          Promise.resolve(makeUser({ id: "user-new", ...data, consents: undefined })),
+        ),
       update: jest
         .fn()
         .mockImplementation(({ data }) => Promise.resolve(makeUser(data))),
@@ -46,8 +54,9 @@ function makeDeps() {
     },
   };
   const otp = {
-    request: jest.fn(),
-    verify: jest.fn().mockResolvedValue(undefined),
+    request: jest.fn().mockResolvedValue(undefined),
+    check: jest.fn().mockResolvedValue(CODE_HASH),
+    consume: jest.fn().mockResolvedValue(undefined),
   };
   const tokens = {
     issuePair: jest.fn().mockResolvedValue(PAIR),
@@ -69,77 +78,120 @@ const SIGNUP = {
   consent: {
     termsVersion: LEGAL_DOC_VERSIONS.TERMS,
     privacyVersion: LEGAL_DOC_VERSIONS.PRIVACY,
-    locale: "ar" as const,
+    locale: "en" as const,
   },
 };
 
-describe("AuthService.verifyOtp signup path", () => {
-  it("records TERMS + PRIVACY consent and sets fullName on a fresh account", async () => {
-    const { service, users, prisma } = makeDeps();
+describe("AuthService.requestOtp", () => {
+  it("emails an existing account in its saved locale, whatever the app sent", async () => {
+    const { service, otp, prisma } = makeDeps();
+    prisma.user.findUnique.mockResolvedValue(makeUser({ locale: "en" }));
 
-    await service.verifyOtp({
-      phone: "+201000000001",
-      code: "000000",
-      signup: SIGNUP,
-    });
+    await service.requestOtp({ email: EMAIL, locale: "ar" }, { ip: "1.2.3.4" });
 
-    expect(users.recordConsent).toHaveBeenCalledWith(
-      "user-1",
-      [
-        { doc: "TERMS", version: LEGAL_DOC_VERSIONS.TERMS },
-        { doc: "PRIVACY", version: LEGAL_DOC_VERSIONS.PRIVACY },
-      ],
-      "ar",
-    );
-    expect(prisma.user.update).toHaveBeenCalledWith({
-      where: { id: "user-1" },
-      data: { fullName: "Sara Test" },
+    expect(otp.request).toHaveBeenCalledWith(EMAIL, {
+      locale: "en",
+      ip: "1.2.3.4",
     });
   });
 
-  it("never clobbers an existing fullName on re-signup, but still appends consent", async () => {
-    const { service, users, prisma } = makeDeps();
-    prisma.user.findUnique.mockResolvedValue(
-      makeUser({ fullName: "Original Name" }),
-    );
+  it("emails an unknown address in the app's locale, Arabic by default", async () => {
+    const { service, otp, prisma } = makeDeps();
+    prisma.user.findUnique.mockResolvedValue(null);
 
-    await service.verifyOtp({
-      phone: "+201000000001",
-      code: "000000",
-      signup: SIGNUP,
+    await service.requestOtp({ email: "new@x.co", locale: "en" });
+    await service.requestOtp({ email: "new@x.co" });
+
+    expect(otp.request).toHaveBeenNthCalledWith(1, "new@x.co", {
+      locale: "en",
+      ip: undefined,
     });
-
-    expect(users.recordConsent).toHaveBeenCalledTimes(1);
-    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(otp.request).toHaveBeenNthCalledWith(2, "new@x.co", {
+      locale: "ar",
+      ip: undefined,
+    });
   });
+});
 
-  it("rejects unknown consent versions BEFORE consuming the OTP", async () => {
-    const { service, otp, users } = makeDeps();
+describe("AuthService.verifyOtp — unknown email", () => {
+  it("answers SIGNUP_REQUIRED without consuming the code or creating an account", async () => {
+    const { service, prisma, otp, tokens } = makeDeps();
+    prisma.user.findUnique.mockResolvedValue(null);
 
     await expect(
-      service.verifyOtp({
-        phone: "+201000000001",
-        code: "000000",
-        signup: {
-          ...SIGNUP,
-          consent: { ...SIGNUP.consent, termsVersion: "v99-forged" },
-        },
-      }),
-    ).rejects.toBeInstanceOf(ConsentVersionUnknownError);
+      service.verifyOtp({ email: "new@x.co", code: "123456" }),
+    ).rejects.toBeInstanceOf(SignupRequiredError);
 
-    // The code must survive so the client can retry after updating.
-    expect(otp.verify).not.toHaveBeenCalled();
-    expect(users.recordConsent).not.toHaveBeenCalled();
+    expect(otp.check).toHaveBeenCalledWith("new@x.co", "123456");
+    expect(otp.consume).not.toHaveBeenCalled();
+    expect(prisma.user.create).not.toHaveBeenCalled();
+    expect(tokens.issuePair).not.toHaveBeenCalled();
   });
 
-  it("login (no signup block) touches neither consent nor fullName", async () => {
-    const { service, users, prisma } = makeDeps();
+  it("creates the account WITH its consent rows in one write when the signup block is present", async () => {
+    const { service, prisma, otp, users } = makeDeps();
+    prisma.user.findUnique.mockResolvedValue(null);
 
     const pair = await service.verifyOtp({
-      phone: "+201000000001",
-      code: "000000",
+      email: "new@x.co",
+      code: "123456",
+      signup: SIGNUP,
     });
 
+    expect(otp.consume).toHaveBeenCalledWith("new@x.co", CODE_HASH);
+    const data = prisma.user.create.mock.calls[0][0].data;
+    expect(data).toEqual(
+      expect.objectContaining({
+        email: "new@x.co",
+        role: "TALENT",
+        locale: "en",
+        fullName: "Sara Test",
+        emailVerifiedAt: expect.any(Date),
+        consents: {
+          create: [
+            { doc: "TERMS", version: LEGAL_DOC_VERSIONS.TERMS, locale: "en" },
+            {
+              doc: "PRIVACY",
+              version: LEGAL_DOC_VERSIONS.PRIVACY,
+              locale: "en",
+            },
+          ],
+        },
+      }),
+    );
+    expect(data.phone).toBeUndefined();
+    // Consent rode the create; no second, separable write.
+    expect(users.recordConsent).not.toHaveBeenCalled();
+    expect(pair.isNewAccount).toBe(true);
+  });
+
+  it("falls back to the winner's row when two signups race on one address", async () => {
+    const { service, prisma } = makeDeps();
+    prisma.user.findUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(makeUser({ id: "winner" }));
+    prisma.user.create.mockRejectedValue(
+      Object.assign(new Error("unique"), { code: "P2002" }),
+    );
+
+    const pair = await service.verifyOtp({
+      email: EMAIL,
+      code: "123456",
+      signup: SIGNUP,
+    });
+
+    expect(pair.user.id).toBe("winner");
+    expect(pair.isNewAccount).toBe(false);
+  });
+});
+
+describe("AuthService.verifyOtp — existing account", () => {
+  it("logs in, consumes the code, and touches neither consent nor fullName", async () => {
+    const { service, users, prisma, otp } = makeDeps();
+
+    const pair = await service.verifyOtp({ email: EMAIL, code: "000000" });
+
+    expect(otp.consume).toHaveBeenCalledWith(EMAIL, CODE_HASH);
     expect(users.recordConsent).not.toHaveBeenCalled();
     expect(prisma.user.update).not.toHaveBeenCalled();
     expect(pair.user).toEqual({
@@ -148,6 +200,81 @@ describe("AuthService.verifyOtp signup path", () => {
       roleConfirmed: false,
       locale: "ar",
     });
+    expect(pair.isNewAccount).toBe(false);
+  });
+
+  it("stamps emailVerifiedAt the first time the address is proven", async () => {
+    const { service, prisma } = makeDeps();
+    prisma.user.findUnique.mockResolvedValue(
+      makeUser({ emailVerifiedAt: null }),
+    );
+
+    await service.verifyOtp({ email: EMAIL, code: "000000" });
+
+    expect(prisma.user.update).toHaveBeenCalledWith({
+      where: { id: "user-1" },
+      data: { emailVerifiedAt: expect.any(Date) },
+    });
+  });
+
+  it("appends consent and keeps an existing fullName on a re-signup", async () => {
+    const { service, users, prisma } = makeDeps();
+    prisma.user.findUnique.mockResolvedValue(
+      makeUser({ fullName: "Original Name" }),
+    );
+
+    await service.verifyOtp({ email: EMAIL, code: "000000", signup: SIGNUP });
+
+    expect(users.recordConsent).toHaveBeenCalledWith(
+      "user-1",
+      [
+        { doc: "TERMS", version: LEGAL_DOC_VERSIONS.TERMS },
+        { doc: "PRIVACY", version: LEGAL_DOC_VERSIONS.PRIVACY },
+      ],
+      "en",
+    );
+    expect(prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("sets fullName on a re-signup when the account has none", async () => {
+    const { service, prisma } = makeDeps();
+
+    await service.verifyOtp({ email: EMAIL, code: "000000", signup: SIGNUP });
+
+    expect(prisma.user.update).toHaveBeenCalledWith({
+      where: { id: "user-1" },
+      data: { fullName: "Sara Test" },
+    });
+  });
+
+  it("rejects unknown consent versions BEFORE spending an attempt", async () => {
+    const { service, otp, users } = makeDeps();
+
+    await expect(
+      service.verifyOtp({
+        email: EMAIL,
+        code: "000000",
+        signup: {
+          ...SIGNUP,
+          consent: { ...SIGNUP.consent, termsVersion: "v99-forged" },
+        },
+      }),
+    ).rejects.toBeInstanceOf(ConsentVersionUnknownError);
+
+    expect(otp.check).not.toHaveBeenCalled();
+    expect(otp.consume).not.toHaveBeenCalled();
+    expect(users.recordConsent).not.toHaveBeenCalled();
+  });
+
+  it("issues no tokens when the code check fails", async () => {
+    const { service, otp, tokens, prisma } = makeDeps();
+    otp.check.mockRejectedValue(new Error("OTP_INVALID"));
+
+    await expect(
+      service.verifyOtp({ email: EMAIL, code: "999999" }),
+    ).rejects.toThrow("OTP_INVALID");
+    expect(prisma.user.findUnique).not.toHaveBeenCalled();
+    expect(tokens.issuePair).not.toHaveBeenCalled();
   });
 });
 
@@ -254,7 +381,7 @@ describe("AuthService refuses ADMIN accounts on the mobile doors", () => {
     prisma.user.findUnique.mockResolvedValue(makeUser({ role: "ADMIN" }));
 
     await expect(
-      service.verifyOtp({ phone: "+201000000099", code: "000000" }),
+      service.verifyOtp({ email: "admin@onset.dev", code: "000000" }),
     ).rejects.toBeInstanceOf(AdminAuthRequiredError);
     expect(tokens.issuePair).not.toHaveBeenCalled();
   });
@@ -284,31 +411,11 @@ describe("AuthService refuses ADMIN accounts on the mobile doors", () => {
     );
 
     await expect(
-      service.verifyOtp({ phone: "+201000000001", code: "000000" }),
+      service.verifyOtp({ email: EMAIL, code: "000000" }),
     ).rejects.toBeInstanceOf(AccountLockedError);
     // The code is consumed before the lock is revealed, so the door leaks
-    // nothing to someone without the phone in hand.
-    expect(otp.verify).toHaveBeenCalledTimes(1);
+    // nothing to someone without the mailbox in hand.
+    expect(otp.consume).toHaveBeenCalledTimes(1);
     expect(tokens.issuePair).not.toHaveBeenCalled();
-  });
-
-  it("reports isNewAccount=true only when this verify created the account (Q2.4)", async () => {
-    const fresh = makeDeps();
-    fresh.prisma.user.findUnique.mockResolvedValue(null);
-    fresh.prisma.user.create.mockResolvedValue(makeUser({ id: "user-new" }));
-    const created = await fresh.service.verifyOtp({
-      phone: "+201000000002",
-      code: "000000",
-    });
-    expect(created.isNewAccount).toBe(true);
-    expect(fresh.prisma.user.create).toHaveBeenCalledTimes(1);
-
-    const existing = makeDeps();
-    const back = await existing.service.verifyOtp({
-      phone: "+201000000001",
-      code: "000000",
-    });
-    expect(back.isNewAccount).toBe(false);
-    expect(existing.prisma.user.create).not.toHaveBeenCalled();
   });
 });

@@ -2,7 +2,6 @@ import request from "supertest";
 import type { TokenPair } from "@shared";
 
 import { PrismaService } from "../../src/infra/prisma/prisma.service";
-import { RedisService } from "../../src/infra/redis/redis.service";
 import { TokenService } from "../../src/modules/auth/tokens/token.service";
 import { createTestApp, type TestApp } from "../helpers/test-app";
 
@@ -14,14 +13,13 @@ import { createTestApp, type TestApp } from "../helpers/test-app";
 // and simply logged back in through the OTP door with the profile intact.
 // =============================================================================
 
-const PHONE = "01077700100";
+const EMAIL = "account-lock@example.test";
 const NORMALIZED = "+201077700100";
 const ADMIN_PHONE = "+201077700101";
 
 describe("integration — account lock (delete → refused → restore → back)", () => {
   let ctx: TestApp;
   let prisma: PrismaService;
-  let redis: RedisService;
   let tokens: TokenService;
 
   const server = () => ctx.app.getHttpServer();
@@ -29,12 +27,12 @@ describe("integration — account lock (delete → refused → restore → back)
   async function otpLogin(): Promise<request.Response> {
     await request(server())
       .post("/v1/auth/otp/request")
-      .send({ phone: PHONE })
+      .send({ email: EMAIL })
       .expect(204);
-    const code = ctx.sms.lastCodeFor(PHONE);
+    const code = ctx.email.lastCodeFor(EMAIL);
     return request(server())
       .post("/v1/auth/otp/verify")
-      .send({ phone: PHONE, code });
+      .send({ email: EMAIL, code });
   }
 
   async function mintAdmin(): Promise<string> {
@@ -53,7 +51,6 @@ describe("integration — account lock (delete → refused → restore → back)
   beforeAll(async () => {
     ctx = await createTestApp();
     prisma = ctx.app.get(PrismaService);
-    redis = ctx.app.get(RedisService);
     tokens = ctx.app.get(TokenService);
   });
 
@@ -71,17 +68,30 @@ describe("integration — account lock (delete → refused → restore → back)
   });
 
   beforeEach(async () => {
-    ctx.sms.clear();
-    await redis.getClient().flushdb();
+    ctx.email.clear();
+    await prisma.emailOtp.deleteMany({ where: { email: EMAIL } });
+    await prisma.authRateLimit.deleteMany({
+      where: { key: { endsWith: EMAIL } },
+    });
     await prisma.refreshToken.deleteMany({
       where: { user: { phone: { in: [NORMALIZED, ADMIN_PHONE] } } },
     });
     await prisma.user.deleteMany({
       where: { phone: { in: [NORMALIZED, ADMIN_PHONE] } },
     });
+    // An existing account: email login never creates one without consent.
+    await prisma.user.create({
+      data: {
+        phone: NORMALIZED,
+        email: EMAIL,
+        role: "TALENT",
+        roleConfirmedAt: new Date(),
+        locale: "ar",
+      },
+    });
   });
 
-  it("locks the account on the next request, refuses the OTP door, and an admin can restore it", async () => {
+  it("locks the account on the next request, refuses the email-code door, and an admin can restore it", async () => {
     const login = await otpLogin();
     expect(login.status).toBe(200);
     const pair = login.body as TokenPair;

@@ -48,8 +48,8 @@ export class AppConfigService {
     return this.config.auth;
   }
 
-  get sms(): AppConfig["sms"] {
-    return this.config.sms;
+  get email(): AppConfig["email"] {
+    return this.config.email;
   }
 
   get media(): AppConfig["media"] {

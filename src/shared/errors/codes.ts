@@ -12,6 +12,13 @@ export const ErrorCodes = {
   OTP_INVALID: "OTP_INVALID",
   OTP_EXPIRED: "OTP_EXPIRED",
   OTP_TOO_MANY_ATTEMPTS: "OTP_TOO_MANY_ATTEMPTS",
+  // A new code was asked for inside the resend cooldown; params.retryAfterSeconds.
+  OTP_RESEND_COOLDOWN: "OTP_RESEND_COOLDOWN",
+  // The code was right but no account uses this email and the request had no
+  // signup block (name + consent). The code stays usable for the retry.
+  SIGNUP_REQUIRED: "SIGNUP_REQUIRED",
+  // PUT /me/phone: the number is already on another account.
+  PHONE_IN_USE: "PHONE_IN_USE",
   REFRESH_TOKEN_INVALID: "REFRESH_TOKEN_INVALID",
   REFRESH_TOKEN_REUSED: "REFRESH_TOKEN_REUSED",
   PROFILE_LOCKED_ROLE_SWITCH: "PROFILE_LOCKED_ROLE_SWITCH",

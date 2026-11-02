@@ -41,14 +41,16 @@ export class AuthController {
   @Public()
   @Post("otp/request")
   @HttpCode(HttpStatus.NO_CONTENT)
-  // Dev: 60/hour to keep iteration fast. Prod: bring back to 5/hour as
-  // a baseline anti-abuse guard (the per-phone OTP_MAX_PER_HOUR=5 in
-  // OtpService still throttles abuse against a single number even at
-  // higher route-level limits).
+  // Route-level backstop. The real limits live in OtpService, in Postgres:
+  // OTP_MAX_PER_HOUR per address, OTP_MAX_PER_IP_PER_HOUR per IP, and the
+  // OTP_RESEND_COOLDOWN_SECONDS between two codes to one address.
   @Throttle({ default: { limit: 60, ttl: 3600_000 } })
   @UsePipes(new ZodValidationPipe(OtpRequestInputSchema))
-  async requestOtp(@Body() body: OtpRequestInput): Promise<void> {
-    await this.auth.requestOtp(body);
+  async requestOtp(
+    @Body() body: OtpRequestInput,
+    @Ip() ip: string,
+  ): Promise<void> {
+    await this.auth.requestOtp(body, { ip });
   }
 
   @Public()

@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 import type { User } from "@prisma/client";
 
 import type {
+  LoginLocale,
   OtpRequestInput,
   OtpVerifyInput,
   RefreshInput,
@@ -16,13 +17,13 @@ import {
   AdminAuthRequiredError,
   ConsentVersionUnknownError,
   ProfileLockedRoleSwitchError,
+  SignupRequiredError,
 } from "../../common/errors/domain-errors";
 import { PrismaService } from "../../infra/prisma/prisma.service";
 import { UsersService } from "../users/users.service";
 
 import { OtpService } from "./otp/otp.service";
 import { TokenService } from "./tokens/token.service";
-import { normalizeEgyptPhone } from "./otp/phone";
 
 export interface AuthContext {
   readonly userAgent?: string;
@@ -41,31 +42,60 @@ export class AuthService {
     private readonly users: UsersService,
   ) {}
 
-  async requestOtp(input: OtpRequestInput): Promise<void> {
-    const phone = normalizeEgyptPhone(input.phone);
-    await this.otp.request(phone);
+  async requestOtp(
+    input: OtpRequestInput,
+    ctx: AuthContext = {},
+  ): Promise<void> {
+    // The response is 204 either way, so looking the account up here leaks
+    // nothing; it only picks the language of the email.
+    const existing = await this.prisma.user.findUnique({
+      where: { email: input.email },
+      select: { locale: true },
+    });
+    await this.otp.request(input.email, {
+      locale: toLoginLocale(existing?.locale ?? input.locale),
+      ip: ctx.ip,
+    });
   }
 
   async verifyOtp(
     input: OtpVerifyInput,
     ctx: AuthContext = {},
   ): Promise<TokenPair> {
-    const phone = normalizeEgyptPhone(input.phone);
+    const { email } = input;
 
-    // Consent versions are validated BEFORE the OTP is consumed — a stale
+    // Consent versions are validated BEFORE an attempt is spent — a stale
     // client with an unknown legal version gets a clean 400 and can retry
-    // with the same code instead of burning it.
+    // with the same code.
     if (input.signup) {
       this.assertKnownConsentVersions(input.signup.consent);
     }
 
-    await this.otp.verify(phone, input.code);
+    const codeHash = await this.otp.check(email, input.code);
 
-    const { user, created } = await this.findOrCreateUserByPhone(phone);
+    const existing = await this.prisma.user.findUnique({ where: { email } });
+    // An unknown address never gets an account silently: the app must come
+    // back with name + consent. The code is NOT consumed, so that retry
+    // needs no new email.
+    if (!existing && !input.signup) {
+      throw new SignupRequiredError(
+        "Signup required",
+        "No account uses this email yet. Accept the terms to create one.",
+      );
+    }
 
-    // Decision H: a deleted account is locked, not gone. The OTP is consumed
+    await this.otp.consume(email, codeHash);
+
+    const { user, created } = existing
+      ? { user: existing, created: false }
+      : await this.createUserWithConsent(
+          email,
+          input.signup as NonNullable<OtpVerifyInput["signup"]>,
+        );
+
+    // Decision H: a deleted account is locked, not gone. The code is consumed
     // first so the door never reveals account state to someone without the
-    // phone in hand.
+    // mailbox in hand.
     if (user.deletedAt) {
       throw new AccountLockedError(
         "Account locked",
@@ -79,13 +109,21 @@ export class AuthService {
       );
     }
 
-    if (input.signup) {
-      await this.applySignup(user, input.signup);
+    const verified =
+      user.emailVerifiedAt === null
+        ? await this.prisma.user.update({
+            where: { id: user.id },
+            data: { emailVerifiedAt: new Date() },
+          })
+        : user;
+
+    if (input.signup && !created) {
+      await this.applySignup(verified, input.signup);
     }
 
     const pair = await this.tokens.issuePair({
-      userId: user.id,
-      role: user.role,
+      userId: verified.id,
+      role: verified.role,
       userAgent: ctx.userAgent,
       ip: ctx.ip,
     });
@@ -94,7 +132,7 @@ export class AuthService {
       accessToken: pair.accessToken,
       refreshToken: pair.refreshToken,
       expiresIn: pair.expiresIn,
-      user: toTokenUser(user),
+      user: toTokenUser(verified),
       isNewAccount: created,
     };
   }
@@ -198,28 +236,47 @@ export class AuthService {
   }
 
   /**
-   * Returns whether the account was created by this call. The client uses
-   * it (QA P-12/T-31): a "sign up" with a phone that already has an account
-   * used to log the person into the old account and silently drop the name,
-   * role and consent they had just typed.
+   * Create the account and its TERMS + PRIVACY consent rows in ONE write, so
+   * an account can never exist without the consent it was created under.
+   * Returns whether this call created it (QA P-12/T-31: the client tells a
+   * real signup apart from a signup attempt on an existing address).
    */
-  private async findOrCreateUserByPhone(
-    phone: string,
+  private async createUserWithConsent(
+    email: string,
+    signup: NonNullable<OtpVerifyInput["signup"]>,
   ): Promise<{ user: User; created: boolean }> {
-    const existing = await this.prisma.user.findUnique({ where: { phone } });
-    if (existing) return { user: existing, created: false };
+    const { consent } = signup;
     try {
       const user = await this.prisma.user.create({
-        data: { phone, role: "TALENT", locale: "ar" },
+        data: {
+          email,
+          emailVerifiedAt: new Date(),
+          role: "TALENT",
+          locale: consent.locale,
+          fullName: signup.fullName,
+          consents: {
+            create: [
+              {
+                doc: "TERMS",
+                version: consent.termsVersion,
+                locale: consent.locale,
+              },
+              {
+                doc: "PRIVACY",
+                version: consent.privacyVersion,
+                locale: consent.locale,
+              },
+            ],
+          },
+        },
       });
       return { user, created: true };
     } catch (err) {
-      // Two verifies raced on a brand-new phone: the loser reads the winner's row.
+      // Two verifies raced on a brand-new address: the loser reads the
+      // winner's row and continues as an existing-account signup.
       if ((err as { code?: string }).code === "P2002") {
-        const user = await this.prisma.user.findUniqueOrThrow({
-          where: { phone },
-        });
-        return { user, created: false };
+        const user = await this.prisma.user.findUnique({ where: { email } });
+        if (user) return { user, created: false };
       }
       throw err;
     }
@@ -240,8 +297,9 @@ export class AuthService {
   }
 
   /**
-   * Signup-funnel side effects, in the same request as account creation.
-   * Consent rows are append-only — a re-signup by an existing phone
+   * Signup block on an EXISTING account (a new one gets its consent inside
+   * createUserWithConsent).
+   * Consent rows are append-only — a re-signup by an existing address
    * records a fresh acceptance. fullName is set only when the account has
    * none: an existing user tapping "Sign up" must not have their legal
    * name silently overwritten by whatever they typed this time.
@@ -265,6 +323,10 @@ export class AuthService {
       });
     }
   }
+}
+
+function toLoginLocale(locale: string | undefined): LoginLocale {
+  return locale === "en" ? "en" : "ar";
 }
 
 function toTokenUser(user: User): TokenPair["user"] {
