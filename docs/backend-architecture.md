@@ -339,6 +339,8 @@ export class CompletenessTooLowError extends AppError {
 
 ## ADR-007: Authentication — Phone OTP + Rotating JWT Pair, Refresh Tokens in DB with Redis Revocation Cache
 
+> **Superseded in part (2026-11-02):** talents and producers sign in with **email + a 6-digit code** sent through Resend (`EmailPort`). Codes, attempt caps, resend cooldown and per-email/per-IP limits live in Postgres (`EmailOtp`, `AuthRateLimit`), not Redis. The phone is collected in onboarding (`PUT /v1/me/phone`) and is not verified. The JWT pair below is unchanged.
+
 ### Decision
 **OTP flow:**
 1. `POST /auth/otp/request { phone }` — generate 6-digit code, store `otp:{phone} = { hash, attempts, expiresAt }` in Redis with TTL 5 min. Rate-limit 5/hr/phone (ADR-012). Enqueue BullMQ `otp.send` job (ADR-013).
