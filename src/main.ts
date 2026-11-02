@@ -22,8 +22,10 @@ async function bootstrap(): Promise<void> {
 
   app.useLogger(app.get(Logger));
 
-  // Behind Render's proxy: rate limits and audit rows must see the client
-  // address, not the load balancer's.
+  // Cloud Run: Google's front end appends the caller to X-Forwarded-For, so
+  // one trusted hop gives direct run.app callers their real address. Traffic
+  // through the Cloudflare Worker gets it from ClientIpMiddleware instead
+  // (x-onset-client-ip, trusted only with PROXY_SHARED_SECRET).
   app.set("trust proxy", 1);
 
   const config = app.get(AppConfigService);
@@ -48,6 +50,8 @@ async function bootstrap(): Promise<void> {
   app.useBodyParser("json", { limit: "1mb" });
   app.useBodyParser("urlencoded", { limit: "1mb", extended: true });
 
+  // SIGTERM (Cloud Run gives 10 s) closes the app; SentryShutdownHook
+  // flushes Sentry on the way out.
   app.enableShutdownHooks();
 
   // Fail closed: a route without a scope would be refused by RoleScopeGuard

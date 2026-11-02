@@ -10,6 +10,7 @@ import { ScheduleModule } from "@nestjs/schedule";
 import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
 
 import { GlobalExceptionFilter } from "./common/filters/global-exception.filter";
+import { ClientIpMiddleware } from "./common/middleware/client-ip.middleware";
 import { InvalidInputMiddleware } from "./common/middleware/invalid-input.middleware";
 import { JwtAuthGuard } from "./common/guards/jwt-auth.guard";
 import { RoleScopeGuard } from "./common/guards/role-scope.guard";
@@ -19,6 +20,7 @@ import { RequestIdInterceptor } from "./common/interceptors/request-id.intercept
 import { AppConfigModule } from "./config/config.module";
 import { AuditModule } from "./infra/audit/audit.module";
 import { CacheModule } from "./infra/cache/cache.module";
+import { SentryShutdownHook } from "./infra/observability/sentry-shutdown.hook";
 import { CRON_MODES, resolveCronMode } from "./infra/cron/cron.constants";
 import { CronLockModule } from "./infra/cron/cron-lock.module";
 import { AppLoggerModule } from "./infra/logger/logger.module";
@@ -116,6 +118,7 @@ import { VerificationModule } from "./modules/verification/verification.module";
   ],
   providers: [
     { provide: APP_INTERCEPTOR, useClass: RequestIdInterceptor },
+    SentryShutdownHook,
     { provide: APP_FILTER, useClass: GlobalExceptionFilter },
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
@@ -128,6 +131,8 @@ import { VerificationModule } from "./modules/verification/verification.module";
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {
     // QA 2026-11-02: NUL bytes in a path, query or body → 400, not 500.
-    consumer.apply(InvalidInputMiddleware).forRoutes("*");
+    // ClientIpMiddleware first: everything after it (throttler, @Ip(), audit)
+    // reads the caller's address from req.ip.
+    consumer.apply(ClientIpMiddleware, InvalidInputMiddleware).forRoutes("*");
   }
 }

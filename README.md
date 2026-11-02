@@ -6,7 +6,7 @@ Standalone NestJS API for the Egyptian Casting Platform.
 
 - NestJS 10 + TypeScript
 - Prisma 5 (PostgreSQL)
-- Redis (ioredis) + BullMQ
+- Redis (ioredis), optional: only auth still uses it (no BullMQ)
 - Cloudflare R2 (S3-compatible) for media
 - Zod DTOs (owned in-repo under `src/shared/`)
 - Pino logging

@@ -8,6 +8,7 @@ import {
 
 import { Public } from "../../common/decorators/public.decorator";
 import { RoleScope } from "../../common/decorators/role-scope.decorator";
+import { AppConfigService } from "../../config/config.service";
 import { PrismaService } from "../../infra/prisma/prisma.service";
 import { RedisService } from "../../infra/redis/redis.service";
 
@@ -19,13 +20,18 @@ export class HealthController {
     private readonly prismaIndicator: PrismaHealthIndicator,
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
+    private readonly config: AppConfigService,
   ) {}
 
   @Public()
   @Get("live")
   @HealthCheck()
-  live(): Promise<{ status: string }> {
-    return Promise.resolve({ status: "ok" });
+  live(): Promise<{ status: string; sha: string | null }> {
+    // The deploy gate compares `sha` with the revision it just rolled out.
+    return Promise.resolve({
+      status: "ok",
+      sha: this.config.build.gitSha ?? null,
+    });
   }
 
   @Public()
