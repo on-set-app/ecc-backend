@@ -31,9 +31,12 @@ export interface LadderTalent {
 export function buildVerifiedCount(talent: LadderTalent): number {
   let count = 0;
 
-  // 1. Phone. Signup is OTP-gated, so a talent profile cannot exist without
-  //    a verified phone number. Always filled — stated explicitly rather
-  //    than silently seeding count at 1.
+  // 1. Email. Since 2026-11-02 the only way to a session is a code sent to
+  //    the account's email, so a talent profile cannot be created or kept
+  //    up without a verified email (User.emailVerifiedAt is stamped on that
+  //    first sign-in). Always filled — stated explicitly rather than
+  //    silently seeding count at 1. The phone is typed in onboarding and NOT
+  //    verified, so it earns no slot.
   count += 1;
 
   // 2. Profile completeness above the bar.

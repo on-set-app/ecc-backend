@@ -13,9 +13,10 @@ function talent(overrides: Partial<LadderTalent> = {}): LadderTalent {
 }
 
 describe("buildVerifiedCount", () => {
-  it("always counts the phone, because signup is OTP-gated", () => {
-    // An adult with an empty profile still has a verified phone — a profile
-    // cannot exist without one.
+  it("always counts the email, because sign-in is email-code-gated", () => {
+    // A profile is created from a session, and since 2026-11-02 the only
+    // session a talent can get is by proving their email with a code. The
+    // phone is no longer verified and never earns this slot.
     expect(buildVerifiedCount(talent({ isMinor: true }))).toBe(1);
   });
 

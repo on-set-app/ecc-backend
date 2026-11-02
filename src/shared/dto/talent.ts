@@ -442,7 +442,7 @@ export const TalentPublicView = z.object({
   // ON-SET Phase 6 — government-ID verification. Non-null once a human
   // reviewer approved a NATIONAL_ID or PASSPORT submission.
   idVerifiedAt: z.string().datetime().nullable(),
-  // Filled trust slots out of TRUST_LADDER_MAX (phone, completeness,
+  // Filled trust slots out of TRUST_LADDER_MAX (email, completeness,
   // guardian consent, government ID). Computed server-side by
   // buildVerifiedCount so this badge and a self-tape slate can never
   // disagree about the same talent.
