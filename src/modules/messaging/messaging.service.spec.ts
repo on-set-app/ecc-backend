@@ -50,6 +50,8 @@ function makeRepo() {
       .mockResolvedValue({ talentId: "t1", producerId: "p1" }),
     listForUser: jest.fn(),
     countUnreadForUser: jest.fn().mockResolvedValue(0),
+    countUnreadByThread: jest.fn().mockResolvedValue(new Map()),
+    findUserLocale: jest.fn().mockResolvedValue("en"),
     listMessages: jest.fn(),
     upsertThread: jest.fn(),
     appendUserMessageInTransaction: jest.fn(),
@@ -857,3 +859,71 @@ describe("MessagingService.reopenForNewOffer", () => {
 
 // Use unused imports to prevent compile warnings on type-only test fixtures.
 declare const _unused: TalentProfile | ProducerProfile;
+
+// =============================================================================
+// QA 2026-11-02 — per-viewer SYSTEM lines + read-mark-aware unread counts
+// =============================================================================
+
+describe("MessagingService per-viewer projection", () => {
+  const shortlistLine = makeMessageRow({
+    id: "m-sys",
+    kind: "SYSTEM",
+    fromId: null,
+    toId: "u-talent",
+    // Written for the talent, in Arabic.
+    body: "تم اختيارك في القائمة المختصرة لدور Lead من Mizan Studios.",
+    systemEventType: "application.shortlisted",
+    systemParams: {
+      producer: "Mizan Studios",
+      talent: "Sara Test",
+      role: "Lead",
+    },
+  });
+
+  it("renders a SYSTEM line for the producer's side and locale", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValueOnce(makeThreadRow());
+    repo.listMessages.mockResolvedValueOnce([{ ...shortlistLine, from: null }]);
+    repo.findUserLocale.mockResolvedValueOnce("en");
+    const { service } = makeService({ repo });
+    const result = await service.listMessages("u-prod", "th1", { limit: 20 });
+    expect(result.items[0]?.body).toBe(
+      "You shortlisted Sara Test for Lead. Send a message to get started.",
+    );
+  });
+
+  it("renders the same row for the talent in their own locale", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValueOnce(makeThreadRow());
+    repo.listMessages.mockResolvedValueOnce([{ ...shortlistLine, from: null }]);
+    repo.findUserLocale.mockResolvedValueOnce("en");
+    const { service } = makeService({ repo });
+    const result = await service.listMessages("u-talent", "th1", { limit: 20 });
+    expect(result.items[0]?.body).toBe(
+      "Mizan Studios shortlisted you for Lead. Send a message to introduce yourself.",
+    );
+  });
+
+  it("keeps the stored body for SYSTEM rows written without tokens", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValueOnce(makeThreadRow());
+    repo.listMessages.mockResolvedValueOnce([
+      { ...shortlistLine, systemParams: null, from: null },
+    ]);
+    const { service } = makeService({ repo });
+    const result = await service.listMessages("u-prod", "th1", { limit: 20 });
+    expect(result.items[0]?.body).toBe(shortlistLine.body);
+  });
+
+  it("takes each inbox row's unread count from the read-mark-aware query", async () => {
+    const repo = makeRepo();
+    repo.listForUser.mockResolvedValueOnce([makeThreadRow({ id: "th1" })]);
+    repo.countUnreadByThread.mockResolvedValueOnce(new Map([["th1", 3]]));
+    const { service } = makeService({ repo });
+    const result = await service.listThreads("u-talent", { limit: 20 });
+    expect(result.items[0]?.unreadCount).toBe(3);
+    expect(repo.countUnreadByThread).toHaveBeenCalledWith("TALENT", [
+      { id: "th1", readAt: null },
+    ]);
+  });
+});

@@ -1,9 +1,9 @@
 import { Injectable } from "@nestjs/common";
-import type {
-  ApplicationStatus,
-  MessageKind,
+import {
   Prisma,
-  Thread,
+  type ApplicationStatus,
+  type MessageKind,
+  type Thread,
 } from "@prisma/client";
 
 import { ConversationStatuses, type ConversationStatus } from "@shared";
@@ -55,6 +55,15 @@ export interface CreateSystemMessageData {
   // Undefined/absent for non-booking system messages (e.g. thread
   // welcome message on shortlist).
   readonly bookingId?: string;
+  // QA 2026-11-02: the template tokens, so the line can be re-rendered for
+  // each viewer at read time.
+  readonly systemParams?: Readonly<Record<string, string | undefined>>;
+}
+
+/** A thread id plus the viewer's last-read stamp, for unread counting. */
+export interface ThreadReadMark {
+  readonly id: string;
+  readonly readAt: Date | null;
 }
 
 @Injectable()
@@ -81,25 +90,14 @@ export class MessagingRepository {
   /**
    * Look up a thread with every embed needed for the wire view: the
    * application + role + project context, both participant profiles,
-   * and the most-recent message for the inbox preview.
-   *
-   * Caller passes a `viewer` (talent/producer) so the unread count can
-   * be computed via a `_count` filter — Prisma's `_count` accepts a
-   * `where` clause, letting us do "messages newer than my readAt" in
-   * the same query as the row fetch.
+   * and the most-recent message for the inbox preview. Unread counts come
+   * separately from countUnreadByThread.
    */
-  findById(
-    id: string,
-    viewer: "TALENT" | "PRODUCER",
-  ): Promise<
-    (ThreadWithApplicationStatus & { _count: { messages: number } }) | null
-  > {
+  findById(id: string): Promise<ThreadWithApplicationStatus | null> {
     return this.prisma.thread.findUnique({
       where: { id },
-      include: this.threadDetailInclude(viewer),
-    }) as Promise<
-      (ThreadWithApplicationStatus & { _count: { messages: number } }) | null
-    >;
+      include: this.threadDetailInclude(),
+    }) as Promise<ThreadWithApplicationStatus | null>;
   }
 
   /** Resolve a thread by application id (the natural unique key). */
@@ -121,9 +119,7 @@ export class MessagingRepository {
    * Ordered by lastMessageAt desc so the freshest conversation sits
    * at the top — matches the inbox UX.
    */
-  listForUser(
-    filter: ListThreadsForUserFilter,
-  ): Promise<(ThreadWithEmbeds & { _count: { messages: number } })[]> {
+  listForUser(filter: ListThreadsForUserFilter): Promise<ThreadWithEmbeds[]> {
     const where: Prisma.ThreadWhereInput =
       filter.side === "TALENT"
         ? { talentId: filter.profileId }
@@ -148,8 +144,8 @@ export class MessagingRepository {
       take: filter.limit + 1,
       ...(filter.cursorId ? { cursor: { id: filter.cursorId }, skip: 1 } : {}),
       orderBy: [{ lastMessageAt: "desc" }, { id: "desc" }],
-      include: this.threadInclude(filter.side),
-    }) as Promise<(ThreadWithEmbeds & { _count: { messages: number } })[]>;
+      include: this.threadInclude(),
+    }) as Promise<ThreadWithEmbeds[]>;
   }
 
   /**
@@ -172,41 +168,71 @@ export class MessagingRepository {
         : { producerId: profileId, closedAt: null };
     const threads = await this.prisma.thread.findMany({
       where,
-      select: {
-        id: true,
-        talentLastReadAt: true,
-        producerLastReadAt: true,
-        _count: {
-          select: {
-            messages: {
-              where: this.unreadMessageCondition(side, {
-                talentLastReadAt: undefined,
-                producerLastReadAt: undefined,
-              }),
-            },
-          },
-        },
-      },
+      select: { id: true, talentLastReadAt: true, producerLastReadAt: true },
     });
-    // The `_count` filter above can't reference the row's own readAt
-    // column — Prisma doesn't support correlated subqueries. We do a
-    // second pass per row: tiny in practice (open thread count), but
-    // keeps the logic correct.
+    const counts = await this.countUnreadByThread(
+      side,
+      threads.map((t) => ({
+        id: t.id,
+        readAt: side === "TALENT" ? t.talentLastReadAt : t.producerLastReadAt,
+      })),
+    );
     let total = 0;
-    for (const t of threads) {
-      const readAt =
-        side === "TALENT" ? t.talentLastReadAt : t.producerLastReadAt;
-      const count = await this.prisma.message.count({
-        where: {
-          threadId: t.id,
-          ...(readAt ? { createdAt: { gt: readAt } } : {}),
-          // Don't count messages the user authored themselves.
-          NOT: { kind: "USER", from: { role: side } },
-        },
-      });
-      total += count;
-    }
+    for (const count of counts.values()) total += count;
     return total;
+  }
+
+  /**
+   * Unread messages per thread for one side, in ONE query. A message is
+   * unread for the viewer when it is newer than their read mark AND it is
+   * either a USER message from the other side or a SYSTEM line addressed to
+   * them (toId). A SYSTEM line narrating the viewer's OWN action is
+   * addressed to the other side, so it never counts for the actor.
+   *
+   * The read mark is per-row, which Prisma's `_count` cannot correlate; the
+   * marks are passed in and matched with a VALUES list instead.
+   */
+  async countUnreadByThread(
+    side: "TALENT" | "PRODUCER",
+    marks: readonly ThreadReadMark[],
+  ): Promise<Map<string, number>> {
+    const counts = new Map<string, number>();
+    if (marks.length === 0) return counts;
+    const values = Prisma.join(
+      marks.map(
+        (m) =>
+          // createdAt is a UTC `timestamp` (no zone): pin the comparison to
+          // UTC so the session's TimeZone setting cannot shift the mark.
+          Prisma.sql`(${m.id}, (${(m.readAt ?? new Date(0)).toISOString()}::timestamptz AT TIME ZONE 'UTC'))`,
+      ),
+    );
+    const rows = await this.prisma.$queryRaw<
+      Array<{ threadId: string; count: number }>
+    >(Prisma.sql`
+      SELECT m."threadId" AS "threadId", COUNT(*)::int AS "count"
+      FROM "Message" m
+      JOIN (VALUES ${values}) AS r("threadId", "readAt")
+        ON r."threadId" = m."threadId"
+      LEFT JOIN "User" f ON f."id" = m."fromId"
+      LEFT JOIN "User" t ON t."id" = m."toId"
+      WHERE m."createdAt" > r."readAt"
+        AND (
+          (m."kind" = 'USER' AND f."role"::text IS DISTINCT FROM ${side})
+          OR (m."kind" = 'SYSTEM' AND t."role"::text = ${side})
+        )
+      GROUP BY m."threadId"
+    `);
+    for (const row of rows) counts.set(row.threadId, Number(row.count));
+    return counts;
+  }
+
+  /** The viewer's language, for read-time rendering of SYSTEM lines. */
+  async findUserLocale(userId: string): Promise<string | null> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { locale: true },
+    });
+    return user?.locale ?? null;
   }
 
   /**
@@ -297,6 +323,9 @@ export class MessagingRepository {
           kind: "SYSTEM",
           body: data.body,
           systemEventType: data.systemEventType,
+          ...(data.systemParams
+            ? { systemParams: stripUndefined(data.systemParams) }
+            : {}),
           booking: data.bookingId
             ? { connect: { id: data.bookingId } }
             : undefined,
@@ -379,7 +408,7 @@ export class MessagingRepository {
   // the single-thread read. Kept separate from the `application` select so
   // the two callers can differ ONLY in whether they hydrate the
   // application's lifecycle status — see threadInclude / threadDetailInclude.
-  private threadIncludeBase(viewer: "TALENT" | "PRODUCER") {
+  private threadIncludeBase() {
     return {
       talent: {
         include: {
@@ -413,20 +442,13 @@ export class MessagingRepository {
           body: true,
           kind: true,
           createdAt: true,
+          systemEventType: true,
+          systemParams: true,
         },
       },
-      // Per-viewer unread count via a `_count` filter. Note: this only
-      // counts messages where `from.role !== viewer` — the user's own
-      // messages should never bump their own unread count.
-      _count: {
-        select: {
-          messages: {
-            where: {
-              NOT: { kind: "USER" as const, from: { role: viewer } },
-            },
-          },
-        },
-      },
+      // Unread counts are NOT embedded: they depend on the viewer's per-row
+      // read mark, which a `_count` filter cannot see. The service fills
+      // them in from countUnreadByThread (one query per page).
     } as const;
   }
 
@@ -437,7 +459,7 @@ export class MessagingRepository {
   // The full `project: true` include below deliberately carries
   // shootStart/shootEnd/city — ThreadContextPreview surfaces them for
   // the thread-screen context strip, at zero extra query cost.
-  private threadInclude(viewer: "TALENT" | "PRODUCER") {
+  private threadInclude() {
     return {
       application: {
         select: {
@@ -445,14 +467,14 @@ export class MessagingRepository {
           role: { include: { project: true } },
         },
       },
-      ...this.threadIncludeBase(viewer),
+      ...this.threadIncludeBase(),
     } as const;
   }
 
   // Single-thread read include — adds the application's lifecycle status,
   // which ThreadDetailView surfaces so the thread screen can gate the
   // "Send booking offer" affordance without a second round-trip.
-  private threadDetailInclude(viewer: "TALENT" | "PRODUCER") {
+  private threadDetailInclude() {
     return {
       application: {
         select: {
@@ -461,7 +483,7 @@ export class MessagingRepository {
           role: { include: { project: true } },
         },
       },
-      ...this.threadIncludeBase(viewer),
+      ...this.threadIncludeBase(),
     } as const;
   }
 
@@ -474,19 +496,18 @@ export class MessagingRepository {
     },
   } as const;
 
-  /**
-   * Helper for the inbox count query that needs the unread filter
-   * shape without referring to the thread's own readAt column. The
-   * caller does the per-row readAt comparison.
-   */
-  private unreadMessageCondition(
-    _side: "TALENT" | "PRODUCER",
-    _ctx: { talentLastReadAt: undefined; producerLastReadAt: undefined },
-  ): Prisma.MessageWhereInput {
-    return {};
-  }
-
   /** Used by tests + service to assert `kind` is one of MessageKind. */
   static readonly KIND_USER: MessageKind = "USER";
   static readonly KIND_SYSTEM: MessageKind = "SYSTEM";
+}
+
+// JSON columns cannot hold `undefined`; drop absent tokens.
+function stripUndefined(
+  params: Readonly<Record<string, string | undefined>>,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(params)) {
+    if (typeof value === "string") out[key] = value;
+  }
+  return out;
 }

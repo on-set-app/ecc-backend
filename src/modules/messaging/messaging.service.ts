@@ -37,8 +37,11 @@ import { sanitizeMessageBody } from "../../common/anti-leakage/anti-leakage";
 import {
   toMessageView,
   toThreadView,
+  type MessageViewer,
   type ThreadWithApplicationStatus,
+  type ThreadWithEmbeds,
 } from "./messaging.mapper";
+import { coerceLocale } from "./messaging.system-templates";
 import { MessagingRepository } from "./messaging.repository";
 
 // =============================================================================
@@ -90,6 +93,7 @@ export class MessagingService {
     query: ListThreadsQuery,
   ): Promise<ThreadListResult> {
     const { side, profileId } = await this.resolveSide(userId);
+    const viewer = await this.viewerFor(userId, side);
     const cursorId = decodeCursor(query.cursor)?.id;
     const rows = await this.repo.listForUser({
       side,
@@ -100,8 +104,10 @@ export class MessagingService {
       limit: query.limit,
     });
     const hasMore = rows.length > query.limit;
-    const items = (hasMore ? rows.slice(0, query.limit) : rows).map((r) =>
-      toThreadView(r, side),
+    const page = hasMore ? rows.slice(0, query.limit) : rows;
+    const unread = await this.unreadByThread(side, page);
+    const items = page.map((r) =>
+      toThreadView(r, viewer, unread.get(r.id) ?? 0),
     );
     const nextCursor =
       hasMore && items.length > 0
@@ -125,7 +131,7 @@ export class MessagingService {
       thread.applicationId,
     );
     return {
-      ...toThreadView(thread, side),
+      ...(await this.threadViewFor(userId, thread, side)),
       applicationStatus: thread.application.status,
       booking,
     };
@@ -137,7 +143,8 @@ export class MessagingService {
     threadId: string,
     query: ListMessagesQuery,
   ): Promise<MessageListResult> {
-    await this.expectViewerSide(userId, threadId);
+    const { side } = await this.expectViewerSide(userId, threadId);
+    const viewer = await this.viewerFor(userId, side);
     const cursorId = decodeCursor(query.cursor)?.id;
     const rows = await this.repo.listMessages({
       threadId,
@@ -145,8 +152,8 @@ export class MessagingService {
       limit: query.limit,
     });
     const hasMore = rows.length > query.limit;
-    const items = (hasMore ? rows.slice(0, query.limit) : rows).map(
-      toMessageView,
+    const items = (hasMore ? rows.slice(0, query.limit) : rows).map((m) =>
+      toMessageView(m, viewer),
     );
     const nextCursor =
       hasMore && items.length > 0
@@ -245,7 +252,7 @@ export class MessagingService {
     }
 
     return {
-      message: toMessageView(message),
+      message: toMessageView(message, null),
       sanitization:
         sanitization && sanitization.detected.length > 0
           ? {
@@ -264,9 +271,9 @@ export class MessagingService {
       side === "TALENT" ? thread.talentId : thread.producerId;
     await this.cache.invalidate(cacheKeys.threadUnread(side, readerProfileId));
     // Re-read so the unread count + lastReadAt-derived state are fresh.
-    const refreshed = await this.repo.findById(threadId, side);
+    const refreshed = await this.repo.findById(threadId);
     if (!refreshed) throw new NotFoundError("Thread not found");
-    return toThreadView(refreshed, side);
+    return this.threadViewFor(userId, refreshed, side);
   }
 
   /** Total unread across all open threads — drives the messages-tab badge. */
@@ -316,6 +323,7 @@ export class MessagingService {
     toId: string;
     body: string;
     systemEventType: string;
+    systemParams?: Readonly<Record<string, string | undefined>>;
     bookingId?: string;
   }): Promise<void> {
     await this.repo.appendSystemMessageInTransaction(args);
@@ -415,6 +423,40 @@ export class MessagingService {
   // Helpers
   // ===========================================================================
 
+  /** The reader's side + language, for per-viewer projection. */
+  private async viewerFor(
+    userId: string,
+    side: ViewerSide,
+  ): Promise<MessageViewer> {
+    return {
+      side,
+      locale: coerceLocale(await this.repo.findUserLocale(userId)),
+    };
+  }
+
+  private unreadByThread(
+    side: ViewerSide,
+    threads: readonly ThreadWithEmbeds[],
+  ): Promise<Map<string, number>> {
+    return this.repo.countUnreadByThread(
+      side,
+      threads.map((t) => ({
+        id: t.id,
+        readAt: side === "TALENT" ? t.talentLastReadAt : t.producerLastReadAt,
+      })),
+    );
+  }
+
+  private async threadViewFor(
+    userId: string,
+    thread: ThreadWithEmbeds,
+    side: ViewerSide,
+  ): Promise<ThreadView> {
+    const viewer = await this.viewerFor(userId, side);
+    const unread = await this.unreadByThread(side, [thread]);
+    return toThreadView(thread, viewer, unread.get(thread.id) ?? 0);
+  }
+
   /**
    * Unread badge served cache-aside — polled by the messages tab and
    * inbox on every focus, so a 30s cache absorbs almost all of it.
@@ -470,11 +512,11 @@ export class MessagingService {
     userId: string,
     threadId: string,
   ): Promise<{
-    thread: ThreadWithApplicationStatus & { _count: { messages: number } };
+    thread: ThreadWithApplicationStatus;
     side: ViewerSide;
   }> {
     const { side, profileId } = await this.resolveSide(userId);
-    const thread = await this.repo.findById(threadId, side);
+    const thread = await this.repo.findById(threadId);
     if (!thread) throw new NotFoundError("Thread not found");
     const ownsThread =
       side === "TALENT"

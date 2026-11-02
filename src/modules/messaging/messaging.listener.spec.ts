@@ -319,14 +319,22 @@ describe("MessagingListener — self-tape narration", () => {
   it("narrates a tape request into the thread", async () => {
     const { listener, messaging } = makeListener();
 
-    await listener.onTapeRequestCreated(tapePayload());
+    // The talent is the recipient of a new request.
+    await listener.onTapeRequestCreated(
+      tapePayload({ recipientUserId: "user-talent" }),
+    );
 
     expect(messaging.appendSystemMessage).toHaveBeenCalledWith(
       expect.objectContaining({
         threadId: "thread-1",
-        toId: "user-1",
+        toId: "user-talent",
         systemEventType: "tape_request.created",
-        body: "Acme asked for a self-tape for Lead.",
+        body: "Acme asked you for a self-tape for Lead.",
+        systemParams: expect.objectContaining({
+          producer: "Acme",
+          talent: "Nour",
+          role: "Lead",
+        }),
       }),
     );
   });
@@ -376,5 +384,42 @@ describe("MessagingListener — self-tape narration", () => {
     await expect(
       listener.onTapeRequestCreated(tapePayload()),
     ).resolves.toBeUndefined();
+  });
+});
+
+// =============================================================================
+// QA 2026-11-02 — per-side wording and stored tokens
+// =============================================================================
+describe("MessagingListener per-side narration", () => {
+  it("renders the fallback body for the recipient's side (producer)", async () => {
+    const { listener, messaging } = makeListener();
+    // user-1 is not the talent → the producer receives the accept line.
+    await listener.onBookingAccepted(bookingPayload);
+    expect(messaging.appendSystemMessage).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        body: "Sara Test accepted the booking for Lead.",
+        systemParams: expect.objectContaining({ talent: "Sara Test" }),
+      }),
+    );
+  });
+
+  it("stores both participants' names on the shortlist welcome line", async () => {
+    const { listener, messaging } = makeListener();
+    messaging.ensureThreadForApplication.mockResolvedValueOnce({
+      id: "thread-1",
+      created: true,
+    });
+    await listener.onShortlisted(applicationPayload);
+    expect(messaging.appendSystemMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        toId: "user-talent",
+        systemEventType: "application.shortlisted",
+        systemParams: expect.objectContaining({
+          producer: "Mizan Studios",
+          talent: "Sara Test",
+        }),
+      }),
+    );
   });
 });

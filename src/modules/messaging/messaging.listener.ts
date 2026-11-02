@@ -15,6 +15,8 @@ import { MessagingService } from "./messaging.service";
 import {
   CONTACT_REVEALED_KEY,
   type SupportedLocale,
+  type SystemAudience,
+  type SystemTokens,
   coerceLocale,
   renderSystemMessageBody,
 } from "./messaging.system-templates";
@@ -76,21 +78,17 @@ export class MessagingListener {
         // sees the conversation isn't empty when they tap in. Recipient
         // is the talent (the producer is the one who shortlisted, no
         // need to badge them with their own action).
-        const locale = await this.lookupLocale(payload.talentUserId);
-        const body = renderSystemMessageBody(
-          "application.shortlisted",
-          locale,
-          {
+        await this.narrate({
+          threadId: result.id,
+          eventKey: Events.ApplicationShortlisted,
+          recipientUserId: payload.talentUserId,
+          talentUserId: payload.talentUserId,
+          tokens: {
             role: payload.roleTitle,
             project: payload.projectTitle,
             producer: payload.producerCompanyName,
+            talent: payload.talentDisplayName,
           },
-        );
-        await this.messaging.appendSystemMessage({
-          threadId: result.id,
-          toId: payload.talentUserId,
-          body,
-          systemEventType: Events.ApplicationShortlisted,
         });
       }
     } catch (err) {
@@ -192,26 +190,25 @@ export class MessagingListener {
     try {
       const thread = await this.prisma.thread.findUnique({
         where: { applicationId: payload.applicationId },
-        select: { id: true },
+        select: { id: true, talent: { select: { userId: true } } },
       });
       // No thread is ordinary here, not a warning: a producer can request a
       // tape from an applicant they have not shortlisted, and the thread is
       // created by shortlisting.
       if (!thread) return;
 
-      const locale = await this.lookupLocale(payload.recipientUserId);
-      const body = renderSystemMessageBody(eventName, locale, {
-        role: payload.roleTitle,
-        project: payload.projectTitle,
-        producer: payload.producerCompanyName,
-        talent: payload.talentDisplayName,
-        reason: payload.reason,
-      });
-      await this.messaging.appendSystemMessage({
+      await this.narrate({
         threadId: thread.id,
-        toId: payload.recipientUserId,
-        body,
-        systemEventType: eventName,
+        eventKey: eventName,
+        recipientUserId: payload.recipientUserId,
+        talentUserId: thread.talent.userId,
+        tokens: {
+          role: payload.roleTitle,
+          project: payload.projectTitle,
+          producer: payload.producerCompanyName,
+          talent: payload.talentDisplayName,
+          reason: payload.reason,
+        },
       });
     } catch (err) {
       this.logger.error(
@@ -254,25 +251,19 @@ export class MessagingListener {
       // (issued/cancelled/completed). Producer receives narration of
       // talent-driven events (accepted/declined). We use the payload's
       // recipientUserId which BookingService already resolved.
-      const locale = await this.lookupLocale(payload.recipientUserId);
+      const tokens = bookingTokens(payload);
       // The cosmetic narration and the correctness-critical status
       // transition fail INDEPENDENTLY: a transient error on the
       // narration append must never drop the transition (the status is
       // never re-derived at read time, so a dropped write would be
       // permanent, invisible drift on the redaction gate).
       try {
-        const body = renderSystemMessageBody(eventName, locale, {
-          role: payload.roleTitle,
-          project: payload.projectTitle,
-          producer: payload.producerCompanyName,
-          talent: payload.talentDisplayName,
-          reason: payload.reason,
-        });
-        await this.messaging.appendSystemMessage({
+        await this.narrate({
           threadId: thread.id,
-          toId: payload.recipientUserId,
-          body,
-          systemEventType: eventName,
+          eventKey: eventName,
+          recipientUserId: payload.recipientUserId,
+          talentUserId: thread.talent.userId,
+          tokens,
           bookingId: payload.bookingId,
         });
       } catch (err) {
@@ -287,7 +278,7 @@ export class MessagingListener {
           eventName,
           payload,
           thread.id,
-          locale,
+          thread.talent.userId,
         );
       } catch (err) {
         this.logger.error(
@@ -340,7 +331,7 @@ export class MessagingListener {
       | typeof Events.BookingCompleted,
     payload: BookingEventPayload,
     threadId: string,
-    locale: SupportedLocale,
+    talentUserId: string,
   ): Promise<void> {
     switch (eventName) {
       case Events.BookingAccepted: {
@@ -352,17 +343,12 @@ export class MessagingListener {
         // withdrew while the offer was in flight): no reveal notice in
         // a chat neither side can type in.
         if (!applied) break;
-        const body = renderSystemMessageBody(CONTACT_REVEALED_KEY, locale, {
-          role: payload.roleTitle,
-          project: payload.projectTitle,
-          producer: payload.producerCompanyName,
-          talent: payload.talentDisplayName,
-        });
-        await this.messaging.appendSystemMessage({
+        await this.narrate({
           threadId,
-          toId: payload.recipientUserId,
-          body,
-          systemEventType: CONTACT_REVEALED_KEY,
+          eventKey: CONTACT_REVEALED_KEY,
+          recipientUserId: payload.recipientUserId,
+          talentUserId,
+          tokens: { ...bookingTokens(payload), reason: undefined },
           bookingId: payload.bookingId,
         });
         break;
@@ -414,6 +400,38 @@ export class MessagingListener {
     }
   }
 
+  /**
+   * Append one SYSTEM line. The tokens are stored with it so every read
+   * re-renders the line for the viewer (their locale, their side); the body
+   * written here is the fallback, rendered for the recipient.
+   */
+  private async narrate(args: {
+    threadId: string;
+    eventKey: string;
+    recipientUserId: string;
+    talentUserId: string;
+    tokens: SystemTokens;
+    bookingId?: string;
+  }): Promise<void> {
+    const audience: SystemAudience =
+      args.recipientUserId === args.talentUserId ? "TALENT" : "PRODUCER";
+    const locale = await this.lookupLocale(args.recipientUserId);
+    const body = renderSystemMessageBody(
+      args.eventKey,
+      locale,
+      args.tokens,
+      audience,
+    );
+    await this.messaging.appendSystemMessage({
+      threadId: args.threadId,
+      toId: args.recipientUserId,
+      body,
+      systemEventType: args.eventKey,
+      systemParams: { ...args.tokens },
+      ...(args.bookingId ? { bookingId: args.bookingId } : {}),
+    });
+  }
+
   private async lookupLocale(userId: string): Promise<SupportedLocale> {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
@@ -421,4 +439,14 @@ export class MessagingListener {
     });
     return coerceLocale(user?.locale);
   }
+}
+
+function bookingTokens(payload: BookingEventPayload): SystemTokens {
+  return {
+    role: payload.roleTitle,
+    project: payload.projectTitle,
+    producer: payload.producerCompanyName,
+    talent: payload.talentDisplayName,
+    reason: payload.reason,
+  };
 }

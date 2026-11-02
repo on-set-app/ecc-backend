@@ -16,6 +16,12 @@ import type {
   ThreadView,
 } from "@shared";
 
+import {
+  renderSystemMessageBody,
+  toSystemTokens,
+  type SupportedLocale,
+} from "./messaging.system-templates";
+
 // =============================================================================
 // Messaging read-model assembly.
 // -----------------------------------------------------------------------------
@@ -42,7 +48,10 @@ export type ThreadWithEmbeds = Thread & {
   producer: ProducerProfile & { user: { id: string } };
   // Single most-recent message — pulled in the same query so the inbox
   // row preview is a flat read.
-  messages: Pick<Message, "id" | "body" | "kind" | "createdAt">[];
+  messages: Pick<
+    Message,
+    "id" | "body" | "kind" | "createdAt" | "systemEventType" | "systemParams"
+  >[];
 };
 
 // Single-thread read shape — extends the base embed with the application's
@@ -148,35 +157,34 @@ export function toCounterpartyPreview(
 }
 
 // ---------------------------------------------------------------------------
-// Unread count derivation
+// Viewer context — who is reading, for per-viewer projection
 // ---------------------------------------------------------------------------
-// We compute unread by comparing the thread's lastMessageAt against
-// the viewer's `*LastReadAt`. This is approximate (exact unread count
-// requires a per-message comparison) but the inbox only needs an
-// is-there-anything-unread signal — when the user opens the thread we
-// flip readAt to NOW and the count zeroes out.
-//
-// For an exact count we'd hit Message.count(threadId, createdAt>readAt)
-// per row, which is N+1. The approximation: 0 if lastMessageAt <=
-// readAt, otherwise the count from a single `_count` aggregation we
-// embed via prisma's `_count` filter in the repository.
 
-export function computeUnreadCount(
-  thread: ThreadWithEmbeds & { _count?: { messages: number } },
-  viewer: "TALENT" | "PRODUCER",
-): number {
-  const readAt =
-    viewer === "TALENT" ? thread.talentLastReadAt : thread.producerLastReadAt;
+export interface MessageViewer {
+  readonly side: "TALENT" | "PRODUCER";
+  readonly locale: SupportedLocale;
+}
 
-  // If no _count was loaded, fall back to a binary "1 or 0" signal —
-  // the inbox row will still correctly highlight as unread; only the
-  // numeric badge is approximate. Repository should always include
-  // _count.messages with the createdAt filter.
-  if (!thread._count) {
-    if (!readAt) return thread.lastMessageAt ? 1 : 0;
-    return thread.lastMessageAt > readAt ? 1 : 0;
+/**
+ * The text of a message as THIS viewer should read it. USER bodies are
+ * verbatim. SYSTEM lines carrying tokens are rendered for the viewer's side
+ * and locale; older SYSTEM rows without tokens fall back to the stored body.
+ */
+export function messageBodyFor(
+  message: Pick<Message, "kind" | "body" | "systemEventType" | "systemParams">,
+  viewer: MessageViewer | null,
+): string {
+  if (message.kind !== "SYSTEM" || !viewer || !message.systemEventType) {
+    return message.body;
   }
-  return thread._count.messages;
+  const tokens = toSystemTokens(message.systemParams);
+  if (!tokens) return message.body;
+  return renderSystemMessageBody(
+    message.systemEventType,
+    viewer.locale,
+    tokens,
+    viewer.side,
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -184,8 +192,9 @@ export function computeUnreadCount(
 // ---------------------------------------------------------------------------
 
 export function toThreadView(
-  thread: ThreadWithEmbeds & { _count?: { messages: number } },
-  viewer: "TALENT" | "PRODUCER",
+  thread: ThreadWithEmbeds,
+  viewer: MessageViewer,
+  unreadCount: number,
 ): ThreadView {
   const lastMessage = thread.messages[0] ?? null;
   return {
@@ -197,10 +206,10 @@ export function toThreadView(
     conversationStatus: thread.conversationStatus,
     closedAt: thread.closedAt?.toISOString() ?? null,
     lastMessageAt: thread.lastMessageAt.toISOString(),
-    unreadCount: computeUnreadCount(thread, viewer),
-    lastMessageBody: lastMessage?.body ?? null,
+    unreadCount,
+    lastMessageBody: lastMessage ? messageBodyFor(lastMessage, viewer) : null,
     lastMessageKind: lastMessage?.kind ?? null,
-    counterparty: toCounterpartyPreview(thread, viewer),
+    counterparty: toCounterpartyPreview(thread, viewer.side),
     context: toThreadContext(thread),
   };
 }
@@ -209,12 +218,15 @@ export function toThreadView(
 // Message → MessageView
 // ---------------------------------------------------------------------------
 
-export function toMessageView(message: MessageWithFromUser): MessageView {
+export function toMessageView(
+  message: MessageWithFromUser,
+  viewer: MessageViewer | null = null,
+): MessageView {
   return {
     id: message.id,
     threadId: message.threadId,
     kind: message.kind,
-    body: message.body,
+    body: messageBodyFor(message, viewer),
     fromId: message.fromId ?? null,
     fromDisplayName: senderDisplayName(message.from),
     flagged: message.flagged,
