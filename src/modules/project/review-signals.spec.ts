@@ -31,6 +31,14 @@ describe("detectScamLanguage", () => {
     );
   });
 
+  it("flags redacted contact details — stored text never holds the raw number", () => {
+    // QA 2026-11-02: title/description are redacted on write, so before this
+    // CONTACT_DETAILS could never fire on a real project.
+    expect(flagsOf("Call [hidden] to apply").map((f) => f.kind)).toContain(
+      "CONTACT_DETAILS",
+    );
+  });
+
   it("flags phone numbers and emails as contact details", () => {
     expect(flagsOf("Call 01001234567 to apply").map((f) => f.kind)).toContain(
       "CONTACT_DETAILS",

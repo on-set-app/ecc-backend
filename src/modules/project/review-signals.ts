@@ -1,5 +1,7 @@
 import type { ScamSignal, ScamSignalKind } from "@shared";
 
+import { CONTACT_REDACTION_MARKER } from "../moderation/moderation.constants";
+
 // =============================================================================
 // Advisory scam-language detection for the admin review screen. Casting-scam
 // patterns (per Casting Networks / Backstage guidance): asking talent to pay,
@@ -12,6 +14,13 @@ const EXCERPT_RADIUS = 30;
 // of digits with separators. A plain 4-digit year or "1500 EGP" must not match.
 const PHONE_PATTERN = /(?:\+?20|0020)?\s?0?1[0125]\d{8}|\+\d[\d\s-]{9,}\d/u;
 const EMAIL_PATTERN = /[\w.+-]+@[\w-]+\.[\w.-]+/u;
+// QA 2026-11-02: title/description are redacted on write, so a raw phone or
+// email never reaches this detector — CONTACT_DETAILS could never fire. The
+// redaction marker is the evidence that the producer typed contact details.
+const REDACTED_CONTACT_PATTERN = new RegExp(
+  CONTACT_REDACTION_MARKER.replace(/[[\]]/g, "\\$&"),
+  "u",
+);
 
 const PAYMENT_PATTERN = new RegExp(
   [
@@ -60,6 +69,7 @@ const DETECTORS: ReadonlyArray<{ kind: ScamSignalKind; pattern: RegExp }> = [
   { kind: "PAYMENT_REQUEST", pattern: PAYMENT_PATTERN },
   { kind: "CONTACT_DETAILS", pattern: PHONE_PATTERN },
   { kind: "CONTACT_DETAILS", pattern: EMAIL_PATTERN },
+  { kind: "CONTACT_DETAILS", pattern: REDACTED_CONTACT_PATTERN },
   { kind: "OFF_PLATFORM_MESSAGING", pattern: MESSAGING_PATTERN },
 ];
 

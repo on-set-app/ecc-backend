@@ -4,12 +4,17 @@ import type { ProjectStatus, VerificationStatus } from "@prisma/client";
 import {
   PRODUCER_NEW_ACCOUNT_DAYS,
   type AdminProjectProducerView,
+  type AdminProjectReReview,
   type AdminProjectReviewView,
 } from "@shared";
 
 import { NotFoundError } from "../../common/errors/app-error";
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
+import {
+  diffAgainstSnapshot,
+  parseApprovedSnapshot,
+} from "./project-review-diff";
 import { toProjectView, type ProjectWithRoles } from "./project.mapper";
 import { ProjectRepository } from "./project.repository";
 import { detectScamLanguage, type TextField } from "./review-signals";
@@ -41,11 +46,14 @@ export class ProjectReviewService {
     const project = await this.repo.findById(projectId);
     if (!project) throw new NotFoundError("Project not found");
 
-    const [producer, verificationStatus, counts] = await Promise.all([
-      this.loadProducer(project.producerId),
-      this.latestVerificationStatus(project.producerId),
-      this.projectCounts(project.producerId),
-    ]);
+    const [producer, verificationStatus, counts, moderator] = await Promise.all(
+      [
+        this.loadProducer(project.producerId),
+        this.latestVerificationStatus(project.producerId),
+        this.projectCounts(project.producerId),
+        this.loadModerator(project.moderatedBy),
+      ],
+    );
 
     const producerView: AdminProjectProducerView = {
       ...producer,
@@ -62,7 +70,25 @@ export class ProjectReviewService {
         producerUnverified: !producer.verified,
         producerHasRejections: counts.rejected > 0,
       },
+      review: reReviewOf(project),
+      hidden: {
+        hiddenAt: project.hiddenAt?.toISOString() ?? null,
+        hiddenReason: project.hiddenReason,
+        hiddenBy: project.hiddenBy,
+      },
+      moderator,
     };
+  }
+
+  private async loadModerator(
+    userId: string | null,
+  ): Promise<AdminProjectReviewView["moderator"]> {
+    if (!userId) return null;
+    const row = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { email: true },
+    });
+    return { userId, email: row?.email ?? null };
   }
 
   private async loadProducer(
@@ -128,6 +154,20 @@ export class ProjectReviewService {
       pendingReview: byStatus.get("PENDING_REVIEW") ?? 0,
     };
   }
+}
+
+/**
+ * QA 2026-11-02: a project approved before and now back in review is an
+ * edited re-review; the diff is against what the reviewer approved.
+ */
+function reReviewOf(project: ProjectWithRoles): AdminProjectReReview {
+  const snapshot = parseApprovedSnapshot(project.approvedSnapshot);
+  const edited = project.status === "PENDING_REVIEW" && snapshot !== null;
+  return {
+    edited,
+    lastApprovedAt: snapshot?.approvedAt ?? null,
+    changes: edited && snapshot ? diffAgainstSnapshot(snapshot, project) : [],
+  };
 }
 
 function textFieldsOf(project: ProjectWithRoles): TextField[] {

@@ -1,8 +1,12 @@
 import { ProjectAdminController } from "./project-admin.controller";
 import type { ProjectReviewService } from "./project-review.service";
-import type { ProjectService } from "./project.service";
+import type { ProjectModerationService } from "./project-moderation.service";
 import type { AuditService } from "../../infra/audit/audit.service";
 import type { AuthUser } from "../../common/decorators/current-user.decorator";
+
+// The moderation services inject PushService for DI, which imports the
+// ESM-only expo-server-sdk; jest's CommonJS transform cannot load it.
+jest.mock("expo-server-sdk", () => ({ Expo: class {} }));
 
 const admin: AuthUser = { userId: "admin-1", role: "ADMIN" } as AuthUser;
 const ctx = { ip: "41.35.0.1", userAgent: "AdminWeb/1.0" };
@@ -15,7 +19,7 @@ function makeController() {
   const audit = { log: jest.fn().mockResolvedValue(undefined) };
   const review = { getForAdminReview: jest.fn() };
   const controller = new ProjectAdminController(
-    projects as unknown as ProjectService,
+    projects as unknown as ProjectModerationService,
     audit as unknown as AuditService,
     review as unknown as ProjectReviewService,
   );

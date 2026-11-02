@@ -2,10 +2,12 @@ import { Module } from "@nestjs/common";
 
 import { R2Module } from "../../infra/media/r2.module";
 import { PrismaModule } from "../../infra/prisma/prisma.module";
+import { ModerationModule } from "../moderation/moderation.module";
 import { ProducerModule } from "../producer/producer.module";
 
 import { ProjectAdminController } from "./project-admin.controller";
 import { ProjectDeadlineCron } from "./project-deadline.cron";
+import { ProjectModerationService } from "./project-moderation.service";
 import { ProjectReviewService } from "./project-review.service";
 import { ProjectController } from "./project.controller";
 import { ProjectRepository } from "./project.repository";
@@ -22,11 +24,13 @@ import { RoleRepository } from "./role.repository";
 // roles are part of the Project aggregate — keeping them co-located avoids
 // a circular dependency between hypothetical ProjectModule + RoleModule.
 @Module({
-  imports: [PrismaModule, ProducerModule, R2Module],
+  imports: [PrismaModule, ProducerModule, R2Module, ModerationModule],
   controllers: [ProjectController, ProjectAdminController, RoleController],
   providers: [
     ProjectService,
     ProjectReviewService,
+    // QA 2026-11-02: admin approve/reject (moderation slice).
+    ProjectModerationService,
     ProjectRepository,
     RoleRepository,
     // ON-SET Phase 7: hourly apply-deadline sweep. @Cron fires because
