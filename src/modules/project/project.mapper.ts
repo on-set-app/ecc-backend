@@ -49,7 +49,16 @@ export function toRoleView(role: Role): RoleView {
   };
 }
 
-export function toProjectView(project: ProjectWithRoles): ProjectView {
+/**
+ * Who is reading a ProjectView. Only an admin learns which admin moderated
+ * it; the owning producer sees when, never who.
+ */
+export type ProjectViewAudience = "OWNER" | "ADMIN";
+
+export function toProjectView(
+  project: ProjectWithRoles,
+  audience: ProjectViewAudience = "OWNER",
+): ProjectView {
   return {
     id: project.id,
     producerId: project.producerId,
@@ -77,10 +86,12 @@ export function toProjectView(project: ProjectWithRoles): ProjectView {
     status: project.status as ProjectStatus,
     rolesFrozen: project.rolesFrozen,
     moderatedAt: project.moderatedAt ? project.moderatedAt.toISOString() : null,
-    moderatedBy: project.moderatedBy ?? null,
+    moderatedBy: audience === "ADMIN" ? (project.moderatedBy ?? null) : null,
     closedAt: project.closedAt ? project.closedAt.toISOString() : null,
     firstPublishedAt: project.firstPublishedAt?.toISOString() ?? null,
     rejectionReason: project.rejectionReason ?? null,
+    hiddenAt: project.hiddenAt?.toISOString() ?? null,
+    hiddenReason: project.hiddenReason ?? null,
     roles: project.roles.map(toRoleView),
     createdAt: project.createdAt.toISOString(),
     updatedAt: project.updatedAt.toISOString(),

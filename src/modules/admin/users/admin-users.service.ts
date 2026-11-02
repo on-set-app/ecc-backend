@@ -293,7 +293,7 @@ export class AdminUsersService {
         reportsReceived: recentReportsReceived.map(toReportView),
         reportsFiled: recentReportsFiled.map(toReportView),
         verifications: recentVerifications.map(toVerificationView),
-        projects: recentProjects.map(toProjectView),
+        projects: recentProjects.map((p) => toProjectView(p, "ADMIN")),
         applications: recentApplications.map(
           (a): AdminUserApplicationRow => ({
             id: a.id,

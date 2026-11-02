@@ -112,7 +112,7 @@ export class ProjectModerationService {
     };
     this.events.emit(Events.ProjectApproved, approvedPayload);
     await this.notifier.projectApproved(await this.ownerUserId(result), result);
-    return toProjectView(result);
+    return toProjectView(result, "ADMIN");
   }
 
   async reject(
@@ -141,7 +141,7 @@ export class ProjectModerationService {
       updated,
       input.reason,
     );
-    return toProjectView(updated);
+    return toProjectView(updated, "ADMIN");
   }
 
   /** Fast-path read: 404 when gone, 409 when already decided. */
@@ -176,7 +176,7 @@ function notPending(status?: string): ProjectInvalidTransitionError {
 
 function toListItem(row: ProjectWithRoles): AdminProjectListItem {
   return {
-    ...toProjectView(row),
+    ...toProjectView(row, "ADMIN"),
     edited: row.status === "PENDING_REVIEW" && row.approvedSnapshot !== null,
     hiddenAt: row.hiddenAt?.toISOString() ?? null,
     hiddenReason: row.hiddenReason,

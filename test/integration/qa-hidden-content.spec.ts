@@ -184,6 +184,115 @@ describe("integration — hidden content stays out of public reads", () => {
     expect(apply.status).toBe(409);
   });
 
+  it("a hidden talent leaves search and public profiles but sees the hide on /talents/me", async () => {
+    const producer = await makeProducer();
+    const talent = await makeTalent();
+    const search = async () =>
+      (
+        await http()
+          .get("/v1/talents")
+          .set("Authorization", `Bearer ${producer.token}`)
+          .expect(200)
+      ).body.items.map((t: { id: string }) => t.id);
+    expect(await search()).toContain(talent.talentId);
+
+    await prisma.talentProfile.update({
+      where: { id: talent.talentId },
+      data: HIDE,
+    });
+
+    expect(await search()).not.toContain(talent.talentId);
+    await http().get(`/v1/public/talents/${talent.talentId}`).expect(404);
+    await http()
+      .get(`/v1/talents/${talent.talentId}`)
+      .set("Authorization", `Bearer ${producer.token}`)
+      .expect(404);
+
+    const me = await http()
+      .get("/v1/talents/me")
+      .set("Authorization", `Bearer ${talent.token}`)
+      .expect(200);
+    expect(me.body.hiddenAt).not.toBeNull();
+    expect(me.body.hiddenReason).toBe("Asks for a fee");
+  });
+
+  it("an owner cannot flip their visibility while hidden", async () => {
+    const talent = await makeTalent();
+    await prisma.talentProfile.update({
+      where: { id: talent.talentId },
+      data: { ...HIDE, visibility: "HIDDEN" },
+    });
+
+    const res = await http()
+      .patch("/v1/talents/me/privacy")
+      .set("Authorization", `Bearer ${talent.token}`)
+      .send({ visibility: "PUBLIC" });
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe("CONTENT_HIDDEN_BY_MODERATION");
+    const row = await prisma.talentProfile.findUniqueOrThrow({
+      where: { id: talent.talentId },
+    });
+    expect(row.visibility).toBe("HIDDEN");
+
+    // Other privacy settings stay editable.
+    await http()
+      .patch("/v1/talents/me/privacy")
+      .set("Authorization", `Bearer ${talent.token}`)
+      .send({ hideAge: true })
+      .expect(200);
+  });
+
+  it("a public talent profile shows no hidden state; only the owner sees it", async () => {
+    const talent = await makeTalent();
+    const pub = await http()
+      .get(`/v1/public/talents/${talent.talentId}`)
+      .expect(200);
+    expect(pub.body.hiddenAt).toBeNull();
+    expect(pub.body.hiddenReason).toBeNull();
+  });
+
+  it("the producer sees their hidden project marked, without the admin id", async () => {
+    const producer = await makeProducer();
+    const { projectId } = await makeProject(producer.producerId);
+    await prisma.project.update({ where: { id: projectId }, data: HIDE });
+
+    const one = await http()
+      .get(`/v1/projects/${projectId}`)
+      .set("Authorization", `Bearer ${producer.token}`)
+      .expect(200);
+    expect(one.body.hiddenAt).not.toBeNull();
+    expect(one.body.hiddenReason).toBe("Asks for a fee");
+    expect(one.body.moderatedBy).toBeNull();
+    expect(one.body.moderatedAt).not.toBeNull();
+
+    const mine = await http()
+      .get("/v1/projects/me")
+      .set("Authorization", `Bearer ${producer.token}`)
+      .expect(200);
+    const rows = (mine.body.items ?? mine.body) as Array<{
+      id: string;
+      hiddenAt: string | null;
+      moderatedBy: string | null;
+    }>;
+    const row = rows.find((p) => p.id === projectId);
+    expect(row?.hiddenAt).not.toBeNull();
+    expect(row?.moderatedBy).toBeNull();
+  });
+
+  it("the admin still sees who moderated a project", async () => {
+    const admin = await makeUser("ADMIN");
+    const producer = await makeProducer();
+    const { projectId } = await makeProject(producer.producerId);
+    const res = await http()
+      .get("/v1/admin/projects")
+      .set("Authorization", `Bearer ${admin.token}`)
+      .expect(200);
+    const row = (res.body as Array<{ id: string; moderatedBy: string }>).find(
+      (p) => p.id === projectId,
+    );
+    expect(row?.moderatedBy).toBe("admin-user-id");
+  });
+
   it("approving a hidden project sends no ROLE_MATCHED", async () => {
     const admin = await makeUser("ADMIN");
     const producer = await makeProducer();

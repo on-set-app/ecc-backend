@@ -23,6 +23,7 @@ import type { AuthUser } from "../../common/decorators/current-user.decorator";
 import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
 import { NotFoundError } from "../../common/errors/app-error";
 import {
+  ContentHiddenByModerationError,
   ProducerNotApprovedForSearchError,
   ProducerProfileRequiredError,
   TalentExternalCreditLimitError,
@@ -346,6 +347,17 @@ export class TalentService {
   ): Promise<TalentProfile> {
     const current = await this.repo.findByUserId(userId);
     if (!current) throw new NotFoundError("Talent profile not found");
+    // QA 2026-11-02: a hide is lifted by an admin, never by the owner
+    // flipping visibility. The other privacy settings stay editable.
+    if (
+      current.hiddenAt !== null &&
+      input.visibility !== undefined &&
+      input.visibility !== current.visibility
+    ) {
+      throw new ContentHiddenByModerationError(
+        "An admin hid this profile; contact support to restore it",
+      );
+    }
     return this.repo.update(current.id, {
       ...(input.visibility !== undefined && { visibility: input.visibility }),
       ...(input.hideAge !== undefined && { hideAge: input.hideAge }),

@@ -489,5 +489,9 @@ export const TalentPublicView = z.object({
   educationLevel: z.enum(EducationLevelValues).nullable(),
   allergies: z.string().nullable(),
   scars: z.string().nullable(),
+  // QA 2026-11-02: an admin hid this profile (reversible). Owner view only;
+  // null for everyone else, who cannot open a hidden profile anyway.
+  hiddenAt: z.string().datetime().nullable(),
+  hiddenReason: z.string().nullable(),
 });
 export type TalentPublicView = z.infer<typeof TalentPublicView>;

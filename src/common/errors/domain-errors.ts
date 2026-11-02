@@ -87,6 +87,12 @@ export class MinorConsentRequiredError extends AppError {
   readonly status = 403;
 }
 
+/** QA 2026-11-02: visibility is frozen while an admin has the profile hidden. */
+export class ContentHiddenByModerationError extends AppError {
+  readonly code = ErrorCodes.CONTENT_HIDDEN_BY_MODERATION;
+  readonly status = 409;
+}
+
 export class ProducerNotApprovedForSearchError extends AppError {
   readonly code = ErrorCodes.PRODUCER_NOT_APPROVED_FOR_SEARCH;
   readonly status = 403;

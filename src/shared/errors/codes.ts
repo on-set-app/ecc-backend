@@ -172,6 +172,9 @@ export const ErrorCodes = {
   // state — hiding a hidden subject or unhiding a visible one is a conflict.
   CONTENT_ALREADY_HIDDEN: "CONTENT_ALREADY_HIDDEN",
   CONTENT_NOT_HIDDEN: "CONTENT_NOT_HIDDEN",
+  // The owner tried to change the visibility of a profile an admin hid; only
+  // an admin can bring it back.
+  CONTENT_HIDDEN_BY_MODERATION: "CONTENT_HIDDEN_BY_MODERATION",
   // A booking-attention row is resolved once.
   BOOKING_ATTENTION_RESOLVED: "BOOKING_ATTENTION_RESOLVED",
 } as const;

@@ -62,7 +62,7 @@ export class ProjectReviewService {
     };
 
     return {
-      project: toProjectView(project),
+      project: toProjectView(project, "ADMIN"),
       producer: producerView,
       signals: {
         flags: detectScamLanguage(textFieldsOf(project)),

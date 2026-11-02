@@ -486,7 +486,7 @@ export class ProjectService {
     const rows = await this.repo.listForProducer(producer.id, {
       status: query.status,
     });
-    return rows.map(toProjectView);
+    return rows.map((row) => toProjectView(row));
   }
 
   /**

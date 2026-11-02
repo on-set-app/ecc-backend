@@ -228,8 +228,15 @@ export function toTalentPublicView(
           maritalStatus: talent.maritalStatus ?? null,
           educationLevel: talent.educationLevel ?? null,
           fears: talent.fears,
+          hiddenAt: talent.hiddenAt?.toISOString() ?? null,
+          hiddenReason: talent.hiddenReason ?? null,
         }
-      : { ...PRIVATE_ATTRIBUTE_NULLS, fears: [] }),
+      : {
+          ...PRIVATE_ATTRIBUTE_NULLS,
+          fears: [],
+          hiddenAt: null,
+          hiddenReason: null,
+        }),
   };
 }
 

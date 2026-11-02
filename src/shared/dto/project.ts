@@ -685,6 +685,10 @@ export const ProjectView = z.object({
   firstPublishedAt: z.string().datetime().nullable(),
   // Reviewer-supplied reason on REJECTED. Mirrors the verification pattern.
   rejectionReason: z.string().nullable(),
+  // QA 2026-11-02: an admin hid this project (reversible). Talent cannot
+  // see it; the owner sees it marked hidden, with the reason.
+  hiddenAt: z.string().datetime().nullable(),
+  hiddenReason: z.string().nullable(),
   roles: z.array(RoleView),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
