@@ -1,5 +1,6 @@
 export * from "./application";
 export * from "./auth";
+export * from "./phone";
 export * from "./admin-auth";
 export * from "./admin-moderation";
 export * from "./admin-booking-attention";

@@ -1,11 +1,7 @@
 import { z } from "zod";
 import { UserRoleValues } from "../enums";
 import { SafeNameField } from "./name";
-
-const EgyptPhone = z
-  .string()
-  .trim()
-  .regex(/^(\+20|0)?1[0125]\d{8}$/, "Invalid Egyptian mobile number");
+import { EgyptPhone } from "./phone";
 
 export const OtpRequestInput = z.object({
   phone: EgyptPhone,
