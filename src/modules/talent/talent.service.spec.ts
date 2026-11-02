@@ -3,6 +3,7 @@ import type { TalentProfile } from "@prisma/client";
 import { NotFoundError } from "../../common/errors/app-error";
 import {
   ProducerNotApprovedForSearchError,
+  ProducerNotVerifiedError,
   ProducerProfileRequiredError,
   TalentExternalCreditLimitError,
   TalentProfileExistsError,
@@ -1081,7 +1082,12 @@ describe("TalentService.getPublicView — producer gating", () => {
   function producerStub(
     profile: { id: string; userId: string; canSearchTalent: boolean } | null,
   ) {
-    return { findByUserId: jest.fn().mockResolvedValue(profile) };
+    // Verified by default: the lock under test is the search lock.
+    return {
+      findByUserId: jest
+        .fn()
+        .mockResolvedValue(profile ? { verified: true, ...profile } : null),
+    };
   }
   function makeSvc(repo: RepoMock, producer: ReturnType<typeof producerStub>) {
     return new TalentService(
@@ -1115,6 +1121,22 @@ describe("TalentService.getPublicView — producer gating", () => {
       svc.getPublicView("t1", PRODUCER_VIEWER),
     ).rejects.toBeInstanceOf(ProducerNotApprovedForSearchError);
     expect(repo.hasApplicationToProducer).toHaveBeenCalledWith("t1", "p9");
+  });
+
+  it("tells an unverified, locked producer to verify (PRODUCER_NOT_VERIFIED)", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(baseProfile());
+    const svc = makeSvc(repo, {
+      findByUserId: jest.fn().mockResolvedValue({
+        id: "p9",
+        userId: "u-prod",
+        canSearchTalent: false,
+        verified: false,
+      }),
+    });
+    await expect(
+      svc.getPublicView("t1", PRODUCER_VIEWER),
+    ).rejects.toBeInstanceOf(ProducerNotVerifiedError);
   });
 
   it("lets an unapproved producer review a talent who applied to them", async () => {
