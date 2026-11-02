@@ -3,8 +3,8 @@
  * casting already in motion, so both sides of the flow have something to act
  * on the moment they sign in.
  *
- *   Producer  +201000000020  Phoenix Pictures (logo, two published projects)
- *   Talent    +201000000021  James Carter (5 comp-card photos + showreel)
+ *   Producer  phoenix@demo.on-set.app  +201000000020  Phoenix Pictures (logo, two published projects)
+ *   Talent    james@demo.on-set.app    +201000000021  James Carter (5 comp-card photos + showreel)
  *
  * Casting state after a run:
  *   - "Crossroads" (cover): James is SHORTLISTED on "Lead — Daniel" with an
@@ -28,6 +28,10 @@ import {
 
 const PRODUCER_PHONE = "+201000000020";
 const TALENT_PHONE = "+201000000021";
+// Sign-in addresses (email + code; 000000 in dev).
+const PRODUCER_EMAIL = "phoenix@demo.on-set.app";
+const TALENT_EMAIL = "james@demo.on-set.app";
+const EMAIL_VERIFIED_AT = new Date("2026-11-02T00:00:00Z");
 /** Rich-cohort talents (`prisma/seed/rich`) live on this phone prefix. */
 const RICH_TALENT_PHONE_PREFIX = "+20101000";
 const DEMO_PROJECT_TITLES = ["Crossroads", "Last Call"];
@@ -138,9 +142,16 @@ async function seedProducer(
 ): Promise<{ id: string; userId: string }> {
   const user = await prisma.user.upsert({
     where: { phone: PRODUCER_PHONE },
-    update: { locale: "en", roleConfirmedAt: new Date() },
+    update: {
+      locale: "en",
+      roleConfirmedAt: new Date(),
+      email: PRODUCER_EMAIL,
+      emailVerifiedAt: EMAIL_VERIFIED_AT,
+    },
     create: {
       phone: PRODUCER_PHONE,
+      email: PRODUCER_EMAIL,
+      emailVerifiedAt: EMAIL_VERIFIED_AT,
       fullName: "Nadia Farouk",
       role: "PRODUCER",
       locale: "en",
@@ -192,9 +203,16 @@ async function seedJames(
 }> {
   const user = await prisma.user.upsert({
     where: { phone: TALENT_PHONE },
-    update: { locale: "en", roleConfirmedAt: new Date() },
+    update: {
+      locale: "en",
+      roleConfirmedAt: new Date(),
+      email: TALENT_EMAIL,
+      emailVerifiedAt: EMAIL_VERIFIED_AT,
+    },
     create: {
       phone: TALENT_PHONE,
+      email: TALENT_EMAIL,
+      emailVerifiedAt: EMAIL_VERIFIED_AT,
       fullName: "James Carter",
       role: "TALENT",
       locale: "en",

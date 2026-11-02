@@ -148,7 +148,7 @@ function emailFor(name: PersonName, index: number): string {
     .toLowerCase()
     .replace(/[^a-z]+/g, ".")
     .replace(/^\.+|\.+$/g, "");
-  return `${local}.${index + 1}@onset.test`;
+  return `${local}.${index + 1}@demo.on-set.app`;
 }
 
 function bioFor(rng: Rng, city: string, feminine: boolean): string {
@@ -200,6 +200,7 @@ export async function seedRichTalents(
         id: seedId("u-tal", i),
         phone: richDevPhone(RICH_PRODUCER_COUNT + i),
         email: emailFor(name, i),
+        emailVerifiedAt: createdAt,
         fullName: name.en,
         role: "TALENT",
         locale: feminine || i % 3 !== 0 ? "ar" : "en",
@@ -647,7 +648,8 @@ export async function seedRichProducers(
       data: {
         id: seedId("u-prod", i),
         phone: richDevPhone(i),
-        email: `${company.type}.${i + 1}@onset.test`,
+        email: `${company.type}.${i + 1}@demo.on-set.app`,
+        emailVerifiedAt: createdAt,
         fullName: owner.en,
         role: "PRODUCER",
         locale: "ar",
