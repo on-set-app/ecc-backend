@@ -315,4 +315,69 @@ describe("integration — hidden content stays out of public reads", () => {
       }),
     ).toBe(0);
   });
+  // ===========================================================================
+  // Account lifecycle (lifecycle slice) meets moderation's admin users
+  // ===========================================================================
+
+  it("a suspended account cannot delete itself, and the admin page keeps showing the suspension", async () => {
+    const admin = await makeUser("ADMIN");
+    const talent = await makeTalent();
+    await http()
+      .post(`/v1/admin/users/${talent.userId}/suspend`)
+      .set("Authorization", `Bearer ${admin.token}`)
+      .send({ reason: "Spam" })
+      .expect((res) => expect([200, 201]).toContain(res.status));
+
+    const del = await http()
+      .delete("/v1/me")
+      .set("Authorization", `Bearer ${talent.token}`);
+    expect(del.body.code).toBe("ACCOUNT_SUSPENDED");
+
+    const detail = await http()
+      .get(`/v1/admin/users/${talent.userId}`)
+      .set("Authorization", `Bearer ${admin.token}`)
+      .expect(200);
+    expect(detail.body.user.deletedAt).toBeNull();
+    expect(detail.body.user.suspendedAt).not.toBeNull();
+    expect(detail.body.user.suspensionReason).toBe("Spam");
+  });
+
+  it("delete through the app, then restore: PUBLIC again, a moderation hide and a later suspension survive", async () => {
+    const admin = await makeUser("ADMIN");
+    const talent = await makeTalent();
+    await prisma.talentProfile.update({
+      where: { id: talent.talentId },
+      data: HIDE,
+    });
+    await http()
+      .delete("/v1/me")
+      .set("Authorization", `Bearer ${talent.token}`)
+      .expect(204);
+    await http()
+      .post(`/v1/admin/users/${talent.userId}/suspend`)
+      .set("Authorization", `Bearer ${admin.token}`)
+      .send({ reason: "Spam" })
+      .expect((res) => expect([200, 201]).toContain(res.status));
+
+    const deleted = await http()
+      .get(`/v1/admin/users/${talent.userId}`)
+      .set("Authorization", `Bearer ${admin.token}`)
+      .expect(200);
+    expect(deleted.body.user.deletedAt).not.toBeNull();
+    expect(deleted.body.user.suspendedAt).not.toBeNull();
+
+    const restored = await http()
+      .post(`/v1/admin/users/${talent.userId}/restore`)
+      .set("Authorization", `Bearer ${admin.token}`)
+      .expect((res) => expect([200, 201]).toContain(res.status));
+    expect(restored.body.deletedAt).toBeNull();
+    expect(restored.body.suspendedAt).not.toBeNull();
+
+    const row = await prisma.talentProfile.findUniqueOrThrow({
+      where: { id: talent.talentId },
+    });
+    expect(row.deletedAt).toBeNull();
+    expect(row.visibility).toBe("PUBLIC");
+    expect(row.hiddenAt).not.toBeNull();
+  });
 });
