@@ -24,7 +24,7 @@ Nothing here has been applied. Every cloud change goes through `tofu apply` by a
 | | WAF rule: `media.on-set.app` refuses `/private/*` and `*/tape/*` | Identity documents and tapes stay presigned-only |
 | | Zone settings: SSL strict, always HTTPS, TLS ≥ 1.2 | |
 | | DMARC, `support@` → founders' Gmail; Resend DKIM/SPF records once `resend_dkim_public_key` is set | `email.tf` |
-| Sentry org `on-set` (EU) | Projects `api`, `mobile`, `admin` + Souvie's two alerts | |
+| Sentry org `on-set-fq` (EU) | Projects `api`, `mobile`, `admin` + Souvie's two alerts | |
 | Worker `on-set-api-proxy` | `api.on-set.app` → Cloud Run | `infra/workers/api-proxy`, deployed by `deploy.yml` |
 
 Why a Worker in front of the API: Cloud Run domain mappings are not available in
@@ -73,7 +73,7 @@ Local secrets live in `~/.config/on-set/secrets.env` (mode 600), never in git, a
    token for OpenTofu: Zone `on-set.app` → DNS Edit, Zone Settings Edit, Zone WAF Edit,
    Email Routing Rules Edit; Account → Workers R2 Storage Edit. Put it in
    `~/.config/on-set/secrets.env` as `CLOUDFLARE_API_TOKEN`.
-3. **Sentry** (dashboard, EU region): create org `on-set` and team `on-set` (a separate
+3. **Sentry** (dashboard, EU region): create org `on-set-fq` (done 2026-11-02; the slug `on-set` was taken) and team `on-set` (a separate
    org keeps Souvie's free quota separate). Org auth token with `project:write`,
    `alerts:write`, `team:read`, `org:read` → `SENTRY_AUTH_TOKEN`.
 4. **First apply** (jobs paused, Resend records skipped):

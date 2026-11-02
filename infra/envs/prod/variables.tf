@@ -34,7 +34,7 @@ variable "billing_account_id" {
 variable "sentry_organization" {
   description = "Sentry org slug (EU region). Made by hand; see docs/infra.md."
   type        = string
-  default     = "on-set"
+  default     = "on-set-fq"
 }
 
 variable "sentry_team" {
