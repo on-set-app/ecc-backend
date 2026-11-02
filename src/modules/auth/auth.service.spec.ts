@@ -45,7 +45,9 @@ function makeDeps() {
       create: jest
         .fn()
         .mockImplementation(({ data }) =>
-          Promise.resolve(makeUser({ id: "user-new", ...data, consents: undefined })),
+          Promise.resolve(
+            makeUser({ id: "user-new", ...data, consents: undefined }),
+          ),
         ),
       update: jest
         .fn()

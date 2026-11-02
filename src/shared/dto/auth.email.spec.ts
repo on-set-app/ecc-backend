@@ -54,15 +54,15 @@ describe("OtpRequestInput", () => {
 
 describe("OtpVerifyInput", () => {
   it("normalises the email and keeps a six-digit code", () => {
-    expect(
-      OtpVerifyInput.parse({ email: " A@B.co ", code: "123456" }),
-    ).toEqual({ email: "a@b.co", code: "123456" });
+    expect(OtpVerifyInput.parse({ email: " A@B.co ", code: "123456" })).toEqual(
+      { email: "a@b.co", code: "123456" },
+    );
   });
 
   it("accepts a code pasted in Arabic-Indic digits", () => {
-    expect(
-      OtpVerifyInput.parse({ email: "a@b.co", code: "١٢٣٤٥٦" }).code,
-    ).toBe("123456");
+    expect(OtpVerifyInput.parse({ email: "a@b.co", code: "١٢٣٤٥٦" }).code).toBe(
+      "123456",
+    );
   });
 
   it.each(["12345", "1234567", "12a456", ""])("refuses code %j", (code) => {

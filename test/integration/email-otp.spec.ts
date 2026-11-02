@@ -8,7 +8,11 @@ import { AppConfigService } from "../../src/config/config.service";
 import type { AppConfig } from "../../src/config/env.schema";
 import { PrismaService } from "../../src/infra/prisma/prisma.service";
 import { OtpService } from "../../src/modules/auth/otp/otp.service";
-import { createTestApp, CapturingEmail, type TestApp } from "../helpers/test-app";
+import {
+  createTestApp,
+  CapturingEmail,
+  type TestApp,
+} from "../helpers/test-app";
 
 // =============================================================================
 // Login codes on Postgres (2026-11-02).
@@ -47,9 +51,10 @@ describe("integration — OtpService on Postgres", () => {
     email = `otp-spec-${process.pid}-${seq}@example.test`;
   });
 
-  function makeService(
-    overrides: Partial<AppConfig["otp"]> = {},
-  ): { service: OtpService; mail: CapturingEmail } {
+  function makeService(overrides: Partial<AppConfig["otp"]> = {}): {
+    service: OtpService;
+    mail: CapturingEmail;
+  } {
     const base = ctx.app.get(AppConfigService);
     // OtpService reads only `otp`; the rest of the config is irrelevant here.
     const config = {
@@ -125,7 +130,9 @@ describe("integration — OtpService on Postgres", () => {
   it("counts a wrong code and keeps the expiry", async () => {
     const { service, mail } = makeService();
     const { wrong } = await requestCode(service, mail);
-    const before = await prisma.emailOtp.findUniqueOrThrow({ where: { email } });
+    const before = await prisma.emailOtp.findUniqueOrThrow({
+      where: { email },
+    });
 
     await expect(service.verify(email, wrong)).rejects.toBeInstanceOf(
       OtpInvalidError,

@@ -15,12 +15,7 @@ import { EMAIL_PORT } from "./ports/email.port";
 import { TokenService } from "./tokens/token.service";
 
 @Module({
-  imports: [
-    AppConfigModule,
-    PrismaModule,
-    JwtModule.register({}),
-    UsersModule,
-  ],
+  imports: [AppConfigModule, PrismaModule, JwtModule.register({}), UsersModule],
   controllers: [AuthController],
   providers: [
     AuthService,

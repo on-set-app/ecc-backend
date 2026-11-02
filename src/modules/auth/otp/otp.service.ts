@@ -177,7 +177,9 @@ export class OtpService {
     codeHash: string,
     now: Date,
   ): Promise<boolean> {
-    const expiresAt = new Date(now.getTime() + this.config.otp.ttlSeconds * 1000);
+    const expiresAt = new Date(
+      now.getTime() + this.config.otp.ttlSeconds * 1000,
+    );
     const cooldownCutoff = new Date(
       now.getTime() - this.config.otp.resendCooldownSeconds * 1000,
     );
