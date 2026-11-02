@@ -487,16 +487,36 @@ export class TalentService {
   ): Promise<TalentPublicView> {
     const isOwner = viewer?.userId === talent.userId;
     this.assertReadableByViewer(talent, isOwner);
-    if (viewer && viewer.role === "PRODUCER" && !isOwner) {
-      await this.assertProducerMayView(talent, viewer.userId);
+    if (isOwner) return toTalentPublicView(talent, { audience: "OWNER" });
+    if (viewer?.role === "PRODUCER") {
+      const producerId = await this.assertProducerMayView(
+        talent,
+        viewer.userId,
+      );
+      // Contact stays hidden until a booking is confirmed (product rule).
+      const revealContact = await this.repo.hasAcceptedBookingWithProducer(
+        talent.id,
+        producerId,
+      );
+      return toTalentPublicView(talent, { audience: "CASTING", revealContact });
     }
-    return toTalentPublicView(talent, { viewerIsOwner: isOwner });
+    if (viewer?.role === "ADMIN") {
+      return toTalentPublicView(talent, {
+        audience: "CASTING",
+        revealContact: true,
+      });
+    }
+    // QA 2026-11-02: anonymous (share links — and any producer who drops
+    // their token to dodge a block or the search lock) and other talents get
+    // the public subset only.
+    return toTalentPublicView(talent, { audience: "PUBLIC" });
   }
 
+  /** Returns the viewing producer's id once every gate has passed. */
   private async assertProducerMayView(
     talent: TalentWithMedia,
     producerUserId: string,
-  ): Promise<void> {
+  ): Promise<string> {
     const producer = await this.producers.findByUserId(producerUserId);
     if (!producer) {
       throw new ProducerNotApprovedForSearchError(
@@ -506,7 +526,7 @@ export class TalentService {
     if (talent.blockedProducers.includes(producer.id)) {
       throw new NotFoundError("Talent profile not found");
     }
-    if (producer.canSearchTalent) return;
+    if (producer.canSearchTalent) return producer.id;
     const applied = await this.repo.hasApplicationToProducer(
       talent.id,
       producer.id,
@@ -516,6 +536,7 @@ export class TalentService {
         "Publish your first project to view talent profiles",
       );
     }
+    return producer.id;
   }
 
   /**

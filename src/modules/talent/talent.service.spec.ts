@@ -21,6 +21,7 @@ type RepoMock = {
   createExternalCredit: jest.Mock;
   deleteExternalCredit: jest.Mock;
   hasApplicationToProducer: jest.Mock;
+  hasAcceptedBookingWithProducer: jest.Mock;
 };
 
 // Sprint 3: TalentService now requires ProducerRepository for the
@@ -52,6 +53,7 @@ function makeRepo(): RepoMock {
     createExternalCredit: jest.fn(),
     deleteExternalCredit: jest.fn(),
     hasApplicationToProducer: jest.fn().mockResolvedValue(false),
+    hasAcceptedBookingWithProducer: jest.fn().mockResolvedValue(false),
   };
 }
 
@@ -1157,5 +1159,87 @@ describe("TalentService.getPublicView — producer gating", () => {
     await svc.getPublicView("t1", { userId: "u-other", role: "TALENT" });
     await svc.getPublicView("t1", undefined);
     expect(producer.findByUserId).not.toHaveBeenCalled();
+  });
+});
+
+// QA 2026-11-02: `/public/talents/:id` and `/talents/:id` without a token
+// returned the casting view — weight, social links — so a blocked or
+// search-locked producer only had to drop their token. Anonymous and talent
+// viewers now get the public subset; social links (off-platform contact)
+// reach a producer only once they hold an ACCEPTED booking with the talent.
+describe("TalentService.getPublicView — audiences (QA 2026-11-02)", () => {
+  const LINKS = [{ platform: "INSTAGRAM", url: "https://instagram.com/layla" }];
+  function makeSvc(
+    repo: RepoMock,
+    producer: { id: string; userId: string; canSearchTalent: boolean } | null,
+  ) {
+    return new TalentService(
+      repo as unknown as TalentRepository,
+      {
+        findByUserId: jest.fn().mockResolvedValue(producer),
+      } as unknown as ProducerRepository,
+      makeEventsStub(),
+    );
+  }
+  function profile() {
+    return baseProfile({
+      weightKg: 60,
+      heightCm: 170,
+      socialLinks: LINKS,
+    } as Partial<TalentProfile>);
+  }
+
+  it.each([
+    ["an anonymous viewer", undefined],
+    ["another talent", { userId: "u-other", role: "TALENT" as const }],
+  ])("gives %s the public subset", async (_label, viewer) => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(profile());
+    const view = await makeSvc(repo, null).getPublicView("t1", viewer);
+    expect(view.weightKg).toBeNull();
+    expect(view.socialLinks).toEqual([]);
+    expect(view.bloodType).toBeNull();
+    // Casting basics stay.
+    expect(view.heightCm).toBe(170);
+  });
+
+  it("gives an approved producer the casting view without contact links", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(profile());
+    repo.hasAcceptedBookingWithProducer.mockResolvedValue(false);
+    const view = await makeSvc(repo, {
+      id: "p9",
+      userId: "u-prod",
+      canSearchTalent: true,
+    }).getPublicView("t1", { userId: "u-prod", role: "PRODUCER" });
+    expect(view.weightKg).toBe(60);
+    expect(view.socialLinks).toEqual([]);
+    expect(repo.hasAcceptedBookingWithProducer).toHaveBeenCalledWith(
+      "t1",
+      "p9",
+    );
+  });
+
+  it("reveals social links to a producer holding an ACCEPTED booking", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(profile());
+    repo.hasAcceptedBookingWithProducer.mockResolvedValue(true);
+    const view = await makeSvc(repo, {
+      id: "p9",
+      userId: "u-prod",
+      canSearchTalent: true,
+    }).getPublicView("t1", { userId: "u-prod", role: "PRODUCER" });
+    expect(view.socialLinks).toEqual(LINKS);
+  });
+
+  it("still gives the owner everything", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(profile());
+    const view = await makeSvc(repo, null).getPublicView("t1", {
+      userId: "u1",
+      role: "TALENT",
+    });
+    expect(view.weightKg).toBe(60);
+    expect(view.socialLinks).toEqual(LINKS);
   });
 });

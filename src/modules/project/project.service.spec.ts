@@ -618,7 +618,7 @@ describe("ProjectService.update", () => {
   it.each([
     ["city", { city: "Maadi" }],
     ["governorate + city", { governorate: "Giza" as const, city: "Giza" }],
-    ["type", { type: "SERIES" as const }],
+    ["type", { type: "TV" as const }],
   ])(
     "sends a live project back to review when its %s changes (QA 2026-11-02)",
     async (_label, patch) => {

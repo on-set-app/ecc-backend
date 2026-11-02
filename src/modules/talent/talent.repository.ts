@@ -7,7 +7,15 @@ import type {
   TalentProfile,
 } from "@prisma/client";
 
+import { BookingStatuses, type BookingStatus } from "@shared";
+
 import { PrismaService } from "../../infra/prisma/prisma.service";
+
+/** A booking the talent said yes to — the point contact details unlock. */
+const CONTACT_REVEAL_BOOKING_STATUSES: readonly BookingStatus[] = [
+  BookingStatuses.ACCEPTED,
+  BookingStatuses.COMPLETED,
+];
 
 // Single-profile reads carry the full media gallery plus the self-added
 // external credits (newest first — the emission order on the public view).
@@ -47,6 +55,24 @@ export class TalentRepository {
   ): Promise<boolean> {
     const count = await this.prisma.application.count({
       where: { talentId, role: { project: { producerId } } },
+    });
+    return count > 0;
+  }
+
+  /**
+   * QA 2026-11-02: contact details (social links) are revealed to a producer
+   * only once a booking between the two was accepted.
+   */
+  async hasAcceptedBookingWithProducer(
+    talentId: string,
+    producerId: string,
+  ): Promise<boolean> {
+    const count = await this.prisma.booking.count({
+      where: {
+        talentId,
+        producerId,
+        status: { in: [...CONTACT_REVEAL_BOOKING_STATUSES] },
+      },
     });
     return count > 0;
   }
