@@ -216,7 +216,7 @@ function makeService(
   // status transition. The spec uses lightweight stand-ins because the
   // notification side-effects are covered separately in the integration
   // and notification specs.
-  const events = { emit: jest.fn() };
+  const events = { emitAsync: jest.fn() };
   const svc = new ApplicationService(
     repo as unknown as ApplicationRepository,
     talents as unknown as TalentRepository,
@@ -917,7 +917,7 @@ describe("ApplicationService.unshortlist", () => {
 
     await svc.unshortlist("u-prod", "a1");
 
-    expect(events.emit).not.toHaveBeenCalled();
+    expect(events.emitAsync).not.toHaveBeenCalled();
   });
 
   it("tells the talent when it cancels their live offer", async () => {
@@ -935,8 +935,8 @@ describe("ApplicationService.unshortlist", () => {
 
     await svc.unshortlist("u-prod", "a1");
 
-    expect(events.emit).toHaveBeenCalledTimes(1);
-    expect(events.emit).toHaveBeenCalledWith(
+    expect(events.emitAsync).toHaveBeenCalledTimes(1);
+    expect(events.emitAsync).toHaveBeenCalledWith(
       Events.BookingCancelled,
       expect.objectContaining({ bookingId: "b1", applicationId: "a1" }),
     );

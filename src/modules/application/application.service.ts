@@ -43,6 +43,7 @@ import {
 } from "./application.mapper";
 import { ApplicationRepository } from "./application.repository";
 import { assertProjectOpen } from "./project-open";
+import { emitSettled } from "../../common/events/emit-settled";
 
 // =============================================================================
 // ApplicationService — aggregate root for the application's state machine.
@@ -215,7 +216,11 @@ export class ApplicationService {
       talentId: created.talentId,
       producerId: created.role.project.producerId,
     };
-    this.events.emit(Events.ApplicationSubmitted, submittedPayload);
+    await emitSettled(
+      this.events,
+      Events.ApplicationSubmitted,
+      submittedPayload,
+    );
 
     return toApplicationView(created, "talent");
   }
@@ -638,7 +643,7 @@ export class ApplicationService {
       producerCompanyName: producer.companyName,
       talentDisplayName: app.talent.displayName,
     };
-    this.events.emit(event, payload);
+    await emitSettled(this.events, event, payload);
   }
 
   /** Tells the talent an offer went away with the shortlist it came from. */
@@ -662,7 +667,7 @@ export class ApplicationService {
         producerCompanyName: producer.companyName,
         talentDisplayName: app.talent.displayName,
       };
-      this.events.emit(Events.BookingCancelled, payload);
+      await emitSettled(this.events, Events.BookingCancelled, payload);
     }
   }
 }

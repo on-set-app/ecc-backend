@@ -2,10 +2,15 @@ import { Injectable, Logger } from "@nestjs/common";
 import { Cron } from "@nestjs/schedule";
 
 import {
+  CRON_JOB_NAMES,
   CRON_LOCK_TTL,
+  type CronJobName,
+} from "../../infra/cron/cron.constants";
+import {
+  type CronJob,
+  type CronJobSource,
   CronLockService,
-  Locked,
-} from "../../infra/redis/cron-lock.service";
+} from "../../infra/cron/cron-lock.service";
 
 import { SCHEDULED_NOTIFICATION_BATCH_LIMIT } from "@shared";
 
@@ -25,8 +30,9 @@ import { ScheduleService } from "./schedule.service";
 // picked up within an hour of the platform day beginning, and the stamp
 // guarantees exactly one send regardless of how many times it runs.
 //
-// Failure mode throughout: log and swallow. Missing an hour beats crashing
-// the scheduler and losing every subsequent sweep.
+// Failure mode: in-process, log and swallow (missing an hour beats crashing
+// the scheduler and losing every subsequent sweep). Over HTTP the error
+// propagates so Cloud Scheduler retries and alerts.
 // =============================================================================
 
 export const SHOOT_REMINDER_CRON = "5 * * * *";
@@ -34,54 +40,71 @@ export const SHOOT_DAY_CRON = "10 * * * *";
 export const RATING_REMINDER_CRON = "15 * * * *";
 
 @Injectable()
-export class ScheduleCron {
+export class ScheduleCron implements CronJobSource {
   private readonly log = new Logger(ScheduleCron.name);
 
   constructor(
     private readonly schedule: ScheduleService,
-    readonly locks: CronLockService,
+    private readonly locks: CronLockService,
   ) {}
 
-  @Cron(SHOOT_REMINDER_CRON, { name: "shoot-reminder" })
-  @Locked("shoot-reminder", CRON_LOCK_TTL.hourly)
+  private readonly shootReminder = this.job(
+    CRON_JOB_NAMES.SHOOT_REMINDER,
+    "Shoot reminder",
+    (now, limit) => this.schedule.sweepShootReminders(now, limit),
+  );
+  private readonly shootDay = this.job(
+    CRON_JOB_NAMES.SHOOT_DAY,
+    "Shoot-day notice",
+    (now, limit) => this.schedule.sweepShootDay(now, limit),
+  );
+  private readonly ratingReminder = this.job(
+    CRON_JOB_NAMES.RATING_REMINDER,
+    "Rating nudge",
+    (now, limit) => this.schedule.sweepRatingReminders(now, limit),
+  );
+
+  cronJobs(): readonly CronJob[] {
+    return [this.shootReminder, this.shootDay, this.ratingReminder];
+  }
+
+  @Cron(SHOOT_REMINDER_CRON, { name: CRON_JOB_NAMES.SHOOT_REMINDER })
   async runShootReminders(): Promise<void> {
-    await this.run("Shoot reminder", (now, limit) =>
-      this.schedule.sweepShootReminders(now, limit),
-    );
+    await this.locks.runInProcess(this.shootReminder);
   }
 
-  @Cron(SHOOT_DAY_CRON, { name: "shoot-day" })
-  @Locked("shoot-day", CRON_LOCK_TTL.hourly)
+  @Cron(SHOOT_DAY_CRON, { name: CRON_JOB_NAMES.SHOOT_DAY })
   async runShootDay(): Promise<void> {
-    await this.run("Shoot-day notice", (now, limit) =>
-      this.schedule.sweepShootDay(now, limit),
-    );
+    await this.locks.runInProcess(this.shootDay);
   }
 
-  @Cron(RATING_REMINDER_CRON, { name: "rating-reminder" })
-  @Locked("rating-reminder", CRON_LOCK_TTL.hourly)
+  @Cron(RATING_REMINDER_CRON, { name: CRON_JOB_NAMES.RATING_REMINDER })
   async runRatingReminders(): Promise<void> {
-    await this.run("Rating nudge", (now, limit) =>
-      this.schedule.sweepRatingReminders(now, limit),
-    );
+    await this.locks.runInProcess(this.ratingReminder);
   }
 
-  private async run(
+  private job(
+    name: CronJobName,
     label: string,
     sweep: (now: Date, limit: number) => Promise<number>,
-  ): Promise<void> {
-    try {
-      const sent = await sweep(new Date(), SCHEDULED_NOTIFICATION_BATCH_LIMIT);
-      if (sent > 0) this.log.log(`${label}: notified ${sent}`);
-      if (sent === SCHEDULED_NOTIFICATION_BATCH_LIMIT) {
-        // Say what was dropped. A silent cap reads as "everyone was told".
-        this.log.warn(
-          `${label} hit its batch limit (${SCHEDULED_NOTIFICATION_BATCH_LIMIT}) — ` +
-            "more are due and will be picked up on the next tick",
+  ): CronJob {
+    return {
+      name,
+      lockTtlMs: CRON_LOCK_TTL.hourly,
+      sweep: async () => {
+        const sent = await sweep(
+          new Date(),
+          SCHEDULED_NOTIFICATION_BATCH_LIMIT,
         );
-      }
-    } catch (err) {
-      this.log.error(`${label} sweep failed`, err as Error);
-    }
+        if (sent > 0) this.log.log(`${label}: notified ${sent}`);
+        if (sent === SCHEDULED_NOTIFICATION_BATCH_LIMIT) {
+          // Say what was dropped. A silent cap reads as "everyone was told".
+          this.log.warn(
+            `${label} hit its batch limit (${SCHEDULED_NOTIFICATION_BATCH_LIMIT}) — ` +
+              "more are due and will be picked up on the next tick",
+          );
+        }
+      },
+    };
   }
 }

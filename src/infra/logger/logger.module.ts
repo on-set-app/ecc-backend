@@ -5,6 +5,8 @@ import { AppConfigModule } from "../../config/config.module";
 import { AppConfigService } from "../../config/config.service";
 import { REQUEST_ID_HEADER } from "../../common/interceptors/request-id.interceptor";
 
+import { cloudLoggingLevel } from "./cloud-logging";
+
 @Module({
   imports: [
     PinoLoggerModule.forRootAsync({
@@ -30,6 +32,12 @@ import { REQUEST_ID_HEADER } from "../../common/interceptors/request-id.intercep
             ],
             censor: "[REDACTED]",
           },
+          // JSON lines carry a Cloud Logging `severity` (pretty dev output
+          // does not need one).
+          formatters:
+            config.env === "development"
+              ? undefined
+              : { level: cloudLoggingLevel },
           // pino-pretty is a dev dependency: only the development shell gets
           // it. Staging and production ship JSON lines to the log drain.
           transport:

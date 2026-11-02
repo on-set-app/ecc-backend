@@ -22,3 +22,12 @@ export function captureError(
   if (!initialized) return;
   Sentry.captureException(error, { extra: context });
 }
+
+/** Cloud Run sends SIGTERM with 10 s grace: flush queued events in 2 s. */
+const SENTRY_FLUSH_TIMEOUT_MS = 2_000;
+
+export async function closeSentry(): Promise<void> {
+  if (!initialized) return;
+  await Sentry.close(SENTRY_FLUSH_TIMEOUT_MS);
+  initialized = false;
+}

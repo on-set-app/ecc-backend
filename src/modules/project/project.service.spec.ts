@@ -134,7 +134,7 @@ function makeService(
   const repo = makeRepo();
   const roleRepo = makeRoleRepo();
   const producers = makeProducerRepo(profile);
-  const events = { emit: jest.fn() };
+  const events = { emitAsync: jest.fn() };
   const r2 = {
     createPresignedPut: jest.fn(async ({ key }: { key: string }) => ({
       key,
@@ -527,8 +527,8 @@ describe("ProjectService — shoot days + pin (production round 1)", () => {
       shootMode: "DAYS",
       shootDays: ["2027-06-10", "2027-06-17", "2027-06-20"],
     });
-    const emit = (svc as unknown as { events: { emit: jest.Mock } }).events
-      .emit;
+    const emit = (svc as unknown as { events: { emitAsync: jest.Mock } }).events
+      .emitAsync;
     expect(emit).toHaveBeenCalledWith(
       "project.dates_changed",
       expect.anything(),
@@ -658,8 +658,8 @@ describe("ProjectService.update", () => {
     const patch = repo.update.mock.calls[0][1];
     expect(patch.status).toBeUndefined();
     expect(patch.addressLine).toBe("12 Nile St");
-    const emit = (svc as unknown as { events: { emit: jest.Mock } }).events
-      .emit;
+    const emit = (svc as unknown as { events: { emitAsync: jest.Mock } }).events
+      .emitAsync;
     expect(emit).not.toHaveBeenCalledWith(
       "project.dates_changed",
       expect.anything(),
@@ -688,8 +688,8 @@ describe("ProjectService.update", () => {
       shootStart: moved.shootStart.toISOString(),
       shootEnd: moved.shootEnd.toISOString(),
     });
-    const emit = (svc as unknown as { events: { emit: jest.Mock } }).events
-      .emit;
+    const emit = (svc as unknown as { events: { emitAsync: jest.Mock } }).events
+      .emitAsync;
     expect(emit).toHaveBeenCalledWith(
       "project.dates_changed",
       expect.objectContaining({
@@ -1201,8 +1201,8 @@ describe("ProjectService.updateRole", () => {
       makeRoleRow({ requiredSkills: ["تمثيل", "غناء"], preferredSkills: [] }),
     );
     await svc.updateRole("u1", "r1", { requiredSkills: ["تمثيل", "غناء"] });
-    const emit = (svc as unknown as { events: { emit: jest.Mock } }).events
-      .emit;
+    const emit = (svc as unknown as { events: { emitAsync: jest.Mock } }).events
+      .emitAsync;
     expect(emit).toHaveBeenCalledWith(
       "role.skills_updated",
       expect.objectContaining({
@@ -1220,8 +1220,8 @@ describe("ProjectService.updateRole", () => {
     });
     roleRepo.update.mockResolvedValue(makeRoleRow({ title: "x" }));
     await svc.updateRole("u1", "r1", { title: "x" });
-    const emit = (svc as unknown as { events: { emit: jest.Mock } }).events
-      .emit;
+    const emit = (svc as unknown as { events: { emitAsync: jest.Mock } }).events
+      .emitAsync;
     expect(emit).not.toHaveBeenCalledWith(
       "role.skills_updated",
       expect.anything(),
@@ -2268,7 +2268,7 @@ describe("ProjectService.close", () => {
     // The ordinary cancellation event, not a bespoke one — the talent gets
     // the same notification they would if the producer had cancelled by hand.
     expect(
-      (svc as unknown as { events: { emit: jest.Mock } }).events.emit,
+      (svc as unknown as { events: { emitAsync: jest.Mock } }).events.emitAsync,
     ).toHaveBeenCalledWith(
       "tape_request.cancelled",
       expect.objectContaining({

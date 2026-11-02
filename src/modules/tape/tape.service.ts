@@ -48,6 +48,7 @@ import {
   TapeRequestRepository,
   type TapeRequestWithEmbeds,
 } from "./tape.repository";
+import { emitSettled } from "../../common/events/emit-settled";
 
 // =============================================================================
 // TapeService — Sprint 11 self-tape (audition tape) requests.
@@ -200,7 +201,8 @@ export class TapeService {
       throw err;
     }
 
-    this.events.emit(
+    await emitSettled(
+      this.events,
       Events.TapeRequestCreated,
       this.eventPayload(created, application.talent.userId),
     );
@@ -330,7 +332,8 @@ export class TapeService {
       application: { update: { hasTape: true } },
     });
 
-    this.events.emit(
+    await emitSettled(
+      this.events,
       Events.TapeRequestSubmitted,
       this.eventPayload(updated, updated.producer.userId),
     );
@@ -391,7 +394,8 @@ export class TapeService {
       declineReason: sanitized?.body ?? null,
     });
 
-    this.events.emit(
+    await emitSettled(
+      this.events,
       Events.TapeRequestDeclined,
       this.eventPayload(updated, updated.producer.userId, sanitized?.body),
     );
@@ -417,7 +421,8 @@ export class TapeService {
       cancelledAt: new Date(),
     });
 
-    this.events.emit(
+    await emitSettled(
+      this.events,
       Events.TapeRequestCancelled,
       this.eventPayload(updated, updated.talent.userId),
     );

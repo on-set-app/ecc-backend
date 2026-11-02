@@ -117,7 +117,7 @@ function makeService(
   const applications = {
     findByRoleAndTalent: jest.fn().mockResolvedValue(null),
   };
-  const events = { emit: jest.fn() };
+  const events = { emitAsync: jest.fn() };
   const conflicts = makeConflicts();
   const service = new InvitationService(
     repo as unknown as InvitationRepository,
@@ -138,7 +138,7 @@ describe("InvitationService.invite", () => {
     const view = await service.invite("u-prod", INPUT);
     expect(view.id).toBe("inv1");
     expect(view.role?.projectTitle).toBe("Cairo Nights");
-    expect(events.emit).toHaveBeenCalledWith(
+    expect(events.emitAsync).toHaveBeenCalledWith(
       Events.InvitationCreated,
       expect.objectContaining({ recipientUserId: "u-talent" }),
     );

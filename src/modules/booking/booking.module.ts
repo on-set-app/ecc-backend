@@ -34,6 +34,6 @@ import { BookingService } from "./booking.service";
   imports: [PrismaModule, TalentModule, ProducerModule, AvailabilityModule],
   controllers: [BookingController, BookingProducerController],
   providers: [BookingService, BookingRepository, BookingAutoCompleteCron],
-  exports: [BookingService],
+  exports: [BookingService, BookingAutoCompleteCron],
 })
 export class BookingModule {}

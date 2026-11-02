@@ -42,6 +42,7 @@ import {
   toVerificationView,
 } from "./verification.mapper";
 import { VerificationRepository } from "./verification.repository";
+import { emitSettled } from "../../common/events/emit-settled";
 
 // =============================================================================
 // Verification service (ON-SET Phase 6).
@@ -280,7 +281,7 @@ export class VerificationService {
       return next;
     });
 
-    this.events.emit(Events.VerificationApproved, {
+    await emitSettled(this.events, Events.VerificationApproved, {
       verificationId: updated.id,
       recipientUserId: v.userId,
       kind: v.kind,
@@ -314,7 +315,7 @@ export class VerificationService {
       where: { id: verificationId },
     });
 
-    this.events.emit(Events.VerificationRejected, {
+    await emitSettled(this.events, Events.VerificationRejected, {
       verificationId: updated.id,
       recipientUserId: v.userId,
       kind: v.kind,

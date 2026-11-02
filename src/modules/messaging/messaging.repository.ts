@@ -451,19 +451,31 @@ export class MessagingRepository {
         where: { id },
         include: {
           application: { select: { status: true } },
-          talent: { select: { blockedProducers: true } },
+          talent: {
+            select: {
+              blockedProducers: true,
+              user: { select: { deletedAt: true } },
+            },
+          },
+          producer: { select: { user: { select: { deletedAt: true } } } },
         },
       });
+      const before = {
+        status: thread.conversationStatus,
+        open: thread.closedAt === null,
+      };
+      // A deleted account's threads were archived by the deletion itself.
+      // The booking.cancelled events that deletion emits must not re-derive
+      // them back open (once listeners ran inside the request, they did).
+      if (thread.talent.user.deletedAt || thread.producer.user.deletedAt) {
+        return { threadId: id, before, after: before };
+      }
       const latest = await tx.booking.findFirst({
         where: { applicationId },
         orderBy: [{ issuedAt: "desc" }, { id: "desc" }],
         select: { status: true, acceptedAt: true },
       });
       const next = derive(thread.application.status, latest);
-      const before = {
-        status: thread.conversationStatus,
-        open: thread.closedAt === null,
-      };
       if (!next) return { threadId: id, before, after: before };
       // A block keeps the thread shut whatever the bookings say.
       const blocked = thread.talent.blockedProducers.includes(

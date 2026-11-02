@@ -53,7 +53,7 @@ export class R2Service {
     } else {
       this.client = new S3Client({
         region: "auto",
-        endpoint: `https://${m.accountId}.r2.cloudflarestorage.com`,
+        endpoint: m.endpoint,
         credentials: {
           accessKeyId: m.accessKeyId,
           secretAccessKey: m.secretAccessKey,

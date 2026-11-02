@@ -1,6 +1,18 @@
 import { Injectable } from "@nestjs/common";
 
-import { parseEnv, type AppConfig } from "./env.schema";
+import { CRON_MODES } from "../infra/cron/cron.constants";
+
+import {
+  type AppConfig,
+  type BuildConfig,
+  type CronConfig,
+  parseEnv,
+  type ProxyConfig,
+  r2EndpointFor,
+} from "./env.schema";
+
+type MediaConfig = AppConfig["media"] & { readonly endpoint: string };
+type SmsConfig = AppConfig["sms"] & { readonly phoneOtpEnabled: boolean };
 
 @Injectable()
 export class AppConfigService {
@@ -44,16 +56,39 @@ export class AppConfigService {
     return this.config.redis;
   }
 
+  get cron(): CronConfig {
+    return (
+      this.config.cron ?? {
+        mode: CRON_MODES.IN_PROCESS,
+        oidcAudience: undefined,
+        invokerEmail: undefined,
+      }
+    );
+  }
+
+  get proxy(): ProxyConfig {
+    return this.config.proxy ?? { sharedSecret: undefined };
+  }
+
+  get build(): BuildConfig {
+    return this.config.build ?? { gitSha: undefined };
+  }
+
   get auth(): AppConfig["auth"] {
     return this.config.auth;
   }
 
-  get sms(): AppConfig["sms"] {
-    return this.config.sms;
+  get sms(): SmsConfig {
+    const sms = this.config.sms;
+    return { ...sms, phoneOtpEnabled: sms.phoneOtpEnabled ?? false };
   }
 
-  get media(): AppConfig["media"] {
-    return this.config.media;
+  get media(): MediaConfig {
+    const media = this.config.media;
+    return {
+      ...media,
+      endpoint: media.endpoint ?? r2EndpointFor(media.accountId),
+    };
   }
 
   get otp(): AppConfig["otp"] {

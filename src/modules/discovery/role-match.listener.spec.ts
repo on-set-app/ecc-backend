@@ -53,7 +53,7 @@ function makeListener(
     findRoleMatchAlerts: jest.fn().mockResolvedValue(opts.alreadyAlerted ?? []),
     recordRoleMatchAlerts: jest.fn().mockResolvedValue(undefined),
   };
-  const events = { emit: jest.fn() };
+  const events = { emitAsync: jest.fn() };
   const listener = new RoleMatchListener(
     repo as unknown as DiscoveryRepository,
     events as unknown as EventEmitter2,
@@ -82,12 +82,12 @@ describe("RoleMatchListener", () => {
       ],
     });
     await listener.onProjectApproved(PAYLOAD);
-    expect(events.emit).toHaveBeenCalledTimes(2);
-    expect(events.emit).toHaveBeenCalledWith(
+    expect(events.emitAsync).toHaveBeenCalledTimes(2);
+    expect(events.emitAsync).toHaveBeenCalledWith(
       Events.RoleMatched,
       expect.objectContaining({ recipientUserId: "u1", roleId: "r-model" }),
     );
-    expect(events.emit).toHaveBeenCalledWith(
+    expect(events.emitAsync).toHaveBeenCalledWith(
       Events.RoleMatched,
       expect.objectContaining({ recipientUserId: "u2", roleId: "r-actor" }),
     );
@@ -101,7 +101,7 @@ describe("RoleMatchListener", () => {
       ],
     });
     await listener.onProjectApproved(PAYLOAD);
-    expect(events.emit).not.toHaveBeenCalled();
+    expect(events.emitAsync).not.toHaveBeenCalled();
     expect(repo.recordRoleMatchAlerts).not.toHaveBeenCalled();
   });
 
@@ -118,7 +118,7 @@ describe("RoleMatchListener", () => {
       ],
     });
     await listener.onProjectApproved(PAYLOAD);
-    expect(events.emit).toHaveBeenCalledTimes(1);
+    expect(events.emitAsync).toHaveBeenCalledTimes(1);
   });
 
   it("does not re-alert on re-approval, and records what it sent", async () => {
@@ -127,7 +127,7 @@ describe("RoleMatchListener", () => {
     ];
     const first = makeListener({ matches });
     await first.listener.onProjectApproved(PAYLOAD);
-    expect(first.events.emit).toHaveBeenCalledTimes(1);
+    expect(first.events.emitAsync).toHaveBeenCalledTimes(1);
     expect(first.repo.recordRoleMatchAlerts).toHaveBeenCalledWith([
       { roleId: "r-actor", talentId: "t2" },
     ]);
@@ -137,7 +137,7 @@ describe("RoleMatchListener", () => {
       alreadyAlerted: [{ roleId: "r-actor", talentId: "t2" }],
     });
     await again.listener.onProjectApproved(PAYLOAD);
-    expect(again.events.emit).not.toHaveBeenCalled();
+    expect(again.events.emitAsync).not.toHaveBeenCalled();
   });
 
   it("alerts about a role added since the last approval only", async () => {
@@ -150,8 +150,8 @@ describe("RoleMatchListener", () => {
       alreadyAlerted: [{ roleId: "r-actor", talentId: "t2" }],
     });
     await listener.onProjectApproved(PAYLOAD);
-    expect(events.emit).toHaveBeenCalledTimes(1);
-    expect(events.emit).toHaveBeenCalledWith(
+    expect(events.emitAsync).toHaveBeenCalledTimes(1);
+    expect(events.emitAsync).toHaveBeenCalledWith(
       Events.RoleMatched,
       expect.objectContaining({ roleId: "r-actor-2" }),
     );
@@ -171,7 +171,7 @@ describe("RoleMatchListener", () => {
     const { listener, repo, events } = makeListener({ roles: [] });
     await listener.onProjectApproved(PAYLOAD);
     expect(repo.findMatchingTalentUsers).not.toHaveBeenCalled();
-    expect(events.emit).not.toHaveBeenCalled();
+    expect(events.emitAsync).not.toHaveBeenCalled();
   });
 
   it("swallows repository errors (approval already committed)", async () => {

@@ -1,6 +1,8 @@
 # syntax=docker/dockerfile:1.7
-# ON-SET API — multi-stage build. Runs `prisma migrate deploy` before boot so a
-# deploy that adds a migration can never serve requests against the old schema.
+# ON-SET API — multi-stage build. The container only serves: migrations run as
+# a separate step before the new revision takes traffic (the Cloud Run migrate
+# job runs `node_modules/.bin/prisma migrate deploy --schema=prisma/schema.prisma`
+# against the session pooler), so instances never race each other on boot.
 
 FROM node:22-bookworm-slim AS base
 RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates \
@@ -29,5 +31,8 @@ USER node
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s \
   CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/v1/health/live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
-# The Prisma binary directly: pnpm as a non-root user tries to rewrite node_modules.
-CMD ["sh", "-c", "node_modules/.bin/prisma migrate deploy --schema=prisma/schema.prisma && node dist/main.js"]
+# Build identity for /v1/health/live (deploy passes --build-arg GIT_SHA=…;
+# a runtime GIT_SHA env var overrides it).
+ARG GIT_SHA=""
+ENV GIT_SHA=${GIT_SHA}
+CMD ["node", "dist/main.js"]

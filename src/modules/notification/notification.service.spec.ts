@@ -1,7 +1,7 @@
 import type { Notification } from "@prisma/client";
 
 import { NotFoundError } from "../../common/errors/app-error";
-import type { CacheService } from "../../infra/redis/cache.service";
+import type { CacheService } from "../../infra/cache/cache.service";
 
 import type { NotificationRepository } from "./notification.repository";
 import { NotificationService } from "./notification.service";

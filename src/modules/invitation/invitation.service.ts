@@ -27,6 +27,7 @@ import { TalentRepository } from "../talent/talent.repository";
 
 import { toInvitationView, toSentInvitationItem } from "./invitation.mapper";
 import { InvitationRepository } from "./invitation.repository";
+import { emitSettled } from "../../common/events/emit-settled";
 
 // =============================================================================
 // InvitationService — Sprint 10 invite-to-apply.
@@ -122,7 +123,7 @@ export class InvitationService {
       roleTitle: role.title,
       projectTitle: role.project.title,
     };
-    this.events.emit(Events.InvitationCreated, payload);
+    await emitSettled(this.events, Events.InvitationCreated, payload);
 
     return toInvitationView(created);
   }

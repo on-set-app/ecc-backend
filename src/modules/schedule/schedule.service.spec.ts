@@ -58,7 +58,7 @@ function makeRepo() {
 }
 
 function makeService(repo = makeRepo()) {
-  const events = { emit: jest.fn() };
+  const events = { emitAsync: jest.fn() };
   const service = new ScheduleService(
     repo as unknown as ScheduleRepository,
     events as unknown as EventEmitter2,
@@ -90,7 +90,7 @@ describe("sweepShootReminders", () => {
       order.push("stamp");
     });
     const { service, events } = makeService(repo);
-    events.emit.mockImplementation(() => {
+    events.emitAsync.mockImplementation(() => {
       order.push("emit");
       return true;
     });
@@ -111,8 +111,8 @@ describe("sweepShootReminders", () => {
     const count = await service.sweepShootReminders(NOW, 500);
 
     expect(count).toBe(2);
-    expect(events.emit).toHaveBeenCalledTimes(2);
-    expect(events.emit).toHaveBeenCalledWith(
+    expect(events.emitAsync).toHaveBeenCalledTimes(2);
+    expect(events.emitAsync).toHaveBeenCalledWith(
       "shoot.reminder",
       expect.objectContaining({
         bookingId: "b1",
@@ -132,7 +132,7 @@ describe("sweepShootReminders", () => {
 
     await service.sweepShootReminders(NOW, 500);
 
-    expect(events.emit).toHaveBeenCalledWith(
+    expect(events.emitAsync).toHaveBeenCalledWith(
       "shoot.reminder",
       expect.objectContaining({ addressLine: null }),
     );
@@ -143,7 +143,7 @@ describe("sweepShootReminders", () => {
 
     expect(await service.sweepShootReminders(NOW, 500)).toBe(0);
     expect(repo.markShootRemindersSent).not.toHaveBeenCalled();
-    expect(events.emit).not.toHaveBeenCalled();
+    expect(events.emitAsync).not.toHaveBeenCalled();
   });
 });
 
@@ -170,7 +170,7 @@ describe("sweepShootDay", () => {
 
     await service.sweepShootDay(NOW, 500);
 
-    expect(events.emit).toHaveBeenCalledWith(
+    expect(events.emitAsync).toHaveBeenCalledWith(
       "shoot.today",
       expect.objectContaining({ addressLine: "12 Zamalek St", city: "Cairo" }),
     );
@@ -182,7 +182,7 @@ describe("sweepShootDay", () => {
     const { service, events } = makeService(repo);
 
     expect(await service.sweepShootDay(NOW, 500)).toBe(1);
-    expect(events.emit).toHaveBeenCalledWith(
+    expect(events.emitAsync).toHaveBeenCalledWith(
       "shoot.today",
       expect.objectContaining({ addressLine: null, city: "Cairo" }),
     );
@@ -196,7 +196,7 @@ describe("sweepShootDay", () => {
       order.push("stamp");
     });
     const { service, events } = makeService(repo);
-    events.emit.mockImplementation(() => {
+    events.emitAsync.mockImplementation(() => {
       order.push("emit");
       return true;
     });
@@ -229,7 +229,7 @@ describe("sweepRatingReminders", () => {
     const { service, events } = makeService(repo);
 
     expect(await service.sweepRatingReminders(NOW, 500)).toBe(2);
-    expect(events.emit).toHaveBeenCalledWith(
+    expect(events.emitAsync).toHaveBeenCalledWith(
       "rating.reminder",
       expect.objectContaining({ bookingId: "b1", recipientUserId: "user-b1" }),
     );
@@ -243,7 +243,7 @@ describe("sweepRatingReminders", () => {
       order.push("stamp");
     });
     const { service, events } = makeService(repo);
-    events.emit.mockImplementation(() => {
+    events.emitAsync.mockImplementation(() => {
       order.push("emit");
       return true;
     });
@@ -258,7 +258,7 @@ describe("sweepRatingReminders", () => {
 
     expect(await service.sweepRatingReminders(NOW, 500)).toBe(0);
     expect(repo.markRatingRemindersSent).not.toHaveBeenCalled();
-    expect(events.emit).not.toHaveBeenCalled();
+    expect(events.emitAsync).not.toHaveBeenCalled();
   });
 });
 

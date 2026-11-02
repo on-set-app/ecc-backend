@@ -20,6 +20,7 @@ import { toRatingView } from "./rating.mapper";
 import { RatingRepository, type BookingForRating } from "./rating.repository";
 
 import type { RatingDirection } from "@prisma/client";
+import { emitSettled } from "../../common/events/emit-settled";
 
 // =============================================================================
 // RatingService — Sprint 10 marketplace trust.
@@ -93,7 +94,7 @@ export class RatingService {
       roleTitle: booking.role.title,
       projectTitle: booking.role.project.title,
     };
-    this.events.emit(Events.RatingCreated, payload);
+    await emitSettled(this.events, Events.RatingCreated, payload);
 
     return toRatingView(created);
   }

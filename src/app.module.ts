@@ -8,9 +8,9 @@ import { EventEmitterModule } from "@nestjs/event-emitter";
 import { JwtModule } from "@nestjs/jwt";
 import { ScheduleModule } from "@nestjs/schedule";
 import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
-import { ThrottlerStorageRedisService } from "@nest-lab/throttler-storage-redis";
 
 import { GlobalExceptionFilter } from "./common/filters/global-exception.filter";
+import { ClientIpMiddleware } from "./common/middleware/client-ip.middleware";
 import { InvalidInputMiddleware } from "./common/middleware/invalid-input.middleware";
 import { JwtAuthGuard } from "./common/guards/jwt-auth.guard";
 import { RoleScopeGuard } from "./common/guards/role-scope.guard";
@@ -19,16 +19,20 @@ import { RolesGuard } from "./common/guards/roles.guard";
 import { RequestIdInterceptor } from "./common/interceptors/request-id.interceptor";
 import { AppConfigModule } from "./config/config.module";
 import { AuditModule } from "./infra/audit/audit.module";
+import { CacheModule } from "./infra/cache/cache.module";
+import { SentryShutdownHook } from "./infra/observability/sentry-shutdown.hook";
+import { CRON_MODES, resolveCronMode } from "./infra/cron/cron.constants";
+import { CronLockModule } from "./infra/cron/cron-lock.module";
 import { AppLoggerModule } from "./infra/logger/logger.module";
 import { PrincipalModule } from "./infra/principal/principal.module";
 import { PrismaModule } from "./infra/prisma/prisma.module";
 import { RedisModule } from "./infra/redis/redis.module";
-import { RedisService } from "./infra/redis/redis.service";
 import { R2Module } from "./infra/media/r2.module";
 import { AdminModule } from "./modules/admin/admin.module";
 import { ApplicationModule } from "./modules/application/application.module";
 import { AuthModule } from "./modules/auth/auth.module";
 import { BookingModule } from "./modules/booking/booking.module";
+import { CronModule } from "./modules/cron/cron.module";
 import { AvailabilityModule } from "./modules/availability/availability.module";
 import { HubModule } from "./modules/hub/hub.module";
 import { ScheduleModule as OnsetScheduleModule } from "./modules/schedule/schedule.module";
@@ -56,20 +60,25 @@ import { VerificationModule } from "./modules/verification/verification.module";
     AppLoggerModule,
     PrismaModule,
     AuditModule,
+    // Lazy: connects only if auth uses it, and only when REDIS_URL is set.
     RedisModule,
+    CacheModule,
     PrincipalModule,
+    CronLockModule,
     EventEmitterModule.forRoot({ wildcard: true, delimiter: "." }),
-    // Daily booking auto-complete sweep + future scheduled jobs. Registers
-    // the Nest scheduler so @Cron decorators on @Injectable providers fire
-    // in-process. Single-instance assumption today; revisit if we go HA.
-    ScheduleModule.forRoot(),
+    // The @Cron timers fire only in CRON_MODE=in-process (local development).
+    // On Cloud Run (CRON_MODE=http, the production default) CPU exists only
+    // during a request, so Cloud Scheduler calls /v1/internal/cron/:name
+    // instead, and a warm instance must not also fire the old timers.
+    ...(resolveCronMode(process.env) === CRON_MODES.IN_PROCESS
+      ? [ScheduleModule.forRoot()]
+      : []),
     JwtModule.register({}),
+    // In-memory storage (no Redis): limits are per instance, so the real
+    // ceiling is the limit × instance count (max 3). Fine for abuse control.
     ThrottlerModule.forRootAsync({
-      imports: [RedisModule],
-      inject: [RedisService],
-      useFactory: (redis: RedisService) => ({
+      useFactory: () => ({
         throttlers: [{ name: "default", ttl: 3600_000, limit: 60 }],
-        storage: new ThrottlerStorageRedisService(redis.getClient()),
         // Local-dev escape hatch: rate limiting only matters in production.
         // Hammering OTP/applications endpoints during manual QA was pegging
         // every talent into 429s and surfacing the generic "Something went
@@ -105,9 +114,11 @@ import { VerificationModule } from "./modules/verification/verification.module";
     ModerationModule,
     UsersModule,
     HealthModule,
+    CronModule,
   ],
   providers: [
     { provide: APP_INTERCEPTOR, useClass: RequestIdInterceptor },
+    SentryShutdownHook,
     { provide: APP_FILTER, useClass: GlobalExceptionFilter },
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
@@ -120,6 +131,8 @@ import { VerificationModule } from "./modules/verification/verification.module";
 export class AppModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {
     // QA 2026-11-02: NUL bytes in a path, query or body → 400, not 500.
-    consumer.apply(InvalidInputMiddleware).forRoutes("*");
+    // ClientIpMiddleware first: everything after it (throttler, @Ip(), audit)
+    // reads the caller's address from req.ip.
+    consumer.apply(ClientIpMiddleware, InvalidInputMiddleware).forRoutes("*");
   }
 }

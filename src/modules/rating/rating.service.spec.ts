@@ -75,7 +75,7 @@ function makeService(booking: BookingForRating | null = makeBooking()) {
       ),
     ),
   };
-  const events = { emit: jest.fn() };
+  const events = { emitAsync: jest.fn() };
   const service = new RatingService(
     repo as unknown as RatingRepository,
     events as unknown as EventEmitter2,
@@ -127,7 +127,7 @@ describe("RatingService.submit", () => {
         score: 4,
       }),
     );
-    expect(events.emit).toHaveBeenCalledWith(
+    expect(events.emitAsync).toHaveBeenCalledWith(
       Events.RatingCreated,
       expect.objectContaining({
         recipientUserId: "u-prod",
@@ -140,7 +140,7 @@ describe("RatingService.submit", () => {
     const { service, events } = makeService();
     const view = await service.submit("u-prod", "b1", { score: 5 });
     expect(view.direction).toBe("PRODUCER_RATES_TALENT");
-    expect(events.emit).toHaveBeenCalledWith(
+    expect(events.emitAsync).toHaveBeenCalledWith(
       Events.RatingCreated,
       expect.objectContaining({
         recipientUserId: "u-talent",

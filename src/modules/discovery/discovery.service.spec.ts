@@ -60,7 +60,7 @@ function makeTalents(profile: { id: string; userId: string } | null = null) {
 }
 
 function makeEvents() {
-  return { emit: jest.fn() };
+  return { emitAsync: jest.fn() };
 }
 
 function makeRow(
@@ -531,7 +531,7 @@ describe("DiscoveryService.sweepSavedRoleDeadlines", () => {
     repo.markDeadlineNotified.mockImplementation(async () => {
       order.push("stamp");
     });
-    events.emit.mockImplementation(() => {
+    events.emitAsync.mockImplementation(() => {
       order.push("emit");
       return true;
     });
@@ -560,7 +560,7 @@ describe("DiscoveryService.sweepSavedRoleDeadlines", () => {
 
     expect(count).toBe(0);
     expect(repo.markDeadlineNotified).not.toHaveBeenCalled();
-    expect(events.emit).not.toHaveBeenCalled();
+    expect(events.emitAsync).not.toHaveBeenCalled();
   });
 });
 

@@ -28,8 +28,8 @@ import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import {
   cacheKeys,
   UNREAD_CACHE_TTL_SECONDS,
-} from "../../infra/redis/cache-keys";
-import { CacheService } from "../../infra/redis/cache.service";
+} from "../../infra/cache/cache-keys";
+import { CacheService } from "../../infra/cache/cache.service";
 import { BookingService } from "../booking/booking.service";
 import { ProducerRepository } from "../producer/producer.repository";
 import { TalentRepository } from "../talent/talent.repository";
@@ -49,6 +49,7 @@ import {
 } from "./messaging.conversation";
 import { coerceLocale } from "./messaging.system-templates";
 import { MessagingRepository } from "./messaging.repository";
+import { emitSettled } from "../../common/events/emit-settled";
 
 // =============================================================================
 // MessagingService — Sprint 6 aggregate root for per-application chat.
@@ -261,7 +262,7 @@ export class MessagingService {
         roleTitle: thread.application.role.title,
         projectTitle: thread.application.role.project.title,
       };
-      this.events.emit(Events.MessageCreated, payload);
+      await emitSettled(this.events, Events.MessageCreated, payload);
     }
 
     return {

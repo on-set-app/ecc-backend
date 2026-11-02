@@ -37,6 +37,7 @@ import { TalentRepository } from "../talent/talent.repository";
 
 import { toBookingView, type BookingWithEmbeds } from "./booking.mapper";
 import { BookingRepository } from "./booking.repository";
+import { emitSettled } from "../../common/events/emit-settled";
 
 // =============================================================================
 // BookingService — Sprint 5 aggregate root for the booking state machine.
@@ -631,6 +632,6 @@ export class BookingService {
       talentDisplayName: booking.talent.displayName,
       reason: extras.reason,
     };
-    this.events.emit(event, payload);
+    await emitSettled(this.events, event, payload);
   }
 }

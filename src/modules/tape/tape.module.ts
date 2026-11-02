@@ -14,6 +14,6 @@ import { TapeService } from "./tape.service";
   imports: [PrismaModule, R2Module, ProducerModule, TalentModule],
   controllers: [TapeController],
   providers: [TapeService, TapeRequestRepository, TapeRetentionCron],
-  exports: [TapeService],
+  exports: [TapeService, TapeRetentionCron],
 })
 export class TapeModule {}

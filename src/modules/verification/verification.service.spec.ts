@@ -72,7 +72,7 @@ function makeR2() {
 }
 
 function makeEvents() {
-  return { emit: jest.fn() };
+  return { emitAsync: jest.fn() };
 }
 
 function makeRow(overrides: Partial<Verification> = {}): Verification {
@@ -341,7 +341,7 @@ describe("VerificationService", () => {
 
       await svc.approve("v1", "admin1");
 
-      expect(events.emit).toHaveBeenCalledWith(
+      expect(events.emitAsync).toHaveBeenCalledWith(
         "verification.approved",
         expect.objectContaining({
           verificationId: "v1",
@@ -368,7 +368,7 @@ describe("VerificationService", () => {
         VerificationNotPendingError,
       );
       expect(prisma.producerProfile.updateMany).not.toHaveBeenCalled();
-      expect(events.emit).not.toHaveBeenCalled();
+      expect(events.emitAsync).not.toHaveBeenCalled();
     });
 
     it("throws NotFoundError when the verification does not exist", async () => {
@@ -411,7 +411,7 @@ describe("VerificationService", () => {
 
       await svc.reject("v1", "admin1", { reason: "Blurry" });
 
-      expect(events.emit).toHaveBeenCalledWith(
+      expect(events.emitAsync).toHaveBeenCalledWith(
         "verification.rejected",
         expect.objectContaining({ recipientUserId: "u1", reason: "Blurry" }),
       );
@@ -424,7 +424,7 @@ describe("VerificationService", () => {
       await expect(
         svc.reject("v1", "admin1", { reason: "Blurry" }),
       ).rejects.toBeInstanceOf(VerificationNotPendingError);
-      expect(events.emit).not.toHaveBeenCalled();
+      expect(events.emitAsync).not.toHaveBeenCalled();
     });
 
     it("refuses to reject a non-pending verification", async () => {

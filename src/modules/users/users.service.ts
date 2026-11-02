@@ -13,6 +13,7 @@ import { PrincipalStatusService } from "../../infra/principal/principal-status.s
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
 import { closeAccountActivity } from "./account-closure";
+import { emitSettled } from "../../common/events/emit-settled";
 
 export interface ConsentDocAcceptance {
   readonly doc: ConsentDoc;
@@ -122,10 +123,10 @@ export class UsersService {
     // After commit, through the ordinary paths: the notification listener
     // tells the other side, and the messaging listener narrates.
     for (const payload of events.bookingsCancelled) {
-      this.events.emit(Events.BookingCancelled, payload);
+      await emitSettled(this.events, Events.BookingCancelled, payload);
     }
     for (const payload of events.applicationsWithdrawn) {
-      this.events.emit(Events.ApplicationWithdrawn, payload);
+      await emitSettled(this.events, Events.ApplicationWithdrawn, payload);
     }
   }
 }

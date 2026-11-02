@@ -27,6 +27,6 @@ import { SavedRoleDeadlineCron } from "./saved-role-deadline.cron";
     // ON-SET Phase 7: hourly saved-call deadline reminder.
     SavedRoleDeadlineCron,
   ],
-  exports: [DiscoveryService],
+  exports: [DiscoveryService, SavedRoleDeadlineCron],
 })
 export class DiscoveryModule {}

@@ -18,6 +18,6 @@ import { ScheduleService } from "./schedule.service";
 @Module({
   imports: [PrismaModule],
   providers: [ScheduleService, ScheduleRepository, ScheduleCron],
-  exports: [ScheduleService],
+  exports: [ScheduleService, ScheduleCron],
 })
 export class ScheduleModule {}

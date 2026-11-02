@@ -33,10 +33,10 @@ import { RoleRepository } from "./role.repository";
     ProjectModerationService,
     ProjectRepository,
     RoleRepository,
-    // ON-SET Phase 7: hourly apply-deadline sweep. @Cron fires because
-    // ScheduleModule.forRoot() is registered in AppModule.
+    // ON-SET Phase 7: hourly apply-deadline sweep. Its @Cron fires only in
+    // CRON_MODE=in-process; in production Cloud Scheduler calls CronModule.
     ProjectDeadlineCron,
   ],
-  exports: [ProjectService],
+  exports: [ProjectService, ProjectDeadlineCron],
 })
 export class ProjectModule {}

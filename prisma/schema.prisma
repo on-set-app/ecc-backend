@@ -432,6 +432,18 @@ model RefreshToken {
   @@index([expiresAt])
 }
 
+// A refresh-token family revoked by logout or reuse detection. Access tokens
+// are stateless and carry their family (`fam`), so the auth guard refuses any
+// access token whose family is listed here until `expiresAt` (the longest
+// access-token lifetime). Replaced a Redis flag (no Redis outside auth).
+model RevokedTokenFamily {
+  family    String   @id
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([expiresAt])
+}
+
 // --- Talent --------------------------------------------------------------
 
 model TalentProfile {
