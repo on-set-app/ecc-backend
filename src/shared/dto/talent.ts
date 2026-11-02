@@ -496,5 +496,10 @@ export const TalentPublicView = z.object({
   // null for everyone else, who cannot open a hidden profile anyway.
   hiddenAt: z.string().datetime().nullable(),
   hiddenReason: z.string().nullable(),
+  // Owner view only: the producer profile ids this talent blocked, for the
+  // Blocked list and the thread Block/Unblock toggle. The key is ABSENT
+  // (not empty) for every other audience — a producer must never learn
+  // who else a talent blocked.
+  blockedProducerIds: z.array(z.string()).optional(),
 });
 export type TalentPublicView = z.infer<typeof TalentPublicView>;

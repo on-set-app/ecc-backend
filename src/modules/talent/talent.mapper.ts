@@ -64,6 +64,8 @@ const PRIVATE_ATTRIBUTE_NULLS = {
  *               weight and social links. A producer who drops their token to
  *               get round a block or the search lock lands here.
  * Fields are nulled, never removed, so every audience parses one schema.
+ * The one exception is the optional `blockedProducerIds`, which only the
+ * owner view carries at all.
  */
 export type TalentViewAudience = "OWNER" | "CASTING" | "PUBLIC";
 
@@ -232,6 +234,7 @@ export function toTalentPublicView(
           fears: talent.fears,
           hiddenAt: talent.hiddenAt?.toISOString() ?? null,
           hiddenReason: talent.hiddenReason ?? null,
+          blockedProducerIds: [...talent.blockedProducers],
         }
       : {
           ...PRIVATE_ATTRIBUTE_NULLS,

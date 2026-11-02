@@ -241,6 +241,22 @@ describe("toTalentPublicView — socialLinks + openToTravel", () => {
     }
   });
 
+  // The talent's own Blocked list needs the ids; a producer must never
+  // learn who else a talent blocked, so the key is absent off the owner.
+  it("gives blockedProducerIds to the owner only", () => {
+    const t = { ...talent([]), blockedProducers: ["p1", "p2"] };
+    expect(
+      toTalentPublicView(t, { audience: "OWNER" }).blockedProducerIds,
+    ).toEqual(["p1", "p2"]);
+    expect(
+      toTalentPublicView(t, { viewerIsOwner: true }).blockedProducerIds,
+    ).toEqual(["p1", "p2"]);
+    for (const audience of ["CASTING", "PUBLIC"] as const) {
+      const view = toTalentPublicView(t, { audience, revealContact: true });
+      expect(view).not.toHaveProperty("blockedProducerIds");
+    }
+  });
+
   it("degrades malformed socialLinks jsonb to [] instead of throwing", () => {
     const t = talent([]);
     for (const bad of [
