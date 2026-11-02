@@ -8,7 +8,7 @@ import {
   MediaUploadMismatchError,
   TapeRequestExistsError,
   TapeRequestInvalidTransitionError,
-  TapeRequestNotAllowedError,
+  RoleNotOpenError,
 } from "../../common/errors/domain-errors";
 import type { R2Service } from "../../infra/media/r2.service";
 import type { ProducerRepository } from "../producer/producer.repository";
@@ -52,7 +52,12 @@ const APPLICATION = {
   role: {
     id: "r1",
     title: "Lead",
-    project: { title: "Cairo Nights", producerId: "p1" },
+    project: {
+      title: "Cairo Nights",
+      producerId: "p1",
+      status: "PUBLISHED",
+      deletedAt: null,
+    },
   },
   talent: { userId: "u-talent", displayName: "Sara Test" },
 };
@@ -237,7 +242,37 @@ describe("TapeService.create", () => {
     });
     await expect(
       service.create("u-prod", "app1", CREATE_INPUT),
-    ).rejects.toBeInstanceOf(TapeRequestNotAllowedError);
+    ).rejects.toBeInstanceOf(TapeRequestInvalidTransitionError);
+  });
+
+  it("refuses a request on a CLOSED project (QA 2026-11-02)", async () => {
+    const { service, repo } = makeService({
+      application: {
+        ...APPLICATION,
+        role: {
+          ...APPLICATION.role,
+          project: { ...APPLICATION.role.project, status: "CLOSED" },
+        },
+      },
+    });
+    await expect(
+      service.create("u-prod", "app1", CREATE_INPUT),
+    ).rejects.toBeInstanceOf(RoleNotOpenError);
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it("maps a lost create race (P2002) to TAPE_REQUEST_EXISTS", async () => {
+    const { service, repo } = makeService();
+    const { Prisma } = jest.requireActual("@prisma/client");
+    repo.create.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError("dup", {
+        code: "P2002",
+        clientVersion: "5",
+      }),
+    );
+    await expect(
+      service.create("u-prod", "app1", CREATE_INPUT),
+    ).rejects.toBeInstanceOf(TapeRequestExistsError);
   });
 
   it("conflicts when a REQUESTED tape request is already open", async () => {

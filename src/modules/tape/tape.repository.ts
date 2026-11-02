@@ -89,7 +89,12 @@ export class TapeRequestRepository {
     role: {
       id: string;
       title: string;
-      project: { title: string; producerId: string };
+      project: {
+        title: string;
+        producerId: string;
+        status: string;
+        deletedAt: Date | null;
+      };
     };
     talent: { userId: string; displayName: string };
   } | null> {
@@ -103,7 +108,14 @@ export class TapeRequestRepository {
           select: {
             id: true,
             title: true,
-            project: { select: { title: true, producerId: true } },
+            project: {
+              select: {
+                title: true,
+                producerId: true,
+                status: true,
+                deletedAt: true,
+              },
+            },
           },
         },
         talent: { select: { userId: true, displayName: true } },
