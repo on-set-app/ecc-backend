@@ -3,6 +3,7 @@ import type { TalentProfile } from "@prisma/client";
 import { NotFoundError } from "../../common/errors/app-error";
 import {
   ProducerNotApprovedForSearchError,
+  ProducerProfileRequiredError,
   TalentExternalCreditLimitError,
   TalentProfileExistsError,
 } from "../../common/errors/domain-errors";
@@ -837,16 +838,6 @@ describe("TalentService — external credits", () => {
 // Sprint 3 — TalentService.search + canSearchTalent gate
 // =============================================================================
 describe("TalentService.search", () => {
-  // We need access to the actual error classes here; import dynamically so
-  // we don't reorder the file's import block.
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const {
-    ProducerNotApprovedForSearchError,
-    ProducerProfileRequiredError,
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-  } =
-    require("../../common/errors/domain-errors") as typeof import("../../common/errors/domain-errors");
-
   it("throws ProducerProfileRequiredError when actor has no producer profile", async () => {
     const repo = makeRepo();
     const producers = makeProducerStub(false); // no profile
