@@ -1,0 +1,163 @@
+import type { Prisma, PrismaClient } from "@prisma/client";
+
+import {
+  ADULT_MIN_AGE,
+  BookingAttentionReasons,
+  LIVE_APPLICATION_STATUSES,
+} from "@shared";
+
+// =============================================================================
+// Close minor roles (decision 2026-11-02: ON-SET has no minor roles).
+// -----------------------------------------------------------------------------
+// The write paths now refuse an under-18 range, but rows written before the
+// decision are still live. This winds them down, once, from
+// scripts/close-minor-roles.ts:
+//
+//   roles      → a live role (closedAt NULL, project PUBLISHED or
+//                PENDING_REVIEW) whose ageMin/ageMax is under 18, or whose
+//                legacy ageGroup is KID, gets closedAt.
+//   apps       → SUBMITTED / SHORTLISTED applications by talents under 18
+//                (isMinor, or dob less than 18 years ago) become WITHDRAWN;
+//                their outstanding self-tape requests are CANCELLED.
+//   offers     → ISSUED bookings on those roles, or to a talent under 18,
+//                become CANCELLED.
+//   bookings   → ACCEPTED bookings in the same scope are queued for an admin
+//                (BookingAttention, reason MINOR_ROLE), never cancelled: the
+//                other side cleared that day and must hear it from a person.
+//
+// Idempotent: every step selects only rows still in the state it changes, and
+// the attention insert skips bookings that already carry a flag. No events
+// are emitted (the script runs outside the Nest app); the report lists every
+// row touched so the lead can follow up by hand.
+// =============================================================================
+
+export interface MinorRolesReport {
+  readonly dryRun: boolean;
+  readonly rolesClosed: readonly string[];
+  readonly applicationsWithdrawn: readonly string[];
+  readonly offersCancelled: readonly string[];
+  readonly bookingsFlagged: readonly string[];
+}
+
+const LIVE_PROJECT_STATUSES = ["PUBLISHED", "PENDING_REVIEW"] as const;
+
+/** The birth date after which a talent is still under 18 at `now`. */
+export function adultCutoff(now: Date): Date {
+  const cutoff = new Date(now);
+  cutoff.setUTCFullYear(cutoff.getUTCFullYear() - ADULT_MIN_AGE);
+  return cutoff;
+}
+
+export function minorRoleWhere(): Prisma.RoleWhereInput {
+  return {
+    OR: [
+      { ageMin: { lt: ADULT_MIN_AGE } },
+      { ageMax: { lt: ADULT_MIN_AGE } },
+      { ageGroup: "KID" },
+    ],
+  };
+}
+
+export function minorTalentWhere(now: Date): Prisma.TalentProfileWhereInput {
+  return { OR: [{ isMinor: true }, { dob: { gt: adultCutoff(now) } }] };
+}
+
+async function findScope(
+  tx: Prisma.TransactionClient,
+  now: Date,
+): Promise<Omit<MinorRolesReport, "dryRun">> {
+  const roles = await tx.role.findMany({
+    where: {
+      closedAt: null,
+      project: {
+        deletedAt: null,
+        status: { in: [...LIVE_PROJECT_STATUSES] },
+      },
+      ...minorRoleWhere(),
+    },
+    select: { id: true },
+    orderBy: { id: "asc" },
+  });
+  const applications = await tx.application.findMany({
+    where: {
+      status: { in: [...LIVE_APPLICATION_STATUSES] },
+      talent: minorTalentWhere(now),
+    },
+    select: { id: true },
+    orderBy: { id: "asc" },
+  });
+  // Offers and confirmed days on ANY role for minors (closed ones too: a
+  // role closed by its owner can still carry an open offer).
+  const bookingScope: Prisma.BookingWhereInput = {
+    OR: [{ role: minorRoleWhere() }, { talent: minorTalentWhere(now) }],
+  };
+  const offers = await tx.booking.findMany({
+    where: { status: "ISSUED", ...bookingScope },
+    select: { id: true },
+    orderBy: { id: "asc" },
+  });
+  const accepted = await tx.booking.findMany({
+    where: { status: "ACCEPTED", attention: null, ...bookingScope },
+    select: { id: true },
+    orderBy: { id: "asc" },
+  });
+  return {
+    rolesClosed: roles.map((r) => r.id),
+    applicationsWithdrawn: applications.map((a) => a.id),
+    offersCancelled: offers.map((b) => b.id),
+    bookingsFlagged: accepted.map((b) => b.id),
+  };
+}
+
+export async function closeMinorRoles(
+  prisma: PrismaClient,
+  opts: { readonly now: Date; readonly dryRun: boolean },
+): Promise<MinorRolesReport> {
+  const { now, dryRun } = opts;
+  if (dryRun) {
+    return { dryRun, ...(await findScope(prisma, now)) };
+  }
+  return prisma.$transaction(async (tx) => {
+    const scope = await findScope(tx, now);
+    if (scope.rolesClosed.length > 0) {
+      await tx.role.updateMany({
+        where: { id: { in: [...scope.rolesClosed] }, closedAt: null },
+        data: { closedAt: now },
+      });
+    }
+    if (scope.applicationsWithdrawn.length > 0) {
+      await tx.application.updateMany({
+        where: {
+          id: { in: [...scope.applicationsWithdrawn] },
+          status: { in: [...LIVE_APPLICATION_STATUSES] },
+        },
+        data: { status: "WITHDRAWN" },
+      });
+      // A self-tape ask on a withdrawn application will never be answered.
+      await tx.tapeRequest.updateMany({
+        where: {
+          applicationId: { in: [...scope.applicationsWithdrawn] },
+          status: "REQUESTED",
+        },
+        data: { status: "CANCELLED", cancelledAt: now },
+      });
+    }
+    if (scope.offersCancelled.length > 0) {
+      await tx.booking.updateMany({
+        where: { id: { in: [...scope.offersCancelled] }, status: "ISSUED" },
+        data: { status: "CANCELLED", cancelledAt: now },
+      });
+    }
+    if (scope.bookingsFlagged.length > 0) {
+      await tx.bookingAttention.createMany({
+        data: scope.bookingsFlagged.map((bookingId) => ({
+          bookingId,
+          reason: BookingAttentionReasons.MinorRole,
+          createdAt: now,
+        })),
+        skipDuplicates: true,
+      });
+    }
+    return { dryRun, ...scope };
+  });
+}

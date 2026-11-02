@@ -9,6 +9,12 @@
 export const BookingAttentionReasons = {
   /** The talent or the producer on the booking deleted their account. */
   AccountDeleted: "ACCOUNT_DELETED",
+  /**
+   * The booking is on a role for under-18s, or with a talent under 18, and
+   * was confirmed before ON-SET dropped minor roles (decision 2026-11-02).
+   * Written by scripts/close-minor-roles.ts.
+   */
+  MinorRole: "MINOR_ROLE",
 } as const satisfies Record<string, string>;
 
 export type BookingAttentionReason =
