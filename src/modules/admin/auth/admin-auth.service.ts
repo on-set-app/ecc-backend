@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import type { User } from "@prisma/client";
+import { Prisma, type User } from "@prisma/client";
 
 import type {
   AdminLoginInput,
@@ -19,7 +19,6 @@ import {
   type AuditRequestContext,
 } from "../../../infra/audit/audit.service";
 import { PrismaService } from "../../../infra/prisma/prisma.service";
-import { RedisService } from "../../../infra/redis/redis.service";
 import { TokenService } from "../../auth/tokens/token.service";
 
 import { hashPassword, verifyPassword } from "./password";
@@ -32,6 +31,10 @@ const DUMMY_HASH_PROMISE = hashPassword("onset-admin-dummy-password");
 
 // Per-email lockout — complements the per-IP @Throttle on the route so a
 // distributed guesser against one admin email still hits a wall.
+function utc(date: Date): Prisma.Sql {
+  return Prisma.sql`(${date.toISOString()}::timestamptz AT TIME ZONE 'UTC')`;
+}
+
 const LOCKOUT_MAX_FAILURES = 10;
 const LOCKOUT_WINDOW_SECONDS = 15 * 60;
 const LOCKOUT_KEY_PREFIX = "admin:login:fail:";
@@ -54,7 +57,6 @@ export class AdminAuthService {
     private readonly prisma: PrismaService,
     private readonly tokens: TokenService,
     private readonly audit: AuditService,
-    private readonly redis: RedisService,
   ) {}
 
   async login(
@@ -162,27 +164,55 @@ export class AdminAuthService {
     return null;
   }
 
+  // Failed-login counters live in AuthRateLimit (Postgres): production has no
+  // Redis. One fixed window per address; a new window starts after it lapses.
   private async lockSecondsLeft(email: string): Promise<number> {
-    const ttl = await this.redis.getClient().ttl(LOCKOUT_KEY_PREFIX + email);
-    return ttl > 0 ? ttl : LOCKOUT_WINDOW_SECONDS;
+    const row = await this.readFailures(email);
+    if (!row) return LOCKOUT_WINDOW_SECONDS;
+    const left = Math.ceil(
+      (row.windowStart.getTime() + LOCKOUT_WINDOW_SECONDS * 1000 - Date.now()) /
+        1000,
+    );
+    return left > 0 ? left : LOCKOUT_WINDOW_SECONDS;
   }
 
   private async isLocked(email: string): Promise<boolean> {
-    const raw = await this.redis.getClient().get(LOCKOUT_KEY_PREFIX + email);
-    return Number(raw ?? 0) >= LOCKOUT_MAX_FAILURES;
+    const row = await this.readFailures(email);
+    return (row?.count ?? 0) >= LOCKOUT_MAX_FAILURES;
+  }
+
+  /** The live window's counter, or null when there is none or it lapsed. */
+  private async readFailures(
+    email: string,
+  ): Promise<{ count: number; windowStart: Date } | null> {
+    const row = await this.prisma.authRateLimit.findUnique({
+      where: { key: LOCKOUT_KEY_PREFIX + email },
+      select: { count: true, windowStart: true },
+    });
+    if (!row) return null;
+    const lapsed =
+      row.windowStart.getTime() + LOCKOUT_WINDOW_SECONDS * 1000 <= Date.now();
+    return lapsed ? null : row;
   }
 
   private async recordFailure(email: string): Promise<void> {
-    const client = this.redis.getClient();
-    const key = LOCKOUT_KEY_PREFIX + email;
-    const count = await client.incr(key);
-    if (count === 1) {
-      await client.expire(key, LOCKOUT_WINDOW_SECONDS);
-    }
+    const now = new Date();
+    const cutoff = new Date(now.getTime() - LOCKOUT_WINDOW_SECONDS * 1000);
+    // One statement, so parallel failures cannot all read the same count.
+    await this.prisma.$executeRaw`
+      INSERT INTO "AuthRateLimit" ("key", "count", "windowStart")
+      VALUES (${LOCKOUT_KEY_PREFIX + email}, 1, ${utc(now)})
+      ON CONFLICT ("key") DO UPDATE
+      SET "count" = CASE WHEN "AuthRateLimit"."windowStart" <= ${utc(cutoff)}
+                         THEN 1 ELSE "AuthRateLimit"."count" + 1 END,
+          "windowStart" = CASE WHEN "AuthRateLimit"."windowStart" <= ${utc(cutoff)}
+                               THEN ${utc(now)} ELSE "AuthRateLimit"."windowStart" END`;
   }
 
   private async clearFailures(email: string): Promise<void> {
-    await this.redis.getClient().del(LOCKOUT_KEY_PREFIX + email);
+    await this.prisma.authRateLimit.deleteMany({
+      where: { key: LOCKOUT_KEY_PREFIX + email },
+    });
   }
 
   private auditLoginFailure(

@@ -5,7 +5,6 @@ import {
 } from "../../../common/errors/domain-errors";
 import type { AuditService } from "../../../infra/audit/audit.service";
 import type { PrismaService } from "../../../infra/prisma/prisma.service";
-import type { RedisService } from "../../../infra/redis/redis.service";
 import type { TokenService } from "../../auth/tokens/token.service";
 
 import { AdminAuthService } from "./admin-auth.service";
@@ -38,6 +37,11 @@ function makeDeps() {
     user: {
       findUnique: jest.fn(),
     },
+    authRateLimit: {
+      findUnique: jest.fn().mockResolvedValue(null),
+      deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
+    $executeRaw: jest.fn().mockResolvedValue(1),
   };
   const tokens = {
     issuePair: jest.fn().mockResolvedValue(PAIR),
@@ -45,21 +49,12 @@ function makeDeps() {
     revokeByRefreshToken: jest.fn(),
   };
   const audit = { log: jest.fn().mockResolvedValue(undefined) };
-  const redisClient = {
-    get: jest.fn().mockResolvedValue(null),
-    incr: jest.fn().mockResolvedValue(1),
-    expire: jest.fn().mockResolvedValue(1),
-    del: jest.fn().mockResolvedValue(1),
-    ttl: jest.fn().mockResolvedValue(900),
-  };
-  const redis = { getClient: () => redisClient };
   const service = new AdminAuthService(
     prisma as unknown as PrismaService,
     tokens as unknown as TokenService,
     audit as unknown as AuditService,
-    redis as unknown as RedisService,
   );
-  return { prisma, tokens, audit, redisClient, service };
+  return { prisma, tokens, audit, service };
 }
 
 describe("AdminAuthService.login", () => {
@@ -197,27 +192,26 @@ describe("AdminAuthService.login", () => {
 
 describe("AdminAuthService.login per-email lockout", () => {
   it("counts a failed attempt against the email with a 15-minute window", async () => {
-    const { prisma, redisClient, service } = makeDeps();
+    const { prisma, service } = makeDeps();
     prisma.user.findUnique.mockResolvedValue(await makeAdminRow());
 
     await service
       .login({ email: "ops@onset.test", password: "nope-nope-nope" }, CTX)
       .catch(() => {});
 
-    expect(redisClient.incr).toHaveBeenCalledWith(
-      "admin:login:fail:ops@onset.test",
-    );
-    expect(redisClient.expire).toHaveBeenCalledWith(
-      "admin:login:fail:ops@onset.test",
-      900,
-    );
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+    const sql = (prisma.$executeRaw.mock.calls[0] as unknown[]).flat();
+    expect(sql).toContain("admin:login:fail:ops@onset.test");
   });
 
   it("refuses even a correct password once the email is locked, without running the hash", async () => {
-    const { prisma, tokens, audit, redisClient, service } = makeDeps();
+    const { prisma, tokens, audit, service } = makeDeps();
     prisma.user.findUnique.mockResolvedValue(await makeAdminRow());
-    redisClient.get.mockResolvedValue("10");
-    redisClient.ttl.mockResolvedValue(600);
+    // Ten failures, window opened 5 minutes ago: 10 minutes left.
+    prisma.authRateLimit.findUnique.mockResolvedValue({
+      count: 10,
+      windowStart: new Date(Date.now() - 5 * 60 * 1000),
+    });
 
     const err = await service
       .login({ email: "ops@onset.test", password: "hunter2-hunter2" }, CTX)
@@ -241,7 +235,7 @@ describe("AdminAuthService.login per-email lockout", () => {
   });
 
   it("clears the counter on a successful login", async () => {
-    const { prisma, redisClient, service } = makeDeps();
+    const { prisma, service } = makeDeps();
     prisma.user.findUnique.mockResolvedValue(await makeAdminRow());
 
     await service.login(
@@ -249,9 +243,9 @@ describe("AdminAuthService.login per-email lockout", () => {
       CTX,
     );
 
-    expect(redisClient.del).toHaveBeenCalledWith(
-      "admin:login:fail:ops@onset.test",
-    );
+    expect(prisma.authRateLimit.deleteMany).toHaveBeenCalledWith({
+      where: { key: "admin:login:fail:ops@onset.test" },
+    });
   });
 });
 
