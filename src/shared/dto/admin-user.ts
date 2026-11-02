@@ -3,10 +3,12 @@ import { z } from "zod";
 import {
   ApplicationStatusValues,
   BookingStatusValues,
+  ProfileVisibilityValues,
   UserRoleValues,
   VerificationStatusValues,
 } from "../enums";
 
+import { HiddenFilter, HiddenState } from "./admin-moderation";
 import { MediaAssetView } from "./media";
 import { ProjectView } from "./project";
 import { ReportSubjectTypeValues, ReportView } from "./report";
@@ -38,6 +40,8 @@ export const AdminUserListQuery = z
       .optional()
       .transform((v) => (v ? v : undefined)),
     role: z.enum(UserRoleValues).optional(),
+    /** QA 2026-11-02: accounts with a moderation-hidden profile. */
+    hidden: HiddenFilter,
     page: z.coerce.number().int().min(1).default(1),
     pageSize: z.coerce
       .number()
@@ -104,28 +108,34 @@ export const UnsuspendUserInput = z.object({
 });
 export type UnsuspendUserInput = z.infer<typeof UnsuspendUserInput>;
 
-export const AdminTalentProfileView = z.object({
-  id: z.string(),
-  displayName: z.string(),
-  stageName: z.string().nullable(),
-  slug: z.string().nullable(),
-  city: z.string(),
-  governorate: z.string(),
-  categories: z.array(z.string()),
-  dob: z.string().datetime(),
-});
-export const AdminProducerProfileView = z.object({
-  id: z.string(),
-  companyName: z.string(),
-  companyType: z.string(),
-  city: z.string(),
-  governorate: z.string(),
-  verified: z.boolean(),
-  canSearchTalent: z.boolean(),
-  firstProjectApprovedAt: z.string().datetime().nullable(),
-  ratingAvg: z.number().nullable(),
-  ratingCount: z.number().int(),
-});
+export const AdminTalentProfileView = z
+  .object({
+    id: z.string(),
+    displayName: z.string(),
+    stageName: z.string().nullable(),
+    slug: z.string().nullable(),
+    city: z.string(),
+    governorate: z.string(),
+    categories: z.array(z.string()),
+    dob: z.string().datetime(),
+    /** Owner-set visibility (self-delete forces HIDDEN; restore resets it). */
+    visibility: z.enum(ProfileVisibilityValues),
+  })
+  .merge(HiddenState);
+export const AdminProducerProfileView = z
+  .object({
+    id: z.string(),
+    companyName: z.string(),
+    companyType: z.string(),
+    city: z.string(),
+    governorate: z.string(),
+    verified: z.boolean(),
+    canSearchTalent: z.boolean(),
+    firstProjectApprovedAt: z.string().datetime().nullable(),
+    ratingAvg: z.number().nullable(),
+    ratingCount: z.number().int(),
+  })
+  .merge(HiddenState);
 
 export const AdminUserApplicationRow = z.object({
   id: z.string(),
