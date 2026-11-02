@@ -3,6 +3,7 @@ import type { ExternalCredit, MediaAsset, TalentProfile } from "@prisma/client";
 import type {
   Dialect,
   ExternalCreditView,
+  Gender,
   MediaAssetView,
   MediaKind,
   ShotType,
@@ -169,6 +170,7 @@ export function toTalentPublicView(
     dialects: talent.dialects as Dialect[],
     voiceSamples,
     heightCm: talent.heightCm ?? null,
+    gender: talent.gender as Gender,
     governorate: talent.governorate,
     city,
     age,

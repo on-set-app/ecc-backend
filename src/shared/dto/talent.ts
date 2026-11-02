@@ -430,6 +430,9 @@ export const TalentPublicView = z.object({
   // The talent's tap-to-play voice samples per dialect.
   voiceSamples: z.array(VoiceSample),
   heightCm: z.number().int().nullable(),
+  // Every audience: a casting attribute, not a health field. The producer
+  // invite sheet reads it to flag roles cast for another gender.
+  gender: z.enum(GenderValues),
   governorate: z.string(),
   city: z.string().nullable(),
   age: z.number().int().nullable(),
