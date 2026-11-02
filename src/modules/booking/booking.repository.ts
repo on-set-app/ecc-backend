@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import type {
   Application,
+  ApplicationStatus,
   BookingStatus,
   PayStatus,
   Prisma,
@@ -20,6 +21,21 @@ export const ACTIVE_BOOKING_STATUSES: readonly BookingStatus[] = [
   "ISSUED",
   "ACCEPTED",
 ] as const;
+
+// Statuses that occupy one of the role's headcount seats.
+export const FILLED_BOOKING_STATUSES: readonly BookingStatus[] = [
+  "ACCEPTED",
+  "COMPLETED",
+] as const;
+
+export type AcceptOutcome =
+  | { readonly kind: "OK"; readonly booking: BookingWithEmbeds }
+  | { readonly kind: "ROLE_FULL" }
+  | { readonly kind: "APPLICATION_NOT_BOOKABLE" }
+  | { readonly kind: "STALE" };
+
+/** Internal: aborts an accept transaction whose booking moved underneath it. */
+class StaleBookingTransition extends Error {}
 
 export interface ListForActorFilter {
   readonly statuses: readonly BookingStatus[];
@@ -179,15 +195,23 @@ export class BookingRepository {
   // ---------------------------------------------------------------------------
 
   /**
-   * Issue a booking + leave the application status untouched (stays
-   * SHORTLISTED until the talent accepts). One transaction so the booking
-   * insert and any application counter bumps land atomically.
+   * Issue a booking. The application is locked and re-checked inside the
+   * transaction, so an offer can never be made on an application that a
+   * concurrent withdraw/reject/unshortlist just moved off the shortlist.
+   *
+   * Two parallel issues on one application are settled by the partial
+   * unique index `Booking_applicationId_active_key` (one ISSUED/ACCEPTED
+   * row per application); the loser's P2002 surfaces to the service.
+   *
+   * Returns null when the application is no longer SHORTLISTED.
    */
   async issueInTransaction(
     applicationId: string,
     data: Prisma.BookingCreateWithoutApplicationInput,
-  ): Promise<BookingWithEmbeds> {
+  ): Promise<BookingWithEmbeds | null> {
     return this.prisma.$transaction(async (tx) => {
+      const status = await this.lockApplication(tx, applicationId);
+      if (status !== "SHORTLISTED") return null;
       return tx.booking.create({
         data: {
           ...data,
@@ -199,25 +223,58 @@ export class BookingRepository {
   }
 
   /**
-   * Talent accepts: bumps Booking → ACCEPTED + Application → BOOKED in one
-   * tx. The two-row update is atomic; either both move or neither moves.
+   * Talent accepts: Booking ISSUED → ACCEPTED + Application SHORTLISTED →
+   * BOOKED, atomically and status-guarded.
+   *
+   * Lock order is Role → Application → Booking, the order every transition
+   * here and in ApplicationRepository takes, so two transitions on the same
+   * rows queue rather than deadlock. The role row lock serialises accepts
+   * across the role, which is what makes the headcount check hold.
    */
   async acceptInTransaction(
     bookingId: string,
     applicationId: string,
-  ): Promise<BookingWithEmbeds> {
-    return this.prisma.$transaction(async (tx) => {
-      const updated = await tx.booking.update({
-        where: { id: bookingId },
-        data: { status: "ACCEPTED", acceptedAt: new Date() },
-        include: this.fullInclude,
+    roleId: string,
+  ): Promise<AcceptOutcome> {
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const headcount = await this.lockRole(tx, roleId);
+        // A double-tap queued behind its own first accept: report the stale
+        // transition, not the full role that the first tap just filled.
+        const current = await tx.booking.findUnique({
+          where: { id: bookingId },
+          select: { status: true },
+        });
+        if (current?.status !== "ISSUED") return { kind: "STALE" } as const;
+
+        const taken = await tx.booking.count({
+          where: { roleId, status: { in: [...FILLED_BOOKING_STATUSES] } },
+        });
+        if (taken >= headcount) return { kind: "ROLE_FULL" } as const;
+
+        const app = await tx.application.updateMany({
+          where: { id: applicationId, status: "SHORTLISTED" },
+          data: { status: "BOOKED" },
+        });
+        if (app.count === 0) {
+          return { kind: "APPLICATION_NOT_BOOKABLE" } as const;
+        }
+        const moved = await tx.booking.updateMany({
+          where: { id: bookingId, status: "ISSUED" },
+          data: { status: "ACCEPTED", acceptedAt: new Date() },
+        });
+        // Throwing rolls the application write back with it.
+        if (moved.count === 0) throw new StaleBookingTransition();
+        const booking = await tx.booking.findUniqueOrThrow({
+          where: { id: bookingId },
+          include: this.fullInclude,
+        });
+        return { kind: "OK", booking } as const;
       });
-      await tx.application.update({
-        where: { id: applicationId },
-        data: { status: "BOOKED" },
-      });
-      return updated;
-    });
+    } catch (err) {
+      if (err instanceof StaleBookingTransition) return { kind: "STALE" };
+      throw err;
+    }
   }
 
   /**
@@ -253,64 +310,79 @@ export class BookingRepository {
   }
 
   /**
-   * Talent declines: Booking → DECLINED. Application stays SHORTLISTED so
-   * the producer can re-shortlist or pick another candidate. The decline
-   * counter on Application bumps so future producers see "this talent
-   * has declined N bookings" as a soft signal.
+   * Talent declines: Booking ISSUED → DECLINED. Application stays
+   * SHORTLISTED so the producer can pick another candidate. The decline
+   * counter on Application bumps so future producers see "this talent has
+   * declined N bookings" as a soft signal; once per decline, because the
+   * write is guarded on ISSUED.
+   *
+   * Returns null when the booking was no longer ISSUED.
    */
   async declineInTransaction(
     bookingId: string,
     applicationId: string,
     declineReason: string | null,
-  ): Promise<BookingWithEmbeds> {
+  ): Promise<BookingWithEmbeds | null> {
     return this.prisma.$transaction(async (tx) => {
-      const updated = await tx.booking.update({
-        where: { id: bookingId },
+      await this.lockApplication(tx, applicationId);
+      const moved = await tx.booking.updateMany({
+        where: { id: bookingId, status: "ISSUED" },
         data: {
           status: "DECLINED",
           declinedAt: new Date(),
           declineReason,
         },
-        include: this.fullInclude,
       });
+      if (moved.count === 0) return null;
       await tx.application.update({
         where: { id: applicationId },
         data: { declinedBookingCount: { increment: 1 } },
       });
-      return updated;
+      return tx.booking.findUniqueOrThrow({
+        where: { id: bookingId },
+        include: this.fullInclude,
+      });
     });
   }
 
   /**
    * Producer cancels (legal from ISSUED or ACCEPTED). Booking → CANCELLED,
-   * Application reverts: BOOKED → SHORTLISTED if previously accepted, or
-   * stays SHORTLISTED if still ISSUED. cancelledBookingCount++ on the
-   * application gives the producer "previously cancelled X times" UX.
+   * guarded on the status the service read, so a cancel that raced an
+   * accept fails instead of cancelling a booking it never saw accepted.
+   * Application reverts BOOKED → SHORTLISTED when the booking had been
+   * accepted. cancelledBookingCount++ on the application gives the producer
+   * "previously cancelled X times" UX.
+   *
+   * Returns null when the booking was no longer in `expectedStatus`.
    */
   async cancelInTransaction(
     bookingId: string,
     applicationId: string,
-    revertApplicationToShortlisted: boolean,
+    expectedStatus: BookingStatus,
     cancellationReason: string | null,
-  ): Promise<BookingWithEmbeds> {
+  ): Promise<BookingWithEmbeds | null> {
     return this.prisma.$transaction(async (tx) => {
-      const updated = await tx.booking.update({
-        where: { id: bookingId },
+      await this.lockApplication(tx, applicationId);
+      const moved = await tx.booking.updateMany({
+        where: { id: bookingId, status: expectedStatus },
         data: {
           status: "CANCELLED",
           cancelledAt: new Date(),
           cancellationReason,
         },
-        include: this.fullInclude,
       });
+      if (moved.count === 0) return null;
       await tx.application.update({
         where: { id: applicationId },
         data: {
           cancelledBookingCount: { increment: 1 },
-          ...(revertApplicationToShortlisted ? { status: "SHORTLISTED" } : {}),
+          ...(expectedStatus === "ACCEPTED" ? { status: "SHORTLISTED" } : {}),
         },
       });
-      return updated;
+      return tx.booking.findUniqueOrThrow({
+        where: { id: bookingId },
+        include: this.fullInclude,
+      });
     });
   }
 
@@ -345,14 +417,46 @@ export class BookingRepository {
    * stays BOOKED (it is the source-of-truth for the talent's "I worked this"
    * paper trail; future ratings hang off it).
    */
-  async completeInTransaction(bookingId: string): Promise<BookingWithEmbeds> {
+  async completeInTransaction(
+    bookingId: string,
+  ): Promise<BookingWithEmbeds | null> {
     return this.prisma.$transaction(async (tx) => {
-      return tx.booking.update({
-        where: { id: bookingId },
+      const moved = await tx.booking.updateMany({
+        where: { id: bookingId, status: "ACCEPTED" },
         data: { status: "COMPLETED", completedAt: new Date() },
+      });
+      if (moved.count === 0) return null;
+      return tx.booking.findUniqueOrThrow({
+        where: { id: bookingId },
         include: this.fullInclude,
       });
     });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Row locks. Every transition takes them in the order Role → Application
+  // → Booking (ApplicationRepository.transition too), so concurrent
+  // transitions on the same rows wait for each other instead of deadlocking.
+  // ---------------------------------------------------------------------------
+
+  /** Lock the application row; returns its current status (null if gone). */
+  private async lockApplication(
+    tx: Prisma.TransactionClient,
+    applicationId: string,
+  ): Promise<ApplicationStatus | null> {
+    const rows = await tx.$queryRaw<{ status: ApplicationStatus }[]>`
+      SELECT "status" FROM "Application" WHERE "id" = ${applicationId} FOR UPDATE`;
+    return rows[0]?.status ?? null;
+  }
+
+  /** Lock the role row; returns its headcount (0 if gone, which reads as full). */
+  private async lockRole(
+    tx: Prisma.TransactionClient,
+    roleId: string,
+  ): Promise<number> {
+    const rows = await tx.$queryRaw<{ headcount: number }[]>`
+      SELECT "headcount" FROM "Role" WHERE "id" = ${roleId} FOR UPDATE`;
+    return rows[0]?.headcount ?? 0;
   }
 
   // ---------------------------------------------------------------------------
