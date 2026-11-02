@@ -310,4 +310,192 @@ describe("integration — QA lifecycle slice", () => {
       .expect(200);
     expect(view.body.state).toBe("CLOSED");
   });
+
+  // ===========================================================================
+  // Account deletion
+  // ===========================================================================
+
+  async function secondTalentWithAcceptedBooking(w: World): Promise<string> {
+    const user = await prisma.user.create({
+      data: {
+        phone: "+201077800003",
+        role: "TALENT",
+        roleConfirmedAt: new Date(),
+        locale: "en",
+      },
+    });
+    const talent = await prisma.talentProfile.create({
+      data: {
+        userId: user.id,
+        displayName: "Omar Test",
+        dob: new Date("1990-01-01T00:00:00.000Z"),
+        gender: "MALE",
+        city: "Cairo",
+        governorate: "Cairo",
+        categories: ["ACTOR"],
+        languages: ["ARABIC"],
+        skills: [],
+        dialects: [],
+        openToTravel: false,
+      },
+    });
+    const app = await prisma.application.create({
+      data: {
+        roleId: w.roleId,
+        talentId: talent.id,
+        selectedMediaIds: [],
+        status: "BOOKED",
+      },
+    });
+    await prisma.thread.create({
+      data: {
+        applicationId: app.id,
+        talentId: talent.id,
+        producerId: w.producerId,
+        conversationStatus: "CONFIRMED",
+      },
+    });
+    const booking = await prisma.booking.create({
+      data: {
+        applicationId: app.id,
+        roleId: w.roleId,
+        talentId: talent.id,
+        producerId: w.producerId,
+        status: "ACCEPTED",
+        agreedPayStatus: "PAID",
+        acceptedAt: new Date(),
+      },
+    });
+    return booking.id;
+  }
+
+  async function issuedBooking(w: World): Promise<string> {
+    await prisma.application.update({
+      where: { id: w.applicationId },
+      data: { status: "SHORTLISTED" },
+    });
+    const booking = await prisma.booking.create({
+      data: {
+        applicationId: w.applicationId,
+        roleId: w.roleId,
+        talentId: w.talentId,
+        producerId: w.producerId,
+        status: "ISSUED",
+        agreedPayStatus: "PAID",
+      },
+    });
+    return booking.id;
+  }
+
+  it("deleting a producer closes their calls, cancels offers and flags confirmed bookings", async () => {
+    const w = await seed();
+    const threadId = await shortlist(w);
+    const issuedId = await issuedBooking(w);
+    const acceptedId = await secondTalentWithAcceptedBooking(w);
+
+    await request(server())
+      .delete("/v1/me")
+      .set("Authorization", `Bearer ${w.producerToken}`)
+      .expect(204);
+
+    const project = await prisma.project.findUniqueOrThrow({
+      where: { id: w.projectId },
+      include: { roles: true },
+    });
+    expect(project.status).toBe("CLOSED");
+    expect(project.roles.every((r) => r.closedAt !== null)).toBe(true);
+
+    const issued = await prisma.booking.findUniqueOrThrow({
+      where: { id: issuedId },
+    });
+    expect(issued.status).toBe("CANCELLED");
+
+    const accepted = await prisma.booking.findUniqueOrThrow({
+      where: { id: acceptedId },
+      include: { attention: true },
+    });
+    expect(accepted.status).toBe("ACCEPTED");
+    expect(accepted.attention?.reason).toBe("ACCOUNT_DELETED");
+
+    const openThreads = await prisma.thread.count({
+      where: { producerId: w.producerId, closedAt: null },
+    });
+    expect(openThreads).toBe(0);
+    const thread = await prisma.thread.findUniqueOrThrow({
+      where: { id: threadId },
+    });
+    expect(thread.conversationStatus).toBe("ARCHIVED");
+
+    // The talent is told through the ordinary booking.cancelled path.
+    const notice = await eventually(
+      () =>
+        prisma.notification.findFirst({
+          where: { userId: w.talentUserId, type: "BOOKING_CANCELLED" },
+        }),
+      (n) => n !== null,
+    );
+    expect(notice).not.toBeNull();
+  });
+
+  it("deleting a talent withdraws applications, cancels offers and closes threads", async () => {
+    const w = await seed();
+    await shortlist(w);
+    const issuedId = await issuedBooking(w);
+
+    await request(server())
+      .delete("/v1/me")
+      .set("Authorization", `Bearer ${w.talentToken}`)
+      .expect(204);
+
+    const app = await prisma.application.findUniqueOrThrow({
+      where: { id: w.applicationId },
+    });
+    expect(app.status).toBe("WITHDRAWN");
+    const issued = await prisma.booking.findUniqueOrThrow({
+      where: { id: issuedId },
+    });
+    expect(issued.status).toBe("CANCELLED");
+    const open = await prisma.thread.count({
+      where: { talentId: w.talentId, closedAt: null },
+    });
+    expect(open).toBe(0);
+
+    const notice = await eventually(
+      () =>
+        prisma.notification.findFirst({
+          where: { userId: w.producerUserId, type: "APPLICATION_WITHDRAWN" },
+        }),
+      (n) => n !== null,
+    );
+    expect(notice).not.toBeNull();
+  });
+
+  it("a suspended account cannot delete itself", async () => {
+    const w = await seed();
+    await prisma.user.update({
+      where: { id: w.talentUserId },
+      data: { suspendedAt: new Date(), suspensionReason: "spam" },
+    });
+    const res = await request(server())
+      .delete("/v1/me")
+      .set("Authorization", `Bearer ${w.talentToken}`)
+      .expect(403);
+    expect(res.body.code).toBe("ACCOUNT_SUSPENDED");
+    const user = await prisma.user.findUniqueOrThrow({
+      where: { id: w.talentUserId },
+    });
+    expect(user.deletedAt).toBeNull();
+  });
+
+  it("a deleted account's refresh token answers ACCOUNT_LOCKED, not REFRESH_TOKEN_REUSED", async () => {
+    const w = await seed();
+    await request(server())
+      .delete("/v1/me")
+      .set("Authorization", `Bearer ${w.talentToken}`)
+      .expect(204);
+    const res = await request(server())
+      .post("/v1/auth/refresh")
+      .send({ refreshToken: w.talentRefresh });
+    expect(res.body.code).toBe("ACCOUNT_LOCKED");
+  });
 });

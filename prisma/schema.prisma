@@ -1055,6 +1055,9 @@ model Booking {
   shootDayNotifiedAt   DateTime?
   ratingReminderSentAt DateTime?
 
+  // QA 2026-11-02: set when this booking needs an admin (see below).
+  attention BookingAttention?
+
   // Sprint 8: 0..2 reviews per booking (one per direction). Cascade
   // delete so an admin purging a booking sweeps its reviews too — the
   // cached avg on the profile is recomputed via the same service path.
@@ -1076,6 +1079,27 @@ model Booking {
   @@index([status, shootReminderSentAt])
   @@index([status, shootDayNotifiedAt])
   @@index([status, completedAt])
+}
+
+// QA 2026-11-02: an ACCEPTED booking that needs a person. Today the only
+// reason is that the talent or the producer deleted their account: the
+// booking is not cancelled (the other side cleared that day and must hear it
+// from someone), so it is queued for an admin instead of silently orphaned.
+// A separate row, not columns on Booking, so the queue is one index scan and
+// resolving a flag keeps its history.
+model BookingAttention {
+  id         String    @id @default(cuid())
+  bookingId  String    @unique
+  booking    Booking   @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  // BookingAttentionReason value (shared/constants/account-lifecycle).
+  reason     String
+  // Whose account triggered it, for the admin's context.
+  userId     String?
+  createdAt  DateTime  @default(now())
+  resolvedAt DateTime?
+  resolvedBy String?
+
+  @@index([resolvedAt, createdAt])
 }
 
 // --- Notification --------------------------------------------------------
