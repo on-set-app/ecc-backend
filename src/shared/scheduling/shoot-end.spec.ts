@@ -128,22 +128,24 @@ describe("shootEndCutoff — the SQL bound: ended ⇔ shootEnd < cutoff", () => 
 
 describe("nextShootDay — the next (or current) shoot day on or after today", () => {
   it("RANGE before it starts: the start day", () => {
-    expect(nextShootDay({ start: "2026-09-20", end: "2026-09-22" }, "2026-09-10")).toBe(
-      "2026-09-20",
-    );
+    expect(
+      nextShootDay({ start: "2026-09-20", end: "2026-09-22" }, "2026-09-10"),
+    ).toBe("2026-09-20");
   });
 
   it("RANGE mid-shoot: today still counts", () => {
-    expect(nextShootDay({ start: "2026-09-08", end: "2026-09-12" }, "2026-09-10")).toBe(
-      "2026-09-10",
-    );
-    expect(nextShootDay({ start: "2026-09-08", end: "2026-09-10" }, "2026-09-10")).toBe(
-      "2026-09-10",
-    );
+    expect(
+      nextShootDay({ start: "2026-09-08", end: "2026-09-12" }, "2026-09-10"),
+    ).toBe("2026-09-10");
+    expect(
+      nextShootDay({ start: "2026-09-08", end: "2026-09-10" }, "2026-09-10"),
+    ).toBe("2026-09-10");
   });
 
   it("RANGE that has ended: none", () => {
-    expect(nextShootDay({ start: "2026-09-01", end: "2026-09-09" }, "2026-09-10")).toBeNull();
+    expect(
+      nextShootDay({ start: "2026-09-01", end: "2026-09-09" }, "2026-09-10"),
+    ).toBeNull();
   });
 
   it("DAYS: the first listed day ≥ today, skipping gap days", () => {

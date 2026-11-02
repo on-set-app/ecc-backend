@@ -46,9 +46,13 @@ export class CronLockService {
     const token = randomUUID();
     let acquired: string | null;
     try {
-      acquired = await this.redis.getClient().set(key, token, "PX", ttlMs, "NX");
+      acquired = await this.redis
+        .getClient()
+        .set(key, token, "PX", ttlMs, "NX");
     } catch (err) {
-      this.logger.warn(`Skipping ${name}: lock unavailable (${messageOf(err)})`);
+      this.logger.warn(
+        `Skipping ${name}: lock unavailable (${messageOf(err)})`,
+      );
       return { ran: false };
     }
     if (acquired !== "OK") {
@@ -94,14 +98,18 @@ export function Locked(
   descriptor: PropertyDescriptor,
 ) => void {
   return (_target, propertyKey, descriptor) => {
-    const original = descriptor.value as (...args: unknown[]) => Promise<unknown>;
+    const original = descriptor.value as (
+      ...args: unknown[]
+    ) => Promise<unknown>;
     descriptor.value = async function (this: HasCronLock, ...args: unknown[]) {
       if (!this.locks || typeof this.locks.runExclusive !== "function") {
         throw new Error(
           `@Locked(${name}) on ${String(propertyKey)} needs a CronLockService injected as \`locks\``,
         );
       }
-      await this.locks.runExclusive(name, ttlMs, () => original.apply(this, args));
+      await this.locks.runExclusive(name, ttlMs, () =>
+        original.apply(this, args),
+      );
     };
   };
 }

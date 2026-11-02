@@ -168,11 +168,9 @@ export function normalizeShootDays(days: readonly string[]): string[] {
   return [...new Set(days)].sort();
 }
 
-const ShootDay = z
-  .string()
-  .refine(isShootDay, {
-    message: "shootDays entries must be YYYY-MM-DD dates",
-  });
+const ShootDay = z.string().refine(isShootDay, {
+  message: "shootDays entries must be YYYY-MM-DD dates",
+});
 const ShootDays = z
   .array(ShootDay)
   .max(SHOOT_DAYS_MAX)

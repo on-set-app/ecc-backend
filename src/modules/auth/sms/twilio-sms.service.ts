@@ -27,27 +27,37 @@ export class TwilioSmsService implements SmsPort {
   constructor(private readonly config: AppConfigService) {}
 
   async sendOtp(phone: string, code: string): Promise<void> {
-    const { accountSid, authToken, messagingServiceSid } = this.config.sms.twilio;
+    const { accountSid, authToken, messagingServiceSid } =
+      this.config.sms.twilio;
     if (!accountSid || !authToken) {
       throw new Error("Twilio credentials are not configured");
     }
     const form = new URLSearchParams({ To: phone, Body: otpMessageBody(code) });
-    if (messagingServiceSid) form.set("MessagingServiceSid", messagingServiceSid);
+    if (messagingServiceSid)
+      form.set("MessagingServiceSid", messagingServiceSid);
     else if (this.config.sms.from) form.set("From", this.config.sms.from);
-    else throw new Error("Twilio sender is not configured (SMS_FROM or TWILIO_MESSAGING_SERVICE_SID)");
+    else
+      throw new Error(
+        "Twilio sender is not configured (SMS_FROM or TWILIO_MESSAGING_SERVICE_SID)",
+      );
 
-    const response = await fetch(`${TWILIO_API_BASE}/Accounts/${accountSid}/Messages.json`, {
-      method: "POST",
-      headers: {
-        Authorization: `Basic ${Buffer.from(`${accountSid}:${authToken}`).toString("base64")}`,
-        "Content-Type": "application/x-www-form-urlencoded",
+    const response = await fetch(
+      `${TWILIO_API_BASE}/Accounts/${accountSid}/Messages.json`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Basic ${Buffer.from(`${accountSid}:${authToken}`).toString("base64")}`,
+          "Content-Type": "application/x-www-form-urlencoded",
+        },
+        body: form,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       },
-      body: form,
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
+    );
     if (!response.ok) {
       const detail = await response.text().catch(() => "");
-      this.logger.error(`Twilio refused the OTP to ${redact(phone)}: ${response.status} ${detail.slice(0, 200)}`);
+      this.logger.error(
+        `Twilio refused the OTP to ${redact(phone)}: ${response.status} ${detail.slice(0, 200)}`,
+      );
       throw new Error(`Twilio responded ${response.status}`);
     }
   }

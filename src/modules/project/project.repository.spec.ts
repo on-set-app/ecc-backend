@@ -36,7 +36,11 @@ describe("ProjectRepository.update — expected-status guard", () => {
     prisma.project.findFirst.mockResolvedValue({ id: "pr1", roles: [] });
 
     await expect(
-      repo.update("pr1", { status: "PENDING_REVIEW" }, { expectStatus: "PUBLISHED" }),
+      repo.update(
+        "pr1",
+        { status: "PENDING_REVIEW" },
+        { expectStatus: "PUBLISHED" },
+      ),
     ).resolves.toEqual({ id: "pr1", roles: [] });
 
     expect(prisma.project.updateMany).toHaveBeenCalledWith({
@@ -49,10 +53,18 @@ describe("ProjectRepository.update — expected-status guard", () => {
   it("maps a project that changed state mid-save to 409, leaving it untouched", async () => {
     const { repo, prisma } = makeRepo();
     prisma.project.updateMany.mockResolvedValue({ count: 0 });
-    prisma.project.findFirst.mockResolvedValue({ id: "pr1", status: "CLOSED", roles: [] });
+    prisma.project.findFirst.mockResolvedValue({
+      id: "pr1",
+      status: "CLOSED",
+      roles: [],
+    });
 
     const err = await repo
-      .update("pr1", { status: "PENDING_REVIEW" }, { expectStatus: "PUBLISHED" })
+      .update(
+        "pr1",
+        { status: "PENDING_REVIEW" },
+        { expectStatus: "PUBLISHED" },
+      )
       .catch((e) => e);
     expect(err).toBeInstanceOf(ProjectNotEditableError);
     expect(err.status).toBe(409);

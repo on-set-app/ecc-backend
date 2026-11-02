@@ -1,10 +1,6 @@
 import { Injectable } from "@nestjs/common";
 
-import {
-  HUB_INVITATION_LIMIT,
-  shootEndCutoff,
-  type ShootMode,
-} from "@shared";
+import { HUB_INVITATION_LIMIT, shootEndCutoff, type ShootMode } from "@shared";
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
 

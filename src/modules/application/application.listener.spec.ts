@@ -77,9 +77,16 @@ describe("ApplicationListener.onRoleSkillsUpdated (Q2.8, QA P-26)", () => {
   });
 
   it("swallows a failure rather than failing the role edit", async () => {
-    const { listener } = makeListener(undefined, jest.fn().mockRejectedValue(new Error("db")));
+    const { listener } = makeListener(
+      undefined,
+      jest.fn().mockRejectedValue(new Error("db")),
+    );
     await expect(
-      listener.onRoleSkillsUpdated({ roleId: "r1", requiredSkills: [], preferredSkills: [] }),
+      listener.onRoleSkillsUpdated({
+        roleId: "r1",
+        requiredSkills: [],
+        preferredSkills: [],
+      }),
     ).resolves.toBeUndefined();
   });
 });

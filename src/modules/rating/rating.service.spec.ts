@@ -64,18 +64,16 @@ function makeService(booking: BookingForRating | null = makeBooking()) {
   const repo = {
     findBooking: jest.fn().mockResolvedValue(booking),
     findByBooking: jest.fn().mockResolvedValue([]),
-    createAndRecalcAggregates: jest
-      .fn()
-      .mockImplementation((data) =>
-        Promise.resolve(
-          makeRatingRow({
-            direction: data.direction,
-            score: data.score,
-            comment: data.comment,
-            flagged: data.flagged,
-          }),
-        ),
+    createAndRecalcAggregates: jest.fn().mockImplementation((data) =>
+      Promise.resolve(
+        makeRatingRow({
+          direction: data.direction,
+          score: data.score,
+          comment: data.comment,
+          flagged: data.flagged,
+        }),
       ),
+    ),
   };
   const events = { emit: jest.fn() };
   const service = new RatingService(

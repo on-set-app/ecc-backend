@@ -156,12 +156,17 @@ export class NotificationListener {
   // Decision G: a live project's shoot dates moved — every live applicant
   // gets one row linking to their application.
   @OnEvent(Events.ProjectDatesChanged)
-  async onProjectDatesChanged(payload: ProjectDatesChangedPayload): Promise<void> {
+  async onProjectDatesChanged(
+    payload: ProjectDatesChangedPayload,
+  ): Promise<void> {
     for (const recipient of payload.recipients) {
       await this.materialize({
         type: NotificationTypes.ProjectDatesChanged,
         recipientUserId: recipient.userId,
-        tokens: { project: payload.projectTitle, producer: payload.producerCompanyName },
+        tokens: {
+          project: payload.projectTitle,
+          producer: payload.producerCompanyName,
+        },
         subjectType: NotificationSubjectTypes.Application,
         subjectId: recipient.applicationId,
         actionRoute: `/applications/${recipient.applicationId}`,

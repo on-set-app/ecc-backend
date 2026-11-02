@@ -222,7 +222,11 @@ describe("HubService.load", () => {
       expect(next?.bookingId).toBe("bk-days");
       expect(next?.shootStart).toBe("2026-09-12T00:00:00.000Z");
       expect(next?.shootEnd).toBe("2026-09-25T00:00:00.000Z");
-      expect(next?.shootDays).toEqual(["2026-09-05", "2026-09-12", "2026-09-25"]);
+      expect(next?.shootDays).toEqual([
+        "2026-09-05",
+        "2026-09-12",
+        "2026-09-25",
+      ]);
     });
 
     it("RANGE mid-shoot still counts, and reports today", async () => {

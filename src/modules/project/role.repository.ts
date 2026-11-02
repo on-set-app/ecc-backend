@@ -78,7 +78,11 @@ export class RoleRepository {
     return this.prisma.$transaction(async (tx) => {
       await this.guardedWrite(tx, id, data);
       const flipped = await tx.project.updateMany({
-        where: { id: sendProjectToReview, status: "PUBLISHED", deletedAt: null },
+        where: {
+          id: sendProjectToReview,
+          status: "PUBLISHED",
+          deletedAt: null,
+        },
         data: {
           status: "PENDING_REVIEW",
           moderatedAt: null,

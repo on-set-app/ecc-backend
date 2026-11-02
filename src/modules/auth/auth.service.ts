@@ -216,7 +216,9 @@ export class AuthService {
     } catch (err) {
       // Two verifies raced on a brand-new phone: the loser reads the winner's row.
       if ((err as { code?: string }).code === "P2002") {
-        const user = await this.prisma.user.findUniqueOrThrow({ where: { phone } });
+        const user = await this.prisma.user.findUniqueOrThrow({
+          where: { phone },
+        });
         return { user, created: false };
       }
       throw err;

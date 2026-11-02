@@ -59,13 +59,11 @@ function makeR2() {
       headers: { "Content-Type": "image/jpeg" },
     }),
     deleteObject: jest.fn().mockResolvedValue(undefined),
-    headObject: jest
-      .fn()
-      .mockResolvedValue({
-        exists: true,
-        contentLength: 1234,
-        contentType: null,
-      }),
+    headObject: jest.fn().mockResolvedValue({
+      exists: true,
+      contentLength: 1234,
+      contentType: null,
+    }),
     publicUrlFor: jest.fn(
       (key: string) => `https://media.dev.example.com/${key}`,
     ),

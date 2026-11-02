@@ -962,7 +962,10 @@ describe("ApplicationService.rescoreForRole (Q2.8, QA P-26)", () => {
     const { svc, repo } = makeService();
     repo.recomputeSkillHitsForRole.mockResolvedValue(2);
     await expect(svc.rescoreForRole("r1")).resolves.toBe(2);
-    expect(repo.recomputeSkillHitsForRole).toHaveBeenCalledWith("r1", expect.any(Array));
+    expect(repo.recomputeSkillHitsForRole).toHaveBeenCalledWith(
+      "r1",
+      expect.any(Array),
+    );
   });
 });
 

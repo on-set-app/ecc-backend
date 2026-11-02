@@ -67,13 +67,19 @@ describe("AppConfigService", () => {
 
     it("refuses the stub SMS provider in production (nobody could sign in)", () => {
       expect(() =>
-        AppConfigService.fromProcessEnv({ ...validEnv(), NODE_ENV: "production" }),
+        AppConfigService.fromProcessEnv({
+          ...validEnv(),
+          NODE_ENV: "production",
+        }),
       ).toThrow(/SMS_PROVIDER/);
     });
 
     it("requires Twilio credentials and a sender when SMS_PROVIDER=twilio", () => {
       expect(() =>
-        AppConfigService.fromProcessEnv({ ...validEnv(), SMS_PROVIDER: "twilio" }),
+        AppConfigService.fromProcessEnv({
+          ...validEnv(),
+          SMS_PROVIDER: "twilio",
+        }),
       ).toThrow(/TWILIO_ACCOUNT_SID/);
       expect(() =>
         AppConfigService.fromProcessEnv({

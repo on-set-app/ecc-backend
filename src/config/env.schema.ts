@@ -90,14 +90,19 @@ export const EnvSchema = EnvObject.superRefine((env, ctx) => {
   if (env.SMS_PROVIDER === "twilio") {
     for (const key of ["TWILIO_ACCOUNT_SID", "TWILIO_AUTH_TOKEN"] as const) {
       if (!env[key]) {
-        ctx.addIssue({ code: z.ZodIssueCode.custom, path: [key], message: "required when SMS_PROVIDER=twilio" });
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [key],
+          message: "required when SMS_PROVIDER=twilio",
+        });
       }
     }
     if (!env.TWILIO_MESSAGING_SERVICE_SID && !env.SMS_FROM) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["SMS_FROM"],
-        message: "set SMS_FROM or TWILIO_MESSAGING_SERVICE_SID when SMS_PROVIDER=twilio",
+        message:
+          "set SMS_FROM or TWILIO_MESSAGING_SERVICE_SID when SMS_PROVIDER=twilio",
       });
     }
   }
@@ -105,7 +110,8 @@ export const EnvSchema = EnvObject.superRefine((env, ctx) => {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ["SMS_PROVIDER"],
-      message: "the stub SMS provider cannot run in production — nobody could sign in",
+      message:
+        "the stub SMS provider cannot run in production — nobody could sign in",
     });
   }
 });

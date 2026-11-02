@@ -393,9 +393,9 @@ describe("TalentService", () => {
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
     );
-    await expect(svc.getPublicView("t1", { userId: "otherUser", role: "TALENT" })).rejects.toBeInstanceOf(
-      NotFoundError,
-    );
+    await expect(
+      svc.getPublicView("t1", { userId: "otherUser", role: "TALENT" }),
+    ).rejects.toBeInstanceOf(NotFoundError);
   });
 
   it("hides the public view from non-owners for every non-PUBLIC state", async () => {
@@ -418,11 +418,14 @@ describe("TalentService", () => {
         makeProducerStub() as unknown as ProducerRepository,
         makeEventsStub(),
       );
-      await expect(svc.getPublicView("t1", { userId: "otherUser", role: "TALENT" })).rejects.toBeInstanceOf(
-        NotFoundError,
-      );
       await expect(
-        svc.getPublicViewBySlug("some-slug", { userId: "otherUser", role: "TALENT" }),
+        svc.getPublicView("t1", { userId: "otherUser", role: "TALENT" }),
+      ).rejects.toBeInstanceOf(NotFoundError);
+      await expect(
+        svc.getPublicViewBySlug("some-slug", {
+          userId: "otherUser",
+          role: "TALENT",
+        }),
       ).rejects.toBeInstanceOf(NotFoundError);
     }
   });
@@ -446,7 +449,10 @@ describe("TalentService", () => {
       makeEventsStub(),
     );
 
-    const stranger = await svc.getPublicView("t1", { userId: "otherUser", role: "TALENT" });
+    const stranger = await svc.getPublicView("t1", {
+      userId: "otherUser",
+      role: "TALENT",
+    });
     expect(stranger.bloodType).toBeNull();
     expect(stranger.allergies).toBeNull();
     expect(stranger.scars).toBeNull();
@@ -457,7 +463,10 @@ describe("TalentService", () => {
     // Casting-relevant attributes stay public.
     expect(stranger.hasTattoo).toBe(true);
 
-    const owner = await svc.getPublicView("t1", { userId: "u1", role: "TALENT" });
+    const owner = await svc.getPublicView("t1", {
+      userId: "u1",
+      role: "TALENT",
+    });
     expect(owner.bloodType).toBe("O_POS");
     expect(owner.allergies).toBe("peanuts");
     expect(owner.fears).toEqual(["مرتفعات"]);
@@ -472,7 +481,10 @@ describe("TalentService", () => {
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
     );
-    const view = await svc.getPublicView("t1", { userId: "u1", role: "TALENT" });
+    const view = await svc.getPublicView("t1", {
+      userId: "u1",
+      role: "TALENT",
+    });
     expect(view.id).toBe("t1");
   });
 
@@ -713,10 +725,16 @@ describe("TalentService — Phase 4 comp-card", () => {
     // 404, not 403: a distinguishable "hidden" status confirms the slug
     // belongs to a real account to anyone holding a stale share link.
     await expect(
-      svc.getPublicViewBySlug("layla-abc123", { userId: "otherUser", role: "TALENT" }),
+      svc.getPublicViewBySlug("layla-abc123", {
+        userId: "otherUser",
+        role: "TALENT",
+      }),
     ).rejects.toBeInstanceOf(NotFoundError);
 
-    const view = await svc.getPublicViewBySlug("layla-abc123", { userId: "u1", role: "TALENT" });
+    const view = await svc.getPublicViewBySlug("layla-abc123", {
+      userId: "u1",
+      role: "TALENT",
+    });
     expect(view.id).toBe("t1");
   });
 });

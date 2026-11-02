@@ -296,12 +296,18 @@ describe("AuthService refuses ADMIN accounts on the mobile doors", () => {
     const fresh = makeDeps();
     fresh.prisma.user.findUnique.mockResolvedValue(null);
     fresh.prisma.user.create.mockResolvedValue(makeUser({ id: "user-new" }));
-    const created = await fresh.service.verifyOtp({ phone: "+201000000002", code: "000000" });
+    const created = await fresh.service.verifyOtp({
+      phone: "+201000000002",
+      code: "000000",
+    });
     expect(created.isNewAccount).toBe(true);
     expect(fresh.prisma.user.create).toHaveBeenCalledTimes(1);
 
     const existing = makeDeps();
-    const back = await existing.service.verifyOtp({ phone: "+201000000001", code: "000000" });
+    const back = await existing.service.verifyOtp({
+      phone: "+201000000001",
+      code: "000000",
+    });
     expect(back.isNewAccount).toBe(false);
     expect(existing.prisma.user.create).not.toHaveBeenCalled();
   });

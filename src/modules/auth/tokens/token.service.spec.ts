@@ -118,7 +118,11 @@ function makeConfig(): AppConfigService {
     sms: {
       provider: "stub",
       from: undefined,
-      twilio: { accountSid: undefined, authToken: undefined, messagingServiceSid: undefined },
+      twilio: {
+        accountSid: undefined,
+        authToken: undefined,
+        messagingServiceSid: undefined,
+      },
     },
     media: {
       accountId: "a",

@@ -1,7 +1,11 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { Cron } from "@nestjs/schedule";
 
-import { CRON_LOCK_TTL, CronLockService, Locked } from "../../infra/redis/cron-lock.service";
+import {
+  CRON_LOCK_TTL,
+  CronLockService,
+  Locked,
+} from "../../infra/redis/cron-lock.service";
 
 import {
   BOOKING_AUTO_COMPLETE_CRON,

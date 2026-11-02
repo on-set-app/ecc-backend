@@ -400,7 +400,10 @@ export class ApplicationService {
    * rescoreForTalent, driven by the RoleSkillsUpdated event.
    */
   async rescoreForRole(roleId: string): Promise<number> {
-    return this.repo.recomputeSkillHitsForRole(roleId, LIVE_APPLICATION_STATUSES);
+    return this.repo.recomputeSkillHitsForRole(
+      roleId,
+      LIVE_APPLICATION_STATUSES,
+    );
   }
 
   // ===========================================================================

@@ -10,7 +10,10 @@ function makeRedis(setResult: "OK" | null | Error = "OK") {
     }),
     eval: jest.fn().mockResolvedValue(1),
   };
-  return { client, redis: { getClient: () => client } as unknown as RedisService };
+  return {
+    client,
+    redis: { getClient: () => client } as unknown as RedisService,
+  };
 }
 
 describe("CronLockService.runExclusive", () => {
@@ -21,13 +24,20 @@ describe("CronLockService.runExclusive", () => {
     expect(result).toEqual({ ran: true, value: 42 });
     const [key, token, px, ttl, nx] = client.set.mock.calls[0] as unknown[];
     expect([key, px, ttl, nx]).toEqual(["cron:lock:sweep", "PX", 1000, "NX"]);
-    expect(client.eval).toHaveBeenCalledWith(expect.any(String), 1, "cron:lock:sweep", token);
+    expect(client.eval).toHaveBeenCalledWith(
+      expect.any(String),
+      1,
+      "cron:lock:sweep",
+      token,
+    );
   });
 
   it("skips the job when another instance holds the lock", async () => {
     const { client, redis } = makeRedis(null);
     const fn = jest.fn();
-    await expect(new CronLockService(redis).runExclusive("sweep", 1000, fn)).resolves.toEqual({
+    await expect(
+      new CronLockService(redis).runExclusive("sweep", 1000, fn),
+    ).resolves.toEqual({
       ran: false,
     });
     expect(fn).not.toHaveBeenCalled();
@@ -37,7 +47,9 @@ describe("CronLockService.runExclusive", () => {
   it("skips (fail-closed) when Redis cannot answer", async () => {
     const { redis } = makeRedis(new Error("ECONNREFUSED"));
     const fn = jest.fn();
-    await expect(new CronLockService(redis).runExclusive("sweep", 1000, fn)).resolves.toEqual({
+    await expect(
+      new CronLockService(redis).runExclusive("sweep", 1000, fn),
+    ).resolves.toEqual({
       ran: false,
     });
     expect(fn).not.toHaveBeenCalled();
@@ -79,7 +91,9 @@ describe("@Locked", () => {
   });
 
   it("fails loudly when the class forgot to inject the lock service", async () => {
-    const job = Object.assign(Object.create(Job.prototype), { calls: 0 }) as Job;
+    const job = Object.assign(Object.create(Job.prototype), {
+      calls: 0,
+    }) as Job;
     await expect(job.run()).rejects.toThrow("needs a CronLockService");
   });
 });

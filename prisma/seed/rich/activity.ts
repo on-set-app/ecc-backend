@@ -739,12 +739,10 @@ export async function seedReports(
   const reporters = talents.filter((t) => !t.isDeleted);
 
   const subjectPool: { subjectType: string; subjectId: string }[] = [
-    ...talents
-      .slice(0, 12)
-      .map((t) => ({
-        subjectType: "TALENT_PROFILE",
-        subjectId: t.talentProfileId,
-      })),
+    ...talents.slice(0, 12).map((t) => ({
+      subjectType: "TALENT_PROFILE",
+      subjectId: t.talentProfileId,
+    })),
     ...producers.map((p) => ({
       subjectType: "PRODUCER_PROFILE",
       subjectId: p.producerProfileId,
@@ -863,7 +861,10 @@ export async function reconcileSearchApproval(
   });
   if (approved.length === 0) return 0;
   const { count } = await prisma.producerProfile.updateMany({
-    where: { id: { in: approved.map((p) => p.producerId) }, canSearchTalent: false },
+    where: {
+      id: { in: approved.map((p) => p.producerId) },
+      canSearchTalent: false,
+    },
     data: { canSearchTalent: true, firstProjectApprovedAt: now },
   });
   return count;

@@ -162,7 +162,10 @@ export class ProjectRepository {
     projectId: string,
   ): Promise<Array<{ userId: string; applicationId: string }>> {
     const rows = await this.prisma.application.findMany({
-      where: { role: { projectId }, status: { in: [...LIVE_APPLICATION_STATUSES] } },
+      where: {
+        role: { projectId },
+        status: { in: [...LIVE_APPLICATION_STATUSES] },
+      },
       select: { id: true, talent: { select: { userId: true } } },
     });
     return rows.map((r) => ({ userId: r.talent.userId, applicationId: r.id }));

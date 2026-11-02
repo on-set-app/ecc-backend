@@ -296,13 +296,17 @@ export class ProjectService {
     input: { title?: string; description?: string },
   ): boolean {
     return (
-      (input.title !== undefined && redactContactDetails(input.title) !== current.title) ||
+      (input.title !== undefined &&
+        redactContactDetails(input.title) !== current.title) ||
       (input.description !== undefined &&
         redactContactDetails(input.description) !== current.description)
     );
   }
 
-  private shootDatesMoved(project: ProjectWithRoles, input: UpdateProjectInput): boolean {
+  private shootDatesMoved(
+    project: ProjectWithRoles,
+    input: UpdateProjectInput,
+  ): boolean {
     const moved = (field: "shootStart" | "shootEnd"): boolean => {
       const value = input[field];
       if (value === undefined) return false;
@@ -314,7 +318,8 @@ export class ProjectService {
     // the applicant's plans changed all the same.
     const daysMoved =
       input.shootDays !== undefined &&
-      normalizeShootDays(input.shootDays).join(",") !== project.shootDays.join(",");
+      normalizeShootDays(input.shootDays).join(",") !==
+        project.shootDays.join(",");
     return moved("shootStart") || moved("shootEnd") || daysMoved;
   }
 
@@ -1052,7 +1057,10 @@ export class ProjectService {
     // Decision G: live roles are editable; a text change sends the project
     // back through moderation like a project text change does.
     const isLive = role.project.status === "PUBLISHED";
-    if (!isLive && (role.project.status !== "DRAFT" || role.project.rolesFrozen)) {
+    if (
+      !isLive &&
+      (role.project.status !== "DRAFT" || role.project.rolesFrozen)
+    ) {
       throw new RoleNotEditableError(
         `Role not editable while project is ${role.project.status.toLowerCase()}`,
       );
@@ -1065,7 +1073,10 @@ export class ProjectService {
             sendProjectToReview: role.project.id,
           })
         : await this.roles.update(role.id, patch);
-    if (input.requiredSkills !== undefined || input.preferredSkills !== undefined) {
+    if (
+      input.requiredSkills !== undefined ||
+      input.preferredSkills !== undefined
+    ) {
       // Q2.8 (QA P-26): stored hit counts are sort keys; re-score them
       // against the new lists so no row reads "3/1 must-have".
       const payload: RoleSkillsUpdatedPayload = {

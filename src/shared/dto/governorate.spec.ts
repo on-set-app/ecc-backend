@@ -40,8 +40,14 @@ describe("governorate as a taxonomy key", () => {
   });
 
   it("filters take keys too", () => {
-    expect(TalentSearchQuery.safeParse({ governorate: "South Sinai" }).success).toBe(true);
-    expect(TalentSearchQuery.safeParse({ governorate: "جنوب سيناء" }).success).toBe(false);
-    expect(DiscoverRolesQuery.safeParse({ governorate: "Red Sea" }).success).toBe(true);
+    expect(
+      TalentSearchQuery.safeParse({ governorate: "South Sinai" }).success,
+    ).toBe(true);
+    expect(
+      TalentSearchQuery.safeParse({ governorate: "جنوب سيناء" }).success,
+    ).toBe(false);
+    expect(
+      DiscoverRolesQuery.safeParse({ governorate: "Red Sea" }).success,
+    ).toBe(true);
   });
 });

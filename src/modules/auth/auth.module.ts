@@ -35,8 +35,11 @@ import { TokenService } from "./tokens/token.service";
       // Decision C: Twilio in staging/production, the logging stub in dev.
       // env.schema refuses the stub when NODE_ENV=production.
       inject: [AppConfigService, StubSmsService, TwilioSmsService],
-      useFactory: (config: AppConfigService, stub: StubSmsService, twilio: TwilioSmsService) =>
-        config.sms.provider === "twilio" ? twilio : stub,
+      useFactory: (
+        config: AppConfigService,
+        stub: StubSmsService,
+        twilio: TwilioSmsService,
+      ) => (config.sms.provider === "twilio" ? twilio : stub),
     },
   ],
   exports: [AuthService, TokenService],
