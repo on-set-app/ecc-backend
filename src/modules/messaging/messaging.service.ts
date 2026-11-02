@@ -19,7 +19,10 @@ import {
 } from "@shared";
 
 import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
-import { ThreadClosedError } from "../../common/errors/domain-errors";
+import {
+  MessageOnlyContactError,
+  ThreadClosedError,
+} from "../../common/errors/domain-errors";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import {
   cacheKeys,
@@ -195,7 +198,7 @@ export class MessagingService {
       // already passed the schema's non-empty check.)
       const residual = sanitization.body.replace(/\[hidden\]/g, "").trim();
       if (residual.length === 0) {
-        throw new ThreadClosedError(
+        throw new MessageOnlyContactError(
           "Message has no content after removing contact details.",
         );
       }

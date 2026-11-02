@@ -42,6 +42,10 @@ export const ErrorCodes = {
   THREAD_MUST_BE_PRODUCER_INITIATED: "THREAD_MUST_BE_PRODUCER_INITIATED",
   THREAD_CLOSED: "THREAD_CLOSED",
   MESSAGE_BLOCKED: "MESSAGE_BLOCKED",
+  // QA 2026-11-02: the body was nothing but contact details (422, the body
+  // is the problem), and a block between the two parties (403).
+  MESSAGE_ONLY_CONTACT: "MESSAGE_ONLY_CONTACT",
+  THREAD_BLOCKED: "THREAD_BLOCKED",
 
   // Reviews (Sprint 8)
   REVIEW_NOT_ELIGIBLE: "REVIEW_NOT_ELIGIBLE",

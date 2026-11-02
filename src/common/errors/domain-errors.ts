@@ -441,6 +441,25 @@ export class MessageBlockedError extends AppError {
   readonly status = 422;
 }
 
+/**
+ * The message was nothing but contact details: after redaction no content
+ * is left. 422 because the body is the problem, not the thread's state —
+ * the old 409 THREAD_CLOSED told the client the thread had closed.
+ */
+export class MessageOnlyContactError extends AppError {
+  readonly code = ErrorCodes.MESSAGE_ONLY_CONTACT;
+  readonly status = 422;
+}
+
+/**
+ * One party has blocked the other. Neither side can message, and no new
+ * thread is opened between them.
+ */
+export class ThreadBlockedError extends AppError {
+  readonly code = ErrorCodes.THREAD_BLOCKED;
+  readonly status = 403;
+}
+
 // =============================================================================
 // Review errors (Sprint 8)
 // =============================================================================

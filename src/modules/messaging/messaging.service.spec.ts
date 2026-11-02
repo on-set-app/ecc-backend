@@ -9,7 +9,10 @@ import type {
 } from "@prisma/client";
 
 import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
-import { ThreadClosedError } from "../../common/errors/domain-errors";
+import {
+  MessageOnlyContactError,
+  ThreadClosedError,
+} from "../../common/errors/domain-errors";
 import type { CacheService } from "../../infra/redis/cache.service";
 import type { BookingService } from "../booking/booking.service";
 import type { ProducerRepository } from "../producer/producer.repository";
@@ -475,7 +478,7 @@ describe("MessagingService.sendMessage", () => {
     const { service } = makeService({ repo });
     await expect(
       service.sendMessage("u-talent", "th1", { body: "+201012345678" }),
-    ).rejects.toThrow(ThreadClosedError);
+    ).rejects.toThrow(MessageOnlyContactError);
     expect(repo.appendUserMessageInTransaction).not.toHaveBeenCalled();
   });
 
