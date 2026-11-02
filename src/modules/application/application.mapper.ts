@@ -14,6 +14,8 @@ import type {
   ApplicationView,
 } from "@shared";
 
+import { toMediaAssetView } from "../media/media.mapper";
+
 // =============================================================================
 // Application read-model assembly.
 // -----------------------------------------------------------------------------
@@ -121,6 +123,7 @@ function toSkillMatch(app: Application, role: Role): ApplicationSkillMatch {
 export function toApplicationView(
   app: ApplicationWithEmbeds,
   embed: "none" | "talent" | "producer" = "none",
+  extras: { readonly selectedMedia?: readonly MediaAsset[] } = {},
 ): ApplicationView {
   return {
     id: app.id,
@@ -137,5 +140,22 @@ export function toApplicationView(
       app.bookings && app.bookings.length > 0 ? app.bookings[0].id : null,
     hasTape: app.hasTape,
     skillMatch: embed === "producer" ? toSkillMatch(app, app.role) : null,
+    selectedMedia: extras.selectedMedia
+      ? orderBySelection(app.selectedMediaIds, extras.selectedMedia).map(
+          toMediaAssetView,
+        )
+      : null,
   };
+}
+
+/** The talent chose an order when attaching; keep it. */
+function orderBySelection(
+  ids: readonly string[],
+  media: readonly MediaAsset[],
+): MediaAsset[] {
+  const byId = new Map(media.map((m) => [m.id, m]));
+  return ids.flatMap((id) => {
+    const asset = byId.get(id);
+    return asset ? [asset] : [];
+  });
 }

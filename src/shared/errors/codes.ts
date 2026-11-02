@@ -32,11 +32,21 @@ export const ErrorCodes = {
   // Application
   APPLICATION_EXISTS: "APPLICATION_EXISTS",
   APPLICATION_NOT_ALLOWED: "APPLICATION_NOT_ALLOWED",
+  // QA 2026-11-02: state conflicts are 409s with a code that says which
+  // state, not a 403 that reads as "you may not".
+  APPLICATION_INVALID_TRANSITION: "APPLICATION_INVALID_TRANSITION",
+  // The role stopped taking work: project not PUBLISHED, role closed, apply
+  // deadline or shoot passed, or the producer's account is gone/suspended.
+  ROLE_NOT_OPEN: "ROLE_NOT_OPEN",
 
   // Booking (Sprint 5)
   BOOKING_NOT_ALLOWED: "BOOKING_NOT_ALLOWED",
   BOOKING_INVALID_TRANSITION: "BOOKING_INVALID_TRANSITION",
   BOOKING_ACTIVE_CONFLICT: "BOOKING_ACTIVE_CONFLICT",
+  // The application is no longer SHORTLISTED (withdrawn, rejected, passed).
+  BOOKING_APPLICATION_NOT_BOOKABLE: "BOOKING_APPLICATION_NOT_BOOKABLE",
+  // Accepting would put more talent on the role than its headcount.
+  BOOKING_ROLE_FULL: "BOOKING_ROLE_FULL",
 
   // Messaging (Sprint 6)
   THREAD_MUST_BE_PRODUCER_INITIATED: "THREAD_MUST_BE_PRODUCER_INITIATED",

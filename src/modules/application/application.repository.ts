@@ -1,11 +1,35 @@
 import { Injectable } from "@nestjs/common";
-import type { Application, ApplicationStatus, Prisma } from "@prisma/client";
+import type {
+  Application,
+  ApplicationStatus,
+  MediaAsset,
+  Prisma,
+} from "@prisma/client";
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
 import type { ApplicationWithEmbeds } from "./application.mapper";
 
 import { countSkillHits, type ApplicantSort } from "@shared";
+
+export interface RoleForApply {
+  readonly id: string;
+  readonly closedAt: Date | null;
+  readonly ageGroup: string | null;
+  readonly project: {
+    readonly status: string;
+    readonly shootEnd: Date | null;
+    readonly applyDeadline: Date | null;
+    readonly deletedAt: Date | null;
+    readonly producer: {
+      readonly deletedAt: Date | null;
+      readonly user: {
+        readonly deletedAt: Date | null;
+        readonly suspendedAt: Date | null;
+      };
+    };
+  };
+}
 
 export interface ListForProducerFilter {
   readonly projectId: string;
@@ -36,8 +60,16 @@ export interface ListForProducerFilter {
 // Oldest-first is the deliberate part: it rewards the applicant who has been
 // waiting rather than burying them under whoever applied this morning.
 // =============================================================================
-const TRUST_ORDER: Prisma.ApplicationOrderByWithRelationInput[] = [
-  { talent: { idVerifiedAt: { sort: "desc", nulls: "last" } } },
+//
+// Key 1 is a yes/no, and is applied by querying the verified group before the
+// unverified one (see listForProducer). It used to be an ORDER BY on the
+// verification TIMESTAMP, which is unique per person, so among verified
+// applicants keys 2-5 never broke a tie: whoever verified most recently came
+// first, tape or not (QA 2026-11-02). Prisma cannot order by an IS NOT NULL
+// expression, hence the two queries.
+//
+// TRUST_TIEBREAK is keys 2-5, applied within each group.
+const TRUST_TIEBREAK: Prisma.ApplicationOrderByWithRelationInput[] = [
   { hasTape: "desc" },
   // ON-SET Phase 9: skill overlap, BELOW verification and tape and above
   // nothing but recency. It is a tiebreak — how well someone matches the
@@ -215,19 +247,27 @@ export class ApplicationRepository {
    * pull in RoleRepository's race-resistant updateMany guards we don't
    * need here.
    */
-  findRoleForApply(roleId: string): Promise<{
-    id: string;
-    closedAt: Date | null;
-    ageGroup: string | null;
-    project: { status: string; shootEnd: Date | null };
-  } | null> {
+  findRoleForApply(roleId: string): Promise<RoleForApply | null> {
     return this.prisma.role.findUnique({
       where: { id: roleId },
       select: {
         id: true,
         closedAt: true,
         ageGroup: true,
-        project: { select: { status: true, shootEnd: true } },
+        project: {
+          select: {
+            status: true,
+            shootEnd: true,
+            applyDeadline: true,
+            deletedAt: true,
+            producer: {
+              select: {
+                deletedAt: true,
+                user: { select: { deletedAt: true, suspendedAt: true } },
+              },
+            },
+          },
+        },
       },
     });
   }
@@ -239,14 +279,58 @@ export class ApplicationRepository {
     });
   }
 
-  update(
+  /**
+   * Status-guarded transition: moves the application only if it is still in
+   * one of `from`. Returns null when it was not, so N parallel requests have
+   * exactly one winner (QA 2026-11-02).
+   *
+   * With `cancelIssuedOffers`, any ISSUED offer on the application is
+   * cancelled in the same transaction. An offer must not outlive the
+   * shortlist it was made from: a withdrawn, rejected or un-shortlisted
+   * application used to keep a live offer that the talent could still
+   * accept, which flipped it straight to BOOKED.
+   *
+   * Lock order matches BookingRepository (Application → Booking), so this
+   * queues behind a concurrent accept rather than deadlocking with it.
+   */
+  async transition(
     id: string,
-    data: Prisma.ApplicationUpdateInput,
-  ): Promise<ApplicationWithEmbeds> {
-    return this.prisma.application.update({
-      where: { id },
-      data,
-      include: APPLICATION_EMBEDS,
+    from: readonly ApplicationStatus[],
+    to: ApplicationStatus,
+    opts: { readonly cancelIssuedOffers: boolean },
+  ): Promise<ApplicationWithEmbeds | null> {
+    return this.prisma.$transaction(async (tx) => {
+      const moved = await tx.application.updateMany({
+        where: { id, status: { in: [...from] } },
+        data: { status: to },
+      });
+      if (moved.count === 0) return null;
+      if (opts.cancelIssuedOffers) {
+        await tx.booking.updateMany({
+          where: { applicationId: id, status: "ISSUED" },
+          data: { status: "CANCELLED", cancelledAt: new Date() },
+        });
+      }
+      return tx.application.findUniqueOrThrow({
+        where: { id },
+        include: APPLICATION_EMBEDS,
+      });
+    });
+  }
+
+  /**
+   * The talent's media rows behind an application's selectedMediaIds, for
+   * the owning producer's detail read. Scoped to the applicant's own,
+   * non-deleted assets: an id the talent later deleted drops out rather than
+   * resolving to a dead link.
+   */
+  findSelectedMedia(
+    talentId: string,
+    mediaIds: readonly string[],
+  ): Promise<MediaAsset[]> {
+    if (mediaIds.length === 0) return Promise.resolve([]);
+    return this.prisma.mediaAsset.findMany({
+      where: { id: { in: [...mediaIds] }, talentId, deletedAt: null },
     });
   }
 
@@ -292,27 +376,71 @@ export class ApplicationRepository {
    * filtered by status (folder). The status filter is `in` so one folder can
    * map to several statuses ("No" = REJECTED + WITHDRAWN).
    */
-  listForProducer(
+  async listForProducer(
     filter: ListForProducerFilter,
   ): Promise<ApplicationWithEmbeds[]> {
-    return this.prisma.application.findMany({
-      where: {
-        // projectId stays in the predicate even when roleId narrows it — a
-        // roleId from another project must match nothing, not silently
-        // widen the query to someone else's applicants.
-        role: { projectId: filter.projectId },
-        ...(filter.roleId ? { roleId: filter.roleId } : {}),
-        ...(filter.statuses.length > 0
-          ? { status: { in: [...filter.statuses] } }
-          : {}),
-      },
-      take: filter.limit + 1,
-      ...(filter.cursorId ? { cursor: { id: filter.cursorId }, skip: 1 } : {}),
-      // Both orders end in a unique tiebreak on id, which is what makes
-      // cursor pagination stable — without it, ties would let a row appear
-      // on two consecutive pages or on neither.
-      orderBy: filter.sort === "NEWEST" ? NEWEST_ORDER : TRUST_ORDER,
-      include: APPLICATION_EMBEDS,
+    const where: Prisma.ApplicationWhereInput = {
+      // projectId stays in the predicate even when roleId narrows it — a
+      // roleId from another project must match nothing, not silently
+      // widen the query to someone else's applicants.
+      role: { projectId: filter.projectId },
+      ...(filter.roleId ? { roleId: filter.roleId } : {}),
+      ...(filter.statuses.length > 0
+        ? { status: { in: [...filter.statuses] } }
+        : {}),
+    };
+    const take = filter.limit + 1;
+    // Both orders end in a unique tiebreak on id, which is what makes
+    // cursor pagination stable — without it, ties would let a row appear
+    // on two consecutive pages or on neither.
+    const page = (
+      groupWhere: Prisma.ApplicationWhereInput,
+      orderBy: Prisma.ApplicationOrderByWithRelationInput[],
+      count: number,
+      cursorId: string | undefined,
+    ): Promise<ApplicationWithEmbeds[]> =>
+      this.prisma.application.findMany({
+        where: { ...where, ...groupWhere },
+        take: count,
+        ...(cursorId ? { cursor: { id: cursorId }, skip: 1 } : {}),
+        orderBy,
+        include: APPLICATION_EMBEDS,
+      });
+
+    if (filter.sort === "NEWEST") {
+      return page({}, NEWEST_ORDER, take, filter.cursorId);
+    }
+
+    // TRUST: the verified group, then the unverified one. A cursor sits in
+    // exactly one group; a page that starts in the verified group spills
+    // into the unverified group from its first row.
+    const cursorInVerified =
+      filter.cursorId === undefined ||
+      (await this.isVerifiedApplicant(filter.cursorId));
+    const verified = cursorInVerified
+      ? await page(
+          { talent: { idVerifiedAt: { not: null } } },
+          TRUST_TIEBREAK,
+          take,
+          filter.cursorId,
+        )
+      : [];
+    if (verified.length >= take) return verified;
+    const unverified = await page(
+      { talent: { idVerifiedAt: null } },
+      TRUST_TIEBREAK,
+      take - verified.length,
+      cursorInVerified ? undefined : filter.cursorId,
+    );
+    return [...verified, ...unverified];
+  }
+
+  /** Which TRUST group a cursor row belongs to (a vanished row: verified). */
+  private async isVerifiedApplicant(applicationId: string): Promise<boolean> {
+    const row = await this.prisma.application.findUnique({
+      where: { id: applicationId },
+      select: { talent: { select: { idVerifiedAt: true } } },
     });
+    return row === null || row.talent.idVerifiedAt !== null;
   }
 }

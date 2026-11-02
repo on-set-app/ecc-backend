@@ -384,6 +384,39 @@ export class ApplicationNotAllowedError extends AppError {
 // =============================================================================
 
 /**
+ * QA 2026-11-02 (P3): the application is in the wrong state for this verb
+ * (already shortlisted, already withdrawn, ...). 409 so a client can tell
+ * "someone got there first" from "you may not".
+ */
+export class ApplicationInvalidTransitionError extends AppError {
+  readonly code = ErrorCodes.APPLICATION_INVALID_TRANSITION;
+  readonly status = 409;
+}
+
+/**
+ * The role is not taking work: project not PUBLISHED, role closed, apply
+ * deadline or shoot over, or the producer's account is deleted/suspended.
+ * One code for all of them on purpose — the talent's next step is the same
+ * and the producer's account state is not theirs to learn.
+ */
+export class RoleNotOpenError extends AppError {
+  readonly code = ErrorCodes.ROLE_NOT_OPEN;
+  readonly status = 409;
+}
+
+/** The offer's application left the shortlist; it can no longer be booked. */
+export class BookingApplicationNotBookableError extends AppError {
+  readonly code = ErrorCodes.BOOKING_APPLICATION_NOT_BOOKABLE;
+  readonly status = 409;
+}
+
+/** Accepting would exceed the role's headcount. */
+export class BookingRoleFullError extends AppError {
+  readonly code = ErrorCodes.BOOKING_ROLE_FULL;
+  readonly status = 409;
+}
+
+/**
  * Generic "you can't book this right now" — surface for prerequisites that
  * the actor can resolve: source application not SHORTLISTED, role closed,
  * project not PUBLISHED, etc. 403 keeps it recoverable.

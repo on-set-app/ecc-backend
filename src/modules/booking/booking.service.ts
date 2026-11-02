@@ -22,11 +22,14 @@ import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
 import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
 import {
   BookingActiveConflictError,
+  BookingApplicationNotBookableError,
   BookingAttestationExistsError,
   BookingAttestationNotAllowedError,
   BookingInvalidTransitionError,
-  BookingNotAllowedError,
+  BookingRoleFullError,
+  RoleNotOpenError,
 } from "../../common/errors/domain-errors";
+import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import { ConflictService } from "../availability/conflict.service";
 import { ProducerRepository } from "../producer/producer.repository";
@@ -127,21 +130,21 @@ export class BookingService {
 
     // Source application must be SHORTLISTED. SUBMITTED → must shortlist
     // first (forces deliberate review). REJECTED/WITHDRAWN/BOOKED are
-    // terminal/active and don't make sense as booking sources.
+    // terminal/active and don't make sense as booking sources. A state
+    // conflict, so 409 (QA 2026-11-02 P3); re-checked under a row lock in
+    // the transaction below.
     if (app.status !== "SHORTLISTED") {
-      throw new BookingNotAllowedError(
-        `Can only book from SHORTLISTED applications (current: ${app.status.toLowerCase()})`,
-      );
+      throw this.notBookable(app.status);
     }
 
     // Role must still be open. Editing the role itself doesn't void
     // existing bookings (pay snapshot freezes terms), but offering a new
     // booking on a closed role is wrong.
     if (app.role.closedAt !== null) {
-      throw new BookingNotAllowedError("This role is closed");
+      throw new RoleNotOpenError("This role is closed");
     }
     if (app.role.project.status !== "PUBLISHED") {
-      throw new BookingNotAllowedError("This role is not currently published");
+      throw new RoleNotOpenError("This role is not currently published");
     }
 
     // Active-booking dedup: producer must cancel the existing offer first.
@@ -155,17 +158,33 @@ export class BookingService {
       );
     }
 
-    // Create. Pay snapshot frozen on the booking row.
-    const created = await this.repo.issueInTransaction(applicationId, {
-      role: { connect: { id: app.roleId } },
-      talent: { connect: { id: app.talentId } },
-      producer: { connect: { id: producer.id } },
-      status: "ISSUED",
-      agreedPayStatus: app.role.payStatus,
-      agreedPayAmountEgp: app.role.payAmountEgp,
-      // Q1.3: one contact-leak policy — offer notes are redacted like chat.
-      note: redactContactDetails(input.note) ?? null,
-    });
+    // Create. Pay snapshot frozen on the booking row. The check above is
+    // the friendly path; under a race the partial unique index on
+    // (applicationId) WHERE ISSUED/ACCEPTED decides, and the loser lands
+    // here as P2002.
+    let created: BookingWithEmbeds | null;
+    try {
+      created = await this.repo.issueInTransaction(applicationId, {
+        role: { connect: { id: app.roleId } },
+        talent: { connect: { id: app.talentId } },
+        producer: { connect: { id: producer.id } },
+        status: "ISSUED",
+        agreedPayStatus: app.role.payStatus,
+        agreedPayAmountEgp: app.role.payAmountEgp,
+        // Q1.3: one contact-leak policy — offer notes are redacted like chat.
+        note: redactContactDetails(input.note) ?? null,
+      });
+    } catch (err) {
+      if (isUniqueViolation(err)) {
+        throw new BookingActiveConflictError(
+          "A booking is already in flight for this application",
+        );
+      }
+      throw err;
+    }
+    if (!created) {
+      throw this.notBookable();
+    }
 
     await this.emitBookingEvent(Events.BookingIssued, created, {
       // Notify talent — they need to accept or decline
@@ -191,15 +210,17 @@ export class BookingService {
         `Cannot cancel booking in ${booking.status.toLowerCase()} state`,
       );
     }
-    const wasAccepted = booking.status === "ACCEPTED";
+    // Guarded on the status read above: a cancel that raced an accept (or
+    // a second cancel) fails here rather than overwriting what it never saw.
     const updated = await this.repo.cancelInTransaction(
       booking.id,
       booking.applicationId,
-      // Only revert application status if it was BOOKED (i.e. talent had
-      // accepted). If still ISSUED, application is already SHORTLISTED.
-      wasAccepted,
+      booking.status,
       input.reason ?? null,
     );
+    if (!updated) {
+      throw this.staleTransition("cancel");
+    }
 
     await this.emitBookingEvent(Events.BookingCancelled, updated, {
       recipientUserId: await this.lookupTalentUserId(updated.talentId),
@@ -239,6 +260,9 @@ export class BookingService {
       );
     }
     const updated = await this.repo.completeInTransaction(booking.id);
+    if (!updated) {
+      throw this.staleTransition("complete");
+    }
 
     await this.emitBookingEvent(Events.BookingCompleted, updated, {
       recipientUserId: await this.lookupTalentUserId(updated.talentId),
@@ -268,6 +292,8 @@ export class BookingService {
     for (const booking of eligible) {
       try {
         const updated = await this.repo.completeInTransaction(booking.id);
+        // Completed by hand (or cancelled) since the sweep read it.
+        if (!updated) continue;
         await this.emitBookingEvent(Events.BookingCompleted, updated, {
           recipientUserId: await this.lookupTalentUserId(updated.talentId),
         });
@@ -323,10 +349,28 @@ export class BookingService {
         `Can only accept ISSUED bookings (current: ${booking.status.toLowerCase()})`,
       );
     }
-    const updated = await this.repo.acceptInTransaction(
+    // QA 2026-11-02: accept used to write the booking by id alone, so a
+    // withdrawn or rejected application could still flip to BOOKED and N
+    // offers on one role could all be accepted past its headcount. The
+    // transaction now re-checks all three under row locks.
+    const outcome = await this.repo.acceptInTransaction(
       booking.id,
       booking.applicationId,
+      booking.roleId,
     );
+    switch (outcome.kind) {
+      case "ROLE_FULL":
+        throw new BookingRoleFullError(
+          "This role is already fully cast",
+          "Every seat on this role has been filled.",
+          { headcount: booking.role.headcount },
+        );
+      case "APPLICATION_NOT_BOOKABLE":
+        throw this.notBookable();
+      case "STALE":
+        throw this.staleTransition("accept");
+    }
+    const updated = outcome.booking;
 
     await this.emitBookingEvent(Events.BookingAccepted, updated, {
       recipientUserId: await this.lookupProducerUserId(updated.producerId),
@@ -352,6 +396,9 @@ export class BookingService {
       booking.applicationId,
       input.reason ?? null,
     );
+    if (!updated) {
+      throw this.staleTransition("decline");
+    }
 
     await this.emitBookingEvent(Events.BookingDeclined, updated, {
       recipientUserId: await this.lookupProducerUserId(updated.producerId),
@@ -472,6 +519,23 @@ export class BookingService {
   // ===========================================================================
   // Helpers
   // ===========================================================================
+
+  /** The booking moved between the read and the guarded write. */
+  private staleTransition(verb: string): BookingInvalidTransitionError {
+    return new BookingInvalidTransitionError(
+      `Cannot ${verb} this booking`,
+      "The booking changed while this request was in flight.",
+    );
+  }
+
+  /** `status` is omitted when the change was only seen under the lock. */
+  private notBookable(status?: string): BookingApplicationNotBookableError {
+    return new BookingApplicationNotBookableError(
+      "This application can no longer be booked",
+      "Only shortlisted applications can be booked.",
+      status ? { applicationStatus: status } : {},
+    );
+  }
 
   private paginate(
     rows: BookingWithEmbeds[],

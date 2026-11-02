@@ -8,7 +8,7 @@ import {
   MediaUploadMismatchError,
   TapeRequestExistsError,
   TapeRequestInvalidTransitionError,
-  TapeRequestNotAllowedError,
+  RoleNotOpenError,
 } from "../../common/errors/domain-errors";
 import type { R2Service } from "../../infra/media/r2.service";
 import type { ProducerRepository } from "../producer/producer.repository";
@@ -52,7 +52,12 @@ const APPLICATION = {
   role: {
     id: "r1",
     title: "Lead",
-    project: { title: "Cairo Nights", producerId: "p1" },
+    project: {
+      title: "Cairo Nights",
+      producerId: "p1",
+      status: "PUBLISHED",
+      deletedAt: null,
+    },
   },
   talent: { userId: "u-talent", displayName: "Sara Test" },
 };
@@ -111,6 +116,22 @@ function makeTapeRow(
   } as TapeRequestWithEmbeds;
 }
 
+const foldWrite = (_id: string, data: object) => {
+  // Strip nested relation-write fragments before folding the payload into
+  // the fixture. Prisma returns the HYDRATED relation on a nested write,
+  // not the `{ update: {...} }` instruction — letting the instruction
+  // through would replace the row's embeds with a write payload and make
+  // the fixture lie about what the service sees back.
+  const { application: _nestedWrite, ...scalars } = data as Record<
+    string,
+    unknown
+  >;
+  void _nestedWrite;
+  return Promise.resolve(
+    makeTapeRow(scalars as Partial<TapeRequestWithEmbeds>),
+  );
+};
+
 function makeService(
   overrides: {
     application?: typeof APPLICATION | null;
@@ -133,21 +154,8 @@ function makeService(
         overrides.request === undefined ? makeTapeRow() : overrides.request,
       ),
     create: jest.fn().mockResolvedValue(makeTapeRow()),
-    update: jest.fn().mockImplementation((_id: string, data: object) => {
-      // Strip nested relation-write fragments before folding the payload into
-      // the fixture. Prisma returns the HYDRATED relation on a nested write,
-      // not the `{ update: {...} }` instruction — letting the instruction
-      // through would replace the row's embeds with a write payload and make
-      // the fixture lie about what the service sees back.
-      const { application: _nestedWrite, ...scalars } = data as Record<
-        string,
-        unknown
-      >;
-      void _nestedWrite;
-      return Promise.resolve(
-        makeTapeRow(scalars as Partial<TapeRequestWithEmbeds>),
-      );
-    }),
+    update: jest.fn().mockImplementation(foldWrite),
+    updateIfRequested: jest.fn().mockImplementation(foldWrite),
     listRequestedForTalent: jest.fn().mockResolvedValue([]),
     listByApplication: jest.fn().mockResolvedValue([makeTapeRow()]),
     findTalentForSlate: jest.fn().mockResolvedValue(SLATE_TALENT),
@@ -237,7 +245,37 @@ describe("TapeService.create", () => {
     });
     await expect(
       service.create("u-prod", "app1", CREATE_INPUT),
-    ).rejects.toBeInstanceOf(TapeRequestNotAllowedError);
+    ).rejects.toBeInstanceOf(TapeRequestInvalidTransitionError);
+  });
+
+  it("refuses a request on a CLOSED project (QA 2026-11-02)", async () => {
+    const { service, repo } = makeService({
+      application: {
+        ...APPLICATION,
+        role: {
+          ...APPLICATION.role,
+          project: { ...APPLICATION.role.project, status: "CLOSED" },
+        },
+      },
+    });
+    await expect(
+      service.create("u-prod", "app1", CREATE_INPUT),
+    ).rejects.toBeInstanceOf(RoleNotOpenError);
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it("maps a lost create race (P2002) to TAPE_REQUEST_EXISTS", async () => {
+    const { service, repo } = makeService();
+    const { Prisma } = jest.requireActual("@prisma/client");
+    repo.create.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError("dup", {
+        code: "P2002",
+        clientVersion: "5",
+      }),
+    );
+    await expect(
+      service.create("u-prod", "app1", CREATE_INPUT),
+    ).rejects.toBeInstanceOf(TapeRequestExistsError);
   });
 
   it("conflicts when a REQUESTED tape request is already open", async () => {
@@ -259,7 +297,7 @@ describe("TapeService.submit", () => {
         durationMs: 45_000,
       }),
     ).rejects.toBeInstanceOf(TapeTooLongError);
-    expect(repo.update).not.toHaveBeenCalled();
+    expect(repo.updateIfRequested).not.toHaveBeenCalled();
   });
 
   it("accepts a tape within the limit plus one second of slack", async () => {
@@ -269,7 +307,7 @@ describe("TapeService.submit", () => {
       tapeKey: "talent/t1/tape/01ABC.mp4",
       durationMs: 30_900,
     });
-    expect(repo.update).toHaveBeenCalled();
+    expect(repo.updateIfRequested).toHaveBeenCalled();
   });
 
   const SUBMIT_INPUT = {
@@ -281,7 +319,7 @@ describe("TapeService.submit", () => {
   it("persists object KEYS (never durable URLs) and notifies the producer", async () => {
     const { service, repo, events } = makeService();
     const view = await service.submit("u-talent", "tr1", SUBMIT_INPUT);
-    expect(repo.update).toHaveBeenCalledWith(
+    expect(repo.updateIfRequested).toHaveBeenCalledWith(
       "tr1",
       expect.objectContaining({
         status: "SUBMITTED",
@@ -304,7 +342,7 @@ describe("TapeService.submit", () => {
   it("freezes a slate at submit time", async () => {
     const { service, repo } = makeService();
     await service.submit("u-talent", "tr1", SUBMIT_INPUT);
-    const [, data] = repo.update.mock.calls[0] as [
+    const [, data] = repo.updateIfRequested.mock.calls[0] as [
       string,
       Record<string, unknown>,
     ];
@@ -327,7 +365,7 @@ describe("TapeService.submit", () => {
       locationPrecision: "GOVERNORATE",
     });
     await service.submit("u-talent", "tr1", SUBMIT_INPUT);
-    const [, data] = repo.update.mock.calls[0] as [
+    const [, data] = repo.updateIfRequested.mock.calls[0] as [
       string,
       Record<string, unknown>,
     ];
@@ -339,7 +377,7 @@ describe("TapeService.submit", () => {
   it("leaves the government-ID slot empty for an unverified talent", async () => {
     const { service, repo } = makeService();
     await service.submit("u-talent", "tr1", SUBMIT_INPUT);
-    const [, data] = repo.update.mock.calls[0] as [
+    const [, data] = repo.updateIfRequested.mock.calls[0] as [
       string,
       Record<string, unknown>,
     ];
@@ -359,7 +397,7 @@ describe("TapeService.submit", () => {
 
     await service.submit("u-talent", "tr1", SUBMIT_INPUT);
 
-    const [, data] = repo.update.mock.calls[0] as [
+    const [, data] = repo.updateIfRequested.mock.calls[0] as [
       string,
       Record<string, unknown>,
     ];
@@ -371,7 +409,7 @@ describe("TapeService.submit", () => {
   it("marks the application as having a tape so trust-first ordering can see it", async () => {
     const { service, repo } = makeService();
     await service.submit("u-talent", "tr1", SUBMIT_INPUT);
-    const [, data] = repo.update.mock.calls[0] as [
+    const [, data] = repo.updateIfRequested.mock.calls[0] as [
       string,
       Record<string, unknown>,
     ];
@@ -431,7 +469,7 @@ describe("TapeService.decline", () => {
     await service.decline("u-talent", "tr1", {
       reason: "Not available, call me on 01012345678",
     });
-    const updateArg = repo.update.mock.calls[0][1] as {
+    const updateArg = repo.updateIfRequested.mock.calls[0][1] as {
       status: string;
       declineReason: string;
     };
@@ -450,7 +488,7 @@ describe("TapeService.decline", () => {
   it("declines without a reason", async () => {
     const { service, repo, events } = makeService();
     await service.decline("u-talent", "tr1", {});
-    expect(repo.update).toHaveBeenCalledWith(
+    expect(repo.updateIfRequested).toHaveBeenCalledWith(
       "tr1",
       expect.objectContaining({ status: "DECLINED", declineReason: null }),
     );
@@ -474,7 +512,7 @@ describe("TapeService.cancel", () => {
   it("cancels a REQUESTED tape request and notifies the talent", async () => {
     const { service, repo, events } = makeService();
     const view = await service.cancel("u-prod", "tr1");
-    expect(repo.update).toHaveBeenCalledWith(
+    expect(repo.updateIfRequested).toHaveBeenCalledWith(
       "tr1",
       expect.objectContaining({
         status: "CANCELLED",
@@ -639,6 +677,17 @@ describe("TapeService — Phase 5 streaming privacy", () => {
     expect(repo.create).toHaveBeenCalledWith(
       expect.objectContaining({ tapeLimitSec: 30 }),
     );
+  });
+});
+
+describe("TapeService — answering a request that was already answered (QA 2026-11-02)", () => {
+  it("is a 409 when the guarded write matched nothing, and emits nothing", async () => {
+    const { service, repo, events } = makeService();
+    repo.updateIfRequested.mockResolvedValueOnce(null);
+    await expect(service.decline("u-talent", "tr1", {})).rejects.toBeInstanceOf(
+      TapeRequestInvalidTransitionError,
+    );
+    expect(events.emit).not.toHaveBeenCalled();
   });
 });
 

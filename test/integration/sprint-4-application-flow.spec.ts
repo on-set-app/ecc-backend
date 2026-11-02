@@ -233,8 +233,9 @@ describe("integration — Sprint 4: application flow (apply / shortlist / reject
       .post(`/v1/roles/${roleId}/applications`)
       .set("Authorization", `Bearer ${talentToken}`)
       .send({ selectedMediaIds: [] })
-      .expect(403);
-    expect(res.body.code).toBe("APPLICATION_NOT_ALLOWED");
+      // QA 2026-11-02 (P3): a state conflict, so 409 with ROLE_NOT_OPEN.
+      .expect(409);
+    expect(res.body.code).toBe("ROLE_NOT_OPEN");
   });
 
   it("2. talent applies to a PUBLISHED role → SUBMITTED", async () => {

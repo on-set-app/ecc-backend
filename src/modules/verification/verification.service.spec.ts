@@ -179,6 +179,27 @@ describe("VerificationService", () => {
       expect(repo.create).not.toHaveBeenCalled();
     });
 
+    it("maps a lost parallel-submit race (P2002) to VERIFICATION_PENDING_EXISTS", async () => {
+      // QA 2026-11-02: parallel submits all passed findPendingForUser; the
+      // partial unique index on (userId) WHERE PENDING admits one.
+      const { svc, repo } = make();
+      repo.findPendingForUser.mockResolvedValue(null);
+      const { Prisma } = jest.requireActual("@prisma/client");
+      repo.create.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError("dup", {
+          code: "P2002",
+          clientVersion: "5",
+        }),
+      );
+
+      await expect(
+        svc.create("u1", {
+          kind: "PORTFOLIO_URL",
+          documentUrl: "https://imdb.com/x",
+        }),
+      ).rejects.toBeInstanceOf(VerificationPendingExistsError);
+    });
+
     it("stores a NATIONAL_ID as keys, never as a URL", async () => {
       const { svc, repo } = make();
       repo.findPendingForUser.mockResolvedValue(null);

@@ -77,6 +77,29 @@ describe("ReportService.submit", () => {
     expect(result.priority).toBe("NORMAL");
   });
 
+  it("returns the winner when a parallel submit loses the unique race (QA 2026-11-02)", async () => {
+    const repo = makeRepo();
+    const { Prisma } = jest.requireActual("@prisma/client");
+    repo.create.mockRejectedValue(
+      new Prisma.PrismaClientKnownRequestError("dup", {
+        code: "P2002",
+        clientVersion: "5",
+      }),
+    );
+    repo.findOpenByReporterAndSubject
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(row({ id: "winner" }));
+    const svc = new ReportService(repo as unknown as ReportRepository);
+
+    const result = await svc.submit("u-rep", {
+      subjectType: "TALENT_PROFILE",
+      subjectId: "t1",
+      reason: "SPAM",
+    });
+
+    expect(result.id).toBe("winner");
+  });
+
   it("returns existing report (idempotent) when same reporter has an OPEN report on same subject", async () => {
     const repo = makeRepo();
     const existing = row({ id: "r-existing", priority: "HIGH" });

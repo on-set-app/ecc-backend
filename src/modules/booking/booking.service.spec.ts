@@ -13,7 +13,9 @@ import {
   BookingAttestationExistsError,
   BookingAttestationNotAllowedError,
   BookingInvalidTransitionError,
-  BookingNotAllowedError,
+  BookingApplicationNotBookableError,
+  BookingRoleFullError,
+  RoleNotOpenError,
 } from "../../common/errors/domain-errors";
 import type { ProducerRepository } from "../producer/producer.repository";
 import type { TalentRepository } from "../talent/talent.repository";
@@ -382,7 +384,7 @@ describe("BookingService.issue", () => {
     );
     const { service } = makeService({ bookings });
     await expect(service.issue("u-prod", "a1", {})).rejects.toThrow(
-      BookingNotAllowedError,
+      BookingApplicationNotBookableError,
     );
   });
 
@@ -400,7 +402,7 @@ describe("BookingService.issue", () => {
     );
     const { service } = makeService({ bookings });
     await expect(service.issue("u-prod", "a1", {})).rejects.toThrow(
-      BookingNotAllowedError,
+      RoleNotOpenError,
     );
   });
 
@@ -418,7 +420,7 @@ describe("BookingService.issue", () => {
     );
     const { service } = makeService({ bookings });
     await expect(service.issue("u-prod", "a1", {})).rejects.toThrow(
-      BookingNotAllowedError,
+      RoleNotOpenError,
     );
   });
 
@@ -538,9 +540,10 @@ describe("BookingService.accept", () => {
     bookings.findById.mockResolvedValueOnce(
       makeBookingRow({ status: "ISSUED" }),
     );
-    bookings.acceptInTransaction.mockResolvedValueOnce(
-      makeBookingRow({ status: "ACCEPTED", acceptedAt: new Date() }),
-    );
+    bookings.acceptInTransaction.mockResolvedValueOnce({
+      kind: "OK",
+      booking: makeBookingRow({ status: "ACCEPTED", acceptedAt: new Date() }),
+    });
     const events = { emit: jest.fn() };
     const producers = makeProducerRepo({
       id: "p1",
@@ -549,7 +552,7 @@ describe("BookingService.accept", () => {
     const { service } = makeService({ bookings, events, producers });
     const result = await service.accept("u-talent", "b1");
     expect(result.status).toBe("ACCEPTED");
-    expect(bookings.acceptInTransaction).toHaveBeenCalledWith("b1", "a1");
+    expect(bookings.acceptInTransaction).toHaveBeenCalledWith("b1", "a1", "r1");
     expect(events.emit).toHaveBeenCalledWith(
       "booking.accepted",
       expect.objectContaining({ recipientUserId: "u-prod" }),
@@ -619,7 +622,7 @@ describe("BookingService.cancel", () => {
     );
   });
 
-  it("does NOT revert app to SHORTLISTED when cancelling an ISSUED booking", async () => {
+  it("guards the cancel on ISSUED when cancelling an ISSUED booking", async () => {
     const bookings = makeBookingRepo();
     bookings.findById.mockResolvedValueOnce(
       makeBookingRow({ status: "ISSUED" }),
@@ -632,12 +635,12 @@ describe("BookingService.cancel", () => {
     expect(bookings.cancelInTransaction).toHaveBeenCalledWith(
       "b1",
       "a1",
-      false, // do NOT revert — app was already SHORTLISTED
+      "ISSUED", // the app is still SHORTLISTED; nothing to revert
       "budget",
     );
   });
 
-  it("reverts app to SHORTLISTED when cancelling an ACCEPTED booking", async () => {
+  it("guards the cancel on ACCEPTED (repo reverts BOOKED → SHORTLISTED)", async () => {
     const bookings = makeBookingRepo();
     bookings.findById.mockResolvedValueOnce(
       makeBookingRow({ status: "ACCEPTED", acceptedAt: new Date() }),
@@ -650,7 +653,7 @@ describe("BookingService.cancel", () => {
     expect(bookings.cancelInTransaction).toHaveBeenCalledWith(
       "b1",
       "a1",
-      true, // revert — app was BOOKED, must drop back to SHORTLISTED
+      "ACCEPTED", // revert — app was BOOKED, must drop back to SHORTLISTED
       "gig pulled",
     );
   });
@@ -1217,5 +1220,103 @@ describe("booking conflict check", () => {
     const { service } = makeService({ bookings });
 
     expect((await service.getOneForProducer("u-p", "b1")).conflict).toBeNull();
+  });
+});
+
+// =============================================================================
+// QA 2026-11-02 — guarded transitions. The repository reports a lost race;
+// the service must turn each outcome into its specific 409.
+// =============================================================================
+describe("BookingService — guarded transitions (QA 2026-11-02)", () => {
+  function shortlisted() {
+    return {
+      id: "a1",
+      status: "SHORTLISTED",
+      roleId: "r1",
+      talentId: "t1",
+      role: {
+        id: "r1",
+        closedAt: null,
+        payStatus: "PAID",
+        payAmountEgp: 50000,
+        project: { id: "proj1", status: "PUBLISHED", producerId: "p1" },
+      },
+    };
+  }
+
+  it("maps a lost issue race (P2002 on the active-offer index) to BOOKING_ACTIVE_CONFLICT", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findApplicationForIssue.mockResolvedValueOnce(shortlisted());
+    bookings.findActiveByRoleAndTalent.mockResolvedValueOnce(null);
+    const { Prisma } = jest.requireActual("@prisma/client");
+    bookings.issueInTransaction.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError("dup", {
+        code: "P2002",
+        clientVersion: "5",
+      }),
+    );
+    const { service } = makeService({ bookings });
+    await expect(service.issue("u-prod", "a1", {})).rejects.toThrow(
+      BookingActiveConflictError,
+    );
+  });
+
+  it("refuses to issue when the application left the shortlist under the lock", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findApplicationForIssue.mockResolvedValueOnce(shortlisted());
+    bookings.findActiveByRoleAndTalent.mockResolvedValueOnce(null);
+    bookings.issueInTransaction.mockResolvedValueOnce(null);
+    const { service } = makeService({ bookings });
+    await expect(service.issue("u-prod", "a1", {})).rejects.toThrow(
+      BookingApplicationNotBookableError,
+    );
+  });
+
+  it.each([
+    ["ROLE_FULL", BookingRoleFullError],
+    ["APPLICATION_NOT_BOOKABLE", BookingApplicationNotBookableError],
+    ["STALE", BookingInvalidTransitionError],
+  ] as const)("accept outcome %s → its own error", async (kind, error) => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValueOnce(
+      makeBookingRow({ status: "ISSUED" }),
+    );
+    bookings.acceptInTransaction.mockResolvedValueOnce({ kind });
+    const events = { emit: jest.fn() };
+    const { service } = makeService({ bookings, events });
+    await expect(service.accept("u-talent", "b1")).rejects.toThrow(error);
+    expect(events.emit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["cancel", "cancelInTransaction", "ISSUED"],
+    ["decline", "declineInTransaction", "ISSUED"],
+  ] as const)(
+    "%s that lost the race is a 409 and emits nothing",
+    async (verb, repoMethod, status) => {
+      const bookings = makeBookingRepo();
+      bookings.findById.mockResolvedValueOnce(makeBookingRow({ status }));
+      bookings[repoMethod].mockResolvedValueOnce(null);
+      const events = { emit: jest.fn() };
+      const { service } = makeService({ bookings, events });
+      const call =
+        verb === "cancel"
+          ? service.cancel("u-prod", "b1", {})
+          : service.decline("u-talent", "b1", {});
+      await expect(call).rejects.toThrow(BookingInvalidTransitionError);
+      expect(events.emit).not.toHaveBeenCalled();
+    },
+  );
+
+  it("complete that lost the race is a 409", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValueOnce(
+      makeBookingRow({ status: "ACCEPTED", acceptedAt: new Date() }),
+    );
+    bookings.completeInTransaction.mockResolvedValueOnce(null);
+    const { service } = makeService({ bookings });
+    await expect(service.complete("u-prod", "b1", {})).rejects.toThrow(
+      BookingInvalidTransitionError,
+    );
   });
 });

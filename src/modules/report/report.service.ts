@@ -16,6 +16,7 @@ import {
 } from "../../common/errors/domain-errors";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import { sanitizeMessageBody } from "../../common/anti-leakage/anti-leakage";
+import { isUniqueViolation } from "../../common/errors/prisma-errors";
 
 import { toReportView } from "./report.mapper";
 import { ReportRepository } from "./report.repository";
@@ -23,8 +24,8 @@ import { ReportRepository } from "./report.repository";
 // =============================================================================
 // ReportService — Phase 1 of the Reports + safety queue feature.
 // -----------------------------------------------------------------------------
-// User-facing: submit a report. Idempotent — same (reporter, subject, OPEN)
-// returns the existing report instead of creating a duplicate.
+// User-facing: submit a report. Idempotent — same (reporter, subject) while
+// OPEN or REVIEWING returns the existing report instead of a duplicate.
 //
 // Admin-facing: list the queue (sorted by priority desc, oldest-first
 // within priority), mark REVIEWING, resolve via DISMISS / HIDE_SUBJECT /
@@ -56,7 +57,8 @@ export class ReportService {
       throw new ReportSubjectInvalidError("You cannot report yourself");
     }
 
-    // Dedup: same reporter + subject + OPEN → return existing.
+    // Dedup: same reporter + subject while still open (OPEN or REVIEWING)
+    // → return existing.
     const existing = await this.repo.findOpenByReporterAndSubject(
       reporterId,
       input.subjectType,
@@ -93,17 +95,30 @@ export class ReportService {
       );
     }
 
-    const created = await this.repo.create({
-      reporterId,
-      subjectType: input.subjectType,
-      subjectId: input.subjectId,
-      reason: input.reason,
-      notes: sanitized.body,
-      flagged,
-      priority,
-    });
-
-    return toReportView(created);
+    try {
+      const created = await this.repo.create({
+        reporterId,
+        subjectType: input.subjectType,
+        subjectId: input.subjectId,
+        reason: input.reason,
+        notes: sanitized.body,
+        flagged,
+        priority,
+      });
+      return toReportView(created);
+    } catch (err) {
+      // QA 2026-11-02: parallel submits all passed the dedup read above. The
+      // partial unique index on (reporter, subject) WHERE OPEN/REVIEWING
+      // admits one; the rest get the same idempotent answer as a resubmit.
+      if (!isUniqueViolation(err)) throw err;
+      const winner = await this.repo.findOpenByReporterAndSubject(
+        reporterId,
+        input.subjectType,
+        input.subjectId,
+      );
+      if (!winner) throw err;
+      return toReportView(winner);
+    }
   }
 
   async listForAdmin(query: ReportListQuery): Promise<ReportListResult> {

@@ -25,11 +25,12 @@ import {
   MediaUploadMismatchError,
   TapeRequestExistsError,
   TapeRequestInvalidTransitionError,
-  TapeRequestNotAllowedError,
 } from "../../common/errors/domain-errors";
+import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import { R2Service } from "../../infra/media/r2.service";
 import { sanitizeMessageBody } from "../../common/anti-leakage/anti-leakage";
+import { assertProjectOpen } from "../application/project-open";
 import { ProducerRepository } from "../producer/producer.repository";
 import { TalentRepository } from "../talent/talent.repository";
 
@@ -50,8 +51,9 @@ import {
 // Rules:
 //   - Producers request tapes only on applications to their OWN roles;
 //     anything else 404s (ownership leak guard).
-//   - Only live applications (SUBMITTED / SHORTLISTED) can be asked for
-//     a tape (TapeRequestNotAllowedError — recoverable).
+//   - Only live applications (SUBMITTED / SHORTLISTED) on a live call can
+//     be asked for a tape (409 TapeRequestInvalidTransitionError /
+//     RoleNotOpenError).
 //   - One REQUESTED tape request at a time per application
 //     (TapeRequestExistsError); cancelled/answered history is kept.
 //   - The tape upload is a media presign with purpose TAPE — the key must
@@ -149,29 +151,40 @@ export class TapeService {
     if (!application || application.role.project.producerId !== producer.id) {
       throw new NotFoundError("Application not found");
     }
+    // QA 2026-11-02: no new asks on a closed or unpublished call.
+    assertProjectOpen(application.role.project);
     if (!TAPEABLE_APPLICATION_STATUSES.includes(application.status)) {
-      throw new TapeRequestNotAllowedError(
+      // A state conflict, so 409 (QA 2026-11-02 P3), not 403.
+      throw new TapeRequestInvalidTransitionError(
         "Self-tapes can only be requested on submitted or shortlisted applications.",
+        undefined,
+        { applicationStatus: application.status },
       );
     }
 
     const open = await this.repo.findRequestedByApplication(applicationId);
     if (open) {
-      throw new TapeRequestExistsError(
-        "A self-tape request is already open for this application.",
-      );
+      throw this.requestExists();
     }
 
-    const created = await this.repo.create({
-      applicationId,
-      talentId: application.talentId,
-      producerId: producer.id,
-      instructions: input.instructions,
-      sides: input.sides ?? null,
-      dueAt: input.dueAt ? new Date(input.dueAt) : null,
-      // NULL means "service default"; the view resolves it on the way out.
-      tapeLimitSec: input.tapeLimitSec ?? null,
-    });
+    let created: TapeRequestWithEmbeds;
+    try {
+      created = await this.repo.create({
+        applicationId,
+        talentId: application.talentId,
+        producerId: producer.id,
+        instructions: input.instructions,
+        sides: input.sides ?? null,
+        dueAt: input.dueAt ? new Date(input.dueAt) : null,
+        // NULL means "service default"; the view resolves it on the way out.
+        tapeLimitSec: input.tapeLimitSec ?? null,
+      });
+    } catch (err) {
+      // Parallel creates all pass the check above; the partial unique index
+      // (applicationId) WHERE status = 'REQUESTED' lets exactly one in.
+      if (isUniqueViolation(err)) throw this.requestExists();
+      throw err;
+    }
 
     this.events.emit(
       Events.TapeRequestCreated,
@@ -278,7 +291,7 @@ export class TapeService {
       this.repo.countCompletedBookings(talentId),
     ]);
 
-    const updated = await this.repo.update(tapeRequestId, {
+    const updated = await this.answerRequested(tapeRequestId, {
       status: "SUBMITTED",
       submittedAt: now,
       // Keys, not URLs. The read path signs these per response; a stored
@@ -343,7 +356,7 @@ export class TapeService {
     const sanitized =
       input.reason !== undefined ? sanitizeMessageBody(input.reason) : null;
 
-    const updated = await this.repo.update(tapeRequestId, {
+    const updated = await this.answerRequested(tapeRequestId, {
       status: "DECLINED",
       declinedAt: new Date(),
       declineReason: sanitized?.body ?? null,
@@ -370,7 +383,7 @@ export class TapeService {
     }
     this.expectRequested(request);
 
-    const updated = await this.repo.update(tapeRequestId, {
+    const updated = await this.answerRequested(tapeRequestId, {
       status: "CANCELLED",
       cancelledAt: new Date(),
     });
@@ -449,6 +462,12 @@ export class TapeService {
   }
 
   /** 404 (not 403) on non-owners so tape-request ids don't leak. */
+  private requestExists(): TapeRequestExistsError {
+    return new TapeRequestExistsError(
+      "A self-tape request is already open for this application.",
+    );
+  }
+
   private async expectOwnedByTalent(
     userId: string,
     tapeRequestId: string,
@@ -460,6 +479,24 @@ export class TapeService {
       throw new NotFoundError("Tape request not found");
     }
     return { request, talentId: talent.id };
+  }
+
+  /**
+   * The guarded write behind submit/decline/cancel. expectRequested is the
+   * friendly read; this is what holds when two answers race (one wins, the
+   * rest get the same 409 a late answer gets).
+   */
+  private async answerRequested(
+    tapeRequestId: string,
+    data: Parameters<TapeRequestRepository["updateIfRequested"]>[1],
+  ): Promise<TapeRequestWithEmbeds> {
+    const updated = await this.repo.updateIfRequested(tapeRequestId, data);
+    if (!updated) {
+      throw new TapeRequestInvalidTransitionError(
+        "This self-tape request has already been answered or cancelled.",
+      );
+    }
+    return updated;
   }
 
   private expectRequested(request: TapeRequestWithEmbeds): void {
