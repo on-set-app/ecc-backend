@@ -170,8 +170,18 @@ export function scoreRoleForTalent(
   // Unreachable while the category facet stays non-null, but a silent NaN
   // leaking into a sort comparator is not a failure mode worth risking.
   if (denominator === 0) return 0;
-  return Math.round((weighted / denominator) * 100);
+  const pct = Math.round((weighted / denominator) * 100);
+  // QA 2026-11-02: gender is advisory — a mismatched talent may still
+  // apply — but "Strong match" on a role written for the other gender is a
+  // promise the platform cannot keep. Cap it just under the Strong tier.
+  if (scoreGender(role, talent) === 0) {
+    return Math.min(pct, GENDER_MISMATCH_MAX_PCT);
+  }
+  return pct;
 }
+
+/** The best a gender-mismatched role can score: one point under Strong. */
+export const GENDER_MISMATCH_MAX_PCT = MATCH_TIER_STRONG - 1;
 
 export type MatchTier = "STRONG" | "GOOD" | "NONE";
 

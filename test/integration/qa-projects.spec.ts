@@ -378,4 +378,40 @@ describe("integration — QA 2026-11-02 projects slice", () => {
       expect(await feedIds(talent.token)).not.toContain(roleId);
     });
   });
+
+  // ===========================================================================
+  // ROLE_MATCHED: gender-aware, once per talent per role
+  // ===========================================================================
+  describe("role-match alerts", () => {
+    async function alertsFor(userId: string): Promise<number> {
+      return prisma.notification.count({
+        where: { userId, type: "ROLE_MATCHED" },
+      });
+    }
+    async function settle(): Promise<void> {
+      // The fan-out runs on the event bus after the approval returns.
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+
+    it("alerts the matching gender once, and not again after a re-approval", async () => {
+      const male = await makeTalent("+201066660000", "MALE");
+      const female = await makeTalent("+201077770000", "FEMALE");
+      const { producer, admin, projectId } = await livePublishedProject();
+      await settle();
+      expect(await alertsFor(male.id)).toBe(1);
+      expect(await alertsFor(female.id)).toBe(0);
+
+      await http()
+        .patch(`/v1/projects/${projectId}`)
+        .set("Authorization", `Bearer ${producer.token}`)
+        .send({ title: "QA Project — retitled" })
+        .expect(200);
+      await http()
+        .post(`/v1/admin/projects/${projectId}/approve`)
+        .set("Authorization", `Bearer ${admin.token}`)
+        .expect(200);
+      await settle();
+      expect(await alertsFor(male.id)).toBe(1);
+    });
+  });
 });
