@@ -1,8 +1,9 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
-import type {
-  Verification,
-  VerificationStatus as PrismaStatus,
+import {
+  Prisma,
+  type Verification,
+  type VerificationStatus as PrismaStatus,
 } from "@prisma/client";
 import { ulid } from "ulid";
 
@@ -150,15 +151,29 @@ export class VerificationService {
       }
     }
 
-    const created = await this.repo.create({
-      user: { connect: { id: userId } },
-      kind: input.kind,
-      documentUrl: input.documentUrl ?? null,
-      documentKey: input.documentKey ?? null,
-      backKey: input.backKey ?? null,
-      note: input.note ?? null,
-    });
-    return toVerificationView(created);
+    try {
+      const created = await this.repo.create({
+        user: { connect: { id: userId } },
+        kind: input.kind,
+        documentUrl: input.documentUrl ?? null,
+        documentKey: input.documentKey ?? null,
+        backKey: input.backKey ?? null,
+        note: input.note ?? null,
+      });
+      return toVerificationView(created);
+    } catch (err: unknown) {
+      // QA 2026-11-02: parallel submits all passed the read above; the
+      // partial unique index (one PENDING per user) lets one insert win.
+      if (
+        err instanceof Prisma.PrismaClientKnownRequestError &&
+        err.code === "P2002"
+      ) {
+        throw new VerificationPendingExistsError(
+          "A verification request is already pending review",
+        );
+      }
+      throw err;
+    }
   }
 
   /** All of the caller's verification requests, latest-first. */
@@ -174,7 +189,10 @@ export class VerificationService {
     const rows = await this.repo.list({
       status: filter.status as PrismaStatus | undefined,
     });
-    return rows.map(toAdminVerificationView);
+    const reviewers = await this.repo.reviewers(
+      rows.flatMap((r) => (r.reviewedBy ? [r.reviewedBy] : [])),
+    );
+    return rows.map((row) => toAdminVerificationView(row, reviewers));
   }
 
   /**
@@ -234,15 +252,22 @@ export class VerificationService {
     const now = new Date();
 
     const updated = await this.prisma.$transaction(async (tx) => {
-      const next = await tx.verification.update({
-        where: { id: verificationId },
-        data: {
+      // QA 2026-11-02: status-guarded, so parallel approve/reject calls have
+      // exactly one winner; the rest 409 and run no side effects.
+      const won = await this.repo.decide(
+        verificationId,
+        {
           status: "APPROVED",
           reviewedAt: now,
           reviewedBy: adminUserId,
           rejectionReason: null,
           referenceNumber: input.referenceNumber ?? null,
         },
+        tx,
+      );
+      if (!won) throw alreadyDecided();
+      const next = await tx.verification.findUniqueOrThrow({
+        where: { id: verificationId },
       });
 
       if (isVerificationTalentKind(v.kind as VerificationKind)) {
@@ -286,11 +311,15 @@ export class VerificationService {
     input: RejectVerificationInput,
   ): Promise<VerificationView> {
     const v = await this.expectPending(verificationId);
-    const updated = await this.repo.update(verificationId, {
+    const won = await this.repo.decide(verificationId, {
       status: "REJECTED",
       reviewedAt: new Date(),
       reviewedBy: adminUserId,
       rejectionReason: input.reason,
+    });
+    if (!won) throw alreadyDecided();
+    const updated = await this.prisma.verification.findUniqueOrThrow({
+      where: { id: verificationId },
     });
 
     this.events.emit(Events.VerificationRejected, {
@@ -399,4 +428,8 @@ export class VerificationService {
     }
     return v;
   }
+}
+
+function alreadyDecided(): VerificationNotPendingError {
+  return new VerificationNotPendingError("Verification already decided");
 }

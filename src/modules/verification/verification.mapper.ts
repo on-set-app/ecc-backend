@@ -1,5 +1,7 @@
 import type { Prisma, Verification } from "@prisma/client";
 import type {
+  AdminVerificationProfile,
+  AdminVerificationReviewer,
   AdminVerificationView,
   UserRole,
   VerificationKind,
@@ -7,25 +9,91 @@ import type {
   VerificationView,
 } from "@shared";
 
+export const VERIFICATION_APPLICANT_INCLUDE = {
+  user: {
+    select: {
+      id: true,
+      role: true,
+      fullName: true,
+      phone: true,
+      talentProfile: {
+        select: {
+          id: true,
+          displayName: true,
+          dob: true,
+          mediaAssets: {
+            where: { kind: "IMAGE", deletedAt: null },
+            orderBy: [{ isPrimary: "desc" }, { position: "asc" }],
+            take: 1,
+            select: { url: true, thumbUrl: true },
+          },
+        },
+      },
+      producerProfile: {
+        select: { id: true, companyName: true, logoUrl: true },
+      },
+    },
+  },
+} satisfies Prisma.VerificationInclude;
+
 export type VerificationWithApplicant = Prisma.VerificationGetPayload<{
-  include: {
-    user: { select: { id: true; role: true; fullName: true; phone: true } };
-  };
+  include: typeof VERIFICATION_APPLICANT_INCLUDE;
 }>;
+
+export type ReviewerLookup = ReadonlyMap<string, AdminVerificationReviewer>;
 
 /** Admin queue row: the owner view plus who filed it. Still no document key. */
 export function toAdminVerificationView(
   v: VerificationWithApplicant,
+  reviewers: ReviewerLookup = new Map(),
 ): AdminVerificationView {
   return {
     ...toVerificationView(v),
+    reviewedBy: v.reviewedBy ?? null,
     applicant: {
       userId: v.user.id,
       role: v.user.role as UserRole,
       fullName: v.user.fullName ?? null,
       phone: v.user.phone ?? null,
     },
+    profile: profileOf(v),
+    reviewer: v.reviewedBy
+      ? (reviewers.get(v.reviewedBy) ?? {
+          userId: v.reviewedBy,
+          email: null,
+          fullName: null,
+        })
+      : null,
   };
+}
+
+function profileOf(
+  v: VerificationWithApplicant,
+): AdminVerificationProfile | null {
+  const talent = v.user.talentProfile;
+  if (talent) {
+    const photo = talent.mediaAssets[0];
+    return {
+      kind: "TALENT",
+      id: talent.id,
+      displayName: talent.displayName,
+      photoUrl: photo ? (photo.thumbUrl ?? photo.url) : null,
+      // DOB is a calendar date stored at UTC midnight; formatting it in a
+      // browser's zone shifted it to the previous day / "03:00".
+      dob: talent.dob.toISOString().slice(0, 10),
+    };
+  }
+  const producer = v.user.producerProfile;
+  if (producer) {
+    return {
+      kind: "PRODUCER",
+      id: producer.id,
+      displayName: producer.companyName,
+      photoUrl: producer.logoUrl ?? null,
+      dob: null,
+    };
+  }
+  return null;
 }
 
 /**
@@ -49,7 +117,8 @@ export function toVerificationView(v: Verification): VerificationView {
     note: v.note ?? null,
     status: v.status as VerificationStatus,
     reviewedAt: v.reviewedAt ? v.reviewedAt.toISOString() : null,
-    reviewedBy: v.reviewedBy ?? null,
+    // QA 2026-11-02: never the admin's id on an owner-facing read.
+    reviewedBy: null,
     expiresAt: v.expiresAt ? v.expiresAt.toISOString() : null,
     createdAt: v.createdAt.toISOString(),
     rejectionReason: v.rejectionReason ?? null,
