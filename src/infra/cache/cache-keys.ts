@@ -1,25 +1,32 @@
 // =============================================================================
 // Cache key builders + TTLs.
 // -----------------------------------------------------------------------------
-// Every Redis key used by CacheService consumers is minted here so key
-// shapes stay greppable and collision-free. Keys are namespaced by
+// Every key used by CacheService consumers is minted here so key shapes stay
+// greppable and collision-free. Keys are namespaced by
 // concern (`unread:*`) and always end with the owning identity.
 // =============================================================================
 
 /**
  * Unread badges are polled by every active client (bell: 60s interval,
- * messages tab on focus). 30s TTL means a badge is never more than 30s
- * stale even if an invalidation is missed, while absorbing nearly all
- * poll traffic.
+ * messages tab on focus). The cache is per instance, so a write on one
+ * instance does not clear another's copy: 15s bounds that staleness while
+ * still absorbing most poll traffic.
  */
-export const UNREAD_CACHE_TTL_SECONDS = 30;
+export const UNREAD_CACHE_TTL_SECONDS = 15;
 
 /**
  * Principal status (deleted / suspended) is read by the auth guards on every
- * request. Writers bust the key, so the TTL only bounds staleness after a
- * missed invalidation (e.g. a Redis blip during the delete transaction).
+ * request. Writers bust the key on their own instance; the cache is per
+ * instance, so the TTL bounds how long another instance can still let a
+ * just-suspended or just-deleted account act.
  */
-export const PRINCIPAL_STATUS_TTL_SECONDS = 60;
+export const PRINCIPAL_STATUS_TTL_SECONDS = 10;
+
+/**
+ * How long "this session family is not revoked" is trusted before Postgres is
+ * asked again — i.e. how long a logout can take to reach other instances.
+ */
+export const REVOKED_FAMILY_NEGATIVE_TTL_SECONDS = 10;
 
 export const cacheKeys = {
   principalStatus: (userId: string): string => `principal:status:${userId}`,

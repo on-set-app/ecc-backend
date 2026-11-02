@@ -14,7 +14,7 @@ import {
   ThreadBlockedError,
   ThreadClosedError,
 } from "../../common/errors/domain-errors";
-import type { CacheService } from "../../infra/redis/cache.service";
+import type { CacheService } from "../../infra/cache/cache.service";
 import type { BookingService } from "../booking/booking.service";
 import type { ProducerRepository } from "../producer/producer.repository";
 import type { TalentRepository } from "../talent/talent.repository";

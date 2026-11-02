@@ -8,7 +8,6 @@ import { EventEmitterModule } from "@nestjs/event-emitter";
 import { JwtModule } from "@nestjs/jwt";
 import { ScheduleModule } from "@nestjs/schedule";
 import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
-import { ThrottlerStorageRedisService } from "@nest-lab/throttler-storage-redis";
 
 import { GlobalExceptionFilter } from "./common/filters/global-exception.filter";
 import { InvalidInputMiddleware } from "./common/middleware/invalid-input.middleware";
@@ -19,13 +18,13 @@ import { RolesGuard } from "./common/guards/roles.guard";
 import { RequestIdInterceptor } from "./common/interceptors/request-id.interceptor";
 import { AppConfigModule } from "./config/config.module";
 import { AuditModule } from "./infra/audit/audit.module";
+import { CacheModule } from "./infra/cache/cache.module";
 import { CRON_MODES, resolveCronMode } from "./infra/cron/cron.constants";
 import { CronLockModule } from "./infra/cron/cron-lock.module";
 import { AppLoggerModule } from "./infra/logger/logger.module";
 import { PrincipalModule } from "./infra/principal/principal.module";
 import { PrismaModule } from "./infra/prisma/prisma.module";
 import { RedisModule } from "./infra/redis/redis.module";
-import { RedisService } from "./infra/redis/redis.service";
 import { R2Module } from "./infra/media/r2.module";
 import { AdminModule } from "./modules/admin/admin.module";
 import { ApplicationModule } from "./modules/application/application.module";
@@ -59,7 +58,9 @@ import { VerificationModule } from "./modules/verification/verification.module";
     AppLoggerModule,
     PrismaModule,
     AuditModule,
+    // Lazy: connects only if auth uses it, and only when REDIS_URL is set.
     RedisModule,
+    CacheModule,
     PrincipalModule,
     CronLockModule,
     EventEmitterModule.forRoot({ wildcard: true, delimiter: "." }),
@@ -71,12 +72,11 @@ import { VerificationModule } from "./modules/verification/verification.module";
       ? [ScheduleModule.forRoot()]
       : []),
     JwtModule.register({}),
+    // In-memory storage (no Redis): limits are per instance, so the real
+    // ceiling is the limit × instance count (max 3). Fine for abuse control.
     ThrottlerModule.forRootAsync({
-      imports: [RedisModule],
-      inject: [RedisService],
-      useFactory: (redis: RedisService) => ({
+      useFactory: () => ({
         throttlers: [{ name: "default", ttl: 3600_000, limit: 60 }],
-        storage: new ThrottlerStorageRedisService(redis.getClient()),
         // Local-dev escape hatch: rate limiting only matters in production.
         // Hammering OTP/applications endpoints during manual QA was pegging
         // every talent into 429s and surfacing the generic "Something went

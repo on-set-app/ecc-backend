@@ -16,8 +16,8 @@ import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import {
   cacheKeys,
   UNREAD_CACHE_TTL_SECONDS,
-} from "../../infra/redis/cache-keys";
-import { CacheService } from "../../infra/redis/cache.service";
+} from "../../infra/cache/cache-keys";
+import { CacheService } from "../../infra/cache/cache.service";
 
 import {
   NotificationRepository,

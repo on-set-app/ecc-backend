@@ -37,7 +37,8 @@ export class HealthController {
         this.prismaIndicator.pingCheck("postgres", this.prisma, {
           timeout: 1500,
         }),
-      () => this.checkRedis(),
+      // Redis is optional (only auth may use it): checked only when set.
+      ...(this.redis.isConfigured() ? [() => this.checkRedis()] : []),
     ]);
   }
 
