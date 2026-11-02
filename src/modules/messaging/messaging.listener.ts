@@ -2,7 +2,6 @@ import { Injectable, Logger } from "@nestjs/common";
 import { OnEvent } from "@nestjs/event-emitter";
 
 import {
-  ConversationStatuses,
   Events,
   type ApplicationStatusChangedPayload,
   type BookingEventPayload,
@@ -30,15 +29,11 @@ import {
 //   application.shortlisted   → ensure thread exists (idempotent)
 //   application.rejected      → close thread (→ ARCHIVED)
 //   application.withdrawn     → close thread (→ ARCHIVED)
-//   booking.issued            → append SYSTEM message to the thread
-//   booking.accepted          → append SYSTEM message · → CONFIRMED ·
-//                               append contact.revealed SYSTEM message
-//   booking.declined          → append SYSTEM message (with reason) ·
-//                               → PENDING (only while the thread is open —
-//                               redaction resumes)
-//   booking.cancelled         → append SYSTEM message (with reason) ·
-//                               → ARCHIVED + close
-//   booking.completed         → append SYSTEM message · → ARCHIVED + close
+//   booking.*                 → append SYSTEM message · re-derive the
+//                               thread status from the committed booking
+//                               state (messaging.conversation.ts) ·
+//                               contact.revealed when that confirms it
+//   talent.blocked_producer   → close every thread between the pair
 //
 // All handlers swallow + log errors so a malformed payload or template
 // can't break the original domain transaction (which has already
@@ -296,7 +291,6 @@ export class MessagingListener {
       }
       try {
         await this.applyConversationTransition(
-          eventName,
           payload,
           thread.id,
           thread.talent.userId,
@@ -318,92 +312,30 @@ export class MessagingListener {
   }
 
   /**
-   * ON-SET Phase 2 — the single table of truth for how booking events
-   * move Thread.conversationStatus (invariants enforced by
-   * MessagingService.setConversationStatus, never re-derived at read
-   * time):
-   *
-   *   accepted  → CONFIRMED, then a second `contact.revealed` SYSTEM
-   *               message (same recipient + locale as the narration)
-   *               telling both parties the redaction gate dropped. The
-   *               notice is GATED on the transition actually applying —
-   *               a closed thread must never carry a "share your
-   *               numbers here" bubble it can't act on.
-   *   declined  → PENDING — redaction resumes. The service refuses the
-   *               transition when the thread is already closed, so a
-   *               late decline can never resurrect an archived thread.
-   *   cancelled → ARCHIVED + close, but ONLY when the thread is
-   *               currently CONFIRMED (cancel-after-accept: messages
-   *               sent while CONFIRMED carry raw contact details, so
-   *               the thread goes read-only). Cancel-from-ISSUED is the
-   *               booking module's prescribed correct-and-reissue step
-   *               — the thread stays open and PENDING, like a decline.
-   *   completed → ARCHIVED + close: the engagement is over.
-   *   issued    → reopens a booking-archived thread when the
-   *               application is still SHORTLISTED (fresh offer after
-   *               cancel-after-accept); otherwise no transition.
+   * QA 2026-11-02: the thread's status is DERIVED from the committed booking
+   * state (messaging.conversation.ts), not moved per event, so events that
+   * land out of order (cancel, then an immediate re-offer) converge on the
+   * right answer. When this sync is the one that confirms the thread, both
+   * sides get the contact.revealed notice — gated on the thread actually
+   * being open and CONFIRMED, never on a chat neither side can type in.
    */
   private async applyConversationTransition(
-    eventName:
-      | typeof Events.BookingIssued
-      | typeof Events.BookingAccepted
-      | typeof Events.BookingDeclined
-      | typeof Events.BookingCancelled
-      | typeof Events.BookingCompleted,
     payload: BookingEventPayload,
     threadId: string,
     talentUserId: string,
   ): Promise<void> {
-    switch (eventName) {
-      case Events.BookingAccepted: {
-        const applied = await this.messaging.setConversationStatus(
-          payload.applicationId,
-          ConversationStatuses.Confirmed,
-        );
-        // Refused transition (thread already closed — e.g. the talent
-        // withdrew while the offer was in flight): no reveal notice in
-        // a chat neither side can type in.
-        if (!applied) break;
-        await this.narrate({
-          threadId,
-          eventKey: CONTACT_REVEALED_KEY,
-          recipientUserId: payload.recipientUserId,
-          talentUserId,
-          tokens: { ...bookingTokens(payload), reason: undefined },
-          bookingId: payload.bookingId,
-        });
-        break;
-      }
-      case Events.BookingDeclined:
-        await this.messaging.setConversationStatus(
-          payload.applicationId,
-          ConversationStatuses.Pending,
-        );
-        break;
-      case Events.BookingCancelled:
-        // onlyIfConfirmed: archive is the cancel-after-accept penalty
-        // only. Cancel-from-ISSUED keeps the thread open + PENDING so
-        // the prescribed cancel-and-reissue flow keeps its chat.
-        await this.messaging.setConversationStatus(
-          payload.applicationId,
-          ConversationStatuses.Archived,
-          { close: true, onlyIfConfirmed: true },
-        );
-        break;
-      case Events.BookingCompleted:
-        await this.messaging.setConversationStatus(
-          payload.applicationId,
-          ConversationStatuses.Archived,
-          { close: true },
-        );
-        break;
-      default:
-        // BookingIssued — a fresh offer reopens a booking-archived
-        // thread while the application is still SHORTLISTED (the
-        // service guard filters application-terminal closes).
-        await this.messaging.reopenForNewOffer(payload.applicationId);
-        break;
-    }
+    const confirmedNow = await this.messaging.syncConversationWithBooking(
+      payload.applicationId,
+    );
+    if (!confirmedNow) return;
+    await this.narrate({
+      threadId,
+      eventKey: CONTACT_REVEALED_KEY,
+      recipientUserId: payload.recipientUserId,
+      talentUserId,
+      tokens: { ...bookingTokens(payload), reason: undefined },
+      bookingId: payload.bookingId,
+    });
   }
 
   private async closeThreadSafely(

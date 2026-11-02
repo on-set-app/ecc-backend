@@ -43,6 +43,7 @@ import {
   type ThreadWithApplicationStatus,
   type ThreadWithEmbeds,
 } from "./messaging.mapper";
+import { deriveConversation } from "./messaging.conversation";
 import { coerceLocale } from "./messaging.system-templates";
 import { MessagingRepository } from "./messaging.repository";
 
@@ -379,6 +380,37 @@ export class MessagingService {
     }
     if (open.length > 0)
       await this.invalidateThreadUnread(talentId, producerId);
+  }
+
+  /**
+   * QA 2026-11-02: bring the thread in line with the committed booking state
+   * (see messaging.conversation.ts). Called by the listener on every booking
+   * event instead of applying a per-event transition, so out-of-order events
+   * can no longer leave a live offer next to a closed thread. Returns TRUE
+   * when this call moved the thread INTO CONFIRMED — the cue for the
+   * contact.revealed notice, which must appear once and only on a thread
+   * both sides can write in.
+   */
+  async syncConversationWithBooking(applicationId: string): Promise<boolean> {
+    const result = await this.repo.syncConversation(
+      applicationId,
+      deriveConversation,
+    );
+    if (!result) return false;
+    if (result.before.open !== result.after.open) {
+      const participants = await this.repo.findParticipants(result.threadId);
+      if (participants) {
+        await this.invalidateThreadUnread(
+          participants.talentId,
+          participants.producerId,
+        );
+      }
+    }
+    return (
+      result.after.open &&
+      result.after.status === ConversationStatuses.Confirmed &&
+      result.before.status !== ConversationStatuses.Confirmed
+    );
   }
 
   /**

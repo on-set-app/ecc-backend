@@ -3,6 +3,7 @@ import request from "supertest";
 import { PrismaService } from "../../src/infra/prisma/prisma.service";
 import { RedisService } from "../../src/infra/redis/redis.service";
 import { TokenService } from "../../src/modules/auth/tokens/token.service";
+import { MessagingListener } from "../../src/modules/messaging/messaging.listener";
 import { createTestApp, type TestApp } from "../helpers/test-app";
 
 // =============================================================================
@@ -497,5 +498,126 @@ describe("integration — QA lifecycle slice", () => {
       .post("/v1/auth/refresh")
       .send({ refreshToken: w.talentRefresh });
     expect(res.body.code).toBe("ACCOUNT_LOCKED");
+  });
+
+  // ===========================================================================
+  // Thread status follows booking state
+  // ===========================================================================
+
+  it("cancel-after-accept then an immediate re-offer leaves the thread open, and accepting it confirms", async () => {
+    const w = await seed();
+    const threadId = await shortlist(w);
+    const auth = (t: string) => `Bearer ${t}`;
+    const threadStatus = () =>
+      prisma.thread.findUniqueOrThrow({ where: { id: threadId } });
+
+    const first = await request(server())
+      .post(`/v1/applications/${w.applicationId}/book`)
+      .set("Authorization", auth(w.producerToken))
+      .send({});
+    expect(first.status).toBeLessThan(300);
+    await request(server())
+      .post(`/v1/bookings/${first.body.id}/accept`)
+      .set("Authorization", auth(w.talentToken))
+      .expect((res) => {
+        if (res.status >= 300) throw new Error(`accept ${res.status}`);
+      });
+    await eventually(threadStatus, (t) => t.conversationStatus === "CONFIRMED");
+
+    // Cancel and re-offer back to back: the two listeners race.
+    await request(server())
+      .post(`/v1/bookings/${first.body.id}/cancel`)
+      .set("Authorization", auth(w.producerToken))
+      .send({})
+      .expect((res) => {
+        if (res.status >= 300) throw new Error(`cancel ${res.status}`);
+      });
+    const second = await request(server())
+      .post(`/v1/applications/${w.applicationId}/book`)
+      .set("Authorization", auth(w.producerToken))
+      .send({});
+    expect(second.status).toBeLessThan(300);
+
+    const settled = await eventually(
+      threadStatus,
+      (t) => t.conversationStatus === "PENDING" && t.closedAt === null,
+    );
+    expect(settled.conversationStatus).toBe("PENDING");
+    expect(settled.closedAt).toBeNull();
+
+    await request(server())
+      .post(`/v1/bookings/${second.body.id}/accept`)
+      .set("Authorization", auth(w.talentToken))
+      .expect((res) => {
+        if (res.status >= 300) throw new Error(`accept2 ${res.status}`);
+      });
+    const confirmed = await eventually(
+      threadStatus,
+      (t) => t.conversationStatus === "CONFIRMED",
+    );
+    expect(confirmed.closedAt).toBeNull();
+    await request(server())
+      .post(`/v1/threads/${threadId}/messages`)
+      .set("Authorization", auth(w.talentToken))
+      .send({ body: "see you on set" })
+      .expect(201);
+  });
+
+  it("converges on the booking state when the events arrive out of order", async () => {
+    const w = await seed();
+    const threadId = await shortlist(w);
+    await prisma.application.update({
+      where: { id: w.applicationId },
+      data: { status: "SHORTLISTED" },
+    });
+    // Committed state: an accepted booking was cancelled, then re-offered.
+    const cancelled = await prisma.booking.create({
+      data: {
+        applicationId: w.applicationId,
+        roleId: w.roleId,
+        talentId: w.talentId,
+        producerId: w.producerId,
+        status: "CANCELLED",
+        agreedPayStatus: "PAID",
+        acceptedAt: new Date(Date.now() - 60_000),
+        cancelledAt: new Date(Date.now() - 30_000),
+        issuedAt: new Date(Date.now() - 120_000),
+      },
+    });
+    const reissued = await prisma.booking.create({
+      data: {
+        applicationId: w.applicationId,
+        roleId: w.roleId,
+        talentId: w.talentId,
+        producerId: w.producerId,
+        status: "ISSUED",
+        agreedPayStatus: "PAID",
+      },
+    });
+    await prisma.thread.update({
+      where: { id: threadId },
+      data: { conversationStatus: "CONFIRMED" },
+    });
+    const base = {
+      applicationId: w.applicationId,
+      roleId: w.roleId,
+      talentId: w.talentId,
+      producerId: w.producerId,
+      recipientUserId: w.talentUserId,
+      roleTitle: "Lead",
+      projectTitle: "Cairo Nights",
+      producerCompanyName: "Mizan Studios",
+      talentDisplayName: "Sara Test",
+    };
+    const listener = ctx.app.get(MessagingListener);
+    // The re-offer's listener runs BEFORE the cancellation's.
+    await listener.onBookingIssued({ ...base, bookingId: reissued.id });
+    await listener.onBookingCancelled({ ...base, bookingId: cancelled.id });
+
+    const thread = await prisma.thread.findUniqueOrThrow({
+      where: { id: threadId },
+    });
+    expect(thread.conversationStatus).toBe("PENDING");
+    expect(thread.closedAt).toBeNull();
   });
 });

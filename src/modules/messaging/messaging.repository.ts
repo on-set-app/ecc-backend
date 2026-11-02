@@ -11,6 +11,10 @@ import { ConversationStatuses, type ConversationStatus } from "@shared";
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
 import type {
+  DerivedConversation,
+  LatestBookingState,
+} from "./messaging.conversation";
+import type {
   MessageWithFromUser,
   ThreadWithApplicationStatus,
   ThreadWithEmbeds,
@@ -58,6 +62,13 @@ export interface CreateSystemMessageData {
   // QA 2026-11-02: the template tokens, so the line can be re-rendered for
   // each viewer at read time.
   readonly systemParams?: Readonly<Record<string, string | undefined>>;
+}
+
+/** Status + open/closed of a thread before and after a sync. */
+export interface ConversationSync {
+  readonly threadId: string;
+  readonly before: { status: ConversationStatus; open: boolean };
+  readonly after: { status: ConversationStatus; open: boolean };
 }
 
 /** A thread id plus the viewer's last-read stamp, for unread counting. */
@@ -391,6 +402,63 @@ export class MessagingRepository {
   closeThread(threadId: string): Promise<Thread> {
     return this.setConversationStatus(threadId, ConversationStatuses.Archived, {
       close: true,
+    });
+  }
+
+  /**
+   * QA 2026-11-02: re-derive the thread's status from the committed booking
+   * state under a row lock. Concurrent listeners for the same application
+   * serialize on the lock, and each one reads the bookings AFTER acquiring
+   * it, so the last writer always writes the answer for the latest state.
+   * `derive` is the policy (see messaging.conversation.ts); this persists.
+   */
+  async syncConversation(
+    applicationId: string,
+    derive: (
+      applicationStatus: ApplicationStatus,
+      latest: LatestBookingState | null,
+    ) => DerivedConversation | null,
+  ): Promise<ConversationSync | null> {
+    return this.prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<Array<{ id: string }>>(
+        Prisma.sql`SELECT "id" FROM "Thread" WHERE "applicationId" = ${applicationId} FOR UPDATE`,
+      );
+      const id = locked[0]?.id;
+      if (!id) return null;
+      const thread = await tx.thread.findUniqueOrThrow({
+        where: { id },
+        include: {
+          application: { select: { status: true } },
+          talent: { select: { blockedProducers: true } },
+        },
+      });
+      const latest = await tx.booking.findFirst({
+        where: { applicationId },
+        orderBy: [{ issuedAt: "desc" }, { id: "desc" }],
+        select: { status: true, acceptedAt: true },
+      });
+      const next = derive(thread.application.status, latest);
+      const before = {
+        status: thread.conversationStatus,
+        open: thread.closedAt === null,
+      };
+      if (!next) return { threadId: id, before, after: before };
+      // A block keeps the thread shut whatever the bookings say.
+      const blocked = thread.talent.blockedProducers.includes(
+        thread.producerId,
+      );
+      const after = { status: next.status, open: next.open && !blocked };
+      if (after.status !== before.status || after.open !== before.open) {
+        await tx.thread.update({
+          where: { id },
+          data: {
+            conversationStatus: after.status,
+            // First close wins: never re-stamp an existing closedAt.
+            closedAt: after.open ? null : (thread.closedAt ?? new Date()),
+          },
+        });
+      }
+      return { threadId: id, before, after };
     });
   }
 

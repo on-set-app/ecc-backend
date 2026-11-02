@@ -50,6 +50,9 @@ function makeMessaging() {
     // contact.revealed follow-up on this.
     setConversationStatus: jest.fn().mockResolvedValue(true),
     reopenForNewOffer: jest.fn().mockResolvedValue(undefined),
+    // Resolves TRUE = "this sync confirmed the thread" — the accepted
+    // branch gates the contact.revealed follow-up on it.
+    syncConversationWithBooking: jest.fn().mockResolvedValue(false),
   };
 }
 
@@ -91,17 +94,16 @@ const applicationPayload: ApplicationStatusChangedPayload = {
 };
 
 describe("MessagingListener booking.accepted", () => {
-  it("narrates, stamps CONFIRMED, then appends the contact.revealed follow-up", async () => {
+  it("narrates, syncs the thread, then appends the contact.revealed follow-up", async () => {
     const { listener, messaging } = makeListener();
+    messaging.syncConversationWithBooking.mockResolvedValue(true);
 
     await listener.onBookingAccepted(bookingPayload);
 
-    expect(messaging.setConversationStatus).toHaveBeenCalledWith(
+    expect(messaging.syncConversationWithBooking).toHaveBeenCalledWith(
       "application-1",
-      "CONFIRMED",
     );
     expect(messaging.appendSystemMessage).toHaveBeenCalledTimes(2);
-    // First append is the narration for the domain event itself.
     expect(messaging.appendSystemMessage).toHaveBeenNthCalledWith(
       1,
       expect.objectContaining({
@@ -110,8 +112,6 @@ describe("MessagingListener booking.accepted", () => {
         bookingId: "booking-1",
       }),
     );
-    // Second append is the synthetic contact-reveal notice — same
-    // recipient, same booking reference.
     expect(messaging.appendSystemMessage).toHaveBeenNthCalledWith(
       2,
       expect.objectContaining({
@@ -122,17 +122,18 @@ describe("MessagingListener booking.accepted", () => {
         body: "Booking confirmed — you can now share phone numbers and contact details in this chat.",
       }),
     );
-    // Ordering: the status flip lands before the reveal message so a
-    // client refetching on the new message already sees CONFIRMED.
-    const statusOrder =
-      messaging.setConversationStatus.mock.invocationCallOrder[0];
+    // The status lands before the reveal so a client refetching on the
+    // new message already sees CONFIRMED.
+    const syncOrder =
+      messaging.syncConversationWithBooking.mock.invocationCallOrder[0];
     const revealOrder =
       messaging.appendSystemMessage.mock.invocationCallOrder[1];
-    expect(statusOrder).toBeLessThan(revealOrder);
+    expect(syncOrder).toBeLessThan(revealOrder);
   });
 
   it("renders the contact.revealed follow-up in Arabic for ar-locale recipients", async () => {
     const { listener, prisma, messaging } = makeListener();
+    messaging.syncConversationWithBooking.mockResolvedValue(true);
     prisma.user.findUnique.mockResolvedValue({ locale: "ar" });
 
     await listener.onBookingAccepted(bookingPayload);
@@ -145,106 +146,49 @@ describe("MessagingListener booking.accepted", () => {
       }),
     );
   });
-});
 
-describe("MessagingListener booking.declined", () => {
-  it("narrates and returns the conversation to PENDING (service guards closed threads)", async () => {
+  it("skips the contact.revealed notice when the sync did not confirm the thread", async () => {
     const { listener, messaging } = makeListener();
+    messaging.syncConversationWithBooking.mockResolvedValue(false);
 
-    await listener.onBookingDeclined(bookingPayload);
+    await listener.onBookingAccepted(bookingPayload);
 
-    expect(messaging.setConversationStatus).toHaveBeenCalledWith(
-      "application-1",
-      "PENDING",
-    );
-    // Only the narration lands — no contact.revealed on a decline.
     expect(messaging.appendSystemMessage).toHaveBeenCalledTimes(1);
     expect(messaging.appendSystemMessage).toHaveBeenCalledWith(
-      expect.objectContaining({ systemEventType: "booking.declined" }),
+      expect.objectContaining({ systemEventType: "booking.accepted" }),
     );
   });
 });
 
-describe("MessagingListener booking.cancelled / booking.completed", () => {
-  it("onBookingCancelled archives ONLY a confirmed thread (cancel-after-accept)", async () => {
+describe("MessagingListener booking events sync the thread from booking state", () => {
+  it.each([
+    ["onBookingIssued", "booking.issued"],
+    ["onBookingDeclined", "booking.declined"],
+    ["onBookingCancelled", "booking.cancelled"],
+    ["onBookingCompleted", "booking.completed"],
+  ] as const)("%s narrates and re-derives the status", async (method, key) => {
     const { listener, messaging } = makeListener();
 
-    await listener.onBookingCancelled(bookingPayload);
+    await listener[method](bookingPayload);
 
     expect(messaging.appendSystemMessage).toHaveBeenCalledWith(
-      expect.objectContaining({ systemEventType: "booking.cancelled" }),
+      expect.objectContaining({ systemEventType: key }),
     );
-    // onlyIfConfirmed: cancel-from-ISSUED (thread still PENDING) is the
-    // prescribed correct-and-reissue step — the service leaves those
-    // threads open; only cancel-after-accept archives.
-    expect(messaging.setConversationStatus).toHaveBeenCalledWith(
+    expect(messaging.syncConversationWithBooking).toHaveBeenCalledWith(
       "application-1",
-      "ARCHIVED",
-      { close: true, onlyIfConfirmed: true },
     );
   });
 
-  it("onBookingCompleted archives and closes the thread unconditionally", async () => {
+  it("still syncs when the narration append fails", async () => {
     const { listener, messaging } = makeListener();
-
-    await listener.onBookingCompleted(bookingPayload);
-
-    expect(messaging.appendSystemMessage).toHaveBeenCalledWith(
-      expect.objectContaining({ systemEventType: "booking.completed" }),
-    );
-    expect(messaging.setConversationStatus).toHaveBeenCalledWith(
-      "application-1",
-      "ARCHIVED",
-      { close: true },
-    );
-  });
-});
-
-describe("MessagingListener booking.issued", () => {
-  it("narrates and offers a booking-archived thread the reopen path", async () => {
-    const { listener, messaging } = makeListener();
-
-    await listener.onBookingIssued(bookingPayload);
-
-    expect(messaging.appendSystemMessage).toHaveBeenCalledTimes(1);
-    expect(messaging.setConversationStatus).not.toHaveBeenCalled();
-    // The reopen guard (thread closed + application still SHORTLISTED)
-    // lives in the service — the listener always offers the chance.
-    expect(messaging.reopenForNewOffer).toHaveBeenCalledWith("application-1");
-  });
-});
-
-describe("MessagingListener transition independence (review findings)", () => {
-  it("still applies the status transition when the narration append fails", async () => {
-    const { listener, messaging } = makeListener();
-    // First append (the narration) blows up; the correctness-critical
-    // transition must run anyway — a dropped write would be permanent,
-    // invisible drift on the redaction gate.
     messaging.appendSystemMessage.mockRejectedValueOnce(new Error("db blip"));
 
     await expect(
       listener.onBookingCancelled(bookingPayload),
     ).resolves.toBeUndefined();
 
-    expect(messaging.setConversationStatus).toHaveBeenCalledWith(
+    expect(messaging.syncConversationWithBooking).toHaveBeenCalledWith(
       "application-1",
-      "ARCHIVED",
-      { close: true, onlyIfConfirmed: true },
-    );
-  });
-
-  it("skips the contact.revealed notice when the CONFIRMED transition was refused", async () => {
-    const { listener, messaging } = makeListener();
-    // Closed thread: the service refuses CONFIRMED and reports false.
-    messaging.setConversationStatus.mockResolvedValue(false);
-
-    await listener.onBookingAccepted(bookingPayload);
-
-    // Narration only — no "share your numbers here" bubble in a chat
-    // neither side can type in.
-    expect(messaging.appendSystemMessage).toHaveBeenCalledTimes(1);
-    expect(messaging.appendSystemMessage).toHaveBeenCalledWith(
-      expect.objectContaining({ systemEventType: "booking.accepted" }),
     );
   });
 });
@@ -272,7 +216,7 @@ describe("MessagingListener error discipline", () => {
     await listener.onBookingAccepted(bookingPayload);
 
     expect(messaging.appendSystemMessage).not.toHaveBeenCalled();
-    expect(messaging.setConversationStatus).not.toHaveBeenCalled();
+    expect(messaging.syncConversationWithBooking).not.toHaveBeenCalled();
   });
 
   it("swallows append failures instead of throwing (booking txn already committed)", async () => {
@@ -286,7 +230,9 @@ describe("MessagingListener error discipline", () => {
 
   it("swallows transition failures after the narration landed", async () => {
     const { listener, messaging } = makeListener();
-    messaging.setConversationStatus.mockRejectedValue(new Error("db down"));
+    messaging.syncConversationWithBooking.mockRejectedValue(
+      new Error("db down"),
+    );
 
     await expect(
       listener.onBookingCancelled(bookingPayload),
