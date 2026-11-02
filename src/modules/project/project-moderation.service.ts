@@ -76,6 +76,11 @@ export class ProjectModerationService {
           moderatedAt,
           moderatedBy: adminUserId,
           rejectionReason: null,
+          // Set once, never cleared: "was ever public" is what makes a
+          // project undeletable (projects slice, QA 2026-11-02 P0).
+          ...(project.firstPublishedAt === null
+            ? { firstPublishedAt: moderatedAt }
+            : {}),
           approvedSnapshot: buildApprovedSnapshot(
             project,
             moderatedAt,
