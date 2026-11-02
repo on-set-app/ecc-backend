@@ -423,3 +423,17 @@ describe("MessagingListener per-side narration", () => {
     );
   });
 });
+
+describe("MessagingListener talent.blocked_producer", () => {
+  it("closes every thread between the pair", async () => {
+    const { listener, messaging } = makeListener();
+    const closeThreadsBetween = jest.fn().mockResolvedValue(undefined);
+    (messaging as Record<string, unknown>).closeThreadsBetween =
+      closeThreadsBetween;
+    await listener.onTalentBlockedProducer({
+      talentId: "talent-1",
+      producerId: "producer-1",
+    });
+    expect(closeThreadsBetween).toHaveBeenCalledWith("talent-1", "producer-1");
+  });
+});

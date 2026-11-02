@@ -6,6 +6,7 @@ import {
   Events,
   type ApplicationStatusChangedPayload,
   type BookingEventPayload,
+  type TalentBlockedProducerPayload,
   type TapeRequestEventPayload,
 } from "@shared";
 
@@ -73,7 +74,8 @@ export class MessagingListener {
         talentId: payload.talentId,
         producerId: payload.producerId,
       });
-      if (result.created) {
+      // null: the talent has blocked this producer — no conversation.
+      if (result?.created) {
         // Seed the thread with a welcoming SYSTEM message so the talent
         // sees the conversation isn't empty when they tap in. Recipient
         // is the talent (the producer is the one who shortlisted, no
@@ -94,6 +96,25 @@ export class MessagingListener {
     } catch (err) {
       this.logger.error(
         `onShortlisted failed for application ${payload.applicationId}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+  }
+
+  // QA 2026-11-02: a block closes every thread between the two parties.
+  @OnEvent(Events.TalentBlockedProducer)
+  async onTalentBlockedProducer(
+    payload: TalentBlockedProducerPayload,
+  ): Promise<void> {
+    try {
+      await this.messaging.closeThreadsBetween(
+        payload.talentId,
+        payload.producerId,
+      );
+    } catch (err) {
+      this.logger.error(
+        `closeThreadsBetween failed for talent ${payload.talentId}: ${
           err instanceof Error ? err.message : String(err)
         }`,
       );

@@ -21,6 +21,7 @@ import {
 import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
 import {
   MessageOnlyContactError,
+  ThreadBlockedError,
   ThreadClosedError,
 } from "../../common/errors/domain-errors";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
@@ -35,6 +36,7 @@ import { TalentRepository } from "../talent/talent.repository";
 
 import { sanitizeMessageBody } from "../../common/anti-leakage/anti-leakage";
 import {
+  isBlocked,
   toMessageView,
   toThreadView,
   type MessageViewer,
@@ -173,6 +175,13 @@ export class MessagingService {
     input: SendMessageInput,
   ): Promise<SendMessageResult> {
     const { thread, side } = await this.expectViewerSide(userId, threadId);
+    // A block silences the thread in both directions. Checked before the
+    // closed guard so the client learns WHY it cannot write.
+    if (isBlocked(thread)) {
+      throw new ThreadBlockedError(
+        "Messaging is not available between these accounts.",
+      );
+    }
     if (thread.closedAt !== null) {
       throw new ThreadClosedError(
         "This thread is closed — no new messages can be sent.",
@@ -296,7 +305,7 @@ export class MessagingService {
     applicationId: string;
     talentId: string;
     producerId: string;
-  }): Promise<{ id: string; created: boolean }> {
+  }): Promise<{ id: string; created: boolean } | null> {
     const existing = await this.repo.findByApplicationId(args.applicationId);
     if (existing) {
       // Re-open if it was closed (e.g. talent withdrew, then re-applied
@@ -304,6 +313,9 @@ export class MessagingService {
       // but the listener stays correct if it ever does).
       return { id: existing.id, created: false };
     }
+    // No new conversation between blocked parties (null = no thread).
+    const talent = await this.talents.findById(args.talentId);
+    if (talent?.blockedProducers?.includes(args.producerId)) return null;
     const thread = await this.repo.upsertThread({
       applicationId: args.applicationId,
       talentId: args.talentId,
@@ -349,6 +361,24 @@ export class MessagingService {
     if (!thread || thread.closedAt !== null) return;
     await this.repo.closeThread(thread.id);
     await this.invalidateThreadUnread(thread.talentId, thread.producerId);
+  }
+
+  /**
+   * Block (QA 2026-11-02): close every open thread between a talent and a
+   * producer. Called by the listener on talent.blocked_producer. Reads and
+   * sends are also guarded at request time (isBlocked), so a missed event
+   * can never leave a blocked pair able to message.
+   */
+  async closeThreadsBetween(
+    talentId: string,
+    producerId: string,
+  ): Promise<void> {
+    const open = await this.repo.findOpenBetween(talentId, producerId);
+    for (const thread of open) {
+      await this.repo.closeThread(thread.id);
+    }
+    if (open.length > 0)
+      await this.invalidateThreadUnread(talentId, producerId);
   }
 
   /**

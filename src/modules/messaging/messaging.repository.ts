@@ -100,6 +100,17 @@ export class MessagingRepository {
     }) as Promise<ThreadWithApplicationStatus | null>;
   }
 
+  /** Open threads between one talent and one producer (block cascade). */
+  findOpenBetween(
+    talentId: string,
+    producerId: string,
+  ): Promise<Array<{ id: string }>> {
+    return this.prisma.thread.findMany({
+      where: { talentId, producerId, closedAt: null },
+      select: { id: true },
+    });
+  }
+
   /** Resolve a thread by application id (the natural unique key). */
   // Application status rides along so the service can distinguish
   // booking-lifecycle closes (reopenable while SHORTLISTED) from

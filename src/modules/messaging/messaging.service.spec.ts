@@ -11,6 +11,7 @@ import type {
 import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
 import {
   MessageOnlyContactError,
+  ThreadBlockedError,
   ThreadClosedError,
 } from "../../common/errors/domain-errors";
 import type { CacheService } from "../../infra/redis/cache.service";
@@ -60,6 +61,7 @@ function makeRepo() {
     closeThread: jest.fn(),
     setConversationStatus: jest.fn(),
     reopenThread: jest.fn(),
+    findOpenBetween: jest.fn().mockResolvedValue([]),
   };
 }
 
@@ -925,5 +927,72 @@ describe("MessagingService per-viewer projection", () => {
     expect(repo.countUnreadByThread).toHaveBeenCalledWith("TALENT", [
       { id: "th1", readAt: null },
     ]);
+  });
+});
+
+// =============================================================================
+// QA 2026-11-02 — blocks
+// =============================================================================
+
+function blockedThread(overrides: Partial<ThreadWithApplicationStatus> = {}) {
+  const row = makeThreadRow(overrides);
+  return {
+    ...row,
+    talent: { ...row.talent, blockedProducers: ["p1"] },
+  } as ThreadWithApplicationStatus;
+}
+
+describe("MessagingService blocks", () => {
+  it.each([
+    ["the talent", "u-talent"],
+    ["the producer", "u-prod"],
+  ])(
+    "refuses a message from %s once the talent blocked the producer",
+    async (_who, userId) => {
+      const repo = makeRepo();
+      repo.findById.mockResolvedValueOnce(blockedThread());
+      const { service } = makeService({ repo });
+      await expect(
+        service.sendMessage(userId, "th1", { body: "hello" }),
+      ).rejects.toThrow(ThreadBlockedError);
+      expect(repo.appendUserMessageInTransaction).not.toHaveBeenCalled();
+    },
+  );
+
+  it("shows a blocked thread as CLOSED", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValueOnce(blockedThread());
+    const { service } = makeService({ repo });
+    const view = await service.getThread("u-prod", "th1");
+    expect(view.state).toBe("CLOSED");
+  });
+
+  it("does not open a thread between blocked parties", async () => {
+    const repo = makeRepo();
+    repo.findByApplicationId.mockResolvedValueOnce(null);
+    const talents = makeTalentRepo();
+    talents.findById.mockResolvedValueOnce({
+      id: "t1",
+      blockedProducers: ["p1"],
+    });
+    const { service } = makeService({ repo, talents });
+    const result = await service.ensureThreadForApplication({
+      applicationId: "a1",
+      talentId: "t1",
+      producerId: "p1",
+    });
+    expect(result).toBeNull();
+    expect(repo.upsertThread).not.toHaveBeenCalled();
+  });
+
+  it("closes every open thread between the two on block", async () => {
+    const repo = makeRepo();
+    repo.findOpenBetween = jest
+      .fn()
+      .mockResolvedValue([{ id: "th1" }, { id: "th2" }]);
+    const { service } = makeService({ repo });
+    await service.closeThreadsBetween("t1", "p1");
+    expect(repo.closeThread).toHaveBeenCalledWith("th1");
+    expect(repo.closeThread).toHaveBeenCalledWith("th2");
   });
 });

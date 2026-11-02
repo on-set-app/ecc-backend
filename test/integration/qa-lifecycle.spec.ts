@@ -279,4 +279,35 @@ describe("integration — QA lifecycle slice", () => {
       .expect(422);
     expect(res.body.code).toBe("MESSAGE_ONLY_CONTACT");
   });
+
+  // ===========================================================================
+  // Blocks
+  // ===========================================================================
+
+  it("a block stops messaging in both directions and shows the thread closed", async () => {
+    const w = await seed();
+    const threadId = await shortlist(w);
+
+    await request(server())
+      .post("/v1/talents/me/block")
+      .set("Authorization", `Bearer ${w.talentToken}`)
+      .send({ producerId: w.producerId })
+      .expect((res) => {
+        if (res.status >= 300) throw new Error(`block ${res.status}`);
+      });
+
+    for (const token of [w.producerToken, w.talentToken]) {
+      const res = await request(server())
+        .post(`/v1/threads/${threadId}/messages`)
+        .set("Authorization", `Bearer ${token}`)
+        .send({ body: "hello" })
+        .expect(403);
+      expect(res.body.code).toBe("THREAD_BLOCKED");
+    }
+    const view = await request(server())
+      .get(`/v1/threads/${threadId}`)
+      .set("Authorization", `Bearer ${w.producerToken}`)
+      .expect(200);
+    expect(view.body.state).toBe("CLOSED");
+  });
 });

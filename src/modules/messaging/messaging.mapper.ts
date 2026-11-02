@@ -191,6 +191,14 @@ export function messageBodyFor(
 // Thread → ThreadView
 // ---------------------------------------------------------------------------
 
+/**
+ * QA 2026-11-02: a talent's block on the producer silences the thread in
+ * both directions, whether or not the close write has landed yet.
+ */
+export function isBlocked(thread: ThreadWithEmbeds): boolean {
+  return thread.talent.blockedProducers?.includes(thread.producerId) ?? false;
+}
+
 export function toThreadView(
   thread: ThreadWithEmbeds,
   viewer: MessageViewer,
@@ -199,7 +207,7 @@ export function toThreadView(
   const lastMessage = thread.messages[0] ?? null;
   return {
     id: thread.id,
-    state: thread.closedAt === null ? "OPEN" : "CLOSED",
+    state: thread.closedAt === null && !isBlocked(thread) ? "OPEN" : "CLOSED",
     // Denormalized lifecycle column — read verbatim, never re-derived
     // (the listener is the single writer; see shared/enums
     // ConversationStatus for the state semantics).
