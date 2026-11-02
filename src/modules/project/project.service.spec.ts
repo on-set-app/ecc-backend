@@ -400,6 +400,20 @@ describe("ProjectService — cover image", () => {
     });
   });
 
+  // QA 2026-11-02 (N-4) sent `coverKey: null` to a live project that never
+  // had a cover: nothing changed, so it rightly stayed live.
+  it("keeps a live project live when it clears a cover it never had", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(
+      withRoles(makeProjectRow({ status: "PUBLISHED", coverUrl: null })),
+    );
+    repo.update.mockResolvedValue(
+      withRoles(makeProjectRow({ status: "PUBLISHED" })),
+    );
+    await svc.update("u1", "pr1", { coverKey: null });
+    expect(repo.update.mock.calls[0][1]).not.toHaveProperty("status");
+  });
+
   it("refuses a cover key that was never uploaded", async () => {
     const { svc, repo, r2 } = makeService();
     repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
