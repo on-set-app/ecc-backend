@@ -96,8 +96,8 @@ Local secrets live in `~/.config/on-set/secrets.env` (mode 600), never in git, a
 6. **Secret values** (stdin, never printed; one `versions add` per secret):
    ```sh
    add() { printf %s "$2" | gcloud secrets versions add "$1" --project on-set-prod --data-file=- >/dev/null && echo "set $1"; }
-   add database-url        "postgresql://postgres.<ref>:<pw-urlencoded>@aws-0-eu-central-1.pooler.supabase.com:6543/postgres?pgbouncer=true&connection_limit=5"
-   add database-url-direct "postgresql://postgres.<ref>:<pw-urlencoded>@aws-0-eu-central-1.pooler.supabase.com:5432/postgres"
+   add database-url        "postgresql://postgres.<ref>:<pw-urlencoded>@aws-1-eu-central-1.pooler.supabase.com:6543/postgres?pgbouncer=true&connection_limit=5"
+   add database-url-direct "postgresql://postgres.<ref>:<pw-urlencoded>@aws-1-eu-central-1.pooler.supabase.com:5432/postgres"
    add jwt-access-secret   "$(openssl rand -base64 48)"
    add jwt-refresh-secret  "$(openssl rand -base64 48)"
    add otp-hmac-secret     "$(openssl rand -base64 48)"
