@@ -620,4 +620,28 @@ describe("integration — QA lifecycle slice", () => {
     expect(thread.conversationStatus).toBe("PENDING");
     expect(thread.closedAt).toBeNull();
   });
+
+  it("revoking a session family stops its access tokens immediately", async () => {
+    const w = await seed();
+    const rotated = await request(server())
+      .post("/v1/auth/refresh")
+      .send({ refreshToken: w.talentRefresh })
+      .expect(200);
+    const fresh = `Bearer ${rotated.body.accessToken as string}`;
+    await request(server())
+      .get("/v1/notifications/me/unread-count")
+      .set("Authorization", fresh)
+      .expect(200);
+
+    // Replaying the already-rotated token is reuse: the family is revoked…
+    await request(server())
+      .post("/v1/auth/refresh")
+      .send({ refreshToken: w.talentRefresh })
+      .expect(401);
+    // …and so is the access token that family minted, before it expires.
+    await request(server())
+      .get("/v1/notifications/me/unread-count")
+      .set("Authorization", fresh)
+      .expect(401);
+  });
 });

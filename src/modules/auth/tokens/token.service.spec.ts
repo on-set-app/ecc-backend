@@ -7,6 +7,7 @@ import {
   RefreshTokenInvalidError,
   RefreshTokenReusedError,
 } from "../../../common/errors/domain-errors";
+import type { PrincipalStatusService } from "../../../infra/principal/principal-status.service";
 import type { PrismaService } from "../../../infra/prisma/prisma.service";
 
 import { TokenService } from "./token.service";
@@ -159,12 +160,16 @@ describe("TokenService", () => {
     const config = makeConfig();
     const jwt = new JwtService({});
     const { api, rows, deletedUsers } = makePrismaShim();
+    const principals = {
+      markFamilyRevoked: jest.fn().mockResolvedValue(undefined),
+    };
     const service = new TokenService(
       jwt,
       config,
       api as unknown as PrismaService,
+      principals as unknown as PrincipalStatusService,
     );
-    return { service, api, rows, jwt, config, deletedUsers };
+    return { service, api, rows, jwt, config, deletedUsers, principals };
   }
 
   it("issues an access/refresh pair and persists the refresh jti", async () => {
@@ -218,6 +223,23 @@ describe("TokenService", () => {
     await expect(service.rotate(first.refreshToken)).rejects.toBeInstanceOf(
       AccountLockedError,
     );
+  });
+
+  it("carries the session family on the access token", async () => {
+    const { service, jwt } = makeService();
+    const pair = await service.issuePair({ userId: "u1", role: "TALENT" });
+    const claims = jwt.decode(pair.accessToken) as { fam?: string };
+    const refresh = jwt.decode(pair.refreshToken) as { family: string };
+    expect(claims.fam).toBe(refresh.family);
+  });
+
+  it("logout marks the family revoked for the access-token lifetime", async () => {
+    const { service, jwt, principals } = makeService();
+    const pair = await service.issuePair({ userId: "u1", role: "TALENT" });
+    await service.revokeByRefreshToken(pair.refreshToken);
+    const { family } = jwt.decode(pair.refreshToken) as { family: string };
+    // 15m default access TTL.
+    expect(principals.markFamilyRevoked).toHaveBeenCalledWith(family, 900);
   });
 
   it("rejects an unknown refresh token", async () => {

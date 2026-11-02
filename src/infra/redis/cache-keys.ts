@@ -23,6 +23,8 @@ export const PRINCIPAL_STATUS_TTL_SECONDS = 60;
 
 export const cacheKeys = {
   principalStatus: (userId: string): string => `principal:status:${userId}`,
+  revokedFamily: (family: string): string =>
+    `principal:revoked-family:${family}`,
   notificationUnread: (userId: string): string => `unread:notif:${userId}`,
   threadUnread: (side: "TALENT" | "PRODUCER", profileId: string): string =>
     `unread:threads:${side}:${profileId}`,
