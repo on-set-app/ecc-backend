@@ -278,6 +278,26 @@ export class RoleNotDeletableError extends AppError {
   readonly status = 409;
 }
 
+export class ProjectNotDeletableError extends AppError {
+  readonly code = ErrorCodes.PROJECT_NOT_DELETABLE;
+  readonly status = 409;
+}
+
+export class ProjectCityInvalidError extends AppError {
+  readonly code = ErrorCodes.PROJECT_CITY_INVALID;
+  readonly status = 400;
+}
+
+export class RoleAgeBelowAdultError extends AppError {
+  readonly code = ErrorCodes.ROLE_AGE_BELOW_ADULT;
+  readonly status = 400;
+}
+
+export class ProjectDateInPastError extends AppError {
+  readonly code = ErrorCodes.PROJECT_DATE_IN_PAST;
+  readonly status = 400;
+}
+
 /** Close-role on an already-closed role. */
 export class RoleAlreadyClosedError extends AppError {
   readonly code = ErrorCodes.ROLE_ALREADY_CLOSED;

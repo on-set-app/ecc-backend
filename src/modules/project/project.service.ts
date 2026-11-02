@@ -49,6 +49,7 @@ import {
   ProjectInvalidTransitionError,
   ProjectNotEditableError,
   ProjectNothingToReopenError,
+  ProjectNotDeletableError,
   ProjectRequiresRoleError,
   RoleNotDeletableError,
   RoleNotEditableError,
@@ -376,7 +377,23 @@ export class ProjectService {
         `Only drafts can be deleted (project is ${project.status.toLowerCase()})`,
       );
     }
-    await this.repo.softDelete(project.id);
+    // QA 2026-11-02 (P0): a draft that was once live, or that holds any
+    // application, carries other people's history. Close it instead.
+    if (project.firstPublishedAt !== null) {
+      throw this.notDeletable("EVER_PUBLISHED");
+    }
+    const deleted = await this.repo.softDeleteDraft(project.id);
+    if (!deleted) throw this.notDeletable("HAS_APPLICATIONS");
+  }
+
+  private notDeletable(
+    reason: "EVER_PUBLISHED" | "HAS_APPLICATIONS",
+  ): ProjectNotDeletableError {
+    return new ProjectNotDeletableError(
+      "Project cannot be deleted",
+      "This project was published or has applications — close it instead",
+      { reason },
+    );
   }
 
   /** Producer dashboard list — own projects, newest first. */
@@ -771,14 +788,30 @@ export class ProjectService {
     const project = await this.expectPendingReview(projectId);
     const moderatedAt = new Date();
     const result = await this.prisma.$transaction(async (tx) => {
-      const next = await tx.project.update({
-        where: { id: project.id, deletedAt: null },
+      // Guarded on PENDING_REVIEW so two approvals racing each other (or an
+      // approve racing a reject) commit once; the loser gets a 409 and its
+      // side effects never run.
+      const flipped = await tx.project.updateMany({
+        where: { id: project.id, deletedAt: null, status: "PENDING_REVIEW" },
         data: {
           status: "PUBLISHED",
           moderatedAt,
           moderatedBy: adminUserId,
           rejectionReason: null,
+          // QA 2026-11-02 (P0): set once, never cleared — "was ever public"
+          // is what makes a project undeletable.
+          ...(project.firstPublishedAt === null
+            ? { firstPublishedAt: moderatedAt }
+            : {}),
         },
+      });
+      if (flipped.count === 0) {
+        throw new ProjectInvalidTransitionError(
+          "Project is no longer pending review",
+        );
+      }
+      const next = await tx.project.findUniqueOrThrow({
+        where: { id: project.id },
         include: { roles: { orderBy: { createdAt: "asc" } } },
       });
       // Read the producer's existing firstProjectApprovedAt so we only set
@@ -1099,6 +1132,16 @@ export class ProjectService {
     if (role.project.status !== "DRAFT" || role.project.rolesFrozen) {
       throw new RoleNotDeletableError(
         `Role cannot be deleted while project is ${role.project.status.toLowerCase()} — close it instead`,
+      );
+    }
+    // QA 2026-11-02 (P0): the role row is what applications, threads and
+    // bookings hang off — deleting it cascades through all of them. A role
+    // on a project that was ever live is history, whatever the status now.
+    if (role.project.firstPublishedAt !== null) {
+      throw new RoleNotDeletableError(
+        "Role cannot be deleted — the project was published; close it instead",
+        undefined,
+        { reason: "EVER_PUBLISHED" },
       );
     }
     await this.roles.delete(role.id);

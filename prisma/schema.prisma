@@ -649,6 +649,11 @@ model Project {
   // work ended, not by when the project was drafted — and CLOSED rows that
   // predate this column read as NULL rather than as "closed at the epoch".
   closedAt        DateTime?
+  // QA 2026-11-02 (P0): when this project first went live. Set once by the
+  // first approval and never cleared, so a project that was published,
+  // edited back into review, rejected and bumped to DRAFT still remembers
+  // it was public — and can never be deleted (close it instead).
+  firstPublishedAt DateTime?
 
   roles Role[]
 

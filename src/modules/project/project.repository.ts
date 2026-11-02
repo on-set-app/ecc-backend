@@ -183,6 +183,26 @@ export class ProjectRepository {
   }
 
   /**
+   * QA 2026-11-02 (P0): discard a draft only while it is still a draft
+   * nobody has touched — never published, no application on any role. The
+   * predicate is re-asserted in the write so an approval or an application
+   * landing after the service's read cannot be swept away. False = refused.
+   */
+  async softDeleteDraft(id: string): Promise<boolean> {
+    const result = await this.prisma.project.updateMany({
+      where: {
+        id,
+        deletedAt: null,
+        status: { in: ["DRAFT", "REJECTED"] },
+        firstPublishedAt: null,
+        roles: { none: { applications: { some: {} } } },
+      },
+      data: { deletedAt: new Date() },
+    });
+    return result.count > 0;
+  }
+
+  /**
    * Close every still-open role whose project's apply deadline — or whose
    * shoot itself — has passed.
    *

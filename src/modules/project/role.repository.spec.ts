@@ -123,10 +123,15 @@ describe("RoleRepository.delete", () => {
     await expect(repo.delete("r1")).rejects.toBeInstanceOf(
       RoleNotDeletableError,
     );
-    expect(prisma.role.deleteMany.mock.calls[0][0].where.project).toEqual({
+    const where = prisma.role.deleteMany.mock.calls[0][0].where;
+    expect(where.project).toEqual({
       deletedAt: null,
       status: "DRAFT",
       rolesFrozen: false,
+      firstPublishedAt: null,
     });
+    // QA 2026-11-02 (P0): the write itself refuses a role with history.
+    expect(where.applications).toEqual({ none: {} });
+    expect(where.bookings).toEqual({ none: {} });
   });
 });

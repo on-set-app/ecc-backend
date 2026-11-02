@@ -96,6 +96,15 @@ export const ErrorCodes = {
   ROLE_NOT_EDITABLE: "ROLE_NOT_EDITABLE",
   ROLE_NOT_DELETABLE: "ROLE_NOT_DELETABLE",
   ROLE_ALREADY_CLOSED: "ROLE_ALREADY_CLOSED",
+  // QA 2026-11-02 (P0): a project that was ever published, or that has any
+  // application, keeps its record — the owner closes it instead.
+  PROJECT_NOT_DELETABLE: "PROJECT_NOT_DELETABLE",
+  // A city must be a taxonomy value belonging to the project's governorate.
+  PROJECT_CITY_INVALID: "PROJECT_CITY_INVALID",
+  // An ADULT role cannot target anyone under 18.
+  ROLE_AGE_BELOW_ADULT: "ROLE_AGE_BELOW_ADULT",
+  // A schedule date (shoot day, apply deadline) set in the past.
+  PROJECT_DATE_IN_PAST: "PROJECT_DATE_IN_PAST",
 
   // Apply deadlines (ON-SET Phase 7)
   PROJECT_DEADLINE_PASSED: "PROJECT_DEADLINE_PASSED",

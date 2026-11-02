@@ -1,0 +1,231 @@
+// =============================================================================
+// QA 2026-11-02 — projects slice regressions, end to end against Postgres.
+// -----------------------------------------------------------------------------
+// The P0 here was data loss: a project that had been live was edited, sent
+// back to review, rejected and bumped to DRAFT, and `DELETE /roles/:id` then
+// cascaded through its applications, threads and bookings. These scenarios
+// keep the real foreign keys in the loop, which a mocked unit test cannot.
+// =============================================================================
+import request from "supertest";
+
+import { PrismaService } from "../../src/infra/prisma/prisma.service";
+import { RedisService } from "../../src/infra/redis/redis.service";
+import { TokenService } from "../../src/modules/auth/tokens/token.service";
+import { createTestApp, type TestApp } from "../helpers/test-app";
+
+const PROJECT_BODY = {
+  title: "QA Project",
+  type: "FILM",
+  description: "A long enough description to satisfy the schema.",
+  city: "Cairo",
+  governorate: "Cairo",
+  shootStart: "2027-04-15T00:00:00.000Z",
+  shootEnd: "2027-04-30T00:00:00.000Z",
+};
+
+const ROLE_BODY = {
+  title: "Lead role",
+  headcount: 1,
+  gender: "MALE",
+  ageMin: 25,
+  ageMax: 40,
+  category: "ACTOR",
+  requiredSkills: [],
+  dialects: [],
+  payStatus: "PAID",
+  payAmountEgp: 50000,
+  description: "A meaty lead role with several primary scenes.",
+};
+
+describe("integration — QA 2026-11-02 projects slice", () => {
+  let ctx: TestApp;
+  let prisma: PrismaService;
+  let redis: RedisService;
+  let tokens: TokenService;
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+    prisma = ctx.app.get(PrismaService);
+    redis = ctx.app.get(RedisService);
+    tokens = ctx.app.get(TokenService);
+  });
+
+  afterAll(async () => {
+    await ctx.close();
+  });
+
+  beforeEach(async () => {
+    await redis.getClient().flushdb();
+    await prisma.auditLog.deleteMany();
+    await prisma.notification.deleteMany();
+    await prisma.application.deleteMany();
+    await prisma.role.deleteMany();
+    await prisma.project.deleteMany();
+    await prisma.producerProfile.deleteMany();
+    await prisma.talentProfile.deleteMany();
+    await prisma.refreshToken.deleteMany();
+    await prisma.user.deleteMany();
+  });
+
+  const http = () => request(ctx.app.getHttpServer());
+
+  async function makeUser(
+    phone: string,
+    role: "PRODUCER" | "ADMIN" | "TALENT",
+  ): Promise<{ id: string; token: string }> {
+    const user = await prisma.user.create({
+      data: { phone, role, roleConfirmedAt: new Date(), locale: "ar" },
+    });
+    const token = (await tokens.issuePair({ userId: user.id, role }))
+      .accessToken;
+    return { id: user.id, token };
+  }
+
+  async function makeProducer(phone = "+201011110000") {
+    const user = await makeUser(phone, "PRODUCER");
+    const profile = await prisma.producerProfile.create({
+      data: {
+        userId: user.id,
+        companyName: "Verified Studio",
+        companyType: "PRODUCTION_HOUSE",
+        city: "Cairo",
+        governorate: "Cairo",
+        verified: true,
+      },
+    });
+    return { ...user, producerId: profile.id };
+  }
+
+  async function makeTalent(phone: string, gender: "MALE" | "FEMALE") {
+    const user = await makeUser(phone, "TALENT");
+    const talent = await prisma.talentProfile.create({
+      data: {
+        userId: user.id,
+        displayName: `Talent ${phone.slice(-4)}`,
+        dob: new Date("1995-06-15T00:00:00.000Z"),
+        gender,
+        city: "Cairo",
+        governorate: "Cairo",
+        categories: ["ACTOR"],
+        languages: ["ARABIC"],
+        skills: [],
+        dialects: [],
+        openToTravel: false,
+        allergies: "peanuts",
+        bloodType: "A_POS",
+        weightKg: 70,
+      },
+    });
+    return { ...user, talentId: talent.id };
+  }
+
+  async function draftWithRole(producerToken: string) {
+    const project = await http()
+      .post("/v1/projects")
+      .set("Authorization", `Bearer ${producerToken}`)
+      .send(PROJECT_BODY)
+      .expect(201);
+    const role = await http()
+      .post(`/v1/projects/${project.body.id}/roles`)
+      .set("Authorization", `Bearer ${producerToken}`)
+      .send(ROLE_BODY)
+      .expect(201);
+    return { projectId: project.body.id as string, roleId: role.body.id };
+  }
+
+  async function publish(
+    projectId: string,
+    producerToken: string,
+    adminToken: string,
+  ) {
+    await http()
+      .post(`/v1/projects/${projectId}/submit`)
+      .set("Authorization", `Bearer ${producerToken}`)
+      .expect(201);
+    await http()
+      .post(`/v1/admin/projects/${projectId}/approve`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .expect(200);
+  }
+
+  async function livePublishedProject() {
+    const producer = await makeProducer();
+    const admin = await makeUser("+201099999999", "ADMIN");
+    const { projectId, roleId } = await draftWithRole(producer.token);
+    await publish(projectId, producer.token, admin.token);
+    return { producer, admin, projectId, roleId };
+  }
+
+  // ===========================================================================
+  // P0 — deletion never cascades through live history
+  // ===========================================================================
+  describe("deletion", () => {
+    it("refuses to delete a role or project that was once published, even after it is back in DRAFT", async () => {
+      const { producer, admin, projectId, roleId } =
+        await livePublishedProject();
+      const talent = await makeTalent("+201022220000", "MALE");
+      await http()
+        .post(`/v1/roles/${roleId}/applications`)
+        .set("Authorization", `Bearer ${talent.token}`)
+        .send({})
+        .expect(201);
+
+      // Live edit → review → reject → re-edit bumps it to DRAFT.
+      await http()
+        .patch(`/v1/projects/${projectId}`)
+        .set("Authorization", `Bearer ${producer.token}`)
+        .send({ title: "QA Project — new title" })
+        .expect(200);
+      await http()
+        .post(`/v1/admin/projects/${projectId}/reject`)
+        .set("Authorization", `Bearer ${admin.token}`)
+        .send({ reason: "Fix the title" })
+        .expect(200);
+      const bumped = await http()
+        .patch(`/v1/projects/${projectId}`)
+        .set("Authorization", `Bearer ${producer.token}`)
+        .send({ title: "QA Project — fixed" })
+        .expect(200);
+      expect(bumped.body.status).toBe("DRAFT");
+
+      const roleDelete = await http()
+        .delete(`/v1/roles/${roleId}`)
+        .set("Authorization", `Bearer ${producer.token}`)
+        .expect(409);
+      expect(roleDelete.body.code).toBe("ROLE_NOT_DELETABLE");
+
+      const projectDelete = await http()
+        .delete(`/v1/projects/${projectId}`)
+        .set("Authorization", `Bearer ${producer.token}`)
+        .expect(409);
+      expect(projectDelete.body.code).toBe("PROJECT_NOT_DELETABLE");
+
+      expect(await prisma.application.count({ where: { roleId } })).toBe(1);
+      expect(
+        (await prisma.project.findUniqueOrThrow({ where: { id: projectId } }))
+          .deletedAt,
+      ).toBeNull();
+    });
+
+    it("still lets a producer discard a role and a draft that never went live", async () => {
+      const producer = await makeProducer();
+      const { projectId, roleId } = await draftWithRole(producer.token);
+      await http()
+        .delete(`/v1/roles/${roleId}`)
+        .set("Authorization", `Bearer ${producer.token}`)
+        .expect(204);
+      await http()
+        .delete(`/v1/projects/${projectId}`)
+        .set("Authorization", `Bearer ${producer.token}`)
+        .expect(204);
+    });
+
+    it("stamps firstPublishedAt once, on the first approval", async () => {
+      const { projectId } = await livePublishedProject();
+      const row = await prisma.project.findUniqueOrThrow({
+        where: { id: projectId },
+      });
+      expect(row.firstPublishedAt).toBeInstanceOf(Date);
+    });
+  });
+});

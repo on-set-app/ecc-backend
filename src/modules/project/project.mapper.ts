@@ -79,6 +79,7 @@ export function toProjectView(project: ProjectWithRoles): ProjectView {
     moderatedAt: project.moderatedAt ? project.moderatedAt.toISOString() : null,
     moderatedBy: project.moderatedBy ?? null,
     closedAt: project.closedAt ? project.closedAt.toISOString() : null,
+    firstPublishedAt: project.firstPublishedAt?.toISOString() ?? null,
     rejectionReason: project.rejectionReason ?? null,
     roles: project.roles.map(toRoleView),
     createdAt: project.createdAt.toISOString(),

@@ -128,14 +128,26 @@ export class RoleRepository {
 
   /**
    * Hard delete — same race-resistant pattern as update(). Producer must be
-   * acting on a DRAFT, unfrozen project; if that's no longer true at write
-   * time, deleteMany matches zero rows and we surface a 409 RoleNotDeletableError.
+   * acting on a DRAFT, unfrozen, never-published project and the role must
+   * carry no application; if that's no longer true at write time,
+   * deleteMany matches zero rows and we surface a 409 RoleNotDeletableError.
    */
   async delete(id: string): Promise<void> {
+    // QA 2026-11-02 (P0): applications, threads and bookings cascade from
+    // this row, so the write itself refuses a role with any application or
+    // on a project that was ever published — not just the service check.
     const result = await this.prisma.role.deleteMany({
       where: {
         id,
-        project: { deletedAt: null, status: "DRAFT", rolesFrozen: false },
+        applications: { none: {} },
+        bookings: { none: {} },
+        invitations: { none: {} },
+        project: {
+          deletedAt: null,
+          status: "DRAFT",
+          rolesFrozen: false,
+          firstPublishedAt: null,
+        },
       },
     });
     if (result.count === 0) {

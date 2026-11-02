@@ -62,6 +62,7 @@ function makeProject(overrides: Partial<Project> = {}): Project {
   return {
     id: "proj1",
     producerId: "p1",
+    firstPublishedAt: null,
     title: "Crossroads",
     type: "FILM",
     description: "A feature film",

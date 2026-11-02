@@ -599,6 +599,9 @@ export const ProjectView = z.object({
   // ON-SET Phase 9 — when the producer wrapped this. Null on every status
   // except CLOSED, and null on CLOSED rows that predate the column.
   closedAt: z.string().datetime().nullable(),
+  // QA 2026-11-02: when the project first went live. Non-null means it can
+  // never be deleted — the client offers Close instead of Delete.
+  firstPublishedAt: z.string().datetime().nullable(),
   // Reviewer-supplied reason on REJECTED. Mirrors the verification pattern.
   rejectionReason: z.string().nullable(),
   roles: z.array(RoleView),
