@@ -17,7 +17,10 @@ import type { ProducerRepository } from "../producer/producer.repository";
 import type { TalentRepository } from "../talent/talent.repository";
 
 import { ApplicationService } from "./application.service";
-import { toApplicationView, type ApplicationWithEmbeds } from "./application.mapper";
+import {
+  toApplicationView,
+  type ApplicationWithEmbeds,
+} from "./application.mapper";
 import type { ApplicationRepository } from "./application.repository";
 
 // =============================================================================

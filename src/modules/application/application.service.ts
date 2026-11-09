@@ -342,9 +342,7 @@ export class ApplicationService {
     // Opening the applicant counts as seeing it, the same as the applicant
     // list does (ProjectService.markApplicationsSeen). The talent reads
     // this as "Seen".
-    const app = found.producerSeenAt
-      ? found
-      : await this.stampSeen(found);
+    const app = found.producerSeenAt ? found : await this.stampSeen(found);
     // QA 2026-11-02: the producer could not see what the talent attached.
     // Only the detail read resolves the media; list rows stay lean.
     const media = await this.repo.findSelectedMedia(
