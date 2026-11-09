@@ -311,6 +311,23 @@ describe("integration — Sprint 3: submit / approve / reject / search-gate flow
     expect(Array.isArray(search.body.items)).toBe(true);
     expect(search.body.items.length).toBeGreaterThanOrEqual(1);
     expect(search.body).toHaveProperty("nextCursor");
+
+    // Name search: any case, any part of the name.
+    const byName = await request(ctx.app.getHttpServer())
+      .get("/v1/talents")
+      .query({ q: "  test TAL " })
+      .set("Authorization", `Bearer ${prodToken}`)
+      .expect(200);
+    expect(
+      byName.body.items.map((r: { displayName: string }) => r.displayName),
+    ).toContain("Test Talent");
+
+    const noMatch = await request(ctx.app.getHttpServer())
+      .get("/v1/talents")
+      .query({ q: "nobody-by-this-name" })
+      .set("Authorization", `Bearer ${prodToken}`)
+      .expect(200);
+    expect(noMatch.body.items).toHaveLength(0);
   });
 
   it("6. non-publishing producer is blocked from talent search by canSearchTalent gate", async () => {

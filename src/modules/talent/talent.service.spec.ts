@@ -934,6 +934,22 @@ describe("TalentService.search", () => {
     expect(result.nextCursor).not.toBeNull();
   });
 
+  it("passes the name query to the repository as nameQuery", async () => {
+    const repo = makeRepo();
+    repo.search.mockResolvedValue([]);
+    const svc = new TalentService(
+      repo as unknown as TalentRepository,
+      makeProducerStub(true) as unknown as ProducerRepository,
+      makeEventsStub(),
+    );
+
+    await svc.search("u1", { limit: 20, q: "nour" } as never);
+
+    expect(repo.search).toHaveBeenCalledWith(
+      expect.objectContaining({ nameQuery: "nour" }),
+    );
+  });
+
   it("returns null nextCursor when fewer rows than limit are returned", async () => {
     const repo = makeRepo();
     repo.search.mockResolvedValue([]); // zero rows

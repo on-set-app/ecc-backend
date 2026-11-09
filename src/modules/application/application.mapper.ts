@@ -33,6 +33,9 @@ export type ApplicationWithEmbeds = Application & {
   // `activeBookingId`. List paths intentionally omit it (cost) — those
   // surfaces don't need to deep-link from a row to a single booking.
   bookings?: Pick<Booking, "id">[];
+  // Present on every read that uses APPLICATION_EMBEDS; absent on bare
+  // write responses, which then report no thread.
+  thread?: { id: string } | null;
 };
 
 export function ageFrom(dob: Date | null): number | null {
@@ -145,6 +148,8 @@ export function toApplicationView(
           toMediaAssetView,
         )
       : null,
+    producerSeenAt: app.producerSeenAt?.toISOString() ?? null,
+    threadId: app.thread?.id ?? null,
   };
 }
 

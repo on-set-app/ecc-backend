@@ -658,6 +658,7 @@ export class TalentService {
       dobMin,
       dobMax,
       openToTravel: query.openToTravel,
+      nameQuery: query.q,
       cursorId: cursorPayload?.id,
       limit: query.limit,
       requestingProducerId: producer.id,

@@ -158,6 +158,12 @@ export const ApplicationView = z.object({
   // are dropped. URLs are the same public media URLs the talent's profile
   // serves, so no signing or expiry applies.
   selectedMedia: z.array(MediaAssetView).nullable(),
+  // When the producer first looked at this application (the applicant list
+  // or the applicant detail). Null = not yet. Shown to the talent as "Seen".
+  producerSeenAt: z.string().datetime().nullable(),
+  // The conversation opened when the producer shortlisted; null until then.
+  // Lets the talent's application screen link straight to the chat.
+  threadId: z.string().nullable(),
 });
 export type ApplicationView = z.infer<typeof ApplicationView>;
 

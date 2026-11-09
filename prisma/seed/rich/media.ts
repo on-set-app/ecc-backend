@@ -65,6 +65,12 @@ export interface PhotoSpec {
   readonly subtitle: string;
   readonly paletteIndex: number;
   /**
+   * A person's photo: draw a plain head-and-shoulders silhouette and no
+   * text. Lettering baked into a headshot (Latin initials, an English name)
+   * reads wrong on Arabic screens, and the app already prints the name.
+   */
+  readonly portrait?: boolean;
+  /**
    * Use this exact storage key instead of deriving one from owner/segment —
    * for namespaces that aren't gallery media, e.g. `private/identity/...`.
    */
@@ -130,6 +136,10 @@ export class MediaFactory {
     width: number,
     height: number,
   ): void {
+    if (spec.portrait) {
+      this.drawPortrait(file, spec, width, height);
+      return;
+    }
     const [from, to] = this.palette(spec.paletteIndex);
     execFileSync(
       "convert",
@@ -156,6 +166,38 @@ export class MediaFactory {
         "-annotate",
         `+0+${Math.round(height / 6.5)}`,
         spec.subtitle,
+        "-quality",
+        "82",
+        file,
+      ],
+      { stdio: "ignore" },
+    );
+  }
+
+  /** Gradient with a soft silhouette: head circle over a shoulder ellipse. */
+  private drawPortrait(
+    file: string,
+    spec: PhotoSpec,
+    width: number,
+    height: number,
+  ): void {
+    const [from, to] = this.palette(spec.paletteIndex);
+    const cx = Math.round(width / 2);
+    const headY = Math.round(height * 0.42);
+    const headR = Math.round(width * 0.17);
+    const shoulderY = Math.round(height * 0.92);
+    execFileSync(
+      "convert",
+      [
+        "-size",
+        `${width}x${height}`,
+        `gradient:${from}-${to}`,
+        "-fill",
+        "rgba(255,255,255,0.42)",
+        "-draw",
+        `circle ${cx},${headY} ${cx + headR},${headY}`,
+        "-draw",
+        `ellipse ${cx},${shoulderY} ${Math.round(width * 0.36)},${Math.round(height * 0.3)} 0,360`,
         "-quality",
         "82",
         file,

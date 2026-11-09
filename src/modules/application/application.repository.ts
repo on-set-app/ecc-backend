@@ -99,6 +99,8 @@ const NEWEST_ORDER: Prisma.ApplicationOrderByWithRelationInput[] = [
  */
 const APPLICATION_EMBEDS = {
   role: { include: { project: true } },
+  // 0..1 by the unique applicationId — one index probe per row.
+  thread: { select: { id: true } },
   talent: {
     include: {
       mediaAssets: {
@@ -135,6 +137,17 @@ export class ApplicationRepository {
           take: 1,
         },
       },
+    });
+  }
+
+  /**
+   * First-look stamp for one application. Idempotent: the null predicate
+   * keeps the original time when the producer opens it again.
+   */
+  async markSeen(id: string, seenAt: Date): Promise<void> {
+    await this.prisma.application.updateMany({
+      where: { id, producerSeenAt: null },
+      data: { producerSeenAt: seenAt },
     });
   }
 
