@@ -1,6 +1,10 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
-import type { ApplicationStatus, MediaAsset } from "@prisma/client";
+import type {
+  ApplicationStatus,
+  MediaAsset,
+  ProducerProfile,
+} from "@prisma/client";
 
 import {
   BULK_REJECT_OUTCOMES,
@@ -102,6 +106,8 @@ const FOLDER_TO_STATUSES: Record<
 
 @Injectable()
 export class ApplicationService {
+  private readonly logger = new Logger(ApplicationService.name);
+
   constructor(
     private readonly repo: ApplicationRepository,
     private readonly talents: TalentRepository,
@@ -446,9 +452,25 @@ export class ApplicationService {
     );
     // Events after the commit, never inside it (see emitSettled), and in
     // request order so notifications arrive in the order the producer chose.
+    // The writes are committed: one bad emit must neither turn this into a
+    // 500 nor cost the people after it their message. Every row is the
+    // caller's own (checked above), so the producer is the one looked up.
     for (const id of ids) {
       const updated = movedById.get(id);
-      if (updated) await this.emitRejected(updated);
+      if (!updated) continue;
+      try {
+        await this.emitStatusEventFor(
+          Events.ApplicationRejected,
+          updated,
+          "talent",
+          producer,
+        );
+      } catch (err) {
+        this.logger.error(
+          `Bulk reject: event for application ${id} failed: ${err instanceof Error ? err.message : String(err)}`,
+          err instanceof Error ? err.stack : undefined,
+        );
+      }
     }
 
     return {
@@ -707,13 +729,23 @@ export class ApplicationService {
     app: ApplicationWithEmbeds,
     recipientSide: "talent" | "producer",
   ): Promise<void> {
-    const project = app.role.project;
-    const producer = await this.producers.findById(project.producerId);
+    const producer = await this.producers.findById(app.role.project.producerId);
     if (!producer) {
       // Should never happen — producer must exist for the project to exist.
       // Skip emission rather than break the original write.
       return;
     }
+    await this.emitStatusEventFor(event, app, recipientSide, producer);
+  }
+
+  /** `emitStatusEvent` with the project's producer already in hand. */
+  private async emitStatusEventFor(
+    event: (typeof Events)[keyof typeof Events],
+    app: ApplicationWithEmbeds,
+    recipientSide: "talent" | "producer",
+    producer: Pick<ProducerProfile, "id" | "userId" | "companyName">,
+  ): Promise<void> {
+    const project = app.role.project;
     let recipientUserId: string | null;
     if (recipientSide === "talent") {
       recipientUserId = app.talent.userId ?? null;

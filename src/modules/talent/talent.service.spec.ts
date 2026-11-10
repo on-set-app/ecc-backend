@@ -1,12 +1,13 @@
 import type { TalentProfile } from "@prisma/client";
 
-import { BLOCKED_PRODUCERS_LIST_MAX } from "@shared";
+import { BLOCKED_PRODUCERS_LIST_MAX, BLOCKED_PRODUCERS_MAX } from "@shared";
 
 import { NotFoundError } from "../../common/errors/app-error";
 import {
   ProducerNotApprovedForSearchError,
   ProducerNotVerifiedError,
   ProducerProfileRequiredError,
+  TalentBlockLimitError,
   TalentExternalCreditLimitError,
   TalentProfileExistsError,
 } from "../../common/errors/domain-errors";
@@ -510,10 +511,12 @@ describe("TalentService", () => {
   // QA 2026-11-02 (N-5): block and unblock are single atomic array updates
   // (array_append / array_remove), so parallel calls cannot overwrite each
   // other. The repository reports whether the row actually changed.
-  function blockService(changed: boolean) {
+  function blockService(changed: boolean, blockedAfter: string[] = []) {
     const repo = makeRepo();
     repo.findByUserId.mockResolvedValue(baseProfile());
-    repo.findById.mockResolvedValue(baseProfile());
+    repo.findById.mockResolvedValue(
+      baseProfile({ blockedProducers: blockedAfter }),
+    );
     repo.addBlockedProducer.mockResolvedValue(changed);
     repo.removeBlockedProducer.mockResolvedValue(changed);
     const events = makeEventsStub();
@@ -528,7 +531,11 @@ describe("TalentService", () => {
   it("blocks a producer with an atomic append and tells messaging", async () => {
     const { svc, repo, events } = blockService(true);
     await svc.blockProducer("u1", "p2");
-    expect(repo.addBlockedProducer).toHaveBeenCalledWith("t1", "p2");
+    expect(repo.addBlockedProducer).toHaveBeenCalledWith(
+      "t1",
+      "p2",
+      BLOCKED_PRODUCERS_MAX,
+    );
     expect(repo.update).not.toHaveBeenCalled();
     expect(events.emitAsync).toHaveBeenCalledWith("talent.blocked_producer", {
       talentId: "t1",
@@ -537,9 +544,29 @@ describe("TalentService", () => {
   });
 
   it("block is idempotent when producer already blocked", async () => {
-    const { svc, events } = blockService(false);
+    const { svc, events } = blockService(false, ["p1"]);
     await svc.blockProducer("u1", "p1");
     expect(events.emitAsync).not.toHaveBeenCalled();
+  });
+
+  // Every block in force must fit the Blocked accounts list, so blocking
+  // stops at BLOCKED_PRODUCERS_MAX (the repo checks it in the append).
+  it("refuses a block past BLOCKED_PRODUCERS_MAX with TALENT_BLOCK_LIMIT", async () => {
+    const full = Array.from(
+      { length: BLOCKED_PRODUCERS_MAX },
+      (_, i) => `p${i}`,
+    );
+    const { svc, events } = blockService(false, full);
+    const err = await svc.blockProducer("u1", "new").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(TalentBlockLimitError);
+    expect((err as TalentBlockLimitError).code).toBe("TALENT_BLOCK_LIMIT");
+    expect(events.emitAsync).not.toHaveBeenCalled();
+  });
+
+  it("the list cap is at least the blocking cap", () => {
+    expect(BLOCKED_PRODUCERS_LIST_MAX).toBeGreaterThanOrEqual(
+      BLOCKED_PRODUCERS_MAX,
+    );
   });
 
   it("unblocks a producer with an atomic remove and tells messaging", async () => {
@@ -1394,7 +1421,7 @@ describe("TalentService.listBlockedProducers", () => {
     ]);
     const result = await makeSvc(repo).listBlockedProducers("u1");
     expect(repo.findBlockedProducerIds).toHaveBeenCalledWith("u1");
-    expect(repo.findBlockedProducers).toHaveBeenCalledWith(["p3", "p2", "p1"]);
+    expect(repo.findBlockedProducers).toHaveBeenCalledWith(["p1", "p2", "p3"]);
     expect(result.items.map((i) => i.producerId)).toEqual(["p3", "p2", "p1"]);
     expect(result.items[0]).toEqual({
       producerId: "p3",
@@ -1411,6 +1438,22 @@ describe("TalentService.listBlockedProducers", () => {
     repo.findBlockedProducers.mockResolvedValue([producerRow("p1")]);
     const result = await makeSvc(repo).listBlockedProducers("u1");
     expect(result.items.map((i) => i.producerId)).toEqual(["p1"]);
+  });
+
+  it("drops deleted producers before the cap, so they take no slot", async () => {
+    const repo = makeRepo();
+    // Oldest first; the five newest blocks are deleted accounts.
+    const live = Array.from(
+      { length: BLOCKED_PRODUCERS_LIST_MAX },
+      (_, i) => `p${i}`,
+    );
+    const gone = Array.from({ length: 5 }, (_, i) => `gone${i}`);
+    repo.findBlockedProducerIds.mockResolvedValue([...live, ...gone]);
+    repo.findBlockedProducers.mockResolvedValue(live.map(producerRow));
+    const result = await makeSvc(repo).listBlockedProducers("u1");
+    expect(result.items).toHaveLength(BLOCKED_PRODUCERS_LIST_MAX);
+    // The oldest live block is still listed, so it can be undone.
+    expect(result.items.at(-1)?.producerId).toBe("p0");
   });
 
   it("caps the list at BLOCKED_PRODUCERS_LIST_MAX, keeping the newest", async () => {

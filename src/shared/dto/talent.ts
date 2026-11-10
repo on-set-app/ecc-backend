@@ -349,8 +349,15 @@ export type BlockProducerInput = z.infer<typeof BlockProducerInput>;
 // there is no one left to recognise.
 // =============================================================================
 
-/** Most rows the block list returns; older blocks beyond it stay in force. */
-export const BLOCKED_PRODUCERS_LIST_MAX = 100;
+/**
+ * Most producers one talent can block. POST /talents/me/block answers 409
+ * TALENT_BLOCK_LIMIT past it, so every block in force fits in the list and
+ * can be seen and undone there.
+ */
+export const BLOCKED_PRODUCERS_MAX = 200;
+
+/** The block list returns every block, so its cap is the blocking cap. */
+export const BLOCKED_PRODUCERS_LIST_MAX = BLOCKED_PRODUCERS_MAX;
 
 export const BlockedProducerView = z.object({
   producerId: z.string(),

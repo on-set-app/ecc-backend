@@ -1,9 +1,9 @@
 import { Injectable } from "@nestjs/common";
-import type {
-  Application,
-  ApplicationStatus,
-  MediaAsset,
+import {
   Prisma,
+  type Application,
+  type ApplicationStatus,
+  type MediaAsset,
 } from "@prisma/client";
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
@@ -110,6 +110,15 @@ const APPLICATION_EMBEDS = {
     },
   },
 } satisfies Prisma.ApplicationInclude;
+
+/**
+ * Interactive-transaction budget for a bulk transition. The work is a fixed
+ * four statements, but Prisma's 5 s default is tight on a remote database
+ * under lock contention; waiting longer for a connection than this is
+ * better reported as a failure than queued behind.
+ */
+const BULK_TRANSITION_TIMEOUT_MS = 15_000;
+const BULK_TRANSITION_MAX_WAIT_MS = 5_000;
 
 export interface TransitionResult {
   readonly application: ApplicationWithEmbeds;
@@ -367,11 +376,19 @@ export class ApplicationRepository {
 
   /**
    * `transition` for several applications in ONE transaction (bulk "Not
-   * this time"). Each row is still status-guarded on its own: a row that
-   * left `from` since the caller read it is left alone and simply missing
-   * from the result, so a race with a talent's withdraw or an accept never
-   * fails the batch. Rows are visited in id order, so two overlapping bulk
-   * requests take their row locks in the same order and cannot deadlock.
+   * this time"), in a fixed number of round trips whatever the batch size:
+   *
+   *   1. lock the rows still in `from` (`SELECT … FOR UPDATE`, id order, so
+   *      two overlapping bulk requests cannot deadlock),
+   *   2. one guarded `updateMany` over exactly those rows,
+   *   3. one read and one write for their ISSUED offers.
+   *
+   * The lock is what makes the result honest: a row a talent withdrew (or
+   * an accept booked) after the caller's read is not locked, not moved and
+   * absent from the result, so the service reports it SKIPPED. The embeds
+   * are read after the commit, outside the transaction.
+   *
+   * Lock order matches BookingRepository (Application → Booking).
    */
   async transitionMany(
     ids: readonly string[],
@@ -379,15 +396,54 @@ export class ApplicationRepository {
     to: ApplicationStatus,
     opts: { readonly cancelIssuedOffers: boolean },
   ): Promise<TransitionResult[]> {
-    const ordered = [...ids].sort();
-    return this.prisma.$transaction(async (tx) => {
-      const moved: TransitionResult[] = [];
-      for (const id of ordered) {
-        const result = await transitionInTx(tx, id, from, to, opts);
-        if (result) moved.push(result);
-      }
-      return moved;
+    if (ids.length === 0 || from.length === 0) return [];
+    const { movedIds, cancelled } = await this.prisma.$transaction(
+      async (tx) => {
+        const locked = await tx.$queryRaw<{ id: string }[]>`
+          SELECT "id" FROM "Application"
+          WHERE "id" IN (${Prisma.join([...ids])})
+            AND "status"::text IN (${Prisma.join([...from])})
+          ORDER BY "id"
+          FOR UPDATE`;
+        const lockedIds = locked.map((row) => row.id);
+        if (lockedIds.length === 0) {
+          return { movedIds: [] as string[], cancelled: [] };
+        }
+        await tx.application.updateMany({
+          where: { id: { in: lockedIds }, status: { in: [...from] } },
+          data: { status: to },
+        });
+        let issued: { id: string; applicationId: string }[] = [];
+        if (opts.cancelIssuedOffers) {
+          issued = await tx.booking.findMany({
+            where: { applicationId: { in: lockedIds }, status: "ISSUED" },
+            select: { id: true, applicationId: true },
+          });
+          if (issued.length > 0) {
+            await tx.booking.updateMany({
+              where: { id: { in: issued.map((b) => b.id) }, status: "ISSUED" },
+              data: { status: "CANCELLED", cancelledAt: new Date() },
+            });
+          }
+        }
+        return { movedIds: lockedIds, cancelled: issued };
+      },
+      {
+        timeout: BULK_TRANSITION_TIMEOUT_MS,
+        maxWait: BULK_TRANSITION_MAX_WAIT_MS,
+      },
+    );
+    if (movedIds.length === 0) return [];
+    const applications = await this.prisma.application.findMany({
+      where: { id: { in: movedIds } },
+      include: APPLICATION_EMBEDS,
     });
+    return applications.map((application) => ({
+      application,
+      cancelledBookingIds: cancelled
+        .filter((b) => b.applicationId === application.id)
+        .map((b) => b.id),
+    }));
   }
 
   /**

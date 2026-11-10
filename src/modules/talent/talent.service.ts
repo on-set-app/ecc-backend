@@ -15,6 +15,7 @@ import type {
 } from "@shared";
 import {
   BLOCKED_PRODUCERS_LIST_MAX,
+  BLOCKED_PRODUCERS_MAX,
   EXTERNAL_CREDITS_MAX,
   Events,
   type ProfileUpdatedPayload,
@@ -30,6 +31,7 @@ import {
   ProducerNotApprovedForSearchError,
   ProducerNotVerifiedError,
   ProducerProfileRequiredError,
+  TalentBlockLimitError,
   TalentExternalCreditLimitError,
   TalentProfileExistsError,
 } from "../../common/errors/domain-errors";
@@ -379,8 +381,20 @@ export class TalentService {
   ): Promise<TalentProfile> {
     const current = await this.repo.findByUserId(userId);
     if (!current) throw new NotFoundError("Talent profile not found");
-    // One atomic append (N-5): parallel blocks no longer overwrite each other.
-    const added = await this.repo.addBlockedProducer(current.id, producerId);
+    // One atomic append (N-5): parallel blocks no longer overwrite each other,
+    // and the cap is checked in the same statement.
+    const added = await this.repo.addBlockedProducer(
+      current.id,
+      producerId,
+      BLOCKED_PRODUCERS_MAX,
+    );
+    const after = (await this.repo.findById(current.id)) ?? current;
+    // Not added and not already there: the list is full.
+    if (!added && !after.blockedProducers.includes(producerId)) {
+      throw new TalentBlockLimitError(
+        `You can block up to ${BLOCKED_PRODUCERS_MAX} producers; unblock one to block another`,
+      );
+    }
     if (added) {
       // Messaging closes the open threads between the pair.
       const payload: TalentBlockedProducerPayload = {
@@ -389,7 +403,7 @@ export class TalentService {
       };
       await emitSettled(this.events, Events.TalentBlockedProducer, payload);
     }
-    return (await this.repo.findById(current.id)) ?? current;
+    return after;
   }
 
   async unblockProducer(
@@ -414,22 +428,26 @@ export class TalentService {
   }
 
   /**
-   * N-07 Blocked accounts: the talent's own blocks, newest first, capped at
-   * BLOCKED_PRODUCERS_LIST_MAX. The list is read from the caller's profile
-   * only, so no talent can see another's blocks.
+   * N-07 Blocked accounts: the talent's own blocks, newest first. Blocking
+   * is capped at BLOCKED_PRODUCERS_MAX (= the list cap), so every block in
+   * force is listed. Deleted producers are dropped BEFORE the cap applies,
+   * so they never take a slot from a live one. The list is read from the
+   * caller's profile only, so no talent can see another's blocks.
    */
   async listBlockedProducers(userId: string): Promise<BlockedProducerList> {
     const ids = await this.repo.findBlockedProducerIds(userId);
     if (ids === null) throw new NotFoundError("Talent profile not found");
-    // array_append stores the newest block last.
-    const newestFirst = [...ids].reverse().slice(0, BLOCKED_PRODUCERS_LIST_MAX);
-    if (newestFirst.length === 0) return { items: [] };
-    const rows = await this.repo.findBlockedProducers(newestFirst);
+    if (ids.length === 0) return { items: [] };
+    const rows = await this.repo.findBlockedProducers(ids);
     const byId = new Map(rows.map((row) => [row.id, row]));
-    const items = newestFirst.flatMap((id) => {
-      const row = byId.get(id);
-      return row ? [toBlockedProducerView(row)] : [];
-    });
+    // array_append stores the newest block last.
+    const items = [...ids]
+      .reverse()
+      .flatMap((id) => {
+        const row = byId.get(id);
+        return row ? [toBlockedProducerView(row)] : [];
+      })
+      .slice(0, BLOCKED_PRODUCERS_LIST_MAX);
     return { items };
   }
 

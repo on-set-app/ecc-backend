@@ -1432,6 +1432,55 @@ describe("ApplicationService.rejectMany", () => {
     ]);
   });
 
+  it("keeps the committed results and later notifications when one emit throws", async () => {
+    const { svc, repo, events } = makeService();
+    repo.findManyByIds.mockResolvedValue([
+      makeEmbed({ id: "a1" }),
+      makeEmbed({ id: "a2" }),
+    ]);
+    // a1's row comes back malformed (no talent embed): building its event
+    // throws after the transaction has committed.
+    repo.transitionMany.mockResolvedValue([
+      {
+        application: {
+          ...makeEmbed({ id: "a1", status: "REJECTED" }),
+          talent: null,
+        },
+        cancelledBookingIds: [],
+      },
+      {
+        application: makeEmbed({ id: "a2", status: "REJECTED" }),
+        cancelledBookingIds: [],
+      },
+    ]);
+
+    const result = await svc.rejectMany("u-prod", ["a1", "a2"]);
+
+    expect(result.results.map((r) => r.outcome)).toEqual([
+      "REJECTED",
+      "REJECTED",
+    ]);
+    expect(events.emitAsync).toHaveBeenCalledTimes(1);
+    expect(events.emitAsync).toHaveBeenCalledWith(
+      Events.ApplicationRejected,
+      expect.objectContaining({ applicationId: "a2" }),
+    );
+  });
+
+  it("looks the producer up once per request, not once per row", async () => {
+    const { svc, repo, producers } = makeService();
+    repo.findManyByIds.mockResolvedValue([
+      makeEmbed({ id: "a1" }),
+      makeEmbed({ id: "a2" }),
+    ]);
+    repo.transitionMany.mockImplementation(moveAll);
+
+    await svc.rejectMany("u-prod", ["a1", "a2"]);
+
+    expect(producers.findByUserId).toHaveBeenCalledTimes(1);
+    expect(producers.findById).not.toHaveBeenCalled();
+  });
+
   it("de-duplicates ids, keeping request order", async () => {
     const { svc, repo, producers, events } = makeService();
     withProducerLookup(producers);
