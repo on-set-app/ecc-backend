@@ -10,6 +10,12 @@ import { AdminAuthController } from "./auth/admin-auth.controller";
 import { AdminBookingAttentionController } from "./booking-attention/admin-booking-attention.controller";
 import { AdminBookingAttentionService } from "./booking-attention/admin-booking-attention.service";
 import { AdminAuthService } from "./auth/admin-auth.service";
+import { AdminMetricsActivityService } from "./metrics/admin-metrics-activity.service";
+import { AdminMetricsController } from "./metrics/admin-metrics.controller";
+import { AdminMetricsFunnelService } from "./metrics/admin-metrics-funnel.service";
+import { AdminMetricsOverviewService } from "./metrics/admin-metrics-overview.service";
+import { AdminMetricsQueuesService } from "./metrics/admin-metrics-queues.service";
+import { AdminMetricsTeamService } from "./metrics/admin-metrics-team.service";
 import { AdminUsersController } from "./users/admin-users.controller";
 import { AdminUsersService } from "./users/admin-users.service";
 
@@ -26,12 +32,18 @@ import { AdminUsersService } from "./users/admin-users.service";
     AdminUsersController,
     AdminAuditController,
     AdminBookingAttentionController,
+    AdminMetricsController,
   ],
   providers: [
     AdminAuthService,
     AdminUsersService,
     AdminAuditService,
     AdminBookingAttentionService,
+    AdminMetricsQueuesService,
+    AdminMetricsActivityService,
+    AdminMetricsOverviewService,
+    AdminMetricsFunnelService,
+    AdminMetricsTeamService,
   ],
 })
 export class AdminModule {}
