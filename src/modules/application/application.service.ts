@@ -48,6 +48,7 @@ import {
   toApplicationView,
   type ApplicationWithEmbeds,
 } from "./application.mapper";
+import { ApplicationNoteRepository } from "./application-note.repository";
 import { ApplicationRepository } from "./application.repository";
 import { assertProjectOpen } from "./project-open";
 import { emitSettled } from "../../common/events/emit-settled";
@@ -113,6 +114,7 @@ export class ApplicationService {
     private readonly talents: TalentRepository,
     private readonly producers: ProducerRepository,
     private readonly events: EventEmitter2,
+    private readonly notes: ApplicationNoteRepository,
   ) {}
 
   // ===========================================================================
@@ -329,8 +331,16 @@ export class ApplicationService {
       sort: query.sort,
     });
     const hasMore = rows.length > query.limit;
-    const items = (hasMore ? rows.slice(0, query.limit) : rows).map((r) =>
-      toApplicationView(r, "producer"),
+    const page = hasMore ? rows.slice(0, query.limit) : rows;
+    // R-16: the caller's own private-note count per row, one grouped query.
+    const noteCounts = await this.notes.countByApplication(
+      page.map((r) => r.id),
+      userId,
+    );
+    const items = page.map((r) =>
+      toApplicationView(r, "producer", {
+        noteCount: noteCounts.get(r.id) ?? 0,
+      }),
     );
     const nextCursor =
       hasMore && items.length > 0
@@ -354,11 +364,26 @@ export class ApplicationService {
     const app = found.producerSeenAt ? found : await this.stampSeen(found);
     // QA 2026-11-02: the producer could not see what the talent attached.
     // Only the detail read resolves the media; list rows stay lean.
-    const media = await this.repo.findSelectedMedia(
-      app.talentId,
-      app.selectedMediaIds,
-    );
-    return toApplicationView(app, "producer", { selectedMedia: media });
+    const [media, noteCounts] = await Promise.all([
+      this.repo.findSelectedMedia(app.talentId, app.selectedMediaIds),
+      this.notes.countByApplication([app.id], userId),
+    ]);
+    return toApplicationView(app, "producer", {
+      selectedMedia: media,
+      noteCount: noteCounts.get(app.id) ?? 0,
+    });
+  }
+
+  /**
+   * R-16: 404 unless `userId` is the producer who owns the project this
+   * application's role belongs to. The same check (and the same 404 for a
+   * stranger's id) as every producer application endpoint.
+   */
+  async assertProducerOwnsApplication(
+    userId: string,
+    applicationId: string,
+  ): Promise<void> {
+    await this.expectProducerOwnership(userId, applicationId);
   }
 
   private async stampSeen(

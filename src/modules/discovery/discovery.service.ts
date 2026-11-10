@@ -23,8 +23,10 @@ import { TalentRepository } from "../talent/talent.repository";
 
 import {
   DiscoveryRepository,
+  type DiscoverFacets,
   type DiscoverFilter,
   type DiscoverableRoleRow,
+  type LiveWindow,
 } from "./discovery.repository";
 import { emitSettled } from "../../common/events/emit-settled";
 
@@ -64,6 +66,8 @@ const SAVED_ROLE_REMINDER_WINDOW_MS = 24 * 60 * 60 * 1000;
 interface Actor {
   readonly talentId: string | null;
   readonly match: TalentMatchInput | null;
+  /** Producer profiles this talent blocked: their roles stay out of the feed. */
+  readonly blockedProducerIds: readonly string[];
 }
 
 @Injectable()
@@ -83,14 +87,14 @@ export class DiscoveryService {
     query: DiscoverRolesQuery,
   ): Promise<DiscoverRolesResult> {
     const actor = await this.resolveActor(userId);
+    // A talent who blocked a producer doesn't see that producer's roles in
+    // the feed (saved-search alerts already skip them; one rule for both).
     const filter: DiscoverFilter = {
-      category: query.category,
-      gender: query.gender,
-      governorate: query.governorate,
-      q: query.q,
-      payStatus: query.payStatus,
-      projectType: query.projectType,
+      ...facetsOf(query),
       limit: query.limit,
+      ...(actor.blockedProducerIds.length
+        ? { excludeProducerIds: actor.blockedProducerIds }
+        : {}),
     };
 
     // A caller with no talent profile has nothing to match against. Falling
@@ -292,6 +296,33 @@ export class DiscoveryService {
   }
 
   // ===========================================================================
+  // Saved-search alerts (ON-SET 2, T-05)
+  // ===========================================================================
+
+  /**
+   * How many roles went live inside `window` that the feed would show this
+   * talent for `facets` right now. The feed's own query (open-role predicate,
+   * moderation, suspended producers, closed roles, every facet) with the
+   * window added, plus the talent's block list, which an alert honours the
+   * same way the role-match alert does. Nothing about matching is restated.
+   */
+  countNewRolesForSearch(
+    facets: DiscoverFacetsQuery,
+    viewer: { readonly blockedProducerIds: readonly string[] },
+    window: LiveWindow,
+  ): Promise<number> {
+    return this.repo.countWentLive(
+      { ...facetsOf(facets), excludeProducerIds: viewer.blockedProducerIds },
+      window,
+    );
+  }
+
+  /** One cheap query: did any open role go live inside `window` at all? */
+  anyRoleWentLive(window: LiveWindow): Promise<boolean> {
+    return this.repo.anyWentLive(window);
+  }
+
+  // ===========================================================================
   // Internals
   // ===========================================================================
 
@@ -303,8 +334,12 @@ export class DiscoveryService {
    */
   private async resolveActor(userId: string): Promise<Actor> {
     const talent = await this.talents.findByUserId(userId);
-    if (!talent) return { talentId: null, match: null };
-    return { talentId: talent.id, match: toMatchInput(talent) };
+    if (!talent) return { talentId: null, match: null, blockedProducerIds: [] };
+    return {
+      talentId: talent.id,
+      match: toMatchInput(talent),
+      blockedProducerIds: talent.blockedProducers ?? [],
+    };
   }
 
   private scoreFor(row: DiscoverableRoleRow, actor: Actor): number | null {
@@ -405,6 +440,27 @@ function compareScored(
   const timeDelta = b.row.createdAt.getTime() - a.row.createdAt.getTime();
   if (timeDelta !== 0) return timeDelta;
   return b.row.id.localeCompare(a.row.id);
+}
+
+/** The feed query's facets: what a saved search stores. */
+export type DiscoverFacetsQuery = Pick<
+  DiscoverRolesQuery,
+  "category" | "gender" | "governorate" | "q" | "payStatus" | "projectType"
+>;
+
+/**
+ * Query → repository facets. One mapping for the feed and the saved-search
+ * alert, so a facet can never apply to one and not the other.
+ */
+function facetsOf(query: DiscoverFacetsQuery): DiscoverFacets {
+  return {
+    category: query.category,
+    gender: query.gender,
+    governorate: query.governorate,
+    q: query.q,
+    payStatus: query.payStatus,
+    projectType: query.projectType,
+  };
 }
 
 /** Offset carried in the match cursor's `sortValue`, validated as a number. */

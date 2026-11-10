@@ -156,6 +156,18 @@ function makeService(
   return { svc, repo, talents, events, conflicts };
 }
 
+/** Just enough talent for toMatchInput. */
+const FEED_TALENT = {
+  id: "t1",
+  userId: "u1",
+  categories: ["ACTOR"],
+  skills: [],
+  gender: null,
+  dob: null,
+  dialects: [],
+  governorate: null,
+};
+
 describe("DiscoveryService.listOpenRoles", () => {
   it("returns empty + null cursor when repo returns no rows", async () => {
     const { svc, repo } = makeService();
@@ -191,6 +203,40 @@ describe("DiscoveryService.listOpenRoles", () => {
 
     expect(result.items).toHaveLength(20);
     expect(result.nextCursor).not.toBeNull();
+  });
+
+  it("keeps producers the talent blocked out of both feed sorts", async () => {
+    const { svc, repo } = makeService({
+      ...FEED_TALENT,
+      blockedProducers: ["p-blocked"],
+    } as never);
+    repo.listOpen.mockResolvedValue([]);
+    repo.listOpenCandidates.mockResolvedValue([]);
+
+    await svc.listOpenRoles("u1", { limit: 20, sort: "NEWEST" });
+    await svc.listOpenRoles("u1", { limit: 20, sort: "MATCH" });
+
+    expect(repo.listOpen).toHaveBeenCalledWith(
+      expect.objectContaining({ excludeProducerIds: ["p-blocked"] }),
+    );
+    expect(repo.listOpenCandidates).toHaveBeenCalledWith(
+      expect.objectContaining({ excludeProducerIds: ["p-blocked"] }),
+      expect.any(Number),
+    );
+  });
+
+  it("sends no producer exclusion when the talent blocked nobody", async () => {
+    const { svc, repo } = makeService({
+      ...FEED_TALENT,
+      blockedProducers: [],
+    } as never);
+    repo.listOpen.mockResolvedValue([]);
+
+    await svc.listOpenRoles("u1", { limit: 20, sort: "NEWEST" });
+
+    expect(repo.listOpen.mock.calls[0][0]).not.toHaveProperty(
+      "excludeProducerIds",
+    );
   });
 
   it("forwards filters to the repository (category / gender / governorate / cursor)", async () => {
@@ -633,5 +679,48 @@ describe("discover feed conflict flag", () => {
     await svc.listOpenRoles("u1", { sort: "NEWEST", limit: 20 } as never);
 
     expect(conflicts.loadSchedule).not.toHaveBeenCalled();
+  });
+});
+
+// ON-SET 2 (T-05): the saved-search alert reads the feed's own query.
+describe("DiscoveryService — saved-search alert reads", () => {
+  it("counts with the feed's facets, the talent's blocks and the window", async () => {
+    const { svc, repo } = makeService();
+    const countWentLive = jest.fn().mockResolvedValue(4);
+    Object.assign(repo, { countWentLive });
+    const window = {
+      after: new Date("2026-11-09T07:00:00Z"),
+      until: new Date("2026-11-10T06:59:00Z"),
+    };
+
+    const n = await svc.countNewRolesForSearch(
+      { category: "ACTOR", governorate: "Cairo", payStatus: "PAID" },
+      { blockedProducerIds: ["p9"] },
+      window,
+    );
+
+    expect(n).toBe(4);
+    expect(countWentLive).toHaveBeenCalledWith(
+      {
+        category: "ACTOR",
+        gender: undefined,
+        governorate: "Cairo",
+        q: undefined,
+        payStatus: "PAID",
+        projectType: undefined,
+        excludeProducerIds: ["p9"],
+      },
+      window,
+    );
+  });
+
+  it("passes the early-exit window straight through", async () => {
+    const { svc, repo } = makeService();
+    const anyWentLive = jest.fn().mockResolvedValue(false);
+    Object.assign(repo, { anyWentLive });
+    const window = { after: new Date(0), until: new Date(1) };
+
+    await expect(svc.anyRoleWentLive(window)).resolves.toBe(false);
+    expect(anyWentLive).toHaveBeenCalledWith(window);
   });
 });

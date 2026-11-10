@@ -126,7 +126,11 @@ function toSkillMatch(app: Application, role: Role): ApplicationSkillMatch {
 export function toApplicationView(
   app: ApplicationWithEmbeds,
   embed: "none" | "talent" | "producer" = "none",
-  extras: { readonly selectedMedia?: readonly MediaAsset[] } = {},
+  extras: {
+    readonly selectedMedia?: readonly MediaAsset[];
+    /** R-16: the calling producer's private note count. Producer embed only. */
+    readonly noteCount?: number;
+  } = {},
 ): ApplicationView {
   return {
     id: app.id,
@@ -150,6 +154,11 @@ export function toApplicationView(
       : null,
     producerSeenAt: app.producerSeenAt?.toISOString() ?? null,
     threadId: app.thread?.id ?? null,
+    // R-16: the key exists only on the producer's own reads. A talent view
+    // must not even carry `noteCount: null`.
+    ...(embed === "producer" && extras.noteCount !== undefined
+      ? { noteCount: extras.noteCount }
+      : {}),
   };
 }
 

@@ -173,6 +173,9 @@ enum NotificationType {
   CONTENT_HIDDEN
   CONTENT_RESTORED
   REPORT_RESOLVED
+  // ON-SET 2 (T-05): roles went live for a saved search. One per search per
+  // sweep, never one per role.
+  SAVED_SEARCH_MATCH
 }
 
 // ON-SET Phase 8: how urgently a notification reaches the phone. Decided at
@@ -388,6 +391,7 @@ model User {
   reportsFiled     Report[]         @relation("reporter")
   reportsResolved  Report[]         @relation("resolver")
   consents         UserConsent[]
+  applicationNotes ApplicationNote[]
 
   @@index([role, createdAt])
   @@index([deletedAt])
@@ -584,6 +588,7 @@ model TalentProfile {
   unavailableDays TalentUnavailableDay[]
   externalCredits ExternalCredit[]
   roleMatchAlerts RoleMatchAlert[]
+  savedSearches   SavedSearch[]
 
   // Sprint 8: cached reputation. Recomputed in the same transaction as
   // every Rating insert/delete so high-fan-out reads (discovery feed,
@@ -873,6 +878,7 @@ model Application {
   thread   Thread?
   // Sprint 11: self-tape requests (0..1 REQUESTED at a time; history kept).
   tapeRequests TapeRequest[]
+  applicationNotes ApplicationNote[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -890,6 +896,25 @@ model Application {
 
   // Control Room metrics: applications per period, activity feed.
   @@index([createdAt])
+}
+
+// --- ON-SET 2 (R-16): producer's private notes on an applicant ----------
+// NOT Application.note — that is the TALENT's cover note, which the
+// producer reads. These rows are the producer's own writing about the
+// applicant and must never reach a talent-facing payload, an event, a
+// notification or the audit log. Only the producer serializers read them.
+model ApplicationNote {
+  id            String      @id @default(cuid())
+  applicationId String
+  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  authorUserId  String
+  author        User        @relation(fields: [authorUserId], references: [id], onDelete: Cascade)
+  body          String
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  @@index([applicationId, createdAt])
+  @@index([authorUserId])
 }
 
 // --- Media ---------------------------------------------------------------
@@ -1548,6 +1573,41 @@ model SavedRole {
   @@index([talentId, createdAt])
   // Deadline sweep: rows not yet reminded.
   @@index([deadlineNotifiedAt])
+}
+
+// --- ON-SET 2 (T-05): saved searches with alerts --------------------------
+// How often the sweep tells the talent about roles that went live for a
+// saved search. OFF searches are never swept; the search still opens the
+// feed with its filters.
+enum SavedSearchFrequency {
+  INSTANT
+  DAILY
+  OFF
+}
+
+// A talent's saved role-feed query. `filters` is the feed's own facet object,
+// validated with SavedSearchFilters (a pick of DiscoverRolesQuery) on write
+// and again on every read; it is immutable (a different query is a new
+// search). `lastAlertedAt` is the sweep cursor: roles that went live after
+// max(lastAlertedAt, createdAt) are new. It is advanced by a conditional
+// update before the notification is sent, so a retried sweep cannot alert
+// twice for the same window.
+model SavedSearch {
+  id            String               @id @default(cuid())
+  talentId      String
+  talent        TalentProfile        @relation(fields: [talentId], references: [id], onDelete: Cascade)
+  name          String
+  filters       Json
+  frequency     SavedSearchFrequency @default(DAILY)
+  lastAlertedAt DateTime?
+  newMatchCount Int                  @default(0)
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+
+  // Sweep: due searches of one frequency, oldest cursor first.
+  @@index([frequency, lastAlertedAt])
+  // T-04 Searches: one talent's searches, newest first.
+  @@index([talentId, createdAt])
 }
 
 // Availability calendar blocked days (Phase 8). One row per blocked date;

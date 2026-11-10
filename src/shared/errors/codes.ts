@@ -45,6 +45,9 @@ export const ErrorCodes = {
   // The role stopped taking work: project not PUBLISHED, role closed, apply
   // deadline or shoot passed, or the producer's account is gone/suspended.
   ROLE_NOT_OPEN: "ROLE_NOT_OPEN",
+  // ON-SET 2 (R-16): the producer's private notes on one applicant are full
+  // (APPLICATION_NOTES_MAX_PER_APPLICATION). Delete one to add another.
+  APPLICATION_NOTE_LIMIT: "APPLICATION_NOTE_LIMIT",
 
   // Booking (Sprint 5)
   BOOKING_NOT_ALLOWED: "BOOKING_NOT_ALLOWED",
@@ -93,6 +96,9 @@ export const ErrorCodes = {
   TALENT_EXTERNAL_CREDIT_LIMIT: "TALENT_EXTERNAL_CREDIT_LIMIT",
   // Block list full (BLOCKED_PRODUCERS_MAX): unblock someone to block more.
   TALENT_BLOCK_LIMIT: "TALENT_BLOCK_LIMIT",
+  // ON-SET 2 (T-05): the talent already keeps SAVED_SEARCHES_MAX_PER_TALENT
+  // saved searches. Delete one to save another.
+  SAVED_SEARCH_LIMIT: "SAVED_SEARCH_LIMIT",
 
   // Consent / legal (ON-SET Phase 3)
   CONSENT_VERSION_UNKNOWN: "CONSENT_VERSION_UNKNOWN",

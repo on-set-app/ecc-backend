@@ -1,6 +1,10 @@
 import { NotificationTypeValues } from "@shared";
 
-import { coerceLocale, renderNotification } from "./notification.templates";
+import {
+  coerceLocale,
+  renderNotification,
+  toRenderTokens,
+} from "./notification.templates";
 
 // =============================================================================
 // Template rendering — pure functions, easy to unit-test.
@@ -187,5 +191,42 @@ describe("reason redaction", () => {
     });
     expect(result.body).not.toContain("01012345678");
     expect(result.body).toContain("[hidden]");
+  });
+});
+
+describe("SAVED_SEARCH_MATCH (ON-SET 2, T-05)", () => {
+  it("names the search and the count, in both locales", () => {
+    const en = renderNotification("SAVED_SEARCH_MATCH", "en", {
+      count: "3",
+      search: "Actor · Cairo",
+    });
+    expect(en.title).toBe("New roles for “Actor · Cairo”");
+    expect(en.body).toBe("3 new roles match your saved search.");
+
+    const ar = renderNotification("SAVED_SEARCH_MATCH", "ar", {
+      count: "3",
+      search: "ممثل · القاهرة",
+    });
+    expect(ar.title).toContain("«ممثل · القاهرة»");
+    expect(ar.body).toContain("3");
+  });
+
+  it("uses the singular variant for exactly one role", () => {
+    const en = renderNotification("SAVED_SEARCH_MATCH", "en", {
+      count: "1",
+      search: "Voice",
+    });
+    expect(en.title).toBe("New role for “Voice”");
+    expect(en.body).toBe("A new role matches your saved search.");
+    const ar = renderNotification("SAVED_SEARCH_MATCH", "ar", {
+      count: "1",
+      search: "صوت",
+    });
+    expect(ar.title).toBe("دور جديد لبحث «صوت»");
+  });
+
+  it("re-renders from stored params (count and search are render tokens)", () => {
+    const tokens = toRenderTokens({ count: "2", search: "Extra", junk: 1 });
+    expect(tokens).toEqual({ count: "2", search: "Extra" });
   });
 });

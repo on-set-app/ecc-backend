@@ -4,6 +4,9 @@ import { PrismaModule } from "../../infra/prisma/prisma.module";
 import { ProducerModule } from "../producer/producer.module";
 import { TalentModule } from "../talent/talent.module";
 
+import { ApplicationNoteController } from "./application-note.controller";
+import { ApplicationNoteRepository } from "./application-note.repository";
+import { ApplicationNoteService } from "./application-note.service";
 import { ApplicationProducerController } from "./application-producer.controller";
 import { ApplicationController } from "./application.controller";
 import { ApplicationListener } from "./application.listener";
@@ -25,8 +28,19 @@ import { ApplicationService } from "./application.service";
 // =============================================================================
 @Module({
   imports: [PrismaModule, TalentModule, ProducerModule],
-  controllers: [ApplicationController, ApplicationProducerController],
-  providers: [ApplicationService, ApplicationRepository, ApplicationListener],
+  controllers: [
+    ApplicationController,
+    ApplicationProducerController,
+    // R-16: the producer's private notes (producer-only, never talent-facing).
+    ApplicationNoteController,
+  ],
+  providers: [
+    ApplicationService,
+    ApplicationRepository,
+    ApplicationListener,
+    ApplicationNoteRepository,
+    ApplicationNoteService,
+  ],
   exports: [ApplicationService, ApplicationRepository],
 })
 export class ApplicationModule {}

@@ -1,4 +1,5 @@
 export * from "./application";
+export * from "./application-note";
 export * from "./auth";
 export * from "./phone";
 export * from "./admin-auth";
@@ -17,6 +18,7 @@ export * from "./messaging";
 export * from "./notification";
 export * from "./invitation";
 export * from "./rating";
+export * from "./saved-search";
 export * from "./tape-request";
 export * from "./report";
 export * from "./talent";

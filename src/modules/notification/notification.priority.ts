@@ -80,6 +80,10 @@ const PRIORITY_BY_TYPE: Record<NotificationType, NotificationPriority> = {
   CONTENT_HIDDEN: NotificationPriorities.Standard,
   CONTENT_RESTORED: NotificationPriorities.Standard,
   REPORT_RESOLVED: NotificationPriorities.Standard,
+  // ON-SET 2 (T-05): the talent asked for this alert and chose how often, so
+  // unlike ROLE_MATCHED it earns a push. Not INSTANT: a new role is worth
+  // knowing about, never worth interrupting for.
+  SAVED_SEARCH_MATCH: NotificationPriorities.Standard,
 };
 
 /**
