@@ -319,6 +319,40 @@ describe("integration — QA talent API pieces", () => {
     expect(anonymous.body).not.toHaveProperty("visibility");
   });
 
+  it("saves hide-age and governorate-only, shows them to the owner, masks the public view", async () => {
+    const talent = await makeTalent();
+    const patched = await as(talent)
+      .patch("/v1/talents/me/privacy", {
+        hideAge: true,
+        locationPrecision: "GOVERNORATE",
+      })
+      .expect(200);
+    expect(patched.body.hideAge).toBe(true);
+    expect(patched.body.locationPrecision).toBe("GOVERNORATE");
+    expect(patched.body.ageAlwaysHidden).toBe(false);
+    const me = await as(talent).get("/v1/talents/me").expect(200);
+    expect(me.body.hideAge).toBe(true);
+    expect(me.body.locationPrecision).toBe("GOVERNORATE");
+
+    const anonymous = await request(server)
+      .get(`/v1/talents/${talent.talentId}`)
+      .expect(200);
+    expect(anonymous.body.age).toBeNull();
+    expect(anonymous.body.ageBucket).toBeNull();
+    expect(anonymous.body.city).toBeNull();
+    expect(anonymous.body).not.toHaveProperty("hideAge");
+    expect(anonymous.body).not.toHaveProperty("locationPrecision");
+
+    const back = await as(talent)
+      .patch("/v1/talents/me/privacy", {
+        hideAge: false,
+        locationPrecision: "CITY",
+      })
+      .expect(200);
+    expect(back.body.hideAge).toBe(false);
+    expect(back.body.locationPrecision).toBe("CITY");
+  });
+
   // ===========================================================================
   // 2. ThreadView counterparty.profileId
   // ===========================================================================

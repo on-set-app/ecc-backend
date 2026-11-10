@@ -270,6 +270,35 @@ describe("toTalentPublicView — socialLinks + openToTravel", () => {
     }
   });
 
+  // P-10 switches open on the stored settings; nobody else learns them.
+  it("gives the privacy settings to the owner only", () => {
+    const t = {
+      ...talent([]),
+      hideAge: true,
+      locationPrecision: "GOVERNORATE" as const,
+    };
+    const owner = toTalentPublicView(t, { audience: "OWNER" });
+    expect(owner.hideAge).toBe(true);
+    expect(owner.ageAlwaysHidden).toBe(false);
+    expect(owner.locationPrecision).toBe("GOVERNORATE");
+    for (const audience of ["CASTING", "PUBLIC"] as const) {
+      const view = toTalentPublicView(t, { audience, revealContact: true });
+      expect(view).not.toHaveProperty("hideAge");
+      expect(view).not.toHaveProperty("ageAlwaysHidden");
+      expect(view).not.toHaveProperty("locationPrecision");
+      expect(view.age).toBeNull();
+      expect(view.city).toBeNull();
+    }
+  });
+
+  it("tells the owner a minor's age is always hidden", () => {
+    const t = { ...talent([]), isMinor: true };
+    const owner = toTalentPublicView(t, { audience: "OWNER" });
+    expect(owner.hideAge).toBe(false);
+    expect(owner.ageAlwaysHidden).toBe(true);
+    expect(owner.age).toBeNull();
+  });
+
   it("degrades malformed socialLinks jsonb to [] instead of throwing", () => {
     const t = talent([]);
     for (const bad of [

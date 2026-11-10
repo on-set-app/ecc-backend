@@ -328,6 +328,9 @@ function toOwnerView(
     hiddenReason: talent.hiddenReason ?? null,
     blockedProducerIds: [...talent.blockedProducers],
     visibility: talent.visibility,
+    hideAge: talent.hideAge,
+    ageAlwaysHidden: talent.isMinor,
+    locationPrecision: talent.locationPrecision,
   };
 }
 
