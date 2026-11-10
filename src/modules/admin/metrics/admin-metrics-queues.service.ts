@@ -1,10 +1,11 @@
 import { Injectable } from "@nestjs/common";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 
 import {
   ADMIN_QUEUE_PREVIEW_LIMIT,
   ADMIN_QUEUE_SLA_HOURS,
   AdminQueueKeys,
+  REPORT_PRIORITY_URGENT,
   type AdminQueue,
   type AdminQueueKey,
   type AdminQueuePreview,
@@ -14,31 +15,14 @@ import {
 import { PrismaService } from "../../../infra/prisma/prisma.service";
 
 import { applicantName, humanizeEnum, reportLabel } from "./metrics-format";
+import {
+  OPEN_REPORT_STATUSES,
+  REPORT_STATUS_REVIEWING,
+  REVIEW_PROJECT_STATUS,
+  VERIFICATION_PENDING,
+} from "./metrics.constants";
 import { slaCutoffs, slaHoursFor, waitState } from "./metrics-sla";
-import { projectSince } from "./metrics-sql";
-
-const URGENT = "URGENT";
-
-/** Same filters as the queues they summarise (moderation + attention lists). */
-const PROJECT_QUEUE = {
-  status: "PENDING_REVIEW",
-  deletedAt: null,
-} as const satisfies Prisma.ProjectWhereInput;
-const VERIFICATION_QUEUE = {
-  status: "PENDING",
-} as const satisfies Prisma.VerificationWhereInput;
-const REPORT_QUEUE = {
-  status: { in: ["OPEN", "REVIEWING"] },
-} as const satisfies Prisma.ReportWhereInput;
-const ATTENTION_QUEUE = {
-  resolvedAt: null,
-} as const satisfies Prisma.BookingAttentionWhereInput;
-
-const APPLICANT_SELECT = {
-  fullName: true,
-  talentProfile: { select: { displayName: true } },
-  producerProfile: { select: { companyName: true } },
-} as const satisfies Prisma.UserSelect;
+import { PROJECT_SINCE, utcInstant } from "./metrics-sql";
 
 interface QueueCounts {
   open: number;
@@ -56,11 +40,36 @@ interface PreviewSource {
   slaHours: number;
 }
 
+interface CountsQuery {
+  /** `FROM … WHERE …` selecting exactly the queue's open items. */
+  from: Prisma.Sql;
+  /** When each item entered the queue. */
+  since: Prisma.Sql;
+  /** Per-row cutoffs (a CASE for reports, whose SLA depends on priority). */
+  overdueBefore: Prisma.Sql;
+  atRiskBefore: Prisma.Sql;
+  urgent: Prisma.Sql;
+}
+
+const URGENT_REPORT = Prisma.sql`"priority" = ${REPORT_PRIORITY_URGENT}::"ReportPriority"`;
+const NOT_URGENT = Prisma.sql`false`;
+
+/** Cutoffs as SQL instants for one SLA. */
+function cutoffsSql(now: Date, slaHours: number) {
+  const { overdueBefore, atRiskBefore } = slaCutoffs(now, slaHours);
+  return {
+    overdueBefore: utcInstant(overdueBefore),
+    atRiskBefore: utcInstant(atRiskBefore),
+  };
+}
+
 /**
- * What waits on the team, per queue. Overdue = waited > SLA; at risk =
- * waited > SLA/2 and not overdue (plan §3). Previews are the head of each
- * queue in the order the queue page shows it: oldest first, except reports,
- * which the queue sorts priority first (URGENT on top), then oldest.
+ * What waits on the team, per queue: one counting query (open, overdue, at
+ * risk, urgent, oldest via count(*) FILTER) and one preview query each.
+ * Overdue = waited > SLA; at risk = waited > SLA/2 and not overdue (plan §3).
+ * Filters match the queue pages they summarise. Previews are the head of each
+ * queue in the order its page shows it: oldest first, except reports, which
+ * the page sorts priority first (URGENT on top), then oldest.
  */
 @Injectable()
 export class AdminMetricsQueuesService {
@@ -76,218 +85,195 @@ export class AdminMetricsQueuesService {
     return { queues, generatedAt: now.toISOString() };
   }
 
+  private async counts(q: CountsQuery): Promise<QueueCounts> {
+    const rows = await this.prisma.$queryRaw<QueueCounts[]>`
+      SELECT count(*)::int AS "open",
+        (count(*) FILTER (WHERE ${q.since} < ${q.overdueBefore}))::int AS "overdue",
+        (count(*) FILTER (
+          WHERE ${q.since} >= ${q.overdueBefore} AND ${q.since} < ${q.atRiskBefore}
+        ))::int AS "atRisk",
+        (count(*) FILTER (WHERE ${q.urgent}))::int AS "urgent",
+        min(${q.since}) AS "oldestSince"
+      ${q.from}`;
+    return rows[0];
+  }
+
+  /** Waits from submittedAt; rows stamped before the column use updatedAt. */
   private async projects(now: Date): Promise<AdminQueue> {
     const key = AdminQueueKeys.PROJECTS;
-    const { overdueBefore, atRiskBefore } = slaCutoffs(now, slaHoursFor(key));
-    const count = (where: Prisma.ProjectWhereInput) =>
-      this.prisma.project.count({ where: { ...PROJECT_QUEUE, ...where } });
-    const [open, overdue, atRisk, previews] = await Promise.all([
-      count({}),
-      count(projectSince({ lt: overdueBefore })),
-      count(projectSince({ gte: overdueBefore, lt: atRiskBefore })),
-      this.oldestProjects(),
+    const from = Prisma.sql`FROM "Project" p
+      WHERE p."status" = ${REVIEW_PROJECT_STATUS}::"ProjectStatus" AND p."deletedAt" IS NULL`;
+    const [counts, rows] = await Promise.all([
+      this.counts({
+        from,
+        since: PROJECT_SINCE,
+        ...cutoffsSql(now, slaHoursFor(key)),
+        urgent: NOT_URGENT,
+      }),
+      this.prisma.$queryRaw<
+        {
+          id: string;
+          title: string;
+          since: Date;
+          republished: boolean;
+          company: string;
+        }[]
+      >`
+        SELECT p."id", p."title", ${PROJECT_SINCE} AS "since",
+          p."firstPublishedAt" IS NOT NULL AS "republished",
+          pp."companyName" AS "company"
+        FROM "Project" p JOIN "ProducerProfile" pp ON pp."id" = p."producerId"
+        WHERE p."status" = ${REVIEW_PROJECT_STATUS}::"ProjectStatus" AND p."deletedAt" IS NULL
+        ORDER BY 3 ASC, p."id" ASC
+        LIMIT ${ADMIN_QUEUE_PREVIEW_LIMIT}`,
     ]);
-    // The merge holds the oldest of both kinds, so its head is the minimum.
-    const oldestSince = previews[0]?.since ?? null;
-    return toQueue(
-      key,
-      now,
-      { open, overdue, atRisk, urgent: 0, oldestSince },
-      previews,
-    );
+    const previews = rows.map((p) => ({
+      id: p.id,
+      label: p.title,
+      // A project that was live before is back for an edit re-review.
+      detail: p.republished ? `${p.company} · re-review` : p.company,
+      since: p.since,
+      slaHours: slaHoursFor(key),
+    }));
+    return toQueue(key, now, counts, previews);
   }
 
   /**
-   * Oldest by COALESCE(submittedAt, updatedAt), which Prisma cannot order
-   * by: read the oldest stamped and the oldest legacy rows, merge, keep 3.
+   * Matches the verifications admin page (VerificationRepository.list),
+   * which does not filter soft-deleted accounts: a pending check from an
+   * account closed since is still on the page for an operator to clear.
    */
-  private async oldestProjects(): Promise<PreviewSource[]> {
-    const select = {
-      id: true,
-      title: true,
-      submittedAt: true,
-      updatedAt: true,
-      firstPublishedAt: true,
-      producer: { select: { companyName: true } },
-    } as const satisfies Prisma.ProjectSelect;
-    const take = ADMIN_QUEUE_PREVIEW_LIMIT;
-    const [stamped, legacy] = await Promise.all([
-      this.prisma.project.findMany({
-        where: { ...PROJECT_QUEUE, submittedAt: { not: null } },
-        orderBy: [{ submittedAt: "asc" }, { id: "asc" }],
-        take,
-        select,
-      }),
-      this.prisma.project.findMany({
-        where: { ...PROJECT_QUEUE, submittedAt: null },
-        orderBy: [{ updatedAt: "asc" }, { id: "asc" }],
-        take,
-        select,
-      }),
-    ]);
-    return [...stamped, ...legacy]
-      .map((p) => ({
-        id: p.id,
-        label: p.title,
-        // A project that was live before is back for an edit re-review.
-        detail: p.firstPublishedAt
-          ? `${p.producer.companyName} · re-review`
-          : p.producer.companyName,
-        since: p.submittedAt ?? p.updatedAt,
-        slaHours: slaHoursFor(AdminQueueKeys.PROJECTS),
-      }))
-      .sort((a, b) => a.since.getTime() - b.since.getTime())
-      .slice(0, take);
-  }
-
   private async verifications(now: Date): Promise<AdminQueue> {
     const key = AdminQueueKeys.VERIFICATIONS;
-    const { overdueBefore, atRiskBefore } = slaCutoffs(now, slaHoursFor(key));
-    const count = (where: Prisma.VerificationWhereInput) =>
-      this.prisma.verification.count({
-        where: { ...VERIFICATION_QUEUE, ...where },
-      });
-    const [open, overdue, atRisk, rows] = await Promise.all([
-      count({}),
-      count({ createdAt: { lt: overdueBefore } }),
-      count({ createdAt: { gte: overdueBefore, lt: atRiskBefore } }),
-      this.prisma.verification.findMany({
-        where: VERIFICATION_QUEUE,
-        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-        take: ADMIN_QUEUE_PREVIEW_LIMIT,
-        select: {
-          id: true,
-          kind: true,
-          createdAt: true,
-          user: { select: APPLICANT_SELECT },
-        },
+    const pending = Prisma.sql`"status" = ${VERIFICATION_PENDING}::"VerificationStatus"`;
+    const [counts, rows] = await Promise.all([
+      this.counts({
+        from: Prisma.sql`FROM "Verification" WHERE ${pending}`,
+        since: Prisma.sql`"createdAt"`,
+        ...cutoffsSql(now, slaHoursFor(key)),
+        urgent: NOT_URGENT,
       }),
+      this.prisma.$queryRaw<
+        {
+          id: string;
+          kind: string;
+          since: Date;
+          fullName: string | null;
+          displayName: string | null;
+          companyName: string | null;
+        }[]
+      >`
+        SELECT v."id", v."kind", v."createdAt" AS "since", u."fullName",
+          tp."displayName", pp."companyName"
+        FROM "Verification" v
+        JOIN "User" u ON u."id" = v."userId"
+        LEFT JOIN "TalentProfile" tp ON tp."userId" = u."id"
+        LEFT JOIN "ProducerProfile" pp ON pp."userId" = u."id"
+        WHERE v."status" = ${VERIFICATION_PENDING}::"VerificationStatus"
+        ORDER BY v."createdAt" ASC, v."id" ASC
+        LIMIT ${ADMIN_QUEUE_PREVIEW_LIMIT}`,
     ]);
     const previews = rows.map((v) => ({
       id: v.id,
-      label: applicantName(v.user) ?? "Unnamed applicant",
+      label: applicantName(toApplicant(v)) ?? "Unnamed applicant",
       detail: humanizeEnum(v.kind),
-      since: v.createdAt,
+      since: v.since,
       slaHours: slaHoursFor(key),
     }));
-    const oldestSince = rows[0]?.createdAt ?? null;
-    return toQueue(
-      key,
-      now,
-      { open, overdue, atRisk, urgent: 0, oldestSince },
-      previews,
-    );
+    return toQueue(key, now, counts, previews);
   }
 
+  /** URGENT reports wait against 4 h, every other priority against 24 h. */
   private async reports(now: Date): Promise<AdminQueue> {
     const key = AdminQueueKeys.REPORTS;
+    const urgentCut = cutoffsSql(now, slaHoursFor(key, REPORT_PRIORITY_URGENT));
+    const normalCut = cutoffsSql(now, slaHoursFor(key));
+    const pick = (urgent: Prisma.Sql, normal: Prisma.Sql) =>
+      Prisma.sql`CASE WHEN ${URGENT_REPORT} THEN ${urgent} ELSE ${normal} END`;
+    const open = Prisma.sql`"status" = ANY(${[...OPEN_REPORT_STATUSES]}::"ReportStatus"[])`;
     const [counts, rows] = await Promise.all([
-      this.reportCounts(now),
-      this.prisma.report.findMany({
-        where: REPORT_QUEUE,
-        orderBy: [{ priority: "desc" }, { createdAt: "asc" }, { id: "asc" }],
-        take: ADMIN_QUEUE_PREVIEW_LIMIT,
-        select: {
-          id: true,
-          reason: true,
-          subjectType: true,
-          priority: true,
-          status: true,
-          createdAt: true,
-        },
+      this.counts({
+        from: Prisma.sql`FROM "Report" WHERE ${open}`,
+        since: Prisma.sql`"createdAt"`,
+        overdueBefore: pick(urgentCut.overdueBefore, normalCut.overdueBefore),
+        atRiskBefore: pick(urgentCut.atRiskBefore, normalCut.atRiskBefore),
+        urgent: URGENT_REPORT,
       }),
+      this.prisma.$queryRaw<
+        {
+          id: string;
+          reason: string;
+          subjectType: string;
+          priority: string;
+          status: string;
+          createdAt: Date;
+        }[]
+      >`
+        SELECT "id", "reason", "subjectType", "priority", "status", "createdAt"
+        FROM "Report"
+        WHERE ${open}
+        ORDER BY "priority" DESC, "createdAt" ASC, "id" ASC
+        LIMIT ${ADMIN_QUEUE_PREVIEW_LIMIT}`,
     ]);
     const previews = rows.map((r) => ({
       id: r.id,
       label: reportLabel(r),
-      detail: `${humanizeEnum(r.priority)} priority${r.status === "REVIEWING" ? " · in review" : ""}`,
+      detail: `${humanizeEnum(r.priority)} priority${r.status === REPORT_STATUS_REVIEWING ? " · in review" : ""}`,
       since: r.createdAt,
       slaHours: slaHoursFor(key, r.priority),
     }));
     return toQueue(key, now, counts, previews);
   }
 
-  /** URGENT reports wait against 4 h, every other priority against 24 h. */
-  private async reportCounts(now: Date): Promise<QueueCounts> {
-    const key = AdminQueueKeys.REPORTS;
-    const urgentCut = slaCutoffs(now, slaHoursFor(key, URGENT));
-    const normalCut = slaCutoffs(now, slaHoursFor(key));
-    const count = (where: Prisma.ReportWhereInput) =>
-      this.prisma.report.count({ where: { ...REPORT_QUEUE, ...where } });
-    const urgentOnly = { priority: URGENT } as const;
-    const notUrgent = { priority: { not: URGENT } } as const;
-    const band = (cut: { overdueBefore: Date; atRiskBefore: Date }) => ({
-      gte: cut.overdueBefore,
-      lt: cut.atRiskBefore,
-    });
-    const [open, overdue, atRisk, urgent, oldest] = await Promise.all([
-      count({}),
-      count({
-        OR: [
-          { ...urgentOnly, createdAt: { lt: urgentCut.overdueBefore } },
-          { ...notUrgent, createdAt: { lt: normalCut.overdueBefore } },
-        ],
-      }),
-      count({
-        OR: [
-          { ...urgentOnly, createdAt: band(urgentCut) },
-          { ...notUrgent, createdAt: band(normalCut) },
-        ],
-      }),
-      count(urgentOnly),
-      this.prisma.report.aggregate({
-        where: REPORT_QUEUE,
-        _min: { createdAt: true },
-      }),
-    ]);
-    const oldestSince = oldest._min.createdAt ?? null;
-    return { open, overdue, atRisk, urgent, oldestSince };
-  }
-
   private async bookingAttention(now: Date): Promise<AdminQueue> {
     const key = AdminQueueKeys.BOOKING_ATTENTION;
-    const { overdueBefore, atRiskBefore } = slaCutoffs(now, slaHoursFor(key));
-    const count = (where: Prisma.BookingAttentionWhereInput) =>
-      this.prisma.bookingAttention.count({
-        where: { ...ATTENTION_QUEUE, ...where },
-      });
-    const [open, overdue, atRisk, rows] = await Promise.all([
-      count({}),
-      count({ createdAt: { lt: overdueBefore } }),
-      count({ createdAt: { gte: overdueBefore, lt: atRiskBefore } }),
-      this.prisma.bookingAttention.findMany({
-        where: ATTENTION_QUEUE,
-        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-        take: ADMIN_QUEUE_PREVIEW_LIMIT,
-        select: {
-          id: true,
-          reason: true,
-          createdAt: true,
-          booking: {
-            select: {
-              role: {
-                select: { title: true, project: { select: { title: true } } },
-              },
-            },
-          },
-        },
+    const [counts, rows] = await Promise.all([
+      this.counts({
+        from: Prisma.sql`FROM "BookingAttention" WHERE "resolvedAt" IS NULL`,
+        since: Prisma.sql`"createdAt"`,
+        ...cutoffsSql(now, slaHoursFor(key)),
+        urgent: NOT_URGENT,
       }),
+      this.prisma.$queryRaw<
+        {
+          id: string;
+          reason: string;
+          since: Date;
+          roleTitle: string;
+          projectTitle: string;
+        }[]
+      >`
+        SELECT ba."id", ba."reason", ba."createdAt" AS "since",
+          r."title" AS "roleTitle", p."title" AS "projectTitle"
+        FROM "BookingAttention" ba
+        JOIN "Booking" b ON b."id" = ba."bookingId"
+        JOIN "Role" r ON r."id" = b."roleId"
+        JOIN "Project" p ON p."id" = r."projectId"
+        WHERE ba."resolvedAt" IS NULL
+        ORDER BY ba."createdAt" ASC, ba."id" ASC
+        LIMIT ${ADMIN_QUEUE_PREVIEW_LIMIT}`,
     ]);
     const previews = rows.map((a) => ({
       id: a.id,
-      label: a.booking.role.project.title,
-      detail: `${a.booking.role.title} · ${humanizeEnum(a.reason)}`,
-      since: a.createdAt,
+      label: a.projectTitle,
+      detail: `${a.roleTitle} · ${humanizeEnum(a.reason)}`,
+      since: a.since,
       slaHours: slaHoursFor(key),
     }));
-    const oldestSince = rows[0]?.createdAt ?? null;
-    return toQueue(
-      key,
-      now,
-      { open, overdue, atRisk, urgent: 0, oldestSince },
-      previews,
-    );
+    return toQueue(key, now, counts, previews);
   }
+}
+
+function toApplicant(row: {
+  fullName: string | null;
+  displayName: string | null;
+  companyName: string | null;
+}) {
+  return {
+    fullName: row.fullName,
+    talentProfile: row.displayName ? { displayName: row.displayName } : null,
+    producerProfile: row.companyName ? { companyName: row.companyName } : null,
+  };
 }
 
 function toQueue(

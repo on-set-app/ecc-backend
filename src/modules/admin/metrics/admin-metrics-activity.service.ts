@@ -1,9 +1,10 @@
 import { Injectable } from "@nestjs/common";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 
 import {
   ActivityKinds,
   ActivitySubjectTypeValues,
+  Roles,
   type ActivityFeed,
   type ActivityItem,
   type ActivityKind,
@@ -15,7 +16,13 @@ import { PrismaService } from "../../../infra/prisma/prisma.service";
 
 import { mergeActivity } from "./activity-merge";
 import { applicantName, humanizeEnum, reportLabel } from "./metrics-format";
-import { DECISION_ACTIONS, projectSince } from "./metrics-sql";
+import { REVIEW_PROJECT_STATUS, SIGNUP_ROLES } from "./metrics.constants";
+import {
+  APPLICANT_SELECT,
+  DECISION_ACTIONS,
+  PROJECT_SINCE,
+  utcInstant,
+} from "./metrics-sql";
 
 type Page = { take: number; lt: Date | undefined };
 
@@ -96,7 +103,7 @@ export class AdminMetricsActivityService {
   private async signups({ take, lt }: Page): Promise<ActivityItem[]> {
     const rows = await this.prisma.user.findMany({
       where: {
-        role: { in: ["TALENT", "PRODUCER"] },
+        role: { in: [...SIGNUP_ROLES] },
         deletedAt: null,
         createdAt: at(lt),
       },
@@ -106,14 +113,12 @@ export class AdminMetricsActivityService {
         id: true,
         role: true,
         createdAt: true,
-        fullName: true,
-        talentProfile: { select: { displayName: true } },
-        producerProfile: { select: { companyName: true } },
+        ...APPLICANT_SELECT,
       },
     });
     return rows.map((u) =>
       entry(
-        u.role === "TALENT"
+        u.role === Roles.TALENT
           ? ActivityKinds.TALENT_JOINED
           : ActivityKinds.PRODUCER_JOINED,
         u.id,
@@ -123,41 +128,29 @@ export class AdminMetricsActivityService {
     );
   }
 
-  /** At submittedAt (when it last entered review), else updatedAt. */
+  /**
+   * At COALESCE(submittedAt, updatedAt): when it last entered review, else
+   * its last touch for rows stamped before the column. The same expression
+   * orders the page and bounds `before`, so paging stays consistent.
+   */
   private async projectsSubmitted({ take, lt }: Page): Promise<ActivityItem[]> {
-    const rows = await this.prisma.project.findMany({
-      where: {
-        status: "PENDING_REVIEW",
-        deletedAt: null,
-        ...(lt ? projectSince({ lt }) : {}),
-      },
-      orderBy: [
-        { submittedAt: { sort: "desc", nulls: "last" } },
-        { updatedAt: "desc" },
-        { id: "desc" },
-      ],
-      take,
-      select: {
-        id: true,
-        title: true,
-        type: true,
-        submittedAt: true,
-        updatedAt: true,
-        producer: { select: { companyName: true } },
-      },
-    });
+    const rows = await this.prisma.$queryRaw<
+      { id: string; title: string; type: string; at: Date; company: string }[]
+    >`
+      SELECT p."id", p."title", p."type", ${PROJECT_SINCE} AS "at",
+        pp."companyName" AS "company"
+      FROM "Project" p JOIN "ProducerProfile" pp ON pp."id" = p."producerId"
+      WHERE p."status" = ${REVIEW_PROJECT_STATUS}::"ProjectStatus" AND p."deletedAt" IS NULL
+        ${lt ? Prisma.sql`AND ${PROJECT_SINCE} < ${utcInstant(lt)}` : Prisma.empty}
+      ORDER BY 4 DESC, p."id" DESC
+      LIMIT ${take}`;
     return rows.map((p) =>
-      entry(
-        ActivityKinds.PROJECT_SUBMITTED,
-        p.id,
-        p.submittedAt ?? p.updatedAt,
-        {
-          actor: p.producer.companyName,
-          target: p.title,
-          tag: p.type,
-          subject: { type: "project", id: p.id },
-        },
-      ),
+      entry(ActivityKinds.PROJECT_SUBMITTED, p.id, p.at, {
+        actor: p.company,
+        target: p.title,
+        tag: p.type,
+        subject: { type: "project", id: p.id },
+      }),
     );
   }
 
@@ -272,13 +265,7 @@ export class AdminMetricsActivityService {
         id: true,
         kind: true,
         createdAt: true,
-        user: {
-          select: {
-            fullName: true,
-            talentProfile: { select: { displayName: true } },
-            producerProfile: { select: { companyName: true } },
-          },
-        },
+        user: { select: APPLICANT_SELECT },
       },
     });
     return rows.map((v) =>
@@ -329,21 +316,22 @@ export class AdminMetricsActivityService {
         ),
       ),
     ];
+    const projectIds = idsOf("project");
+    const userIds = idsOf("user");
+    // Skip the reads entirely when no row points at that kind of subject.
     const [projects, users] = await Promise.all([
-      this.prisma.project.findMany({
-        where: { id: { in: idsOf("project") } },
-        select: { id: true, title: true },
-      }),
-      this.prisma.user.findMany({
-        where: { id: { in: idsOf("user") } },
-        select: {
-          id: true,
-          email: true,
-          fullName: true,
-          talentProfile: { select: { displayName: true } },
-          producerProfile: { select: { companyName: true } },
-        },
-      }),
+      projectIds.length === 0
+        ? []
+        : this.prisma.project.findMany({
+            where: { id: { in: projectIds } },
+            select: { id: true, title: true },
+          }),
+      userIds.length === 0
+        ? []
+        : this.prisma.user.findMany({
+            where: { id: { in: userIds } },
+            select: { id: true, email: true, ...APPLICANT_SELECT },
+          }),
     ]);
     return new Map([
       ...projects.map((p) => [`project:${p.id}`, p.title] as const),

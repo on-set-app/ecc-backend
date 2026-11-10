@@ -1,17 +1,17 @@
 import {
   ADMIN_QUEUE_SLA_HOURS,
+  REPORT_PRIORITY_URGENT,
   URGENT_REPORT_SLA_HOURS,
   type AdminQueueKey,
 } from "@shared";
 
 const MS_PER_HOUR = 3_600_000;
-const URGENT_PRIORITY = "URGENT";
 
 export type WaitState = "overdue" | "atRisk" | "ok";
 
 /** The SLA an item waits against; URGENT reports have their own. */
 export function slaHoursFor(queue: AdminQueueKey, priority?: string): number {
-  if (queue === "reports" && priority === URGENT_PRIORITY) {
+  if (queue === "reports" && priority === REPORT_PRIORITY_URGENT) {
     return URGENT_REPORT_SLA_HOURS;
   }
   return ADMIN_QUEUE_SLA_HOURS[queue];

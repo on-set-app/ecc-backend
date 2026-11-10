@@ -5,6 +5,8 @@ import {
   ADMIN_DECISION_ACTIONS,
   ADMIN_QUEUE_SLA_HOURS,
   AdminQueueKeys,
+  REPORT_PRIORITY_URGENT,
+  Roles,
   URGENT_REPORT_SLA_HOURS,
   type AdminDecisionAction,
   type AdminQueueKey,
@@ -23,12 +25,17 @@ import {
   roundHours,
   type HeatmapCell,
 } from "./metrics-format";
+import { DECIDED_VERIFICATION_STATUSES } from "./metrics.constants";
 import {
   cairoLocal,
   DECISION_ACTIONS,
   isDecisionAction,
-  withinDays,
+  within,
 } from "./metrics-sql";
+
+const MS_PER_DAY = 86_400_000;
+/** How far back `lastActiveAt` looks, so the max() stays an index range. */
+const LAST_ACTIVE_LOOKBACK_DAYS = 365;
 
 interface DecisionCountRow {
   actorId: string;
@@ -54,8 +61,8 @@ const SPEED_QUEUES = [
 
 /**
  * Team speed and workload. Operators are the live (non-deleted) ADMIN
- * accounts, zero rows included; `lastActiveAt` is their latest decision at
- * any time, not just in the range. withinSlaPct = decided items whose wait
+ * accounts, zero rows included; `lastActiveAt` is their latest decision in
+ * the last 365 days (not just the range), else null. withinSlaPct = decided items whose wait
  * was ≤ the SLA they waited against (URGENT reports: 4 h), of all decided.
  */
 @Injectable()
@@ -63,10 +70,9 @@ export class AdminMetricsTeamService {
   constructor(private readonly prisma: PrismaService) {}
 
   async team(range: MetricsRange, now = new Date()): Promise<MetricsTeam> {
-    const { bucketStarts, end } = rangeWindow(range, now);
-    const from = bucketStarts[0];
+    const { start: from, end } = rangeWindow(range, now);
     const [operators, speed, heatmap] = await Promise.all([
-      this.operators(from, end),
+      this.operators(from, end, now),
       this.speed(from, end),
       this.heatmap(from, end),
     ]);
@@ -79,10 +85,17 @@ export class AdminMetricsTeamService {
     };
   }
 
-  private async operators(from: string, to: string): Promise<TeamOperator[]> {
+  private async operators(
+    from: Date,
+    to: Date,
+    now: Date,
+  ): Promise<TeamOperator[]> {
+    const lookback = new Date(
+      now.getTime() - LAST_ACTIVE_LOOKBACK_DAYS * MS_PER_DAY,
+    );
     const [admins, counts, last] = await Promise.all([
       this.prisma.user.findMany({
-        where: { role: "ADMIN", deletedAt: null },
+        where: { role: Roles.ADMIN, deletedAt: null },
         select: { id: true, email: true },
       }),
       this.prisma.$queryRaw<DecisionCountRow[]>`
@@ -90,11 +103,15 @@ export class AdminMetricsTeamService {
         FROM "AuditLog"
         WHERE "actorId" IS NOT NULL
           AND ${isDecisionAction(Prisma.sql`"action"`)}
-          AND ${withinDays(Prisma.sql`"createdAt"`, from, to)}
+          AND ${within(Prisma.sql`"createdAt"`, from, to)}
         GROUP BY 1, 2`,
       this.prisma.auditLog.groupBy({
         by: ["actorId"],
-        where: { action: { in: DECISION_ACTIONS }, actorId: { not: null } },
+        where: {
+          action: { in: DECISION_ACTIONS },
+          actorId: { not: null },
+          createdAt: { gte: lookback },
+        },
         _max: { createdAt: true },
       }),
     ]);
@@ -110,7 +127,7 @@ export class AdminMetricsTeamService {
       );
   }
 
-  private async speed(from: string, to: string): Promise<TeamDecisionSpeed[]> {
+  private async speed(from: Date, to: Date): Promise<TeamDecisionSpeed[]> {
     const rows = await this.prisma.$queryRaw<SpeedRow[]>`
       SELECT s."queue", count(*)::int AS "decided",
         (percentile_cont(0.5) WITHIN GROUP (ORDER BY s."hours"))::float8 AS "median",
@@ -122,7 +139,7 @@ export class AdminMetricsTeamService {
     return SPEED_QUEUES.map((queue) => toSpeed(queue, byQueue.get(queue)));
   }
 
-  private async heatmap(from: string, to: string): Promise<number[][]> {
+  private async heatmap(from: Date, to: Date): Promise<number[][]> {
     const local = cairoLocal(Prisma.sql`"createdAt"`);
     const cells = await this.prisma.$queryRaw<HeatmapCell[]>`
       SELECT extract(dow FROM ${local})::int AS "dow",
@@ -130,7 +147,7 @@ export class AdminMetricsTeamService {
         count(*)::int AS "count"
       FROM "AuditLog"
       WHERE ${isDecisionAction(Prisma.sql`"action"`)}
-        AND ${withinDays(Prisma.sql`"createdAt"`, from, to)}
+        AND ${within(Prisma.sql`"createdAt"`, from, to)}
       GROUP BY 1, 2`;
     return buildHeatmap(cells);
   }
@@ -145,7 +162,8 @@ function hours(end: Prisma.Sql, start: Prisma.Sql): Prisma.Sql {
  * Projects: moderatedAt − submittedAt, only where submittedAt exists (older
  * decisions have no true submit time) and precedes the decision.
  */
-function decidedItems(from: string, to: string): Prisma.Sql {
+function decidedItems(from: Date, to: Date): Prisma.Sql {
+  const inRange = (column: Prisma.Sql) => within(column, from, to);
   return Prisma.sql`
     SELECT ${AdminQueueKeys.PROJECTS}::text AS "queue",
       ${hours(Prisma.sql`p."moderatedAt"`, Prisma.sql`p."submittedAt"`)} AS "hours",
@@ -153,28 +171,30 @@ function decidedItems(from: string, to: string): Prisma.Sql {
     FROM "Project" p
     WHERE p."submittedAt" IS NOT NULL AND p."deletedAt" IS NULL
       AND p."moderatedAt" >= p."submittedAt"
-      AND ${withinDays(Prisma.sql`p."moderatedAt"`, from, to)}
+      AND ${inRange(Prisma.sql`p."moderatedAt"`)}
     UNION ALL
     SELECT ${AdminQueueKeys.VERIFICATIONS}::text,
       ${hours(Prisma.sql`v."reviewedAt"`, Prisma.sql`v."createdAt"`)},
       ${ADMIN_QUEUE_SLA_HOURS.verifications}::float8
     FROM "Verification" v
-    WHERE v."status" IN ('APPROVED', 'REJECTED')
-      AND ${withinDays(Prisma.sql`v."reviewedAt"`, from, to)}
+    -- Like the verifications admin page, decisions on since-deleted accounts
+    -- still count: the operator did the work either way.
+    WHERE v."status" = ANY(${[...DECIDED_VERIFICATION_STATUSES]}::"VerificationStatus"[])
+      AND ${inRange(Prisma.sql`v."reviewedAt"`)}
     UNION ALL
     SELECT ${AdminQueueKeys.REPORTS}::text,
       ${hours(Prisma.sql`r."resolvedAt"`, Prisma.sql`r."createdAt"`)},
-      CASE WHEN r."priority" = 'URGENT'
+      CASE WHEN r."priority" = ${REPORT_PRIORITY_URGENT}::"ReportPriority"
         THEN ${URGENT_REPORT_SLA_HOURS}::float8
         ELSE ${ADMIN_QUEUE_SLA_HOURS.reports}::float8 END
     FROM "Report" r
-    WHERE ${withinDays(Prisma.sql`r."resolvedAt"`, from, to)}
+    WHERE ${inRange(Prisma.sql`r."resolvedAt"`)}
     UNION ALL
     SELECT ${AdminQueueKeys.BOOKING_ATTENTION}::text,
       ${hours(Prisma.sql`ba."resolvedAt"`, Prisma.sql`ba."createdAt"`)},
       ${ADMIN_QUEUE_SLA_HOURS.bookingAttention}::float8
     FROM "BookingAttention" ba
-    WHERE ${withinDays(Prisma.sql`ba."resolvedAt"`, from, to)}`;
+    WHERE ${inRange(Prisma.sql`ba."resolvedAt"`)}`;
 }
 
 function decisionKind(action: string): "approve" | "reject" | null {

@@ -628,6 +628,20 @@ describe("integration — admin metrics", () => {
       subject: { type: "project", id: seed.pendingProjectId },
     });
 
+    // `before` bounds projects by the same COALESCE(submittedAt, updatedAt)
+    // that orders them: 20 h ago keeps the 30 h submit, drops the 13 h legacy.
+    const older = ActivityFeed.parse(
+      (
+        await get(
+          `activity?limit=100&before=${encodeURIComponent(ago(20).toISOString())}`,
+        )
+      ).body,
+    );
+    const olderIds = older.items.map((i) => i.id);
+    expect(olderIds).toContain(`projectSubmitted:${seed.pendingProjectId}`);
+    expect(olderIds).not.toContain(`projectSubmitted:${seed.legacyProjectId}`);
+    expect(ids).toContain(`projectSubmitted:${seed.legacyProjectId}`);
+
     const first = ActivityFeed.parse((await get("activity?limit=2")).body);
     expect(first.items).toHaveLength(2);
     expect(first.nextBefore).toBe(first.items[1].at);

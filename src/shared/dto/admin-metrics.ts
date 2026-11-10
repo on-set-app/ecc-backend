@@ -2,6 +2,8 @@ import { z } from "zod";
 
 import { EgyptGovernorates } from "../taxonomy/egypt";
 
+import type { ReportPriority } from "./report";
+
 // =============================================================================
 // Back-office metrics (Control Room, 2026-11-10). Read-only aggregates behind
 // GET /v1/admin/metrics/**: the operator Command Center (queues + activity),
@@ -66,6 +68,9 @@ export const ADMIN_QUEUE_SLA_HOURS = {
   bookingAttention: 24,
 } as const satisfies Record<AdminQueueKey, number>;
 export const URGENT_REPORT_SLA_HOURS = 4;
+/** The report priority that waits against URGENT_REPORT_SLA_HOURS. */
+export const REPORT_PRIORITY_URGENT =
+  "URGENT" as const satisfies ReportPriority;
 
 /** Oldest items carried inline per queue. */
 export const ADMIN_QUEUE_PREVIEW_LIMIT = 3;

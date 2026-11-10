@@ -8,9 +8,13 @@ import { PrismaService } from "../../../infra/prisma/prisma.service";
 import { rangeWindow } from "./metrics-buckets";
 import { pct, ratio, roundHours } from "./metrics-format";
 import {
+  FILLED_BOOKING_STATUSES,
+  SHORTLISTED_APPLICATION_STATUSES,
+} from "./metrics.constants";
+import {
   FROM_COUNTED_APPLICATIONS,
   FROM_COUNTED_BOOKINGS,
-  withinDays,
+  within,
 } from "./metrics-sql";
 
 interface FunnelRow {
@@ -45,8 +49,8 @@ export class AdminMetricsFunnelService {
   constructor(private readonly prisma: PrismaService) {}
 
   async funnel(range: MetricsRange, now = new Date()): Promise<MetricsFunnel> {
-    const { bucketStarts, end } = rangeWindow(range, now);
-    const row = await this.query(bucketStarts[0], end);
+    const { start, end } = rangeWindow(range, now);
+    const row = await this.query(start, end);
     return {
       range,
       steps: [
@@ -75,8 +79,8 @@ export class AdminMetricsFunnelService {
     };
   }
 
-  private async query(from: string, to: string): Promise<FunnelRow> {
-    const inRange = (column: Prisma.Sql) => withinDays(column, from, to);
+  private async query(from: Date, to: Date): Promise<FunnelRow> {
+    const inRange = (column: Prisma.Sql) => within(column, from, to);
     const rows = await this.prisma.$queryRaw<FunnelRow[]>`
       WITH opened AS (
         SELECT r."id", GREATEST(r."createdAt", p."firstPublishedAt") AS "openedAt"
@@ -100,7 +104,7 @@ export class AdminMetricsFunnelService {
         (SELECT count(*)::int FROM ${FROM_COUNTED_APPLICATIONS}
           AND ${inRange(Prisma.sql`a."createdAt"`)}) AS "applications",
         (SELECT count(*)::int FROM ${FROM_COUNTED_APPLICATIONS}
-          AND a."status" IN ('SHORTLISTED', 'BOOKED')
+          AND a."status" = ANY(${[...SHORTLISTED_APPLICATION_STATUSES]}::"ApplicationStatus"[])
           AND ${inRange(Prisma.sql`a."createdAt"`)}) AS "shortlisted",
         (SELECT count(*)::int FROM ${FROM_COUNTED_BOOKINGS}
           AND ${inRange(Prisma.sql`b."issuedAt"`)}) AS "bookingsIssued",
@@ -116,7 +120,7 @@ export class AdminMetricsFunnelService {
         (SELECT count(*)::int FROM closed) AS "rolesClosed",
         (SELECT count(*)::int FROM closed c WHERE EXISTS (
           SELECT 1 FROM "Booking" b
-          WHERE b."roleId" = c."id" AND b."status" IN ('ACCEPTED', 'COMPLETED')
+          WHERE b."roleId" = c."id" AND b."status" = ANY(${[...FILLED_BOOKING_STATUSES]}::"BookingStatus"[])
         )) AS "rolesFilled"`;
     return rows[0];
   }
