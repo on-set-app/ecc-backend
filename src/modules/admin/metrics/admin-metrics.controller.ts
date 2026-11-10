@@ -22,9 +22,18 @@ import { AdminMetricsFunnelService } from "./admin-metrics-funnel.service";
 import { AdminMetricsOverviewService } from "./admin-metrics-overview.service";
 import { AdminMetricsQueuesService } from "./admin-metrics-queues.service";
 import { AdminMetricsTeamService } from "./admin-metrics-team.service";
+import { MetricsCache } from "./metrics-cache";
+
+/** Cache keys for the 30 s polls; identical for every admin. */
+const CACHE_KEYS = {
+  QUEUES: "queues",
+  activity: (limit: number): string => `activity:${limit}`,
+} as const;
 
 // Read-only aggregates for the back-office Control Room. No audit rows:
-// these are views over counts, not access to a record.
+// these are views over counts, not access to a record. The two 30 s polls
+// (queues, first page of activity) go through a 10 s per-process cache, so
+// any number of open tabs costs one computation per 10 s.
 //
 // GET /v1/admin/metrics/queues
 // GET /v1/admin/metrics/activity?limit=&before=
@@ -42,18 +51,25 @@ export class AdminMetricsController {
     private readonly overviewService: AdminMetricsOverviewService,
     private readonly funnelService: AdminMetricsFunnelService,
     private readonly teamService: AdminMetricsTeamService,
+    private readonly cache: MetricsCache,
   ) {}
 
   @Get("queues")
   queues(): Promise<AdminQueues> {
-    return this.queuesService.queues();
+    return this.cache.getOrCompute(CACHE_KEYS.QUEUES, () =>
+      this.queuesService.queues(),
+    );
   }
 
   @Get("activity")
   activity(
     @Query(new ZodValidationPipe(ActivityQuerySchema)) query: ActivityQuery,
   ): Promise<ActivityFeed> {
-    return this.activityService.feed(query);
+    // Older pages (`before`) are rare and vary per caller: computed fresh.
+    if (query.before) return this.activityService.feed(query);
+    return this.cache.getOrCompute(CACHE_KEYS.activity(query.limit), () =>
+      this.activityService.feed(query),
+    );
   }
 
   @Get("overview")

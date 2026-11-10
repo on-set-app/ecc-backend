@@ -1,5 +1,5 @@
 import { VersioningType, type INestApplication } from "@nestjs/common";
-import { Test } from "@nestjs/testing";
+import { Test, type TestingModuleBuilder } from "@nestjs/testing";
 
 import { AppModule } from "../../src/app.module";
 import {
@@ -56,15 +56,22 @@ export interface TestApp {
   close(): Promise<void>;
 }
 
-export async function createTestApp(): Promise<TestApp> {
+/**
+ * Boot the real app. `configure` may add provider overrides on top of the
+ * capturing email port (e.g. a query-counting Prisma client).
+ */
+export async function createTestApp(
+  configure: (builder: TestingModuleBuilder) => TestingModuleBuilder = (b) => b,
+): Promise<TestApp> {
   const email = new CapturingEmail();
 
-  const moduleRef = await Test.createTestingModule({
-    imports: [AppModule],
-  })
-    .overrideProvider(EMAIL_PORT)
-    .useValue(email)
-    .compile();
+  const moduleRef = await configure(
+    Test.createTestingModule({
+      imports: [AppModule],
+    })
+      .overrideProvider(EMAIL_PORT)
+      .useValue(email),
+  ).compile();
 
   const app = moduleRef.createNestApplication({ logger: false });
   app.enableVersioning({ type: VersioningType.URI, defaultVersion: "1" });

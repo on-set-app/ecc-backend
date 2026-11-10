@@ -16,6 +16,7 @@ import { AdminMetricsFunnelService } from "./metrics/admin-metrics-funnel.servic
 import { AdminMetricsOverviewService } from "./metrics/admin-metrics-overview.service";
 import { AdminMetricsQueuesService } from "./metrics/admin-metrics-queues.service";
 import { AdminMetricsTeamService } from "./metrics/admin-metrics-team.service";
+import { MetricsCache } from "./metrics/metrics-cache";
 import { AdminUsersController } from "./users/admin-users.controller";
 import { AdminUsersService } from "./users/admin-users.service";
 
@@ -44,6 +45,7 @@ import { AdminUsersService } from "./users/admin-users.service";
     AdminMetricsOverviewService,
     AdminMetricsFunnelService,
     AdminMetricsTeamService,
+    MetricsCache,
   ],
 })
 export class AdminModule {}
