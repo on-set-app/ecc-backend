@@ -5,7 +5,9 @@ import { CRON_MODES } from "../infra/cron/cron.constants";
 import {
   type AppConfig,
   type BuildConfig,
+  type ClientLinkConfig,
   type CronConfig,
+  defaultClientLinkBaseUrl,
   parseEnv,
   type ProxyConfig,
   r2EndpointFor,
@@ -71,6 +73,14 @@ export class AppConfigService {
 
   get build(): BuildConfig {
     return this.config.build ?? { gitSha: undefined };
+  }
+
+  get clientLinks(): ClientLinkConfig {
+    return (
+      this.config.clientLinks ?? {
+        baseUrl: defaultClientLinkBaseUrl(this.config.env, this.config.port),
+      }
+    );
   }
 
   get auth(): AppConfig["auth"] {

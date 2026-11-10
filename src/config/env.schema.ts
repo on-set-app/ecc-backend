@@ -126,6 +126,19 @@ const EnvObject = z.object({
   // were settled. Set this once the number is agreed.
   PRODUCER_PLAN_PRICE_EGP: z.coerce.number().int().positive().optional(),
 
+  // ON-SET 2 (R-18): the origin client links are built on
+  // (`${CLIENT_LINK_BASE_URL}/p/<id>.<sig>`). The API serves the page itself,
+  // so this is the API's public origin. Unset: https://api.on-set.app in
+  // production, http://localhost:<PORT> everywhere else.
+  CLIENT_LINK_BASE_URL: z.preprocess(
+    (v) => (v === "" ? undefined : v),
+    z
+      .string()
+      .url()
+      .refine((v) => /^https?:\/\//.test(v), { message: "must be http(s)" })
+      .optional(),
+  ),
+
   CORS_ALLOWED_ORIGINS: z
     .string()
     .default("")
@@ -144,6 +157,29 @@ export const EnvSchema = EnvObject.superRefine((env, ctx) => {
       path: ["RESEND_API_KEY"],
       message:
         "required in production — without it login codes are only logged and nobody could sign in",
+    });
+  }
+  // Without it the Cloudflare Worker's client-IP header is never trusted, so
+  // every request looks like it comes from the Worker and each per-IP limit
+  // (login codes, the client page) becomes one shared bucket for everyone.
+  if (env.NODE_ENV === "production" && !env.PROXY_SHARED_SECRET) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["PROXY_SHARED_SECRET"],
+      message:
+        "required in production — without it per-IP rate limits key on the proxy, not the client",
+    });
+  }
+  // A client link carries talent data and a PIN cookie: never over plain HTTP.
+  if (
+    env.NODE_ENV === "production" &&
+    env.CLIENT_LINK_BASE_URL &&
+    !env.CLIENT_LINK_BASE_URL.startsWith("https://")
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["CLIENT_LINK_BASE_URL"],
+      message: "must be https in production",
     });
   }
   // Without these, the cron endpoint refuses every call and no sweep runs.
@@ -181,6 +217,23 @@ export interface BuildConfig {
   readonly gitSha: string | undefined;
 }
 
+export interface ClientLinkConfig {
+  /** Origin of client links, no trailing slash. */
+  readonly baseUrl: string;
+}
+
+/** Production default for CLIENT_LINK_BASE_URL (nothing is served on on-set.app yet). */
+export const CLIENT_LINK_BASE_URL_PRODUCTION = "https://api.on-set.app";
+
+export function defaultClientLinkBaseUrl(
+  nodeEnv: Env["NODE_ENV"],
+  port: number,
+): string {
+  return nodeEnv === "production"
+    ? CLIENT_LINK_BASE_URL_PRODUCTION
+    : `http://localhost:${port}`;
+}
+
 export function r2EndpointFor(accountId: string): string {
   return `https://${accountId}.r2.cloudflarestorage.com`;
 }
@@ -204,6 +257,7 @@ export interface AppConfig {
   readonly cron?: CronConfig;
   readonly proxy?: ProxyConfig;
   readonly build?: BuildConfig;
+  readonly clientLinks?: ClientLinkConfig;
   readonly auth: {
     readonly accessSecret: string;
     readonly refreshSecret: string;
@@ -264,6 +318,12 @@ export function buildAppConfig(env: Env): AppConfig {
     },
     proxy: { sharedSecret: env.PROXY_SHARED_SECRET },
     build: { gitSha: env.GIT_SHA },
+    clientLinks: {
+      baseUrl: (
+        env.CLIENT_LINK_BASE_URL ??
+        defaultClientLinkBaseUrl(env.NODE_ENV, env.PORT)
+      ).replace(/\/+$/, ""),
+    },
     auth: {
       accessSecret: env.JWT_ACCESS_SECRET,
       refreshSecret: env.JWT_REFRESH_SECRET,

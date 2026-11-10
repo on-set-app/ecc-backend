@@ -1,5 +1,6 @@
 export * from "./application";
 export * from "./application-note";
+export * from "./client-link";
 export * from "./auth";
 export * from "./phone";
 export * from "./admin-auth";

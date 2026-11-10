@@ -199,3 +199,37 @@ describe("AppConfigService", () => {
     });
   });
 });
+
+describe("ON-SET 2 security config (client links)", () => {
+  it("requires PROXY_SHARED_SECRET in production only", () => {
+    const prod = productionEnv();
+    delete prod.PROXY_SHARED_SECRET;
+    expect(() => AppConfigService.fromProcessEnv(prod)).toThrow(
+      /PROXY_SHARED_SECRET/,
+    );
+    const dev = validEnv();
+    delete dev.PROXY_SHARED_SECRET;
+    expect(() => AppConfigService.fromProcessEnv(dev)).not.toThrow();
+  });
+
+  it("defaults CLIENT_LINK_BASE_URL per environment and refuses http in production", () => {
+    expect(
+      AppConfigService.fromProcessEnv(validEnv()).clientLinks.baseUrl,
+    ).toBe("http://localhost:4000");
+    expect(
+      AppConfigService.fromProcessEnv(productionEnv()).clientLinks.baseUrl,
+    ).toBe("https://api.on-set.app");
+    expect(
+      AppConfigService.fromProcessEnv({
+        ...validEnv(),
+        CLIENT_LINK_BASE_URL: "https://links.example/",
+      }).clientLinks.baseUrl,
+    ).toBe("https://links.example");
+    expect(() =>
+      AppConfigService.fromProcessEnv({
+        ...productionEnv(),
+        CLIENT_LINK_BASE_URL: "http://api.example",
+      }),
+    ).toThrow(/CLIENT_LINK_BASE_URL/);
+  });
+});

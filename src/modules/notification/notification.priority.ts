@@ -84,6 +84,9 @@ const PRIORITY_BY_TYPE: Record<NotificationType, NotificationPriority> = {
   // unlike ROLE_MATCHED it earns a push. Not INSTANT: a new role is worth
   // knowing about, never worth interrupting for.
   SAVED_SEARCH_MATCH: NotificationPriorities.Standard,
+  // ON-SET 2 (R-18): the producer is waiting on these picks to make casting
+  // calls, so they push; STANDARD, not INSTANT, like every non-booking event.
+  CLIENT_PICKS_RECEIVED: NotificationPriorities.Standard,
 };
 
 /**

@@ -10,6 +10,8 @@ import { Prisma } from "@prisma/client";
 import type { Request, Response } from "express";
 import { ZodError } from "zod";
 
+import { sendClientLinkError } from "../../modules/client-link/client-link.error-response";
+import { isClientLinkUrl } from "../../modules/client-link/client-link.http";
 import { AppError } from "../errors/app-error";
 
 export interface ErrorEnvelope {
@@ -56,6 +58,13 @@ export class GlobalExceptionFilter implements ExceptionFilter {
 
     const envelope = this.toEnvelope(exception, req);
     this.logIfNeeded(exception, envelope);
+    // ON-SET 2 (R-19): failures on the public client page that never reach
+    // its controller (a malformed JSON body, an unmatched /p path) still
+    // answer as the page does, not with this API envelope.
+    if (isClientLinkUrl(req.originalUrl ?? req.url)) {
+      sendClientLinkError(req, res, envelope.status);
+      return;
+    }
     res.status(envelope.status).json(envelope);
   }
 

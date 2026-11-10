@@ -230,3 +230,28 @@ describe("SAVED_SEARCH_MATCH (ON-SET 2, T-05)", () => {
     expect(tokens).toEqual({ count: "2", search: "Extra" });
   });
 });
+
+describe("CLIENT_PICKS_RECEIVED (ON-SET 2, R-18)", () => {
+  it("names the role and the favourites count, in both locales", () => {
+    const en = renderNotification("CLIENT_PICKS_RECEIVED", "en", {
+      role: "Lead",
+      count: "2",
+    });
+    expect(en.title).toBe("Your client sent picks");
+    expect(en.body).toBe("Your client sent picks for Lead: 2 favourites.");
+    const ar = renderNotification("CLIENT_PICKS_RECEIVED", "ar", {
+      role: "البطولة",
+      count: "2",
+    });
+    expect(ar.body).toContain("البطولة");
+    expect(ar.body).toContain("2");
+  });
+
+  it("uses the singular for one favourite", () => {
+    const en = renderNotification("CLIENT_PICKS_RECEIVED", "en", {
+      role: "Lead",
+      count: "1",
+    });
+    expect(en.body).toBe("Your client sent picks for Lead: 1 favourite.");
+  });
+});

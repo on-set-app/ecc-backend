@@ -10,6 +10,7 @@ import { AppModule } from "./app.module";
 import { auditRoleScopes } from "./common/bootstrap/role-scope-audit";
 import { AppConfigService } from "./config/config.service";
 import { parseEnv } from "./config/env.schema";
+import { registerClientLinkRequestLimits } from "./modules/client-link/client-link.middleware";
 import { initSentry } from "./infra/observability/sentry";
 
 async function bootstrap(): Promise<void> {
@@ -47,6 +48,9 @@ async function bootstrap(): Promise<void> {
   app.setGlobalPrefix("", { exclude: [] });
   app.enableVersioning({ type: VersioningType.URI, defaultVersion: "1" });
 
+  // ON-SET 2 (R-19): the public /p page takes small bodies only. Mounted
+  // BEFORE the app-wide parsers so an oversized body is refused unread.
+  registerClientLinkRequestLimits(app);
   app.useBodyParser("json", { limit: "1mb" });
   app.useBodyParser("urlencoded", { limit: "1mb", extended: true });
 

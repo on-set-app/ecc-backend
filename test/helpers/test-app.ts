@@ -2,6 +2,7 @@ import { VersioningType, type INestApplication } from "@nestjs/common";
 import { Test, type TestingModuleBuilder } from "@nestjs/testing";
 
 import { AppModule } from "../../src/app.module";
+import { registerClientLinkRequestLimits } from "../../src/modules/client-link/client-link.middleware";
 import {
   EMAIL_PORT,
   type EmailPort,
@@ -74,6 +75,8 @@ export async function createTestApp(
   ).compile();
 
   const app = moduleRef.createNestApplication({ logger: false });
+  // As main.ts: the /p body cap runs before the body parsers (added at init).
+  registerClientLinkRequestLimits(app);
   app.enableVersioning({ type: VersioningType.URI, defaultVersion: "1" });
   await app.init();
 
