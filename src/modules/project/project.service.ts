@@ -307,6 +307,7 @@ export class ProjectService {
         this.liveContentChanged(project, input, nextCoverUrl)
       ) {
         patch.status = "PENDING_REVIEW";
+        patch.submittedAt = new Date();
         patch.moderatedAt = null;
         patch.moderatedBy = null;
         patch.rejectionReason = null;
@@ -606,6 +607,7 @@ export class ProjectService {
     }
     const updated = await this.repo.update(project.id, {
       status: "PENDING_REVIEW",
+      submittedAt: new Date(),
       rolesFrozen: true,
     });
     return toProjectView(updated);

@@ -121,6 +121,13 @@ export async function seedProjects(
         status: status as never,
         applyDeadline: rng.futureDate(now, 3, 40),
         coverUrl: null,
+        // Control Room: pending projects wait 5–30 h so the queue shows
+        // fresh, at-risk and overdue rows. Deterministic, so the rng stream
+        // (and every row after this one) is unchanged.
+        submittedAt:
+          status === "PENDING_REVIEW"
+            ? new Date(now.getTime() - ((i % 6) + 1) * 5 * 3_600_000)
+            : null,
         moderatedAt: decided ? rng.pastDate(now, 1, 60) : null,
         moderatedBy: decided ? "seed-admin" : null,
         rejectionReason:

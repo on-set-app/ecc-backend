@@ -125,6 +125,7 @@ function makeProject(): Project {
     id: "proj1",
     producerId: "p1",
     firstPublishedAt: null,
+    submittedAt: null,
     title: "Cairo Nights",
     type: "FILM",
     description: "desc",
