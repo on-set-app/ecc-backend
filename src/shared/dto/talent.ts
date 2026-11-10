@@ -552,5 +552,12 @@ export const TalentPublicView = z.object({
   // Owner view only (P-10 Share & visibility): who can see the profile, so
   // the screen opens on the current choice. ABSENT for every other audience.
   visibility: z.enum(ProfileVisibilityValues).optional(),
+  // Owner view only (P-10): the stored privacy settings, so the switches open
+  // on the current state. `hideAge` is the talent's own choice; minors' age is
+  // hidden whatever it says, which `ageAlwaysHidden` tells the screen so it
+  // can show the switch locked on. ABSENT for every other audience.
+  hideAge: z.boolean().optional(),
+  ageAlwaysHidden: z.boolean().optional(),
+  locationPrecision: z.enum(LocationPrecisionValues).optional(),
 });
 export type TalentPublicView = z.infer<typeof TalentPublicView>;
