@@ -156,6 +156,18 @@ function makeService(
   return { svc, repo, talents, events, conflicts };
 }
 
+/** Just enough talent for toMatchInput. */
+const FEED_TALENT = {
+  id: "t1",
+  userId: "u1",
+  categories: ["ACTOR"],
+  skills: [],
+  gender: null,
+  dob: null,
+  dialects: [],
+  governorate: null,
+};
+
 describe("DiscoveryService.listOpenRoles", () => {
   it("returns empty + null cursor when repo returns no rows", async () => {
     const { svc, repo } = makeService();
@@ -191,6 +203,40 @@ describe("DiscoveryService.listOpenRoles", () => {
 
     expect(result.items).toHaveLength(20);
     expect(result.nextCursor).not.toBeNull();
+  });
+
+  it("keeps producers the talent blocked out of both feed sorts", async () => {
+    const { svc, repo } = makeService({
+      ...FEED_TALENT,
+      blockedProducers: ["p-blocked"],
+    } as never);
+    repo.listOpen.mockResolvedValue([]);
+    repo.listOpenCandidates.mockResolvedValue([]);
+
+    await svc.listOpenRoles("u1", { limit: 20, sort: "NEWEST" });
+    await svc.listOpenRoles("u1", { limit: 20, sort: "MATCH" });
+
+    expect(repo.listOpen).toHaveBeenCalledWith(
+      expect.objectContaining({ excludeProducerIds: ["p-blocked"] }),
+    );
+    expect(repo.listOpenCandidates).toHaveBeenCalledWith(
+      expect.objectContaining({ excludeProducerIds: ["p-blocked"] }),
+      expect.any(Number),
+    );
+  });
+
+  it("sends no producer exclusion when the talent blocked nobody", async () => {
+    const { svc, repo } = makeService({
+      ...FEED_TALENT,
+      blockedProducers: [],
+    } as never);
+    repo.listOpen.mockResolvedValue([]);
+
+    await svc.listOpenRoles("u1", { limit: 20, sort: "NEWEST" });
+
+    expect(repo.listOpen.mock.calls[0][0]).not.toHaveProperty(
+      "excludeProducerIds",
+    );
   });
 
   it("forwards filters to the repository (category / gender / governorate / cursor)", async () => {

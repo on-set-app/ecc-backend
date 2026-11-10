@@ -66,6 +66,8 @@ const SAVED_ROLE_REMINDER_WINDOW_MS = 24 * 60 * 60 * 1000;
 interface Actor {
   readonly talentId: string | null;
   readonly match: TalentMatchInput | null;
+  /** Producer profiles this talent blocked: their roles stay out of the feed. */
+  readonly blockedProducerIds: readonly string[];
 }
 
 @Injectable()
@@ -85,7 +87,15 @@ export class DiscoveryService {
     query: DiscoverRolesQuery,
   ): Promise<DiscoverRolesResult> {
     const actor = await this.resolveActor(userId);
-    const filter: DiscoverFilter = { ...facetsOf(query), limit: query.limit };
+    // A talent who blocked a producer doesn't see that producer's roles in
+    // the feed (saved-search alerts already skip them; one rule for both).
+    const filter: DiscoverFilter = {
+      ...facetsOf(query),
+      limit: query.limit,
+      ...(actor.blockedProducerIds.length
+        ? { excludeProducerIds: actor.blockedProducerIds }
+        : {}),
+    };
 
     // A caller with no talent profile has nothing to match against. Falling
     // back to newest-first beats returning an empty feed or a 400 — a
@@ -324,8 +334,12 @@ export class DiscoveryService {
    */
   private async resolveActor(userId: string): Promise<Actor> {
     const talent = await this.talents.findByUserId(userId);
-    if (!talent) return { talentId: null, match: null };
-    return { talentId: talent.id, match: toMatchInput(talent) };
+    if (!talent) return { talentId: null, match: null, blockedProducerIds: [] };
+    return {
+      talentId: talent.id,
+      match: toMatchInput(talent),
+      blockedProducerIds: talent.blockedProducers ?? [],
+    };
   }
 
   private scoreFor(row: DiscoverableRoleRow, actor: Actor): number | null {
