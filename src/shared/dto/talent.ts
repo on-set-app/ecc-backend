@@ -346,6 +346,9 @@ export type BlockProducerInput = z.infer<typeof BlockProducerInput>;
 // Skill-based + dialect-based ranking lands in Sprint 4 with the matching
 // algorithm; for now this is a chronological list filtered by hard facets.
 // =============================================================================
+/** Longest name query the talent search accepts. */
+export const TALENT_SEARCH_QUERY_MAX = 60;
+
 export const TalentSearchQuery = z
   .object({
     category: TalentCategoryField.optional(),
@@ -359,6 +362,14 @@ export const TalentSearchQuery = z
     // True = restrict to talents whose openToTravel flag is set. Absent
     // means no restriction (both willing-to-travel and not are returned).
     openToTravel: z.coerce.boolean().optional(),
+    // Name search: matches the display name or the stage name, any case,
+    // anywhere in the name. Trimmed; blank is treated as absent.
+    q: z
+      .string()
+      .trim()
+      .max(TALENT_SEARCH_QUERY_MAX)
+      .optional()
+      .transform((v) => (v ? v : undefined)),
     cursor: z.string().optional(),
     limit: z.coerce.number().int().min(1).max(50).default(20),
   })

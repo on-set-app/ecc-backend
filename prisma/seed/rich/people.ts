@@ -419,6 +419,7 @@ async function seedTalentMedia(
       title: ctx.displayName,
       subtitle: `${slot.replace("_", " ")} · ${ctx.subtitle}`,
       paletteIndex: ctx.paletteIndex,
+      portrait: true,
     });
     const thumb = media.photo(
       {
@@ -429,6 +430,7 @@ async function seedTalentMedia(
         title: ctx.displayName,
         subtitle: slot.replace("_", " "),
         paletteIndex: ctx.paletteIndex,
+        portrait: true,
       },
       true,
     );

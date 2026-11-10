@@ -34,6 +34,8 @@ export interface TalentSearchFilter {
   readonly dobMin?: Date;
   readonly dobMax?: Date;
   readonly openToTravel?: boolean;
+  // Case-insensitive substring of the display name or stage name.
+  readonly nameQuery?: string;
   readonly cursorId?: string;
   readonly limit: number;
   // Producer issuing the search. Used to honor talent's blocked-producer
@@ -229,6 +231,30 @@ export class TalentRepository {
         { isMinor: false },
         { AND: [{ isMinor: true }, { guardianConsentStatus: "APPROVED" }] },
       ],
+      // Name search sits under AND so its OR never collides with the
+      // minor-consent OR above.
+      ...(filter.nameQuery
+        ? {
+            AND: [
+              {
+                OR: [
+                  {
+                    displayName: {
+                      contains: filter.nameQuery,
+                      mode: "insensitive" as const,
+                    },
+                  },
+                  {
+                    stageName: {
+                      contains: filter.nameQuery,
+                      mode: "insensitive" as const,
+                    },
+                  },
+                ],
+              },
+            ],
+          }
+        : {}),
       ...(filter.category ? { categories: { has: filter.category } } : {}),
       ...(filter.gender ? { gender: filter.gender } : {}),
       ...(filter.governorate ? { governorate: filter.governorate } : {}),

@@ -253,6 +253,7 @@ async function seedJames(
       glyph: "JC",
       title: "James Carter",
       paletteIndex: 5,
+      portrait: true,
     };
     const full = media.photo({ ...spec, segment: "image", subtitle: `${label} · Actor · Cairo` });
     const thumb = media.photo({ ...spec, segment: "thumb", subtitle: label }, true);

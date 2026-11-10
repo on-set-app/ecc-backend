@@ -17,7 +17,10 @@ import type { ProducerRepository } from "../producer/producer.repository";
 import type { TalentRepository } from "../talent/talent.repository";
 
 import { ApplicationService } from "./application.service";
-import type { ApplicationWithEmbeds } from "./application.mapper";
+import {
+  toApplicationView,
+  type ApplicationWithEmbeds,
+} from "./application.mapper";
 import type { ApplicationRepository } from "./application.repository";
 
 // =============================================================================
@@ -53,6 +56,7 @@ function makeAppRepo() {
     create: jest.fn(),
     transition: jest.fn(),
     findSelectedMedia: jest.fn().mockResolvedValue([]),
+    markSeen: jest.fn().mockResolvedValue(undefined),
     listForTalent: jest.fn(),
     listForProducer: jest.fn(),
     // ON-SET Phase 9 — ownership is now checked up front rather than
@@ -1237,5 +1241,35 @@ describe("ApplicationService — QA 2026-11-02", () => {
       "m1",
     ]);
     expect(view.selectedMedia?.map((m) => m.id)).toEqual(["m2", "m1"]);
+  });
+
+  it("producer detail stamps a first look and reports it", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(makeEmbed({ producerSeenAt: null }));
+
+    const view = await svc.getOneForProducer("u-prod", "a1");
+
+    expect(repo.markSeen).toHaveBeenCalledWith("a1", expect.any(Date));
+    expect(view.producerSeenAt).not.toBeNull();
+  });
+
+  it("producer detail keeps the original first look", async () => {
+    const { svc, repo } = makeService();
+    const first = new Date("2026-11-01T10:00:00.000Z");
+    repo.findById.mockResolvedValue(makeEmbed({ producerSeenAt: first }));
+
+    const view = await svc.getOneForProducer("u-prod", "a1");
+
+    expect(repo.markSeen).not.toHaveBeenCalled();
+    expect(view.producerSeenAt).toBe(first.toISOString());
+  });
+
+  it("the talent's view carries the chat once a thread exists", async () => {
+    const { repo } = makeService();
+    const app = makeEmbed({});
+    const view = toApplicationView({ ...app, thread: { id: "th1" } }, "talent");
+    expect(view.threadId).toBe("th1");
+    expect(toApplicationView(app, "talent").threadId).toBeNull();
+    expect(repo.markSeen).not.toHaveBeenCalled();
   });
 });
