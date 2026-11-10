@@ -1,5 +1,8 @@
+import { Events } from "@shared";
+
 import { AuditService } from "./audit.service";
 import type { PrismaService } from "../prisma/prisma.service";
+import type { EventEmitter2 } from "@nestjs/event-emitter";
 
 type PrismaMock = {
   auditLog: { create: jest.Mock };
@@ -9,8 +12,15 @@ function makePrisma(): PrismaMock {
   return { auditLog: { create: jest.fn().mockResolvedValue({}) } };
 }
 
-function makeService(prisma: PrismaMock): AuditService {
-  return new AuditService(prisma as unknown as PrismaService);
+function makeEvents() {
+  return { emitAsync: jest.fn().mockResolvedValue([]) };
+}
+
+function makeService(prisma: PrismaMock, events = makeEvents()): AuditService {
+  return new AuditService(
+    prisma as unknown as PrismaService,
+    events as unknown as EventEmitter2,
+  );
 }
 
 describe("AuditService.log", () => {
@@ -103,5 +113,41 @@ describe("AuditService.log", () => {
     await svc.log("admin-1", "admin.project_approve", "project", "p1");
 
     expect(warn).toHaveBeenCalled();
+  });
+
+  it("announces a written row so in-process caches can react", async () => {
+    const prisma = makePrisma();
+    const events = makeEvents();
+    const svc = makeService(prisma, events);
+
+    await svc.log("admin-1", "admin.project_approve", "project", "p1");
+
+    expect(events.emitAsync).toHaveBeenCalledWith(Events.AuditLogged, {
+      action: "admin.project_approve",
+      subjectType: "project",
+      subjectId: "p1",
+    });
+  });
+
+  it("announces nothing when the write failed", async () => {
+    const prisma = makePrisma();
+    prisma.auditLog.create.mockRejectedValue(new Error("db down"));
+    const events = makeEvents();
+    const svc = makeService(prisma, events);
+
+    await svc.log("admin-1", "admin.project_approve", "project", "p1");
+
+    expect(events.emitAsync).not.toHaveBeenCalled();
+  });
+
+  it("never fails the caller when a listener throws", async () => {
+    const prisma = makePrisma();
+    const events = makeEvents();
+    events.emitAsync.mockRejectedValue(new Error("listener broke"));
+    const svc = makeService(prisma, events);
+
+    await expect(
+      svc.log("admin-1", "admin.project_approve", "project", "p1"),
+    ).resolves.toBeUndefined();
   });
 });

@@ -30,6 +30,8 @@ import {
   type AuditRequestContext,
 } from "../../infra/audit/audit.service";
 
+import { MODERATION_AUDIT_ACTIONS } from "../moderation/moderation.constants";
+
 import { ReportService } from "./report.service";
 
 // =============================================================================
@@ -71,7 +73,7 @@ export class ReportAdminController {
     const updated = await this.reports.markReviewing(id);
     await this.audit.log(
       admin.userId,
-      "report.reviewing",
+      MODERATION_AUDIT_ACTIONS.REPORT_REVIEWING,
       "report",
       id,
       undefined,

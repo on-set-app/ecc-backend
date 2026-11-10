@@ -717,4 +717,23 @@ describe("integration — admin metrics", () => {
     const row = (local.getUTCDay() + 1) % 7; // Saturday = 0
     expect(body.heatmap[row][local.getUTCHours()]).toBeGreaterThanOrEqual(1);
   });
+
+  // Last on purpose: it approves the seeded pending project.
+  it("an admin decision clears the cache: the queue count drops at once", async () => {
+    const projectsQueue = async () =>
+      AdminQueues.parse((await get("queues")).body).queues.find(
+        (q) => q.key === "projects",
+      )!;
+    const before = await projectsQueue(); // warms the 10 s cache
+    expect(before.open).toBe(2);
+
+    await http()
+      .post(`/v1/admin/projects/${seed.pendingProjectId}/approve`)
+      .set("Authorization", `Bearer ${seed.adminToken}`)
+      .expect(200);
+
+    const after = await projectsQueue();
+    expect(after.open).toBe(1);
+    expect(after.oldest.map((p) => p.id)).not.toContain(seed.pendingProjectId);
+  });
 });

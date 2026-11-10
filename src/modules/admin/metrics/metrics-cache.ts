@@ -36,6 +36,15 @@ export class MetricsCache {
     return value;
   }
 
+  /**
+   * Drop everything (the cache only ever holds the polled queues and first
+   * activity pages). An in-flight computation that settles afterwards is not
+   * re-cached: settle() only replaces the entry it started.
+   */
+  clear(): void {
+    this.entries.clear();
+  }
+
   /** Swap in the settled entry, unless a newer computation replaced it. */
   private settle(
     key: string,
