@@ -44,8 +44,9 @@ interface SpeedRow {
   within: number;
 }
 
-/** Queues with a decision speed; projects have no submitted-at timestamp. */
+/** Every queue has a decision speed, in queue order. */
 const SPEED_QUEUES = [
+  AdminQueueKeys.PROJECTS,
   AdminQueueKeys.VERIFICATIONS,
   AdminQueueKeys.REPORTS,
   AdminQueueKeys.BOOKING_ATTENTION,
@@ -110,35 +111,12 @@ export class AdminMetricsTeamService {
   }
 
   private async speed(from: string, to: string): Promise<TeamDecisionSpeed[]> {
-    const hours = (end: Prisma.Sql, start: Prisma.Sql) =>
-      Prisma.sql`(extract(epoch FROM (${end} - ${start})) / 3600)::float8`;
     const rows = await this.prisma.$queryRaw<SpeedRow[]>`
       SELECT s."queue", count(*)::int AS "decided",
         (percentile_cont(0.5) WITHIN GROUP (ORDER BY s."hours"))::float8 AS "median",
         (percentile_cont(0.9) WITHIN GROUP (ORDER BY s."hours"))::float8 AS "p90",
         (count(*) FILTER (WHERE s."hours" <= s."sla"))::int AS "within"
-      FROM (
-        SELECT ${AdminQueueKeys.VERIFICATIONS}::text AS "queue",
-          ${hours(Prisma.sql`v."reviewedAt"`, Prisma.sql`v."createdAt"`)} AS "hours",
-          ${ADMIN_QUEUE_SLA_HOURS.verifications}::float8 AS "sla"
-        FROM "Verification" v
-        WHERE v."status" IN ('APPROVED', 'REJECTED')
-          AND ${withinDays(Prisma.sql`v."reviewedAt"`, from, to)}
-        UNION ALL
-        SELECT ${AdminQueueKeys.REPORTS}::text,
-          ${hours(Prisma.sql`r."resolvedAt"`, Prisma.sql`r."createdAt"`)},
-          CASE WHEN r."priority" = 'URGENT'
-            THEN ${URGENT_REPORT_SLA_HOURS}::float8
-            ELSE ${ADMIN_QUEUE_SLA_HOURS.reports}::float8 END
-        FROM "Report" r
-        WHERE ${withinDays(Prisma.sql`r."resolvedAt"`, from, to)}
-        UNION ALL
-        SELECT ${AdminQueueKeys.BOOKING_ATTENTION}::text,
-          ${hours(Prisma.sql`ba."resolvedAt"`, Prisma.sql`ba."createdAt"`)},
-          ${ADMIN_QUEUE_SLA_HOURS.bookingAttention}::float8
-        FROM "BookingAttention" ba
-        WHERE ${withinDays(Prisma.sql`ba."resolvedAt"`, from, to)}
-      ) s
+      FROM (${decidedItems(from, to)}) s
       GROUP BY 1`;
     const byQueue = new Map(rows.map((r) => [r.queue, r]));
     return SPEED_QUEUES.map((queue) => toSpeed(queue, byQueue.get(queue)));
@@ -156,6 +134,47 @@ export class AdminMetricsTeamService {
       GROUP BY 1, 2`;
     return buildHeatmap(cells);
   }
+}
+
+function hours(end: Prisma.Sql, start: Prisma.Sql): Prisma.Sql {
+  return Prisma.sql`(extract(epoch FROM (${end} - ${start})) / 3600)::float8`;
+}
+
+/**
+ * One row per item decided in the range: (queue, hours waited, SLA).
+ * Projects: moderatedAt − submittedAt, only where submittedAt exists (older
+ * decisions have no true submit time) and precedes the decision.
+ */
+function decidedItems(from: string, to: string): Prisma.Sql {
+  return Prisma.sql`
+    SELECT ${AdminQueueKeys.PROJECTS}::text AS "queue",
+      ${hours(Prisma.sql`p."moderatedAt"`, Prisma.sql`p."submittedAt"`)} AS "hours",
+      ${ADMIN_QUEUE_SLA_HOURS.projects}::float8 AS "sla"
+    FROM "Project" p
+    WHERE p."submittedAt" IS NOT NULL AND p."deletedAt" IS NULL
+      AND p."moderatedAt" >= p."submittedAt"
+      AND ${withinDays(Prisma.sql`p."moderatedAt"`, from, to)}
+    UNION ALL
+    SELECT ${AdminQueueKeys.VERIFICATIONS}::text,
+      ${hours(Prisma.sql`v."reviewedAt"`, Prisma.sql`v."createdAt"`)},
+      ${ADMIN_QUEUE_SLA_HOURS.verifications}::float8
+    FROM "Verification" v
+    WHERE v."status" IN ('APPROVED', 'REJECTED')
+      AND ${withinDays(Prisma.sql`v."reviewedAt"`, from, to)}
+    UNION ALL
+    SELECT ${AdminQueueKeys.REPORTS}::text,
+      ${hours(Prisma.sql`r."resolvedAt"`, Prisma.sql`r."createdAt"`)},
+      CASE WHEN r."priority" = 'URGENT'
+        THEN ${URGENT_REPORT_SLA_HOURS}::float8
+        ELSE ${ADMIN_QUEUE_SLA_HOURS.reports}::float8 END
+    FROM "Report" r
+    WHERE ${withinDays(Prisma.sql`r."resolvedAt"`, from, to)}
+    UNION ALL
+    SELECT ${AdminQueueKeys.BOOKING_ATTENTION}::text,
+      ${hours(Prisma.sql`ba."resolvedAt"`, Prisma.sql`ba."createdAt"`)},
+      ${ADMIN_QUEUE_SLA_HOURS.bookingAttention}::float8
+    FROM "BookingAttention" ba
+    WHERE ${withinDays(Prisma.sql`ba."resolvedAt"`, from, to)}`;
 }
 
 function decisionKind(action: string): "approve" | "reject" | null {

@@ -15,6 +15,7 @@ import { PrismaService } from "../../../infra/prisma/prisma.service";
 
 import { applicantName, humanizeEnum, reportLabel } from "./metrics-format";
 import { slaCutoffs, slaHoursFor, waitState } from "./metrics-sla";
+import { projectSince } from "./metrics-sql";
 
 const URGENT = "URGENT";
 
@@ -80,40 +81,63 @@ export class AdminMetricsQueuesService {
     const { overdueBefore, atRiskBefore } = slaCutoffs(now, slaHoursFor(key));
     const count = (where: Prisma.ProjectWhereInput) =>
       this.prisma.project.count({ where: { ...PROJECT_QUEUE, ...where } });
-    const [open, overdue, atRisk, rows] = await Promise.all([
+    const [open, overdue, atRisk, previews] = await Promise.all([
       count({}),
-      count({ updatedAt: { lt: overdueBefore } }),
-      count({ updatedAt: { gte: overdueBefore, lt: atRiskBefore } }),
-      this.prisma.project.findMany({
-        where: PROJECT_QUEUE,
-        orderBy: [{ updatedAt: "asc" }, { id: "asc" }],
-        take: ADMIN_QUEUE_PREVIEW_LIMIT,
-        select: {
-          id: true,
-          title: true,
-          updatedAt: true,
-          firstPublishedAt: true,
-          producer: { select: { companyName: true } },
-        },
-      }),
+      count(projectSince({ lt: overdueBefore })),
+      count(projectSince({ gte: overdueBefore, lt: atRiskBefore })),
+      this.oldestProjects(),
     ]);
-    const previews = rows.map((p) => ({
-      id: p.id,
-      label: p.title,
-      // A project that was live before is back for an edit re-review.
-      detail: p.firstPublishedAt
-        ? `${p.producer.companyName} · re-review`
-        : p.producer.companyName,
-      since: p.updatedAt,
-      slaHours: slaHoursFor(key),
-    }));
-    const oldestSince = rows[0]?.updatedAt ?? null;
+    // The merge holds the oldest of both kinds, so its head is the minimum.
+    const oldestSince = previews[0]?.since ?? null;
     return toQueue(
       key,
       now,
       { open, overdue, atRisk, urgent: 0, oldestSince },
       previews,
     );
+  }
+
+  /**
+   * Oldest by COALESCE(submittedAt, updatedAt), which Prisma cannot order
+   * by: read the oldest stamped and the oldest legacy rows, merge, keep 3.
+   */
+  private async oldestProjects(): Promise<PreviewSource[]> {
+    const select = {
+      id: true,
+      title: true,
+      submittedAt: true,
+      updatedAt: true,
+      firstPublishedAt: true,
+      producer: { select: { companyName: true } },
+    } as const satisfies Prisma.ProjectSelect;
+    const take = ADMIN_QUEUE_PREVIEW_LIMIT;
+    const [stamped, legacy] = await Promise.all([
+      this.prisma.project.findMany({
+        where: { ...PROJECT_QUEUE, submittedAt: { not: null } },
+        orderBy: [{ submittedAt: "asc" }, { id: "asc" }],
+        take,
+        select,
+      }),
+      this.prisma.project.findMany({
+        where: { ...PROJECT_QUEUE, submittedAt: null },
+        orderBy: [{ updatedAt: "asc" }, { id: "asc" }],
+        take,
+        select,
+      }),
+    ]);
+    return [...stamped, ...legacy]
+      .map((p) => ({
+        id: p.id,
+        label: p.title,
+        // A project that was live before is back for an edit re-review.
+        detail: p.firstPublishedAt
+          ? `${p.producer.companyName} · re-review`
+          : p.producer.companyName,
+        since: p.submittedAt ?? p.updatedAt,
+        slaHours: slaHoursFor(AdminQueueKeys.PROJECTS),
+      }))
+      .sort((a, b) => a.since.getTime() - b.since.getTime())
+      .slice(0, take);
   }
 
   private async verifications(now: Date): Promise<AdminQueue> {

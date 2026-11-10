@@ -15,7 +15,7 @@ import { PrismaService } from "../../../infra/prisma/prisma.service";
 
 import { mergeActivity } from "./activity-merge";
 import { applicantName, humanizeEnum, reportLabel } from "./metrics-format";
-import { DECISION_ACTIONS } from "./metrics-sql";
+import { DECISION_ACTIONS, projectSince } from "./metrics-sql";
 
 type Page = { take: number; lt: Date | undefined };
 
@@ -66,8 +66,9 @@ function roleTarget(role: {
  * - target: project title, "role · project", report "reason · subject",
  *   humanised verification kind; admin actions resolve project titles and
  *   user names, other subjects stay null.
- * - projectSubmitted is a project currently PENDING_REVIEW at its updatedAt
- *   (no submitted-at column exists); projectPublished is firstPublishedAt.
+ * - projectSubmitted is a project currently PENDING_REVIEW at submittedAt
+ *   (updatedAt for rows stamped before the column); projectPublished is
+ *   firstPublishedAt.
  * - adminAction covers only ADMIN_DECISION_ACTIONS (no login/view noise).
  */
 @Injectable()
@@ -122,26 +123,41 @@ export class AdminMetricsActivityService {
     );
   }
 
+  /** At submittedAt (when it last entered review), else updatedAt. */
   private async projectsSubmitted({ take, lt }: Page): Promise<ActivityItem[]> {
     const rows = await this.prisma.project.findMany({
-      where: { status: "PENDING_REVIEW", deletedAt: null, updatedAt: at(lt) },
-      orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+      where: {
+        status: "PENDING_REVIEW",
+        deletedAt: null,
+        ...(lt ? projectSince({ lt }) : {}),
+      },
+      orderBy: [
+        { submittedAt: { sort: "desc", nulls: "last" } },
+        { updatedAt: "desc" },
+        { id: "desc" },
+      ],
       take,
       select: {
         id: true,
         title: true,
         type: true,
+        submittedAt: true,
         updatedAt: true,
         producer: { select: { companyName: true } },
       },
     });
     return rows.map((p) =>
-      entry(ActivityKinds.PROJECT_SUBMITTED, p.id, p.updatedAt, {
-        actor: p.producer.companyName,
-        target: p.title,
-        tag: p.type,
-        subject: { type: "project", id: p.id },
-      }),
+      entry(
+        ActivityKinds.PROJECT_SUBMITTED,
+        p.id,
+        p.submittedAt ?? p.updatedAt,
+        {
+          actor: p.producer.companyName,
+          target: p.title,
+          tag: p.type,
+          subject: { type: "project", id: p.id },
+        },
+      ),
     );
   }
 

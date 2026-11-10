@@ -82,3 +82,16 @@ export const FROM_COUNTED_BOOKINGS = Prisma.sql`
   JOIN "TalentProfile" t ON t."id" = b."talentId"
   JOIN "ProducerProfile" pp ON pp."id" = b."producerId"
   WHERE p."deletedAt" IS NULL AND t."deletedAt" IS NULL AND pp."deletedAt" IS NULL`;
+
+/**
+ * A project's queue wait starts at submittedAt (when it last entered
+ * review); projects stamped before the column existed fall back to
+ * updatedAt, which is what the moderation queue sorts by.
+ */
+export function projectSince(
+  range: Prisma.DateTimeFilter,
+): Prisma.ProjectWhereInput {
+  return {
+    OR: [{ submittedAt: range }, { submittedAt: null, updatedAt: range }],
+  };
+}

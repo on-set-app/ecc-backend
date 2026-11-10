@@ -72,6 +72,7 @@ describe("integration — admin metrics", () => {
     adminB: string;
     talentUserId: string;
     pendingProjectId: string;
+    legacyProjectId: string;
     approveAuditId: string;
     loginAuditId: string;
   };
@@ -174,6 +175,9 @@ describe("integration — admin metrics", () => {
         governorate: "Cairo",
         status: "PUBLISHED",
         firstPublishedAt: ago(48),
+        // Waited 12 h in review → team speed for projects.
+        submittedAt: ago(60),
+        moderatedAt: ago(48),
         roles: { create: [role("Lead"), role("Sister", ago(1))] },
       },
       include: { roles: { orderBy: { title: "asc" } } },
@@ -187,13 +191,44 @@ describe("integration — admin metrics", () => {
         city: "Cairo",
         governorate: "Cairo",
         status: "PENDING_REVIEW",
+        // Submitted 30 h ago against a 24 h SLA → overdue.
+        submittedAt: ago(30),
         roles: { create: [role("Host")] },
       },
     });
-    // Waited 30 h against a 24 h SLA → overdue.
+    // A later touch must not reset the wait: the queue counts from submittedAt.
     await prisma.project.update({
       where: { id: pending.id },
-      data: { updatedAt: ago(30) },
+      data: { updatedAt: ago(2) },
+    });
+    // Stamped before submittedAt existed: falls back to updatedAt (13 h → at risk).
+    const legacy = await prisma.project.create({
+      data: {
+        producerId,
+        title: "Legacy Pending",
+        type: "FILM",
+        description: "Queued before the column.",
+        city: "Cairo",
+        governorate: "Cairo",
+        status: "PENDING_REVIEW",
+      },
+    });
+    await prisma.project.update({
+      where: { id: legacy.id },
+      data: { updatedAt: ago(13) },
+    });
+    // Decided in range but with no true submit time: no projects speed row.
+    await prisma.project.create({
+      data: {
+        producerId,
+        title: "Old Rejection",
+        type: "FILM",
+        description: "Decided before submittedAt.",
+        city: "Cairo",
+        governorate: "Cairo",
+        status: "REJECTED",
+        moderatedAt: ago(5),
+      },
     });
     await prisma.project.create({
       data: {
@@ -208,7 +243,7 @@ describe("integration — admin metrics", () => {
       },
     });
     const [lead, sister] = live.roles;
-    return { live, pending, lead, sister };
+    return { live, pending, legacy, lead, sister };
   }
 
   async function seedQueues(talentUserId: string, reporterId: string) {
@@ -330,7 +365,9 @@ describe("integration — admin metrics", () => {
     const nile = await makeProducer("Nile Studio", "Cairo");
     await makeProducer("Delta Films", "Alexandria");
 
-    const { pending, lead, sister } = await seedProjects(nile.producerId);
+    const { pending, legacy, lead, sister } = await seedProjects(
+      nile.producerId,
+    );
     const apply = (
       talentId: string,
       roleId: string,
@@ -394,6 +431,7 @@ describe("integration — admin metrics", () => {
       adminB: adminB.userId,
       talentUserId: mona.userId,
       pendingProjectId: pending.id,
+      legacyProjectId: legacy.id,
       approveAuditId: audit.approveId,
       loginAuditId: audit.loginId,
     });
@@ -422,18 +460,29 @@ describe("integration — admin metrics", () => {
     const body = AdminQueues.parse(res.body);
     const q = (key: AdminQueueKey) => body.queues.find((x) => x.key === key)!;
 
+    // Pending Show waits from submittedAt (30 h, overdue) despite a fresh
+    // updatedAt; Legacy Pending has no submittedAt and falls back (13 h).
     expect(q("projects")).toMatchObject({
-      open: 1,
+      open: 2,
       overdue: 1,
-      atRisk: 0,
+      atRisk: 1,
       slaHours: 24,
+      oldestSince: ago(30).toISOString(),
     });
-    expect(q("projects").oldest[0]).toMatchObject({
-      id: seed.pendingProjectId,
-      label: "Pending Show",
-      detail: "Nile Studio",
-      overdue: true,
-    });
+    expect(q("projects").oldest).toEqual([
+      expect.objectContaining({
+        id: seed.pendingProjectId,
+        label: "Pending Show",
+        detail: "Nile Studio",
+        since: ago(30).toISOString(),
+        overdue: true,
+      }),
+      expect.objectContaining({
+        id: seed.legacyProjectId,
+        since: ago(13).toISOString(),
+        overdue: false,
+      }),
+    ]);
     expect(q("verifications")).toMatchObject({
       open: 1,
       overdue: 0,
@@ -558,6 +607,12 @@ describe("integration — admin metrics", () => {
     const ids = body.items.map((i) => i.id);
     expect(ids).toContain(`talentJoined:${seed.talentUserId}`);
     expect(ids).toContain(`projectSubmitted:${seed.pendingProjectId}`);
+    // Submitted items sit at submittedAt, not at their last touch.
+    expect(
+      body.items.find(
+        (i) => i.id === `projectSubmitted:${seed.pendingProjectId}`,
+      )?.at,
+    ).toBe(ago(30).toISOString());
     expect(ids).toContain(`adminAction:${seed.approveAuditId}`);
     expect(ids).not.toContain(`adminAction:${seed.loginAuditId}`);
     expect(ids.some((id) => id.startsWith("bookingAccepted:"))).toBe(true);
@@ -626,7 +681,19 @@ describe("integration — admin metrics", () => {
       p90Hours: null,
       withinSlaPct: null,
     });
-    expect(body.speed.some((s) => s.queue === "projects")).toBe(false);
+    // Only Cairo Nights has a true submit time (12 h); Old Rejection is out.
+    expect(speed.projects).toMatchObject({
+      decided: 1,
+      medianHours: 12,
+      p90Hours: 12,
+      withinSlaPct: 100,
+    });
+    expect(body.speed.map((s) => s.queue)).toEqual([
+      "projects",
+      "verifications",
+      "reports",
+      "bookingAttention",
+    ]);
 
     expect(body.heatmap.flat().reduce((a, b) => a + b, 0)).toBe(3);
     const approvedAt = ago(1);

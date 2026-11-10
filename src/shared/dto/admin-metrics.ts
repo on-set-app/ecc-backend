@@ -48,7 +48,8 @@ export const AdminQueueKeys = {
   REPORTS: "reports",
   BOOKING_ATTENTION: "bookingAttention",
 } as const satisfies Record<string, string>;
-export type AdminQueueKey = (typeof AdminQueueKeys)[keyof typeof AdminQueueKeys];
+export type AdminQueueKey =
+  (typeof AdminQueueKeys)[keyof typeof AdminQueueKeys];
 export const AdminQueueKeyValues = Object.values(AdminQueueKeys) as [
   AdminQueueKey,
   ...AdminQueueKey[],
@@ -297,7 +298,11 @@ export const TeamOperator = z.object({
 export type TeamOperator = z.infer<typeof TeamOperator>;
 
 export const TeamDecisionSpeed = z.object({
-  /** Projects are omitted: no submitted-at timestamp exists yet. */
+  /**
+   * Every queue, projects first. Projects wait from submittedAt to
+   * moderatedAt; decisions on projects submitted before submittedAt existed
+   * are left out (no true submit time).
+   */
   queue: z.enum(AdminQueueKeyValues),
   decided: z.number().int(),
   medianHours: z.number().nullable(),
