@@ -16,6 +16,9 @@ export const CRON_JOB_NAMES = {
   SAVED_ROLE_DEADLINE: "saved-role-deadline",
   BOOKING_AUTO_COMPLETE: "booking-auto-complete",
   TAPE_RETENTION: "tape-retention",
+  // ON-SET 2 (T-05): saved-search alerts, one job per swept frequency.
+  SAVED_SEARCH_INSTANT: "saved-search-instant",
+  SAVED_SEARCH_DAILY: "saved-search-daily",
 } as const satisfies Record<string, string>;
 
 export type CronJobName = (typeof CRON_JOB_NAMES)[keyof typeof CRON_JOB_NAMES];

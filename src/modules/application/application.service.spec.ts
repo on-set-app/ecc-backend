@@ -21,6 +21,7 @@ import {
   toApplicationView,
   type ApplicationWithEmbeds,
 } from "./application.mapper";
+import type { ApplicationNoteRepository } from "./application-note.repository";
 import type { ApplicationRepository } from "./application.repository";
 
 // =============================================================================
@@ -225,13 +226,18 @@ function makeService(
   // notification side-effects are covered separately in the integration
   // and notification specs.
   const events = { emitAsync: jest.fn() };
+  // R-16: the producer's private-note counts (empty unless a test sets it).
+  const notes = {
+    countByApplication: jest.fn().mockResolvedValue(new Map<string, number>()),
+  };
   const svc = new ApplicationService(
     repo as unknown as ApplicationRepository,
     talents as unknown as TalentRepository,
     producers as unknown as ProducerRepository,
     events as unknown as import("@nestjs/event-emitter").EventEmitter2,
+    notes as unknown as ApplicationNoteRepository,
   );
-  return { svc, repo, talents, producers, events };
+  return { svc, repo, talents, producers, events, notes };
 }
 
 // =============================================================================
@@ -680,6 +686,45 @@ describe("ApplicationView.skillMatch", () => {
     const result = await svc.listForTalent("u-talent", undefined, 20);
 
     expect(result.items[0].skillMatch).toBeNull();
+  });
+});
+
+describe("ApplicationService noteCount (R-16)", () => {
+  it("carries the caller's own note count on the producer list", async () => {
+    const { svc, repo, notes } = makeService();
+    const row = makeEmbed();
+    repo.listForProducer.mockResolvedValue([row]);
+    notes.countByApplication.mockResolvedValue(new Map([[row.id, 2]]));
+
+    const result = await svc.listForProducer("u-prod", "pr1", {
+      limit: 20,
+      sort: "TRUST",
+    });
+
+    expect(result.items[0].noteCount).toBe(2);
+    expect(notes.countByApplication).toHaveBeenCalledWith([row.id], "u-prod");
+  });
+
+  it("reports 0 for an applicant without notes", async () => {
+    const { svc, repo } = makeService();
+    repo.listForProducer.mockResolvedValue([makeEmbed()]);
+
+    const result = await svc.listForProducer("u-prod", "pr1", {
+      limit: 20,
+      sort: "TRUST",
+    });
+
+    expect(result.items[0].noteCount).toBe(0);
+  });
+
+  it("never puts the key on the talent's own view", async () => {
+    const { svc, repo, notes } = makeService();
+    repo.listForTalent.mockResolvedValue([makeEmbed()]);
+
+    const result = await svc.listForTalent("u-talent", undefined, 20);
+
+    expect(result.items[0]).not.toHaveProperty("noteCount");
+    expect(notes.countByApplication).not.toHaveBeenCalled();
   });
 });
 

@@ -635,3 +635,46 @@ describe("discover feed conflict flag", () => {
     expect(conflicts.loadSchedule).not.toHaveBeenCalled();
   });
 });
+
+// ON-SET 2 (T-05): the saved-search alert reads the feed's own query.
+describe("DiscoveryService — saved-search alert reads", () => {
+  it("counts with the feed's facets, the talent's blocks and the window", async () => {
+    const { svc, repo } = makeService();
+    const countWentLive = jest.fn().mockResolvedValue(4);
+    Object.assign(repo, { countWentLive });
+    const window = {
+      after: new Date("2026-11-09T07:00:00Z"),
+      until: new Date("2026-11-10T06:59:00Z"),
+    };
+
+    const n = await svc.countNewRolesForSearch(
+      { category: "ACTOR", governorate: "Cairo", payStatus: "PAID" },
+      { blockedProducerIds: ["p9"] },
+      window,
+    );
+
+    expect(n).toBe(4);
+    expect(countWentLive).toHaveBeenCalledWith(
+      {
+        category: "ACTOR",
+        gender: undefined,
+        governorate: "Cairo",
+        q: undefined,
+        payStatus: "PAID",
+        projectType: undefined,
+        excludeProducerIds: ["p9"],
+      },
+      window,
+    );
+  });
+
+  it("passes the early-exit window straight through", async () => {
+    const { svc, repo } = makeService();
+    const anyWentLive = jest.fn().mockResolvedValue(false);
+    Object.assign(repo, { anyWentLive });
+    const window = { after: new Date(0), until: new Date(1) };
+
+    await expect(svc.anyRoleWentLive(window)).resolves.toBe(false);
+    expect(anyWentLive).toHaveBeenCalledWith(window);
+  });
+});

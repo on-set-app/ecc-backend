@@ -8,6 +8,8 @@ import { SavedRoleDeadlineCron } from "../discovery/saved-role-deadline.cron";
 import { DiscoveryModule } from "../discovery/discovery.module";
 import { ProjectDeadlineCron } from "../project/project-deadline.cron";
 import { ProjectModule } from "../project/project.module";
+import { SavedSearchCron } from "../saved-search/saved-search.cron";
+import { SavedSearchModule } from "../saved-search/saved-search.module";
 import { ScheduleCron } from "../schedule/schedule.cron";
 import { ScheduleModule } from "../schedule/schedule.module";
 import { TapeRetentionCron } from "../tape/tape-retention.cron";
@@ -29,6 +31,7 @@ const SOURCES = [
   SavedRoleDeadlineCron,
   BookingAutoCompleteCron,
   TapeRetentionCron,
+  SavedSearchCron,
 ] as const;
 
 @Module({
@@ -39,6 +42,7 @@ const SOURCES = [
     DiscoveryModule,
     BookingModule,
     TapeModule,
+    SavedSearchModule,
   ],
   controllers: [CronController],
   providers: [

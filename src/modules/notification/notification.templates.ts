@@ -40,6 +40,10 @@ interface Template {
   // shoot-day notification that renders "Call time today at ." because a
   // producer left the field blank is worse than one that says "in Cairo".
   readonly bodyWithAddress?: string;
+  // ON-SET 2 (T-05): singular variants, used when the {count} token is "1"
+  // (SAVED_SEARCH_MATCH). "1 new roles" is the bug these exist to prevent.
+  readonly titleOne?: string;
+  readonly bodyOne?: string;
 }
 
 type TemplatesByLocale = Record<NotificationType, Template>;
@@ -192,6 +196,14 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
       title: "Your report was reviewed",
       body: "Thanks for reporting. Our team reviewed it and took action where needed.",
     },
+    // ON-SET 2 (T-05). One per saved search per sweep, never one per role.
+    // {search} is the talent's own name for the search; {count} >= 1.
+    SAVED_SEARCH_MATCH: {
+      title: "New roles for “{search}”",
+      body: "{count} new roles match your saved search.",
+      titleOne: "New role for “{search}”",
+      bodyOne: "A new role matches your saved search.",
+    },
   },
   // Arabic copy is gender-neutral: an actor's name never drives a gendered
   // verb ("قبل/قبلت" read as a form, not a sentence), and the reader is
@@ -329,6 +341,14 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
       title: "تمت مراجعة بلاغك",
       body: "شكراً على البلاغ. فريقنا راجعه واتخذ الإجراء المناسب.",
     },
+    // The count sits after a colon so the noun never has to agree with it
+    // (٣ أدوار / ١١ دور): one sentence reads right for every number.
+    SAVED_SEARCH_MATCH: {
+      title: "أدوار جديدة لبحث «{search}»",
+      body: "الأدوار الجديدة اللي تناسب بحثك: {count}",
+      titleOne: "دور جديد لبحث «{search}»",
+      bodyOne: "فيه دور جديد يناسب بحثك.",
+    },
   },
 };
 
@@ -363,6 +383,11 @@ export interface RenderTokens {
   subjectType?: string;
   /** Its title or name, when it has one (a message does not). */
   subjectTitle?: string;
+  // --- ON-SET 2 (T-05): saved-search alerts ------------------------------
+  /** How many roles went live for the search, as a rendered numeral. */
+  count?: string;
+  /** The talent's own name for the saved search. */
+  search?: string;
 }
 
 // Possessive nouns for the moderation family's {subjectLabel}. Unknown or
@@ -440,11 +465,13 @@ export function renderNotification(
   const derived = deriveTokens(TEMPLATES[locale] ? locale : "en", tokens);
   // Variant selection is deliberately ordered and mutually exclusive: no
   // template defines both, and a reason is the more specific signal.
-  let body = tpl.body;
+  const one = derived.count === "1";
+  let body = one && tpl.bodyOne ? tpl.bodyOne : tpl.body;
   if (derived.reason && tpl.bodyWithReason) body = tpl.bodyWithReason;
   else if (derived.address && tpl.bodyWithAddress) body = tpl.bodyWithAddress;
+  const title = one && tpl.titleOne ? tpl.titleOne : tpl.title;
   return {
-    title: applyTokens(tpl.title, derived),
+    title: applyTokens(title, derived),
     body: applyTokens(body, derived),
   };
 }
@@ -466,6 +493,8 @@ const RENDER_TOKEN_KEYS = [
   "city",
   "subjectType",
   "subjectTitle",
+  "count",
+  "search",
 ] as const satisfies ReadonlyArray<keyof RenderTokens>;
 
 /**

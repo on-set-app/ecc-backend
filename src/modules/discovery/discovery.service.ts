@@ -23,8 +23,10 @@ import { TalentRepository } from "../talent/talent.repository";
 
 import {
   DiscoveryRepository,
+  type DiscoverFacets,
   type DiscoverFilter,
   type DiscoverableRoleRow,
+  type LiveWindow,
 } from "./discovery.repository";
 import { emitSettled } from "../../common/events/emit-settled";
 
@@ -83,15 +85,7 @@ export class DiscoveryService {
     query: DiscoverRolesQuery,
   ): Promise<DiscoverRolesResult> {
     const actor = await this.resolveActor(userId);
-    const filter: DiscoverFilter = {
-      category: query.category,
-      gender: query.gender,
-      governorate: query.governorate,
-      q: query.q,
-      payStatus: query.payStatus,
-      projectType: query.projectType,
-      limit: query.limit,
-    };
+    const filter: DiscoverFilter = { ...facetsOf(query), limit: query.limit };
 
     // A caller with no talent profile has nothing to match against. Falling
     // back to newest-first beats returning an empty feed or a 400 — a
@@ -292,6 +286,33 @@ export class DiscoveryService {
   }
 
   // ===========================================================================
+  // Saved-search alerts (ON-SET 2, T-05)
+  // ===========================================================================
+
+  /**
+   * How many roles went live inside `window` that the feed would show this
+   * talent for `facets` right now. The feed's own query (open-role predicate,
+   * moderation, suspended producers, closed roles, every facet) with the
+   * window added, plus the talent's block list, which an alert honours the
+   * same way the role-match alert does. Nothing about matching is restated.
+   */
+  countNewRolesForSearch(
+    facets: DiscoverFacetsQuery,
+    viewer: { readonly blockedProducerIds: readonly string[] },
+    window: LiveWindow,
+  ): Promise<number> {
+    return this.repo.countWentLive(
+      { ...facetsOf(facets), excludeProducerIds: viewer.blockedProducerIds },
+      window,
+    );
+  }
+
+  /** One cheap query: did any open role go live inside `window` at all? */
+  anyRoleWentLive(window: LiveWindow): Promise<boolean> {
+    return this.repo.anyWentLive(window);
+  }
+
+  // ===========================================================================
   // Internals
   // ===========================================================================
 
@@ -405,6 +426,27 @@ function compareScored(
   const timeDelta = b.row.createdAt.getTime() - a.row.createdAt.getTime();
   if (timeDelta !== 0) return timeDelta;
   return b.row.id.localeCompare(a.row.id);
+}
+
+/** The feed query's facets: what a saved search stores. */
+export type DiscoverFacetsQuery = Pick<
+  DiscoverRolesQuery,
+  "category" | "gender" | "governorate" | "q" | "payStatus" | "projectType"
+>;
+
+/**
+ * Query → repository facets. One mapping for the feed and the saved-search
+ * alert, so a facet can never apply to one and not the other.
+ */
+function facetsOf(query: DiscoverFacetsQuery): DiscoverFacets {
+  return {
+    category: query.category,
+    gender: query.gender,
+    governorate: query.governorate,
+    q: query.q,
+    payStatus: query.payStatus,
+    projectType: query.projectType,
+  };
 }
 
 /** Offset carried in the match cursor's `sortValue`, validated as a number. */

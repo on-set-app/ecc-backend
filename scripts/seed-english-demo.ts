@@ -25,6 +25,7 @@ import {
   MediaFactory,
   type GeneratedMedia,
 } from "../prisma/seed/rich/media";
+import { SavedSearchFilters } from "../src/shared/dto/saved-search";
 
 const PRODUCER_PHONE = "+201000000020";
 const TALENT_PHONE = "+201000000021";
@@ -103,6 +104,8 @@ async function main(): Promise<void> {
       producerProfileId: producer.id,
       producerUserId: producer.userId,
     });
+
+    await seedJamesSearches(prisma, james.profileId);
 
     const applicants =
       (await applyCohort(prisma, crossroads.leadRoleId, "MALE", 4)) +
@@ -190,6 +193,44 @@ async function seedProducer(
     data: { logoUrl: logo.url },
   });
   return { id: profile.id, userId: user.id };
+}
+
+/**
+ * ON-SET 2 (T-04 / T-05): two saved searches, so the Searches segment has a
+ * row with a "2 new" badge and one on instant alerts. Validated with the same
+ * schema the API uses, and replaced on every run.
+ */
+async function seedJamesSearches(
+  prisma: PrismaClient,
+  talentId: string,
+): Promise<void> {
+  await prisma.savedSearch.deleteMany({ where: { talentId } });
+  const searches = [
+    {
+      name: "Actor · Cairo · Paid",
+      filters: { category: "ACTOR", governorate: "Cairo", payStatus: "PAID" },
+      frequency: "DAILY" as const,
+      newMatchCount: 2,
+      createdAt: daysFromNow(-6),
+    },
+    {
+      name: "Content creator",
+      filters: { category: "CONTENT_CREATOR" },
+      frequency: "INSTANT" as const,
+      newMatchCount: 0,
+      createdAt: daysFromNow(-2),
+    },
+  ];
+  for (const search of searches) {
+    await prisma.savedSearch.create({
+      data: {
+        talentId,
+        ...search,
+        filters: SavedSearchFilters.parse(search.filters),
+        lastAlertedAt: daysFromNow(-1),
+      },
+    });
+  }
 }
 
 async function seedJames(
@@ -338,9 +379,14 @@ function projectCover(
   }).url;
 }
 
+// Mirrors what approval writes (project-moderation.service): without
+// firstPublishedAt a role never counts as "went live" for saved-search alerts
+// or the admin funnel.
+const SEEDED_AT = new Date();
 const PUBLISHED = {
   status: "PUBLISHED",
-  moderatedAt: new Date(),
+  moderatedAt: SEEDED_AT,
+  firstPublishedAt: SEEDED_AT,
   moderatedBy: "demo-seed",
   rolesFrozen: true,
 } as const;

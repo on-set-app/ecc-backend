@@ -30,8 +30,24 @@ export interface DiscoverFilter {
   readonly q?: string;
   readonly payStatus?: PayStatus;
   readonly projectType?: ProjectType;
+  /**
+   * ON-SET 2 (T-05): producers whose roles this read leaves out. Only the
+   * saved-search alert passes it (the talent's own block list, the same rule
+   * the role-match alert applies); the feed does not, so its behaviour is
+   * unchanged.
+   */
+  readonly excludeProducerIds?: readonly string[];
   readonly cursorId?: string;
   readonly limit: number;
+}
+
+/** The facets alone: what is being looked for, not how a page is read. */
+export type DiscoverFacets = Omit<DiscoverFilter, "cursorId" | "limit">;
+
+/** A half-open time window `(after, until]`. */
+export interface LiveWindow {
+  readonly after: Date;
+  readonly until: Date;
 }
 
 // Project + producer joined in one query so the discovery card can show
@@ -116,7 +132,7 @@ export class DiscoveryRepository {
    * other — a divergence there would look like roles randomly appearing and
    * disappearing when the user flips the sort pill.
    */
-  private buildOpenWhere(filter: DiscoverFilter): Prisma.RoleWhereInput {
+  private buildOpenWhere(filter: DiscoverFacets): Prisma.RoleWhereInput {
     return {
       closedAt: null,
       project: {
@@ -158,7 +174,64 @@ export class DiscoveryRepository {
             ],
           }
         : {}),
+      ...(filter.excludeProducerIds?.length
+        ? {
+            NOT: {
+              project: { producerId: { in: [...filter.excludeProducerIds] } },
+            },
+          }
+        : {}),
     };
+  }
+
+  // ===========================================================================
+  // Went-live windows (ON-SET 2, T-05 saved-search alerts)
+  // ===========================================================================
+
+  /**
+   * Roles that became visible inside `window`. A role goes live when both it
+   * exists and its project is public: GREATEST(role.createdAt,
+   * project.firstPublishedAt), the same definition the admin funnel uses
+   * ("opened"). firstPublishedAt is set once, by the first approval, and
+   * never moves, so a re-approval after a live edit does not make old roles
+   * new again.
+   *
+   * GREATEST(a, b) > after  ⇔  a > after OR b > after
+   * GREATEST(a, b) <= until ⇔  a <= until AND b <= until
+   */
+  private wentLiveWhere(window: LiveWindow): Prisma.RoleWhereInput {
+    return {
+      AND: [
+        {
+          OR: [
+            { createdAt: { gt: window.after } },
+            { project: { firstPublishedAt: { gt: window.after } } },
+          ],
+        },
+        { createdAt: { lte: window.until } },
+        { project: { firstPublishedAt: { lte: window.until } } },
+      ],
+    };
+  }
+
+  /**
+   * How many roles the feed would show for `filter` right now that went live
+   * inside `window`. The feed's own WHERE (buildOpenWhere) plus the window:
+   * nothing about matching is restated here.
+   */
+  countWentLive(filter: DiscoverFacets, window: LiveWindow): Promise<number> {
+    return this.prisma.role.count({
+      where: { AND: [this.buildOpenWhere(filter), this.wentLiveWhere(window)] },
+    });
+  }
+
+  /** The sweep's cheap early exit: did ANY open role go live in `window`? */
+  async anyWentLive(window: LiveWindow): Promise<boolean> {
+    const row = await this.prisma.role.findFirst({
+      where: { AND: [this.buildOpenWhere({}), this.wentLiveWhere(window)] },
+      select: { id: true },
+    });
+    return row !== null;
   }
 
   listOpen(filter: DiscoverFilter): Promise<DiscoverableRoleRow[]> {

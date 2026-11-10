@@ -164,6 +164,11 @@ export const ApplicationView = z.object({
   // The conversation opened when the producer shortlisted; null until then.
   // Lets the talent's application screen link straight to the chat.
   threadId: z.string().nullable(),
+  // ON-SET 2 (R-16): how many private notes the calling producer keeps on
+  // this applicant. Present ONLY on the owning producer's list and detail
+  // reads; the key is absent (not null) from every talent-facing view and
+  // from write responses, so a talent payload never even names it.
+  noteCount: z.number().int().nonnegative().optional(),
 });
 export type ApplicationView = z.infer<typeof ApplicationView>;
 
