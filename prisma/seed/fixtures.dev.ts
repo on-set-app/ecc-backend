@@ -610,6 +610,7 @@ async function seedSampleProjects(
       city: "Cairo",
       governorate: "Cairo",
       status: "PENDING_REVIEW",
+      submittedAt: new Date(),
       rolesFrozen: true,
       roles: {
         create: [

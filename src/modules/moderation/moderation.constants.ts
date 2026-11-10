@@ -12,6 +12,8 @@ export const MODERATION_AUDIT_ACTIONS = {
   PROJECT_REJECT: "admin.project_reject",
   CONTENT_HIDE: "admin.content_hide",
   CONTENT_UNHIDE: "admin.content_unhide",
+  /** A report moved OPEN → REVIEWING (not a decision, but the queue shows it). */
+  REPORT_REVIEWING: "report.reviewing",
 } as const satisfies Record<string, string>;
 
 /** AuditLog.subjectType for hide/unhide rows, keyed by report subject type. */

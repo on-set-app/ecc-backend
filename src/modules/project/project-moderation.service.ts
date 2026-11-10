@@ -59,7 +59,16 @@ export class ProjectModerationService {
           ? {}
           : { hiddenAt: hidden ? { not: null } : null }),
       },
-      orderBy: [{ updatedAt: "asc" }, { id: "asc" }],
+      // The review queue waits from submittedAt (same as the metrics queue);
+      // other statuses keep "last change" order.
+      orderBy:
+        query.status === "PENDING_REVIEW"
+          ? [
+              { submittedAt: { sort: "asc", nulls: "last" } },
+              { updatedAt: "asc" },
+              { id: "asc" },
+            ]
+          : [{ updatedAt: "asc" }, { id: "asc" }],
       include: WITH_ROLES,
     });
     return rows.map(toListItem);

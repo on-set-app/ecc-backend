@@ -73,6 +73,8 @@ export class RoleRepository {
       where: { id: projectId, status: "PUBLISHED", deletedAt: null },
       data: {
         status: "PENDING_REVIEW",
+        // When it (re-)entered review: the queue waits from here.
+        submittedAt: new Date(),
         moderatedAt: null,
         moderatedBy: null,
         rejectionReason: null,

@@ -74,9 +74,19 @@ export const Events = {
   // the application and booking state would have them open. Emitted by
   // TalentService.unblockProducer.
   TalentUnblockedProducer: "talent.unblocked_producer",
+  // Control Room (2026-11-10): an AuditLog row was written. Emitted by
+  // AuditService after a successful write; the admin metrics cache listens
+  // so a queue count drops the moment an operator decides.
+  AuditLogged: "audit.logged",
 } as const;
 
 export type EventName = (typeof Events)[keyof typeof Events];
+
+export interface AuditLoggedPayload {
+  action: string;
+  subjectType: string;
+  subjectId: string;
+}
 
 /**
  * Declared in Sprint 1 and never emitted until ON-SET Phase 9, which needed

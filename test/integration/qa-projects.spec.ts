@@ -235,6 +235,7 @@ describe("integration — QA 2026-11-02 projects slice", () => {
   describe("live edits", () => {
     it("sends the project back to review when a live role's pay changes", async () => {
       const { producer, projectId, roleId } = await livePublishedProject();
+      const before = Date.now();
       await http()
         .patch(`/v1/roles/${roleId}`)
         .set("Authorization", `Bearer ${producer.token}`)
@@ -244,10 +245,12 @@ describe("integration — QA 2026-11-02 projects slice", () => {
         where: { id: projectId },
       });
       expect(row.status).toBe("PENDING_REVIEW");
+      expect(row.submittedAt?.getTime()).toBeGreaterThanOrEqual(before);
     });
 
     it("sends the project back to review when a role is added to it", async () => {
       const { producer, projectId } = await livePublishedProject();
+      const before = Date.now();
       await http()
         .post(`/v1/projects/${projectId}/roles`)
         .set("Authorization", `Bearer ${producer.token}`)
@@ -257,16 +260,22 @@ describe("integration — QA 2026-11-02 projects slice", () => {
         where: { id: projectId },
       });
       expect(row.status).toBe("PENDING_REVIEW");
+      expect(row.submittedAt?.getTime()).toBeGreaterThanOrEqual(before);
     });
 
     it("sends the project back to review when its city changes", async () => {
       const { producer, projectId } = await livePublishedProject();
+      const before = Date.now();
       const res = await http()
         .patch(`/v1/projects/${projectId}`)
         .set("Authorization", `Bearer ${producer.token}`)
         .send({ city: "Maadi" })
         .expect(200);
       expect(res.body.status).toBe("PENDING_REVIEW");
+      const row = await prisma.project.findUniqueOrThrow({
+        where: { id: projectId },
+      });
+      expect(row.submittedAt?.getTime()).toBeGreaterThanOrEqual(before);
     });
 
     it("answers a free-text city and a past shoot date with their own codes", async () => {

@@ -96,6 +96,7 @@ function makeProjectRow(overrides: Partial<Project> = {}): Project {
     rolesFrozen: false,
     closedAt: null,
     firstPublishedAt: null,
+    submittedAt: null,
     createdAt: new Date("2026-05-01T00:00:00Z"),
     updatedAt: new Date("2026-05-01T00:00:00Z"),
     deletedAt: null,
@@ -600,6 +601,7 @@ describe("ProjectService.update", () => {
       expect.objectContaining({
         title: "New title",
         status: "PENDING_REVIEW",
+        submittedAt: expect.any(Date),
         moderatedAt: null,
       }),
       GUARDED_WRITE,
@@ -1746,6 +1748,8 @@ describe("ProjectService.submit", () => {
 
     expect(repo.update).toHaveBeenCalledWith("pr1", {
       status: "PENDING_REVIEW",
+      // Control Room: the review queue waits from the submit.
+      submittedAt: expect.any(Date),
       rolesFrozen: true,
     });
     expect(result.status).toBe("PENDING_REVIEW");

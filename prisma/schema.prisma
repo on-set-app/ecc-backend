@@ -731,6 +731,11 @@ model Project {
   // edited back into review, rejected and bumped to DRAFT still remembers
   // it was public — and can never be deleted (close it instead).
   firstPublishedAt DateTime?
+  // Control Room (2026-11-10): when the project last entered PENDING_REVIEW
+  // (first submit, or a live edit sent back to review). The review queue
+  // waits from here; team speed is moderatedAt - submittedAt. Null on
+  // projects decided before the column existed (no true submit time).
+  submittedAt     DateTime?
   // QA 2026-11-02: moderation takedown. A reversible hidden state, distinct
   // from deletedAt: the owner still sees the item (marked hidden), public
   // reads skip it, and an admin can unhide. hiddenBy is the admin user id.
@@ -758,6 +763,10 @@ model Project {
   // "projects whose shootStart falls in this window", and conflict detection
   // joins through here to find a talent's committed dates.
   @@index([shootStart])
+
+  // Control Room metrics: published-per-period KPI, review queue by age.
+  @@index([firstPublishedAt])
+  @@index([status, submittedAt])
 }
 
 model Role {
@@ -878,6 +887,9 @@ model Application {
   // ON-SET Phase 9: the dashboard's "N new" counts unseen applications per
   // role. Without this the count is a scan of every application on the role.
   @@index([roleId, producerSeenAt])
+
+  // Control Room metrics: applications per period, activity feed.
+  @@index([createdAt])
 }
 
 // --- Media ---------------------------------------------------------------
@@ -1083,6 +1095,9 @@ model Verification {
   // migration 20261102120000_qa_state_race_guards. Prisma cannot express it,
   // so it is intentionally absent here and must not be "cleaned up" by a
   // db pull.
+
+  // Control Room activity feed: newest verifications, any status.
+  @@index([createdAt])
 }
 
 // --- Booking -------------------------------------------------------------
@@ -1173,6 +1188,11 @@ model Booking {
   // migration 20261102120000_qa_state_race_guards. Prisma cannot express it,
   // so it is intentionally absent here and must not be "cleaned up" by a
   // db pull.
+
+  // Control Room metrics: funnel and KPI steps by their own timestamps.
+  @@index([acceptedAt])
+  @@index([issuedAt])
+  @@index([declinedAt])
 }
 
 // QA 2026-11-02: an ACCEPTED booking that needs a person. Today the only
@@ -1353,6 +1373,9 @@ model Report {
   // migration 20261102120000_qa_state_race_guards. Prisma cannot express it,
   // so it is intentionally absent here and must not be "cleaned up" by a
   // db pull.
+
+  // Control Room activity feed: newest reports, any status.
+  @@index([createdAt])
 }
 
 // --- Audit log -----------------------------------------------------------

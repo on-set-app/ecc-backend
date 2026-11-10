@@ -94,6 +94,7 @@ describe("RoleRepository.update — sending the live project back to review", ()
       where: { id: "pr1", status: "PUBLISHED", deletedAt: null },
       data: {
         status: "PENDING_REVIEW",
+        submittedAt: expect.any(Date),
         moderatedAt: null,
         moderatedBy: null,
         rejectionReason: null,

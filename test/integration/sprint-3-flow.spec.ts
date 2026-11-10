@@ -241,6 +241,7 @@ describe("integration — Sprint 3: submit / approve / reject / search-gate flow
       verified: true,
     });
     const project = await createDraftWithRole(accessToken);
+    const before = Date.now();
 
     const submitted = await request(ctx.app.getHttpServer())
       .post(`/v1/projects/${project.id}/submit`)
@@ -250,6 +251,11 @@ describe("integration — Sprint 3: submit / approve / reject / search-gate flow
     const view = submitted.body as ProjectView;
     expect(view.status).toBe("PENDING_REVIEW");
     expect(view.rolesFrozen).toBe(true);
+    // Control Room: the review queue waits from the submit.
+    const row = await prisma.project.findUniqueOrThrow({
+      where: { id: project.id },
+    });
+    expect(row.submittedAt?.getTime()).toBeGreaterThanOrEqual(before);
   });
 
   it("4. admin approves PENDING_REVIEW → PUBLISHED + canSearchTalent flips + firstProjectApprovedAt set", async () => {

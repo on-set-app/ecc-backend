@@ -62,6 +62,7 @@ function project(
     rolesFrozen: true,
     closedAt: null,
     firstPublishedAt: null,
+    submittedAt: null,
     hiddenAt: null,
     hiddenReason: null,
     hiddenBy: null,
