@@ -1,3 +1,6 @@
+// Run through ts-node (`pnpm audit:role-scopes`), not tsx: booting AppModule
+// needs emitDecoratorMetadata for constructor injection, which esbuild (tsx)
+// does not emit, so every injected dependency arrived undefined.
 import "reflect-metadata";
 
 import { NestFactory } from "@nestjs/core";
