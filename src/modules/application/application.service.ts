@@ -3,12 +3,15 @@ import { EventEmitter2 } from "@nestjs/event-emitter";
 import type { ApplicationStatus, MediaAsset } from "@prisma/client";
 
 import {
+  BULK_REJECT_OUTCOMES,
+  MAX_BULK_REJECT,
   TALENT_MIN_AGE_YEARS,
   countSkillHits,
   Events,
   LIVE_APPLICATION_STATUSES,
   NO_SKILL_HITS,
   type ApplicationListResult,
+  type BulkRejectApplicationsResult,
   type ApplicationStatusChangedPayload,
   type BookingEventPayload,
   type ApplicationSubmittedPayload,
@@ -390,8 +393,87 @@ export class ApplicationService {
   ): Promise<ApplicationView> {
     const app = await this.expectProducerOwnership(userId, applicationId);
     const updated = await this.transition(app, LEAVABLE, "REJECTED", "reject");
-    await this.emitStatusEvent(Events.ApplicationRejected, updated, "talent");
+    await this.emitRejected(updated);
     return toApplicationView(updated, "producer");
+  }
+
+  /**
+   * ON-SET 2 (R-17) — bulk "Not this time" from the applicant list's Select
+   * mode.
+   *
+   * All or nothing on ownership: if any id is unknown or belongs to another
+   * producer's role, the request fails with the same 404 a single reject
+   * gives and nothing is written (no partial batch, no leak of which id was
+   * the foreign one). Ids already out of the running are SKIPPED rather
+   * than failing the batch, so a retry after a dropped response is safe.
+   * The rest move in one transaction; each then fires the same event a
+   * single reject fires, so the talent gets the same kind, final message.
+   */
+  async rejectMany(
+    userId: string,
+    applicationIds: readonly string[],
+  ): Promise<BulkRejectApplicationsResult> {
+    const ids = [...new Set(applicationIds)];
+    if (ids.length === 0 || ids.length > MAX_BULK_REJECT) {
+      throw new ValidationError(
+        "Too many applications",
+        `Choose between 1 and ${MAX_BULK_REJECT} applications.`,
+        { max: MAX_BULK_REJECT },
+      );
+    }
+    const producer = await this.producers.findByUserId(userId);
+    if (!producer) {
+      throw new ForbiddenError("Producer profile required");
+    }
+    const found = await this.repo.findManyByIds(ids);
+    const byId = new Map(found.map((app) => [app.id, app]));
+    const owned = ids.every(
+      (id) => byId.get(id)?.role.project.producerId === producer.id,
+    );
+    if (!owned) throw new NotFoundError("Application not found");
+
+    const rejectable = ids.filter((id) =>
+      LEAVABLE.includes((byId.get(id) as ApplicationWithEmbeds).status),
+    );
+    const moved =
+      rejectable.length > 0
+        ? await this.repo.transitionMany(rejectable, LEAVABLE, "REJECTED", {
+            cancelIssuedOffers: true,
+          })
+        : [];
+    const movedById = new Map(
+      moved.map(({ application }) => [application.id, application]),
+    );
+    // Events after the commit, never inside it (see emitSettled), and in
+    // request order so notifications arrive in the order the producer chose.
+    for (const id of ids) {
+      const updated = movedById.get(id);
+      if (updated) await this.emitRejected(updated);
+    }
+
+    return {
+      results: ids.map((id) => {
+        const updated = movedById.get(id);
+        return updated
+          ? {
+              applicationId: id,
+              outcome: BULK_REJECT_OUTCOMES.REJECTED,
+              status: updated.status,
+            }
+          : {
+              // Final already, or lost a race (a withdraw or an accept)
+              // between the read and the write: left as it was.
+              applicationId: id,
+              outcome: BULK_REJECT_OUTCOMES.SKIPPED,
+              status: (byId.get(id) as ApplicationWithEmbeds).status,
+            };
+      }),
+    };
+  }
+
+  /** What a reject tells the world, shared by the single and bulk paths. */
+  private async emitRejected(updated: ApplicationWithEmbeds): Promise<void> {
+    await this.emitStatusEvent(Events.ApplicationRejected, updated, "talent");
   }
 
   /**

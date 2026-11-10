@@ -3,6 +3,7 @@ import { EventEmitter2 } from "@nestjs/event-emitter";
 import type { TalentProfile } from "@prisma/client";
 
 import type {
+  BlockedProducerList,
   CreateTalentProfileInput,
   ExternalCreditInput,
   ExternalCreditView,
@@ -13,6 +14,7 @@ import type {
   UpdateTalentProfileInput,
 } from "@shared";
 import {
+  BLOCKED_PRODUCERS_LIST_MAX,
   EXTERNAL_CREDITS_MAX,
   Events,
   type ProfileUpdatedPayload,
@@ -38,6 +40,7 @@ import { computeCompleteness } from "./helpers/completeness";
 import { isMinor } from "./helpers/age";
 import { slugBaseFromDisplayName } from "./helpers/slug";
 import {
+  toBlockedProducerView,
   toExternalCreditView,
   toTalentPublicView,
   toTalentSearchRow,
@@ -408,6 +411,26 @@ export class TalentService {
       await emitSettled(this.events, Events.TalentUnblockedProducer, payload);
     }
     return (await this.repo.findById(current.id)) ?? current;
+  }
+
+  /**
+   * N-07 Blocked accounts: the talent's own blocks, newest first, capped at
+   * BLOCKED_PRODUCERS_LIST_MAX. The list is read from the caller's profile
+   * only, so no talent can see another's blocks.
+   */
+  async listBlockedProducers(userId: string): Promise<BlockedProducerList> {
+    const ids = await this.repo.findBlockedProducerIds(userId);
+    if (ids === null) throw new NotFoundError("Talent profile not found");
+    // array_append stores the newest block last.
+    const newestFirst = [...ids].reverse().slice(0, BLOCKED_PRODUCERS_LIST_MAX);
+    if (newestFirst.length === 0) return { items: [] };
+    const rows = await this.repo.findBlockedProducers(newestFirst);
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const items = newestFirst.flatMap((id) => {
+      const row = byId.get(id);
+      return row ? [toBlockedProducerView(row)] : [];
+    });
+    return { items };
   }
 
   async getOwn(userId: string): Promise<TalentProfile> {

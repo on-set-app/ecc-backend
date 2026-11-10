@@ -1,6 +1,7 @@
 import type { MediaAsset } from "@prisma/client";
 
 import {
+  toBlockedProducerView,
   toTalentPublicView,
   toTalentSearchRow,
   type TalentWithMedia,
@@ -254,6 +255,18 @@ describe("toTalentPublicView — socialLinks + openToTravel", () => {
     for (const audience of ["CASTING", "PUBLIC"] as const) {
       const view = toTalentPublicView(t, { audience, revealContact: true });
       expect(view).not.toHaveProperty("blockedProducerIds");
+    }
+  });
+
+  // P-10 opens on the current choice; nobody else learns the setting.
+  it("gives visibility to the owner only", () => {
+    const t = { ...talent([]), visibility: "APPLICATIONS_ONLY" as const };
+    expect(toTalentPublicView(t, { audience: "OWNER" }).visibility).toBe(
+      "APPLICATIONS_ONLY",
+    );
+    for (const audience of ["CASTING", "PUBLIC"] as const) {
+      const view = toTalentPublicView(t, { audience, revealContact: true });
+      expect(view).not.toHaveProperty("visibility");
     }
   });
 
@@ -558,5 +571,27 @@ describe("toTalentPublicView — non-owner allow-list", () => {
     expect(view.hiddenReason).toBe("review");
     expect(view.weightKg).toBe(70);
     expect(view.allergies).toBe("nuts");
+  });
+});
+
+describe("toBlockedProducerView (N-07)", () => {
+  it("maps only the recognisable fields, never contact data", () => {
+    const row = {
+      id: "p1",
+      companyName: "Nile Studios",
+      companyType: "studio",
+      logoUrl: null,
+      verified: true,
+      // Extra columns a careless select could let through.
+      website: "https://nile.example",
+      city: "Giza",
+    };
+    expect(toBlockedProducerView(row)).toEqual({
+      producerId: "p1",
+      companyName: "Nile Studios",
+      companyType: "studio",
+      logoUrl: null,
+      verified: true,
+    });
   });
 });

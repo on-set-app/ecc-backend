@@ -340,6 +340,33 @@ export const BlockProducerInput = z.object({
 export type BlockProducerInput = z.infer<typeof BlockProducerInput>;
 
 // =============================================================================
+// BlockedProducerList — N-07 Blocked accounts (GET /v1/talents/me/blocks).
+// -----------------------------------------------------------------------------
+// The talent's own block list, newest block first, so they can undo one.
+// Only what a row needs to be recognised: company name, type, logo and the
+// verified check. No contact details (website, city, the producer's user)
+// ever ride this payload. Producers whose account was deleted are left out:
+// there is no one left to recognise.
+// =============================================================================
+
+/** Most rows the block list returns; older blocks beyond it stay in force. */
+export const BLOCKED_PRODUCERS_LIST_MAX = 100;
+
+export const BlockedProducerView = z.object({
+  producerId: z.string(),
+  companyName: z.string(),
+  companyType: z.string(),
+  logoUrl: z.string().nullable(),
+  verified: z.boolean(),
+});
+export type BlockedProducerView = z.infer<typeof BlockedProducerView>;
+
+export const BlockedProducerList = z.object({
+  items: z.array(BlockedProducerView).max(BLOCKED_PRODUCERS_LIST_MAX),
+});
+export type BlockedProducerList = z.infer<typeof BlockedProducerList>;
+
+// =============================================================================
 // TalentSearchQuery — producer-side talent browse, Sprint 3.
 // -----------------------------------------------------------------------------
 // Optional facets (category / gender / governorate) + cursor pagination.
@@ -515,5 +542,8 @@ export const TalentPublicView = z.object({
   // (not empty) for every other audience — a producer must never learn
   // who else a talent blocked.
   blockedProducerIds: z.array(z.string()).optional(),
+  // Owner view only (P-10 Share & visibility): who can see the profile, so
+  // the screen opens on the current choice. ABSENT for every other audience.
+  visibility: z.enum(ProfileVisibilityValues).optional(),
 });
 export type TalentPublicView = z.infer<typeof TalentPublicView>;

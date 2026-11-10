@@ -1,5 +1,7 @@
 import type { TalentProfile } from "@prisma/client";
 
+import { BLOCKED_PRODUCERS_LIST_MAX } from "@shared";
+
 import { NotFoundError } from "../../common/errors/app-error";
 import {
   ProducerNotApprovedForSearchError,
@@ -24,6 +26,8 @@ type RepoMock = {
   deleteExternalCredit: jest.Mock;
   addBlockedProducer: jest.Mock;
   removeBlockedProducer: jest.Mock;
+  findBlockedProducerIds: jest.Mock;
+  findBlockedProducers: jest.Mock;
   hasApplicationToProducer: jest.Mock;
   hasAcceptedBookingWithProducer: jest.Mock;
 };
@@ -60,6 +64,8 @@ function makeRepo(): RepoMock {
     hasAcceptedBookingWithProducer: jest.fn().mockResolvedValue(false),
     addBlockedProducer: jest.fn(),
     removeBlockedProducer: jest.fn(),
+    findBlockedProducerIds: jest.fn(),
+    findBlockedProducers: jest.fn().mockResolvedValue([]),
   };
 }
 
@@ -1351,5 +1357,91 @@ describe("TalentService — redaction of public text (QA 2026-11-02)", () => {
       client: "[hidden]",
       note: "mail me [hidden]",
     });
+  });
+});
+
+// =============================================================================
+// N-07 Blocked accounts — GET /v1/talents/me/blocks.
+// =============================================================================
+describe("TalentService.listBlockedProducers", () => {
+  function producerRow(id: string) {
+    return {
+      id,
+      companyName: `Company ${id}`,
+      companyType: "studio",
+      logoUrl: null,
+      verified: false,
+    };
+  }
+
+  function makeSvc(repo: RepoMock) {
+    return new TalentService(
+      repo as unknown as TalentRepository,
+      makeProducerStub() as unknown as ProducerRepository,
+      makeEventsStub(),
+    );
+  }
+
+  it("lists the caller's blocks newest first", async () => {
+    const repo = makeRepo();
+    // array_append order: p1 blocked first, p3 last.
+    repo.findBlockedProducerIds.mockResolvedValue(["p1", "p2", "p3"]);
+    // The database answers in its own order.
+    repo.findBlockedProducers.mockResolvedValue([
+      producerRow("p2"),
+      producerRow("p1"),
+      producerRow("p3"),
+    ]);
+    const result = await makeSvc(repo).listBlockedProducers("u1");
+    expect(repo.findBlockedProducerIds).toHaveBeenCalledWith("u1");
+    expect(repo.findBlockedProducers).toHaveBeenCalledWith(["p3", "p2", "p1"]);
+    expect(result.items.map((i) => i.producerId)).toEqual(["p3", "p2", "p1"]);
+    expect(result.items[0]).toEqual({
+      producerId: "p3",
+      companyName: "Company p3",
+      companyType: "studio",
+      logoUrl: null,
+      verified: false,
+    });
+  });
+
+  it("skips producers whose account is gone", async () => {
+    const repo = makeRepo();
+    repo.findBlockedProducerIds.mockResolvedValue(["p1", "gone"]);
+    repo.findBlockedProducers.mockResolvedValue([producerRow("p1")]);
+    const result = await makeSvc(repo).listBlockedProducers("u1");
+    expect(result.items.map((i) => i.producerId)).toEqual(["p1"]);
+  });
+
+  it("caps the list at BLOCKED_PRODUCERS_LIST_MAX, keeping the newest", async () => {
+    const repo = makeRepo();
+    const ids = Array.from(
+      { length: BLOCKED_PRODUCERS_LIST_MAX + 5 },
+      (_, i) => `p${i}`,
+    );
+    repo.findBlockedProducerIds.mockResolvedValue(ids);
+    repo.findBlockedProducers.mockImplementation(async (wanted: string[]) =>
+      wanted.map(producerRow),
+    );
+    const result = await makeSvc(repo).listBlockedProducers("u1");
+    expect(result.items).toHaveLength(BLOCKED_PRODUCERS_LIST_MAX);
+    expect(result.items[0]?.producerId).toBe(`p${ids.length - 1}`);
+  });
+
+  it("answers an empty list without a producer query", async () => {
+    const repo = makeRepo();
+    repo.findBlockedProducerIds.mockResolvedValue([]);
+    await expect(makeSvc(repo).listBlockedProducers("u1")).resolves.toEqual({
+      items: [],
+    });
+    expect(repo.findBlockedProducers).not.toHaveBeenCalled();
+  });
+
+  it("throws NotFound when the caller has no talent profile", async () => {
+    const repo = makeRepo();
+    repo.findBlockedProducerIds.mockResolvedValue(null);
+    await expect(
+      makeSvc(repo).listBlockedProducers("u1"),
+    ).rejects.toBeInstanceOf(NotFoundError);
   });
 });

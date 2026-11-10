@@ -111,6 +111,46 @@ const APPLICATION_EMBEDS = {
   },
 } satisfies Prisma.ApplicationInclude;
 
+export interface TransitionResult {
+  readonly application: ApplicationWithEmbeds;
+  readonly cancelledBookingIds: string[];
+}
+
+/**
+ * One status-guarded move inside an open transaction. Shared by the single
+ * and the bulk transition so both write exactly the same rows.
+ */
+async function transitionInTx(
+  tx: Prisma.TransactionClient,
+  id: string,
+  from: readonly ApplicationStatus[],
+  to: ApplicationStatus,
+  opts: { readonly cancelIssuedOffers: boolean },
+): Promise<TransitionResult | null> {
+  const moved = await tx.application.updateMany({
+    where: { id, status: { in: [...from] } },
+    data: { status: to },
+  });
+  if (moved.count === 0) return null;
+  let cancelledBookingIds: string[] = [];
+  if (opts.cancelIssuedOffers) {
+    const issued = await tx.booking.findMany({
+      where: { applicationId: id, status: "ISSUED" },
+      select: { id: true },
+    });
+    cancelledBookingIds = issued.map((b) => b.id);
+    await tx.booking.updateMany({
+      where: { id: { in: cancelledBookingIds }, status: "ISSUED" },
+      data: { status: "CANCELLED", cancelledAt: new Date() },
+    });
+  }
+  const application = await tx.application.findUniqueOrThrow({
+    where: { id },
+    include: APPLICATION_EMBEDS,
+  });
+  return { application, cancelledBookingIds };
+}
+
 @Injectable()
 export class ApplicationRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -319,33 +359,53 @@ export class ApplicationRepository {
     from: readonly ApplicationStatus[],
     to: ApplicationStatus,
     opts: { readonly cancelIssuedOffers: boolean },
-  ): Promise<{
-    application: ApplicationWithEmbeds;
-    cancelledBookingIds: string[];
-  } | null> {
+  ): Promise<TransitionResult | null> {
+    return this.prisma.$transaction((tx) =>
+      transitionInTx(tx, id, from, to, opts),
+    );
+  }
+
+  /**
+   * `transition` for several applications in ONE transaction (bulk "Not
+   * this time"). Each row is still status-guarded on its own: a row that
+   * left `from` since the caller read it is left alone and simply missing
+   * from the result, so a race with a talent's withdraw or an accept never
+   * fails the batch. Rows are visited in id order, so two overlapping bulk
+   * requests take their row locks in the same order and cannot deadlock.
+   */
+  async transitionMany(
+    ids: readonly string[],
+    from: readonly ApplicationStatus[],
+    to: ApplicationStatus,
+    opts: { readonly cancelIssuedOffers: boolean },
+  ): Promise<TransitionResult[]> {
+    const ordered = [...ids].sort();
     return this.prisma.$transaction(async (tx) => {
-      const moved = await tx.application.updateMany({
-        where: { id, status: { in: [...from] } },
-        data: { status: to },
-      });
-      if (moved.count === 0) return null;
-      let cancelledBookingIds: string[] = [];
-      if (opts.cancelIssuedOffers) {
-        const issued = await tx.booking.findMany({
-          where: { applicationId: id, status: "ISSUED" },
-          select: { id: true },
-        });
-        cancelledBookingIds = issued.map((b) => b.id);
-        await tx.booking.updateMany({
-          where: { id: { in: cancelledBookingIds }, status: "ISSUED" },
-          data: { status: "CANCELLED", cancelledAt: new Date() },
-        });
+      const moved: TransitionResult[] = [];
+      for (const id of ordered) {
+        const result = await transitionInTx(tx, id, from, to, opts);
+        if (result) moved.push(result);
       }
-      const application = await tx.application.findUniqueOrThrow({
-        where: { id },
-        include: APPLICATION_EMBEDS,
-      });
-      return { application, cancelledBookingIds };
+      return moved;
+    });
+  }
+
+  /**
+   * Several applications with the same embeds as `findById` (bulk
+   * ownership check). Missing ids are simply absent from the result.
+   */
+  findManyByIds(ids: readonly string[]): Promise<ApplicationWithEmbeds[]> {
+    if (ids.length === 0) return Promise.resolve([]);
+    return this.prisma.application.findMany({
+      where: { id: { in: [...ids] } },
+      include: {
+        ...APPLICATION_EMBEDS,
+        bookings: {
+          where: { status: { not: "DECLINED" } },
+          orderBy: { issuedAt: "desc" },
+          take: 1,
+        },
+      },
     });
   }
 
