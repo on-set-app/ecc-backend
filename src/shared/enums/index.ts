@@ -373,6 +373,9 @@ export const NotificationTypeValues = [
   "REPORT_RESOLVED", // to the reporter; no params (never names the subject)
   // ON-SET 2 (T-05): roles went live for a saved search. params: count, search.
   "SAVED_SEARCH_MATCH",
+  // ON-SET 2 (R-18/R-19): the producer's client sent picks through a client
+  // link. params: role, count (favourites).
+  "CLIENT_PICKS_RECEIVED",
 ] as const;
 export type NotificationType = (typeof NotificationTypeValues)[number];
 
@@ -407,6 +410,7 @@ export const NotificationTypes = {
   ContentRestored: "CONTENT_RESTORED",
   ReportResolved: "REPORT_RESOLVED",
   SavedSearchMatch: "SAVED_SEARCH_MATCH",
+  ClientPicksReceived: "CLIENT_PICKS_RECEIVED",
 } as const satisfies Record<string, NotificationType>;
 
 // --- ON-SET Phase 8: notification priority -----------------------------------
@@ -492,6 +496,8 @@ export const NotificationSubjectTypeValues = [
   "report",
   // ON-SET 2 (T-05) — a saved search's new-roles alert.
   "saved_search",
+  // ON-SET 2 (R-18) — a client link's picks (deep-links to the link detail).
+  "client_link",
 ] as const;
 export type NotificationSubjectType =
   (typeof NotificationSubjectTypeValues)[number];
@@ -509,6 +515,7 @@ export const NotificationSubjectTypes = {
   Message: "message",
   Report: "report",
   SavedSearch: "saved_search",
+  ClientLink: "client_link",
 } as const satisfies Record<string, NotificationSubjectType>;
 
 // --- Sprint 6: Messaging module ----------------------------------------------

@@ -176,6 +176,8 @@ enum NotificationType {
   // ON-SET 2 (T-05): roles went live for a saved search. One per search per
   // sweep, never one per role.
   SAVED_SEARCH_MATCH
+  // ON-SET 2 (R-18/R-19): a client sent picks through a client link.
+  CLIENT_PICKS_RECEIVED
 }
 
 // ON-SET Phase 8: how urgently a notification reaches the phone. Decided at
@@ -392,6 +394,7 @@ model User {
   reportsResolved  Report[]         @relation("resolver")
   consents         UserConsent[]
   applicationNotes ApplicationNote[]
+  clientLinks      ClientLink[]
 
   @@index([role, createdAt])
   @@index([deletedAt])
@@ -752,6 +755,7 @@ model Project {
   approvedSnapshot Json?
 
   roles Role[]
+  clientLinks ClientLink[]
 
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
@@ -818,6 +822,7 @@ model Role {
   invitations  Invitation[]
   savedBy      SavedRole[]
   matchAlerts  RoleMatchAlert[]
+  clientLinks  ClientLink[]
 
   createdAt DateTime @default(now())
 
@@ -879,6 +884,7 @@ model Application {
   // Sprint 11: self-tape requests (0..1 REQUESTED at a time; history kept).
   tapeRequests TapeRequest[]
   applicationNotes ApplicationNote[]
+  clientLinkEntries ClientLinkEntry[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1608,6 +1614,101 @@ model SavedSearch {
   @@index([frequency, lastAlertedAt])
   // T-04 Searches: one talent's searches, newest first.
   @@index([talentId, createdAt])
+}
+
+// --- ON-SET 2 (R-18/R-19): client links -----------------------------------
+// A producer shares an ordered shortlist for one role with a client through an
+// expiring, unauthenticated link (/p/<id>.<sig>). Nothing secret is stored: the
+// signature is an HMAC of the id under a key derived from JWT_ACCESS_SECRET
+// (ClientLinkSigner), so rotating that secret invalidates every link.
+//
+// What the public page shows is decided on EVERY request from the live rows
+// (application status, talent account state, blocks), never frozen here: an
+// entry only records which application, in which position.
+model ClientLink {
+  id            String    @id @default(cuid())
+  projectId     String
+  project       Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  roleId        String
+  role          Role      @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  // The producer who made it. Their private notes are what includeNotes shows.
+  ownerUserId   String
+  owner         User      @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  name          String
+  includePhotos Boolean   @default(true)
+  includeTapes  Boolean   @default(true)
+  includeNotes  Boolean   @default(false)
+  // Optional 4-digit PIN, stored as-is so the owner can read it back: it is a
+  // speed bump against a forwarded link, not a credential.
+  pin            String?
+  // Wrong PIN tries since the last success or lock; at CLIENT_LINK_PIN_MAX_ATTEMPTS
+  // the link locks until pinLockedUntil and the counter starts again.
+  pinAttempts    Int       @default(0)
+  pinLockedUntil DateTime?
+  expiresAt     DateTime
+  // Turned off by the producer. Null = on.
+  disabledAt    DateTime?
+  viewCount     Int       @default(0)
+  lastViewedAt  DateTime?
+  latestSubmissionAt DateTime?
+  // Last CLIENT_PICKS_RECEIVED sent for this link: at most one per
+  // CLIENT_LINK_PICKS_NOTIFY_GAP_MS, later picks in the window land silently.
+  picksNotifiedAt DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  entries     ClientLinkEntry[]
+  submissions ClientLinkSubmission[]
+
+  // R-18: one project's links, newest first (and the active-link cap).
+  @@index([projectId, createdAt])
+  @@index([ownerUserId])
+  @@index([roleId])
+}
+
+// One person on a link, in order. The id is the opaque per-entry id the public
+// page and its picks form use; the application id never leaves the API.
+model ClientLinkEntry {
+  id            String      @id @default(cuid())
+  linkId        String
+  link          ClientLink  @relation(fields: [linkId], references: [id], onDelete: Cascade)
+  applicationId String
+  application   Application @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  position      Int
+
+  picks ClientLinkPick[]
+
+  @@unique([linkId, applicationId])
+  @@unique([linkId, position])
+  @@index([applicationId])
+}
+
+// One "Send my picks" from the client page. Resubmission appends; the latest
+// is what the producer sees.
+model ClientLinkSubmission {
+  id           String     @id @default(cuid())
+  linkId       String
+  link         ClientLink @relation(fields: [linkId], references: [id], onDelete: Cascade)
+  reviewerName String?
+  createdAt    DateTime   @default(now())
+
+  picks ClientLinkPick[]
+
+  // Latest submission per link, and the per-link hourly submission cap.
+  @@index([linkId, createdAt])
+}
+
+model ClientLinkPick {
+  id           String               @id @default(cuid())
+  submissionId String
+  submission   ClientLinkSubmission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  entryId      String
+  entry        ClientLinkEntry      @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  favourite    Boolean
+  comment      String?
+
+  @@unique([submissionId, entryId])
+  @@index([entryId])
 }
 
 // Availability calendar blocked days (Phase 8). One row per blocked date;

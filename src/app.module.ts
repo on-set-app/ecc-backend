@@ -32,6 +32,7 @@ import { AdminModule } from "./modules/admin/admin.module";
 import { ApplicationModule } from "./modules/application/application.module";
 import { AuthModule } from "./modules/auth/auth.module";
 import { BookingModule } from "./modules/booking/booking.module";
+import { ClientLinkModule } from "./modules/client-link/client-link.module";
 import { CronModule } from "./modules/cron/cron.module";
 import { AvailabilityModule } from "./modules/availability/availability.module";
 import { HubModule } from "./modules/hub/hub.module";
@@ -106,6 +107,8 @@ import { VerificationModule } from "./modules/verification/verification.module";
     OnsetScheduleModule,
     DiscoveryModule,
     SavedSearchModule,
+    // ON-SET 2 (R-18/R-19): client links and the public /p page.
+    ClientLinkModule,
     MessagingModule,
     PushModule,
     InvitationModule,

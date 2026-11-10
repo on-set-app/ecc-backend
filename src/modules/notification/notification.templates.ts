@@ -204,6 +204,13 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
       titleOne: "New role for “{search}”",
       bodyOne: "A new role matches your saved search.",
     },
+    // ON-SET 2 (R-18). {role} is the link's role title, {count} the number
+    // of favourites (0 is a real answer: comments only, or "none of these").
+    CLIENT_PICKS_RECEIVED: {
+      title: "Your client sent picks",
+      body: "Your client sent picks for {role}: {count} favourites.",
+      bodyOne: "Your client sent picks for {role}: 1 favourite.",
+    },
   },
   // Arabic copy is gender-neutral: an actor's name never drives a gendered
   // verb ("قبل/قبلت" read as a form, not a sentence), and the reader is
@@ -348,6 +355,11 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
       body: "الأدوار الجديدة اللي تناسب بحثك: {count}",
       titleOne: "دور جديد لبحث «{search}»",
       bodyOne: "فيه دور جديد يناسب بحثك.",
+    },
+    // Count after a colon again, so one sentence fits every number.
+    CLIENT_PICKS_RECEIVED: {
+      title: "العميل بعت اختياراته",
+      body: "العميل بعت اختياراته لدور {role}. المفضّلين: {count}",
     },
   },
 };

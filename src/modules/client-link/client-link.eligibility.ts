@@ -1,0 +1,219 @@
+import type {
+  ApplicationStatus,
+  LocationPrecision,
+  ProfileVisibility,
+} from "@prisma/client";
+
+import {
+  ClientLinkStatuses,
+  TALENT_MIN_AGE_YEARS,
+  type ClientLinkStatus,
+} from "@shared";
+
+import { ageFrom } from "../application/application.mapper";
+
+// =============================================================================
+// Who and what a client link may show — pure rules (ON-SET 2, Decision 5).
+// -----------------------------------------------------------------------------
+// Re-evaluated on every request from live rows. The talent shapes below are
+// deliberately narrow: the repository SELECTS only these columns, so contact
+// details (email, phone, socials, website, guardian phone, address) and the
+// date of birth's exact value never even reach the renderer.
+// =============================================================================
+
+export interface EntryTalentRow {
+  readonly id: string;
+  readonly displayName: string;
+  readonly stageName: string | null;
+  readonly dob: Date;
+  readonly hideAge: boolean;
+  readonly city: string;
+  readonly governorate: string;
+  readonly locationPrecision: LocationPrecision;
+  readonly heightCm: number | null;
+  readonly isMinor: boolean;
+  readonly visibility: ProfileVisibility;
+  readonly hiddenAt: Date | null;
+  readonly deletedAt: Date | null;
+  readonly blockedProducers: readonly string[];
+  readonly user: {
+    readonly deletedAt: Date | null;
+    readonly suspendedAt: Date | null;
+  };
+}
+
+export interface EntryApplicationRow {
+  readonly id: string;
+  readonly status: ApplicationStatus;
+  readonly selectedMediaIds: readonly string[];
+  readonly talent: EntryTalentRow;
+}
+
+export interface LinkLifecycle {
+  readonly disabledAt: Date | null;
+  readonly expiresAt: Date;
+}
+
+export interface LinkOwnerState {
+  readonly project: {
+    readonly deletedAt: Date | null;
+    readonly hiddenAt: Date | null;
+    readonly producer: {
+      readonly deletedAt: Date | null;
+      readonly hiddenAt: Date | null;
+      readonly user: {
+        readonly deletedAt: Date | null;
+        readonly suspendedAt: Date | null;
+      };
+    };
+  };
+}
+
+/** The producer-facing status: OFF beats EXPIRED (it was a choice). */
+export function linkStatus(
+  link: LinkLifecycle,
+  now: Date = new Date(),
+): ClientLinkStatus {
+  if (link.disabledAt) return ClientLinkStatuses.Off;
+  if (link.expiresAt.getTime() <= now.getTime())
+    return ClientLinkStatuses.Expired;
+  return ClientLinkStatuses.Active;
+}
+
+/**
+ * Whether the public page may show anything at all. Beyond ACTIVE, the
+ * project and the producer account must still be standing: a deleted or
+ * moderated project, or a deleted, hidden or suspended producer, reads as
+ * an expired link, never as data.
+ */
+export function isLinkOpen(
+  link: LinkLifecycle & LinkOwnerState,
+  now: Date = new Date(),
+): boolean {
+  if (linkStatus(link, now) !== ClientLinkStatuses.Active) return false;
+  const { project } = link;
+  const { producer } = project;
+  return (
+    !project.deletedAt &&
+    !project.hiddenAt &&
+    !producer.deletedAt &&
+    !producer.hiddenAt &&
+    !producer.user.deletedAt &&
+    !producer.user.suspendedAt
+  );
+}
+
+/**
+ * Whether one person may appear on the client page right now. An entry drops
+ * out silently when the application is withdrawn; the talent's account is
+ * deleted, suspended or moderated; the talent blocked this producer; the
+ * profile is HIDDEN; or the talent is a minor (a public, unauthenticated page
+ * is no place for a child's photos, whatever the role).
+ */
+export function isEntryVisible(
+  application: EntryApplicationRow,
+  producerId: string,
+): boolean {
+  const { talent } = application;
+  return (
+    application.status !== "WITHDRAWN" &&
+    !talent.deletedAt &&
+    !talent.hiddenAt &&
+    !talent.user.deletedAt &&
+    !talent.user.suspendedAt &&
+    !isUnderage(talent) &&
+    talent.visibility !== "HIDDEN" &&
+    !talent.blockedProducers.includes(producerId)
+  );
+}
+
+/**
+ * A minor by flag OR by date of birth. The flag is set at signup; the DOB is
+ * the truth if the two ever disagree (an edited DOB, a legacy row).
+ */
+export function isUnderage(
+  talent: Pick<EntryTalentRow, "isMinor" | "dob">,
+): boolean {
+  if (talent.isMinor) return true;
+  const age = ageFrom(talent.dob);
+  return age === null || age < TALENT_MIN_AGE_YEARS;
+}
+
+/**
+ * A storage key inside this talent's own media prefix (`talent/<id>/…`, the
+ * shape MediaService and TapeService mint), with no empty, `.` or `..`
+ * segment. Anything else is never signed onto the page.
+ */
+export function isTalentMediaKey(key: string, talentId: string): boolean {
+  const prefix = `talent/${talentId}/`;
+  if (!talentId || !key.startsWith(prefix)) return false;
+  const rest = key.slice(prefix.length).split("/");
+  return rest.every((s) => s.length > 0 && s !== "." && s !== "..");
+}
+
+/** Stage name when the talent set one, else the display name. */
+export function publicTalentName(
+  talent: Pick<EntryTalentRow, "displayName" | "stageName">,
+): string {
+  const stage = talent.stageName?.trim();
+  return stage ? stage : talent.displayName;
+}
+
+/** Age in whole years, never the date; null when the talent hides it. */
+export function publicAge(
+  talent: Pick<EntryTalentRow, "dob" | "hideAge">,
+): number | null {
+  return talent.hideAge ? null : ageFrom(talent.dob);
+}
+
+/** City, or only the governorate when that is all the talent shares. */
+export function publicLocation(
+  talent: Pick<EntryTalentRow, "city" | "governorate" | "locationPrecision">,
+): string {
+  return talent.locationPrecision === "GOVERNORATE"
+    ? talent.governorate
+    : talent.city;
+}
+
+/**
+ * The object key behind a stored public media URL (MediaAsset.url is
+ * `publicUrlFor(key)`), or null when the URL is not ours, in which case the
+ * photo is skipped rather than forwarded.
+ */
+export function mediaKeyFromPublicUrl(
+  url: string,
+  publicBase: string,
+): string | null {
+  if (!publicBase || !url.startsWith(publicBase)) return null;
+  const raw = url.slice(publicBase.length);
+  let key: string;
+  try {
+    key = decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+  return key.length > 0 && !key.includes("..") ? key : null;
+}
+
+/** Only http(s) URLs are ever written into the page. */
+export function isSafeMediaUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+/** Distinct origins of the given URLs, for the page's img-src / media-src. */
+export function originsOf(urls: readonly string[]): string[] {
+  const origins = new Set<string>();
+  for (const url of urls) {
+    try {
+      origins.add(new URL(url).origin);
+    } catch {
+      // not a URL: never rendered either (isSafeMediaUrl)
+    }
+  }
+  return [...origins].sort();
+}

@@ -99,6 +99,19 @@ export const ErrorCodes = {
   // ON-SET 2 (T-05): the talent already keeps SAVED_SEARCHES_MAX_PER_TALENT
   // saved searches. Delete one to save another.
   SAVED_SEARCH_LIMIT: "SAVED_SEARCH_LIMIT",
+  // ON-SET 2 (R-18): the project already has CLIENT_LINKS_MAX_ACTIVE_PER_PROJECT
+  // active client links. Turn one off to create (or turn on) another.
+  CLIENT_LINK_LIMIT: "CLIENT_LINK_LIMIT",
+  // More than CLIENT_LINK_MAX_ENTRIES people on one link (409, not 400: the
+  // request is well formed, the shortlist is just longer than a link takes).
+  CLIENT_LINK_ENTRY_LIMIT: "CLIENT_LINK_ENTRY_LIMIT",
+  // A client link can only be made for a project that has gone live and is
+  // not deleted or hidden by moderation.
+  CLIENT_LINK_PROJECT_NOT_LIVE: "CLIENT_LINK_PROJECT_NOT_LIVE",
+  // applicationIds must be distinct, on the chosen role, and not withdrawn.
+  CLIENT_LINK_APPLICATIONS_INVALID: "CLIENT_LINK_APPLICATIONS_INVALID",
+  // The client page already took CLIENT_LINK_MAX_SUBMISSIONS picks.
+  CLIENT_LINK_PICKS_FULL: "CLIENT_LINK_PICKS_FULL",
 
   // Consent / legal (ON-SET Phase 3)
   CONSENT_VERSION_UNKNOWN: "CONSENT_VERSION_UNKNOWN",
