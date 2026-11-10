@@ -8,8 +8,10 @@ on:
   workflow_dispatch:
   workflow_call:
 
+# github.workflow is the caller's name when Deploy runs this file, so the
+# push-triggered CI and the CI inside Deploy no longer cancel each other.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
