@@ -1,9 +1,20 @@
-import { Controller, Get, HttpCode, Param, Post, Query } from "@nestjs/common";
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  Post,
+  Query,
+} from "@nestjs/common";
 
 import {
+  BulkRejectApplicationsInput as BulkRejectApplicationsInputSchema,
   ListProjectApplicationsQuery as ListProjectApplicationsQuerySchema,
   type ApplicationListResult,
   type ApplicationView,
+  type BulkRejectApplicationsInput,
+  type BulkRejectApplicationsResult,
   type ListProjectApplicationsQuery,
 } from "@shared";
 
@@ -25,6 +36,7 @@ import { ApplicationService } from "./application.service";
 //   POST  /v1/applications/:id/shortlist         — SUBMITTED → SHORTLISTED
 //   POST  /v1/applications/:id/unshortlist       — SHORTLISTED → SUBMITTED
 //   POST  /v1/applications/:id/reject            — SUBMITTED|SHORTLISTED → REJECTED
+//   POST  /v1/applications/reject                — the same for 1..50 ids at once
 // =============================================================================
 @RoleScope("PRODUCER")
 @Controller({ version: "1" })
@@ -82,5 +94,22 @@ export class ApplicationProducerController {
     @Param("id") id: string,
   ): Promise<ApplicationView> {
     return this.applications.reject(user.userId, id);
+  }
+
+  /**
+   * ON-SET 2 (R-17) — bulk "Not this time". Body `{ applicationIds }`
+   * (1..MAX_BULK_REJECT). 404 and no writes when any id is not this
+   * producer's; final-state ids come back SKIPPED. Declared after
+   * `applications/:id/reject`, which has one more segment, so the two
+   * never match the same path.
+   */
+  @Post("applications/reject")
+  @HttpCode(200)
+  async rejectMany(
+    @CurrentUser() user: AuthUser,
+    @Body(new ZodValidationPipe(BulkRejectApplicationsInputSchema))
+    body: BulkRejectApplicationsInput,
+  ): Promise<BulkRejectApplicationsResult> {
+    return this.applications.rejectMany(user.userId, body.applicationIds);
   }
 }

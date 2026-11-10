@@ -1,6 +1,6 @@
 import type { Application, Project, Role, TalentProfile } from "@prisma/client";
 
-import { Events } from "@shared";
+import { Events, MAX_BULK_REJECT } from "@shared";
 import {
   ForbiddenError,
   NotFoundError,
@@ -31,6 +31,7 @@ import type { ApplicationRepository } from "./application.repository";
 //   listForProducer()    folder→statuses mapping + ownership leak guard
 //   getOneForProducer()  ownership 404
 //   shortlist() / reject()  source-status guards
+//   rejectMany()         all-or-nothing ownership, skips, dedupe, cap
 // =============================================================================
 
 // The open-role read's project projection, as findRoleForApply returns it
@@ -55,6 +56,9 @@ function makeAppRepo() {
     findRoleForApply: jest.fn(),
     create: jest.fn(),
     transition: jest.fn(),
+    // ON-SET 2 (R-17) bulk "Not this time".
+    transitionMany: jest.fn(),
+    findManyByIds: jest.fn(),
     findSelectedMedia: jest.fn().mockResolvedValue([]),
     markSeen: jest.fn().mockResolvedValue(undefined),
     listForTalent: jest.fn(),
@@ -1271,5 +1275,277 @@ describe("ApplicationService — QA 2026-11-02", () => {
     expect(view.threadId).toBe("th1");
     expect(toApplicationView(app, "talent").threadId).toBeNull();
     expect(repo.markSeen).not.toHaveBeenCalled();
+  });
+});
+
+describe("ApplicationService.rejectMany", () => {
+  /** transitionMany stand-in: moves every id it is given to `to`. */
+  async function moveAll(
+    ids: string[],
+    _from: unknown,
+    to: Application["status"],
+  ): Promise<unknown[]> {
+    return ids.map((id) => ({
+      application: makeEmbed({ id, status: to }),
+      cancelledBookingIds: [],
+    }));
+  }
+
+  function withProducerLookup(producers: ReturnType<typeof makeProducerRepo>) {
+    producers.findById.mockResolvedValue({
+      id: "p1",
+      userId: "u-prod",
+      companyName: "Acme",
+    });
+  }
+
+  it("rejects every live application in one transaction and fires one event each", async () => {
+    const { svc, repo, producers, events } = makeService();
+    withProducerLookup(producers);
+    repo.findManyByIds.mockResolvedValue([
+      makeEmbed({ id: "a1", status: "SUBMITTED" }),
+      makeEmbed({ id: "a2", status: "SHORTLISTED" }),
+    ]);
+    repo.transitionMany.mockImplementation(moveAll);
+
+    const result = await svc.rejectMany("u-prod", ["a1", "a2"]);
+
+    expect(repo.transitionMany).toHaveBeenCalledTimes(1);
+    expect(repo.transitionMany).toHaveBeenCalledWith(
+      ["a1", "a2"],
+      ["SUBMITTED", "SHORTLISTED"],
+      "REJECTED",
+      { cancelIssuedOffers: true },
+    );
+    expect(repo.transition).not.toHaveBeenCalled();
+    expect(result.results).toEqual([
+      { applicationId: "a1", outcome: "REJECTED", status: "REJECTED" },
+      { applicationId: "a2", outcome: "REJECTED", status: "REJECTED" },
+    ]);
+    // Exactly what a single reject emits, once per application.
+    expect(events.emitAsync).toHaveBeenCalledTimes(2);
+    expect(events.emitAsync).toHaveBeenCalledWith(
+      Events.ApplicationRejected,
+      expect.objectContaining({
+        applicationId: "a1",
+        recipientUserId: "u-talent",
+      }),
+    );
+  });
+
+  it("fails the whole request with 404 and writes nothing when one id is another producer's", async () => {
+    const { svc, repo, events } = makeService();
+    repo.findManyByIds.mockResolvedValue([
+      makeEmbed({ id: "a1" }),
+      makeEmbed({ id: "a2" }, "PUBLISHED", "someone-else"),
+    ]);
+
+    await expect(svc.rejectMany("u-prod", ["a1", "a2"])).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    expect(repo.transitionMany).not.toHaveBeenCalled();
+    expect(events.emitAsync).not.toHaveBeenCalled();
+  });
+
+  it("fails with 404 when an id does not exist", async () => {
+    const { svc, repo } = makeService();
+    repo.findManyByIds.mockResolvedValue([makeEmbed({ id: "a1" })]);
+
+    await expect(
+      svc.rejectMany("u-prod", ["a1", "missing"]),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    expect(repo.transitionMany).not.toHaveBeenCalled();
+  });
+
+  it("refuses a caller without a producer profile", async () => {
+    const { svc, repo } = makeService({ producer: null });
+
+    await expect(svc.rejectMany("u-prod", ["a1"])).rejects.toBeInstanceOf(
+      ForbiddenError,
+    );
+    expect(repo.findManyByIds).not.toHaveBeenCalled();
+  });
+
+  it("skips applications already in a final state and rejects the rest", async () => {
+    const { svc, repo, producers, events } = makeService();
+    withProducerLookup(producers);
+    repo.findManyByIds.mockResolvedValue([
+      makeEmbed({ id: "a1", status: "SUBMITTED" }),
+      makeEmbed({ id: "a2", status: "REJECTED" }),
+      makeEmbed({ id: "a3", status: "WITHDRAWN" }),
+      makeEmbed({ id: "a4", status: "BOOKED" }),
+    ]);
+    repo.transitionMany.mockImplementation(moveAll);
+
+    const result = await svc.rejectMany("u-prod", ["a1", "a2", "a3", "a4"]);
+
+    expect(repo.transitionMany).toHaveBeenCalledWith(
+      ["a1"],
+      expect.any(Array),
+      "REJECTED",
+      expect.anything(),
+    );
+    expect(result.results).toEqual([
+      { applicationId: "a1", outcome: "REJECTED", status: "REJECTED" },
+      { applicationId: "a2", outcome: "SKIPPED", status: "REJECTED" },
+      { applicationId: "a3", outcome: "SKIPPED", status: "WITHDRAWN" },
+      { applicationId: "a4", outcome: "SKIPPED", status: "BOOKED" },
+    ]);
+    expect(events.emitAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it("writes nothing when every application is already final", async () => {
+    const { svc, repo, events } = makeService();
+    repo.findManyByIds.mockResolvedValue([
+      makeEmbed({ id: "a1", status: "WITHDRAWN" }),
+    ]);
+
+    const result = await svc.rejectMany("u-prod", ["a1"]);
+
+    expect(repo.transitionMany).not.toHaveBeenCalled();
+    expect(events.emitAsync).not.toHaveBeenCalled();
+    expect(result.results).toEqual([
+      { applicationId: "a1", outcome: "SKIPPED", status: "WITHDRAWN" },
+    ]);
+  });
+
+  it("reports a row that lost a race between read and write as skipped", async () => {
+    const { svc, repo, producers } = makeService();
+    withProducerLookup(producers);
+    repo.findManyByIds.mockResolvedValue([
+      makeEmbed({ id: "a1", status: "SUBMITTED" }),
+      makeEmbed({ id: "a2", status: "SUBMITTED" }),
+    ]);
+    // a2 was withdrawn after the read: the guarded write leaves it out.
+    repo.transitionMany.mockResolvedValue([
+      {
+        application: makeEmbed({ id: "a1", status: "REJECTED" }),
+        cancelledBookingIds: [],
+      },
+    ]);
+
+    const result = await svc.rejectMany("u-prod", ["a1", "a2"]);
+
+    expect(result.results.map((r) => r.outcome)).toEqual([
+      "REJECTED",
+      "SKIPPED",
+    ]);
+  });
+
+  it("keeps the committed results and later notifications when one emit throws", async () => {
+    const { svc, repo, events } = makeService();
+    repo.findManyByIds.mockResolvedValue([
+      makeEmbed({ id: "a1" }),
+      makeEmbed({ id: "a2" }),
+    ]);
+    // a1's row comes back malformed (no talent embed): building its event
+    // throws after the transaction has committed.
+    repo.transitionMany.mockResolvedValue([
+      {
+        application: {
+          ...makeEmbed({ id: "a1", status: "REJECTED" }),
+          talent: null,
+        },
+        cancelledBookingIds: [],
+      },
+      {
+        application: makeEmbed({ id: "a2", status: "REJECTED" }),
+        cancelledBookingIds: [],
+      },
+    ]);
+
+    const result = await svc.rejectMany("u-prod", ["a1", "a2"]);
+
+    expect(result.results.map((r) => r.outcome)).toEqual([
+      "REJECTED",
+      "REJECTED",
+    ]);
+    expect(events.emitAsync).toHaveBeenCalledTimes(1);
+    expect(events.emitAsync).toHaveBeenCalledWith(
+      Events.ApplicationRejected,
+      expect.objectContaining({ applicationId: "a2" }),
+    );
+  });
+
+  it("looks the producer up once per request, not once per row", async () => {
+    const { svc, repo, producers } = makeService();
+    repo.findManyByIds.mockResolvedValue([
+      makeEmbed({ id: "a1" }),
+      makeEmbed({ id: "a2" }),
+    ]);
+    repo.transitionMany.mockImplementation(moveAll);
+
+    await svc.rejectMany("u-prod", ["a1", "a2"]);
+
+    expect(producers.findByUserId).toHaveBeenCalledTimes(1);
+    expect(producers.findById).not.toHaveBeenCalled();
+  });
+
+  it("de-duplicates ids, keeping request order", async () => {
+    const { svc, repo, producers, events } = makeService();
+    withProducerLookup(producers);
+    repo.findManyByIds.mockResolvedValue([
+      makeEmbed({ id: "a1" }),
+      makeEmbed({ id: "a2" }),
+    ]);
+    repo.transitionMany.mockImplementation(moveAll);
+
+    const result = await svc.rejectMany("u-prod", ["a2", "a1", "a2", "a1"]);
+
+    expect(repo.findManyByIds).toHaveBeenCalledWith(["a2", "a1"]);
+    expect(repo.transitionMany).toHaveBeenCalledWith(
+      ["a2", "a1"],
+      expect.any(Array),
+      "REJECTED",
+      expect.anything(),
+    );
+    expect(result.results.map((r) => r.applicationId)).toEqual(["a2", "a1"]);
+    expect(events.emitAsync).toHaveBeenCalledTimes(2);
+  });
+
+  it(`accepts exactly MAX_BULK_REJECT (${MAX_BULK_REJECT}) distinct ids`, async () => {
+    const { svc, repo } = makeService();
+    const ids = Array.from({ length: MAX_BULK_REJECT }, (_, i) => `a${i}`);
+    repo.findManyByIds.mockResolvedValue(
+      ids.map((id) => makeEmbed({ id, status: "REJECTED" })),
+    );
+
+    const result = await svc.rejectMany("u-prod", ids);
+
+    expect(result.results).toHaveLength(MAX_BULK_REJECT);
+  });
+
+  it("refuses more than MAX_BULK_REJECT distinct ids before reading anything", async () => {
+    const { svc, repo } = makeService();
+    const ids = Array.from({ length: MAX_BULK_REJECT + 1 }, (_, i) => `a${i}`);
+
+    await expect(svc.rejectMany("u-prod", ids)).rejects.toBeInstanceOf(
+      ValidationError,
+    );
+    expect(repo.findManyByIds).not.toHaveBeenCalled();
+  });
+
+  it("counts the cap after de-duplication", async () => {
+    const { svc, repo } = makeService();
+    const ids = [
+      ...Array.from({ length: MAX_BULK_REJECT }, (_, i) => `a${i}`),
+      "a0",
+    ];
+    repo.findManyByIds.mockResolvedValue(
+      ids
+        .slice(0, MAX_BULK_REJECT)
+        .map((id) => makeEmbed({ id, status: "REJECTED" })),
+    );
+
+    const result = await svc.rejectMany("u-prod", ids);
+
+    expect(result.results).toHaveLength(MAX_BULK_REJECT);
+  });
+
+  it("refuses an empty list", async () => {
+    const { svc } = makeService();
+    await expect(svc.rejectMany("u-prod", [])).rejects.toBeInstanceOf(
+      ValidationError,
+    );
   });
 });

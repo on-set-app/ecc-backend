@@ -16,6 +16,7 @@ import {
   UpdateTalentPrivacyInput as UpdateTalentPrivacyInputSchema,
   UpdateTalentProfileInput as UpdateTalentProfileInputSchema,
   type BlockProducerInput,
+  type BlockedProducerList,
   type CreateTalentProfileInput,
   type ExternalCreditInput,
   type ExternalCreditView,
@@ -98,6 +99,15 @@ export class TalentController {
     body: BlockProducerInput,
   ): Promise<void> {
     await this.talent.blockProducer(user.userId, body.producerId);
+  }
+
+  /** N-07 Blocked accounts: the caller's own blocks, newest first. */
+  @Get("me/blocks")
+  @Roles("TALENT")
+  async listBlocks(
+    @CurrentUser() user: AuthUser,
+  ): Promise<BlockedProducerList> {
+    return this.talent.listBlockedProducers(user.userId);
   }
 
   @Post("me/external-credits")

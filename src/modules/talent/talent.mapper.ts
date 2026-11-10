@@ -1,6 +1,7 @@
 import type { ExternalCredit, MediaAsset, TalentProfile } from "@prisma/client";
 
 import type {
+  BlockedProducerView,
   Dialect,
   ExternalCreditView,
   Gender,
@@ -326,6 +327,29 @@ function toOwnerView(
     hiddenAt: talent.hiddenAt?.toISOString() ?? null,
     hiddenReason: talent.hiddenReason ?? null,
     blockedProducerIds: [...talent.blockedProducers],
+    visibility: talent.visibility,
+  };
+}
+
+/** The producer columns a Blocked accounts row shows — never contact data. */
+export interface BlockedProducerRow {
+  id: string;
+  companyName: string;
+  companyType: string;
+  logoUrl: string | null;
+  verified: boolean;
+}
+
+/** Explicit field mapping for GET /v1/talents/me/blocks. */
+export function toBlockedProducerView(
+  producer: BlockedProducerRow,
+): BlockedProducerView {
+  return {
+    producerId: producer.id,
+    companyName: producer.companyName,
+    companyType: producer.companyType,
+    logoUrl: producer.logoUrl ?? null,
+    verified: producer.verified,
   };
 }
 

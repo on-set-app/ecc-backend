@@ -1,9 +1,9 @@
 import { Injectable } from "@nestjs/common";
-import type {
-  Application,
-  ApplicationStatus,
-  MediaAsset,
+import {
   Prisma,
+  type Application,
+  type ApplicationStatus,
+  type MediaAsset,
 } from "@prisma/client";
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
@@ -110,6 +110,55 @@ const APPLICATION_EMBEDS = {
     },
   },
 } satisfies Prisma.ApplicationInclude;
+
+/**
+ * Interactive-transaction budget for a bulk transition. The work is a fixed
+ * four statements, but Prisma's 5 s default is tight on a remote database
+ * under lock contention; waiting longer for a connection than this is
+ * better reported as a failure than queued behind.
+ */
+const BULK_TRANSITION_TIMEOUT_MS = 15_000;
+const BULK_TRANSITION_MAX_WAIT_MS = 5_000;
+
+export interface TransitionResult {
+  readonly application: ApplicationWithEmbeds;
+  readonly cancelledBookingIds: string[];
+}
+
+/**
+ * One status-guarded move inside an open transaction. Shared by the single
+ * and the bulk transition so both write exactly the same rows.
+ */
+async function transitionInTx(
+  tx: Prisma.TransactionClient,
+  id: string,
+  from: readonly ApplicationStatus[],
+  to: ApplicationStatus,
+  opts: { readonly cancelIssuedOffers: boolean },
+): Promise<TransitionResult | null> {
+  const moved = await tx.application.updateMany({
+    where: { id, status: { in: [...from] } },
+    data: { status: to },
+  });
+  if (moved.count === 0) return null;
+  let cancelledBookingIds: string[] = [];
+  if (opts.cancelIssuedOffers) {
+    const issued = await tx.booking.findMany({
+      where: { applicationId: id, status: "ISSUED" },
+      select: { id: true },
+    });
+    cancelledBookingIds = issued.map((b) => b.id);
+    await tx.booking.updateMany({
+      where: { id: { in: cancelledBookingIds }, status: "ISSUED" },
+      data: { status: "CANCELLED", cancelledAt: new Date() },
+    });
+  }
+  const application = await tx.application.findUniqueOrThrow({
+    where: { id },
+    include: APPLICATION_EMBEDS,
+  });
+  return { application, cancelledBookingIds };
+}
 
 @Injectable()
 export class ApplicationRepository {
@@ -319,33 +368,100 @@ export class ApplicationRepository {
     from: readonly ApplicationStatus[],
     to: ApplicationStatus,
     opts: { readonly cancelIssuedOffers: boolean },
-  ): Promise<{
-    application: ApplicationWithEmbeds;
-    cancelledBookingIds: string[];
-  } | null> {
-    return this.prisma.$transaction(async (tx) => {
-      const moved = await tx.application.updateMany({
-        where: { id, status: { in: [...from] } },
-        data: { status: to },
-      });
-      if (moved.count === 0) return null;
-      let cancelledBookingIds: string[] = [];
-      if (opts.cancelIssuedOffers) {
-        const issued = await tx.booking.findMany({
-          where: { applicationId: id, status: "ISSUED" },
-          select: { id: true },
+  ): Promise<TransitionResult | null> {
+    return this.prisma.$transaction((tx) =>
+      transitionInTx(tx, id, from, to, opts),
+    );
+  }
+
+  /**
+   * `transition` for several applications in ONE transaction (bulk "Not
+   * this time"), in a fixed number of round trips whatever the batch size:
+   *
+   *   1. lock the rows still in `from` (`SELECT … FOR UPDATE`, id order, so
+   *      two overlapping bulk requests cannot deadlock),
+   *   2. one guarded `updateMany` over exactly those rows,
+   *   3. one read and one write for their ISSUED offers.
+   *
+   * The lock is what makes the result honest: a row a talent withdrew (or
+   * an accept booked) after the caller's read is not locked, not moved and
+   * absent from the result, so the service reports it SKIPPED. The embeds
+   * are read after the commit, outside the transaction.
+   *
+   * Lock order matches BookingRepository (Application → Booking).
+   */
+  async transitionMany(
+    ids: readonly string[],
+    from: readonly ApplicationStatus[],
+    to: ApplicationStatus,
+    opts: { readonly cancelIssuedOffers: boolean },
+  ): Promise<TransitionResult[]> {
+    if (ids.length === 0 || from.length === 0) return [];
+    const { movedIds, cancelled } = await this.prisma.$transaction(
+      async (tx) => {
+        const locked = await tx.$queryRaw<{ id: string }[]>`
+          SELECT "id" FROM "Application"
+          WHERE "id" IN (${Prisma.join([...ids])})
+            AND "status"::text IN (${Prisma.join([...from])})
+          ORDER BY "id"
+          FOR UPDATE`;
+        const lockedIds = locked.map((row) => row.id);
+        if (lockedIds.length === 0) {
+          return { movedIds: [] as string[], cancelled: [] };
+        }
+        await tx.application.updateMany({
+          where: { id: { in: lockedIds }, status: { in: [...from] } },
+          data: { status: to },
         });
-        cancelledBookingIds = issued.map((b) => b.id);
-        await tx.booking.updateMany({
-          where: { id: { in: cancelledBookingIds }, status: "ISSUED" },
-          data: { status: "CANCELLED", cancelledAt: new Date() },
-        });
-      }
-      const application = await tx.application.findUniqueOrThrow({
-        where: { id },
-        include: APPLICATION_EMBEDS,
-      });
-      return { application, cancelledBookingIds };
+        let issued: { id: string; applicationId: string }[] = [];
+        if (opts.cancelIssuedOffers) {
+          issued = await tx.booking.findMany({
+            where: { applicationId: { in: lockedIds }, status: "ISSUED" },
+            select: { id: true, applicationId: true },
+          });
+          if (issued.length > 0) {
+            await tx.booking.updateMany({
+              where: { id: { in: issued.map((b) => b.id) }, status: "ISSUED" },
+              data: { status: "CANCELLED", cancelledAt: new Date() },
+            });
+          }
+        }
+        return { movedIds: lockedIds, cancelled: issued };
+      },
+      {
+        timeout: BULK_TRANSITION_TIMEOUT_MS,
+        maxWait: BULK_TRANSITION_MAX_WAIT_MS,
+      },
+    );
+    if (movedIds.length === 0) return [];
+    const applications = await this.prisma.application.findMany({
+      where: { id: { in: movedIds } },
+      include: APPLICATION_EMBEDS,
+    });
+    return applications.map((application) => ({
+      application,
+      cancelledBookingIds: cancelled
+        .filter((b) => b.applicationId === application.id)
+        .map((b) => b.id),
+    }));
+  }
+
+  /**
+   * Several applications with the same embeds as `findById` (bulk
+   * ownership check). Missing ids are simply absent from the result.
+   */
+  findManyByIds(ids: readonly string[]): Promise<ApplicationWithEmbeds[]> {
+    if (ids.length === 0) return Promise.resolve([]);
+    return this.prisma.application.findMany({
+      where: { id: { in: [...ids] } },
+      include: {
+        ...APPLICATION_EMBEDS,
+        bookings: {
+          where: { status: { not: "DECLINED" } },
+          orderBy: { issuedAt: "desc" },
+          take: 1,
+        },
+      },
     });
   }
 

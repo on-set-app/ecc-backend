@@ -252,6 +252,74 @@ describe("integration — QA talent API pieces", () => {
   });
 
   // ===========================================================================
+  // 1b. N-07 Blocked accounts list + P-10 owner visibility
+  // ===========================================================================
+
+  it("lists the talent's own blocks newest first, without contact data", async () => {
+    const talent = await makeTalent();
+    const other = await makeTalent();
+    const first = await makeProducer();
+    const second = await makeProducer();
+    await prisma.producerProfile.update({
+      where: { id: second.producerId },
+      data: { website: "https://second.example" },
+    });
+
+    await as(talent)
+      .post("/v1/talents/me/block", { producerId: first.producerId })
+      .expect(204);
+    await as(talent)
+      .post("/v1/talents/me/block", { producerId: second.producerId })
+      .expect(204);
+
+    const list = await as(talent).get("/v1/talents/me/blocks").expect(200);
+    expect(
+      list.body.items.map((i: { producerId: string }) => i.producerId),
+    ).toEqual([second.producerId, first.producerId]);
+    expect(Object.keys(list.body.items[0]).sort()).toEqual([
+      "companyName",
+      "companyType",
+      "logoUrl",
+      "producerId",
+      "verified",
+    ]);
+
+    // Another talent sees only their own (empty) list.
+    const otherList = await as(other).get("/v1/talents/me/blocks").expect(200);
+    expect(otherList.body.items).toEqual([]);
+
+    // Producers cannot call it.
+    await as(first).get("/v1/talents/me/blocks").expect(403);
+
+    await request(server)
+      .delete(`/v1/talents/me/block/${second.producerId}`)
+      .set("Authorization", `Bearer ${talent.token}`)
+      .expect(204);
+    const after = await as(talent).get("/v1/talents/me/blocks").expect(200);
+    expect(
+      after.body.items.map((i: { producerId: string }) => i.producerId),
+    ).toEqual([first.producerId]);
+  });
+
+  it("gives the owner their visibility, and no one else", async () => {
+    const talent = await makeTalent();
+    const patched = await as(talent)
+      .patch("/v1/talents/me/privacy", { visibility: "APPLICATIONS_ONLY" })
+      .expect(200);
+    expect(patched.body.visibility).toBe("APPLICATIONS_ONLY");
+    const me = await as(talent).get("/v1/talents/me").expect(200);
+    expect(me.body.visibility).toBe("APPLICATIONS_ONLY");
+
+    await as(talent)
+      .patch("/v1/talents/me/privacy", { visibility: "PUBLIC" })
+      .expect(200);
+    const anonymous = await request(server)
+      .get(`/v1/talents/${talent.talentId}`)
+      .expect(200);
+    expect(anonymous.body).not.toHaveProperty("visibility");
+  });
+
+  // ===========================================================================
   // 2. ThreadView counterparty.profileId
   // ===========================================================================
 

@@ -11,6 +11,8 @@ import { BookingStatuses, type BookingStatus } from "@shared";
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
+import type { BlockedProducerRow } from "./talent.mapper";
+
 /** A booking the talent said yes to — the point contact details unlock. */
 const CONTACT_REVEAL_BOOKING_STATUSES: readonly BookingStatus[] = [
   BookingStatuses.ACCEPTED,
@@ -25,6 +27,15 @@ const PROFILE_INCLUDE = {
   mediaAssets: true,
   externalCredits: { orderBy: { createdAt: "desc" } },
 } as const satisfies Prisma.TalentProfileInclude;
+
+// N-07 Blocked accounts: recognisable, never contactable.
+const BLOCKED_PRODUCER_SELECT = {
+  id: true,
+  companyName: true,
+  companyType: true,
+  logoUrl: true,
+  verified: true,
+} as const satisfies Prisma.ProducerProfileSelect;
 
 export interface TalentSearchFilter {
   readonly category?: TalentCategory;
@@ -130,15 +141,46 @@ export class TalentRepository {
    * QA 2026-11-02 (N-5): add a producer to the block list in ONE statement.
    * A read-modify-write `set` lost concurrent blocks; `array_append` under
    * the row's own write lock cannot, and the `NOT ... = ANY` guard keeps the
-   * list free of duplicates. Returns true when the list changed.
+   * list free of duplicates. The `cardinality` guard enforces the cap in the
+   * same statement, so parallel blocks cannot overshoot it. Returns true
+   * when the list changed.
    */
-  async addBlockedProducer(id: string, producerId: string): Promise<boolean> {
+  async addBlockedProducer(
+    id: string,
+    producerId: string,
+    max: number,
+  ): Promise<boolean> {
     const changed = await this.prisma.$executeRaw`
       UPDATE "TalentProfile"
       SET "blockedProducers" = array_append("blockedProducers", ${producerId}),
           "updatedAt" = NOW()
-      WHERE "id" = ${id} AND NOT (${producerId} = ANY("blockedProducers"))`;
+      WHERE "id" = ${id} AND NOT (${producerId} = ANY("blockedProducers"))
+        AND cardinality("blockedProducers") < ${max}`;
     return changed > 0;
+  }
+
+  /**
+   * N-07: the talent's block list in stored order (array_append, so the
+   * newest block is last). Null when the user has no talent profile.
+   */
+  async findBlockedProducerIds(userId: string): Promise<string[] | null> {
+    const row = await this.prisma.talentProfile.findUnique({
+      where: { userId },
+      select: { blockedProducers: true },
+    });
+    return row ? row.blockedProducers : null;
+  }
+
+  /**
+   * N-07: the rows a Blocked accounts list shows. An explicit select keeps
+   * contact data (website, city, the producer's user) out by construction;
+   * deleted accounts are skipped.
+   */
+  findBlockedProducers(ids: readonly string[]): Promise<BlockedProducerRow[]> {
+    return this.prisma.producerProfile.findMany({
+      where: { id: { in: [...ids] }, deletedAt: null },
+      select: BLOCKED_PRODUCER_SELECT,
+    });
   }
 
   /** The unblock half of addBlockedProducer: one atomic `array_remove`. */

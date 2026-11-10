@@ -194,6 +194,13 @@ export class TalentExternalCreditLimitError extends AppError {
   readonly status = 409;
 }
 
+// Block list full (BLOCKED_PRODUCERS_MAX). Every block stays visible and
+// undoable in the Blocked accounts list; unblocking one frees a slot.
+export class TalentBlockLimitError extends AppError {
+  readonly code = ErrorCodes.TALENT_BLOCK_LIMIT;
+  readonly status = 409;
+}
+
 // Consent write referenced a legal-document version outside the
 // KNOWN_LEGAL_VERSIONS whitelist (stale or tampered client). Thrown before
 // any write — and before the OTP is consumed on the signup path.

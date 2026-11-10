@@ -91,6 +91,8 @@ export const ErrorCodes = {
 
   // Talent comp-card (ON-SET Phase 4)
   TALENT_EXTERNAL_CREDIT_LIMIT: "TALENT_EXTERNAL_CREDIT_LIMIT",
+  // Block list full (BLOCKED_PRODUCERS_MAX): unblock someone to block more.
+  TALENT_BLOCK_LIMIT: "TALENT_BLOCK_LIMIT",
 
   // Consent / legal (ON-SET Phase 3)
   CONSENT_VERSION_UNKNOWN: "CONSENT_VERSION_UNKNOWN",
