@@ -50,3 +50,25 @@ Older mobile versions can continue using `url`. Approval remains driven by
 signed webhooks and server-to-server decision reconciliation; a mobile SDK
 completion callback is not proof of approval. The development configuration
 remains sandbox and cannot grant a real verified badge.
+
+### API request limits
+
+The general API limit is per route and verified user: 120 reads or 60 writes
+per minute. Anonymous requests use the trusted client IP. Public mutations
+(including OTP and admin login) stay IP-scoped even when a bearer is supplied;
+existing route-specific limits still override the general policy. Public
+client-link trackers and their database submission limits are preserved.
+
+A separate 300-request/10-second IP burst guard runs before JWT verification
+across routes, so invalid tokens cannot bypass all abuse protection. The
+account-aware guard runs after JWT verification and never derives identity
+from an unverified token or a client-supplied user-ID header. The authenticated
+Cloudflare proxy headers remain the source of the client IP.
+
+These general counters are per Cloud Run instance, intended for coarse abuse
+control, not a distributed quota. OTP email/IP counters and client-link
+submission limits remain in Postgres. Do not disable protection by changing
+NODE_ENV: the hosted development API intentionally uses production runtime
+settings. A 429 returns `RATE_LIMITED`, `Retry-After`, and
+`params.retryAfterSeconds`; it must not be cached. Clients should respect that
+wait and must not automatically retry writes.

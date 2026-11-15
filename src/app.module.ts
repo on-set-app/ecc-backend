@@ -7,11 +7,16 @@ import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR } from "@nestjs/core";
 import { EventEmitterModule } from "@nestjs/event-emitter";
 import { JwtModule } from "@nestjs/jwt";
 import { ScheduleModule } from "@nestjs/schedule";
-import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
+import { ThrottlerModule } from "@nestjs/throttler";
 
 import { GlobalExceptionFilter } from "./common/filters/global-exception.filter";
 import { ClientIpMiddleware } from "./common/middleware/client-ip.middleware";
 import { InvalidInputMiddleware } from "./common/middleware/invalid-input.middleware";
+import {
+  ApiThrottlerGuard,
+  IpBurstThrottlerGuard,
+  apiThrottlerOptions,
+} from "./common/guards/api-throttler.guard";
 import { JwtAuthGuard } from "./common/guards/jwt-auth.guard";
 import { RoleScopeGuard } from "./common/guards/role-scope.guard";
 import { SuspensionGuard } from "./common/guards/suspension.guard";
@@ -76,21 +81,9 @@ import { VerificationModule } from "./modules/verification/verification.module";
       ? [ScheduleModule.forRoot()]
       : []),
     JwtModule.register({}),
-    // In-memory storage (no Redis): limits are per instance, so the real
-    // ceiling is the limit × instance count (max 3). Fine for abuse control.
-    ThrottlerModule.forRootAsync({
-      useFactory: () => ({
-        throttlers: [{ name: "default", ttl: 3600_000, limit: 60 }],
-        // Local-dev escape hatch: rate limiting only matters in production.
-        // Hammering OTP/applications endpoints during manual QA was pegging
-        // every talent into 429s and surfacing the generic "Something went
-        // wrong" toast. We still want production-side throttling intact, so
-        // gate purely on NODE_ENV — `production` keeps limits, anything else
-        // (development / test) skips the guard entirely. This honours both
-        // the global ThrottlerGuard and per-route @Throttle() decorators.
-        skipIf: () => process.env.NODE_ENV !== "production",
-      }),
-    }),
+    // Coarse per-instance abuse control. Credential/OTP limits also have
+    // durable Postgres counters; this is not a distributed quota/billing meter.
+    ThrottlerModule.forRootAsync({ useFactory: apiThrottlerOptions }),
     R2Module,
     AuthModule,
     AdminModule,
@@ -125,8 +118,9 @@ import { VerificationModule } from "./modules/verification/verification.module";
     { provide: APP_INTERCEPTOR, useClass: RequestIdInterceptor },
     SentryShutdownHook,
     { provide: APP_FILTER, useClass: GlobalExceptionFilter },
-    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_GUARD, useClass: IpBurstThrottlerGuard },
     { provide: APP_GUARD, useClass: JwtAuthGuard },
+    { provide: APP_GUARD, useClass: ApiThrottlerGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
     { provide: APP_GUARD, useClass: RoleScopeGuard },
     // Admin suspension: refuses writes from suspended non-admin accounts.
