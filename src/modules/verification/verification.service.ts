@@ -1,4 +1,9 @@
-import { Injectable, Logger } from "@nestjs/common";
+import {
+  Injectable,
+  Logger,
+  Optional,
+  ConflictException,
+} from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import {
   type Verification,
@@ -23,6 +28,7 @@ import {
   type VerificationView,
 } from "@shared";
 
+import { AppConfigService } from "../../config/config.service";
 import { NotFoundError } from "../../common/errors/app-error";
 import {
   VerificationDocumentGoneError,
@@ -84,6 +90,7 @@ export class VerificationService {
     private readonly prisma: PrismaService,
     private readonly r2: R2Service,
     private readonly events: EventEmitter2,
+    @Optional() private readonly config?: AppConfigService,
   ) {}
 
   /**
@@ -97,6 +104,18 @@ export class VerificationService {
     userId: string,
     input: CreateVerificationDocUrlInput,
   ): Promise<VerificationDocUrlView> {
+    if (
+      this.config?.didit.environment &&
+      this.config.didit.environment !== "disabled"
+    ) {
+      const talent = await this.prisma.talentProfile.findUnique({
+        where: { userId },
+      });
+      if (talent)
+        throw new ConflictException(
+          "Use camera identity verification instead of uploading ID photos.",
+        );
+    }
     const ext = EXTENSIONS[input.contentType] ?? "bin";
     const key = `${VERIFICATION_DOC_KEY_PREFIX}/${userId}/${ulid()}.${ext}`;
 
@@ -130,6 +149,15 @@ export class VerificationService {
     input: CreateVerificationInput,
   ): Promise<VerificationView> {
     await this.assertKindAllowed(userId, input.kind);
+    if (
+      isVerificationTalentKind(input.kind) &&
+      this.config?.didit.environment &&
+      this.config.didit.environment !== "disabled"
+    ) {
+      throw new ConflictException(
+        "Use camera identity verification instead of uploading ID photos.",
+      );
+    }
 
     const existing = await this.repo.findPendingForUser(userId);
     if (existing) {
@@ -241,6 +269,7 @@ export class VerificationService {
     adminUserId: string,
     input: ApproveVerificationInput = {},
   ): Promise<VerificationView> {
+    await this.assertManualDecision(verificationId);
     const v = await this.expectPending(verificationId);
     const now = new Date();
 
@@ -303,6 +332,7 @@ export class VerificationService {
     adminUserId: string,
     input: RejectVerificationInput,
   ): Promise<VerificationView> {
+    await this.assertManualDecision(verificationId);
     const v = await this.expectPending(verificationId);
     const won = await this.repo.decide(verificationId, {
       status: "REJECTED",
@@ -323,6 +353,18 @@ export class VerificationService {
     });
 
     return toVerificationView(updated);
+  }
+
+  private async assertManualDecision(verificationId: string): Promise<void> {
+    if (
+      await this.prisma.diditVerification.findUnique({
+        where: { verificationId },
+      })
+    ) {
+      throw new ConflictException(
+        "Review this verification in Didit. Its signed result updates ON-SET automatically.",
+      );
+    }
   }
 
   /**

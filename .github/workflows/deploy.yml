@@ -121,6 +121,9 @@ jobs:
           SECRETS+=",R2_ACCESS_KEY_ID=r2-access-key-id:latest,R2_SECRET_ACCESS_KEY=r2-secret-access-key:latest"
           SECRETS+=",SENTRY_DSN=sentry-dsn-api:latest,RESEND_API_KEY=resend-api-key:latest"
           SECRETS+=",PROXY_SHARED_SECRET=proxy-shared-secret:latest"
+          SECRETS+=",DIDIT_API_KEY=didit-api-key:latest,DIDIT_WEBHOOK_SECRET=didit-webhook-secret:latest"
+          # This existing deployment is the development environment; keep runtime NODE_ENV=production.
+          ENV_VARS+="|DIDIT_ENVIRONMENT=sandbox|DIDIT_WORKFLOW_ID=e0dc75e6-db92-4fd6-98dd-345c6ff359f1|DIDIT_APPLICATION_ID=22857cc4-d780-4766-8a2a-0dbaad6f43a9"
 
           # `node dist/main.js` replaces the image CMD (no migrate at boot; see the step above).
           gcloud run deploy api --region "$GCP_REGION" --image "$IMAGE:$GITHUB_SHA" \

@@ -133,7 +133,24 @@ export const CreateVerificationInput = z
   });
 export type CreateVerificationInput = z.infer<typeof CreateVerificationInput>;
 
+export const StartIdentityVerificationInput = z.object({
+  language: z.enum(["en", "ar"]).default("en"),
+});
+export type StartIdentityVerificationInput = z.infer<
+  typeof StartIdentityVerificationInput
+>;
+export const IdentitySessionView = z.object({
+  verificationId: z.string(),
+  url: z.string().url().nullable(),
+  environment: z.enum(["sandbox", "live"]),
+  providerStatus: z.string(),
+});
+export type IdentitySessionView = z.infer<typeof IdentitySessionView>;
+
 export const VerificationView = z.object({
+  provider: z.enum(["MANUAL", "DIDIT"]).optional(),
+  providerEnvironment: z.enum(["sandbox", "live"]).nullable().optional(),
+  providerStatus: z.string().nullable().optional(),
   id: z.string(),
   kind: z.enum(VerificationKindValues),
   // Null for document kinds. Legacy producer rows filed before Phase 6 are

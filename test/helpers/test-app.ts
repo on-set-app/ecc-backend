@@ -74,7 +74,7 @@ export async function createTestApp(
       .useValue(email),
   ).compile();
 
-  const app = moduleRef.createNestApplication({ logger: false });
+  const app = moduleRef.createNestApplication({ logger: false, rawBody: true });
   // As main.ts: the /p body cap runs before the body parsers (added at init).
   registerClientLinkRequestLimits(app);
   app.enableVersioning({ type: VersioningType.URI, defaultVersion: "1" });

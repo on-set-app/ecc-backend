@@ -18,6 +18,7 @@ describe("integration — admin metrics query budget", () => {
   let ctx: TestApp;
   let client: PrismaClient<{ log: [{ emit: "event"; level: "query" }] }>;
   let statements = 0;
+  let releaseBarrier: (() => void) | undefined;
   const ago = (hours: number) => new Date(Date.now() - hours * HOUR);
 
   async function clean(): Promise<void> {
@@ -157,9 +158,22 @@ describe("integration — admin metrics query budget", () => {
     });
   }
 
+  async function flushQueryEvents(): Promise<void> {
+    const delivered = new Promise<void>((resolve) => {
+      releaseBarrier = resolve;
+    });
+    // The query engine's log stream is ordered; wait for this marker's event,
+    // not just its result promise, before reading/resetting the counter.
+    await client.$queryRaw`SELECT 1 /* metrics-query-barrier */`;
+    await delivered;
+    releaseBarrier = undefined;
+  }
+
   async function countStatements(fn: () => Promise<unknown>): Promise<number> {
+    await flushQueryEvents();
     statements = 0;
     await fn();
+    await flushQueryEvents();
     return statements;
   }
 
@@ -168,8 +182,9 @@ describe("integration — admin metrics query budget", () => {
       datasources: { db: { url: process.env.DATABASE_URL! } },
       log: [{ emit: "event", level: "query" }],
     });
-    client.$on("query", () => {
-      statements += 1;
+    client.$on("query", (event) => {
+      if (event.query.includes("metrics-query-barrier")) releaseBarrier?.();
+      else statements += 1;
     });
     ctx = await createTestApp((b) =>
       b.overrideProvider(PrismaService).useValue(client),

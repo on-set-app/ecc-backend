@@ -29,6 +29,14 @@ const EnvObject = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
 
   DATABASE_URL: z.string().url(),
+  // Deployment lifecycle is independent of NODE_ENV (Cloud Run still uses production runtime settings).
+  DIDIT_ENVIRONMENT: z
+    .enum(["disabled", "sandbox", "live"])
+    .default("disabled"),
+  DIDIT_API_KEY: optionalString,
+  DIDIT_WEBHOOK_SECRET: optionalString,
+  DIDIT_WORKFLOW_ID: optionalString,
+  DIDIT_APPLICATION_ID: optionalString,
 
   // Optional since the Cloud Run move: nothing outside auth uses Redis, and
   // auth connects lazily, only when it is set.
@@ -151,6 +159,21 @@ const EnvObject = z.object({
 });
 
 export const EnvSchema = EnvObject.superRefine((env, ctx) => {
+  if (env.DIDIT_ENVIRONMENT !== "disabled") {
+    for (const key of [
+      "DIDIT_API_KEY",
+      "DIDIT_WEBHOOK_SECRET",
+      "DIDIT_WORKFLOW_ID",
+      "DIDIT_APPLICATION_ID",
+    ] as const) {
+      if (!env[key])
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [key],
+          message: "required when Didit is enabled",
+        });
+    }
+  }
   if (env.NODE_ENV === "production" && !env.RESEND_API_KEY) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
@@ -238,7 +261,16 @@ export function r2EndpointFor(accountId: string): string {
   return `https://${accountId}.r2.cloudflarestorage.com`;
 }
 
+export interface DiditConfig {
+  readonly environment: "disabled" | "sandbox" | "live";
+  readonly apiKey?: string;
+  readonly webhookSecret?: string;
+  readonly workflowId?: string;
+  readonly applicationId?: string;
+}
+
 export interface AppConfig {
+  readonly didit?: DiditConfig;
   readonly env: Env["NODE_ENV"];
   readonly port: number;
   readonly logLevel: Env["LOG_LEVEL"];
@@ -315,6 +347,13 @@ export function buildAppConfig(env: Env): AppConfig {
       mode: cronModeOf(env),
       oidcAudience: env.CRON_OIDC_AUDIENCE,
       invokerEmail: env.CRON_INVOKER_EMAIL,
+    },
+    didit: {
+      environment: env.DIDIT_ENVIRONMENT,
+      apiKey: env.DIDIT_API_KEY,
+      webhookSecret: env.DIDIT_WEBHOOK_SECRET,
+      workflowId: env.DIDIT_WORKFLOW_ID,
+      applicationId: env.DIDIT_APPLICATION_ID,
     },
     proxy: { sharedSecret: env.PROXY_SHARED_SECRET },
     build: { gitSha: env.GIT_SHA },

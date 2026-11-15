@@ -21,6 +21,8 @@ locals {
   # Values are set outside OpenTofu (scripts in docs/infra.md); only the names live in code,
   # so no secret value ever reaches the state file.
   secret_names = [
+    "didit-api-key",
+    "didit-webhook-secret",
     "database-url",        # Supabase transaction pooler (:6543, ?pgbouncer=true), runtime
     "database-url-direct", # Supabase session pooler (:5432), prisma migrate only
     "jwt-access-secret",

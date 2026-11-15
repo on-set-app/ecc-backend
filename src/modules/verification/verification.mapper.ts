@@ -1,4 +1,4 @@
-import type { Prisma, Verification } from "@prisma/client";
+import type { Prisma, Verification, DiditVerification } from "@prisma/client";
 import type {
   AdminVerificationProfile,
   AdminVerificationReviewer,
@@ -10,6 +10,7 @@ import type {
 } from "@shared";
 
 export const VERIFICATION_APPLICANT_INCLUDE = {
+  diditSession: true,
   user: {
     select: {
       id: true,
@@ -103,9 +104,15 @@ function profileOf(
  * document. Reviewers read the document through the dedicated admin endpoint,
  * which mints a signed URL that expires.
  */
-export function toVerificationView(v: Verification): VerificationView {
+export function toVerificationView(
+  v: Verification & { diditSession?: DiditVerification | null },
+): VerificationView {
   return {
     id: v.id,
+    provider: v.diditSession ? "DIDIT" : "MANUAL",
+    providerEnvironment:
+      (v.diditSession?.environment as "sandbox" | "live" | undefined) ?? null,
+    providerStatus: v.diditSession?.providerStatus ?? null,
     kind: v.kind as VerificationKind,
     // Null for every row written through the Phase 6 document path. Rows
     // predating it keep their pasted URL — see the schema comment.

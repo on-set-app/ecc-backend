@@ -29,6 +29,10 @@ export class AppConfigService {
     return new AppConfigService(config);
   }
 
+  get didit(): NonNullable<AppConfig["didit"]> {
+    return this.config.didit ?? { environment: "disabled" };
+  }
+
   get env(): AppConfig["env"] {
     return this.config.env;
   }

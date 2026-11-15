@@ -24,6 +24,7 @@ export class VerificationRepository {
   listForUser(userId: string): Promise<Verification[]> {
     return this.prisma.verification.findMany({
       where: { userId },
+      include: { diditSession: true },
       orderBy: { createdAt: "desc" },
     });
   }

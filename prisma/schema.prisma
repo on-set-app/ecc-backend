@@ -1079,7 +1079,23 @@ model Message {
 
 // --- Verification --------------------------------------------------------
 
+model DiditVerification {
+  id             String   @id @default(cuid())
+  verificationId String   @unique
+  verification   Verification @relation(fields: [verificationId], references: [id], onDelete: Cascade)
+  sessionId      String?  @unique
+  environment    String
+  workflowId     String
+  language       String
+  sessionUrl     String?
+  linkExpiresAt  DateTime?
+  providerStatus String   @default("Not Started")
+  syncedAt       DateTime?
+  createdAt      DateTime @default(now())
+}
+
 model Verification {
+  diditSession DiditVerification?
   id              String             @id @default(cuid())
   userId          String
   user            User               @relation(fields: [userId], references: [id], onDelete: Cascade)
