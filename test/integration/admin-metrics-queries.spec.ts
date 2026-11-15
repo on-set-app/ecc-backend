@@ -158,8 +158,13 @@ describe("integration — admin metrics query budget", () => {
   }
 
   async function countStatements(fn: () => Promise<unknown>): Promise<number> {
+    // Prisma query events arrive on the event loop separately from the query's
+    // promise. Drain both sides of the measurement so the final event is not
+    // counted by the following poll (observed as 7 instead of 8 in CI).
+    await new Promise<void>((resolve) => setImmediate(resolve));
     statements = 0;
     await fn();
+    await new Promise<void>((resolve) => setImmediate(resolve));
     return statements;
   }
 

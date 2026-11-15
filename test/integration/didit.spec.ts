@@ -238,6 +238,14 @@ describe("Didit identity integration", () => {
       (await prisma.talentProfile.findUniqueOrThrow({ where: { userId } }))
         .idVerifiedAt,
     ).not.toBeNull();
+    const approvedAt = (
+      await prisma.talentProfile.findUniqueOrThrow({ where: { userId } })
+    ).idVerifiedAt;
+    await webhook({ environment: "live" }).expect(200);
+    expect(
+      (await prisma.talentProfile.findUniqueOrThrow({ where: { userId } }))
+        .idVerifiedAt,
+    ).toEqual(approvedAt);
     decisions.get(sessionId)!.status = "Kyc Expired";
     await webhook({ environment: "live" }).expect(200);
     expect(

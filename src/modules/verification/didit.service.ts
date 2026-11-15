@@ -288,17 +288,18 @@ export class DiditService {
               : {}),
           },
         });
+        const reviewedAt =
+          effectiveStatus === "PENDING"
+            ? null
+            : session.verification.status === effectiveStatus
+              ? (session.verification.reviewedAt ?? new Date())
+              : new Date();
         await tx.verification.update({
           where: { id: session.verificationId },
           data: {
             status: effectiveStatus,
             reviewedBy: null,
-            reviewedAt:
-              effectiveStatus === "PENDING"
-                ? null
-                : session.verification.status === effectiveStatus
-                  ? session.verification.reviewedAt
-                  : new Date(),
+            reviewedAt,
             rejectionReason:
               status === "REJECTED"
                 ? "The identity check could not be approved. Please try again with a valid document and a clear selfie."
@@ -309,7 +310,9 @@ export class DiditService {
         if (config.environment === "live" && !newer) {
           await tx.talentProfile.updateMany({
             where: { userId, deletedAt: null },
-            data: { idVerifiedAt: status === "APPROVED" ? new Date() : null },
+            data: {
+              idVerifiedAt: status === "APPROVED" ? reviewedAt : null,
+            },
           });
         }
       },
