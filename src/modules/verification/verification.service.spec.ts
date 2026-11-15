@@ -53,7 +53,13 @@ function makePrisma() {
       return fn({ verification, producerProfile, talentProfile });
     },
   );
-  return { verification, producerProfile, talentProfile, $transaction };
+  return {
+    verification,
+    producerProfile,
+    talentProfile,
+    $transaction,
+    diditVerification: { findUnique: jest.fn().mockResolvedValue(null) },
+  };
 }
 
 function makeR2() {

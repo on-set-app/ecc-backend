@@ -1,0 +1,65 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Headers,
+  HttpCode,
+  Param,
+  Post,
+  Req,
+  type RawBodyRequest,
+} from "@nestjs/common";
+import { SkipThrottle, Throttle } from "@nestjs/throttler";
+import type { Request } from "express";
+import { StartIdentityVerificationInput } from "@shared";
+import {
+  CurrentUser,
+  type AuthUser,
+} from "../../common/decorators/current-user.decorator";
+import { Public } from "../../common/decorators/public.decorator";
+import { RoleScope } from "../../common/decorators/role-scope.decorator";
+import { ZodValidationPipe } from "../../common/pipes/zod-validation.pipe";
+import { DiditService } from "./didit.service";
+
+@RoleScope("AUTH")
+@Controller({ path: "verifications/identity", version: "1" })
+export class DiditController {
+  constructor(private readonly didit: DiditService) {}
+  @Get("config")
+  config() {
+    return this.didit.settings();
+  }
+  @Post("session")
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  start(
+    @CurrentUser() user: AuthUser,
+    @Body(new ZodValidationPipe(StartIdentityVerificationInput))
+    body: StartIdentityVerificationInput,
+  ) {
+    return this.didit.start(user.userId, body.language);
+  }
+  @Post(":id/refresh")
+  @HttpCode(200)
+  @Throttle({ default: { limit: 15, ttl: 60_000 } })
+  refresh(@CurrentUser() user: AuthUser, @Param("id") id: string) {
+    return this.didit.refresh(user.userId, id);
+  }
+}
+
+@Public()
+@RoleScope("PUBLIC")
+@SkipThrottle()
+@Controller({ path: "verifications/didit", version: "1" })
+export class DiditWebhookController {
+  constructor(private readonly didit: DiditService) {}
+  @Post("webhook")
+  @HttpCode(200)
+  async webhook(
+    @Req() req: RawBodyRequest<Request>,
+    @Headers("x-signature") signature?: string,
+    @Headers("x-timestamp") timestamp?: string,
+  ) {
+    await this.didit.webhook(req.rawBody, signature, timestamp);
+    return { received: true };
+  }
+}

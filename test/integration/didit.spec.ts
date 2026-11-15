@@ -1,0 +1,252 @@
+import { createHmac, randomUUID } from "node:crypto";
+import request from "supertest";
+import { PrismaService } from "../../src/infra/prisma/prisma.service";
+import { AppConfigService } from "../../src/config/config.service";
+import { DiditClient } from "../../src/modules/verification/didit.client";
+import { DiditService } from "../../src/modules/verification/didit.service";
+import { VerificationService } from "../../src/modules/verification/verification.service";
+import { TokenService } from "../../src/modules/auth/tokens/token.service";
+import { createTestApp, type TestApp } from "../helpers/test-app";
+
+const workflowId = randomUUID();
+const applicationId = randomUUID();
+const webhookSecret = "didit-test-webhook-secret";
+const decisions = new Map<
+  string,
+  {
+    session_id: string;
+    vendor_data: string;
+    workflow_id: string;
+    status: string;
+  }
+>();
+const client = {
+  create: jest.fn(async (userId: string) => {
+    const session = {
+      session_id: randomUUID(),
+      vendor_data: userId,
+      workflow_id: workflowId,
+      status: "Not Started",
+    };
+    decisions.set(session.session_id, session);
+    return {
+      ...session,
+      url: "https://verify.didit.me/session/test",
+      expires_at: new Date(Date.now() + 86400000).toISOString(),
+    };
+  }),
+  decision: jest.fn(async (id: string) => ({ ...decisions.get(id)! })),
+};
+
+describe("Didit identity integration", () => {
+  let ctx: TestApp;
+  let prisma: PrismaService;
+  let userId: string;
+  let bearer: string;
+  let id: string;
+  let sessionId: string;
+  const users: string[] = [];
+  let environment = "sandbox";
+  beforeAll(async () => {
+    const config = AppConfigService.fromProcessEnv();
+    Object.defineProperty(config, "didit", {
+      get: () => ({
+        environment,
+        apiKey: "test-key",
+        webhookSecret,
+        workflowId,
+        applicationId,
+      }),
+    });
+    ctx = await createTestApp((b) =>
+      b
+        .overrideProvider(AppConfigService)
+        .useValue(config)
+        .overrideProvider(DiditClient)
+        .useValue(client),
+    );
+    prisma = ctx.app.get(PrismaService);
+  });
+  beforeEach(async () => {
+    environment = "sandbox";
+    const user = await prisma.user.create({
+      data: {
+        role: "TALENT",
+        roleConfirmedAt: new Date(),
+        talentProfile: {
+          create: {
+            displayName: "Didit test",
+            gender: "MALE",
+            dob: new Date("1990-01-01"),
+            city: "Cairo",
+            governorate: "Cairo",
+            categories: [],
+            languages: [],
+            dialects: [],
+            skills: [],
+          },
+        },
+      },
+    });
+    userId = user.id;
+    users.push(userId);
+    bearer = `Bearer ${(await ctx.app.get(TokenService).issuePair({ userId, role: "TALENT" })).accessToken}`;
+    const result = await ctx.app.get(DiditService).start(userId, "ar");
+    id = result.verificationId;
+    sessionId = (
+      await prisma.diditVerification.findUniqueOrThrow({
+        where: { verificationId: id },
+      })
+    ).sessionId!;
+  });
+  afterAll(async () => {
+    await prisma.refreshToken.deleteMany({ where: { userId: { in: users } } });
+    await prisma.user.deleteMany({ where: { id: { in: users } } });
+    await ctx.close();
+  });
+  const webhook = (overrides = {}, signed = true) => {
+    const timestamp = Math.floor(Date.now() / 1000);
+    const raw = JSON.stringify({
+      event_id: randomUUID(),
+      webhook_type: "status.updated",
+      session_id: sessionId,
+      application_id: applicationId,
+      environment: "sandbox",
+      vendor_data: userId,
+      timestamp,
+      status: "In Progress",
+      ...overrides,
+    });
+    return request(ctx.app.getHttpServer())
+      .post("/v1/verifications/didit/webhook")
+      .set("Content-Type", "application/json")
+      .set("x-timestamp", String(timestamp))
+      .set(
+        "x-signature",
+        signed
+          ? createHmac("sha256", webhookSecret).update(raw).digest("hex")
+          : "0".repeat(64),
+      )
+      .send(raw);
+  };
+  it("resumes one session under concurrent start calls", async () => {
+    const service = ctx.app.get(DiditService);
+    const results = await Promise.all([
+      service.start(userId, "en"),
+      service.start(userId, "ar"),
+    ]);
+    expect(results.map((r) => r.verificationId)).toEqual([id, id]);
+    expect(
+      await prisma.verification.count({ where: { userId, status: "PENDING" } }),
+    ).toBe(1);
+  });
+  it("authenticates the webhook without app JWT and keeps sandbox approval out of trust badges", async () => {
+    decisions.get(sessionId)!.status = "Approved";
+    await webhook().expect(200);
+    const first = await prisma.verification.findUniqueOrThrow({
+      where: { id },
+    });
+    expect(first.status).toBe("APPROVED");
+    expect(first.reviewedBy).toBeNull();
+    expect(
+      (await prisma.talentProfile.findUniqueOrThrow({ where: { userId } }))
+        .idVerifiedAt,
+    ).toBeNull();
+    await webhook().expect(200);
+    expect(
+      (await prisma.verification.findUniqueOrThrow({ where: { id } }))
+        .reviewedAt,
+    ).toEqual(first.reviewedAt);
+    const response = await request(ctx.app.getHttpServer())
+      .get("/v1/verifications/me")
+      .set("Authorization", bearer)
+      .expect(200);
+    expect(response.body[0]).toMatchObject({
+      provider: "DIDIT",
+      providerEnvironment: "sandbox",
+      providerStatus: "Approved",
+    });
+    expect(response.body[0]).not.toHaveProperty("sessionUrl");
+  });
+  it("rejects forged, wrong-environment, wrong-application and wrong-user callbacks", async () => {
+    await webhook({}, false).expect(401);
+    await webhook({ environment: "live" }).expect(401);
+    await webhook({ application_id: randomUUID() }).expect(401);
+    await webhook({ vendor_data: "other-user" }).expect(401);
+    expect(
+      (await prisma.verification.findUniqueOrThrow({ where: { id } })).status,
+    ).toBe("PENDING");
+  });
+  it("refreshes authoritative state instead of trusting a delayed callback status", async () => {
+    decisions.get(sessionId)!.status = "Declined";
+    await webhook({ status: "Approved" }).expect(200);
+    expect(
+      (await prisma.verification.findUniqueOrThrow({ where: { id } })).status,
+    ).toBe("REJECTED");
+    await request(ctx.app.getHttpServer())
+      .post(`/v1/verifications/identity/${id}/refresh`)
+      .expect(401);
+    await request(ctx.app.getHttpServer())
+      .post(`/v1/verifications/identity/${id}/refresh`)
+      .set("Authorization", bearer)
+      .expect(200);
+  });
+  it("prevents provider records from being manually approved or rejected", async () => {
+    const service = ctx.app.get(VerificationService);
+    await expect(service.approve(id, "admin")).rejects.toThrow(
+      "Review this verification in Didit",
+    );
+    await expect(
+      service.reject(id, "admin", { reason: "test" }),
+    ).rejects.toThrow("Review this verification in Didit");
+  });
+  it("blocks legacy talent uploads and rejects producers at the camera endpoint", async () => {
+    await request(ctx.app.getHttpServer())
+      .post("/v1/verifications/upload-url")
+      .set("Authorization", bearer)
+      .send({ contentType: "image/jpeg", sizeBytes: 50 })
+      .expect(409);
+    const producer = await prisma.user.create({ data: { role: "PRODUCER" } });
+    users.push(producer.id);
+    await expect(
+      ctx.app.get(DiditService).start(producer.id, "en"),
+    ).rejects.toThrow("Only talents");
+  });
+  it("rolls back a failed creation and allows retry", async () => {
+    decisions.get(sessionId)!.status = "Expired";
+    await webhook().expect(200);
+    client.create.mockRejectedValueOnce(new Error("temporary failure"));
+    await expect(
+      ctx.app.get(DiditService).start(userId, "en"),
+    ).rejects.toThrow();
+    expect(
+      await prisma.verification.count({ where: { userId, status: "PENDING" } }),
+    ).toBe(0);
+    await expect(
+      ctx.app.get(DiditService).start(userId, "en"),
+    ).resolves.toHaveProperty("url");
+  });
+  it("applies live approvals and revocations only to their owner", async () => {
+    environment = "live";
+    await prisma.diditVerification.update({
+      where: { verificationId: id },
+      data: { environment: "live" },
+    });
+    decisions.get(sessionId)!.status = "Approved";
+    await webhook({ environment: "live" }).expect(200);
+    expect(
+      (await prisma.talentProfile.findUniqueOrThrow({ where: { userId } }))
+        .idVerifiedAt,
+    ).not.toBeNull();
+    decisions.get(sessionId)!.status = "Kyc Expired";
+    await webhook({ environment: "live" }).expect(200);
+    expect(
+      (await prisma.talentProfile.findUniqueOrThrow({ where: { userId } }))
+        .idVerifiedAt,
+    ).toBeNull();
+    await request(ctx.app.getHttpServer())
+      .post(`/v1/verifications/identity/another-users-verification/refresh`)
+      .set("Authorization", bearer)
+      .expect(404);
+  });
+});
