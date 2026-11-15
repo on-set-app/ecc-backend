@@ -141,6 +141,7 @@ export type StartIdentityVerificationInput = z.infer<
 >;
 export const IdentitySessionView = z.object({
   verificationId: z.string(),
+  sessionToken: z.string().min(1),
   url: z.string().url().nullable(),
   environment: z.enum(["sandbox", "live"]),
   providerStatus: z.string(),

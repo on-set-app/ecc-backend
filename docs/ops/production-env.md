@@ -35,3 +35,18 @@ the blueprint (`render.yaml`).
 4. Point the admin panel (Vercel) at the API and add its origin to `CORS_ALLOWED_ORIGINS`.
 5. Uptime check on `GET /v1/health/ready`.
 6. Set the RevenueCat webhook URL + secret (D3) when that phase lands.
+
+### Didit native mobile sessions
+
+`POST /v1/verifications/identity/session` returns `sessionToken` alongside the
+existing hosted `url`, with `Cache-Control: no-store`. Only the authenticated
+talent's own session is returned. The token is derived from Didit's documented
+hosted URL path (`/[language/]session/{session_token}`), so already pending
+sessions work in the native SDK without a database migration. Treat the token
+and URL as credentials; never log either or add them to verification listings.
+
+Deploy this additive API contract before releasing the native mobile build.
+Older mobile versions can continue using `url`. Approval remains driven by
+signed webhooks and server-to-server decision reconciliation; a mobile SDK
+completion callback is not proof of approval. The development configuration
+remains sandbox and cannot grant a real verified badge.
