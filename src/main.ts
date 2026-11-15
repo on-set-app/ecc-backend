@@ -43,7 +43,13 @@ async function bootstrap(): Promise<void> {
     origin: config.corsOrigins.length ? [...config.corsOrigins] : false,
     credentials: true,
     methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    exposedHeaders: ["x-request-id"],
+    exposedHeaders: [
+      "x-request-id",
+      "Retry-After",
+      "X-RateLimit-Limit",
+      "X-RateLimit-Remaining",
+      "X-RateLimit-Reset",
+    ],
   });
 
   app.setGlobalPrefix("", { exclude: [] });
