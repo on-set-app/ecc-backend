@@ -1,5 +1,9 @@
 import { createHmac } from "node:crypto";
-import { mapDiditStatus, verifyDiditSignature } from "./didit.service";
+import {
+  diditSessionToken,
+  mapDiditStatus,
+  verifyDiditSignature,
+} from "./didit.service";
 
 describe("Didit webhook authentication", () => {
   const secret = "test-webhook-secret";
@@ -58,4 +62,36 @@ describe("Didit webhook authentication", () => {
   ] as const)("maps %s to %s", (input, expected) => {
     expect(mapDiditStatus(input)).toBe(expected);
   });
+});
+
+describe("Didit native session credentials", () => {
+  it.each(["session/Ab_c-123", "ar/session/Ab_c-123", "en/session/Ab_c-123"])(
+    "resumes documented URL format %s",
+    (path) => {
+      expect(diditSessionToken(`https://verify.didit.me/${path}`)).toBe(
+        "Ab_c-123",
+      );
+    },
+  );
+  it.each([
+    null,
+    "invalid",
+    "http://verify.didit.me/session/secret",
+    "https://verify.didit.me.evil.test/session/secret",
+    "https://user:secret@verify.didit.me/session/secret",
+    "https://verify.didit.me:444/session/secret",
+    "https://verify.didit.me/session/",
+    "https://verify.didit.me/secret",
+    "https://verify.didit.me/session/secret/extra",
+    "https://verify.didit.me/session/secret?token=secret",
+    "https://verify.didit.me/session/secret#secret",
+    "https://verify.didit.me/session/%2Fsecret",
+  ])(
+    "rejects malformed or untrusted session URLs without exposing them",
+    (url) => {
+      expect(() => diditSessionToken(url)).toThrow(
+        "Identity session is unavailable.",
+      );
+    },
+  );
 });

@@ -68,6 +68,30 @@ export function mapDiditStatus(
   return "PENDING";
 }
 
+// Didit's documented hosted URL embeds the SDK token. Deriving it also lets
+// existing pending sessions resume natively without storing a second secret.
+export function diditSessionToken(sessionUrl: string | null): string {
+  try {
+    const url = new URL(sessionUrl ?? "");
+    const match =
+      /^\/(?:[a-z]{2}(?:-[A-Za-z]{2})?\/)?session\/([A-Za-z0-9_-]+)\/?$/.exec(
+        url.pathname,
+      );
+    if (
+      url.origin === "https://verify.didit.me" &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash &&
+      match
+    )
+      return match[1];
+  } catch {
+    /* Never expose a session credential in an error. */
+  }
+  throw new ServiceUnavailableException("Identity session is unavailable.");
+}
+
 @Injectable()
 export class DiditService {
   constructor(
@@ -181,6 +205,7 @@ export class DiditService {
         return {
           verificationId: pending.id,
           url: session.sessionUrl,
+          sessionToken: diditSessionToken(session.sessionUrl),
           environment: config.environment,
           providerStatus: session.providerStatus,
         };

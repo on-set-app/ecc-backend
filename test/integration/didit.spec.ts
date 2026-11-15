@@ -31,7 +31,7 @@ const client = {
     decisions.set(session.session_id, session);
     return {
       ...session,
-      url: "https://verify.didit.me/session/test",
+      url: `https://verify.didit.me/ar/session/${session.session_id}`,
       expires_at: new Date(Date.now() + 86400000).toISOString(),
     };
   }),
@@ -129,6 +129,25 @@ describe("Didit identity integration", () => {
       )
       .send(raw);
   };
+  it("only returns the owner's SDK token through an authenticated, non-cacheable start", async () => {
+    await request(ctx.app.getHttpServer())
+      .post("/v1/verifications/identity/session")
+      .send({ language: "ar" })
+      .expect(401);
+    const response = await request(ctx.app.getHttpServer())
+      .post("/v1/verifications/identity/session")
+      .set("Authorization", bearer)
+      .send({ language: "ar", userId: "another-user" })
+      .expect(201);
+    expect(response.headers["cache-control"]).toBe("no-store");
+    expect(response.body).toMatchObject({
+      verificationId: id,
+      sessionToken: sessionId,
+    });
+    expect(response.body.url).toBe(
+      `https://verify.didit.me/ar/session/${sessionId}`,
+    );
+  });
   it("resumes one session under concurrent start calls", async () => {
     const service = ctx.app.get(DiditService);
     const results = await Promise.all([
@@ -167,6 +186,7 @@ describe("Didit identity integration", () => {
       providerStatus: "Approved",
     });
     expect(response.body[0]).not.toHaveProperty("sessionUrl");
+    expect(response.body[0]).not.toHaveProperty("sessionToken");
   });
   it("rejects forged, wrong-environment, wrong-application and wrong-user callbacks", async () => {
     await webhook({}, false).expect(401);

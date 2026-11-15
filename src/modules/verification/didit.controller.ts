@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Header,
   Headers,
   HttpCode,
   Param,
@@ -30,6 +31,7 @@ export class DiditController {
     return this.didit.settings();
   }
   @Post("session")
+  @Header("Cache-Control", "no-store")
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   start(
     @CurrentUser() user: AuthUser,
