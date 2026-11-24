@@ -157,6 +157,9 @@ export const ErrorCodes = {
 
   // Shoot dates (ON-SET Phase 8) — required at submit, not at create.
   PROJECT_SHOOT_DATES_REQUIRED: "PROJECT_SHOOT_DATES_REQUIRED",
+  // Production round 2 (decision 6): city + governorate, same rule — a draft
+  // opens without them, submit refuses a project missing either.
+  PROJECT_LOCATION_REQUIRED: "PROJECT_LOCATION_REQUIRED",
 
   // Project close (ON-SET Phase 9). Close is refused, never destructive:
   // an ISSUED or ACCEPTED booking is work someone is counting on.

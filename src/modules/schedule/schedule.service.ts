@@ -12,6 +12,8 @@ import {
   type ShootEventPayload,
 } from "@shared";
 
+import { publishedCity } from "../project/published-location";
+
 import { ScheduleRepository } from "./schedule.repository";
 import { emitSettled } from "../../common/events/emit-settled";
 
@@ -82,7 +84,7 @@ export class ScheduleService {
         roleTitle: row.role.title,
         projectTitle: row.role.project.title,
         producerCompanyName: row.role.project.producer.companyName,
-        city: row.role.project.city,
+        city: publishedCity(row.role.project.city),
         // Deliberately withheld two days out. The reveal rule is about
         // need, and the need is on the day.
         addressLine: null,
@@ -125,7 +127,7 @@ export class ScheduleService {
         roleTitle: row.role.title,
         projectTitle: row.role.project.title,
         producerCompanyName: row.role.project.producer.companyName,
-        city: row.role.project.city,
+        city: publishedCity(row.role.project.city),
         addressLine: row.role.project.addressLine,
         leadDays: 0,
       };

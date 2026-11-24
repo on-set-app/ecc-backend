@@ -33,14 +33,23 @@ import type { Dialect, Gender, TalentCategory } from "../enums";
  * Weights sum to exactly 1.00. They are the relative importance of each
  * facet *when the role specifies it* — see `scoreRoleForTalent` for why an
  * unspecified facet is dropped rather than scored.
+ *
+ * Production round 2 (decision 14) added height and weight at 0.04 each. The
+ * 0.08 they needed came from the facets with the most headroom — category
+ * 0.30 → 0.28, skills 0.20 → 0.18, location 0.12 → 0.10, dialect 0.08 →
+ * 0.06 — while gender and age stay at 0.15: each alone still outweighs the
+ * two look facets together, so a brief's who-and-how-old keeps deciding the
+ * tier and a few centimetres only fine-tune it.
  */
 export const RoleMatchWeights = {
-  category: 0.3,
-  skills: 0.2,
+  category: 0.28,
+  skills: 0.18,
   gender: 0.15,
   age: 0.15,
-  location: 0.12,
-  dialect: 0.08,
+  location: 0.1,
+  dialect: 0.06,
+  height: 0.04,
+  weight: 0.04,
 } as const;
 
 export type RoleMatchFacet = keyof typeof RoleMatchWeights;
@@ -54,6 +63,11 @@ export interface RoleMatchInput {
   readonly ageMax: number | null;
   readonly dialects: readonly Dialect[];
   readonly governorate: string;
+  // Production round 2 (decision 14): optional look ranges, each side open.
+  readonly heightMinCm: number | null;
+  readonly heightMaxCm: number | null;
+  readonly weightMinKg: number | null;
+  readonly weightMaxKg: number | null;
 }
 
 /** The talent side of the pair. Fixed across one feed request. */
@@ -64,6 +78,9 @@ export interface TalentMatchInput {
   readonly dialects: readonly Dialect[];
   readonly governorate: string;
   readonly age: number | null;
+  /** Null when the talent never gave one — the facet then says nothing. */
+  readonly heightCm: number | null;
+  readonly weightKg: number | null;
 }
 
 /**
@@ -111,6 +128,39 @@ function scoreAge(role: RoleMatchInput, talent: TalentMatchInput): FacetScore {
   return aboveMin && belowMax ? 1 : 0;
 }
 
+/**
+ * Decision 14: one rule for both look facets, the same as age. No range on
+ * the role → not scored. No value on the talent → not scored either: a
+ * blank comp-card field is a gap in our data, not a mismatch, and a talent
+ * must never lose ranking for leaving an optional field empty. Bounds are
+ * inclusive and either side may be open.
+ */
+function scoreRange(
+  min: number | null,
+  max: number | null,
+  value: number | null,
+): FacetScore {
+  if (min === null && max === null) return null;
+  if (value === null) return null;
+  const aboveMin = min === null || value >= min;
+  const belowMax = max === null || value <= max;
+  return aboveMin && belowMax ? 1 : 0;
+}
+
+function scoreHeight(
+  role: RoleMatchInput,
+  talent: TalentMatchInput,
+): FacetScore {
+  return scoreRange(role.heightMinCm, role.heightMaxCm, talent.heightCm);
+}
+
+function scoreWeight(
+  role: RoleMatchInput,
+  talent: TalentMatchInput,
+): FacetScore {
+  return scoreRange(role.weightMinKg, role.weightMaxKg, talent.weightKg);
+}
+
 function scoreLocation(
   role: RoleMatchInput,
   talent: TalentMatchInput,
@@ -137,6 +187,8 @@ const FACET_SCORERS: Record<
   age: scoreAge,
   location: scoreLocation,
   dialect: scoreDialect,
+  height: scoreHeight,
+  weight: scoreWeight,
 };
 
 /**

@@ -23,7 +23,9 @@ export type ShootDueRow = {
     title: string;
     project: {
       title: string;
-      city: string;
+      // Nullable in the schema; every row is an ACCEPTED booking, which only
+      // exists past submit — ScheduleService narrows with publishedCity.
+      city: string | null;
       addressLine: string | null;
       producer: { companyName: string };
     };

@@ -28,6 +28,10 @@ function makeRole(overrides: Partial<RoleMatchInput> = {}): RoleMatchInput {
     ageMax: null,
     dialects: [],
     governorate: "Cairo",
+    heightMinCm: null,
+    heightMaxCm: null,
+    weightMinKg: null,
+    weightMaxKg: null,
     ...overrides,
   };
 }
@@ -42,6 +46,8 @@ function makeTalent(
     dialects: ["EGYPTIAN"],
     governorate: "Cairo",
     age: 30,
+    heightCm: 178,
+    weightKg: 75,
     ...overrides,
   };
 }
@@ -54,6 +60,14 @@ describe("RoleMatchWeights", () => {
     // two roles measured with different rulers.
     const total = Object.values(RoleMatchWeights).reduce((a, b) => a + b, 0);
     expect(total).toBeCloseTo(1, 10);
+  });
+
+  it("keeps gender and age dominant over the look facets (decision 14)", () => {
+    // Height and weight are a brief's finer grain. Either one of gender or
+    // age must still outweigh both of them together.
+    const look = RoleMatchWeights.height + RoleMatchWeights.weight;
+    expect(RoleMatchWeights.gender).toBeGreaterThan(look);
+    expect(RoleMatchWeights.age).toBeGreaterThan(look);
   });
 });
 
@@ -94,13 +108,13 @@ describe("scoreRoleForTalent — specified-facets-only denominator", () => {
 
   it("penalises only the facets the role actually specified", () => {
     // Role specifies gender (0.15) and gets it wrong; everything else is
-    // open. Denominator = category 0.30 + gender 0.15 + location 0.12 = 0.57
-    // Numerator   = category 0.30 + location 0.12 = 0.42  →  74%
+    // open. Denominator = category 0.28 + gender 0.15 + location 0.10 = 0.53
+    // Numerator   = category 0.28 + location 0.10 = 0.38  →  72%
     const score = scoreRoleForTalent(
       makeRole({ gender: "FEMALE" }),
       makeTalent({ gender: "MALE" }),
     );
-    expect(score).toBe(74);
+    expect(score).toBe(72);
   });
 
   it("drops the age facet entirely when the talent has no usable date of birth", () => {
@@ -148,8 +162,8 @@ describe("scoreRoleForTalent — facets", () => {
       makeRole({ governorate: "Aswan" }),
       makeTalent({ governorate: "Cairo" }),
     );
-    // Denominator = category 0.30 + location 0.12 = 0.42, numerator 0.30 → 71%
-    expect(away).toBe(71);
+    // Denominator = category 0.28 + location 0.10 = 0.38, numerator 0.28 → 74%
+    expect(away).toBe(74);
   });
 
   it("scores a category miss well below a category hit", () => {
@@ -157,8 +171,8 @@ describe("scoreRoleForTalent — facets", () => {
       makeRole({ categories: ["MODEL"] }),
       makeTalent({ categories: ["ACTOR"] }),
     );
-    // Only location survives: 0.12 / 0.42 → 29%
-    expect(miss).toBe(29);
+    // Only location survives: 0.10 / 0.38 → 26%
+    expect(miss).toBe(26);
   });
 
   it("matches on ANY overlapping category, not all of them", () => {
@@ -167,6 +181,100 @@ describe("scoreRoleForTalent — facets", () => {
       makeTalent({ categories: ["ACTOR"] }),
     );
     expect(score).toBe(100);
+  });
+});
+
+// =============================================================================
+// Production round 2 (decision 14) — height and weight facets. Same contract
+// as age: no range on the role → not scored; no value on the talent → not
+// scored (never penalised); otherwise in range 1, out of range 0, bounds
+// inclusive and either side open.
+// =============================================================================
+describe("scoreRoleForTalent — height and weight", () => {
+  const tall = { heightMinCm: 170, heightMaxCm: 185 };
+  const slim = { weightMinKg: 60, weightMaxKg: 80 };
+
+  it("scores a height inside the range as a full match, bounds included", () => {
+    const role = makeRole(tall);
+    expect(scoreRoleForTalent(role, makeTalent({ heightCm: 178 }))).toBe(100);
+    expect(scoreRoleForTalent(role, makeTalent({ heightCm: 170 }))).toBe(100);
+    expect(scoreRoleForTalent(role, makeTalent({ heightCm: 185 }))).toBe(100);
+  });
+
+  it("scores a height outside the range as a miss on that facet alone", () => {
+    // Denominator = category 0.28 + location 0.10 + height 0.04 = 0.42
+    // Numerator   = 0.38 → 90%
+    const role = makeRole(tall);
+    expect(scoreRoleForTalent(role, makeTalent({ heightCm: 160 }))).toBe(90);
+    expect(scoreRoleForTalent(role, makeTalent({ heightCm: 190 }))).toBe(90);
+  });
+
+  it("scores weight the same way", () => {
+    const role = makeRole(slim);
+    expect(scoreRoleForTalent(role, makeTalent({ weightKg: 70 }))).toBe(100);
+    expect(scoreRoleForTalent(role, makeTalent({ weightKg: 95 }))).toBe(90);
+  });
+
+  it("treats an open-ended bound as satisfied on that side", () => {
+    expect(
+      scoreRoleForTalent(
+        makeRole({ heightMinCm: 175 }),
+        makeTalent({ heightCm: 200 }),
+      ),
+    ).toBe(100);
+    expect(
+      scoreRoleForTalent(
+        makeRole({ weightMaxKg: 70 }),
+        makeTalent({ weightKg: 45 }),
+      ),
+    ).toBe(100);
+    expect(
+      scoreRoleForTalent(
+        makeRole({ weightMaxKg: 70 }),
+        makeTalent({ weightKg: 71 }),
+      ),
+    ).toBe(90);
+  });
+
+  it("never penalises a talent who has not given a height or weight", () => {
+    const role = makeRole({ ...tall, ...slim });
+    expect(
+      scoreRoleForTalent(role, makeTalent({ heightCm: null, weightKg: null })),
+    ).toBe(100);
+  });
+
+  it("does not score a talent's height or weight against a role with no range", () => {
+    expect(
+      scoreRoleForTalent(
+        makeRole(),
+        makeTalent({ heightCm: 140, weightKg: 190 }),
+      ),
+    ).toBe(100);
+  });
+
+  it("adds up across every facet a full brief specifies", () => {
+    const brief = makeRole({
+      requiredSkills: ["رقص شرقي"],
+      gender: "FEMALE",
+      ageMin: 25,
+      ageMax: 35,
+      dialects: ["EGYPTIAN"],
+      ...tall,
+      ...slim,
+    });
+    const fits = makeTalent({
+      gender: "FEMALE",
+      skills: ["رقص شرقي"],
+      heightCm: 175,
+      weightKg: 65,
+    });
+    expect(scoreRoleForTalent(brief, fits)).toBe(100);
+    // Everything but the look: 1 - (0.04 + 0.04) → 92%, still Strong.
+    const offLook = { ...fits, heightCm: 160, weightKg: 90 };
+    expect(scoreRoleForTalent(brief, offLook)).toBe(92);
+    expect(matchTier(scoreRoleForTalent(brief, offLook))).toBe("STRONG");
+    // Height alone: 1 - 0.04 → 96%.
+    expect(scoreRoleForTalent(brief, { ...fits, heightCm: 160 })).toBe(96);
   });
 });
 

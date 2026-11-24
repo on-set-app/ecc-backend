@@ -248,6 +248,54 @@ describe("integration — QA 2026-11-02 projects slice", () => {
       expect(row.submittedAt?.getTime()).toBeGreaterThanOrEqual(before);
     });
 
+    it("sends the project back to review when a live role's height range changes (decision 14)", async () => {
+      const { producer, projectId, roleId } = await livePublishedProject();
+      await http()
+        .patch(`/v1/roles/${roleId}`)
+        .set("Authorization", `Bearer ${producer.token}`)
+        .send({ heightMinCm: 175 })
+        .expect(200);
+      const row = await prisma.project.findUniqueOrThrow({
+        where: { id: projectId },
+      });
+      expect(row.status).toBe("PENDING_REVIEW");
+    });
+
+    it("stores a role's look ranges and refuses one inverted across patches (decision 14)", async () => {
+      const producer = await makeProducer();
+      const project = await http()
+        .post("/v1/projects")
+        .set("Authorization", `Bearer ${producer.token}`)
+        .send(PROJECT_BODY)
+        .expect(201);
+      const role = await http()
+        .post(`/v1/projects/${project.body.id}/roles`)
+        .set("Authorization", `Bearer ${producer.token}`)
+        .send({
+          ...ROLE_BODY,
+          heightMinCm: 170,
+          heightMaxCm: 185,
+          weightMaxKg: 80,
+        })
+        .expect(201);
+      expect(role.body).toMatchObject({
+        heightMinCm: 170,
+        heightMaxCm: 185,
+        weightMinKg: null,
+        weightMaxKg: 80,
+      });
+      await http()
+        .patch(`/v1/roles/${role.body.id}`)
+        .set("Authorization", `Bearer ${producer.token}`)
+        .send({ weightMinKg: 90 })
+        .expect(409);
+      await http()
+        .post(`/v1/projects/${project.body.id}/roles`)
+        .set("Authorization", `Bearer ${producer.token}`)
+        .send({ ...ROLE_BODY, heightMinCm: 99 })
+        .expect(400);
+    });
+
     it("sends the project back to review when a role is added to it", async () => {
       const { producer, projectId } = await livePublishedProject();
       const before = Date.now();
@@ -296,6 +344,105 @@ describe("integration — QA 2026-11-02 projects slice", () => {
         })
         .expect(400);
       expect(past.body.code).toBe("PROJECT_DATE_IN_PAST");
+    });
+  });
+
+  // ===========================================================================
+  // Production round 2 (decision 6) — location optional until submit
+  // ===========================================================================
+  describe("location optional until submit", () => {
+    it("opens a draft with no location, refuses its submit, then submits once it has one", async () => {
+      const producer = await makeProducer();
+      const auth = `Bearer ${producer.token}`;
+      const { city: _c, governorate: _g, ...noLocation } = PROJECT_BODY;
+
+      const created = await http()
+        .post("/v1/projects")
+        .set("Authorization", auth)
+        .send(noLocation)
+        .expect(201);
+      expect(created.body.city).toBeNull();
+      expect(created.body.governorate).toBeNull();
+      const projectId = created.body.id as string;
+      await http()
+        .post(`/v1/projects/${projectId}/roles`)
+        .set("Authorization", auth)
+        .send(ROLE_BODY)
+        .expect(201);
+
+      const refused = await http()
+        .post(`/v1/projects/${projectId}/submit`)
+        .set("Authorization", auth)
+        .expect(409);
+      expect(refused.body.code).toBe("PROJECT_LOCATION_REQUIRED");
+
+      // A governorate alone is still not enough.
+      await http()
+        .patch(`/v1/projects/${projectId}`)
+        .set("Authorization", auth)
+        .send({ governorate: "Giza" })
+        .expect(200);
+      const stillRefused = await http()
+        .post(`/v1/projects/${projectId}/submit`)
+        .set("Authorization", auth)
+        .expect(409);
+      expect(stillRefused.body.code).toBe("PROJECT_LOCATION_REQUIRED");
+
+      await http()
+        .patch(`/v1/projects/${projectId}`)
+        .set("Authorization", auth)
+        .send({ city: "Sheikh Zayed" })
+        .expect(200);
+      const submitted = await http()
+        .post(`/v1/projects/${projectId}/submit`)
+        .set("Authorization", auth)
+        .expect(201);
+      expect(submitted.body.status).toBe("PENDING_REVIEW");
+      expect(submitted.body.city).toBe("Sheikh Zayed");
+      expect(submitted.body.governorate).toBe("Giza");
+    });
+
+    it("refuses to clear a location with null", async () => {
+      const producer = await makeProducer();
+      const { projectId } = await draftWithRole(producer.token);
+      await http()
+        .patch(`/v1/projects/${projectId}`)
+        .set("Authorization", `Bearer ${producer.token}`)
+        .send({ city: null })
+        .expect(400);
+    });
+
+    it("lets the database hold a location-less project only while it is a draft", async () => {
+      // The submit check is the app's rule; this is the database's backstop
+      // for any write path that skips it (an admin tool, a seed, a restore),
+      // so talent-facing reads can trust a non-draft project's location.
+      const producer = await makeProducer();
+      const { city: _c, governorate: _g, ...noLocation } = PROJECT_BODY;
+      const created = await http()
+        .post("/v1/projects")
+        .set("Authorization", `Bearer ${producer.token}`)
+        .send(noLocation)
+        .expect(201);
+      const projectId = created.body.id as string;
+
+      await expect(
+        prisma.project.update({
+          where: { id: projectId },
+          data: { status: "PUBLISHED" },
+        }),
+      ).rejects.toThrow(/project_location_after_draft/);
+
+      const { projectId: locatedId } = await draftWithRole(producer.token);
+      await prisma.project.update({
+        where: { id: locatedId },
+        data: { status: "PUBLISHED" },
+      });
+      await expect(
+        prisma.project.update({
+          where: { id: locatedId },
+          data: { city: null },
+        }),
+      ).rejects.toThrow(/project_location_after_draft/);
     });
   });
 

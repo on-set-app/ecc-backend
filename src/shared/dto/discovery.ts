@@ -125,6 +125,11 @@ export const DiscoverRoleView = z.object({
   gender: z.enum(GenderValues).nullable(),
   ageMin: z.number().int().nullable(),
   ageMax: z.number().int().nullable(),
+  // Production round 2 (decision 14) — the role's look ranges, null = open.
+  heightMinCm: z.number().int().nullable(),
+  heightMaxCm: z.number().int().nullable(),
+  weightMinKg: z.number().int().nullable(),
+  weightMaxKg: z.number().int().nullable(),
   payStatus: z.enum(PayStatusValues),
   payAmountEgp: z.number().int().nullable(),
   headcount: z.number().int(),

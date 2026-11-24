@@ -112,7 +112,11 @@ export class CreditsRepository {
         p."id"          AS "projectId",
         p."title"       AS "projectTitle",
         p."type"::text  AS "projectType",
-        p."city"        AS "city",
+        -- Project.city is nullable (decision 6: a draft may lack it). A
+        -- COMPLETED booking only exists past submit, which requires it; the
+        -- COALESCE is the explicit fallback of published-location.ts, so the
+        -- row type below stays honest.
+        COALESCE(p."city", '') AS "city",
         COUNT(DISTINCT b."talentId") AS "talentCount",
         MAX(b."completedAt")         AS "lastCompletedAt"
       FROM "Project" p

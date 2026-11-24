@@ -15,6 +15,7 @@ import {
 
 import { NotFoundError } from "../../common/errors/app-error";
 import { ConflictService } from "../availability/conflict.service";
+import { publishedLocation } from "../project/published-location";
 import { TalentRepository } from "../talent/talent.repository";
 
 import {
@@ -138,8 +139,7 @@ function toNextShoot(row: HubShootRow, nextDay: string): HubNextShoot | null {
     projectId: project.id,
     projectTitle: project.title,
     producerName: project.producer.companyName,
-    city: project.city,
-    governorate: project.governorate,
+    ...publishedLocation(project),
     // Unconditional here, and legitimately so: every row this query returns
     // is an ACCEPTED booking held by the requesting talent, which is exactly
     // the audience the reveal rule permits.

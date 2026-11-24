@@ -26,8 +26,10 @@ export type HubShootRow = {
     project: {
       id: string;
       title: string;
-      city: string;
-      governorate: string;
+      // Nullable in the schema (a draft may lack them); an ACCEPTED booking
+      // only exists past submit — HubService narrows with publishedLocation.
+      city: string | null;
+      governorate: string | null;
       addressLine: string | null;
       lat: number | null;
       lng: number | null;

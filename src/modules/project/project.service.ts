@@ -48,6 +48,7 @@ import {
   ProjectCoverKeyInvalidError,
   ProjectDeadlinePassedError,
   ProjectHasLiveBookingsError,
+  ProjectLocationRequiredError,
   ProjectShootDatesRequiredError,
   ProjectInvalidTransitionError,
   ProjectNotEditableError,
@@ -219,8 +220,9 @@ export class ProjectService {
       title: redactContactDetails(input.title),
       type: input.type,
       description: redactContactDetails(input.description),
-      city: input.city,
-      governorate: input.governorate,
+      // Production round 2 (decision 6): optional until submit.
+      city: input.city ?? null,
+      governorate: input.governorate ?? null,
       // Accepted by the schema since Phase 8 and read by schedule, hub, the
       // booking reveal and the shoot-day notification — but never once
       // written. A producer typing the address got a silent no-op, and every
@@ -372,7 +374,11 @@ export class ProjectService {
     }
   }
 
-  /** City and governorate can move in separate patches; check the pair. */
+  /**
+   * City and governorate can move in separate patches; check the pair.
+   * Decision 6: either may still be unset on a draft. No city → nothing to
+   * check; a city with no governorate yet → taxonomy membership only.
+   */
   private assertMergedCity(
     project: ProjectWithRoles,
     input: UpdateProjectInput,
@@ -380,7 +386,7 @@ export class ProjectService {
     if (input.city === undefined && input.governorate === undefined) return;
     const city = input.city ?? project.city;
     const governorate = input.governorate ?? project.governorate;
-    if (!isProjectCityValid(city, governorate)) {
+    if (city !== null && !isProjectCityValid(city, governorate)) {
       throw new ProjectCityInvalidError(
         "city must be a city of the project's governorate",
       );
@@ -592,6 +598,16 @@ export class ProjectService {
     // Existing PUBLISHED projects are deliberately NOT backfilled — inventing
     // dates for live casting calls would be worse than the gap. From here on
     // new submits carry them.
+    //
+    // Production round 2 (decision 6): the location follows the same rule.
+    // A draft opens without one (the wizard asks on step 2); past this point
+    // the project is talent-facing, and every public read is typed non-null
+    // on the strength of this check (see published-location.ts).
+    if (!project.city || !project.governorate) {
+      throw new ProjectLocationRequiredError(
+        "Set the shoot's governorate and city before submitting — talent check whether they can get there",
+      );
+    }
     if (!project.shootStart) {
       throw new ProjectShootDatesRequiredError(
         "Set a shoot start date before submitting — talent check it against their calendar",
@@ -1023,6 +1039,10 @@ export class ProjectService {
         gender: input.gender ?? null,
         ageMin: input.ageMin ?? null,
         ageMax: input.ageMax ?? null,
+        heightMinCm: input.heightMinCm ?? null,
+        heightMaxCm: input.heightMaxCm ?? null,
+        weightMinKg: input.weightMinKg ?? null,
+        weightMaxKg: input.weightMaxKg ?? null,
         category: input.category,
         // ON-SET Phase 2: categories[] is the canonical targeting field; the
         // scalar stays in lockstep (= categories[0]) for shipped clients.
@@ -1095,6 +1115,8 @@ export class ProjectService {
   /**
    * QA 2026-11-02: who a live role is for and what it pays are as public as
    * its text — pay, gender and age changes go back to review too.
+   * Production round 2 (decision 14): so are the height and weight ranges —
+   * the same rule that gates age gates them.
    */
   private roleTermsChanged(
     role: RoleWithProject,
@@ -1108,6 +1130,10 @@ export class ProjectService {
       differs(input.gender, role.gender) ||
       differs(input.ageMin, role.ageMin) ||
       differs(input.ageMax, role.ageMax) ||
+      differs(input.heightMinCm, role.heightMinCm) ||
+      differs(input.heightMaxCm, role.heightMaxCm) ||
+      differs(input.weightMinKg, role.weightMinKg) ||
+      differs(input.weightMaxKg, role.weightMaxKg) ||
       differs(input.ageGroup, role.ageGroup)
     );
   }
@@ -1237,6 +1263,10 @@ export class ProjectService {
     if (input.gender !== undefined) data.gender = input.gender;
     if (input.ageMin !== undefined) data.ageMin = input.ageMin;
     if (input.ageMax !== undefined) data.ageMax = input.ageMax;
+    if (input.heightMinCm !== undefined) data.heightMinCm = input.heightMinCm;
+    if (input.heightMaxCm !== undefined) data.heightMaxCm = input.heightMaxCm;
+    if (input.weightMinKg !== undefined) data.weightMinKg = input.weightMinKg;
+    if (input.weightMaxKg !== undefined) data.weightMaxKg = input.weightMaxKg;
     if (input.category !== undefined) {
       data.category = input.category;
       // Keep categories[] in lockstep with the scalar (see addRole).
@@ -1256,11 +1286,26 @@ export class ProjectService {
     return data;
   }
 
+  /** min <= max for one look range across (DB ⊕ patch); null sides are open. */
+  private assertMergedRange(
+    role: RoleWithProject,
+    input: UpdateRoleInput,
+    minKey: "heightMinCm" | "weightMinKg",
+    maxKey: "heightMaxCm" | "weightMaxKg",
+  ): void {
+    const min = input[minKey] === undefined ? role[minKey] : input[minKey];
+    const max = input[maxKey] === undefined ? role[maxKey] : input[maxKey];
+    if (min !== null && max !== null && min > max) {
+      throw new RoleNotEditableError(`${maxKey} must be on or after ${minKey}`);
+    }
+  }
+
   /**
    * Cross-state role invariant check. The Zod refines on UpdateRoleInput
    * only see the patch — invariants that span (DB ⊕ patch) live here:
    *
-   *   1. ageMin <= ageMax across merged values
+   *   1. ageMin <= ageMax across merged values (and, decision 14, the
+   *      height and weight ranges the same way)
    *   2. payAmountEgp must be cleared when payStatus is non-PAID across
    *      merged values (i.e. flipping payStatus alone is rejected if the DB
    *      still has a payAmountEgp).
@@ -1286,6 +1331,10 @@ export class ProjectService {
     ) {
       throw new RoleNotEditableError("ageMax must be on or after ageMin");
     }
+    // Decision 14: the look ranges follow the age rule — a patch moving one
+    // side is checked against the stored other side.
+    this.assertMergedRange(role, input, "heightMinCm", "heightMaxCm");
+    this.assertMergedRange(role, input, "weightMinKg", "weightMaxKg");
     // An under-18 bound can arrive in a patch that does not repeat the other
     // bound; the merged range is what must target 18+ (no minor roles).
     if (!isAdultAgeRangeValid({ ageMin: mergedAgeMin, ageMax: mergedAgeMax })) {

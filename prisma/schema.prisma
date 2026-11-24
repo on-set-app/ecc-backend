@@ -67,12 +67,24 @@ enum TalentCategory {
   PROMOTER
 }
 
+// EGYPTIAN = Cairene / general Egyptian. Production round 2 (decision 12)
+// appended the rest with ADD VALUE only (no rebuild); picker order lives in
+// shared/enums DIALECT_PICKER_ORDER, not here.
 enum Dialect {
   EGYPTIAN
   LEVANTINE
   KHALEEJI
   MSA
   OTHER
+  SAIDI
+  ALEXANDRIAN
+  CANAL
+  FELLAHI
+  BEDOUIN
+  NUBIAN
+  IRAQI
+  MAGHREBI
+  SUDANESE
 }
 
 enum ProjectType {
@@ -705,8 +717,13 @@ model Project {
   // shootStart/shootEnd are then derived = first/last day.
   shootMode       ShootMode       @default(RANGE)
   shootDays       String[]        @default([])
-  city            String
-  governorate     String
+  // Production round 2 (decision 6): optional until submit. The wizard asks
+  // for the location on its second step, so a draft opens without one;
+  // submit refuses a project missing either (PROJECT_LOCATION_REQUIRED), and
+  // UpdateProjectInput cannot clear them. Every project a talent can reach
+  // (PENDING_REVIEW onward) therefore carries both — public views rely on it.
+  city            String?
+  governorate     String?
   // ON-SET Phase 8: street address of the shoot. The ONLY non-public field on
   // a project — city/governorate answer "can I get there?", an address says
   // where a named person will physically be on a known date. Never included
@@ -787,6 +804,15 @@ model Role {
   gender         Gender?
   ageMin         Int?
   ageMax         Int?
+  // Production round 2 (decision 14): optional look ranges, each side open.
+  // Same bounds as TalentProfile.heightCm / weightKg (100–230 cm, 30–200 kg)
+  // and min <= max when both are set — enforced by the role DTOs and, across
+  // patches, by ProjectService.assertMergedRoleInvariants. Scored by
+  // role-match.ts; a talent with no value is never penalised.
+  heightMinCm    Int?
+  heightMaxCm    Int?
+  weightMinKg    Int?
+  weightMaxKg    Int?
   // Deprecated scalar — kept in lockstep with categories[0] for shipped
   // clients. New reads/filters use categories[].
   category       TalentCategory
@@ -948,7 +974,7 @@ model MediaAsset {
   // the dialect-aware filter in talent search (Phase 3) and lets the
   // talent profile expose tap-to-play per dialect. NULL for IMAGE/VIDEO.
   // Stored as the same string union as the Dialect type in shared/enums
-  // (EGYPTIAN, LEVANTINE, KHALEEJI, MSA, OTHER).
+  // (DialectValues — fourteen values since production round 2).
   dialect    String?
   // ON-SET Phase 2: comp-card slot type (IMAGE only; Phase 4 backfills
   // existing photos to OTHER and ships the typed-slot upload UX).
