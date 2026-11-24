@@ -1,5 +1,6 @@
 import { CATEGORY_META } from "../taxonomy/categories";
 import { TalentCategoryField } from "../dto/category";
+import { CreateTalentProfileInput } from "../dto/talent";
 import {
   coerceTalentCategory,
   LegacyTalentCategoryValues,
@@ -49,6 +50,30 @@ describe("Talent categories", () => {
       ["MODEL", "ACTOR"],
     );
     expect(normalizeTalentCategories(["VOICE_OVER"])).toEqual(["ACTOR"]);
+  });
+
+  it("still saves an old build's six categories, VOICE_OVER included", () => {
+    const parsed = CreateTalentProfileInput.safeParse({
+      displayName: "Salma",
+      dob: "1995-04-02T00:00:00.000Z",
+      gender: "FEMALE",
+      governorate: "Cairo",
+      categories: [
+        "ACTOR",
+        "MODEL",
+        "EXTRA",
+        "CONTENT_CREATOR",
+        "VOICE_OVER",
+        "COMMERCIAL_TALENT",
+      ],
+    });
+    expect(parsed.success && parsed.data.categories).toEqual([
+      "ACTOR",
+      "MODEL",
+      "EXTRA",
+      "CONTENT_CREATOR",
+      "COMMERCIAL_TALENT",
+    ]);
   });
 
   it("has display metadata for exactly the canonical categories", () => {

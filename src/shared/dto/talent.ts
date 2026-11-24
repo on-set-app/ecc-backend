@@ -282,8 +282,10 @@ export const CreateTalentProfileInput = z.object({
   governorate: z.enum(EgyptGovernorates),
   // Accepts legacy category values from shipped clients; always stores
   // canonical (min/max bound the RAW input — normalization may dedupe
-  // two legacy values into one canonical, which is fine). Max 6 = the
-  // full ON-SET taxonomy (prototype allows selecting everything).
+  // two legacy values into one canonical, which is fine). Max 6 is the
+  // pre-round-3 taxonomy: there are five canonical categories now, but an
+  // old build may still send all six it knows (VOICE_OVER included), and
+  // that save must not start failing.
   categories: z
     .array(z.enum(TalentCategoryInputValues))
     .min(1)
