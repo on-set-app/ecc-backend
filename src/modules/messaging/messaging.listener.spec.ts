@@ -142,7 +142,7 @@ describe("MessagingListener booking.accepted", () => {
       2,
       expect.objectContaining({
         systemEventType: "contact.revealed",
-        body: "تم تأكيد الحجز — تقدروا دلوقتي تتبادلوا أرقام التليفون وبيانات التواصل هنا.",
+        body: "الحجز اتأكد. تقدروا دلوقتي تتبادلوا أرقام التليفون وبيانات التواصل هنا.",
       }),
     );
   });

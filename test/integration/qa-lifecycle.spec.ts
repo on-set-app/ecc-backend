@@ -238,7 +238,7 @@ describe("integration — QA lifecycle slice", () => {
 
     const talentInbox = await inbox(w.talentToken);
     expect(talentInbox.items[0]?.lastMessageBody).toContain(
-      "تم اختيارك في القائمة المختصرة",
+      "في قائمة الترشيحات لدور Lead",
     );
     expect(talentInbox.items[0]?.lastMessageBody).not.toContain("/");
     expect(talentInbox.items[0]?.unreadCount).toBe(1);
