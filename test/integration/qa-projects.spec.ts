@@ -411,6 +411,39 @@ describe("integration — QA 2026-11-02 projects slice", () => {
         .send({ city: null })
         .expect(400);
     });
+
+    it("lets the database hold a location-less project only while it is a draft", async () => {
+      // The submit check is the app's rule; this is the database's backstop
+      // for any write path that skips it (an admin tool, a seed, a restore),
+      // so talent-facing reads can trust a non-draft project's location.
+      const producer = await makeProducer();
+      const { city: _c, governorate: _g, ...noLocation } = PROJECT_BODY;
+      const created = await http()
+        .post("/v1/projects")
+        .set("Authorization", `Bearer ${producer.token}`)
+        .send(noLocation)
+        .expect(201);
+      const projectId = created.body.id as string;
+
+      await expect(
+        prisma.project.update({
+          where: { id: projectId },
+          data: { status: "PUBLISHED" },
+        }),
+      ).rejects.toThrow(/project_location_after_draft/);
+
+      const { projectId: locatedId } = await draftWithRole(producer.token);
+      await prisma.project.update({
+        where: { id: locatedId },
+        data: { status: "PUBLISHED" },
+      });
+      await expect(
+        prisma.project.update({
+          where: { id: locatedId },
+          data: { city: null },
+        }),
+      ).rejects.toThrow(/project_location_after_draft/);
+    });
   });
 
   // ===========================================================================
