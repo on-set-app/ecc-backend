@@ -131,31 +131,34 @@ export const ApplicationStatuses = {
 } as const satisfies Record<string, ApplicationStatus>;
 
 // --- ON-SET Phase 2: canonical talent categories -----------------------------
-// The ON-SET taxonomy collapses the original eight categories to six.
-// These are the ONLY values the API emits and the only values new writes
-// may persist. The four legacy values below survive on old DB rows and in
-// shipped mobile clients, so every INPUT boundary must accept them and
-// coerce via coerceTalentCategory/normalizeTalentCategories — never add a
-// legacy value back to this list.
+// The ON-SET taxonomy collapsed the original eight categories to six, and
+// production round 3 retired VOICE_OVER, leaving five. These are the ONLY
+// values the API emits and the only values new writes may persist. The
+// legacy values below survive in the PG enum and in shipped mobile clients,
+// so every INPUT boundary must accept them and coerce via
+// coerceTalentCategory/normalizeTalentCategories — never add a legacy value
+// back to this list.
 export const TalentCategoryValues = [
   "ACTOR",
   "MODEL",
   "EXTRA",
   "CONTENT_CREATOR",
-  "VOICE_OVER",
   "COMMERCIAL_TALENT",
 ] as const;
 export type TalentCategory = (typeof TalentCategoryValues)[number];
 
-// Pre-ON-SET categories. Locked mapping (user decision 2026-08-02):
+// Retired categories. Locked mapping (user decision 2026-08-02):
 // DANCER/SINGER → COMMERCIAL_TALENT, PRESENTER/PROMOTER → CONTENT_CREATOR;
-// the migration preserves the old identity as a skill tag (see
-// taxonomy/skills.ts LEGACY_CATEGORY_SKILL_TAGS).
+// the Phase 2 migration preserved the old identity as a skill tag (see
+// taxonomy/skills.ts LEGACY_CATEGORY_SKILL_TAGS). Round 3: VOICE_OVER →
+// ACTOR (dubbing is acting), with no skill tag — voice-over is gone from
+// the product, not renamed (migration 20261124150000_retire_voice_over).
 export const LegacyTalentCategoryValues = [
   "DANCER",
   "SINGER",
   "PRESENTER",
   "PROMOTER",
+  "VOICE_OVER",
 ] as const;
 export type LegacyTalentCategory = (typeof LegacyTalentCategoryValues)[number];
 
@@ -164,6 +167,7 @@ export const LEGACY_TALENT_CATEGORY_MAP = {
   SINGER: "COMMERCIAL_TALENT",
   PRESENTER: "CONTENT_CREATOR",
   PROMOTER: "CONTENT_CREATOR",
+  VOICE_OVER: "ACTOR",
 } as const satisfies Record<LegacyTalentCategory, TalentCategory>;
 
 // Union accepted at input boundaries (zod: z.enum(TalentCategoryInputValues)).

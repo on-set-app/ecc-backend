@@ -47,13 +47,15 @@ enum ApplicationStatus {
   WITHDRAWN
 }
 
-// ON-SET Phase 2: the canonical set is the first six values. DANCER,
-// SINGER, PRESENTER and PROMOTER are legacy — remapped by the Phase 2
-// backfill (DANCER/SINGER → COMMERCIAL_TALENT, PRESENTER/PROMOTER →
-// CONTENT_CREATOR) and kept in the PG type only because dropping enum
-// values requires a type rebuild. The shared TS union
-// (src/shared/enums TalentCategoryValues) exposes ONLY the six; input
-// boundaries coerce legacy values, so no new rows ever store them.
+// ON-SET Phase 2: the canonical set is the first six values minus
+// VOICE_OVER. DANCER, SINGER, PRESENTER and PROMOTER are legacy — remapped
+// by the Phase 2 backfill (DANCER/SINGER → COMMERCIAL_TALENT,
+// PRESENTER/PROMOTER → CONTENT_CREATOR); production round 3 retired
+// VOICE_OVER → ACTOR (migration 20261124150000_retire_voice_over). All five
+// stay in the PG type only because dropping enum values requires a type
+// rebuild. The shared TS union (src/shared/enums TalentCategoryValues)
+// exposes ONLY the five canonical values; input boundaries coerce legacy
+// values, so no new rows ever store them.
 enum TalentCategory {
   ACTOR
   MODEL

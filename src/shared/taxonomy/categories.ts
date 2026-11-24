@@ -3,11 +3,12 @@ import type { TalentCategory } from "../enums/index";
 // =============================================================================
 // ON-SET category metadata (Phase 2).
 // -----------------------------------------------------------------------------
-// Display metadata for the six canonical categories, transcribed from the
+// Display metadata for the canonical categories, transcribed from the
 // ON-SET prototype's CATS array (.planning/onset-analysis/dc-source.jsx).
-// Array order is the prototype's card order (c1..c6) — the Phase 3 category
-// picker and any category chip row must render in THIS order, not enum
-// order. iconPath is a 24x24 stroke SVG path from the prototype.
+// Array order is the prototype's card order — the Phase 3 category picker
+// and any category chip row must render in THIS order, not enum order.
+// iconPath is a 24x24 stroke SVG path from the prototype. Production round
+// 3 retired the prototype's fifth card (VOICE_OVER → ACTOR).
 // =============================================================================
 
 export interface CategoryMeta {
@@ -50,13 +51,6 @@ export const CATEGORY_META: readonly CategoryMeta[] = [
       ar: "محتوى سوشيال ميديا — بيتكلم للكاميرا",
       en: "Social content — talks to camera",
     },
-  },
-  {
-    value: "VOICE_OVER",
-    iconPath:
-      "M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3",
-    label: { ar: "تعليق صوتي", en: "Voice Talent" },
-    blurb: { ar: "تعليق صوتي ودبلجة", en: "Voice over and dubbing" },
   },
   {
     value: "EXTRA",
