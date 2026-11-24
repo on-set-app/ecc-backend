@@ -117,6 +117,10 @@ function makeRoleRow(overrides: Partial<Role> = {}): Role {
     gender: "MALE",
     ageMin: 25,
     ageMax: 35,
+    heightMinCm: null,
+    heightMaxCm: null,
+    weightMinKg: null,
+    weightMaxKg: null,
     category: "ACTOR",
     requiredSkills: [],
     dialects: ["EGYPTIAN"],
@@ -1267,6 +1271,9 @@ describe("ProjectService.updateRole", () => {
     ["pay", { payAmountEgp: 2000 }],
     ["gender", { gender: "FEMALE" as const }],
     ["age", { ageMin: 30 }],
+    // Decision 14: who a role is for includes how they look — same rule.
+    ["height", { heightMinCm: 175 }],
+    ["weight", { weightMaxKg: 80 }],
   ])(
     "sends the project back to review when a live role's %s changes (QA 2026-11-02)",
     async (_label, patch) => {
@@ -2095,6 +2102,97 @@ describe("ProjectService — shoot dates at submit", () => {
       code: "PROJECT_SHOOT_DATES_REQUIRED",
     });
   });
+});
+
+// =============================================================================
+// Production round 2 (decision 14) — role height and weight ranges.
+// =============================================================================
+
+describe("ProjectService — role height and weight", () => {
+  it("writes the ranges on add and reads them back", async () => {
+    const { svc, repo, roleRepo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
+    roleRepo.create.mockResolvedValue(
+      makeRoleRow({ heightMinCm: 170, heightMaxCm: 185, weightMaxKg: 80 }),
+    );
+
+    const view = await svc.addRole("u1", "pr1", {
+      ...validAddRoleInput,
+      heightMinCm: 170,
+      heightMaxCm: 185,
+      weightMaxKg: 80,
+    });
+
+    expect(roleRepo.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        heightMinCm: 170,
+        heightMaxCm: 185,
+        weightMinKg: null,
+        weightMaxKg: 80,
+      }),
+      {},
+    );
+    expect(view).toMatchObject({
+      heightMinCm: 170,
+      heightMaxCm: 185,
+      weightMinKg: null,
+      weightMaxKg: 80,
+    });
+  });
+
+  it("stores null for a role that asks for no look", async () => {
+    const { svc, repo, roleRepo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
+    roleRepo.create.mockResolvedValue(makeRoleRow());
+
+    const view = await svc.addRole("u1", "pr1", validAddRoleInput);
+
+    expect(roleRepo.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        heightMinCm: null,
+        heightMaxCm: null,
+        weightMinKg: null,
+        weightMaxKg: null,
+      }),
+      {},
+    );
+    expect(view.heightMinCm).toBeNull();
+  });
+
+  it("patches and clears a side", async () => {
+    const { svc, roleRepo } = makeService();
+    roleRepo.findByIdWithProject.mockResolvedValue({
+      ...makeRoleRow({ heightMinCm: 170, heightMaxCm: 185 }),
+      project: makeProjectRow(),
+    });
+    roleRepo.update.mockResolvedValue(makeRoleRow({ heightMaxCm: 185 }));
+
+    await svc.updateRole("u1", "r1", { heightMinCm: null, weightMinKg: 50 });
+
+    expect(roleRepo.update).toHaveBeenCalledWith("r1", {
+      heightMinCm: null,
+      weightMinKg: 50,
+    });
+  });
+
+  it.each([
+    ["height", { heightMinCm: 190 }, { heightMaxCm: 180 }],
+    ["weight", { weightMaxKg: 50 }, { weightMinKg: 60 }],
+  ])(
+    "refuses a %s range inverted across the stored row and the patch",
+    async (_label, patch, stored) => {
+      const { svc, roleRepo } = makeService();
+      roleRepo.findByIdWithProject.mockResolvedValue({
+        ...makeRoleRow(stored),
+        project: makeProjectRow(),
+      });
+
+      await expect(svc.updateRole("u1", "r1", patch)).rejects.toBeInstanceOf(
+        RoleNotEditableError,
+      );
+      expect(roleRepo.update).not.toHaveBeenCalled();
+    },
+  );
 });
 
 // =============================================================================

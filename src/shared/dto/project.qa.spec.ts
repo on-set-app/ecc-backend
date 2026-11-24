@@ -1,9 +1,14 @@
 import {
   AddRoleInput,
   CreateProjectInput,
+  ROLE_HEIGHT_CM_MAX,
+  ROLE_HEIGHT_CM_MIN,
+  ROLE_WEIGHT_KG_MAX,
+  ROLE_WEIGHT_KG_MIN,
   UpdateProjectInput,
   UpdateRoleInput,
 } from "./project";
+import { CreateTalentProfileInput } from "./talent";
 
 // =============================================================================
 // QA 2026-11-02 — project/role DTO rules that used to reach the app as raw
@@ -170,5 +175,84 @@ describe("ADULT roles target 18+", () => {
       false,
     );
     expect(UpdateRoleInput.safeParse({ ageGroup: "KID" }).success).toBe(false);
+  });
+});
+
+// Production round 2 (decision 14): a role may ask for a height and/or weight
+// range. Same bounds as the talent's own fields, each side optional, min ≤ max.
+describe("role height and weight ranges", () => {
+  it("accepts either side alone, both, or neither", () => {
+    for (const range of [
+      {},
+      { heightMinCm: 170 },
+      { heightMaxCm: 190 },
+      { heightMinCm: 170, heightMaxCm: 190, weightMinKg: 55, weightMaxKg: 80 },
+      { weightMaxKg: 70 },
+    ]) {
+      expect(AddRoleInput.safeParse({ ...ROLE, ...range }).success).toBe(true);
+    }
+  });
+
+  it.each([
+    ["height below 100 cm", { heightMinCm: 99 }],
+    ["height above 230 cm", { heightMaxCm: 231 }],
+    ["weight below 30 kg", { weightMinKg: 29 }],
+    ["weight above 200 kg", { weightMaxKg: 201 }],
+    ["a fractional height", { heightMinCm: 170.5 }],
+  ])("refuses %s", (_label, range) => {
+    expect(AddRoleInput.safeParse({ ...ROLE, ...range }).success).toBe(false);
+  });
+
+  it("matches the talent's own bounds exactly", () => {
+    // A role range a talent cannot be inside would be a brief nobody fits.
+    const base = {
+      displayName: "Sara Test",
+      dob: "1995-01-01T00:00:00.000Z",
+      gender: "FEMALE",
+      governorate: "Cairo",
+      categories: ["ACTOR"],
+    };
+    for (const [heightCm, weightKg] of [
+      [100, 30],
+      [230, 200],
+    ]) {
+      expect(
+        CreateTalentProfileInput.safeParse({ ...base, heightCm, weightKg })
+          .success,
+      ).toBe(true);
+      expect(
+        AddRoleInput.safeParse({
+          ...ROLE,
+          heightMinCm: heightCm,
+          weightMinKg: weightKg,
+        }).success,
+      ).toBe(true);
+    }
+    expect(ROLE_HEIGHT_CM_MIN).toBe(100);
+    expect(ROLE_HEIGHT_CM_MAX).toBe(230);
+    expect(ROLE_WEIGHT_KG_MIN).toBe(30);
+    expect(ROLE_WEIGHT_KG_MAX).toBe(200);
+  });
+
+  it.each([
+    ["heightMaxCm", { heightMinCm: 190, heightMaxCm: 170 }],
+    ["weightMaxKg", { weightMinKg: 80, weightMaxKg: 60 }],
+  ])(
+    "refuses an inverted range on %s, on create and in one patch",
+    (path, range) => {
+      const created = AddRoleInput.safeParse({ ...ROLE, ...range });
+      expect(created.success).toBe(false);
+      expect(created.error?.issues.map((i) => i.path[0])).toContain(path);
+      const patched = UpdateRoleInput.safeParse(range);
+      expect(patched.success).toBe(false);
+      expect(patched.error?.issues.map((i) => i.path[0])).toContain(path);
+    },
+  );
+
+  it("lets a patch clear a side with null", () => {
+    expect(
+      UpdateRoleInput.safeParse({ heightMinCm: null, weightMaxKg: null })
+        .success,
+    ).toBe(true);
   });
 });

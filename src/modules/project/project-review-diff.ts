@@ -29,6 +29,12 @@ const ROLE_FIELDS = [
   "gender",
   "ageMin",
   "ageMax",
+  // Decision 14. Snapshots approved before these existed read them as null,
+  // which equals an unset range — so old approvals show no phantom change.
+  "heightMinCm",
+  "heightMaxCm",
+  "weightMinKg",
+  "weightMaxKg",
   "categories",
   "payStatus",
   "payAmountEgp",

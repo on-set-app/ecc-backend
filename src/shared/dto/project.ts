@@ -479,6 +479,54 @@ function refineAdultAge(
   }
 }
 
+// Production round 2 (decision 14): a role may ask for a height and/or weight
+// range. The bounds are the talent's own (CreateTalentProfileInput heightCm /
+// weightKg), so any talent value can be compared with any role range. Each
+// side is optional; min <= max only when both are set.
+export const ROLE_HEIGHT_CM_MIN = 100;
+export const ROLE_HEIGHT_CM_MAX = 230;
+export const ROLE_WEIGHT_KG_MIN = 30;
+export const ROLE_WEIGHT_KG_MAX = 200;
+
+const RoleHeightCm = z
+  .number()
+  .int()
+  .min(ROLE_HEIGHT_CM_MIN)
+  .max(ROLE_HEIGHT_CM_MAX);
+const RoleWeightKg = z
+  .number()
+  .int()
+  .min(ROLE_WEIGHT_KG_MIN)
+  .max(ROLE_WEIGHT_KG_MAX);
+
+/** The range pairs a role carries, and the field an inverted pair is reported on. */
+const ROLE_RANGE_PAIRS = [
+  ["ageMin", "ageMax"],
+  ["heightMinCm", "heightMaxCm"],
+  ["weightMinKg", "weightMaxKg"],
+] as const;
+
+type RoleRangeFields = Partial<
+  Record<(typeof ROLE_RANGE_PAIRS)[number][number], number | null>
+>;
+
+/** min <= max for every pair whose two sides are both set in this body. */
+function refineRoleRanges(d: RoleRangeFields, ctx: z.RefinementCtx): void {
+  for (const [minKey, maxKey] of ROLE_RANGE_PAIRS) {
+    const min = d[minKey];
+    const max = d[maxKey];
+    if (min === undefined || min === null) continue;
+    if (max === undefined || max === null) continue;
+    if (min > max) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [maxKey],
+        message: `${maxKey} must be on or after ${minKey}`,
+      });
+    }
+  }
+}
+
 // =============================================================================
 // AddRoleInput — nested-create body. Used at POST /projects/:id/roles.
 // =============================================================================
@@ -490,6 +538,11 @@ export const AddRoleInput = z
     gender: z.enum(RoleGenderValues),
     ageMin: z.number().int().min(0).max(120).optional(),
     ageMax: z.number().int().min(0).max(120).optional(),
+    // Decision 14 — optional look ranges, each side open.
+    heightMinCm: RoleHeightCm.optional(),
+    heightMaxCm: RoleHeightCm.optional(),
+    weightMinKg: RoleWeightKg.optional(),
+    weightMaxKg: RoleWeightKg.optional(),
     // Accepts legacy values from shipped clients; stored canonical.
     category: TalentCategoryField,
     requiredSkills: z
@@ -512,11 +565,8 @@ export const AddRoleInput = z
     payAmountEgp: z.number().int().nonnegative().max(10_000_000).optional(),
     description: Description,
   })
-  .refine(
-    (d) =>
-      d.ageMin === undefined || d.ageMax === undefined || d.ageMin <= d.ageMax,
-    { path: ["ageMax"], message: "ageMax must be on or after ageMin" },
-  )
+  // ageMin/ageMax, heightMinCm/heightMaxCm, weightMinKg/weightMaxKg.
+  .superRefine(refineRoleRanges)
   .refine(
     (d) => !d.requiredSkills.some((skill) => d.preferredSkills.includes(skill)),
     {
@@ -546,6 +596,11 @@ export const UpdateRoleInput = z
     gender: z.enum(RoleGenderValues).optional(),
     ageMin: z.number().int().min(0).max(120).nullable().optional(),
     ageMax: z.number().int().min(0).max(120).nullable().optional(),
+    // Decision 14 — null clears a side.
+    heightMinCm: RoleHeightCm.nullable().optional(),
+    heightMaxCm: RoleHeightCm.nullable().optional(),
+    weightMinKg: RoleWeightKg.nullable().optional(),
+    weightMaxKg: RoleWeightKg.nullable().optional(),
     category: TalentCategoryField.optional(),
     requiredSkills: z
       .array(z.string().trim().min(1).max(60))
@@ -567,14 +622,9 @@ export const UpdateRoleInput = z
       .optional(),
     description: Description.optional(),
   })
-  .refine(
-    (d) => {
-      if (d.ageMin === undefined || d.ageMin === null) return true;
-      if (d.ageMax === undefined || d.ageMax === null) return true;
-      return d.ageMin <= d.ageMax;
-    },
-    { path: ["ageMax"], message: "ageMax must be on or after ageMin" },
-  )
+  // Within-patch range consistency (age, height, weight). A patch carrying
+  // one side is checked against the stored row in ProjectService.updateRole.
+  .superRefine(refineRoleRanges)
   // Within-patch skill-list consistency. A patch carrying only one of the two
   // lists is checked against the stored row in ProjectService.updateRole —
   // the same split the pay fields use.
@@ -623,6 +673,11 @@ export const RoleView = z.object({
   gender: z.enum(GenderValues).nullable(),
   ageMin: z.number().int().nullable(),
   ageMax: z.number().int().nullable(),
+  // Production round 2 (decision 14) — null = that side is open.
+  heightMinCm: z.number().int().nullable(),
+  heightMaxCm: z.number().int().nullable(),
+  weightMinKg: z.number().int().nullable(),
+  weightMaxKg: z.number().int().nullable(),
   // Deprecated scalar (= categories[0]) kept for shipped clients.
   category: z.enum(TalentCategoryValues),
   // ON-SET Phase 2: multi-category targeting — always canonical.

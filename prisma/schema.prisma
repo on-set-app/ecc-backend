@@ -804,6 +804,15 @@ model Role {
   gender         Gender?
   ageMin         Int?
   ageMax         Int?
+  // Production round 2 (decision 14): optional look ranges, each side open.
+  // Same bounds as TalentProfile.heightCm / weightKg (100–230 cm, 30–200 kg)
+  // and min <= max when both are set — enforced by the role DTOs and, across
+  // patches, by ProjectService.assertMergedRoleInvariants. Scored by
+  // role-match.ts; a talent with no value is never penalised.
+  heightMinCm    Int?
+  heightMaxCm    Int?
+  weightMinKg    Int?
+  weightMaxKg    Int?
   // Deprecated scalar — kept in lockstep with categories[0] for shipped
   // clients. New reads/filters use categories[].
   category       TalentCategory

@@ -248,6 +248,54 @@ describe("integration — QA 2026-11-02 projects slice", () => {
       expect(row.submittedAt?.getTime()).toBeGreaterThanOrEqual(before);
     });
 
+    it("sends the project back to review when a live role's height range changes (decision 14)", async () => {
+      const { producer, projectId, roleId } = await livePublishedProject();
+      await http()
+        .patch(`/v1/roles/${roleId}`)
+        .set("Authorization", `Bearer ${producer.token}`)
+        .send({ heightMinCm: 175 })
+        .expect(200);
+      const row = await prisma.project.findUniqueOrThrow({
+        where: { id: projectId },
+      });
+      expect(row.status).toBe("PENDING_REVIEW");
+    });
+
+    it("stores a role's look ranges and refuses one inverted across patches (decision 14)", async () => {
+      const producer = await makeProducer();
+      const project = await http()
+        .post("/v1/projects")
+        .set("Authorization", `Bearer ${producer.token}`)
+        .send(PROJECT_BODY)
+        .expect(201);
+      const role = await http()
+        .post(`/v1/projects/${project.body.id}/roles`)
+        .set("Authorization", `Bearer ${producer.token}`)
+        .send({
+          ...ROLE_BODY,
+          heightMinCm: 170,
+          heightMaxCm: 185,
+          weightMaxKg: 80,
+        })
+        .expect(201);
+      expect(role.body).toMatchObject({
+        heightMinCm: 170,
+        heightMaxCm: 185,
+        weightMinKg: null,
+        weightMaxKg: 80,
+      });
+      await http()
+        .patch(`/v1/roles/${role.body.id}`)
+        .set("Authorization", `Bearer ${producer.token}`)
+        .send({ weightMinKg: 90 })
+        .expect(409);
+      await http()
+        .post(`/v1/projects/${project.body.id}/roles`)
+        .set("Authorization", `Bearer ${producer.token}`)
+        .send({ ...ROLE_BODY, heightMinCm: 99 })
+        .expect(400);
+    });
+
     it("sends the project back to review when a role is added to it", async () => {
       const { producer, projectId } = await livePublishedProject();
       const before = Date.now();

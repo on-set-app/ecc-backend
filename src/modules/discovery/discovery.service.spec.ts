@@ -343,6 +343,34 @@ describe("DiscoveryService — sort=MATCH", () => {
     });
   });
 
+  // Production round 2 (decision 14): the feed scores the talent's own height
+  // and weight against a role's look ranges, and a blank field costs nothing.
+  it("scores the talent's height and weight against the role's look ranges", async () => {
+    const range = {
+      heightMinCm: 175,
+      heightMaxCm: 190,
+      weightMinKg: 70,
+      weightMaxKg: 90,
+    };
+    const ranked = async (profile: Record<string, unknown>) => {
+      const { svc, repo } = makeService(makeProfile(profile));
+      repo.listOpenCandidates.mockResolvedValue([
+        makeRow({ id: "look", ...range }),
+      ]);
+      const r = await svc.listOpenRoles("u1", { limit: 20, sort: "MATCH" });
+      return r.items[0];
+    };
+
+    expect((await ranked({ heightCm: 180, weightKg: 80 })).matchPct).toBe(100);
+    // Specified: category .28 + gender .15 + age .15 + location .10 +
+    // height .04 + weight .04 = .76; missing both looks → .68 / .76 → 89%.
+    expect((await ranked({ heightCm: 160, weightKg: 60 })).matchPct).toBe(89);
+    expect((await ranked({ heightCm: null, weightKg: null })).matchPct).toBe(
+      100,
+    );
+    expect(await ranked({ heightCm: 180, weightKg: 80 })).toMatchObject(range);
+  });
+
   it("does not reorder for pay — the two roles score identically", async () => {
     // The anti-pay-to-win rule at the service boundary. Both roles are the
     // same fit; only the money differs. Order must fall through to the

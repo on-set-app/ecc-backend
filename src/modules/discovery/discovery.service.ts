@@ -360,6 +360,10 @@ export class DiscoveryService {
         dialects: row.dialects,
         // Discovery reads PUBLISHED projects only — past submit, so set.
         governorate: publishedGovernorate(row.project.governorate),
+        heightMinCm: row.heightMinCm ?? null,
+        heightMaxCm: row.heightMaxCm ?? null,
+        weightMinKg: row.weightMinKg ?? null,
+        weightMaxKg: row.weightMaxKg ?? null,
       },
       actor.match,
     );
@@ -493,6 +497,11 @@ function toMatchInput(talent: TalentProfile): TalentMatchInput {
     dialects: talent.dialects,
     governorate: talent.governorate,
     age: ageFromDob(talent.dob, new Date()),
+    // Decision 14. The talent's own values, scoring their own feed — weight
+    // is private to other audiences but this score is only ever shown to
+    // the talent it describes.
+    heightCm: talent.heightCm ?? null,
+    weightKg: talent.weightKg ?? null,
   };
 }
 
@@ -525,6 +534,10 @@ function toDiscoverRoleView(
     gender: row.gender ?? null,
     ageMin: row.ageMin ?? null,
     ageMax: row.ageMax ?? null,
+    heightMinCm: row.heightMinCm ?? null,
+    heightMaxCm: row.heightMaxCm ?? null,
+    weightMinKg: row.weightMinKg ?? null,
+    weightMaxKg: row.weightMaxKg ?? null,
     payStatus: row.payStatus,
     payAmountEgp: row.payAmountEgp ?? null,
     headcount: row.headcount,
