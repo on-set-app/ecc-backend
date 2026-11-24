@@ -24,18 +24,23 @@ import {
 } from "../enums";
 import { TRUST_LADDER_MAX } from "../constants/trust";
 import { FEAR_CHIPS, LOOK_CHANGE_CHIPS } from "../taxonomy/attributes";
-import { SKILL_LEVELS, skillMeta } from "../taxonomy/skills";
 import { TalentCategoryField } from "./category";
 import { MediaAssetView } from "./media";
 import { SafeDisplayNameField, SafeNameField } from "./name";
 
 // =============================================================================
-// Structured skills (ON-SET Phase 3) — canonical Arabic values from
-// shared/taxonomy/skills.ts, optional per-skill proficiency level where the
-// skill's subgroup defines a scale. Stored in TalentProfile.skillsDetailed
-// (jsonb); the service mirrors the bare skill values into the legacy
-// `skills` String[] on every write so search/matching keep working
-// unchanged. Free-form `skills` input remains accepted for old clients.
+// Structured skills (ON-SET Phase 3) — picks of the skills taxonomy by stored
+// value, with an optional proficiency level where the skill's section defines
+// a scale. Stored in TalentProfile.skillsDetailed (jsonb); the service
+// mirrors the bare skill values into the legacy `skills` String[] on every
+// write so search/matching keep working unchanged. Free-form `skills` input
+// remains accepted for old clients.
+//
+// Round 3: the taxonomy is database data (GET /v1/taxonomy/skills), so this
+// schema checks shape only (size, duplicates). The API validates each pick
+// against the live taxonomy — known skill, level on its scale, no NEW pick
+// of an archived skill — and answers 400 VALIDATION_FAILED with the field
+// path (skillsDetailed.<i>.skill | .level).
 // =============================================================================
 
 export const TALENT_SKILLS_DETAILED_MAX = 40;
@@ -60,29 +65,6 @@ export const SkillsDetailedInput = z
         });
       }
       seen.add(pick.skill);
-      const meta = skillMeta(pick.skill);
-      if (!meta) {
-        ctx.addIssue({
-          code: "custom",
-          path: [index, "skill"],
-          message: `unknown skill ${pick.skill}`,
-        });
-        return;
-      }
-      if (pick.level === undefined) return;
-      if (!meta.levels) {
-        ctx.addIssue({
-          code: "custom",
-          path: [index, "level"],
-          message: "this skill does not take a proficiency level",
-        });
-      } else if (!SKILL_LEVELS[meta.levels].ar.includes(pick.level)) {
-        ctx.addIssue({
-          code: "custom",
-          path: [index, "level"],
-          message: `level is not part of the ${meta.levels} scale`,
-        });
-      }
     });
   });
 export type SkillsDetailedInput = z.infer<typeof SkillsDetailedInput>;

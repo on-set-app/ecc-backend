@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 
 import { PrismaModule } from "../../infra/prisma/prisma.module";
 
+import { SkillPickValidator } from "./skill-picks";
 import { SkillTaxonomyController } from "./skill-taxonomy.controller";
 import { SkillTaxonomyRepository } from "./skill-taxonomy.repository";
 import { SkillTaxonomyService } from "./skill-taxonomy.service";
@@ -13,7 +14,11 @@ import { SkillTaxonomyService } from "./skill-taxonomy.service";
 @Module({
   imports: [PrismaModule],
   controllers: [SkillTaxonomyController],
-  providers: [SkillTaxonomyRepository, SkillTaxonomyService],
-  exports: [SkillTaxonomyRepository, SkillTaxonomyService],
+  providers: [
+    SkillTaxonomyRepository,
+    SkillTaxonomyService,
+    SkillPickValidator,
+  ],
+  exports: [SkillTaxonomyRepository, SkillTaxonomyService, SkillPickValidator],
 })
 export class SkillTaxonomyModule {}
