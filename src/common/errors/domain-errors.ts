@@ -144,7 +144,7 @@ export class MediaUploadMismatchError extends AppError {
 }
 
 // Reorder payload didn't match the talent's active gallery id set exactly
-// (missing/foreign/duplicate/AUDIO ids). Client recovers by refetching the
+// (missing/foreign/duplicate/deleted ids). Client recovers by refetching the
 // list and reapplying its order.
 export class MediaOrderInvalidError extends AppError {
   readonly code = ErrorCodes.MEDIA_ORDER_INVALID;

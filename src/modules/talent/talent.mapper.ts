@@ -10,7 +10,6 @@ import type {
   ShotType,
   TalentPublicView,
   TalentSearchRow,
-  VoiceSample,
 } from "@shared";
 import { normalizeTalentCategories, SkillPick, SocialLink } from "@shared";
 
@@ -67,7 +66,6 @@ const SHARED_KEYS = [
   "skillsDetailed",
   "languages",
   "dialects",
-  "voiceSamples",
   "heightCm",
   // Every audience: a casting attribute, not a health field.
   "gender",
@@ -190,24 +188,10 @@ function toOwnerView(
   const primary = assets.find((m) => m.isPrimary && m.kind === "IMAGE");
   const city = talent.locationPrecision === "GOVERNORATE" ? null : talent.city;
 
-  // Active AUDIO assets with a dialect tag become voiceSamples. Newest-first
-  // so the latest take wins if a dialect somehow has multiple active rows
-  // (the createAndEnforcePrimary trigger should keep this to one each).
-  const voiceSamples: VoiceSample[] = assets
-    .filter(
-      (m): m is MediaAsset & { dialect: string } =>
-        m.kind === "AUDIO" && !!m.dialect,
-    )
-    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
-    .map((m) => ({
-      dialect: m.dialect as Dialect,
-      url: m.url,
-      durationMs: m.durationMs ?? null,
-    }));
-
   // Public gallery: IMAGE + VIDEO in talent-controlled order. Explicit
-  // field mapping (never spread the Prisma row); AUDIO stays out — it is
-  // exposed via voiceSamples above.
+  // field mapping (never spread the Prisma row). The kind filter keeps any
+  // row of the retired AUDIO kind out even if one escaped the round-3
+  // soft-delete.
   const media: MediaAssetView[] = assets
     .filter((m) => m.kind === "IMAGE" || m.kind === "VIDEO")
     .sort(
@@ -225,7 +209,6 @@ function toOwnerView(
       mimeType: m.mimeType ?? null,
       isPrimary: m.isPrimary,
       isShowreel: m.isShowreel,
-      dialect: null,
       shotType: (m.shotType as ShotType | null) ?? null,
       capturedAt: m.capturedAt?.toISOString() ?? null,
       createdAt: m.createdAt.toISOString(),
@@ -268,7 +251,6 @@ function toOwnerView(
     skillsDetailed: skillsDetailed.success ? skillsDetailed.data : [],
     languages: talent.languages,
     dialects: talent.dialects as Dialect[],
-    voiceSamples,
     heightCm: talent.heightCm ?? null,
     gender: talent.gender as Gender,
     governorate: talent.governorate,
@@ -358,7 +340,7 @@ export function toBlockedProducerView(
 
 /**
  * Compact projection for the producer-side talent search list. Strictly
- * smaller than TalentPublicView — drops bio, voiceSamples, full skills /
+ * smaller than TalentPublicView — drops bio, the gallery, full skills /
  * languages / dialects arrays, and completeness. Privacy invariants
  * (city masking, age bucketing, hide-for-minor) are identical to the
  * public view.

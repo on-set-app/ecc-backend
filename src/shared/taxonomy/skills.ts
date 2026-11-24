@@ -382,14 +382,18 @@ export function skillMeta(value: string): SkillMeta | undefined {
  * Skill tag appended by the Phase 2 migration to preserve a talent's
  * pre-ON-SET category identity when their category is remapped
  * (locked decision 2026-08-02). 'غناء' is a canonical taxonomy item;
- * 'رقص' and 'تقديم' live in the legacy bucket by design.
+ * 'رقص' and 'تقديم' live in the legacy bucket by design. VOICE_OVER (retired
+ * in production round 3) has no tag: voice-over left the product.
  */
 export const LEGACY_CATEGORY_SKILL_TAGS = {
   DANCER: "رقص",
   SINGER: "غناء",
   PRESENTER: "تقديم",
   PROMOTER: "تقديم",
-} as const satisfies Record<LegacyTalentCategory, string>;
+} as const satisfies Record<
+  Exclude<LegacyTalentCategory, "VOICE_OVER">,
+  string
+>;
 
 /**
  * Production round 2 (decision 12): the dialect "skills" the talk group used

@@ -144,15 +144,15 @@ export const PLACES: readonly Place[] = [
   },
 ];
 
-/** Categories a real profile combines — the canonical six, no legacy values. */
+/** Categories a real profile combines — the canonical five, no legacy values. */
 export const CATEGORY_SETS: readonly (readonly string[])[] = [
   ["ACTOR"],
   ["ACTOR", "COMMERCIAL_TALENT"],
-  ["ACTOR", "VOICE_OVER"],
+  ["ACTOR", "CONTENT_CREATOR"],
   ["MODEL", "COMMERCIAL_TALENT"],
   ["EXTRA"],
   ["CONTENT_CREATOR", "COMMERCIAL_TALENT"],
-  ["VOICE_OVER"],
+  ["CONTENT_CREATOR"],
   ["MODEL"],
   ["ACTOR", "MODEL", "COMMERCIAL_TALENT"],
   ["EXTRA", "COMMERCIAL_TALENT"],
@@ -292,9 +292,9 @@ export const PROJECT_TEMPLATES: readonly ProjectTemplate[] = [
         payStatus: "PAID",
       },
       {
-        title: "صوت الراوي",
-        category: "VOICE_OVER",
-        description: "تعليق صوتي بالفصحى، جلسة تسجيل واحدة في استوديو القاهرة.",
+        title: "عمدة القرية",
+        category: "ACTOR",
+        description: "رجل فوق الستين، لهجة صعيدية، حضور قوي في مشاهد المجلس.",
         payStatus: "PAID",
       },
     ],

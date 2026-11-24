@@ -84,51 +84,19 @@ function talent(mediaAssets: MediaAsset[]): TalentWithMedia {
   } as unknown as TalentWithMedia;
 }
 
-describe("toTalentPublicView — voiceSamples", () => {
-  it("returns an empty array when there are no audio assets", () => {
-    const view = toTalentPublicView(talent([image()]));
-    expect(view.voiceSamples).toEqual([]);
-    expect(view.primaryPhotoUrl).toBe("https://media/headshot.jpg");
-  });
-
-  it("exposes one VoiceSample per active dialect-tagged AUDIO asset", () => {
+describe("toTalentPublicView — retired voice samples", () => {
+  it("never exposes AUDIO assets, as voiceSamples or in the gallery", () => {
     const view = toTalentPublicView(
       talent([image(), audio("EGYPTIAN"), audio("LEVANTINE")]),
     );
-    expect(view.voiceSamples).toHaveLength(2);
-    const dialects = view.voiceSamples.map((s) => s.dialect).sort();
-    expect(dialects).toEqual(["EGYPTIAN", "LEVANTINE"]);
-    expect(view.voiceSamples[0]?.url).toMatch(/^https:\/\/media\/voice-/);
-    expect(view.voiceSamples[0]?.durationMs).toBe(12000);
+    expect(view).not.toHaveProperty("voiceSamples");
+    expect(view.media.map((m) => m.kind)).toEqual(["IMAGE"]);
+    expect(view.primaryPhotoUrl).toBe("https://media/headshot.jpg");
   });
 
-  it("skips soft-deleted audio assets", () => {
-    const view = toTalentPublicView(
-      talent([
-        audio("EGYPTIAN", { deletedAt: new Date("2026-04-30T00:00:00Z") }),
-        audio("LEVANTINE"),
-      ]),
-    );
-    expect(view.voiceSamples).toHaveLength(1);
-    expect(view.voiceSamples[0]?.dialect).toBe("LEVANTINE");
-  });
-
-  it("skips audio assets with no dialect tag (legacy / mis-uploaded)", () => {
-    const view = toTalentPublicView(
-      talent([audio("EGYPTIAN", { dialect: null })]),
-    );
-    expect(view.voiceSamples).toEqual([]);
-  });
-
-  it("orders newest-first", () => {
-    const view = toTalentPublicView(
-      talent([
-        audio("EGYPTIAN", { createdAt: new Date("2026-04-19T00:00:00Z") }),
-        audio("LEVANTINE", { createdAt: new Date("2026-05-02T00:00:00Z") }),
-      ]),
-    );
-    expect(view.voiceSamples[0]?.dialect).toBe("LEVANTINE"); // newer
-    expect(view.voiceSamples[1]?.dialect).toBe("EGYPTIAN");
+  it("never carries a dialect on a gallery asset", () => {
+    const view = toTalentPublicView(talent([image()]));
+    expect(view.media[0]).not.toHaveProperty("dialect");
   });
 });
 
@@ -323,14 +291,13 @@ describe("toTalentPublicView — missingItems (completeness v2)", () => {
       "bio",
       "skills",
       "headshot",
+      "showreel",
       "attributes",
       "height",
       "full_body",
       "profile_shot",
       "three_quarter",
       "digitals",
-      "showreel",
-      "voice_sample",
       "social_links",
     ]);
   });
@@ -421,7 +388,7 @@ describe("toTalentSearchRow", () => {
   it("returns the compact projection with privacy invariants applied", () => {
     const row = toTalentSearchRow(talent([image()]));
     // Strictly smaller than TalentPublicView — no bio / skills / dialects /
-    // voiceSamples / completeness exposed in the search row.
+    // completeness exposed in the search row.
     expect(row).not.toHaveProperty("bio");
     expect(row).not.toHaveProperty("skills");
     expect(row).not.toHaveProperty("dialects");
@@ -492,7 +459,6 @@ describe("toTalentPublicView — non-owner allow-list", () => {
     "skillsDetailed",
     "languages",
     "dialects",
-    "voiceSamples",
     "heightCm",
     "gender",
     "governorate",
