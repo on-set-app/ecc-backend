@@ -177,7 +177,7 @@ describe("renderSharePage — content", () => {
     const html = renderSharePage(ctx("ar"), model());
     expect(html).toContain('<html lang="ar" dir="rtl">');
     expect(html).toContain("٢٩ سنة");
-    expect(html).toContain("أرسل اختياراتي");
+    expect(html).toContain("ابعت اختياراتي");
   });
 
   it("drops the send bar and says so once the link is full", () => {

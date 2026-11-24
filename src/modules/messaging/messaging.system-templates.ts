@@ -151,10 +151,10 @@ const TEMPLATES: Record<
   ar: {
     "application.shortlisted": {
       TALENT: {
-        body: "تم اختيارك في القائمة المختصرة لدور {role} من {producer}. رسالة تعريف قصيرة بتفرق.",
+        body: "بقيت ضمن اختيارات {producer} في قائمة الترشيحات لدور {role}. عرّف بنفسك في رسالة قصيرة.",
       },
       PRODUCER: {
-        body: "اخترت {talent} للقائمة المختصرة لدور {role}. المحادثة مفتوحة دلوقتي.",
+        body: "اخترت {talent} لقائمة الترشيحات لدور {role}. ابعت رسالة وابدأ الكلام.",
       },
     },
     "booking.issued": {
@@ -163,29 +163,29 @@ const TEMPLATES: Record<
     },
     "booking.accepted": {
       TALENT: { body: "قبلت الحجز لدور {role}." },
-      PRODUCER: { body: "تم قبول الحجز لدور {role} من {talent}." },
+      PRODUCER: { body: "وصلتك موافقة من {talent} على حجز دور {role}." },
     },
     "booking.declined": {
       TALENT: {
-        body: "رفضت الحجز.",
-        bodyWithReason: "رفضت الحجز. السبب: {reason}",
+        body: "اعتذرت عن الحجز.",
+        bodyWithReason: "اعتذرت عن الحجز. السبب: {reason}",
       },
       PRODUCER: {
-        body: "تم رفض الحجز من {talent}.",
-        bodyWithReason: "تم رفض الحجز من {talent}. السبب: {reason}",
+        body: "وصلك اعتذار من {talent} عن الحجز.",
+        bodyWithReason: "وصلك اعتذار من {talent} عن الحجز. السبب: {reason}",
       },
     },
     "booking.cancelled": {
       TALENT: {
-        body: "تم إلغاء الحجز من {producer}.",
-        bodyWithReason: "تم إلغاء الحجز من {producer}. السبب: {reason}",
+        body: "الحجز اتلغى بطلب من {producer}.",
+        bodyWithReason: "الحجز اتلغى بطلب من {producer}. السبب: {reason}",
       },
       PRODUCER: {
         body: "ألغيت الحجز.",
         bodyWithReason: "ألغيت الحجز. السبب: {reason}",
       },
     },
-    "booking.completed": both({ body: "تم تأكيد اكتمال الحجز." }),
+    "booking.completed": both({ body: "الحجز اتسجّل كمكتمل." }),
     "tape_request.created": {
       TALENT: { body: "طلب سيلف تيب من {producer} لدور {role}." },
       PRODUCER: { body: "طلبت سيلف تيب من {talent} لدور {role}." },
@@ -200,17 +200,17 @@ const TEMPLATES: Record<
         bodyWithReason: "اعتذرت عن طلب السيلف تيب. السبب: {reason}",
       },
       PRODUCER: {
-        body: "تم الاعتذار عن طلب السيلف تيب من {talent}.",
+        body: "وصلك اعتذار من {talent} عن طلب السيلف تيب.",
         bodyWithReason:
-          "تم الاعتذار عن طلب السيلف تيب من {talent}. السبب: {reason}",
+          "وصلك اعتذار من {talent} عن طلب السيلف تيب. السبب: {reason}",
       },
     },
     "tape_request.cancelled": {
-      TALENT: { body: "تم سحب طلب السيلف تيب من {producer}." },
+      TALENT: { body: "طلب السيلف تيب اتسحب بطلب من {producer}." },
       PRODUCER: { body: "سحبت طلب السيلف تيب." },
     },
     "contact.revealed": both({
-      body: "تم تأكيد الحجز — تقدروا دلوقتي تتبادلوا أرقام التليفون وبيانات التواصل هنا.",
+      body: "الحجز اتأكد. تقدروا دلوقتي تتبادلوا أرقام التليفون وبيانات التواصل هنا.",
     }),
   },
 };
@@ -234,16 +234,16 @@ const NEUTRAL: Record<SupportedLocale, Record<SystemEventKey, string>> = {
     "contact.revealed": TEMPLATES.en["contact.revealed"].TALENT.body,
   },
   ar: {
-    "application.shortlisted": "تمت الإضافة للقائمة المختصرة.",
-    "booking.issued": "تم إرسال عرض حجز.",
-    "booking.accepted": "تم قبول الحجز.",
-    "booking.declined": "تم رفض الحجز.",
-    "booking.cancelled": "تم إلغاء الحجز.",
-    "booking.completed": "تم تأكيد اكتمال الحجز.",
-    "tape_request.created": "تم طلب سيلف تيب.",
-    "tape_request.submitted": "تم إرسال السيلف تيب.",
-    "tape_request.declined": "تم الاعتذار عن طلب السيلف تيب.",
-    "tape_request.cancelled": "تم سحب طلب السيلف تيب.",
+    "application.shortlisted": "الطلب اتضاف لقائمة الترشيحات.",
+    "booking.issued": "عرض الحجز اتبعت.",
+    "booking.accepted": "الحجز اتقبل.",
+    "booking.declined": "اعتذار عن الحجز.",
+    "booking.cancelled": "الحجز اتلغى.",
+    "booking.completed": "الحجز اتسجّل كمكتمل.",
+    "tape_request.created": "فيه طلب سيلف تيب جديد.",
+    "tape_request.submitted": "السيلف تيب اتبعت.",
+    "tape_request.declined": "وصل اعتذار عن طلب السيلف تيب.",
+    "tape_request.cancelled": "طلب السيلف تيب اتسحب.",
     "contact.revealed": TEMPLATES.ar["contact.revealed"].TALENT.body,
   },
 };
@@ -271,7 +271,7 @@ function systemEventKeyOf(eventName: string): SystemEventKey | null {
 }
 
 function genericLine(locale: SupportedLocale): string {
-  return locale === "ar" ? "تحديث على الحجز" : "Booking update";
+  return locale === "ar" ? "تحديث بخصوص الحجز" : "Booking update";
 }
 
 /** The side-agnostic line for a SYSTEM row without tokens (N-9). */
