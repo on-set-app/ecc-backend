@@ -1785,3 +1785,89 @@ model ExternalCredit {
 
   @@index([talentId])
 }
+
+// --- Production round 3: admin-managed skills taxonomy --------------------
+// The live skills taxonomy (SkillGroup → SkillSection → Skill) edited from
+// the admin back-office and served to every client by GET /v1/taxonomy/skills
+// (wire contract: src/shared/taxonomy/skill-taxonomy.ts). Talent and role rows
+// store a skill's `value` — permanent, never edited; admins edit labels.
+// Every admin write bumps SkillTaxonomyMeta.revision in the same transaction;
+// API instances key their in-process cache on it.
+
+enum SkillGroupAudience {
+  ALL
+  ADULTS
+  KIDS
+}
+
+enum SkillLevelScale {
+  LANG
+  PRO
+}
+
+model SkillGroup {
+  id         String             @id @default(cuid())
+  // Stable machine key ("perform", "sport", …). Never changes.
+  slug       String             @unique
+  // An SF Symbol name from shared SKILL_GROUP_ICON_OPTIONS.
+  icon       String
+  nameAr     String
+  nameEn     String
+  audience   SkillGroupAudience @default(ALL)
+  position   Int
+  archivedAt DateTime?
+  createdAt  DateTime           @default(now())
+  updatedAt  DateTime           @updatedAt
+
+  sections SkillSection[]
+
+  @@index([position])
+}
+
+model SkillSection {
+  id        String           @id @default(cuid())
+  groupId   String
+  // Restrict: a group goes only once it holds no skills (the service
+  // removes its empty sections first).
+  group     SkillGroup       @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  // Both null = untitled section.
+  titleAr   String?
+  titleEn   String?
+  // When set, a pick of a skill in this section may carry a level from it.
+  levels    SkillLevelScale?
+  position  Int
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  skills Skill[]
+
+  @@index([groupId, position])
+}
+
+model Skill {
+  id          String       @id @default(cuid())
+  // Permanent stored key: what TalentProfile.skills / skillsDetailed and
+  // Role.requiredSkills / preferredSkills hold.
+  value       String       @unique
+  labelAr     String
+  labelEn     String
+  sectionId   String
+  // Restrict: a section is deleted only when empty.
+  section     SkillSection @relation(fields: [sectionId], references: [id], onDelete: Restrict)
+  position    Int
+  // Safety-sensitive: the UI shows a warning tooltip.
+  warn        Boolean      @default(false)
+  hideForKids Boolean      @default(false)
+  archivedAt  DateTime?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@index([sectionId, position])
+}
+
+// Exactly one row (id = 1, enforced by a CHECK in the migration).
+model SkillTaxonomyMeta {
+  id        Int      @id @default(1)
+  revision  Int      @default(1)
+  updatedAt DateTime @updatedAt
+}

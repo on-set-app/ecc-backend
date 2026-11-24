@@ -18,6 +18,7 @@ import {
   BLOCKED_PRODUCERS_MAX,
   EXTERNAL_CREDITS_MAX,
   Events,
+  SkillPick,
   type ProfileUpdatedPayload,
   type TalentBlockedProducerPayload,
   type TalentUnblockedProducerPayload,
@@ -37,6 +38,7 @@ import {
 } from "../../common/errors/domain-errors";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import { ProducerRepository } from "../producer/producer.repository";
+import { SkillPickValidator } from "../skill-taxonomy/skill-picks";
 
 import { computeCompleteness } from "./helpers/completeness";
 import { isMinor } from "./helpers/age";
@@ -56,6 +58,21 @@ import { emitSettled } from "../../common/events/emit-settled";
 // mandates Phase 4 wires this).
 const TRAVEL_READINESS_HOME_ONLY = "OWN_GOVERNORATE";
 
+/**
+ * Skill values a talent already holds — legacy free text and archived skills
+ * among them stay valid in their picks. Both columns count: old clients wrote
+ * `skills` directly.
+ */
+function heldSkillValues(
+  profile: Pick<TalentProfile, "skills" | "skillsDetailed">,
+): string[] {
+  const picks = SkillPick.array().safeParse(profile.skillsDetailed);
+  return [
+    ...profile.skills,
+    ...(picks.success ? picks.data.map((pick) => pick.skill) : []),
+  ];
+}
+
 @Injectable()
 export class TalentService {
   constructor(
@@ -64,6 +81,9 @@ export class TalentService {
     // Cross-module dependency mirrors ProjectService → ProducerRepository.
     private readonly producers: ProducerRepository,
     private readonly events: EventEmitter2,
+    // Round 3: skill picks are checked against the live (admin-managed)
+    // taxonomy, not a static list.
+    private readonly skillPicks: SkillPickValidator,
   ) {}
 
   async createForUser(
@@ -75,6 +95,10 @@ export class TalentService {
       throw new TalentProfileExistsError(
         "Talent profile already exists for this user",
       );
+    }
+
+    if (input.skillsDetailed !== undefined) {
+      await this.skillPicks.assertValid(input.skillsDetailed, []);
     }
 
     const dob = new Date(input.dob);
@@ -189,6 +213,13 @@ export class TalentService {
   ): Promise<TalentProfile> {
     const current = await this.repo.findByUserId(userId);
     if (!current) throw new NotFoundError("Talent profile not found");
+
+    if (input.skillsDetailed !== undefined) {
+      await this.skillPicks.assertValid(
+        input.skillsDetailed,
+        heldSkillValues(current),
+      );
+    }
 
     // Same mirror rule as createForUser: a skillsDetailed write also
     // rewrites the legacy skills column.

@@ -57,6 +57,7 @@ import { ReportModule } from "./modules/report/report.module";
 import { ProjectModule } from "./modules/project/project.module";
 import { PublicModule } from "./modules/public/public.module";
 import { SavedSearchModule } from "./modules/saved-search/saved-search.module";
+import { SkillTaxonomyModule } from "./modules/skill-taxonomy/skill-taxonomy.module";
 import { TalentModule } from "./modules/talent/talent.module";
 import { UsersModule } from "./modules/users/users.module";
 import { VerificationModule } from "./modules/verification/verification.module";
@@ -90,6 +91,8 @@ import { VerificationModule } from "./modules/verification/verification.module";
     TalentModule,
     ProducerModule,
     PublicModule,
+    // Round 3: the admin-managed skills taxonomy and its public read.
+    SkillTaxonomyModule,
     MediaModule,
     VerificationModule,
     ProjectModule,

@@ -1,6 +1,11 @@
 import type { TalentProfile } from "@prisma/client";
 
-import { BLOCKED_PRODUCERS_LIST_MAX, BLOCKED_PRODUCERS_MAX } from "@shared";
+import {
+  BLOCKED_PRODUCERS_LIST_MAX,
+  BLOCKED_PRODUCERS_MAX,
+  buildSkillIndex,
+  SKILL_TAXONOMY_SEED,
+} from "@shared";
 
 import { NotFoundError } from "../../common/errors/app-error";
 import {
@@ -12,6 +17,9 @@ import {
   TalentProfileExistsError,
 } from "../../common/errors/domain-errors";
 import type { ProducerRepository } from "../producer/producer.repository";
+
+import { SkillPickValidator } from "../skill-taxonomy/skill-picks";
+import type { SkillTaxonomyService } from "../skill-taxonomy/skill-taxonomy.service";
 
 import { TalentService } from "./talent.service";
 import type { TalentRepository } from "./talent.repository";
@@ -49,6 +57,15 @@ function makeProducerStub(verifiedAndSearchable = false) {
     create: jest.fn(),
     update: jest.fn(),
   };
+}
+
+// Round 3: skill picks validate against the live taxonomy; the frozen seed
+// stands in for the database here.
+function seedSkillPicks(): SkillPickValidator {
+  const index = buildSkillIndex(SKILL_TAXONOMY_SEED);
+  return new SkillPickValidator({
+    index: async () => index,
+  } as unknown as SkillTaxonomyService);
 }
 
 function makeRepo(): RepoMock {
@@ -160,6 +177,7 @@ describe("TalentService", () => {
       repo as unknown as TalentRepository,
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
+      seedSkillPicks(),
     );
     const created = await svc.createForUser("u1", {
       displayName: "Omar",
@@ -187,6 +205,7 @@ describe("TalentService", () => {
       repo as unknown as TalentRepository,
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
+      seedSkillPicks(),
     );
     // Canonical taxonomy values: 'جيتار' takes a PRO level; 'طبخ' is
     // unleveled (Practical group).
@@ -231,6 +250,7 @@ describe("TalentService", () => {
       repo as unknown as TalentRepository,
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
+      seedSkillPicks(),
     );
     await svc.updateOwn("u1", {
       skillsDetailed: [{ skill: "بيانو", level: "هوبي" }],
@@ -239,6 +259,80 @@ describe("TalentService", () => {
     const data = repo.update.mock.calls[0][1];
     expect(data.skills).toEqual(["بيانو"]);
     expect(data.skillsDetailed).toEqual([{ skill: "بيانو", level: "هوبي" }]);
+  });
+
+  // Round 3: picks are validated against the live taxonomy in the service.
+  describe("skill picks against the taxonomy", () => {
+    const service = (repo: RepoMock) =>
+      new TalentService(
+        repo as unknown as TalentRepository,
+        makeProducerStub() as unknown as ProducerRepository,
+        makeEventsStub(),
+        seedSkillPicks(),
+      );
+
+    it("refuses an unknown skill or an off-scale level before writing", async () => {
+      const repo = makeRepo();
+      repo.findByUserId.mockResolvedValue(baseProfile());
+
+      await expect(
+        service(repo).updateOwn("u1", { skillsDetailed: [{ skill: "مجهول" }] }),
+      ).rejects.toMatchObject({
+        status: 400,
+        params: { field: "skillsDetailed.0.skill" },
+      });
+      await expect(
+        service(repo).updateOwn("u1", {
+          skillsDetailed: [{ skill: "بيانو", level: "بطلاقة" }],
+        }),
+      ).rejects.toMatchObject({ params: { field: "skillsDetailed.0.level" } });
+      expect(repo.update).not.toHaveBeenCalled();
+    });
+
+    it("refuses a new pick of an archived skill on create", async () => {
+      const repo = makeRepo();
+      repo.findByUserId.mockResolvedValue(null);
+
+      await expect(
+        service(repo).createForUser("u1", {
+          displayName: "Sara",
+          dob: "1994-03-18T00:00:00Z",
+          gender: "FEMALE",
+          governorate: "Cairo",
+          categories: ["ACTOR"],
+          languages: [],
+          dialects: [],
+          skills: [],
+          skillsDetailed: [{ skill: "تعليق صوتي" }],
+          openToTravel: false,
+        }),
+      ).rejects.toMatchObject({ params: { field: "skillsDetailed.0.skill" } });
+      expect(repo.create).not.toHaveBeenCalled();
+    });
+
+    it("keeps archived and legacy picks the talent already holds", async () => {
+      const repo = makeRepo();
+      repo.findByUserId.mockResolvedValue(
+        baseProfile({
+          skills: ["رقص"],
+          skillsDetailed: [{ skill: "تعليق صوتي" }],
+        } as unknown as TalentProfile),
+      );
+      repo.update.mockImplementation(async (id, data) => ({
+        ...baseProfile(),
+        ...data,
+        id,
+      }));
+
+      await service(repo).updateOwn("u1", {
+        skillsDetailed: [{ skill: "تعليق صوتي" }, { skill: "رقص" }],
+      });
+
+      expect(repo.update.mock.calls[0][1].skills).toEqual([
+        "تعليق صوتي",
+        "رقص",
+      ]);
+    });
   });
 
   // ON-SET Phase 9 — the link that keeps the applicant ranking honest. The
@@ -258,6 +352,7 @@ describe("TalentService", () => {
       repo as unknown as TalentRepository,
       makeProducerStub() as unknown as ProducerRepository,
       events as unknown as import("@nestjs/event-emitter").EventEmitter2,
+      seedSkillPicks(),
     );
     await svc.updateOwn("u1", { skills: ["بيانو"] });
 
@@ -281,6 +376,7 @@ describe("TalentService", () => {
       repo as unknown as TalentRepository,
       makeProducerStub() as unknown as ProducerRepository,
       events as unknown as import("@nestjs/event-emitter").EventEmitter2,
+      seedSkillPicks(),
     );
     await svc.updateOwn("u1", { bio: "مجرد تحديث نبذة" });
 
@@ -294,6 +390,7 @@ describe("TalentService", () => {
       repo as unknown as TalentRepository,
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
+      seedSkillPicks(),
     );
     await svc.updateOwn("u1", {
       bio: "Actor since 2015. Call 01011122233 or me@mail.com",
@@ -314,6 +411,7 @@ describe("TalentService", () => {
       repo as unknown as TalentRepository,
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
+      seedSkillPicks(),
     );
     await expect(
       svc.createForUser("u1", {
@@ -346,6 +444,7 @@ describe("TalentService", () => {
       repo as unknown as TalentRepository,
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
+      seedSkillPicks(),
     );
     const updated = await svc.updateOwn("u1", {
       displayName: "New Name",
@@ -367,6 +466,7 @@ describe("TalentService", () => {
       repo as unknown as TalentRepository,
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
+      seedSkillPicks(),
     );
     await expect(svc.updateOwn("u1", { bio: "x" })).rejects.toBeInstanceOf(
       NotFoundError,
@@ -385,6 +485,7 @@ describe("TalentService", () => {
       repo as unknown as TalentRepository,
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
+      seedSkillPicks(),
     );
     const view = await svc.getPublicView("t1");
     expect(view.age).toBeNull();
@@ -400,6 +501,7 @@ describe("TalentService", () => {
       repo as unknown as TalentRepository,
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
+      seedSkillPicks(),
     );
     const view = await svc.getPublicView("t1");
     expect(view.city).toBeNull();
@@ -412,6 +514,7 @@ describe("TalentService", () => {
       repo as unknown as TalentRepository,
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
+      seedSkillPicks(),
     );
     await expect(
       svc.getPublicView("t1", { userId: "otherUser", role: "TALENT" }),
@@ -437,6 +540,7 @@ describe("TalentService", () => {
         repo as unknown as TalentRepository,
         makeProducerStub() as unknown as ProducerRepository,
         makeEventsStub(),
+        seedSkillPicks(),
       );
       await expect(
         svc.getPublicView("t1", { userId: "otherUser", role: "TALENT" }),
@@ -467,6 +571,7 @@ describe("TalentService", () => {
       repo as unknown as TalentRepository,
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
+      seedSkillPicks(),
     );
 
     const stranger = await svc.getPublicView("t1", {
@@ -500,6 +605,7 @@ describe("TalentService", () => {
       repo as unknown as TalentRepository,
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
+      seedSkillPicks(),
     );
     const view = await svc.getPublicView("t1", {
       userId: "u1",
@@ -524,6 +630,7 @@ describe("TalentService", () => {
       repo as unknown as TalentRepository,
       makeProducerStub() as unknown as ProducerRepository,
       events,
+      seedSkillPicks(),
     );
     return { svc, repo, events };
   }
@@ -613,6 +720,7 @@ describe("TalentService", () => {
       repo as unknown as TalentRepository,
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
+      seedSkillPicks(),
     );
     await expect(svc.blockProducer("u1", "p1")).rejects.toBeInstanceOf(
       NotFoundError,
@@ -633,6 +741,7 @@ describe("TalentService — Phase 4 comp-card", () => {
       repo as unknown as TalentRepository,
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
+      seedSkillPicks(),
     );
   }
 
@@ -789,6 +898,7 @@ describe("TalentService — external credits", () => {
       repo as unknown as TalentRepository,
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
+      seedSkillPicks(),
     );
   }
 
@@ -887,6 +997,7 @@ describe("TalentService.search", () => {
       repo as unknown as TalentRepository,
       producers as unknown as ProducerRepository,
       makeEventsStub(),
+      seedSkillPicks(),
     );
 
     await expect(
@@ -908,6 +1019,7 @@ describe("TalentService.search", () => {
       repo as unknown as TalentRepository,
       producers as unknown as ProducerRepository,
       makeEventsStub(),
+      seedSkillPicks(),
     );
 
     await expect(
@@ -953,6 +1065,7 @@ describe("TalentService.search", () => {
       repo as unknown as TalentRepository,
       producers as unknown as ProducerRepository,
       makeEventsStub(),
+      seedSkillPicks(),
     );
 
     const result = await svc.search("u1", { limit: 20 } as never);
@@ -974,6 +1087,7 @@ describe("TalentService.search", () => {
       repo as unknown as TalentRepository,
       makeProducerStub(true) as unknown as ProducerRepository,
       makeEventsStub(),
+      seedSkillPicks(),
     );
 
     await svc.search("u1", { limit: 20, q: "nour" } as never);
@@ -991,6 +1105,7 @@ describe("TalentService.search", () => {
       repo as unknown as TalentRepository,
       producers as unknown as ProducerRepository,
       makeEventsStub(),
+      seedSkillPicks(),
     );
 
     const result = await svc.search("u1", { limit: 20 } as never);
@@ -1013,6 +1128,7 @@ describe("TalentService.search", () => {
       repo as unknown as TalentRepository,
       producers as unknown as ProducerRepository,
       makeEventsStub(),
+      seedSkillPicks(),
     );
 
     await svc.search("u1", {
@@ -1045,6 +1161,7 @@ describe("TalentService.search", () => {
       repo as unknown as TalentRepository,
       producers as unknown as ProducerRepository,
       makeEventsStub(),
+      seedSkillPicks(),
     );
 
     await svc.search("u1", { openToTravel: true, limit: 20 } as never);
@@ -1068,6 +1185,7 @@ describe("TalentService.search", () => {
       repo as unknown as TalentRepository,
       producers as unknown as ProducerRepository,
       makeEventsStub(),
+      seedSkillPicks(),
     );
 
     await svc.search("u1", { limit: 20 } as never);
@@ -1113,6 +1231,7 @@ describe("TalentService.search", () => {
       repo as unknown as TalentRepository,
       producers as unknown as ProducerRepository,
       makeEventsStub(),
+      seedSkillPicks(),
     );
 
     const result = await svc.search("u1", { limit: 20 } as never);
@@ -1150,6 +1269,7 @@ describe("TalentService.getPublicView — producer gating", () => {
       repo as unknown as TalentRepository,
       producer as unknown as ProducerRepository,
       makeEventsStub(),
+      seedSkillPicks(),
     );
   }
   const PRODUCER_VIEWER = { userId: "u-prod", role: "PRODUCER" as const };
@@ -1253,6 +1373,7 @@ describe("TalentService.getPublicView — audiences (QA 2026-11-02)", () => {
         findByUserId: jest.fn().mockResolvedValue(producer),
       } as unknown as ProducerRepository,
       makeEventsStub(),
+      seedSkillPicks(),
     );
   }
   function profile() {
@@ -1344,6 +1465,7 @@ describe("TalentService — redaction of public text (QA 2026-11-02)", () => {
       repo as unknown as TalentRepository,
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
+      seedSkillPicks(),
     );
   }
 
@@ -1406,6 +1528,7 @@ describe("TalentService.listBlockedProducers", () => {
       repo as unknown as TalentRepository,
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
+      seedSkillPicks(),
     );
   }
 

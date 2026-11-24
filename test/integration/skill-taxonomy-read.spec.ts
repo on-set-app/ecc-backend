@@ -1,0 +1,80 @@
+// =============================================================================
+// Round 3 — GET /v1/taxonomy/skills against a real Postgres: the seeded tree,
+// ETag / 304, and convergence after another instance bumps the revision.
+// =============================================================================
+import request from "supertest";
+
+import { SKILL_TAXONOMY_SEED, SkillTaxonomyView } from "@shared";
+
+import { PrismaService } from "../../src/infra/prisma/prisma.service";
+import { RedisService } from "../../src/infra/redis/redis.service";
+import { resetSkillTaxonomy } from "../helpers/skill-taxonomy";
+import { createTestApp, type TestApp } from "../helpers/test-app";
+
+describe("integration — skills taxonomy public read", () => {
+  let ctx: TestApp;
+  let prisma: PrismaService;
+  let base: number;
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+    prisma = ctx.app.get(PrismaService);
+  });
+
+  afterAll(async () => {
+    await resetSkillTaxonomy(prisma);
+    await ctx.close();
+  });
+
+  beforeEach(async () => {
+    await ctx.app.get(RedisService).getClient().flushdb();
+    base = await resetSkillTaxonomy(prisma);
+  });
+
+  const http = () => request(ctx.app.getHttpServer());
+
+  it("serves the seeded taxonomy to anyone, archived skills flagged", async () => {
+    const res = await http().get("/v1/taxonomy/skills").expect(200);
+
+    const view = SkillTaxonomyView.parse(res.body);
+    expect(view.revision).toBe(base);
+    expect(view.groups).toEqual(SKILL_TAXONOMY_SEED.groups);
+    expect(res.headers.etag).toBe(`"skills-r${base}"`);
+    expect(res.headers["cache-control"]).toBe("no-cache");
+  });
+
+  it("answers 304 with no body when the client already has the revision", async () => {
+    const res = await http()
+      .get("/v1/taxonomy/skills")
+      .set("If-None-Match", `W/"skills-r${base}"`)
+      .expect(304);
+
+    expect(res.text ?? "").toBe("");
+    expect(res.headers.etag).toBe(`"skills-r${base}"`);
+  });
+
+  it("serves the new tree as soon as the revision moves (another instance wrote)", async () => {
+    await http().get("/v1/taxonomy/skills").expect(200);
+    await prisma.$transaction([
+      prisma.skill.update({
+        where: { value: "رسم" },
+        data: { labelEn: "Painting & drawing" },
+      }),
+      prisma.skillTaxonomyMeta.update({
+        where: { id: 1 },
+        data: { revision: { increment: 1 } },
+      }),
+    ]);
+
+    const res = await http()
+      .get("/v1/taxonomy/skills")
+      .set("If-None-Match", `"skills-r${base}"`)
+      .expect(200);
+
+    expect(res.headers.etag).toBe(`"skills-r${base + 1}"`);
+    const labels = SkillTaxonomyView.parse(res.body).groups.flatMap((g) =>
+      g.sections.flatMap((s) => s.skills.map((k) => k.label.en)),
+    );
+    expect(labels).toContain("Painting & drawing");
+  });
+});
