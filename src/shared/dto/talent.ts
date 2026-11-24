@@ -415,8 +415,8 @@ export const TalentSearchQuery = z
 export type TalentSearchQuery = z.infer<typeof TalentSearchQuery>;
 
 // Compact row shape for producer-side talent search results. Strictly
-// smaller than TalentPublicView — drops bio (500 chars), voiceSamples
-// (audio URLs), full skills/languages/dialects arrays. The full profile
+// smaller than TalentPublicView — drops bio (500 chars), the media
+// gallery, full skills/languages/dialects arrays. The full profile
 // loads when the producer drills into a row.
 export const TalentSearchRow = z.object({
   id: z.string(),
@@ -448,15 +448,6 @@ export type TalentSearchResult = {
   nextCursor: string | null;
 };
 
-// Voice sample exposed alongside dialects on the public view. One entry per
-// dialect the talent has uploaded a sample for; clients tap-to-play.
-export const VoiceSample = z.object({
-  dialect: z.enum(DialectValues),
-  url: z.string().url(),
-  durationMs: z.number().int().nullable(),
-});
-export type VoiceSample = z.infer<typeof VoiceSample>;
-
 export const TalentPublicView = z.object({
   id: z.string(),
   displayName: z.string(),
@@ -472,8 +463,6 @@ export const TalentPublicView = z.object({
   skillsDetailed: z.array(SkillPick),
   languages: z.array(z.string()),
   dialects: z.array(z.enum(DialectValues)),
-  // The talent's tap-to-play voice samples per dialect.
-  voiceSamples: z.array(VoiceSample),
   heightCm: z.number().int().nullable(),
   // Every audience: a casting attribute, not a health field. The producer
   // invite sheet reads it to flag roles cast for another gender.
@@ -501,9 +490,9 @@ export const TalentPublicView = z.object({
   // Share of ratings scoring ≥4, 0–100. Null until ratingCount reaches
   // RATING_RECOMMEND_MIN_COUNT (a single 5-star must not read "100%").
   recommendPct: z.number().int().nullable(),
-  // Ordered public gallery (IMAGE + VIDEO only; AUDIO surfaces as
-  // voiceSamples). Sorted by talent-controlled position. Only present on
-  // single-profile reads — search rows never carry it.
+  // Ordered public gallery (IMAGE + VIDEO). Sorted by talent-controlled
+  // position. Only present on single-profile reads — search rows never
+  // carry it.
   media: z.array(MediaAssetView),
   // Ordered external profiles rendered as an icon row.
   socialLinks: z.array(SocialLink),

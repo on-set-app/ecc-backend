@@ -1077,7 +1077,7 @@ describe("TalentService.search", () => {
     );
   });
 
-  it("projects results to the compact TalentSearchRow shape (no bio / skills / voiceSamples)", async () => {
+  it("projects results to the compact TalentSearchRow shape (no bio / skills)", async () => {
     const repo = makeRepo();
     repo.search.mockResolvedValue([
       {

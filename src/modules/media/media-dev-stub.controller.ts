@@ -122,7 +122,5 @@ function guessContentType(encodedKey: string): string {
   if (lower.endsWith(".webp")) return "image/webp";
   if (lower.endsWith(".mp4")) return "video/mp4";
   if (lower.endsWith(".mov")) return "video/quicktime";
-  if (lower.endsWith(".mp3")) return "audio/mpeg";
-  if (lower.endsWith(".aac") || lower.endsWith(".m4a")) return "audio/aac";
   return "image/jpeg";
 }

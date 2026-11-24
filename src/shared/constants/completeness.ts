@@ -18,7 +18,6 @@ export const MISSING_ITEM_KEYS = [
   "skills",
   "attributes",
   "primary_photo",
-  "voice_sample",
   "social_links",
   "languages",
   "height",

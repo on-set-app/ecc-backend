@@ -1,13 +1,11 @@
 import { z } from "zod";
-import { DialectValues, MediaKindValues, ShotTypeValues } from "../enums";
+import { MediaKindValues, ShotTypeValues } from "../enums";
 
-// Gallery cap counts IMAGE + VIDEO only. AUDIO (voice samples) is bounded
-// naturally by the one-sample-per-dialect supersede rule and never competes
-// for gallery slots.
+// Gallery cap counts every active asset: IMAGE + VIDEO are the only kinds a
+// talent can upload (AUDIO voice samples were retired in production round 3).
 export const MEDIA_MAX_GALLERY_ASSETS_PER_TALENT = 15;
 export const MEDIA_MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB
 export const MEDIA_MAX_VIDEO_BYTES = 100 * 1024 * 1024; // 100 MB
-export const MEDIA_MAX_AUDIO_BYTES = 20 * 1024 * 1024; // 20 MB
 export const MEDIA_MAX_VIDEO_DURATION_MS = 60_000;
 
 export const MEDIA_ALLOWED_IMAGE_TYPES = [
@@ -18,11 +16,6 @@ export const MEDIA_ALLOWED_IMAGE_TYPES = [
 export const MEDIA_ALLOWED_VIDEO_TYPES = [
   "video/mp4",
   "video/quicktime",
-] as const;
-export const MEDIA_ALLOWED_AUDIO_TYPES = [
-  "audio/mpeg",
-  "audio/mp4",
-  "audio/aac",
 ] as const;
 
 // Video poster thumbnails: client-generated JPEG uploaded alongside the
@@ -136,10 +129,6 @@ export const RegisterMediaInput = z
       .optional(),
     sizeBytes: z.number().int().positive().optional(),
     mimeType: z.string().trim().min(1).max(120).optional(),
-    // For AUDIO assets only: which dialect this voice sample demonstrates.
-    // Required when kind === 'AUDIO'; rejected for IMAGE/VIDEO so the
-    // dialect field stays meaningful.
-    dialect: z.enum(DialectValues).optional(),
     // For IMAGE/VIDEO assets: key of a previously-uploaded thumbnail
     // (uploaded with purpose THUMBNAIL) — video poster or downsized image
     // for grid/avatar surfaces. Resolved to thumbUrl on register.
@@ -166,33 +155,12 @@ export const RegisterMediaInput = z
         message: "capturedAt only applies to IMAGE assets",
       });
     }
-    if (data.kind === "AUDIO" && !data.dialect) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["dialect"],
-        message: "dialect is required for AUDIO assets",
-      });
-    }
-    if (data.kind !== "AUDIO" && data.dialect) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["dialect"],
-        message: "dialect only applies to AUDIO assets",
-      });
-    }
-    if (data.kind === "AUDIO" && data.thumbKey) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["thumbKey"],
-        message: "thumbKey only applies to IMAGE and VIDEO assets",
-      });
-    }
   });
 export type RegisterMediaInput = z.infer<typeof RegisterMediaInput>;
 
 // Full-array replace of the caller's gallery order. `ids` must be exactly
-// the set of the talent's active IMAGE+VIDEO asset ids — index in the
-// array becomes the asset's position.
+// the set of the talent's active asset ids — index in the array becomes the
+// asset's position.
 export const ReorderMediaInput = z.object({
   ids: z
     .array(z.string().trim().min(1))
@@ -213,7 +181,6 @@ export const MediaAssetView = z.object({
   // ON-SET Phase 4: the profile's designated showreel (VIDEO only, at most
   // one active per talent — first registered video auto-designates).
   isShowreel: z.boolean(),
-  dialect: z.enum(DialectValues).nullable(),
   shotType: z.enum(ShotTypeValues).nullable(),
   capturedAt: z.string().datetime().nullable(),
   createdAt: z.string().datetime(),

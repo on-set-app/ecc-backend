@@ -18,7 +18,6 @@ function media(
     shotType: null,
     isPrimary: false,
     isShowreel: false,
-    dialect: null,
     deletedAt: null,
     ...overrides,
   };
@@ -59,7 +58,6 @@ function fullMedia(): CompletenessMediaInput[] {
     media({ shotType: "THREE_QUARTER" }),
     media({ shotType: "DIGITALS" }),
     media({ kind: "VIDEO", isShowreel: true }),
-    media({ kind: "AUDIO", dialect: "EGYPTIAN" }),
   ];
 }
 
@@ -78,6 +76,7 @@ describe("computeCompleteness v2", () => {
       "bio",
       "skills",
       "headshot",
+      "showreel",
       "attributes",
       // weight 5, table order
       "display_name",
@@ -88,9 +87,7 @@ describe("computeCompleteness v2", () => {
       "profile_shot",
       "three_quarter",
       "digitals",
-      "showreel",
       "primary_photo",
-      "voice_sample",
       "social_links",
     ]);
   });
@@ -102,6 +99,22 @@ describe("computeCompleteness v2", () => {
     const result = computeCompleteness(fullProfile(), noHeadshot);
     expect(result.score).toBe(90);
     expect(result.missingItems).toEqual(["headshot"]);
+  });
+
+  it("weighs the showreel 10, the share the retired voice sample left", () => {
+    const noReel = fullMedia().filter((m) => m.kind !== "VIDEO");
+    const result = computeCompleteness(fullProfile(), noReel);
+    expect(result.score).toBe(90);
+    expect(result.missingItems).toEqual(["showreel"]);
+  });
+
+  it("gives a leftover AUDIO row (retired voice sample) no credit", () => {
+    const result = computeCompleteness(
+      {},
+      [media({ kind: "AUDIO" })],
+    );
+    expect(result.score).toBe(0);
+    expect(result.missingItems).not.toContain("voice_sample");
   });
 
   it("counts attributes filled at exactly 8 of 18 fields, missing at 7", () => {
@@ -131,13 +144,12 @@ describe("computeCompleteness v2", () => {
     );
     expect(result.missingItems).toEqual([
       "headshot",
+      "showreel",
       "full_body",
       "profile_shot",
       "three_quarter",
       "digitals",
-      "showreel",
       "primary_photo",
-      "voice_sample",
     ]);
     expect(result.score).toBe(55);
   });

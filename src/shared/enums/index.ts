@@ -330,7 +330,10 @@ export type ProfileVisibility = (typeof ProfileVisibilityValues)[number];
 export const LocationPrecisionValues = ["CITY", "GOVERNORATE"] as const;
 export type LocationPrecision = (typeof LocationPrecisionValues)[number];
 
-export const MediaKindValues = ["IMAGE", "VIDEO", "AUDIO"] as const;
+// Production round 3: AUDIO (dialect voice samples) is retired. It stays in
+// the PG MediaKind enum for the soft-deleted rows; the API neither accepts
+// nor emits it.
+export const MediaKindValues = ["IMAGE", "VIDEO"] as const;
 export type MediaKind = (typeof MediaKindValues)[number];
 
 // Social platforms a talent may link on their public profile. Rendered as
