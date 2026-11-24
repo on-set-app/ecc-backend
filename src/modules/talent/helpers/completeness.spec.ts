@@ -109,10 +109,7 @@ describe("computeCompleteness v2", () => {
   });
 
   it("gives a leftover AUDIO row (retired voice sample) no credit", () => {
-    const result = computeCompleteness(
-      {},
-      [media({ kind: "AUDIO" })],
-    );
+    const result = computeCompleteness({}, [media({ kind: "AUDIO" })]);
     expect(result.score).toBe(0);
     expect(result.missingItems).not.toContain("voice_sample");
   });
