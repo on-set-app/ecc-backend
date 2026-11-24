@@ -1,15 +1,22 @@
 import type { Dialect, LegacyTalentCategory } from "../enums/index";
 
 // =============================================================================
-// ON-SET structured skills taxonomy (Phase 2).
+// ON-SET structured skills taxonomy (Phase 2; reviewed in production round 2).
 // -----------------------------------------------------------------------------
-// Transcribed VERBATIM from the ON-SET prototype
+// Phase 2 transcribed it from the ON-SET prototype
 // (.planning/onset-analysis/dc-source.jsx: SKILL_EN, L_LANG, L_PRO, SKILLS).
-// Do not re-translate or "improve" strings — the ARABIC label is the
-// canonical stored value in TalentProfile.skills / Role.skillRequirements;
-// English is display-only. Values already stored that are not in this
-// taxonomy are the "legacy bucket": they stay valid free text and render
-// as-is (skillLabel falls back to the stored string).
+// The ARABIC value is the canonical stored value in TalentProfile.skills /
+// skillsDetailed and Role.requiredSkills / preferredSkills — NEVER change an
+// existing value; English is display-only and may be reworded. Values already
+// stored that are not in this taxonomy are the "legacy bucket": they stay
+// valid free text and render as-is (skillLabel falls back to the stored
+// string).
+//
+// Production round 2 (decision 13): a Performance group leads; "Speech &
+// languages" became "Voice & languages" and lost its dialect subgroups to the
+// dialects field (decision 12); common missing items were added (Egyptian
+// dances, sports, combat, instruments, vehicles, trades). Items are ordered
+// most-asked first within a group — order is display-only.
 //
 // Flags:
 //   warn    — safety-sensitive skill; UI shows a warning tooltip
@@ -64,25 +71,26 @@ export interface SkillGroup {
 }
 
 export const SKILL_GROUPS: readonly SkillGroup[] = [
+  // Production round 2 (decision 13): performance skills a casting call asks
+  // for that had no home in the prototype's groups.
   {
-    id: "drive",
-    icon: "🚗",
-    name: { ar: "القيادة", en: "Driving" },
-    kidHide: true,
+    id: "perform",
+    icon: "🎭",
+    name: { ar: "الأداء", en: "Performance" },
     subs: [
       {
+        levels: "PRO",
         items: [
-          { value: "سيارة أوتوماتيك", en: "Automatic car" },
-          { value: "سيارة مانيوال", en: "Manual car" },
-          { value: "موتوسيكل", en: "Motorcycle" },
-          { value: "دراجة", en: "Bicycle" },
-          { value: "توك توك", en: "Tuk-tuk" },
-          {
-            value: "معدات ثقيلة",
-            en: "Heavy machinery",
-            warn: true,
-            kidHide: true,
-          },
+          { value: "ارتجال", en: "Improvisation" },
+          { value: "بكاء عند الطلب", en: "Crying on cue" },
+          { value: "ستاند أب كوميدي", en: "Stand-up comedy" },
+          { value: "قتال مسرحي", en: "Stage combat", warn: true },
+          { value: "تقديم برامج", en: "Presenting & hosting" },
+          { value: "موديلنج وعروض أزياء", en: "Modelling & runway" },
+          { value: "ألعاب خفة", en: "Magic tricks" },
+          { value: "جاجلينج", en: "Juggling" },
+          { value: "تحريك عرائس", en: "Puppetry" },
+          { value: "تقليد أصوات وشخصيات", en: "Impressions" },
         ],
       },
     ],
@@ -90,7 +98,10 @@ export const SKILL_GROUPS: readonly SkillGroup[] = [
   {
     id: "talk",
     icon: "🗣️",
-    name: { ar: "الكلام واللغات", en: "Speech & languages" },
+    // Round 2: was "الكلام واللغات" / "Speech & languages". The Egyptian and
+    // Arabic dialect subgroups moved to the dialects field (decision 12;
+    // LEGACY_DIALECT_SKILL_VALUES below).
+    name: { ar: "الصوت واللغات", en: "Voice & languages" },
     subs: [
       {
         title: { ar: "لغات أجنبية", en: "Foreign languages" },
@@ -102,25 +113,8 @@ export const SKILL_GROUPS: readonly SkillGroup[] = [
           { value: "إيطالي", en: "Italian" },
           { value: "إسباني", en: "Spanish" },
           { value: "تركي", en: "Turkish" },
-        ],
-      },
-      {
-        title: { ar: "لهجات مصرية", en: "Egyptian dialects" },
-        items: [
-          { value: "صعيدي", en: "Saidi" },
-          { value: "إسكندراني", en: "Alexandrian" },
-          { value: "بورسعيدي", en: "Port Said" },
-          { value: "نوبي", en: "Nubian" },
-          { value: "بدوي", en: "Bedouin" },
-        ],
-      },
-      {
-        title: { ar: "لهجات عربية", en: "Arabic dialects" },
-        items: [
-          { value: "خليجي", en: "Gulf" },
-          { value: "شامي", en: "Levantine" },
-          { value: "مغربي", en: "Maghrebi" },
-          { value: "عربي فصحى سليم", en: "Modern Standard Arabic" },
+          { value: "روسي", en: "Russian" },
+          { value: "صيني", en: "Chinese" },
         ],
       },
       {
@@ -130,6 +124,8 @@ export const SKILL_GROUPS: readonly SkillGroup[] = [
           { value: "دبلجة", en: "Dubbing" },
           { value: "إنشاد", en: "Religious chanting" },
           { value: "غناء", en: "Singing" },
+          { value: "راب", en: "Rap" },
+          { value: "تلاوة قرآن", en: "Quran recitation" },
         ],
       },
     ],
@@ -145,6 +141,10 @@ export const SKILL_GROUPS: readonly SkillGroup[] = [
           { value: "رقص شرقي", en: "Belly dance" },
           { value: "هيب هوب", en: "Hip hop" },
           { value: "رقص شعبي وفلكلور", en: "Folk dance" },
+          { value: "تنورة", en: "Tanoura" },
+          { value: "تحطيب", en: "Tahtib (stick dance)" },
+          { value: "رقص معاصر", en: "Contemporary dance" },
+          { value: "دبكة", en: "Dabke" },
           { value: "باليه", en: "Ballet" },
           { value: "سالسا", en: "Salsa" },
           { value: "تانجو", en: "Tango" },
@@ -165,12 +165,17 @@ export const SKILL_GROUPS: readonly SkillGroup[] = [
         title: { ar: "عامة", en: "General" },
         levels: "PRO",
         items: [
-          { value: "جيم", en: "Gym" },
+          { value: "جيم", en: "Gym & fitness" },
           { value: "جري", en: "Running" },
-          { value: "تنس", en: "Tennis" },
+          { value: "يوجا", en: "Yoga" },
+          { value: "كورة قدم", en: "Football" },
           { value: "سلة", en: "Basketball" },
           { value: "كرة يد", en: "Handball" },
-          { value: "كورة قدم", en: "Football" },
+          { value: "كرة طايرة", en: "Volleyball" },
+          { value: "تنس", en: "Tennis" },
+          { value: "اسكواش", en: "Squash" },
+          { value: "سكيت بورد", en: "Skateboarding" },
+          { value: "باتيناج", en: "Roller skating" },
         ],
       },
       {
@@ -188,10 +193,14 @@ export const SKILL_GROUPS: readonly SkillGroup[] = [
         levels: "PRO",
         items: [
           { value: "بوكس", en: "Boxing" },
+          { value: "كيك بوكسينج", en: "Kickboxing" },
           { value: "كاراتيه", en: "Karate" },
+          { value: "كونغ فو", en: "Kung fu" },
           { value: "تايكوندو", en: "Taekwondo" },
-          { value: "مبارزة", en: "Fencing" },
           { value: "جودو", en: "Judo" },
+          { value: "مصارعة", en: "Wrestling" },
+          { value: "مبارزة", en: "Fencing" },
+          { value: "فنون قتالية مختلطة", en: "MMA", warn: true },
         ],
       },
       {
@@ -215,13 +224,44 @@ export const SKILL_GROUPS: readonly SkillGroup[] = [
         items: [
           { value: "جيتار", en: "Guitar" },
           { value: "بيانو", en: "Piano" },
+          { value: "أورج", en: "Keyboard" },
           { value: "عود", en: "Oud" },
+          { value: "قانون", en: "Qanun" },
           { value: "كمان", en: "Violin" },
           { value: "طبلة", en: "Tabla" },
           { value: "درامز", en: "Drums" },
           { value: "ناي", en: "Ney flute" },
           { value: "أكورديون", en: "Accordion" },
+          { value: "ساكسفون", en: "Saxophone" },
+          { value: "ترومبيت", en: "Trumpet" },
           { value: "بيت بوكس", en: "Beatbox" },
+          { value: "دي جي", en: "DJ" },
+        ],
+      },
+    ],
+  },
+  {
+    id: "drive",
+    icon: "🚗",
+    name: { ar: "القيادة", en: "Driving" },
+    kidHide: true,
+    subs: [
+      {
+        items: [
+          { value: "سيارة أوتوماتيك", en: "Automatic car" },
+          { value: "سيارة مانيوال", en: "Manual car" },
+          { value: "موتوسيكل", en: "Motorcycle" },
+          { value: "دراجة", en: "Bicycle" },
+          { value: "توك توك", en: "Tuk-tuk" },
+          { value: "ميكروباص", en: "Microbus", kidHide: true },
+          { value: "عربية نقل", en: "Truck", kidHide: true },
+          { value: "مركب", en: "Boat" },
+          {
+            value: "معدات ثقيلة",
+            en: "Heavy machinery",
+            warn: true,
+            kidHide: true,
+          },
         ],
       },
     ],
@@ -234,14 +274,18 @@ export const SKILL_GROUPS: readonly SkillGroup[] = [
       {
         items: [
           { value: "طبخ", en: "Cooking" },
+          { value: "باريستا", en: "Barista" },
           { value: "حلاقة", en: "Barbering" },
+          { value: "مكياج", en: "Make-up" },
           { value: "خياطة", en: "Sewing" },
           { value: "نجارة", en: "Carpentry" },
           { value: "ميكانيكا", en: "Mechanics" },
           { value: "كهرباء", en: "Electrical work" },
           { value: "تمريض", en: "Nursing" },
-          { value: "مكياج", en: "Make-up" },
           { value: "تدريب رياضي", en: "Personal training" },
+          { value: "رسم", en: "Drawing & painting" },
+          { value: "خط عربي", en: "Arabic calligraphy" },
+          { value: "تصوير", en: "Photography" },
           { value: "لغة إشارة", en: "Sign language" },
           { value: "التعامل مع حيوانات", en: "Animal handling" },
           {
