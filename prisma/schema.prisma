@@ -67,12 +67,24 @@ enum TalentCategory {
   PROMOTER
 }
 
+// EGYPTIAN = Cairene / general Egyptian. Production round 2 (decision 12)
+// appended the rest with ADD VALUE only (no rebuild); picker order lives in
+// shared/enums DIALECT_PICKER_ORDER, not here.
 enum Dialect {
   EGYPTIAN
   LEVANTINE
   KHALEEJI
   MSA
   OTHER
+  SAIDI
+  ALEXANDRIAN
+  CANAL
+  FELLAHI
+  BEDOUIN
+  NUBIAN
+  IRAQI
+  MAGHREBI
+  SUDANESE
 }
 
 enum ProjectType {
@@ -953,7 +965,7 @@ model MediaAsset {
   // the dialect-aware filter in talent search (Phase 3) and lets the
   // talent profile expose tap-to-play per dialect. NULL for IMAGE/VIDEO.
   // Stored as the same string union as the Dialect type in shared/enums
-  // (EGYPTIAN, LEVANTINE, KHALEEJI, MSA, OTHER).
+  // (DialectValues — fourteen values since production round 2).
   dialect    String?
   // ON-SET Phase 2: comp-card slot type (IMAGE only; Phase 4 backfills
   // existing photos to OTHER and ships the typed-slot upload UX).

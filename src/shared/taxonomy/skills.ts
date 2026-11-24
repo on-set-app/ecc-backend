@@ -1,4 +1,4 @@
-import type { LegacyTalentCategory } from "../enums/index";
+import type { Dialect, LegacyTalentCategory } from "../enums/index";
 
 // =============================================================================
 // ON-SET structured skills taxonomy (Phase 2).
@@ -346,3 +346,23 @@ export const LEGACY_CATEGORY_SKILL_TAGS = {
   PRESENTER: "تقديم",
   PROMOTER: "تقديم",
 } as const satisfies Record<LegacyTalentCategory, string>;
+
+/**
+ * Production round 2 (decision 12): the dialect "skills" the talk group used
+ * to list, and the Dialect each became. Migration
+ * 20261124121100_dialect_skills_to_dialects moved stored picks (talent skills
+ * and skillsDetailed, role required/preferred skills) into the dialects arrays
+ * with exactly this map. A role already holding the 5-dialect maximum kept
+ * the values that did not fit as skill text, so clients may still meet one.
+ */
+export const LEGACY_DIALECT_SKILL_VALUES = {
+  صعيدي: "SAIDI",
+  إسكندراني: "ALEXANDRIAN",
+  بورسعيدي: "CANAL",
+  نوبي: "NUBIAN",
+  بدوي: "BEDOUIN",
+  خليجي: "KHALEEJI",
+  شامي: "LEVANTINE",
+  مغربي: "MAGHREBI",
+  "عربي فصحى سليم": "MSA",
+} as const satisfies Record<string, Dialect>;
