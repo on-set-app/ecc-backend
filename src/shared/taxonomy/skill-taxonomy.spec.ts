@@ -6,11 +6,47 @@ import {
   pickableGroups,
   ReorderSkillTaxonomyInput,
   SEED_ARCHIVED_SKILL_VALUES,
+  SEED_GROUP_NAME_AR,
+  SEED_SECTION_TITLE_AR,
+  SEED_SKILL_LABEL_AR,
   SKILL_TAXONOMY_SEED,
   skillLabelFromIndex,
   SkillTaxonomyView,
   UpdateSkillInput,
 } from "./skill-taxonomy";
+
+describe("seed Arabic label overrides", () => {
+  it("only name skills, groups and sections that exist", () => {
+    for (const value of Object.keys(SEED_SKILL_LABEL_AR)) {
+      expect(ALL_SKILL_VALUES).toContain(value);
+    }
+    const slugs = SKILL_GROUPS.map((g) => g.id);
+    for (const slug of Object.keys(SEED_GROUP_NAME_AR)) {
+      expect(slugs).toContain(slug);
+    }
+    const sectionKeys = SKILL_GROUPS.flatMap((g) =>
+      g.subs.flatMap((s) => (s.title ? [`${g.id}/${s.title.en}`] : [])),
+    );
+    for (const key of Object.keys(SEED_SECTION_TITLE_AR)) {
+      expect(sectionKeys).toContain(key);
+    }
+  });
+
+  it("change labels only — stored values stay the original Arabic", () => {
+    const index = buildSkillIndex(SKILL_TAXONOMY_SEED);
+    expect(index.get("بوكس")?.label.ar).toBe("ملاكمة");
+    expect(index.get("بكاء عند الطلب")?.label.ar).toBe("بكاء عند الطلب");
+    const drive = SKILL_TAXONOMY_SEED.groups.find((g) => g.slug === "drive");
+    expect(drive?.name.ar).toBe("السواقة");
+    const sport = SKILL_TAXONOMY_SEED.groups.find((g) => g.slug === "sport");
+    expect(sport?.sections.map((s) => s.title?.ar)).toEqual([
+      "رياضات عامة",
+      "رياضات مائية",
+      "رياضات قتالية",
+      "رياضات متخصصة",
+    ]);
+  });
+});
 
 describe("SKILL_TAXONOMY_SEED", () => {
   it("is a valid taxonomy view holding every static skill exactly once", () => {

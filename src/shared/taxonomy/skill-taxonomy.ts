@@ -403,9 +403,43 @@ export const SEED_ARCHIVED_SKILL_VALUES: readonly string[] = [
 
 /**
  * Better Arabic display labels for seed skills (value → label), from the
- * round 3 Arabic review. Values never change; only labels do.
+ * round 3 Egyptian Arabic review (mobile docs/i18n/skill-labels-ar.json,
+ * reviewed). Values never change; only labels do.
  */
-export const SEED_SKILL_LABEL_AR: Readonly<Record<string, string>> = {};
+export const SEED_SKILL_LABEL_AR: Readonly<Record<string, string>> = {
+  "قتال مسرحي": "قتال تمثيلي",
+  "موديلنج وعروض أزياء": "موديلينج وعروض أزياء",
+  جيم: "جيم ولياقة بدنية",
+  سلة: "كرة سلة",
+  سيرفينج: "ركوب الأمواج",
+  بوكس: "ملاكمة",
+  Stunts: "مشاهد أكشن خطرة",
+  "سيارة أوتوماتيك": "عربية أوتوماتيك",
+  "سيارة مانيوال": "عربية مانيوال",
+  دراجة: "عجلة",
+  "تدريب رياضي": "تدريب شخصي",
+  تصوير: "تصوير فوتوغرافي",
+  "لغة إشارة": "لغة الإشارة",
+  "التعامل مع حيوانات": "التعامل مع الحيوانات",
+  "طيران درون": "قيادة درون",
+  "تمثيل مسرح مدرسي": "تمثيل في مسرح المدرسة",
+  "لغة أجنبية من المدرسة": "لغة أجنبية اتعلّمتها في المدرسة",
+};
+
+/** Arabic group names from the same review, by group slug. */
+export const SEED_GROUP_NAME_AR: Readonly<Record<string, string>> = {
+  drive: "السواقة",
+  music: "الموسيقى والعزف",
+  school: "مهارات مدرسية وحسب السن",
+};
+
+/** Arabic section titles from the same review, by `slug/English title`. */
+export const SEED_SECTION_TITLE_AR: Readonly<Record<string, string>> = {
+  "sport/General": "رياضات عامة",
+  "sport/Water": "رياضات مائية",
+  "sport/Combat": "رياضات قتالية",
+  "sport/Special": "رياضات متخصصة",
+};
 
 export const SKILL_TAXONOMY_SEED: SkillTaxonomyView = {
   revision: 0,
@@ -413,12 +447,22 @@ export const SKILL_TAXONOMY_SEED: SkillTaxonomyView = {
     id: `skg_${group.id}`,
     slug: group.id,
     icon: SEED_GROUP_ICONS[group.id] ?? "star",
-    name: { ar: group.name.ar, en: group.name.en },
+    name: {
+      ar: SEED_GROUP_NAME_AR[group.id] ?? group.name.ar,
+      en: group.name.en,
+    },
     audience: group.kidOnly ? "KIDS" : group.kidHide ? "ADULTS" : "ALL",
     archived: false,
     sections: group.subs.map((sub, sectionIndex) => ({
       id: `sks_${group.id}_${sectionIndex}`,
-      title: sub.title ? { ar: sub.title.ar, en: sub.title.en } : null,
+      title: sub.title
+        ? {
+            ar:
+              SEED_SECTION_TITLE_AR[`${group.id}/${sub.title.en}`] ??
+              sub.title.ar,
+            en: sub.title.en,
+          }
+        : null,
       levels: sub.levels ?? null,
       skills: sub.items.map((item, itemIndex) => ({
         id: `sk_${group.id}_${sectionIndex}_${itemIndex}`,
