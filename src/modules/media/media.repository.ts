@@ -6,8 +6,8 @@ import { isTypedShotType, type ShotType } from "@shared";
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
 // The gallery is IMAGE + VIDEO — the only kinds a talent can upload. The
-// filter keeps soft-deleted-era rows of the retired AUDIO kind (production
-// round 3) out of every list, count and ordering.
+// filter keeps any leftover row of the retired AUDIO kind (production round
+// 3) out of every list, count and ordering.
 const GALLERY_KINDS = ["IMAGE", "VIDEO"] as const;
 
 // Typed comp-card slot list is shared (shared/dto/media.ts) — the service
