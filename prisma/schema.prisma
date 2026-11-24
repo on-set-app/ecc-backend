@@ -131,6 +131,10 @@ enum LocationPrecision {
   GOVERNORATE
 }
 
+// AUDIO (dialect voice samples) was retired in production round 3: every
+// AUDIO row was soft-deleted by 20261124150000_retire_voice_over and the
+// shared MediaKindValues union no longer carries it, so nothing creates one.
+// It stays in the PG type because dropping an enum value needs a rebuild.
 enum MediaKind {
   IMAGE
   VIDEO
@@ -972,11 +976,9 @@ model MediaAsset {
   // voice samples are keyed by dialect, never by position). Assigned
   // max+1 on register, rewritten wholesale by the reorder endpoint.
   position   Int           @default(0)
-  // For AUDIO assets: which Arabic dialect the sample demonstrates. Drives
-  // the dialect-aware filter in talent search (Phase 3) and lets the
-  // talent profile expose tap-to-play per dialect. NULL for IMAGE/VIDEO.
-  // Stored as the same string union as the Dialect type in shared/enums
-  // (DialectValues — fourteen values since production round 2).
+  // Retired with AUDIO voice samples (production round 3): it named the
+  // dialect a sample demonstrated. Only the soft-deleted AUDIO rows carry a
+  // value; nothing reads or writes it any more.
   dialect    String?
   // ON-SET Phase 2: comp-card slot type (IMAGE only; Phase 4 backfills
   // existing photos to OTHER and ships the typed-slot upload UX).
