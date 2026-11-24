@@ -300,6 +300,72 @@ describe("integration — QA 2026-11-02 projects slice", () => {
   });
 
   // ===========================================================================
+  // Production round 2 (decision 6) — location optional until submit
+  // ===========================================================================
+  describe("location optional until submit", () => {
+    it("opens a draft with no location, refuses its submit, then submits once it has one", async () => {
+      const producer = await makeProducer();
+      const auth = `Bearer ${producer.token}`;
+      const { city: _c, governorate: _g, ...noLocation } = PROJECT_BODY;
+
+      const created = await http()
+        .post("/v1/projects")
+        .set("Authorization", auth)
+        .send(noLocation)
+        .expect(201);
+      expect(created.body.city).toBeNull();
+      expect(created.body.governorate).toBeNull();
+      const projectId = created.body.id as string;
+      await http()
+        .post(`/v1/projects/${projectId}/roles`)
+        .set("Authorization", auth)
+        .send(ROLE_BODY)
+        .expect(201);
+
+      const refused = await http()
+        .post(`/v1/projects/${projectId}/submit`)
+        .set("Authorization", auth)
+        .expect(409);
+      expect(refused.body.code).toBe("PROJECT_LOCATION_REQUIRED");
+
+      // A governorate alone is still not enough.
+      await http()
+        .patch(`/v1/projects/${projectId}`)
+        .set("Authorization", auth)
+        .send({ governorate: "Giza" })
+        .expect(200);
+      const stillRefused = await http()
+        .post(`/v1/projects/${projectId}/submit`)
+        .set("Authorization", auth)
+        .expect(409);
+      expect(stillRefused.body.code).toBe("PROJECT_LOCATION_REQUIRED");
+
+      await http()
+        .patch(`/v1/projects/${projectId}`)
+        .set("Authorization", auth)
+        .send({ city: "Sheikh Zayed" })
+        .expect(200);
+      const submitted = await http()
+        .post(`/v1/projects/${projectId}/submit`)
+        .set("Authorization", auth)
+        .expect(201);
+      expect(submitted.body.status).toBe("PENDING_REVIEW");
+      expect(submitted.body.city).toBe("Sheikh Zayed");
+      expect(submitted.body.governorate).toBe("Giza");
+    });
+
+    it("refuses to clear a location with null", async () => {
+      const producer = await makeProducer();
+      const { projectId } = await draftWithRole(producer.token);
+      await http()
+        .patch(`/v1/projects/${projectId}`)
+        .set("Authorization", `Bearer ${producer.token}`)
+        .send({ city: null })
+        .expect(400);
+    });
+  });
+
+  // ===========================================================================
   // Public talent profile + invalid path ids
   // ===========================================================================
   describe("public talent profile", () => {

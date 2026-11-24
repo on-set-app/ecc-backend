@@ -48,6 +48,7 @@ import {
   ProjectCoverKeyInvalidError,
   ProjectDeadlinePassedError,
   ProjectHasLiveBookingsError,
+  ProjectLocationRequiredError,
   ProjectShootDatesRequiredError,
   ProjectInvalidTransitionError,
   ProjectNotEditableError,
@@ -219,8 +220,9 @@ export class ProjectService {
       title: redactContactDetails(input.title),
       type: input.type,
       description: redactContactDetails(input.description),
-      city: input.city,
-      governorate: input.governorate,
+      // Production round 2 (decision 6): optional until submit.
+      city: input.city ?? null,
+      governorate: input.governorate ?? null,
       // Accepted by the schema since Phase 8 and read by schedule, hub, the
       // booking reveal and the shoot-day notification — but never once
       // written. A producer typing the address got a silent no-op, and every
@@ -372,7 +374,11 @@ export class ProjectService {
     }
   }
 
-  /** City and governorate can move in separate patches; check the pair. */
+  /**
+   * City and governorate can move in separate patches; check the pair.
+   * Decision 6: either may still be unset on a draft. No city → nothing to
+   * check; a city with no governorate yet → taxonomy membership only.
+   */
   private assertMergedCity(
     project: ProjectWithRoles,
     input: UpdateProjectInput,
@@ -380,7 +386,7 @@ export class ProjectService {
     if (input.city === undefined && input.governorate === undefined) return;
     const city = input.city ?? project.city;
     const governorate = input.governorate ?? project.governorate;
-    if (!isProjectCityValid(city, governorate)) {
+    if (city !== null && !isProjectCityValid(city, governorate)) {
       throw new ProjectCityInvalidError(
         "city must be a city of the project's governorate",
       );
@@ -592,6 +598,16 @@ export class ProjectService {
     // Existing PUBLISHED projects are deliberately NOT backfilled — inventing
     // dates for live casting calls would be worse than the gap. From here on
     // new submits carry them.
+    //
+    // Production round 2 (decision 6): the location follows the same rule.
+    // A draft opens without one (the wizard asks on step 2); past this point
+    // the project is talent-facing, and every public read is typed non-null
+    // on the strength of this check (see published-location.ts).
+    if (!project.city || !project.governorate) {
+      throw new ProjectLocationRequiredError(
+        "Set the shoot's governorate and city before submitting — talent check whether they can get there",
+      );
+    }
     if (!project.shootStart) {
       throw new ProjectShootDatesRequiredError(
         "Set a shoot start date before submitting — talent check it against their calendar",

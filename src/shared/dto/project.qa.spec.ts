@@ -63,6 +63,53 @@ describe("project city", () => {
   });
 });
 
+// Production round 2 (decision 6): the location moved to the wizard's second
+// step, so a draft opens without one. Submit is where it becomes required
+// (PROJECT_LOCATION_REQUIRED, ProjectService.submit).
+describe("project location is optional at create", () => {
+  const { city: _city, governorate: _governorate, ...NO_LOCATION } = BASE;
+
+  it("opens a draft with neither city nor governorate", () => {
+    const r = CreateProjectInput.safeParse(NO_LOCATION);
+    expect(r.success).toBe(true);
+    expect(r.data).not.toHaveProperty("city");
+    expect(r.data).not.toHaveProperty("governorate");
+  });
+
+  it("accepts a governorate on its own", () => {
+    expect(
+      CreateProjectInput.safeParse({ ...NO_LOCATION, governorate: "Giza" })
+        .success,
+    ).toBe(true);
+  });
+
+  it("still checks a city sent without a governorate against the taxonomy", () => {
+    expect(
+      CreateProjectInput.safeParse({ ...NO_LOCATION, city: "Sheikh Zayed" })
+        .success,
+    ).toBe(true);
+    const r = CreateProjectInput.safeParse({
+      ...NO_LOCATION,
+      city: "my flat on 26th of July st",
+    });
+    expect(appCodes(r)).toContain("PROJECT_CITY_INVALID");
+  });
+
+  it("still refuses a governorate outside the taxonomy", () => {
+    expect(
+      CreateProjectInput.safeParse({ ...NO_LOCATION, governorate: "Atlantis" })
+        .success,
+    ).toBe(false);
+  });
+
+  it("does not let an update clear a location (null is not a value)", () => {
+    expect(UpdateProjectInput.safeParse({ city: null }).success).toBe(false);
+    expect(UpdateProjectInput.safeParse({ governorate: null }).success).toBe(
+      false,
+    );
+  });
+});
+
 describe("past dates carry PROJECT_DATE_IN_PAST", () => {
   it("on create", () => {
     const r = CreateProjectInput.safeParse({

@@ -374,6 +374,22 @@ export class ProjectShootDatesRequiredError extends AppError {
 }
 
 /**
+ * Production round 2 (decision 6) — submit attempted on a project with no
+ * city or no governorate.
+ *
+ * Same shape as the shoot-date rule above: the wizard asks for the location
+ * on its second step, so a draft must be able to exist without one. Submit is
+ * the gate because everything past it is talent-facing — discovery filters,
+ * match scoring and saved-search alerts key off the governorate, and every
+ * public read prints the city. Those views are typed non-null on the strength
+ * of this check.
+ */
+export class ProjectLocationRequiredError extends AppError {
+  readonly code = ErrorCodes.PROJECT_LOCATION_REQUIRED;
+  readonly status = 409;
+}
+
+/**
  * ON-SET Phase 7 — reopen called on a project with no auto-closed roles.
  * Silently succeeding would tell the producer their casting call is live
  * again when nothing changed.

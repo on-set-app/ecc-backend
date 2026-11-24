@@ -184,8 +184,18 @@ function toKpi(
   };
 }
 
+/**
+ * Project.governorate is nullable (decision 6: a draft may not have picked
+ * one). Live projects always carry one; a null bucket — only reachable for a
+ * row that skipped submit — has no governorate to plot, so it is dropped,
+ * the same way out-of-taxonomy values are dropped in `geo`.
+ */
 function countsBy(
-  rows: readonly { governorate: string; _count: { _all: number } }[],
+  rows: readonly { governorate: string | null; _count: { _all: number } }[],
 ): Map<string, number> {
-  return new Map(rows.map((r) => [r.governorate, r._count._all]));
+  return new Map(
+    rows.flatMap((r) =>
+      r.governorate === null ? [] : [[r.governorate, r._count._all] as const],
+    ),
+  );
 }

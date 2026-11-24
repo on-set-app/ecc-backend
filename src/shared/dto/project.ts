@@ -299,8 +299,12 @@ export const CreateProjectInput = z
     title: Title,
     type: z.enum(ProjectTypeValues),
     description: Description,
-    city: City,
-    governorate: Governorate,
+    // Production round 2 (decision 6): optional until submit — the wizard
+    // asks for the location on its second step. Still taxonomy-checked when
+    // sent (refineCity); submit refuses a project missing either
+    // (PROJECT_LOCATION_REQUIRED).
+    city: City.optional(),
+    governorate: Governorate.optional(),
     addressLine: AddressLine.optional(),
     // Omitted = RANGE. Plain optionals (no .default) so the zod-v4 mobile
     // mirror stays identical — see the note on UpdateRoleInput.
@@ -342,6 +346,8 @@ export type CreateProjectInput = z.infer<typeof CreateProjectInput>;
 // UpdateProjectInput — partial edits while DRAFT (or REJECTED → bumps to
 // DRAFT atomically). All fields optional; shootEnd >= shootStart constraint
 // applies when both are present in the same patch.
+// city/governorate are deliberately NOT nullable: a location can be set or
+// moved, never cleared, so a project that passed submit keeps one for good.
 // =============================================================================
 export const UpdateProjectInput = z
   .object({
@@ -652,8 +658,11 @@ export const ProjectView = z.object({
   title: z.string(),
   type: z.enum(ProjectTypeValues),
   description: z.string(),
-  city: z.string(),
-  governorate: z.string(),
+  // Production round 2 (decision 6): null on a draft that has not picked its
+  // location yet. Owner/admin view only — every talent-facing project read
+  // stays non-null, because only projects that passed submit reach them.
+  city: z.string().nullable(),
+  governorate: z.string().nullable(),
   // ON-SET Phase 8. ProjectView is served to the owning producer and to
   // admins only — both already know where their own shoot is — so it is
   // unconditional HERE. The reveal rule governs the talent-facing views.

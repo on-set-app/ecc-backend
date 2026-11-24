@@ -2098,6 +2098,100 @@ describe("ProjectService — shoot dates at submit", () => {
 });
 
 // =============================================================================
+// Production round 2 (decision 6) — the location is optional until submit.
+// =============================================================================
+
+describe("ProjectService — location at submit", () => {
+  const verified = { id: "p1", userId: "u1", verified: true };
+
+  it.each([
+    ["no city", { city: null }],
+    ["no governorate", { governorate: null }],
+    ["no location at all", { city: null, governorate: null }],
+  ])("rejects a submit with %s", async (_label, location) => {
+    // Every talent-facing read prints where the shoot is, and discovery,
+    // match scoring and saved-search alerts filter on the governorate. A
+    // casting call reaches none of them without passing this gate.
+    const { svc, repo } = makeService(verified);
+    repo.findById.mockResolvedValue(
+      withRoles(makeProjectRow({ shootStart: FUTURE_SHOOT, ...location }), [
+        makeRoleRow(),
+      ]),
+    );
+
+    await expect(svc.submit("u1", "pr1")).rejects.toMatchObject({
+      code: "PROJECT_LOCATION_REQUIRED",
+      status: 409,
+    });
+    expect(repo.update).not.toHaveBeenCalled();
+  });
+
+  it("submits once both are set", async () => {
+    const { svc, repo } = makeService(verified);
+    repo.findById.mockResolvedValue(
+      withRoles(makeProjectRow({ shootStart: FUTURE_SHOOT }), [makeRoleRow()]),
+    );
+    repo.update.mockResolvedValue(
+      withRoles(makeProjectRow({ status: "PENDING_REVIEW" })),
+    );
+
+    await svc.submit("u1", "pr1");
+
+    expect(repo.update).toHaveBeenCalledWith(
+      "pr1",
+      expect.objectContaining({ status: "PENDING_REVIEW" }),
+    );
+  });
+
+  it("opens a draft with no location and reads it back as null", async () => {
+    const { svc, repo } = makeService();
+    repo.create.mockResolvedValue(
+      withRoles(makeProjectRow({ city: null, governorate: null })),
+    );
+    const {
+      city: _city,
+      governorate: _governorate,
+      ...noLocation
+    } = validInput;
+
+    const view = await svc.createForUser("u1", noLocation);
+
+    expect(repo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ city: null, governorate: null }),
+    );
+    expect(view.city).toBeNull();
+    expect(view.governorate).toBeNull();
+  });
+
+  it("checks a city patched onto a draft with no governorate against the taxonomy only", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(
+      withRoles(makeProjectRow({ city: null, governorate: null })),
+    );
+    repo.update.mockResolvedValue(withRoles(makeProjectRow()));
+
+    await svc.update("u1", "pr1", { city: "Sheikh Zayed" });
+
+    expect(repo.update).toHaveBeenCalledWith(
+      "pr1",
+      { city: "Sheikh Zayed" },
+      GUARDED_WRITE,
+    );
+  });
+
+  it("refuses a governorate patched under a stored city it does not contain", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(
+      withRoles(makeProjectRow({ city: "Maadi", governorate: null })),
+    );
+
+    await expect(
+      svc.update("u1", "pr1", { governorate: "Giza" }),
+    ).rejects.toMatchObject({ code: "PROJECT_CITY_INVALID", status: 400 });
+  });
+});
+
+// =============================================================================
 // ON-SET Phase 9 — close.
 //
 // The load-bearing assertion in this block is the one that does NOT happen:

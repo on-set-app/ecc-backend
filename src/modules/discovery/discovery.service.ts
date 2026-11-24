@@ -19,6 +19,10 @@ import {
 import { NotFoundError, ValidationError } from "../../common/errors/app-error";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import { ConflictService } from "../availability/conflict.service";
+import {
+  publishedGovernorate,
+  publishedLocation,
+} from "../project/published-location";
 import { TalentRepository } from "../talent/talent.repository";
 
 import {
@@ -354,7 +358,8 @@ export class DiscoveryService {
         ageMin: row.ageMin ?? null,
         ageMax: row.ageMax ?? null,
         dialects: row.dialects,
-        governorate: row.project.governorate,
+        // Discovery reads PUBLISHED projects only — past submit, so set.
+        governorate: publishedGovernorate(row.project.governorate),
       },
       actor.match,
     );
@@ -531,8 +536,9 @@ function toDiscoverRoleView(
       id: row.project.id,
       title: row.project.title,
       type: row.project.type,
-      city: row.project.city,
-      governorate: row.project.governorate,
+      // PUBLISHED only (open-role predicate), so both are set; see
+      // published-location.ts for the explicit fallback.
+      ...publishedLocation(row.project),
       coverUrl: row.project.coverUrl ?? null,
       shootStart: row.project.shootStart?.toISOString() ?? null,
       shootEnd: row.project.shootEnd?.toISOString() ?? null,

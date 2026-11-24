@@ -15,6 +15,8 @@ import type {
   ConflictInfo,
 } from "@shared";
 
+import { publishedLocation } from "../project/published-location";
+
 // =============================================================================
 // Booking read-model assembly.
 // -----------------------------------------------------------------------------
@@ -77,8 +79,9 @@ export function toBookingRolePreview(
     projectId: role.projectId,
     projectTitle: role.project.title,
     category: role.category,
-    city: role.project.city,
-    governorate: role.project.governorate,
+    // A booking exists only on a project that passed submit, so both are set;
+    // see published-location.ts for the explicit fallback.
+    ...publishedLocation(role.project),
     addressLine: revealAddress ? role.project.addressLine : null,
     // The pin is the address in another form — same flag, same audience.
     lat: revealAddress ? role.project.lat : null,
