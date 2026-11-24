@@ -352,58 +352,58 @@ enum ConsentDoc {
 // --- User & Auth ---------------------------------------------------------
 
 model User {
-  id              String    @id @default(cuid())
+  id               String       @id @default(cuid())
   // Contact number. Since the email-login switch (2026-11-02) it is typed in
   // onboarding and NOT verified by SMS, so phoneVerifiedAt stays NULL for
   // those rows; it is never shown to the other side before a booking is
   // ACCEPTED. Kept unique: admin tooling and the seeds key on it.
-  phone           String?   @unique
-  phoneVerifiedAt DateTime?
+  phone            String?      @unique
+  phoneVerifiedAt  DateTime?
   // Sign-in identity for talents and producers (email + one-time code) and
   // for admins (email + password). Always stored trimmed and lower-cased;
   // a hand-written unique index on lower("email") (migration
   // 20261102130000_email_auth) makes the uniqueness case-insensitive even
   // for a row written around the DTO edge.
-  email           String?   @unique
+  email            String?      @unique
   // Set the first time the owner proves the address with a login code.
-  emailVerifiedAt DateTime?
+  emailVerifiedAt  DateTime?
   // Admin back-office sign-in (scrypt, self-describing format). NULL for
   // every talent/producer — they authenticate by email + OTP only.
-  passwordHash    String?
+  passwordHash     String?
   // Admin suspension (back-office M7). A suspended account can sign in and
   // read; every write is refused with ACCOUNT_SUSPENDED. Reason is shown to
   // the user; suspendedBy is the admin's user id for the audit trail.
   suspendedAt      DateTime?
   suspendedBy      String?
   suspensionReason String?
-  role            UserRole
-  roleConfirmedAt DateTime?
+  role             UserRole
+  roleConfirmedAt  DateTime?
   // ON-SET Phase 2: finer-grained account identity than UserRole. NULL for
   // ADMIN and for rows created before the backfill ran (defensive reads).
-  accountType     AccountType?
+  accountType      AccountType?
   // ON-SET Phase 2: legal/full name captured at signup (Phase 3 funnel).
   // Distinct from TalentProfile.displayName / stageName.
-  fullName        String?
+  fullName         String?
   // ON-SET is Arabic-first: fresh accounts default to 'ar'. User-set
   // language preference syncs back via PATCH /me/locale on session
   // hydrate or on a manual locale toggle. (Pre-Phase-2 rows keep whatever
   // they had — the default flip is not backfilled.)
-  locale          String    @default("ar")
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
-  deletedAt       DateTime?
+  locale           String       @default("ar")
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+  deletedAt        DateTime?
 
   talentProfile    TalentProfile?
   producerProfile  ProducerProfile?
   verifications    Verification[]
-  sentMessages     Message[]        @relation("from")
-  receivedMessages Message[]        @relation("to")
+  sentMessages     Message[]         @relation("from")
+  receivedMessages Message[]         @relation("to")
   refreshTokens    RefreshToken[]
-  auditLogs        AuditLog[]       @relation("actor")
+  auditLogs        AuditLog[]        @relation("actor")
   notifications    Notification[]
   deviceTokens     DeviceToken[]
-  reportsFiled     Report[]         @relation("reporter")
-  reportsResolved  Report[]         @relation("resolver")
+  reportsFiled     Report[]          @relation("reporter")
+  reportsResolved  Report[]          @relation("resolver")
   consents         UserConsent[]
   applicationNotes ApplicationNote[]
   clientLinks      ClientLink[]
@@ -507,31 +507,31 @@ model AuthRateLimit {
 // --- Talent --------------------------------------------------------------
 
 model TalentProfile {
-  id           String           @id @default(cuid())
-  userId       String           @unique
-  user         User             @relation(fields: [userId], references: [id], onDelete: Cascade)
-  displayName  String
-  bio          String?
-  categories   TalentCategory[]
-  gender       Gender
-  dob          DateTime
-  city         String
-  governorate  String
-  heightCm     Int?
-  languages    String[]
-  dialects     Dialect[]
+  id             String           @id @default(cuid())
+  userId         String           @unique
+  user           User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  displayName    String
+  bio            String?
+  categories     TalentCategory[]
+  gender         Gender
+  dob            DateTime
+  city           String
+  governorate    String
+  heightCm       Int?
+  languages      String[]
+  dialects       Dialect[]
   // Canonical ON-SET skill values (Arabic strings from
   // shared/taxonomy/skills.ts). Values outside the taxonomy are the
   // legacy free-text bucket — valid, rendered as stored.
-  skills       String[]
+  skills         String[]
   // ON-SET Phase 3: structured picks [{skill, level?}] — canonical Arabic
   // values + optional proficiency level. The bare skill values are
   // mirrored into `skills` on every skillsDetailed write so search and
   // matching keep reading one column.
-  skillsDetailed Json           @default("[]")
+  skillsDetailed Json             @default("[]")
   // Deprecated in favor of travelReadiness (Phase 4 wires the mapping);
   // kept for shipped clients.
-  openToTravel Boolean          @default(false)
+  openToTravel   Boolean          @default(false)
 
   // --- ON-SET Phase 2: comp-card attributes (all optional — the
   // complete-profile hub in Phase 4 drives fill-in; NULL = not provided).
@@ -592,12 +592,12 @@ model TalentProfile {
   // Written only by VerificationService.approve.
   idVerifiedAt DateTime?
 
-  applications Application[]
-  bookings     Booking[]
-  threads      Thread[]
-  ratings      Rating[]
-  invitations  Invitation[]
-  tapeRequests TapeRequest[]
+  applications    Application[]
+  bookings        Booking[]
+  threads         Thread[]
+  ratings         Rating[]
+  invitations     Invitation[]
+  tapeRequests    TapeRequest[]
   // ON-SET Phase 2 satellites (write paths arrive in Phases 4/7/8).
   savedRoles      SavedRole[]
   unavailableDays TalentUnavailableDay[]
@@ -609,8 +609,8 @@ model TalentProfile {
   // every Rating insert/delete so high-fan-out reads (discovery feed,
   // applications list) don't pay the aggregate cost per row. Avg is
   // rounded to 1 decimal at write time; null = no reviews yet.
-  ratingAvg   Float? @default(0)
-  ratingCount Int    @default(0)
+  ratingAvg          Float? @default(0)
+  ratingCount        Int    @default(0)
   // Phase 4: share of ratings scoring ≥4 (0–100), recomputed in the same
   // transaction as ratingAvg/ratingCount. Null until the sample reaches
   // RATING_RECOMMEND_MIN_COUNT so one review can't read "100%".
@@ -665,10 +665,10 @@ model ProducerProfile {
   firstProjectApprovedAt DateTime?
   canSearchTalent        Boolean   @default(false)
 
-  projects Project[]
-  bookings Booking[]
-  threads  Thread[]
-  ratings  Rating[]
+  projects     Project[]
+  bookings     Booking[]
+  threads      Thread[]
+  ratings      Rating[]
   invitations  Invitation[]
   tapeRequests TapeRequest[]
 
@@ -704,53 +704,53 @@ model ProducerProfile {
 // --- Project & Role ------------------------------------------------------
 
 model Project {
-  id              String          @id @default(cuid())
-  producerId      String
-  producer        ProducerProfile @relation(fields: [producerId], references: [id], onDelete: Cascade)
-  title           String
-  type            ProjectType
-  description     String
-  shootStart      DateTime?
-  shootEnd        DateTime?
+  id               String          @id @default(cuid())
+  producerId       String
+  producer         ProducerProfile @relation(fields: [producerId], references: [id], onDelete: Cascade)
+  title            String
+  type             ProjectType
+  description      String
+  shootStart       DateTime?
+  shootEnd         DateTime?
   // Production round 1. RANGE = every day in shootStart..shootEnd. DAYS =
   // only `shootDays` (YYYY-MM-DD, Cairo calendar days, sorted, unique);
   // shootStart/shootEnd are then derived = first/last day.
-  shootMode       ShootMode       @default(RANGE)
-  shootDays       String[]        @default([])
+  shootMode        ShootMode       @default(RANGE)
+  shootDays        String[]        @default([])
   // Production round 2 (decision 6): optional until submit. The wizard asks
   // for the location on its second step, so a draft opens without one;
   // submit refuses a project missing either (PROJECT_LOCATION_REQUIRED), and
   // UpdateProjectInput cannot clear them. Every project a talent can reach
   // (PENDING_REVIEW onward) therefore carries both — public views rely on it.
-  city            String?
-  governorate     String?
+  city             String?
+  governorate      String?
   // ON-SET Phase 8: street address of the shoot. The ONLY non-public field on
   // a project — city/governorate answer "can I get there?", an address says
   // where a named person will physically be on a known date. Never included
   // in a public or discovery read; revealed to a talent only once they hold
   // an ACCEPTED booking on this project (see BookingMapper).
-  addressLine     String?
+  addressLine      String?
   // Production round 1: the map pin. Exactly as private as addressLine —
   // owner + talent holding an ACCEPTED booking only. Both set or both null.
-  lat             Float?
-  lng             Float?
-  status          ProjectStatus   @default(DRAFT)
+  lat              Float?
+  lng              Float?
+  status           ProjectStatus   @default(DRAFT)
   // ON-SET Phase 2: application deadline (Phase 7 wires countdown chips +
   // auto-close cron). NULL = no deadline.
-  applyDeadline   DateTime?
+  applyDeadline    DateTime?
   // ON-SET Phase 2: producer-uploaded cover image URL (Phase 9 dashboard).
-  coverUrl        String?
-  moderatedAt     DateTime?
-  moderatedBy     String?
+  coverUrl         String?
+  moderatedAt      DateTime?
+  moderatedBy      String?
   // Admin-supplied reason when rejecting — surfaced to the producer so they
   // know what to fix. Mirrors Verification.rejectionReason.
-  rejectionReason String?
-  rolesFrozen     Boolean         @default(false)
+  rejectionReason  String?
+  rolesFrozen      Boolean         @default(false)
   // ON-SET Phase 9: when the producer wrapped this project. Redundant with
   // `status = CLOSED` for filtering, but the Finished segment sorts by when
   // work ended, not by when the project was drafted — and CLOSED rows that
   // predate this column read as NULL rather than as "closed at the epoch".
-  closedAt        DateTime?
+  closedAt         DateTime?
   // QA 2026-11-02 (P0): when this project first went live. Set once by the
   // first approval and never cleared, so a project that was published,
   // edited back into review, rejected and bumped to DRAFT still remembers
@@ -760,18 +760,18 @@ model Project {
   // (first submit, or a live edit sent back to review). The review queue
   // waits from here; team speed is moderatedAt - submittedAt. Null on
   // projects decided before the column existed (no true submit time).
-  submittedAt     DateTime?
+  submittedAt      DateTime?
   // QA 2026-11-02: moderation takedown. A reversible hidden state, distinct
   // from deletedAt: the owner still sees the item (marked hidden), public
   // reads skip it, and an admin can unhide. hiddenBy is the admin user id.
-  hiddenAt        DateTime?
-  hiddenReason    String?
-  hiddenBy        String?
+  hiddenAt         DateTime?
+  hiddenReason     String?
+  hiddenBy         String?
   // QA 2026-11-02: what the reviewer approved last time, so a re-review can
   // show an "Edited" diff. Written only by the admin approve path.
   approvedSnapshot Json?
 
-  roles Role[]
+  roles       Role[]
   clientLinks ClientLink[]
 
   createdAt DateTime  @default(now())
@@ -789,35 +789,34 @@ model Project {
   // "projects whose shootStart falls in this window", and conflict detection
   // joins through here to find a talent's committed dates.
   @@index([shootStart])
-
   // Control Room metrics: published-per-period KPI, review queue by age.
   @@index([firstPublishedAt])
   @@index([status, submittedAt])
 }
 
 model Role {
-  id             String         @id @default(cuid())
-  projectId      String
-  project        Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  title          String
-  headcount      Int            @default(1)
-  gender         Gender?
-  ageMin         Int?
-  ageMax         Int?
+  id              String           @id @default(cuid())
+  projectId       String
+  project         Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  title           String
+  headcount       Int              @default(1)
+  gender          Gender?
+  ageMin          Int?
+  ageMax          Int?
   // Production round 2 (decision 14): optional look ranges, each side open.
   // Same bounds as TalentProfile.heightCm / weightKg (100–230 cm, 30–200 kg)
   // and min <= max when both are set — enforced by the role DTOs and, across
   // patches, by ProjectService.assertMergedRoleInvariants. Scored by
   // role-match.ts; a talent with no value is never penalised.
-  heightMinCm    Int?
-  heightMaxCm    Int?
-  weightMinKg    Int?
-  weightMaxKg    Int?
+  heightMinCm     Int?
+  heightMaxCm     Int?
+  weightMinKg     Int?
+  weightMaxKg     Int?
   // Deprecated scalar — kept in lockstep with categories[0] for shipped
   // clients. New reads/filters use categories[].
-  category       TalentCategory
+  category        TalentCategory
   // ON-SET Phase 2: multi-category targeting. Backfilled = ARRAY[category].
-  categories     TalentCategory[] @default([])
+  categories      TalentCategory[] @default([])
   // Skills the producer asked for. Canonical Arabic chip values; anything
   // outside the taxonomy is the legacy free-text bucket and stays valid.
   //
@@ -825,23 +824,23 @@ model Role {
   // skill lists are noisy, and a talent who can do the thing but never
   // ticked the box would be shut out of work without ever finding out why.
   // Both rank instead — see Application.requiredSkillHits.
-  requiredSkills String[]
+  requiredSkills  String[]
   // ON-SET Phase 9: the softer half of the ask. Ranks below requiredSkills
   // and above nothing else.
-  preferredSkills String[]     @default([])
+  preferredSkills String[]         @default([])
   // Adult vs kid casting (KID gated until Phase 10). NULL = unspecified
   // (pre-Phase-2 roles).
-  ageGroup       RoleAgeGroup?
-  dialects       Dialect[]
-  payStatus      PayStatus
-  payAmountEgp   Int?
-  description    String
-  closedAt       DateTime?
+  ageGroup        RoleAgeGroup?
+  dialects        Dialect[]
+  payStatus       PayStatus
+  payAmountEgp    Int?
+  description     String
+  closedAt        DateTime?
   // ON-SET Phase 7: set by the apply-deadline cron alongside closedAt, and
   // by nothing else. It is the marker that makes reopen safe — a role the
   // producer closes deliberately (Phase 9) gets closedAt with this left
   // NULL, so reopening a lapsed deadline can never resurrect it.
-  autoClosedAt   DateTime?
+  autoClosedAt    DateTime?
 
   applications Application[]
   bookings     Booking[]
@@ -902,14 +901,14 @@ model Application {
   // until team management ships (Phase 10) — cheap to migrate away from.
   producerSeenAt        DateTime?
 
-  bookings Booking[]
+  bookings          Booking[]
   // Sprint 6: 0..1 thread per application. Auto-created when the
   // producer shortlists. Optional because SUBMITTED / REJECTED /
   // WITHDRAWN applications never get a thread.
-  thread   Thread?
+  thread            Thread?
   // Sprint 11: self-tape requests (0..1 REQUESTED at a time; history kept).
-  tapeRequests TapeRequest[]
-  applicationNotes ApplicationNote[]
+  tapeRequests      TapeRequest[]
+  applicationNotes  ApplicationNote[]
   clientLinkEntries ClientLinkEntry[]
 
   createdAt DateTime @default(now())
@@ -925,7 +924,6 @@ model Application {
   // ON-SET Phase 9: the dashboard's "N new" counts unseen applications per
   // role. Without this the count is a scan of every application on the role.
   @@index([roleId, producerSeenAt])
-
   // Control Room metrics: applications per period, activity feed.
   @@index([createdAt])
 }
@@ -985,14 +983,14 @@ model MediaAsset {
 
   createdAt DateTime  @default(now())
   deletedAt DateTime?
-
-  @@index([talentId, isPrimary])
-  @@index([talentId, kind, dialect])
-  @@index([talentId, position])
   // A partial unique index enforcing one active showreel per talent lives in
   // migration 20260806090000_media_showreel_unique — Prisma's schema language
   // cannot express `WHERE "isShowreel" AND "deletedAt" IS NULL`, so it is
   // intentionally absent here and must not be "cleaned up" by a db pull.
+
+  @@index([talentId, isPrimary])
+  @@index([talentId, kind, dialect])
+  @@index([talentId, position])
 }
 
 // --- Messaging (Sprint 6) ------------------------------------------------
@@ -1017,20 +1015,20 @@ enum MessageKind {
 }
 
 model Thread {
-  id                 String          @id @default(cuid())
+  id                 String             @id @default(cuid())
   // 1:1 with Application. The unique constraint is the natural dedup key
   // for the "auto-create on shortlist" path — re-shortlisting after a
   // declined booking won't double-create the thread.
-  applicationId      String          @unique
-  application        Application     @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  applicationId      String             @unique
+  application        Application        @relation(fields: [applicationId], references: [id], onDelete: Cascade)
   // Participant denormalization — both sides are derivable via
   // application.talent.userId and application.role.project.producer.userId
   // but caching them on the row makes inbox listing a single index seek
   // (no 4-table join per row).
   talentId           String
-  talent             TalentProfile   @relation(fields: [talentId], references: [id], onDelete: Cascade)
+  talent             TalentProfile      @relation(fields: [talentId], references: [id], onDelete: Cascade)
   producerId         String
-  producer           ProducerProfile @relation(fields: [producerId], references: [id], onDelete: Cascade)
+  producer           ProducerProfile    @relation(fields: [producerId], references: [id], onDelete: Cascade)
   // Read-state per side. Compared against `messages.createdAt` to compute
   // unreadCount in the inbox query — no per-message read receipts.
   talentLastReadAt   DateTime?
@@ -1046,7 +1044,7 @@ model Thread {
   conversationStatus ConversationStatus @default(PENDING)
   // Activity marker — bumped on every message append. Drives "newest
   // thread first" inbox ordering without scanning the messages table.
-  lastMessageAt      DateTime        @default(now())
+  lastMessageAt      DateTime           @default(now())
 
   messages Message[]
 
@@ -1106,26 +1104,26 @@ model Message {
 // --- Verification --------------------------------------------------------
 
 model DiditVerification {
-  id             String   @id @default(cuid())
-  verificationId String   @unique
+  id             String       @id @default(cuid())
+  verificationId String       @unique
   verification   Verification @relation(fields: [verificationId], references: [id], onDelete: Cascade)
-  sessionId      String?  @unique
+  sessionId      String?      @unique
   environment    String
   workflowId     String
   language       String
   sessionUrl     String?
   linkExpiresAt  DateTime?
-  providerStatus String   @default("Not Started")
+  providerStatus String       @default("Not Started")
   syncedAt       DateTime?
-  createdAt      DateTime @default(now())
+  createdAt      DateTime     @default(now())
 }
 
 model Verification {
-  diditSession DiditVerification?
-  id              String             @id @default(cuid())
-  userId          String
-  user            User               @relation(fields: [userId], references: [id], onDelete: Cascade)
-  kind            String
+  diditSession      DiditVerification?
+  id                String             @id @default(cuid())
+  userId            String
+  user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind              String
   // ON-SET Phase 6 split the evidence into two mutually exclusive channels.
   //
   // documentUrl — LINK kinds only (PORTFOLIO_URL, REFERENCE): a page the
@@ -1136,9 +1134,9 @@ model Verification {
   // documentKey / backKey — DOCUMENT kinds: an object key under
   //   `private/identity/{userId}/`. NEVER a public URL, never on the wire.
   //   Both are nulled once retention destroys the object.
-  documentUrl     String?
-  documentKey     String?
-  backKey         String?
+  documentUrl       String?
+  documentKey       String?
+  backKey           String?
   // Set when the retention job has actually deleted the stored object(s).
   // Written ONLY after every delete succeeded — stamping it on a failed
   // delete would record a destruction that never happened and strand the
@@ -1146,29 +1144,28 @@ model Verification {
   documentDeletedAt DateTime?
   // Reviewer-entered licence / registry number, published on the producer's
   // trust card. Must never hold a national ID number — this field is public.
-  referenceNumber String?
+  referenceNumber   String?
   // Optional producer-supplied context, e.g. "IMDb credit ID" or
   // "ask Tarek at Media International".
-  note            String?
-  status          VerificationStatus @default(PENDING)
+  note              String?
+  status            VerificationStatus @default(PENDING)
   // Admin-supplied reason when rejecting — surfaced to the producer so they
   // know what to fix. Since Phase 6 destroys the document on decision, a
   // re-submission is a fresh capture: the reason must be actionable blind.
-  rejectionReason String?
-  reviewedAt      DateTime?
-  reviewedBy      String?
-  expiresAt       DateTime?
-  createdAt       DateTime           @default(now())
-
-  @@index([userId, status])
-  @@index([status, createdAt])
-  // Retention sweep: decided rows whose document is still stored.
-  @@index([status, documentDeletedAt])
+  rejectionReason   String?
+  reviewedAt        DateTime?
+  reviewedBy        String?
+  expiresAt         DateTime?
+  createdAt         DateTime           @default(now())
   // QA 2026-11-02: a partial unique index `Verification_userId_pending_key` (one PENDING request per user) lives in
   // migration 20261102120000_qa_state_race_guards. Prisma cannot express it,
   // so it is intentionally absent here and must not be "cleaned up" by a
   // db pull.
 
+  @@index([userId, status])
+  @@index([status, createdAt])
+  // Retention sweep: decided rows whose document is still stored.
+  @@index([status, documentDeletedAt])
   // Control Room activity feed: newest verifications, any status.
   @@index([createdAt])
 }
@@ -1218,8 +1215,8 @@ model Booking {
   // ON-SET Phase 6 — talent's answer to "were you paid on time?".
   // NULL means unanswered, NOT "unpaid". Write-once, talent-only, and only
   // on a COMPLETED booking whose agreedPayStatus was PAID.
-  paidOnTime         Boolean?
-  paidOnTimeAt       DateTime?
+  paidOnTime   Boolean?
+  paidOnTimeAt DateTime?
 
   // ON-SET Phase 8 — dedup stamps for the three scheduled sweeps.
   //
@@ -1239,8 +1236,12 @@ model Booking {
   // Sprint 8: 0..2 reviews per booking (one per direction). Cascade
   // delete so an admin purging a booking sweeps its reviews too — the
   // cached avg on the profile is recomputed via the same service path.
-  ratings Rating[]
+  ratings        Rating[]
   systemMessages Message[]
+  // QA 2026-11-02: a partial unique index `Booking_applicationId_active_key` (one ISSUED/ACCEPTED offer per application) lives in
+  // migration 20261102120000_qa_state_race_guards. Prisma cannot express it,
+  // so it is intentionally absent here and must not be "cleaned up" by a
+  // db pull.
 
   @@index([talentId, status, issuedAt])
   @@index([producerId, status, issuedAt])
@@ -1257,11 +1258,6 @@ model Booking {
   @@index([status, shootReminderSentAt])
   @@index([status, shootDayNotifiedAt])
   @@index([status, completedAt])
-  // QA 2026-11-02: a partial unique index `Booking_applicationId_active_key` (one ISSUED/ACCEPTED offer per application) lives in
-  // migration 20261102120000_qa_state_race_guards. Prisma cannot express it,
-  // so it is intentionally absent here and must not be "cleaned up" by a
-  // db pull.
-
   // Control Room metrics: funnel and KPI steps by their own timestamps.
   @@index([acceptedAt])
   @@index([issuedAt])
@@ -1296,9 +1292,9 @@ model BookingAttention {
 // deferred to Sprint 6 — this sprint only persists + lists + marks read.
 
 model Notification {
-  id          String           @id @default(cuid())
+  id          String               @id @default(cuid())
   userId      String
-  user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user        User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
   type        NotificationType
   title       String
   body        String
@@ -1319,7 +1315,7 @@ model Notification {
   // the only safe assumption about a notification nobody classified.
   priority    NotificationPriority @default(STANDARD)
   readAt      DateTime?
-  createdAt   DateTime         @default(now())
+  createdAt   DateTime             @default(now())
 
   // (userId, readAt) is a partial-unread fast path — Postgres indexes NULLs,
   // so `WHERE userId = ? AND readAt IS NULL` uses this index. Followed by
@@ -1418,35 +1414,34 @@ enum ReportPriority {
 }
 
 model Report {
-  id          String            @id @default(cuid())
-  reporterId  String
-  reporter    User              @relation("reporter", fields: [reporterId], references: [id], onDelete: Cascade)
-  subjectType ReportSubjectType
-  subjectId   String
-  reason      ReportReason
-  notes       String?
+  id             String            @id @default(cuid())
+  reporterId     String
+  reporter       User              @relation("reporter", fields: [reporterId], references: [id], onDelete: Cascade)
+  subjectType    ReportSubjectType
+  subjectId      String
+  reason         ReportReason
+  notes          String?
   // True when sanitizeMessageBody flagged phone/email/URL in the notes —
   // gives the admin queue a "user typed off-platform contact in the
   // complaint itself" signal worth surfacing.
-  flagged     Boolean           @default(false)
-  status      ReportStatus      @default(OPEN)
-  priority    ReportPriority    @default(NORMAL)
-  resolvedAt  DateTime?
-  resolvedBy  String?
-  resolver    User?             @relation("resolver", fields: [resolvedBy], references: [id], onDelete: SetNull)
+  flagged        Boolean           @default(false)
+  status         ReportStatus      @default(OPEN)
+  priority       ReportPriority    @default(NORMAL)
+  resolvedAt     DateTime?
+  resolvedBy     String?
+  resolver       User?             @relation("resolver", fields: [resolvedBy], references: [id], onDelete: SetNull)
   // Admin-supplied note when resolving — surfaces in AuditLog and lets
   // the next admin reading the queue understand the action taken.
   resolutionNote String?
-  createdAt   DateTime          @default(now())
-
-  @@index([subjectType, subjectId, status])
-  @@index([status, priority, createdAt])
-  @@index([reporterId, createdAt])
+  createdAt      DateTime          @default(now())
   // QA 2026-11-02: a partial unique index `Report_reporter_subject_open_key` (one OPEN/REVIEWING report per reporter and subject) lives in
   // migration 20261102120000_qa_state_race_guards. Prisma cannot express it,
   // so it is intentionally absent here and must not be "cleaned up" by a
   // db pull.
 
+  @@index([subjectType, subjectId, status])
+  @@index([status, priority, createdAt])
+  @@index([reporterId, createdAt])
   // Control Room activity feed: newest reports, any status.
   @@index([createdAt])
 }
@@ -1554,16 +1549,16 @@ model TapeRequest {
   // ON-SET Phase 5: set by the retention sweep once the media is deleted.
   // The request row survives expiry — only the bytes go.
   expiredAt     DateTime?
+  // QA 2026-11-02: a partial unique index `TapeRequest_applicationId_requested_key` (one REQUESTED request per application) lives in
+  // migration 20261102120000_qa_state_race_guards. Prisma cannot express it,
+  // so it is intentionally absent here and must not be "cleaned up" by a
+  // db pull.
 
   @@index([applicationId, status])
   // Retention sweep: submitted, not yet expired, older than the cutoff.
   @@index([status, submittedAt, expiredAt])
   @@index([talentId, status, createdAt])
   @@index([producerId, createdAt])
-  // QA 2026-11-02: a partial unique index `TapeRequest_applicationId_requested_key` (one REQUESTED request per application) lives in
-  // migration 20261102120000_qa_state_race_guards. Prisma cannot express it,
-  // so it is intentionally absent here and must not be "cleaned up" by a
-  // db pull.
 }
 
 // --- ON-SET Phase 2 satellites -------------------------------------------
@@ -1604,12 +1599,12 @@ model RoleMatchAlert {
 }
 
 model SavedRole {
-  id        String        @id @default(cuid())
-  talentId  String
-  talent    TalentProfile @relation(fields: [talentId], references: [id], onDelete: Cascade)
-  roleId    String
-  role      Role          @relation(fields: [roleId], references: [id], onDelete: Cascade)
-  createdAt DateTime      @default(now())
+  id                 String        @id @default(cuid())
+  talentId           String
+  talent             TalentProfile @relation(fields: [talentId], references: [id], onDelete: Cascade)
+  roleId             String
+  role               Role          @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  createdAt          DateTime      @default(now())
   // ON-SET Phase 7: dedup marker for the deadline-day reminder. Set when the
   // notification is sent so a talent who keeps a role saved through a
   // deadline extension is reminded once per save, not once per sweep.
@@ -1668,36 +1663,36 @@ model SavedSearch {
 // (application status, talent account state, blocks), never frozen here: an
 // entry only records which application, in which position.
 model ClientLink {
-  id            String    @id @default(cuid())
-  projectId     String
-  project       Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  roleId        String
-  role          Role      @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  id                 String    @id @default(cuid())
+  projectId          String
+  project            Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  roleId             String
+  role               Role      @relation(fields: [roleId], references: [id], onDelete: Cascade)
   // The producer who made it. Their private notes are what includeNotes shows.
-  ownerUserId   String
-  owner         User      @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
-  name          String
-  includePhotos Boolean   @default(true)
-  includeTapes  Boolean   @default(true)
-  includeNotes  Boolean   @default(false)
+  ownerUserId        String
+  owner              User      @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
+  name               String
+  includePhotos      Boolean   @default(true)
+  includeTapes       Boolean   @default(true)
+  includeNotes       Boolean   @default(false)
   // Optional 4-digit PIN, stored as-is so the owner can read it back: it is a
   // speed bump against a forwarded link, not a credential.
-  pin            String?
+  pin                String?
   // Wrong PIN tries since the last success or lock; at CLIENT_LINK_PIN_MAX_ATTEMPTS
   // the link locks until pinLockedUntil and the counter starts again.
-  pinAttempts    Int       @default(0)
-  pinLockedUntil DateTime?
-  expiresAt     DateTime
+  pinAttempts        Int       @default(0)
+  pinLockedUntil     DateTime?
+  expiresAt          DateTime
   // Turned off by the producer. Null = on.
-  disabledAt    DateTime?
-  viewCount     Int       @default(0)
-  lastViewedAt  DateTime?
+  disabledAt         DateTime?
+  viewCount          Int       @default(0)
+  lastViewedAt       DateTime?
   latestSubmissionAt DateTime?
   // Last CLIENT_PICKS_RECEIVED sent for this link: at most one per
   // CLIENT_LINK_PICKS_NOTIFY_GAP_MS, later picks in the window land silently.
-  picksNotifiedAt DateTime?
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  picksNotifiedAt    DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 
   entries     ClientLinkEntry[]
   submissions ClientLinkSubmission[]
@@ -1780,4 +1775,90 @@ model ExternalCredit {
   createdAt DateTime      @default(now())
 
   @@index([talentId])
+}
+
+// --- Production round 3: admin-managed skills taxonomy --------------------
+// The live skills taxonomy (SkillGroup → SkillSection → Skill) edited from
+// the admin back-office and served to every client by GET /v1/taxonomy/skills
+// (wire contract: src/shared/taxonomy/skill-taxonomy.ts). Talent and role rows
+// store a skill's `value` — permanent, never edited; admins edit labels.
+// Every admin write bumps SkillTaxonomyMeta.revision in the same transaction;
+// API instances key their in-process cache on it.
+
+enum SkillGroupAudience {
+  ALL
+  ADULTS
+  KIDS
+}
+
+enum SkillLevelScale {
+  LANG
+  PRO
+}
+
+model SkillGroup {
+  id         String             @id @default(cuid())
+  // Stable machine key ("perform", "sport", …). Never changes.
+  slug       String             @unique
+  // An SF Symbol name from shared SKILL_GROUP_ICON_OPTIONS.
+  icon       String
+  nameAr     String
+  nameEn     String
+  audience   SkillGroupAudience @default(ALL)
+  position   Int
+  archivedAt DateTime?
+  createdAt  DateTime           @default(now())
+  updatedAt  DateTime           @updatedAt
+
+  sections SkillSection[]
+
+  @@index([position])
+}
+
+model SkillSection {
+  id        String           @id @default(cuid())
+  groupId   String
+  // Restrict: a group goes only once it holds no skills (the service
+  // removes its empty sections first).
+  group     SkillGroup       @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  // Both null = untitled section.
+  titleAr   String?
+  titleEn   String?
+  // When set, a pick of a skill in this section may carry a level from it.
+  levels    SkillLevelScale?
+  position  Int
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  skills Skill[]
+
+  @@index([groupId, position])
+}
+
+model Skill {
+  id          String       @id @default(cuid())
+  // Permanent stored key: what TalentProfile.skills / skillsDetailed and
+  // Role.requiredSkills / preferredSkills hold.
+  value       String       @unique
+  labelAr     String
+  labelEn     String
+  sectionId   String
+  // Restrict: a section is deleted only when empty.
+  section     SkillSection @relation(fields: [sectionId], references: [id], onDelete: Restrict)
+  position    Int
+  // Safety-sensitive: the UI shows a warning tooltip.
+  warn        Boolean      @default(false)
+  hideForKids Boolean      @default(false)
+  archivedAt  DateTime?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@index([sectionId, position])
+}
+
+// Exactly one row (id = 1, enforced by a CHECK in the migration).
+model SkillTaxonomyMeta {
+  id        Int      @id @default(1)
+  revision  Int      @default(1)
+  updatedAt DateTime @updatedAt
 }
