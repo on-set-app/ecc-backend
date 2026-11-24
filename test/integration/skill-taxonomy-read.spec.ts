@@ -14,6 +14,7 @@ import { createTestApp, type TestApp } from "../helpers/test-app";
 describe("integration — skills taxonomy public read", () => {
   let ctx: TestApp;
   let prisma: PrismaService;
+  let base: number;
 
   beforeAll(async () => {
     ctx = await createTestApp();
@@ -27,7 +28,7 @@ describe("integration — skills taxonomy public read", () => {
 
   beforeEach(async () => {
     await ctx.app.get(RedisService).getClient().flushdb();
-    await resetSkillTaxonomy(prisma);
+    base = await resetSkillTaxonomy(prisma);
   });
 
   const http = () => request(ctx.app.getHttpServer());
@@ -36,20 +37,20 @@ describe("integration — skills taxonomy public read", () => {
     const res = await http().get("/v1/taxonomy/skills").expect(200);
 
     const view = SkillTaxonomyView.parse(res.body);
-    expect(view.revision).toBe(1);
+    expect(view.revision).toBe(base);
     expect(view.groups).toEqual(SKILL_TAXONOMY_SEED.groups);
-    expect(res.headers.etag).toBe('"skills-r1"');
+    expect(res.headers.etag).toBe(`"skills-r${base}"`);
     expect(res.headers["cache-control"]).toBe("no-cache");
   });
 
   it("answers 304 with no body when the client already has the revision", async () => {
     const res = await http()
       .get("/v1/taxonomy/skills")
-      .set("If-None-Match", 'W/"skills-r1"')
+      .set("If-None-Match", `W/"skills-r${base}"`)
       .expect(304);
 
     expect(res.text ?? "").toBe("");
-    expect(res.headers.etag).toBe('"skills-r1"');
+    expect(res.headers.etag).toBe(`"skills-r${base}"`);
   });
 
   it("serves the new tree as soon as the revision moves (another instance wrote)", async () => {
@@ -67,10 +68,10 @@ describe("integration — skills taxonomy public read", () => {
 
     const res = await http()
       .get("/v1/taxonomy/skills")
-      .set("If-None-Match", '"skills-r1"')
+      .set("If-None-Match", `"skills-r${base}"`)
       .expect(200);
 
-    expect(res.headers.etag).toBe('"skills-r2"');
+    expect(res.headers.etag).toBe(`"skills-r${base + 1}"`);
     const labels = SkillTaxonomyView.parse(res.body).groups.flatMap((g) =>
       g.sections.flatMap((s) => s.skills.map((k) => k.label.en)),
     );

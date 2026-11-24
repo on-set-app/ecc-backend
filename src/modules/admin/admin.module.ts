@@ -3,6 +3,7 @@ import { Module } from "@nestjs/common";
 import { PrismaModule } from "../../infra/prisma/prisma.module";
 import { RedisModule } from "../../infra/redis/redis.module";
 import { AuthModule } from "../auth/auth.module";
+import { SkillTaxonomyModule } from "../skill-taxonomy/skill-taxonomy.module";
 
 import { AdminAuditController } from "./audit/admin-audit.controller";
 import { AdminAuditService } from "./audit/admin-audit.service";
@@ -20,6 +21,11 @@ import { MetricsCache } from "./metrics/metrics-cache";
 import { MetricsCacheListener } from "./metrics/metrics-cache.listener";
 import { AdminUsersController } from "./users/admin-users.controller";
 import { AdminUsersService } from "./users/admin-users.service";
+import { AdminSkillTaxonomyController } from "./skill-taxonomy/admin-skill-taxonomy.controller";
+import { SkillAdminService } from "./skill-taxonomy/skill-admin.service";
+import { SkillGroupAdminService } from "./skill-taxonomy/skill-group-admin.service";
+import { SkillSectionAdminService } from "./skill-taxonomy/skill-section-admin.service";
+import { SkillTaxonomyWriteRepository } from "./skill-taxonomy/skill-taxonomy-write.repository";
 
 /**
  * Back-office surface: everything the admin web app calls lives under
@@ -28,13 +34,14 @@ import { AdminUsersService } from "./users/admin-users.service";
  * capabilities land here.
  */
 @Module({
-  imports: [PrismaModule, RedisModule, AuthModule],
+  imports: [PrismaModule, RedisModule, AuthModule, SkillTaxonomyModule],
   controllers: [
     AdminAuthController,
     AdminUsersController,
     AdminAuditController,
     AdminBookingAttentionController,
     AdminMetricsController,
+    AdminSkillTaxonomyController,
   ],
   providers: [
     AdminAuthService,
@@ -48,6 +55,10 @@ import { AdminUsersService } from "./users/admin-users.service";
     AdminMetricsTeamService,
     MetricsCache,
     MetricsCacheListener,
+    SkillTaxonomyWriteRepository,
+    SkillGroupAdminService,
+    SkillSectionAdminService,
+    SkillAdminService,
   ],
 })
 export class AdminModule {}

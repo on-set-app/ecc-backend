@@ -655,3 +655,37 @@ export class TapeRequestInvalidTransitionError extends AppError {
   readonly code = ErrorCodes.TAPE_REQUEST_INVALID_TRANSITION;
   readonly status = 409;
 }
+
+// =============================================================================
+// Skills taxonomy errors (production round 3)
+// =============================================================================
+
+/**
+ * A new or renamed skill/group clashes with an existing one
+ * (params.existingSkillId / params.existingGroupId).
+ */
+export class SkillTaxonomyDuplicateError extends AppError {
+  readonly code = ErrorCodes.SKILL_TAXONOMY_DUPLICATE;
+  readonly status = 409;
+}
+
+/**
+ * Hard delete of a skill still stored on talents or roles
+ * (params.talents, params.roles, params.leveledPicks) — archive it instead.
+ */
+export class SkillInUseError extends AppError {
+  readonly code = ErrorCodes.SKILL_IN_USE;
+  readonly status = 409;
+}
+
+/** Delete of a section that holds skills, or a group that holds any. */
+export class SkillTaxonomyNotEmptyError extends AppError {
+  readonly code = ErrorCodes.SKILL_TAXONOMY_NOT_EMPTY;
+  readonly status = 409;
+}
+
+/** A reorder list that is not exactly the current children. */
+export class SkillTaxonomyStaleOrderError extends AppError {
+  readonly code = ErrorCodes.SKILL_TAXONOMY_STALE_ORDER;
+  readonly status = 409;
+}
