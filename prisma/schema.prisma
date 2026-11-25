@@ -47,13 +47,15 @@ enum ApplicationStatus {
   WITHDRAWN
 }
 
-// ON-SET Phase 2: the canonical set is the first six values. DANCER,
-// SINGER, PRESENTER and PROMOTER are legacy — remapped by the Phase 2
-// backfill (DANCER/SINGER → COMMERCIAL_TALENT, PRESENTER/PROMOTER →
-// CONTENT_CREATOR) and kept in the PG type only because dropping enum
-// values requires a type rebuild. The shared TS union
-// (src/shared/enums TalentCategoryValues) exposes ONLY the six; input
-// boundaries coerce legacy values, so no new rows ever store them.
+// ON-SET Phase 2: the canonical set is the first six values minus
+// VOICE_OVER. DANCER, SINGER, PRESENTER and PROMOTER are legacy — remapped
+// by the Phase 2 backfill (DANCER/SINGER → COMMERCIAL_TALENT,
+// PRESENTER/PROMOTER → CONTENT_CREATOR); production round 3 retired
+// VOICE_OVER → ACTOR (migration 20261124150000_retire_voice_over). All five
+// stay in the PG type only because dropping enum values requires a type
+// rebuild. The shared TS union (src/shared/enums TalentCategoryValues)
+// exposes ONLY the five canonical values; input boundaries coerce legacy
+// values, so no new rows ever store them.
 enum TalentCategory {
   ACTOR
   MODEL
@@ -129,6 +131,10 @@ enum LocationPrecision {
   GOVERNORATE
 }
 
+// AUDIO (dialect voice samples) was retired in production round 3: every
+// AUDIO row was soft-deleted by 20261124150000_retire_voice_over and the
+// shared MediaKindValues union no longer carries it, so nothing creates one.
+// It stays in the PG type because dropping an enum value needs a rebuild.
 enum MediaKind {
   IMAGE
   VIDEO
@@ -970,11 +976,9 @@ model MediaAsset {
   // voice samples are keyed by dialect, never by position). Assigned
   // max+1 on register, rewritten wholesale by the reorder endpoint.
   position   Int           @default(0)
-  // For AUDIO assets: which Arabic dialect the sample demonstrates. Drives
-  // the dialect-aware filter in talent search (Phase 3) and lets the
-  // talent profile expose tap-to-play per dialect. NULL for IMAGE/VIDEO.
-  // Stored as the same string union as the Dialect type in shared/enums
-  // (DialectValues — fourteen values since production round 2).
+  // Retired with AUDIO voice samples (production round 3): it named the
+  // dialect a sample demonstrated. Only the soft-deleted AUDIO rows carry a
+  // value; nothing reads or writes it any more.
   dialect    String?
   // ON-SET Phase 2: comp-card slot type (IMAGE only; Phase 4 backfills
   // existing photos to OTHER and ships the typed-slot upload UX).
@@ -1780,4 +1784,90 @@ model ExternalCredit {
   createdAt DateTime      @default(now())
 
   @@index([talentId])
+}
+
+// --- Production round 3: admin-managed skills taxonomy --------------------
+// The live skills taxonomy (SkillGroup → SkillSection → Skill) edited from
+// the admin back-office and served to every client by GET /v1/taxonomy/skills
+// (wire contract: src/shared/taxonomy/skill-taxonomy.ts). Talent and role rows
+// store a skill's `value` — permanent, never edited; admins edit labels.
+// Every admin write bumps SkillTaxonomyMeta.revision in the same transaction;
+// API instances key their in-process cache on it.
+
+enum SkillGroupAudience {
+  ALL
+  ADULTS
+  KIDS
+}
+
+enum SkillLevelScale {
+  LANG
+  PRO
+}
+
+model SkillGroup {
+  id         String             @id @default(cuid())
+  // Stable machine key ("perform", "sport", …). Never changes.
+  slug       String             @unique
+  // An SF Symbol name from shared SKILL_GROUP_ICON_OPTIONS.
+  icon       String
+  nameAr     String
+  nameEn     String
+  audience   SkillGroupAudience @default(ALL)
+  position   Int
+  archivedAt DateTime?
+  createdAt  DateTime           @default(now())
+  updatedAt  DateTime           @updatedAt
+
+  sections SkillSection[]
+
+  @@index([position])
+}
+
+model SkillSection {
+  id        String           @id @default(cuid())
+  groupId   String
+  // Restrict: a group goes only once it holds no skills (the service
+  // removes its empty sections first).
+  group     SkillGroup       @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  // Both null = untitled section.
+  titleAr   String?
+  titleEn   String?
+  // When set, a pick of a skill in this section may carry a level from it.
+  levels    SkillLevelScale?
+  position  Int
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  skills Skill[]
+
+  @@index([groupId, position])
+}
+
+model Skill {
+  id          String       @id @default(cuid())
+  // Permanent stored key: what TalentProfile.skills / skillsDetailed and
+  // Role.requiredSkills / preferredSkills hold.
+  value       String       @unique
+  labelAr     String
+  labelEn     String
+  sectionId   String
+  // Restrict: a section is deleted only when empty.
+  section     SkillSection @relation(fields: [sectionId], references: [id], onDelete: Restrict)
+  position    Int
+  // Safety-sensitive: the UI shows a warning tooltip.
+  warn        Boolean      @default(false)
+  hideForKids Boolean      @default(false)
+  archivedAt  DateTime?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  @@index([sectionId, position])
+}
+
+// Exactly one row (id = 1, enforced by a CHECK in the migration).
+model SkillTaxonomyMeta {
+  id        Int      @id @default(1)
+  revision  Int      @default(1)
+  updatedAt DateTime @updatedAt
 }

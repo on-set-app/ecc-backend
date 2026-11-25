@@ -211,6 +211,15 @@ export const ErrorCodes = {
   CONTENT_HIDDEN_BY_MODERATION: "CONTENT_HIDDEN_BY_MODERATION",
   // A booking-attention row is resolved once.
   BOOKING_ATTENTION_RESOLVED: "BOOKING_ATTENTION_RESOLVED",
+  // Round 3: admin-managed skills taxonomy. A new skill/group name clashes
+  // with an existing one (params.existingSkillId for skills); a skill still
+  // stored on talents or roles cannot be hard-deleted (params.talents,
+  // params.roles — archive it instead); a section or group with skills
+  // cannot be deleted; a reorder list is not exactly the current children.
+  SKILL_TAXONOMY_DUPLICATE: "SKILL_TAXONOMY_DUPLICATE",
+  SKILL_IN_USE: "SKILL_IN_USE",
+  SKILL_TAXONOMY_NOT_EMPTY: "SKILL_TAXONOMY_NOT_EMPTY",
+  SKILL_TAXONOMY_STALE_ORDER: "SKILL_TAXONOMY_STALE_ORDER",
 } as const;
 
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];

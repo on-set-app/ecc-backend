@@ -47,7 +47,7 @@ const GALLERY_SLOTS = [
 ] as const;
 
 const JAMES_BIO =
-  "Bilingual actor — feature film, commercial, and voice-over experience across Cairo and London. Comfortable in English and Arabic.";
+  "Bilingual actor — feature film, commercial, and stage experience across Cairo and London. Comfortable in English and Arabic.";
 const JAMES_SKILLS = [
   "horseback riding",
   "martial arts",

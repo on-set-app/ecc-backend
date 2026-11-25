@@ -38,7 +38,7 @@ describe("messageBodyFor", () => {
   ])("renders a neutral line, never the stored body, for %s", (_l, params) => {
     const msg = system("booking.cancelled", params);
     expect(messageBodyFor(msg, TALENT_EN)).toBe("Booking cancelled.");
-    expect(messageBodyFor(msg, PRODUCER_AR)).toBe("تم إلغاء الحجز.");
+    expect(messageBodyFor(msg, PRODUCER_AR)).toBe("الحجز اتلغى.");
   });
 
   it("has a neutral line for every narrated event", () => {

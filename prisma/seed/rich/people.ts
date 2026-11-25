@@ -394,8 +394,8 @@ interface TalentMediaContext {
 }
 
 /**
- * A gallery per talent: typed comp-card photos, sometimes a showreel and a
- * voice sample. Exactly one primary IMAGE and at most one showreel VIDEO —
+ * A gallery per talent: typed comp-card photos and sometimes a showreel.
+ * Exactly one primary IMAGE and at most one showreel VIDEO —
  * "one active showreel" is a partial unique index that lives in a migration,
  * so the seed has to respect it itself.
  */
@@ -442,7 +442,6 @@ async function seedTalentMedia(
       isPrimary: s === 0,
       isShowreel: false,
       position: s,
-      dialect: null,
       shotType: slot,
       capturedAt: rng.pastDate(ctx.createdAt, 10, 300),
       createdAt: ctx.createdAt,
@@ -481,39 +480,6 @@ async function seedTalentMedia(
         isPrimary: false,
         isShowreel: true,
         position: photoCount,
-        dialect: null,
-        shotType: null,
-        capturedAt: null,
-        createdAt: ctx.createdAt,
-      }),
-    );
-  }
-
-  if (!ctx.isDeleted && rng.bool(0.3)) {
-    const dialect = rng.pick(["EGYPTIAN", "MSA", "KHALEEJI"] as const);
-    const voice = media.audio(
-      {
-        ownerId: ctx.talentProfileId,
-        segment: "audio",
-        name: `voice-${dialect.toLowerCase()}`,
-        glyph: "♪",
-        title: ctx.displayName,
-        subtitle: dialect,
-        paletteIndex: ctx.paletteIndex,
-      },
-      rng.int(220, 660),
-    );
-    ids.push(
-      await createAsset(prisma, {
-        talentId: ctx.talentProfileId,
-        kind: "AUDIO",
-        full: voice,
-        // AUDIO never carries a poster and always stays at position 0.
-        thumbUrl: null,
-        isPrimary: false,
-        isShowreel: false,
-        position: 0,
-        dialect,
         shotType: null,
         capturedAt: null,
         createdAt: ctx.createdAt,
@@ -528,13 +494,12 @@ async function createAsset(
   prisma: PrismaClient,
   input: {
     talentId: string;
-    kind: "IMAGE" | "VIDEO" | "AUDIO";
+    kind: "IMAGE" | "VIDEO";
     full: GeneratedMedia;
     thumbUrl: string | null;
     isPrimary: boolean;
     isShowreel: boolean;
     position: number;
-    dialect: string | null;
     shotType: string | null;
     capturedAt: Date | null;
     createdAt: Date;
@@ -552,7 +517,6 @@ async function createAsset(
       isPrimary: input.isPrimary,
       isShowreel: input.isShowreel,
       position: input.position,
-      dialect: input.dialect,
       shotType: input.shotType as never,
       capturedAt: input.capturedAt,
       createdAt: input.createdAt,

@@ -24,18 +24,23 @@ import {
 } from "../enums";
 import { TRUST_LADDER_MAX } from "../constants/trust";
 import { FEAR_CHIPS, LOOK_CHANGE_CHIPS } from "../taxonomy/attributes";
-import { SKILL_LEVELS, skillMeta } from "../taxonomy/skills";
 import { TalentCategoryField } from "./category";
 import { MediaAssetView } from "./media";
 import { SafeDisplayNameField, SafeNameField } from "./name";
 
 // =============================================================================
-// Structured skills (ON-SET Phase 3) — canonical Arabic values from
-// shared/taxonomy/skills.ts, optional per-skill proficiency level where the
-// skill's subgroup defines a scale. Stored in TalentProfile.skillsDetailed
-// (jsonb); the service mirrors the bare skill values into the legacy
-// `skills` String[] on every write so search/matching keep working
-// unchanged. Free-form `skills` input remains accepted for old clients.
+// Structured skills (ON-SET Phase 3) — picks of the skills taxonomy by stored
+// value, with an optional proficiency level where the skill's section defines
+// a scale. Stored in TalentProfile.skillsDetailed (jsonb); the service
+// mirrors the bare skill values into the legacy `skills` String[] on every
+// write so search/matching keep working unchanged. Free-form `skills` input
+// remains accepted for old clients.
+//
+// Round 3: the taxonomy is database data (GET /v1/taxonomy/skills), so this
+// schema checks shape only (size, duplicates). The API validates each pick
+// against the live taxonomy — known skill, level on its scale, no NEW pick
+// of an archived skill — and answers 400 VALIDATION_FAILED with the field
+// path (skillsDetailed.<i>.skill | .level).
 // =============================================================================
 
 export const TALENT_SKILLS_DETAILED_MAX = 40;
@@ -60,29 +65,6 @@ export const SkillsDetailedInput = z
         });
       }
       seen.add(pick.skill);
-      const meta = skillMeta(pick.skill);
-      if (!meta) {
-        ctx.addIssue({
-          code: "custom",
-          path: [index, "skill"],
-          message: `unknown skill ${pick.skill}`,
-        });
-        return;
-      }
-      if (pick.level === undefined) return;
-      if (!meta.levels) {
-        ctx.addIssue({
-          code: "custom",
-          path: [index, "level"],
-          message: "this skill does not take a proficiency level",
-        });
-      } else if (!SKILL_LEVELS[meta.levels].ar.includes(pick.level)) {
-        ctx.addIssue({
-          code: "custom",
-          path: [index, "level"],
-          message: `level is not part of the ${meta.levels} scale`,
-        });
-      }
     });
   });
 export type SkillsDetailedInput = z.infer<typeof SkillsDetailedInput>;
@@ -282,8 +264,10 @@ export const CreateTalentProfileInput = z.object({
   governorate: z.enum(EgyptGovernorates),
   // Accepts legacy category values from shipped clients; always stores
   // canonical (min/max bound the RAW input — normalization may dedupe
-  // two legacy values into one canonical, which is fine). Max 6 = the
-  // full ON-SET taxonomy (prototype allows selecting everything).
+  // two legacy values into one canonical, which is fine). Max 6 is the
+  // pre-round-3 taxonomy: there are five canonical categories now, but an
+  // old build may still send all six it knows (VOICE_OVER included), and
+  // that save must not start failing.
   categories: z
     .array(z.enum(TalentCategoryInputValues))
     .min(1)
@@ -415,8 +399,8 @@ export const TalentSearchQuery = z
 export type TalentSearchQuery = z.infer<typeof TalentSearchQuery>;
 
 // Compact row shape for producer-side talent search results. Strictly
-// smaller than TalentPublicView — drops bio (500 chars), voiceSamples
-// (audio URLs), full skills/languages/dialects arrays. The full profile
+// smaller than TalentPublicView — drops bio (500 chars), the media
+// gallery, full skills/languages/dialects arrays. The full profile
 // loads when the producer drills into a row.
 export const TalentSearchRow = z.object({
   id: z.string(),
@@ -448,15 +432,6 @@ export type TalentSearchResult = {
   nextCursor: string | null;
 };
 
-// Voice sample exposed alongside dialects on the public view. One entry per
-// dialect the talent has uploaded a sample for; clients tap-to-play.
-export const VoiceSample = z.object({
-  dialect: z.enum(DialectValues),
-  url: z.string().url(),
-  durationMs: z.number().int().nullable(),
-});
-export type VoiceSample = z.infer<typeof VoiceSample>;
-
 export const TalentPublicView = z.object({
   id: z.string(),
   displayName: z.string(),
@@ -472,8 +447,6 @@ export const TalentPublicView = z.object({
   skillsDetailed: z.array(SkillPick),
   languages: z.array(z.string()),
   dialects: z.array(z.enum(DialectValues)),
-  // The talent's tap-to-play voice samples per dialect.
-  voiceSamples: z.array(VoiceSample),
   heightCm: z.number().int().nullable(),
   // Every audience: a casting attribute, not a health field. The producer
   // invite sheet reads it to flag roles cast for another gender.
@@ -501,9 +474,9 @@ export const TalentPublicView = z.object({
   // Share of ratings scoring ≥4, 0–100. Null until ratingCount reaches
   // RATING_RECOMMEND_MIN_COUNT (a single 5-star must not read "100%").
   recommendPct: z.number().int().nullable(),
-  // Ordered public gallery (IMAGE + VIDEO only; AUDIO surfaces as
-  // voiceSamples). Sorted by talent-controlled position. Only present on
-  // single-profile reads — search rows never carry it.
+  // Ordered public gallery (IMAGE + VIDEO). Sorted by talent-controlled
+  // position. Only present on single-profile reads — search rows never
+  // carry it.
   media: z.array(MediaAssetView),
   // Ordered external profiles rendered as an icon row.
   socialLinks: z.array(SocialLink),

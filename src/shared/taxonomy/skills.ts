@@ -3,6 +3,16 @@ import type { Dialect, LegacyTalentCategory } from "../enums/index";
 // =============================================================================
 // ON-SET structured skills taxonomy (Phase 2; reviewed in production round 2).
 // -----------------------------------------------------------------------------
+// FROZEN SINCE PRODUCTION ROUND 3 — the DATABASE is the truth now. The live
+// taxonomy (SkillGroup → SkillSection → Skill) is managed from the admin and
+// served by GET /v1/taxonomy/skills; see skill-taxonomy.ts. SKILL_GROUPS stays
+// only as the source of the frozen SKILL_TAXONOMY_SEED (the migration's seed
+// and the mobile offline fallback). Do not edit it to change the taxonomy,
+// and do not validate or label skills with the helpers below in new code —
+// use the live taxonomy (backend: SkillTaxonomyService / SkillPickValidator;
+// clients: buildSkillIndex over the fetched view). SKILL_LEVELS remains the
+// canonical level ladder.
+//
 // Phase 2 transcribed it from the ON-SET prototype
 // (.planning/onset-analysis/dc-source.jsx: SKILL_EN, L_LANG, L_PRO, SKILLS).
 // The ARABIC value is the canonical stored value in TalentProfile.skills /
@@ -382,14 +392,18 @@ export function skillMeta(value: string): SkillMeta | undefined {
  * Skill tag appended by the Phase 2 migration to preserve a talent's
  * pre-ON-SET category identity when their category is remapped
  * (locked decision 2026-08-02). 'غناء' is a canonical taxonomy item;
- * 'رقص' and 'تقديم' live in the legacy bucket by design.
+ * 'رقص' and 'تقديم' live in the legacy bucket by design. VOICE_OVER (retired
+ * in production round 3) has no tag: voice-over left the product.
  */
 export const LEGACY_CATEGORY_SKILL_TAGS = {
   DANCER: "رقص",
   SINGER: "غناء",
   PRESENTER: "تقديم",
   PROMOTER: "تقديم",
-} as const satisfies Record<LegacyTalentCategory, string>;
+} as const satisfies Record<
+  Exclude<LegacyTalentCategory, "VOICE_OVER">,
+  string
+>;
 
 /**
  * Production round 2 (decision 12): the dialect "skills" the talk group used

@@ -11,7 +11,7 @@ describe("renderLoginCodeEmail", () => {
     expect(mail.subject).toContain("482913");
     expect(mail.subject).toContain("ON-SET");
     expect(mail.text).toContain("482913");
-    expect(mail.text).toContain("5 دقائق");
+    expect(mail.text).toContain("5 دقايق");
     expect(mail.html).toContain('dir="rtl"');
     expect(mail.html).toContain('lang="ar"');
     expect(mail.html).toContain("482913");
@@ -33,7 +33,7 @@ describe("renderLoginCodeEmail", () => {
   it.each([
     [1, "دقيقة واحدة"],
     [2, "دقيقتين"],
-    [10, "10 دقائق"],
+    [10, "10 دقايق"],
     [15, "15 دقيقة"],
   ])("uses the Arabic plural form for %i minutes", (minutes, phrase) => {
     const mail = renderLoginCodeEmail({

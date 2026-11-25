@@ -33,19 +33,18 @@ interface Copy {
 function arabicMinutes(n: number): string {
   if (n === 1) return "دقيقة واحدة";
   if (n === 2) return "دقيقتين";
-  if (n >= 3 && n <= 10) return `${n} دقائق`;
+  if (n >= 3 && n <= 10) return `${n} دقايق`;
   return `${n} دقيقة`;
 }
 
 function copyFor(code: string, locale: LoginLocale, minutes: number): Copy {
   if (locale === "ar") {
     return {
-      subject: `رمز الدخول إلى ON-SET: ${code}`,
-      intro: "رمز الدخول إلى حسابك على ON-SET:",
-      expiry: `صالح لمدة ${arabicMinutes(minutes)}، ولمرة واحدة فقط.`,
-      ignore:
-        "إذا لم يكن طلب الرمز منك، فلا حاجة لأي إجراء؛ يمكن تجاهل هذه الرسالة بأمان.",
-      neverAsk: "فريق ON-SET لن يطلب هذا الرمز أبدًا.",
+      subject: `كود دخول ON-SET: ${code}`,
+      intro: "ده كود الدخول لحسابك على ON-SET:",
+      expiry: `الكود بيشتغل مرة واحدة، وصلاحيته بتخلص بعد ${arabicMinutes(minutes)}.`,
+      ignore: "لو ماطلبتش الكود، تقدر تتجاهل الإيميل ده بأمان.",
+      neverAsk: "فريق ON-SET عمره ما هيطلب منك الكود ده.",
     };
   }
   return {

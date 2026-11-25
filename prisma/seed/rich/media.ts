@@ -7,8 +7,8 @@
  *   2. actual bytes on disk where the dev stub looks for them
  *      ({tmpdir}/ecc-dev-uploads/<key with non-alphanumerics collapsed to _>).
  *
- * The bytes are drawn locally — ImageMagick for stills, ffmpeg for the clips
- * and voice samples — so the seed never reaches the network. This ffmpeg build
+ * The bytes are drawn locally — ImageMagick for stills, ffmpeg for the
+ * clips — so the seed never reaches the network. This ffmpeg build
  * has no drawtext filter, hence the still-image-then-encode route for video.
  *
  * /tmp is wiped on reboot: rerun `pnpm db:seed` to restore the files.
@@ -27,7 +27,6 @@ const THUMB_WIDTH = 300;
 const VIDEO_WIDTH = 480;
 const VIDEO_HEIGHT = 854;
 const VIDEO_SECONDS = 6;
-const AUDIO_SECONDS = 8;
 
 /** Distinct card colours so 50 talents don't look like one talent fifty times. */
 const PALETTES: readonly (readonly [string, string])[] = [
@@ -275,44 +274,6 @@ export class MediaFactory {
       sizeBytes: this.sizeOf(file),
       mimeType: "video/mp4",
       durationMs: VIDEO_SECONDS * 1000,
-    };
-  }
-
-  /** A voice sample: a short tone, enough for the player to have something to play. */
-  audio(spec: PhotoSpec, toneHz: number): GeneratedMedia {
-    const key = this.keyFor(spec, "m4a");
-    const file = this.pathFor(key);
-    if (this.enabled && (this.force || !existsSync(file))) {
-      execFileSync(
-        "ffmpeg",
-        [
-          "-hide_banner",
-          "-loglevel",
-          "error",
-          "-f",
-          "lavfi",
-          "-i",
-          `sine=frequency=${toneHz}:duration=${AUDIO_SECONDS}`,
-          "-af",
-          "volume=0.15,afade=t=in:d=0.5,afade=t=out:st=" +
-            (AUDIO_SECONDS - 0.5) +
-            ":d=0.5",
-          "-c:a",
-          "aac",
-          "-b:a",
-          "64k",
-          "-y",
-          file,
-        ],
-        { stdio: "ignore" },
-      );
-    }
-    return {
-      key,
-      url: this.urlFor(key),
-      sizeBytes: this.sizeOf(file),
-      mimeType: "audio/mp4",
-      durationMs: AUDIO_SECONDS * 1000,
     };
   }
 

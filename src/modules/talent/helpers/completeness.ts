@@ -55,7 +55,6 @@ export interface CompletenessMediaInput {
   readonly shotType?: string | null;
   readonly isPrimary: boolean;
   readonly isShowreel: boolean;
-  readonly dialect?: string | null;
   readonly deletedAt: Date | null;
 }
 
@@ -114,7 +113,10 @@ function attributesFilledCount(profile: CompletenessProfileInput): number {
 }
 
 // Plan §2.4 table — order matters: missingItems ties (equal weight) break
-// by this table order. Weights sum to exactly 100.
+// by this table order. Weights sum to exactly 100. Production round 3
+// retired the 5-point voice_sample item; the showreel inherited its weight,
+// so media items keep their 45-point share of the score (migration
+// 20261124150000_retire_voice_over rescored every stored profile).
 const ITEMS: readonly CompletenessItem[] = [
   {
     key: "display_name",
@@ -165,18 +167,13 @@ const ITEMS: readonly CompletenessItem[] = [
   },
   {
     key: "showreel",
-    weight: 5,
+    weight: 10,
     filled: (_, m) => m.some((a) => a.kind === "VIDEO" && a.isShowreel),
   },
   {
     key: "primary_photo",
     weight: 5,
     filled: (_, m) => m.some((a) => a.kind === "IMAGE" && a.isPrimary),
-  },
-  {
-    key: "voice_sample",
-    weight: 5,
-    filled: (_, m) => m.some((a) => a.kind === "AUDIO"),
   },
   {
     key: "social_links",

@@ -5,8 +5,9 @@ import { isTypedShotType, type ShotType } from "@shared";
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
-// The public gallery is IMAGE + VIDEO; AUDIO (voice samples) is keyed by
-// dialect and never competes for gallery slots or ordering.
+// The gallery is IMAGE + VIDEO — the only kinds a talent can upload. The
+// filter keeps any leftover row of the retired AUDIO kind (production round
+// 3) out of every list, count and ordering.
 const GALLERY_KINDS = ["IMAGE", "VIDEO"] as const;
 
 // Typed comp-card slot list is shared (shared/dto/media.ts) — the service
@@ -16,18 +17,11 @@ const GALLERY_KINDS = ["IMAGE", "VIDEO"] as const;
 export class MediaRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  listActiveByTalent(talentId: string): Promise<MediaAsset[]> {
-    return this.prisma.mediaAsset.findMany({
-      where: { talentId, deletedAt: null },
-      // Talent-controlled order; createdAt tie-break keeps legacy rows
-      // (all position 0 before the backfill migration) stable.
-      orderBy: [{ position: "asc" }, { createdAt: "asc" }],
-    });
-  }
-
   listActiveGalleryByTalent(talentId: string): Promise<MediaAsset[]> {
     return this.prisma.mediaAsset.findMany({
       where: { talentId, deletedAt: null, kind: { in: [...GALLERY_KINDS] } },
+      // Talent-controlled order; createdAt tie-break keeps legacy rows
+      // (all position 0 before the backfill migration) stable.
       orderBy: [{ position: "asc" }, { createdAt: "asc" }],
     });
   }
@@ -72,24 +66,9 @@ export class MediaRepository {
           data: { isPrimary: false },
         });
       }
-      // One AUDIO sample per dialect — uploading a new sample for an
-      // existing dialect supersedes the old one (soft-delete it). This
-      // keeps the talent's voice library tidy and avoids duplicates
-      // showing up on the public profile.
-      if (data.kind === "AUDIO" && data.dialect) {
-        await tx.mediaAsset.updateMany({
-          where: {
-            talentId,
-            kind: "AUDIO",
-            dialect: data.dialect,
-            deletedAt: null,
-          },
-          data: { deletedAt: new Date() },
-        });
-      }
-      // One IMAGE per typed comp-card slot — same supersede pattern as
-      // AUDIO per-dialect. OTHER (portfolio) and untyped legacy images
-      // are exempt and only bounded by the gallery cap.
+      // One IMAGE per typed comp-card slot — a new upload supersedes
+      // (soft-deletes) the asset already in it. OTHER (portfolio) and
+      // untyped legacy images are exempt and only bounded by the gallery cap.
       let inheritPrimary = false;
       if (data.kind === "IMAGE" && isTypedShotType(data.shotType)) {
         const superseded = await tx.mediaAsset.findMany({
@@ -127,19 +106,15 @@ export class MediaRepository {
         isShowreel = activeShowreels === 0;
       }
       // New gallery assets append at the end of the talent's order.
-      // AUDIO keeps position 0 — it's never rendered by position.
-      let position = 0;
-      if (data.kind !== "AUDIO") {
-        const max = await tx.mediaAsset.aggregate({
-          where: {
-            talentId,
-            deletedAt: null,
-            kind: { in: [...GALLERY_KINDS] },
-          },
-          _max: { position: true },
-        });
-        position = (max._max.position ?? -1) + 1;
-      }
+      const max = await tx.mediaAsset.aggregate({
+        where: {
+          talentId,
+          deletedAt: null,
+          kind: { in: [...GALLERY_KINDS] },
+        },
+        _max: { position: true },
+      });
+      const position = (max._max.position ?? -1) + 1;
       return tx.mediaAsset.create({
         data: {
           ...data,

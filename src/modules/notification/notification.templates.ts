@@ -218,39 +218,40 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
   // constructions ("تم قبول…", "رسالة جديدة من…") carry the sentence.
   ar: {
     APPLICATION_SHORTLISTED: {
-      title: "تم اختيارك للقائمة المختصرة",
-      body: "تم اختيارك في القائمة المختصرة لدور {role} في مشروع {project} من {producer}.",
+      title: "إنت في قائمة الترشيحات",
+      body: "بقيت ضمن اختيارات {producer} في قائمة الترشيحات لدور {role} في {project}.",
     },
     APPLICATION_REJECTED: {
-      title: "تحديث التقديم",
-      body: "ماتمش اختيار تقديمك لدور {role} في مشروع {project} من {producer}.",
+      title: "بخصوص طلبك",
+      body: "ما وقعش عليك اختيار {producer} لدور {role} في {project}.",
     },
     APPLICATION_WITHDRAWN: {
-      title: "تم سحب التقديم",
-      body: "تم سحب تقديم {talent} لدور {role}.",
+      title: "طلب التقديم اتسحب",
+      body: "طلب {talent} لدور {role} اتسحب.",
     },
     BOOKING_ISSUED: {
       title: "عرض حجز جديد",
-      body: "عرض من {producer} لدور {role} في مشروع {project}. مستنيين ردك بالقبول أو الرفض.",
+      body: "وصلك عرض من {producer} لدور {role} في {project}. أكّد اختيارك بالقبول أو الاعتذار.",
     },
     BOOKING_ACCEPTED: {
-      title: "تم قبول الحجز",
-      body: "تم قبول حجزك لدور {role} من {talent}.",
+      title: "الحجز اتقبل",
+      body: "وصلتك موافقة من {talent} على حجز دور {role}.",
     },
     BOOKING_DECLINED: {
-      title: "تم رفض الحجز",
-      body: "تم رفض حجزك لدور {role} من {talent}.",
-      bodyWithReason: "تم رفض حجزك لدور {role} من {talent}. السبب: {reason}",
+      title: "اعتذار عن الحجز",
+      body: "وصلك اعتذار من {talent} عن حجز دور {role}.",
+      bodyWithReason:
+        "وصلك اعتذار من {talent} عن حجز دور {role}. السبب: {reason}",
     },
     BOOKING_CANCELLED: {
-      title: "تم إلغاء الحجز",
-      body: "تم إلغاء حجزك لدور {role} في مشروع {project} من {producer}.",
+      title: "الحجز اتلغى",
+      body: "حجزك لدور {role} في {project} اتلغى بطلب من {producer}.",
       bodyWithReason:
-        "تم إلغاء حجزك لدور {role} في مشروع {project} من {producer}. السبب: {reason}",
+        "حجزك لدور {role} في {project} اتلغى بطلب من {producer}. السبب: {reason}",
     },
     BOOKING_COMPLETED: {
-      title: "انتهى الحجز",
-      body: "حجزك لدور {role} في مشروع {project} اكتمل الآن.",
+      title: "الحجز خلص",
+      body: "حجزك لدور {role} في {project} خلص.",
     },
     MESSAGE_RECEIVED: {
       title: "رسالة جديدة",
@@ -258,7 +259,7 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
     },
     REVIEW_RECEIVED: {
       title: "تقييم جديد",
-      body: "وصلك تقييم جديد من {talent} — التفاصيل في التطبيق.",
+      body: "وصلك تقييم لشغلك من {talent}. دوس عشان تقراه.",
     },
     INVITE_RECEIVED: {
       title: "دعوة للتقديم",
@@ -266,11 +267,11 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
     },
     ROLE_MATCHED: {
       title: "دور جديد يناسبك",
-      body: "دور {role} في مشروع {project} من {producer} مناسب لملفك.",
+      body: "عند {producer} كاستينج لدور {role} في {project}، والدور مناسب لملفك.",
     },
     PROJECT_DATES_CHANGED: {
-      title: "تغيّرت مواعيد التصوير",
-      body: "تم تغيير مواعيد تصوير {project} من {producer} — المواعيد الجديدة في التطبيق.",
+      title: "مواعيد التصوير اتغيّرت",
+      body: "فيه تعديل من {producer} على مواعيد تصوير {project}. شوف المواعيد الجديدة.",
     },
     TAPE_REQUESTED: {
       title: "مطلوب سيلف تيب",
@@ -281,27 +282,27 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
       body: "وصل السيلف تيب من {talent} لدور {role}.",
     },
     TAPE_DECLINED: {
-      title: "تم الاعتذار عن السيلف تيب",
-      body: "تم الاعتذار عن طلب السيلف تيب لدور {role} من {talent}.",
+      title: "اعتذار عن السيلف تيب",
+      body: "وصلك اعتذار من {talent} عن طلب السيلف تيب لدور {role}.",
       bodyWithReason:
-        "تم الاعتذار عن طلب السيلف تيب لدور {role} من {talent}. السبب: {reason}",
+        "وصلك اعتذار من {talent} عن طلب السيلف تيب لدور {role}. السبب: {reason}",
     },
     TAPE_CANCELLED: {
-      title: "تم إلغاء طلب السيلف تيب",
-      body: "تم إلغاء طلب السيلف تيب لدور {role} من {producer}.",
+      title: "طلب السيلف تيب اتلغى",
+      body: "طلب السيلف تيب لدور {role} اتلغى بطلب من {producer}.",
     },
     VERIFICATION_APPROVED: {
-      title: "تم توثيق حسابك",
-      body: "تمت الموافقة على التوثيق، وحسابك بقى موثّق.",
+      title: "حسابك اتوثّق",
+      body: "وافقنا على طلب التوثيق. حسابك دلوقتي بيظهر بعلامة التوثيق.",
     },
     VERIFICATION_REJECTED: {
       title: "التوثيق محتاج مراجعة",
-      body: "ماقدرناش نأكد التوثيق. المحاولة متاحة تاني من التطبيق.",
-      bodyWithReason: "ماقدرناش نأكد التوثيق. {reason}",
+      body: "ماقدرناش نوثّق البيانات اللي بعتها. افتح التطبيق وجرّب تاني.",
+      bodyWithReason: "ماقدرناش نوثّق البيانات اللي بعتها. {reason}",
     },
     SAVED_ROLE_DEADLINE: {
       title: "التقديم بيقفل قريب",
-      body: "التقديم لدور {role} في {project} بيقفل خلال ٢٤ ساعة.",
+      body: "التقديم لدور {role} في {project} بيقفل خلال 24 ساعة.",
     },
     // --- ON-SET Phase 8: the scheduled family ---------------------------
     // {days} arrives as a Western numeral from the server. The surrounding
@@ -319,40 +320,40 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
     },
     RATING_REMINDER: {
       title: "الشغل كان عامل إيه؟",
-      body: "تقييم {producer} على دور {role} في {project} متاح دلوقتي.",
+      body: "قيّم تجربتك مع {producer} في دور {role} في {project}.",
     },
     // --- QA 2026-11-02: moderation outcomes -----------------------------
     PROJECT_APPROVED: {
       title: "مشروعك اتنشر",
-      body: "تمت الموافقة على {project} وبقى ظاهر للمواهب.",
+      body: "وافقنا على {project}، ودلوقتي المواهب تقدر تشوفه.",
     },
     PROJECT_REJECTED: {
       title: "مشروعك محتاج تعديل",
-      body: "ماتمتش الموافقة على {project}. التفاصيل في التطبيق.",
-      bodyWithReason: "ماتمتش الموافقة على {project}. السبب: {reason}",
+      body: "ماوافقناش على {project}. التفاصيل في التطبيق.",
+      bodyWithReason: "ماوافقناش على {project}. السبب: {reason}",
     },
     MODERATION_WARNING: {
       title: "تنبيه من فريق المراجعة",
-      body: "راجعنا بلاغ عن حسابك. الالتزام بإرشادات المجتمع مطلوب.",
+      body: "راجعنا بلاغ عن حسابك. من فضلك التزم بإرشادات المجتمع.",
       bodyWithReason: "راجعنا بلاغ عن حسابك: {reason}",
     },
     CONTENT_HIDDEN: {
-      title: "تم إخفاء محتوى",
-      body: "تم إخفاء {subjectLabel}{subjectQuoted} بعد المراجعة. فريق الدعم موجود لأي استفسار.",
+      title: "المحتوى اتخفى",
+      body: "بعد المراجعة، أخفينا {subjectLabel}{subjectQuoted}. لو عندك سؤال، كلّم الدعم.",
     },
     CONTENT_RESTORED: {
       title: "المحتوى ظاهر تاني",
-      body: "تمت إعادة إظهار {subjectLabel}{subjectQuoted}.",
+      body: "رجّعنا {subjectLabel}{subjectQuoted} وبقى ظاهر تاني.",
     },
     REPORT_RESOLVED: {
-      title: "تمت مراجعة بلاغك",
-      body: "شكراً على البلاغ. فريقنا راجعه واتخذ الإجراء المناسب.",
+      title: "راجعنا بلاغك",
+      body: "شكرًا على بلاغك. فريقنا راجعه وأخد إجراء في اللي احتاج تدخل.",
     },
     // The count sits after a colon so the noun never has to agree with it
     // (٣ أدوار / ١١ دور): one sentence reads right for every number.
     SAVED_SEARCH_MATCH: {
       title: "أدوار جديدة لبحث «{search}»",
-      body: "الأدوار الجديدة اللي تناسب بحثك: {count}",
+      body: "عدد الأدوار الجديدة اللي تناسب بحثك المحفوظ: {count}",
       titleOne: "دور جديد لبحث «{search}»",
       bodyOne: "فيه دور جديد يناسب بحثك.",
     },

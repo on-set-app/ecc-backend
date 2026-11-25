@@ -2,11 +2,9 @@ import { Injectable } from "@nestjs/common";
 import { ulid } from "ulid";
 
 import {
-  MEDIA_ALLOWED_AUDIO_TYPES,
   MEDIA_ALLOWED_IMAGE_TYPES,
   MEDIA_ALLOWED_VIDEO_TYPES,
   MEDIA_MAX_GALLERY_ASSETS_PER_TALENT,
-  MEDIA_MAX_AUDIO_BYTES,
   MEDIA_MAX_IMAGE_BYTES,
   MEDIA_MAX_THUMB_BYTES,
   MEDIA_MAX_VIDEO_BYTES,
@@ -46,13 +44,11 @@ import { MediaRepository } from "./media.repository";
 const ALLOWED_TYPES: Record<MediaKind, readonly string[]> = {
   IMAGE: MEDIA_ALLOWED_IMAGE_TYPES,
   VIDEO: MEDIA_ALLOWED_VIDEO_TYPES,
-  AUDIO: MEDIA_ALLOWED_AUDIO_TYPES,
 };
 
 const MAX_BYTES: Record<MediaKind, number> = {
   IMAGE: MEDIA_MAX_IMAGE_BYTES,
   VIDEO: MEDIA_MAX_VIDEO_BYTES,
-  AUDIO: MEDIA_MAX_AUDIO_BYTES,
 };
 
 const EXTENSIONS: Record<string, string> = {
@@ -61,9 +57,6 @@ const EXTENSIONS: Record<string, string> = {
   "image/webp": "webp",
   "video/mp4": "mp4",
   "video/quicktime": "mov",
-  "audio/mpeg": "mp3",
-  "audio/mp4": "m4a",
-  "audio/aac": "aac",
 };
 
 @Injectable()
@@ -213,7 +206,6 @@ export class MediaService {
       durationMs: input.durationMs,
       sizeBytes: input.sizeBytes ?? head.contentLength ?? undefined,
       mimeType: input.mimeType ?? head.contentType ?? undefined,
-      dialect: input.dialect ?? null,
       shotType: input.shotType ?? null,
       capturedAt: input.capturedAt ? new Date(input.capturedAt) : null,
     });
@@ -260,7 +252,7 @@ export class MediaService {
   /**
    * Full-array replace of the talent's gallery order. `input.ids` must be
    * exactly the set of active IMAGE+VIDEO asset ids — anything else
-   * (missing, foreign, duplicate, AUDIO, deleted) is rejected so a stale
+   * (missing, foreign, duplicate, deleted) is rejected so a stale
    * client refetches instead of silently corrupting the order.
    */
   async reorder(
@@ -334,7 +326,7 @@ export class MediaService {
 
   async list(userId: string): Promise<MediaAssetView[]> {
     const talent = await this.loadTalentId(userId);
-    const assets = await this.repo.listActiveByTalent(talent);
+    const assets = await this.repo.listActiveGalleryByTalent(talent);
     return assets.map(toMediaAssetView);
   }
 
@@ -344,16 +336,12 @@ export class MediaService {
     return profile.id;
   }
 
-  /**
-   * The gallery cap applies to IMAGE + VIDEO only — AUDIO voice samples
-   * are bounded by the one-per-dialect supersede rule instead.
-   */
+  /** The gallery cap counts the talent's active IMAGE + VIDEO assets. */
   private async assertGalleryCapacity(
     talentId: string,
     kind: MediaKind,
     shotType?: ShotType,
   ): Promise<void> {
-    if (kind === "AUDIO") return;
     // Refreshing an occupied typed slot supersedes the asset already in it,
     // so the active count is unchanged — a talent sitting at the cap must
     // still be able to update their headshot instead of being told to

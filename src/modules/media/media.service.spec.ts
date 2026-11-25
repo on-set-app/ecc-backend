@@ -1,5 +1,7 @@
 import type { MediaAsset, TalentProfile } from "@prisma/client";
 
+import { CreateUploadUrlInput, RegisterMediaInput } from "@shared";
+
 import { NotFoundError } from "../../common/errors/app-error";
 import {
   MediaAlreadyRegisteredError,
@@ -23,7 +25,6 @@ import type { MediaRepository } from "./media.repository";
 
 function makeRepo() {
   return {
-    listActiveByTalent: jest.fn(),
     listActiveGalleryByTalent: jest.fn(),
     countActiveGalleryByTalent: jest.fn(),
     countActiveBySlot: jest.fn().mockResolvedValue(0),
@@ -242,17 +243,25 @@ describe("MediaService", () => {
       ).rejects.toBeInstanceOf(NotFoundError);
     });
 
-    it("allows AUDIO uploads even when the gallery is full (cap is gallery-only)", async () => {
-      const { svc, repo } = make();
-      repo.countActiveGalleryByTalent.mockResolvedValue(15);
-      const res = await svc.createUploadUrl("u1", {
+    it("refuses AUDIO presigns at the DTO boundary (voice samples retired)", () => {
+      const parsed = CreateUploadUrlInput.safeParse({
         kind: "AUDIO",
         contentType: "audio/mpeg",
         sizeBytes: 100_000,
-        purpose: "ASSET" as const,
       });
-      expect(res.uploadUrl).toBe("https://upload.example/put");
-      expect(repo.countActiveGalleryByTalent).not.toHaveBeenCalled();
+      expect(parsed.success).toBe(false);
+    });
+
+    it("refuses audio content types for the remaining kinds", async () => {
+      const { svc } = make();
+      await expect(
+        svc.createUploadUrl("u1", {
+          kind: "VIDEO",
+          contentType: "audio/mpeg",
+          sizeBytes: 100_000,
+          purpose: "ASSET" as const,
+        }),
+      ).rejects.toBeInstanceOf(MediaContentTypeUnsupportedError);
     });
 
     it("THUMBNAIL presign skips the gallery cap and keys under thumb/", async () => {
@@ -482,20 +491,31 @@ describe("MediaService", () => {
       ).rejects.toBeInstanceOf(MediaUploadMismatchError);
     });
 
-    it("allows AUDIO register when the gallery is full", async () => {
-      const { svc, repo } = make();
-      repo.countActiveGalleryByTalent.mockResolvedValue(15);
-      repo.createAndEnforcePrimary.mockResolvedValue(
-        asset({ kind: "AUDIO", dialect: "EGYPTIAN", isPrimary: false }),
-      );
-      const view = await svc.register("u1", {
+    it("refuses AUDIO registers at the DTO boundary (voice samples retired)", () => {
+      const parsed = RegisterMediaInput.safeParse({
         key: "talent/t1/audio/xyz.mp3",
         kind: "AUDIO",
-        isPrimary: false,
         dialect: "EGYPTIAN",
       });
-      expect(view.kind).toBe("AUDIO");
-      expect(repo.countActiveGalleryByTalent).not.toHaveBeenCalled();
+      expect(parsed.success).toBe(false);
+    });
+
+    it("never writes a dialect, even when an old client sends one", async () => {
+      const { svc, repo } = make();
+      repo.countActiveGalleryByTalent.mockResolvedValue(1);
+      repo.createAndEnforcePrimary.mockResolvedValue(asset({ kind: "IMAGE" }));
+      const input = RegisterMediaInput.parse({
+        key: "talent/t1/image/xyz.jpg",
+        kind: "IMAGE",
+        dialect: "EGYPTIAN",
+      });
+      const view = await svc.register("u1", input);
+      expect(input).not.toHaveProperty("dialect");
+      expect(repo.createAndEnforcePrimary).toHaveBeenCalledWith(
+        "t1",
+        expect.not.objectContaining({ dialect: expect.anything() }),
+      );
+      expect(view).not.toHaveProperty("dialect");
     });
   });
 

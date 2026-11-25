@@ -325,7 +325,7 @@ export class TalentRepository {
       // pagination stable when many talents share the same lastActiveAt.
       orderBy: [{ lastActiveAt: "desc" }, { id: "desc" }],
       // The search row only ever projects the primary headshot — loading
-      // the full gallery (every image/video/audio row) per result was the
+      // the full gallery (every image and video row) per result was the
       // most expensive part of this query at scale.
       include: {
         mediaAssets: {
