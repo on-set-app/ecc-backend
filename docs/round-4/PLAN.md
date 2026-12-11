@@ -324,3 +324,13 @@ round 3 still isn't on TestFlight. Options:
   closing applications at 02:00 Cairo on the deadline day; now open through the whole Cairo day (sweep,
   open-role predicate, apply gate, reopen, hub, saved-call reminder). Shared DTO drops the time-based
   deadline refines. Agent checks: unit 1938/1938, full integration 285/285.
+- 2026-12-11 — **A1 merged** (r4/a1: e674f67, bca9caa, d79d323). Signup on a *finished* account (not
+  deleted, role TALENT/PRODUCER, live profile of that role; `roleConfirmedAt` not required) → 409
+  `ACCOUNT_EXISTS {role}` after a correct code; code not consumed, account untouched; `OtpService.release`
+  hands back the attempt so the same-code retry works even at the cap (SIGNUP_REQUIRED too). Half-made
+  rows, admins, deleted accounts unchanged.
+  **Integrated checks** (all four merged, 1e8a06b): typecheck ✓, lint ✓, build ✓, unit 128 suites /
+  2012 ✓, integration 35 suites / 309 — runs 1–2 ✓, run 3 one failure in the pre-existing
+  `email-otp` "per-email limit atomically under 20 parallel requests" (out-of-order `now` vs the
+  cooldown upsert at cooldown 0; 0/25 isolated on baseline). Test now asserts the limit itself;
+  email-otp spec 10/10 ✓ after. Next: full re-run, independent review.
