@@ -1,6 +1,7 @@
 import { LEGAL_DOC_VERSIONS } from "@shared";
 
 import {
+  AccountExistsError,
   AccountLockedError,
   AdminAuthRequiredError,
   ConsentVersionUnknownError,
@@ -59,6 +60,7 @@ function makeDeps() {
     request: jest.fn().mockResolvedValue(undefined),
     check: jest.fn().mockResolvedValue(CODE_HASH),
     consume: jest.fn().mockResolvedValue(undefined),
+    release: jest.fn().mockResolvedValue(undefined),
   };
   const tokens = {
     issuePair: jest.fn().mockResolvedValue(PAIR),
@@ -126,6 +128,9 @@ describe("AuthService.verifyOtp — unknown email", () => {
 
     expect(otp.check).toHaveBeenCalledWith("new@x.co", "123456");
     expect(otp.consume).not.toHaveBeenCalled();
+    // The retry with name + consent must not find the attempt budget one
+    // short (a user at the cap would otherwise be locked out of it).
+    expect(otp.release).toHaveBeenCalledWith("new@x.co", CODE_HASH);
     expect(prisma.user.create).not.toHaveBeenCalled();
     expect(tokens.issuePair).not.toHaveBeenCalled();
   });
@@ -277,6 +282,196 @@ describe("AuthService.verifyOtp — existing account", () => {
     ).rejects.toThrow("OTP_INVALID");
     expect(prisma.user.findUnique).not.toHaveBeenCalled();
     expect(tokens.issuePair).not.toHaveBeenCalled();
+  });
+});
+
+// =============================================================================
+// Round 4 (A1): a signup block on an email that already has a FINISHED
+// account answers 409 ACCOUNT_EXISTS { role } — after the code is checked,
+// without consuming it, and without touching the account. A half-made row
+// (no live profile for its role) still signs up as before.
+// =============================================================================
+describe("AuthService.verifyOtp — signup on an existing account (A1)", () => {
+  const LIVE = { deletedAt: null };
+  const finishedTalent = () =>
+    makeUser({
+      fullName: "Original Name",
+      roleConfirmedAt: new Date("2026-11-01T00:00:00Z"),
+      talentProfile: LIVE,
+      producerProfile: null,
+    });
+  const finishedProducer = () =>
+    makeUser({
+      role: "PRODUCER",
+      fullName: "Original Name",
+      roleConfirmedAt: new Date("2026-11-01T00:00:00Z"),
+      talentProfile: null,
+      producerProfile: LIVE,
+    });
+
+  async function refusal(
+    service: AuthService,
+    input: Parameters<AuthService["verifyOtp"]>[0],
+  ): Promise<AccountExistsError> {
+    const err = await service.verifyOtp(input).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(AccountExistsError);
+    return err as AccountExistsError;
+  }
+
+  it("answers 409 ACCOUNT_EXISTS with the talent role and leaves code and account alone", async () => {
+    const { service, prisma, otp, tokens, users } = makeDeps();
+    prisma.user.findUnique.mockResolvedValue(finishedTalent());
+
+    const err = await refusal(service, {
+      email: EMAIL,
+      code: "000000",
+      signup: SIGNUP,
+    });
+
+    expect(err.status).toBe(409);
+    expect(err.code).toBe("ACCOUNT_EXISTS");
+    expect(err.params).toEqual({ role: "TALENT" });
+    expect(otp.check).toHaveBeenCalledWith(EMAIL, "000000");
+    expect(otp.consume).not.toHaveBeenCalled();
+    // The correct check gives its attempt back, so the same-code retry
+    // works even for someone who used the rest of the budget on typos.
+    expect(otp.release).toHaveBeenCalledWith(EMAIL, CODE_HASH);
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(prisma.user.create).not.toHaveBeenCalled();
+    expect(users.recordConsent).not.toHaveBeenCalled();
+    expect(tokens.issuePair).not.toHaveBeenCalled();
+  });
+
+  it("names the producer role for a finished producer account", async () => {
+    const { service, prisma } = makeDeps();
+    prisma.user.findUnique.mockResolvedValue(finishedProducer());
+
+    const err = await refusal(service, {
+      email: EMAIL,
+      code: "000000",
+      signup: SIGNUP,
+    });
+
+    expect(err.params).toEqual({ role: "PRODUCER" });
+  });
+
+  it("reads the profiles in the same lookup as the account", async () => {
+    const { service, prisma } = makeDeps();
+    prisma.user.findUnique.mockResolvedValue(finishedTalent());
+
+    await refusal(service, { email: EMAIL, code: "000000", signup: SIGNUP });
+
+    expect(prisma.user.findUnique).toHaveBeenCalledWith({
+      where: { email: EMAIL },
+      include: {
+        talentProfile: { select: { deletedAt: true } },
+        producerProfile: { select: { deletedAt: true } },
+      },
+    });
+  });
+
+  it("signs the finished account in on the retry with the same code and no signup block", async () => {
+    const { service, prisma, otp, users } = makeDeps();
+    prisma.user.findUnique.mockResolvedValue(finishedProducer());
+
+    const pair = await service.verifyOtp({ email: EMAIL, code: "000000" });
+
+    expect(otp.consume).toHaveBeenCalledWith(EMAIL, CODE_HASH);
+    expect(otp.release).not.toHaveBeenCalled();
+    expect(users.recordConsent).not.toHaveBeenCalled();
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(pair.user).toEqual({
+      id: "user-1",
+      role: "PRODUCER",
+      roleConfirmed: true,
+      locale: "ar",
+    });
+    expect(pair.isNewAccount).toBe(false);
+  });
+
+  it("never reaches the account lookup on a wrong code, so emails cannot be probed", async () => {
+    const { service, prisma, otp } = makeDeps();
+    prisma.user.findUnique.mockResolvedValue(finishedTalent());
+    otp.check.mockRejectedValue(new Error("OTP_INVALID"));
+
+    await expect(
+      service.verifyOtp({ email: EMAIL, code: "999999", signup: SIGNUP }),
+    ).rejects.toThrow("OTP_INVALID");
+
+    expect(prisma.user.findUnique).not.toHaveBeenCalled();
+    expect(otp.release).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["never picked a role", {}],
+    [
+      "picked a role but never made the profile",
+      { role: "PRODUCER", roleConfirmedAt: new Date("2026-11-01T00:00:00Z") },
+    ],
+  ])(
+    "lets a half-made account (%s) sign up as before",
+    async (_label, overrides) => {
+      const { service, prisma, otp, users, tokens } = makeDeps();
+      prisma.user.findUnique.mockResolvedValue(
+        makeUser({ talentProfile: null, producerProfile: null, ...overrides }),
+      );
+
+      const pair = await service.verifyOtp({
+        email: EMAIL,
+        code: "000000",
+        signup: SIGNUP,
+      });
+
+      expect(otp.consume).toHaveBeenCalledWith(EMAIL, CODE_HASH);
+      expect(otp.release).not.toHaveBeenCalled();
+      expect(users.recordConsent).toHaveBeenCalledTimes(1);
+      expect(prisma.user.update).toHaveBeenCalledWith({
+        where: { id: "user-1" },
+        data: { fullName: "Sara Test" },
+      });
+      expect(tokens.issuePair).toHaveBeenCalledTimes(1);
+      expect(pair.isNewAccount).toBe(false);
+    },
+  );
+
+  it("keeps ADMIN_AUTH_REQUIRED (code consumed, no 409) for an admin account", async () => {
+    const { service, prisma, otp, tokens } = makeDeps();
+    prisma.user.findUnique.mockResolvedValue(
+      makeUser({
+        role: "ADMIN",
+        roleConfirmedAt: new Date("2026-11-01T00:00:00Z"),
+        talentProfile: null,
+        producerProfile: null,
+      }),
+    );
+
+    await expect(
+      service.verifyOtp({ email: EMAIL, code: "000000", signup: SIGNUP }),
+    ).rejects.toBeInstanceOf(AdminAuthRequiredError);
+
+    expect(otp.consume).toHaveBeenCalledTimes(1);
+    expect(otp.release).not.toHaveBeenCalled();
+    expect(tokens.issuePair).not.toHaveBeenCalled();
+  });
+
+  it("keeps ACCOUNT_LOCKED (code consumed, no 409) for a deleted account", async () => {
+    const { service, prisma, otp } = makeDeps();
+    const deletedAt = new Date("2026-09-15T10:00:00Z");
+    prisma.user.findUnique.mockResolvedValue(
+      makeUser({
+        deletedAt,
+        roleConfirmedAt: new Date("2026-11-01T00:00:00Z"),
+        talentProfile: { deletedAt },
+        producerProfile: null,
+      }),
+    );
+
+    await expect(
+      service.verifyOtp({ email: EMAIL, code: "000000", signup: SIGNUP }),
+    ).rejects.toBeInstanceOf(AccountLockedError);
+
+    expect(otp.consume).toHaveBeenCalledTimes(1);
+    expect(otp.release).not.toHaveBeenCalled();
   });
 });
 

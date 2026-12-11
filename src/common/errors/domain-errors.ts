@@ -27,6 +27,12 @@ export class SignupRequiredError extends AppError {
   readonly status = 409;
 }
 
+/** Round 4 (A1): signup on a finished account; `params.role` names its role. */
+export class AccountExistsError extends AppError {
+  readonly code = ErrorCodes.ACCOUNT_EXISTS;
+  readonly status = 409;
+}
+
 export class PhoneInUseError extends AppError {
   readonly code = ErrorCodes.PHONE_IN_USE;
   readonly status = 409;

@@ -2,6 +2,7 @@ import request from "supertest";
 import { LEGAL_DOC_VERSIONS, type TokenPair } from "@shared";
 
 import { PrismaService } from "../../src/infra/prisma/prisma.service";
+import { MAX_CODE_ATTEMPTS } from "../../src/modules/auth/otp/otp.constants";
 import { createTestApp, type TestApp } from "../helpers/test-app";
 
 // =============================================================================
@@ -211,5 +212,228 @@ describe("integration — auth flow (email code → pair → refresh → reuse d
       .post("/v1/auth/refresh")
       .send({ refreshToken: "not-a-real-token" })
       .expect(401);
+  });
+
+  // ===========================================================================
+  // Round 4 (A1): signup with an email that already has a FINISHED account
+  // (a live profile for its role) answers 409 ACCOUNT_EXISTS { role }, keeps
+  // the code and the account as they were, and the same code then signs in.
+  // ===========================================================================
+  describe("signup with an email that already has an account (A1)", () => {
+    const ADMIN_EMAIL = "auth-flow-admin@example.test";
+    const OTHER_SIGNUP = { ...SIGNUP, fullName: "Somebody Else" };
+
+    afterAll(async () => {
+      await prisma.user.deleteMany({ where: { email: ADMIN_EMAIL } });
+    });
+
+    beforeEach(async () => {
+      await prisma.emailOtp.deleteMany({ where: { email: ADMIN_EMAIL } });
+      await prisma.authRateLimit.deleteMany({
+        where: { key: { endsWith: ADMIN_EMAIL } },
+      });
+      await prisma.user.deleteMany({ where: { email: ADMIN_EMAIL } });
+    });
+
+    function verify(body: Record<string, unknown>) {
+      return request(server()).post("/v1/auth/otp/verify").send(body);
+    }
+
+    /** Through the real funnel: sign up, confirm PRODUCER, create the profile. */
+    async function finishedProducer(): Promise<TokenPair> {
+      const created = await signUp();
+      const role = await request(server())
+        .post("/v1/auth/role")
+        .set("Authorization", `Bearer ${created.accessToken}`)
+        .send({ role: "PRODUCER", accountType: "AGENT_CLIENT" })
+        .expect(200);
+      const producer = role.body as TokenPair;
+      await request(server())
+        .post("/v1/producers/me")
+        .set("Authorization", `Bearer ${producer.accessToken}`)
+        .send({
+          companyName: "Auth Flow Studio",
+          companyType: "studio",
+          city: "Cairo",
+          governorate: "Cairo",
+        })
+        .expect(201);
+      return producer;
+    }
+
+    async function finishedTalent(): Promise<TokenPair> {
+      const created = await signUp();
+      await prisma.user.update({
+        where: { id: created.user.id },
+        data: { roleConfirmedAt: new Date(), accountType: "ADULT_TALENT" },
+      });
+      await prisma.talentProfile.create({
+        data: {
+          userId: created.user.id,
+          displayName: "Auth Flow",
+          dob: new Date("1995-05-05T00:00:00.000Z"),
+          gender: "FEMALE",
+          city: "Cairo",
+          governorate: "Cairo",
+          categories: ["ACTOR"],
+          languages: [],
+          dialects: [],
+          skills: [],
+        },
+      });
+      return created;
+    }
+
+    it("answers 409 with the producer role, keeps the code and the name, then signs in with that code", async () => {
+      const producer = await finishedProducer();
+      const account = () =>
+        prisma.user.findUniqueOrThrow({
+          where: { email: EMAIL },
+          include: { consents: true, producerProfile: true },
+        });
+      const before = await account();
+      const code = await requestCode();
+      const otpBefore = await prisma.emailOtp.findUniqueOrThrow({
+        where: { email: EMAIL },
+      });
+
+      const refused = await verify({
+        email: EMAIL,
+        code,
+        signup: OTHER_SIGNUP,
+      }).expect(409);
+
+      expect(refused.body.code).toBe("ACCOUNT_EXISTS");
+      expect(refused.body.params).toEqual({ role: "PRODUCER" });
+      // Not consumed, and the correct check left the attempt count as it was.
+      const otpAfter = await prisma.emailOtp.findUniqueOrThrow({
+        where: { email: EMAIL },
+      });
+      expect(otpAfter.attempts).toBe(otpBefore.attempts);
+      // Nothing on the account moved: no name overwrite, no consent rows.
+      expect(await account()).toEqual(before);
+      expect(before.fullName).toBe("Auth Flow");
+
+      const signedIn = await verify({ email: EMAIL, code }).expect(200);
+      const pair = signedIn.body as TokenPair;
+      expect(pair.user.id).toBe(producer.user.id);
+      expect(pair.user.role).toBe("PRODUCER");
+      expect(pair.isNewAccount).toBe(false);
+      expect(
+        (await prisma.user.findUniqueOrThrow({ where: { email: EMAIL } }))
+          .fullName,
+      ).toBe("Auth Flow");
+
+      // Now it is spent.
+      await verify({ email: EMAIL, code }).expect(400);
+    });
+
+    it("answers 409 with the talent role for a finished talent account", async () => {
+      const talent = await finishedTalent();
+      const code = await requestCode();
+
+      const refused = await verify({
+        email: EMAIL,
+        code,
+        signup: OTHER_SIGNUP,
+      }).expect(409);
+
+      expect(refused.body.code).toBe("ACCOUNT_EXISTS");
+      expect(refused.body.params).toEqual({ role: "TALENT" });
+      const signedIn = await verify({ email: EMAIL, code }).expect(200);
+      expect((signedIn.body as TokenPair).user.id).toBe(talent.user.id);
+    });
+
+    it("keeps the same-code retry working for someone who used the rest of the attempts on typos", async () => {
+      await finishedProducer();
+      const code = await requestCode();
+      const wrong = code === "000000" ? "111111" : "000000";
+      for (let i = 0; i < MAX_CODE_ATTEMPTS - 1; i++) {
+        await verify({ email: EMAIL, code: wrong }).expect(400);
+      }
+
+      await verify({ email: EMAIL, code, signup: OTHER_SIGNUP }).expect(409);
+      await verify({ email: EMAIL, code }).expect(200);
+    });
+
+    it("answers OTP_INVALID, not 409, to a wrong code — the 409 never reveals an email", async () => {
+      await finishedProducer();
+      const code = await requestCode();
+      const wrong = code === "000000" ? "111111" : "000000";
+
+      const res = await verify({
+        email: EMAIL,
+        code: wrong,
+        signup: OTHER_SIGNUP,
+      }).expect(400);
+
+      expect(res.body.code).toBe("OTP_INVALID");
+    });
+
+    it("lets an account that never picked a role or made a profile sign up again", async () => {
+      const first = await signUp();
+      const code = await requestCode();
+
+      const res = await verify({
+        email: EMAIL,
+        code,
+        signup: OTHER_SIGNUP,
+      }).expect(200);
+
+      const pair = res.body as TokenPair;
+      expect(pair.user.id).toBe(first.user.id);
+      expect(pair.isNewAccount).toBe(false);
+      // As before: the consent is appended, the first name is kept.
+      const user = await prisma.user.findUniqueOrThrow({
+        where: { email: EMAIL },
+        include: { consents: true },
+      });
+      expect(user.consents).toHaveLength(4);
+      expect(user.fullName).toBe("Auth Flow");
+    });
+
+    it("lets an account that picked a role but never made the profile sign up again", async () => {
+      const first = await signUp();
+      await request(server())
+        .post("/v1/auth/role")
+        .set("Authorization", `Bearer ${first.accessToken}`)
+        .send({ role: "PRODUCER", accountType: "AGENT_CLIENT" })
+        .expect(200);
+      const code = await requestCode();
+
+      const res = await verify({
+        email: EMAIL,
+        code,
+        signup: OTHER_SIGNUP,
+      }).expect(200);
+
+      expect((res.body as TokenPair).user.id).toBe(first.user.id);
+    });
+
+    it("keeps ADMIN_AUTH_REQUIRED for an admin address, and the code is spent as before", async () => {
+      await prisma.user.create({
+        data: {
+          email: ADMIN_EMAIL,
+          role: "ADMIN",
+          roleConfirmedAt: new Date(),
+          locale: "en",
+          fullName: "Admin Person",
+        },
+      });
+      const code = await requestCode(ADMIN_EMAIL);
+
+      const res = await verify({
+        email: ADMIN_EMAIL,
+        code,
+        signup: OTHER_SIGNUP,
+      }).expect(403);
+
+      expect(res.body.code).toBe("ADMIN_AUTH_REQUIRED");
+      await verify({ email: ADMIN_EMAIL, code }).expect(400);
+      const admin = await prisma.user.findUniqueOrThrow({
+        where: { email: ADMIN_EMAIL },
+      });
+      expect(admin.fullName).toBe("Admin Person");
+    });
   });
 });
