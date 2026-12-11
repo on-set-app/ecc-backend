@@ -68,8 +68,9 @@ No backend changes.
 
 ## G — Required project dates
 - **New codes:** `PROJECT_APPLY_DEADLINE_REQUIRED`, `PROJECT_APPLY_DEADLINE_PAST` and
-  `PROJECT_APPLY_DEADLINE_AFTER_SHOOT` (all 400/422, matching the status that
-  `PROJECT_SHOOT_DATES_REQUIRED` uses).
+  `PROJECT_APPLY_DEADLINE_AFTER_SHOOT` (all **409**, the status that
+  `PROJECT_SHOOT_DATES_REQUIRED` uses; owner decision 2026-12-11 — the earlier "400/422" was a
+  mistake. Clients key on `code`, never on the status).
 - **Required:** submitting a project (and any path toward review/publish) without `applyDeadline`
   fails with `PROJECT_APPLY_DEADLINE_REQUIRED`.
 - **Day rule:** compare **Cairo calendar days** (Africa/Cairo).

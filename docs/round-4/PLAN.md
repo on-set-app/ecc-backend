@@ -351,3 +351,17 @@ round 3 still isn't on TestFlight. Options:
 - 2026-12-11 — **PR opened:** https://github.com/on-set-app/ecc-backend/pull/15 (`feat: production round 4 —
   set 1 (backend)`, feat/production-round-4-set1 → main, not merged). Scratch DBs dropped, r4/* worktrees
   and local sub-branches removed (they were never pushed; all their commits are in this branch).
+- 2026-12-11 — **Owner (PO) answers to the PR #15 questions:**
+  1. *Old builds keep a stale icon number* — accepted, no code change. Round 3 never reached phones;
+     testers move to the round-4 build. Deploy the C1 backend together with (not before) the round-4
+     TestFlight build, and tell testers to update. No app-version gating.
+  2. *One event counting twice (bell row + thread SYSTEM line)* — not accepted: one event counts once.
+     A thread counts toward `badge` only for an unread USER message from the other person; SYSTEM lines
+     no longer count (their events already count via the bell row). Being built on r4/po-badge.
+  3. *Admin approve after the deadline day* — never publish a call talent can't apply to. First publish
+     (`firstPublishedAt` null) runs the submit deadline rules (REQUIRED/PAST/AFTER_SHOOT, 409) with a
+     moderator-facing detail; re-approval of an already-published (legacy) project is not gated.
+     Being built on r4/po-approve.
+  4. *Status of the deadline codes* — 409 confirmed; SET1-CONTRACT.md §G corrected here. The mobile
+     copy of the contract needs the same one-line edit (clients key on `code`, so no mobile behaviour
+     change).
