@@ -334,3 +334,11 @@ round 3 still isn't on TestFlight. Options:
   `email-otp` "per-email limit atomically under 20 parallel requests" (out-of-order `now` vs the
   cooldown upsert at cooldown 0; 0/25 isolated on baseline). Test now asserts the limit itself;
   email-otp spec 10/10 ✓ after. Next: full re-run, independent review.
+- 2026-12-11 — **Independent review** (fresh agent, diff + contract only) re-ran everything green (unit
+  2012, integration 309). A1/A3/G: nothing serious (G Cairo/DST probed). C1 findings being fixed on
+  r4/c1: push badge can trail the endpoint by one when the same event creates/closes a thread
+  (concurrent listeners; confirmed by probe); `sendMany` drops the batch on a locale-query failure;
+  per-token/chunk isolation in batched fan-out; badge failure 500s unread-count; SYSTEM line / thread
+  close don't drop the badge cache. Owner decisions for the PR: round-3 iOS builds will show a badge
+  they never clear (no app version on DeviceToken); admin approve doesn't re-check the deadline; booking
+  events count on both bell and thread; deadline codes are 409 (contract text contradicts itself).
