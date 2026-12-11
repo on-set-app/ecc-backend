@@ -1,7 +1,9 @@
+import { Logger } from "@nestjs/common";
 import type { Notification } from "@prisma/client";
 
 import { NotFoundError } from "../../common/errors/app-error";
 import type { CacheService } from "../../infra/cache/cache.service";
+import type { BadgeRepository } from "../push/badge.repository";
 
 import type { NotificationRepository } from "./notification.repository";
 import { NotificationService } from "./notification.service";
@@ -52,14 +54,20 @@ function makeCache() {
   };
 }
 
+function makeBadges() {
+  return { countForUser: jest.fn().mockResolvedValue(0) };
+}
+
 function makeService() {
   const repo = makeRepo();
   const cache = makeCache();
+  const badges = makeBadges();
   const service = new NotificationService(
     repo as unknown as NotificationRepository,
     cache as unknown as CacheService,
+    badges as unknown as BadgeRepository,
   );
-  return { service, repo, cache };
+  return { service, repo, cache, badges };
 }
 
 describe("NotificationService.list", () => {
@@ -137,11 +145,91 @@ describe("NotificationService.markAllAsRead", () => {
 });
 
 describe("NotificationService.unreadCount", () => {
-  it("forwards the count from the repo as a result envelope", async () => {
-    const { service, repo } = makeService();
+  it("returns the bell count and the app-icon badge", async () => {
+    const { service, repo, badges } = makeService();
     repo.countUnread.mockResolvedValueOnce(3);
+    badges.countForUser.mockResolvedValueOnce(2);
     const result = await service.unreadCount("u1");
-    expect(result).toEqual({ unreadCount: 3 });
+    expect(result).toEqual({ unreadCount: 3, badge: 2 });
+    expect(badges.countForUser).toHaveBeenCalledWith("u1");
+  });
+
+  // Round 4 C1 follow-up: round-3 builds read only `unreadCount`, so a badge
+  // failure must not cost them the endpoint.
+  it("still answers when the badge count fails, with the bell count as badge", async () => {
+    const { service, repo, badges } = makeService();
+    repo.countUnread.mockResolvedValueOnce(4);
+    badges.countForUser.mockRejectedValueOnce(new Error("db down"));
+    const warn = jest.spyOn(Logger.prototype, "warn").mockImplementation();
+
+    const result = await service.unreadCount("u1");
+
+    expect(result).toEqual({ unreadCount: 4, badge: 4 });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("u1"));
+  });
+
+  it("returns badge 0 alongside an empty bell when the badge count fails", async () => {
+    const { service, badges } = makeService();
+    badges.countForUser.mockRejectedValueOnce(new Error("db down"));
+    jest.spyOn(Logger.prototype, "warn").mockImplementation();
+
+    await expect(service.unreadCount("u1")).resolves.toEqual({
+      unreadCount: 0,
+      badge: 0,
+    });
+  });
+
+  it("serves the badge cache-aside under its own per-user key", async () => {
+    const { service, cache } = makeService();
+    await service.unreadCount("u1");
+    expect(cache.getOrSet).toHaveBeenCalledWith(
+      "unread:badge:u1",
+      expect.any(Number),
+      expect.any(Function),
+    );
+  });
+});
+
+// Round 4 C1: every write that changes the bell changes the badge too.
+describe("NotificationService badge cache invalidation", () => {
+  it("drops the badge with the bell count on record()", async () => {
+    const { service, repo, cache } = makeService();
+    repo.create.mockResolvedValueOnce(makeRow());
+    await service.record({
+      userId: "u1",
+      type: "BOOKING_ISSUED",
+      priority: "INSTANT",
+      title: "t",
+      body: "b",
+      subjectType: "booking",
+      subjectId: "b1",
+    });
+    expect(cache.invalidate).toHaveBeenCalledWith(
+      "unread:notif:u1",
+      "unread:badge:u1",
+    );
+  });
+
+  it("drops the badge on markAsRead", async () => {
+    const { service, repo, cache } = makeService();
+    repo.findByIdForUser.mockResolvedValueOnce(makeRow());
+    repo.markAsRead.mockResolvedValueOnce(
+      makeRow({ readAt: new Date("2026-01-02") }),
+    );
+    await service.markAsRead("u1", "n1");
+    expect(cache.invalidate).toHaveBeenCalledWith(
+      "unread:notif:u1",
+      "unread:badge:u1",
+    );
+  });
+
+  it("drops the badge on markAllAsRead", async () => {
+    const { service, cache } = makeService();
+    await service.markAllAsRead("u1");
+    expect(cache.invalidate).toHaveBeenCalledWith(
+      "unread:notif:u1",
+      "unread:badge:u1",
+    );
   });
 });
 

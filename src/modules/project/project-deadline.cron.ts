@@ -34,6 +34,13 @@ export const DEADLINE_AUTOCLOSE_BATCH_LIMIT = 500;
 // =============================================================================
 // ProjectDeadlineCron (ON-SET Phase 7) — closes roles whose apply deadline
 // has passed.
+//
+// Production round 4 (G): the deadline is a Cairo calendar day. A role stays
+// open through its whole deadline day and closes in the first run after that
+// day ends (00:35 Cairo) — never at the T00:00Z instant the day is stored at,
+// which would close a "deadline today" call the hour it went live. The rule
+// lives in shared/scheduling/apply-deadline.ts, shared with the feed, the
+// apply gate and the deadline validation on write.
 // -----------------------------------------------------------------------------
 // This is the first thing in this codebase's history to write
 // `Role.closedAt` — until Phase 7 the column was read (application.service

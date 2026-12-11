@@ -7,6 +7,7 @@ import {
 import { AppConfigService } from "../../src/config/config.service";
 import type { AppConfig } from "../../src/config/env.schema";
 import { PrismaService } from "../../src/infra/prisma/prisma.service";
+import { RATE_LIMIT_SCOPES } from "../../src/modules/auth/otp/otp.constants";
 import { OtpService } from "../../src/modules/auth/otp/otp.service";
 import {
   createTestApp,
@@ -42,6 +43,10 @@ describe("integration — OtpService on Postgres", () => {
     });
     await prisma.authRateLimit.deleteMany({
       where: { key: { contains: "otp-spec-" } },
+    });
+    // Every IP this suite uses is 10.x; its buckets are keyed by IP alone.
+    await prisma.authRateLimit.deleteMany({
+      where: { key: { startsWith: `${RATE_LIMIT_SCOPES.IP}:10.` } },
     });
     await ctx.close();
   });
@@ -229,6 +234,62 @@ describe("integration — OtpService on Postgres", () => {
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
   });
 
+  // Round 4 (A1): a verify that answers without signing in (SIGNUP_REQUIRED,
+  // ACCOUNT_EXISTS) gives back the attempt its correct check spent, so the
+  // immediate retry with the same code works even at the cap.
+  it("release() gives back a correct check's attempt, so the same code still works at the cap", async () => {
+    const { service, mail } = makeService();
+    const { correct, wrong } = await requestCode(service, mail);
+    for (let i = 0; i < MAX_ATTEMPTS - 1; i++) {
+      await expect(service.verify(email, wrong)).rejects.toBeInstanceOf(
+        OtpInvalidError,
+      );
+    }
+
+    const hash = await service.check(email, correct);
+    await service.release(email, hash);
+
+    const row = await prisma.emailOtp.findUniqueOrThrow({ where: { email } });
+    expect(row.attempts).toBe(MAX_ATTEMPTS - 1);
+    await service.verify(email, correct);
+  });
+
+  it("release() never lets wrong guesses past the cap", async () => {
+    const { service, mail } = makeService();
+    const { correct, wrong } = await requestCode(service, mail);
+
+    // Correct checks that answer without signing in, between the guesses.
+    for (let i = 0; i < MAX_ATTEMPTS; i++) {
+      await service.release(email, await service.check(email, correct));
+      await expect(service.verify(email, wrong)).rejects.toBeInstanceOf(
+        OtpInvalidError,
+      );
+    }
+    // A wrong guess cannot release anything: release() keys on the hash.
+    await service.release(email, "0".repeat(64));
+
+    await expect(service.verify(email, correct)).rejects.toBeInstanceOf(
+      OtpTooManyAttemptsError,
+    );
+  });
+
+  it("release() is a no-op once the code was consumed or replaced", async () => {
+    const { service, mail } = makeService();
+    const first = await requestCode(service, mail);
+    const firstHash = await service.check(email, first.correct);
+
+    await requestCode(service, mail);
+    await service.release(email, firstHash);
+    const row = await prisma.emailOtp.findUniqueOrThrow({ where: { email } });
+    expect(row.attempts).toBe(0);
+
+    const second = mail.lastCodeFor(email);
+    const secondHash = await service.check(email, second);
+    await service.consume(email, secondHash);
+    await service.release(email, secondHash);
+    expect(await prisma.emailOtp.count({ where: { email } })).toBe(0);
+  });
+
   it("enforces the hourly limit per email", async () => {
     const { service } = makeService({ maxPerHour: 2 });
 
@@ -248,13 +309,39 @@ describe("integration — OtpService on Postgres", () => {
       ),
     );
 
-    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(3);
-    expect(mail.countFor(email)).toBe(3);
+    // What is atomic is the per-email budget: exactly 3 requests get past it
+    // and the other 17 are refused by it, never more. Of those 3, a request
+    // that took its `now` before a sibling stored its code can still be
+    // refused by the resend-cooldown upsert (lastSentAt <= now - cooldown is
+    // false for an out-of-order write, even at cooldown 0) — correct in
+    // production, where the cooldown is > 0, but under full-suite load it
+    // made an exact "3 fulfilled" flaky. So: the limit holds exactly, every
+    // passer either sent or hit the cooldown, and one mail per send.
+    const overLimit = results.filter(
+      (r) =>
+        r.status === "rejected" &&
+        (r as PromiseRejectedResult).reason instanceof OtpTooManyAttemptsError,
+    );
+    const fulfilled = results.filter((r) => r.status === "fulfilled");
+    const cooldown = results.filter(
+      (r) =>
+        r.status === "rejected" &&
+        (r as PromiseRejectedResult).reason instanceof OtpResendCooldownError,
+    );
+    expect(overLimit).toHaveLength(17);
+    expect(fulfilled.length + cooldown.length).toBe(3);
+    expect(fulfilled.length).toBeGreaterThanOrEqual(1);
+    expect(mail.countFor(email)).toBe(fulfilled.length);
   });
 
   it("enforces the hourly limit per IP across addresses, atomically", async () => {
     const { service } = makeService({ maxPerIpPerHour: 4 });
     const ip = `10.2.${process.pid % 250}.${seq % 250}`;
+    // An earlier run against the same database within the hour, whose pid
+    // had the same remainder, left this bucket full; start it empty.
+    await prisma.authRateLimit.deleteMany({
+      where: { key: `${RATE_LIMIT_SCOPES.IP}:${ip}` },
+    });
 
     const results = await Promise.allSettled(
       Array.from({ length: 12 }, (_, i) =>

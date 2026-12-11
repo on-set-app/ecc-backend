@@ -11,6 +11,8 @@ import type {
   TalentCategory,
 } from "@prisma/client";
 
+import { applyDeadlineCutoff } from "@shared";
+
 import { PrismaService } from "../../infra/prisma/prisma.service";
 import {
   openRoleProjectWhere,
@@ -374,7 +376,13 @@ export class DiscoveryRepository {
           project: {
             deletedAt: null,
             status: "PUBLISHED",
-            applyDeadline: { gt: now, lte: until },
+            // Round 4 (G): applications close when the deadline's Cairo
+            // day ends, so "closes within the window" is a deadline day in
+            // [today, day(until)) — see applyDeadlineCutoff.
+            applyDeadline: {
+              gte: applyDeadlineCutoff(now),
+              lt: applyDeadlineCutoff(until),
+            },
           },
         },
       },

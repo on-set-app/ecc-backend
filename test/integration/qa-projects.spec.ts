@@ -21,6 +21,8 @@ const PROJECT_BODY = {
   governorate: "Cairo",
   shootStart: "2027-04-15T00:00:00.000Z",
   shootEnd: "2027-04-30T00:00:00.000Z",
+  // Round 4 (G): submit requires an apply deadline.
+  applyDeadline: "2027-04-10T00:00:00.000Z",
 };
 
 const ROLE_BODY = {
@@ -524,12 +526,13 @@ describe("integration — QA 2026-11-02 projects slice", () => {
       },
     );
 
-    it("drops a role the moment its apply deadline passes, before the sweep", async () => {
+    it("drops a role once its apply-deadline day is over, before the sweep", async () => {
       const { projectId, roleId } = await livePublishedProject();
       const talent = await makeTalent("+201055550000", "MALE");
+      // Round 4 (G): the deadline is a Cairo day; yesterday's has passed.
       await prisma.project.update({
         where: { id: projectId },
-        data: { applyDeadline: new Date(Date.now() - 60_000) },
+        data: { applyDeadline: new Date(Date.now() - 2 * 86_400_000) },
       });
       expect(await feedIds(talent.token)).not.toContain(roleId);
     });

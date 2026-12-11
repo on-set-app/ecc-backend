@@ -27,6 +27,12 @@ export class SignupRequiredError extends AppError {
   readonly status = 409;
 }
 
+/** Round 4 (A1): signup on a finished account; `params.role` names its role. */
+export class AccountExistsError extends AppError {
+  readonly code = ErrorCodes.ACCOUNT_EXISTS;
+  readonly status = 409;
+}
+
 export class PhoneInUseError extends AppError {
   readonly code = ErrorCodes.PHONE_IN_USE;
   readonly status = 409;
@@ -349,16 +355,6 @@ export class RoleNotReopenableError extends AppError {
 }
 
 /**
- * ON-SET Phase 7 — a deadline in the past where a future one is required.
- * Raised at submit (a draft that sat too long) and at reopen (a "fix" that
- * hands the roles straight back to the cron is not a fix).
- */
-export class ProjectDeadlinePassedError extends AppError {
-  readonly code = ErrorCodes.PROJECT_DEADLINE_PASSED;
-  readonly status = 409;
-}
-
-/**
  * ON-SET Phase 8 — submit attempted on a project with no shoot start date.
  *
  * Checked at submit and nowhere else, for the same reason as the deadline
@@ -386,6 +382,36 @@ export class ProjectShootDatesRequiredError extends AppError {
  */
 export class ProjectLocationRequiredError extends AppError {
   readonly code = ErrorCodes.PROJECT_LOCATION_REQUIRED;
+  readonly status = 409;
+}
+
+/**
+ * Production round 4 (G) — the apply deadline, on the shoot-date rule above
+ * (and its status): a draft opens without one, submit refuses a project
+ * missing it, and a live project cannot clear it. Live projects published
+ * before round 4 without one keep running (decision 5); they are only asked
+ * for one when an edit touches the deadline.
+ *
+ * Replaces PROJECT_DEADLINE_PASSED, which compared instants: the deadline is
+ * a Cairo calendar day now (see project/apply-deadline.rules.ts).
+ */
+export class ProjectApplyDeadlineRequiredError extends AppError {
+  readonly code = ErrorCodes.PROJECT_APPLY_DEADLINE_REQUIRED;
+  readonly status = 409;
+}
+
+/** Round 4 (G) — the deadline's Cairo day is before today. Today is allowed. */
+export class ProjectApplyDeadlinePastError extends AppError {
+  readonly code = ErrorCodes.PROJECT_APPLY_DEADLINE_PAST;
+  readonly status = 409;
+}
+
+/**
+ * Round 4 (G) — the deadline's Cairo day is after the shoot-start day. The
+ * shoot-start day itself is allowed. Only checked when a shoot start exists.
+ */
+export class ProjectApplyDeadlineAfterShootError extends AppError {
+  readonly code = ErrorCodes.PROJECT_APPLY_DEADLINE_AFTER_SHOOT;
   readonly status = 409;
 }
 

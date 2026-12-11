@@ -283,7 +283,9 @@ export class MessagingListener {
         );
         return;
       }
-      // SYSTEM messages bump the unread badge on the recipient's side.
+      // SYSTEM messages bump the thread's unread count (Messages tab) on
+      // the recipient's side. The app-icon badge counts the event through
+      // its bell row instead (BadgeRepository), never through this line.
       // Talent receives narration of producer-driven events
       // (issued/cancelled/completed). Producer receives narration of
       // talent-driven events (accepted/declined). We use the payload's

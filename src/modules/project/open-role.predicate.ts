@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 
-import { shootEndCutoff } from "@shared";
+import { applyDeadlineCutoff, shootEndCutoff } from "@shared";
 
 /**
  * QA 2026-11-02: the one definition of "this role is open to talent right
@@ -12,7 +12,8 @@ import { shootEndCutoff } from "@shared";
  *   - the role is not closed and its project is PUBLISHED and not deleted;
  *   - the shoot has not ended (Cairo calendar) — the hourly sweep closes
  *     these, this keeps them out in the meantime;
- *   - the apply deadline has not passed — same, without waiting an hour;
+ *   - the apply deadline has not passed (Cairo calendar, round 4 G: open
+ *     through the whole deadline day) — same, without waiting an hour;
  *   - the producer behind it is neither deleted nor suspended;
  *   - neither the project nor the producer profile is hidden by moderation.
  *
@@ -26,7 +27,12 @@ export function openRoleProjectWhere(now: Date): Prisma.ProjectWhereInput {
     status: "PUBLISHED",
     AND: [
       { OR: [{ shootEnd: null }, { shootEnd: { gte: shootEndCutoff(now) } }] },
-      { OR: [{ applyDeadline: null }, { applyDeadline: { gt: now } }] },
+      {
+        OR: [
+          { applyDeadline: null },
+          { applyDeadline: { gte: applyDeadlineCutoff(now) } },
+        ],
+      },
     ],
     producer: {
       deletedAt: null,

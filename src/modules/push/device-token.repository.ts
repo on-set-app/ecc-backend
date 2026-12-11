@@ -44,13 +44,15 @@ export class DeviceTokenRepository {
   }
 
   /**
-   * List all live (non-revoked) tokens for a user. Used by PushService
-   * fan-out. We don't filter by buildType here — caller chunks by
-   * buildType because Expo's API expects per-credentials batches.
+   * List all live (non-revoked) tokens for a set of users, in one query on
+   * the (userId, revokedAt) index. Used by PushService fan-out, which passes
+   * one user for a single notification and every recipient for a batch. We
+   * don't filter by buildType here — caller chunks by buildType because
+   * Expo's API expects per-credentials batches.
    */
-  listLiveForUser(userId: string): Promise<DeviceToken[]> {
+  listLiveForUsers(userIds: readonly string[]): Promise<DeviceToken[]> {
     return this.prisma.deviceToken.findMany({
-      where: { userId, revokedAt: null },
+      where: { userId: { in: [...userIds] }, revokedAt: null },
     });
   }
 

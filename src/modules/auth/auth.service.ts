@@ -13,6 +13,7 @@ import type {
 import { isKnownLegalVersion } from "@shared";
 
 import {
+  AccountExistsError,
   AccountLockedError,
   AdminAuthRequiredError,
   ConsentVersionUnknownError,
@@ -22,6 +23,11 @@ import {
 import { PrismaService } from "../../infra/prisma/prisma.service";
 import { UsersService } from "../users/users.service";
 
+import {
+  FINISHED_ACCOUNT_INCLUDE,
+  finishedAccountRole,
+  type FinishedAccountCandidate,
+} from "./finished-account";
 import { OtpService } from "./otp/otp.service";
 import { TokenService } from "./tokens/token.service";
 
@@ -73,16 +79,11 @@ export class AuthService {
 
     const codeHash = await this.otp.check(email, input.code);
 
-    const existing = await this.prisma.user.findUnique({ where: { email } });
-    // An unknown address never gets an account silently: the app must come
-    // back with name + consent. The code is NOT consumed, so that retry
-    // needs no new email.
-    if (!existing && !input.signup) {
-      throw new SignupRequiredError(
-        "Signup required",
-        "No account uses this email yet. Accept the terms to create one.",
-      );
-    }
+    const existing = await this.prisma.user.findUnique({
+      where: { email },
+      include: FINISHED_ACCOUNT_INCLUDE,
+    });
+    await this.refuseWithoutConsuming(email, codeHash, existing, input.signup);
 
     await this.otp.consume(email, codeHash);
 
@@ -219,6 +220,45 @@ export class AuthService {
     };
   }
 
+  /**
+   * The answers to a CORRECT code that sign nobody in. Neither consumes the
+   * code, and both give back the attempt check() spent, so the app's
+   * immediate retry with the same code works even at the attempt cap.
+   */
+  private async refuseWithoutConsuming(
+    email: string,
+    codeHash: string,
+    existing: FinishedAccountCandidate | null,
+    signup: OtpVerifyInput["signup"],
+  ): Promise<void> {
+    // An unknown address never gets an account silently: the app must come
+    // back with name + consent, and that retry needs no new email.
+    if (!existing && !signup) {
+      await this.otp.release(email, codeHash);
+      throw new SignupRequiredError(
+        "Signup required",
+        "No account uses this email yet. Accept the terms to create one.",
+      );
+    }
+
+    // Round 4 (A1): a signup on a finished account (see finished-account.ts)
+    // is a mistake, not a login. Say so — only after the code check, so no
+    // one can probe which emails exist — and leave the account untouched:
+    // the app offers "Sign in", which retries with the same code and no
+    // signup block. Half-made rows, admins and locked accounts are not
+    // finished and go on exactly as before.
+    const finishedRole =
+      existing && signup ? finishedAccountRole(existing) : null;
+    if (finishedRole) {
+      await this.otp.release(email, codeHash);
+      throw new AccountExistsError(
+        "Account exists",
+        "This email already has an account. Sign in with the same code.",
+        { role: finishedRole },
+      );
+    }
+  }
+
   private async reissueFor(user: User, ctx: AuthContext): Promise<TokenPair> {
     await this.tokens.revokeAllForUser(user.id);
     const pair = await this.tokens.issuePair({
@@ -297,8 +337,9 @@ export class AuthService {
   }
 
   /**
-   * Signup block on an EXISTING account (a new one gets its consent inside
-   * createUserWithConsent).
+   * Signup block on an EXISTING row that is not a finished account — an
+   * abandoned sign-up (a finished one gets ACCOUNT_EXISTS before this; a new
+   * one gets its consent inside createUserWithConsent).
    * Consent rows are append-only — a re-signup by an existing address
    * records a fresh acceptance. fullName is set only when the account has
    * none: an existing user tapping "Sign up" must not have their legal

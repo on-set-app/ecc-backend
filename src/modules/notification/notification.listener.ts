@@ -146,13 +146,14 @@ export class NotificationListener {
   // ---------------------------------------------------------------------------
 
   // Decision G: a live project's shoot dates moved — every live applicant
-  // gets one row linking to their application.
+  // gets one row linking to their application. Round 4 C1: sent as one batch
+  // so the pushes share one token lookup and one grouped badge count.
   @OnEvent(Events.ProjectDatesChanged)
   async onProjectDatesChanged(
     payload: ProjectDatesChangedPayload,
   ): Promise<void> {
-    for (const recipient of payload.recipients) {
-      await this.materialize({
+    await this.sender.sendMany(
+      payload.recipients.map((recipient) => ({
         type: NotificationTypes.ProjectDatesChanged,
         recipientUserId: recipient.userId,
         tokens: {
@@ -162,8 +163,8 @@ export class NotificationListener {
         subjectType: NotificationSubjectTypes.Application,
         subjectId: recipient.applicationId,
         actionRoute: `/applications/${recipient.applicationId}`,
-      });
-    }
+      })),
+    );
   }
 
   @OnEvent(Events.RoleMatched)

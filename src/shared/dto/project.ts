@@ -137,19 +137,24 @@ export type ProjectCoverUrlView = z.infer<typeof ProjectCoverUrlView>;
 // Title + description required; shoot dates optional at create-time so
 // producers can scaffold a project before knowing the schedule. .refine
 // guarantees shootEnd >= shootStart when both are set.
-// Q1.5 (QA P-18): scheduling fields cannot point at the past. "Past" allows
+// Q1.5 (QA P-18): shoot dates cannot point at the past. "Past" allows
 // one day of slack so a date typed as local midnight in Cairo (UTC+2/+3)
 // is never rejected as "yesterday" by a UTC server.
+//
+// Production round 4 (G): the apply deadline is no longer judged here. Its
+// rules are Cairo calendar days (not before today, not after the shoot-start
+// day), coded PROJECT_APPLY_DEADLINE_PAST / _AFTER_SHOOT, and on an update
+// they run only when the deadline or shoot start actually changes — which
+// needs the stored row, so the service checks them (apply-deadline.rules.ts).
 export const SCHEDULE_PAST_GRACE_MS = 24 * 60 * 60 * 1000;
 export function isNotInThePast(iso: string, now: number = Date.now()): boolean {
   return new Date(iso).getTime() >= now - SCHEDULE_PAST_GRACE_MS;
 }
-const SCHEDULE_FIELDS = ["shootStart", "shootEnd", "applyDeadline"] as const;
+const SCHEDULE_FIELDS = ["shootStart", "shootEnd"] as const;
 function refineScheduleNotPast(
   d: {
     shootStart?: string | null;
     shootEnd?: string | null;
-    applyDeadline?: string | null;
   },
   ctx: z.RefinementCtx,
 ): void {
@@ -312,8 +317,10 @@ export const CreateProjectInput = z
     shootDays: ShootDays.optional(),
     shootStart: z.string().datetime().optional(),
     shootEnd: z.string().datetime().optional(),
-    // ON-SET Phase 7 — applications close here. Optional; NULL = open until
-    // the producer closes the role by hand.
+    // ON-SET Phase 7 — applications close at the end of this Cairo day.
+    // Production round 4 (G): optional on a draft, required at submit
+    // (PROJECT_APPLY_DEADLINE_REQUIRED); the day rules (_PAST, _AFTER_SHOOT)
+    // are checked by the service, not this schema.
     applyDeadline: z.string().datetime().optional(),
     lat: Latitude.optional(),
     lng: Longitude.optional(),
@@ -328,16 +335,6 @@ export const CreateProjectInput = z
       d.shootEnd === undefined ||
       new Date(d.shootEnd).getTime() >= new Date(d.shootStart).getTime(),
     { path: ["shootEnd"], message: "shootEnd must be on or after shootStart" },
-  )
-  .refine(
-    (d) =>
-      d.applyDeadline === undefined ||
-      d.shootStart === undefined ||
-      new Date(d.applyDeadline).getTime() <= new Date(d.shootStart).getTime(),
-    {
-      path: ["applyDeadline"],
-      message: "applyDeadline must be on or before shootStart",
-    },
   )
   .superRefine(refineScheduleNotPast);
 export type CreateProjectInput = z.infer<typeof CreateProjectInput>;
@@ -365,6 +362,8 @@ export const UpdateProjectInput = z
     shootDays: ShootDays.optional(),
     shootStart: z.string().datetime().nullable().optional(),
     shootEnd: z.string().datetime().nullable().optional(),
+    // Round 4 (G): null clears it on a draft; a live project refuses that
+    // (PROJECT_APPLY_DEADLINE_REQUIRED). Day rules run in the service.
     applyDeadline: z.string().datetime().nullable().optional(),
     // Null clears the pin; lat and lng move together.
     lat: Latitude.nullable().optional(),
@@ -385,22 +384,6 @@ export const UpdateProjectInput = z
       );
     },
     { path: ["shootEnd"], message: "shootEnd must be on or after shootStart" },
-  )
-  .refine(
-    (d) => {
-      const hasDeadline =
-        d.applyDeadline !== undefined && d.applyDeadline !== null;
-      const hasStart = d.shootStart !== undefined && d.shootStart !== null;
-      if (!hasDeadline || !hasStart) return true;
-      return (
-        new Date(d.applyDeadline as string).getTime() <=
-        new Date(d.shootStart as string).getTime()
-      );
-    },
-    {
-      path: ["applyDeadline"],
-      message: "applyDeadline must be on or before shootStart",
-    },
   )
   .superRefine(refineScheduleNotPast);
 export type UpdateProjectInput = z.infer<typeof UpdateProjectInput>;
@@ -731,7 +714,9 @@ export const ProjectView = z.object({
   // shootStart/shootEnd are its first/last day. RANGE: shootDays is [].
   shootMode: z.enum(ShootModeValues),
   shootDays: z.array(z.string()),
-  // ON-SET Phase 7 — null means applications never close on a timer.
+  // ON-SET Phase 7 — applications close at the end of this Cairo day.
+  // Null on a draft that has not set one, and on live projects published
+  // before round 4 made it required (they keep running without a timer).
   applyDeadline: z.string().datetime().nullable(),
   // Production round 1 — the map pin. Owner/admin view, so unconditional
   // here, exactly like addressLine.

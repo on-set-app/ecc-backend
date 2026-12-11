@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 
 import type {
   ListNotificationsQuery,
@@ -18,6 +18,7 @@ import {
   UNREAD_CACHE_TTL_SECONDS,
 } from "../../infra/cache/cache-keys";
 import { CacheService } from "../../infra/cache/cache.service";
+import { BadgeRepository } from "../push/badge.repository";
 
 import {
   NotificationRepository,
@@ -40,7 +41,8 @@ import type { Notification } from "@prisma/client";
 //   1. List + read tracking for the user (called from REST endpoints)
 //   2. Persist new notifications (called from NotificationListener which
 //      subscribes to domain events)
-//   3. Bulk read-tracking + unread count for the bell badge
+//   3. Bulk read-tracking + unread count for the bell badge, plus the
+//      app-icon badge (round 4 C1, defined in BadgeRepository)
 //
 // The listener calls `record()` which does NO authorization — by the time
 // an event fires, the upstream module already validated the actor. The
@@ -50,9 +52,12 @@ import type { Notification } from "@prisma/client";
 
 @Injectable()
 export class NotificationService {
+  private readonly logger = new Logger(NotificationService.name);
+
   constructor(
     private readonly repo: NotificationRepository,
     private readonly cache: CacheService,
+    private readonly badges: BadgeRepository,
   ) {}
 
   // ===========================================================================
@@ -86,9 +91,24 @@ export class NotificationService {
     return { items, unreadCount, nextCursor };
   }
 
+  /**
+   * `unreadCount` is every unread bell row (unchanged). `badge` is the
+   * app-icon number: unread bell rows except MESSAGE_RECEIVED, plus open
+   * threads with an unread USER message from the other person, so one event
+   * counts once — see BadgeRepository for why chat counts by thread and why
+   * SYSTEM lines never count. Pushes carry the same number, counted at send
+   * time.
+   *
+   * The badge never costs the endpoint its old field: round-3 builds read
+   * only `unreadCount`, so a failed badge count is logged and answered with
+   * the bell count instead (see badgeOrNull).
+   */
   async unreadCount(userId: string): Promise<UnreadCountResult> {
+    // Started together; the badge promise settles to null on failure, so it
+    // can never reject unobserved even if the bell count throws.
+    const badge = this.badgeOrNull(userId);
     const unreadCount = await this.cachedUnreadCount(userId);
-    return { unreadCount };
+    return { unreadCount, badge: (await badge) ?? unreadCount };
   }
 
   async markAsRead(userId: string, id: string): Promise<NotificationView> {
@@ -108,13 +128,13 @@ export class NotificationService {
       if (!refetched) throw new NotFoundError("Notification not found");
       return toNotificationView(refetched, locale);
     }
-    await this.cache.invalidate(cacheKeys.notificationUnread(userId));
+    await this.invalidateCounts(userId);
     return toNotificationView(updated, locale);
   }
 
   async markAllAsRead(userId: string): Promise<{ updatedCount: number }> {
     const updatedCount = await this.repo.markAllAsRead(userId);
-    await this.cache.invalidate(cacheKeys.notificationUnread(userId));
+    await this.invalidateCounts(userId);
     return { updatedCount };
   }
 
@@ -124,7 +144,7 @@ export class NotificationService {
 
   async record(data: CreateNotificationData): Promise<NotificationView> {
     const created = await this.repo.create(data);
-    await this.cache.invalidate(cacheKeys.notificationUnread(data.userId));
+    await this.invalidateCounts(data.userId);
     return toNotificationView(created, null);
   }
 
@@ -142,6 +162,49 @@ export class NotificationService {
       cacheKeys.notificationUnread(userId),
       UNREAD_CACHE_TTL_SECONDS,
       () => this.repo.countUnread(userId),
+    );
+  }
+
+  /**
+   * Same cache-aside as the bell count. Bell writes drop it below; the
+   * thread half is dropped by MessagingService on mark-read, on a new chat
+   * message and when a thread opens or closes. SYSTEM lines never count, so
+   * appending one leaves it alone (its event's bell row drops it here).
+   */
+  private cachedBadge(userId: string): Promise<number> {
+    return this.cache.getOrSet(
+      cacheKeys.appBadge(userId),
+      UNREAD_CACHE_TTL_SECONDS,
+      () => this.badges.countForUser(userId),
+    );
+  }
+
+  /**
+   * The badge, or null when it could not be counted. The caller then uses
+   * the bell count, which keeps `badge` a number (the contract) without
+   * an extra query on a database that just failed one. It is the safe side
+   * of wrong: it is exactly the bell the user sees, it never shows 0 while
+   * unread bell rows exist (a 0 would clear the icon), and the next
+   * successful fetch or push corrects it. Nothing is cached on failure.
+   */
+  private async badgeOrNull(userId: string): Promise<number | null> {
+    try {
+      return await this.cachedBadge(userId);
+    } catch (err) {
+      this.logger.warn(
+        `Badge count failed for user ${userId}; answering with the bell count: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      return null;
+    }
+  }
+
+  /** Every bell write changes both the bell count and the app-icon badge. */
+  private invalidateCounts(userId: string): Promise<void> {
+    return this.cache.invalidate(
+      cacheKeys.notificationUnread(userId),
+      cacheKeys.appBadge(userId),
     );
   }
 }
