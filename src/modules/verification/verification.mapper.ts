@@ -128,7 +128,11 @@ export function toVerificationView(
     reviewedBy: null,
     expiresAt: v.expiresAt ? v.expiresAt.toISOString() : null,
     createdAt: v.createdAt.toISOString(),
-    rejectionReason: v.rejectionReason ?? null,
+    // Round 4 contract (A3): null unless REJECTED, whatever is stored. The
+    // app shows this text as "why it was rejected"; it must not linger on a
+    // check that has since moved on.
+    rejectionReason:
+      v.status === "REJECTED" ? (v.rejectionReason ?? null) : null,
     referenceNumber: v.referenceNumber ?? null,
   };
 }
