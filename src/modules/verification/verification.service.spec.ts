@@ -356,6 +356,24 @@ describe("VerificationService", () => {
       );
     });
 
+    it("answers the admin with a legacy row's raw documentUrl", async () => {
+      // Round 4 A3 nulls it in the owner view only; approve is admin-only.
+      const { svc, repo, prisma } = make();
+      const legacy = makeRow({
+        kind: "FILM_SYNDICATE",
+        documentUrl: "https://drive.example/licence-scan.pdf",
+      });
+      repo.findById.mockResolvedValue(legacy);
+      prisma.verification.findUniqueOrThrow.mockResolvedValue({
+        ...legacy,
+        status: "APPROVED" as const,
+      });
+
+      const view = await svc.approve("v1", "admin1");
+
+      expect(view.documentUrl).toBe("https://drive.example/licence-scan.pdf");
+    });
+
     it("refuses to approve a non-pending verification", async () => {
       const { svc, repo } = make();
       repo.findById.mockResolvedValue(makeRow({ status: "APPROVED" }));
@@ -431,6 +449,24 @@ describe("VerificationService", () => {
         svc.reject("v1", "admin1", { reason: "Blurry" }),
       ).rejects.toBeInstanceOf(VerificationNotPendingError);
       expect(events.emitAsync).not.toHaveBeenCalled();
+    });
+
+    it("answers the admin with a legacy row's raw documentUrl", async () => {
+      const { svc, repo, prisma } = make();
+      const legacy = makeRow({
+        kind: "COMMERCIAL_REGISTRY",
+        documentUrl: "https://drive.example/registry-scan.pdf",
+      });
+      repo.findById.mockResolvedValue(legacy);
+      prisma.verification.findUniqueOrThrow.mockResolvedValue({
+        ...legacy,
+        status: "REJECTED" as const,
+        rejectionReason: "Illegible",
+      });
+
+      const view = await svc.reject("v1", "admin1", { reason: "Illegible" });
+
+      expect(view.documentUrl).toBe("https://drive.example/registry-scan.pdf");
     });
 
     it("refuses to reject a non-pending verification", async () => {

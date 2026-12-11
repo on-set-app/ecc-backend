@@ -45,6 +45,7 @@ import type { AdminVerificationView } from "@shared";
 
 import {
   toAdminVerificationView,
+  toReviewerVerificationView,
   toVerificationView,
 } from "./verification.mapper";
 import { VerificationRepository } from "./verification.repository";
@@ -316,7 +317,8 @@ export class VerificationService {
       kind: v.kind,
     });
 
-    return toVerificationView(updated);
+    // Admin-only caller: keep the raw documentUrl (round 4 A3).
+    return toReviewerVerificationView(updated);
   }
 
   /**
@@ -352,7 +354,8 @@ export class VerificationService {
       reason: input.reason,
     });
 
-    return toVerificationView(updated);
+    // Admin-only caller: keep the raw documentUrl (round 4 A3).
+    return toReviewerVerificationView(updated);
   }
 
   private async assertManualDecision(verificationId: string): Promise<void> {
