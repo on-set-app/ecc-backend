@@ -82,6 +82,12 @@ export class ProjectAdminController {
    * Approve a project. 200 (not 201) because we're transitioning an existing
    * resource, not creating a new one. The transactional side effect (flip
    * canSearchTalent on the producer profile) lands inside the service.
+   *
+   * Round 4 (G): a FIRST publish re-runs the submit deadline rules — 409
+   * PROJECT_APPLY_DEADLINE_REQUIRED / _PAST / _AFTER_SHOOT, with a `detail`
+   * telling the moderator to reject so the producer can fix the date, and
+   * nothing written. Re-approving a project that was already live is not
+   * gated.
    */
   @Post(":id/approve")
   @HttpCode(200)

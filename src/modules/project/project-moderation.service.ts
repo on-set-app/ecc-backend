@@ -17,6 +17,7 @@ import { ProjectInvalidTransitionError } from "../../common/errors/domain-errors
 import { PrismaService } from "../../infra/prisma/prisma.service";
 import { ModerationNotifier } from "../moderation/moderation-notifier.service";
 
+import { assertDeadlineForFirstPublish } from "./apply-deadline.rules";
 import { buildApprovedSnapshot } from "./project-review-diff";
 import { toProjectView, type ProjectWithRoles } from "./project.mapper";
 import { emitSettled } from "../../common/events/emit-settled";
@@ -77,6 +78,22 @@ export class ProjectModerationService {
   async approve(projectId: string, adminUserId: string): Promise<ProjectView> {
     const project = await this.expectPendingReview(projectId);
     const moderatedAt = new Date();
+    // Round 4 (G), owner decision: never publish a casting call talent can't
+    // apply to. A first publish re-runs the submit deadline rules — the
+    // review may outlast a deadline that was fine at submit — before
+    // anything is written. A re-approval (firstPublishedAt set) is not
+    // gated: a legacy live project with a past or missing deadline must stay
+    // re-approvable after an edit. While PENDING_REVIEW neither the deadline
+    // nor firstPublishedAt can move, so the read above is still current.
+    if (project.firstPublishedAt === null) {
+      assertDeadlineForFirstPublish(
+        {
+          applyDeadline: project.applyDeadline,
+          shootStart: project.shootStart,
+        },
+        moderatedAt,
+      );
+    }
 
     const result = await this.prisma.$transaction(async (tx) => {
       const { count } = await tx.project.updateMany({
