@@ -303,3 +303,9 @@ round 3 still isn't on TestFlight. Options:
   `on-set-app/ecc-backend` (token rejected; add_repo: no access). Commits stay local until access is fixed.
 - 2026-12-11 — GitHub access resolved: repo attached to the session, `origin` added, remote branch
   matched local (69058fd), `origin/main` still 466c933. Status log pushed.
+- 2026-12-11 — **A3 merged** (r4/a3: 3a090b4, 25f164c, b327088). `GET /v1/verifications/me` already had
+  id/kind/status/createdAt(submitted)/reviewedAt(decided)/rejectionReason; no fields added. Owner view
+  now nulls `rejectionReason` unless REJECTED and nulls `documentUrl` for legacy document kinds
+  (FILM_SYNDICATE/COMMERCIAL_REGISTRY); admin surfaces keep raw values via `toReviewerVerificationView`.
+  actionRoutes unchanged. Talent Didit state is reachable as a NATIONAL_ID row (provider DIDIT). Agent
+  checks: unit 1885/1885, 9 verification integration specs 92/92 (full integration 271/271 at 25f164c).
