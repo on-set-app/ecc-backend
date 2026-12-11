@@ -168,7 +168,8 @@ export class NotificationService {
   /**
    * Same cache-aside as the bell count. Bell writes drop it below; the
    * thread half is dropped by MessagingService on mark-read, on a new chat
-   * message and when a thread opens or closes.
+   * message and when a thread opens or closes. SYSTEM lines never count, so
+   * appending one leaves it alone (its event's bell row drops it here).
    */
   private cachedBadge(userId: string): Promise<number> {
     return this.cache.getOrSet(

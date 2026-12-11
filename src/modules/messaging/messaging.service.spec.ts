@@ -678,7 +678,10 @@ describe("MessagingService app-icon badge invalidation on thread state", () => {
     return cache.invalidate.mock.calls.flat() as string[];
   }
 
-  it("appendSystemMessage drops the addressee's badge", async () => {
+  // Owner decision: SYSTEM lines never count toward the badge (their event
+  // counts through its bell row, whose write drops the badge), so appending
+  // one changes only the Messages tab counts.
+  it("appendSystemMessage drops the thread counts but leaves the badge", async () => {
     const repo = makeRepo();
     const { service, cache } = makeService({ repo });
     await service.appendSystemMessage({
@@ -687,7 +690,13 @@ describe("MessagingService app-icon badge invalidation on thread state", () => {
       body: "Shortlisted",
       systemEventType: "application.shortlisted",
     });
-    expect(invalidated(cache)).toContain("unread:badge:u-talent");
+    expect(invalidated(cache)).toEqual(
+      expect.arrayContaining([
+        "unread:threads:TALENT:t1",
+        "unread:threads:PRODUCER:p1",
+      ]),
+    );
+    expect(invalidated(cache)).not.toContain("unread:badge:u-talent");
   });
 
   it("closeThreadForApplication drops both participants' badges", async () => {

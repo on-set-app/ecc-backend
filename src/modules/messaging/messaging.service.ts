@@ -354,9 +354,10 @@ export class MessagingService {
     bookingId?: string;
   }): Promise<void> {
     await this.repo.appendSystemMessageInTransaction(args);
-    // Round 4 C1: a SYSTEM line counts as unread for its addressee only, so
-    // it can turn the thread unread in their app-icon badge.
-    await this.cache.invalidate(cacheKeys.appBadge(args.toId));
+    // The line is unread for its addressee in the Messages tab, so the
+    // thread counts drop below. The app-icon badge never counts SYSTEM lines
+    // (round 4 C1: their event counts through its bell row, and that write
+    // drops the badge), so it is left alone here.
     const participants = await this.repo.findParticipants(args.threadId);
     if (participants) {
       await this.invalidateThreadUnread(
