@@ -2,6 +2,7 @@ import { Injectable, Logger } from "@nestjs/common";
 
 import type { NotificationSubjectType, NotificationType } from "@shared";
 
+import { afterEventSettled } from "../../common/events/after-event-settled";
 import { PrismaService } from "../../infra/prisma/prisma.service";
 import { PushService, type PushPayload } from "../push/push.service";
 
@@ -56,9 +57,8 @@ export class NotificationSender {
       const push = await this.store(args, locale);
       // SILENT stops here: the row above already landed, so the user finds
       // it the next time they open the bell. Push delivery is best-effort;
-      // PushService catches and logs its own errors. The row is written
-      // first so the push's app-icon badge (counted at send) includes it.
-      if (push) await this.push.fanOut(push);
+      // PushService catches and logs its own errors.
+      if (push) await this.pushAfterEvent(() => this.push.fanOut(push));
     } catch (err) {
       this.logFailure(args, err);
     }
@@ -70,17 +70,11 @@ export class NotificationSender {
    * fan-out pushes the batch, so device tokens and app-icon badges come
    * from grouped queries instead of one count per recipient. Every row is
    * committed before the fan-out counts, so each badge includes its row.
-   * Never throws.
+   * Never throws; a failed locale lookup falls back to the default locale.
    */
   async sendMany(batch: readonly SendNotificationArgs[]): Promise<void> {
     if (batch.length === 0) return;
-    let locales: ReadonlyMap<string, SupportedLocale>;
-    try {
-      locales = await this.lookupLocales(batch.map((a) => a.recipientUserId));
-    } catch (err) {
-      this.logFailure(batch[0], err, batch.length);
-      return;
-    }
+    const locales = await this.lookupLocalesOrDefault(batch);
     const pushes: PushPayload[] = [];
     for (const args of batch) {
       try {
@@ -91,10 +85,49 @@ export class NotificationSender {
         this.logFailure(args, err);
       }
     }
+    if (pushes.length === 0) return;
+    await this.pushAfterEvent(async () => {
+      try {
+        await this.push.fanOutMany(pushes);
+      } catch (err) {
+        this.logFailure(batch[0], err, batch.length);
+      }
+    });
+  }
+
+  /**
+   * Push only after the row is written AND, inside a domain event, after
+   * every other listener of that event has finished (round 4 C1 follow-up).
+   * The app-icon badge is counted at send time and counts threads, which
+   * the messaging listener opens, closes and narrates for the same events
+   * (shortlist, reject/withdraw, booking, tape request) concurrently with
+   * this one. Waiting for the event to settle makes the badge include those
+   * writes every time; outside an event the push goes out at once.
+   */
+  private pushAfterEvent(push: () => Promise<unknown>): Promise<void> {
+    return afterEventSettled(push);
+  }
+
+  /**
+   * One query for every recipient's locale. A locale is cosmetic and the
+   * row re-renders in the reader's language at read time anyway, so a
+   * failed lookup falls back to the default for everyone (what `send` does
+   * for a user with no locale) instead of dropping the notifications.
+   */
+  private async lookupLocalesOrDefault(
+    batch: readonly SendNotificationArgs[],
+  ): Promise<ReadonlyMap<string, SupportedLocale>> {
     try {
-      await this.push.fanOutMany(pushes);
+      return await this.lookupLocales(batch.map((a) => a.recipientUserId));
     } catch (err) {
-      this.logFailure(batch[0], err, batch.length);
+      this.logger.warn(
+        `Locale lookup failed for a batch of ${batch.length} ${
+          batch[0].type
+        } notifications; using the default locale: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      return new Map();
     }
   }
 

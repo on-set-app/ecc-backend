@@ -4,8 +4,11 @@ import request from "supertest";
 
 import { Events, type ProjectDatesChangedPayload } from "@shared";
 
+import { emitSettled } from "../../src/common/events/emit-settled";
 import { PrismaService } from "../../src/infra/prisma/prisma.service";
 import { TokenService } from "../../src/modules/auth/tokens/token.service";
+import { MessagingService } from "../../src/modules/messaging/messaging.service";
+import { NotificationListener } from "../../src/modules/notification/notification.listener";
 import { NotificationService } from "../../src/modules/notification/notification.service";
 import { BadgeRepository } from "../../src/modules/push/badge.repository";
 import { DeviceTokenRepository } from "../../src/modules/push/device-token.repository";
@@ -247,6 +250,71 @@ describe("integration — app-icon badge (round 4 C1)", () => {
       subjectType: "application",
       subjectId,
     });
+  }
+
+  /** An application for `talent` on a fresh role, with no thread yet. */
+  async function applicationWithoutThread(
+    w: World,
+    talent: Party,
+  ): Promise<string> {
+    const role = await prisma.role.create({
+      data: {
+        projectId: w.projectId,
+        title: "Supporting",
+        category: "ACTOR",
+        requiredSkills: [],
+        dialects: [],
+        payStatus: "PAID",
+        payAmountEgp: 3000,
+        description: "A supporting part with a few strong scenes.",
+      },
+    });
+    const application = await prisma.application.create({
+      data: {
+        roleId: role.id,
+        talentId: talent.profileId,
+        selectedMediaIds: [],
+      },
+    });
+    return application.id;
+  }
+
+  /**
+   * Forces the worst interleaving of the two concurrent listeners, without
+   * timing: the messaging side effect starts only once the notification
+   * listener's handler has returned. A push sent from inside that handler
+   * would always miss the thread change; a push deferred until the event
+   * settles always includes it.
+   */
+  function messagingWaitsForNotifier(
+    notifierMethod: "onShortlisted" | "onApplicationRejected",
+    messagingMethod: "ensureThreadForApplication" | "closeThreadForApplication",
+  ): void {
+    const notifier = ctx.app.get(NotificationListener);
+    const messaging = ctx.app.get(MessagingService);
+    let notified!: () => void;
+    const done = new Promise<void>((resolve) => (notified = resolve));
+    const notify = notifier[notifierMethod].bind(notifier) as (
+      p: unknown,
+    ) => Promise<void>;
+    jest.spyOn(notifier, notifierMethod).mockImplementation((async (
+      payload: unknown,
+    ) => {
+      try {
+        await notify(payload);
+      } finally {
+        notified();
+      }
+    }) as never);
+    const sideEffect = messaging[messagingMethod].bind(messaging) as (
+      ...args: unknown[]
+    ) => Promise<unknown>;
+    jest.spyOn(messaging, messagingMethod).mockImplementation((async (
+      ...args: unknown[]
+    ) => {
+      await done;
+      return sideEffect(...args);
+    }) as never);
   }
 
   /** Every message handed to Expo during this test. */
@@ -497,9 +565,12 @@ describe("integration — app-icon badge (round 4 C1)", () => {
         { userId: w.talentB.userId, applicationId: w.applicationB },
       ],
     };
-    await ctx.app
-      .get(EventEmitter2)
-      .emitAsync(Events.ProjectDatesChanged, payload);
+    // The production emit path (ProjectService awaits emitSettled).
+    await emitSettled(
+      ctx.app.get(EventEmitter2),
+      Events.ProjectDatesChanged,
+      payload,
+    );
 
     const byToken = new Map(sent.map((m) => [m.to, m]));
     // A: 1 bell row + 1 unread thread + the dates row this push is about.
@@ -510,5 +581,60 @@ describe("integration — app-icon badge (round 4 C1)", () => {
     expect(listTokens).toHaveBeenCalledTimes(1);
     expect((await unreadCount(w.talentA.token)).badge).toBe(3);
     expect((await unreadCount(w.talentB.token)).badge).toBe(1);
+  });
+
+  // ===========================================================================
+  // Events that also change threads (follow-up: emitAsync runs the
+  // notification and messaging listeners concurrently)
+  // ===========================================================================
+
+  it("a shortlist push counts the thread the same event opens", async () => {
+    const w = await seed();
+    const applicationId = await applicationWithoutThread(w, w.talentA);
+    await registerDevice(w.talentA, TOKENS.talentA);
+    messagingWaitsForNotifier("onShortlisted", "ensureThreadForApplication");
+    const sent = capturePushes();
+
+    await request(server())
+      .post(`/v1/applications/${applicationId}/shortlist`)
+      .set("Authorization", `Bearer ${w.producer.token}`)
+      .expect(200);
+
+    // The shortlist row + the new thread, unread for the talent through its
+    // welcome SYSTEM line.
+    expect(await unreadCount(w.talentA.token)).toEqual({
+      unreadCount: 1,
+      badge: 2,
+    });
+    expect(
+      sent.filter((m) => m.to === TOKENS.talentA).map((m) => m.badge),
+    ).toEqual([2]);
+  });
+
+  it("a reject push leaves out the thread the same event closes", async () => {
+    const w = await seed();
+    await registerDevice(w.talentA, TOKENS.talentA);
+    await sendMessage(w.producer.token, w.threadA, "Can you do a fitting?");
+    expect((await unreadCount(w.talentA.token)).badge).toBe(1);
+    messagingWaitsForNotifier(
+      "onApplicationRejected",
+      "closeThreadForApplication",
+    );
+    const sent = capturePushes();
+
+    await request(server())
+      .post(`/v1/applications/${w.applicationA}/reject`)
+      .set("Authorization", `Bearer ${w.producer.token}`)
+      .expect(200);
+
+    // The rejected row counts; the closed thread no longer does (and the
+    // MESSAGE_RECEIVED row never did).
+    expect(await unreadCount(w.talentA.token)).toEqual({
+      unreadCount: 2,
+      badge: 1,
+    });
+    expect(
+      sent.filter((m) => m.to === TOKENS.talentA).map((m) => m.badge),
+    ).toEqual([1]);
   });
 });
