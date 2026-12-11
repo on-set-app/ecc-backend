@@ -11,6 +11,12 @@ import type {
 // ON-SET Phase 8: the mock records every message so the tests below can
 // assert the channel/sound the tier produced.
 const sentMessages: Array<Record<string, unknown>> = [];
+// Round 4 C1 follow-up: chunk size and failing tokens are adjustable so the
+// batch isolation tests can make one chunk throw while another succeeds.
+const mockExpo = {
+  chunkSize: Number.POSITIVE_INFINITY,
+  failingTokens: new Set<string>(),
+};
 
 jest.mock("expo-server-sdk", () => ({
   Expo: class {
@@ -21,14 +27,25 @@ jest.mock("expo-server-sdk", () => ({
       );
     }
     chunkPushNotifications(messages: unknown[]) {
-      return [messages];
+      const size = mockExpo.chunkSize;
+      if (!Number.isFinite(size)) return [messages];
+      const chunks: unknown[][] = [];
+      for (let i = 0; i < messages.length; i += size) {
+        chunks.push(messages.slice(i, i + size));
+      }
+      return chunks;
     }
     async sendPushNotificationsAsync(messages: { to: string }[]) {
+      if (messages.some((m) => mockExpo.failingTokens.has(m.to))) {
+        throw new Error("Expo 503");
+      }
       sentMessages.push(...(messages as Array<Record<string, unknown>>));
       return messages.map(() => ({ status: "ok", id: "mock-receipt" }));
     }
   },
 }));
+
+import { Logger } from "@nestjs/common";
 
 import type { BadgeRepository } from "./badge.repository";
 import type { DeviceTokenRepository } from "./device-token.repository";
@@ -405,5 +422,97 @@ describe("PushService.fanOutMany", () => {
     await expect(
       service.fanOutMany([{ recipientUserId: "u1", title: "T", body: "B" }]),
     ).resolves.toEqual({ accepted: 0, revoked: 0 });
+  });
+});
+
+// =============================================================================
+// Round 4 C1 follow-up — one recipient's trouble never costs the batch.
+// =============================================================================
+
+describe("PushService.fanOutMany isolation", () => {
+  beforeEach(() => {
+    sentMessages.length = 0;
+    mockExpo.chunkSize = Number.POSITIVE_INFINITY;
+    mockExpo.failingTokens.clear();
+  });
+
+  afterAll(() => {
+    mockExpo.chunkSize = Number.POSITIVE_INFINITY;
+    mockExpo.failingTokens.clear();
+  });
+
+  it("keeps going when revoking a malformed token throws", async () => {
+    const repo = makeRepo();
+    repo.listLiveForUsers.mockResolvedValue([
+      makeToken({ id: "bad", userId: "u1", token: "garbage" }),
+      makeToken({ id: "ok1", userId: "u1", token: "ExponentPushToken[u1]" }),
+      makeToken({ id: "ok2", userId: "u2", token: "ExponentPushToken[u2]" }),
+    ]);
+    repo.revoke.mockRejectedValueOnce(new Error("db down"));
+    const { service } = makeService({ repo });
+
+    const result = await service.fanOutMany([
+      { recipientUserId: "u1", title: "T", body: "B" },
+      { recipientUserId: "u2", title: "T", body: "B" },
+    ]);
+
+    expect(result).toEqual({ accepted: 2, revoked: 0 });
+    expect(sentMessages.map((m) => m.to)).toEqual([
+      "ExponentPushToken[u1]",
+      "ExponentPushToken[u2]",
+    ]);
+  });
+
+  it("keeps going when revoking a DeviceNotRegistered token throws", async () => {
+    const repo = makeRepo();
+    repo.listLiveForUsers.mockResolvedValue([
+      makeToken({ id: "a", userId: "u1", token: "ExponentPushToken[u1]" }),
+      makeToken({ id: "b", userId: "u2", token: "ExponentPushToken[u2]" }),
+    ]);
+    repo.revoke.mockRejectedValueOnce(new Error("db down"));
+    const { service } = makeService({ repo });
+    const expo = (service as unknown as { expo: Record<string, unknown> }).expo;
+    expo.sendPushNotificationsAsync = jest.fn().mockResolvedValue([
+      { status: "error", details: { error: "DeviceNotRegistered" } },
+      { status: "error", details: { error: "DeviceNotRegistered" } },
+    ]);
+
+    const result = await service.fanOutMany([
+      { recipientUserId: "u1", title: "T", body: "B" },
+      { recipientUserId: "u2", title: "T", body: "B" },
+    ]);
+
+    expect(repo.revoke).toHaveBeenCalledTimes(2);
+    expect(repo.revoke).toHaveBeenLastCalledWith("ExponentPushToken[u2]");
+    expect(result.revoked).toBe(1);
+  });
+
+  it("sends the other chunks when one chunk fails, and logs who missed out", async () => {
+    mockExpo.chunkSize = 1;
+    mockExpo.failingTokens.add("ExponentPushToken[u2]");
+    const error = jest.spyOn(Logger.prototype, "error").mockImplementation();
+    const repo = makeRepo();
+    repo.listLiveForUsers.mockResolvedValue([
+      makeToken({ id: "a", userId: "u1", token: "ExponentPushToken[u1]" }),
+      makeToken({ id: "b", userId: "u2", token: "ExponentPushToken[u2]" }),
+      makeToken({ id: "c", userId: "u3", token: "ExponentPushToken[u3]" }),
+    ]);
+    const { service } = makeService({ repo });
+
+    const result = await service.fanOutMany([
+      { recipientUserId: "u1", title: "T", body: "B" },
+      { recipientUserId: "u2", title: "T", body: "B" },
+      { recipientUserId: "u3", title: "T", body: "B" },
+    ]);
+
+    expect(result).toEqual({ accepted: 2, revoked: 0 });
+    expect(sentMessages.map((m) => m.to)).toEqual([
+      "ExponentPushToken[u1]",
+      "ExponentPushToken[u3]",
+    ]);
+    const logged = error.mock.calls.map((c) => String(c[0])).join("\n");
+    expect(logged).toContain("u2");
+    expect(logged).not.toContain("u1");
+    expect(logged).not.toContain("u3");
   });
 });
