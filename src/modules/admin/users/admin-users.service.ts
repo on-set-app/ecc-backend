@@ -27,7 +27,7 @@ import { normalizeEgyptPhone } from "../../auth/otp/phone";
 import { toMediaAssetView } from "../../media/media.mapper";
 import { toProjectView } from "../../project/project.mapper";
 import { toReportView } from "../../report/report.mapper";
-import { toVerificationView } from "../../verification/verification.mapper";
+import { toReviewerVerificationView } from "../../verification/verification.mapper";
 
 // One page per person. Read-only: interventions (suspend etc.) are separate
 // endpoints so this surface can never accidentally mutate.
@@ -292,7 +292,7 @@ export class AdminUsersService {
       recent: {
         reportsReceived: recentReportsReceived.map(toReportView),
         reportsFiled: recentReportsFiled.map(toReportView),
-        verifications: recentVerifications.map(toVerificationView),
+        verifications: recentVerifications.map(toReviewerVerificationView),
         projects: recentProjects.map((p) => toProjectView(p, "ADMIN")),
         applications: recentApplications.map(
           (a): AdminUserApplicationRow => ({

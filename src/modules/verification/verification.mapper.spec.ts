@@ -2,7 +2,12 @@ import type { DiditVerification, Verification } from "@prisma/client";
 
 import { VerificationView } from "@shared";
 
-import { toVerificationView } from "./verification.mapper";
+import {
+  toAdminVerificationView,
+  toReviewerVerificationView,
+  toVerificationView,
+  type VerificationWithApplicant,
+} from "./verification.mapper";
 
 // =============================================================================
 // Owner-facing VerificationView — round 4 set 1 contract (A3).
@@ -158,4 +163,70 @@ describe("toVerificationView (owner view, A3 contract)", () => {
       hasDocument: false,
     });
   });
+});
+
+describe("documentUrl (round 4 A3: never expose document URLs to the owner)", () => {
+  function withApplicant(row: Verification): VerificationWithApplicant {
+    return {
+      ...row,
+      diditSession: null,
+      user: {
+        id: row.userId,
+        role: "PRODUCER",
+        fullName: "Legacy Producer",
+        phone: null,
+        talentProfile: null,
+        producerProfile: {
+          id: "p1",
+          companyName: "Legacy Studio",
+          logoUrl: null,
+        },
+      },
+    };
+  }
+
+  it.each(["FILM_SYNDICATE", "COMMERCIAL_REGISTRY"] as const)(
+    "a legacy %s row's pasted URL is null in the owner view, raw in the admin view",
+    (kind) => {
+      // Pre-Phase-6 producer rows: a document kind carrying a pasted link
+      // that may point straight at a scan of the licence or registry.
+      const row = makeRow({
+        kind,
+        documentKey: null,
+        backKey: null,
+        documentUrl: "https://drive.example/licence-scan.pdf",
+      });
+
+      const owner = toVerificationView(row);
+      const admin = toAdminVerificationView(withApplicant(row));
+
+      expect(owner.documentUrl).toBeNull();
+      expect(JSON.stringify(owner)).not.toContain("licence-scan.pdf");
+      // Reviewers still need the legacy link to judge the row.
+      expect(admin.documentUrl).toBe("https://drive.example/licence-scan.pdf");
+      // Other admin-only surfaces (user detail, approve/reject responses).
+      expect(toReviewerVerificationView(row).documentUrl).toBe(
+        "https://drive.example/licence-scan.pdf",
+      );
+    },
+  );
+
+  it.each(["PORTFOLIO_URL", "REFERENCE"] as const)(
+    "a %s row keeps its link in both views",
+    (kind) => {
+      const row = makeRow({
+        kind,
+        documentKey: null,
+        backKey: null,
+        documentUrl: "https://imdb.com/name/nm0000001",
+      });
+
+      expect(toVerificationView(row).documentUrl).toBe(
+        "https://imdb.com/name/nm0000001",
+      );
+      expect(toAdminVerificationView(withApplicant(row)).documentUrl).toBe(
+        "https://imdb.com/name/nm0000001",
+      );
+    },
+  );
 });

@@ -1,12 +1,13 @@
 import type { Prisma, Verification, DiditVerification } from "@prisma/client";
-import type {
-  AdminVerificationProfile,
-  AdminVerificationReviewer,
-  AdminVerificationView,
-  UserRole,
-  VerificationKind,
-  VerificationStatus,
-  VerificationView,
+import {
+  isVerificationLinkKind,
+  type AdminVerificationProfile,
+  type AdminVerificationReviewer,
+  type AdminVerificationView,
+  type UserRole,
+  type VerificationKind,
+  type VerificationStatus,
+  type VerificationView,
 } from "@shared";
 
 export const VERIFICATION_APPLICANT_INCLUDE = {
@@ -49,7 +50,7 @@ export function toAdminVerificationView(
   reviewers: ReviewerLookup = new Map(),
 ): AdminVerificationView {
   return {
-    ...toVerificationView(v),
+    ...toReviewerVerificationView(v),
     reviewedBy: v.reviewedBy ?? null,
     applicant: {
       userId: v.user.id,
@@ -66,6 +67,18 @@ export function toAdminVerificationView(
         })
       : null,
   };
+}
+
+/**
+ * Admin surfaces only (/v1/admin/**): the owner view with the stored
+ * `documentUrl` restored. Reviewers still need a legacy document-kind row's
+ * pasted link to judge it; the owner view nulls it (round 4 A3). Still no
+ * document key.
+ */
+export function toReviewerVerificationView(
+  v: Verification & { diditSession?: DiditVerification | null },
+): VerificationView {
+  return { ...toVerificationView(v), documentUrl: v.documentUrl ?? null };
 }
 
 function profileOf(
@@ -114,9 +127,14 @@ export function toVerificationView(
       (v.diditSession?.environment as "sandbox" | "live" | undefined) ?? null,
     providerStatus: v.diditSession?.providerStatus ?? null,
     kind: v.kind as VerificationKind,
-    // Null for every row written through the Phase 6 document path. Rows
-    // predating it keep their pasted URL — see the schema comment.
-    documentUrl: v.documentUrl ?? null,
+    // Round 4 set 1 contract (A3): the owner view must "never expose
+    // document keys/URLs". Only LINK kinds (PORTFOLIO_URL, REFERENCE) carry
+    // the user's own public page here. A pre-Phase-6 document-kind row's
+    // pasted URL may point straight at a licence/registry scan, so the owner
+    // gets null; toReviewerVerificationView restores it for admin surfaces.
+    documentUrl: isVerificationLinkKind(v.kind as VerificationKind)
+      ? (v.documentUrl ?? null)
+      : null,
     hasDocument: Boolean(v.documentKey) && !v.documentDeletedAt,
     documentDeletedAt: v.documentDeletedAt
       ? v.documentDeletedAt.toISOString()

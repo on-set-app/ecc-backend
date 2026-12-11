@@ -310,4 +310,93 @@ describe("integration — GET /v1/verifications/me (A3 contract)", () => {
       rejectionReason: null,
     });
   });
+
+  it("hides a legacy document-kind row's pasted URL from the owner, not from reviewers", async () => {
+    const admin = await makeUser("ADMIN");
+    const producer = await makeUser("PRODUCER");
+    const scanUrl = "https://drive.example/a3-licence-scan.pdf";
+    const registryUrl = "https://drive.example/a3-registry-scan.pdf";
+    const portfolioUrl = "https://a3-legacy.example/work";
+
+    // Pre-Phase-6 producer rows: document kinds carrying a pasted link.
+    const licence = await prisma.verification.create({
+      data: {
+        userId: producer.userId,
+        kind: "FILM_SYNDICATE",
+        documentUrl: scanUrl,
+        status: "REJECTED",
+        rejectionReason: "Expired licence",
+        reviewedAt: new Date("2026-10-02T10:00:00Z"),
+        createdAt: new Date("2026-10-01T10:00:00Z"),
+      },
+    });
+    const registry = await prisma.verification.create({
+      data: {
+        userId: producer.userId,
+        kind: "COMMERCIAL_REGISTRY",
+        documentUrl: registryUrl,
+        status: "APPROVED",
+        reviewedAt: new Date("2026-10-04T10:00:00Z"),
+        createdAt: new Date("2026-10-03T10:00:00Z"),
+      },
+    });
+    const portfolio = await prisma.verification.create({
+      data: {
+        userId: producer.userId,
+        kind: "PORTFOLIO_URL",
+        documentUrl: portfolioUrl,
+        createdAt: new Date("2026-10-05T10:00:00Z"),
+      },
+    });
+
+    const owner = await http()
+      .get(ROUTE)
+      .set("Authorization", `Bearer ${producer.token}`)
+      .expect(200);
+    const mine = owner.body as VerificationView[];
+    const byId = new Map(mine.map((v) => [v.id, v]));
+
+    expect(mine.map((v) => v.id)).toEqual([
+      portfolio.id,
+      registry.id,
+      licence.id,
+    ]);
+    expect(byId.get(licence.id)?.documentUrl).toBeNull();
+    expect(byId.get(registry.id)?.documentUrl).toBeNull();
+    // A link kind's evidence is the producer's own public page: it stays.
+    expect(byId.get(portfolio.id)?.documentUrl).toBe(portfolioUrl);
+    const wire = JSON.stringify(owner.body);
+    expect(wire).not.toContain(scanUrl);
+    expect(wire).not.toContain(registryUrl);
+
+    // The admin queue keeps the raw value so a reviewer can still open it.
+    const queue = await http()
+      .get("/v1/admin/verifications")
+      .set("Authorization", `Bearer ${admin.token}`)
+      .expect(200);
+    const adminById = new Map(
+      (queue.body as Array<{ id: string; documentUrl: string | null }>).map(
+        (v) => [v.id, v],
+      ),
+    );
+    expect(adminById.get(licence.id)?.documentUrl).toBe(scanUrl);
+    expect(adminById.get(registry.id)?.documentUrl).toBe(registryUrl);
+    expect(adminById.get(portfolio.id)?.documentUrl).toBe(portfolioUrl);
+
+    // So does the admin user-detail page's recent verifications.
+    const detail = await http()
+      .get(`/v1/admin/users/${producer.userId}`)
+      .set("Authorization", `Bearer ${admin.token}`)
+      .expect(200);
+    const recent = new Map(
+      (
+        detail.body.recent.verifications as Array<{
+          id: string;
+          documentUrl: string | null;
+        }>
+      ).map((v) => [v.id, v]),
+    );
+    expect(recent.get(licence.id)?.documentUrl).toBe(scanUrl);
+    expect(recent.get(registry.id)?.documentUrl).toBe(registryUrl);
+  });
 });
