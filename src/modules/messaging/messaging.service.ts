@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 
 import {
@@ -81,6 +81,8 @@ export type ViewerSide = "TALENT" | "PRODUCER";
 
 @Injectable()
 export class MessagingService {
+  private readonly logger = new Logger(MessagingService.name);
+
   constructor(
     private readonly repo: MessagingRepository,
     private readonly talents: TalentRepository,
@@ -352,6 +354,9 @@ export class MessagingService {
     bookingId?: string;
   }): Promise<void> {
     await this.repo.appendSystemMessageInTransaction(args);
+    // Round 4 C1: a SYSTEM line counts as unread for its addressee only, so
+    // it can turn the thread unread in their app-icon badge.
+    await this.cache.invalidate(cacheKeys.appBadge(args.toId));
     const participants = await this.repo.findParticipants(args.threadId);
     if (participants) {
       await this.invalidateThreadUnread(
@@ -373,7 +378,7 @@ export class MessagingService {
     const thread = await this.repo.findByApplicationId(applicationId);
     if (!thread || thread.closedAt !== null) return;
     await this.repo.closeThread(thread.id);
-    await this.invalidateThreadUnread(thread.talentId, thread.producerId);
+    await this.invalidateOpenStateChange(thread.talentId, thread.producerId);
   }
 
   /**
@@ -391,7 +396,7 @@ export class MessagingService {
       await this.repo.closeThread(thread.id);
     }
     if (open.length > 0)
-      await this.invalidateThreadUnread(talentId, producerId);
+      await this.invalidateOpenStateChange(talentId, producerId);
   }
 
   /**
@@ -414,7 +419,7 @@ export class MessagingService {
       );
       if (result && result.after.open && !result.before.open) reopened = true;
     }
-    if (reopened) await this.invalidateThreadUnread(talentId, producerId);
+    if (reopened) await this.invalidateOpenStateChange(talentId, producerId);
   }
 
   /**
@@ -435,7 +440,7 @@ export class MessagingService {
     if (result.before.open !== result.after.open) {
       const participants = await this.repo.findParticipants(result.threadId);
       if (participants) {
-        await this.invalidateThreadUnread(
+        await this.invalidateOpenStateChange(
           participants.talentId,
           participants.producerId,
         );
@@ -494,7 +499,7 @@ export class MessagingService {
     const close = opts?.close === true && !isClosed;
     await this.repo.setConversationStatus(thread.id, status, { close });
     if (close) {
-      await this.invalidateThreadUnread(thread.talentId, thread.producerId);
+      await this.invalidateOpenStateChange(thread.talentId, thread.producerId);
     }
     return true;
   }
@@ -513,7 +518,7 @@ export class MessagingService {
     if (!thread || thread.closedAt === null) return;
     if (thread.application.status !== "SHORTLISTED") return;
     await this.repo.reopenThread(thread.id);
-    await this.invalidateThreadUnread(thread.talentId, thread.producerId);
+    await this.invalidateOpenStateChange(thread.talentId, thread.producerId);
   }
 
   // ===========================================================================
@@ -581,6 +586,40 @@ export class MessagingService {
     return this.cache.invalidate(
       cacheKeys.threadUnread("TALENT", talentId),
       cacheKeys.threadUnread("PRODUCER", producerId),
+    );
+  }
+
+  /**
+   * A thread opened or closed. Both sides' thread counts change, and so do
+   * both participants' app-icon badges, which count open threads with an
+   * unread message (round 4 C1). The user ids cost two primary-key reads on
+   * these rare transitions; if that lookup fails the thread counts are still
+   * dropped and the badge settles within its cache TTL.
+   */
+  private async invalidateOpenStateChange(
+    talentId: string,
+    producerId: string,
+  ): Promise<void> {
+    const badgeKeys: string[] = [];
+    try {
+      const users = await this.repo.findParticipantUserIds(
+        talentId,
+        producerId,
+      );
+      for (const id of [users.talentUserId, users.producerUserId]) {
+        if (id) badgeKeys.push(cacheKeys.appBadge(id));
+      }
+    } catch (err) {
+      this.logger.warn(
+        `Badge cache not dropped for talent ${talentId} / producer ${producerId}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+    await this.cache.invalidate(
+      cacheKeys.threadUnread("TALENT", talentId),
+      cacheKeys.threadUnread("PRODUCER", producerId),
+      ...badgeKeys,
     );
   }
 

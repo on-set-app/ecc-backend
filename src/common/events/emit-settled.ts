@@ -1,6 +1,8 @@
 import { Logger } from "@nestjs/common";
 import type { EventEmitter2 } from "@nestjs/event-emitter";
 
+import { runInEventScope } from "./after-event-settled";
+
 // =============================================================================
 // emitSettled — publish a domain event and wait for its listeners.
 // -----------------------------------------------------------------------------
@@ -26,12 +28,16 @@ export async function emitSettled(
   event: string,
   payload: unknown,
 ): Promise<void> {
-  try {
-    await events.emitAsync(event, payload);
-  } catch (err) {
-    logger.error(
-      `Listener for ${event} failed: ${err instanceof Error ? err.message : String(err)}`,
-      err instanceof Error ? err.stack : undefined,
-    );
-  }
+  // Round 4 C1: work a listener defers with afterEventSettled (the push, so
+  // its badge sees every listener's writes) runs once all of them finish.
+  await runInEventScope(async () => {
+    try {
+      await events.emitAsync(event, payload);
+    } catch (err) {
+      logger.error(
+        `Listener for ${event} failed: ${err instanceof Error ? err.message : String(err)}`,
+        err instanceof Error ? err.stack : undefined,
+      );
+    }
+  });
 }

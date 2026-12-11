@@ -131,7 +131,7 @@ export class PushService {
           this.toMessage(payload, to, badges.get(payload.recipientUserId)),
         ),
       );
-      await this.sendChunks(messages, result);
+      await this.sendChunks(messages, recipientsByToken(tokens), result);
     } catch (err) {
       this.logger.error(
         `fanOut failed for ${payloads.length} payload(s), first user ${
@@ -158,8 +158,7 @@ export class PushService {
     for (const t of await this.devices.listLiveForUsers(userIds)) {
       if (!Expo.isExpoPushToken(t.token)) {
         this.logger.warn(`Revoking malformed push token (id=${t.id})`);
-        await this.devices.revoke(t.token);
-        result.revoked++;
+        if (await this.tryRevoke(t.token)) result.revoked++;
         continue;
       }
       byUser.set(t.userId, [...(byUser.get(t.userId) ?? []), t.token]);
@@ -222,9 +221,14 @@ export class PushService {
     };
   }
 
-  /** Chunk into Expo's recommended batch size (≤100 messages) and send. */
+  /**
+   * Chunk into Expo's recommended batch size (≤100 messages) and send. A
+   * failed chunk is logged with the users it was for and the next chunk
+   * still goes out: in a batch, one bad chunk must not cost everyone else.
+   */
   private async sendChunks(
     messages: ExpoPushMessage[],
+    recipients: ReadonlyMap<string, string>,
     result: FanOutResult,
   ): Promise<void> {
     if (messages.length === 0) return;
@@ -238,11 +242,31 @@ export class PushService {
         result.revoked += await this.handleTicketErrors(tickets, chunk);
       } catch (err) {
         this.logger.error(
-          `Push chunk failed (size=${chunk.length}): ${
-            err instanceof Error ? err.message : String(err)
-          }`,
+          `Push chunk failed (size=${chunk.length}, users ${chunkUsers(
+            chunk,
+            recipients,
+          )}): ${err instanceof Error ? err.message : String(err)}`,
         );
       }
+    }
+  }
+
+  /**
+   * Revoke one token; false if the write failed. A failed revoke is logged
+   * and skipped so it never aborts the rest of a fan-out: the token stays
+   * live and is retried on the next send.
+   */
+  private async tryRevoke(token: string): Promise<boolean> {
+    try {
+      await this.devices.revoke(token);
+      return true;
+    } catch (err) {
+      this.logger.warn(
+        `Could not revoke push token ending in ${token.slice(-8)}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      return false;
     }
   }
 
@@ -280,8 +304,10 @@ export class PushService {
           const targetToken = Array.isArray(message.to)
             ? message.to[0]
             : message.to;
-          if (typeof targetToken === "string") {
-            await this.devices.revoke(targetToken);
+          if (
+            typeof targetToken === "string" &&
+            (await this.tryRevoke(targetToken))
+          ) {
             revoked++;
             this.logger.log(
               `Revoked DeviceNotRegistered token ending in ${targetToken.slice(
@@ -307,4 +333,28 @@ export class PushService {
   static isAcceptedTicket(t: ExpoPushTicket): t is ExpoPushSuccessTicket {
     return t.status === "ok";
   }
+}
+
+/** token → user, for naming who a failed chunk was for. */
+function recipientsByToken(
+  tokens: ReadonlyMap<string, readonly string[]>,
+): Map<string, string> {
+  const byToken = new Map<string, string>();
+  for (const [userId, list] of tokens) {
+    for (const token of list) byToken.set(token, userId);
+  }
+  return byToken;
+}
+
+function chunkUsers(
+  chunk: readonly ExpoPushMessage[],
+  recipients: ReadonlyMap<string, string>,
+): string {
+  const users = new Set<string>();
+  for (const message of chunk) {
+    for (const to of Array.isArray(message.to) ? message.to : [message.to]) {
+      users.add(recipients.get(to) ?? "unknown");
+    }
+  }
+  return [...users].join(",");
 }

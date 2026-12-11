@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Logger } from "@nestjs/common";
 
 import type {
   ListNotificationsQuery,
@@ -52,6 +52,8 @@ import type { Notification } from "@prisma/client";
 
 @Injectable()
 export class NotificationService {
+  private readonly logger = new Logger(NotificationService.name);
+
   constructor(
     private readonly repo: NotificationRepository,
     private readonly cache: CacheService,
@@ -94,13 +96,17 @@ export class NotificationService {
    * app-icon number: unread bell rows except MESSAGE_RECEIVED, plus open
    * threads with an unread message — see BadgeRepository for why messages
    * count by thread. Pushes carry the same number, counted at send time.
+   *
+   * The badge never costs the endpoint its old field: round-3 builds read
+   * only `unreadCount`, so a failed badge count is logged and answered with
+   * the bell count instead (see badgeOrNull).
    */
   async unreadCount(userId: string): Promise<UnreadCountResult> {
-    const [unreadCount, badge] = await Promise.all([
-      this.cachedUnreadCount(userId),
-      this.cachedBadge(userId),
-    ]);
-    return { unreadCount, badge };
+    // Started together; the badge promise settles to null on failure, so it
+    // can never reject unobserved even if the bell count throws.
+    const badge = this.badgeOrNull(userId);
+    const unreadCount = await this.cachedUnreadCount(userId);
+    return { unreadCount, badge: (await badge) ?? unreadCount };
   }
 
   async markAsRead(userId: string, id: string): Promise<NotificationView> {
@@ -168,6 +174,27 @@ export class NotificationService {
       UNREAD_CACHE_TTL_SECONDS,
       () => this.badges.countForUser(userId),
     );
+  }
+
+  /**
+   * The badge, or null when it could not be counted. The caller then uses
+   * the bell count, which keeps `badge` a number (the contract) without
+   * an extra query on a database that just failed one. It is the safe side
+   * of wrong: it is exactly the bell the user sees, it never shows 0 while
+   * unread bell rows exist (a 0 would clear the icon), and the next
+   * successful fetch or push corrects it. Nothing is cached on failure.
+   */
+  private async badgeOrNull(userId: string): Promise<number | null> {
+    try {
+      return await this.cachedBadge(userId);
+    } catch (err) {
+      this.logger.warn(
+        `Badge count failed for user ${userId}; answering with the bell count: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+      return null;
+    }
   }
 
   /** Every bell write changes both the bell count and the app-icon badge. */
