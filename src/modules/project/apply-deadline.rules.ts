@@ -12,7 +12,8 @@ import {
 // Every comparison is between Cairo calendar days (applyDeadlineDay), never
 // instants: the app picks a day and encodes it at some time on that day.
 //
-//   REQUIRED     no deadline. At submit, and when a live project clears it.
+//   REQUIRED     no deadline. At submit, at first publish, and when a live
+//                project clears it.
 //   PAST         the deadline day is before today. Today is allowed — the
 //                auto-close sweep keeps a deadline open until its Cairo day
 //                ends (shared/scheduling/apply-deadline.ts), so a deadline of
@@ -62,6 +63,50 @@ export function assertDeadlineForSubmit(dates: DeadlineDates, now: Date): void {
   }
   assertNotPast(dates.applyDeadline, now);
   assertNotAfterShoot(dates.applyDeadline, dates.shootStart);
+}
+
+/**
+ * First publish: the admin approval of a project that was never live
+ * (`firstPublishedAt === null`). Owner decision: never publish a casting
+ * call talent can't apply to. A deadline of today at submit is past once the
+ * Cairo day ends, so the submit rules run again, unchanged — same codes, same
+ * order. Only the words change: the moderator can't edit the project, so the
+ * way out is a rejection the producer can act on. A re-approval (a live
+ * project an edit sent back to review) never comes here, which keeps legacy
+ * live projects with a past or missing deadline re-approvable.
+ */
+export function assertDeadlineForFirstPublish(
+  dates: DeadlineDates,
+  now: Date,
+): void {
+  try {
+    assertDeadlineForSubmit(dates, now);
+  } catch (err) {
+    throw forModerator(err);
+  }
+}
+
+/** The same error class (so the same code), worded for the moderator. */
+function forModerator(err: unknown): unknown {
+  if (err instanceof ProjectApplyDeadlineRequiredError) {
+    return new ProjectApplyDeadlineRequiredError(
+      "No application deadline",
+      "The casting call has no application deadline — reject with a reason so the producer can set one",
+    );
+  }
+  if (err instanceof ProjectApplyDeadlinePastError) {
+    return new ProjectApplyDeadlinePastError(
+      "The application deadline has passed",
+      "The application deadline has passed — reject with a reason so the producer can pick a new date",
+    );
+  }
+  if (err instanceof ProjectApplyDeadlineAfterShootError) {
+    return new ProjectApplyDeadlineAfterShootError(
+      "The application deadline is after the first shoot day",
+      "The application deadline is after the first shoot day — reject with a reason so the producer can pick a new date",
+    );
+  }
+  return err;
 }
 
 /**

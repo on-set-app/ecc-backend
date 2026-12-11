@@ -193,6 +193,8 @@ describe("integration — admin metrics", () => {
         status: "PENDING_REVIEW",
         // Submitted 30 h ago against a 24 h SLA → overdue.
         submittedAt: ago(30),
+        // Round 4 (G): approved below, and a first approval re-checks it.
+        applyDeadline: new Date(now.getTime() + 14 * 24 * HOUR),
         roles: { create: [role("Host")] },
       },
     });

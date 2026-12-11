@@ -112,6 +112,8 @@ describe("integration — hidden content stays out of public reads", () => {
         governorate: "Cairo",
         status,
         rolesFrozen: true,
+        // Round 4 (G): a first approval re-checks the deadline.
+        applyDeadline: new Date(Date.now() + 14 * 86_400_000),
         moderatedBy: status === "PUBLISHED" ? "admin-user-id" : null,
         moderatedAt: status === "PUBLISHED" ? new Date() : null,
         roles: {

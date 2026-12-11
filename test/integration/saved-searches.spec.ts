@@ -166,6 +166,8 @@ describe("integration — saved searches + alerts", () => {
         governorate: "Cairo",
         status: "PENDING_REVIEW",
         submittedAt: new Date(),
+        // Round 4 (G): a first approval re-checks the deadline.
+        applyDeadline: new Date(Date.now() + 14 * 86_400_000),
       },
     });
     const roleIds: string[] = [];

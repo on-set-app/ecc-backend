@@ -7,7 +7,9 @@
 // checks a deadline that is sent; update checks only when the deadline or the
 // shoot start moves, so live projects with a past or missing legacy deadline
 // keep taking other edits. A deadline of today stays open — listed, appliable
-// and untouched by the sweep — until the Cairo day ends.
+// and untouched by the sweep — until the Cairo day ends. The first approval
+// re-checks the deadline (owner decision: never publish a casting call talent
+// can't apply to); a re-approval of a project that was already live does not.
 // =============================================================================
 import request from "supertest";
 
@@ -55,6 +57,8 @@ describe("integration — round 4 (G) required project dates", () => {
   let prisma: PrismaService;
   let redis: RedisService;
   let tokens: TokenService;
+  /** One admin per test, created on first use. */
+  let adminToken: string | null;
 
   beforeAll(async () => {
     ctx = await createTestApp();
@@ -68,6 +72,7 @@ describe("integration — round 4 (G) required project dates", () => {
   });
 
   beforeEach(async () => {
+    adminToken = null;
     await redis.getClient().flushdb();
     await prisma.auditLog.deleteMany();
     await prisma.notification.deleteMany();
@@ -158,12 +163,20 @@ describe("integration — round 4 (G) required project dates", () => {
       .set("Authorization", `Bearer ${token}`)
       .send(body);
 
+  async function moderate(
+    projectId: string,
+    decision: "approve" | "reject",
+    body: object = {},
+  ) {
+    adminToken ??= (await makeUser("+201099999999", "ADMIN")).token;
+    return http()
+      .post(`/v1/admin/projects/${projectId}/${decision}`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send(body);
+  }
+
   async function approve(projectId: string): Promise<void> {
-    const admin = await makeUser("+201099999999", "ADMIN");
-    await http()
-      .post(`/v1/admin/projects/${projectId}/approve`)
-      .set("Authorization", `Bearer ${admin.token}`)
-      .expect(200);
+    expect((await moderate(projectId, "approve")).status).toBe(200);
   }
 
   /** A published project, then its deadline forced to a legacy value. */
@@ -399,5 +412,104 @@ describe("integration — round 4 (G) required project dates", () => {
         .expect(409);
       expect(res.body.code).toBe("PROJECT_APPLY_DEADLINE_PAST");
     });
+  });
+
+  // ===========================================================================
+  // Approve — the first publish re-checks the deadline; a re-approval doesn't
+  // ===========================================================================
+  describe("approve", () => {
+    it("refuses to publish a deadline that passed in review, then publishes the producer's fix", async () => {
+      const producer = await makeProducer();
+      const projectId = await createProject(producer.token, {
+        ...PROJECT_BODY,
+        applyDeadline: dayIso(0),
+      });
+      await submit(projectId, producer.token).expect(201);
+      // The review outlasted the Cairo day: today's deadline is now past.
+      await prisma.project.update({
+        where: { id: projectId },
+        data: { applyDeadline: new Date(dayIso(-1)) },
+      });
+
+      const refused = await moderate(projectId, "approve");
+      expect(refused.status).toBe(409);
+      expect(refused.body.code).toBe("PROJECT_APPLY_DEADLINE_PAST");
+      expect(refused.body.detail).toBe(
+        "The application deadline has passed — reject with a reason so the producer can pick a new date",
+      );
+      // Nothing half-applied: still in the queue, never published, producer
+      // not unlocked, no audit row.
+      const stored = await prisma.project.findUniqueOrThrow({
+        where: { id: projectId },
+      });
+      expect(stored).toMatchObject({
+        status: "PENDING_REVIEW",
+        firstPublishedAt: null,
+        moderatedAt: null,
+        approvedSnapshot: null,
+      });
+      const profile = await prisma.producerProfile.findUniqueOrThrow({
+        where: { userId: producer.id },
+      });
+      expect(profile.canSearchTalent).toBe(false);
+      expect(profile.firstProjectApprovedAt).toBeNull();
+      expect(await prisma.auditLog.count()).toBe(0);
+
+      // The moderator rejects; the producer picks a new date and resubmits.
+      const rejected = await moderate(projectId, "reject", {
+        reason: "The application deadline has passed — pick a new date",
+      });
+      expect(rejected.status).toBe(200);
+      const edited = await patch(projectId, producer.token, {
+        applyDeadline: dayIso(5),
+      }).expect(200);
+      expect(edited.body.status).toBe("DRAFT");
+      await submit(projectId, producer.token).expect(201);
+
+      const approved = await moderate(projectId, "approve");
+      expect(approved.status).toBe(200);
+      expect(approved.body.status).toBe("PUBLISHED");
+      expect(approved.body.firstPublishedAt).not.toBeNull();
+    });
+
+    it("refuses to publish a never-live project that reached review without a deadline", async () => {
+      const producer = await makeProducer();
+      const projectId = await createProject(producer.token, PROJECT_BODY);
+      // Queued before the deadline was required at submit.
+      await prisma.project.update({
+        where: { id: projectId },
+        data: { status: "PENDING_REVIEW", submittedAt: new Date() },
+      });
+
+      const res = await moderate(projectId, "approve");
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe("PROJECT_APPLY_DEADLINE_REQUIRED");
+      expect(res.body.detail).toBe(
+        "The casting call has no application deadline — reject with a reason so the producer can set one",
+      );
+      expect(
+        (await prisma.project.findUniqueOrThrow({ where: { id: projectId } }))
+          .status,
+      ).toBe("PENDING_REVIEW");
+    });
+
+    it.each([
+      ["past", new Date(dayIso(-20))],
+      ["missing", null],
+    ])(
+      "re-approves a live project whose legacy deadline is %s after an edit",
+      async (_label, applyDeadline) => {
+        const { producer, projectId } = await legacyLive(applyDeadline);
+        const edited = await patch(projectId, producer.token, {
+          title: "A renamed casting call",
+        }).expect(200);
+        expect(edited.body.status).toBe("PENDING_REVIEW");
+
+        const res = await moderate(projectId, "approve");
+        expect(res.status).toBe(200);
+        expect(res.body.status).toBe("PUBLISHED");
+        expect(res.body.title).toBe("A renamed casting call");
+      },
+    );
   });
 });
