@@ -309,3 +309,10 @@ round 3 still isn't on TestFlight. Options:
   (FILM_SYNDICATE/COMMERCIAL_REGISTRY); admin surfaces keep raw values via `toReviewerVerificationView`.
   actionRoutes unchanged. Talent Didit state is reachable as a NATIONAL_ID row (provider DIDIT). Agent
   checks: unit 1885/1885, 9 verification integration specs 92/92 (full integration 271/271 at 25f164c).
+- 2026-12-11 — **C1 merged** (r4/c1: a678bee, 3806116, b635ca2). `UnreadCountResult.badge` = unread bell
+  rows except MESSAGE_RECEIVED + open threads with an unread message (messages counted once, by thread;
+  reading a thread never marks MESSAGE_RECEIVED rows read). Every Expo push carries top-level `badge`
+  (omitted if the count fails); batch path `sendMany`/`fanOutMany` = 1 token query + 2 grouped counts.
+  No migration (EXPLAIN on 1.2M messages: index range probes, 16 ms for 200 users). 15s cache
+  `unread:badge:<userId>` dropped on bell writes, thread mark-read and new message. Agent checks: unit
+  1911/1911, full integration 276/276.
