@@ -372,3 +372,8 @@ round 3 still isn't on TestFlight. Options:
   integration 35 suites / 317 ✓ ×3. User (via another session, with Allow): merge PR #15 once CI passes
   on the final commit and watch the deploy (deploy.yml runs on push to main); TestFlight is left to the
   mobile session (mobile PR #18 → round-4 build).
+- 2026-12-11 — **Backend set 1 merged and deployed.** PR #15 merged at the user's request (via another
+  session, with Allow) after CI passed on 9d164e1 → main 7afbe1b. deploy.yml run 48875311124: changes ✓,
+  ci/test ✓, ci/image ✓, Deploy API to Cloud Run ✓ (migrate job, health-gated rollout; no new
+  migrations), proxy Worker skipped (unchanged). Live API not probed from the cloud session (host not in
+  its network allowlist). TestFlight left to the mobile session (mobile PR #18 → round-4 build).
