@@ -17,6 +17,11 @@ export const ErrorCodes = {
   // The code was right but no account uses this email and the request had no
   // signup block (name + consent). The code stays usable for the retry.
   SIGNUP_REQUIRED: "SIGNUP_REQUIRED",
+  // Round 4 (A1): the code was right and the request had a signup block, but
+  // the email already has a finished account; params.role ("TALENT" |
+  // "PRODUCER") is that account's role. The code stays usable, so the app can
+  // sign in with it.
+  ACCOUNT_EXISTS: "ACCOUNT_EXISTS",
   // PUT /me/phone: the number is already on another account.
   PHONE_IN_USE: "PHONE_IN_USE",
   REFRESH_TOKEN_INVALID: "REFRESH_TOKEN_INVALID",
