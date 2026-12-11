@@ -6,11 +6,12 @@ import { Logger } from "@nestjs/common";
 // afterEventSettled — run work once the domain event being handled is done.
 // -----------------------------------------------------------------------------
 // `emitAsync` starts every listener of an event at once and they interleave.
-// Most of the time that is fine, but a push's app-icon badge counts threads,
-// and the thread for the same event (opened on shortlist, closed on
-// reject/withdraw, narrated by a booking or tape SYSTEM line) is written by
-// a DIFFERENT listener. Counted from inside the notification listener, the
-// badge could land before that write and be off by one.
+// Most of the time that is fine, but a push's app-icon badge counts open
+// threads with unread chat, and the thread for the same event (closed on
+// reject/withdraw) is written by a DIFFERENT listener. Counted from inside
+// the notification listener, the badge could land before that write and be
+// off by one. (SYSTEM lines written for shortlist, booking and tape events
+// never count toward the badge, so their timing does not matter to it.)
 //
 // So emitSettled runs each event inside a scope. A listener hands work to
 // `afterEventSettled`; inside a scope it is queued and runs after EVERY

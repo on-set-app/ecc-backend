@@ -592,9 +592,9 @@ export class MessagingService {
   /**
    * A thread opened or closed. Both sides' thread counts change, and so do
    * both participants' app-icon badges, which count open threads with an
-   * unread message (round 4 C1). The user ids cost two primary-key reads on
-   * these rare transitions; if that lookup fails the thread counts are still
-   * dropped and the badge settles within its cache TTL.
+   * unread chat message (round 4 C1). The user ids cost two primary-key
+   * reads on these rare transitions; if that lookup fails the thread counts
+   * are still dropped and the badge settles within its cache TTL.
    */
   private async invalidateOpenStateChange(
     talentId: string,

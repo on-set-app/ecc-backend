@@ -13,36 +13,45 @@ import { PrismaService } from "../../infra/prisma/prisma.service";
 // `badge` of every Expo push, so both agree for a given recipient.
 //
 //   badge = unread bell rows whose type is NOT MESSAGE_RECEIVED
-//         + open threads with at least one unread message for the user
+//         + open threads with at least one unread USER message from the
+//           other person
 //
-// ONE source for messages: threads. Every chat message also writes a
-// MESSAGE_RECEIVED bell row, but people read chat in the Messages tab, and
-// opening a thread moves only the thread's read mark — it never marks those
-// bell rows read. Counting the rows would double count every message, leave
-// the icon up after the chat was read, and count one per message instead of
-// one per conversation. So those rows are skipped here (they still count in
-// the bell's own `unreadCount`, which is unchanged).
+// One event counts once.
 //
-// The thread half uses the Messages tab's rules
-// (MessagingRepository.countUnreadForUser / countUnreadByThread):
+// Chat counts by thread. Every chat message also writes a MESSAGE_RECEIVED
+// bell row, but people read chat in the Messages tab, and opening a thread
+// moves only the thread's read mark — it never marks those bell rows read.
+// Counting the rows would double count every message, leave the icon up
+// after the chat was read, and count one per message instead of one per
+// conversation. So those rows are skipped here (they still count in the
+// bell's own `unreadCount`, which is unchanged).
+//
+// Everything else counts by bell row. Shortlist, booking and tape-request
+// events write a bell row AND a SYSTEM line in the thread. The bell row
+// already counts the event, so SYSTEM lines never count here (owner
+// decision, round 4): counting both showed one event as 2, and the icon
+// stayed at 1 after the user opened the notification from its push.
+// The Messages tab still shows SYSTEM lines as unread
+// (MessagingRepository.countUnreadForUser / countUnreadByThread are
+// unchanged), so a thread whose only unread line is SYSTEM is unread there
+// but not on the icon.
+//
+// The thread half:
 //   - open threads only (closedAt IS NULL);
 //   - a message is unread when it is newer than the viewer's read mark
-//     (no mark = everything) and is either a USER message from the other side
-//     or a SYSTEM line addressed to the viewer's side.
-// "Other side" / "viewer's side" are matched by user id here (fromId is not
-// the viewer; toId is the viewer) instead of joining User for its role. A
-// thread has exactly one talent user and one producer user, so the two mean
-// the same thing (NULL ids from deleted accounts fall out identically), and
-// without the User joins Postgres keeps the EXISTS as one index probe per
-// thread instead of hash-joining all of Message for a large batch.
-// Booking notices are separate items on two surfaces (a bell row AND a SYSTEM
-// line in the thread), and the app shows both as unread, so both count.
+//     (no mark = everything) and is a USER message the viewer did not send.
+// "Did not send" is matched by user id (fromId is not the viewer) instead of
+// joining User for its role. A thread has exactly one talent user and one
+// producer user, so this is the Messages tab's "from the other side" (a NULL
+// fromId from a deleted account counts there too), and without the User
+// join Postgres keeps the EXISTS as one index probe per thread instead of
+// hash-joining all of Message for a large batch.
 //
 // Cost: both halves group by user, so N recipients cost two queries, not 2N.
 // Indexes used: Notification(userId, readAt); TalentProfile.userId and
 // ProducerProfile.userId (unique) → Thread(talentId|producerId, …);
 // Message(threadId, createdAt) as a range above the read mark, where EXISTS
-// stops at the first unread message.
+// stops at the first unread USER message.
 // =============================================================================
 
 interface ThreadCountRow {
@@ -100,6 +109,8 @@ export class BadgeRepository {
     // `createdAt > COALESCE(mark, -infinity)` rather than `mark IS NULL OR
     // createdAt > mark`, so the probe is a range on Message(threadId,
     // createdAt) covering only messages newer than the read mark.
+    // USER messages only: a SYSTEM line's event already counts through its
+    // bell row (see the header).
     const rows = await this.prisma.$queryRaw<ThreadCountRow[]>(Prisma.sql`
       SELECT v."userId" AS "userId", COUNT(*)::int AS "count"
       FROM (
@@ -119,10 +130,8 @@ export class BadgeRepository {
         FROM "Message" m
         WHERE m."threadId" = v."threadId"
           AND m."createdAt" > COALESCE(v."readAt", '-infinity'::timestamp)
-          AND (
-            (m."kind" = 'USER' AND m."fromId" IS DISTINCT FROM v."userId")
-            OR (m."kind" = 'SYSTEM' AND m."toId" = v."userId")
-          )
+          AND m."kind" = 'USER'
+          AND m."fromId" IS DISTINCT FROM v."userId"
       )
       GROUP BY v."userId"
     `);
