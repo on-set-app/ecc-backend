@@ -41,6 +41,9 @@ function makePrisma() {
     thread: { findUnique: jest.fn() },
     user: {
       findUnique: jest.fn().mockResolvedValue({ locale: "en" }),
+      findMany: jest.fn(async (args: { where: { id: { in: string[] } } }) =>
+        args.where.id.in.map((id) => ({ id, locale: "en" })),
+      ),
     },
   };
 }
@@ -54,6 +57,7 @@ function makeNotifications() {
 function makePush() {
   return {
     fanOut: jest.fn().mockResolvedValue(undefined),
+    fanOutMany: jest.fn().mockResolvedValue(undefined),
   };
 }
 
@@ -252,6 +256,33 @@ describe("NotificationListener.onProjectDatesChanged (decision G)", () => {
         actionRoute: "/applications/app-2",
       }),
     );
+  });
+
+  it("pushes every applicant in ONE fan-out (round 4 C1: no per-recipient badge count)", async () => {
+    const { listener, push } = makeListener();
+    await listener.onProjectDatesChanged({
+      projectId: "proj-1",
+      projectTitle: "Cairo Nights",
+      producerCompanyName: "Mizan Studios",
+      shootStart: null,
+      shootEnd: null,
+      recipients: [
+        { userId: "user-1", applicationId: "app-1" },
+        { userId: "user-2", applicationId: "app-2" },
+      ],
+    });
+    expect(push.fanOut).not.toHaveBeenCalled();
+    expect(push.fanOutMany).toHaveBeenCalledTimes(1);
+    expect(push.fanOutMany).toHaveBeenCalledWith([
+      expect.objectContaining({
+        recipientUserId: "user-1",
+        actionRoute: "/applications/app-1",
+      }),
+      expect.objectContaining({
+        recipientUserId: "user-2",
+        actionRoute: "/applications/app-2",
+      }),
+    ]);
   });
 });
 
