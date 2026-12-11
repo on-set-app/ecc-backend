@@ -50,6 +50,10 @@ function makeRepo() {
     findParticipants: jest
       .fn()
       .mockResolvedValue({ talentId: "t1", producerId: "p1" }),
+    findParticipantUserIds: jest.fn().mockResolvedValue({
+      talentUserId: "u-talent",
+      producerUserId: "u-prod",
+    }),
     listForUser: jest.fn(),
     countUnreadForUser: jest.fn().mockResolvedValue(0),
     countUnreadByThread: jest.fn().mockResolvedValue(new Map()),
@@ -662,6 +666,84 @@ describe("MessagingService app-icon badge invalidation", () => {
     const { service, cache } = makeService({ repo });
     await service.sendMessage("u-talent", "th1", { body: "hello" });
     expect(cache.invalidate).toHaveBeenCalledWith("unread:badge:u-prod");
+  });
+});
+
+// Round 4 C1 follow-up: every write that can turn a thread unread, close it
+// or reopen it changes the app-icon badge of the people in it.
+describe("MessagingService app-icon badge invalidation on thread state", () => {
+  const BOTH_BADGES = ["unread:badge:u-talent", "unread:badge:u-prod"];
+
+  function invalidated(cache: { invalidate: jest.Mock }): string[] {
+    return cache.invalidate.mock.calls.flat() as string[];
+  }
+
+  it("appendSystemMessage drops the addressee's badge", async () => {
+    const repo = makeRepo();
+    const { service, cache } = makeService({ repo });
+    await service.appendSystemMessage({
+      threadId: "th1",
+      toId: "u-talent",
+      body: "Shortlisted",
+      systemEventType: "application.shortlisted",
+    });
+    expect(invalidated(cache)).toContain("unread:badge:u-talent");
+  });
+
+  it("closeThreadForApplication drops both participants' badges", async () => {
+    const repo = makeRepo();
+    repo.findByApplicationId.mockResolvedValueOnce({
+      id: "th1",
+      talentId: "t1",
+      producerId: "p1",
+      closedAt: null,
+    } as Thread);
+    const { service, cache } = makeService({ repo });
+    await service.closeThreadForApplication("a1");
+    expect(repo.findParticipantUserIds).toHaveBeenCalledWith("t1", "p1");
+    expect(invalidated(cache)).toEqual(expect.arrayContaining(BOTH_BADGES));
+  });
+
+  it("closeThreadsBetween (block) drops both participants' badges", async () => {
+    const repo = makeRepo();
+    repo.findOpenBetween.mockResolvedValueOnce([{ id: "th1" }]);
+    const { service, cache } = makeService({ repo });
+    await service.closeThreadsBetween("t1", "p1");
+    expect(invalidated(cache)).toEqual(expect.arrayContaining(BOTH_BADGES));
+  });
+
+  it("reopenThreadsBetween (unblock) drops both participants' badges", async () => {
+    const repo = makeRepo();
+    repo.findClosedBetween.mockResolvedValueOnce([{ applicationId: "a1" }]);
+    repo.syncConversation.mockResolvedValueOnce({
+      threadId: "th1",
+      before: { open: false, status: "PENDING" },
+      after: { open: true, status: "PENDING" },
+    });
+    const { service, cache } = makeService({ repo });
+    await service.reopenThreadsBetween("t1", "p1");
+    expect(invalidated(cache)).toEqual(expect.arrayContaining(BOTH_BADGES));
+  });
+
+  it("still drops the thread counts when the user lookup fails", async () => {
+    const repo = makeRepo();
+    repo.findByApplicationId.mockResolvedValueOnce({
+      id: "th1",
+      talentId: "t1",
+      producerId: "p1",
+      closedAt: null,
+    } as Thread);
+    repo.findParticipantUserIds.mockRejectedValueOnce(new Error("db down"));
+    const { service, cache } = makeService({ repo });
+    await expect(
+      service.closeThreadForApplication("a1"),
+    ).resolves.toBeUndefined();
+    expect(invalidated(cache)).toEqual(
+      expect.arrayContaining([
+        "unread:threads:TALENT:t1",
+        "unread:threads:PRODUCER:p1",
+      ]),
+    );
   });
 });
 

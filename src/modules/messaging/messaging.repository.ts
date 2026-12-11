@@ -99,6 +99,31 @@ export class MessagingRepository {
   }
 
   /**
+   * Round 4 C1: the user ids behind a thread's two profiles, to drop their
+   * app-icon badges when the thread opens or closes. Two primary-key reads,
+   * used only on those (rare) transitions.
+   */
+  async findParticipantUserIds(
+    talentId: string,
+    producerId: string,
+  ): Promise<{ talentUserId: string | null; producerUserId: string | null }> {
+    const [talent, producer] = await Promise.all([
+      this.prisma.talentProfile.findUnique({
+        where: { id: talentId },
+        select: { userId: true },
+      }),
+      this.prisma.producerProfile.findUnique({
+        where: { id: producerId },
+        select: { userId: true },
+      }),
+    ]);
+    return {
+      talentUserId: talent?.userId ?? null,
+      producerUserId: producer?.userId ?? null,
+    };
+  }
+
+  /**
    * Look up a thread with every embed needed for the wire view: the
    * application + role + project context, both participant profiles,
    * and the most-recent message for the inbox preview. Unread counts come
