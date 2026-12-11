@@ -33,7 +33,7 @@ export const cacheKeys = {
   revokedFamily: (family: string): string =>
     `principal:revoked-family:${family}`,
   notificationUnread: (userId: string): string => `unread:notif:${userId}`,
-  /** Round 4 C1 app-icon badge (bell minus messages + unread threads). */
+  /** Round 4 C1 app-icon badge (bell minus messages + unread chat threads). */
   appBadge: (userId: string): string => `unread:badge:${userId}`,
   threadUnread: (side: "TALENT" | "PRODUCER", profileId: string): string =>
     `unread:threads:${side}:${profileId}`,

@@ -18,12 +18,17 @@ import { createTestApp, type TestApp } from "../helpers/test-app";
 // Round 4 C1 — the app-icon badge.
 // -----------------------------------------------------------------------------
 //   badge = unread bell rows except MESSAGE_RECEIVED
-//         + open threads with at least one unread message for the user
+//         + open threads with at least one unread USER message from the
+//           other person
 //
 //   - GET /v1/notifications/me/unread-count returns { unreadCount, badge }.
 //   - A chat message writes a MESSAGE_RECEIVED bell row AND makes the thread
 //     unread; the badge counts it once (by thread), and reading the thread
 //     lowers it.
+//   - One event counts once. Shortlist, booking and tape events write a bell
+//     row AND a SYSTEM line in the thread; the badge counts the bell row
+//     only (owner decision, round 4). The Messages tab still shows the
+//     SYSTEM line as unread — its counts are unchanged.
 //   - Every push carries its recipient's badge, counted after the row the
 //     push is about was written; a multi-recipient event counts badges for
 //     everyone in one grouped call.
@@ -429,11 +434,11 @@ describe("integration — app-icon badge (round 4 C1)", () => {
   // Thread rules — the Messages tab's, exactly
   // ===========================================================================
 
-  it("follows the inbox rules: open threads, read marks, SYSTEM addressee", async () => {
+  it("follows the inbox rules for chat: open threads, read marks, the other side's messages", async () => {
     const w = await seed();
     const past = new Date(Date.now() - 60_000);
-    // Thread A: a SYSTEM line addressed to the talent — unread for talent A
-    // only, never for the producer.
+    // Thread A: a SYSTEM line addressed to the talent. Its event counts
+    // through its bell row, so the line itself counts for nobody.
     await prisma.message.create({
       data: {
         threadId: w.threadA,
@@ -459,7 +464,7 @@ describe("integration — app-icon badge (round 4 C1)", () => {
       data: { talentLastReadAt: readMark },
     });
 
-    expect(await badges.countForUser(w.talentA.userId)).toBe(1);
+    expect(await badges.countForUser(w.talentA.userId)).toBe(0);
     expect(await badges.countForUser(w.talentB.userId)).toBe(0);
     expect(await badges.countForUser(w.producer.userId)).toBe(0);
 
@@ -475,6 +480,7 @@ describe("integration — app-icon badge (round 4 C1)", () => {
     });
     expect(await badges.countForUser(w.talentB.userId)).toBe(1);
 
+    // The talent's own message counts for the producer only.
     await prisma.message.create({
       data: {
         threadId: w.threadA,
@@ -484,6 +490,18 @@ describe("integration — app-icon badge (round 4 C1)", () => {
       },
     });
     expect(await badges.countForUser(w.producer.userId)).toBe(1);
+    expect(await badges.countForUser(w.talentA.userId)).toBe(0);
+
+    // A USER message from the other side counts the thread, once, next to
+    // the still-unread SYSTEM line.
+    await prisma.message.create({
+      data: {
+        threadId: w.threadA,
+        fromId: w.producer.userId,
+        toId: w.talentA.userId,
+        body: "See you at the fitting",
+      },
+    });
     expect(await badges.countForUser(w.talentA.userId)).toBe(1);
 
     // Closed threads leave the count, unread lines and all.
@@ -495,7 +513,38 @@ describe("integration — app-icon badge (round 4 C1)", () => {
     expect(await badges.countForUser(w.talentA.userId)).toBe(0);
   });
 
-  it("matches the Messages tab: one per thread with unread, whatever the count", async () => {
+  it("leaves a SYSTEM-only thread out of the badge but unread in the Messages tab", async () => {
+    const w = await seed();
+    await prisma.message.create({
+      data: {
+        threadId: w.threadA,
+        kind: "SYSTEM",
+        toId: w.talentA.userId,
+        body: "Booking offer sent",
+      },
+    });
+
+    const tab = await request(server())
+      .get("/v1/threads/me/unread-count")
+      .set("Authorization", `Bearer ${w.talentA.token}`)
+      .expect(200);
+    const inbox = await request(server())
+      .get("/v1/threads/me")
+      .set("Authorization", `Bearer ${w.talentA.token}`)
+      .expect(200);
+    const items = inbox.body.items as Array<{
+      id: string;
+      unreadCount: number;
+    }>;
+
+    // The Messages tab counts are unchanged: the line is unread there.
+    expect(tab.body).toEqual({ totalUnreadCount: 1 });
+    expect(items.find((t) => t.id === w.threadA)?.unreadCount).toBe(1);
+    // The icon does not count it again on top of its event's bell row.
+    expect((await unreadCount(w.talentA.token)).badge).toBe(0);
+  });
+
+  it("matches the Messages tab for chat: one per thread with unread, whatever the count", async () => {
     const w = await seed();
     await sendMessage(w.talentA.token, w.threadA, "First message here");
     await sendMessage(w.talentA.token, w.threadA, "Second message here");
@@ -588,7 +637,7 @@ describe("integration — app-icon badge (round 4 C1)", () => {
   // notification and messaging listeners concurrently)
   // ===========================================================================
 
-  it("a shortlist push counts the thread the same event opens", async () => {
+  it("a shortlist counts once: its bell row, not the welcome line too", async () => {
     const w = await seed();
     const applicationId = await applicationWithoutThread(w, w.talentA);
     await registerDevice(w.talentA, TOKENS.talentA);
@@ -600,15 +649,71 @@ describe("integration — app-icon badge (round 4 C1)", () => {
       .set("Authorization", `Bearer ${w.producer.token}`)
       .expect(200);
 
-    // The shortlist row + the new thread, unread for the talent through its
-    // welcome SYSTEM line.
+    // The event wrote both: the shortlist bell row and a new thread whose
+    // welcome SYSTEM line is unread for the talent.
+    const welcome = await prisma.message.findMany({
+      where: { thread: { applicationId }, kind: "SYSTEM" },
+      select: { toId: true },
+    });
+    expect(welcome).toEqual([{ toId: w.talentA.userId }]);
+    // The badge counts the event once, through its bell row, and the push
+    // (sent after the thread write) agrees with the endpoint.
     expect(await unreadCount(w.talentA.token)).toEqual({
       unreadCount: 1,
-      badge: 2,
+      badge: 1,
     });
     expect(
       sent.filter((m) => m.to === TOKENS.talentA).map((m) => m.badge),
-    ).toEqual([2]);
+    ).toEqual([1]);
+  });
+
+  it("a booking offer counts once, and reading its notification clears the icon", async () => {
+    const w = await seed();
+    await prisma.application.update({
+      where: { id: w.applicationA },
+      data: { status: "SHORTLISTED" },
+    });
+    await registerDevice(w.talentA, TOKENS.talentA);
+    const sent = capturePushes();
+
+    await request(server())
+      .post(`/v1/applications/${w.applicationA}/book`)
+      .set("Authorization", `Bearer ${w.producer.token}`)
+      .send({})
+      .expect(201);
+
+    // The event wrote both: a bell row and a SYSTEM line in the thread.
+    const bell = await prisma.notification.findMany({
+      where: { userId: w.talentA.userId, readAt: null },
+      select: { id: true, type: true },
+    });
+    expect(bell.map((n) => n.type)).toEqual(["BOOKING_ISSUED"]);
+    const lines = await prisma.message.findMany({
+      where: { threadId: w.threadA, kind: "SYSTEM" },
+      select: { toId: true, systemEventType: true },
+    });
+    expect(lines).toEqual([
+      { toId: w.talentA.userId, systemEventType: "booking.issued" },
+    ]);
+    // One event, one count, on the push and the endpoint alike.
+    expect(await unreadCount(w.talentA.token)).toEqual({
+      unreadCount: 1,
+      badge: 1,
+    });
+    expect(
+      sent.filter((m) => m.to === TOKENS.talentA).map((m) => m.badge),
+    ).toEqual([1]);
+
+    // Tapping the push reads the notification: the icon clears, though the
+    // SYSTEM line is still unread in the Messages tab.
+    await request(server())
+      .post(`/v1/notifications/${bell[0].id}/read`)
+      .set("Authorization", `Bearer ${w.talentA.token}`)
+      .expect(200);
+    expect(await unreadCount(w.talentA.token)).toEqual({
+      unreadCount: 0,
+      badge: 0,
+    });
   });
 
   it("a reject push leaves out the thread the same event closes", async () => {
@@ -627,8 +732,8 @@ describe("integration — app-icon badge (round 4 C1)", () => {
       .set("Authorization", `Bearer ${w.producer.token}`)
       .expect(200);
 
-    // The rejected row counts; the closed thread no longer does (and the
-    // MESSAGE_RECEIVED row never did).
+    // The rejected row counts; the closed thread no longer does, unread chat
+    // and all (and the MESSAGE_RECEIVED row never did).
     expect(await unreadCount(w.talentA.token)).toEqual({
       unreadCount: 2,
       badge: 1,

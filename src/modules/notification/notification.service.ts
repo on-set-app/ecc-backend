@@ -94,8 +94,10 @@ export class NotificationService {
   /**
    * `unreadCount` is every unread bell row (unchanged). `badge` is the
    * app-icon number: unread bell rows except MESSAGE_RECEIVED, plus open
-   * threads with an unread message — see BadgeRepository for why messages
-   * count by thread. Pushes carry the same number, counted at send time.
+   * threads with an unread USER message from the other person, so one event
+   * counts once — see BadgeRepository for why chat counts by thread and why
+   * SYSTEM lines never count. Pushes carry the same number, counted at send
+   * time.
    *
    * The badge never costs the endpoint its old field: round-3 builds read
    * only `unreadCount`, so a failed badge count is logged and answered with
@@ -165,8 +167,9 @@ export class NotificationService {
 
   /**
    * Same cache-aside as the bell count. Bell writes drop it below; the
-   * thread half is dropped by MessagingService on mark-read and on a new
-   * message. Other thread changes (close, block) settle within the TTL.
+   * thread half is dropped by MessagingService on mark-read, on a new chat
+   * message and when a thread opens or closes. SYSTEM lines never count, so
+   * appending one leaves it alone (its event's bell row drops it here).
    */
   private cachedBadge(userId: string): Promise<number> {
     return this.cache.getOrSet(

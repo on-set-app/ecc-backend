@@ -354,9 +354,10 @@ export class MessagingService {
     bookingId?: string;
   }): Promise<void> {
     await this.repo.appendSystemMessageInTransaction(args);
-    // Round 4 C1: a SYSTEM line counts as unread for its addressee only, so
-    // it can turn the thread unread in their app-icon badge.
-    await this.cache.invalidate(cacheKeys.appBadge(args.toId));
+    // The line is unread for its addressee in the Messages tab, so the
+    // thread counts drop below. The app-icon badge never counts SYSTEM lines
+    // (round 4 C1: their event counts through its bell row, and that write
+    // drops the badge), so it is left alone here.
     const participants = await this.repo.findParticipants(args.threadId);
     if (participants) {
       await this.invalidateThreadUnread(
@@ -592,9 +593,9 @@ export class MessagingService {
   /**
    * A thread opened or closed. Both sides' thread counts change, and so do
    * both participants' app-icon badges, which count open threads with an
-   * unread message (round 4 C1). The user ids cost two primary-key reads on
-   * these rare transitions; if that lookup fails the thread counts are still
-   * dropped and the badge settles within its cache TTL.
+   * unread chat message (round 4 C1). The user ids cost two primary-key
+   * reads on these rare transitions; if that lookup fails the thread counts
+   * are still dropped and the badge settles within its cache TTL.
    */
   private async invalidateOpenStateChange(
     talentId: string,

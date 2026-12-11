@@ -1,3 +1,5 @@
+import type { Prisma } from "@prisma/client";
+
 import type { PrismaService } from "../../infra/prisma/prisma.service";
 
 import { BadgeRepository } from "./badge.repository";
@@ -5,8 +7,12 @@ import { BadgeRepository } from "./badge.repository";
 // =============================================================================
 // BadgeRepository spec — the arithmetic and the query shape. The SQL itself
 // runs for real in test/integration/app-badge.spec.ts.
-//   - badge = unread bell rows (minus MESSAGE_RECEIVED) + unread open threads
-//   - one grouped query per half, whatever the number of recipients
+//   - badge = unread bell rows (minus MESSAGE_RECEIVED)
+//           + open threads with an unread USER message from the other side
+//   - one event counts once: SYSTEM lines never count (their event already
+//     counts through its bell row)
+//   - one grouped query per half, whatever the number of recipients, with
+//     the user ids bound as parameters
 //   - every requested user is in the result, 0 when nothing is unseen
 // =============================================================================
 
@@ -21,6 +27,15 @@ function makeRepo() {
   const prisma = makePrisma();
   const repo = new BadgeRepository(prisma as unknown as PrismaService);
   return { repo, prisma };
+}
+
+/** The thread query handed to $queryRaw: its SQL (one line) and bindings. */
+function threadQuery(prisma: ReturnType<typeof makePrisma>): {
+  text: string;
+  values: unknown[];
+} {
+  const sql = prisma.$queryRaw.mock.calls[0][0] as Prisma.Sql;
+  return { text: sql.text.replace(/\s+/g, " "), values: sql.values };
 }
 
 describe("BadgeRepository.countForUsers", () => {
@@ -100,6 +115,51 @@ describe("BadgeRepository.countForUsers", () => {
     const badges = await repo.countForUsers(["u1"]);
 
     expect(badges.get("u1")).toBe(2);
+  });
+});
+
+describe("BadgeRepository thread query", () => {
+  it("counts a thread only for an unread USER message from the other side", async () => {
+    const { repo, prisma } = makeRepo();
+
+    await repo.countForUsers(["u1"]);
+
+    const { text } = threadQuery(prisma);
+    expect(text).toContain(`m."kind" = 'USER'`);
+    expect(text).toContain(`m."fromId" IS DISTINCT FROM v."userId"`);
+  });
+
+  it("never counts SYSTEM lines: their event already counts through its bell row", async () => {
+    const { repo, prisma } = makeRepo();
+
+    await repo.countForUsers(["u1"]);
+
+    const { text } = threadQuery(prisma);
+    expect(text).not.toContain("SYSTEM");
+    expect(text).not.toContain(`m."toId"`);
+  });
+
+  it("probes Message(threadId, createdAt) as a range above the read mark", async () => {
+    const { repo, prisma } = makeRepo();
+
+    await repo.countForUsers(["u1"]);
+
+    const { text } = threadQuery(prisma);
+    expect(text).toContain('WHERE EXISTS ( SELECT 1 FROM "Message" m');
+    expect(text).toContain(`m."threadId" = v."threadId"`);
+    expect(text).toContain(
+      `m."createdAt" > COALESCE(v."readAt", '-infinity'::timestamp)`,
+    );
+  });
+
+  it("binds the user ids as parameters, once per thread side", async () => {
+    const { repo, prisma } = makeRepo();
+
+    await repo.countForUsers(["u1", "u2"]);
+
+    const { text, values } = threadQuery(prisma);
+    expect(values).toEqual(["u1", "u2", "u1", "u2"]);
+    expect(text).not.toContain("u1");
   });
 });
 

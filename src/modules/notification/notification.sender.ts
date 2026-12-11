@@ -98,11 +98,12 @@ export class NotificationSender {
   /**
    * Push only after the row is written AND, inside a domain event, after
    * every other listener of that event has finished (round 4 C1 follow-up).
-   * The app-icon badge is counted at send time and counts threads, which
-   * the messaging listener opens, closes and narrates for the same events
-   * (shortlist, reject/withdraw, booking, tape request) concurrently with
-   * this one. Waiting for the event to settle makes the badge include those
-   * writes every time; outside an event the push goes out at once.
+   * The app-icon badge is counted at send time and counts open threads with
+   * unread chat, and the messaging listener closes threads for the same
+   * events (reject/withdraw) concurrently with this one. Waiting for the
+   * event to settle makes the badge include that write every time; outside
+   * an event the push goes out at once. (The SYSTEM lines it writes for
+   * shortlist, booking and tape events never count toward the badge.)
    */
   private pushAfterEvent(push: () => Promise<unknown>): Promise<void> {
     return afterEventSettled(push);
