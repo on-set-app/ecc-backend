@@ -365,3 +365,10 @@ round 3 still isn't on TestFlight. Options:
   4. *Status of the deadline codes* — 409 confirmed; SET1-CONTRACT.md §G corrected here. The mobile
      copy of the contract needs the same one-line edit (clients key on `code`, so no mobile behaviour
      change).
+- 2026-12-11 — **Owner decisions built and merged:** r4/po-approve (fa13777: first approval re-runs the
+  submit deadline rules, 409 with moderator detail; re-approval not gated) and r4/po-badge (f009cbc,
+  8cd45f6: badge threads count only unread USER messages from the other person; SYSTEM lines count via
+  their bell row). **Final checks** (48360be): typecheck ✓, lint ✓, build ✓, unit 129 suites / 2042 ✓,
+  integration 35 suites / 317 ✓ ×3. User (via another session, with Allow): merge PR #15 once CI passes
+  on the final commit and watch the deploy (deploy.yml runs on push to main); TestFlight is left to the
+  mobile session (mobile PR #18 → round-4 build).
