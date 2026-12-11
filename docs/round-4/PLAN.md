@@ -377,3 +377,8 @@ round 3 still isn't on TestFlight. Options:
   ci/test ✓, ci/image ✓, Deploy API to Cloud Run ✓ (migrate job, health-gated rollout; no new
   migrations), proxy Worker skipped (unchanged). Live API not probed from the cloud session (host not in
   its network allowlist). TestFlight left to the mobile session (mobile PR #18 → round-4 build).
+- 2026-12-11 — **User feedback on round 4** (via another session, with Allow): some requirements were
+  missed (e.g. the onboarding screens); the existing-email sign-up UX is poor and must follow good
+  practice for talent and producers; the Calendar feature is not needed for now; read the Notion doc
+  carefully and ask planning questions. The backend cloud session **can't reach Notion** (no connector;
+  host blocked). Proposed sign-up rework and questions sent back; waiting on Notion access + answers.
