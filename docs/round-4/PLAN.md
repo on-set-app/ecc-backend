@@ -294,3 +294,10 @@ round 3 still isn't on TestFlight. Options:
   backend and mobile (mobile also gets the clean intro photos in `docs/round-4/assets/`). One cloud
   session per repo runs set 1 and opens one PR per repo. **From here the status log of record is
   `docs/round-4/PLAN.md` on that branch**, not this file.
+- 2026-12-11 — **Cloud backend session started** on `feat/production-round-4-set1` (69058fd). Postgres 16
+  (localhost:5432) + Redis up; scratch DBs `ecc_test_r4_{base,a1,a3,c1,g,int}`, redis DBs a1=11, a3=12,
+  c1=13, g=14, baseline=10. Baseline (main 466c933 + docs): typecheck ✓, lint ✓, unit 121 suites /
+  1871 tests ✓, integration 32 suites / 267 tests ✓, so there are no pre-existing failures. Worktrees
+  `/home/user/wt-{a1,a3,c1,g}` (branches `r4/<ws>`), one agent each, launched in parallel.
+  **Blocker:** this container has no `origin` remote and its GitHub credential can't reach
+  `on-set-app/ecc-backend` (token rejected; add_repo: no access). Commits stay local until access is fixed.
