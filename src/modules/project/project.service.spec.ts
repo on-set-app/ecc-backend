@@ -176,6 +176,10 @@ const validInput = {
   governorate: "Cairo" as const,
 };
 
+/** Round 4 (G): every successful submit needs an apply deadline. */
+const FUTURE_DEADLINE = new Date("2030-05-20T00:00:00Z");
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 describe("ProjectService.createForUser", () => {
   it("creates a DRAFT for a producer with a profile", async () => {
     const { svc, repo, producers } = makeService();
@@ -639,16 +643,19 @@ describe("ProjectService.update", () => {
     ).rejects.toMatchObject({ code: "PROJECT_CITY_INVALID", status: 400 });
   });
 
-  it("refuses to move a live project's deadline into the past", async () => {
+  it("refuses to move a live project's deadline to a past day", async () => {
     const { svc, repo } = makeService();
     repo.findById.mockResolvedValue(
       withRoles(makeProjectRow({ status: "PUBLISHED" })),
     );
     await expect(
       svc.update("u1", "pr1", {
-        applyDeadline: new Date(Date.now() - 60_000).toISOString(),
+        applyDeadline: new Date(Date.now() - 2 * DAY_MS).toISOString(),
       }),
-    ).rejects.toMatchObject({ code: "PROJECT_DEADLINE_PASSED" });
+    ).rejects.toMatchObject({
+      code: "PROJECT_APPLY_DEADLINE_PAST",
+      status: 409,
+    });
     expect(repo.update).not.toHaveBeenCalled();
   });
 
@@ -1761,10 +1768,12 @@ describe("ProjectService.submit", () => {
     });
     repo.findById.mockResolvedValue(
       withRoles(
-        // ON-SET Phase 8 (D2): a submit needs a shoot start date.
+        // ON-SET Phase 8 (D2): a submit needs a shoot start date, and
+        // round 4 (G) an apply deadline.
         makeProjectRow({
           status: "DRAFT",
           shootStart: new Date("2030-06-01T08:00:00Z"),
+          applyDeadline: FUTURE_DEADLINE,
         }),
         [makeRoleRow()],
       ),
@@ -1886,7 +1895,8 @@ describe("ProjectService — apply deadline at submit", () => {
     );
 
     await expect(svc.submit("u1", "pr1")).rejects.toMatchObject({
-      code: "PROJECT_DEADLINE_PASSED",
+      code: "PROJECT_APPLY_DEADLINE_PAST",
+      status: 409,
     });
     expect(repo.update).not.toHaveBeenCalled();
   });
@@ -1909,7 +1919,7 @@ describe("ProjectService — apply deadline at submit", () => {
     expect(repo.update).toHaveBeenCalled();
   });
 
-  it("accepts a submit with no deadline at all", async () => {
+  it("refuses a submit with no deadline at all (round 4, G)", async () => {
     const { svc, repo } = makeService(verified);
     repo.findById.mockResolvedValue(
       withRoles(
@@ -1917,13 +1927,12 @@ describe("ProjectService — apply deadline at submit", () => {
         [makeRoleRow()],
       ),
     );
-    repo.update.mockResolvedValue(
-      withRoles(makeProjectRow({ status: "PENDING_REVIEW" })),
-    );
 
-    await svc.submit("u1", "pr1");
-
-    expect(repo.update).toHaveBeenCalled();
+    await expect(svc.submit("u1", "pr1")).rejects.toMatchObject({
+      code: "PROJECT_APPLY_DEADLINE_REQUIRED",
+      status: 409,
+    });
+    expect(repo.update).not.toHaveBeenCalled();
   });
 });
 
@@ -1935,31 +1944,45 @@ describe("ProjectService — merged deadline vs shootStart", () => {
     const { svc, repo } = makeService();
     repo.findById.mockResolvedValue(
       withRoles(
-        makeProjectRow({ shootStart: new Date("2026-09-01T00:00:00Z") }),
+        makeProjectRow({ shootStart: new Date("2030-09-01T00:00:00Z") }),
       ),
     );
 
     await expect(
-      svc.update("u1", "pr1", { applyDeadline: "2026-09-15T00:00:00.000Z" }),
-    ).rejects.toMatchObject({ code: "PROJECT_NOT_EDITABLE" });
+      svc.update("u1", "pr1", { applyDeadline: "2030-09-15T00:00:00.000Z" }),
+    ).rejects.toMatchObject({
+      code: "PROJECT_APPLY_DEADLINE_AFTER_SHOOT",
+      status: 409,
+    });
+    expect(repo.update).not.toHaveBeenCalled();
   });
 
-  it("does not reject a past deadline on a draft patch", async () => {
-    // Deliberate: blocking every intermediate save because a date drifted
-    // into the past fights the producer instead of helping them.
+  it("refuses moving a draft's deadline to a past day (round 4, G)", async () => {
     const { svc, repo } = makeService();
     repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
+
+    await expect(
+      svc.update("u1", "pr1", { applyDeadline: "2020-01-01T00:00:00.000Z" }),
+    ).rejects.toMatchObject({ code: "PROJECT_APPLY_DEADLINE_PAST" });
+    expect(repo.update).not.toHaveBeenCalled();
+  });
+
+  it("does not re-judge a draft deadline that drifted into the past when the patch leaves it alone", async () => {
+    // Blocking every intermediate save because a stored date drifted into
+    // the past would fight the producer; submit is where it has to hold.
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(
+      withRoles(
+        makeProjectRow({ applyDeadline: new Date("2020-01-01T00:00:00Z") }),
+      ),
+    );
     repo.update.mockResolvedValue(withRoles(makeProjectRow()));
 
-    await svc.update("u1", "pr1", {
-      applyDeadline: "2020-01-01T00:00:00.000Z",
-    });
+    await svc.update("u1", "pr1", { title: "Renamed" });
 
     expect(repo.update).toHaveBeenCalledWith(
       "pr1",
-      expect.objectContaining({
-        applyDeadline: new Date("2020-01-01T00:00:00.000Z"),
-      }),
+      { title: "Renamed" },
       GUARDED_WRITE,
     );
   });
@@ -1998,8 +2021,33 @@ describe("ProjectService.reopenApplications", () => {
       svc.reopenApplications("u1", "pr1", {
         applyDeadline: "2020-01-01T00:00:00.000Z",
       }),
-    ).rejects.toMatchObject({ code: "PROJECT_DEADLINE_PASSED" });
+    ).rejects.toMatchObject({
+      code: "PROJECT_APPLY_DEADLINE_PAST",
+      status: 409,
+    });
     expect(repo.reopenAutoClosedRoles).not.toHaveBeenCalled();
+  });
+
+  it("accepts a new deadline of today — it stays open until the Cairo day ends", async () => {
+    jest.useFakeTimers({ now: new Date("2026-07-15T12:00:00.000Z") });
+    try {
+      const { svc, repo } = makeService();
+      repo.findById.mockResolvedValue(
+        withRoles(makeProjectRow({ status: "PUBLISHED" })),
+      );
+      repo.reopenAutoClosedRoles.mockResolvedValue({
+        reopened: 1,
+        project: withRoles(makeProjectRow({ status: "PUBLISHED" })),
+      });
+
+      await svc.reopenApplications("u1", "pr1", {
+        applyDeadline: "2026-07-15T00:00:00.000Z",
+      });
+
+      expect(repo.reopenAutoClosedRoles).toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("rejects reopening a project that is not published", async () => {
@@ -2026,7 +2074,11 @@ describe("ProjectService.reopenApplications", () => {
 
     await expect(
       svc.reopenApplications("u1", "pr1", { applyDeadline: future }),
-    ).rejects.toThrow(/shootStart/);
+    ).rejects.toMatchObject({
+      code: "PROJECT_APPLY_DEADLINE_AFTER_SHOOT",
+      status: 409,
+    });
+    expect(repo.reopenAutoClosedRoles).not.toHaveBeenCalled();
   });
 
   it("refuses when nothing was auto-closed", async () => {
@@ -2046,6 +2098,272 @@ describe("ProjectService.reopenApplications", () => {
     await expect(
       svc.reopenApplications("u1", "pr1", { applyDeadline: future }),
     ).rejects.toMatchObject({ code: "PROJECT_NOTHING_TO_REOPEN" });
+  });
+});
+
+// =============================================================================
+// Production round 4 (G) — required project dates. The apply deadline is a
+// Cairo calendar day: required at submit, PAST when its day is before today,
+// AFTER_SHOOT when its day is after the shoot-start day. Same day is allowed
+// both ways. All three are 409, like PROJECT_SHOOT_DATES_REQUIRED.
+// =============================================================================
+
+describe("ProjectService — apply deadline rules (round 4, G)", () => {
+  const verified = { id: "p1", userId: "u1", verified: true };
+  // 12:00 on 2026-07-15 in Cairo (UTC+3).
+  const NOW = new Date("2026-07-15T09:00:00.000Z");
+  const day = (d: string): Date => new Date(`${d}T00:00:00.000Z`);
+  const iso = (d: string): string => day(d).toISOString();
+  const SHOOT = day("2026-08-01");
+
+  beforeEach(() => jest.useFakeTimers({ now: NOW }));
+  afterEach(() => jest.useRealTimers());
+
+  function submittable(overrides: Partial<Project>) {
+    return withRoles(makeProjectRow({ shootStart: SHOOT, ...overrides }), [
+      makeRoleRow(),
+    ]);
+  }
+
+  describe("submit", () => {
+    it.each([
+      ["missing", null, "PROJECT_APPLY_DEADLINE_REQUIRED"],
+      ["on a past day", day("2026-07-14"), "PROJECT_APPLY_DEADLINE_PAST"],
+      [
+        "after the shoot-start day",
+        day("2026-08-02"),
+        "PROJECT_APPLY_DEADLINE_AFTER_SHOOT",
+      ],
+    ])("refuses a deadline %s (409)", async (_label, applyDeadline, code) => {
+      const { svc, repo } = makeService(verified);
+      repo.findById.mockResolvedValue(submittable({ applyDeadline }));
+
+      await expect(svc.submit("u1", "pr1")).rejects.toMatchObject({
+        code,
+        status: 409,
+      });
+      expect(repo.update).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["today", day("2026-07-15")],
+      [
+        "on the shoot-start day, late in the Cairo day",
+        new Date("2026-08-01T20:00:00Z"),
+      ],
+    ])("accepts a deadline %s", async (_label, applyDeadline) => {
+      const { svc, repo } = makeService(verified);
+      repo.findById.mockResolvedValue(submittable({ applyDeadline }));
+      repo.update.mockResolvedValue(
+        withRoles(makeProjectRow({ status: "PENDING_REVIEW" })),
+      );
+
+      await svc.submit("u1", "pr1");
+
+      expect(repo.update).toHaveBeenCalledWith(
+        "pr1",
+        expect.objectContaining({ status: "PENDING_REVIEW" }),
+      );
+    });
+  });
+
+  describe("create", () => {
+    it("opens a draft without a deadline", async () => {
+      const { svc, repo } = makeService();
+      repo.create.mockResolvedValue(withRoles(makeProjectRow()));
+
+      await svc.createForUser("u1", validInput);
+
+      expect(repo.create).toHaveBeenCalledWith(
+        expect.objectContaining({ applyDeadline: null }),
+      );
+    });
+
+    it.each([
+      [
+        "on a past day",
+        { applyDeadline: iso("2026-07-14") },
+        "PROJECT_APPLY_DEADLINE_PAST",
+      ],
+      [
+        "after the shoot-start day",
+        {
+          shootStart: iso("2026-08-01"),
+          applyDeadline: iso("2026-08-02"),
+        },
+        "PROJECT_APPLY_DEADLINE_AFTER_SHOOT",
+      ],
+      [
+        "after the first listed day of a DAYS shoot",
+        {
+          shootMode: "DAYS" as const,
+          shootDays: ["2026-08-01", "2026-08-10"],
+          applyDeadline: iso("2026-08-05"),
+        },
+        "PROJECT_APPLY_DEADLINE_AFTER_SHOOT",
+      ],
+    ])("refuses a deadline %s", async (_label, dates, code) => {
+      const { svc, repo } = makeService();
+
+      await expect(
+        svc.createForUser("u1", { ...validInput, ...dates }),
+      ).rejects.toMatchObject({ code, status: 409 });
+      expect(repo.create).not.toHaveBeenCalled();
+    });
+
+    it("accepts a deadline of today and one on the shoot-start day", async () => {
+      const { svc, repo } = makeService();
+      repo.create.mockResolvedValue(withRoles(makeProjectRow()));
+
+      await svc.createForUser("u1", {
+        ...validInput,
+        applyDeadline: iso("2026-07-15"),
+      });
+      await svc.createForUser("u1", {
+        ...validInput,
+        shootStart: iso("2026-08-01"),
+        applyDeadline: "2026-08-01T20:00:00.000Z",
+      });
+
+      expect(repo.create).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe("update", () => {
+    function live(overrides: Partial<Project> = {}) {
+      return withRoles(
+        makeProjectRow({
+          status: "PUBLISHED",
+          shootStart: SHOOT,
+          ...overrides,
+        }),
+      );
+    }
+
+    it.each([
+      ["past", day("2026-06-01")],
+      ["missing", null],
+    ])(
+      "still edits a live project whose legacy deadline is %s when the dates are left alone",
+      async (_label, applyDeadline) => {
+        const { svc, repo } = makeService();
+        repo.findById.mockResolvedValue(live({ applyDeadline }));
+        repo.update.mockResolvedValue(live({ status: "PENDING_REVIEW" }));
+
+        await svc.update("u1", "pr1", {
+          title: "A new title",
+          addressLine: "12 Nile St",
+        });
+
+        expect(repo.update).toHaveBeenCalledWith(
+          "pr1",
+          expect.objectContaining({ title: "A new title" }),
+          GUARDED_WRITE,
+        );
+      },
+    );
+
+    it("lets a client re-send the stored (past) deadline, even re-encoded", async () => {
+      // The logistics screen sends every date back; the same Cairo day as
+      // Cairo midnight is not a change.
+      const { svc, repo } = makeService();
+      repo.findById.mockResolvedValue(
+        live({ applyDeadline: day("2026-06-01") }),
+      );
+      repo.update.mockResolvedValue(live());
+
+      await svc.update("u1", "pr1", {
+        applyDeadline: "2026-05-31T21:00:00.000Z",
+        shootStart: SHOOT.toISOString(),
+        addressLine: "12 Nile St",
+      });
+
+      expect(repo.update).toHaveBeenCalled();
+    });
+
+    it("refuses clearing a live project's deadline", async () => {
+      const { svc, repo } = makeService();
+      repo.findById.mockResolvedValue(
+        live({ applyDeadline: day("2026-07-20") }),
+      );
+
+      await expect(
+        svc.update("u1", "pr1", { applyDeadline: null }),
+      ).rejects.toMatchObject({
+        code: "PROJECT_APPLY_DEADLINE_REQUIRED",
+        status: 409,
+      });
+      expect(repo.update).not.toHaveBeenCalled();
+    });
+
+    it("lets a draft clear its deadline", async () => {
+      const { svc, repo } = makeService();
+      repo.findById.mockResolvedValue(
+        withRoles(makeProjectRow({ applyDeadline: day("2026-07-20") })),
+      );
+      repo.update.mockResolvedValue(withRoles(makeProjectRow()));
+
+      await svc.update("u1", "pr1", { applyDeadline: null });
+
+      expect(repo.update).toHaveBeenCalledWith(
+        "pr1",
+        { applyDeadline: null },
+        GUARDED_WRITE,
+      );
+    });
+
+    it("moves a live deadline to today without re-review", async () => {
+      const { svc, repo } = makeService();
+      repo.findById.mockResolvedValue(
+        live({ applyDeadline: day("2026-07-20") }),
+      );
+      repo.update.mockResolvedValue(live());
+
+      await svc.update("u1", "pr1", { applyDeadline: iso("2026-07-15") });
+
+      const patch = repo.update.mock.calls[0][1];
+      expect(patch.applyDeadline).toEqual(day("2026-07-15"));
+      expect(patch.status).toBeUndefined();
+    });
+
+    it("refuses moving a live shoot start before its deadline", async () => {
+      const { svc, repo } = makeService();
+      repo.findById.mockResolvedValue(
+        live({ applyDeadline: day("2026-07-25") }),
+      );
+
+      await expect(
+        svc.update("u1", "pr1", { shootStart: iso("2026-07-20") }),
+      ).rejects.toMatchObject({ code: "PROJECT_APPLY_DEADLINE_AFTER_SHOOT" });
+      expect(repo.update).not.toHaveBeenCalled();
+    });
+
+    it("moves the shoot of a call whose deadline already passed", async () => {
+      const { svc, repo } = makeService();
+      repo.findById.mockResolvedValue(
+        live({ applyDeadline: day("2026-07-01") }),
+      );
+      repo.update.mockResolvedValue(live());
+
+      await svc.update("u1", "pr1", { shootStart: iso("2026-08-08") });
+
+      expect(repo.update).toHaveBeenCalled();
+    });
+
+    it("accepts a deadline on the same Cairo day as the shoot start, later in the day", async () => {
+      // The old instant comparison refused this pair.
+      const { svc, repo } = makeService();
+      repo.findById.mockResolvedValue(
+        withRoles(makeProjectRow({ shootStart: SHOOT })),
+      );
+      repo.update.mockResolvedValue(withRoles(makeProjectRow()));
+
+      await svc.update("u1", "pr1", {
+        applyDeadline: "2026-08-01T20:00:00.000Z",
+      });
+
+      expect(repo.update).toHaveBeenCalled();
+    });
   });
 });
 
@@ -2074,9 +2392,14 @@ describe("ProjectService — shoot dates at submit", () => {
   it("accepts a submit with a start but no end — a one-day shoot", async () => {
     const { svc, repo } = makeService(verified);
     repo.findById.mockResolvedValue(
-      withRoles(makeProjectRow({ shootStart: FUTURE_SHOOT, shootEnd: null }), [
-        makeRoleRow(),
-      ]),
+      withRoles(
+        makeProjectRow({
+          shootStart: FUTURE_SHOOT,
+          shootEnd: null,
+          applyDeadline: FUTURE_DEADLINE,
+        }),
+        [makeRoleRow()],
+      ),
     );
     repo.update.mockResolvedValue(
       withRoles(makeProjectRow({ status: "PENDING_REVIEW" })),
@@ -2249,7 +2572,13 @@ describe("ProjectService — location at submit", () => {
   it("submits once both are set", async () => {
     const { svc, repo } = makeService(verified);
     repo.findById.mockResolvedValue(
-      withRoles(makeProjectRow({ shootStart: FUTURE_SHOOT }), [makeRoleRow()]),
+      withRoles(
+        makeProjectRow({
+          shootStart: FUTURE_SHOOT,
+          applyDeadline: FUTURE_DEADLINE,
+        }),
+        [makeRoleRow()],
+      ),
     );
     repo.update.mockResolvedValue(
       withRoles(makeProjectRow({ status: "PENDING_REVIEW" })),

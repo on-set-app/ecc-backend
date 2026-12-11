@@ -125,8 +125,15 @@ describe("past dates carry PROJECT_DATE_IN_PAST", () => {
   });
 
   it("on update", () => {
-    const r = UpdateProjectInput.safeParse({ applyDeadline: iso(-3 * DAY_MS) });
+    const r = UpdateProjectInput.safeParse({ shootEnd: iso(-3 * DAY_MS) });
     expect(appCodes(r)).toContain("PROJECT_DATE_IN_PAST");
+  });
+
+  it("but not for the apply deadline, which the service judges by Cairo day (round 4, G)", () => {
+    // Re-sending a live project's stored (past) deadline must not fail here:
+    // the service only checks a deadline that actually changed.
+    const r = UpdateProjectInput.safeParse({ applyDeadline: iso(-3 * DAY_MS) });
+    expect(r.success).toBe(true);
   });
 });
 

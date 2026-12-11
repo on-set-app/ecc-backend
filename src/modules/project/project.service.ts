@@ -47,7 +47,6 @@ import {
   ProducerProfileRequiredError,
   ProjectCityInvalidError,
   ProjectCoverKeyInvalidError,
-  ProjectDeadlinePassedError,
   ProjectHasLiveBookingsError,
   ProjectLocationRequiredError,
   ProjectShootDatesRequiredError,
@@ -65,6 +64,11 @@ import {
 import { R2Service } from "../../infra/media/r2.service";
 import { ProducerRepository } from "../producer/producer.repository";
 
+import {
+  assertDeadlineChange,
+  assertDeadlineForSubmit,
+  assertDeadlineIfSet,
+} from "./apply-deadline.rules";
 import {
   toProjectView,
   toRoleView,
@@ -214,6 +218,15 @@ export class ProjectService {
         "Producer profile required to create projects",
       );
     }
+    // Round 4 (G): a draft may open without a deadline (submit requires
+    // one), but a deadline that is sent obeys the Cairo-day rules at once.
+    assertDeadlineIfSet(
+      {
+        applyDeadline: toDateOrNull(input.applyDeadline),
+        shootStart: toDateOrNull(input.shootStart),
+      },
+      new Date(),
+    );
     const created = await this.repo.create({
       producer: { connect: { id: producer.id } },
       // Q1.3: a public casting call must not be a side door for contact
@@ -281,7 +294,21 @@ export class ProjectService {
     this.assertShootModePatch(project, input);
     this.assertMergedShootDates(project, input);
     this.assertMergedCity(project, input);
-    if (isLive) this.assertLiveDeadline(input);
+    // Round 4 (G): the deadline rules run only when the deadline or the shoot
+    // start moves (Cairo days), so a live project with a past or missing
+    // legacy deadline keeps taking every other edit. Live → it is required.
+    assertDeadlineChange(
+      {
+        applyDeadline: project.applyDeadline ?? null,
+        shootStart: project.shootStart,
+      },
+      {
+        applyDeadline: mergedDate(input.applyDeadline, project.applyDeadline),
+        shootStart: mergedDate(input.shootStart, project.shootStart),
+      },
+      { required: isLive },
+      new Date(),
+    );
     const patch = this.toPatchData(input);
     // Key → URL happens here, not in toPatchData, because it needs the
     // project id to check the prefix against.
@@ -357,22 +384,6 @@ export class ProjectService {
       differs(input.governorate, current.governorate) ||
       differs(input.type, current.type)
     );
-  }
-
-  /**
-   * A live call's deadline is a promise to talent already reading it: it
-   * cannot move into the past (the DTO allows a day of slack for drafts).
-   */
-  private assertLiveDeadline(input: UpdateProjectInput): void {
-    if (
-      input.applyDeadline !== undefined &&
-      input.applyDeadline !== null &&
-      new Date(input.applyDeadline).getTime() <= Date.now()
-    ) {
-      throw new ProjectDeadlinePassedError(
-        "Application deadline must be in the future",
-      );
-    }
   }
 
   /**
@@ -585,11 +596,6 @@ export class ProjectService {
     if (project.roles.some((r) => !isAdultAgeRangeValid(r))) {
       throw new RoleAgeBelowAdultError(ROLE_AGE_BELOW_ADULT_MESSAGE);
     }
-    // ON-SET Phase 7: the apply deadline is checked HERE and not on every
-    // DRAFT patch. A draft can sit for weeks between the first save and the
-    // submit; rejecting every intermediate save because a date drifted into
-    // the past would fight the producer instead of helping them. At submit
-    // the date becomes a promise to talent, so that is where it has to hold.
     // ON-SET Phase 8 (D2): shoot dates required at SUBMIT, not at create.
     // Conflict detection, the T-2 reminder and the shoot-day notification all
     // key off Project.shootStart; a published project without one is
@@ -604,6 +610,13 @@ export class ProjectService {
     // A draft opens without one (the wizard asks on step 2); past this point
     // the project is talent-facing, and every public read is typed non-null
     // on the strength of this check (see published-location.ts).
+    //
+    // Production round 4 (G): so does the apply deadline — required here,
+    // then the Cairo-day rules (not before today, not after the shoot-start
+    // day). A draft can sit for weeks, and a stored deadline drifting into
+    // the past is not re-judged on its patches; at submit the date becomes a
+    // promise to talent, so this is where it has to hold. Live projects
+    // published without one keep running (decision 5).
     if (!project.city || !project.governorate) {
       throw new ProjectLocationRequiredError(
         "Set the shoot's governorate and city before submitting — talent check whether they can get there",
@@ -614,14 +627,10 @@ export class ProjectService {
         "Set a shoot start date before submitting — talent check it against their calendar",
       );
     }
-    if (
-      project.applyDeadline &&
-      project.applyDeadline.getTime() <= Date.now()
-    ) {
-      throw new ProjectDeadlinePassedError(
-        "Application deadline has already passed — set a future date before submitting",
-      );
-    }
+    assertDeadlineForSubmit(
+      { applyDeadline: project.applyDeadline, shootStart: project.shootStart },
+      new Date(),
+    );
     const updated = await this.repo.update(project.id, {
       status: "PENDING_REVIEW",
       submittedAt: new Date(),
@@ -653,22 +662,15 @@ export class ProjectService {
       );
     }
     const deadline = new Date(input.applyDeadline);
-    if (deadline.getTime() <= Date.now()) {
-      // Reopening onto a past date hands the roles straight back to the
-      // hourly sweep. A "fixed it" that silently un-fixes itself within the
-      // hour is worse than a rejection the producer can act on.
-      throw new ProjectDeadlinePassedError(
-        "New application deadline must be in the future",
-      );
-    }
-    if (
-      project.shootStart &&
-      deadline.getTime() > project.shootStart.getTime()
-    ) {
-      throw new ValidationError(
-        "applyDeadline must be on or before shootStart",
-      );
-    }
+    // Reopening onto a past day hands the roles straight back to the hourly
+    // sweep — a "fixed it" that silently un-fixes itself is worse than a
+    // rejection the producer can act on. Round 4 (G): the same Cairo-day
+    // rules as every other deadline write; today is fine, the sweep keeps it
+    // open until the day ends.
+    assertDeadlineIfSet(
+      { applyDeadline: deadline, shootStart: project.shootStart },
+      new Date(),
+    );
     const { reopened, project: updated } =
       await this.repo.reopenAutoClosedRoles(project.id, deadline);
     if (reopened === 0) {
@@ -951,18 +953,8 @@ export class ProjectService {
     project: ProjectWithRoles,
     input: UpdateProjectInput,
   ): void {
-    const mergedStart =
-      input.shootStart === undefined
-        ? project.shootStart
-        : input.shootStart === null
-          ? null
-          : new Date(input.shootStart);
-    const mergedEnd =
-      input.shootEnd === undefined
-        ? project.shootEnd
-        : input.shootEnd === null
-          ? null
-          : new Date(input.shootEnd);
+    const mergedStart = mergedDate(input.shootStart, project.shootStart);
+    const mergedEnd = mergedDate(input.shootEnd, project.shootEnd);
     if (
       mergedStart &&
       mergedEnd &&
@@ -972,28 +964,9 @@ export class ProjectService {
         "shootEnd must be on or after shootStart (merged with existing values)",
       );
     }
-    // ON-SET Phase 7: the same smuggling route exists for the deadline —
-    // set shootStart in one patch, applyDeadline after it in another, and
-    // the per-patch refine never sees both. Merged state closes it.
-    //
-    // Note what is NOT checked here: whether the deadline is in the past.
-    // A draft can sit for weeks; that check lives at submit, where the date
-    // stops being a note-to-self and becomes a promise to talent.
-    const mergedDeadline =
-      input.applyDeadline === undefined
-        ? project.applyDeadline
-        : input.applyDeadline === null
-          ? null
-          : new Date(input.applyDeadline);
-    if (
-      mergedStart &&
-      mergedDeadline &&
-      mergedDeadline.getTime() > mergedStart.getTime()
-    ) {
-      throw new ProjectNotEditableError(
-        "applyDeadline must be on or before shootStart (merged with existing values)",
-      );
-    }
+    // The same smuggling route exists for the deadline (set shootStart in one
+    // patch, applyDeadline after it in another). Round 4 (G) closes it on
+    // merged state in assertDeadlineChange, by Cairo day.
   }
 
   // ===========================================================================
@@ -1371,4 +1344,21 @@ export class ProjectService {
       );
     }
   }
+}
+
+/** An optional ISO string from a create body as a Date, or null. */
+function toDateOrNull(iso: string | null | undefined): Date | null {
+  return iso ? new Date(iso) : null;
+}
+
+/**
+ * The value a patch leaves a date column at: undefined keeps the stored one,
+ * null clears it, a string sets it.
+ */
+function mergedDate(
+  patch: string | null | undefined,
+  stored: Date | null | undefined,
+): Date | null {
+  if (patch === undefined) return stored ?? null;
+  return patch === null ? null : new Date(patch);
 }
