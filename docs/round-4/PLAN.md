@@ -348,3 +348,6 @@ round 3 still isn't on TestFlight. Options:
   falls back to `badge = unreadCount` if the badge query fails; badge cache dropped on SYSTEM lines and
   every thread open/close. **Final checks:** typecheck ✓, lint ✓, build ✓, unit 128 suites / 2030 ✓,
   integration 35 suites / 311 ✓ ×3 consecutive runs. Next: open the PR.
+- 2026-12-11 — **PR opened:** https://github.com/on-set-app/ecc-backend/pull/15 (`feat: production round 4 —
+  set 1 (backend)`, feat/production-round-4-set1 → main, not merged). Scratch DBs dropped, r4/* worktrees
+  and local sub-branches removed (they were never pushed; all their commits are in this branch).
