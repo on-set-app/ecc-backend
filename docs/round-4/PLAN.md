@@ -316,3 +316,11 @@ round 3 still isn't on TestFlight. Options:
   No migration (EXPLAIN on 1.2M messages: index range probes, 16 ms for 200 users). 15s cache
   `unread:badge:<userId>` dropped on bell writes, thread mark-read and new message. Agent checks: unit
   1911/1911, full integration 276/276.
+- 2026-12-11 — **G merged** (r4/g: 383f9f6, 0cf0b95). New codes PROJECT_APPLY_DEADLINE_{REQUIRED,PAST,
+  AFTER_SHOOT} at **409** (= PROJECT_SHOOT_DATES_REQUIRED; contract text said "400/422", the matching
+  rule wins). Cairo-day rules: submit REQUIRED→PAST→AFTER_SHOOT; create/reopen only if sent; update only
+  when deadline or shootStart moves (by Cairo day), REQUIRED only if a live project clears it.
+  Auto-close fixed: the app sends `YYYY-MM-DDT00:00:00.000Z` (verified in mobile DateField), which was
+  closing applications at 02:00 Cairo on the deadline day; now open through the whole Cairo day (sweep,
+  open-role predicate, apply gate, reopen, hub, saved-call reminder). Shared DTO drops the time-based
+  deadline refines. Agent checks: unit 1938/1938, full integration 285/285.
