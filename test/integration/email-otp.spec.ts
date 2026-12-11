@@ -229,6 +229,62 @@ describe("integration — OtpService on Postgres", () => {
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
   });
 
+  // Round 4 (A1): a verify that answers without signing in (SIGNUP_REQUIRED,
+  // ACCOUNT_EXISTS) gives back the attempt its correct check spent, so the
+  // immediate retry with the same code works even at the cap.
+  it("release() gives back a correct check's attempt, so the same code still works at the cap", async () => {
+    const { service, mail } = makeService();
+    const { correct, wrong } = await requestCode(service, mail);
+    for (let i = 0; i < MAX_ATTEMPTS - 1; i++) {
+      await expect(service.verify(email, wrong)).rejects.toBeInstanceOf(
+        OtpInvalidError,
+      );
+    }
+
+    const hash = await service.check(email, correct);
+    await service.release(email, hash);
+
+    const row = await prisma.emailOtp.findUniqueOrThrow({ where: { email } });
+    expect(row.attempts).toBe(MAX_ATTEMPTS - 1);
+    await service.verify(email, correct);
+  });
+
+  it("release() never lets wrong guesses past the cap", async () => {
+    const { service, mail } = makeService();
+    const { correct, wrong } = await requestCode(service, mail);
+
+    // Correct checks that answer without signing in, between the guesses.
+    for (let i = 0; i < MAX_ATTEMPTS; i++) {
+      await service.release(email, await service.check(email, correct));
+      await expect(service.verify(email, wrong)).rejects.toBeInstanceOf(
+        OtpInvalidError,
+      );
+    }
+    // A wrong guess cannot release anything: release() keys on the hash.
+    await service.release(email, "0".repeat(64));
+
+    await expect(service.verify(email, correct)).rejects.toBeInstanceOf(
+      OtpTooManyAttemptsError,
+    );
+  });
+
+  it("release() is a no-op once the code was consumed or replaced", async () => {
+    const { service, mail } = makeService();
+    const first = await requestCode(service, mail);
+    const firstHash = await service.check(email, first.correct);
+
+    await requestCode(service, mail);
+    await service.release(email, firstHash);
+    const row = await prisma.emailOtp.findUniqueOrThrow({ where: { email } });
+    expect(row.attempts).toBe(0);
+
+    const second = mail.lastCodeFor(email);
+    const secondHash = await service.check(email, second);
+    await service.consume(email, secondHash);
+    await service.release(email, secondHash);
+    expect(await prisma.emailOtp.count({ where: { email } })).toBe(0);
+  });
+
   it("enforces the hourly limit per email", async () => {
     const { service } = makeService({ maxPerHour: 2 });
 

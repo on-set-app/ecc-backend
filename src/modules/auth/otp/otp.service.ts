@@ -40,7 +40,9 @@ import {
 //                     WHERE of the code upsert itself.
 //
 // Verification is split into check() and consume() so the auth service can
-// answer SIGNUP_REQUIRED for an unknown address without burning the code.
+// answer SIGNUP_REQUIRED (unknown address) or ACCOUNT_EXISTS (signup on a
+// finished account) without burning the code; release() hands back the
+// attempt such a correct check spent.
 // Times are passed from Node as UTC (the columns are `timestamp(3)` in UTC).
 // =============================================================================
 
@@ -144,6 +146,24 @@ export class OtpService {
       throw new OtpInvalidError("Incorrect OTP code");
     }
     return slot.codeHash;
+  }
+
+  /**
+   * Give back the attempt a successful check() spent, for a verify that
+   * answers without signing in (SIGNUP_REQUIRED, ACCOUNT_EXISTS) and expects
+   * the immediate retry with the same code: someone who used the rest of the
+   * budget on typos must not be locked out of it. Keyed on the stored hash,
+   * which only a correct check() returns, and it returns only the one slot
+   * that check took, so wrong guesses stay capped at MAX_CODE_ATTEMPTS. A
+   * no-op once the code was consumed or replaced by a resend.
+   */
+  async release(email: string, codeHash: string): Promise<void> {
+    await this.prisma.$executeRaw`
+      UPDATE "EmailOtp"
+      SET "attempts" = "attempts" - 1
+      WHERE "email" = ${email}
+        AND "codeHash" = ${codeHash}
+        AND "attempts" > 0`;
   }
 
   /** Delete the checked code; exactly one of any parallel callers succeeds. */
