@@ -476,8 +476,10 @@ describe("integration — QA 2026-11-02 state races", () => {
     it("apply after applyDeadline is refused before the sweep closes the role", async () => {
       const producer = await makeProducer();
       const talent = await makeTalent();
+      // Round 4 (G): a deadline passes when its Cairo day ends — two days
+      // back is past whatever the clock reads.
       const { roleId } = await makeRole(producer, {
-        applyDeadline: new Date(Date.now() - 60_000),
+        applyDeadline: new Date(Date.now() - 2 * 86_400_000),
       });
 
       const res = await post(`/v1/roles/${roleId}/applications`, talent, {

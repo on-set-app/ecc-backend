@@ -22,6 +22,7 @@ import {
   type ApplicationView,
   type CreateApplicationInput,
   type ListProjectApplicationsQuery,
+  hasApplyDeadlinePassed,
   hasShootEnded,
   isAdultAgeRangeValid,
 } from "@shared";
@@ -623,7 +624,11 @@ export class ApplicationService {
     const now = new Date();
     // QA 2026-11-02: the deadline sweep is hourly, so between sweeps a
     // lapsed deadline still read as open. Checked at apply time instead.
-    if (project.applyDeadline && project.applyDeadline <= now) {
+    // Round 4 (G): lapsed = its Cairo day is over, the sweep's own rule.
+    if (
+      project.applyDeadline &&
+      hasApplyDeadlinePassed(project.applyDeadline, now)
+    ) {
       throw new RoleNotOpenError("The deadline for this role has passed");
     }
     // Q1.5 (QA T-18): between sweeps an ended shoot is still closedAt=null.

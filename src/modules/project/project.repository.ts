@@ -8,6 +8,7 @@ import {
   type ApplicationStatus,
   type BookingStatus,
   type ProjectStats,
+  applyDeadlineCutoff,
   shootEndCutoff,
 } from "@shared";
 
@@ -185,7 +186,8 @@ export class ProjectRepository {
 
   /**
    * Close every still-open role whose project's apply deadline — or whose
-   * shoot itself — has passed.
+   * shoot itself — has passed. Both are Cairo calendar days: the sweep closes
+   * a role in the first run after its deadline day (or last shoot day) ends.
    *
    * `autoClosedAt` is stamped alongside `closedAt` and is the ONLY thing
    * that marks a closure as reversible — a role a producer closes by hand
@@ -209,7 +211,9 @@ export class ProjectRepository {
           // Q1.5 (QA T-18): a role whose shoot is over is closed too — it was
           // still listed with "Apply" months after the shoot.
           OR: [
-            { applyDeadline: { not: null, lt: now } },
+            // Round 4 (G): passed = the deadline's Cairo day is over, not
+            // its T00:00Z instant — "deadline today" stays open all day.
+            { applyDeadline: { not: null, lt: applyDeadlineCutoff(now) } },
             // Ended = the last shoot day is over in Cairo, not its T00:00Z.
             { shootEnd: { not: null, lt: shootEndCutoff(now) } },
           ],

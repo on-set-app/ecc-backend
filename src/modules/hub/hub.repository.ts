@@ -1,6 +1,11 @@
 import { Injectable } from "@nestjs/common";
 
-import { HUB_INVITATION_LIMIT, shootEndCutoff, type ShootMode } from "@shared";
+import {
+  HUB_INVITATION_LIMIT,
+  applyDeadlineCutoff,
+  shootEndCutoff,
+  type ShootMode,
+} from "@shared";
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
@@ -153,7 +158,8 @@ export class HubRepository {
           project: {
             deletedAt: null,
             status: "PUBLISHED",
-            applyDeadline: { gt: now },
+            // Round 4 (G): open through the whole deadline day in Cairo.
+            applyDeadline: { gte: applyDeadlineCutoff(now) },
           },
         },
       },

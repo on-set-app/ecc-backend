@@ -390,6 +390,41 @@ describe("ApplicationService.apply", () => {
     expect(repo.create).not.toHaveBeenCalled();
   });
 
+  // Production round 4 (G): the apply deadline is a Cairo calendar day, read
+  // the same way as the last shoot day above.
+  describe("on the apply-deadline day (stored at T00:00Z of that day)", () => {
+    afterEach(() => jest.useRealTimers());
+    const deadlineDayRole = () => ({
+      id: "r1",
+      closedAt: null,
+      project: {
+        ...LIVE_PROJECT,
+        applyDeadline: new Date("2026-07-15T00:00:00.000Z"),
+      },
+    });
+
+    it("still accepts applications until the Cairo day ends (UTC+3)", async () => {
+      jest.useFakeTimers({ now: new Date("2026-07-15T20:30:00.000Z") });
+      const { svc, repo } = makeService();
+      repo.findByRoleAndTalent.mockResolvedValue(null);
+      repo.findRoleForApply.mockResolvedValue(deadlineDayRole());
+      repo.findRoleSkills.mockResolvedValue(null);
+      repo.create.mockResolvedValue(makeEmbed());
+      await svc.apply("u-talent", "r1", { selectedMediaIds: [] });
+      expect(repo.create).toHaveBeenCalled();
+    });
+
+    it("blocks from the first instant of the next Cairo day", async () => {
+      jest.useFakeTimers({ now: new Date("2026-07-15T21:00:00.000Z") });
+      const { svc, repo } = makeService();
+      repo.findByRoleAndTalent.mockResolvedValue(null);
+      repo.findRoleForApply.mockResolvedValue(deadlineDayRole());
+      await expect(
+        svc.apply("u-talent", "r1", { selectedMediaIds: [] }),
+      ).rejects.toBeInstanceOf(RoleNotOpenError);
+    });
+  });
+
   describe("on the last shoot day (shootEnd stored at T00:00Z of that day)", () => {
     afterEach(() => jest.useRealTimers());
     const lastDayRole = () => ({
@@ -1155,8 +1190,9 @@ describe("ApplicationService — QA 2026-11-02", () => {
   it("refuses apply once applyDeadline has passed, before the sweep runs", async () => {
     const { svc, repo } = makeService();
     repo.findByRoleAndTalent.mockResolvedValue(null);
+    // Round 4 (G): "passed" is a past Cairo day, so two days back.
     repo.findRoleForApply.mockResolvedValue(
-      openRole({ applyDeadline: new Date(Date.now() - 1000) }),
+      openRole({ applyDeadline: new Date(Date.now() - 2 * 86_400_000) }),
     );
     await expect(
       svc.apply("u-talent", "r1", { selectedMediaIds: [] }),

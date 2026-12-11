@@ -28,6 +28,7 @@ import {
   ShootModes,
   ROLE_AGE_BELOW_ADULT_MESSAGE,
   deriveShootWindow,
+  hasApplyDeadlinePassed,
   hasShootEnded,
   isAdultAgeRangeValid,
   isProjectCityValid,
@@ -1210,7 +1211,10 @@ export class ProjectService {
     if (project.shootEnd && hasShootEnded(project.shootEnd, now)) {
       refuse("SHOOT_ENDED", "This project's shoot has already ended");
     }
-    if (project.applyDeadline && project.applyDeadline <= now) {
+    if (
+      project.applyDeadline &&
+      hasApplyDeadlinePassed(project.applyDeadline, now)
+    ) {
       refuse(
         "DEADLINE_PASSED",
         "The application deadline has passed — extend it to reopen roles",

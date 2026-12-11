@@ -29,3 +29,51 @@ describe("DiscoveryRepository — ended-shoot filter", () => {
     });
   });
 });
+
+// =============================================================================
+// Production round 4 (G): the apply deadline is a Cairo calendar day. A role
+// stays listed through its whole deadline day, and the saved-call reminder
+// fires when that day ends within the next 24 hours.
+// =============================================================================
+
+describe("DiscoveryRepository — apply-deadline filter", () => {
+  afterEach(() => jest.useRealTimers());
+
+  it("keeps a role whose apply deadline is today in Cairo", async () => {
+    // 2026-07-15T20:30Z is 23:30 on the 15th in Cairo (UTC+3).
+    jest.useFakeTimers({ now: new Date("2026-07-15T20:30:00.000Z") });
+    const prisma = { role: { findMany: jest.fn().mockResolvedValue([]) } };
+    const repo = new DiscoveryRepository(prisma as unknown as PrismaService);
+
+    await repo.listOpen({ limit: 10 });
+
+    const where = prisma.role.findMany.mock.calls[0][0].where;
+    expect(where.project.AND).toContainEqual({
+      OR: [
+        { applyDeadline: null },
+        { applyDeadline: { gte: new Date("2026-07-14T21:00:00.000Z") } },
+      ],
+    });
+  });
+});
+
+describe("DiscoveryRepository.findSavedRolesDueForReminder", () => {
+  it("picks saves whose deadline day ends inside the window (Cairo days)", async () => {
+    const prisma = {
+      savedRole: { findMany: jest.fn().mockResolvedValue([]) },
+    };
+    const repo = new DiscoveryRepository(prisma as unknown as PrismaService);
+    // 00:50 on the 15th in Cairo (UTC+3), looking 24 hours ahead: the only
+    // deadline day that closes in that window is the 15th itself.
+    const now = new Date("2026-07-14T21:50:00.000Z");
+    const until = new Date("2026-07-15T21:50:00.000Z");
+
+    await repo.findSavedRolesDueForReminder(now, until, 500);
+
+    const where = prisma.savedRole.findMany.mock.calls[0][0].where;
+    expect(where.role.project.applyDeadline).toEqual({
+      gte: new Date("2026-07-14T21:00:00.000Z"),
+      lt: new Date("2026-07-15T21:00:00.000Z"),
+    });
+  });
+});

@@ -1628,7 +1628,9 @@ describe("ProjectService.closeRole", () => {
 
 describe("ProjectService.reopenRole", () => {
   const FUTURE = new Date(Date.now() + 30 * 24 * 3600 * 1000);
-  const PAST = new Date(Date.now() - 24 * 3600 * 1000);
+  // Round 4 (G): a deadline has passed once its Cairo day is over, so the
+  // fixture sits two days back rather than one.
+  const PAST = new Date(Date.now() - 2 * 24 * 3600 * 1000);
 
   function closedRoleOn(project: Partial<Project>) {
     return {
@@ -1651,6 +1653,26 @@ describe("ProjectService.reopenRole", () => {
 
     expect(roleRepo.reopen).toHaveBeenCalledWith("r1", expect.any(Date));
     expect(view.closedAt).toBeNull();
+  });
+
+  it("reopens through the whole deadline day in Cairo (round 4, G)", async () => {
+    jest.useFakeTimers({ now: new Date("2026-07-15T20:30:00.000Z") });
+    try {
+      const { svc, roleRepo } = makeService();
+      // Deadline on the 15th, stored at 00:00Z; it is 23:30 there in Cairo.
+      roleRepo.findByIdWithProject.mockResolvedValue(
+        closedRoleOn({
+          applyDeadline: new Date("2026-07-15T00:00:00.000Z"),
+        } as Partial<Project>),
+      );
+      roleRepo.reopen.mockResolvedValue(makeRoleRow({ closedAt: null }));
+
+      await svc.reopenRole("u1", "r1");
+
+      expect(roleRepo.reopen).toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("is idempotent: an open role comes back unchanged", async () => {
