@@ -1,3 +1,4 @@
+import { Logger } from "@nestjs/common";
 import type { Notification } from "@prisma/client";
 
 import { NotFoundError } from "../../common/errors/app-error";
@@ -151,6 +152,31 @@ describe("NotificationService.unreadCount", () => {
     const result = await service.unreadCount("u1");
     expect(result).toEqual({ unreadCount: 3, badge: 2 });
     expect(badges.countForUser).toHaveBeenCalledWith("u1");
+  });
+
+  // Round 4 C1 follow-up: round-3 builds read only `unreadCount`, so a badge
+  // failure must not cost them the endpoint.
+  it("still answers when the badge count fails, with the bell count as badge", async () => {
+    const { service, repo, badges } = makeService();
+    repo.countUnread.mockResolvedValueOnce(4);
+    badges.countForUser.mockRejectedValueOnce(new Error("db down"));
+    const warn = jest.spyOn(Logger.prototype, "warn").mockImplementation();
+
+    const result = await service.unreadCount("u1");
+
+    expect(result).toEqual({ unreadCount: 4, badge: 4 });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("u1"));
+  });
+
+  it("returns badge 0 alongside an empty bell when the badge count fails", async () => {
+    const { service, badges } = makeService();
+    badges.countForUser.mockRejectedValueOnce(new Error("db down"));
+    jest.spyOn(Logger.prototype, "warn").mockImplementation();
+
+    await expect(service.unreadCount("u1")).resolves.toEqual({
+      unreadCount: 0,
+      badge: 0,
+    });
   });
 
   it("serves the badge cache-aside under its own per-user key", async () => {
