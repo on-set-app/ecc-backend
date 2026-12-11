@@ -91,6 +91,23 @@ describe("ProjectRepository.update — expected-status guard", () => {
   });
 });
 
+describe("ProjectRepository.closeRolesPastDeadline — apply deadlines", () => {
+  it("closes a role only once its deadline day has ended in Cairo (round 4, G)", async () => {
+    const { repo, prisma } = makeRepo();
+    prisma.role.findMany.mockResolvedValue([]);
+    // 23:30 on 2026-01-15 in Cairo (UTC+2): a deadline on the 15th (stored
+    // 2026-01-15T00:00Z) is still open; one on the 14th has passed.
+    const now = new Date("2026-01-15T21:30:00.000Z");
+
+    await repo.closeRolesPastDeadline(now, 50);
+
+    const or = prisma.role.findMany.mock.calls[0][0].where.project.OR;
+    expect(or).toContainEqual({
+      applyDeadline: { not: null, lt: new Date("2026-01-14T22:00:00.000Z") },
+    });
+  });
+});
+
 describe("ProjectRepository.closeRolesPastDeadline — ended shoots", () => {
   it("closes a role only once its last shoot day has ended in Cairo", async () => {
     const { repo, prisma } = makeRepo();
@@ -102,7 +119,6 @@ describe("ProjectRepository.closeRolesPastDeadline — ended shoots", () => {
     await repo.closeRolesPastDeadline(now, 50);
 
     const or = prisma.role.findMany.mock.calls[0][0].where.project.OR;
-    expect(or).toContainEqual({ applyDeadline: { not: null, lt: now } });
     expect(or).toContainEqual({
       shootEnd: { not: null, lt: new Date("2026-01-14T22:00:00.000Z") },
     });

@@ -148,10 +148,13 @@ export const ErrorCodes = {
   PROJECT_CITY_INVALID: "PROJECT_CITY_INVALID",
   // An ADULT role cannot target anyone under 18.
   ROLE_AGE_BELOW_ADULT: "ROLE_AGE_BELOW_ADULT",
-  // A schedule date (shoot day, apply deadline) set in the past.
+  // A shoot date set in the past. (The apply deadline has its own codes since
+  // round 4 — PROJECT_APPLY_DEADLINE_*.)
   PROJECT_DATE_IN_PAST: "PROJECT_DATE_IN_PAST",
 
-  // Apply deadlines (ON-SET Phase 7)
+  // Apply deadlines (ON-SET Phase 7). PROJECT_DEADLINE_PASSED is no longer
+  // thrown — round 4 (G) replaced it with PROJECT_APPLY_DEADLINE_PAST — and
+  // stays listed for builds that still map it.
   PROJECT_DEADLINE_PASSED: "PROJECT_DEADLINE_PASSED",
   PROJECT_NOTHING_TO_REOPEN: "PROJECT_NOTHING_TO_REOPEN",
 
@@ -160,6 +163,13 @@ export const ErrorCodes = {
   // Production round 2 (decision 6): city + governorate, same rule — a draft
   // opens without them, submit refuses a project missing either.
   PROJECT_LOCATION_REQUIRED: "PROJECT_LOCATION_REQUIRED",
+  // Production round 4 (G): the apply deadline, same rule again — required at
+  // submit (and a live project cannot clear it). PAST: its Cairo day is before
+  // today. AFTER_SHOOT: its Cairo day is after the shoot-start day. Checked on
+  // create when sent, on update only when the deadline or shoot start moves.
+  PROJECT_APPLY_DEADLINE_REQUIRED: "PROJECT_APPLY_DEADLINE_REQUIRED",
+  PROJECT_APPLY_DEADLINE_PAST: "PROJECT_APPLY_DEADLINE_PAST",
+  PROJECT_APPLY_DEADLINE_AFTER_SHOOT: "PROJECT_APPLY_DEADLINE_AFTER_SHOOT",
 
   // Project close (ON-SET Phase 9). Close is refused, never destructive:
   // an ISSUED or ACCEPTED booking is work someone is counting on.

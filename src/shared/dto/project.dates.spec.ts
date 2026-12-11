@@ -51,7 +51,7 @@ describe("CreateProjectInput — dates", () => {
     expect(r.success).toBe(true);
   });
 
-  it("names every past field", () => {
+  it("names every past shoot field", () => {
     const r = CreateProjectInput.safeParse({
       ...BASE,
       shootStart: iso(-5 * DAY_MS),
@@ -60,9 +60,26 @@ describe("CreateProjectInput — dates", () => {
     });
     expect(r.success).toBe(false);
     const paths = r.success ? [] : r.error.issues.map((i) => i.path[0]);
-    expect(paths).toEqual(
-      expect.arrayContaining(["shootStart", "shootEnd", "applyDeadline"]),
-    );
+    expect(paths).toEqual(expect.arrayContaining(["shootStart", "shootEnd"]));
+    // Round 4 (G): the deadline's day rules are the service's — Cairo days,
+    // coded PROJECT_APPLY_DEADLINE_PAST / _AFTER_SHOOT.
+    expect(paths).not.toContain("applyDeadline");
+  });
+
+  it("leaves the deadline's day rules to the service (round 4, G)", () => {
+    // A past deadline, and one later on the shoot-start day than the shoot's
+    // stored instant: both shape-valid here.
+    expect(
+      CreateProjectInput.safeParse({ ...BASE, applyDeadline: iso(-6 * DAY_MS) })
+        .success,
+    ).toBe(true);
+    expect(
+      CreateProjectInput.safeParse({
+        ...BASE,
+        shootStart: "2030-06-01T00:00:00.000Z",
+        applyDeadline: "2030-06-01T20:00:00.000Z",
+      }).success,
+    ).toBe(true);
   });
 });
 

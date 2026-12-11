@@ -140,6 +140,8 @@ describe("integration — client links (R-18/R-19)", () => {
         governorate: "Cairo",
         shootStart: "2027-04-15T00:00:00.000Z",
         shootEnd: "2027-04-30T00:00:00.000Z",
+        // Round 4 (G): submit requires an apply deadline.
+        applyDeadline: "2027-04-10T00:00:00.000Z",
       })
       .expect(201);
     const role = await http()

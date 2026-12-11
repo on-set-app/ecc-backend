@@ -69,15 +69,17 @@ describe("CreateProjectInput — shoot mode", () => {
     expect(parsed.shootEnd).toBe(`${day(20)}T00:00:00.000Z`);
   });
 
-  it("existing refinements run on the derived window (deadline <= first day)", () => {
-    const r = CreateProjectInput.safeParse({
+  it("derives the window the service checks the deadline against (round 4, G)", () => {
+    // Deadline-after-first-day is PROJECT_APPLY_DEADLINE_AFTER_SHOOT, raised
+    // by the service by Cairo day; the schema hands it the derived start.
+    const parsed = CreateProjectInput.parse({
       ...BASE,
       shootMode: "DAYS",
       shootDays: [day(10), day(20)],
       applyDeadline: `${day(15)}T00:00:00.000Z`,
     });
-    expect(r.success).toBe(false);
-    if (!r.success) expect(r.error.issues[0].path).toEqual(["applyDeadline"]);
+    expect(parsed.shootStart).toBe(`${day(10)}T00:00:00.000Z`);
+    expect(parsed.applyDeadline).toBe(`${day(15)}T00:00:00.000Z`);
   });
 
   it("refuses a past day via the derived shootStart", () => {

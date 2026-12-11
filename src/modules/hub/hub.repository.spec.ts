@@ -29,3 +29,19 @@ describe("HubRepository.findUpcomingShoots", () => {
     expect(args.take).toBeGreaterThan(1);
   });
 });
+
+describe("HubRepository.findNextDeadline", () => {
+  it("keeps a saved call whose apply deadline is today in Cairo (round 4, G)", async () => {
+    const prisma = {
+      savedRole: { findFirst: jest.fn().mockResolvedValue(null) },
+    };
+    const repo = new HubRepository(prisma as unknown as PrismaService);
+    // 2026-09-10T09:00Z — 12:00 on the 10th in Cairo (UTC+3).
+    await repo.findNextDeadline("t1", new Date("2026-09-10T09:00:00.000Z"));
+
+    const args = prisma.savedRole.findFirst.mock.calls[0][0];
+    expect(args.where.role.project.applyDeadline).toEqual({
+      gte: new Date("2026-09-09T21:00:00.000Z"),
+    });
+  });
+});

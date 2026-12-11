@@ -14,6 +14,7 @@ export * from "./events/index";
 export * from "./matching/role-match";
 export * from "./matching/skill-hits";
 export * from "./matching/weights";
+export * from "./scheduling/apply-deadline";
 export * from "./scheduling/conflict";
 export * from "./scheduling/shoot-end";
 export * from "./taxonomy/attributes";
