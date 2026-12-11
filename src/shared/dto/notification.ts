@@ -72,6 +72,21 @@ export type NotificationListResult = z.infer<typeof NotificationListResult>;
 // `GET /v1/notifications/unread-count` — micro-endpoint hit on app foreground
 // to refresh the bell badge without paying for a full list read.
 export const UnreadCountResult = z.object({
+  // Every unread bell row, MESSAGE_RECEIVED included (unchanged meaning).
   unreadCount: z.number().int().min(0),
+  /**
+   * Round 4 C1 — the app-icon badge. The server owns this number; the app
+   * passes it straight to `setBadgeCountAsync`, and every push carries the
+   * same value in its top-level `badge`.
+   *
+   *   badge = unread bell rows whose type is NOT MESSAGE_RECEIVED
+   *         + open threads with at least one unread message for the user
+   *
+   * Messages count once, by thread: each chat message also writes a
+   * MESSAGE_RECEIVED bell row, but reading the thread never marks those rows
+   * read, so counting them would double count and keep the icon up after
+   * the chat was read. See BadgeRepository for the exact rules.
+   */
+  badge: z.number().int().min(0),
 });
 export type UnreadCountResult = z.infer<typeof UnreadCountResult>;

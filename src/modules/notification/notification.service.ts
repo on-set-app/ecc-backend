@@ -18,6 +18,7 @@ import {
   UNREAD_CACHE_TTL_SECONDS,
 } from "../../infra/cache/cache-keys";
 import { CacheService } from "../../infra/cache/cache.service";
+import { BadgeRepository } from "../push/badge.repository";
 
 import {
   NotificationRepository,
@@ -40,7 +41,8 @@ import type { Notification } from "@prisma/client";
 //   1. List + read tracking for the user (called from REST endpoints)
 //   2. Persist new notifications (called from NotificationListener which
 //      subscribes to domain events)
-//   3. Bulk read-tracking + unread count for the bell badge
+//   3. Bulk read-tracking + unread count for the bell badge, plus the
+//      app-icon badge (round 4 C1, defined in BadgeRepository)
 //
 // The listener calls `record()` which does NO authorization — by the time
 // an event fires, the upstream module already validated the actor. The
@@ -53,6 +55,7 @@ export class NotificationService {
   constructor(
     private readonly repo: NotificationRepository,
     private readonly cache: CacheService,
+    private readonly badges: BadgeRepository,
   ) {}
 
   // ===========================================================================
@@ -86,9 +89,18 @@ export class NotificationService {
     return { items, unreadCount, nextCursor };
   }
 
+  /**
+   * `unreadCount` is every unread bell row (unchanged). `badge` is the
+   * app-icon number: unread bell rows except MESSAGE_RECEIVED, plus open
+   * threads with an unread message — see BadgeRepository for why messages
+   * count by thread. Pushes carry the same number, counted at send time.
+   */
   async unreadCount(userId: string): Promise<UnreadCountResult> {
-    const unreadCount = await this.cachedUnreadCount(userId);
-    return { unreadCount };
+    const [unreadCount, badge] = await Promise.all([
+      this.cachedUnreadCount(userId),
+      this.cachedBadge(userId),
+    ]);
+    return { unreadCount, badge };
   }
 
   async markAsRead(userId: string, id: string): Promise<NotificationView> {
@@ -108,13 +120,13 @@ export class NotificationService {
       if (!refetched) throw new NotFoundError("Notification not found");
       return toNotificationView(refetched, locale);
     }
-    await this.cache.invalidate(cacheKeys.notificationUnread(userId));
+    await this.invalidateCounts(userId);
     return toNotificationView(updated, locale);
   }
 
   async markAllAsRead(userId: string): Promise<{ updatedCount: number }> {
     const updatedCount = await this.repo.markAllAsRead(userId);
-    await this.cache.invalidate(cacheKeys.notificationUnread(userId));
+    await this.invalidateCounts(userId);
     return { updatedCount };
   }
 
@@ -124,7 +136,7 @@ export class NotificationService {
 
   async record(data: CreateNotificationData): Promise<NotificationView> {
     const created = await this.repo.create(data);
-    await this.cache.invalidate(cacheKeys.notificationUnread(data.userId));
+    await this.invalidateCounts(data.userId);
     return toNotificationView(created, null);
   }
 
@@ -142,6 +154,27 @@ export class NotificationService {
       cacheKeys.notificationUnread(userId),
       UNREAD_CACHE_TTL_SECONDS,
       () => this.repo.countUnread(userId),
+    );
+  }
+
+  /**
+   * Same cache-aside as the bell count. Bell writes drop it below; the
+   * thread half is dropped by MessagingService on mark-read and on a new
+   * message. Other thread changes (close, block) settle within the TTL.
+   */
+  private cachedBadge(userId: string): Promise<number> {
+    return this.cache.getOrSet(
+      cacheKeys.appBadge(userId),
+      UNREAD_CACHE_TTL_SECONDS,
+      () => this.badges.countForUser(userId),
+    );
+  }
+
+  /** Every bell write changes both the bell count and the app-icon badge. */
+  private invalidateCounts(userId: string): Promise<void> {
+    return this.cache.invalidate(
+      cacheKeys.notificationUnread(userId),
+      cacheKeys.appBadge(userId),
     );
   }
 }

@@ -637,6 +637,34 @@ describe("MessagingService.markRead", () => {
   });
 });
 
+// Round 4 C1: the app-icon badge counts unread threads, so the two moments a
+// thread flips between read and unread drop that user's cached badge.
+describe("MessagingService app-icon badge invalidation", () => {
+  it("markRead drops the reader's badge with their thread count", async () => {
+    const repo = makeRepo();
+    repo.findById
+      .mockResolvedValueOnce(makeThreadRow())
+      .mockResolvedValueOnce(makeThreadRow({ talentLastReadAt: new Date() }));
+    const { service, cache } = makeService({ repo });
+    await service.markRead("u-talent", "th1");
+    expect(cache.invalidate).toHaveBeenCalledWith(
+      "unread:threads:TALENT:t1",
+      "unread:badge:u-talent",
+    );
+  });
+
+  it("sendMessage drops the recipient's badge", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValueOnce(makeThreadRow());
+    repo.appendUserMessageInTransaction.mockResolvedValueOnce(
+      makeMessageRow({ body: "hello" }),
+    );
+    const { service, cache } = makeService({ repo });
+    await service.sendMessage("u-talent", "th1", { body: "hello" });
+    expect(cache.invalidate).toHaveBeenCalledWith("unread:badge:u-prod");
+  });
+});
+
 describe("MessagingService.unreadCount", () => {
   it("returns the canonical total for the resolved side", async () => {
     const repo = makeRepo();

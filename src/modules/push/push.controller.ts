@@ -31,7 +31,7 @@ import { DeviceTokenRepository } from "./device-token.repository";
 //   DELETE /v1/me/devices/:token      — revoke (sign-out + permission revoked)
 //
 // Both routes auth as the current user; tokens are scoped per-user via
-// the upsert + listLiveForUser pattern. No producer/talent split.
+// the upsert + listLiveForUsers pattern. No producer/talent split.
 // =============================================================================
 
 @RoleScope("AUTH")

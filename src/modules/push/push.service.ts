@@ -13,6 +13,7 @@ import {
   type NotificationPriority,
 } from "@shared";
 
+import { BadgeRepository } from "./badge.repository";
 import { DeviceTokenRepository } from "./device-token.repository";
 
 // =============================================================================
@@ -27,6 +28,10 @@ import { DeviceTokenRepository } from "./device-token.repository";
 // All paths are best-effort: PushService never throws to the caller.
 // The bell row in NotificationService.record() is the source of truth;
 // push is a transient delivery channel layered on top.
+//
+// Round 4 C1: every message carries the recipient's app-icon `badge`
+// (BadgeRepository), counted at send time; fanOutMany batches tokens and
+// badges for a multi-recipient event.
 //
 // Sprint 7 scope:
 //   ✅ Send chunk with retry on rate-limit
@@ -64,12 +69,21 @@ export interface PushPayload {
   readonly priority?: NotificationPriority;
 }
 
+/** Tallies for one fan-out call. Mutable while the call runs. */
+interface FanOutResult {
+  accepted: number;
+  revoked: number;
+}
+
 @Injectable()
 export class PushService {
   private readonly logger = new Logger(PushService.name);
   private readonly expo: Expo;
 
-  constructor(private readonly devices: DeviceTokenRepository) {
+  constructor(
+    private readonly devices: DeviceTokenRepository,
+    private readonly badges: BadgeRepository,
+  ) {
     // No access token needed for Expo Go's experience-level pushes.
     // For standalone EAS builds a `EXPO_ACCESS_TOKEN` env can be set
     // and passed through; absent → SDK uses unauthenticated push API
@@ -89,89 +103,147 @@ export class PushService {
    * landed before this is called, so a push failure must not undo
    * the domain-level effect.
    */
-  async fanOut(
-    payload: PushPayload,
-  ): Promise<{ accepted: number; revoked: number }> {
-    let accepted = 0;
-    let revoked = 0;
+  fanOut(payload: PushPayload): Promise<FanOutResult> {
+    return this.fanOutMany([payload]);
+  }
+
+  /**
+   * fanOut for many payloads at once (one event notifying N people). Tokens
+   * come from one query and badges from one grouped count for the whole
+   * batch, instead of one of each per recipient, and the messages share
+   * Expo chunks.
+   *
+   * Round 4 C1: every message carries the recipient's app-icon `badge`,
+   * counted HERE, at send time. Callers write the bell row first
+   * (NotificationSender awaits record() before fanning out), so the count
+   * already includes the row this push is about.
+   */
+  async fanOutMany(payloads: readonly PushPayload[]): Promise<FanOutResult> {
+    const result: FanOutResult = { accepted: 0, revoked: 0 };
+    if (payloads.length === 0) return result;
     try {
-      const tokens = await this.devices.listLiveForUser(
-        payload.recipientUserId,
+      const userIds = [...new Set(payloads.map((p) => p.recipientUserId))];
+      const tokens = await this.liveTokensByUser(userIds, result);
+      if (tokens.size === 0) return result;
+      const badges = await this.badgesFor([...tokens.keys()]);
+      const messages = payloads.flatMap((payload) =>
+        (tokens.get(payload.recipientUserId) ?? []).map((to) =>
+          this.toMessage(payload, to, badges.get(payload.recipientUserId)),
+        ),
       );
-      if (tokens.length === 0) {
-        return { accepted, revoked };
-      }
-
-      // Build messages — filter out tokens Expo's own validator
-      // rejects. Invalid tokens get auto-revoked so we don't keep
-      // trying.
-      const priority = payload.priority ?? NotificationPriorities.Standard;
-      const messages: ExpoPushMessage[] = [];
-      const tokensToSend: string[] = [];
-      for (const t of tokens) {
-        if (!Expo.isExpoPushToken(t.token)) {
-          this.logger.warn(`Revoking malformed push token (id=${t.id})`);
-          await this.devices.revoke(t.token);
-          revoked++;
-          continue;
-        }
-        messages.push({
-          to: t.token,
-          // ON-SET Phase 8. `channelId` is Android-only and ignored by iOS;
-          // `sound` is what iOS reads. Sending both on every message is
-          // correct rather than lazy — Expo routes each platform to the
-          // field it understands, and branching on the token's platform
-          // here would duplicate a decision Expo already makes.
-          channelId: ANDROID_CHANNEL_IDS[priority],
-          sound: IOS_NOTIFICATION_SOUNDS[priority],
-          title: payload.title,
-          body: payload.body,
-          data: {
-            actionRoute: payload.actionRoute ?? null,
-            subjectId: payload.subjectId ?? null,
-            subjectType: payload.subjectType ?? null,
-            // Carried so a tapped push can style consistently with the bell
-            // row it corresponds to.
-            priority,
-          },
-          // Tap → mobile reads `data.actionRoute` and routes via
-          // Expo Router.
-        });
-        tokensToSend.push(t.token);
-      }
-
-      if (messages.length === 0) {
-        return { accepted, revoked };
-      }
-
-      // Chunk into Expo's recommended batch size (≤100 messages).
-      const chunks = this.expo.chunkPushNotifications(messages);
-      for (const chunk of chunks) {
-        try {
-          const tickets = await this.expo.sendPushNotificationsAsync(chunk);
-          accepted += this.countAccepted(tickets);
-          // Inspect tickets for DeviceNotRegistered errors — happens when
-          // user uninstalled the app or revoked permission. Revoke the
-          // matching token so future fan-outs skip it.
-          await this.handleTicketErrors(tickets, chunk).then((r) => {
-            revoked += r;
-          });
-        } catch (err) {
-          this.logger.error(
-            `Push chunk failed (size=${chunk.length}): ${
-              err instanceof Error ? err.message : String(err)
-            }`,
-          );
-        }
-      }
+      await this.sendChunks(messages, result);
     } catch (err) {
       this.logger.error(
-        `fanOut failed for user ${payload.recipientUserId}: ${
+        `fanOut failed for ${payloads.length} payload(s), first user ${
+          payloads[0].recipientUserId
+        }: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    return result;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Fan-out steps
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Live tokens grouped by user, minus the ones Expo's own validator
+   * rejects. Invalid tokens get auto-revoked so we don't keep trying.
+   */
+  private async liveTokensByUser(
+    userIds: readonly string[],
+    result: FanOutResult,
+  ): Promise<Map<string, string[]>> {
+    const byUser = new Map<string, string[]>();
+    for (const t of await this.devices.listLiveForUsers(userIds)) {
+      if (!Expo.isExpoPushToken(t.token)) {
+        this.logger.warn(`Revoking malformed push token (id=${t.id})`);
+        await this.devices.revoke(t.token);
+        result.revoked++;
+        continue;
+      }
+      byUser.set(t.userId, [...(byUser.get(t.userId) ?? []), t.token]);
+    }
+    return byUser;
+  }
+
+  /**
+   * Badges for the recipients that have a device. A failed count must not
+   * cost the push itself, and no number beats a wrong one: a payload
+   * without `badge` leaves the icon as it is, while a guessed 0 would wipe
+   * it. So on failure the map is empty and messages go out without it.
+   */
+  private async badgesFor(
+    userIds: readonly string[],
+  ): Promise<ReadonlyMap<string, number>> {
+    try {
+      return await this.badges.countForUsers(userIds);
+    } catch (err) {
+      this.logger.warn(
+        `Badge count failed; pushing without badge: ${
           err instanceof Error ? err.message : String(err)
         }`,
       );
+      return new Map();
     }
-    return { accepted, revoked };
+  }
+
+  private toMessage(
+    payload: PushPayload,
+    to: string,
+    badge: number | undefined,
+  ): ExpoPushMessage {
+    const priority = payload.priority ?? NotificationPriorities.Standard;
+    return {
+      to,
+      // ON-SET Phase 8. `channelId` is Android-only and ignored by iOS;
+      // `sound` is what iOS reads. Sending both on every message is
+      // correct rather than lazy — Expo routes each platform to the
+      // field it understands, and branching on the token's platform
+      // here would duplicate a decision Expo already makes.
+      channelId: ANDROID_CHANNEL_IDS[priority],
+      sound: IOS_NOTIFICATION_SOUNDS[priority],
+      title: payload.title,
+      body: payload.body,
+      // Round 4 C1: the app-icon number, set by iOS on arrival even while
+      // the app is closed. Same value GET /notifications/me/unread-count
+      // returns as `badge`.
+      ...(badge !== undefined ? { badge } : {}),
+      data: {
+        actionRoute: payload.actionRoute ?? null,
+        subjectId: payload.subjectId ?? null,
+        subjectType: payload.subjectType ?? null,
+        // Carried so a tapped push can style consistently with the bell
+        // row it corresponds to.
+        priority,
+      },
+      // Tap → mobile reads `data.actionRoute` and routes via
+      // Expo Router.
+    };
+  }
+
+  /** Chunk into Expo's recommended batch size (≤100 messages) and send. */
+  private async sendChunks(
+    messages: ExpoPushMessage[],
+    result: FanOutResult,
+  ): Promise<void> {
+    if (messages.length === 0) return;
+    for (const chunk of this.expo.chunkPushNotifications(messages)) {
+      try {
+        const tickets = await this.expo.sendPushNotificationsAsync(chunk);
+        result.accepted += this.countAccepted(tickets);
+        // Inspect tickets for DeviceNotRegistered errors — happens when
+        // user uninstalled the app or revoked permission. Revoke the
+        // matching token so future fan-outs skip it.
+        result.revoked += await this.handleTicketErrors(tickets, chunk);
+      } catch (err) {
+        this.logger.error(
+          `Push chunk failed (size=${chunk.length}): ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+    }
   }
 
   // ---------------------------------------------------------------------------
