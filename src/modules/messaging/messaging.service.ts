@@ -240,6 +240,9 @@ export class MessagingService {
       flagged,
     });
     await this.invalidateThreadUnread(thread.talentId, thread.producerId);
+    // Round 4 C1: the thread may have just turned unread for the recipient,
+    // which is part of their app-icon badge.
+    await this.cache.invalidate(cacheKeys.appBadge(toId));
 
     // Emit message.created so the notification listener writes a bell row
     // for the recipient. Self-messages would self-notify, so skip when
@@ -283,7 +286,12 @@ export class MessagingService {
     await this.repo.markRead(threadId, side);
     const readerProfileId =
       side === "TALENT" ? thread.talentId : thread.producerId;
-    await this.cache.invalidate(cacheKeys.threadUnread(side, readerProfileId));
+    // Round 4 C1: reading the thread also lowers the reader's app-icon
+    // badge, which counts unread threads; the app refetches it right after.
+    await this.cache.invalidate(
+      cacheKeys.threadUnread(side, readerProfileId),
+      cacheKeys.appBadge(userId),
+    );
     // Re-read so the unread count + lastReadAt-derived state are fresh.
     const refreshed = await this.repo.findById(threadId);
     if (!refreshed) throw new NotFoundError("Thread not found");
