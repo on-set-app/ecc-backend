@@ -342,3 +342,9 @@ round 3 still isn't on TestFlight. Options:
   close don't drop the badge cache. Owner decisions for the PR: round-3 iOS builds will show a badge
   they never clear (no app version on DeviceToken); admin approve doesn't re-check the deadline; booking
   events count on both bell and thread; deadline codes are 409 (contract text contradicts itself).
+- 2026-12-11 — **C1 review fixes merged** (r4/c1: 8822f7c, a6c7cf0, d0a4652, 3509127; merge cf1fb80).
+  Push badge now counted after every listener of the event settles (AsyncLocalStorage scope in
+  `emitSettled`, `afterEventSettled`); sendMany locale fallback; per-token/chunk isolation; unread-count
+  falls back to `badge = unreadCount` if the badge query fails; badge cache dropped on SYSTEM lines and
+  every thread open/close. **Final checks:** typecheck ✓, lint ✓, build ✓, unit 128 suites / 2030 ✓,
+  integration 35 suites / 311 ✓ ×3 consecutive runs. Next: open the PR.
