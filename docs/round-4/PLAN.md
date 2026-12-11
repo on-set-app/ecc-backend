@@ -301,3 +301,5 @@ round 3 still isn't on TestFlight. Options:
   `/home/user/wt-{a1,a3,c1,g}` (branches `r4/<ws>`), one agent each, launched in parallel.
   **Blocker:** this container has no `origin` remote and its GitHub credential can't reach
   `on-set-app/ecc-backend` (token rejected; add_repo: no access). Commits stay local until access is fixed.
+- 2026-12-11 — GitHub access resolved: repo attached to the session, `origin` added, remote branch
+  matched local (69058fd), `origin/main` still 466c933. Status log pushed.
