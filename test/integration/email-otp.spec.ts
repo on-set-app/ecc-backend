@@ -7,6 +7,7 @@ import {
 import { AppConfigService } from "../../src/config/config.service";
 import type { AppConfig } from "../../src/config/env.schema";
 import { PrismaService } from "../../src/infra/prisma/prisma.service";
+import { RATE_LIMIT_SCOPES } from "../../src/modules/auth/otp/otp.constants";
 import { OtpService } from "../../src/modules/auth/otp/otp.service";
 import {
   createTestApp,
@@ -42,6 +43,10 @@ describe("integration — OtpService on Postgres", () => {
     });
     await prisma.authRateLimit.deleteMany({
       where: { key: { contains: "otp-spec-" } },
+    });
+    // Every IP this suite uses is 10.x; its buckets are keyed by IP alone.
+    await prisma.authRateLimit.deleteMany({
+      where: { key: { startsWith: `${RATE_LIMIT_SCOPES.IP}:10.` } },
     });
     await ctx.close();
   });
@@ -311,6 +316,11 @@ describe("integration — OtpService on Postgres", () => {
   it("enforces the hourly limit per IP across addresses, atomically", async () => {
     const { service } = makeService({ maxPerIpPerHour: 4 });
     const ip = `10.2.${process.pid % 250}.${seq % 250}`;
+    // An earlier run against the same database within the hour, whose pid
+    // had the same remainder, left this bucket full; start it empty.
+    await prisma.authRateLimit.deleteMany({
+      where: { key: `${RATE_LIMIT_SCOPES.IP}:${ip}` },
+    });
 
     const results = await Promise.allSettled(
       Array.from({ length: 12 }, (_, i) =>
