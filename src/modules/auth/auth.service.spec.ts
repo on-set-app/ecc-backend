@@ -65,7 +65,9 @@ function makeDeps() {
         ),
       update: jest
         .fn()
-        .mockImplementation(({ data }) => Promise.resolve(makeUser(data))),
+        .mockImplementation(({ where, data }) =>
+          Promise.resolve(makeUser({ id: where.id, ...data })),
+        ),
       findUniqueOrThrow: jest.fn(),
     },
     // AuthRateLimit upsert (email/status); under the limit by default.
@@ -432,13 +434,17 @@ describe("AuthService.verifyOtp — existing account", () => {
     });
   });
 
-  it("appends consent and keeps an existing fullName on a re-signup", async () => {
+  it("appends consent and writes the typed name and locale over a half-made row's", async () => {
     const { service, users, prisma } = makeDeps();
     prisma.user.findUnique.mockResolvedValue(
-      halfMadeUser({ fullName: "Original Name" }),
+      halfMadeUser({ fullName: "Original Name", locale: "ar" }),
     );
 
-    await service.verifyOtp({ email: EMAIL, code: "000000", signup: SIGNUP });
+    const pair = await service.verifyOtp({
+      email: EMAIL,
+      code: "000000",
+      signup: SIGNUP,
+    });
 
     expect(users.recordConsent).toHaveBeenCalledWith(
       "user-1",
@@ -448,10 +454,17 @@ describe("AuthService.verifyOtp — existing account", () => {
       ],
       "en",
     );
-    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(prisma.user.update).toHaveBeenCalledTimes(1);
+    expect(prisma.user.update).toHaveBeenCalledWith({
+      where: { id: "user-1" },
+      data: { fullName: "Sara Test", locale: "en" },
+    });
+    // The pair reports the row as it now is.
+    expect(pair.user.locale).toBe("en");
+    expect(pair.isNewAccount).toBe(false);
   });
 
-  it("sets fullName on a re-signup when the account has none", async () => {
+  it("sets fullName and locale on a re-signup when the row has no name", async () => {
     const { service, prisma } = makeDeps();
     prisma.user.findUnique.mockResolvedValue(halfMadeUser());
 
@@ -459,7 +472,7 @@ describe("AuthService.verifyOtp — existing account", () => {
 
     expect(prisma.user.update).toHaveBeenCalledWith({
       where: { id: "user-1" },
-      data: { fullName: "Sara Test" },
+      data: { fullName: "Sara Test", locale: "en" },
     });
   });
 
@@ -636,7 +649,7 @@ describe("AuthService.verifyOtp — signup on an existing account (A1)", () => {
       expect(users.recordConsent).toHaveBeenCalledTimes(1);
       expect(prisma.user.update).toHaveBeenCalledWith({
         where: { id: "user-1" },
-        data: { fullName: "Sara Test" },
+        data: { fullName: "Sara Test", locale: "en" },
       });
       expect(tokens.issuePair).toHaveBeenCalledTimes(1);
       expect(pair.isNewAccount).toBe(false);

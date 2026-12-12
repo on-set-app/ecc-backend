@@ -219,14 +219,18 @@ describe("integration — email-first sign-up (round 4 set 2, part 1)", () => {
   }
 
   /** A sign-up that stopped before the profile. */
-  function halfMade(address = email, role: "TALENT" | "PRODUCER" = "TALENT") {
+  function halfMade(
+    address = email,
+    role: "TALENT" | "PRODUCER" = "TALENT",
+    locale: "en" | "ar" = "en",
+  ) {
     return prisma.user.create({
       data: {
         email: address,
         emailVerifiedAt: new Date(),
         role,
         roleConfirmedAt: role === "PRODUCER" ? new Date() : null,
-        locale: "en",
+        locale,
         fullName: "Half Made",
       },
     });
@@ -555,7 +559,7 @@ describe("integration — email-first sign-up (round 4 set 2, part 1)", () => {
     ] as const)(
       "answers SIGNUP_REQUIRED to a half-made row that %s, then completes its sign-up with the same code",
       async (_l, role) => {
-        const row = await halfMade(email, role);
+        const row = await halfMade(email, role, "ar");
         expect((await status().expect(200)).body).toEqual({ exists: false });
         const code = await requestCode();
 
@@ -566,18 +570,73 @@ describe("integration — email-first sign-up (round 4 set 2, part 1)", () => {
         const pair = res.body as TokenPair;
         expect(pair.user.id).toBe(row.id);
         expect(pair.isNewAccount).toBe(false);
+        expect(pair.user.locale).toBe("en");
         const user = await prisma.user.findUniqueOrThrow({
           where: { id: row.id },
           include: { consents: true },
         });
-        // As in set 1: consent appended, the first name kept.
+        // Consent appended; what the sign-up screens took this time wins
+        // over what the abandoned attempt left.
         expect(user.consents.map((c) => c.doc).sort()).toEqual([
           "PRIVACY",
           "TERMS",
         ]);
-        expect(user.fullName).toBe("Half Made");
+        expect(user.fullName).toBe(SIGNUP.fullName);
+        expect(user.locale).toBe("en");
       },
     );
+
+    it("lets a half-made PRODUCER row sign up again as a talent: new name and locale, then auth/role TALENT", async () => {
+      const row = await halfMade(email, "PRODUCER", "ar");
+      const code = await requestCode();
+
+      const refused = await verify({ email, code }).expect(409);
+      expect(refused.body.code).toBe("SIGNUP_REQUIRED");
+
+      const signup = {
+        fullName: "Brand New Name",
+        consent: { ...SIGNUP.consent, locale: "en" as const },
+      };
+      const signedUp = (await verify({ email, code, signup }).expect(200))
+        .body as TokenPair;
+      expect(signedUp.isNewAccount).toBe(false);
+      expect(signedUp.user).toMatchObject({
+        id: row.id,
+        role: "PRODUCER",
+        locale: "en",
+      });
+      const user = await prisma.user.findUniqueOrThrow({
+        where: { id: row.id },
+        include: { consents: true },
+      });
+      expect(user.fullName).toBe("Brand New Name");
+      expect(user.locale).toBe("en");
+      expect(user.consents).toHaveLength(2);
+
+      const switched = (
+        await request(server())
+          .post("/v1/auth/role")
+          .set("Authorization", `Bearer ${signedUp.accessToken}`)
+          .send({ role: "TALENT", accountType: "ADULT_TALENT" })
+          .expect(200)
+      ).body as TokenPair;
+      expect(switched.user).toMatchObject({
+        id: row.id,
+        role: "TALENT",
+        roleConfirmed: true,
+        locale: "en",
+      });
+      const claims = JSON.parse(
+        Buffer.from(
+          switched.accessToken.split(".")[1]!,
+          "base64url",
+        ).toString(),
+      ) as { sub: string; role: string };
+      expect(claims).toMatchObject({ sub: row.id, role: "TALENT" });
+      expect(
+        (await prisma.user.findUniqueOrThrow({ where: { id: row.id } })).role,
+      ).toBe("TALENT");
+    });
 
     it("answers 409 ACCOUNT_EXISTS to a signup on a finished account (kept for the race), then signs in with the same code", async () => {
       const user = await finishedProducer(email);
