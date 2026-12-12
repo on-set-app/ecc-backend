@@ -606,7 +606,6 @@ model TalentProfile {
   tapeRequests TapeRequest[]
   // ON-SET Phase 2 satellites (write paths arrive in Phases 4/7/8).
   savedRoles      SavedRole[]
-  unavailableDays TalentUnavailableDay[]
   externalCredits ExternalCredit[]
   roleMatchAlerts RoleMatchAlert[]
   savedSearches   SavedSearch[]
@@ -792,8 +791,7 @@ model Project {
   // status = PUBLISHED AND applyDeadline < now() — a full scan without this.
   @@index([status, applyDeadline])
   // ON-SET Phase 8: the shoot-reminder and shoot-day sweeps both drive from
-  // "projects whose shootStart falls in this window", and conflict detection
-  // joins through here to find a talent's committed dates.
+  // "projects whose shootStart falls in this window".
   @@index([shootStart])
 
   // Control Room metrics: published-per-period KPI, review queue by age.
@@ -1755,18 +1753,6 @@ model ClientLinkPick {
 
   @@unique([submissionId, entryId])
   @@index([entryId])
-}
-
-// Availability calendar blocked days (Phase 8). One row per blocked date;
-// date-only precision (shoots are day-granular).
-model TalentUnavailableDay {
-  id        String        @id @default(cuid())
-  talentId  String
-  talent    TalentProfile @relation(fields: [talentId], references: [id], onDelete: Cascade)
-  date      DateTime      @db.Date
-  createdAt DateTime      @default(now())
-
-  @@unique([talentId, date])
 }
 
 // Self-reported off-platform work (Phase 4 "External work" section —
