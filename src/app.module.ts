@@ -39,7 +39,6 @@ import { AuthModule } from "./modules/auth/auth.module";
 import { BookingModule } from "./modules/booking/booking.module";
 import { ClientLinkModule } from "./modules/client-link/client-link.module";
 import { CronModule } from "./modules/cron/cron.module";
-import { AvailabilityModule } from "./modules/availability/availability.module";
 import { HubModule } from "./modules/hub/hub.module";
 import { ScheduleModule as OnsetScheduleModule } from "./modules/schedule/schedule.module";
 import { DiscoveryModule } from "./modules/discovery/discovery.module";
@@ -98,7 +97,6 @@ import { VerificationModule } from "./modules/verification/verification.module";
     ProjectModule,
     ApplicationModule,
     BookingModule,
-    AvailabilityModule,
     HubModule,
     OnsetScheduleModule,
     DiscoveryModule,

@@ -8,7 +8,6 @@ export * from "./admin-moderation";
 export * from "./admin-booking-attention";
 export * from "./admin-project";
 export * from "./admin-user";
-export * from "./availability";
 export * from "./booking";
 export * from "./conflict";
 export * from "./hub";
