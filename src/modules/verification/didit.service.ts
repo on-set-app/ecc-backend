@@ -366,17 +366,22 @@ export class DiditService {
               : {}),
           },
         });
-        // A producer's row an admin has decided is the admin's: Didit's later
+        // A row an admin has decided (an individual producer's; a talent's
+        // Didit row cannot be decided by hand) is the admin's: Didit's later
         // updates are recorded on the session but do not rewrite it.
-        if (filedByProducer && session.verification.reviewedBy) return;
+        if (session.verification.reviewedBy) return;
         const reviewedAt =
           effectiveStatus === "PENDING"
             ? null
             : session.verification.status === effectiveStatus
               ? (session.verification.reviewedAt ?? new Date())
               : new Date();
-        await tx.verification.update({
-          where: { id: session.verificationId },
+        // Conditional on no admin decision, not just checked above: the row
+        // was read before the provider call, and nothing may turn an admin's
+        // decision back into the provider's, even a writer that slipped past
+        // the lock.
+        const { count } = await tx.verification.updateMany({
+          where: { id: session.verificationId, reviewedBy: null },
           data: {
             status: effectiveStatus,
             reviewedBy: null,
@@ -387,6 +392,7 @@ export class DiditService {
                 : null,
           },
         });
+        if (count === 0) return;
         // Sandbox decisions are visible for development but can never mint a real trust badge.
         if (config.environment === "live" && !newer && !filedByProducer) {
           await tx.talentProfile.updateMany({

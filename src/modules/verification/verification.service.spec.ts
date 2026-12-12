@@ -53,9 +53,16 @@ function makePrisma() {
     findFirst: jest.fn().mockResolvedValue({ id: "t1" }),
     findUnique: jest.fn().mockResolvedValue({ id: "t1" }),
   };
+  const diditVerification = { findUnique: jest.fn().mockResolvedValue(null) };
   // The per-user advisory lock (lockVerificationsOf).
   const $executeRaw = jest.fn().mockResolvedValue(1);
-  const tx = { verification, producerProfile, talentProfile, $executeRaw };
+  const tx = {
+    verification,
+    producerProfile,
+    talentProfile,
+    diditVerification,
+    $executeRaw,
+  };
   const $transaction = jest.fn(
     async (fn: (tx: unknown) => Promise<unknown>) => {
       return fn(tx);
@@ -68,7 +75,7 @@ function makePrisma() {
     $executeRaw,
     $transaction,
     tx,
-    diditVerification: { findUnique: jest.fn().mockResolvedValue(null) },
+    diditVerification,
   };
 }
 
@@ -819,6 +826,27 @@ describe("VerificationService", () => {
 
       expect(view.status).toBe("REJECTED");
       expect(view.rejectionReason).toBe("Document is illegible");
+    });
+
+    it("decides under the user's lock, in one transaction (round 4 set 2)", async () => {
+      // An individual producer's Didit row can be rejected while Didit is
+      // still deciding it; the reconcile takes the same lock.
+      const { svc, repo, prisma } = make();
+      prisma.talentProfile.findFirst.mockResolvedValue(null);
+      repo.findById.mockResolvedValue(makeRow({ kind: "NATIONAL_ID" }));
+      prisma.verification.findUniqueOrThrow.mockResolvedValue(
+        makeRow({ kind: "NATIONAL_ID", status: "REJECTED" }),
+      );
+
+      await svc.reject("v1", "admin1", { reason: "Not the account holder" });
+
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+      expect(repo.decide).toHaveBeenCalledWith(
+        "v1",
+        expect.objectContaining({ status: "REJECTED", reviewedBy: "admin1" }),
+        prisma.tx,
+      );
     });
 
     it("emits the rejection event carrying the reason", async () => {

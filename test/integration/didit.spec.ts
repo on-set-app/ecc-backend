@@ -4,6 +4,7 @@ import { PrismaService } from "../../src/infra/prisma/prisma.service";
 import { AppConfigService } from "../../src/config/config.service";
 import { DiditClient } from "../../src/modules/verification/didit.client";
 import { DiditService } from "../../src/modules/verification/didit.service";
+import { lockVerificationsOf } from "../../src/modules/verification/verification-lock";
 import { VerificationService } from "../../src/modules/verification/verification.service";
 import { TokenService } from "../../src/modules/auth/tokens/token.service";
 import { createTestApp, type TestApp } from "../helpers/test-app";
@@ -346,6 +347,97 @@ describe("Didit identity integration", () => {
         (
           await prisma.verification.findUniqueOrThrow({
             where: { id: second.verificationId },
+          })
+        ).status,
+      ).toBe("REJECTED");
+    });
+
+    it("never lets a Didit update overwrite an admin's rejection, even racing it", async () => {
+      environment = "live";
+      const producerId = await makeProducer("INDIVIDUAL");
+      const { verificationId, session } = await startFor(producerId);
+      const admin = await prisma.user.create({ data: { role: "ADMIN" } });
+      users.push(admin.id);
+
+      // The admin's decision commits after the reconcile read the row and
+      // while it asks Didit for the decision — a writer that did not wait
+      // for the lock. The provider's pass must not reopen the row.
+      decisions.get(session)!.status = "Approved";
+      client.decision.mockImplementationOnce(async (id: string) => {
+        await prisma.verification.update({
+          where: { id: verificationId },
+          data: {
+            status: "REJECTED",
+            reviewedBy: admin.id,
+            reviewedAt: new Date(),
+            rejectionReason: "Not the account holder",
+          },
+        });
+        return { ...decisions.get(id)! };
+      });
+      await webhook({
+        session_id: session,
+        vendor_data: producerId,
+        environment: "live",
+      }).expect(200);
+
+      const row = await prisma.verification.findUniqueOrThrow({
+        where: { id: verificationId },
+        include: { diditSession: true },
+      });
+      expect(row).toMatchObject({
+        status: "REJECTED",
+        reviewedBy: admin.id,
+        rejectionReason: "Not the account holder",
+      });
+      // The provider's outcome is still recorded on the session.
+      expect(row.diditSession!.providerStatus).toBe("Approved");
+    });
+
+    it("rejects under the reconcile's lock", async () => {
+      environment = "live";
+      const producerId = await makeProducer("INDIVIDUAL");
+      const { verificationId } = await startFor(producerId);
+      const admin = await prisma.user.create({ data: { role: "ADMIN" } });
+      users.push(admin.id);
+
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      let locked!: () => void;
+      const lockTaken = new Promise<void>((resolve) => (locked = resolve));
+      // Stands in for a reconcile in flight: it holds the user's lock.
+      const holder = prisma.$transaction(
+        async (tx) => {
+          await lockVerificationsOf(tx, producerId);
+          locked();
+          await released;
+        },
+        { timeout: 20_000 },
+      );
+      await lockTaken;
+
+      let decided = false;
+      const rejecting = ctx.app
+        .get(VerificationService)
+        .reject(verificationId, admin.id, { reason: "Not the account holder" })
+        .then(() => (decided = true));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(decided).toBe(false);
+      expect(
+        (
+          await prisma.verification.findUniqueOrThrow({
+            where: { id: verificationId },
+          })
+        ).status,
+      ).toBe("PENDING");
+
+      release();
+      await holder;
+      await rejecting;
+      expect(
+        (
+          await prisma.verification.findUniqueOrThrow({
+            where: { id: verificationId },
           })
         ).status,
       ).toBe("REJECTED");

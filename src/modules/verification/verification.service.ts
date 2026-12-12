@@ -385,13 +385,15 @@ export class VerificationService {
       );
     }
     const filedAs = await this.filedAsOf(found);
-    await this.assertManualDecision(found, filedAs, "approve");
+    await this.assertManualDecision(this.prisma, found, filedAs, "approve");
     const v = this.expectPending(found);
     const now = new Date();
 
     const { updated, incomplete } = await this.prisma.$transaction(
       async (tx) => {
         await lockVerificationsOf(tx, v.userId);
+        // Again under the lock: a Didit update may have landed since.
+        await this.assertManualDecision(tx, found, filedAs, "approve");
         // QA 2026-11-02: status-guarded, so parallel approve/reject calls
         // have exactly one winner; the rest 409 and run no side effects.
         const won = await this.repo.decide(
@@ -461,6 +463,11 @@ export class VerificationService {
    * A rejection never takes a producer's badge away: an approval runs until
    * it expires (owner Q5/Q7). It does show in the producer's summary as
    * REJECTED while they are not approved.
+   *
+   * Under the same per-user lock as approve and the Didit reconcile: an
+   * individual producer's Didit row can be rejected while Didit is still
+   * deciding it, and the provider's update must find the rejection already
+   * committed (it then leaves the row alone) rather than overwrite it.
    */
   async reject(
     verificationId: string,
@@ -469,17 +476,24 @@ export class VerificationService {
   ): Promise<VerificationView> {
     const found = await this.findOrThrow(verificationId);
     const filedAs = await this.filedAsOf(found);
-    await this.assertManualDecision(found, filedAs, "reject");
+    await this.assertManualDecision(this.prisma, found, filedAs, "reject");
     const v = this.expectPending(found);
-    const won = await this.repo.decide(verificationId, {
-      status: "REJECTED",
-      reviewedAt: new Date(),
-      reviewedBy: adminUserId,
-      rejectionReason: input.reason,
-    });
-    if (!won) throw alreadyDecided();
-    const updated = await this.prisma.verification.findUniqueOrThrow({
-      where: { id: verificationId },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await lockVerificationsOf(tx, v.userId);
+      const won = await this.repo.decide(
+        verificationId,
+        {
+          status: "REJECTED",
+          reviewedAt: new Date(),
+          reviewedBy: adminUserId,
+          rejectionReason: input.reason,
+        },
+        tx,
+      );
+      if (!won) throw alreadyDecided();
+      return tx.verification.findUniqueOrThrow({
+        where: { id: verificationId },
+      });
     });
 
     await emitSettled(this.events, Events.VerificationRejected, {
@@ -502,11 +516,12 @@ export class VerificationService {
    * time.
    */
   private async assertManualDecision(
+    db: Prisma.TransactionClient,
     v: Verification,
     filedAs: VerificationFiler,
     action: "approve" | "reject",
   ): Promise<void> {
-    const session = await this.prisma.diditVerification.findUnique({
+    const session = await db.diditVerification.findUnique({
       where: { verificationId: v.id },
     });
     if (!session) return;
