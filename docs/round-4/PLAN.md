@@ -265,6 +265,94 @@ round 3 still isn't on TestFlight. Options:
   Actions. It needs a one-time `eas login` and Apple credentials from the user, plus an `eas.json`
   from me.
 
+## §4b Next set: sign-up rework + onboarding (owner, 2026-12-12) — backend plan
+
+Owner's answers (2026-12-12): email first, with a check that tells the app whether the email already has
+an account; one role per email; no role-mismatch flow (an existing email signs in with its own role);
+**remove the Calendar entirely**; onboarding = intro photo screens (mobile only) **and** producer
+sign-up screens; this set goes ahead of the old set 2 (F, E4, E5). Notion (relayed, not read here —
+this session has no Notion access): producers verify the business (Commercial Registry certificate,
+Tax ID, business license, the representative's ID, agency credentials if applicable); agencies set up
+an organization with team members; flow = upload, automated checks, manual review; Verified badge
+valid 12 months with a re-verification reminder; statuses Pending review / Approved / Expired; keep
+only status and minimal metadata, delete raw documents per retention policy; onboarding needs role,
+language (AR default, EN) and ToS/Privacy consent.
+
+### Facts that shape it (backend main 7afbe1b)
+- No endpoint says whether an email exists (`otp/request` always 204). New users are created as TALENT
+  with no profile; the role is set later (`POST /auth/role`). `User.locale` defaults to `ar` and comes
+  from `signup.consent.locale`. Legal versions are still `2026-07-27-placeholder`.
+- There is **no mobile logout route** (refresh families are only revoked by admin logout).
+- Calendar = `TalentUnavailableDay`, `/v1/talents/me/unavailable-days`, `ConflictService` and the
+  `conflict` field on discover roles, booking detail, hub invitations (non-nullable) and invitations.
+  The "busy flag on applicants" **does not exist** (only a stale comment). No notification, cron or
+  admin metric uses it. Cairo calendar-day helpers (shoot end, apply deadline, hub, metrics) stay.
+- Producer: `ProducerProfile` is 1:1 with a user, `companyType` is a free string limited to
+  studio/agency/freelance/brand, `verified` is set on any approved producer kind and **never unset**.
+  `Verification.expiresAt` is never written; no expiry job or reminder exists. Raw documents are
+  already deleted at the first hourly retention run after a decision. Didit is talent-only. Submit
+  requires `producer.verified`; admin approve doesn't check it. No organization/team concept exists.
+
+### Workstreams (backend)
+- **S2-A Sign-up rework.**
+  - `POST /v1/auth/email-status` `{email}` → `{exists: boolean}`. `exists` = a finished account, a
+    locked (deleted) account or an admin (those get their usual error after the code); half-made rows
+    are `false` so they finish sign-up. Rate limits: per IP (AuthRateLimit scope, ~30/hour) plus a
+    tight throttler burst limit; the enumeration trade-off is the owner's call, documented.
+  - `signup` block gains `role` (TALENT|PRODUCER, + `accountType` as in `POST /auth/role`), optional
+    for old builds, so the account is created with its role in one step.
+  - Verify with a `signup` block on a finished account **signs in** (role from the account, nothing
+    written, `isNewAccount: false`) instead of 409 `ACCOUNT_EXISTS` — no dead end if the check and the
+    verify race. ACCOUNT_EXISTS stays listed for builds that map it.
+  - The code email says which case it is: "Your ON-SET sign-in code" vs "Your code to create your
+    ON-SET account" (EN/AR, Egyptian colloquial).
+  - `POST /v1/auth/logout` `{refreshToken}` revokes the family (the app also clears the badge).
+- **S2-B Producer sign-up and business verification.**
+  - Account groups and types (Agency / Production company / Independent professional / Brand or
+    direct client → the Notion types) as a shared code list with EN/AR labels; old
+    studio/agency/freelance/brand mapped. ProducerProfile gains `accountGroup`, `accountType`,
+    `contactName` + `jobTitle` (organizations), `about`, social links; phone stays on `PUT /me/phone`.
+  - New verification kinds as needed (`TAX_ID`, `BUSINESS_LICENSE`, `AGENCY_CREDENTIALS`;
+    `COMMERCIAL_REGISTRY` exists). The representative's ID and Independent professionals' ID go
+    through Didit, extended to producers.
+  - A business verification is one **case**: the required documents for the account's group are
+    submitted together, checked automatically (type, size, completeness, Didit for the person) and
+    reviewed together by admin. ProducerProfile carries the summary: `verificationStatus`
+    (NOT_SUBMITTED / PENDING_REVIEW / APPROVED / REJECTED / EXPIRED), `verifiedAt`,
+    `verificationExpiresAt` (= approval + 12 months).
+  - Expiry cron: on expiry the badge goes off (`verified = false`); reminders 30 and 7 days before
+    (new notification types, EN/AR). Retention stays "delete raw files right after the decision";
+    keep only kind, status, dates and the reviewer's reference number.
+  - Publish gate per answer to Q4.
+  - Admin review endpoints extended for the case (the admin panel needs a follow-up PR).
+- **S2-C Remove the Calendar.** Delete the availability module, routes, `ConflictService`,
+  `TalentUnavailableDay` (migration drops the table), its enums/constants/seed/tests and the
+  availability-only parts of `shared/scheduling/conflict.ts`. The `conflict` response fields are
+  kept for one release as a constant "no conflict" value so the round-4 TestFlight app doesn't fail
+  to parse the hub (its schema requires it), then removed.
+- **S2-D Onboarding basics.** Language at sign-up (AR default) and consent are already supported;
+  verify the contract covers them. Final ToS/Privacy versions are needed before launch.
+
+Contract: `docs/round-4/SET2-CONTRACT.md` (backend ↔ mobile) drafted once the questions below are
+answered; it must be copied byte for byte to the mobile repo.
+
+### Questions for the owner (2026-12-12)
+1. The producer account types (the Notion list, 4 groups, with Arabic): please paste them here. Code
+   list now (recommended) or admin-managed lists now (decision 3, more work)?
+2. Required documents per group. Proposal: Production company and Brand = Commercial Registry +
+   Tax ID + representative's ID (Didit); Agency = the same + agency credentials; Independent
+   professional = national ID (Didit) only. Where does "business license" apply?
+3. "Automated checks": file type/size/completeness + Didit for the person's ID (proposal). Anything
+   more (OCR, government registry lookup)?
+4. Publish gate: let producers submit while verification is pending and block only admin approval
+   of the first project until verified (recommended), or keep today's "can't submit until verified"?
+5. Expiry: badge off at 12 months, reminders 30 and 7 days before, live projects stay live, new
+   submissions blocked until re-verified. OK?
+6. Agency team members (several users per organization, invites, permissions) changes the account
+   model. Separate set right after this one (recommended), with only the organization profile now?
+7. Existing verified producers: keep them verified with expiry = their approval date + 12 months?
+8. Final Terms and Privacy documents: ready? Consent records their version.
+
 ## §5 Status log
 - 2026-12-11 — Notes read, code mapped, plan written.
 - 2026-12-11 — User answers folded in: voice acting back without audio; keep Extra (my call);
@@ -382,3 +470,6 @@ round 3 still isn't on TestFlight. Options:
   practice for talent and producers; the Calendar feature is not needed for now; read the Notion doc
   carefully and ask planning questions. The backend cloud session **can't reach Notion** (no connector;
   host blocked). Proposed sign-up rework and questions sent back; waiting on Notion access + answers.
+- 2026-12-12 — Owner answered the planning questions (relayed with Allow): email check, one role per
+  email, no mismatch flow, remove Calendar entirely, onboarding = intro photos + producer sign-up, this
+  set before old set 2. Backend facts mapped; backend plan + 8 questions written to §4b.
