@@ -99,7 +99,7 @@ function makeProducerVerification() {
     assertMayFileInTx: jest.fn().mockResolvedValue(undefined),
     afterApprovalInTx: jest
       .fn()
-      .mockResolvedValue({ action: "NONE", incomplete: false }),
+      .mockResolvedValue({ action: "NONE", incomplete: false, renewal: false }),
     factsForUsers: jest.fn().mockResolvedValue(new Map()),
   };
 }
@@ -611,6 +611,27 @@ describe("VerificationService", () => {
       expect(events.emitAsync).toHaveBeenCalledWith(
         "verification.approved",
         expect.objectContaining({ filedAs: "PRODUCER", incomplete: true }),
+      );
+      expect(events.emitAsync.mock.calls[0][1]).not.toHaveProperty("renewal");
+    });
+
+    it("marks a document toward a renewal, so the notice says so", async () => {
+      const { svc, repo, prisma, events, producerVerification } = make();
+      repo.findById.mockResolvedValue(makeRow({ kind: "TAX_ID" }));
+      prisma.verification.findUniqueOrThrow.mockResolvedValue(
+        makeRow({ kind: "TAX_ID", status: "APPROVED" }),
+      );
+      producerVerification.afterApprovalInTx.mockResolvedValue({
+        action: "NONE",
+        incomplete: true,
+        renewal: true,
+      });
+
+      await svc.approve("v1", "admin1");
+
+      expect(events.emitAsync).toHaveBeenCalledWith(
+        "verification.approved",
+        expect.objectContaining({ incomplete: true, renewal: true }),
       );
     });
 

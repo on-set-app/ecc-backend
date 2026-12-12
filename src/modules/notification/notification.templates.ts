@@ -53,6 +53,11 @@ interface Template {
   // a lock screen too.
   readonly titleIncomplete?: string;
   readonly bodyIncomplete?: string;
+  // ... and when {renewal} is set too: the producer is already verified and
+  // the document is toward the next cycle, so "shows as verified once…"
+  // would be wrong; the copy talks about the renewal instead.
+  readonly titleRenewal?: string;
+  readonly bodyRenewal?: string;
 }
 
 type TemplatesByLocale = Record<NotificationType, Template>;
@@ -142,6 +147,9 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
       titleIncomplete: "Verification partly approved",
       bodyIncomplete:
         "One part of your verification was approved. Your account shows as verified once everything required is approved.",
+      titleRenewal: "Renewal document approved",
+      bodyRenewal:
+        "One of your renewal documents was approved. Your verification renews once everything required is approved.",
     },
     VERIFICATION_REJECTED: {
       title: "Verification needs another look",
@@ -322,6 +330,9 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
       titleIncomplete: "تم قبول جزء من التوثيق",
       bodyIncomplete:
         "وافقنا على جزء من طلب التوثيق. حسابك هيظهر بعلامة التوثيق أول ما كل المطلوب يتقبل.",
+      titleRenewal: "تم قبول مستند للتجديد",
+      bodyRenewal:
+        "وافقنا على مستند من مستندات التجديد. توثيق حسابك هيتجدد أول ما كل المطلوب يتقبل.",
     },
     VERIFICATION_REJECTED: {
       title: "التوثيق محتاج مراجعة",
@@ -446,6 +457,11 @@ export interface RenderTokens {
    * still waits on other documents (VERIFICATION_APPROVED). Absent otherwise.
    */
   incomplete?: string;
+  /**
+   * "1", with `incomplete`, when the producer is verified and the document
+   * is toward renewing that verification. Absent otherwise.
+   */
+  renewal?: string;
 }
 
 // Possessive nouns for the moderation family's {subjectLabel}. Unknown or
@@ -527,9 +543,17 @@ export function renderNotification(
   let body = one && tpl.bodyOne ? tpl.bodyOne : tpl.body;
   if (derived.reason && tpl.bodyWithReason) body = tpl.bodyWithReason;
   else if (derived.address && tpl.bodyWithAddress) body = tpl.bodyWithAddress;
-  else if (derived.incomplete && tpl.bodyIncomplete) body = tpl.bodyIncomplete;
+  else if (derived.incomplete && derived.renewal && tpl.bodyRenewal) {
+    body = tpl.bodyRenewal;
+  } else if (derived.incomplete && tpl.bodyIncomplete) {
+    body = tpl.bodyIncomplete;
+  }
   let title = one && tpl.titleOne ? tpl.titleOne : tpl.title;
-  if (derived.incomplete && tpl.titleIncomplete) title = tpl.titleIncomplete;
+  if (derived.incomplete && derived.renewal && tpl.titleRenewal) {
+    title = tpl.titleRenewal;
+  } else if (derived.incomplete && tpl.titleIncomplete) {
+    title = tpl.titleIncomplete;
+  }
   return {
     title: applyTokens(title, derived),
     body: applyTokens(body, derived),
@@ -556,6 +580,7 @@ const RENDER_TOKEN_KEYS = [
   "count",
   "search",
   "incomplete",
+  "renewal",
 ] as const satisfies ReadonlyArray<keyof RenderTokens>;
 
 /**

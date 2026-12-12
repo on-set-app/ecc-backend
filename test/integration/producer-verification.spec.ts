@@ -590,6 +590,15 @@ describe("integration — producer business verification (round 4 set 2)", () =>
       await reject(tax.id).expect(200);
       expect((await profileOf(producer.userId)).verified).toBe(true);
       expect((await summaryOf(producer)).state).toBe("APPROVED");
+
+      // A new required document while still approved is toward the next
+      // cycle: the notice talks about the renewal.
+      const registry = await fileOk(producer, "COMMERCIAL_REGISTRY");
+      await approve(registry.id).expect(200);
+      expect((await notificationsOf(producer.userId)).at(-1)).toMatchObject({
+        type: "VERIFICATION_APPROVED",
+        title: "Renewal document approved",
+      });
     });
   });
 
@@ -873,16 +882,20 @@ describe("integration — producer business verification (round 4 set 2)", () =>
       });
       const before = Date.now();
       for (const filed of renewal) await approve(filed.id).expect(200);
-      // Only the approval that completes the renewal says "verified".
-      expect(
-        (await notificationsOf(producer.userId))
-          .filter((n) => n.type === "VERIFICATION_APPROVED")
-          .map((n) => n.title),
-      ).toEqual([
-        "Verification partly approved",
-        "Verification partly approved",
+      // Only the approval that completes the renewal says "verified"; the
+      // others say a renewal document was approved (never "shows as
+      // verified once…" to a producer who already is).
+      const approvals = (await notificationsOf(producer.userId)).filter(
+        (n) => n.type === "VERIFICATION_APPROVED",
+      );
+      expect(approvals.map((n) => n.title)).toEqual([
+        "Renewal document approved",
+        "Renewal document approved",
         "Verification approved",
       ]);
+      expect(approvals[0]!.body).toBe(
+        "One of your renewal documents was approved. Your verification renews once everything required is approved.",
+      );
 
       const renewed = await profileOf(producer.userId);
       expect(renewed.verified).toBe(true);

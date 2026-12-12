@@ -156,6 +156,36 @@ describe("producer business verification (round 4 set 2)", () => {
     expect(ar.body).not.toContain("المستند");
   });
 
+  it("talks about the renewal when a verified producer's document is approved", () => {
+    const tokens = { incomplete: "1", renewal: "1" };
+    expect(renderNotification("VERIFICATION_APPROVED", "en", tokens)).toEqual({
+      title: "Renewal document approved",
+      body: "One of your renewal documents was approved. Your verification renews once everything required is approved.",
+    });
+    const ar = renderNotification("VERIFICATION_APPROVED", "ar", tokens);
+    expect(ar).toEqual({
+      title: "تم قبول مستند للتجديد",
+      body: "وافقنا على مستند من مستندات التجديد. توثيق حسابك هيتجدد أول ما كل المطلوب يتقبل.",
+    });
+    // Never "shows as verified once…" to someone already verified.
+    expect(
+      renderNotification("VERIFICATION_APPROVED", "en", tokens).body,
+    ).not.toContain("shows as verified");
+    expect(ar.body).not.toContain("هيظهر بعلامة التوثيق");
+    expect(`${ar.title} ${ar.body}`).not.toContain("/");
+    // {renewal} alone (no {incomplete}) is the plain approval.
+    expect(
+      renderNotification("VERIFICATION_APPROVED", "en", { renewal: "1" }).title,
+    ).toBe("Verification approved");
+  });
+
+  it("keeps {renewal} when narrowing stored params", () => {
+    expect(toRenderTokens({ incomplete: "1", renewal: "1" })).toEqual({
+      incomplete: "1",
+      renewal: "1",
+    });
+  });
+
   it("counts the days to expiry, with a singular for the last day", () => {
     expect(
       renderNotification("PRODUCER_VERIFICATION_EXPIRING", "en", {

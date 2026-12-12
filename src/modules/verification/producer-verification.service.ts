@@ -25,6 +25,7 @@ import {
   approvalEndFor,
   daysUntil,
   decideRecompute,
+  isApprovalLive,
   isCurrentApproval,
   isPartialApproval,
   isStandingApproval,
@@ -224,10 +225,13 @@ export class ProducerVerificationService {
 
   /**
    * The bookkeeping after an admin approved one of this producer's rows
-   * (inside approve's transaction, under the user's lock), and whether the
-   * producer's notice is the "partly approved" one: anything that did not
-   * grant or renew the badge while the producer is not approved, and a
-   * required document that did not complete a renewal while it is.
+   * (inside approve's transaction, under the user's lock), and which notice
+   * the producer gets:
+   *   - incomplete: the "partly approved" one — anything that did not grant
+   *     or renew the badge while the producer is not approved, and a
+   *     required document that did not complete a renewal while it is;
+   *   - renewal (with incomplete): the producer is approved, so the notice
+   *     is about renewing, not about becoming verified.
    */
   async afterApprovalInTx(
     tx: Prisma.TransactionClient,
@@ -237,11 +241,12 @@ export class ProducerVerificationService {
   ): Promise<{
     readonly action: RecomputeOutcome["action"];
     readonly incomplete: boolean;
+    readonly renewal: boolean;
   }> {
     const profile = await tx.producerProfile.findFirst({
       where: { userId, deletedAt: null },
     });
-    if (!profile) return { action: "NONE", incomplete: false };
+    if (!profile) return { action: "NONE", incomplete: false, renewal: false };
     const outcome = decideRecompute(
       profile,
       await this.rowsOf(tx, userId),
@@ -249,10 +254,12 @@ export class ProducerVerificationService {
       "DECISION",
     );
     await this.apply(tx, profile, outcome, now);
+    const incomplete =
+      outcome.action !== "GRANT" && isPartialApproval(profile, kind, now);
     return {
       action: outcome.action,
-      incomplete:
-        outcome.action !== "GRANT" && isPartialApproval(profile, kind, now),
+      incomplete,
+      renewal: incomplete && isApprovalLive(profile, now),
     };
   }
 

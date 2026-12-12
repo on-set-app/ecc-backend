@@ -321,6 +321,7 @@ export class NotificationListener {
       tokens: {
         reason: payload.reason,
         ...(payload.incomplete ? { incomplete: "1" } : {}),
+        ...(payload.incomplete && payload.renewal ? { renewal: "1" } : {}),
       },
       subjectType: NotificationSubjectTypes.Verification,
       subjectId: payload.verificationId,

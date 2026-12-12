@@ -308,7 +308,8 @@ export function summarize(
  * badge: is the notice the "partly approved" one? Yes while the producer is
  * not approved, and also while approved if the row is a required document —
  * a renewal (or an early filing toward one) that is not complete yet, where
- * "your account now shows as verified" would claim it is.
+ * "your account now shows as verified" would claim it is. While approved
+ * the notice uses its renewal wording (VerificationDecidedPayload.renewal).
  */
 export function isPartialApproval(
   profile: PolicyProfile,
