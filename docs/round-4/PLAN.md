@@ -536,3 +536,9 @@ answering 409 `ACCOUNT_EXISTS`; the role is still set with `POST /auth/role` (no
   after the end date, renewal progress in `missingKinds`, superseded rows expired, old-revision
   approvals normalised, reminder/renewal race, one upload per row. Checked: the mobile app doesn't
   runtime-validate responses, so new notification types/kinds don't break the round-4 build.
+- 2026-12-12 — **PR A (#16) merged and deployed** at the user's request ("merge pr and continue", relayed by
+  another session) after CI passed on a4b1acc → main bbaf44c. deploy.yml run 48992760823: changes ✓,
+  ci/test ✓, ci/image ✓, Deploy API to Cloud Run ✓ (no migrations in PR A), proxy Worker skipped. Live API
+  not probed from the cloud session (host not in its allowlist). Still to do outside CI: `tofu apply` for
+  the new `auth-rate-limit-sweep` Cloud Scheduler job. PR B continues on
+  feat/production-round-4-set2-producer (review fixes running).
