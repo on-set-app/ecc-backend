@@ -496,3 +496,9 @@ answering 409 `ACCOUNT_EXISTS`; the role is still set with `POST /auth/role` (no
   sign-up) + Calendar removal, on `feat/production-round-4-set2` (mobile PR 1 needs it); PR B =
   Part 2 (producer verification, the draft), on `feat/production-round-4-set2-producer`, stacked on
   PR A, so Part 2's names can be confirmed before it reaches TestFlight producers.
+- 2026-12-12 — **S2-C merged into feat/production-round-4-set2** (056d573): availability module and
+  `/v1/talents/me/unavailable-days` removed (404), conflict checks gone, `TalentUnavailableDay` dropped
+  (migration `20261212100000_r4s2_drop_calendar`, data loss by design). `conflict` stays one release:
+  `null` on discover role, booking and invitation; `{status:"NONE",items:[]}` on hub invitations.
+  Worktree checks: typecheck/lint/build ✓, unit 128 suites / 1984 ✓ (58 calendar tests removed),
+  integration 36 suites / 323 ✓ (new calendar-removed.spec.ts). S2-A and S2-B still running.
