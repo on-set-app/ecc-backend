@@ -542,3 +542,11 @@ answering 409 `ACCOUNT_EXISTS`; the role is still set with `POST /auth/role` (no
   not probed from the cloud session (host not in its allowlist). Still to do outside CI: `tofu apply` for
   the new `auth-rate-limit-sweep` Cloud Scheduler job. PR B continues on
   feat/production-round-4-set2-producer (review fixes running).
+- 2026-12-12 — **PR B review fixes merged** (ed9161e, 40762cb): two rounds — personal ID numbers off
+  the public card, no producer approval on a sandbox Didit pass, reject vs webhook race, 90-day approval
+  window (stale rows closed by the cron), entityType follows the account group + `verifiedEntityType`,
+  EXPIRED only after the end, renewal hints and renewal notice wording, superseded rows expired,
+  rollout-window dating and entityType drift handled by the cron, reminder/renewal race, one upload per
+  row, 20 s lock-transaction timeout. **Final PR B checks** (40762cb): typecheck ✓, lint ✓, build ✓,
+  unit 134 suites / 2246 ✓, integration 40 suites / 416 ✓ ×3, migrate diff empty. PR B opened to main
+  (not merged; deploy with the mobile PR 2 build).
