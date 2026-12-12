@@ -139,6 +139,10 @@ when this lands.
 Who applies: the person running `tofu apply` needs Owner on `on-set-prod` and Billing
 Account Administrator on the billing account (budget, drift reader's billing viewer).
 
+**Deferred table drop.** `deploy.yml` migrates before the traffic switch, so a release never
+drops a table the previous revision reads: `TalentUnavailableDay` (Calendar, removed in round 4
+set 2) is unused but kept; drop it in the next release.
+
 ## Backend changes the deploy needs (not made here)
 
 1. **Cron → HTTP.** Add `POST /v1/internal/cron/:name` (`@Public()`, its own `@RoleScope`)

@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+
 import request from "supertest";
 
 import { HubView } from "@shared";
@@ -19,6 +22,9 @@ import { createTestApp, type TestApp } from "../helpers/test-app";
 //      field for one release, because the round-4 TestFlight app parses it
 //      (HubInvitation.conflict is required there). It is a constant: null on
 //      the nullable fields, `{status: "NONE", items: []}` on the hub card.
+//   3. The TalentUnavailableDay table is still there (the previous revision
+//      reads it until the rollout finishes; it is dropped next release), and
+//      nothing in this build reads or writes it.
 //
 // The world is built so the old checker WOULD have reported a clash: the
 // talent holds an ACCEPTED booking on a shoot that overlaps every role they
@@ -32,6 +38,17 @@ const PHONES = {
 };
 
 const CALENDAR_ROUTE = "/v1/talents/me/unavailable-days";
+
+const REPO_ROOT = join(__dirname, "..", "..");
+
+/** Every .ts file under `dir`, recursively. */
+function tsFilesUnder(dir: string): string[] {
+  return readdirSync(dir).flatMap((name) => {
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) return tsFilesUnder(path);
+    return name.endsWith(".ts") ? [path] : [];
+  });
+}
 
 interface World {
   talentToken: string;
@@ -252,6 +269,22 @@ describe("integration — calendar removed (round 4 set 2)", () => {
       for (const res of [list, block, unblock]) {
         expect(res.body.code).toBe("HTTP_404");
       }
+    });
+  });
+
+  describe("the kept TalentUnavailableDay table", () => {
+    it("still exists, so the previous revision keeps working during rollout", async () => {
+      const rows = await prisma.$queryRaw<Array<{ name: string | null }>>`
+        SELECT to_regclass('public."TalentUnavailableDay"')::text AS name`;
+      expect(rows[0]?.name).toBe('"TalentUnavailableDay"');
+    });
+
+    it("is not read or written anywhere in src, the seed or scripts", () => {
+      const offenders = ["src", "prisma/seed", "scripts"]
+        .flatMap((dir) => tsFilesUnder(join(REPO_ROOT, dir)))
+        .filter((file) => /unavailableDay/i.test(readFileSync(file, "utf8")))
+        .map((file) => file.slice(REPO_ROOT.length + 1));
+      expect(offenders).toEqual([]);
     });
   });
 
