@@ -146,19 +146,25 @@ describe("AppConfigService", () => {
       expect(svc.otp.maxPerIpPerHour).toBe(30);
     });
 
-    // Round 4 set 2: POST /auth/email/status limits.
-    it("applies the email-status limit defaults", () => {
+    // Round 4 set 2: the email-first sign-up knobs.
+    it("applies the email-status limits and the sign-up code hold defaults", () => {
       const svc = AppConfigService.fromProcessEnv(validEnv());
       expect(svc.emailStatus).toEqual({ maxPerHour: 10, maxPerIpPerHour: 30 });
+      expect(svc.otp.signupHoldSeconds).toBe(900);
+      expect(svc.otp.signupHoldMaxSeconds).toBe(1800);
     });
 
-    it("reads the email-status limits from the env", () => {
+    it("reads the email-status limits and the sign-up code hold from the env", () => {
       const svc = AppConfigService.fromProcessEnv({
         ...validEnv(),
         EMAIL_STATUS_MAX_PER_HOUR: "4",
         EMAIL_STATUS_MAX_PER_IP_PER_HOUR: "12",
+        OTP_SIGNUP_HOLD_SECONDS: "600",
+        OTP_SIGNUP_HOLD_MAX_SECONDS: "1200",
       });
       expect(svc.emailStatus).toEqual({ maxPerHour: 4, maxPerIpPerHour: 12 });
+      expect(svc.otp.signupHoldSeconds).toBe(600);
+      expect(svc.otp.signupHoldMaxSeconds).toBe(1200);
     });
 
     it("throws a descriptive error when a required secret is missing", () => {

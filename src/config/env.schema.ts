@@ -119,6 +119,12 @@ const EnvObject = z.object({
   OTP_MAX_PER_IP_PER_HOUR: z.coerce.number().int().positive().default(30),
   // A new code for the same address cannot be sent sooner than this.
   OTP_RESEND_COOLDOWN_SECONDS: z.coerce.number().int().min(0).default(30),
+  // Round 4 set 2 (§1.3): after verify answers SIGNUP_REQUIRED (correct code,
+  // no finished account) the code is kept usable for at least this long, so
+  // the app's account-type, consent and name screens fit before the final
+  // verify with the same code — but never past issue time + the max below.
+  OTP_SIGNUP_HOLD_SECONDS: z.coerce.number().int().positive().default(900),
+  OTP_SIGNUP_HOLD_MAX_SECONDS: z.coerce.number().int().positive().default(1800),
   // Round 4 set 2 (§1.1): POST /auth/email/status, per address and per source
   // IP, in separate buckets from the code requests above.
   EMAIL_STATUS_MAX_PER_HOUR: z.coerce.number().int().positive().default(10),
@@ -326,6 +332,10 @@ export interface AppConfig {
     readonly maxPerHour: number;
     readonly maxPerIpPerHour: number;
     readonly resendCooldownSeconds: number;
+    /** After SIGNUP_REQUIRED the code lives at least this long from then… */
+    readonly signupHoldSeconds: number;
+    /** …but never longer than this from when it was issued. */
+    readonly signupHoldMaxSeconds: number;
     readonly hmacSecret: string;
     readonly devFixedCode: string | undefined;
   };
@@ -401,6 +411,8 @@ export function buildAppConfig(env: Env): AppConfig {
       maxPerHour: env.OTP_MAX_PER_HOUR,
       maxPerIpPerHour: env.OTP_MAX_PER_IP_PER_HOUR,
       resendCooldownSeconds: env.OTP_RESEND_COOLDOWN_SECONDS,
+      signupHoldSeconds: env.OTP_SIGNUP_HOLD_SECONDS,
+      signupHoldMaxSeconds: env.OTP_SIGNUP_HOLD_MAX_SECONDS,
       hmacSecret: env.OTP_HMAC_SECRET,
       devFixedCode:
         env.NODE_ENV === "production" ? undefined : env.OTP_DEV_FIXED_CODE,

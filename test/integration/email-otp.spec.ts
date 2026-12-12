@@ -25,6 +25,19 @@ import {
 // =============================================================================
 
 const MAX_ATTEMPTS = 5;
+const MINUTE = 60_000;
+
+/**
+ * OtpService on a clock the test sets (the service's `now()` seam): the real
+ * time until `at` is set, then exactly `at`.
+ */
+class ClockedOtpService extends OtpService {
+  at: number | null = null;
+
+  protected override now(): Date {
+    return this.at === null ? new Date() : new Date(this.at);
+  }
+}
 
 describe("integration — OtpService on Postgres", () => {
   let ctx: TestApp;
@@ -57,7 +70,7 @@ describe("integration — OtpService on Postgres", () => {
   });
 
   function makeService(overrides: Partial<AppConfig["otp"]> = {}): {
-    service: OtpService;
+    service: ClockedOtpService;
     mail: CapturingEmail;
   } {
     const base = ctx.app.get(AppConfigService);
@@ -73,7 +86,7 @@ describe("integration — OtpService on Postgres", () => {
       },
     } as unknown as AppConfigService;
     const mail = new CapturingEmail();
-    return { service: new OtpService(prisma, config, mail), mail };
+    return { service: new ClockedOtpService(prisma, config, mail), mail };
   }
 
   async function requestCode(service: OtpService, mail: CapturingEmail) {
@@ -435,5 +448,131 @@ describe("integration — OtpService on Postgres", () => {
 
     expect(mail.countFor(email)).toBe(0);
     await service.verify(email, "000000");
+  });
+
+  // ===========================================================================
+  // Round 4 set 2 (§1.3): holdForSignup() keeps a code verify answered
+  // SIGNUP_REQUIRED with usable for the sign-up screens: expiry becomes
+  // max(current, min(now + 15 min, issued + 30 min)). Attempts untouched.
+  // ===========================================================================
+  describe("holdForSignup()", () => {
+    async function row() {
+      return prisma.emailOtp.findUniqueOrThrow({ where: { email } });
+    }
+
+    it("keeps a correct code usable 15 minutes from now, past the 5-minute TTL", async () => {
+      const { service, mail } = makeService();
+      const t0 = Date.now();
+      service.at = t0;
+      const { correct } = await requestCode(service, mail);
+      const issued = (await row()).createdAt.getTime();
+
+      service.at = t0 + 1 * MINUTE;
+      const hash = await service.check(email, correct);
+      await service.release(email, hash);
+      await service.holdForSignup(email, hash);
+
+      const held = await row();
+      expect(held.expiresAt.getTime()).toBe(issued + 16 * MINUTE);
+      expect(held.attempts).toBe(0);
+
+      service.at = t0 + 10 * MINUTE;
+      await service.verify(email, correct);
+    });
+
+    it("expires once the hold is over", async () => {
+      const { service, mail } = makeService();
+      const t0 = Date.now();
+      service.at = t0;
+      const { correct } = await requestCode(service, mail);
+
+      service.at = t0 + 1 * MINUTE;
+      await service.holdForSignup(email, await service.check(email, correct));
+
+      service.at = t0 + 16 * MINUTE + 1_000;
+      await expect(service.verify(email, correct)).rejects.toBeInstanceOf(
+        OtpExpiredError,
+      );
+    });
+
+    it("never holds a code past 30 minutes from issue, however often it is renewed", async () => {
+      const { service, mail } = makeService();
+      const t0 = Date.now();
+      service.at = t0;
+      const { correct } = await requestCode(service, mail);
+      const issued = (await row()).createdAt.getTime();
+
+      for (const minute of [1, 14, 20, 29]) {
+        service.at = t0 + minute * MINUTE;
+        const hash = await service.check(email, correct);
+        await service.release(email, hash);
+        await service.holdForSignup(email, hash);
+      }
+      expect((await row()).expiresAt.getTime()).toBe(issued + 30 * MINUTE);
+
+      service.at = t0 + 30 * MINUTE + 1_000;
+      await expect(service.verify(email, correct)).rejects.toBeInstanceOf(
+        OtpExpiredError,
+      );
+    });
+
+    it("never shortens a code that already lives longer", async () => {
+      const { service, mail } = makeService({ ttlSeconds: 3600 });
+      const t0 = Date.now();
+      service.at = t0;
+      const { correct } = await requestCode(service, mail);
+      const before = (await row()).expiresAt.getTime();
+
+      await service.holdForSignup(email, await service.check(email, correct));
+
+      expect((await row()).expiresAt.getTime()).toBe(before);
+    });
+
+    it("leaves the attempt count alone: wrong guesses still lock the code during the hold", async () => {
+      const { service, mail } = makeService();
+      const t0 = Date.now();
+      service.at = t0;
+      const { correct, wrong } = await requestCode(service, mail);
+      service.at = t0 + 1 * MINUTE;
+      const hash = await service.check(email, correct);
+      await service.release(email, hash);
+      await service.holdForSignup(email, hash);
+      expect((await row()).attempts).toBe(0);
+
+      service.at = t0 + 10 * MINUTE;
+      for (let i = 0; i < MAX_ATTEMPTS; i++) {
+        await expect(service.verify(email, wrong)).rejects.toBeInstanceOf(
+          OtpInvalidError,
+        );
+      }
+      await expect(service.verify(email, correct)).rejects.toBeInstanceOf(
+        OtpTooManyAttemptsError,
+      );
+    });
+
+    it("is a no-op for a hash that is not the stored one, an expired code, or a replaced one", async () => {
+      const { service, mail } = makeService();
+      const t0 = Date.now();
+      service.at = t0;
+      const first = await requestCode(service, mail);
+      const firstHash = await service.check(email, first.correct);
+      const before = (await row()).expiresAt.getTime();
+
+      // A guess cannot hold anything: it never learns the stored hash.
+      await service.holdForSignup(email, "0".repeat(64));
+      expect((await row()).expiresAt.getTime()).toBe(before);
+
+      // An expired code is not brought back.
+      service.at = t0 + 5 * MINUTE + 1_000;
+      await service.holdForSignup(email, firstHash);
+      expect((await row()).expiresAt.getTime()).toBe(before);
+
+      // A resend replaced the code: the old hash holds nothing.
+      service.at = t0;
+      await requestCode(service, mail);
+      const replaced = (await row()).expiresAt.getTime();
+      await service.holdForSignup(email, firstHash);
+      expect((await row()).expiresAt.getTime()).toBe(replaced);
+    });
   });
 });

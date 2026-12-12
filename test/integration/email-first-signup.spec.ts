@@ -7,6 +7,9 @@ import {
 } from "../../src/common/middleware/client-ip.middleware";
 import { AppConfigService } from "../../src/config/config.service";
 import { PrismaService } from "../../src/infra/prisma/prisma.service";
+import { MAX_CODE_ATTEMPTS } from "../../src/modules/auth/otp/otp.constants";
+import { OtpService } from "../../src/modules/auth/otp/otp.service";
+import { EMAIL_PORT } from "../../src/modules/auth/ports/email.port";
 import { createTestApp, type TestApp } from "../helpers/test-app";
 
 // =============================================================================
@@ -16,6 +19,8 @@ import { createTestApp, type TestApp } from "../helpers/test-app";
 //        admin; rate limited per email and per IP with the same 429 as a
 //        throttled otp/request; sends nothing, creates nothing.
 //   §1.2 the otp/request + otp/verify + auth/role answers the app relies on.
+//   §1.3 a code verify answered SIGNUP_REQUIRED with stays usable 15 minutes
+//        from then (never past 30 from issue); nothing else is extended.
 // Every request carries a per-test client IP through the trusted proxy
 // headers, so the low per-IP limit set here only bites where a test means it.
 // =============================================================================
@@ -24,9 +29,19 @@ const PROXY_SECRET = "email-first-signup-proxy-secret-0123456789";
 const STATUS_PER_EMAIL = 3;
 const STATUS_PER_IP = 5;
 const OTP_PER_EMAIL = 4;
+const MINUTE = 60_000;
 const PREFIX = `ef-${process.pid}-`;
 // TEST-NET-3: every IP this suite uses, so its buckets can be swept.
 const IP_PREFIX = "203.0.113.";
+
+/** The app's OtpService on a clock the test sets (its `now()` seam). */
+class ClockedOtpService extends OtpService {
+  at: number | null = null;
+
+  protected override now(): Date {
+    return this.at === null ? new Date() : new Date(this.at);
+  }
+}
 
 const SIGNUP = {
   fullName: "Email First",
@@ -40,6 +55,7 @@ const SIGNUP = {
 describe("integration — email-first sign-up (round 4 set 2, part 1)", () => {
   let ctx: TestApp;
   let prisma: PrismaService;
+  let clock: ClockedOtpService;
   let seq = 0;
   let ipSeq = 0;
   let email: string;
@@ -71,11 +87,25 @@ describe("integration — email-first sign-up (round 4 set 2, part 1)", () => {
       EMAIL_STATUS_MAX_PER_IP_PER_HOUR: String(STATUS_PER_IP),
       OTP_MAX_PER_HOUR: String(OTP_PER_EMAIL),
       OTP_TTL_SECONDS: "300",
+      OTP_SIGNUP_HOLD_SECONDS: "900",
+      OTP_SIGNUP_HOLD_MAX_SECONDS: "1800",
     });
     ctx = await createTestApp((b) =>
-      b.overrideProvider(AppConfigService).useValue(config),
+      b
+        .overrideProvider(AppConfigService)
+        .useValue(config)
+        .overrideProvider(OtpService)
+        .useFactory({
+          factory: (
+            db: PrismaService,
+            cfg: AppConfigService,
+            mail: ConstructorParameters<typeof OtpService>[2],
+          ) => new ClockedOtpService(db, cfg, mail),
+          inject: [PrismaService, AppConfigService, EMAIL_PORT],
+        }),
     );
     prisma = ctx.app.get(PrismaService);
+    clock = ctx.app.get(OtpService) as ClockedOtpService;
     await sweep();
   });
 
@@ -89,6 +119,7 @@ describe("integration — email-first sign-up (round 4 set 2, part 1)", () => {
     email = `${PREFIX}${seq}@example.test`;
     ip = `${IP_PREFIX}${++ipSeq}`;
     ctx.email.clear();
+    clock.at = null;
   });
 
   function post(path: string, body: unknown, from = ip): request.Test {
@@ -572,6 +603,128 @@ describe("integration — email-first sign-up (round 4 set 2, part 1)", () => {
         id: created.user.id,
         role: "PRODUCER",
       });
+    });
+  });
+
+  // ===========================================================================
+  // §1.3 — how long a code stays usable after SIGNUP_REQUIRED.
+  // ===========================================================================
+  describe("code lifetime after SIGNUP_REQUIRED (§1.3)", () => {
+    const at = (t0: number, ms: number) => {
+      clock.at = t0 + ms;
+    };
+
+    async function otpRow() {
+      return prisma.emailOtp.findUniqueOrThrow({ where: { email } });
+    }
+
+    it("keeps the code for 15 minutes from the SIGNUP_REQUIRED answer, so a signup at +10 minutes creates the account", async () => {
+      const t0 = Date.now();
+      at(t0, 0);
+      const code = await requestCode();
+      const issued = (await otpRow()).createdAt.getTime();
+      expect((await otpRow()).expiresAt.getTime()).toBe(issued + 5 * MINUTE);
+
+      at(t0, 1 * MINUTE);
+      await verify({ email, code }).expect(409);
+      expect((await otpRow()).expiresAt.getTime()).toBe(issued + 16 * MINUTE);
+
+      at(t0, 10 * MINUTE);
+      const res = await verify({ email, code, signup: SIGNUP }).expect(200);
+      expect((res.body as TokenPair).isNewAccount).toBe(true);
+    });
+
+    it("does the same for a half-made row", async () => {
+      const row = await halfMade(email);
+      const t0 = Date.now();
+      at(t0, 0);
+      const code = await requestCode();
+
+      at(t0, 1 * MINUTE);
+      await verify({ email, code }).expect(409);
+
+      at(t0, 10 * MINUTE);
+      const res = await verify({ email, code, signup: SIGNUP }).expect(200);
+      expect((res.body as TokenPair).user.id).toBe(row.id);
+    });
+
+    it("answers OTP_EXPIRED once the 15 minutes are over", async () => {
+      const t0 = Date.now();
+      at(t0, 0);
+      const code = await requestCode();
+      at(t0, 1 * MINUTE);
+      await verify({ email, code }).expect(409);
+
+      at(t0, 16 * MINUTE + 1_000);
+      const res = await verify({ email, code, signup: SIGNUP }).expect(400);
+
+      expect(res.body.code).toBe("OTP_EXPIRED");
+      expect(await prisma.user.count({ where: { email } })).toBe(0);
+    });
+
+    it("never keeps a code past 30 minutes from issue, however often SIGNUP_REQUIRED is answered", async () => {
+      const t0 = Date.now();
+      at(t0, 0);
+      const code = await requestCode();
+      const issued = (await otpRow()).createdAt.getTime();
+
+      for (const minute of [1, 14, 20, 29]) {
+        at(t0, minute * MINUTE);
+        await verify({ email, code }).expect(409);
+      }
+      expect((await otpRow()).expiresAt.getTime()).toBe(issued + 30 * MINUTE);
+
+      at(t0, 30 * MINUTE + 1_000);
+      const res = await verify({ email, code, signup: SIGNUP }).expect(400);
+      expect(res.body.code).toBe("OTP_EXPIRED");
+    });
+
+    it("still counts and locks wrong codes during the window", async () => {
+      const t0 = Date.now();
+      at(t0, 0);
+      const code = await requestCode();
+      const wrong = code === "000000" ? "111111" : "000000";
+      at(t0, 1 * MINUTE);
+      await verify({ email, code }).expect(409);
+
+      at(t0, 10 * MINUTE);
+      for (let i = 0; i < MAX_CODE_ATTEMPTS; i++) {
+        const res = await verify({ email, code: wrong }).expect(400);
+        expect(res.body.code).toBe("OTP_INVALID");
+      }
+      const locked = await verify({ email, code, signup: SIGNUP }).expect(429);
+
+      expect(locked.body.code).toBe("OTP_TOO_MANY_ATTEMPTS");
+      expect(await prisma.user.count({ where: { email } })).toBe(0);
+    });
+
+    it("still expires a code at 5 minutes when verify never answered SIGNUP_REQUIRED", async () => {
+      const t0 = Date.now();
+      at(t0, 0);
+      const code = await requestCode();
+
+      at(t0, 5 * MINUTE + 1_000);
+      const res = await verify({ email, code, signup: SIGNUP }).expect(400);
+
+      expect(res.body.code).toBe("OTP_EXPIRED");
+    });
+
+    it("does not extend a code on ACCOUNT_EXISTS or after a wrong guess", async () => {
+      await finishedTalent(email);
+      const t0 = Date.now();
+      at(t0, 0);
+      const code = await requestCode();
+      const wrong = code === "000000" ? "111111" : "000000";
+      const issued = (await otpRow()).createdAt.getTime();
+
+      at(t0, 1 * MINUTE);
+      await verify({ email, code, signup: SIGNUP }).expect(409);
+      await verify({ email, code: wrong }).expect(400);
+      expect((await otpRow()).expiresAt.getTime()).toBe(issued + 5 * MINUTE);
+
+      at(t0, 5 * MINUTE + 1_000);
+      const res = await verify({ email, code }).expect(400);
+      expect(res.body.code).toBe("OTP_EXPIRED");
     });
   });
 });

@@ -78,6 +78,7 @@ function makeDeps() {
     check: jest.fn().mockResolvedValue(CODE_HASH),
     consume: jest.fn().mockResolvedValue(undefined),
     release: jest.fn().mockResolvedValue(undefined),
+    holdForSignup: jest.fn().mockResolvedValue(undefined),
   };
   const config = {
     emailStatus: { maxPerHour: 10, maxPerIpPerHour: 30 },
@@ -265,8 +266,25 @@ describe("AuthService.verifyOtp — unknown email", () => {
     // The retry with name + consent must not find the attempt budget one
     // short (a user at the cap would otherwise be locked out of it).
     expect(otp.release).toHaveBeenCalledWith("new@x.co", CODE_HASH);
+    // Round 4 set 2 (§1.3): and the code stays usable through the sign-up
+    // screens.
+    expect(otp.holdForSignup).toHaveBeenCalledWith("new@x.co", CODE_HASH);
     expect(prisma.user.create).not.toHaveBeenCalled();
     expect(tokens.issuePair).not.toHaveBeenCalled();
+  });
+
+  it("does not hold the code open once the signup block arrives", async () => {
+    const { service, prisma, otp } = makeDeps();
+    prisma.user.findUnique.mockResolvedValue(null);
+
+    await service.verifyOtp({
+      email: "new@x.co",
+      code: "123456",
+      signup: SIGNUP,
+    });
+
+    expect(otp.holdForSignup).not.toHaveBeenCalled();
+    expect(otp.release).not.toHaveBeenCalled();
   });
 
   it("creates the account WITH its consent rows in one write when the signup block is present", async () => {
@@ -625,7 +643,7 @@ describe("AuthService.verifyOtp — no signup block (set 2)", () => {
       { role: "PRODUCER", roleConfirmedAt: new Date("2026-11-01T00:00:00Z") },
     ],
   ])(
-    "answers SIGNUP_REQUIRED to a half-made row (%s), keeping the code",
+    "answers SIGNUP_REQUIRED to a half-made row (%s), keeping and holding the code",
     async (_label, overrides) => {
       const { service, prisma, otp, tokens, users } = makeDeps();
       prisma.user.findUnique.mockResolvedValue(halfMadeUser(overrides));
@@ -636,19 +654,21 @@ describe("AuthService.verifyOtp — no signup block (set 2)", () => {
 
       expect(otp.consume).not.toHaveBeenCalled();
       expect(otp.release).toHaveBeenCalledWith(EMAIL, CODE_HASH);
+      expect(otp.holdForSignup).toHaveBeenCalledWith(EMAIL, CODE_HASH);
       expect(prisma.user.update).not.toHaveBeenCalled();
       expect(users.recordConsent).not.toHaveBeenCalled();
       expect(tokens.issuePair).not.toHaveBeenCalled();
     },
   );
 
-  it("signs a finished account in", async () => {
+  it("signs a finished account in without holding anything open", async () => {
     const { service, otp } = makeDeps();
 
     await service.verifyOtp({ email: EMAIL, code: "000000" });
 
     expect(otp.consume).toHaveBeenCalledWith(EMAIL, CODE_HASH);
     expect(otp.release).not.toHaveBeenCalled();
+    expect(otp.holdForSignup).not.toHaveBeenCalled();
   });
 
   it("keeps ACCOUNT_LOCKED for a deleted half-made row (code consumed, no SIGNUP_REQUIRED)", async () => {
@@ -663,6 +683,7 @@ describe("AuthService.verifyOtp — no signup block (set 2)", () => {
 
     expect(otp.consume).toHaveBeenCalledTimes(1);
     expect(otp.release).not.toHaveBeenCalled();
+    expect(otp.holdForSignup).not.toHaveBeenCalled();
   });
 
   it("keeps ADMIN_AUTH_REQUIRED for an admin without a profile (code consumed)", async () => {
@@ -674,6 +695,18 @@ describe("AuthService.verifyOtp — no signup block (set 2)", () => {
     ).rejects.toBeInstanceOf(AdminAuthRequiredError);
 
     expect(otp.consume).toHaveBeenCalledTimes(1);
+    expect(otp.holdForSignup).not.toHaveBeenCalled();
+  });
+
+  it("does not hold the code open on ACCOUNT_EXISTS", async () => {
+    const { service, otp } = makeDeps();
+
+    await expect(
+      service.verifyOtp({ email: EMAIL, code: "000000", signup: SIGNUP }),
+    ).rejects.toBeInstanceOf(AccountExistsError);
+
+    expect(otp.release).toHaveBeenCalledWith(EMAIL, CODE_HASH);
+    expect(otp.holdForSignup).not.toHaveBeenCalled();
   });
 });
 

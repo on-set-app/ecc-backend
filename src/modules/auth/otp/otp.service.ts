@@ -37,9 +37,10 @@ import { MAX_CODE_ATTEMPTS, RATE_LIMIT_SCOPES } from "./otp.constants";
 //                     WHERE of the code upsert itself.
 //
 // Verification is split into check() and consume() so the auth service can
-// answer SIGNUP_REQUIRED (unknown address) or ACCOUNT_EXISTS (signup on a
+// answer SIGNUP_REQUIRED (no finished account) or ACCOUNT_EXISTS (signup on a
 // finished account) without burning the code; release() hands back the
-// attempt such a correct check spent.
+// attempt such a correct check spent, and holdForSignup() keeps a
+// SIGNUP_REQUIRED code alive long enough for the sign-up screens.
 // Times are passed from Node as UTC (the columns are `timestamp(3)` in UTC).
 // =============================================================================
 
@@ -163,6 +164,37 @@ export class OtpService {
       WHERE "email" = ${email}
         AND "codeHash" = ${codeHash}
         AND "attempts" > 0`;
+  }
+
+  /**
+   * Round 4 set 2 (§1.3): keep a code that verify just answered
+   * SIGNUP_REQUIRED with (checked correct, no finished account) usable for the
+   * account-type, consent and name screens before the final verify with the
+   * same code. Its expiry becomes
+   *   max(current expiry, min(now + signupHoldSeconds,
+   *                           issued + signupHoldMaxSeconds))
+   * — at least the hold from now, never past the cap from issue time, never
+   * shorter than it was. Attempts are untouched: wrong guesses still count
+   * toward MAX_CODE_ATTEMPTS. Keyed on the stored hash, which only a correct
+   * check() returns; a no-op once the code expired, was consumed, or was
+   * replaced by a resend (createdAt is reset on every issue).
+   */
+  async holdForSignup(email: string, codeHash: string): Promise<void> {
+    const now = this.now();
+    const { signupHoldSeconds, signupHoldMaxSeconds } = this.config.otp;
+    const holdUntil = new Date(now.getTime() + signupHoldSeconds * 1000);
+    await this.prisma.$executeRaw`
+      UPDATE "EmailOtp"
+      SET "expiresAt" = GREATEST(
+            "expiresAt",
+            LEAST(
+              ${utc(holdUntil)},
+              "createdAt" + (${signupHoldMaxSeconds}::int * INTERVAL '1 second')
+            )
+          )
+      WHERE "email" = ${email}
+        AND "codeHash" = ${codeHash}
+        AND "expiresAt" > ${utc(now)}`;
   }
 
   /** Delete the checked code; exactly one of any parallel callers succeeds. */

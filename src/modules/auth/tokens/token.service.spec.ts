@@ -143,6 +143,8 @@ function makeConfig(): AppConfigService {
       maxPerHour: 5,
       maxPerIpPerHour: 30,
       resendCooldownSeconds: 30,
+      signupHoldSeconds: 900,
+      signupHoldMaxSeconds: 1800,
       hmacSecret: "o".repeat(32),
       devFixedCode: undefined,
     },

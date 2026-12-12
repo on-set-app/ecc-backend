@@ -283,10 +283,12 @@ export class AuthService {
     // `exists: false` — no row, or a half-made row (no live profile for its
     // role), which then completes sign-up with the signup block as before.
     // A deleted row is not asked to sign up: it goes on to ACCOUNT_LOCKED.
+    // §1.3: the code is also held open for the sign-up screens.
     const noAccount =
       !existing || (existing.deletedAt === null && !accountExists(existing));
     if (noAccount && !signup) {
       await this.otp.release(email, codeHash);
+      await this.otp.holdForSignup(email, codeHash);
       throw new SignupRequiredError(
         "Signup required",
         "No account uses this email yet. Accept the terms to create one.",
