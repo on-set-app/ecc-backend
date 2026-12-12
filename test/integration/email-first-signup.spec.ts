@@ -21,6 +21,8 @@ import { createTestApp, type TestApp } from "../helpers/test-app";
 //   §1.2 the otp/request + otp/verify + auth/role answers the app relies on.
 //   §1.3 a code verify answered SIGNUP_REQUIRED with stays usable 15 minutes
 //        from then (never past 30 from issue); nothing else is extended.
+//   Code email copy: sign-in for an address with an account, "create your
+//        account" otherwise.
 // Every request carries a per-test client IP through the trusted proxy
 // headers, so the low per-IP limit set here only bites where a test means it.
 // =============================================================================
@@ -725,6 +727,30 @@ describe("integration — email-first sign-up (round 4 set 2, part 1)", () => {
       at(t0, 5 * MINUTE + 1_000);
       const res = await verify({ email, code }).expect(400);
       expect(res.body.code).toBe("OTP_EXPIRED");
+    });
+  });
+
+  // ===========================================================================
+  // The code email: sign-in copy for an address with an account, "create
+  // your account" copy otherwise. otp/request answers 204 either way.
+  // ===========================================================================
+  describe("code email copy", () => {
+    it.each([
+      ["a finished talent", "SIGN_IN", finishedTalent],
+      ["a finished producer", "SIGN_IN", finishedProducer],
+      ["an admin", "SIGN_IN", admin],
+      ["an unknown address", "SIGN_UP", async () => undefined],
+      ["a half-made row", "SIGN_UP", (a: string) => halfMade(a)],
+      ["a deleted account", "SIGN_UP", deletedTalent],
+    ] as const)("sends %s the %s copy", async (_l, purpose, make) => {
+      await make(email);
+
+      await post("/v1/auth/otp/request", { email }).expect(204);
+
+      const sent = ctx.email.lastFor(email);
+      expect(sent.purpose).toBe(purpose);
+      // The stated expiry stays the normal TTL.
+      expect(sent.expiresInMinutes).toBe(5);
     });
   });
 });

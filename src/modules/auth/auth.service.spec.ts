@@ -118,6 +118,7 @@ describe("AuthService.requestOtp", () => {
     expect(otp.request).toHaveBeenCalledWith(EMAIL, {
       locale: "en",
       ip: "1.2.3.4",
+      purpose: "SIGN_IN",
     });
   });
 
@@ -131,10 +132,54 @@ describe("AuthService.requestOtp", () => {
     expect(otp.request).toHaveBeenNthCalledWith(1, "new@x.co", {
       locale: "en",
       ip: undefined,
+      purpose: "SIGN_UP",
     });
     expect(otp.request).toHaveBeenNthCalledWith(2, "new@x.co", {
       locale: "ar",
       ip: undefined,
+      purpose: "SIGN_UP",
+    });
+  });
+
+  // Round 4 set 2: the copy follows the same answer as email/status.
+  it.each([
+    ["a finished talent", makeUser(), "SIGN_IN"],
+    [
+      "a finished producer",
+      makeUser({
+        role: "PRODUCER",
+        talentProfile: null,
+        producerProfile: { deletedAt: null },
+      }),
+      "SIGN_IN",
+    ],
+    ["an admin", halfMadeUser({ role: "ADMIN" }), "SIGN_IN"],
+    ["no account", null, "SIGN_UP"],
+    ["a half-made row", halfMadeUser(), "SIGN_UP"],
+    [
+      "a deleted account",
+      makeUser({ deletedAt: new Date("2026-09-15T10:00:00Z") }),
+      "SIGN_UP",
+    ],
+  ])("sends %s the %s copy", async (_label, user, purpose) => {
+    const { service, otp, prisma } = makeDeps();
+    prisma.user.findUnique.mockResolvedValue(user);
+
+    await service.requestOtp({ email: EMAIL });
+
+    expect(otp.request).toHaveBeenCalledWith(
+      EMAIL,
+      expect.objectContaining({ purpose }),
+    );
+    expect(prisma.user.findUnique).toHaveBeenCalledWith({
+      where: { email: EMAIL },
+      select: {
+        locale: true,
+        role: true,
+        deletedAt: true,
+        talentProfile: { select: { deletedAt: true } },
+        producerProfile: { select: { deletedAt: true } },
+      },
     });
   });
 });

@@ -29,6 +29,7 @@ import type { Prisma, User } from "@prisma/client";
 // finished account OR a live admin. That one answer drives, so they always
 // agree:
 //   * POST /auth/email/status `exists`;
+//   * the code email's copy (sign-in vs "create your account");
 //   * verify without a signup block: an address with no account answers
 //     SIGNUP_REQUIRED and keeps the code — a half-made row included, which
 //     then completes sign-up with the signup block. A deleted (locked) row

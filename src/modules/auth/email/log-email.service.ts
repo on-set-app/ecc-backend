@@ -12,7 +12,7 @@ export class LogEmailService implements EmailPort {
 
   async sendLoginCode(message: LoginCodeEmail): Promise<void> {
     this.logger.log(
-      `[log-email] login code for ${redactEmail(message.to)} (${message.locale}) = ${message.code}`,
+      `[log-email] ${message.purpose ?? "SIGN_IN"} code for ${redactEmail(message.to)} (${message.locale}) = ${message.code}`,
     );
   }
 }

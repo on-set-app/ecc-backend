@@ -15,7 +15,11 @@ import {
 import { PrismaService } from "../../../infra/prisma/prisma.service";
 import { consumeAuthRateLimit } from "../auth-rate-limit";
 import { redactEmail } from "../email/redact-email";
-import { EMAIL_PORT, type EmailPort } from "../ports/email.port";
+import {
+  EMAIL_PORT,
+  type EmailPort,
+  type LoginCodePurpose,
+} from "../ports/email.port";
 
 import { MAX_CODE_ATTEMPTS, RATE_LIMIT_SCOPES } from "./otp.constants";
 
@@ -47,6 +51,8 @@ import { MAX_CODE_ATTEMPTS, RATE_LIMIT_SCOPES } from "./otp.constants";
 export interface OtpRequestContext {
   readonly locale: LoginLocale;
   readonly ip?: string;
+  /** Which copy the code email uses; sign-in when omitted. */
+  readonly purpose?: LoginCodePurpose;
 }
 
 function utc(date: Date): Prisma.Sql {
@@ -103,6 +109,9 @@ export class OtpService {
         to: email,
         code,
         locale: ctx.locale,
+        purpose: ctx.purpose ?? "SIGN_IN",
+        // The normal TTL, also on a sign-up code: the longer hold only
+        // starts once verify has answered SIGNUP_REQUIRED.
         expiresInMinutes: Math.max(
           1,
           Math.round(this.config.otp.ttlSeconds / 60),

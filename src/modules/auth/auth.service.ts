@@ -99,14 +99,17 @@ export class AuthService {
     ctx: AuthContext = {},
   ): Promise<void> {
     // The response is 204 either way, so looking the account up here leaks
-    // nothing; it only picks the language of the email.
+    // nothing; it only picks the language and the copy of the email —
+    // sign-in for an address that has an account (the same answer as
+    // email/status), "create your account" otherwise.
     const existing = await this.prisma.user.findUnique({
       where: { email: input.email },
-      select: { locale: true },
+      select: { locale: true, ...FINISHED_ACCOUNT_SELECT },
     });
     await this.otp.request(input.email, {
       locale: toLoginLocale(existing?.locale ?? input.locale),
       ip: ctx.ip,
+      purpose: accountExists(existing) ? "SIGN_IN" : "SIGN_UP",
     });
   }
 
