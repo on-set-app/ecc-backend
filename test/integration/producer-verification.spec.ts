@@ -536,6 +536,30 @@ describe("integration — producer business verification (round 4 set 2)", () =>
       expect((await summaryOf(producer)).state).toBe("APPROVED");
     });
 
+    it("supersedes an individual's stale ID approval when the new one grants", async () => {
+      const producer = await makeProducer({
+        entityType: "INDIVIDUAL",
+        companyType: "freelance",
+      });
+      const stale = await prisma.verification.create({
+        data: {
+          userId: producer.userId,
+          kind: "PASSPORT",
+          status: "APPROVED",
+          createdAt: days(-121),
+          reviewedAt: days(-120),
+        },
+      });
+      const id = await fileOk(producer, "NATIONAL_ID");
+      await approve(id.id).expect(200);
+      expect((await profileOf(producer.userId)).verified).toBe(true);
+      const rows = await prisma.verification.findMany({
+        where: { userId: producer.userId },
+      });
+      expect(rows.find((r) => r.id === stale.id)!.status).toBe("EXPIRED");
+      expect(rows.find((r) => r.id === id.id)!.status).toBe("APPROVED");
+    });
+
     it("no longer verifies a producer on a legacy kind", async () => {
       const producer = await makeProducer();
       const legacy = await fileOk(producer, "FILM_SYNDICATE");
@@ -810,6 +834,32 @@ describe("integration — producer business verification (round 4 set 2)", () =>
       );
       expect(renewed.verificationReminder30SentAt).toBeNull();
       expect(renewed.verificationReminder7SentAt).toBeNull();
+
+      // The previous cycle's rows are superseded: one approval per kind.
+      const mine = (
+        await http()
+          .get("/v1/verifications/me")
+          .set("Authorization", producer.auth)
+          .expect(200)
+      ).body as VerificationView[];
+      expect(mine).toHaveLength(6);
+      for (const kind of [
+        "COMMERCIAL_REGISTRY",
+        "TAX_ID",
+        "REPRESENTATIVE_ID",
+      ]) {
+        const rows = mine.filter((v) => v.kind === kind);
+        expect(rows.map((v) => v.status).sort()).toEqual([
+          "APPROVED",
+          "EXPIRED",
+        ]);
+        expect(rows.find((v) => v.status === "APPROVED")!.expiresAt).toBe(
+          renewed.verificationExpiresAt!.toISOString(),
+        );
+        expect(rows.find((v) => v.status === "EXPIRED")!.expiresAt).toBe(
+          renewed.verifiedAt!.toISOString(),
+        );
+      }
 
       // Outside the window again: no re-filing until 30 days before the end.
       const early = await file(producer, "TAX_ID").expect(409);

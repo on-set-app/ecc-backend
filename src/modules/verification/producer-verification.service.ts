@@ -4,6 +4,7 @@ import type { Prisma, ProducerProfile } from "@prisma/client";
 
 import {
   Events,
+  PRODUCER_REQUIRED_KINDS,
   PRODUCER_VERIFICATION_REMINDER_DAYS,
   producerRequirementOf,
   type ProducerEntityType,
@@ -43,6 +44,10 @@ import { lockVerificationsOf } from "./verification-lock";
 // -----------------------------------------------------------------------------
 // The rules are in producer-verification.policy.ts. This class only loads
 // rows, takes the per-user lock and writes what the policy decided.
+//
+// Grant / renewal: the badge goes on for 12 months from now, the rows it was
+// granted on carry the end date, and the previous cycle's APPROVED rows for
+// the same requirements become EXPIRED (superseded).
 //
 // Expiry: an approval lasts 12 months. At the end the cron takes the badge
 // off (verified = false), marks the cycle's APPROVED rows EXPIRED and sends
@@ -431,6 +436,18 @@ export class ProducerVerificationService {
         await tx.verification.updateMany({
           where: { id: { in: [...outcome.caseRowIds] } },
           data: { expiresAt },
+        });
+        // Superseded: every other APPROVED row for these requirements (the
+        // previous cycle's set, an approval that went stale, a second ID)
+        // ends now, so the producer's list shows one approval per kind.
+        await tx.verification.updateMany({
+          where: {
+            userId: profile.userId,
+            status: "APPROVED",
+            kind: { in: PRODUCER_REQUIRED_KINDS[profile.entityType].flat() },
+            id: { notIn: [...outcome.caseRowIds] },
+          },
+          data: { status: "EXPIRED", expiresAt: now },
         });
         return;
       }
