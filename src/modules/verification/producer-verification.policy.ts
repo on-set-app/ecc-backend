@@ -34,6 +34,9 @@ import {
 //                 are on their way out).
 //   current       counting or standing: the requirement is met, and filing
 //                 that document again is refused.
+//   stale         an APPROVED required row decided more than 90 days ago
+//                 that no running cycle rests on; the cron marks it EXPIRED
+//                 (staleApprovalSince).
 // Legacy kinds (FILM_SYNDICATE, PORTFOLIO_URL, REFERENCE) are in no
 // requirement, so they never count; optional kinds never count either.
 // =============================================================================
@@ -238,6 +241,37 @@ export function hasApprovalEnded(profile: PolicyProfile, now: Date): boolean {
 }
 
 /**
+ * An APPROVED required document that no longer counts toward anything, and
+ * when it stopped: decided more than 90 days ago (so it cannot count toward
+ * a grant), and not one an approval rests on — a row filed up to the start
+ * of a cycle that has not reached its end stays approved (the live
+ * approval, or one an entityType change took away and a change back may
+ * restore; and every row while an approval the previous revision granted
+ * is still undated). A row filed after the start (or before any approval)
+ * stopped counting 90 days after its decision; a row of a cycle that has
+ * ended, at the end. Null for every other row. The expiry cron marks these
+ * EXPIRED, so the producer's list agrees with the summary.
+ */
+export function staleApprovalSince(
+  row: PolicyRow,
+  profile: PolicyProfile,
+  now: Date,
+): Date | null {
+  if (row.status !== "APPROVED" || isRecentApproval(row, now)) return null;
+  const kind = row.kind as VerificationKind;
+  if (producerRequirementOf(profile.entityType, kind) === undefined) {
+    return null;
+  }
+  const decidedAt = row.reviewedAt ?? row.createdAt;
+  const windowEnd = new Date(
+    decidedAt.getTime() + PRODUCER_VERIFICATION_SET_WINDOW_DAYS * MS_PER_DAY,
+  );
+  if (profile.verifiedAt === null) return profile.verified ? null : windowEnd;
+  if (row.createdAt.getTime() > profile.verifiedAt.getTime()) return windowEnd;
+  return hasApprovalEnded(profile, now) ? profile.verificationExpiresAt : null;
+}
+
+/**
  * GET /v1/verifications/me/summary, computed live from `now`.
  *
  *   APPROVED   the badge is live. missingKinds is empty, except inside the
@@ -308,7 +342,8 @@ export function summarize(
  * badge: is the notice the "partly approved" one? Yes while the producer is
  * not approved, and also while approved if the row is a required document —
  * a renewal (or an early filing toward one) that is not complete yet, where
- * "your account now shows as verified" would claim it is.
+ * "your account now shows as verified" would claim it is. While approved
+ * the notice uses its renewal wording (VerificationDecidedPayload.renewal).
  */
 export function isPartialApproval(
   profile: PolicyProfile,

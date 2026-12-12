@@ -18,6 +18,7 @@ import {
   VerificationService,
   VERIFICATION_RETENTION_BATCH_LIMIT,
 } from "./verification.service";
+import { VERIFICATION_LOCK_TX } from "./verification-lock";
 import type { VerificationRepository } from "./verification.repository";
 
 function makeRepo() {
@@ -64,7 +65,7 @@ function makePrisma() {
     $executeRaw,
   };
   const $transaction = jest.fn(
-    async (fn: (tx: unknown) => Promise<unknown>) => {
+    async (fn: (tx: unknown) => Promise<unknown>, _options?: unknown) => {
       return fn(tx);
     },
   );
@@ -98,7 +99,7 @@ function makeProducerVerification() {
     assertMayFileInTx: jest.fn().mockResolvedValue(undefined),
     afterApprovalInTx: jest
       .fn()
-      .mockResolvedValue({ action: "NONE", incomplete: false }),
+      .mockResolvedValue({ action: "NONE", incomplete: false, renewal: false }),
     factsForUsers: jest.fn().mockResolvedValue(new Map()),
   };
 }
@@ -584,6 +585,12 @@ describe("VerificationService", () => {
         expect.any(Date),
       );
       expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+      // Waits behind a Didit call holding the lock without timing out.
+      expect(prisma.$transaction).toHaveBeenCalledWith(
+        expect.any(Function),
+        VERIFICATION_LOCK_TX,
+      );
+      expect(VERIFICATION_LOCK_TX.timeout).toBeGreaterThan(8_000);
       // A producer approval must not touch the talent trust ladder.
       expect(prisma.talentProfile.updateMany).not.toHaveBeenCalled();
     });
@@ -604,6 +611,27 @@ describe("VerificationService", () => {
       expect(events.emitAsync).toHaveBeenCalledWith(
         "verification.approved",
         expect.objectContaining({ filedAs: "PRODUCER", incomplete: true }),
+      );
+      expect(events.emitAsync.mock.calls[0][1]).not.toHaveProperty("renewal");
+    });
+
+    it("marks a document toward a renewal, so the notice says so", async () => {
+      const { svc, repo, prisma, events, producerVerification } = make();
+      repo.findById.mockResolvedValue(makeRow({ kind: "TAX_ID" }));
+      prisma.verification.findUniqueOrThrow.mockResolvedValue(
+        makeRow({ kind: "TAX_ID", status: "APPROVED" }),
+      );
+      producerVerification.afterApprovalInTx.mockResolvedValue({
+        action: "NONE",
+        incomplete: true,
+        renewal: true,
+      });
+
+      await svc.approve("v1", "admin1");
+
+      expect(events.emitAsync).toHaveBeenCalledWith(
+        "verification.approved",
+        expect.objectContaining({ incomplete: true, renewal: true }),
       );
     });
 
@@ -883,6 +911,10 @@ describe("VerificationService", () => {
       await svc.reject("v1", "admin1", { reason: "Not the account holder" });
 
       expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(prisma.$transaction).toHaveBeenCalledWith(
+        expect.any(Function),
+        VERIFICATION_LOCK_TX,
+      );
       expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
       expect(repo.decide).toHaveBeenCalledWith(
         "v1",

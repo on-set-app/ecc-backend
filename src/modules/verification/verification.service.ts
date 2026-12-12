@@ -48,7 +48,7 @@ import { R2Service } from "../../infra/media/r2.service";
 import type { AdminVerificationView } from "@shared";
 
 import { ProducerVerificationService } from "./producer-verification.service";
-import { lockVerificationsOf } from "./verification-lock";
+import { lockVerificationsOf, VERIFICATION_LOCK_TX } from "./verification-lock";
 import {
   toAdminVerificationView,
   toReviewerVerificationView,
@@ -252,7 +252,7 @@ export class VerificationService {
           },
           tx,
         );
-      });
+      }, VERIFICATION_LOCK_TX);
     } catch (err) {
       // QA 2026-11-02: the backstop for parallel submits. The partial unique
       // index (userId, kind) WHERE status = 'PENDING' admits one.
@@ -401,7 +401,7 @@ export class VerificationService {
     const v = this.expectPending(found);
     const now = new Date();
 
-    const { updated, incomplete } = await this.prisma.$transaction(
+    const { updated, incomplete, renewal } = await this.prisma.$transaction(
       async (tx) => {
         await lockVerificationsOf(tx, v.userId);
         // Again under the lock: a Didit update may have landed since.
@@ -431,18 +431,21 @@ export class VerificationService {
             where: { userId: v.userId, deletedAt: null },
             data: { idVerifiedAt: now },
           });
-          return { updated: next, incomplete: false };
+          return { updated: next, incomplete: false, renewal: false };
         }
 
-        const { incomplete } =
+        const { incomplete, renewal } =
           await this.producerVerification.afterApprovalInTx(
             tx,
             v.userId,
             v.kind as VerificationKind,
             now,
           );
-        return { updated: next, incomplete };
+        return { updated: next, incomplete, renewal };
       },
+      // A Didit start or reconcile may hold the user's lock across a call
+      // to Didit; the default 5 s would time this decision out behind it.
+      VERIFICATION_LOCK_TX,
     );
 
     await emitSettled(this.events, Events.VerificationApproved, {
@@ -451,6 +454,7 @@ export class VerificationService {
       kind: v.kind,
       filedAs,
       ...(incomplete ? { incomplete: true } : {}),
+      ...(incomplete && renewal ? { renewal: true } : {}),
     });
 
     // Admin-only caller: keep the raw documentUrl (round 4 A3).
@@ -499,7 +503,7 @@ export class VerificationService {
       return tx.verification.findUniqueOrThrow({
         where: { id: verificationId },
       });
-    });
+    }, VERIFICATION_LOCK_TX);
 
     await emitSettled(this.events, Events.VerificationRejected, {
       verificationId: updated.id,

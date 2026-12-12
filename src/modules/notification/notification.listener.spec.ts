@@ -184,6 +184,27 @@ describe("NotificationListener verification deep-links", () => {
     );
   });
 
+  it("uses the renewal copy when an approved producer's renewal is not complete yet", async () => {
+    const { listener, notifications } = makeListener();
+
+    await listener.onVerificationApproved({
+      ...base,
+      kind: "TAX_ID",
+      filedAs: "PRODUCER",
+      incomplete: true,
+      renewal: true,
+    });
+
+    expect(notifications.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Renewal document approved",
+        body: "One of your renewal documents was approved. Your verification renews once everything required is approved.",
+        params: expect.objectContaining({ incomplete: "1", renewal: "1" }),
+        actionRoute: "/verify-producer",
+      }),
+    );
+  });
+
   it("writes the expiry notices against the producer profile", async () => {
     const { listener, notifications } = makeListener();
     const payload = {

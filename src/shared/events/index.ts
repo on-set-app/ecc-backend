@@ -340,6 +340,12 @@ export interface VerificationDecidedPayload {
    * business verification still waits on other required documents.
    */
   incomplete?: boolean;
+  /**
+   * With `incomplete`: the producer is verified, and the document is toward
+   * renewing that verification (the notice says "renewal", not "shows as
+   * verified once…").
+   */
+  renewal?: boolean;
 }
 
 export interface ProducerVerificationExpiryPayload {

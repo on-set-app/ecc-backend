@@ -4,13 +4,20 @@ import { Prisma, type ProducerProfile } from "@prisma/client";
 
 import {
   Events,
+  isVerificationTalentKind,
+  PRODUCER_ACCOUNT_GROUPS,
   PRODUCER_REQUIRED_KINDS,
   PRODUCER_VERIFICATION_REMINDER_DAYS,
+  PRODUCER_VERIFICATION_SET_WINDOW_DAYS,
+  producerAccountGroup,
+  ProducerEntityTypeValues,
   producerRequirementOf,
   type ProducerEntityType,
   type ProducerVerificationExpiryPayload,
   type ProducerVerificationSummary,
   type VerificationKind,
+  VERIFICATION_PRODUCER_KINDS,
+  VERIFICATION_TALENT_KINDS,
 } from "@shared";
 
 import { emitSettled } from "../../common/events/emit-settled";
@@ -25,17 +32,19 @@ import {
   approvalEndFor,
   daysUntil,
   decideRecompute,
+  isApprovalLive,
   isCurrentApproval,
   isPartialApproval,
   isStandingApproval,
   renewalOpensAt,
+  staleApprovalSince,
   summarize,
   type PolicyProfile,
   type PolicyRow,
   type RecomputeOutcome,
   type RecomputeReason,
 } from "./producer-verification.policy";
-import { lockVerificationsOf } from "./verification-lock";
+import { lockVerificationsOf, VERIFICATION_LOCK_TX } from "./verification-lock";
 
 // =============================================================================
 // ProducerVerificationService (round 4 set 2) — the producer's business
@@ -57,17 +66,6 @@ import { lockVerificationsOf } from "./verification-lock";
 // =============================================================================
 
 const MS_PER_DAY = 86_400_000;
-
-/**
- * The producer kinds that existed before round 4 set 2 — what the previous
- * revision approves, and what the migration's Q7 backfill dates from.
- */
-const PRE_SET2_PRODUCER_KINDS = [
-  "FILM_SYNDICATE",
-  "COMMERCIAL_REGISTRY",
-  "PORTFOLIO_URL",
-  "REFERENCE",
-] as const satisfies readonly VerificationKind[];
 
 const POLICY_ROW_SELECT = {
   id: true,
@@ -224,10 +222,13 @@ export class ProducerVerificationService {
 
   /**
    * The bookkeeping after an admin approved one of this producer's rows
-   * (inside approve's transaction, under the user's lock), and whether the
-   * producer's notice is the "partly approved" one: anything that did not
-   * grant or renew the badge while the producer is not approved, and a
-   * required document that did not complete a renewal while it is.
+   * (inside approve's transaction, under the user's lock), and which notice
+   * the producer gets:
+   *   - incomplete: the "partly approved" one — anything that did not grant
+   *     or renew the badge while the producer is not approved, and a
+   *     required document that did not complete a renewal while it is;
+   *   - renewal (with incomplete): the producer is approved, so the notice
+   *     is about renewing, not about becoming verified.
    */
   async afterApprovalInTx(
     tx: Prisma.TransactionClient,
@@ -237,11 +238,12 @@ export class ProducerVerificationService {
   ): Promise<{
     readonly action: RecomputeOutcome["action"];
     readonly incomplete: boolean;
+    readonly renewal: boolean;
   }> {
     const profile = await tx.producerProfile.findFirst({
       where: { userId, deletedAt: null },
     });
-    if (!profile) return { action: "NONE", incomplete: false };
+    if (!profile) return { action: "NONE", incomplete: false, renewal: false };
     const outcome = decideRecompute(
       profile,
       await this.rowsOf(tx, userId),
@@ -249,10 +251,12 @@ export class ProducerVerificationService {
       "DECISION",
     );
     await this.apply(tx, profile, outcome, now);
+    const incomplete =
+      outcome.action !== "GRANT" && isPartialApproval(profile, kind, now);
     return {
       action: outcome.action,
-      incomplete:
-        outcome.action !== "GRANT" && isPartialApproval(profile, kind, now),
+      incomplete,
+      renewal: incomplete && isApprovalLive(profile, now),
     };
   }
 
@@ -265,23 +269,25 @@ export class ProducerVerificationService {
     return this.prisma.$transaction(async (tx) => {
       await lockVerificationsOf(tx, userId);
       return this.recomputeInTx(tx, userId, reason, now);
-    });
+    }, VERIFICATION_LOCK_TX);
   }
 
   /**
    * Rollout window: the previous revision keeps serving for a while after
    * the migration has run, and an approval there sets `verified = true` with
-   * no dates (a badge that would never expire). Date every such producer
-   * with the migration's backfill rule (owner Q7): approved at the latest
-   * decision on an APPROVED pre-set-2 producer document, else the profile's
-   * updatedAt; ending 12 months later; approved as its current entityType;
-   * its approved pre-set-2 rows carry the end. Idempotent — only rows still
-   * undated match, re-checked under the row lock, so a grant that lands
-   * first wins. Returns how many producers were dated.
+   * no dates (a badge that would never expire). Date every such producer:
+   * approved at the latest decision on any APPROVED producer document (the
+   * previous revision approves whatever kind it is shown, set-2 kinds
+   * included), else the profile's updatedAt; ending 12 months later;
+   * approved as its current entityType; those approved rows carry the end.
+   * The migration's Q7 backfill reads only the pre-set-2 kinds, the only
+   * ones that exist when it runs, so the two agree. Idempotent — only rows
+   * still undated match, re-checked under the row lock, so a grant that
+   * lands first wins. Returns how many producers were dated.
    */
   async normaliseUndatedApprovals(): Promise<number> {
     return this.prisma.$transaction(async (tx) => {
-      const kinds = Prisma.join([...PRE_SET2_PRODUCER_KINDS]);
+      const kinds = Prisma.join([...VERIFICATION_PRODUCER_KINDS]);
       const dated = await tx.$queryRaw<
         { id: string; userId: string; verificationExpiresAt: Date }[]
       >`
@@ -312,7 +318,7 @@ export class ProducerVerificationService {
             userId: profile.userId,
             status: "APPROVED",
             expiresAt: null,
-            kind: { in: [...PRE_SET2_PRODUCER_KINDS] },
+            kind: { in: [...VERIFICATION_PRODUCER_KINDS] },
           },
           data: { expiresAt: profile.verificationExpiresAt },
         });
@@ -322,6 +328,150 @@ export class ProducerVerificationService {
       }
       return dated.length;
     });
+  }
+
+  /**
+   * Rollout window, entityType: the previous revision creates every profile
+   * as COMPANY (the column default) and changes companyType without
+   * touching entityType, so an independent professional can sit at
+   * COMPANY. For an unverified profile whose companyType is one of the four
+   * account groups, set entityType to the group's (owner Q2) and run the
+   * same bookkeeping as that change made in the app (a grant when the
+   * approvals on file already cover the new type). A verified profile keeps
+   * its type: changing it could take the badge away. Idempotent — only a
+   * mismatched profile matches, re-checked under the user's lock. Bounded
+   * per pass; returns how many profiles changed.
+   */
+  async normaliseEntityTypes(
+    limit: number,
+    now: Date = new Date(),
+  ): Promise<number> {
+    const mismatched = PRODUCER_ACCOUNT_GROUPS.map((group) => ({
+      companyType: group.value,
+      entityType: { not: group.entityType },
+    }));
+    const candidates = await this.prisma.producerProfile.findMany({
+      where: { deletedAt: null, verified: false, OR: mismatched },
+      select: { id: true, userId: true, companyType: true },
+      orderBy: { id: "asc" },
+      take: limit,
+    });
+    let changed = 0;
+    for (const candidate of candidates) {
+      const entityType = producerAccountGroup(
+        candidate.companyType,
+      )?.entityType;
+      if (!entityType) continue;
+      const done = await this.prisma.$transaction(async (tx) => {
+        await lockVerificationsOf(tx, candidate.userId);
+        const { count } = await tx.producerProfile.updateMany({
+          where: {
+            id: candidate.id,
+            deletedAt: null,
+            verified: false,
+            companyType: candidate.companyType,
+            entityType: { not: entityType },
+          },
+          data: { entityType },
+        });
+        if (count === 0) return false;
+        await this.recomputeInTx(
+          tx,
+          candidate.userId,
+          "ENTITY_TYPE_CHANGED",
+          now,
+        );
+        return true;
+      }, VERIFICATION_LOCK_TX);
+      if (!done) continue;
+      changed++;
+      this.logger.log(
+        `Producer ${candidate.id}: entityType set to ${entityType} from companyType "${candidate.companyType}"`,
+      );
+    }
+    return changed;
+  }
+
+  /**
+   * Close approvals that no longer count (staleApprovalSince): EXPIRED,
+   * ending when they stopped counting (an end already on the row is kept).
+   * Otherwise GET /v1/verifications/me shows APPROVED for a document the
+   * summary lists as missing. A talent's own ID (a user with a talent
+   * profile files NATIONAL_ID / PASSPORT as a talent) is left alone. One
+   * producer at a time under the user's lock; idempotent, since only
+   * APPROVED rows change. Bounded per pass; returns how many rows closed.
+   */
+  async expireStaleApprovals(now: Date, limit: number): Promise<number> {
+    const cutoff = new Date(
+      now.getTime() - PRODUCER_VERIFICATION_SET_WINDOW_DAYS * MS_PER_DAY,
+    );
+    // The same rule as staleApprovalSince, so a producer it picks always
+    // has something to close and cannot crowd out the rest.
+    const requiredKind = Prisma.join(
+      ProducerEntityTypeValues.map(
+        (type) =>
+          Prisma.sql`(p."entityType"::text = ${type} AND v."kind"::text IN (${Prisma.join(
+            PRODUCER_REQUIRED_KINDS[type].flat(),
+          )}))`,
+      ),
+      " OR ",
+    );
+    const users = await this.prisma.$queryRaw<{ userId: string }[]>`
+      SELECT DISTINCT p."userId"
+      FROM "ProducerProfile" p
+      JOIN "Verification" v ON v."userId" = p."userId"
+      WHERE p."deletedAt" IS NULL
+        AND v."status" = 'APPROVED'
+        AND COALESCE(v."reviewedAt", v."createdAt") < ${cutoff}
+        AND (${requiredKind})
+        AND (v."kind"::text NOT IN (${Prisma.join([...VERIFICATION_TALENT_KINDS])})
+             OR NOT EXISTS (SELECT 1 FROM "TalentProfile" t
+                            WHERE t."userId" = p."userId"
+                              AND t."deletedAt" IS NULL))
+        AND ((p."verifiedAt" IS NULL AND p."verified" = false)
+             OR v."createdAt" > p."verifiedAt"
+             OR (p."verifiedAt" IS NOT NULL
+                 AND p."verificationExpiresAt" IS NOT NULL
+                 AND p."verificationExpiresAt" <= ${now}))
+      ORDER BY p."userId"
+      LIMIT ${limit}`;
+    let closed = 0;
+    for (const { userId } of users) {
+      closed += await this.prisma.$transaction(async (tx) => {
+        await lockVerificationsOf(tx, userId);
+        const profile = await tx.producerProfile.findFirst({
+          where: { userId, deletedAt: null },
+        });
+        if (!profile) return 0;
+        const talent = await tx.talentProfile.findFirst({
+          where: { userId, deletedAt: null },
+          select: { id: true },
+        });
+        const rows = await tx.verification.findMany({
+          where: { userId, status: "APPROVED" },
+          select: { ...POLICY_ROW_SELECT, expiresAt: true },
+        });
+        let count = 0;
+        for (const row of rows) {
+          const kind = row.kind as VerificationKind;
+          if (talent && isVerificationTalentKind(kind)) continue;
+          const since = staleApprovalSince(row, profile, now);
+          if (!since) continue;
+          const written = await tx.verification.updateMany({
+            where: { id: row.id, status: "APPROVED" },
+            data: { status: "EXPIRED", expiresAt: row.expiresAt ?? since },
+          });
+          count += written.count;
+        }
+        if (count > 0) {
+          this.logger.log(
+            `Producer ${profile.id}: ${count} approval(s) no longer counting closed`,
+          );
+        }
+        return count;
+      }, VERIFICATION_LOCK_TX);
+    }
+    return closed;
   }
 
   /**
@@ -477,7 +627,7 @@ export class ProducerVerificationService {
       });
       this.logger.log(`Producer ${producerId}: approval expired`);
       return lapsed;
-    });
+    }, VERIFICATION_LOCK_TX);
   }
 
   private async apply(
