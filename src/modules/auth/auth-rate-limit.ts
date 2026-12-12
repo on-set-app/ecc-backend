@@ -11,8 +11,9 @@ import { RATE_LIMIT_WINDOW_SECONDS } from "./otp/otp.constants";
 // One fixed one-hour window per `<scope>:<subject>` key, counted by ONE
 // statement (`INSERT … ON CONFLICT DO UPDATE … RETURNING count`), so parallel
 // requests can never share a count. Used by the code request (otp:email,
-// otp:ip). Over the limit it throws OTP_TOO_MANY_ATTEMPTS (429) with
-// params.retryAfterSeconds — one shape for every door that uses it.
+// otp:ip) and the email-status check (email-status:email, email-status:ip).
+// Over the limit it throws the same 429 for every door: OTP_TOO_MANY_ATTEMPTS
+// with params.retryAfterSeconds — the app handles one shape.
 // =============================================================================
 
 function utc(date: Date): Prisma.Sql {

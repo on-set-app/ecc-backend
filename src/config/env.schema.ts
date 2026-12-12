@@ -119,6 +119,14 @@ const EnvObject = z.object({
   OTP_MAX_PER_IP_PER_HOUR: z.coerce.number().int().positive().default(30),
   // A new code for the same address cannot be sent sooner than this.
   OTP_RESEND_COOLDOWN_SECONDS: z.coerce.number().int().min(0).default(30),
+  // Round 4 set 2 (§1.1): POST /auth/email/status, per address and per source
+  // IP, in separate buckets from the code requests above.
+  EMAIL_STATUS_MAX_PER_HOUR: z.coerce.number().int().positive().default(10),
+  EMAIL_STATUS_MAX_PER_IP_PER_HOUR: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(30),
   OTP_DEV_FIXED_CODE: z.preprocess(
     (v) => (v === "" ? undefined : v),
     z
@@ -321,6 +329,10 @@ export interface AppConfig {
     readonly hmacSecret: string;
     readonly devFixedCode: string | undefined;
   };
+  readonly emailStatus: {
+    readonly maxPerHour: number;
+    readonly maxPerIpPerHour: number;
+  };
   readonly plans: {
     /** Null until PRODUCER_PLAN_PRICE_EGP is configured. */
     readonly producerProMonthlyEgp: number | null;
@@ -392,6 +404,10 @@ export function buildAppConfig(env: Env): AppConfig {
       hmacSecret: env.OTP_HMAC_SECRET,
       devFixedCode:
         env.NODE_ENV === "production" ? undefined : env.OTP_DEV_FIXED_CODE,
+    },
+    emailStatus: {
+      maxPerHour: env.EMAIL_STATUS_MAX_PER_HOUR,
+      maxPerIpPerHour: env.EMAIL_STATUS_MAX_PER_IP_PER_HOUR,
     },
     plans: {
       producerProMonthlyEgp: env.PRODUCER_PLAN_PRICE_EGP ?? null,

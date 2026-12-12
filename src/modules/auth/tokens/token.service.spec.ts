@@ -146,6 +146,7 @@ function makeConfig(): AppConfigService {
       hmacSecret: "o".repeat(32),
       devFixedCode: undefined,
     },
+    emailStatus: { maxPerHour: 10, maxPerIpPerHour: 30 },
     plans: { producerProMonthlyEgp: null },
     support: { contactEmail: "support@test.local" },
     rateLimits: { searchPerHour: 120 },

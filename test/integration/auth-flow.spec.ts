@@ -115,6 +115,22 @@ describe("integration — auth flow (email code → pair → refresh → reuse d
 
   it("signs an existing account in, whatever the case of the typed address", async () => {
     const created = await signUp();
+    // Finished (a live profile for its role): since round 4 set 2 a row
+    // without one answers SIGNUP_REQUIRED instead (email-first-signup.spec).
+    await prisma.talentProfile.create({
+      data: {
+        userId: created.user.id,
+        displayName: "Auth Flow",
+        dob: new Date("1995-05-05T00:00:00.000Z"),
+        gender: "FEMALE",
+        city: "Cairo",
+        governorate: "Cairo",
+        categories: ["ACTOR"],
+        languages: [],
+        dialects: [],
+        skills: [],
+      },
+    });
 
     const pair = await logIn("  Auth-Flow@Example.TEST ");
 

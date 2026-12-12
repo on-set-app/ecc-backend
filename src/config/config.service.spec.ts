@@ -146,6 +146,21 @@ describe("AppConfigService", () => {
       expect(svc.otp.maxPerIpPerHour).toBe(30);
     });
 
+    // Round 4 set 2: POST /auth/email/status limits.
+    it("applies the email-status limit defaults", () => {
+      const svc = AppConfigService.fromProcessEnv(validEnv());
+      expect(svc.emailStatus).toEqual({ maxPerHour: 10, maxPerIpPerHour: 30 });
+    });
+
+    it("reads the email-status limits from the env", () => {
+      const svc = AppConfigService.fromProcessEnv({
+        ...validEnv(),
+        EMAIL_STATUS_MAX_PER_HOUR: "4",
+        EMAIL_STATUS_MAX_PER_IP_PER_HOUR: "12",
+      });
+      expect(svc.emailStatus).toEqual({ maxPerHour: 4, maxPerIpPerHour: 12 });
+    });
+
     it("throws a descriptive error when a required secret is missing", () => {
       const env = validEnv();
       delete env.JWT_ACCESS_SECRET;

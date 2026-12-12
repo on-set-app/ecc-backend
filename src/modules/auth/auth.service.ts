@@ -2,6 +2,8 @@ import { Injectable } from "@nestjs/common";
 import type { User } from "@prisma/client";
 
 import type {
+  EmailStatusInput,
+  EmailStatusResult,
   LoginLocale,
   OtpRequestInput,
   OtpVerifyInput,
@@ -20,14 +22,19 @@ import {
   ProfileLockedRoleSwitchError,
   SignupRequiredError,
 } from "../../common/errors/domain-errors";
+import { AppConfigService } from "../../config/config.service";
 import { PrismaService } from "../../infra/prisma/prisma.service";
 import { UsersService } from "../users/users.service";
 
+import { consumeAuthRateLimit } from "./auth-rate-limit";
 import {
+  accountExists,
   FINISHED_ACCOUNT_INCLUDE,
+  FINISHED_ACCOUNT_SELECT,
   finishedAccountRole,
   type FinishedAccountCandidate,
 } from "./finished-account";
+import { RATE_LIMIT_SCOPES } from "./otp/otp.constants";
 import { OtpService } from "./otp/otp.service";
 import { TokenService } from "./tokens/token.service";
 
@@ -46,7 +53,46 @@ export class AuthService {
     private readonly otp: OtpService,
     private readonly tokens: TokenService,
     private readonly users: UsersService,
+    private readonly config: AppConfigService,
   ) {}
+
+  /**
+   * Round 4 set 2 (§1.1): does this address already have an account? True
+   * for a finished account or a live admin (finished-account.ts); false for
+   * no row, a half-made row and a deleted one — exactly the addresses verify
+   * without a signup block signs in (or sends to the back office). Writes
+   * nothing but its own rate-limit counters, and sends no email.
+   */
+  async emailStatus(
+    input: EmailStatusInput,
+    ctx: AuthContext = {},
+  ): Promise<EmailStatusResult> {
+    const now = new Date();
+    const title = "Too many email checks; try again later";
+    const limits = this.config.emailStatus;
+    if (ctx.ip) {
+      await consumeAuthRateLimit(
+        this.prisma,
+        `${RATE_LIMIT_SCOPES.STATUS_IP}:${ctx.ip}`,
+        limits.maxPerIpPerHour,
+        now,
+        title,
+      );
+    }
+    await consumeAuthRateLimit(
+      this.prisma,
+      `${RATE_LIMIT_SCOPES.STATUS_EMAIL}:${input.email}`,
+      limits.maxPerHour,
+      now,
+      title,
+    );
+
+    const user = await this.prisma.user.findUnique({
+      where: { email: input.email },
+      select: FINISHED_ACCOUNT_SELECT,
+    });
+    return { exists: accountExists(user) };
+  }
 
   async requestOtp(
     input: OtpRequestInput,
@@ -231,9 +277,15 @@ export class AuthService {
     existing: FinishedAccountCandidate | null,
     signup: OtpVerifyInput["signup"],
   ): Promise<void> {
-    // An unknown address never gets an account silently: the app must come
+    // An address with no account never gets one silently: the app must come
     // back with name + consent, and that retry needs no new email.
-    if (!existing && !signup) {
+    // Round 4 set 2 (§1.2): "no account" is what email/status calls
+    // `exists: false` — no row, or a half-made row (no live profile for its
+    // role), which then completes sign-up with the signup block as before.
+    // A deleted row is not asked to sign up: it goes on to ACCOUNT_LOCKED.
+    const noAccount =
+      !existing || (existing.deletedAt === null && !accountExists(existing));
+    if (noAccount && !signup) {
       await this.otp.release(email, codeHash);
       throw new SignupRequiredError(
         "Signup required",

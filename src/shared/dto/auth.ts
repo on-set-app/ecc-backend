@@ -32,6 +32,24 @@ export const OtpRequestInput = z.object({
 });
 export type OtpRequestInput = z.infer<typeof OtpRequestInput>;
 
+// =============================================================================
+// Round 4 set 2 (§1.1): email-first sign-up. POST /v1/auth/email/status tells
+// the app, before any code is sent, whether the address already has an
+// account, so it can offer "Sign in" at once. `exists` is true for a FINISHED
+// account (the same definition as ACCOUNT_EXISTS) or an admin; nothing else
+// is returned. Anonymous and rate limited per IP and per email; sends no
+// email and creates nothing.
+// =============================================================================
+export const EmailStatusInput = z.object({
+  email: LoginEmail,
+});
+export type EmailStatusInput = z.infer<typeof EmailStatusInput>;
+
+export const EmailStatusResult = z.object({
+  exists: z.boolean(),
+});
+export type EmailStatusResult = z.infer<typeof EmailStatusResult>;
+
 // A code pasted from an Arabic mail client can arrive in Arabic-Indic digits.
 const OtpCode = z.preprocess(
   (v) => (typeof v === "string" ? toAsciiDigits(v.trim()) : v),
