@@ -146,6 +146,69 @@ describe("AppConfigService", () => {
       expect(svc.otp.maxPerIpPerHour).toBe(30);
     });
 
+    // Round 4 set 2: the email-first sign-up knobs.
+    it("applies the email-status limits and the sign-up code hold defaults", () => {
+      const svc = AppConfigService.fromProcessEnv(validEnv());
+      expect(svc.emailStatus).toEqual({ maxPerHour: 10, maxPerIpPerHour: 30 });
+      expect(svc.otp.signupHoldSeconds).toBe(900);
+      expect(svc.otp.signupHoldMaxSeconds).toBe(1800);
+    });
+
+    it("reads the email-status limits and the sign-up code hold from the env", () => {
+      const svc = AppConfigService.fromProcessEnv({
+        ...validEnv(),
+        EMAIL_STATUS_MAX_PER_HOUR: "4",
+        EMAIL_STATUS_MAX_PER_IP_PER_HOUR: "12",
+        OTP_SIGNUP_HOLD_SECONDS: "600",
+        OTP_SIGNUP_HOLD_MAX_SECONDS: "1200",
+      });
+      expect(svc.emailStatus).toEqual({ maxPerHour: 4, maxPerIpPerHour: 12 });
+      expect(svc.otp.signupHoldSeconds).toBe(600);
+      expect(svc.otp.signupHoldMaxSeconds).toBe(1200);
+    });
+
+    describe("OTP_SIGNUP_HOLD_MAX_SECONDS >= OTP_TTL_SECONDS + OTP_SIGNUP_HOLD_SECONDS", () => {
+      const withHold = (ttl: string, hold: string, max: string) => ({
+        ...validEnv(),
+        OTP_TTL_SECONDS: ttl,
+        OTP_SIGNUP_HOLD_SECONDS: hold,
+        OTP_SIGNUP_HOLD_MAX_SECONDS: max,
+      });
+
+      it("accepts the defaults (300 + 900 <= 1800) and an exact fit", () => {
+        expect(() => AppConfigService.fromProcessEnv(validEnv())).not.toThrow();
+        const exact = AppConfigService.fromProcessEnv(
+          withHold("300", "900", "1200"),
+        );
+        expect(exact.otp.signupHoldMaxSeconds).toBe(1200);
+      });
+
+      it("refuses a cap one second short, naming the variable and the sum", () => {
+        expect(() =>
+          AppConfigService.fromProcessEnv(withHold("300", "900", "1199")),
+        ).toThrow(
+          /OTP_SIGNUP_HOLD_MAX_SECONDS: must be at least OTP_TTL_SECONDS \+ OTP_SIGNUP_HOLD_SECONDS \(300 \+ 900 = 1200\); got 1199/,
+        );
+      });
+
+      it("checks against the defaults of whichever side is not set", () => {
+        // A longer code TTL alone breaks the default 1800 cap (1000 + 900).
+        expect(() =>
+          AppConfigService.fromProcessEnv({
+            ...validEnv(),
+            OTP_TTL_SECONDS: "1000",
+          }),
+        ).toThrow(/OTP_SIGNUP_HOLD_MAX_SECONDS/);
+        // So does a cap below the default sum.
+        expect(() =>
+          AppConfigService.fromProcessEnv({
+            ...validEnv(),
+            OTP_SIGNUP_HOLD_MAX_SECONDS: "900",
+          }),
+        ).toThrow(/= 1200\); got 900/);
+      });
+    });
+
     it("throws a descriptive error when a required secret is missing", () => {
       const env = validEnv();
       delete env.JWT_ACCESS_SECRET;

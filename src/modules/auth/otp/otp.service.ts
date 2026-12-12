@@ -12,15 +12,17 @@ import {
   OtpResendCooldownError,
   OtpTooManyAttemptsError,
 } from "../../../common/errors/domain-errors";
+import { rateLimitIpKey } from "../../../common/net/rate-limit-ip-key";
 import { PrismaService } from "../../../infra/prisma/prisma.service";
+import { consumeAuthRateLimit } from "../auth-rate-limit";
 import { redactEmail } from "../email/redact-email";
-import { EMAIL_PORT, type EmailPort } from "../ports/email.port";
-
 import {
-  MAX_CODE_ATTEMPTS,
-  RATE_LIMIT_SCOPES,
-  RATE_LIMIT_WINDOW_SECONDS,
-} from "./otp.constants";
+  EMAIL_PORT,
+  type EmailPort,
+  type LoginCodePurpose,
+} from "../ports/email.port";
+
+import { MAX_CODE_ATTEMPTS, RATE_LIMIT_SCOPES } from "./otp.constants";
 
 // =============================================================================
 // Login codes on Postgres (2026-11-02; were Redis keys + a Lua script).
@@ -40,15 +42,18 @@ import {
 //                     WHERE of the code upsert itself.
 //
 // Verification is split into check() and consume() so the auth service can
-// answer SIGNUP_REQUIRED (unknown address) or ACCOUNT_EXISTS (signup on a
+// answer SIGNUP_REQUIRED (no finished account) or ACCOUNT_EXISTS (signup on a
 // finished account) without burning the code; release() hands back the
-// attempt such a correct check spent.
+// attempt such a correct check spent, and holdForSignup() keeps a
+// SIGNUP_REQUIRED code alive long enough for the sign-up screens.
 // Times are passed from Node as UTC (the columns are `timestamp(3)` in UTC).
 // =============================================================================
 
 export interface OtpRequestContext {
   readonly locale: LoginLocale;
   readonly ip?: string;
+  /** Which copy the code email uses; sign-in when omitted. */
+  readonly purpose?: LoginCodePurpose;
 }
 
 function utc(date: Date): Prisma.Sql {
@@ -72,13 +77,15 @@ export class OtpService {
     await this.assertOutsideCooldown(email, now);
 
     if (ctx.ip) {
-      await this.consumeRateLimit(
-        `${RATE_LIMIT_SCOPES.IP}:${ctx.ip}`,
+      await consumeAuthRateLimit(
+        this.prisma,
+        `${RATE_LIMIT_SCOPES.IP}:${rateLimitIpKey(ctx.ip)}`,
         this.config.otp.maxPerIpPerHour,
         now,
       );
     }
-    await this.consumeRateLimit(
+    await consumeAuthRateLimit(
+      this.prisma,
       `${RATE_LIMIT_SCOPES.EMAIL}:${email}`,
       this.config.otp.maxPerHour,
       now,
@@ -103,6 +110,9 @@ export class OtpService {
         to: email,
         code,
         locale: ctx.locale,
+        purpose: ctx.purpose ?? "SIGN_IN",
+        // The normal TTL, also on a sign-up code: the longer hold only
+        // starts once verify has answered SIGNUP_REQUIRED.
         expiresInMinutes: Math.max(
           1,
           Math.round(this.config.otp.ttlSeconds / 60),
@@ -164,6 +174,37 @@ export class OtpService {
       WHERE "email" = ${email}
         AND "codeHash" = ${codeHash}
         AND "attempts" > 0`;
+  }
+
+  /**
+   * Round 4 set 2 (§1.3): keep a code that verify just answered
+   * SIGNUP_REQUIRED with (checked correct, no finished account) usable for the
+   * account-type, consent and name screens before the final verify with the
+   * same code. Its expiry becomes
+   *   max(current expiry, min(now + signupHoldSeconds,
+   *                           issued + signupHoldMaxSeconds))
+   * — at least the hold from now, never past the cap from issue time, never
+   * shorter than it was. Attempts are untouched: wrong guesses still count
+   * toward MAX_CODE_ATTEMPTS. Keyed on the stored hash, which only a correct
+   * check() returns; a no-op once the code expired, was consumed, or was
+   * replaced by a resend (createdAt is reset on every issue).
+   */
+  async holdForSignup(email: string, codeHash: string): Promise<void> {
+    const now = this.now();
+    const { signupHoldSeconds, signupHoldMaxSeconds } = this.config.otp;
+    const holdUntil = new Date(now.getTime() + signupHoldSeconds * 1000);
+    await this.prisma.$executeRaw`
+      UPDATE "EmailOtp"
+      SET "expiresAt" = GREATEST(
+            "expiresAt",
+            LEAST(
+              ${utc(holdUntil)},
+              "createdAt" + (${signupHoldMaxSeconds}::int * INTERVAL '1 second')
+            )
+          )
+      WHERE "email" = ${email}
+        AND "codeHash" = ${codeHash}
+        AND "expiresAt" > ${utc(now)}`;
   }
 
   /** Delete the checked code; exactly one of any parallel callers succeeds. */
@@ -246,45 +287,6 @@ export class OtpService {
     const readyAt =
       lastSentAt.getTime() + this.config.otp.resendCooldownSeconds * 1000;
     return Math.ceil((readyAt - now.getTime()) / 1000);
-  }
-
-  /** Fixed one-hour window; one statement, so parallel requests cannot share a count. */
-  private async consumeRateLimit(
-    key: string,
-    limit: number,
-    now: Date,
-  ): Promise<void> {
-    const windowCutoff = new Date(
-      now.getTime() - RATE_LIMIT_WINDOW_SECONDS * 1000,
-    );
-    const rows = await this.prisma.$queryRaw<
-      Array<{ count: number; windowStart: Date }>
-    >`
-      INSERT INTO "AuthRateLimit" ("key", "count", "windowStart")
-      VALUES (${key}, 1, ${utc(now)})
-      ON CONFLICT ("key") DO UPDATE
-      SET "count" = CASE WHEN "AuthRateLimit"."windowStart" <= ${utc(windowCutoff)}
-                         THEN 1 ELSE "AuthRateLimit"."count" + 1 END,
-          "windowStart" = CASE WHEN "AuthRateLimit"."windowStart" <= ${utc(windowCutoff)}
-                               THEN ${utc(now)} ELSE "AuthRateLimit"."windowStart" END
-      RETURNING "count", "windowStart"`;
-    const row = rows[0]!;
-    if (row.count > limit) {
-      const retryAfterSeconds = Math.max(
-        1,
-        Math.ceil(
-          (row.windowStart.getTime() +
-            RATE_LIMIT_WINDOW_SECONDS * 1000 -
-            now.getTime()) /
-            1000,
-        ),
-      );
-      throw new OtpTooManyAttemptsError(
-        "Too many OTP requests; try again later",
-        undefined,
-        { retryAfterSeconds },
-      );
-    }
   }
 
   private generateCode(): string {

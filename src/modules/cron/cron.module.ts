@@ -2,6 +2,8 @@ import { Module } from "@nestjs/common";
 import { OAuth2Client } from "google-auth-library";
 
 import type { CronJobSource } from "../../infra/cron/cron-lock.service";
+import { AuthRateLimitSweepCron } from "../auth/auth-rate-limit-sweep.cron";
+import { AuthModule } from "../auth/auth.module";
 import { BookingAutoCompleteCron } from "../booking/booking-auto-complete.cron";
 import { BookingModule } from "../booking/booking.module";
 import { SavedRoleDeadlineCron } from "../discovery/saved-role-deadline.cron";
@@ -32,6 +34,7 @@ const SOURCES = [
   BookingAutoCompleteCron,
   TapeRetentionCron,
   SavedSearchCron,
+  AuthRateLimitSweepCron,
 ] as const;
 
 @Module({
@@ -43,6 +46,7 @@ const SOURCES = [
     BookingModule,
     TapeModule,
     SavedSearchModule,
+    AuthModule,
   ],
   controllers: [CronController],
   providers: [

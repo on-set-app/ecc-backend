@@ -1,6 +1,6 @@
 import { shootDayToIso } from "../dto/project";
 
-import { platformDayStartUtc } from "./conflict";
+import { platformDayStartUtc } from "./platform-day";
 import {
   hasShootEnded,
   nextShootDay,

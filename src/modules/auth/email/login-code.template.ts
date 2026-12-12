@@ -1,5 +1,7 @@
 import type { LoginLocale } from "@shared";
 
+import type { LoginCodePurpose } from "../ports/email.port";
+
 // =============================================================================
 // The login-code email, in Arabic (first) and English.
 // -----------------------------------------------------------------------------
@@ -7,12 +9,16 @@ import type { LoginLocale } from "@shared";
 // without opening the mail. Nothing user-supplied is interpolated: the code
 // is six digits and the expiry a number, so the HTML needs no escaping.
 // Arabic copy is gender-neutral (no imperative addressed to one gender).
+// Round 4 set 2: an address with no account gets "create your account" copy
+// (SIGN_UP); only the subject and the opening line change.
 // =============================================================================
 
 export interface LoginCodeTemplateInput {
   readonly code: string;
   readonly locale: LoginLocale;
   readonly expiresInMinutes: number;
+  /** Sign-in copy when omitted. */
+  readonly purpose?: LoginCodePurpose;
 }
 
 export interface RenderedEmail {
@@ -37,19 +43,33 @@ function arabicMinutes(n: number): string {
   return `${n} دقيقة`;
 }
 
-function copyFor(code: string, locale: LoginLocale, minutes: number): Copy {
+function copyFor(
+  code: string,
+  locale: LoginLocale,
+  minutes: number,
+  purpose: LoginCodePurpose,
+): Copy {
+  const signUp = purpose === "SIGN_UP";
   if (locale === "ar") {
     return {
-      subject: `كود دخول ON-SET: ${code}`,
-      intro: "ده كود الدخول لحسابك على ON-SET:",
+      subject: signUp
+        ? `كود إنشاء حساب ON-SET: ${code}`
+        : `كود دخول ON-SET: ${code}`,
+      intro: signUp
+        ? "ده كود إنشاء حسابك على ON-SET:"
+        : "ده كود الدخول لحسابك على ON-SET:",
       expiry: `الكود بيشتغل مرة واحدة، وصلاحيته بتخلص بعد ${arabicMinutes(minutes)}.`,
       ignore: "لو ماطلبتش الكود، تقدر تتجاهل الإيميل ده بأمان.",
       neverAsk: "فريق ON-SET عمره ما هيطلب منك الكود ده.",
     };
   }
   return {
-    subject: `Your ON-SET sign-in code: ${code}`,
-    intro: "Your ON-SET sign-in code:",
+    subject: signUp
+      ? `Your code to create your ON-SET account: ${code}`
+      : `Your ON-SET sign-in code: ${code}`,
+    intro: signUp
+      ? "Your code to create your ON-SET account:"
+      : "Your ON-SET sign-in code:",
     expiry: `It works once and expires in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`,
     ignore:
       "If you didn't ask for this code, you can safely ignore this email.",
@@ -60,8 +80,8 @@ function copyFor(code: string, locale: LoginLocale, minutes: number): Copy {
 export function renderLoginCodeEmail(
   input: LoginCodeTemplateInput,
 ): RenderedEmail {
-  const { code, locale, expiresInMinutes } = input;
-  const copy = copyFor(code, locale, expiresInMinutes);
+  const { code, locale, expiresInMinutes, purpose = "SIGN_IN" } = input;
+  const copy = copyFor(code, locale, expiresInMinutes, purpose);
   const dir = locale === "ar" ? "rtl" : "ltr";
 
   const text = [

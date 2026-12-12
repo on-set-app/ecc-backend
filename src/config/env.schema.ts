@@ -119,6 +119,20 @@ const EnvObject = z.object({
   OTP_MAX_PER_IP_PER_HOUR: z.coerce.number().int().positive().default(30),
   // A new code for the same address cannot be sent sooner than this.
   OTP_RESEND_COOLDOWN_SECONDS: z.coerce.number().int().min(0).default(30),
+  // Round 4 set 2 (§1.3): after verify answers SIGNUP_REQUIRED (correct code,
+  // no finished account) the code is kept usable for at least this long, so
+  // the app's account-type, consent and name screens fit before the final
+  // verify with the same code — but never past issue time + the max below.
+  OTP_SIGNUP_HOLD_SECONDS: z.coerce.number().int().positive().default(900),
+  OTP_SIGNUP_HOLD_MAX_SECONDS: z.coerce.number().int().positive().default(1800),
+  // Round 4 set 2 (§1.1): POST /auth/email/status, per address and per source
+  // IP, in separate buckets from the code requests above.
+  EMAIL_STATUS_MAX_PER_HOUR: z.coerce.number().int().positive().default(10),
+  EMAIL_STATUS_MAX_PER_IP_PER_HOUR: z.coerce
+    .number()
+    .int()
+    .positive()
+    .default(30),
   OTP_DEV_FIXED_CODE: z.preprocess(
     (v) => (v === "" ? undefined : v),
     z
@@ -203,6 +217,21 @@ export const EnvSchema = EnvObject.superRefine((env, ctx) => {
       code: z.ZodIssueCode.custom,
       path: ["CLIENT_LINK_BASE_URL"],
       message: "must be https in production",
+    });
+  }
+  // Round 4 set 2 (§1.3): SIGNUP_REQUIRED can be answered as late as the end
+  // of the code's TTL, and the hold must still give the sign-up screens their
+  // full OTP_SIGNUP_HOLD_SECONDS from then without passing the cap from issue.
+  const holdNeeds = env.OTP_TTL_SECONDS + env.OTP_SIGNUP_HOLD_SECONDS;
+  if (env.OTP_SIGNUP_HOLD_MAX_SECONDS < holdNeeds) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["OTP_SIGNUP_HOLD_MAX_SECONDS"],
+      message:
+        `must be at least OTP_TTL_SECONDS + OTP_SIGNUP_HOLD_SECONDS ` +
+        `(${env.OTP_TTL_SECONDS} + ${env.OTP_SIGNUP_HOLD_SECONDS} = ${holdNeeds}); ` +
+        `got ${env.OTP_SIGNUP_HOLD_MAX_SECONDS}, so a code verified late in its ` +
+        `lifetime would get less than OTP_SIGNUP_HOLD_SECONDS for the sign-up screens`,
     });
   }
   // Without these, the cron endpoint refuses every call and no sweep runs.
@@ -318,8 +347,16 @@ export interface AppConfig {
     readonly maxPerHour: number;
     readonly maxPerIpPerHour: number;
     readonly resendCooldownSeconds: number;
+    /** After SIGNUP_REQUIRED the code lives at least this long from then… */
+    readonly signupHoldSeconds: number;
+    /** …but never longer than this from when it was issued. */
+    readonly signupHoldMaxSeconds: number;
     readonly hmacSecret: string;
     readonly devFixedCode: string | undefined;
+  };
+  readonly emailStatus: {
+    readonly maxPerHour: number;
+    readonly maxPerIpPerHour: number;
   };
   readonly plans: {
     /** Null until PRODUCER_PLAN_PRICE_EGP is configured. */
@@ -389,9 +426,15 @@ export function buildAppConfig(env: Env): AppConfig {
       maxPerHour: env.OTP_MAX_PER_HOUR,
       maxPerIpPerHour: env.OTP_MAX_PER_IP_PER_HOUR,
       resendCooldownSeconds: env.OTP_RESEND_COOLDOWN_SECONDS,
+      signupHoldSeconds: env.OTP_SIGNUP_HOLD_SECONDS,
+      signupHoldMaxSeconds: env.OTP_SIGNUP_HOLD_MAX_SECONDS,
       hmacSecret: env.OTP_HMAC_SECRET,
       devFixedCode:
         env.NODE_ENV === "production" ? undefined : env.OTP_DEV_FIXED_CODE,
+    },
+    emailStatus: {
+      maxPerHour: env.EMAIL_STATUS_MAX_PER_HOUR,
+      maxPerIpPerHour: env.EMAIL_STATUS_MAX_PER_IP_PER_HOUR,
     },
     plans: {
       producerProMonthlyEgp: env.PRODUCER_PLAN_PRICE_EGP ?? null,

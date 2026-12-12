@@ -265,6 +265,97 @@ round 3 still isn't on TestFlight. Options:
   Actions. It needs a one-time `eas login` and Apple credentials from the user, plus an `eas.json`
   from me.
 
+## §4b Next set: sign-up rework + onboarding (owner, 2026-12-12) — backend plan
+
+Owner's answers (2026-12-12): email first, with a check that tells the app whether the email already has
+an account; one role per email; no role-mismatch flow (an existing email signs in with its own role);
+**remove the Calendar entirely**; onboarding = intro photo screens (mobile only) **and** producer
+sign-up screens; this set goes ahead of the old set 2 (F, E4, E5). Notion (relayed, not read here —
+this session has no Notion access): producers verify the business (Commercial Registry certificate,
+Tax ID, business license, the representative's ID, agency credentials if applicable); agencies set up
+an organization with team members; flow = upload, automated checks, manual review; Verified badge
+valid 12 months with a re-verification reminder; statuses Pending review / Approved / Expired; keep
+only status and minimal metadata, delete raw documents per retention policy; onboarding needs role,
+language (AR default, EN) and ToS/Privacy consent.
+
+### Facts that shape it (backend main 7afbe1b)
+- No endpoint says whether an email exists (`otp/request` always 204). New users are created as TALENT
+  with no profile; the role is set later (`POST /auth/role`). `User.locale` defaults to `ar` and comes
+  from `signup.consent.locale`. Legal versions are still `2026-07-27-placeholder`.
+- There is **no mobile logout route** (refresh families are only revoked by admin logout).
+- Calendar = `TalentUnavailableDay`, `/v1/talents/me/unavailable-days`, `ConflictService` and the
+  `conflict` field on discover roles, booking detail, hub invitations (non-nullable) and invitations.
+  The "busy flag on applicants" **does not exist** (only a stale comment). No notification, cron or
+  admin metric uses it. Cairo calendar-day helpers (shoot end, apply deadline, hub, metrics) stay.
+- Producer: `ProducerProfile` is 1:1 with a user, `companyType` is a free string limited to
+  studio/agency/freelance/brand, `verified` is set on any approved producer kind and **never unset**.
+  `Verification.expiresAt` is never written; no expiry job or reminder exists. Raw documents are
+  already deleted at the first hourly retention run after a decision. Didit is talent-only. Submit
+  requires `producer.verified`; admin approve doesn't check it. No organization/team concept exists.
+
+### Workstreams (backend)
+- **S2-A Sign-up rework.**
+  - `POST /v1/auth/email-status` `{email}` → `{exists: boolean}`. `exists` = a finished account, a
+    locked (deleted) account or an admin (those get their usual error after the code); half-made rows
+    are `false` so they finish sign-up. Rate limits: per IP (AuthRateLimit scope, ~30/hour) plus a
+    tight throttler burst limit; the enumeration trade-off is the owner's call, documented.
+  - `signup` block gains `role` (TALENT|PRODUCER, + `accountType` as in `POST /auth/role`), optional
+    for old builds, so the account is created with its role in one step.
+  - Verify with a `signup` block on a finished account **signs in** (role from the account, nothing
+    written, `isNewAccount: false`) instead of 409 `ACCOUNT_EXISTS` — no dead end if the check and the
+    verify race. ACCOUNT_EXISTS stays listed for builds that map it.
+  - The code email says which case it is: "Your ON-SET sign-in code" vs "Your code to create your
+    ON-SET account" (EN/AR, Egyptian colloquial).
+  - `POST /v1/auth/logout` `{refreshToken}` revokes the family (the app also clears the badge).
+- **S2-B Producer sign-up and business verification.**
+  - Account groups and types (Agency / Production company / Independent professional / Brand or
+    direct client → the Notion types) as a shared code list with EN/AR labels; old
+    studio/agency/freelance/brand mapped. ProducerProfile gains `accountGroup`, `accountType`,
+    `contactName` + `jobTitle` (organizations), `about`, social links; phone stays on `PUT /me/phone`.
+  - New verification kinds as needed (`TAX_ID`, `BUSINESS_LICENSE`, `AGENCY_CREDENTIALS`;
+    `COMMERCIAL_REGISTRY` exists). The representative's ID and Independent professionals' ID go
+    through Didit, extended to producers.
+  - A business verification is one **case**: the required documents for the account's group are
+    submitted together, checked automatically (type, size, completeness, Didit for the person) and
+    reviewed together by admin. ProducerProfile carries the summary: `verificationStatus`
+    (NOT_SUBMITTED / PENDING_REVIEW / APPROVED / REJECTED / EXPIRED), `verifiedAt`,
+    `verificationExpiresAt` (= approval + 12 months).
+  - Expiry cron: on expiry the badge goes off (`verified = false`); reminders 30 and 7 days before
+    (new notification types, EN/AR). Retention stays "delete raw files right after the decision";
+    keep only kind, status, dates and the reviewer's reference number.
+  - Publish gate per answer to Q4.
+  - Admin review endpoints extended for the case (the admin panel needs a follow-up PR).
+- **S2-C Remove the Calendar.** Delete the availability module, routes, `ConflictService`,
+  `TalentUnavailableDay` (migration drops the table), its enums/constants/seed/tests and the
+  availability-only parts of `shared/scheduling/conflict.ts`. The `conflict` response fields are
+  kept for one release as a constant "no conflict" value so the round-4 TestFlight app doesn't fail
+  to parse the hub (its schema requires it), then removed.
+- **S2-D Onboarding basics.** Language at sign-up (AR default) and consent are already supported;
+  verify the contract covers them. Final ToS/Privacy versions are needed before launch.
+
+Contract: `docs/round-4/SET2-CONTRACT.md`, written by the mobile session (ecc-mobile cb67ebd) and
+copied here byte for byte. **Where it differs from the workstreams above, the contract wins**: the
+route is `POST /v1/auth/email/status`; a verify with a `signup` block on a finished account keeps
+answering 409 `ACCOUNT_EXISTS`; the role is still set with `POST /auth/role` (no `role` in the
+`signup` block); no logout route; the producer kind is `entityType` COMPANY | INDIVIDUAL.
+
+### Questions for the owner (2026-12-12)
+1. The producer account types (the Notion list, 4 groups, with Arabic): please paste them here. Code
+   list now (recommended) or admin-managed lists now (decision 3, more work)?
+2. Required documents per group. Proposal: Production company and Brand = Commercial Registry +
+   Tax ID + representative's ID (Didit); Agency = the same + agency credentials; Independent
+   professional = national ID (Didit) only. Where does "business license" apply?
+3. "Automated checks": file type/size/completeness + Didit for the person's ID (proposal). Anything
+   more (OCR, government registry lookup)?
+4. Publish gate: let producers submit while verification is pending and block only admin approval
+   of the first project until verified (recommended), or keep today's "can't submit until verified"?
+5. Expiry: badge off at 12 months, reminders 30 and 7 days before, live projects stay live, new
+   submissions blocked until re-verified. OK?
+6. Agency team members (several users per organization, invites, permissions) changes the account
+   model. Separate set right after this one (recommended), with only the organization profile now?
+7. Existing verified producers: keep them verified with expiry = their approval date + 12 months?
+8. Final Terms and Privacy documents: ready? Consent records their version.
+
 ## §5 Status log
 - 2026-12-11 — Notes read, code mapped, plan written.
 - 2026-12-11 — User answers folded in: voice acting back without audio; keep Extra (my call);
@@ -372,3 +463,66 @@ round 3 still isn't on TestFlight. Options:
   integration 35 suites / 317 ✓ ×3. User (via another session, with Allow): merge PR #15 once CI passes
   on the final commit and watch the deploy (deploy.yml runs on push to main); TestFlight is left to the
   mobile session (mobile PR #18 → round-4 build).
+- 2026-12-11 — **Backend set 1 merged and deployed.** PR #15 merged at the user's request (via another
+  session, with Allow) after CI passed on 9d164e1 → main 7afbe1b. deploy.yml run 48875311124: changes ✓,
+  ci/test ✓, ci/image ✓, Deploy API to Cloud Run ✓ (migrate job, health-gated rollout; no new
+  migrations), proxy Worker skipped (unchanged). Live API not probed from the cloud session (host not in
+  its network allowlist). TestFlight left to the mobile session (mobile PR #18 → round-4 build).
+- 2026-12-11 — **User feedback on round 4** (via another session, with Allow): some requirements were
+  missed (e.g. the onboarding screens); the existing-email sign-up UX is poor and must follow good
+  practice for talent and producers; the Calendar feature is not needed for now; read the Notion doc
+  carefully and ask planning questions. The backend cloud session **can't reach Notion** (no connector;
+  host blocked). Proposed sign-up rework and questions sent back; waiting on Notion access + answers.
+- 2026-12-12 — Owner answered the planning questions (relayed with Allow): email check, one role per
+  email, no mismatch flow, remove Calendar entirely, onboarding = intro photos + producer sign-up, this
+  set before old set 2. Backend facts mapped; backend plan + 8 questions written to §4b.
+- 2026-12-12 — **Owner answers to the set-2 questions** (relayed with Allow, "go with your picks"):
+  1. Producer account types: a code list now, four groups — production company, brand, agency,
+     independent professional (EN/AR labels).
+  2. Documents: production company and brand = Commercial Registry + Tax ID + representative's ID,
+     all required; agency = the same, agency credentials optional; business licence optional for any
+     company; independent professional = national ID only.
+  3. Automated checks: file type, size and completeness, plus Didit for the person's ID. No OCR or
+     registry lookup.
+  4. Producers can submit their first project while verification is pending; only approval (going
+     live) is blocked.
+  5. At 12 months the badge goes off, live projects stay live, new projects are blocked until
+     re-verified.
+  6. Agency team members are a separate set right after this one; only the organisation profile now.
+  7. Existing verified producers stay verified until their approval date + 12 months.
+  8. Final Terms/Privacy not ready; keep the placeholders.
+  Contract: the mobile session's `SET2-CONTRACT.md` (ecc-mobile cb67ebd), copied here byte for byte;
+  it supersedes §4b where they differ. Backend ships it as **two PRs**: PR A = Part 1 (email-first
+  sign-up) + Calendar removal, on `feat/production-round-4-set2` (mobile PR 1 needs it); PR B =
+  Part 2 (producer verification, the draft), on `feat/production-round-4-set2-producer`, stacked on
+  PR A, so Part 2's names can be confirmed before it reaches TestFlight producers.
+- 2026-12-12 — **S2-C merged into feat/production-round-4-set2** (056d573): availability module and
+  `/v1/talents/me/unavailable-days` removed (404), conflict checks gone, `TalentUnavailableDay` dropped
+  (migration `20261212100000_r4s2_drop_calendar`, data loss by design). `conflict` stays one release:
+  `null` on discover role, booking and invitation; `{status:"NONE",items:[]}` on hub invitations.
+  Worktree checks: typecheck/lint/build ✓, unit 128 suites / 1984 ✓ (58 calendar tests removed),
+  integration 36 suites / 323 ✓ (new calendar-removed.spec.ts). S2-A and S2-B still running.
+- 2026-12-12 — **S2-A merged into feat/production-round-4-set2** (ec20b2d): `POST /v1/auth/email/status`
+  (`{exists}`; finished account or admin; 30/h per IP, 10/h per email, 429 `OTP_TOO_MANY_ATTEMPTS`
+  like `otp/request`); a `SIGNUP_REQUIRED` code stays usable until answer + 15 min (cap issue + 30 min);
+  half-made rows now get `SIGNUP_REQUIRED` (was: signed in) and finish sign-up on the same row;
+  "create your account" code email for addresses without an account. **Integrated checks** (A + C):
+  typecheck ✓, lint ✓, build ✓, unit 128 suites / 2033 ✓, integration 37 suites / 367 ✓.
+  Independent review of PR A running; S2-B still running.
+- 2026-12-12 — **Independent review of PR A** (e501e8e): fixes under way on r4s2/fix — keep
+  `TalentUnavailableDay` this release and drop it next (the migrate job runs before the traffic switch,
+  so the old revision would 500 on discovery/hub/invitation/booking), IPv6 /64 rate-limit buckets,
+  hourly sweep of stale `AuthRateLimit` rows, half-made re-signup writes the typed name and locale, env
+  check for the code hold, old-schema parse test. Accepted as is: email/status timing between "no row"
+  and "row" (rate limited, both `false`); calendar routes 404 for the old build (owner chose removal).
+- 2026-12-12 — **S2-B done on r4s2/b** (511fa0a, cef2da2): producer `entityType`, four new kinds
+  (`TAX_ID` + `taxIdNumber`, `REPRESENTATIVE_ID`, `BUSINESS_LICENSE`, `AGENCY_CREDENTIALS`),
+  `GET /v1/verifications/me/summary`, grant/renew on a full required set, 12-month expiry cron with 30/7-day
+  reminders, first-publish approve gated with 409 `PRODUCER_VERIFICATION_REQUIRED`, Didit for individual
+  producers (pass → admin review), Q7 backfill. Worktree checks: typecheck/lint/build ✓, unit 132 suites /
+  2153 ✓, integration 37 suites / 343 ✓. Independent review running.
+- 2026-12-12 — **PR A review fixes merged** (d5bb6bf, 6b9e274): `TalentUnavailableDay` kept one more
+  release (no migration in PR A; drop next release), IPv6 /64 auth buckets, `auth-rate-limit-sweep` cron
+  at `55 * * * *` (needs `tofu apply`), half-made re-signup writes name + locale, env check for the code
+  hold, frozen old-schema parse test. **Final PR A checks** (6b9e274): typecheck ✓, lint ✓, build ✓,
+  unit 130 suites / 2085 ✓, integration 38 suites / 377 ✓ ×3. PR A opened to main (not merged).

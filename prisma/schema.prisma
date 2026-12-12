@@ -606,6 +606,7 @@ model TalentProfile {
   tapeRequests TapeRequest[]
   // ON-SET Phase 2 satellites (write paths arrive in Phases 4/7/8).
   savedRoles      SavedRole[]
+  // Unused since round 4 set 2 (see model TalentUnavailableDay below).
   unavailableDays TalentUnavailableDay[]
   externalCredits ExternalCredit[]
   roleMatchAlerts RoleMatchAlert[]
@@ -792,8 +793,7 @@ model Project {
   // status = PUBLISHED AND applyDeadline < now() — a full scan without this.
   @@index([status, applyDeadline])
   // ON-SET Phase 8: the shoot-reminder and shoot-day sweeps both drive from
-  // "projects whose shootStart falls in this window", and conflict detection
-  // joins through here to find a talent's committed dates.
+  // "projects whose shootStart falls in this window".
   @@index([shootStart])
 
   // Control Room metrics: published-per-period KPI, review queue by age.
@@ -1757,6 +1757,14 @@ model ClientLinkPick {
   @@index([entryId])
 }
 
+// UNUSED since round 4 set 2: the Calendar was removed, and nothing in src may
+// read or write this table. It is kept for one release so the previous
+// revision, which still reads it (discovery, hub, invitations, bookings), keeps
+// working during the rollout: deploy.yml runs the migrate job before the
+// traffic switch, and the old revision keeps serving if the health gate fails.
+// Drop it in the next release (this model, the TalentProfile.unavailableDays
+// back-relation, and the table).
+//
 // Availability calendar blocked days (Phase 8). One row per blocked date;
 // date-only precision (shoots are day-granular).
 model TalentUnavailableDay {

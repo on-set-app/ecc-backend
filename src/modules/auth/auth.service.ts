@@ -2,6 +2,8 @@ import { Injectable } from "@nestjs/common";
 import type { User } from "@prisma/client";
 
 import type {
+  EmailStatusInput,
+  EmailStatusResult,
   LoginLocale,
   OtpRequestInput,
   OtpVerifyInput,
@@ -12,6 +14,7 @@ import type {
 } from "@shared";
 import { isKnownLegalVersion } from "@shared";
 
+import { rateLimitIpKey } from "../../common/net/rate-limit-ip-key";
 import {
   AccountExistsError,
   AccountLockedError,
@@ -20,14 +23,19 @@ import {
   ProfileLockedRoleSwitchError,
   SignupRequiredError,
 } from "../../common/errors/domain-errors";
+import { AppConfigService } from "../../config/config.service";
 import { PrismaService } from "../../infra/prisma/prisma.service";
 import { UsersService } from "../users/users.service";
 
+import { consumeAuthRateLimit } from "./auth-rate-limit";
 import {
+  accountExists,
   FINISHED_ACCOUNT_INCLUDE,
+  FINISHED_ACCOUNT_SELECT,
   finishedAccountRole,
   type FinishedAccountCandidate,
 } from "./finished-account";
+import { RATE_LIMIT_SCOPES } from "./otp/otp.constants";
 import { OtpService } from "./otp/otp.service";
 import { TokenService } from "./tokens/token.service";
 
@@ -46,21 +54,63 @@ export class AuthService {
     private readonly otp: OtpService,
     private readonly tokens: TokenService,
     private readonly users: UsersService,
+    private readonly config: AppConfigService,
   ) {}
+
+  /**
+   * Round 4 set 2 (§1.1): does this address already have an account? True
+   * for a finished account or a live admin (finished-account.ts); false for
+   * no row, a half-made row and a deleted one — exactly the addresses verify
+   * without a signup block signs in (or sends to the back office). Writes
+   * nothing but its own rate-limit counters, and sends no email.
+   */
+  async emailStatus(
+    input: EmailStatusInput,
+    ctx: AuthContext = {},
+  ): Promise<EmailStatusResult> {
+    const now = new Date();
+    const title = "Too many email checks; try again later";
+    const limits = this.config.emailStatus;
+    if (ctx.ip) {
+      await consumeAuthRateLimit(
+        this.prisma,
+        `${RATE_LIMIT_SCOPES.STATUS_IP}:${rateLimitIpKey(ctx.ip)}`,
+        limits.maxPerIpPerHour,
+        now,
+        title,
+      );
+    }
+    await consumeAuthRateLimit(
+      this.prisma,
+      `${RATE_LIMIT_SCOPES.STATUS_EMAIL}:${input.email}`,
+      limits.maxPerHour,
+      now,
+      title,
+    );
+
+    const user = await this.prisma.user.findUnique({
+      where: { email: input.email },
+      select: FINISHED_ACCOUNT_SELECT,
+    });
+    return { exists: accountExists(user) };
+  }
 
   async requestOtp(
     input: OtpRequestInput,
     ctx: AuthContext = {},
   ): Promise<void> {
     // The response is 204 either way, so looking the account up here leaks
-    // nothing; it only picks the language of the email.
+    // nothing; it only picks the language and the copy of the email —
+    // sign-in for an address that has an account (the same answer as
+    // email/status), "create your account" otherwise.
     const existing = await this.prisma.user.findUnique({
       where: { email: input.email },
-      select: { locale: true },
+      select: { locale: true, ...FINISHED_ACCOUNT_SELECT },
     });
     await this.otp.request(input.email, {
       locale: toLoginLocale(existing?.locale ?? input.locale),
       ip: ctx.ip,
+      purpose: accountExists(existing) ? "SIGN_IN" : "SIGN_UP",
     });
   }
 
@@ -118,13 +168,14 @@ export class AuthService {
           })
         : user;
 
-    if (input.signup && !created) {
-      await this.applySignup(verified, input.signup);
-    }
+    const signedIn =
+      input.signup && !created
+        ? await this.applySignup(verified, input.signup)
+        : verified;
 
     const pair = await this.tokens.issuePair({
-      userId: verified.id,
-      role: verified.role,
+      userId: signedIn.id,
+      role: signedIn.role,
       userAgent: ctx.userAgent,
       ip: ctx.ip,
     });
@@ -133,7 +184,7 @@ export class AuthService {
       accessToken: pair.accessToken,
       refreshToken: pair.refreshToken,
       expiresIn: pair.expiresIn,
-      user: toTokenUser(verified),
+      user: toTokenUser(signedIn),
       isNewAccount: created,
     };
   }
@@ -231,10 +282,18 @@ export class AuthService {
     existing: FinishedAccountCandidate | null,
     signup: OtpVerifyInput["signup"],
   ): Promise<void> {
-    // An unknown address never gets an account silently: the app must come
+    // An address with no account never gets one silently: the app must come
     // back with name + consent, and that retry needs no new email.
-    if (!existing && !signup) {
+    // Round 4 set 2 (§1.2): "no account" is what email/status calls
+    // `exists: false` — no row, or a half-made row (no live profile for its
+    // role), which then completes sign-up with the signup block as before.
+    // A deleted row is not asked to sign up: it goes on to ACCOUNT_LOCKED.
+    // §1.3: the code is also held open for the sign-up screens.
+    const noAccount =
+      !existing || (existing.deletedAt === null && !accountExists(existing));
+    if (noAccount && !signup) {
       await this.otp.release(email, codeHash);
+      await this.otp.holdForSignup(email, codeHash);
       throw new SignupRequiredError(
         "Signup required",
         "No account uses this email yet. Accept the terms to create one.",
@@ -337,18 +396,20 @@ export class AuthService {
   }
 
   /**
-   * Signup block on an EXISTING row that is not a finished account — an
-   * abandoned sign-up (a finished one gets ACCOUNT_EXISTS before this; a new
-   * one gets its consent inside createUserWithConsent).
-   * Consent rows are append-only — a re-signup by an existing address
-   * records a fresh acceptance. fullName is set only when the account has
-   * none: an existing user tapping "Sign up" must not have their legal
-   * name silently overwritten by whatever they typed this time.
+   * Signup block on an EXISTING row that is not an account yet: a half-made
+   * sign-up (no live profile for its role), or the row a racing verify just
+   * created. Nobody's account reaches here — a finished one gets
+   * ACCOUNT_EXISTS, a deleted one ACCOUNT_LOCKED and an admin
+   * ADMIN_AUTH_REQUIRED first — so this is someone filling in the sign-up
+   * screens again, and what they typed now wins: the name and the consent's
+   * language go onto the row, replacing whatever the abandoned attempt left.
+   * Consent rows stay append-only: a fresh acceptance is recorded.
+   * Returns the updated row, so the token pair reports the new locale.
    */
   private async applySignup(
     user: User,
     signup: NonNullable<OtpVerifyInput["signup"]>,
-  ): Promise<void> {
+  ): Promise<User> {
     await this.users.recordConsent(
       user.id,
       [
@@ -357,12 +418,10 @@ export class AuthService {
       ],
       signup.consent.locale,
     );
-    if (user.fullName === null) {
-      await this.prisma.user.update({
-        where: { id: user.id },
-        data: { fullName: signup.fullName },
-      });
-    }
+    return this.prisma.user.update({
+      where: { id: user.id },
+      data: { fullName: signup.fullName, locale: signup.consent.locale },
+    });
   }
 }
 

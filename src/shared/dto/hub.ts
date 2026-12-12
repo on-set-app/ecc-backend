@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { ShootModeValues } from "../enums";
 
-import { ConflictInfo } from "./availability";
+import { ConflictInfo } from "./conflict";
 
 // =============================================================================
 // Hub ("My work") — ON-SET Phase 8.
@@ -61,14 +61,7 @@ export const HubNextDeadline = z.object({
 });
 export type HubNextDeadline = z.infer<typeof HubNextDeadline>;
 
-/**
- * A pending invitation, with the conflict check already applied.
- *
- * The check rides along rather than being fetched per-card: the hub already
- * loaded the talent's commitments to answer everything else on this screen,
- * and an invitation the user cannot honour is exactly the thing they should
- * learn before tapping in.
- */
+/** A pending invitation card. */
 export const HubInvitation = z.object({
   id: z.string(),
   roleId: z.string(),
@@ -77,6 +70,11 @@ export const HubInvitation = z.object({
   projectTitle: z.string(),
   producerName: z.string(),
   createdAt: z.string().datetime(),
+  /**
+   * @deprecated Calendar removed in round 4 set 2; always no-conflict; field
+   * removed next release. Always NO_CONFLICT (`{status: "NONE", items: []}`):
+   * the round-4 TestFlight app requires the field — see dto/conflict.ts.
+   */
   conflict: ConflictInfo,
 });
 export type HubInvitation = z.infer<typeof HubInvitation>;

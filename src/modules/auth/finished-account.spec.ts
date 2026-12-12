@@ -1,4 +1,5 @@
 import {
+  accountExists,
   finishedAccountRole,
   type FinishedAccountCandidate,
 } from "./finished-account";
@@ -68,5 +69,42 @@ describe("finishedAccountRole", () => {
     ],
   ])("is null for %s", (_label, user) => {
     expect(finishedAccountRole(user)).toBeNull();
+  });
+});
+
+// =============================================================================
+// Round 4 set 2: what POST /auth/email/status calls `exists`, which also picks
+// the code email's copy and whether verify without a signup block answers
+// SIGNUP_REQUIRED. A finished account or a live admin; nothing else.
+// =============================================================================
+describe("accountExists", () => {
+  it.each([
+    ["a finished talent", row({ talentProfile: LIVE })],
+    ["a finished producer", row({ role: "PRODUCER", producerProfile: LIVE })],
+    [
+      "a finished producer that never confirmed its role (dev seeds)",
+      row({ role: "PRODUCER", roleConfirmedAt: null, producerProfile: LIVE }),
+    ],
+    [
+      "an admin (sign-in then answers ADMIN_AUTH_REQUIRED)",
+      row({ role: "ADMIN" }),
+    ],
+  ])("is true for %s", (_label, user) => {
+    expect(accountExists(user)).toBe(true);
+  });
+
+  it.each([
+    ["no row", null],
+    ["a fresh row: no role picked, no profile", row({ roleConfirmedAt: null })],
+    ["a confirmed talent with no profile yet", row({})],
+    ["a confirmed producer with no profile yet", row({ role: "PRODUCER" })],
+    ["a soft-deleted profile", row({ talentProfile: GONE })],
+    [
+      "a deleted (locked) finished account",
+      row({ deletedAt: GONE.deletedAt, talentProfile: LIVE }),
+    ],
+    ["a deleted admin", row({ role: "ADMIN", deletedAt: GONE.deletedAt })],
+  ])("is false for %s", (_label, user) => {
+    expect(accountExists(user)).toBe(false);
   });
 });

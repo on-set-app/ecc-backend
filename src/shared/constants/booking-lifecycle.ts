@@ -1,11 +1,11 @@
 // =============================================================================
 // Booking lifecycle constants (ON-SET Phase 9) — mirrored to the mobile tree.
 // -----------------------------------------------------------------------------
-// Which booking states count as "still real" is a question three surfaces ask
-// and used to answer three ways: the talent's calendar, the producer's
-// project-close guard, and the dashboard tiles. A set that drifts between
-// them shows up as a talent whose calendar says they are free on a day a
-// producer's dashboard says they are booked.
+// Which booking states count as "still real" is a question several surfaces
+// ask and used to answer in different ways: the producer's project-close
+// guard and the dashboard tiles among them. A set that drifts between them
+// shows up as a project that cannot close while its dashboard says nothing
+// is booked.
 // =============================================================================
 
 import { BookingStatuses, type BookingStatus } from "../enums";

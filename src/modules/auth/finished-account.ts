@@ -24,6 +24,16 @@ import type { Prisma, User } from "@prisma/client";
 //
 // Signup on a finished account answers 409 ACCOUNT_EXISTS { role }; any
 // other existing row still signs up as before.
+//
+// Round 4 set 2 — an address "has an account" (accountExists) when it is a
+// finished account OR a live admin. That one answer drives, so they always
+// agree:
+//   * POST /auth/email/status `exists`;
+//   * the code email's copy (sign-in vs "create your account");
+//   * verify without a signup block: an address with no account answers
+//     SIGNUP_REQUIRED and keeps the code — a half-made row included, which
+//     then completes sign-up with the signup block. A deleted (locked) row
+//     is neither: it keeps ACCOUNT_LOCKED.
 // =============================================================================
 
 export type FinishedAccountRole = "TALENT" | "PRODUCER";
@@ -33,6 +43,13 @@ export const FINISHED_ACCOUNT_INCLUDE = {
   talentProfile: { select: { deletedAt: true } },
   producerProfile: { select: { deletedAt: true } },
 } as const satisfies Prisma.UserInclude;
+
+/** As a select, for lookups that need nothing else from the row. */
+export const FINISHED_ACCOUNT_SELECT = {
+  role: true,
+  deletedAt: true,
+  ...FINISHED_ACCOUNT_INCLUDE,
+} as const satisfies Prisma.UserSelect;
 
 interface ProfileState {
   readonly deletedAt: Date | null;
@@ -55,6 +72,16 @@ export function finishedAccountRole(
     return "PRODUCER";
   }
   return null;
+}
+
+/**
+ * The address has an account someone signs IN to: a finished account or a
+ * live admin (who is then sent to the back office). False for no row, a
+ * half-made row and a deleted (locked) account.
+ */
+export function accountExists(user: FinishedAccountCandidate | null): boolean {
+  if (!user || user.deletedAt !== null) return false;
+  return user.role === "ADMIN" || finishedAccountRole(user) !== null;
 }
 
 /** A profile exists and is not soft-deleted (missing → undefined !== null). */

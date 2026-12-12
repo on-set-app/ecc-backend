@@ -6,6 +6,7 @@ import { AppConfigService } from "../../config/config.service";
 import { PrismaModule } from "../../infra/prisma/prisma.module";
 import { UsersModule } from "../users/users.module";
 
+import { AuthRateLimitSweepCron } from "./auth-rate-limit-sweep.cron";
 import { AuthController } from "./auth.controller";
 import { AuthService } from "./auth.service";
 import { OtpService } from "./otp/otp.service";
@@ -19,6 +20,7 @@ import { TokenService } from "./tokens/token.service";
   controllers: [AuthController],
   providers: [
     AuthService,
+    AuthRateLimitSweepCron,
     OtpService,
     TokenService,
     LogEmailService,
@@ -35,6 +37,6 @@ import { TokenService } from "./tokens/token.service";
       ) => (config.email.provider === "resend" ? resend : log),
     },
   ],
-  exports: [AuthService, TokenService],
+  exports: [AuthService, TokenService, AuthRateLimitSweepCron],
 })
 export class AuthModule {}

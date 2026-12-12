@@ -5,8 +5,10 @@ import {
   AccountLockedError,
   AdminAuthRequiredError,
   ConsentVersionUnknownError,
+  OtpTooManyAttemptsError,
   SignupRequiredError,
 } from "../../common/errors/domain-errors";
+import type { AppConfigService } from "../../config/config.service";
 import type { PrismaService } from "../../infra/prisma/prisma.service";
 import type { UsersService } from "../users/users.service";
 
@@ -23,6 +25,10 @@ const PAIR = { accessToken: "a", refreshToken: "r", expiresIn: 900 };
 const EMAIL = "sara@demo.on-set.app";
 const CODE_HASH = "hash-of-code";
 
+/**
+ * A FINISHED talent account by default (a live talent profile), the usual
+ * "existing account". Pass `talentProfile: null` for a half-made row.
+ */
 function makeUser(overrides: Record<string, unknown> = {}) {
   return {
     id: "user-1",
@@ -35,8 +41,15 @@ function makeUser(overrides: Record<string, unknown> = {}) {
     fullName: null,
     locale: "ar",
     deletedAt: null,
+    talentProfile: { deletedAt: null },
+    producerProfile: null,
     ...overrides,
   };
+}
+
+/** A row from a sign-up that stopped before the profile (no live profile). */
+function halfMadeUser(overrides: Record<string, unknown> = {}) {
+  return makeUser({ talentProfile: null, producerProfile: null, ...overrides });
 }
 
 function makeDeps() {
@@ -52,15 +65,25 @@ function makeDeps() {
         ),
       update: jest
         .fn()
-        .mockImplementation(({ data }) => Promise.resolve(makeUser(data))),
+        .mockImplementation(({ where, data }) =>
+          Promise.resolve(makeUser({ id: where.id, ...data })),
+        ),
       findUniqueOrThrow: jest.fn(),
     },
+    // AuthRateLimit upsert (email/status); under the limit by default.
+    $queryRaw: jest
+      .fn()
+      .mockResolvedValue([{ count: 1, windowStart: new Date() }]),
   };
   const otp = {
     request: jest.fn().mockResolvedValue(undefined),
     check: jest.fn().mockResolvedValue(CODE_HASH),
     consume: jest.fn().mockResolvedValue(undefined),
     release: jest.fn().mockResolvedValue(undefined),
+    holdForSignup: jest.fn().mockResolvedValue(undefined),
+  };
+  const config = {
+    emailStatus: { maxPerHour: 10, maxPerIpPerHour: 30 },
   };
   const tokens = {
     issuePair: jest.fn().mockResolvedValue(PAIR),
@@ -73,6 +96,7 @@ function makeDeps() {
     otp as unknown as OtpService,
     tokens as unknown as TokenService,
     users as unknown as UsersService,
+    config as unknown as AppConfigService,
   );
   return { prisma, otp, tokens, users, service };
 }
@@ -96,6 +120,7 @@ describe("AuthService.requestOtp", () => {
     expect(otp.request).toHaveBeenCalledWith(EMAIL, {
       locale: "en",
       ip: "1.2.3.4",
+      purpose: "SIGN_IN",
     });
   });
 
@@ -109,12 +134,180 @@ describe("AuthService.requestOtp", () => {
     expect(otp.request).toHaveBeenNthCalledWith(1, "new@x.co", {
       locale: "en",
       ip: undefined,
+      purpose: "SIGN_UP",
     });
     expect(otp.request).toHaveBeenNthCalledWith(2, "new@x.co", {
       locale: "ar",
       ip: undefined,
+      purpose: "SIGN_UP",
     });
   });
+
+  // Round 4 set 2: the copy follows the same answer as email/status.
+  it.each([
+    ["a finished talent", makeUser(), "SIGN_IN"],
+    [
+      "a finished producer",
+      makeUser({
+        role: "PRODUCER",
+        talentProfile: null,
+        producerProfile: { deletedAt: null },
+      }),
+      "SIGN_IN",
+    ],
+    ["an admin", halfMadeUser({ role: "ADMIN" }), "SIGN_IN"],
+    ["no account", null, "SIGN_UP"],
+    ["a half-made row", halfMadeUser(), "SIGN_UP"],
+    [
+      "a deleted account",
+      makeUser({ deletedAt: new Date("2026-09-15T10:00:00Z") }),
+      "SIGN_UP",
+    ],
+  ])("sends %s the %s copy", async (_label, user, purpose) => {
+    const { service, otp, prisma } = makeDeps();
+    prisma.user.findUnique.mockResolvedValue(user);
+
+    await service.requestOtp({ email: EMAIL });
+
+    expect(otp.request).toHaveBeenCalledWith(
+      EMAIL,
+      expect.objectContaining({ purpose }),
+    );
+    expect(prisma.user.findUnique).toHaveBeenCalledWith({
+      where: { email: EMAIL },
+      select: {
+        locale: true,
+        role: true,
+        deletedAt: true,
+        talentProfile: { select: { deletedAt: true } },
+        producerProfile: { select: { deletedAt: true } },
+      },
+    });
+  });
+});
+
+// =============================================================================
+// Round 4 set 2 (§1.1): POST /auth/email/status — exists for a finished
+// account or an admin; rate limited per IP and per email in their own
+// buckets; reads one row and writes nothing else.
+// =============================================================================
+describe("AuthService.emailStatus", () => {
+  it.each([
+    ["a finished talent", makeUser(), true],
+    [
+      "a finished producer",
+      makeUser({
+        role: "PRODUCER",
+        talentProfile: null,
+        producerProfile: { deletedAt: null },
+      }),
+      true,
+    ],
+    ["an admin", halfMadeUser({ role: "ADMIN" }), true],
+    ["an unknown address", null, false],
+    ["a half-made row", halfMadeUser(), false],
+    [
+      "a half-made row that confirmed a role",
+      halfMadeUser({ role: "PRODUCER", roleConfirmedAt: new Date() }),
+      false,
+    ],
+    [
+      "a deleted account",
+      makeUser({ deletedAt: new Date("2026-09-15T10:00:00Z") }),
+      false,
+    ],
+  ])(
+    "answers %s with exists: %s and nothing else",
+    async (_l, user, exists) => {
+      const { service, prisma, otp, tokens } = makeDeps();
+      prisma.user.findUnique.mockResolvedValue(user);
+
+      const result = await service.emailStatus(
+        { email: EMAIL },
+        { ip: "1.2.3.4" },
+      );
+
+      expect(result).toEqual({ exists });
+      expect(prisma.user.findUnique).toHaveBeenCalledWith({
+        where: { email: EMAIL },
+        select: {
+          role: true,
+          deletedAt: true,
+          talentProfile: { select: { deletedAt: true } },
+          producerProfile: { select: { deletedAt: true } },
+        },
+      });
+      expect(otp.request).not.toHaveBeenCalled();
+      expect(prisma.user.create).not.toHaveBeenCalled();
+      expect(prisma.user.update).not.toHaveBeenCalled();
+      expect(tokens.issuePair).not.toHaveBeenCalled();
+    },
+  );
+
+  function bucketKeys(prisma: ReturnType<typeof makeDeps>["prisma"]) {
+    // $queryRaw is a tagged template: the first value is the bucket key.
+    return prisma.$queryRaw.mock.calls.map((call) => call[1] as string);
+  }
+
+  it("counts the IP bucket, then the email bucket, never the code-request ones", async () => {
+    const { service, prisma } = makeDeps();
+
+    await service.emailStatus({ email: EMAIL }, { ip: "1.2.3.4" });
+
+    expect(bucketKeys(prisma)).toEqual([
+      "email-status:ip:1.2.3.4",
+      `email-status:email:${EMAIL}`,
+    ]);
+  });
+
+  it.each([
+    ["an IPv6 address by its /64", "2001:DB8:A:B:1:2:3:4", "2001:db8:a:b::/64"],
+    ["an IPv4-mapped address by its IPv4", "::ffff:1.2.3.4", "1.2.3.4"],
+  ])("keys the IP bucket of %s", async (_label, ip, subject) => {
+    const { service, prisma } = makeDeps();
+
+    await service.emailStatus({ email: EMAIL }, { ip });
+
+    expect(bucketKeys(prisma)[0]).toBe(`email-status:ip:${subject}`);
+  });
+
+  it("counts only the email bucket when the IP is unknown", async () => {
+    const { service, prisma } = makeDeps();
+
+    await service.emailStatus({ email: EMAIL });
+
+    expect(bucketKeys(prisma)).toEqual([`email-status:email:${EMAIL}`]);
+  });
+
+  it.each([
+    ["the IP", 31, 1],
+    ["the email", 1, 11],
+  ])(
+    "answers 429 OTP_TOO_MANY_ATTEMPTS with retryAfterSeconds over %s limit, before any lookup",
+    async (_label, ipCount, emailCount) => {
+      const { service, prisma } = makeDeps();
+      const windowStart = new Date(Date.now() - 10 * 60_000);
+      prisma.$queryRaw
+        .mockResolvedValueOnce([{ count: ipCount, windowStart }])
+        .mockResolvedValueOnce([{ count: emailCount, windowStart }]);
+
+      const err = await service
+        .emailStatus({ email: EMAIL }, { ip: "1.2.3.4" })
+        .catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(OtpTooManyAttemptsError);
+      const tooMany = err as OtpTooManyAttemptsError;
+      expect(tooMany.status).toBe(429);
+      expect(tooMany.code).toBe("OTP_TOO_MANY_ATTEMPTS");
+      expect(tooMany.params).toEqual({
+        retryAfterSeconds: expect.any(Number),
+      });
+      // 50 minutes left in the one-hour window.
+      expect(tooMany.params.retryAfterSeconds).toBeGreaterThan(49 * 60);
+      expect(tooMany.params.retryAfterSeconds).toBeLessThanOrEqual(50 * 60);
+      expect(prisma.user.findUnique).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("AuthService.verifyOtp — unknown email", () => {
@@ -131,8 +324,25 @@ describe("AuthService.verifyOtp — unknown email", () => {
     // The retry with name + consent must not find the attempt budget one
     // short (a user at the cap would otherwise be locked out of it).
     expect(otp.release).toHaveBeenCalledWith("new@x.co", CODE_HASH);
+    // Round 4 set 2 (§1.3): and the code stays usable through the sign-up
+    // screens.
+    expect(otp.holdForSignup).toHaveBeenCalledWith("new@x.co", CODE_HASH);
     expect(prisma.user.create).not.toHaveBeenCalled();
     expect(tokens.issuePair).not.toHaveBeenCalled();
+  });
+
+  it("does not hold the code open once the signup block arrives", async () => {
+    const { service, prisma, otp } = makeDeps();
+    prisma.user.findUnique.mockResolvedValue(null);
+
+    await service.verifyOtp({
+      email: "new@x.co",
+      code: "123456",
+      signup: SIGNUP,
+    });
+
+    expect(otp.holdForSignup).not.toHaveBeenCalled();
+    expect(otp.release).not.toHaveBeenCalled();
   });
 
   it("creates the account WITH its consent rows in one write when the signup block is present", async () => {
@@ -224,13 +434,17 @@ describe("AuthService.verifyOtp — existing account", () => {
     });
   });
 
-  it("appends consent and keeps an existing fullName on a re-signup", async () => {
+  it("appends consent and writes the typed name and locale over a half-made row's", async () => {
     const { service, users, prisma } = makeDeps();
     prisma.user.findUnique.mockResolvedValue(
-      makeUser({ fullName: "Original Name" }),
+      halfMadeUser({ fullName: "Original Name", locale: "ar" }),
     );
 
-    await service.verifyOtp({ email: EMAIL, code: "000000", signup: SIGNUP });
+    const pair = await service.verifyOtp({
+      email: EMAIL,
+      code: "000000",
+      signup: SIGNUP,
+    });
 
     expect(users.recordConsent).toHaveBeenCalledWith(
       "user-1",
@@ -240,17 +454,25 @@ describe("AuthService.verifyOtp — existing account", () => {
       ],
       "en",
     );
-    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(prisma.user.update).toHaveBeenCalledTimes(1);
+    expect(prisma.user.update).toHaveBeenCalledWith({
+      where: { id: "user-1" },
+      data: { fullName: "Sara Test", locale: "en" },
+    });
+    // The pair reports the row as it now is.
+    expect(pair.user.locale).toBe("en");
+    expect(pair.isNewAccount).toBe(false);
   });
 
-  it("sets fullName on a re-signup when the account has none", async () => {
+  it("sets fullName and locale on a re-signup when the row has no name", async () => {
     const { service, prisma } = makeDeps();
+    prisma.user.findUnique.mockResolvedValue(halfMadeUser());
 
     await service.verifyOtp({ email: EMAIL, code: "000000", signup: SIGNUP });
 
     expect(prisma.user.update).toHaveBeenCalledWith({
       where: { id: "user-1" },
-      data: { fullName: "Sara Test" },
+      data: { fullName: "Sara Test", locale: "en" },
     });
   });
 
@@ -427,7 +649,7 @@ describe("AuthService.verifyOtp — signup on an existing account (A1)", () => {
       expect(users.recordConsent).toHaveBeenCalledTimes(1);
       expect(prisma.user.update).toHaveBeenCalledWith({
         where: { id: "user-1" },
-        data: { fullName: "Sara Test" },
+        data: { fullName: "Sara Test", locale: "en" },
       });
       expect(tokens.issuePair).toHaveBeenCalledTimes(1);
       expect(pair.isNewAccount).toBe(false);
@@ -472,6 +694,88 @@ describe("AuthService.verifyOtp — signup on an existing account (A1)", () => {
 
     expect(otp.consume).toHaveBeenCalledTimes(1);
     expect(otp.release).not.toHaveBeenCalled();
+  });
+});
+
+// =============================================================================
+// Round 4 set 2 (§1.2): verify WITHOUT a signup block signs in exactly the
+// addresses email/status calls `exists` (a finished account; an admin goes to
+// the back office). Any other row answers SIGNUP_REQUIRED and keeps the code
+// — a half-made row too, which then completes sign-up with the signup block.
+// A deleted account keeps ACCOUNT_LOCKED.
+// =============================================================================
+describe("AuthService.verifyOtp — no signup block (set 2)", () => {
+  it.each([
+    ["never picked a role", {}],
+    [
+      "picked a role but never made the profile",
+      { role: "PRODUCER", roleConfirmedAt: new Date("2026-11-01T00:00:00Z") },
+    ],
+  ])(
+    "answers SIGNUP_REQUIRED to a half-made row (%s), keeping and holding the code",
+    async (_label, overrides) => {
+      const { service, prisma, otp, tokens, users } = makeDeps();
+      prisma.user.findUnique.mockResolvedValue(halfMadeUser(overrides));
+
+      await expect(
+        service.verifyOtp({ email: EMAIL, code: "000000" }),
+      ).rejects.toBeInstanceOf(SignupRequiredError);
+
+      expect(otp.consume).not.toHaveBeenCalled();
+      expect(otp.release).toHaveBeenCalledWith(EMAIL, CODE_HASH);
+      expect(otp.holdForSignup).toHaveBeenCalledWith(EMAIL, CODE_HASH);
+      expect(prisma.user.update).not.toHaveBeenCalled();
+      expect(users.recordConsent).not.toHaveBeenCalled();
+      expect(tokens.issuePair).not.toHaveBeenCalled();
+    },
+  );
+
+  it("signs a finished account in without holding anything open", async () => {
+    const { service, otp } = makeDeps();
+
+    await service.verifyOtp({ email: EMAIL, code: "000000" });
+
+    expect(otp.consume).toHaveBeenCalledWith(EMAIL, CODE_HASH);
+    expect(otp.release).not.toHaveBeenCalled();
+    expect(otp.holdForSignup).not.toHaveBeenCalled();
+  });
+
+  it("keeps ACCOUNT_LOCKED for a deleted half-made row (code consumed, no SIGNUP_REQUIRED)", async () => {
+    const { service, prisma, otp } = makeDeps();
+    prisma.user.findUnique.mockResolvedValue(
+      halfMadeUser({ deletedAt: new Date("2026-09-15T10:00:00Z") }),
+    );
+
+    await expect(
+      service.verifyOtp({ email: EMAIL, code: "000000" }),
+    ).rejects.toBeInstanceOf(AccountLockedError);
+
+    expect(otp.consume).toHaveBeenCalledTimes(1);
+    expect(otp.release).not.toHaveBeenCalled();
+    expect(otp.holdForSignup).not.toHaveBeenCalled();
+  });
+
+  it("keeps ADMIN_AUTH_REQUIRED for an admin without a profile (code consumed)", async () => {
+    const { service, prisma, otp } = makeDeps();
+    prisma.user.findUnique.mockResolvedValue(halfMadeUser({ role: "ADMIN" }));
+
+    await expect(
+      service.verifyOtp({ email: EMAIL, code: "000000" }),
+    ).rejects.toBeInstanceOf(AdminAuthRequiredError);
+
+    expect(otp.consume).toHaveBeenCalledTimes(1);
+    expect(otp.holdForSignup).not.toHaveBeenCalled();
+  });
+
+  it("does not hold the code open on ACCOUNT_EXISTS", async () => {
+    const { service, otp } = makeDeps();
+
+    await expect(
+      service.verifyOtp({ email: EMAIL, code: "000000", signup: SIGNUP }),
+    ).rejects.toBeInstanceOf(AccountExistsError);
+
+    expect(otp.release).toHaveBeenCalledWith(EMAIL, CODE_HASH);
+    expect(otp.holdForSignup).not.toHaveBeenCalled();
   });
 });
 

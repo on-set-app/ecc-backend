@@ -32,6 +32,7 @@ export default async function globalSetup(): Promise<void> {
   // Every suite signs in from 127.0.0.1; the per-IP limit is tested on its
   // own with an explicit value.
   process.env.OTP_MAX_PER_IP_PER_HOUR = "100000";
+  process.env.EMAIL_STATUS_MAX_PER_IP_PER_HOUR = "100000";
   // Force the dev OTP bypass OFF for integration runs.
   //
   // Prisma's client loads the project's .env when it initialises, which

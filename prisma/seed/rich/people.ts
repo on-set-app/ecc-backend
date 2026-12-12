@@ -526,7 +526,7 @@ async function createAsset(
   return asset.id;
 }
 
-/** Credits, blackout days and consent records — small tables, still not null. */
+/** Credits and consent records — small tables, still not null. */
 async function seedTalentSideTables(
   prisma: PrismaClient,
   rng: Rng,
@@ -547,17 +547,6 @@ async function seedTalentSideTables(
         createdAt,
       },
     });
-  }
-
-  const blackoutDays = rng.int(0, 4);
-  for (let d = 0; d < blackoutDays; d++) {
-    const date = rng.futureDate(now, 3, 90);
-    date.setHours(0, 0, 0, 0);
-    await prisma.talentUnavailableDay
-      .create({ data: { talentId: talentProfileId, date, createdAt } })
-      .catch(() => {
-        /* two draws landed on the same day — the unique index is the point */
-      });
   }
 
   for (const doc of ["TERMS", "PRIVACY"] as const) {

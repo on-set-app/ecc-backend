@@ -2,7 +2,6 @@ import type { Invitation } from "@prisma/client";
 
 import {
   normalizeTalentCategories,
-  type ConflictInfo,
   type InvitationStatus,
   type InvitationView,
   type PayStatus,
@@ -13,7 +12,6 @@ import type { InvitationWithEmbeds } from "./invitation.repository";
 
 export function toInvitationView(
   inv: InvitationWithEmbeds | Invitation,
-  conflict: ConflictInfo | null = null,
 ): InvitationView {
   const embeds = inv as Partial<InvitationWithEmbeds>;
   return {
@@ -45,10 +43,8 @@ export function toInvitationView(
           verified: embeds.producer.verified,
         }
       : null,
-    // ON-SET Phase 8 — null means NOT COMPUTED. Only the talent-side list
-    // passes a real check; a producer reading their own sent invitations has
-    // no calendar for this to be about.
-    conflict,
+    // Deprecated (round 4 set 2): the Calendar is gone, nothing is checked.
+    conflict: null,
   };
 }
 

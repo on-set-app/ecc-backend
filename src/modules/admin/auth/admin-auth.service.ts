@@ -36,7 +36,9 @@ function utc(date: Date): Prisma.Sql {
 }
 
 const LOCKOUT_MAX_FAILURES = 10;
-const LOCKOUT_WINDOW_SECONDS = 15 * 60;
+// Must stay within AUTH_RATE_LIMIT_LONGEST_WINDOW_SECONDS (auth-rate-limit.ts):
+// the hourly sweep deletes AuthRateLimit rows past that window plus a grace.
+export const LOCKOUT_WINDOW_SECONDS = 15 * 60;
 const LOCKOUT_KEY_PREFIX = "admin:login:fail:";
 
 type LoginFailureReason =

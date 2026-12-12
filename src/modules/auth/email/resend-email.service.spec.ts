@@ -64,6 +64,27 @@ describe("ResendEmailService.sendLoginCode", () => {
     expect(body.html).toContain('lang="ar"');
   });
 
+  // Round 4 set 2: the purpose reaches the template.
+  it("sends the create-your-account copy for a SIGN_UP code", async () => {
+    const fetchMock = mockFetch();
+    const service = new ResendEmailService(makeConfig());
+
+    await service.sendLoginCode({
+      to: "a@b.co",
+      code: "222222",
+      locale: "en",
+      expiresInMinutes: 5,
+      purpose: "SIGN_UP",
+    });
+
+    const body = JSON.parse(
+      (fetchMock.mock.calls[0] as [string, RequestInit])[1].body as string,
+    ) as { subject: string };
+    expect(body.subject).toBe(
+      "Your code to create your ON-SET account: 222222",
+    );
+  });
+
   it("throws when Resend refuses, so the caller never claims a code was sent", async () => {
     mockFetch(422, '{"message":"domain not verified"}');
     const service = new ResendEmailService(makeConfig());
