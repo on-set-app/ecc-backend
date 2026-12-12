@@ -3,6 +3,7 @@ import type { EventEmitter2 } from "@nestjs/event-emitter";
 import type { PrismaService } from "../../infra/prisma/prisma.service";
 
 import { ProducerVerificationService } from "./producer-verification.service";
+import { VERIFICATION_LOCK_TX } from "./verification-lock";
 
 // =============================================================================
 // Round 4 set 2 — ProducerVerificationService's sweeps against a mocked
@@ -91,5 +92,94 @@ describe("ProducerVerificationService.sweepReminders", () => {
       },
       data: { verificationReminder30SentAt: NOW },
     });
+  });
+});
+
+function makeLocked() {
+  const tx = {
+    $executeRaw: jest.fn().mockResolvedValue(1),
+    producerProfile: {
+      findFirst: jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      update: jest.fn(),
+    },
+    talentProfile: { findFirst: jest.fn().mockResolvedValue(null) },
+    verification: {
+      findMany: jest.fn().mockResolvedValue([]),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
+  };
+  const prisma = {
+    $queryRaw: jest.fn().mockResolvedValue([]),
+    $transaction: jest.fn(
+      async (fn: (t: typeof tx) => Promise<unknown>, _options?: unknown) =>
+        fn(tx),
+    ),
+    producerProfile: { findMany: jest.fn().mockResolvedValue([]) },
+  };
+  const svc = new ProducerVerificationService(
+    prisma as unknown as PrismaService,
+    { emitAsync: jest.fn() } as unknown as EventEmitter2,
+  );
+  return { svc, prisma, tx };
+}
+
+const unverifiedCompany = {
+  id: "p1",
+  userId: "u1",
+  entityType: "COMPANY",
+  verified: false,
+  verifiedAt: null,
+  verificationExpiresAt: null,
+  verifiedEntityType: null,
+};
+
+describe("ProducerVerificationService.normaliseEntityTypes", () => {
+  it("sets an unverified profile's entityType from its companyType, under the user's lock", async () => {
+    const { svc, prisma, tx } = makeLocked();
+    prisma.producerProfile.findMany.mockResolvedValue([
+      { id: "p1", userId: "u1", companyType: "freelance" },
+    ]);
+    tx.producerProfile.findFirst.mockResolvedValue({
+      ...unverifiedCompany,
+      entityType: "INDIVIDUAL",
+    });
+
+    expect(await svc.normaliseEntityTypes(10, NOW)).toBe(1);
+
+    expect(prisma.producerProfile.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ deletedAt: null, verified: false }),
+        take: 10,
+      }),
+    );
+    expect(prisma.$transaction).toHaveBeenCalledWith(
+      expect.any(Function),
+      VERIFICATION_LOCK_TX,
+    );
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+    expect(tx.producerProfile.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: "p1",
+        deletedAt: null,
+        verified: false,
+        companyType: "freelance",
+        entityType: { not: "INDIVIDUAL" },
+      },
+      data: { entityType: "INDIVIDUAL" },
+    });
+    // The same bookkeeping as the change made in the app.
+    expect(tx.producerProfile.findFirst).toHaveBeenCalled();
+  });
+
+  it("changes nothing when the profile was fixed (or verified) in between", async () => {
+    const { svc, prisma, tx } = makeLocked();
+    prisma.producerProfile.findMany.mockResolvedValue([
+      { id: "p1", userId: "u1", companyType: "studio" },
+    ]);
+    tx.producerProfile.updateMany.mockResolvedValue({ count: 0 });
+
+    expect(await svc.normaliseEntityTypes(10, NOW)).toBe(0);
+    expect(tx.producerProfile.findFirst).not.toHaveBeenCalled();
   });
 });

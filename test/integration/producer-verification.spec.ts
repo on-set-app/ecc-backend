@@ -87,7 +87,11 @@ describe("integration — producer business verification (round 4 set 2)", () =>
             data: {
               userId: user.id,
               companyName: `S2B Studio ${n}`,
-              companyType: opts.companyType ?? "studio",
+              // The group that verifies as the requested type, so the
+              // cron's entityType normalisation leaves the fixture alone.
+              companyType:
+                opts.companyType ??
+                (opts.entityType === "INDIVIDUAL" ? "freelance" : "studio"),
               entityType: opts.entityType ?? "COMPANY",
               city: "Cairo",
               governorate: "Cairo",
@@ -992,6 +996,75 @@ describe("integration — producer business verification (round 4 set 2)", () =>
   // ---------------------------------------------------------------------------
 
   describe("entityType", () => {
+    it("gives an unverified profile the entityType its companyType verifies as, during the rollout", async () => {
+      // The previous revision creates every profile as COMPANY (the column
+      // default) and changes companyType without touching entityType.
+      const freelancer = await makeProducer({
+        companyType: "freelance",
+        entityType: "COMPANY",
+      });
+      // ... and it may already have the approval its real type needs.
+      const passport = await makeProducer({
+        companyType: "freelance",
+        entityType: "COMPANY",
+      });
+      await prisma.verification.create({
+        data: {
+          userId: passport.userId,
+          kind: "PASSPORT",
+          status: "APPROVED",
+          createdAt: days(-3),
+          reviewedAt: days(-2),
+        },
+      });
+      const studio = await makeProducer({
+        companyType: "studio",
+        entityType: "INDIVIDUAL",
+      });
+      // A verified profile keeps its type: changing it could revoke.
+      const verifiedAt = days(-30);
+      const grandfathered = await makeProducer({
+        companyType: "freelance",
+        entityType: "COMPANY",
+        verified: true,
+        verifiedAt,
+        verificationExpiresAt: addMonthsUtc(verifiedAt, 12),
+      });
+      // A companyType outside the four groups leaves entityType free.
+      const other = await makeProducer({
+        companyType: "collective",
+        entityType: "INDIVIDUAL",
+      });
+
+      await cron.sweep(new Date());
+
+      expect((await profileOf(freelancer.userId)).entityType).toBe(
+        "INDIVIDUAL",
+      );
+      expect(await summaryOf(freelancer)).toMatchObject({
+        state: "NOT_SUBMITTED",
+        missingKinds: ["NATIONAL_ID", "PASSPORT"],
+      });
+      // The same bookkeeping as the change made in the app: the passport on
+      // file verifies the independent professional.
+      expect(await profileOf(passport.userId)).toMatchObject({
+        entityType: "INDIVIDUAL",
+        verified: true,
+        verifiedEntityType: "INDIVIDUAL",
+      });
+      expect((await profileOf(studio.userId)).entityType).toBe("COMPANY");
+      expect(await profileOf(grandfathered.userId)).toMatchObject({
+        entityType: "COMPANY",
+        verified: true,
+      });
+      expect((await profileOf(other.userId)).entityType).toBe("INDIVIDUAL");
+
+      // Idempotent: a second pass changes nothing.
+      const before = await profileOf(freelancer.userId);
+      await cron.sweep(new Date());
+      expect(await profileOf(freelancer.userId)).toEqual(before);
+    });
+
     it("follows companyType on create unless sent, and shows on the owner's profile", async () => {
       const freelancer = await makeProducer({ profile: false });
       const created = await http()

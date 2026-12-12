@@ -4,8 +4,10 @@ import { Prisma, type ProducerProfile } from "@prisma/client";
 
 import {
   Events,
+  PRODUCER_ACCOUNT_GROUPS,
   PRODUCER_REQUIRED_KINDS,
   PRODUCER_VERIFICATION_REMINDER_DAYS,
+  producerAccountGroup,
   producerRequirementOf,
   type ProducerEntityType,
   type ProducerVerificationExpiryPayload,
@@ -321,6 +323,68 @@ export class ProducerVerificationService {
       }
       return dated.length;
     });
+  }
+
+  /**
+   * Rollout window, entityType: the previous revision creates every profile
+   * as COMPANY (the column default) and changes companyType without
+   * touching entityType, so an independent professional can sit at
+   * COMPANY. For an unverified profile whose companyType is one of the four
+   * account groups, set entityType to the group's (owner Q2) and run the
+   * same bookkeeping as that change made in the app (a grant when the
+   * approvals on file already cover the new type). A verified profile keeps
+   * its type: changing it could take the badge away. Idempotent — only a
+   * mismatched profile matches, re-checked under the user's lock. Bounded
+   * per pass; returns how many profiles changed.
+   */
+  async normaliseEntityTypes(
+    limit: number,
+    now: Date = new Date(),
+  ): Promise<number> {
+    const mismatched = PRODUCER_ACCOUNT_GROUPS.map((group) => ({
+      companyType: group.value,
+      entityType: { not: group.entityType },
+    }));
+    const candidates = await this.prisma.producerProfile.findMany({
+      where: { deletedAt: null, verified: false, OR: mismatched },
+      select: { id: true, userId: true, companyType: true },
+      orderBy: { id: "asc" },
+      take: limit,
+    });
+    let changed = 0;
+    for (const candidate of candidates) {
+      const entityType = producerAccountGroup(
+        candidate.companyType,
+      )?.entityType;
+      if (!entityType) continue;
+      const done = await this.prisma.$transaction(async (tx) => {
+        await lockVerificationsOf(tx, candidate.userId);
+        const { count } = await tx.producerProfile.updateMany({
+          where: {
+            id: candidate.id,
+            deletedAt: null,
+            verified: false,
+            companyType: candidate.companyType,
+            entityType: { not: entityType },
+          },
+          data: { entityType },
+        });
+        if (count === 0) return false;
+        await this.recomputeInTx(
+          tx,
+          candidate.userId,
+          "ENTITY_TYPE_CHANGED",
+          now,
+        );
+        return true;
+      }, VERIFICATION_LOCK_TX);
+      if (!done) continue;
+      changed++;
+      this.logger.log(
+        `Producer ${candidate.id}: entityType set to ${entityType} from companyType "${candidate.companyType}"`,
+      );
+    }
+    return changed;
   }
 
   /**

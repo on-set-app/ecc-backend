@@ -22,14 +22,15 @@ export const PRODUCER_VERIFICATION_EXPIRY_CRON = "25 * * * *";
 // The badge itself is computed from the clock (summary, publish gate), so a
 // late or skipped run never lets an expired producer publish. What this job
 // adds is the bookkeeping: verified → false, the cycle's rows → EXPIRED and
-// one notice. Each pass first dates approvals the previous revision granted
-// during the rollout (verified, no end date). Expiry runs before reminders
-// so a producer whose approval just ended never gets a reminder in the same
-// pass.
+// one notice. Each pass first tidies what the previous revision writes
+// during the rollout: approvals with no end date get dated, and an
+// unverified profile gets the entityType its companyType verifies as.
+// Expiry runs before reminders so a producer whose approval just ended
+// never gets a reminder in the same pass.
 //
-// Both halves are idempotent (guarded writes on the profile), so a retried
-// or doubled run sends nothing twice. Each half is bounded per tick; a
-// backlog drains over the next hours.
+// Every step is idempotent (guarded writes), so a retried or doubled run
+// sends nothing twice. Each is bounded per tick except the dating (one
+// statement); a backlog drains over the next hours.
 // =============================================================================
 
 @Injectable()
@@ -63,6 +64,12 @@ export class ProducerVerificationExpiryCron implements CronJobSource {
     // First, date any approval the previous revision granted during the
     // rollout (verified with no end), so it can expire like the rest.
     const dated = await this.producerVerification.normaliseUndatedApprovals();
+    // ... and give an unverified profile the entityType its companyType
+    // verifies as, where the previous revision left the default.
+    const retyped = await this.producerVerification.normaliseEntityTypes(
+      SCHEDULED_NOTIFICATION_BATCH_LIMIT,
+      now,
+    );
     const expired = await this.producerVerification.sweepExpired(
       now,
       SCHEDULED_NOTIFICATION_BATCH_LIMIT,
@@ -71,9 +78,9 @@ export class ProducerVerificationExpiryCron implements CronJobSource {
       now,
       SCHEDULED_NOTIFICATION_BATCH_LIMIT,
     );
-    if (dated > 0 || expired > 0 || reminded > 0) {
+    if (dated + retyped + expired + reminded > 0) {
       this.log.log(
-        `Producer verification: ${dated} dated, ${expired} expired, ${reminded} reminded`,
+        `Producer verification: ${dated} dated, ${retyped} retyped, ${expired} expired, ${reminded} reminded`,
       );
     }
   }
