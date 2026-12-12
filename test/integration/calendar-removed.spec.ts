@@ -2,8 +2,9 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import request from "supertest";
+import { z } from "zod";
 
-import { HubView } from "@shared";
+import { HubView, NO_CONFLICT } from "@shared";
 
 import { PrismaService } from "../../src/infra/prisma/prisma.service";
 import { RedisService } from "../../src/infra/redis/redis.service";
@@ -25,6 +26,8 @@ import { createTestApp, type TestApp } from "../helpers/test-app";
 //   3. The TalentUnavailableDay table is still there (the previous revision
 //      reads it until the rollout finishes; it is dropped next release), and
 //      nothing in this build reads or writes it.
+//   4. What the server sends still parses with the round-4 TestFlight build's
+//      own conflict schemas, frozen below as they were at 7afbe1b.
 //
 // The world is built so the old checker WOULD have reported a clash: the
 // talent holds an ACCEPTED booking on a shoot that overlaps every role they
@@ -40,6 +43,51 @@ const PHONES = {
 const CALENDAR_ROUTE = "/v1/talents/me/unavailable-days";
 
 const REPO_ROOT = join(__dirname, "..", "..");
+
+// -----------------------------------------------------------------------------
+// FROZEN — the round-4 TestFlight build's conflict schemas, copied verbatim
+// from 7afbe1b: src/shared/dto/availability.ts (CalendarDay, ConflictItem,
+// ConflictInfo), the enums they used (src/shared/enums/index.ts) and the day
+// pattern (src/shared/constants/schedule.ts). They stand for the app already
+// on phones: never edit them to match the server. Delete them with the
+// `conflict` field next release.
+// -----------------------------------------------------------------------------
+const OLD_CALENDAR_DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+const OldConflictKindValues = ["BOOKING", "BLOCKED_DAY"] as const;
+const OldConflictCheckValues = ["NONE", "CONFLICT", "UNKNOWN"] as const;
+
+const OldCalendarDay = z
+  .string()
+  .trim()
+  .regex(OLD_CALENDAR_DAY_PATTERN, "must be a YYYY-MM-DD date")
+  .refine((value) => {
+    const [y, m, d] = value.split("-").map(Number);
+    const parsed = new Date(Date.UTC(y, m - 1, d));
+    return (
+      parsed.getUTCFullYear() === y &&
+      parsed.getUTCMonth() === m - 1 &&
+      parsed.getUTCDate() === d
+    );
+  }, "must be a real calendar date");
+
+const OldConflictItem = z.object({
+  kind: z.enum(OldConflictKindValues),
+  bookingId: z.string().nullable(),
+  projectId: z.string().nullable(),
+  projectTitle: z.string().nullable(),
+  start: OldCalendarDay,
+  end: OldCalendarDay,
+});
+
+const OldConflictInfo = z.object({
+  status: z.enum(OldConflictCheckValues),
+  items: z.array(OldConflictItem),
+});
+
+// How the old views declared the field: required on the hub card, a required
+// but nullable key on the discover row, role detail, booking and invitation.
+const OldHubInvitationConflict = z.object({ conflict: OldConflictInfo });
+const OldNullableConflict = z.object({ conflict: OldConflictInfo.nullable() });
 
 /** Every .ts file under `dir`, recursively. */
 function tsFilesUnder(dir: string): string[] {
@@ -364,6 +412,72 @@ describe("integration — calendar removed (round 4 set 2)", () => {
       });
       // The card still parses against the shared contract.
       expect(() => HubView.parse(res.body)).not.toThrow();
+    });
+  });
+
+  describe("the round-4 TestFlight build's own schemas (frozen at 7afbe1b)", () => {
+    it("are a real copy: they accept a clash, and refuse a missing hub conflict", () => {
+      const clash = {
+        status: "CONFLICT",
+        items: [
+          {
+            kind: "BOOKING",
+            bookingId: "b1",
+            projectId: "p1",
+            projectTitle: "Booked Shoot",
+            start: "2031-03-10",
+            end: "2031-03-20",
+          },
+        ],
+      };
+      expect(OldConflictInfo.safeParse(clash).success).toBe(true);
+      expect(
+        OldConflictInfo.safeParse({
+          ...clash,
+          items: [{ ...clash.items[0], start: "2031-02-31" }],
+        }).success,
+      ).toBe(false);
+      expect(OldHubInvitationConflict.safeParse({}).success).toBe(false);
+      expect(
+        OldHubInvitationConflict.safeParse({ conflict: null }).success,
+      ).toBe(false);
+      expect(OldNullableConflict.safeParse({}).success).toBe(false);
+    });
+
+    it("parse the server's NO_CONFLICT constant", () => {
+      expect(OldConflictInfo.parse(NO_CONFLICT)).toEqual({
+        status: "NONE",
+        items: [],
+      });
+    });
+
+    it("parse the hub card's conflict and every nullable conflict the server sends", async () => {
+      const w = await seed();
+      const auth = `Bearer ${w.talentToken}`;
+      const get = (path: string) =>
+        request(server()).get(path).set("Authorization", auth).expect(200);
+
+      const hub = await get("/v1/talents/me/hub");
+      const feed = await get("/v1/discover/roles");
+      const feedItems = feed.body.items as Array<{ id: string }>;
+      const detail = await get(`/v1/discover/roles/${feedItems[0]!.id}`);
+      const booking = await get(`/v1/bookings/me/${w.offerBookingId}`);
+      const invitations = await get("/v1/invitations/me");
+
+      expect(hub.body.invitations).toHaveLength(1);
+      for (const card of hub.body.invitations as unknown[]) {
+        expect(OldHubInvitationConflict.safeParse(card).error).toBeUndefined();
+      }
+      const nullable: unknown[] = [
+        ...feedItems,
+        detail.body,
+        booking.body,
+        ...(invitations.body.items as unknown[]),
+      ];
+      expect(nullable.length).toBeGreaterThanOrEqual(6);
+      for (const view of nullable) {
+        expect(OldNullableConflict.safeParse(view).error).toBeUndefined();
+      }
     });
   });
 });
