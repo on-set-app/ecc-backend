@@ -31,7 +31,6 @@ import {
 } from "../../common/errors/domain-errors";
 import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
-import { ConflictService } from "../availability/conflict.service";
 import { ProducerRepository } from "../producer/producer.repository";
 import { TalentRepository } from "../talent/talent.repository";
 
@@ -92,8 +91,6 @@ export class BookingService {
     private readonly talents: TalentRepository,
     private readonly producers: ProducerRepository,
     private readonly events: EventEmitter2,
-    // ON-SET Phase 8: the conflict check shown beside the Accept button.
-    private readonly conflicts: ConflictService,
   ) {}
 
   // ===========================================================================
@@ -449,33 +446,13 @@ export class BookingService {
     return toBookingView(updated, "full", { viewer: "talent" });
   }
 
-  /**
-   * Talent-side single read (booking detail screen).
-   *
-   * This is where the Accept button lives, so it is the one booking read
-   * that carries a conflict check. Only for an ISSUED offer: on an already
-   * accepted booking the decision has been made, and reporting a clash the
-   * talent has committed to would be a warning about their own past choice.
-   * The check is loaded here rather than in the list because the list is
-   * where a per-row schedule load would cost the most and change nothing —
-   * nobody accepts an offer from a list row.
-   */
+  /** Talent-side single read (booking detail screen). */
   async getOneForTalent(
     userId: string,
     bookingId: string,
   ): Promise<BookingView> {
     const booking = await this.expectTalentOwnership(userId, bookingId);
-    const conflict =
-      booking.status === "ISSUED"
-        ? await this.conflicts.checkOne(booking.talentId, {
-            id: booking.role.projectId,
-            shootStart: booking.role.project.shootStart,
-            shootEnd: booking.role.project.shootEnd,
-            shootMode: booking.role.project.shootMode,
-            shootDays: booking.role.project.shootDays,
-          })
-        : null;
-    return toBookingView(booking, "full", { viewer: "talent", conflict });
+    return toBookingView(booking, "full", { viewer: "talent" });
   }
 
   /** Talent-side list (used inside the applications screen + detail). */

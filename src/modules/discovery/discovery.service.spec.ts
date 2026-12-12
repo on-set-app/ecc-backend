@@ -128,32 +128,18 @@ function makeRow(
   } as unknown as DiscoverableRoleRow;
 }
 
-/**
- * ON-SET Phase 8 conflict checker. Defaults to a clean calendar so the
- * ranking and pagination tests below are unaffected; the conflict-specific
- * tests override `check`.
- */
-function makeConflicts() {
-  return {
-    loadSchedule: jest.fn().mockResolvedValue({ commitments: [] }),
-    check: jest.fn().mockReturnValue({ status: "NONE", items: [] }),
-  };
-}
-
 function makeService(
   talentProfile: { id: string; userId: string } | null = null,
 ) {
   const repo = makeRepo();
   const talents = makeTalents(talentProfile);
   const events = makeEvents();
-  const conflicts = makeConflicts();
   const svc = new DiscoveryService(
     repo as unknown as DiscoveryRepository,
     talents as unknown as ConstructorParameters<typeof DiscoveryService>[1],
     events as unknown as ConstructorParameters<typeof DiscoveryService>[2],
-    conflicts as unknown as ConstructorParameters<typeof DiscoveryService>[3],
   );
-  return { svc, repo, talents, events, conflicts };
+  return { svc, repo, talents, events };
 }
 
 /** Just enough talent for toMatchInput. */
@@ -639,17 +625,13 @@ describe("DiscoveryService.sweepSavedRoleDeadlines", () => {
 });
 
 // =============================================================================
-// ON-SET Phase 8 — the conflict flag on the feed.
-//
-// The property under test is that a talent-less caller gets null (no calendar
-// to check) while a talent gets a real verdict for every row from ONE
-// schedule load. The maths itself is covered in shared/scheduling.
+// Round 4 set 2 — the Calendar is gone. The feed keeps the deprecated
+// `conflict` field for one release (the round-4 app parses it) and always
+// sends null: nothing is checked for anyone.
 // =============================================================================
 
-describe("discover feed conflict flag", () => {
+describe("discover feed conflict field (deprecated)", () => {
   it("is null for a caller with no talent profile", async () => {
-    // A producer peeking at the talent surface has no calendar. Null renders
-    // as no chip, which is the one value that cannot read as "you are free".
     const { svc, repo } = makeService(null);
     repo.listOpen.mockResolvedValue([makeRow({ id: "cr1" })]);
 
@@ -661,52 +643,19 @@ describe("discover feed conflict flag", () => {
     expect(result.items[0].conflict).toBeNull();
   });
 
-  it("loads the schedule ONCE for a whole page, not once per row", async () => {
-    const { svc, repo, conflicts } = makeService(makeProfile());
+  it("is null for a talent on every row", async () => {
+    const { svc, repo } = makeService(makeProfile());
     repo.listOpen.mockResolvedValue([
       makeRow({ id: "cr2" }),
       makeRow({ id: "cr3" }),
-      makeRow({ id: "cr4" }),
     ]);
-
-    await svc.listOpenRoles("u1", { sort: "NEWEST", limit: 20 } as never);
-
-    expect(conflicts.loadSchedule).toHaveBeenCalledTimes(1);
-    expect(conflicts.check).toHaveBeenCalledTimes(3);
-  });
-
-  it("carries the verdict onto every row", async () => {
-    const { svc, repo, conflicts } = makeService(makeProfile());
-    repo.listOpen.mockResolvedValue([makeRow({ id: "cr5" })]);
-    conflicts.check.mockReturnValue({ status: "UNKNOWN", items: [] });
 
     const result = await svc.listOpenRoles("u1", {
       sort: "NEWEST",
       limit: 20,
     } as never);
 
-    expect(result.items[0].conflict).toEqual({ status: "UNKNOWN", items: [] });
-  });
-
-  it("passes the row project so a role cannot conflict with its own project", async () => {
-    const { svc, repo, conflicts } = makeService(makeProfile());
-    repo.listOpen.mockResolvedValue([makeRow({ id: "cr6" })]);
-
-    await svc.listOpenRoles("u1", { sort: "NEWEST", limit: 20 } as never);
-
-    expect(conflicts.check).toHaveBeenCalledWith(
-      { commitments: [] },
-      expect.objectContaining({ id: "pr1" }),
-    );
-  });
-
-  it("skips the schedule load entirely when the page is empty", async () => {
-    const { svc, repo, conflicts } = makeService(makeProfile());
-    repo.listOpen.mockResolvedValue([]);
-
-    await svc.listOpenRoles("u1", { sort: "NEWEST", limit: 20 } as never);
-
-    expect(conflicts.loadSchedule).not.toHaveBeenCalled();
+    expect(result.items.map((item) => item.conflict)).toEqual([null, null]);
   });
 });
 

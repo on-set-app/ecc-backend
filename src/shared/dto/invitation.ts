@@ -5,8 +5,6 @@ import {
   TalentCategoryValues,
 } from "../enums";
 
-import { ConflictInfo } from "./availability";
-
 // =============================================================================
 // Invitation DTOs — Sprint 10 (invite-to-apply).
 // -----------------------------------------------------------------------------
@@ -72,11 +70,10 @@ export const InvitationView = z.object({
   role: InvitationRolePreview.nullable(),
   producer: InvitationProducerPreview.nullable(),
   /**
-   * ON-SET Phase 8 — what applying to this role would collide with. Null on
-   * producer-side reads (not computed); see BookingView.conflict for why null
-   * and `{status: 'NONE'}` must render differently.
+   * @deprecated Calendar removed in round 4 set 2; always no-conflict; field
+   * removed next release. Always null — see dto/conflict.ts.
    */
-  conflict: ConflictInfo.nullable(),
+  conflict: z.null(),
 });
 export type InvitationView = z.infer<typeof InvitationView>;
 

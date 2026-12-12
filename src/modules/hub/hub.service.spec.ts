@@ -1,5 +1,4 @@
 import { NotFoundError } from "../../common/errors/app-error";
-import type { ConflictService } from "../availability/conflict.service";
 
 import type { HubRepository } from "./hub.repository";
 import { HubService } from "./hub.service";
@@ -7,11 +6,9 @@ import { HubService } from "./hub.service";
 // =============================================================================
 // The hub aggregate.
 //
-// Two things are worth pinning here beyond the mapping: that the whole screen
-// is ONE batch of queries (it fires on every app open, and a waterfall would
-// show as a home screen painting in stages), and that the invitation cards
-// share a single pre-loaded schedule rather than doing a conflict lookup per
-// card.
+// Worth pinning beyond the mapping: the whole screen is ONE batch of queries
+// (it fires on every app open, and a waterfall would show as a home screen
+// painting in stages).
 // =============================================================================
 
 // 2026-09-10 09:00Z → 2026-09-10 in Cairo, September.
@@ -29,25 +26,16 @@ function makeRepo() {
   };
 }
 
-function makeConflicts() {
-  return {
-    loadSchedule: jest.fn().mockResolvedValue({ commitments: [] }),
-    check: jest.fn().mockReturnValue({ status: "NONE", items: [] }),
-  };
-}
-
 function makeService(
   repo = makeRepo(),
-  conflicts = makeConflicts(),
   profile: { id: string } | null = { id: "t1" },
 ) {
   const talents = { findByUserId: jest.fn().mockResolvedValue(profile) };
   const service = new HubService(
     repo as unknown as HubRepository,
     talents as never,
-    conflicts as unknown as ConflictService,
   );
-  return { service, repo, conflicts, talents };
+  return { service, repo, talents };
 }
 
 const shootRow = {
@@ -75,12 +63,7 @@ function invitationRow(id: string, projectId: string) {
     role: {
       id: `r-${id}`,
       title: "Extra",
-      project: {
-        id: projectId,
-        title: "Other Shoot",
-        shootStart: new Date("2026-09-21T08:00:00Z"),
-        shootEnd: null,
-      },
+      project: { id: projectId, title: "Other Shoot" },
     },
     producer: { companyName: "Nile Films" },
   };
@@ -88,7 +71,7 @@ function invitationRow(id: string, projectId: string) {
 
 describe("HubService.load", () => {
   it("404s when the caller has no talent profile", async () => {
-    const { service } = makeService(makeRepo(), makeConflicts(), null);
+    const { service } = makeService(makeRepo(), null);
     await expect(service.load("u1", NOW)).rejects.toBeInstanceOf(NotFoundError);
   });
 
@@ -115,8 +98,7 @@ describe("HubService.load", () => {
     // in sequence would still pass this, so the smoke asserts wall-clock —
     // this pins the query COUNT, which is the part that silently grows.
     const repo = makeRepo();
-    const conflicts = makeConflicts();
-    const { service } = makeService(repo, conflicts);
+    const { service } = makeService(repo);
 
     await service.load("u1", NOW);
 
@@ -127,7 +109,6 @@ describe("HubService.load", () => {
     expect(repo.countSavedDrafts).toHaveBeenCalledTimes(1);
     expect(repo.countTapesRequested).toHaveBeenCalledTimes(1);
     expect(repo.countCompletedSince).toHaveBeenCalledTimes(1);
-    expect(conflicts.loadSchedule).toHaveBeenCalledTimes(1);
   });
 
   it("counts completions from the start of the platform-time month", async () => {
@@ -266,57 +247,35 @@ describe("HubService.load", () => {
     });
   });
 
-  it("checks every invitation against ONE pre-loaded schedule", async () => {
-    // The N+1 this design exists to avoid: a per-card lookup would mean one
-    // schedule load per invitation on the busiest read a talent makes.
-    const repo = makeRepo();
-    repo.listPendingInvitations.mockResolvedValue([
-      invitationRow("i1", "p2"),
-      invitationRow("i2", "p3"),
-      invitationRow("i3", "p4"),
-    ]);
-    const conflicts = makeConflicts();
-    const { service } = makeService(repo, conflicts);
-
-    const hub = await service.load("u1", NOW);
-
-    expect(conflicts.loadSchedule).toHaveBeenCalledTimes(1);
-    expect(conflicts.check).toHaveBeenCalledTimes(3);
-    expect(hub.invitations).toHaveLength(3);
-  });
-
-  it("carries each invitation its own conflict verdict", async () => {
+  it("maps each invitation card with the deprecated no-clash conflict", async () => {
+    // Round 4 set 2: the Calendar is gone and nothing is checked. The
+    // round-4 app requires HubInvitation.conflict, so every card carries the
+    // checker's old "nothing clashes" shape for one more release.
     const repo = makeRepo();
     repo.listPendingInvitations.mockResolvedValue([
       invitationRow("i1", "p2"),
       invitationRow("i2", "p3"),
     ]);
-    const conflicts = makeConflicts();
-    conflicts.check
-      .mockReturnValueOnce({ status: "CONFLICT", items: [] })
-      .mockReturnValueOnce({ status: "UNKNOWN", items: [] });
-    const { service } = makeService(repo, conflicts);
+    const { service } = makeService(repo);
 
     const hub = await service.load("u1", NOW);
 
-    expect(hub.invitations.map((i) => i.conflict.status)).toEqual([
-      "CONFLICT",
-      "UNKNOWN",
+    expect(hub.invitations).toEqual([
+      {
+        id: "i1",
+        roleId: "r-i1",
+        roleTitle: "Extra",
+        projectId: "p2",
+        projectTitle: "Other Shoot",
+        producerName: "Nile Films",
+        createdAt: "2026-09-09T10:00:00.000Z",
+        conflict: { status: "NONE", items: [] },
+      },
+      expect.objectContaining({
+        id: "i2",
+        conflict: { status: "NONE", items: [] },
+      }),
     ]);
-  });
-
-  it("passes the invitation project so it cannot conflict with itself", async () => {
-    const repo = makeRepo();
-    repo.listPendingInvitations.mockResolvedValue([invitationRow("i1", "p9")]);
-    const conflicts = makeConflicts();
-    const { service } = makeService(repo, conflicts);
-
-    await service.load("u1", NOW);
-
-    expect(conflicts.check).toHaveBeenCalledWith(
-      { commitments: [] },
-      expect.objectContaining({ id: "p9" }),
-    );
   });
 
   it("maps the nearest saved-call deadline", async () => {

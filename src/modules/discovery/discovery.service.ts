@@ -8,7 +8,6 @@ import {
   scoreRoleForTalent,
   DISCOVER_MATCH_CANDIDATE_LIMIT,
   Events,
-  type ConflictInfo,
   type DiscoverRoleView,
   type DiscoverRolesQuery,
   type DiscoverRolesResult,
@@ -18,7 +17,6 @@ import {
 
 import { NotFoundError, ValidationError } from "../../common/errors/app-error";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
-import { ConflictService } from "../availability/conflict.service";
 import {
   publishedGovernorate,
   publishedLocation,
@@ -80,10 +78,6 @@ export class DiscoveryService {
     private readonly repo: DiscoveryRepository,
     private readonly talents: TalentRepository,
     private readonly events: EventEmitter2,
-    // ON-SET Phase 8: the same checker every other surface uses. One
-    // implementation, so the chip on the feed card and the dialog on the
-    // apply button can never disagree.
-    private readonly conflicts: ConflictService,
   ) {}
 
   async listOpenRoles(
@@ -385,17 +379,11 @@ export class DiscoveryService {
   ): Promise<DiscoverRoleView[]> {
     if (rows.length === 0) return [];
     const ids = rows.map((r) => r.id);
-    const [statuses, saved, schedule] = await Promise.all([
+    const [statuses, saved] = await Promise.all([
       this.fetchApplicationStatusByRoleId(actor, ids),
       allSaved || !actor.talentId
         ? Promise.resolve(new Set<string>())
         : this.repo.findSavedRoleIds(actor.talentId, ids),
-      // ON-SET Phase 8: ONE schedule load per page, checked against every row
-      // in memory. A per-row lookup would be an N+1 on the busiest read a
-      // talent makes.
-      actor.talentId
-        ? this.conflicts.loadSchedule(actor.talentId)
-        : Promise.resolve(null),
     ]);
     return rows.map((row) =>
       toDiscoverRoleView(row, {
@@ -404,18 +392,6 @@ export class DiscoveryService {
           ? (scores.get(row.id) ?? null)
           : this.scoreFor(row, actor),
         savedByMe: allSaved || saved.has(row.id),
-        // Null only when the caller has no talent profile — there is no
-        // calendar to check against. Otherwise always a real verdict,
-        // including UNKNOWN for a project with no published shoot dates.
-        conflict: schedule
-          ? this.conflicts.check(schedule, {
-              id: row.project.id,
-              shootStart: row.project.shootStart,
-              shootEnd: row.project.shootEnd,
-              shootMode: row.project.shootMode,
-              shootDays: row.project.shootDays,
-            })
-          : null,
       }),
     );
   }
@@ -509,12 +485,6 @@ interface ViewExtras {
   readonly myStatus: ApplicationStatus | null;
   readonly matchPct: number | null;
   readonly savedByMe: boolean;
-  /**
-   * ON-SET Phase 8 — what applying would collide with. Null when the caller
-   * has no talent profile (no calendar to check against). Never null-as-"all
-   * clear": a project with no shoot dates yields `{status: 'UNKNOWN'}`.
-   */
-  readonly conflict: ConflictInfo | null;
 }
 
 function toDiscoverRoleView(
@@ -544,7 +514,8 @@ function toDiscoverRoleView(
     description: row.description,
     createdAt: row.createdAt.toISOString(),
     closedAt: row.closedAt?.toISOString() ?? null,
-    conflict: extras.conflict,
+    // Deprecated (round 4 set 2): the Calendar is gone, nothing is checked.
+    conflict: null,
     project: {
       id: row.project.id,
       title: row.project.title,

@@ -6,8 +6,6 @@ import {
   ShootModeValues,
 } from "../enums";
 
-import { ConflictInfo } from "./availability";
-
 // =============================================================================
 // Booking — Sprint 5 aggregate.
 // -----------------------------------------------------------------------------
@@ -194,14 +192,10 @@ export const BookingView = z.object({
   paidOnTime: z.boolean().nullable(),
   paidOnTimeAt: z.string().datetime().nullable(),
   /**
-   * ON-SET Phase 8 — what accepting this offer would collide with.
-   *
-   * Populated only on talent-side reads of an ISSUED booking: that is the
-   * one moment the answer changes a decision. **Null means not computed**,
-   * which is not the same as `{status: 'NONE'}` ("computed, nothing clashes")
-   * — the client renders nothing for null and a reassurance for NONE.
+   * @deprecated Calendar removed in round 4 set 2; always no-conflict; field
+   * removed next release. Always null — see dto/conflict.ts.
    */
-  conflict: ConflictInfo.nullable(),
+  conflict: z.null(),
 });
 export type BookingView = z.infer<typeof BookingView>;
 
