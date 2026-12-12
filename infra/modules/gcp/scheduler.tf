@@ -18,6 +18,7 @@ locals {
     "tape-retention"         = { schedule = "0 4 * * *", source = "TAPE_RETENTION_CRON (tape.service.ts)" }
     "saved-search-instant"   = { schedule = "*/15 * * * *", source = "SAVED_SEARCH_INSTANT_CRON (saved-search.constants.ts)" }
     "saved-search-daily"     = { schedule = "0 7 * * *", source = "SAVED_SEARCH_DAILY_CRON (saved-search.constants.ts)" }
+    "auth-rate-limit-sweep"  = { schedule = "25 * * * *", source = "AUTH_RATE_LIMIT_SWEEP_CRON (auth-rate-limit-sweep.cron.ts)" }
   }
 }
 
