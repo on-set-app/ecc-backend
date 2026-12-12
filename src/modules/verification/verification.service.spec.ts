@@ -18,6 +18,7 @@ import {
   VerificationService,
   VERIFICATION_RETENTION_BATCH_LIMIT,
 } from "./verification.service";
+import { VERIFICATION_LOCK_TX } from "./verification-lock";
 import type { VerificationRepository } from "./verification.repository";
 
 function makeRepo() {
@@ -64,7 +65,7 @@ function makePrisma() {
     $executeRaw,
   };
   const $transaction = jest.fn(
-    async (fn: (tx: unknown) => Promise<unknown>) => {
+    async (fn: (tx: unknown) => Promise<unknown>, _options?: unknown) => {
       return fn(tx);
     },
   );
@@ -584,6 +585,12 @@ describe("VerificationService", () => {
         expect.any(Date),
       );
       expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+      // Waits behind a Didit call holding the lock without timing out.
+      expect(prisma.$transaction).toHaveBeenCalledWith(
+        expect.any(Function),
+        VERIFICATION_LOCK_TX,
+      );
+      expect(VERIFICATION_LOCK_TX.timeout).toBeGreaterThan(8_000);
       // A producer approval must not touch the talent trust ladder.
       expect(prisma.talentProfile.updateMany).not.toHaveBeenCalled();
     });
@@ -883,6 +890,10 @@ describe("VerificationService", () => {
       await svc.reject("v1", "admin1", { reason: "Not the account holder" });
 
       expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(prisma.$transaction).toHaveBeenCalledWith(
+        expect.any(Function),
+        VERIFICATION_LOCK_TX,
+      );
       expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
       expect(repo.decide).toHaveBeenCalledWith(
         "v1",

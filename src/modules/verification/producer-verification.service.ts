@@ -35,7 +35,7 @@ import {
   type RecomputeOutcome,
   type RecomputeReason,
 } from "./producer-verification.policy";
-import { lockVerificationsOf } from "./verification-lock";
+import { lockVerificationsOf, VERIFICATION_LOCK_TX } from "./verification-lock";
 
 // =============================================================================
 // ProducerVerificationService (round 4 set 2) — the producer's business
@@ -265,7 +265,7 @@ export class ProducerVerificationService {
     return this.prisma.$transaction(async (tx) => {
       await lockVerificationsOf(tx, userId);
       return this.recomputeInTx(tx, userId, reason, now);
-    });
+    }, VERIFICATION_LOCK_TX);
   }
 
   /**
@@ -477,7 +477,7 @@ export class ProducerVerificationService {
       });
       this.logger.log(`Producer ${producerId}: approval expired`);
       return lapsed;
-    });
+    }, VERIFICATION_LOCK_TX);
   }
 
   private async apply(

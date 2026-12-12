@@ -48,7 +48,7 @@ import { R2Service } from "../../infra/media/r2.service";
 import type { AdminVerificationView } from "@shared";
 
 import { ProducerVerificationService } from "./producer-verification.service";
-import { lockVerificationsOf } from "./verification-lock";
+import { lockVerificationsOf, VERIFICATION_LOCK_TX } from "./verification-lock";
 import {
   toAdminVerificationView,
   toReviewerVerificationView,
@@ -252,7 +252,7 @@ export class VerificationService {
           },
           tx,
         );
-      });
+      }, VERIFICATION_LOCK_TX);
     } catch (err) {
       // QA 2026-11-02: the backstop for parallel submits. The partial unique
       // index (userId, kind) WHERE status = 'PENDING' admits one.
@@ -443,6 +443,9 @@ export class VerificationService {
           );
         return { updated: next, incomplete };
       },
+      // A Didit start or reconcile may hold the user's lock across a call
+      // to Didit; the default 5 s would time this decision out behind it.
+      VERIFICATION_LOCK_TX,
     );
 
     await emitSettled(this.events, Events.VerificationApproved, {
@@ -499,7 +502,7 @@ export class VerificationService {
       return tx.verification.findUniqueOrThrow({
         where: { id: verificationId },
       });
-    });
+    }, VERIFICATION_LOCK_TX);
 
     await emitSettled(this.events, Events.VerificationRejected, {
       verificationId: updated.id,
