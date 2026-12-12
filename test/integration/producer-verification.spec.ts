@@ -733,14 +733,26 @@ describe("integration — producer business verification (round 4 set 2)", () =>
         where: { id: producer.producerId },
         data: { verifiedEntityType: null },
       });
-      const approvedAt = days(-2);
       const licence = await prisma.verification.create({
         data: {
           userId: producer.userId,
           kind: "FILM_SYNDICATE",
           status: "APPROVED",
-          reviewedAt: approvedAt,
+          reviewedAt: days(-2),
           createdAt: days(-3),
+        },
+      });
+      // It approves whatever it is shown, a set-2 kind included: the latest
+      // decision on any producer document dates the approval.
+      const approvedAt = days(-1);
+      const tax = await prisma.verification.create({
+        data: {
+          userId: producer.userId,
+          kind: "TAX_ID",
+          taxIdNumber: "123456789",
+          status: "APPROVED",
+          reviewedAt: approvedAt,
+          createdAt: days(-2),
         },
       });
       // A producer verified by hand with nothing on file: dated from updatedAt.
@@ -762,13 +774,15 @@ describe("integration — producer business verification (round 4 set 2)", () =>
         verificationExpiresAt: addMonthsUtc(approvedAt, 12),
         verifiedEntityType: "COMPANY",
       });
-      expect(
-        (
-          await prisma.verification.findUniqueOrThrow({
-            where: { id: licence.id },
-          })
-        ).expiresAt,
-      ).toEqual(addMonthsUtc(approvedAt, 12));
+      for (const row of [licence, tax]) {
+        expect(
+          (
+            await prisma.verification.findUniqueOrThrow({
+              where: { id: row.id },
+            })
+          ).expiresAt,
+        ).toEqual(addMonthsUtc(approvedAt, 12));
+      }
       expect(await profileOf(manual.userId)).toMatchObject({
         verifiedAt: touched,
         verificationExpiresAt: addMonthsUtc(touched, 12),

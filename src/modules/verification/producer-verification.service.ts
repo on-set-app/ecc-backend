@@ -11,6 +11,7 @@ import {
   type ProducerVerificationExpiryPayload,
   type ProducerVerificationSummary,
   type VerificationKind,
+  VERIFICATION_PRODUCER_KINDS,
 } from "@shared";
 
 import { emitSettled } from "../../common/events/emit-settled";
@@ -58,17 +59,6 @@ import { lockVerificationsOf, VERIFICATION_LOCK_TX } from "./verification-lock";
 // =============================================================================
 
 const MS_PER_DAY = 86_400_000;
-
-/**
- * The producer kinds that existed before round 4 set 2 — what the previous
- * revision approves, and what the migration's Q7 backfill dates from.
- */
-const PRE_SET2_PRODUCER_KINDS = [
-  "FILM_SYNDICATE",
-  "COMMERCIAL_REGISTRY",
-  "PORTFOLIO_URL",
-  "REFERENCE",
-] as const satisfies readonly VerificationKind[];
 
 const POLICY_ROW_SELECT = {
   id: true,
@@ -278,17 +268,19 @@ export class ProducerVerificationService {
   /**
    * Rollout window: the previous revision keeps serving for a while after
    * the migration has run, and an approval there sets `verified = true` with
-   * no dates (a badge that would never expire). Date every such producer
-   * with the migration's backfill rule (owner Q7): approved at the latest
-   * decision on an APPROVED pre-set-2 producer document, else the profile's
-   * updatedAt; ending 12 months later; approved as its current entityType;
-   * its approved pre-set-2 rows carry the end. Idempotent — only rows still
-   * undated match, re-checked under the row lock, so a grant that lands
-   * first wins. Returns how many producers were dated.
+   * no dates (a badge that would never expire). Date every such producer:
+   * approved at the latest decision on any APPROVED producer document (the
+   * previous revision approves whatever kind it is shown, set-2 kinds
+   * included), else the profile's updatedAt; ending 12 months later;
+   * approved as its current entityType; those approved rows carry the end.
+   * The migration's Q7 backfill reads only the pre-set-2 kinds, the only
+   * ones that exist when it runs, so the two agree. Idempotent — only rows
+   * still undated match, re-checked under the row lock, so a grant that
+   * lands first wins. Returns how many producers were dated.
    */
   async normaliseUndatedApprovals(): Promise<number> {
     return this.prisma.$transaction(async (tx) => {
-      const kinds = Prisma.join([...PRE_SET2_PRODUCER_KINDS]);
+      const kinds = Prisma.join([...VERIFICATION_PRODUCER_KINDS]);
       const dated = await tx.$queryRaw<
         { id: string; userId: string; verificationExpiresAt: Date }[]
       >`
@@ -319,7 +311,7 @@ export class ProducerVerificationService {
             userId: profile.userId,
             status: "APPROVED",
             expiresAt: null,
-            kind: { in: [...PRE_SET2_PRODUCER_KINDS] },
+            kind: { in: [...VERIFICATION_PRODUCER_KINDS] },
           },
           data: { expiresAt: profile.verificationExpiresAt },
         });
