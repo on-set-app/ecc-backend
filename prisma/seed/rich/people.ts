@@ -10,6 +10,8 @@
  */
 import type { PrismaClient } from "@prisma/client";
 
+import { defaultEntityTypeFor } from "../../../src/shared/taxonomy/producer-account-groups";
+
 import { MediaFactory, initialsOf, type GeneratedMedia } from "./media";
 import {
   ALLERGY_NOTES,
@@ -609,6 +611,14 @@ export async function seedRichProducers(
     // which is what makes the project-review "unverified producer" flag visible.
     const verified = i >= 2;
     const ratingCount = verified ? rng.int(3, 40) : 0;
+    // Round 4 set 2: an approval runs 12 months. Granted within the two
+    // months before SEED_NOW, so it is live well past the seed date. No rng
+    // draw, so every other seeded value stays where it was.
+    const verifiedAt = verified
+      ? new Date(now.getTime() - ((i * 11) % 60) * 86_400_000)
+      : null;
+    const verificationExpiresAt = verifiedAt ? new Date(verifiedAt) : null;
+    verificationExpiresAt?.setUTCFullYear(verifiedAt!.getUTCFullYear() + 1);
 
     const user = await prisma.user.create({
       data: {
@@ -627,12 +637,15 @@ export async function seedRichProducers(
             id: seedId("pp", i),
             companyName: company.ar,
             companyType: company.type,
+            entityType: defaultEntityTypeFor(company.type),
             city: place.city,
             governorate: place.governorate,
             website: `https://${company.type}-${i + 1}.onset.test`,
             logoUrl: null,
             foundedYear: rng.int(1998, 2025),
             verified,
+            verifiedAt,
+            verificationExpiresAt,
             canSearchTalent: verified,
             firstProjectApprovedAt: verified
               ? rng.pastDate(now, 30, 800)

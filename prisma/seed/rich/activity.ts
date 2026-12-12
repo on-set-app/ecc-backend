@@ -733,6 +733,125 @@ export async function seedVerifications(
       },
     });
   }
+
+  await seedProducerBusinessVerifications(prisma, media, producers, now);
+}
+
+/**
+ * Round 4 set 2: one producer business-verification case per state the admin
+ * queue shows. Producers 0 and 1 are unverified, 2 and 3 verified (see
+ * seedRichProducers). No rng draw, so the rows above stay where they were.
+ *
+ *   0  PENDING   registry, tax card (with number) and both sides of the
+ *                representative's ID, all waiting for review
+ *   1  REJECTED  registry approved, tax card rejected, representative missing
+ *   2  APPROVED  the full set, approved when the badge was granted
+ *   3  APPROVED  the full set plus an optional business licence
+ */
+async function seedProducerBusinessVerifications(
+  prisma: PrismaClient,
+  media: MediaFactory,
+  producers: readonly SeededProducer[],
+  now: Date,
+): Promise<void> {
+  type Doc = {
+    kind: string;
+    status: "PENDING" | "APPROVED" | "REJECTED";
+    taxIdNumber?: string;
+    backSide?: boolean;
+  };
+  const cases: readonly (readonly Doc[])[] = [
+    [
+      { kind: "COMMERCIAL_REGISTRY", status: "PENDING" },
+      { kind: "TAX_ID", status: "PENDING", taxIdNumber: "200345678" },
+      { kind: "REPRESENTATIVE_ID", status: "PENDING", backSide: true },
+    ],
+    [
+      { kind: "COMMERCIAL_REGISTRY", status: "APPROVED" },
+      { kind: "TAX_ID", status: "REJECTED", taxIdNumber: "311456789" },
+    ],
+    [
+      { kind: "COMMERCIAL_REGISTRY", status: "APPROVED" },
+      { kind: "TAX_ID", status: "APPROVED", taxIdNumber: "422567890" },
+      { kind: "REPRESENTATIVE_ID", status: "APPROVED", backSide: true },
+    ],
+    [
+      { kind: "COMMERCIAL_REGISTRY", status: "APPROVED" },
+      { kind: "TAX_ID", status: "APPROVED", taxIdNumber: "533678901" },
+      { kind: "REPRESENTATIVE_ID", status: "APPROVED", backSide: true },
+      { kind: "BUSINESS_LICENSE", status: "APPROVED" },
+    ],
+  ];
+
+  for (const [index, docs] of cases.entries()) {
+    const producer = producers[index];
+    if (!producer) continue;
+    const profile = await prisma.producerProfile.findUniqueOrThrow({
+      where: { id: producer.producerProfileId },
+      select: { verifiedAt: true, verificationExpiresAt: true },
+    });
+    // Filed the day before the approval (or a week before now while waiting).
+    const filedAt = new Date(
+      (profile.verifiedAt ?? now).getTime() -
+        (profile.verifiedAt ? 1 : 7) * 86_400_000,
+    );
+
+    for (const doc of docs) {
+      const decided = doc.status !== "PENDING";
+      const frontKey = `private/identity/${producer.userId}/${doc.kind.toLowerCase()}-front.jpg`;
+      const backKey = `private/identity/${producer.userId}/${doc.kind.toLowerCase()}-back.jpg`;
+      // Decided rows have had their scans destroyed by the retention sweep.
+      if (!decided) {
+        media.photo({
+          ownerId: producer.userId,
+          segment: "identity",
+          name: `${doc.kind.toLowerCase()}-front`,
+          glyph: "ID",
+          title: producer.companyName,
+          subtitle: `${doc.kind} · front`,
+          paletteIndex: 2,
+          keyOverride: frontKey,
+        });
+        if (doc.backSide) {
+          media.photo({
+            ownerId: producer.userId,
+            segment: "identity",
+            name: `${doc.kind.toLowerCase()}-back`,
+            glyph: "ID",
+            title: producer.companyName,
+            subtitle: `${doc.kind} · back`,
+            paletteIndex: 4,
+            keyOverride: backKey,
+          });
+        }
+      }
+      const reviewedAt = decided
+        ? (profile.verifiedAt ?? new Date(now.getTime() - 86_400_000))
+        : null;
+      await prisma.verification.create({
+        data: {
+          userId: producer.userId,
+          kind: doc.kind,
+          documentKey: decided ? null : frontKey,
+          backKey: decided || !doc.backSide ? null : backKey,
+          documentDeletedAt: reviewedAt,
+          taxIdNumber: doc.taxIdNumber ?? null,
+          status: doc.status,
+          rejectionReason:
+            doc.status === "REJECTED" ? REJECTION_REASONS[0]! : null,
+          reviewedAt,
+          reviewedBy: decided ? "seed-admin" : null,
+          // Required documents carry the approval's end; optional ones never
+          // move it, so they carry none.
+          expiresAt:
+            doc.status === "APPROVED" && doc.kind !== "BUSINESS_LICENSE"
+              ? profile.verificationExpiresAt
+              : null,
+          createdAt: filedAt,
+        },
+      });
+    }
+  }
 }
 
 export async function seedReports(
