@@ -13,14 +13,11 @@ import {
   OtpTooManyAttemptsError,
 } from "../../../common/errors/domain-errors";
 import { PrismaService } from "../../../infra/prisma/prisma.service";
+import { consumeAuthRateLimit } from "../auth-rate-limit";
 import { redactEmail } from "../email/redact-email";
 import { EMAIL_PORT, type EmailPort } from "../ports/email.port";
 
-import {
-  MAX_CODE_ATTEMPTS,
-  RATE_LIMIT_SCOPES,
-  RATE_LIMIT_WINDOW_SECONDS,
-} from "./otp.constants";
+import { MAX_CODE_ATTEMPTS, RATE_LIMIT_SCOPES } from "./otp.constants";
 
 // =============================================================================
 // Login codes on Postgres (2026-11-02; were Redis keys + a Lua script).
@@ -72,13 +69,15 @@ export class OtpService {
     await this.assertOutsideCooldown(email, now);
 
     if (ctx.ip) {
-      await this.consumeRateLimit(
+      await consumeAuthRateLimit(
+        this.prisma,
         `${RATE_LIMIT_SCOPES.IP}:${ctx.ip}`,
         this.config.otp.maxPerIpPerHour,
         now,
       );
     }
-    await this.consumeRateLimit(
+    await consumeAuthRateLimit(
+      this.prisma,
       `${RATE_LIMIT_SCOPES.EMAIL}:${email}`,
       this.config.otp.maxPerHour,
       now,
@@ -246,45 +245,6 @@ export class OtpService {
     const readyAt =
       lastSentAt.getTime() + this.config.otp.resendCooldownSeconds * 1000;
     return Math.ceil((readyAt - now.getTime()) / 1000);
-  }
-
-  /** Fixed one-hour window; one statement, so parallel requests cannot share a count. */
-  private async consumeRateLimit(
-    key: string,
-    limit: number,
-    now: Date,
-  ): Promise<void> {
-    const windowCutoff = new Date(
-      now.getTime() - RATE_LIMIT_WINDOW_SECONDS * 1000,
-    );
-    const rows = await this.prisma.$queryRaw<
-      Array<{ count: number; windowStart: Date }>
-    >`
-      INSERT INTO "AuthRateLimit" ("key", "count", "windowStart")
-      VALUES (${key}, 1, ${utc(now)})
-      ON CONFLICT ("key") DO UPDATE
-      SET "count" = CASE WHEN "AuthRateLimit"."windowStart" <= ${utc(windowCutoff)}
-                         THEN 1 ELSE "AuthRateLimit"."count" + 1 END,
-          "windowStart" = CASE WHEN "AuthRateLimit"."windowStart" <= ${utc(windowCutoff)}
-                               THEN ${utc(now)} ELSE "AuthRateLimit"."windowStart" END
-      RETURNING "count", "windowStart"`;
-    const row = rows[0]!;
-    if (row.count > limit) {
-      const retryAfterSeconds = Math.max(
-        1,
-        Math.ceil(
-          (row.windowStart.getTime() +
-            RATE_LIMIT_WINDOW_SECONDS * 1000 -
-            now.getTime()) /
-            1000,
-        ),
-      );
-      throw new OtpTooManyAttemptsError(
-        "Too many OTP requests; try again later",
-        undefined,
-        { retryAfterSeconds },
-      );
-    }
   }
 
   private generateCode(): string {
