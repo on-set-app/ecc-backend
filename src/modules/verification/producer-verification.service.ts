@@ -301,15 +301,23 @@ export class ProducerVerificationService {
     });
     let sent = 0;
     for (const row of due) {
+      // Guarded on the end date read above: a renewal committed since then
+      // moved it (and reset the stamps), and this reminder is about the old
+      // cycle — it must neither be sent nor stamp the new one.
+      const sameCycle = {
+        id: row.id,
+        verified: true,
+        verificationExpiresAt: row.verificationExpiresAt,
+      };
       const { count } = await this.prisma.producerProfile.updateMany({
-        where: { id: row.id, verified: true, [stamp]: null },
+        where: { ...sameCycle, [stamp]: null },
         data: { [stamp]: now },
       });
       if (count === 0) continue;
       // The nearer reminder settles every further one still unsent.
       for (const further of REMINDER_STEPS.filter((s) => s.days > days)) {
         await this.prisma.producerProfile.updateMany({
-          where: { id: row.id, [further.stamp]: null },
+          where: { ...sameCycle, [further.stamp]: null },
           data: { [further.stamp]: now },
         });
       }
