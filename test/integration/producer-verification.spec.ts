@@ -717,6 +717,64 @@ describe("integration — producer business verification (round 4 set 2)", () =>
       expect((await profileOf(producer.userId)).verified).toBe(true);
     });
 
+    it("dates an approval the previous revision granted during the rollout, once", async () => {
+      // The old build approved a legacy licence: verified, no dates.
+      const producer = await makeProducer({ verified: true });
+      await prisma.producerProfile.update({
+        where: { id: producer.producerId },
+        data: { verifiedEntityType: null },
+      });
+      const approvedAt = days(-2);
+      const licence = await prisma.verification.create({
+        data: {
+          userId: producer.userId,
+          kind: "FILM_SYNDICATE",
+          status: "APPROVED",
+          reviewedAt: approvedAt,
+          createdAt: days(-3),
+        },
+      });
+      // A producer verified by hand with nothing on file: dated from updatedAt.
+      const manual = await makeProducer({ verified: true });
+      const touched = (await profileOf(manual.userId)).updatedAt;
+
+      // Before the cron: APPROVED, never with null dates.
+      const before = await summaryOf(producer);
+      expect(before.state).toBe("APPROVED");
+      expect(before.approvedAt).not.toBeNull();
+      expect(before.expiresAt).not.toBeNull();
+
+      await cron.sweep(new Date());
+
+      const dated = await profileOf(producer.userId);
+      expect(dated).toMatchObject({
+        verified: true,
+        verifiedAt: approvedAt,
+        verificationExpiresAt: addMonthsUtc(approvedAt, 12),
+        verifiedEntityType: "COMPANY",
+      });
+      expect(
+        (
+          await prisma.verification.findUniqueOrThrow({
+            where: { id: licence.id },
+          })
+        ).expiresAt,
+      ).toEqual(addMonthsUtc(approvedAt, 12));
+      expect(await profileOf(manual.userId)).toMatchObject({
+        verifiedAt: touched,
+        verificationExpiresAt: addMonthsUtc(touched, 12),
+      });
+      expect(await summaryOf(producer)).toMatchObject({
+        state: "APPROVED",
+        approvedAt: approvedAt.toISOString(),
+        expiresAt: addMonthsUtc(approvedAt, 12).toISOString(),
+      });
+
+      // Idempotent: a second pass changes nothing.
+      await cron.sweep(new Date());
+      expect(await profileOf(producer.userId)).toEqual(dated);
+    });
+
     it("reads EXPIRED from the clock before the cron runs", async () => {
       const verifiedAt = days(-370);
       const producer = await makeProducer({

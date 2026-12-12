@@ -274,6 +274,24 @@ describe("summarize", () => {
     });
   });
 
+  it("never answers APPROVED without dates: an undated approval reads as approved from now", () => {
+    // What the previous revision writes during the rollout, until the cron
+    // dates it.
+    expect(summarize(profile({ verified: true }), [], NOW)).toEqual({
+      state: "APPROVED",
+      approvedAt: NOW.toISOString(),
+      expiresAt: approvalEndFor(NOW).toISOString(),
+      missingKinds: [],
+    });
+    const since = days(-10);
+    expect(
+      summarize(profile({ verified: true, verifiedAt: since }), [], NOW),
+    ).toMatchObject({
+      approvedAt: since.toISOString(),
+      expiresAt: approvalEndFor(since).toISOString(),
+    });
+  });
+
   it("keeps a grandfathered producer APPROVED on legacy documents alone (owner Q7)", () => {
     expect(
       summarize(

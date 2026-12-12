@@ -82,8 +82,9 @@ export function approvalEndFor(grantedAt: Date): Date {
 /**
  * Is the badge live right now? Computed from `now`, never from the cron:
  * between the end of an approval and the next sweep the producer is already
- * not approved. A verified row with no end date (only possible for rows
- * written outside the app, e.g. test fixtures) counts as live.
+ * not approved. A verified row with no end date counts as live: the previous
+ * revision writes those during the rollout, until the cron dates them
+ * (ProducerVerificationService.normaliseUndatedApprovals).
  */
 export function isApprovalLive(profile: PolicyProfile, now: Date): boolean {
   if (!profile.verified) return false;
@@ -264,10 +265,16 @@ export function summarize(
     .flatMap((s) => [...s.kinds] as VerificationKind[]);
 
   if (isApprovalLive(profile, now)) {
+    // Never APPROVED without dates: an approval the previous revision
+    // granted (no dates yet) reads as approved from now until the cron
+    // dates it.
+    const approvedAt = profile.verifiedAt ?? now;
+    const expiresAt =
+      profile.verificationExpiresAt ?? approvalEndFor(approvedAt);
     return {
       state: ProducerVerificationStates.Approved,
-      approvedAt: profile.verifiedAt?.toISOString() ?? null,
-      expiresAt: profile.verificationExpiresAt?.toISOString() ?? null,
+      approvedAt: approvedAt.toISOString(),
+      expiresAt: expiresAt.toISOString(),
       missingKinds: isRenewalOpen(profile, now) ? missingKinds : [],
     };
   }

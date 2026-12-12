@@ -1,6 +1,6 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
-import type { Prisma, ProducerProfile } from "@prisma/client";
+import { Prisma, type ProducerProfile } from "@prisma/client";
 
 import {
   Events,
@@ -57,6 +57,17 @@ import { lockVerificationsOf } from "./verification-lock";
 // =============================================================================
 
 const MS_PER_DAY = 86_400_000;
+
+/**
+ * The producer kinds that existed before round 4 set 2 — what the previous
+ * revision approves, and what the migration's Q7 backfill dates from.
+ */
+const PRE_SET2_PRODUCER_KINDS = [
+  "FILM_SYNDICATE",
+  "COMMERCIAL_REGISTRY",
+  "PORTFOLIO_URL",
+  "REFERENCE",
+] as const satisfies readonly VerificationKind[];
 
 const POLICY_ROW_SELECT = {
   id: true,
@@ -254,6 +265,62 @@ export class ProducerVerificationService {
     return this.prisma.$transaction(async (tx) => {
       await lockVerificationsOf(tx, userId);
       return this.recomputeInTx(tx, userId, reason, now);
+    });
+  }
+
+  /**
+   * Rollout window: the previous revision keeps serving for a while after
+   * the migration has run, and an approval there sets `verified = true` with
+   * no dates (a badge that would never expire). Date every such producer
+   * with the migration's backfill rule (owner Q7): approved at the latest
+   * decision on an APPROVED pre-set-2 producer document, else the profile's
+   * updatedAt; ending 12 months later; approved as its current entityType;
+   * its approved pre-set-2 rows carry the end. Idempotent — only rows still
+   * undated match, re-checked under the row lock, so a grant that lands
+   * first wins. Returns how many producers were dated.
+   */
+  async normaliseUndatedApprovals(): Promise<number> {
+    return this.prisma.$transaction(async (tx) => {
+      const kinds = Prisma.join([...PRE_SET2_PRODUCER_KINDS]);
+      const dated = await tx.$queryRaw<
+        { id: string; userId: string; verificationExpiresAt: Date }[]
+      >`
+        UPDATE "ProducerProfile" p
+        SET "verifiedAt" = COALESCE(
+              p."verifiedAt",
+              (SELECT MAX(COALESCE(v."reviewedAt", v."createdAt"))
+               FROM "Verification" v
+               WHERE v."userId" = p."userId"
+                 AND v."status" = 'APPROVED'
+                 AND v."kind" IN (${kinds})),
+              p."updatedAt"),
+            "verificationExpiresAt" = COALESCE(
+              p."verifiedAt",
+              (SELECT MAX(COALESCE(v."reviewedAt", v."createdAt"))
+               FROM "Verification" v
+               WHERE v."userId" = p."userId"
+                 AND v."status" = 'APPROVED'
+                 AND v."kind" IN (${kinds})),
+              p."updatedAt") + interval '12 months',
+            "verifiedEntityType" = COALESCE(p."verifiedEntityType", p."entityType")
+        WHERE p."verified" = true
+          AND p."verificationExpiresAt" IS NULL
+        RETURNING p."id", p."userId", p."verificationExpiresAt"`;
+      for (const profile of dated) {
+        await tx.verification.updateMany({
+          where: {
+            userId: profile.userId,
+            status: "APPROVED",
+            expiresAt: null,
+            kind: { in: [...PRE_SET2_PRODUCER_KINDS] },
+          },
+          data: { expiresAt: profile.verificationExpiresAt },
+        });
+        this.logger.log(
+          `Producer ${profile.id}: dated an approval the previous revision granted`,
+        );
+      }
+      return dated.length;
     });
   }
 
