@@ -502,3 +502,10 @@ answering 409 `ACCOUNT_EXISTS`; the role is still set with `POST /auth/role` (no
   `null` on discover role, booking and invitation; `{status:"NONE",items:[]}` on hub invitations.
   Worktree checks: typecheck/lint/build ✓, unit 128 suites / 1984 ✓ (58 calendar tests removed),
   integration 36 suites / 323 ✓ (new calendar-removed.spec.ts). S2-A and S2-B still running.
+- 2026-12-12 — **S2-A merged into feat/production-round-4-set2** (ec20b2d): `POST /v1/auth/email/status`
+  (`{exists}`; finished account or admin; 30/h per IP, 10/h per email, 429 `OTP_TOO_MANY_ATTEMPTS`
+  like `otp/request`); a `SIGNUP_REQUIRED` code stays usable until answer + 15 min (cap issue + 30 min);
+  half-made rows now get `SIGNUP_REQUIRED` (was: signed in) and finish sign-up on the same row;
+  "create your account" code email for addresses without an account. **Integrated checks** (A + C):
+  typecheck ✓, lint ✓, build ✓, unit 128 suites / 2033 ✓, integration 37 suites / 367 ✓.
+  Independent review of PR A running; S2-B still running.
