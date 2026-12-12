@@ -129,6 +129,7 @@ async function seedVerifiedProducer(prisma: PrismaClient): Promise<void> {
           verified: true,
           verifiedAt,
           verificationExpiresAt,
+          verifiedEntityType: "COMPANY",
           canSearchTalent: true,
         },
       },

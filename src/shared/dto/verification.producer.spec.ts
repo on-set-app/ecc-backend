@@ -96,6 +96,22 @@ describe("CreateVerificationInput — new producer kinds", () => {
     ).toBe(true);
   });
 
+  it.each(["REPRESENTATIVE_ID", "NATIONAL_ID"] as const)(
+    "refuses the same upload as both sides of a %s",
+    (kind) => {
+      const result = CreateVerificationInput.safeParse({
+        kind,
+        documentKey: KEY,
+        backKey: KEY,
+      });
+      expect(result.success).toBe(false);
+      expect(result.error?.issues[0]).toMatchObject({
+        path: ["backKey"],
+        message: "backKey must be a different upload from documentKey",
+      });
+    },
+  );
+
   it.each([
     "TAX_ID",
     "BUSINESS_LICENSE",

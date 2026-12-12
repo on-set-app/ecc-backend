@@ -47,6 +47,7 @@ function baseProfile(
     entityType: "COMPANY",
     verifiedAt: null,
     verificationExpiresAt: null,
+    verifiedEntityType: null,
     verificationReminder30SentAt: null,
     verificationReminder7SentAt: null,
     city: "Cairo",
@@ -220,19 +221,47 @@ describe("ProducerService", () => {
       },
     );
 
-    it("keeps an explicit entityType on create", async () => {
+    it("accepts an entityType that matches the account group on create", async () => {
       const repo = makeRepo();
       repo.findByUserId.mockResolvedValue(null);
       repo.create.mockImplementation(async ({ data }) => data);
       await svcWith(repo).createForUser("u1", {
-        companyName: "Acme",
+        companyName: "Mona Adel",
         companyType: "freelance",
         city: "Cairo",
         governorate: "Cairo",
-        entityType: "COMPANY",
+        entityType: "INDIVIDUAL",
       });
-      expect(repo.create.mock.calls[0][0].entityType).toBe("COMPANY");
+      expect(repo.create.mock.calls[0][0].entityType).toBe("INDIVIDUAL");
     });
+
+    it.each([
+      ["studio", "INDIVIDUAL"],
+      ["brand", "INDIVIDUAL"],
+      ["agency", "INDIVIDUAL"],
+      ["freelance", "COMPANY"],
+    ] as const)(
+      "refuses companyType %s with entityType %s on create (owner Q2)",
+      async (companyType, entityType) => {
+        const repo = makeRepo();
+        repo.findByUserId.mockResolvedValue(null);
+        await expect(
+          svcWith(repo).createForUser("u1", {
+            companyName: "Acme",
+            companyType,
+            city: "Cairo",
+            governorate: "Cairo",
+            entityType,
+          }),
+        ).rejects.toMatchObject({
+          code: "VALIDATION_FAILED",
+          message: expect.stringContaining(
+            `entityType ${entityType} does not match companyType "${companyType}"`,
+          ),
+        });
+        expect(repo.create).not.toHaveBeenCalled();
+      },
+    );
 
     it("follows a companyType change that does not send entityType, and recomputes", async () => {
       const repo = updatingRepo(baseProfile());
@@ -247,36 +276,79 @@ describe("ProducerService", () => {
       );
     });
 
-    it("lets an explicit entityType win over the companyType default", async () => {
+    it("refuses an entityType that does not match the new or current companyType", async () => {
+      const changing = updatingRepo(baseProfile());
+      await expect(
+        svcWith(changing).updateOwn("u1", {
+          companyType: "freelance",
+          entityType: "COMPANY",
+        }),
+      ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+      // A production company cannot switch to verifying on a personal ID.
+      const studio = updatingRepo(baseProfile());
+      await expect(
+        svcWith(studio).updateOwn("u1", { entityType: "INDIVIDUAL" }),
+      ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+      expect(changing.update).not.toHaveBeenCalled();
+      expect(studio.update).not.toHaveBeenCalled();
+      expect(verificationStub.recompute).not.toHaveBeenCalled();
+    });
+
+    it("recomputes on a change that sends both, matching", async () => {
       const repo = updatingRepo(baseProfile());
       await svcWith(repo).updateOwn("u1", {
         companyType: "freelance",
-        entityType: "COMPANY",
+        entityType: "INDIVIDUAL",
       });
       expect(repo.update).toHaveBeenCalledWith("p1", {
+        entityType: "INDIVIDUAL",
         companyType: "freelance",
       });
-      expect(verificationStub.recompute).not.toHaveBeenCalled();
+      expect(verificationStub.recompute).toHaveBeenCalledTimes(1);
     });
 
-    it("leaves entityType alone when companyType is re-sent unchanged", async () => {
+    it("leaves entityType alone when companyType is re-sent unchanged, or not sent", async () => {
       const repo = updatingRepo(
-        baseProfile({ companyType: "freelance", entityType: "COMPANY" }),
+        baseProfile({ companyType: "freelance", entityType: "INDIVIDUAL" }),
       );
       await svcWith(repo).updateOwn("u1", { companyType: "freelance" });
-      expect(repo.update).toHaveBeenCalledWith("p1", {
+      await svcWith(repo).updateOwn("u1", { city: "Giza" });
+      expect(repo.update).toHaveBeenNthCalledWith(1, "p1", {
         companyType: "freelance",
       });
+      expect(repo.update).toHaveBeenNthCalledWith(2, "p1", { city: "Giza" });
       expect(verificationStub.recompute).not.toHaveBeenCalled();
     });
 
-    it("recomputes on an explicit entityType change", async () => {
-      const repo = updatingRepo(baseProfile());
+    it("leaves entityType free for a companyType outside the four groups", async () => {
+      const repo = updatingRepo(baseProfile({ companyType: "production" }));
       await svcWith(repo).updateOwn("u1", { entityType: "INDIVIDUAL" });
       expect(repo.update).toHaveBeenCalledWith("p1", {
         entityType: "INDIVIDUAL",
       });
       expect(verificationStub.recompute).toHaveBeenCalledTimes(1);
+    });
+
+    it("records the approved type of an approval the previous build granted", async () => {
+      const verifiedAt = new Date("2026-12-12T08:00:00Z");
+      const repo = updatingRepo(
+        baseProfile({ verified: true, verifiedAt, verifiedEntityType: null }),
+      );
+      await svcWith(repo).updateOwn("u1", { companyType: "freelance" });
+      expect(repo.update).toHaveBeenCalledWith("p1", {
+        entityType: "INDIVIDUAL",
+        verifiedEntityType: "COMPANY",
+        companyType: "freelance",
+      });
+      // Already recorded: left as it is.
+      const recorded = updatingRepo(
+        baseProfile({ verified: true, verifiedEntityType: "COMPANY" }),
+      );
+      await svcWith(recorded).updateOwn("u1", { companyType: "freelance" });
+      expect(recorded.update).toHaveBeenCalledWith("p1", {
+        entityType: "INDIVIDUAL",
+        companyType: "freelance",
+      });
     });
 
     it("puts entityType on the owner's view only", async () => {

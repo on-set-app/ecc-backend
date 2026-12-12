@@ -1,7 +1,8 @@
 -- =============================================================================
 -- Round 4 set 2 (S2-B) — producer sign-up and business verification.
 --   * ProducerProfile.entityType (COMPANY | INDIVIDUAL), verifiedAt,
---     verificationExpiresAt and the two "expires soon" reminder stamps
+--     verificationExpiresAt, verifiedEntityType and the two "expires soon"
+--     reminder stamps
 --   * Verification.taxIdNumber (TAX_ID rows)
 --   * two notification types for the expiry cron
 --   * one PENDING verification per user AND KIND (was: per user), so a
@@ -21,7 +22,8 @@ ALTER TABLE "ProducerProfile" ADD COLUMN     "entityType" "ProducerEntityType" N
 ADD COLUMN     "verificationExpiresAt" TIMESTAMP(3),
 ADD COLUMN     "verificationReminder30SentAt" TIMESTAMP(3),
 ADD COLUMN     "verificationReminder7SentAt" TIMESTAMP(3),
-ADD COLUMN     "verifiedAt" TIMESTAMP(3);
+ADD COLUMN     "verifiedAt" TIMESTAMP(3),
+ADD COLUMN     "verifiedEntityType" "ProducerEntityType";
 
 -- AlterTable
 ALTER TABLE "Verification" ADD COLUMN     "taxIdNumber" TEXT;
@@ -70,6 +72,14 @@ SET "verificationExpiresAt" = "verifiedAt" + interval '12 months'
 WHERE "verified" = true
   AND "verifiedAt" IS NOT NULL
   AND "verificationExpiresAt" IS NULL;
+
+-- The grandfathered approval covers the entity type the profile has now
+-- (set by the first statement above): changing away from it takes the badge
+-- off, changing back gives it back while the approval runs.
+UPDATE "ProducerProfile"
+SET "verifiedEntityType" = "entityType"
+WHERE "verified" = true
+  AND "verifiedEntityType" IS NULL;
 
 -- The approved rows behind a grandfathered approval carry its end date, as
 -- rows granted from now on do.

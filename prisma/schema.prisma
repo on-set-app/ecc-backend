@@ -696,6 +696,11 @@ model ProducerProfile {
   // later. Kept when the approval lapses — "ever approved" reads verifiedAt.
   verifiedAt             DateTime?
   verificationExpiresAt  DateTime?
+  // The entityType that approval was granted (or, owner Q7, backfilled) for.
+  // An entityType change away from it takes the badge off unless recent
+  // approvals cover the new type; a change back while the approval still
+  // runs gives it back. Null until the first approval.
+  verifiedEntityType     ProducerEntityType?
   // "Expires soon" reminder stamps, one per step per approval cycle. Reset to
   // null whenever the approval is granted or renewed.
   verificationReminder30SentAt DateTime?

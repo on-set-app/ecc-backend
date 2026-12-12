@@ -1,9 +1,10 @@
 import { Injectable, Logger } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
-import type { Prisma, ProducerProfile } from "@prisma/client";
+import { Prisma, type ProducerProfile } from "@prisma/client";
 
 import {
   Events,
+  PRODUCER_REQUIRED_KINDS,
   PRODUCER_VERIFICATION_REMINDER_DAYS,
   producerRequirementOf,
   type ProducerEntityType,
@@ -25,7 +26,8 @@ import {
   daysUntil,
   decideRecompute,
   isCurrentApproval,
-  isRenewalOpen,
+  isPartialApproval,
+  isStandingApproval,
   renewalOpensAt,
   summarize,
   type PolicyProfile,
@@ -43,6 +45,10 @@ import { lockVerificationsOf } from "./verification-lock";
 // The rules are in producer-verification.policy.ts. This class only loads
 // rows, takes the per-user lock and writes what the policy decided.
 //
+// Grant / renewal: the badge goes on for 12 months from now, the rows it was
+// granted on carry the end date, and the previous cycle's APPROVED rows for
+// the same requirements become EXPIRED (superseded).
+//
 // Expiry: an approval lasts 12 months. At the end the cron takes the badge
 // off (verified = false), marks the cycle's APPROVED rows EXPIRED and sends
 // one "expired" notice; verifiedAt / verificationExpiresAt are kept, which is
@@ -52,11 +58,23 @@ import { lockVerificationsOf } from "./verification-lock";
 
 const MS_PER_DAY = 86_400_000;
 
+/**
+ * The producer kinds that existed before round 4 set 2 — what the previous
+ * revision approves, and what the migration's Q7 backfill dates from.
+ */
+const PRE_SET2_PRODUCER_KINDS = [
+  "FILM_SYNDICATE",
+  "COMMERCIAL_REGISTRY",
+  "PORTFOLIO_URL",
+  "REFERENCE",
+] as const satisfies readonly VerificationKind[];
+
 const POLICY_ROW_SELECT = {
   id: true,
   kind: true,
   status: true,
   createdAt: true,
+  reviewedAt: true,
 } satisfies Prisma.VerificationSelect;
 
 export type ProducerVerificationFacts = {
@@ -132,19 +150,6 @@ export class ProducerVerificationService {
     return facts;
   }
 
-  /** The summary inside a transaction; null for a user with no producer profile. */
-  async summaryInTx(
-    tx: Prisma.TransactionClient,
-    userId: string,
-    now: Date = new Date(),
-  ): Promise<ProducerVerificationSummary | null> {
-    const profile = await tx.producerProfile.findFirst({
-      where: { userId, deletedAt: null },
-    });
-    if (!profile) return null;
-    return summarize(profile, await this.rowsOf(tx, userId), now);
-  }
-
   /**
    * May this producer file `kind` now? Call inside the transaction that will
    * create the row, under `lockVerificationsOf(userId)`.
@@ -152,9 +157,12 @@ export class ProducerVerificationService {
    *   - one PENDING row per requirement (NATIONAL_ID and PASSPORT share one),
    *     one per kind otherwise → VERIFICATION_PENDING_EXISTS;
    *   - a required kind whose requirement is already met by a current
-   *     approval → VERIFICATION_ALREADY_APPROVED until renewal opens, 30 days
-   *     before the approval ends (params.renewableFrom; null when there is no
-   *     approval to renew yet, e.g. the other documents are still missing).
+   *     approval → VERIFICATION_ALREADY_APPROVED. When the live approval
+   *     rests on it, until renewal opens 30 days before the end
+   *     (params.renewableFrom); otherwise (an approval toward a set still
+   *     being completed) renewableFrom is null. An approval that no longer
+   *     counts — decided more than 90 days ago, or from a cycle that is
+   *     over — does not stand in the way.
    * Optional and legacy kinds can be re-filed whenever nothing is pending.
    */
   async assertMayFileInTx(
@@ -177,9 +185,9 @@ export class ProducerVerificationService {
     }
     if (!requirement) return;
     if (!rows.some((row) => isCurrentApproval(row, profile, now))) return;
-    const opensAt = isRenewalOpen(profile, now)
-      ? null
-      : renewalOpensAt(profile);
+    const opensAt = rows.some((row) => isStandingApproval(row, profile, now))
+      ? renewalOpensAt(profile)
+      : null;
     throw new VerificationAlreadyApprovedError(
       "Document already approved",
       opensAt
@@ -214,6 +222,40 @@ export class ProducerVerificationService {
     return outcome.action;
   }
 
+  /**
+   * The bookkeeping after an admin approved one of this producer's rows
+   * (inside approve's transaction, under the user's lock), and whether the
+   * producer's notice is the "partly approved" one: anything that did not
+   * grant or renew the badge while the producer is not approved, and a
+   * required document that did not complete a renewal while it is.
+   */
+  async afterApprovalInTx(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    kind: VerificationKind,
+    now: Date = new Date(),
+  ): Promise<{
+    readonly action: RecomputeOutcome["action"];
+    readonly incomplete: boolean;
+  }> {
+    const profile = await tx.producerProfile.findFirst({
+      where: { userId, deletedAt: null },
+    });
+    if (!profile) return { action: "NONE", incomplete: false };
+    const outcome = decideRecompute(
+      profile,
+      await this.rowsOf(tx, userId),
+      now,
+      "DECISION",
+    );
+    await this.apply(tx, profile, outcome, now);
+    return {
+      action: outcome.action,
+      incomplete:
+        outcome.action !== "GRANT" && isPartialApproval(profile, kind, now),
+    };
+  }
+
   /** recomputeInTx in its own transaction, under the user's lock. */
   async recompute(
     userId: string,
@@ -223,6 +265,62 @@ export class ProducerVerificationService {
     return this.prisma.$transaction(async (tx) => {
       await lockVerificationsOf(tx, userId);
       return this.recomputeInTx(tx, userId, reason, now);
+    });
+  }
+
+  /**
+   * Rollout window: the previous revision keeps serving for a while after
+   * the migration has run, and an approval there sets `verified = true` with
+   * no dates (a badge that would never expire). Date every such producer
+   * with the migration's backfill rule (owner Q7): approved at the latest
+   * decision on an APPROVED pre-set-2 producer document, else the profile's
+   * updatedAt; ending 12 months later; approved as its current entityType;
+   * its approved pre-set-2 rows carry the end. Idempotent — only rows still
+   * undated match, re-checked under the row lock, so a grant that lands
+   * first wins. Returns how many producers were dated.
+   */
+  async normaliseUndatedApprovals(): Promise<number> {
+    return this.prisma.$transaction(async (tx) => {
+      const kinds = Prisma.join([...PRE_SET2_PRODUCER_KINDS]);
+      const dated = await tx.$queryRaw<
+        { id: string; userId: string; verificationExpiresAt: Date }[]
+      >`
+        UPDATE "ProducerProfile" p
+        SET "verifiedAt" = COALESCE(
+              p."verifiedAt",
+              (SELECT MAX(COALESCE(v."reviewedAt", v."createdAt"))
+               FROM "Verification" v
+               WHERE v."userId" = p."userId"
+                 AND v."status" = 'APPROVED'
+                 AND v."kind" IN (${kinds})),
+              p."updatedAt"),
+            "verificationExpiresAt" = COALESCE(
+              p."verifiedAt",
+              (SELECT MAX(COALESCE(v."reviewedAt", v."createdAt"))
+               FROM "Verification" v
+               WHERE v."userId" = p."userId"
+                 AND v."status" = 'APPROVED'
+                 AND v."kind" IN (${kinds})),
+              p."updatedAt") + interval '12 months',
+            "verifiedEntityType" = COALESCE(p."verifiedEntityType", p."entityType")
+        WHERE p."verified" = true
+          AND p."verificationExpiresAt" IS NULL
+        RETURNING p."id", p."userId", p."verificationExpiresAt"`;
+      for (const profile of dated) {
+        await tx.verification.updateMany({
+          where: {
+            userId: profile.userId,
+            status: "APPROVED",
+            expiresAt: null,
+            kind: { in: [...PRE_SET2_PRODUCER_KINDS] },
+          },
+          data: { expiresAt: profile.verificationExpiresAt },
+        });
+        this.logger.log(
+          `Producer ${profile.id}: dated an approval the previous revision granted`,
+        );
+      }
+      return dated.length;
     });
   }
 
@@ -301,15 +399,23 @@ export class ProducerVerificationService {
     });
     let sent = 0;
     for (const row of due) {
+      // Guarded on the end date read above: a renewal committed since then
+      // moved it (and reset the stamps), and this reminder is about the old
+      // cycle — it must neither be sent nor stamp the new one.
+      const sameCycle = {
+        id: row.id,
+        verified: true,
+        verificationExpiresAt: row.verificationExpiresAt,
+      };
       const { count } = await this.prisma.producerProfile.updateMany({
-        where: { id: row.id, verified: true, [stamp]: null },
+        where: { ...sameCycle, [stamp]: null },
         data: { [stamp]: now },
       });
       if (count === 0) continue;
       // The nearer reminder settles every further one still unsent.
       for (const further of REMINDER_STEPS.filter((s) => s.days > days)) {
         await this.prisma.producerProfile.updateMany({
-          where: { id: row.id, [further.stamp]: null },
+          where: { ...sameCycle, [further.stamp]: null },
           data: { [further.stamp]: now },
         });
       }
@@ -389,6 +495,7 @@ export class ProducerVerificationService {
             verified: true,
             verifiedAt: now,
             verificationExpiresAt: expiresAt,
+            verifiedEntityType: profile.entityType,
             verificationReminder30SentAt: null,
             verificationReminder7SentAt: null,
           },
@@ -396,6 +503,18 @@ export class ProducerVerificationService {
         await tx.verification.updateMany({
           where: { id: { in: [...outcome.caseRowIds] } },
           data: { expiresAt },
+        });
+        // Superseded: every other APPROVED row for these requirements (the
+        // previous cycle's set, an approval that went stale, a second ID)
+        // ends now, so the producer's list shows one approval per kind.
+        await tx.verification.updateMany({
+          where: {
+            userId: profile.userId,
+            status: "APPROVED",
+            kind: { in: PRODUCER_REQUIRED_KINDS[profile.entityType].flat() },
+            id: { notIn: [...outcome.caseRowIds] },
+          },
+          data: { status: "EXPIRED", expiresAt: now },
         });
         return;
       }

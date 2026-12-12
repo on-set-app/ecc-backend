@@ -15,6 +15,7 @@ import { ulid } from "ulid";
 
 import {
   Events,
+  isVerificationPersonalIdKind,
   isVerificationTalentKind,
   producerKindsFor,
   VERIFICATION_DOC_KEY_PREFIX,
@@ -120,6 +121,15 @@ export class VerificationService {
   }
 
   /**
+   * Round 4 set 2: only a live Didit check can stand behind a producer's
+   * approval, so an individual producer uses the camera only while Didit is
+   * live, and uploads its ID otherwise (IdentityConfigView.producerIdMethod).
+   */
+  private diditLive(): boolean {
+    return this.config?.didit.environment === "live";
+  }
+
+  /**
    * Presign a PUT into the caller's private identity prefix.
    *
    * Not the media pipeline: identity documents are not MediaAssets, are never
@@ -195,9 +205,12 @@ export class VerificationService {
         await lockVerificationsOf(tx, userId);
         const filer = await this.resolveFiler(tx, userId, input.kind);
 
-        // While Didit is on, an identity document is a camera check, not an
-        // upload — for talents and individual producers alike.
-        if (isVerificationTalentKind(input.kind) && this.diditEnabled()) {
+        // While Didit is on, a talent's identity document is a camera check,
+        // not an upload. An individual producer's is only while Didit is
+        // live: a sandbox check cannot verify a producer.
+        const cameraOnly =
+          filer.as === "PRODUCER" ? this.diditLive() : this.diditEnabled();
+        if (isVerificationTalentKind(input.kind) && cameraOnly) {
           throw new ConflictException(USE_CAMERA_INSTEAD);
         }
 
@@ -225,6 +238,7 @@ export class VerificationService {
             "Submitted document does not belong to this user.",
           );
         }
+        await this.assertUploadsUnused(tx, userId, input);
 
         return this.repo.create(
           {
@@ -246,6 +260,44 @@ export class VerificationService {
       throw err;
     }
     return toVerificationView(created);
+  }
+
+  /**
+   * One upload, one row (round 4 set 2): a scan already on another
+   * verification row — the same tax card sent again as the commercial
+   * registry, an approved ID re-filed as is — is refused, as is one upload
+   * sent as both sides. The keys are already known to be the caller's, so
+   * only the caller's rows can hold them. Rows whose document retention has
+   * destroyed no longer carry a key; their bytes are gone anyway.
+   */
+  private async assertUploadsUnused(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    input: CreateVerificationInput,
+  ): Promise<void> {
+    const keys = [input.documentKey, input.backKey].filter(
+      (key): key is string => key !== undefined,
+    );
+    if (keys.length === 0) return;
+    if (new Set(keys).size !== keys.length) {
+      throw new ValidationError(
+        "Validation failed",
+        "The front and back of a document must be two different uploads.",
+      );
+    }
+    const used = await tx.verification.findFirst({
+      where: {
+        userId,
+        OR: [{ documentKey: { in: keys } }, { backKey: { in: keys } }],
+      },
+      select: { id: true },
+    });
+    if (used) {
+      throw new ValidationError(
+        "Validation failed",
+        "This upload is already attached to another verification. Upload the document again.",
+      );
+    }
   }
 
   /** All of the caller's verification requests, latest-first. */
@@ -332,14 +384,28 @@ export class VerificationService {
     input: ApproveVerificationInput = {},
   ): Promise<VerificationView> {
     const found = await this.findOrThrow(verificationId);
+    // A personal ID's number is personal data, and referenceNumber is what
+    // the public producer trust card shows. Refused rather than dropped, so
+    // the reviewer knows it was not recorded.
+    if (
+      input.referenceNumber !== undefined &&
+      isVerificationPersonalIdKind(found.kind as VerificationKind)
+    ) {
+      throw new ValidationError(
+        "Validation failed",
+        `${found.kind} is a personal ID: do not enter its number as a reference number.`,
+      );
+    }
     const filedAs = await this.filedAsOf(found);
-    await this.assertManualDecision(found, filedAs, "approve");
+    await this.assertManualDecision(this.prisma, found, filedAs, "approve");
     const v = this.expectPending(found);
     const now = new Date();
 
     const { updated, incomplete } = await this.prisma.$transaction(
       async (tx) => {
         await lockVerificationsOf(tx, v.userId);
+        // Again under the lock: a Didit update may have landed since.
+        await this.assertManualDecision(tx, found, filedAs, "approve");
         // QA 2026-11-02: status-guarded, so parallel approve/reject calls
         // have exactly one winner; the rest 409 and run no side effects.
         const won = await this.repo.decide(
@@ -368,21 +434,14 @@ export class VerificationService {
           return { updated: next, incomplete: false };
         }
 
-        await this.producerVerification.recomputeInTx(
-          tx,
-          v.userId,
-          "DECISION",
-          now,
-        );
-        const summary = await this.producerVerification.summaryInTx(
-          tx,
-          v.userId,
-          now,
-        );
-        return {
-          updated: next,
-          incomplete: summary !== null && summary.state !== "APPROVED",
-        };
+        const { incomplete } =
+          await this.producerVerification.afterApprovalInTx(
+            tx,
+            v.userId,
+            v.kind as VerificationKind,
+            now,
+          );
+        return { updated: next, incomplete };
       },
     );
 
@@ -409,6 +468,11 @@ export class VerificationService {
    * A rejection never takes a producer's badge away: an approval runs until
    * it expires (owner Q5/Q7). It does show in the producer's summary as
    * REJECTED while they are not approved.
+   *
+   * Under the same per-user lock as approve and the Didit reconcile: an
+   * individual producer's Didit row can be rejected while Didit is still
+   * deciding it, and the provider's update must find the rejection already
+   * committed (it then leaves the row alone) rather than overwrite it.
    */
   async reject(
     verificationId: string,
@@ -417,17 +481,24 @@ export class VerificationService {
   ): Promise<VerificationView> {
     const found = await this.findOrThrow(verificationId);
     const filedAs = await this.filedAsOf(found);
-    await this.assertManualDecision(found, filedAs, "reject");
+    await this.assertManualDecision(this.prisma, found, filedAs, "reject");
     const v = this.expectPending(found);
-    const won = await this.repo.decide(verificationId, {
-      status: "REJECTED",
-      reviewedAt: new Date(),
-      reviewedBy: adminUserId,
-      rejectionReason: input.reason,
-    });
-    if (!won) throw alreadyDecided();
-    const updated = await this.prisma.verification.findUniqueOrThrow({
-      where: { id: verificationId },
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await lockVerificationsOf(tx, v.userId);
+      const won = await this.repo.decide(
+        verificationId,
+        {
+          status: "REJECTED",
+          reviewedAt: new Date(),
+          reviewedBy: adminUserId,
+          rejectionReason: input.reason,
+        },
+        tx,
+      );
+      if (!won) throw alreadyDecided();
+      return tx.verification.findUniqueOrThrow({
+        where: { id: verificationId },
+      });
     });
 
     await emitSettled(this.events, Events.VerificationRejected, {
@@ -446,20 +517,28 @@ export class VerificationService {
    * A Didit session decides a talent's check by itself: its signed result
    * updates the row, so a manual decision would race it. An individual
    * producer's Didit check is evidence for the reviewer instead (round 4
-   * set 2): it may be approved once Didit has passed it, and rejected at any
-   * time.
+   * set 2): it may be approved once a LIVE Didit session has passed it —
+   * sandbox decisions never verify anyone, the same rule as the talent
+   * badge — and rejected at any time.
    */
   private async assertManualDecision(
+    db: Prisma.TransactionClient,
     v: Verification,
     filedAs: VerificationFiler,
     action: "approve" | "reject",
   ): Promise<void> {
-    const session = await this.prisma.diditVerification.findUnique({
+    const session = await db.diditVerification.findUnique({
       where: { verificationId: v.id },
     });
     if (!session) return;
     if (filedAs === "PRODUCER") {
-      if (action === "reject" || session.providerStatus === "Approved") return;
+      if (action === "reject") return;
+      if (session.environment !== "live") {
+        throw new ConflictException(
+          "This identity check ran in Didit's sandbox, which cannot verify a producer. Reject it so the producer can upload their ID instead.",
+        );
+      }
+      if (session.providerStatus === "Approved") return;
       throw new ConflictException(
         "Wait until Didit has passed this identity check before approving it. You can reject it at any time.",
       );

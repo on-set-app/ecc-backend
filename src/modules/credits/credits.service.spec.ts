@@ -43,6 +43,7 @@ function makeProducer(
     entityType: "COMPANY",
     verifiedAt: null,
     verificationExpiresAt: null,
+    verifiedEntityType: null,
     verificationReminder30SentAt: null,
     verificationReminder7SentAt: null,
     city: "Cairo",

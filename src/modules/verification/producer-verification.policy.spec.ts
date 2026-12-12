@@ -1,6 +1,7 @@
 import {
   PRODUCER_OPTIONAL_KINDS,
   PRODUCER_REQUIRED_KINDS,
+  PRODUCER_VERIFICATION_SET_WINDOW_DAYS,
   producerKindsFor,
   producerRequirementOf,
   VERIFICATION_PRODUCER_LEGACY_KINDS,
@@ -9,11 +10,16 @@ import {
 import {
   addMonthsUtc,
   approvalEndFor,
+  countsTowardGrant,
+  coversEntityType,
   daysUntil,
   decideRecompute,
   isApprovalLive,
   isCurrentApproval,
+  isPartialApproval,
+  isRecentApproval,
   isRenewalOpen,
+  isStandingApproval,
   renewalOpensAt,
   requirementStatus,
   summarize,
@@ -34,18 +40,27 @@ function profile(overrides: Partial<PolicyProfile> = {}): PolicyProfile {
     verified: false,
     verifiedAt: null,
     verificationExpiresAt: null,
+    verifiedEntityType: null,
     ...overrides,
   };
 }
 
 let seq = 0;
+/** Decided when filed unless `reviewedAt` says otherwise; PENDING undecided. */
 function row(
   kind: string,
   status: PolicyRow["status"],
   createdAt: Date = days(-1),
+  reviewedAt: Date | null = status === "PENDING" ? null : createdAt,
 ): PolicyRow {
   seq += 1;
-  return { id: `v${String(seq).padStart(3, "0")}`, kind, status, createdAt };
+  return {
+    id: `v${String(seq).padStart(3, "0")}`,
+    kind,
+    status,
+    createdAt,
+    reviewedAt,
+  };
 }
 
 const companySet = (status: PolicyRow["status"], at?: Date): PolicyRow[] => [
@@ -54,13 +69,17 @@ const companySet = (status: PolicyRow["status"], at?: Date): PolicyRow[] => [
   row("REPRESENTATIVE_ID", status, at),
 ];
 
-/** Approved a year-minus-`left` days ago, expiring `left` days from NOW. */
+/**
+ * Approved (as a COMPANY unless `verifiedEntityType` says otherwise) a
+ * year-minus-`left` days ago, expiring `left` days from NOW.
+ */
 function approved(left: number, overrides: Partial<PolicyProfile> = {}) {
   const verificationExpiresAt = days(left);
   return profile({
     verified: true,
     verifiedAt: addMonthsUtc(verificationExpiresAt, -12),
     verificationExpiresAt,
+    verifiedEntityType: "COMPANY",
     ...overrides,
   });
 }
@@ -255,6 +274,24 @@ describe("summarize", () => {
     });
   });
 
+  it("never answers APPROVED without dates: an undated approval reads as approved from now", () => {
+    // What the previous revision writes during the rollout, until the cron
+    // dates it.
+    expect(summarize(profile({ verified: true }), [], NOW)).toEqual({
+      state: "APPROVED",
+      approvedAt: NOW.toISOString(),
+      expiresAt: approvalEndFor(NOW).toISOString(),
+      missingKinds: [],
+    });
+    const since = days(-10);
+    expect(
+      summarize(profile({ verified: true, verifiedAt: since }), [], NOW),
+    ).toMatchObject({
+      approvedAt: since.toISOString(),
+      expiresAt: approvalEndFor(since).toISOString(),
+    });
+  });
+
   it("keeps a grandfathered producer APPROVED on legacy documents alone (owner Q7)", () => {
     expect(
       summarize(
@@ -315,14 +352,90 @@ describe("summarize", () => {
     expect(s.missingKinds).toEqual(["REPRESENTATIVE_ID"]);
   });
 
-  it("reads EXPIRED, not NOT_SUBMITTED, when an entityType change left a live approval uncovered", () => {
+  it("after a revoke, reads the new type's state with no dates — EXPIRED is only for an approval that ended", () => {
+    // entityType changed to INDIVIDUAL; the company approval ends in 200 days.
     const p = approved(200, { verified: false, entityType: "INDIVIDUAL" });
-    expect(summarize(p, companySet("APPROVED", days(-170)), NOW)).toMatchObject(
-      {
-        state: "EXPIRED",
-        missingKinds: ["NATIONAL_ID", "PASSPORT"],
-      },
+    const companyRows = companySet("APPROVED", days(-170));
+    expect(summarize(p, companyRows, NOW)).toEqual({
+      state: "NOT_SUBMITTED",
+      approvedAt: null,
+      expiresAt: null,
+      missingKinds: ["NATIONAL_ID", "PASSPORT"],
+    });
+    expect(
+      summarize(p, [...companyRows, row("PASSPORT", "PENDING")], NOW).state,
+    ).toBe("PENDING");
+    expect(
+      summarize(p, [...companyRows, row("PASSPORT", "REJECTED")], NOW).state,
+    ).toBe("REJECTED");
+  });
+
+  it("stays APPROVED in the renewal window, listing what has nothing filed for the next cycle", () => {
+    const p = approved(20);
+    const old = companySet("APPROVED", days(-360));
+    expect(summarize(p, old, NOW)).toEqual({
+      state: "APPROVED",
+      approvedAt: p.verifiedAt!.toISOString(),
+      expiresAt: p.verificationExpiresAt!.toISOString(),
+      missingKinds: ["COMMERCIAL_REGISTRY", "TAX_ID", "REPRESENTATIVE_ID"],
+    });
+    // Filed (in review or approved) counts as filed; a rejection does not.
+    const s = summarize(
+      p,
+      [
+        ...old,
+        row("COMMERCIAL_REGISTRY", "PENDING", days(-2)),
+        row("TAX_ID", "APPROVED", days(-2)),
+        row("REPRESENTATIVE_ID", "REJECTED", days(-2)),
+      ],
+      NOW,
     );
+    expect(s).toMatchObject({
+      state: "APPROVED",
+      missingKinds: ["REPRESENTATIVE_ID"],
+    });
+    // A grandfathered producer approved on a legacy kind has the whole set to file.
+    expect(
+      summarize(p, [row("FILM_SYNDICATE", "APPROVED", days(-360))], NOW)
+        .missingKinds,
+    ).toEqual(["COMMERCIAL_REGISTRY", "TAX_ID", "REPRESENTATIVE_ID"]);
+  });
+
+  it("lists nothing while APPROVED outside the renewal window", () => {
+    expect(
+      summarize(approved(31), companySet("APPROVED", days(-330)), NOW)
+        .missingKinds,
+    ).toEqual([]);
+    expect(
+      summarize(approved(200), [row("FILM_SYNDICATE", "APPROVED")], NOW)
+        .missingKinds,
+    ).toEqual([]);
+  });
+});
+
+describe("isPartialApproval", () => {
+  it("is partial while the producer is not approved", () => {
+    expect(isPartialApproval(profile(), "COMMERCIAL_REGISTRY", NOW)).toBe(true);
+    expect(isPartialApproval(profile(), "BUSINESS_LICENSE", NOW)).toBe(true);
+    expect(isPartialApproval(approved(-1), "TAX_ID", NOW)).toBe(true);
+  });
+
+  it("is partial for a required document that did not complete a renewal", () => {
+    expect(isPartialApproval(approved(20), "TAX_ID", NOW)).toBe(true);
+    expect(
+      isPartialApproval(
+        approved(20, { entityType: "INDIVIDUAL" }),
+        "PASSPORT",
+        NOW,
+      ),
+    ).toBe(true);
+  });
+
+  it("is not partial for an optional or legacy document while approved", () => {
+    expect(isPartialApproval(approved(200), "BUSINESS_LICENSE", NOW)).toBe(
+      false,
+    );
+    expect(isPartialApproval(approved(200), "FILM_SYNDICATE", NOW)).toBe(false);
   });
 });
 
@@ -411,7 +524,7 @@ describe("decideRecompute", () => {
     ).toEqual({ action: "REVOKE" });
   });
 
-  it("restores on a change back while that approval is still running", () => {
+  it("restores on a change back to the approved type while that approval still runs, however old its documents", () => {
     const p = approved(200, { verified: false });
     expect(
       decideRecompute(
@@ -432,17 +545,166 @@ describe("decideRecompute", () => {
     ).toEqual({ action: "NONE" });
   });
 
-  it("leaves a grandfathered producer alone on a change that is still uncovered both ways", () => {
-    // Approved under the old rules on a legacy kind: neither set is covered,
-    // and a change of entityType is still a change of the rules.
-    const p = approved(200);
+  it("revokes a grandfathered producer that changes away from the type it was approved as, and restores it on the change back", () => {
+    // Approved under the old rules (owner Q7) on a legacy licence, as a
+    // company: the backfill recorded COMPANY as the approved type.
+    const legacy = [row("FILM_SYNDICATE", "APPROVED", days(-170))];
+    const away = approved(200, { entityType: "INDIVIDUAL" });
+    expect(decideRecompute(away, legacy, NOW, "ENTITY_TYPE_CHANGED")).toEqual({
+      action: "REVOKE",
+    });
+    const back = approved(200, { verified: false });
+    expect(decideRecompute(back, legacy, NOW, "ENTITY_TYPE_CHANGED")).toEqual({
+      action: "RESTORE",
+    });
+    // Still the approved type: nothing to do.
+    expect(
+      decideRecompute(approved(200), legacy, NOW, "ENTITY_TYPE_CHANGED"),
+    ).toEqual({ action: "NONE" });
+  });
+
+  it("leaves an approval that has already ended to the expiry cron", () => {
+    const ended = approved(-1, { entityType: "INDIVIDUAL" });
     expect(
       decideRecompute(
-        p,
-        [row("FILM_SYNDICATE", "APPROVED", days(-170))],
+        ended,
+        companySet("APPROVED", days(-370)),
         NOW,
         "ENTITY_TYPE_CHANGED",
       ),
-    ).toEqual({ action: "REVOKE" });
+    ).toEqual({ action: "NONE" });
+  });
+});
+
+describe("coversEntityType", () => {
+  it("covers the type the approval was granted for, with or without documents", () => {
+    expect(coversEntityType(approved(200), [], NOW)).toBe(true);
+    expect(
+      coversEntityType(
+        approved(200, {
+          entityType: "INDIVIDUAL",
+          verifiedEntityType: "INDIVIDUAL",
+        }),
+        [],
+        NOW,
+      ),
+    ).toBe(true);
+  });
+
+  it("covers another type only on approvals decided in the last 90 days", () => {
+    const p = approved(200, { entityType: "INDIVIDUAL" });
+    expect(coversEntityType(p, companySet("APPROVED", days(-10)), NOW)).toBe(
+      false,
+    );
+    expect(
+      coversEntityType(p, [row("NATIONAL_ID", "APPROVED", days(-10))], NOW),
+    ).toBe(true);
+    expect(
+      coversEntityType(p, [row("NATIONAL_ID", "APPROVED", days(-120))], NOW),
+    ).toBe(false);
+  });
+});
+
+describe("the 90-day set window (PRODUCER_VERIFICATION_SET_WINDOW_DAYS)", () => {
+  it("is 90 days", () => {
+    expect(PRODUCER_VERIFICATION_SET_WINDOW_DAYS).toBe(90);
+  });
+
+  it("counts an approval toward a grant only while it is 90 days old or less", () => {
+    const edge = row("TAX_ID", "APPROVED", days(-90));
+    expect(isRecentApproval(edge, NOW)).toBe(true);
+    expect(countsTowardGrant(edge, profile(), NOW)).toBe(true);
+    const stale = row("TAX_ID", "APPROVED", days(-91));
+    expect(isRecentApproval(stale, NOW)).toBe(false);
+    expect(countsTowardGrant(stale, profile(), NOW)).toBe(false);
+    // Decided recently counts, however long ago it was filed.
+    expect(
+      isRecentApproval(row("TAX_ID", "APPROVED", days(-200), days(-3)), NOW),
+    ).toBe(true);
+    expect(isRecentApproval(row("TAX_ID", "PENDING", days(-3)), NOW)).toBe(
+      false,
+    );
+  });
+
+  it("does not grant on a set whose first approvals waited too long", () => {
+    const stale = [
+      row("COMMERCIAL_REGISTRY", "APPROVED", days(-120)),
+      row("TAX_ID", "APPROVED", days(-95)),
+      row("REPRESENTATIVE_ID", "APPROVED", days(-1)),
+    ];
+    expect(decideRecompute(profile(), stale, NOW, "DECISION").action).toBe(
+      "NONE",
+    );
+    const refiled = [
+      ...stale,
+      row("COMMERCIAL_REGISTRY", "APPROVED", days(-2)),
+      row("TAX_ID", "APPROVED", days(-2)),
+    ];
+    expect(decideRecompute(profile(), refiled, NOW, "DECISION")).toEqual({
+      action: "GRANT",
+      caseRowIds: [refiled[3]!.id, refiled[4]!.id, refiled[2]!.id],
+    });
+  });
+
+  it("does not renew on renewal documents approved more than 90 days ago", () => {
+    // A grandfathered producer filed early, the rest came too late.
+    const p = approved(10);
+    const rows = [
+      row("COMMERCIAL_REGISTRY", "APPROVED", days(-100)),
+      row("TAX_ID", "APPROVED", days(-2)),
+      row("REPRESENTATIVE_ID", "APPROVED", days(-1)),
+    ];
+    expect(decideRecompute(p, rows, NOW, "DECISION").action).toBe("NONE");
+  });
+
+  it("lets a stale approval be filed again and lists it as missing", () => {
+    const stale = row("TAX_ID", "APPROVED", days(-100));
+    expect(isCurrentApproval(stale, profile(), NOW)).toBe(false);
+    expect(requirementStatus(["TAX_ID"], [stale], profile(), NOW)).toBe(
+      "EXPIRED",
+    );
+    const s = summarize(
+      profile(),
+      [
+        stale,
+        row("COMMERCIAL_REGISTRY", "APPROVED"),
+        row("REPRESENTATIVE_ID", "PENDING"),
+      ],
+      NOW,
+    );
+    expect(s).toMatchObject({
+      state: "NOT_SUBMITTED",
+      missingKinds: ["TAX_ID"],
+    });
+  });
+
+  it("keeps the documents a live approval rests on, however old, until renewal opens", () => {
+    const p = approved(100);
+    const old = row("TAX_ID", "APPROVED", days(-300));
+    expect(isStandingApproval(old, p, NOW)).toBe(true);
+    expect(isCurrentApproval(old, p, NOW)).toBe(true);
+    // Not once the badge is off (revoked or lapsed).
+    expect(isCurrentApproval(old, { ...p, verified: false }, NOW)).toBe(false);
+  });
+
+  it("keeps the badge across an entityType change only on recent approvals", () => {
+    // Approved ~65 days ago as a company; the passport was decided before.
+    const p = approved(300, { entityType: "INDIVIDUAL" });
+    expect(
+      decideRecompute(
+        p,
+        [row("PASSPORT", "APPROVED", days(-70))],
+        NOW,
+        "ENTITY_TYPE_CHANGED",
+      ).action,
+    ).toBe("NONE");
+    expect(
+      decideRecompute(
+        p,
+        [row("PASSPORT", "APPROVED", days(-100))],
+        NOW,
+        "ENTITY_TYPE_CHANGED",
+      ).action,
+    ).toBe("REVOKE");
   });
 });

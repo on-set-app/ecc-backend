@@ -73,9 +73,11 @@ export const CreateProducerProfileInput = z.object({
   foundedYear: FoundedYear.optional(),
   /**
    * Round 4 set 2 — company or individual; decides which documents the
-   * verification needs. Optional: when omitted it follows companyType
-   * (freelance → INDIVIDUAL, everything else → COMPANY), on create and
-   * whenever an update changes companyType without sending entityType.
+   * verification needs. It follows the account group (owner Q2): studio,
+   * brand and agency → COMPANY, freelance → INDIVIDUAL. Optional: omitted,
+   * it is derived from companyType (on create, and whenever an update sends
+   * companyType). Sent, it must match companyType — the one sent, or the
+   * stored one — or the call is 400 VALIDATION_FAILED.
    */
   entityType: z.enum(ProducerEntityTypeValues).optional(),
 });

@@ -22,8 +22,10 @@ export const PRODUCER_VERIFICATION_EXPIRY_CRON = "25 * * * *";
 // The badge itself is computed from the clock (summary, publish gate), so a
 // late or skipped run never lets an expired producer publish. What this job
 // adds is the bookkeeping: verified → false, the cycle's rows → EXPIRED and
-// one notice. Expiry runs before reminders so a producer whose approval just
-// ended never gets a reminder in the same pass.
+// one notice. Each pass first dates approvals the previous revision granted
+// during the rollout (verified, no end date). Expiry runs before reminders
+// so a producer whose approval just ended never gets a reminder in the same
+// pass.
 //
 // Both halves are idempotent (guarded writes on the profile), so a retried
 // or doubled run sends nothing twice. Each half is bounded per tick; a
@@ -58,6 +60,9 @@ export class ProducerVerificationExpiryCron implements CronJobSource {
 
   /** Exposed for tests; the cron and the HTTP dispatcher both end up here. */
   async sweep(now: Date = new Date()): Promise<void> {
+    // First, date any approval the previous revision granted during the
+    // rollout (verified with no end), so it can expire like the rest.
+    const dated = await this.producerVerification.normaliseUndatedApprovals();
     const expired = await this.producerVerification.sweepExpired(
       now,
       SCHEDULED_NOTIFICATION_BATCH_LIMIT,
@@ -66,9 +71,9 @@ export class ProducerVerificationExpiryCron implements CronJobSource {
       now,
       SCHEDULED_NOTIFICATION_BATCH_LIMIT,
     );
-    if (expired > 0 || reminded > 0) {
+    if (dated > 0 || expired > 0 || reminded > 0) {
       this.log.log(
-        `Producer verification: ${expired} expired, ${reminded} reminded`,
+        `Producer verification: ${dated} dated, ${expired} expired, ${reminded} reminded`,
       );
     }
   }

@@ -121,7 +121,9 @@ export const CreateVerificationInput = z
     /**
      * Two-sided kinds only (NATIONAL_ID, REPRESENTATIVE_ID) — the reverse
      * side. Required for REPRESENTATIVE_ID, and for a producer's NATIONAL_ID
-     * (checked by the server, which knows who is filing).
+     * (checked by the server, which knows who is filing). A different upload
+     * from documentKey; neither key may already be on another verification
+     * (400 VALIDATION_FAILED).
      */
     backKey: z.string().trim().min(1).max(512).optional(),
     /**
@@ -199,6 +201,15 @@ export const CreateVerificationInput = z
         message: `${value.kind} requires both sides (documentKey and backKey)`,
       });
     }
+    // Round 4 set 2: two sides are two uploads. The server also refuses a
+    // key another verification row already uses.
+    if (value.backKey && value.backKey === value.documentKey) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["backKey"],
+        message: "backKey must be a different upload from documentKey",
+      });
+    }
   });
 export type CreateVerificationInput = z.infer<typeof CreateVerificationInput>;
 
@@ -208,6 +219,28 @@ export const StartIdentityVerificationInput = z.object({
 export type StartIdentityVerificationInput = z.infer<
   typeof StartIdentityVerificationInput
 >;
+/**
+ * How an individual producer files its personal ID (round 4 set 2):
+ *   DIDIT   the camera check — only while Didit is enabled AND live. A pass
+ *           waits for an admin, who can approve it only because it is live.
+ *   UPLOAD  photos through /verifications/upload-url → POST /verifications:
+ *           NATIONAL_ID with both sides (documentKey + backKey), or PASSPORT.
+ * A sandbox check can never verify a producer, so sandbox means UPLOAD.
+ * Talents and company documents are unaffected (talents follow `enabled`).
+ */
+export const ProducerIdMethodValues = ["DIDIT", "UPLOAD"] as const;
+export type ProducerIdMethod = (typeof ProducerIdMethodValues)[number];
+
+/** GET /v1/verifications/identity/config. */
+export const IdentityConfigView = z.object({
+  /** Didit is on (sandbox or live): a talent verifies with the camera. */
+  enabled: z.boolean(),
+  environment: z.enum(["disabled", "sandbox", "live"]),
+  /** Round 4 set 2: which path an individual producer's ID takes. */
+  producerIdMethod: z.enum(ProducerIdMethodValues),
+});
+export type IdentityConfigView = z.infer<typeof IdentityConfigView>;
+
 export const IdentitySessionView = z.object({
   verificationId: z.string(),
   sessionToken: z.string().min(1),
@@ -257,15 +290,19 @@ export type VerificationView = z.infer<typeof VerificationView>;
  *
  *   state        APPROVED   verified and the approval has not ended
  *                REJECTED   a required document's latest review is a rejection
- *                EXPIRED    a requirement is unmet and the producer was
- *                           approved before (lapsed, or no longer covered)
- *                NOT_SUBMITTED  a requirement is unmet, never approved
+ *                EXPIRED    a requirement is unmet and the approval has
+ *                           reached its end (expiresAt <= now)
+ *                NOT_SUBMITTED  a requirement is unmet otherwise (never
+ *                           approved, or the badge was taken away by an
+ *                           entityType change while the approval still ran)
  *                PENDING    everything required is filed, some awaits review
  *   approvedAt / expiresAt   ISO; null unless state is APPROVED or EXPIRED.
  *                expiresAt = approvedAt + 12 months.
  *   missingKinds every kind that would satisfy a requirement that has no
- *                document, or whose latest document was rejected or expired;
- *                empty when APPROVED.
+ *                counting document (none, or the latest was rejected, or its
+ *                approval is from an ended cycle or over 90 days old). When
+ *                APPROVED: empty, except in the 30 days before expiresAt,
+ *                where it lists what has nothing filed for the renewal yet.
  */
 export const ProducerVerificationSummary = z.object({
   state: z.enum(ProducerVerificationStateValues),
@@ -331,8 +368,10 @@ export type ListVerificationsQuery = z.infer<typeof ListVerificationsQuery>;
 
 /**
  * Admin-only: approve. `referenceNumber` is optional because only licence
- * kinds have one worth publishing — a national ID number must never be
- * entered here, since this field is public on the producer trust card.
+ * kinds (VERIFICATION_LICENCE_KINDS) have one worth publishing on the
+ * producer trust card. A personal ID's number must never be entered here:
+ * approving a VERIFICATION_PERSONAL_ID_KINDS row with a referenceNumber is a
+ * 400 VALIDATION_FAILED.
  */
 export const ApproveVerificationInput = z.object({
   referenceNumber: z

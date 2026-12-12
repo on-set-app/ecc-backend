@@ -15,7 +15,7 @@ import type {
 import { z } from "zod";
 import { AppConfigService } from "../../config/config.service";
 import { PrismaService } from "../../infra/prisma/prisma.service";
-import type { IdentitySessionView } from "@shared";
+import type { IdentityConfigView, IdentitySessionView } from "@shared";
 import { DiditClient, DiditStatus } from "./didit.client";
 import { ProducerVerificationService } from "./producer-verification.service";
 import { lockVerificationsOf } from "./verification-lock";
@@ -30,6 +30,10 @@ const Envelope = z.object({
   vendor_data: z.string().nullable(),
   timestamp: z.number().int(),
 });
+
+/** An individual producer while Didit is not live (round 4 set 2). */
+export const USE_UPLOAD_INSTEAD =
+  "Upload photos of your ID instead of using camera identity verification.";
 
 export function verifyDiditSignature(
   raw: Buffer | undefined,
@@ -119,10 +123,13 @@ export class DiditService {
     private readonly producerVerification: ProducerVerificationService,
   ) {}
 
-  settings() {
+  settings(): IdentityConfigView {
+    const environment = this.config.didit.environment;
     return {
-      enabled: this.config.didit.environment !== "disabled",
-      environment: this.config.didit.environment,
+      enabled: environment !== "disabled",
+      environment,
+      // Round 4 set 2: a sandbox check can never verify a producer.
+      producerIdMethod: environment === "live" ? "DIDIT" : "UPLOAD",
     };
   }
 
@@ -162,6 +169,10 @@ export class DiditService {
             throw new ForbiddenException(
               "Only talents and individual producers can verify their identity here.",
             );
+          // Only a live check can stand behind a producer's approval; in
+          // sandbox the producer uploads its ID (config producerIdMethod).
+          if (config.environment !== "live")
+            throw new ConflictException(USE_UPLOAD_INSTEAD);
         }
         if (talent?.idVerifiedAt && config.environment === "live")
           throw new ConflictException("Your identity is already verified.");
@@ -366,17 +377,22 @@ export class DiditService {
               : {}),
           },
         });
-        // A producer's row an admin has decided is the admin's: Didit's later
+        // A row an admin has decided (an individual producer's; a talent's
+        // Didit row cannot be decided by hand) is the admin's: Didit's later
         // updates are recorded on the session but do not rewrite it.
-        if (filedByProducer && session.verification.reviewedBy) return;
+        if (session.verification.reviewedBy) return;
         const reviewedAt =
           effectiveStatus === "PENDING"
             ? null
             : session.verification.status === effectiveStatus
               ? (session.verification.reviewedAt ?? new Date())
               : new Date();
-        await tx.verification.update({
-          where: { id: session.verificationId },
+        // Conditional on no admin decision, not just checked above: the row
+        // was read before the provider call, and nothing may turn an admin's
+        // decision back into the provider's, even a writer that slipped past
+        // the lock.
+        const { count } = await tx.verification.updateMany({
+          where: { id: session.verificationId, reviewedBy: null },
           data: {
             status: effectiveStatus,
             reviewedBy: null,
@@ -387,6 +403,7 @@ export class DiditService {
                 : null,
           },
         });
+        if (count === 0) return;
         // Sandbox decisions are visible for development but can never mint a real trust badge.
         if (config.environment === "live" && !newer && !filedByProducer) {
           await tx.talentProfile.updateMany({
