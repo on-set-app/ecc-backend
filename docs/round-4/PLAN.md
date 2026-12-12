@@ -521,3 +521,8 @@ answering 409 `ACCOUNT_EXISTS`; the role is still set with `POST /auth/role` (no
   reminders, first-publish approve gated with 409 `PRODUCER_VERIFICATION_REQUIRED`, Didit for individual
   producers (pass → admin review), Q7 backfill. Worktree checks: typecheck/lint/build ✓, unit 132 suites /
   2153 ✓, integration 37 suites / 343 ✓. Independent review running.
+- 2026-12-12 — **PR A review fixes merged** (d5bb6bf, 6b9e274): `TalentUnavailableDay` kept one more
+  release (no migration in PR A; drop next release), IPv6 /64 auth buckets, `auth-rate-limit-sweep` cron
+  at `55 * * * *` (needs `tofu apply`), half-made re-signup writes name + locale, env check for the code
+  hold, frozen old-schema parse test. **Final PR A checks** (6b9e274): typecheck ✓, lint ✓, build ✓,
+  unit 130 suites / 2085 ✓, integration 38 suites / 377 ✓ ×3. PR A opened to main (not merged).
