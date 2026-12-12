@@ -67,6 +67,7 @@ function makeDeps() {
         city: "Cairo",
         governorate: "Cairo",
         verified: false,
+        entityType: "COMPANY",
         user: {
           phone: "+201000000002",
           fullName: "Producer Two",
@@ -85,12 +86,23 @@ function makeDeps() {
       ]),
     },
   };
+  const producerVerification = {
+    summaryForProducer: jest.fn().mockResolvedValue({
+      state: "PENDING",
+      approvedAt: null,
+      expiresAt: null,
+      missingKinds: [],
+    }),
+  };
   const service = new ProjectReviewService(
     repo as unknown as ProjectRepository,
     prisma as unknown as PrismaService,
+    producerVerification as unknown as ConstructorParameters<
+      typeof ProjectReviewService
+    >[2],
     () => NOW,
   );
-  return { repo, prisma, service };
+  return { repo, prisma, service, producerVerification };
 }
 
 describe("ProjectReviewService.getForAdminReview", () => {
@@ -116,6 +128,14 @@ describe("ProjectReviewService.getForAdminReview", () => {
         companyName: "Nile Films",
         verified: false,
         verificationStatus: "PENDING",
+        // Round 4 set 2: the whole business verification, additively.
+        entityType: "COMPANY",
+        verificationSummary: {
+          state: "PENDING",
+          approvedAt: null,
+          expiresAt: null,
+          missingKinds: [],
+        },
         phone: "+201000000002",
         fullName: "Producer Two",
         accountAgeDays: 2,

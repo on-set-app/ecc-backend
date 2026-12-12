@@ -148,6 +148,8 @@ describe("integration — admin metrics", () => {
         companyType: "PRODUCTION_HOUSE",
         city: governorate,
         governorate,
+        // Round 4 set 2: a first approval needs a verified producer.
+        verified: true,
       },
     });
     return { userId: user.id, producerId: producer.id };

@@ -610,7 +610,9 @@ export class TalentService {
         audience: "CASTING",
         revealContact,
         // Wardrobe and casting need weight; an unverified producer only
-        // reaches a profile through their own applicants (N-6).
+        // reaches a profile through their own applicants (N-6). Round 4
+        // set 2: "verified" here means verified at some point — a producer
+        // whose 12-month approval lapsed keeps casting its live projects.
         revealWeight: producer.verified,
       });
     }
@@ -641,7 +643,10 @@ export class TalentService {
     if (talent.blockedProducers.includes(producer.id)) {
       throw new NotFoundError("Talent profile not found");
     }
-    const viewing = { id: producer.id, verified: producer.verified === true };
+    const viewing = {
+      id: producer.id,
+      verified: producer.verified === true || Boolean(producer.verifiedAt),
+    };
     if (producer.canSearchTalent) return viewing;
     const applied = await this.repo.hasApplicationToProducer(
       talent.id,
@@ -649,8 +654,9 @@ export class TalentService {
     );
     if (!applied) {
       // Same gate, more specific code: an unverified producer cannot publish
-      // (submit requires verification), so "publish first" is a dead end
-      // for them — verifying is the step that unlocks this.
+      // (round 4 set 2: it may submit, but a first approval requires the
+      // business verification), so "publish first" is a dead end for them —
+      // verifying is the step that unlocks this.
       if (!producer.verified) {
         throw new ProducerNotVerifiedError(
           "Verify your account to view talent profiles",

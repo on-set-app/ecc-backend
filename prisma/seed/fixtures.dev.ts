@@ -90,6 +90,23 @@ export async function seedDevFixtures(prisma: PrismaClient): Promise<void> {
 // =============================================================================
 
 async function seedVerifiedProducer(prisma: PrismaClient): Promise<void> {
+  // Round 4 set 2: verified = every required company document approved, for
+  // 12 months from the seed run (so the badge is live whenever it is seeded).
+  const verifiedAt = new Date();
+  const verificationExpiresAt = new Date(verifiedAt);
+  verificationExpiresAt.setUTCFullYear(verifiedAt.getUTCFullYear() + 1);
+  const filedAt = new Date(verifiedAt.getTime() - 86_400_000);
+  const approvedDoc = (kind: string, taxIdNumber: string | null = null) => ({
+    kind,
+    status: "APPROVED" as const,
+    taxIdNumber,
+    reviewedAt: verifiedAt,
+    reviewedBy: "seed-admin",
+    expiresAt: verificationExpiresAt,
+    // The retention sweep has already destroyed the scans of decided rows.
+    documentDeletedAt: verifiedAt,
+    createdAt: filedAt,
+  });
   const user = await prisma.user.upsert({
     where: { phone: E2E_ACCOUNTS.PRODUCER_VERIFIED },
     update: {
@@ -106,11 +123,21 @@ async function seedVerifiedProducer(prisma: PrismaClient): Promise<void> {
         create: {
           companyName: "استوديو الاختبار",
           companyType: "studio",
+          entityType: "COMPANY",
           city: "Cairo",
           governorate: "Cairo",
           verified: true,
+          verifiedAt,
+          verificationExpiresAt,
           canSearchTalent: true,
         },
+      },
+      verifications: {
+        create: [
+          approvedDoc("COMMERCIAL_REGISTRY"),
+          approvedDoc("TAX_ID", "123456789"),
+          approvedDoc("REPRESENTATIVE_ID"),
+        ],
       },
     },
     include: { producerProfile: true },
@@ -136,6 +163,9 @@ async function seedUnverifiedProducer(prisma: PrismaClient): Promise<void> {
         create: {
           companyName: "منتج جديد",
           companyType: "freelance",
+          // Round 4 set 2: an independent professional verifies with a
+          // personal ID; nothing filed yet (state NOT_SUBMITTED).
+          entityType: "INDIVIDUAL",
           city: "Giza",
           governorate: "Giza",
         },

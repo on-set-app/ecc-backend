@@ -1,0 +1,814 @@
+// =============================================================================
+// Round 4 set 2 (S2-B) — producer business verification against a real
+// Postgres: filing, the case summary, grant and renewal, the publish gate,
+// the expiry cron and its notices, and entityType changes.
+// =============================================================================
+import request from "supertest";
+
+import {
+  ProducerVerificationSummary,
+  type ProducerEntityType,
+  type VerificationView,
+} from "@shared";
+
+import { PrismaService } from "../../src/infra/prisma/prisma.service";
+import { TokenService } from "../../src/modules/auth/tokens/token.service";
+import { ProducerVerificationExpiryCron } from "../../src/modules/verification/producer-verification-expiry.cron";
+import { addMonthsUtc } from "../../src/modules/verification/producer-verification.policy";
+import { createTestApp, type TestApp } from "../helpers/test-app";
+
+const DAY = 86_400_000;
+const days = (n: number, from: Date = new Date()): Date =>
+  new Date(from.getTime() + n * DAY);
+
+describe("integration — producer business verification (round 4 set 2)", () => {
+  let ctx: TestApp;
+  let prisma: PrismaService;
+  let tokens: TokenService;
+  let cron: ProducerVerificationExpiryCron;
+  let adminToken: string;
+  const users: string[] = [];
+  let seq = 0;
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+    prisma = ctx.app.get(PrismaService);
+    tokens = ctx.app.get(TokenService);
+    cron = ctx.app.get(ProducerVerificationExpiryCron);
+    const admin = await prisma.user.create({
+      data: {
+        role: "ADMIN",
+        roleConfirmedAt: new Date(),
+        locale: "en",
+        email: `s2b-admin-${Date.now()}@onset.test`,
+      },
+    });
+    users.push(admin.id);
+    adminToken = (await tokens.issuePair({ userId: admin.id, role: "ADMIN" }))
+      .accessToken;
+  });
+
+  afterAll(async () => {
+    // Profiles, verifications, projects, notifications and tokens cascade.
+    await prisma.project.deleteMany({
+      where: { producer: { userId: { in: users } } },
+    });
+    await prisma.user.deleteMany({ where: { id: { in: users } } });
+    await ctx.close();
+  });
+
+  const http = () => request(ctx.app.getHttpServer());
+
+  async function makeProducer(
+    opts: {
+      entityType?: ProducerEntityType;
+      companyType?: string;
+      verified?: boolean;
+      verifiedAt?: Date | null;
+      verificationExpiresAt?: Date | null;
+      profile?: boolean;
+    } = {},
+  ) {
+    const n = ++seq;
+    const user = await prisma.user.create({
+      data: {
+        role: "PRODUCER",
+        roleConfirmedAt: new Date(),
+        locale: "en",
+        email: `s2b-producer-${n}-${Date.now()}@onset.test`,
+      },
+    });
+    users.push(user.id);
+    const profile =
+      opts.profile === false
+        ? null
+        : await prisma.producerProfile.create({
+            data: {
+              userId: user.id,
+              companyName: `S2B Studio ${n}`,
+              companyType: opts.companyType ?? "studio",
+              entityType: opts.entityType ?? "COMPANY",
+              city: "Cairo",
+              governorate: "Cairo",
+              verified: opts.verified ?? false,
+              verifiedAt: opts.verifiedAt ?? null,
+              verificationExpiresAt: opts.verificationExpiresAt ?? null,
+            },
+          });
+    const { accessToken } = await tokens.issuePair({
+      userId: user.id,
+      role: "PRODUCER",
+    });
+    return {
+      userId: user.id,
+      producerId: profile?.id ?? "",
+      auth: `Bearer ${accessToken}`,
+    };
+  }
+
+  const key = (userId: string, name: string) =>
+    `private/identity/${userId}/${name}.jpg`;
+
+  function file(
+    producer: { userId: string; auth: string },
+    kind: string,
+    extra: Record<string, unknown> = {},
+  ) {
+    const twoSided = kind === "REPRESENTATIVE_ID" || kind === "NATIONAL_ID";
+    return http()
+      .post("/v1/verifications")
+      .set("Authorization", producer.auth)
+      .send({
+        kind,
+        documentKey: key(producer.userId, `${kind}-front-${++seq}`),
+        ...(twoSided
+          ? { backKey: key(producer.userId, `${kind}-back-${seq}`) }
+          : {}),
+        ...(kind === "TAX_ID" ? { taxIdNumber: "123-456-789" } : {}),
+        ...extra,
+      });
+  }
+
+  async function fileOk(
+    producer: { userId: string; auth: string },
+    kind: string,
+  ): Promise<VerificationView> {
+    const res = await file(producer, kind).expect(201);
+    return res.body as VerificationView;
+  }
+
+  const approve = (id: string) =>
+    http()
+      .post(`/v1/admin/verifications/${id}/approve`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({});
+
+  const reject = (id: string, reason = "The scan is unreadable.") =>
+    http()
+      .post(`/v1/admin/verifications/${id}/reject`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({ reason });
+
+  async function summaryOf(producer: {
+    auth: string;
+  }): Promise<ProducerVerificationSummary> {
+    const res = await http()
+      .get("/v1/verifications/me/summary")
+      .set("Authorization", producer.auth)
+      .expect(200);
+    return ProducerVerificationSummary.parse(res.body);
+  }
+
+  const profileOf = (userId: string) =>
+    prisma.producerProfile.findUniqueOrThrow({ where: { userId } });
+
+  const notificationsOf = (userId: string) =>
+    prisma.notification.findMany({
+      where: { userId },
+      orderBy: { createdAt: "asc" },
+    });
+
+  /** A company with the full required set approved through the admin API. */
+  async function verifiedCompany() {
+    const producer = await makeProducer();
+    for (const kind of ["COMMERCIAL_REGISTRY", "TAX_ID", "REPRESENTATIVE_ID"]) {
+      const filed = await fileOk(producer, kind);
+      await approve(filed.id).expect(200);
+    }
+    return producer;
+  }
+
+  function makeProject(
+    producerId: string,
+    data: { status?: "PENDING_REVIEW"; firstPublishedAt?: Date | null } = {},
+  ) {
+    return prisma.project.create({
+      data: {
+        producerId,
+        title: "S2B casting call",
+        type: "FILM",
+        description: "A long enough description for a casting call.",
+        city: "Cairo",
+        governorate: "Cairo",
+        status: data.status ?? "PENDING_REVIEW",
+        submittedAt: new Date(),
+        applyDeadline: days(10),
+        shootStart: days(20),
+        shootEnd: days(22),
+        firstPublishedAt: data.firstPublishedAt ?? null,
+      },
+    });
+  }
+
+  const approveProject = (id: string) =>
+    http()
+      .post(`/v1/admin/projects/${id}/approve`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .send({});
+
+  // ---------------------------------------------------------------------------
+  // GET /v1/verifications/me/summary
+  // ---------------------------------------------------------------------------
+
+  describe("GET /v1/verifications/me/summary", () => {
+    it("is for authenticated producers with a profile", async () => {
+      await http().get("/v1/verifications/me/summary").expect(401);
+
+      const talent = await prisma.user.create({
+        data: { role: "TALENT", roleConfirmedAt: new Date(), locale: "en" },
+      });
+      users.push(talent.id);
+      const talentToken = (
+        await tokens.issuePair({ userId: talent.id, role: "TALENT" })
+      ).accessToken;
+      await http()
+        .get("/v1/verifications/me/summary")
+        .set("Authorization", `Bearer ${talentToken}`)
+        .expect(403);
+
+      const noProfile = await makeProducer({ profile: false });
+      const res = await http()
+        .get("/v1/verifications/me/summary")
+        .set("Authorization", noProfile.auth)
+        .expect(403);
+      expect(res.body.code).toBe("PRODUCER_PROFILE_REQUIRED");
+    });
+
+    it("starts NOT_SUBMITTED with the entity type's required kinds", async () => {
+      expect(await summaryOf(await makeProducer())).toEqual({
+        state: "NOT_SUBMITTED",
+        approvedAt: null,
+        expiresAt: null,
+        missingKinds: ["COMMERCIAL_REGISTRY", "TAX_ID", "REPRESENTATIVE_ID"],
+      });
+      expect(
+        (await summaryOf(await makeProducer({ entityType: "INDIVIDUAL" })))
+          .missingKinds,
+      ).toEqual(["NATIONAL_ID", "PASSPORT"]);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // A company's case, end to end
+  // ---------------------------------------------------------------------------
+
+  describe("a company's documents", () => {
+    it("files all three at once, then grants the badge only on the full set", async () => {
+      const producer = await makeProducer();
+
+      // Parallel: one PENDING per kind, so all three land.
+      const filed = await Promise.all(
+        ["COMMERCIAL_REGISTRY", "TAX_ID", "REPRESENTATIVE_ID"].map((kind) =>
+          file(producer, kind),
+        ),
+      );
+      expect(filed.map((r) => r.status)).toEqual([201, 201, 201]);
+      const [registry, tax, rep] = filed.map((r) => r.body as VerificationView);
+      expect(tax!.taxIdNumber).toBe("123456789");
+      expect(registry!.taxIdNumber).toBeNull();
+      expect(await summaryOf(producer)).toMatchObject({
+        state: "PENDING",
+        missingKinds: [],
+      });
+
+      // A second TAX_ID while one is in review.
+      const dup = await file(producer, "TAX_ID").expect(409);
+      expect(dup.body.code).toBe("VERIFICATION_PENDING_EXISTS");
+
+      await approve(registry!.id).expect(200);
+      expect((await profileOf(producer.userId)).verified).toBe(false);
+      const [partly] = await notificationsOf(producer.userId);
+      expect(partly).toMatchObject({
+        type: "VERIFICATION_APPROVED",
+        title: "Verification partly approved",
+        actionRoute: "/verify-producer",
+      });
+
+      // An approved requirement cannot be re-filed before renewal opens.
+      const again = await file(producer, "COMMERCIAL_REGISTRY").expect(409);
+      expect(again.body).toMatchObject({
+        code: "VERIFICATION_ALREADY_APPROVED",
+        params: { kind: "COMMERCIAL_REGISTRY", renewableFrom: null },
+      });
+
+      await approve(tax!.id).expect(200);
+      await reject(rep!.id).expect(200);
+      expect(await summaryOf(producer)).toEqual({
+        state: "REJECTED",
+        approvedAt: null,
+        expiresAt: null,
+        missingKinds: ["REPRESENTATIVE_ID"],
+      });
+
+      const refiled = await fileOk(producer, "REPRESENTATIVE_ID");
+      expect((await summaryOf(producer)).state).toBe("PENDING");
+
+      const before = Date.now();
+      await approve(refiled.id).expect(200);
+      const profile = await profileOf(producer.userId);
+      expect(profile.verified).toBe(true);
+      expect(profile.verifiedAt!.getTime()).toBeGreaterThanOrEqual(before);
+      expect(profile.verificationExpiresAt).toEqual(
+        addMonthsUtc(profile.verifiedAt!, 12),
+      );
+      expect(await summaryOf(producer)).toEqual({
+        state: "APPROVED",
+        approvedAt: profile.verifiedAt!.toISOString(),
+        expiresAt: profile.verificationExpiresAt!.toISOString(),
+        missingKinds: [],
+      });
+
+      // The case rows carry the approval's end; the rejected one does not.
+      const rows = await prisma.verification.findMany({
+        where: { userId: producer.userId },
+      });
+      for (const row of rows) {
+        expect(row.expiresAt).toEqual(
+          row.status === "APPROVED" ? profile.verificationExpiresAt : null,
+        );
+      }
+      const notices = await notificationsOf(producer.userId);
+      expect(notices.at(-1)).toMatchObject({
+        type: "VERIFICATION_APPROVED",
+        title: "Verification approved",
+      });
+
+      // The owner list carries the tax number back.
+      const mine = await http()
+        .get("/v1/verifications/me")
+        .set("Authorization", producer.auth)
+        .expect(200);
+      expect(
+        (mine.body as VerificationView[]).find((v) => v.kind === "TAX_ID")
+          ?.taxIdNumber,
+      ).toBe("123456789");
+    });
+
+    it("grants exactly once when the last two documents are approved in parallel", async () => {
+      const producer = await makeProducer();
+      const registry = await fileOk(producer, "COMMERCIAL_REGISTRY");
+      const tax = await fileOk(producer, "TAX_ID");
+      const rep = await fileOk(producer, "REPRESENTATIVE_ID");
+      await approve(registry.id).expect(200);
+
+      const results = await Promise.all([approve(tax.id), approve(rep.id)]);
+      expect(results.map((r) => r.status)).toEqual([200, 200]);
+      expect((await profileOf(producer.userId)).verified).toBe(true);
+      const full = (await notificationsOf(producer.userId)).filter(
+        (n) => n.title === "Verification approved",
+      );
+      expect(full).toHaveLength(1);
+    });
+
+    it("validates the new kinds", async () => {
+      const producer = await makeProducer();
+      const noNumber = await file(producer, "TAX_ID", {
+        taxIdNumber: undefined,
+      }).expect(400);
+      expect(noNumber.body.code).toBe("VALIDATION_FAILED");
+      await file(producer, "TAX_ID", { taxIdNumber: "12345" }).expect(400);
+      await file(producer, "COMMERCIAL_REGISTRY", {
+        taxIdNumber: "123456789",
+      }).expect(400);
+      await file(producer, "REPRESENTATIVE_ID", { backKey: undefined }).expect(
+        400,
+      );
+      const personal = await file(producer, "NATIONAL_ID").expect(403);
+      expect(personal.body.code).toBe("VERIFICATION_KIND_NOT_ALLOWED");
+    });
+
+    it("never moves the dates on an optional document", async () => {
+      const producer = await verifiedCompany();
+      const before = await profileOf(producer.userId);
+      const licence = await fileOk(producer, "BUSINESS_LICENSE");
+      await approve(licence.id).expect(200);
+      const after = await profileOf(producer.userId);
+      expect(after.verifiedAt).toEqual(before.verifiedAt);
+      expect(after.verificationExpiresAt).toEqual(before.verificationExpiresAt);
+      expect(
+        (
+          await prisma.verification.findUniqueOrThrow({
+            where: { id: licence.id },
+          })
+        ).expiresAt,
+      ).toBeNull();
+      // Optional kinds can be filed again whenever nothing is pending.
+      await fileOk(producer, "BUSINESS_LICENSE");
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Individuals, legacy kinds, grandfathering
+  // ---------------------------------------------------------------------------
+
+  describe("other producers", () => {
+    it("verifies an individual on one uploaded personal ID (Didit off)", async () => {
+      const producer = await makeProducer({
+        entityType: "INDIVIDUAL",
+        companyType: "freelance",
+      });
+      const company = await file(producer, "TAX_ID").expect(403);
+      expect(company.body.code).toBe("VERIFICATION_KIND_NOT_ALLOWED");
+      // An individual producer's national ID needs both sides.
+      await file(producer, "NATIONAL_ID", { backKey: undefined }).expect(400);
+
+      const passport = await fileOk(producer, "PASSPORT");
+      // NATIONAL_ID and PASSPORT are one requirement: one in review at a time.
+      const second = await file(producer, "NATIONAL_ID").expect(409);
+      expect(second.body.code).toBe("VERIFICATION_PENDING_EXISTS");
+
+      await approve(passport.id).expect(200);
+      expect((await profileOf(producer.userId)).verified).toBe(true);
+      expect((await summaryOf(producer)).state).toBe("APPROVED");
+    });
+
+    it("no longer verifies a producer on a legacy kind", async () => {
+      const producer = await makeProducer();
+      const legacy = await fileOk(producer, "FILM_SYNDICATE");
+      await approve(legacy.id).expect(200);
+      expect((await profileOf(producer.userId)).verified).toBe(false);
+      expect((await summaryOf(producer)).state).toBe("NOT_SUBMITTED");
+    });
+
+    it("keeps a grandfathered producer approved until its date, whatever is decided meanwhile (owner Q7)", async () => {
+      const verifiedAt = days(-100);
+      const producer = await makeProducer({
+        verified: true,
+        verifiedAt,
+        verificationExpiresAt: addMonthsUtc(verifiedAt, 12),
+      });
+      await prisma.verification.create({
+        data: {
+          userId: producer.userId,
+          kind: "FILM_SYNDICATE",
+          status: "APPROVED",
+          reviewedAt: verifiedAt,
+          createdAt: days(-101),
+        },
+      });
+      expect((await summaryOf(producer)).state).toBe("APPROVED");
+
+      const tax = await fileOk(producer, "TAX_ID");
+      await reject(tax.id).expect(200);
+      expect((await profileOf(producer.userId)).verified).toBe(true);
+      expect((await summaryOf(producer)).state).toBe("APPROVED");
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Publish gate
+  // ---------------------------------------------------------------------------
+
+  describe("publish gate", () => {
+    it("holds a first approval until the producer is verified (409 PRODUCER_VERIFICATION_REQUIRED)", async () => {
+      const producer = await makeProducer();
+      for (const kind of ["COMMERCIAL_REGISTRY", "TAX_ID", "REPRESENTATIVE_ID"])
+        await fileOk(producer, kind);
+      const project = await makeProject(producer.producerId);
+
+      const refused = await approveProject(project.id).expect(409);
+      expect(refused.body).toMatchObject({
+        code: "PRODUCER_VERIFICATION_REQUIRED",
+        params: { state: "PENDING" },
+      });
+
+      const review = await http()
+        .get(`/v1/admin/projects/${project.id}`)
+        .set("Authorization", `Bearer ${adminToken}`)
+        .expect(200);
+      expect(review.body.producer).toMatchObject({
+        entityType: "COMPANY",
+        verified: false,
+        verificationSummary: { state: "PENDING", missingKinds: [] },
+      });
+      expect(review.body.signals.producerUnverified).toBe(true);
+
+      const pending = await prisma.verification.findMany({
+        where: { userId: producer.userId },
+      });
+      for (const row of pending) await approve(row.id).expect(200);
+      const published = await approveProject(project.id).expect(200);
+      expect(published.body.status).toBe("PUBLISHED");
+    });
+
+    it("refuses an expired producer's new project but re-approves a live one", async () => {
+      const verifiedAt = days(-400);
+      const producer = await makeProducer({
+        verified: true,
+        verifiedAt,
+        verificationExpiresAt: addMonthsUtc(verifiedAt, 12),
+      });
+      const fresh = await makeProject(producer.producerId);
+      const refused = await approveProject(fresh.id).expect(409);
+      expect(refused.body.params).toEqual({ state: "EXPIRED" });
+
+      // A live project an edit sent back to review stays re-approvable.
+      const live = await makeProject(producer.producerId, {
+        firstPublishedAt: days(-30),
+      });
+      await approveProject(live.id).expect(200);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Expiry cron, reminders and renewal
+  // ---------------------------------------------------------------------------
+
+  describe("expiry cron", () => {
+    it("takes the badge off at 12 months, expires the cycle's rows and notifies once", async () => {
+      const producer = await verifiedCompany();
+      const granted = await profileOf(producer.userId);
+      // Twelve months later.
+      const now = days(1, granted.verificationExpiresAt!);
+
+      await cron.sweep(now);
+
+      const lapsed = await profileOf(producer.userId);
+      expect(lapsed.verified).toBe(false);
+      expect(lapsed.verifiedAt).toEqual(granted.verifiedAt);
+      expect(lapsed.verificationExpiresAt).toEqual(
+        granted.verificationExpiresAt,
+      );
+      const rows = await prisma.verification.findMany({
+        where: { userId: producer.userId },
+      });
+      expect(rows.map((r) => r.status)).toEqual([
+        "EXPIRED",
+        "EXPIRED",
+        "EXPIRED",
+      ]);
+      const expired = (await notificationsOf(producer.userId)).filter(
+        (n) => n.type === "PRODUCER_VERIFICATION_EXPIRED",
+      );
+      expect(expired).toHaveLength(1);
+      expect(expired[0]).toMatchObject({
+        subjectType: "profile",
+        subjectId: producer.producerId,
+        actionRoute: "/verify-producer",
+        title: "Verification expired",
+      });
+
+      const summary = await summaryOf(producer);
+      expect(summary).toEqual({
+        state: "EXPIRED",
+        approvedAt: granted.verifiedAt!.toISOString(),
+        expiresAt: granted.verificationExpiresAt!.toISOString(),
+        missingKinds: ["COMMERCIAL_REGISTRY", "TAX_ID", "REPRESENTATIVE_ID"],
+      });
+
+      // A second run finds nothing to do.
+      await cron.sweep(now);
+      expect(
+        (await notificationsOf(producer.userId)).filter(
+          (n) => n.type === "PRODUCER_VERIFICATION_EXPIRED",
+        ),
+      ).toHaveLength(1);
+
+      // Re-verifying after the lapse is a full new set.
+      for (const kind of [
+        "COMMERCIAL_REGISTRY",
+        "TAX_ID",
+        "REPRESENTATIVE_ID",
+      ]) {
+        const filed = await fileOk(producer, kind);
+        await approve(filed.id).expect(200);
+      }
+      expect((await profileOf(producer.userId)).verified).toBe(true);
+    });
+
+    it("reads EXPIRED from the clock before the cron runs", async () => {
+      const verifiedAt = days(-370);
+      const producer = await makeProducer({
+        verified: true,
+        verifiedAt,
+        verificationExpiresAt: addMonthsUtc(verifiedAt, 12),
+      });
+      expect((await summaryOf(producer)).state).toBe("EXPIRED");
+    });
+
+    it("sends 'expires soon' 30 and 7 days before, once each", async () => {
+      const expiresAt = days(20);
+      const producer = await makeProducer({
+        verified: true,
+        verifiedAt: addMonthsUtc(expiresAt, -12),
+        verificationExpiresAt: expiresAt,
+      });
+
+      await cron.sweep(new Date());
+      await cron.sweep(new Date());
+      let expiring = (await notificationsOf(producer.userId)).filter(
+        (n) => n.type === "PRODUCER_VERIFICATION_EXPIRING",
+      );
+      expect(expiring).toHaveLength(1);
+      expect(expiring[0]).toMatchObject({
+        subjectType: "profile",
+        actionRoute: "/verify-producer",
+        body: "Your business verification expires in 20 days. Renew it to keep publishing new projects.",
+      });
+
+      const weekBefore = days(-6, expiresAt);
+      await cron.sweep(weekBefore);
+      await cron.sweep(weekBefore);
+      expiring = (await notificationsOf(producer.userId)).filter(
+        (n) => n.type === "PRODUCER_VERIFICATION_EXPIRING",
+      );
+      expect(expiring).toHaveLength(2);
+      expect(expiring[1]!.body).toContain("in 6 days");
+    });
+
+    it("sends only the 7-day reminder to a producer first seen inside it", async () => {
+      const expiresAt = days(5);
+      const producer = await makeProducer({
+        verified: true,
+        verifiedAt: addMonthsUtc(expiresAt, -12),
+        verificationExpiresAt: expiresAt,
+      });
+      await cron.sweep(new Date());
+      await cron.sweep(new Date());
+      expect(
+        (await notificationsOf(producer.userId)).filter(
+          (n) => n.type === "PRODUCER_VERIFICATION_EXPIRING",
+        ),
+      ).toHaveLength(1);
+      const profile = await profileOf(producer.userId);
+      expect(profile.verificationReminder7SentAt).not.toBeNull();
+      expect(profile.verificationReminder30SentAt).not.toBeNull();
+    });
+
+    it("renews inside the 30-day window: new dates, reminders reset, badge never off", async () => {
+      const expiresAt = days(20);
+      const verifiedAt = addMonthsUtc(expiresAt, -12);
+      const producer = await makeProducer({
+        verified: true,
+        verifiedAt,
+        verificationExpiresAt: expiresAt,
+      });
+      for (const kind of ["COMMERCIAL_REGISTRY", "TAX_ID", "REPRESENTATIVE_ID"])
+        await prisma.verification.create({
+          data: {
+            userId: producer.userId,
+            kind,
+            status: "APPROVED",
+            reviewedAt: verifiedAt,
+            expiresAt,
+            createdAt: days(-1, verifiedAt),
+          },
+        });
+      await cron.sweep(new Date());
+      expect(
+        (await profileOf(producer.userId)).verificationReminder30SentAt,
+      ).not.toBeNull();
+
+      const renewal = [];
+      for (const kind of ["COMMERCIAL_REGISTRY", "TAX_ID", "REPRESENTATIVE_ID"])
+        renewal.push(await fileOk(producer, kind));
+      expect((await summaryOf(producer)).state).toBe("APPROVED");
+      const before = Date.now();
+      for (const filed of renewal) await approve(filed.id).expect(200);
+
+      const renewed = await profileOf(producer.userId);
+      expect(renewed.verified).toBe(true);
+      expect(renewed.verifiedAt!.getTime()).toBeGreaterThanOrEqual(before);
+      expect(renewed.verificationExpiresAt).toEqual(
+        addMonthsUtc(renewed.verifiedAt!, 12),
+      );
+      expect(renewed.verificationReminder30SentAt).toBeNull();
+      expect(renewed.verificationReminder7SentAt).toBeNull();
+
+      // Outside the window again: no re-filing until 30 days before the end.
+      const early = await file(producer, "TAX_ID").expect(409);
+      expect(early.body.code).toBe("VERIFICATION_ALREADY_APPROVED");
+      expect(early.body.params.renewableFrom).toBe(
+        new Date(
+          renewed.verificationExpiresAt!.getTime() - 30 * DAY,
+        ).toISOString(),
+      );
+    });
+
+    it("keeps renewal documents approved in the window when the old cycle lapses", async () => {
+      const expiresAt = days(10);
+      const verifiedAt = addMonthsUtc(expiresAt, -12);
+      const producer = await makeProducer({
+        verified: true,
+        verifiedAt,
+        verificationExpiresAt: expiresAt,
+      });
+      const old = await prisma.verification.create({
+        data: {
+          userId: producer.userId,
+          kind: "TAX_ID",
+          taxIdNumber: "123456789",
+          status: "APPROVED",
+          reviewedAt: verifiedAt,
+          createdAt: days(-1, verifiedAt),
+        },
+      });
+      const renewal = await fileOk(producer, "TAX_ID");
+      await approve(renewal.id).expect(200);
+
+      await cron.sweep(days(1, expiresAt));
+
+      const rows = await prisma.verification.findMany({
+        where: { userId: producer.userId },
+      });
+      expect(rows.find((r) => r.id === old.id)!.status).toBe("EXPIRED");
+      expect(rows.find((r) => r.id === renewal.id)!.status).toBe("APPROVED");
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // entityType
+  // ---------------------------------------------------------------------------
+
+  describe("entityType", () => {
+    it("follows companyType on create unless sent, and shows on the owner's profile", async () => {
+      const freelancer = await makeProducer({ profile: false });
+      const created = await http()
+        .post("/v1/producers/me")
+        .set("Authorization", freelancer.auth)
+        .send({
+          companyName: "Mona Adel",
+          companyType: "freelance",
+          city: "Cairo",
+          governorate: "Cairo",
+        })
+        .expect(201);
+      expect(created.body.entityType).toBe("INDIVIDUAL");
+
+      const explicit = await makeProducer({ profile: false });
+      const company = await http()
+        .post("/v1/producers/me")
+        .set("Authorization", explicit.auth)
+        .send({
+          companyName: "Mona Adel Films",
+          companyType: "freelance",
+          city: "Cairo",
+          governorate: "Cairo",
+          entityType: "COMPANY",
+        })
+        .expect(201);
+      expect(company.body.entityType).toBe("COMPANY");
+      const pub = await http()
+        .get(`/v1/producers/${company.body.id}`)
+        .set("Authorization", explicit.auth)
+        .expect(200);
+      expect(pub.body).not.toHaveProperty("entityType");
+    });
+
+    it("takes the badge away on a change the approval does not cover, and gives it back on the change back", async () => {
+      const producer = await verifiedCompany();
+
+      const individual = await http()
+        .patch("/v1/producers/me")
+        .set("Authorization", producer.auth)
+        .send({ companyType: "freelance" })
+        .expect(200);
+      expect(individual.body).toMatchObject({
+        entityType: "INDIVIDUAL",
+        verified: false,
+      });
+      expect(await summaryOf(producer)).toMatchObject({
+        state: "EXPIRED",
+        missingKinds: ["NATIONAL_ID", "PASSPORT"],
+      });
+
+      const back = await http()
+        .patch("/v1/producers/me")
+        .set("Authorization", producer.auth)
+        .send({ entityType: "COMPANY" })
+        .expect(200);
+      expect(back.body).toMatchObject({
+        entityType: "COMPANY",
+        verified: true,
+      });
+      expect((await summaryOf(producer)).state).toBe("APPROVED");
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Admin queue
+  // ---------------------------------------------------------------------------
+
+  it("shows the reviewer the producer's entity type and whole case", async () => {
+    const producer = await makeProducer();
+    const tax = await fileOk(producer, "TAX_ID");
+    const res = await http()
+      .get("/v1/admin/verifications?status=PENDING")
+      .set("Authorization", `Bearer ${adminToken}`)
+      .expect(200);
+    const row = (
+      res.body as Array<{ id: string; taxIdNumber: string; profile: unknown }>
+    ).find((v) => v.id === tax.id);
+    expect(row).toMatchObject({
+      taxIdNumber: "123456789",
+      profile: {
+        kind: "PRODUCER",
+        entityType: "COMPANY",
+        verificationSummary: {
+          state: "NOT_SUBMITTED",
+          missingKinds: ["COMMERCIAL_REGISTRY", "REPRESENTATIVE_ID"],
+        },
+      },
+    });
+  });
+});

@@ -61,7 +61,10 @@ function makeRow(overrides: Partial<Project> = {}): ProjectWithRoles {
   } as ProjectWithRoles;
 }
 
-function makeService(row: ProjectWithRoles) {
+function makeService(
+  row: ProjectWithRoles,
+  verificationState: string = "APPROVED",
+) {
   const tx = {
     project: {
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -89,14 +92,25 @@ function makeService(row: ProjectWithRoles) {
     projectApproved: jest.fn().mockResolvedValue(undefined),
     projectRejected: jest.fn().mockResolvedValue(undefined),
   };
+  const producerVerification = {
+    summaryForProducer: jest.fn().mockResolvedValue({
+      state: verificationState,
+      approvedAt: null,
+      expiresAt: null,
+      missingKinds: [],
+    }),
+  };
   const svc = new ProjectModerationService(
     prisma as unknown as PrismaService,
     events as unknown as ConstructorParameters<
       typeof ProjectModerationService
     >[1],
     notifier as unknown as ModerationNotifier,
+    producerVerification as unknown as ConstructorParameters<
+      typeof ProjectModerationService
+    >[3],
   );
-  return { svc, prisma, tx, events, notifier };
+  return { svc, prisma, tx, events, notifier, producerVerification };
 }
 
 describe("ProjectModerationService.approve — apply deadline on first publish (round 4, G)", () => {
@@ -194,4 +208,52 @@ describe("ProjectModerationService.approve — apply deadline on first publish (
       expect(data).not.toHaveProperty("firstPublishedAt");
     },
   );
+});
+
+// =============================================================================
+// Round 4 set 2 (owner Q4/Q5): a project goes live for the first time only
+// while the producer's business verification is APPROVED. Live projects stay
+// re-approvable after an approval expires.
+// =============================================================================
+describe("ProjectModerationService.approve — producer verification gate (round 4 set 2)", () => {
+  beforeEach(() => jest.useFakeTimers({ now: NOW }));
+  afterEach(() => jest.useRealTimers());
+
+  it.each(["NOT_SUBMITTED", "PENDING", "REJECTED", "EXPIRED"])(
+    "refuses a first approval while the producer is %s (409, params.state), writing nothing",
+    async (state) => {
+      const { svc, prisma, events, notifier, producerVerification } =
+        makeService(makeRow(), state);
+
+      await expect(svc.approve("pr1", "admin1")).rejects.toMatchObject({
+        code: "PRODUCER_VERIFICATION_REQUIRED",
+        status: 409,
+        params: { state },
+      });
+      expect(producerVerification.summaryForProducer).toHaveBeenCalledWith(
+        "p1",
+        NOW,
+      );
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(events.emitAsync).not.toHaveBeenCalled();
+      expect(notifier.projectApproved).not.toHaveBeenCalled();
+    },
+  );
+
+  it("checks verification before the deadline rules", async () => {
+    const { svc } = makeService(makeRow({ applyDeadline: null }), "PENDING");
+    await expect(svc.approve("pr1", "admin1")).rejects.toMatchObject({
+      code: "PRODUCER_VERIFICATION_REQUIRED",
+    });
+  });
+
+  it("does not gate a re-approval of a project that was live once", async () => {
+    const { svc, producerVerification } = makeService(
+      makeRow({ firstPublishedAt: day("2026-10-01") }),
+      "EXPIRED",
+    );
+    const view = await svc.approve("pr1", "admin1");
+    expect(view.status).toBe("PUBLISHED");
+    expect(producerVerification.summaryForProducer).not.toHaveBeenCalled();
+  });
 });

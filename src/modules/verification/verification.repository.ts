@@ -12,8 +12,11 @@ import {
 export class VerificationRepository {
   constructor(private readonly prisma: PrismaService) {}
 
-  create(data: Prisma.VerificationCreateInput): Promise<Verification> {
-    return this.prisma.verification.create({ data });
+  create(
+    data: Prisma.VerificationCreateInput,
+    tx: Prisma.TransactionClient = this.prisma,
+  ): Promise<Verification> {
+    return tx.verification.create({ data });
   }
 
   findById(id: string): Promise<Verification | null> {
@@ -30,9 +33,17 @@ export class VerificationRepository {
   }
 
   /** Has the user already filed a verification that's still being reviewed? */
-  findPendingForUser(userId: string): Promise<Verification | null> {
-    return this.prisma.verification.findFirst({
-      where: { userId, status: "PENDING" },
+  findPendingForUser(
+    userId: string,
+    tx: Prisma.TransactionClient = this.prisma,
+    kinds?: readonly string[],
+  ): Promise<Verification | null> {
+    return tx.verification.findFirst({
+      where: {
+        userId,
+        status: "PENDING",
+        ...(kinds ? { kind: { in: [...kinds] } } : {}),
+      },
     });
   }
 

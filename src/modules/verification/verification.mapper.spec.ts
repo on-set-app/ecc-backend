@@ -28,6 +28,7 @@ function makeRow(overrides: Partial<Verification> = {}): Verification {
     backKey: "private/identity/u1/back.jpg",
     documentDeletedAt: null,
     referenceNumber: null,
+    taxIdNumber: null,
     note: null,
     status: "PENDING",
     rejectionReason: null,
@@ -180,6 +181,7 @@ describe("documentUrl (round 4 A3: never expose document URLs to the owner)", ()
           id: "p1",
           companyName: "Legacy Studio",
           logoUrl: null,
+          entityType: "COMPANY",
         },
       },
     };
@@ -229,4 +231,66 @@ describe("documentUrl (round 4 A3: never expose document URLs to the owner)", ()
       );
     },
   );
+});
+
+describe("round 4 set 2: taxIdNumber and the producer's case", () => {
+  it("shows the tax number on a TAX_ID row and nowhere else", () => {
+    const tax = makeRow({
+      kind: "TAX_ID",
+      backKey: null,
+      taxIdNumber: "123456789",
+    });
+    expect(toVerificationView(tax).taxIdNumber).toBe("123456789");
+    expect(VerificationView.parse(toVerificationView(tax))).toBeTruthy();
+    // A stray value on another kind (written outside the API) stays hidden.
+    expect(
+      toVerificationView(makeRow({ taxIdNumber: "123456789" })).taxIdNumber,
+    ).toBeNull();
+  });
+
+  function producerRow(): VerificationWithApplicant {
+    return {
+      ...makeRow({ kind: "COMMERCIAL_REGISTRY", backKey: null }),
+      diditSession: null,
+      user: {
+        id: "u1",
+        role: "PRODUCER",
+        fullName: "Producer",
+        phone: null,
+        talentProfile: null,
+        producerProfile: {
+          id: "p1",
+          companyName: "Studio",
+          logoUrl: null,
+          entityType: "COMPANY",
+        },
+      },
+    };
+  }
+
+  it("carries entityType and the case summary on a producer applicant", () => {
+    const summary = {
+      state: "PENDING" as const,
+      approvedAt: null,
+      expiresAt: null,
+      missingKinds: ["TAX_ID" as const],
+    };
+    const view = toAdminVerificationView(
+      producerRow(),
+      new Map(),
+      new Map([["u1", { entityType: "COMPANY" as const, summary }]]),
+    );
+    expect(view.profile).toMatchObject({
+      kind: "PRODUCER",
+      entityType: "COMPANY",
+      verificationSummary: summary,
+    });
+  });
+
+  it("leaves the summary null when it was not looked up", () => {
+    expect(toAdminVerificationView(producerRow()).profile).toMatchObject({
+      entityType: "COMPANY",
+      verificationSummary: null,
+    });
+  });
 });

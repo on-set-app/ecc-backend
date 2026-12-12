@@ -136,6 +136,65 @@ describe("VERIFICATION_APPROVED copy", () => {
   });
 });
 
+describe("producer business verification (round 4 set 2)", () => {
+  it("does not call a producer verified when one document of several is approved", () => {
+    const en = renderNotification("VERIFICATION_APPROVED", "en", {
+      incomplete: "1",
+    });
+    const ar = renderNotification("VERIFICATION_APPROVED", "ar", {
+      incomplete: "1",
+    });
+    expect(en).toEqual({
+      title: "Verification partly approved",
+      body: "One part of your verification was approved. Your account shows as verified once everything required is approved.",
+    });
+    expect(ar).toEqual({
+      title: "تم قبول جزء من التوثيق",
+      body: "وافقنا على جزء من طلب التوثيق. حسابك هيظهر بعلامة التوثيق أول ما كل المطلوب يتقبل.",
+    });
+    expect(en.body.toLowerCase()).not.toContain("document");
+    expect(ar.body).not.toContain("المستند");
+  });
+
+  it("counts the days to expiry, with a singular for the last day", () => {
+    expect(
+      renderNotification("PRODUCER_VERIFICATION_EXPIRING", "en", {
+        days: "30",
+      }),
+    ).toEqual({
+      title: "Verification expires soon",
+      body: "Your business verification expires in 30 days. Renew it to keep publishing new projects.",
+    });
+    expect(
+      renderNotification("PRODUCER_VERIFICATION_EXPIRING", "en", { days: "1" })
+        .body,
+    ).toBe(
+      "Your business verification expires within a day. Renew it to keep publishing new projects.",
+    );
+    expect(
+      renderNotification("PRODUCER_VERIFICATION_EXPIRING", "ar", { days: "7" }),
+    ).toEqual({
+      title: "توثيق حسابك قرّب يخلص",
+      body: "توثيق حسابك هينتهي بعد 7 يوم. جدّده عشان تقدر تنشر مشاريع جديدة.",
+    });
+  });
+
+  it("says live projects stay up when the approval expires", () => {
+    expect(
+      renderNotification("PRODUCER_VERIFICATION_EXPIRED", "en", {}),
+    ).toEqual({
+      title: "Verification expired",
+      body: "Your business verification has expired. Live projects stay up; renew it to publish new ones.",
+    });
+    expect(
+      renderNotification("PRODUCER_VERIFICATION_EXPIRED", "ar", {}),
+    ).toEqual({
+      title: "توثيق حسابك خلص",
+      body: "توثيق حسابك انتهى. مشاريعك المنشورة هتفضل ظاهرة، بس لازم تجدّده عشان تنشر مشاريع جديدة.",
+    });
+  });
+});
+
 describe("moderation outcome templates", () => {
   it("names the hidden subject with a localized noun and its title", () => {
     const en = renderNotification("CONTENT_HIDDEN", "en", {

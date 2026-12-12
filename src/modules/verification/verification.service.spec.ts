@@ -3,7 +3,7 @@ import type { EventEmitter2 } from "@nestjs/event-emitter";
 
 import { VERIFICATION_DOC_KEY_PREFIX } from "@shared";
 
-import { NotFoundError } from "../../common/errors/app-error";
+import { NotFoundError, ValidationError } from "../../common/errors/app-error";
 import {
   VerificationDocumentGoneError,
   VerificationDocumentMismatchError,
@@ -41,24 +41,57 @@ function makePrisma() {
   const verification = { update: jest.fn(), findUniqueOrThrow: jest.fn() };
   const producerProfile = {
     updateMany: jest.fn().mockResolvedValue({ count: 0 }),
-    // The kind assertion reads this outside the transaction.
-    findFirst: jest.fn().mockResolvedValue({ id: "p1" }),
+    findFirst: jest.fn().mockResolvedValue(makeProducer()),
   };
   const talentProfile = {
     updateMany: jest.fn().mockResolvedValue({ count: 0 }),
     findFirst: jest.fn().mockResolvedValue({ id: "t1" }),
+    findUnique: jest.fn().mockResolvedValue({ id: "t1" }),
   };
+  // The per-user advisory lock (lockVerificationsOf).
+  const $executeRaw = jest.fn().mockResolvedValue(1);
+  const tx = { verification, producerProfile, talentProfile, $executeRaw };
   const $transaction = jest.fn(
     async (fn: (tx: unknown) => Promise<unknown>) => {
-      return fn({ verification, producerProfile, talentProfile });
+      return fn(tx);
     },
   );
   return {
     verification,
     producerProfile,
     talentProfile,
+    $executeRaw,
     $transaction,
+    tx,
     diditVerification: { findUnique: jest.fn().mockResolvedValue(null) },
+  };
+}
+
+function makeProducer(
+  overrides: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    id: "p1",
+    userId: "u1",
+    entityType: "COMPANY",
+    verified: false,
+    verifiedAt: null,
+    verificationExpiresAt: null,
+    ...overrides,
+  };
+}
+
+function makeProducerVerification() {
+  return {
+    assertMayFileInTx: jest.fn().mockResolvedValue(undefined),
+    recomputeInTx: jest.fn().mockResolvedValue("NONE"),
+    summaryInTx: jest.fn().mockResolvedValue({
+      state: "APPROVED",
+      approvedAt: null,
+      expiresAt: null,
+      missingKinds: [],
+    }),
+    factsForUsers: jest.fn().mockResolvedValue(new Map()),
   };
 }
 
@@ -91,6 +124,7 @@ function makeRow(overrides: Partial<Verification> = {}): Verification {
     backKey: null,
     documentDeletedAt: null,
     referenceNumber: null,
+    taxIdNumber: null,
     note: null,
     status: "PENDING",
     rejectionReason: null,
@@ -103,18 +137,27 @@ function makeRow(overrides: Partial<Verification> = {}): Verification {
 }
 
 describe("VerificationService", () => {
-  function make() {
+  function make(options: { didit?: "disabled" | "sandbox" | "live" } = {}) {
     const repo = makeRepo();
     const prisma = makePrisma();
     const r2 = makeR2();
     const events = makeEvents();
+    const producerVerification = makeProducerVerification();
     const svc = new VerificationService(
       repo as unknown as VerificationRepository,
       prisma as unknown as PrismaService,
       r2 as unknown as R2Service,
       events as unknown as EventEmitter2,
+      producerVerification as unknown as ConstructorParameters<
+        typeof VerificationService
+      >[4],
+      (options.didit
+        ? { didit: { environment: options.didit } }
+        : undefined) as unknown as ConstructorParameters<
+        typeof VerificationService
+      >[5],
     );
-    return { svc, repo, prisma, r2, events };
+    return { svc, repo, prisma, r2, events, producerVerification };
   }
 
   describe("createDocUploadUrl", () => {
@@ -171,12 +214,29 @@ describe("VerificationService", () => {
           documentKey: null,
           note: null,
         }),
+        expect.anything(),
       );
     });
 
-    it("rejects when a pending request already exists for the user", async () => {
-      const { svc, repo } = make();
+    it("rejects when a talent already has a pending request", async () => {
+      const { svc, repo, prisma } = make();
       repo.findPendingForUser.mockResolvedValue(makeRow());
+
+      await expect(
+        svc.create("u1", {
+          kind: "NATIONAL_ID",
+          documentKey: `${VERIFICATION_DOC_KEY_PREFIX}/u1/front.jpg`,
+        }),
+      ).rejects.toBeInstanceOf(VerificationPendingExistsError);
+      expect(repo.findPendingForUser).toHaveBeenCalledWith("u1", prisma.tx);
+      expect(repo.create).not.toHaveBeenCalled();
+    });
+
+    it("checks a producer's duplicates per requirement, under the user's lock", async () => {
+      const { svc, repo, prisma, producerVerification } = make();
+      producerVerification.assertMayFileInTx.mockRejectedValue(
+        new VerificationPendingExistsError("pending"),
+      );
 
       await expect(
         svc.create("u1", {
@@ -184,6 +244,16 @@ describe("VerificationService", () => {
           documentUrl: "https://imdb.com/x",
         }),
       ).rejects.toBeInstanceOf(VerificationPendingExistsError);
+      expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
+      expect(producerVerification.assertMayFileInTx).toHaveBeenCalledWith(
+        prisma.tx,
+        "u1",
+        expect.objectContaining({ id: "p1", entityType: "COMPANY" }),
+        "PORTFOLIO_URL",
+        expect.any(Date),
+      );
+      // The talent rule (one pending per user) is not a producer's rule.
+      expect(repo.findPendingForUser).not.toHaveBeenCalled();
       expect(repo.create).not.toHaveBeenCalled();
     });
 
@@ -225,6 +295,7 @@ describe("VerificationService", () => {
           documentKey: `${VERIFICATION_DOC_KEY_PREFIX}/u1/front.jpg`,
           backKey: `${VERIFICATION_DOC_KEY_PREFIX}/u1/back.jpg`,
         }),
+        expect.anything(),
       );
     });
 
@@ -268,11 +339,146 @@ describe("VerificationService", () => {
       ).rejects.toBeInstanceOf(VerificationKindNotAllowedError);
       expect(repo.create).not.toHaveBeenCalled();
     });
+
+    describe("producers (round 4 set 2)", () => {
+      function asProducer(entityType: "COMPANY" | "INDIVIDUAL") {
+        const deps = make();
+        deps.prisma.talentProfile.findFirst.mockResolvedValue(null);
+        deps.prisma.producerProfile.findFirst.mockResolvedValue(
+          makeProducer({ entityType }),
+        );
+        deps.repo.create.mockImplementation(async (data) =>
+          makeRow({
+            kind: data.kind,
+            documentUrl: null,
+            documentKey: data.documentKey,
+            backKey: data.backKey,
+            taxIdNumber: data.taxIdNumber,
+          }),
+        );
+        return deps;
+      }
+
+      it("stores a TAX_ID's tax number and returns it", async () => {
+        const { svc, repo } = asProducer("COMPANY");
+        const view = await svc.create("u1", {
+          kind: "TAX_ID",
+          documentKey: `${VERIFICATION_DOC_KEY_PREFIX}/u1/tax.pdf`,
+          taxIdNumber: "123456789",
+        });
+        expect(repo.create).toHaveBeenCalledWith(
+          expect.objectContaining({ kind: "TAX_ID", taxIdNumber: "123456789" }),
+          expect.anything(),
+        );
+        expect(view.taxIdNumber).toBe("123456789");
+      });
+
+      it.each(["COMMERCIAL_REGISTRY", "TAX_ID", "REPRESENTATIVE_ID"] as const)(
+        "refuses a company document (%s) from an individual producer",
+        async (kind) => {
+          const { svc, repo } = asProducer("INDIVIDUAL");
+          await expect(
+            svc.create("u1", {
+              kind,
+              documentKey: `${VERIFICATION_DOC_KEY_PREFIX}/u1/doc.pdf`,
+              backKey:
+                kind === "REPRESENTATIVE_ID"
+                  ? `${VERIFICATION_DOC_KEY_PREFIX}/u1/back.pdf`
+                  : undefined,
+              taxIdNumber: kind === "TAX_ID" ? "123456789" : undefined,
+            }),
+          ).rejects.toBeInstanceOf(VerificationKindNotAllowedError);
+          expect(repo.create).not.toHaveBeenCalled();
+        },
+      );
+
+      it.each(["NATIONAL_ID", "PASSPORT"] as const)(
+        "refuses a personal ID (%s) from a company — it files REPRESENTATIVE_ID",
+        async (kind) => {
+          const { svc } = asProducer("COMPANY");
+          await expect(
+            svc.create("u1", {
+              kind,
+              documentKey: `${VERIFICATION_DOC_KEY_PREFIX}/u1/id.jpg`,
+            }),
+          ).rejects.toMatchObject({
+            code: "VERIFICATION_KIND_NOT_ALLOWED",
+            message: expect.stringContaining("REPRESENTATIVE_ID"),
+          });
+        },
+      );
+
+      it("lets an individual producer upload a passport", async () => {
+        const { svc, repo } = asProducer("INDIVIDUAL");
+        await svc.create("u1", {
+          kind: "PASSPORT",
+          documentKey: `${VERIFICATION_DOC_KEY_PREFIX}/u1/passport.jpg`,
+        });
+        expect(repo.create).toHaveBeenCalledTimes(1);
+      });
+
+      it("needs both sides of an individual producer's NATIONAL_ID", async () => {
+        const { svc, repo } = asProducer("INDIVIDUAL");
+        await expect(
+          svc.create("u1", {
+            kind: "NATIONAL_ID",
+            documentKey: `${VERIFICATION_DOC_KEY_PREFIX}/u1/front.jpg`,
+          }),
+        ).rejects.toBeInstanceOf(ValidationError);
+        expect(repo.create).not.toHaveBeenCalled();
+      });
+
+      it("keeps legacy kinds fileable for both entity types", async () => {
+        for (const entityType of ["COMPANY", "INDIVIDUAL"] as const) {
+          const { svc, repo } = asProducer(entityType);
+          await svc.create("u1", {
+            kind: "FILM_SYNDICATE",
+            documentKey: `${VERIFICATION_DOC_KEY_PREFIX}/u1/licence.pdf`,
+          });
+          expect(repo.create).toHaveBeenCalledTimes(1);
+        }
+      });
+
+      it("sends an individual producer's ID to Didit while Didit is on, but not a company's documents", async () => {
+        const individual = make({ didit: "live" });
+        individual.prisma.talentProfile.findFirst.mockResolvedValue(null);
+        individual.prisma.producerProfile.findFirst.mockResolvedValue(
+          makeProducer({ entityType: "INDIVIDUAL" }),
+        );
+        await expect(
+          individual.svc.create("u1", {
+            kind: "NATIONAL_ID",
+            documentKey: `${VERIFICATION_DOC_KEY_PREFIX}/u1/front.jpg`,
+            backKey: `${VERIFICATION_DOC_KEY_PREFIX}/u1/back.jpg`,
+          }),
+        ).rejects.toThrow("Use camera identity verification");
+
+        const company = make({ didit: "live" });
+        company.prisma.talentProfile.findFirst.mockResolvedValue(null);
+        company.repo.create.mockResolvedValue(
+          makeRow({ kind: "REPRESENTATIVE_ID" }),
+        );
+        await company.svc.create("u1", {
+          kind: "REPRESENTATIVE_ID",
+          documentKey: `${VERIFICATION_DOC_KEY_PREFIX}/u1/front.jpg`,
+          backKey: `${VERIFICATION_DOC_KEY_PREFIX}/u1/back.jpg`,
+        });
+        expect(company.repo.create).toHaveBeenCalledTimes(1);
+        // A producer can still mint upload URLs with Didit on.
+        company.prisma.talentProfile.findUnique.mockResolvedValue(null);
+        await expect(
+          company.svc.createDocUploadUrl("u1", {
+            contentType: "application/pdf",
+            sizeBytes: 1024,
+          }),
+        ).resolves.toHaveProperty("uploadUrl");
+      });
+    });
   });
 
   describe("approve", () => {
-    it("flips status APPROVED, stamps reviewer + reviewedAt, and verifies the producer", async () => {
-      const { svc, repo, prisma } = make();
+    it("flips status APPROVED, stamps reviewer + reviewedAt, and runs the producer's approval bookkeeping", async () => {
+      const { svc, repo, prisma, producerVerification } = make();
       const pending = makeRow();
       repo.findById.mockResolvedValue(pending);
       prisma.verification.findUniqueOrThrow.mockResolvedValue({
@@ -292,12 +498,99 @@ describe("VerificationService", () => {
         expect.objectContaining({ status: "APPROVED", reviewedBy: "admin1" }),
         expect.anything(),
       );
-      expect(prisma.producerProfile.updateMany).toHaveBeenCalledWith({
-        where: { userId: "u1", deletedAt: null },
-        data: { verified: true },
-      });
+      // Round 4 set 2: one approved document no longer verifies a producer
+      // by itself; the bookkeeping grants the badge once the set is complete.
+      expect(prisma.producerProfile.updateMany).not.toHaveBeenCalled();
+      expect(producerVerification.recomputeInTx).toHaveBeenCalledWith(
+        prisma.tx,
+        "u1",
+        "DECISION",
+        expect.any(Date),
+      );
+      expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
       // A producer approval must not touch the talent trust ladder.
       expect(prisma.talentProfile.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("tells the producer when the approval leaves the verification incomplete", async () => {
+      const { svc, repo, prisma, events, producerVerification } = make();
+      repo.findById.mockResolvedValue(makeRow({ kind: "COMMERCIAL_REGISTRY" }));
+      prisma.verification.findUniqueOrThrow.mockResolvedValue(
+        makeRow({ kind: "COMMERCIAL_REGISTRY", status: "APPROVED" }),
+      );
+      producerVerification.summaryInTx.mockResolvedValue({
+        state: "NOT_SUBMITTED",
+        approvedAt: null,
+        expiresAt: null,
+        missingKinds: ["TAX_ID", "REPRESENTATIVE_ID"],
+      });
+
+      await svc.approve("v1", "admin1");
+
+      expect(events.emitAsync).toHaveBeenCalledWith(
+        "verification.approved",
+        expect.objectContaining({ filedAs: "PRODUCER", incomplete: true }),
+      );
+    });
+
+    it("treats an individual producer's NATIONAL_ID as a producer document", async () => {
+      const { svc, repo, prisma, events, producerVerification } = make();
+      prisma.talentProfile.findFirst.mockResolvedValue(null);
+      const pending = makeRow({ kind: "NATIONAL_ID" });
+      repo.findById.mockResolvedValue(pending);
+      prisma.verification.findUniqueOrThrow.mockResolvedValue({
+        ...pending,
+        status: "APPROVED" as const,
+      });
+
+      await svc.approve("v1", "admin1");
+
+      expect(prisma.talentProfile.updateMany).not.toHaveBeenCalled();
+      expect(producerVerification.recomputeInTx).toHaveBeenCalledTimes(1);
+      expect(events.emitAsync).toHaveBeenCalledWith(
+        "verification.approved",
+        expect.not.objectContaining({ incomplete: true }),
+      );
+      expect(events.emitAsync.mock.calls[0][1].filedAs).toBe("PRODUCER");
+    });
+
+    describe("Didit rows", () => {
+      it("refuses a manual decision on a talent's Didit check", async () => {
+        const { svc, repo, prisma } = make();
+        repo.findById.mockResolvedValue(makeRow({ kind: "NATIONAL_ID" }));
+        prisma.diditVerification.findUnique.mockResolvedValue({
+          providerStatus: "Approved",
+        });
+        await expect(svc.approve("v1", "admin1")).rejects.toThrow(
+          "Review this verification in Didit",
+        );
+        await expect(
+          svc.reject("v1", "admin1", { reason: "No" }),
+        ).rejects.toThrow("Review this verification in Didit");
+      });
+
+      it("approves an individual producer's Didit check only once Didit passed it; rejects any time", async () => {
+        const { svc, repo, prisma } = make();
+        prisma.talentProfile.findFirst.mockResolvedValue(null);
+        const pending = makeRow({ kind: "NATIONAL_ID" });
+        repo.findById.mockResolvedValue(pending);
+        prisma.verification.findUniqueOrThrow.mockResolvedValue(pending);
+        prisma.diditVerification.findUnique.mockResolvedValue({
+          providerStatus: "In Review",
+        });
+
+        await expect(svc.approve("v1", "admin1")).rejects.toThrow(
+          "Wait until Didit has passed this identity check",
+        );
+        await expect(
+          svc.reject("v1", "admin1", { reason: "Not the account holder" }),
+        ).resolves.toBeDefined();
+
+        prisma.diditVerification.findUnique.mockResolvedValue({
+          providerStatus: "Approved",
+        });
+        await expect(svc.approve("v1", "admin1")).resolves.toBeDefined();
+      });
     });
 
     it("stamps idVerifiedAt on the talent for an identity kind", async () => {
@@ -317,6 +610,21 @@ describe("VerificationService", () => {
       });
       // ...and must not silently verify a producer profile as a side effect.
       expect(prisma.producerProfile.updateMany).not.toHaveBeenCalled();
+    });
+
+    it("leaves the producer bookkeeping alone for a talent", async () => {
+      const { svc, repo, prisma, events, producerVerification } = make();
+      const pending = makeRow({ kind: "PASSPORT" });
+      repo.findById.mockResolvedValue(pending);
+      prisma.verification.findUniqueOrThrow.mockResolvedValue({
+        ...pending,
+        status: "APPROVED" as const,
+      });
+
+      await svc.approve("v1", "admin1");
+
+      expect(producerVerification.recomputeInTx).not.toHaveBeenCalled();
+      expect(events.emitAsync.mock.calls[0][1].filedAs).toBe("TALENT");
     });
 
     it("records the reviewer-entered reference number", async () => {
@@ -384,7 +692,7 @@ describe("VerificationService", () => {
     });
 
     it("the loser of a parallel decision gets 409 and emits nothing", async () => {
-      const { svc, repo, prisma, events } = make();
+      const { svc, repo, prisma, events, producerVerification } = make();
       repo.findById.mockResolvedValue(makeRow());
       repo.decide.mockResolvedValue(false);
 
@@ -392,6 +700,7 @@ describe("VerificationService", () => {
         VerificationNotPendingError,
       );
       expect(prisma.producerProfile.updateMany).not.toHaveBeenCalled();
+      expect(producerVerification.recomputeInTx).not.toHaveBeenCalled();
       expect(events.emitAsync).not.toHaveBeenCalled();
     });
 
@@ -658,6 +967,9 @@ describe("VerificationService", () => {
         displayName: "Sara",
         photoUrl: "https://cdn/p.jpg",
         dob: "1995-05-05",
+        // Round 4 set 2: producer-only fields.
+        entityType: null,
+        verificationSummary: null,
       });
       expect(item?.reviewer).toEqual({
         userId: "admin1",
@@ -665,6 +977,47 @@ describe("VerificationService", () => {
         fullName: null,
       });
       expect(item?.reviewedBy).toBe("admin1");
+    });
+
+    it("admin list carries a producer's whole case (round 4 set 2)", async () => {
+      const { svc, repo, producerVerification } = make();
+      repo.list.mockResolvedValue([
+        {
+          ...makeRow({ kind: "TAX_ID", documentKey: "k.pdf" }),
+          diditSession: null,
+          user: {
+            id: "u1",
+            role: "PRODUCER",
+            fullName: "Mona",
+            phone: null,
+            talentProfile: null,
+            producerProfile: {
+              id: "p1",
+              companyName: "Nile Films",
+              logoUrl: null,
+              entityType: "COMPANY",
+            },
+          },
+        },
+      ]);
+      const summary = {
+        state: "PENDING",
+        approvedAt: null,
+        expiresAt: null,
+        missingKinds: [],
+      };
+      producerVerification.factsForUsers.mockResolvedValue(
+        new Map([["u1", { producerId: "p1", entityType: "COMPANY", summary }]]),
+      );
+
+      const [item] = await svc.listForAdmin({ status: "PENDING" });
+
+      expect(producerVerification.factsForUsers).toHaveBeenCalledWith(["u1"]);
+      expect(item?.profile).toMatchObject({
+        kind: "PRODUCER",
+        entityType: "COMPANY",
+        verificationSummary: summary,
+      });
     });
 
     it("the owner list never carries the reviewing admin's id", async () => {

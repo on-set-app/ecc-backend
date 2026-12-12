@@ -16,6 +16,7 @@ import { ScheduleCron } from "../schedule/schedule.cron";
 import { ScheduleModule } from "../schedule/schedule.module";
 import { TapeRetentionCron } from "../tape/tape-retention.cron";
 import { TapeModule } from "../tape/tape.module";
+import { ProducerVerificationExpiryCron } from "../verification/producer-verification-expiry.cron";
 import { VerificationRetentionCron } from "../verification/verification-retention.cron";
 import { VerificationModule } from "../verification/verification.module";
 
@@ -29,6 +30,7 @@ import { CRON_ID_TOKEN_VERIFIER, CRON_JOB_SOURCES } from "./cron.tokens";
 const SOURCES = [
   ScheduleCron,
   VerificationRetentionCron,
+  ProducerVerificationExpiryCron,
   ProjectDeadlineCron,
   SavedRoleDeadlineCron,
   BookingAutoCompleteCron,

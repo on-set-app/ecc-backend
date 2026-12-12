@@ -3,6 +3,8 @@ import { Module } from "@nestjs/common";
 import { R2Module } from "../../infra/media/r2.module";
 import { PrismaModule } from "../../infra/prisma/prisma.module";
 
+import { ProducerVerificationExpiryCron } from "./producer-verification-expiry.cron";
+import { ProducerVerificationService } from "./producer-verification.service";
 import { VerificationAdminController } from "./verification-admin.controller";
 import { VerificationRetentionCron } from "./verification-retention.cron";
 import { VerificationController } from "./verification.controller";
@@ -27,7 +29,14 @@ import { DiditController, DiditWebhookController } from "./didit.controller";
     VerificationService,
     VerificationRepository,
     VerificationRetentionCron,
+    ProducerVerificationService,
+    ProducerVerificationExpiryCron,
   ],
-  exports: [VerificationService, VerificationRetentionCron],
+  exports: [
+    VerificationService,
+    VerificationRetentionCron,
+    ProducerVerificationService,
+    ProducerVerificationExpiryCron,
+  ],
 })
 export class VerificationModule {}

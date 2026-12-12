@@ -1,0 +1,448 @@
+import {
+  PRODUCER_OPTIONAL_KINDS,
+  PRODUCER_REQUIRED_KINDS,
+  producerKindsFor,
+  producerRequirementOf,
+  VERIFICATION_PRODUCER_LEGACY_KINDS,
+} from "@shared";
+
+import {
+  addMonthsUtc,
+  approvalEndFor,
+  daysUntil,
+  decideRecompute,
+  isApprovalLive,
+  isCurrentApproval,
+  isRenewalOpen,
+  renewalOpensAt,
+  requirementStatus,
+  summarize,
+  type PolicyProfile,
+  type PolicyRow,
+} from "./producer-verification.policy";
+
+// =============================================================================
+// Round 4 set 2 — the producer business verification rules, without a DB.
+// =============================================================================
+
+const NOW = new Date("2026-12-12T10:00:00.000Z");
+const days = (n: number): Date => new Date(NOW.getTime() + n * 86_400_000);
+
+function profile(overrides: Partial<PolicyProfile> = {}): PolicyProfile {
+  return {
+    entityType: "COMPANY",
+    verified: false,
+    verifiedAt: null,
+    verificationExpiresAt: null,
+    ...overrides,
+  };
+}
+
+let seq = 0;
+function row(
+  kind: string,
+  status: PolicyRow["status"],
+  createdAt: Date = days(-1),
+): PolicyRow {
+  seq += 1;
+  return { id: `v${String(seq).padStart(3, "0")}`, kind, status, createdAt };
+}
+
+const companySet = (status: PolicyRow["status"], at?: Date): PolicyRow[] => [
+  row("COMMERCIAL_REGISTRY", status, at),
+  row("TAX_ID", status, at),
+  row("REPRESENTATIVE_ID", status, at),
+];
+
+/** Approved a year-minus-`left` days ago, expiring `left` days from NOW. */
+function approved(left: number, overrides: Partial<PolicyProfile> = {}) {
+  const verificationExpiresAt = days(left);
+  return profile({
+    verified: true,
+    verifiedAt: addMonthsUtc(verificationExpiresAt, -12),
+    verificationExpiresAt,
+    ...overrides,
+  });
+}
+
+describe("requirement maps", () => {
+  it("asks a company for the registry, the tax card and the representative's ID", () => {
+    expect(PRODUCER_REQUIRED_KINDS.COMPANY).toEqual([
+      ["COMMERCIAL_REGISTRY"],
+      ["TAX_ID"],
+      ["REPRESENTATIVE_ID"],
+    ]);
+    expect(PRODUCER_OPTIONAL_KINDS.COMPANY).toEqual([
+      "BUSINESS_LICENSE",
+      "AGENCY_CREDENTIALS",
+    ]);
+  });
+
+  it("asks an individual for one personal ID", () => {
+    expect(PRODUCER_REQUIRED_KINDS.INDIVIDUAL).toEqual([
+      ["NATIONAL_ID", "PASSPORT"],
+    ]);
+    expect(PRODUCER_OPTIONAL_KINDS.INDIVIDUAL).toEqual([]);
+    expect(producerRequirementOf("INDIVIDUAL", "PASSPORT")).toEqual([
+      "NATIONAL_ID",
+      "PASSPORT",
+    ]);
+    expect(
+      producerRequirementOf("COMPANY", "BUSINESS_LICENSE"),
+    ).toBeUndefined();
+  });
+
+  it("keeps the legacy kinds fileable for both", () => {
+    for (const entityType of ["COMPANY", "INDIVIDUAL"] as const) {
+      for (const legacy of VERIFICATION_PRODUCER_LEGACY_KINDS) {
+        expect(producerKindsFor(entityType)).toContain(legacy);
+      }
+    }
+    expect(producerKindsFor("COMPANY")).not.toContain("NATIONAL_ID");
+    expect(producerKindsFor("INDIVIDUAL")).not.toContain("TAX_ID");
+  });
+});
+
+describe("dates", () => {
+  it("adds 12 months like Postgres (29 Feb → 28 Feb)", () => {
+    expect(addMonthsUtc(new Date("2028-02-29T12:00:00Z"), 12)).toEqual(
+      new Date("2029-02-28T12:00:00Z"),
+    );
+    expect(approvalEndFor(NOW)).toEqual(new Date("2027-12-12T10:00:00.000Z"));
+    expect(addMonthsUtc(new Date("2026-01-31T00:00:00Z"), 1)).toEqual(
+      new Date("2026-02-28T00:00:00Z"),
+    );
+  });
+
+  it("opens renewal 30 days before the end", () => {
+    expect(isRenewalOpen(approved(31), NOW)).toBe(false);
+    expect(isRenewalOpen(approved(30), NOW)).toBe(true);
+    expect(isRenewalOpen(approved(-5), NOW)).toBe(true);
+    expect(isRenewalOpen(profile(), NOW)).toBe(false);
+    expect(renewalOpensAt(approved(40))).toEqual(days(10));
+    expect(renewalOpensAt(profile())).toBeNull();
+  });
+
+  it("counts days left rounding up", () => {
+    expect(daysUntil(days(29.5), NOW)).toBe(30);
+    expect(daysUntil(days(7), NOW)).toBe(7);
+    expect(daysUntil(days(-1), NOW)).toBe(0);
+  });
+
+  it("is live until the end instant, from the clock rather than the cron", () => {
+    expect(isApprovalLive(approved(1), NOW)).toBe(true);
+    expect(isApprovalLive(approved(0), NOW)).toBe(false);
+    // Rows written outside the app (fixtures) with no end date.
+    expect(isApprovalLive(profile({ verified: true }), NOW)).toBe(true);
+    expect(isApprovalLive(profile(), NOW)).toBe(false);
+  });
+});
+
+describe("summarize", () => {
+  it("NOT_SUBMITTED with every kind missing for a new company", () => {
+    expect(summarize(profile(), [], NOW)).toEqual({
+      state: "NOT_SUBMITTED",
+      approvedAt: null,
+      expiresAt: null,
+      missingKinds: ["COMMERCIAL_REGISTRY", "TAX_ID", "REPRESENTATIVE_ID"],
+    });
+  });
+
+  it("lists both personal IDs for a new individual", () => {
+    expect(
+      summarize(profile({ entityType: "INDIVIDUAL" }), [], NOW).missingKinds,
+    ).toEqual(["NATIONAL_ID", "PASSPORT"]);
+  });
+
+  it("NOT_SUBMITTED while some documents are filed and others missing", () => {
+    const s = summarize(
+      profile(),
+      [row("COMMERCIAL_REGISTRY", "PENDING"), row("TAX_ID", "APPROVED")],
+      NOW,
+    );
+    expect(s.state).toBe("NOT_SUBMITTED");
+    expect(s.missingKinds).toEqual(["REPRESENTATIVE_ID"]);
+  });
+
+  it("PENDING once everything required is filed", () => {
+    const s = summarize(
+      profile(),
+      [
+        row("COMMERCIAL_REGISTRY", "APPROVED"),
+        row("TAX_ID", "PENDING"),
+        row("REPRESENTATIVE_ID", "PENDING"),
+      ],
+      NOW,
+    );
+    expect(s).toEqual({
+      state: "PENDING",
+      approvedAt: null,
+      expiresAt: null,
+      missingKinds: [],
+    });
+  });
+
+  it("PENDING for an individual with either ID in review", () => {
+    expect(
+      summarize(
+        profile({ entityType: "INDIVIDUAL" }),
+        [row("PASSPORT", "PENDING")],
+        NOW,
+      ).state,
+    ).toBe("PENDING");
+  });
+
+  it("REJECTED wins over missing, and lists the rejected requirement", () => {
+    const s = summarize(profile(), [row("TAX_ID", "REJECTED")], NOW);
+    expect(s.state).toBe("REJECTED");
+    expect(s.missingKinds).toEqual([
+      "COMMERCIAL_REGISTRY",
+      "TAX_ID",
+      "REPRESENTATIVE_ID",
+    ]);
+  });
+
+  it("a re-filed document replaces the rejection", () => {
+    const s = summarize(
+      profile(),
+      [
+        row("TAX_ID", "REJECTED", days(-3)),
+        row("TAX_ID", "PENDING", days(-1)),
+        row("COMMERCIAL_REGISTRY", "PENDING"),
+        row("REPRESENTATIVE_ID", "PENDING"),
+      ],
+      NOW,
+    );
+    expect(s.state).toBe("PENDING");
+  });
+
+  it("an approval is not undone by a later rejected duplicate", () => {
+    const s = summarize(
+      profile(),
+      [
+        row("TAX_ID", "APPROVED", days(-3)),
+        row("TAX_ID", "REJECTED", days(-1)),
+        row("COMMERCIAL_REGISTRY", "PENDING"),
+        row("REPRESENTATIVE_ID", "PENDING"),
+      ],
+      NOW,
+    );
+    expect(s.state).toBe("PENDING");
+  });
+
+  it("legacy and optional kinds never count", () => {
+    const s = summarize(
+      profile(),
+      [
+        row("FILM_SYNDICATE", "APPROVED"),
+        row("PORTFOLIO_URL", "APPROVED"),
+        row("BUSINESS_LICENSE", "APPROVED"),
+        row("AGENCY_CREDENTIALS", "REJECTED"),
+      ],
+      NOW,
+    );
+    expect(s.state).toBe("NOT_SUBMITTED");
+    expect(s.missingKinds).toHaveLength(3);
+  });
+
+  it("APPROVED with both dates while the approval runs", () => {
+    const p = approved(100);
+    expect(summarize(p, companySet("APPROVED", days(-300)), NOW)).toEqual({
+      state: "APPROVED",
+      approvedAt: p.verifiedAt!.toISOString(),
+      expiresAt: p.verificationExpiresAt!.toISOString(),
+      missingKinds: [],
+    });
+  });
+
+  it("keeps a grandfathered producer APPROVED on legacy documents alone (owner Q7)", () => {
+    expect(
+      summarize(
+        approved(200),
+        [row("FILM_SYNDICATE", "APPROVED", days(-170))],
+        NOW,
+      ).state,
+    ).toBe("APPROVED");
+  });
+
+  it("EXPIRED from the clock, before the cron has run, with both dates", () => {
+    const p = approved(-1);
+    const s = summarize(p, companySet("APPROVED", days(-370)), NOW);
+    expect(s).toEqual({
+      state: "EXPIRED",
+      approvedAt: p.verifiedAt!.toISOString(),
+      expiresAt: p.verificationExpiresAt!.toISOString(),
+      missingKinds: ["COMMERCIAL_REGISTRY", "TAX_ID", "REPRESENTATIVE_ID"],
+    });
+  });
+
+  it("EXPIRED after the cron marked the rows", () => {
+    const p = approved(-1, { verified: false });
+    expect(summarize(p, companySet("EXPIRED", days(-370)), NOW).state).toBe(
+      "EXPIRED",
+    );
+  });
+
+  it("PENDING once a lapsed producer has re-filed everything", () => {
+    const p = approved(-1, { verified: false });
+    const s = summarize(
+      p,
+      [
+        ...companySet("EXPIRED", days(-370)),
+        ...companySet("PENDING", days(-1)),
+      ],
+      NOW,
+    );
+    expect(s).toMatchObject({
+      state: "PENDING",
+      approvedAt: null,
+      expiresAt: null,
+    });
+  });
+
+  it("counts renewal documents approved in the window, not the old cycle's", () => {
+    const p = approved(-1, { verified: false });
+    const s = summarize(
+      p,
+      [
+        ...companySet("APPROVED", days(-370)),
+        row("COMMERCIAL_REGISTRY", "APPROVED", days(-10)),
+        row("TAX_ID", "PENDING", days(-10)),
+      ],
+      NOW,
+    );
+    expect(s.state).toBe("EXPIRED");
+    expect(s.missingKinds).toEqual(["REPRESENTATIVE_ID"]);
+  });
+
+  it("reads EXPIRED, not NOT_SUBMITTED, when an entityType change left a live approval uncovered", () => {
+    const p = approved(200, { verified: false, entityType: "INDIVIDUAL" });
+    expect(summarize(p, companySet("APPROVED", days(-170)), NOW)).toMatchObject(
+      {
+        state: "EXPIRED",
+        missingKinds: ["NATIONAL_ID", "PASSPORT"],
+      },
+    );
+  });
+});
+
+describe("requirementStatus / isCurrentApproval", () => {
+  it("treats the old cycle's approval as current until renewal opens", () => {
+    // Filed before the approval started (approved(n) starts ~12 months
+    // before NOW + n days).
+    const old = row("TAX_ID", "APPROVED", days(-360));
+    expect(isCurrentApproval(old, approved(60), NOW)).toBe(true);
+    expect(isCurrentApproval(old, approved(20), NOW)).toBe(false);
+    expect(requirementStatus(["TAX_ID"], [old], approved(20), NOW)).toBe(
+      "EXPIRED",
+    );
+  });
+});
+
+describe("decideRecompute", () => {
+  it("grants once every requirement has an approval, naming the case rows", () => {
+    const rows = companySet("APPROVED");
+    expect(decideRecompute(profile(), rows, NOW, "DECISION")).toEqual({
+      action: "GRANT",
+      caseRowIds: rows.map((r) => r.id),
+    });
+  });
+
+  it("does nothing while a requirement is still open", () => {
+    const rows = [
+      row("COMMERCIAL_REGISTRY", "APPROVED"),
+      row("TAX_ID", "APPROVED"),
+    ];
+    expect(decideRecompute(profile(), rows, NOW, "DECISION")).toEqual({
+      action: "NONE",
+    });
+  });
+
+  it("grants an individual on either ID", () => {
+    const p = profile({ entityType: "INDIVIDUAL" });
+    const passport = row("PASSPORT", "APPROVED");
+    expect(decideRecompute(p, [passport], NOW, "DECISION")).toEqual({
+      action: "GRANT",
+      caseRowIds: [passport.id],
+    });
+  });
+
+  it("never grants on optional or legacy documents", () => {
+    const rows = [
+      row("COMMERCIAL_REGISTRY", "APPROVED"),
+      row("TAX_ID", "APPROVED"),
+      row("BUSINESS_LICENSE", "APPROVED"),
+      row("FILM_SYNDICATE", "APPROVED"),
+    ];
+    expect(decideRecompute(profile(), rows, NOW, "DECISION").action).toBe(
+      "NONE",
+    );
+  });
+
+  it("renews only on a full set filed after the current approval started", () => {
+    const p = approved(20);
+    const old = companySet("APPROVED", days(-360));
+    expect(decideRecompute(p, old, NOW, "DECISION").action).toBe("NONE");
+    const partial = [...old, row("TAX_ID", "APPROVED", days(-5))];
+    expect(decideRecompute(p, partial, NOW, "DECISION").action).toBe("NONE");
+    const fresh = companySet("APPROVED", days(-5));
+    expect(decideRecompute(p, [...old, ...fresh], NOW, "DECISION")).toEqual({
+      action: "GRANT",
+      caseRowIds: fresh.map((r) => r.id),
+    });
+  });
+
+  it("never revokes on a decision (owner Q7: approved until it expires)", () => {
+    const p = approved(200);
+    expect(
+      decideRecompute(p, [row("TAX_ID", "REJECTED")], NOW, "DECISION").action,
+    ).toBe("NONE");
+  });
+
+  it("revokes on an entityType change the approved documents do not cover", () => {
+    const p = approved(200, { entityType: "INDIVIDUAL" });
+    expect(
+      decideRecompute(
+        p,
+        companySet("APPROVED", days(-170)),
+        NOW,
+        "ENTITY_TYPE_CHANGED",
+      ),
+    ).toEqual({ action: "REVOKE" });
+  });
+
+  it("restores on a change back while that approval is still running", () => {
+    const p = approved(200, { verified: false });
+    expect(
+      decideRecompute(
+        p,
+        companySet("APPROVED", days(-170)),
+        NOW,
+        "ENTITY_TYPE_CHANGED",
+      ),
+    ).toEqual({ action: "RESTORE" });
+    const lapsed = approved(-1, { verified: false });
+    expect(
+      decideRecompute(
+        lapsed,
+        companySet("APPROVED", days(-370)),
+        NOW,
+        "ENTITY_TYPE_CHANGED",
+      ),
+    ).toEqual({ action: "NONE" });
+  });
+
+  it("leaves a grandfathered producer alone on a change that is still uncovered both ways", () => {
+    // Approved under the old rules on a legacy kind: neither set is covered,
+    // and a change of entityType is still a change of the rules.
+    const p = approved(200);
+    expect(
+      decideRecompute(
+        p,
+        [row("FILM_SYNDICATE", "APPROVED", days(-170))],
+        NOW,
+        "ENTITY_TYPE_CHANGED",
+      ),
+    ).toEqual({ action: "REVOKE" });
+  });
+});

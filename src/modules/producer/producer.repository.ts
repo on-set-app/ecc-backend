@@ -60,9 +60,15 @@ export class ProducerRepository {
       }),
     ]);
 
+    // Round 4 set 2: one approved document no longer means a verified
+    // producer, and an approval ends after 12 months. The public "verified
+    // since" and licence number show only while the badge is on.
+    if (!profile.verified) {
+      return { referenceNumber: null, verifiedAt: null, projectsCount };
+    }
     return {
       referenceNumber: verification?.referenceNumber ?? null,
-      verifiedAt: verification?.reviewedAt ?? null,
+      verifiedAt: profile.verifiedAt ?? verification?.reviewedAt ?? null,
       projectsCount,
     };
   }
