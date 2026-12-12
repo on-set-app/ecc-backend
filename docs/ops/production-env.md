@@ -22,6 +22,8 @@ the blueprint (`render.yaml`).
 | `LOG_LEVEL` | no | `info`. |
 | `OTP_TTL_SECONDS`, `OTP_MAX_PER_HOUR` | no | Defaults 300 / 5 (per email). |
 | `OTP_MAX_PER_IP_PER_HOUR`, `OTP_RESEND_COOLDOWN_SECONDS` | no | Defaults 30 / 30. Codes and limits live in Postgres (`EmailOtp`, `AuthRateLimit`), not Redis. |
+| `OTP_SIGNUP_HOLD_SECONDS`, `OTP_SIGNUP_HOLD_MAX_SECONDS` | no | Defaults 900 / 1800. After verify answers `SIGNUP_REQUIRED`, the code stays usable at least 15 min from then, never past 30 min from issue. |
+| `EMAIL_STATUS_MAX_PER_HOUR`, `EMAIL_STATUS_MAX_PER_IP_PER_HOUR` | no | Defaults 10 / 30. `POST /v1/auth/email/status` limits, in their own `AuthRateLimit` buckets (`email-status:email:*`, `email-status:ip:*`). |
 | `OTP_DEV_FIXED_CODE` | **must be empty** | A fixed code in production is an open door. |
 | `CORS_ALLOWED_ORIGINS` | yes | The admin panel origin(s) on Vercel. |
 | `SEED_ADMIN_PASSWORD` | **must be empty** | Admins are created with `pnpm admin:create`, twice (decision A-04). |

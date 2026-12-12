@@ -107,6 +107,10 @@ export class AppConfigService {
     return this.config.otp;
   }
 
+  get emailStatus(): AppConfig["emailStatus"] {
+    return this.config.emailStatus;
+  }
+
   get plans(): AppConfig["plans"] {
     return this.config.plans;
   }

@@ -12,10 +12,13 @@ import { Throttle } from "@nestjs/throttler";
 import type { Request } from "express";
 
 import {
+  EmailStatusInput as EmailStatusInputSchema,
   OtpRequestInput as OtpRequestInputSchema,
   OtpVerifyInput as OtpVerifyInputSchema,
   RefreshInput as RefreshInputSchema,
   SetRoleInput as SetRoleInputSchema,
+  type EmailStatusInput,
+  type EmailStatusResult,
   type OtpRequestInput,
   type OtpVerifyInput,
   type RefreshInput,
@@ -37,6 +40,23 @@ import { AuthService } from "./auth.service";
 @Controller({ path: "auth", version: "1" })
 export class AuthController {
   constructor(private readonly auth: AuthService) {}
+
+  // Round 4 set 2 (§1.1): email-first sign-up — does this address already
+  // have an account? 200 { exists }. Route-level backstop as on otp/request;
+  // the real limits live in AuthService, in Postgres, in their own buckets:
+  // EMAIL_STATUS_MAX_PER_HOUR per address, EMAIL_STATUS_MAX_PER_IP_PER_HOUR
+  // per IP — over either, the same 429 as a throttled otp/request.
+  @Public()
+  @Post("email/status")
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 60, ttl: 3600_000 } })
+  @UsePipes(new ZodValidationPipe(EmailStatusInputSchema))
+  async emailStatus(
+    @Body() body: EmailStatusInput,
+    @Ip() ip: string,
+  ): Promise<EmailStatusResult> {
+    return this.auth.emailStatus(body, { ip });
+  }
 
   @Public()
   @Post("otp/request")

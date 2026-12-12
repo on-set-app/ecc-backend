@@ -79,7 +79,9 @@ describe("integration — account lock (delete → refused → restore → back)
     await prisma.user.deleteMany({
       where: { phone: { in: [NORMALIZED, ADMIN_PHONE] } },
     });
-    // An existing account: email login never creates one without consent.
+    // An existing (finished) account: email login never creates one without
+    // consent, and since round 4 set 2 a row with no live profile answers
+    // SIGNUP_REQUIRED instead of signing in.
     await prisma.user.create({
       data: {
         phone: NORMALIZED,
@@ -87,6 +89,19 @@ describe("integration — account lock (delete → refused → restore → back)
         role: "TALENT",
         roleConfirmedAt: new Date(),
         locale: "ar",
+        talentProfile: {
+          create: {
+            displayName: "Account Lock",
+            dob: new Date("1995-05-05T00:00:00.000Z"),
+            gender: "FEMALE",
+            city: "Cairo",
+            governorate: "Cairo",
+            categories: ["ACTOR"],
+            languages: [],
+            dialects: [],
+            skills: [],
+          },
+        },
       },
     });
   });
