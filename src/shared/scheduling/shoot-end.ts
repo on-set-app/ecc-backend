@@ -3,7 +3,7 @@ import {
   shiftPlatformDay,
   toPlatformDay,
   type DayWindow,
-} from "./conflict";
+} from "./platform-day";
 
 // =============================================================================
 // When a shoot is over — the ONE rule every "has the shoot ended" reader uses

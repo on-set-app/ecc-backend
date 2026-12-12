@@ -10,9 +10,9 @@ import { ShootModes, type ShootMode } from "../enums";
 // hub's next shoot day and month, booking completion and the schedule
 // reminders.
 //
-// Round 4 set 2 removed the Calendar (blocked days) and the schedule clash
-// checks that used to live in this file; only the day maths they shared with
-// those features is left.
+// Until round 4 set 2 this was scheduling/conflict.ts, beside the schedule
+// clash checks built on the Calendar (blocked days). Both were removed; the
+// day maths they shared with the features above is what is left.
 // =============================================================================
 
 const DAY_PARTS_FORMATTER = new Intl.DateTimeFormat("en-US", {

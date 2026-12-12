@@ -1,4 +1,4 @@
-import { platformDayStartUtc, toPlatformDay } from "./conflict";
+import { platformDayStartUtc, toPlatformDay } from "./platform-day";
 
 // =============================================================================
 // When an apply deadline has passed — the ONE rule every reader uses (the

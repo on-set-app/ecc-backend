@@ -1,4 +1,4 @@
-import { projectDayWindow, toPlatformDay } from "./conflict";
+import { projectDayWindow, toPlatformDay } from "./platform-day";
 
 // =============================================================================
 // Platform-day helpers: which Cairo day an instant is on, and the day window
