@@ -597,10 +597,9 @@ export class ProjectService {
       throw new RoleAgeBelowAdultError(ROLE_AGE_BELOW_ADULT_MESSAGE);
     }
     // ON-SET Phase 8 (D2): shoot dates required at SUBMIT, not at create.
-    // Conflict detection, the T-2 reminder and the shoot-day notification all
-    // key off Project.shootStart; a published project without one is
-    // invisible to every one of them, and the talent-facing warning silently
-    // degrades to "we could not check" (ConflictCheck.UNKNOWN).
+    // The T-2 reminder, the shoot-day notification, the hub's next shoot and
+    // the shoot-ended rules all key off Project.shootStart; a published
+    // project without one is invisible to every one of them.
     //
     // Existing PUBLISHED projects are deliberately NOT backfilled — inventing
     // dates for live casting calls would be worse than the gap. From here on
@@ -624,7 +623,7 @@ export class ProjectService {
     }
     if (!project.shootStart) {
       throw new ProjectShootDatesRequiredError(
-        "Set a shoot start date before submitting — talent check it against their calendar",
+        "Set a shoot start date before submitting — talent plan their time around it",
       );
     }
     assertDeadlineForSubmit(

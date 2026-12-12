@@ -360,9 +360,8 @@ export class RoleNotReopenableError extends AppError {
  * Checked at submit and nowhere else, for the same reason as the deadline
  * above: a producer scaffolds a project before they know the schedule, and
  * fighting them on every intermediate save would push them to invent a date.
- * At submit the dates stop being planning and become the thing a talent
- * checks their calendar against — every conflict warning in the app is only
- * as good as this field.
+ * At submit the dates stop being planning and become a promise to talent:
+ * the shoot reminders and the hub's next shoot are only as good as this field.
  */
 export class ProjectShootDatesRequiredError extends AppError {
   readonly code = ErrorCodes.PROJECT_SHOOT_DATES_REQUIRED;
