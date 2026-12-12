@@ -8,16 +8,17 @@
 
 locals {
   cron_jobs = {
-    "shoot-reminder"         = { schedule = "5 * * * *", source = "SHOOT_REMINDER_CRON (schedule.cron.ts)" }
-    "shoot-day"              = { schedule = "10 * * * *", source = "SHOOT_DAY_CRON (schedule.cron.ts)" }
-    "rating-reminder"        = { schedule = "15 * * * *", source = "RATING_REMINDER_CRON (schedule.cron.ts)" }
-    "verification-retention" = { schedule = "20 * * * *", source = "VERIFICATION_RETENTION_CRON (verification-retention.cron.ts)" }
-    "project-apply-deadline" = { schedule = "35 * * * *", source = "PROJECT_DEADLINE_CRON (project-deadline.cron.ts)" }
-    "saved-role-deadline"    = { schedule = "50 * * * *", source = "SAVED_ROLE_DEADLINE_CRON (saved-role-deadline.cron.ts)" }
-    "booking-auto-complete"  = { schedule = "0 3 * * *", source = "BOOKING_AUTO_COMPLETE_CRON (booking.constants.ts)" }
-    "tape-retention"         = { schedule = "0 4 * * *", source = "TAPE_RETENTION_CRON (tape.service.ts)" }
-    "saved-search-instant"   = { schedule = "*/15 * * * *", source = "SAVED_SEARCH_INSTANT_CRON (saved-search.constants.ts)" }
-    "saved-search-daily"     = { schedule = "0 7 * * *", source = "SAVED_SEARCH_DAILY_CRON (saved-search.constants.ts)" }
+    "shoot-reminder"               = { schedule = "5 * * * *", source = "SHOOT_REMINDER_CRON (schedule.cron.ts)" }
+    "shoot-day"                    = { schedule = "10 * * * *", source = "SHOOT_DAY_CRON (schedule.cron.ts)" }
+    "rating-reminder"              = { schedule = "15 * * * *", source = "RATING_REMINDER_CRON (schedule.cron.ts)" }
+    "verification-retention"       = { schedule = "20 * * * *", source = "VERIFICATION_RETENTION_CRON (verification-retention.cron.ts)" }
+    "project-apply-deadline"       = { schedule = "35 * * * *", source = "PROJECT_DEADLINE_CRON (project-deadline.cron.ts)" }
+    "saved-role-deadline"          = { schedule = "50 * * * *", source = "SAVED_ROLE_DEADLINE_CRON (saved-role-deadline.cron.ts)" }
+    "booking-auto-complete"        = { schedule = "0 3 * * *", source = "BOOKING_AUTO_COMPLETE_CRON (booking.constants.ts)" }
+    "tape-retention"               = { schedule = "0 4 * * *", source = "TAPE_RETENTION_CRON (tape.service.ts)" }
+    "saved-search-instant"         = { schedule = "*/15 * * * *", source = "SAVED_SEARCH_INSTANT_CRON (saved-search.constants.ts)" }
+    "saved-search-daily"           = { schedule = "0 7 * * *", source = "SAVED_SEARCH_DAILY_CRON (saved-search.constants.ts)" }
+    "producer-verification-expiry" = { schedule = "25 * * * *", source = "PRODUCER_VERIFICATION_EXPIRY_CRON (producer-verification-expiry.cron.ts)" }
   }
 }
 

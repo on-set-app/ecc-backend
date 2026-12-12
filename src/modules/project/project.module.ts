@@ -4,6 +4,7 @@ import { R2Module } from "../../infra/media/r2.module";
 import { PrismaModule } from "../../infra/prisma/prisma.module";
 import { ModerationModule } from "../moderation/moderation.module";
 import { ProducerModule } from "../producer/producer.module";
+import { VerificationModule } from "../verification/verification.module";
 
 import { ProjectAdminController } from "./project-admin.controller";
 import { ProjectDeadlineCron } from "./project-deadline.cron";
@@ -18,13 +19,21 @@ import { RoleRepository } from "./role.repository";
 // ProducerModule is imported so we can resolve ProducerRepository in
 // ProjectService (the cross-module ownership check). Sprint 3 will
 // additionally use the producer profile's verified flag for the submit
-// gate via the same import.
+// gate via the same import. Round 4 set 2 moved that gate to the admin's
+// first approval, which reads the business verification from
+// VerificationModule (ProducerVerificationService).
 //
 // RoleController + RoleRepository (Sprint 2) live in this module because
 // roles are part of the Project aggregate — keeping them co-located avoids
 // a circular dependency between hypothetical ProjectModule + RoleModule.
 @Module({
-  imports: [PrismaModule, ProducerModule, R2Module, ModerationModule],
+  imports: [
+    PrismaModule,
+    ProducerModule,
+    R2Module,
+    ModerationModule,
+    VerificationModule,
+  ],
   controllers: [ProjectController, ProjectAdminController, RoleController],
   providers: [
     ProjectService,

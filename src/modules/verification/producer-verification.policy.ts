@@ -1,0 +1,276 @@
+import {
+  PRODUCER_REQUIRED_KINDS,
+  PRODUCER_VERIFICATION_RENEWAL_WINDOW_DAYS,
+  PRODUCER_VERIFICATION_VALID_MONTHS,
+  ProducerVerificationStates,
+  type ProducerEntityType,
+  type ProducerVerificationState,
+  type ProducerVerificationSummary,
+  type VerificationKind,
+  type VerificationStatus,
+} from "@shared";
+
+// =============================================================================
+// Producer business verification — the rules, as pure functions (round 4
+// set 2). ProducerVerificationService loads rows and applies the outcome;
+// everything that decides lives here so it can be tested without a database.
+// -----------------------------------------------------------------------------
+// Vocabulary:
+//   requirement   one inner list of PRODUCER_REQUIRED_KINDS[entityType]; any
+//                 kind in it satisfies it (INDIVIDUAL: NATIONAL_ID | PASSPORT)
+//   cycle         one approval: verifiedAt (start) .. verificationExpiresAt
+//   fresh         an APPROVED row filed after the cycle start (any APPROVED row
+//                 when the producer was never approved). Only fresh rows can
+//                 grant or renew, so a renewal is a full new set of documents.
+//   current       an APPROVED row that still counts: any APPROVED row, except
+//                 that from 30 days before the end only fresh rows do (the old
+//                 cycle's documents are on their way out).
+// Legacy kinds (FILM_SYNDICATE, PORTFOLIO_URL, REFERENCE) are in no
+// requirement, so they never count; optional kinds never count either.
+// =============================================================================
+
+const MS_PER_DAY = 86_400_000;
+
+export interface PolicyProfile {
+  readonly entityType: ProducerEntityType;
+  readonly verified: boolean;
+  readonly verifiedAt: Date | null;
+  readonly verificationExpiresAt: Date | null;
+}
+
+export interface PolicyRow {
+  readonly id: string;
+  readonly kind: string;
+  readonly status: VerificationStatus;
+  readonly createdAt: Date;
+}
+
+/**
+ * `date` + `months` in UTC, clamped to the month's last day — the same answer
+ * as Postgres' `+ interval '12 months'` (29 Feb + 12 months = 28 Feb).
+ */
+export function addMonthsUtc(date: Date, months: number): Date {
+  const out = new Date(date.getTime());
+  const day = out.getUTCDate();
+  out.setUTCDate(1);
+  out.setUTCMonth(out.getUTCMonth() + months);
+  const lastDay = new Date(
+    Date.UTC(out.getUTCFullYear(), out.getUTCMonth() + 1, 0),
+  ).getUTCDate();
+  out.setUTCDate(Math.min(day, lastDay));
+  return out;
+}
+
+/** End of an approval granted at `grantedAt`. */
+export function approvalEndFor(grantedAt: Date): Date {
+  return addMonthsUtc(grantedAt, PRODUCER_VERIFICATION_VALID_MONTHS);
+}
+
+/**
+ * Is the badge live right now? Computed from `now`, never from the cron:
+ * between the end of an approval and the next sweep the producer is already
+ * not approved. A verified row with no end date (only possible for rows
+ * written outside the app, e.g. test fixtures) counts as live.
+ */
+export function isApprovalLive(profile: PolicyProfile, now: Date): boolean {
+  if (!profile.verified) return false;
+  return (
+    profile.verificationExpiresAt === null ||
+    profile.verificationExpiresAt.getTime() > now.getTime()
+  );
+}
+
+/** From 30 days before the end of the approval (and after it), renewal is open. */
+export function isRenewalOpen(profile: PolicyProfile, now: Date): boolean {
+  if (!profile.verificationExpiresAt) return false;
+  const opensAt =
+    profile.verificationExpiresAt.getTime() -
+    PRODUCER_VERIFICATION_RENEWAL_WINDOW_DAYS * MS_PER_DAY;
+  return now.getTime() >= opensAt;
+}
+
+/** When renewal opens, or null if the producer has no approval to renew. */
+export function renewalOpensAt(profile: PolicyProfile): Date | null {
+  if (!profile.verificationExpiresAt) return null;
+  return new Date(
+    profile.verificationExpiresAt.getTime() -
+      PRODUCER_VERIFICATION_RENEWAL_WINDOW_DAYS * MS_PER_DAY,
+  );
+}
+
+export function isFreshApproval(
+  row: PolicyRow,
+  profile: PolicyProfile,
+): boolean {
+  if (row.status !== "APPROVED") return false;
+  return (
+    profile.verifiedAt === null ||
+    row.createdAt.getTime() > profile.verifiedAt.getTime()
+  );
+}
+
+export function isCurrentApproval(
+  row: PolicyRow,
+  profile: PolicyProfile,
+  now: Date,
+): boolean {
+  if (row.status !== "APPROVED") return false;
+  if (profile.verifiedAt === null) return true;
+  return isRenewalOpen(profile, now) ? isFreshApproval(row, profile) : true;
+}
+
+export type RequirementStatus =
+  | "MET"
+  | "PENDING"
+  | "REJECTED"
+  | "EXPIRED"
+  | "MISSING";
+
+function rowsFor(
+  kinds: readonly string[],
+  rows: readonly PolicyRow[],
+): PolicyRow[] {
+  return rows.filter((row) => kinds.includes(row.kind));
+}
+
+function latestOf(rows: readonly PolicyRow[]): PolicyRow | undefined {
+  let latest: PolicyRow | undefined;
+  for (const row of rows) {
+    if (
+      !latest ||
+      row.createdAt.getTime() > latest.createdAt.getTime() ||
+      (row.createdAt.getTime() === latest.createdAt.getTime() &&
+        row.id > latest.id)
+    ) {
+      latest = row;
+    }
+  }
+  return latest;
+}
+
+/**
+ * One requirement's status. A current approval satisfies it outright (a
+ * later duplicate that was rejected does not un-approve it). Otherwise its
+ * latest row decides; an APPROVED row that is no longer current reads as
+ * EXPIRED — it belonged to a cycle that is over.
+ */
+export function requirementStatus(
+  kinds: readonly string[],
+  rows: readonly PolicyRow[],
+  profile: PolicyProfile,
+  now: Date,
+): RequirementStatus {
+  const own = rowsFor(kinds, rows);
+  if (own.some((row) => isCurrentApproval(row, profile, now))) return "MET";
+  const latest = latestOf(own);
+  if (!latest) return "MISSING";
+  if (latest.status === "APPROVED") return "EXPIRED";
+  return latest.status;
+}
+
+const UNMET: ReadonlySet<RequirementStatus> = new Set([
+  "MISSING",
+  "REJECTED",
+  "EXPIRED",
+]);
+
+/** GET /v1/verifications/me/summary, computed live from `now`. */
+export function summarize(
+  profile: PolicyProfile,
+  rows: readonly PolicyRow[],
+  now: Date,
+): ProducerVerificationSummary {
+  const dates = {
+    approvedAt: profile.verifiedAt?.toISOString() ?? null,
+    expiresAt: profile.verificationExpiresAt?.toISOString() ?? null,
+  };
+  if (isApprovalLive(profile, now)) {
+    return {
+      state: ProducerVerificationStates.Approved,
+      ...dates,
+      missingKinds: [],
+    };
+  }
+
+  const requirements = PRODUCER_REQUIRED_KINDS[profile.entityType];
+  const statuses = requirements.map((kinds) => ({
+    kinds,
+    status: requirementStatus(kinds, rows, profile, now),
+  }));
+  const missingKinds = statuses
+    .filter((s) => UNMET.has(s.status))
+    .flatMap((s) => [...s.kinds] as VerificationKind[]);
+
+  let state: ProducerVerificationState;
+  if (statuses.some((s) => s.status === "REJECTED")) {
+    state = ProducerVerificationStates.Rejected;
+  } else if (
+    statuses.some((s) => s.status === "MISSING" || s.status === "EXPIRED")
+  ) {
+    state = profile.verifiedAt
+      ? ProducerVerificationStates.Expired
+      : ProducerVerificationStates.NotSubmitted;
+  } else {
+    state = ProducerVerificationStates.Pending;
+  }
+
+  const showDates = state === ProducerVerificationStates.Expired;
+  return {
+    state,
+    approvedAt: showDates ? dates.approvedAt : null,
+    expiresAt: showDates ? dates.expiresAt : null,
+    missingKinds,
+  };
+}
+
+/** Why the bookkeeping runs. Only an entityType change may take the badge away. */
+export type RecomputeReason = "DECISION" | "ENTITY_TYPE_CHANGED";
+
+export type RecomputeOutcome =
+  /** Grant or renew: every requirement has a fresh approval (`caseRowIds`). */
+  | { readonly action: "GRANT"; readonly caseRowIds: readonly string[] }
+  /** entityType change back to a set the live approval still covers. */
+  | { readonly action: "RESTORE" }
+  /** entityType change to a set the approval does not cover. */
+  | { readonly action: "REVOKE" }
+  | { readonly action: "NONE" };
+
+/**
+ * What the producer's approval bookkeeping should do after a decision or an
+ * entityType change. Never revokes on a decision: a producer approved under
+ * the old rules (owner Q7) keeps the badge until it expires, whatever is
+ * approved or rejected in the meantime. Expiry itself is the cron's job.
+ */
+export function decideRecompute(
+  profile: PolicyProfile,
+  rows: readonly PolicyRow[],
+  now: Date,
+  reason: RecomputeReason,
+): RecomputeOutcome {
+  const requirements = PRODUCER_REQUIRED_KINDS[profile.entityType];
+
+  const caseRows = requirements.map((kinds) =>
+    latestOf(rowsFor(kinds, rows).filter((r) => isFreshApproval(r, profile))),
+  );
+  if (caseRows.every((row): row is PolicyRow => row !== undefined)) {
+    return { action: "GRANT", caseRowIds: caseRows.map((row) => row.id) };
+  }
+
+  if (reason !== "ENTITY_TYPE_CHANGED") return { action: "NONE" };
+
+  const covered = requirements.every((kinds) =>
+    rowsFor(kinds, rows).some((row) => row.status === "APPROVED"),
+  );
+  if (profile.verified && !covered) return { action: "REVOKE" };
+  const cycleLive =
+    profile.verifiedAt !== null &&
+    profile.verificationExpiresAt !== null &&
+    profile.verificationExpiresAt.getTime() > now.getTime();
+  if (!profile.verified && covered && cycleLive) return { action: "RESTORE" };
+  return { action: "NONE" };
+}
+
+/** Whole days until `end`, rounded up (a reminder 29.5 days out says 30). */
+export function daysUntil(end: Date, now: Date): number {
+  return Math.max(0, Math.ceil((end.getTime() - now.getTime()) / MS_PER_DAY));
+}

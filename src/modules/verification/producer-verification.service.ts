@@ -1,0 +1,449 @@
+import { Injectable, Logger } from "@nestjs/common";
+import { EventEmitter2 } from "@nestjs/event-emitter";
+import type { Prisma, ProducerProfile } from "@prisma/client";
+
+import {
+  Events,
+  PRODUCER_VERIFICATION_REMINDER_DAYS,
+  producerRequirementOf,
+  type ProducerEntityType,
+  type ProducerVerificationExpiryPayload,
+  type ProducerVerificationSummary,
+  type VerificationKind,
+} from "@shared";
+
+import { emitSettled } from "../../common/events/emit-settled";
+import {
+  ProducerProfileRequiredError,
+  VerificationAlreadyApprovedError,
+  VerificationPendingExistsError,
+} from "../../common/errors/domain-errors";
+import { PrismaService } from "../../infra/prisma/prisma.service";
+
+import {
+  approvalEndFor,
+  daysUntil,
+  decideRecompute,
+  isCurrentApproval,
+  isRenewalOpen,
+  renewalOpensAt,
+  summarize,
+  type PolicyProfile,
+  type PolicyRow,
+  type RecomputeOutcome,
+  type RecomputeReason,
+} from "./producer-verification.policy";
+import { lockVerificationsOf } from "./verification-lock";
+
+// =============================================================================
+// ProducerVerificationService (round 4 set 2) — the producer's business
+// verification as one case: the live summary, the approval bookkeeping after
+// a decision or an entityType change, and the expiry sweep.
+// -----------------------------------------------------------------------------
+// The rules are in producer-verification.policy.ts. This class only loads
+// rows, takes the per-user lock and writes what the policy decided.
+//
+// Expiry: an approval lasts 12 months. At the end the cron takes the badge
+// off (verified = false), marks the cycle's APPROVED rows EXPIRED and sends
+// one "expired" notice; verifiedAt / verificationExpiresAt are kept, which is
+// how "ever approved" (EXPIRED vs NOT_SUBMITTED) is told apart. "Expires
+// soon" goes out 30 and 7 days before, once each per cycle.
+// =============================================================================
+
+const MS_PER_DAY = 86_400_000;
+
+const POLICY_ROW_SELECT = {
+  id: true,
+  kind: true,
+  status: true,
+  createdAt: true,
+} satisfies Prisma.VerificationSelect;
+
+export type ProducerVerificationFacts = {
+  readonly producerId: string;
+  readonly entityType: ProducerEntityType;
+  readonly summary: ProducerVerificationSummary;
+};
+
+@Injectable()
+export class ProducerVerificationService {
+  private readonly logger = new Logger(ProducerVerificationService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly events: EventEmitter2,
+  ) {}
+
+  /** GET /v1/verifications/me/summary. */
+  async summaryForUser(
+    userId: string,
+    now: Date = new Date(),
+  ): Promise<ProducerVerificationSummary> {
+    const profile = await this.prisma.producerProfile.findFirst({
+      where: { userId, deletedAt: null },
+    });
+    if (!profile) {
+      throw new ProducerProfileRequiredError(
+        "Producer profile required",
+        "Create your producer profile before verifying it.",
+      );
+    }
+    return summarize(profile, await this.rowsOf(this.prisma, userId), now);
+  }
+
+  /** The publish gate and the project review read this. */
+  async summaryForProducer(
+    producerId: string,
+    now: Date = new Date(),
+  ): Promise<ProducerVerificationSummary> {
+    const profile = await this.prisma.producerProfile.findUniqueOrThrow({
+      where: { id: producerId },
+    });
+    return summarize(
+      profile,
+      await this.rowsOf(this.prisma, profile.userId),
+      now,
+    );
+  }
+
+  /** The admin verification queue: one query for every listed producer. */
+  async factsForUsers(
+    userIds: readonly string[],
+    now: Date = new Date(),
+  ): Promise<Map<string, ProducerVerificationFacts>> {
+    const ids = [...new Set(userIds)];
+    if (ids.length === 0) return new Map();
+    const [profiles, rows] = await Promise.all([
+      this.prisma.producerProfile.findMany({ where: { userId: { in: ids } } }),
+      this.prisma.verification.findMany({
+        where: { userId: { in: ids } },
+        select: { ...POLICY_ROW_SELECT, userId: true },
+      }),
+    ]);
+    const facts = new Map<string, ProducerVerificationFacts>();
+    for (const profile of profiles) {
+      const own = rows.filter((row) => row.userId === profile.userId);
+      facts.set(profile.userId, {
+        producerId: profile.id,
+        entityType: profile.entityType,
+        summary: summarize(profile, own, now),
+      });
+    }
+    return facts;
+  }
+
+  /** The summary inside a transaction; null for a user with no producer profile. */
+  async summaryInTx(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    now: Date = new Date(),
+  ): Promise<ProducerVerificationSummary | null> {
+    const profile = await tx.producerProfile.findFirst({
+      where: { userId, deletedAt: null },
+    });
+    if (!profile) return null;
+    return summarize(profile, await this.rowsOf(tx, userId), now);
+  }
+
+  /**
+   * May this producer file `kind` now? Call inside the transaction that will
+   * create the row, under `lockVerificationsOf(userId)`.
+   *
+   *   - one PENDING row per requirement (NATIONAL_ID and PASSPORT share one),
+   *     one per kind otherwise → VERIFICATION_PENDING_EXISTS;
+   *   - a required kind whose requirement is already met by a current
+   *     approval → VERIFICATION_ALREADY_APPROVED until renewal opens, 30 days
+   *     before the approval ends (params.renewableFrom; null when there is no
+   *     approval to renew yet, e.g. the other documents are still missing).
+   * Optional and legacy kinds can be re-filed whenever nothing is pending.
+   */
+  async assertMayFileInTx(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    profile: PolicyProfile,
+    kind: VerificationKind,
+    now: Date = new Date(),
+  ): Promise<void> {
+    const requirement = producerRequirementOf(profile.entityType, kind);
+    const kinds: readonly string[] = requirement ?? [kind];
+    const rows = await tx.verification.findMany({
+      where: { userId, kind: { in: [...kinds] } },
+      select: POLICY_ROW_SELECT,
+    });
+    if (rows.some((row) => row.status === "PENDING")) {
+      throw new VerificationPendingExistsError(
+        "A verification request is already pending review",
+      );
+    }
+    if (!requirement) return;
+    if (!rows.some((row) => isCurrentApproval(row, profile, now))) return;
+    const opensAt = isRenewalOpen(profile, now)
+      ? null
+      : renewalOpensAt(profile);
+    throw new VerificationAlreadyApprovedError(
+      "Document already approved",
+      opensAt
+        ? `This document is already approved. You can renew it from ${opensAt.toISOString().slice(0, 10)}.`
+        : "This document is already approved.",
+      { kind, renewableFrom: opensAt?.toISOString() ?? null },
+    );
+  }
+
+  /**
+   * Apply the approval bookkeeping inside the caller's transaction, which
+   * must already hold `lockVerificationsOf(userId)`. A user with no producer
+   * profile is a no-op.
+   */
+  async recomputeInTx(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    reason: RecomputeReason,
+    now: Date = new Date(),
+  ): Promise<RecomputeOutcome["action"]> {
+    const profile = await tx.producerProfile.findFirst({
+      where: { userId, deletedAt: null },
+    });
+    if (!profile) return "NONE";
+    const outcome = decideRecompute(
+      profile,
+      await this.rowsOf(tx, userId),
+      now,
+      reason,
+    );
+    await this.apply(tx, profile, outcome, now);
+    return outcome.action;
+  }
+
+  /** recomputeInTx in its own transaction, under the user's lock. */
+  async recompute(
+    userId: string,
+    reason: RecomputeReason,
+    now: Date = new Date(),
+  ): Promise<RecomputeOutcome["action"]> {
+    return this.prisma.$transaction(async (tx) => {
+      await lockVerificationsOf(tx, userId);
+      return this.recomputeInTx(tx, userId, reason, now);
+    });
+  }
+
+  /**
+   * Take the badge off every producer whose approval has ended. Returns how
+   * many lapsed in this pass; each one gets exactly one "expired" notice —
+   * the guarded `verified: true → false` write is the dedup, so a second run
+   * or a second instance finds nothing to do.
+   */
+  async sweepExpired(now: Date, limit: number): Promise<number> {
+    const due = await this.prisma.producerProfile.findMany({
+      where: {
+        verified: true,
+        deletedAt: null,
+        verificationExpiresAt: { lte: now },
+      },
+      select: { id: true },
+      orderBy: { verificationExpiresAt: "asc" },
+      take: limit,
+    });
+    let expired = 0;
+    for (const { id } of due) {
+      const lapsed = await this.expireOne(id, now);
+      if (!lapsed) continue;
+      expired += 1;
+      const payload: ProducerVerificationExpiryPayload = {
+        producerId: lapsed.id,
+        recipientUserId: lapsed.userId,
+        expiresAt: lapsed.verificationExpiresAt!.toISOString(),
+        daysLeft: 0,
+      };
+      await emitSettled(
+        this.events,
+        Events.ProducerVerificationExpired,
+        payload,
+      );
+    }
+    return expired;
+  }
+
+  /**
+   * "Expires soon": 30 and 7 days before the end, once each per cycle. A
+   * producer first seen inside the 7-day window gets only the 7-day reminder
+   * (both stamps are set). Stamp first, then notify — the same order as the
+   * schedule sweeps, so a crash between the two loses a reminder rather than
+   * sending it twice.
+   */
+  async sweepReminders(now: Date, limit: number): Promise<number> {
+    // The nearer step first: a 7-day reminder also settles the 30-day one.
+    const steps = [...REMINDER_STEPS].sort((a, b) => a.days - b.days);
+    let sent = 0;
+    for (const step of steps) {
+      sent += await this.remindStep(step, now, limit - sent);
+      if (sent >= limit) break;
+    }
+    return sent;
+  }
+
+  private async remindStep(
+    { days, stamp }: ReminderStep,
+    now: Date,
+    limit: number,
+  ): Promise<number> {
+    if (limit <= 0) return 0;
+    const windowEnd = new Date(now.getTime() + days * MS_PER_DAY);
+    const due = await this.prisma.producerProfile.findMany({
+      where: {
+        verified: true,
+        deletedAt: null,
+        verificationExpiresAt: { gt: now, lte: windowEnd },
+        [stamp]: null,
+      },
+      select: { id: true, userId: true, verificationExpiresAt: true },
+      orderBy: { verificationExpiresAt: "asc" },
+      take: limit,
+    });
+    let sent = 0;
+    for (const row of due) {
+      const { count } = await this.prisma.producerProfile.updateMany({
+        where: { id: row.id, verified: true, [stamp]: null },
+        data: { [stamp]: now },
+      });
+      if (count === 0) continue;
+      // The nearer reminder settles every further one still unsent.
+      for (const further of REMINDER_STEPS.filter((s) => s.days > days)) {
+        await this.prisma.producerProfile.updateMany({
+          where: { id: row.id, [further.stamp]: null },
+          data: { [further.stamp]: now },
+        });
+      }
+      sent += 1;
+      const payload: ProducerVerificationExpiryPayload = {
+        producerId: row.id,
+        recipientUserId: row.userId,
+        expiresAt: row.verificationExpiresAt!.toISOString(),
+        daysLeft: daysUntil(row.verificationExpiresAt!, now),
+      };
+      await emitSettled(
+        this.events,
+        Events.ProducerVerificationExpiring,
+        payload,
+      );
+    }
+    return sent;
+  }
+
+  /**
+   * One producer's lapse, under the user's lock so it cannot interleave with
+   * an approval renewing the same cycle. The cycle's APPROVED rows (filed up
+   * to its start) become EXPIRED; rows filed after the start are renewal
+   * documents and stay approved for the next grant.
+   */
+  private async expireOne(
+    producerId: string,
+    now: Date,
+  ): Promise<ProducerProfile | null> {
+    return this.prisma.$transaction(async (tx) => {
+      const profile = await tx.producerProfile.findUniqueOrThrow({
+        where: { id: producerId },
+      });
+      await lockVerificationsOf(tx, profile.userId);
+      const { count } = await tx.producerProfile.updateMany({
+        where: {
+          id: producerId,
+          verified: true,
+          verificationExpiresAt: { lte: now },
+        },
+        data: { verified: false },
+      });
+      if (count === 0) return null;
+      const lapsed = await tx.producerProfile.findUniqueOrThrow({
+        where: { id: producerId },
+      });
+      const cycleRows: Prisma.VerificationWhereInput = {
+        userId: lapsed.userId,
+        status: "APPROVED",
+        ...(lapsed.verifiedAt ? { createdAt: { lte: lapsed.verifiedAt } } : {}),
+      };
+      await tx.verification.updateMany({
+        where: { ...cycleRows, expiresAt: null },
+        data: { status: "EXPIRED", expiresAt: lapsed.verificationExpiresAt },
+      });
+      await tx.verification.updateMany({
+        where: cycleRows,
+        data: { status: "EXPIRED" },
+      });
+      this.logger.log(`Producer ${producerId}: approval expired`);
+      return lapsed;
+    });
+  }
+
+  private async apply(
+    tx: Prisma.TransactionClient,
+    profile: ProducerProfile,
+    outcome: RecomputeOutcome,
+    now: Date,
+  ): Promise<void> {
+    switch (outcome.action) {
+      case "GRANT": {
+        const expiresAt = approvalEndFor(now);
+        await tx.producerProfile.update({
+          where: { id: profile.id },
+          data: {
+            verified: true,
+            verifiedAt: now,
+            verificationExpiresAt: expiresAt,
+            verificationReminder30SentAt: null,
+            verificationReminder7SentAt: null,
+          },
+        });
+        await tx.verification.updateMany({
+          where: { id: { in: [...outcome.caseRowIds] } },
+          data: { expiresAt },
+        });
+        return;
+      }
+      case "RESTORE":
+        await tx.producerProfile.update({
+          where: { id: profile.id },
+          data: { verified: true },
+        });
+        return;
+      case "REVOKE":
+        await tx.producerProfile.update({
+          where: { id: profile.id },
+          data: { verified: false },
+        });
+        return;
+      case "NONE":
+        return;
+    }
+  }
+
+  private rowsOf(
+    db: Prisma.TransactionClient,
+    userId: string,
+  ): Promise<PolicyRow[]> {
+    return db.verification.findMany({
+      where: { userId },
+      select: POLICY_ROW_SELECT,
+    });
+  }
+}
+
+type ReminderStamp =
+  | "verificationReminder30SentAt"
+  | "verificationReminder7SentAt";
+
+interface ReminderStep {
+  readonly days: number;
+  readonly stamp: ReminderStamp;
+}
+
+/** PRODUCER_VERIFICATION_REMINDER_DAYS, each with the column that dedups it. */
+const REMINDER_STEPS: readonly ReminderStep[] = [
+  {
+    days: PRODUCER_VERIFICATION_REMINDER_DAYS[0],
+    stamp: "verificationReminder30SentAt",
+  },
+  {
+    days: PRODUCER_VERIFICATION_REMINDER_DAYS[1],
+    stamp: "verificationReminder7SentAt",
+  },
+];

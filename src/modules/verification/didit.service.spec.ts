@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import {
   diditSessionToken,
   mapDiditStatus,
+  producerStatusFor,
   verifyDiditSignature,
 } from "./didit.service";
 
@@ -94,4 +95,13 @@ describe("Didit native session credentials", () => {
       );
     },
   );
+});
+
+describe("Didit status for an individual producer (round 4 set 2)", () => {
+  it("leaves a pass for the reviewer and keeps every other outcome", () => {
+    expect(producerStatusFor(mapDiditStatus("Approved"))).toBe("PENDING");
+    expect(producerStatusFor(mapDiditStatus("Declined"))).toBe("REJECTED");
+    expect(producerStatusFor(mapDiditStatus("Abandoned"))).toBe("EXPIRED");
+    expect(producerStatusFor(mapDiditStatus("In Review"))).toBe("PENDING");
+  });
 });

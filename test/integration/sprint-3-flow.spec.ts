@@ -209,17 +209,32 @@ describe("integration — Sprint 3: submit / approve / reject / search-gate flow
   // Scenarios
   // ===========================================================================
 
-  it("1. blocks submit when the producer is not yet verified", async () => {
+  // Round 4 set 2 (owner Q4): an unverified producer may submit; the first
+  // approval is what waits for the business verification.
+  it("1. lets an unverified producer submit, but holds the first approval (409 PRODUCER_VERIFICATION_REQUIRED)", async () => {
     const { accessToken } = await makeProducer(NORM_VERIFIED, {
       verified: false,
     });
+    const { accessToken: adminToken } = await makeAdmin();
     const project = await createDraftWithRole(accessToken);
 
-    const res = await request(ctx.app.getHttpServer())
+    const submitted = await request(ctx.app.getHttpServer())
       .post(`/v1/projects/${project.id}/submit`)
       .set("Authorization", `Bearer ${accessToken}`)
-      .expect(403);
-    expect(res.body.code).toBe("PRODUCER_NOT_VERIFIED");
+      .expect(201);
+    expect((submitted.body as ProjectView).status).toBe("PENDING_REVIEW");
+
+    const res = await request(ctx.app.getHttpServer())
+      .post(`/v1/admin/projects/${project.id}/approve`)
+      .set("Authorization", `Bearer ${adminToken}`)
+      .expect(409);
+    expect(res.body.code).toBe("PRODUCER_VERIFICATION_REQUIRED");
+    expect(res.body.params).toEqual({ state: "NOT_SUBMITTED" });
+    const row = await prisma.project.findUniqueOrThrow({
+      where: { id: project.id },
+    });
+    expect(row.status).toBe("PENDING_REVIEW");
+    expect(row.firstPublishedAt).toBeNull();
   });
 
   it("2. blocks submit when the project has no role", async () => {

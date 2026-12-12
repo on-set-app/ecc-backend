@@ -128,6 +128,12 @@ export const ErrorCodes = {
   VERIFICATION_KIND_NOT_ALLOWED: "VERIFICATION_KIND_NOT_ALLOWED",
   VERIFICATION_DOCUMENT_MISMATCH: "VERIFICATION_DOCUMENT_MISMATCH",
   VERIFICATION_DOCUMENT_GONE: "VERIFICATION_DOCUMENT_GONE",
+  // Round 4 set 2: a producer re-filed a required document whose approval
+  // still counts — before the renewal window (the last 30 days of the
+  // approval) opens, or after it was already renewed inside it. params:
+  // kind, renewableFrom (ISO when the window opens later; null when there is
+  // no approval to renew yet or the window is already open).
+  VERIFICATION_ALREADY_APPROVED: "VERIFICATION_ALREADY_APPROVED",
 
   // Trust (ON-SET Phase 6)
   BOOKING_ATTESTATION_NOT_ALLOWED: "BOOKING_ATTESTATION_NOT_ALLOWED",
@@ -139,6 +145,11 @@ export const ErrorCodes = {
   PROJECT_REQUIRES_ROLE: "PROJECT_REQUIRES_ROLE",
   PROJECT_NOT_VISIBLE: "PROJECT_NOT_VISIBLE",
   PRODUCER_NOT_VERIFIED: "PRODUCER_NOT_VERIFIED",
+  // Round 4 set 2: an admin tried to put a project live for the first time
+  // while its producer's verification is not APPROVED. 409, params.state is
+  // the producer's ProducerVerificationState. Re-approving a project that was
+  // already live is never refused with this.
+  PRODUCER_VERIFICATION_REQUIRED: "PRODUCER_VERIFICATION_REQUIRED",
   PRODUCER_PROFILE_REQUIRED: "PRODUCER_PROFILE_REQUIRED",
   ROLE_NOT_EDITABLE: "ROLE_NOT_EDITABLE",
   ROLE_NOT_DELETABLE: "ROLE_NOT_DELETABLE",

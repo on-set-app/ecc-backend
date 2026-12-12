@@ -1,9 +1,14 @@
 import { z } from "zod";
 
-import { ProjectStatusValues, VerificationStatusValues } from "../enums";
+import {
+  ProducerEntityTypeValues,
+  ProjectStatusValues,
+  VerificationStatusValues,
+} from "../enums";
 
 import { HiddenFilter, HiddenState } from "./admin-moderation";
 import { ProjectView } from "./project";
+import { ProducerVerificationSummary } from "./verification";
 
 // =============================================================================
 // Admin project review (GET /v1/admin/projects/:id). Mirror in
@@ -38,6 +43,14 @@ export const AdminProjectProducerView = z.object({
   verified: z.boolean(),
   /** Latest identity verification on the account, if any was ever submitted. */
   verificationStatus: z.enum(VerificationStatusValues).nullable(),
+  /** Round 4 set 2: company or individual. */
+  entityType: z.enum(ProducerEntityTypeValues),
+  /**
+   * Round 4 set 2: the producer's business verification. A project that has
+   * never been live can only be approved while `state` is APPROVED
+   * (otherwise 409 PRODUCER_VERIFICATION_REQUIRED).
+   */
+  verificationSummary: ProducerVerificationSummary,
   fullName: z.string().nullable(),
   phone: z.string().nullable(),
   accountCreatedAt: z.string().datetime(),

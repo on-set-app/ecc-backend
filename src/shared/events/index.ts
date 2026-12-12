@@ -39,6 +39,11 @@ export const Events = {
   // VerificationDecidedPayload, so the listener branches on event name.
   VerificationApproved: "verification.approved",
   VerificationRejected: "verification.rejected",
+  // Round 4 set 2: the producer verification expiry cron. One EXPIRING per
+  // reminder step per approval cycle (dedup: stamp columns on
+  // ProducerProfile), one EXPIRED per cycle (dedup: the verified flip).
+  ProducerVerificationExpiring: "producer_verification.expiring",
+  ProducerVerificationExpired: "producer_verification.expired",
   // ON-SET Phase 7: a role the talent saved to drafts enters the final 24
   // hours before its apply deadline. Emitted by the saved-role sweep, one
   // per save, at most once per save (deadlineNotifiedAt is the dedup).
@@ -324,6 +329,26 @@ export interface VerificationDecidedPayload {
   kind: string;
   /** Reviewer's rejection reason on the rejected event. */
   reason?: string;
+  /**
+   * Who filed it (round 4 set 2). Routes the notification: an individual
+   * producer's NATIONAL_ID belongs on /verify-producer, not on the talent
+   * identity screen. Absent → routed by kind, as before.
+   */
+  filedAs?: "TALENT" | "PRODUCER";
+  /**
+   * Approved event, producers only: the document was approved but the
+   * business verification still waits on other required documents.
+   */
+  incomplete?: boolean;
+}
+
+export interface ProducerVerificationExpiryPayload {
+  producerId: string;
+  recipientUserId: string;
+  /** ISO end of the approval. */
+  expiresAt: string;
+  /** Whole days left, rounded up (EXPIRING only; 0 on EXPIRED). */
+  daysLeft: number;
 }
 
 export interface RoleSkillsUpdatedPayload {

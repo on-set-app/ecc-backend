@@ -8,7 +8,6 @@ import {
   ValidationError,
 } from "../../common/errors/app-error";
 import {
-  ProducerNotVerifiedError,
   ProducerProfileRequiredError,
   ProjectHasLiveBookingsError,
   ProjectInvalidTransitionError,
@@ -1793,20 +1792,32 @@ describe("ProjectService.submit", () => {
     expect(result.status).toBe("PENDING_REVIEW");
   });
 
-  it("throws ProducerNotVerifiedError when producer is unverified", async () => {
+  // Round 4 set 2 (owner Q4): an unverified producer may submit; the first
+  // admin approval is what waits for the business verification.
+  it("lets an unverified producer submit for review", async () => {
     const { svc, repo } = makeService({
       id: "p1",
       userId: "u1",
       verified: false,
     });
     repo.findById.mockResolvedValue(
-      withRoles(makeProjectRow({ status: "DRAFT" }), [makeRoleRow()]),
+      withRoles(
+        makeProjectRow({
+          status: "DRAFT",
+          shootStart: new Date("2030-06-01T08:00:00Z"),
+          applyDeadline: FUTURE_DEADLINE,
+        }),
+        [makeRoleRow()],
+      ),
+    );
+    repo.update.mockImplementation(async (_id, data) =>
+      withRoles(makeProjectRow({ status: "DRAFT", ...data }), [makeRoleRow()]),
     );
 
-    await expect(svc.submit("u1", "pr1")).rejects.toBeInstanceOf(
-      ProducerNotVerifiedError,
-    );
-    expect(repo.update).not.toHaveBeenCalled();
+    const result = await svc.submit("u1", "pr1");
+
+    expect(result.status).toBe("PENDING_REVIEW");
+    expect(repo.update).toHaveBeenCalledTimes(1);
   });
 
   it("throws ProjectRequiresRoleError when project has zero roles", async () => {

@@ -7,12 +7,18 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from "@nestjs/common";
-import type { Prisma, VerificationStatus } from "@prisma/client";
+import type {
+  Prisma,
+  ProducerProfile,
+  VerificationStatus,
+} from "@prisma/client";
 import { z } from "zod";
 import { AppConfigService } from "../../config/config.service";
 import { PrismaService } from "../../infra/prisma/prisma.service";
 import type { IdentitySessionView } from "@shared";
 import { DiditClient, DiditStatus } from "./didit.client";
+import { ProducerVerificationService } from "./producer-verification.service";
+import { lockVerificationsOf } from "./verification-lock";
 import { toVerificationView } from "./verification.mapper";
 
 const Envelope = z.object({
@@ -68,6 +74,18 @@ export function mapDiditStatus(
   return "PENDING";
 }
 
+/**
+ * Round 4 set 2: an individual producer's Didit check is evidence for the
+ * reviewer, not the decision. A pass leaves the row PENDING for an admin
+ * (who can approve it once Didit has passed it); a decline rejects it; an
+ * abandoned or expired session expires it — the same as for a talent.
+ */
+export function producerStatusFor(
+  status: VerificationStatus,
+): VerificationStatus {
+  return status === "APPROVED" ? "PENDING" : status;
+}
+
 // Didit's documented hosted URL embeds the SDK token. Deriving it also lets
 // existing pending sessions resume natively without storing a second secret.
 export function diditSessionToken(sessionUrl: string | null): string {
@@ -98,6 +116,7 @@ export class DiditService {
     private readonly prisma: PrismaService,
     private readonly config: AppConfigService,
     private readonly client: DiditClient,
+    private readonly producerVerification: ProducerVerificationService,
   ) {}
 
   settings() {
@@ -133,17 +152,42 @@ export class DiditService {
         const talent = await tx.talentProfile.findFirst({
           where: { userId, deletedAt: null },
         });
-        if (!talent)
-          throw new ForbiddenException(
-            "Only talents can verify their identity here.",
-          );
-        if (talent.idVerifiedAt && config.environment === "live")
+        // Round 4 set 2: an individual producer verifies its ID here too.
+        let producer: ProducerProfile | null = null;
+        if (!talent) {
+          producer = await tx.producerProfile.findFirst({
+            where: { userId, deletedAt: null },
+          });
+          if (producer?.entityType !== "INDIVIDUAL")
+            throw new ForbiddenException(
+              "Only talents and individual producers can verify their identity here.",
+            );
+        }
+        if (talent?.idVerifiedAt && config.environment === "live")
           throw new ConflictException("Your identity is already verified.");
         let pending = await tx.verification.findFirst({
-          where: { userId, status: "PENDING" },
+          where: {
+            userId,
+            status: "PENDING",
+            // A producer's other documents in review are not in the way.
+            ...(producer ? { kind: { in: ["NATIONAL_ID", "PASSPORT"] } } : {}),
+          },
           include: { diditSession: true },
         });
-        if (pending && !pending.diditSession) {
+        if (producer) {
+          // An uploaded ID already in front of a reviewer stays there.
+          if (pending && !pending.diditSession)
+            throw new ConflictException(
+              "Your ID document is already in review.",
+            );
+          if (!pending)
+            await this.producerVerification.assertMayFileInTx(
+              tx,
+              userId,
+              producer,
+              "NATIONAL_ID",
+            );
+        } else if (pending && !pending.diditSession) {
           if (!["NATIONAL_ID", "PASSPORT"].includes(pending.kind))
             throw new ConflictException(
               "You already have a verification in review.",
@@ -289,6 +333,7 @@ export class DiditService {
         )
           throw new UnauthorizedException("Identity decision mismatch");
         const status = mapDiditStatus(decision.status);
+        const filedByProducer = await this.isProducerFiling(tx, userId);
         // An older session that is reopened must not compete with the user's newer attempt.
         const newer = await tx.verification.findFirst({
           where: {
@@ -297,8 +342,16 @@ export class DiditService {
             diditSession: { isNot: null },
           },
         });
-        const effectiveStatus =
+        const providerEffective =
           newer && status === "PENDING" ? "EXPIRED" : status;
+        let effectiveStatus = providerEffective;
+        if (filedByProducer) {
+          effectiveStatus = producerStatusFor(providerEffective);
+          // A superseded session's late pass must not reopen a second ID
+          // check in review next to the newer one.
+          if (newer && effectiveStatus === "PENDING")
+            effectiveStatus = "EXPIRED";
+        }
         await tx.diditVerification.update({
           where: { id: session.id },
           data: {
@@ -313,6 +366,9 @@ export class DiditService {
               : {}),
           },
         });
+        // A producer's row an admin has decided is the admin's: Didit's later
+        // updates are recorded on the session but do not rewrite it.
+        if (filedByProducer && session.verification.reviewedBy) return;
         const reviewedAt =
           effectiveStatus === "PENDING"
             ? null
@@ -332,7 +388,7 @@ export class DiditService {
           },
         });
         // Sandbox decisions are visible for development but can never mint a real trust badge.
-        if (config.environment === "live" && !newer) {
+        if (config.environment === "live" && !newer && !filedByProducer) {
           await tx.talentProfile.updateMany({
             where: { userId, deletedAt: null },
             data: {
@@ -345,10 +401,28 @@ export class DiditService {
     );
   }
 
+  /** An individual producer's session (no talent profile, a producer one). */
+  private async isProducerFiling(
+    tx: Prisma.TransactionClient,
+    userId: string,
+  ): Promise<boolean> {
+    const talent = await tx.talentProfile.findFirst({
+      where: { userId, deletedAt: null },
+      select: { id: true },
+    });
+    if (talent) return false;
+    const producer = await tx.producerProfile.findFirst({
+      where: { userId, deletedAt: null },
+      select: { id: true },
+    });
+    return producer !== null;
+  }
+
+  /** The same per-user lock VerificationService takes for uploads. */
   private async lock(
     tx: Prisma.TransactionClient,
     userId: string,
   ): Promise<void> {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`didit:${userId}`}))`;
+    await lockVerificationsOf(tx, userId);
   }
 }

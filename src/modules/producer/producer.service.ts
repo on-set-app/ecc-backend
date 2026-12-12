@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 import type { ProducerProfile } from "@prisma/client";
 
 import {
+  defaultEntityTypeFor,
   PRODUCER_LOGO_KEY_SEGMENT,
   PRODUCER_PLAN_FEATURE_KEYS,
   type CreateProducerLogoUrlInput,
@@ -24,6 +25,7 @@ import {
 } from "../../common/errors/domain-errors";
 import { AppConfigService } from "../../config/config.service";
 import { R2Service } from "../../infra/media/r2.service";
+import { ProducerVerificationService } from "../verification/producer-verification.service";
 
 import { toProducerPublicView } from "./producer.mapper";
 import { ProducerRepository } from "./producer.repository";
@@ -52,6 +54,7 @@ export class ProducerService {
     private readonly repo: ProducerRepository,
     private readonly r2: R2Service,
     private readonly config: AppConfigService,
+    private readonly producerVerification: ProducerVerificationService,
   ) {}
 
   async createForUser(
@@ -72,6 +75,8 @@ export class ProducerService {
       governorate: input.governorate,
       website: input.website,
       foundedYear: input.foundedYear ?? null,
+      // Round 4 set 2: decides which documents the verification needs.
+      entityType: input.entityType ?? defaultEntityTypeFor(input.companyType),
     });
   }
 
@@ -81,7 +86,16 @@ export class ProducerService {
   ): Promise<ProducerProfile> {
     const current = await this.repo.findByUserId(userId);
     if (!current) throw new NotFoundError("Producer profile not found");
-    return this.repo.update(current.id, {
+    // Round 4 set 2: an explicit entityType wins; otherwise a companyType
+    // change carries its default with it (freelance → INDIVIDUAL).
+    const entityType =
+      input.entityType ??
+      (input.companyType !== undefined &&
+      input.companyType !== current.companyType
+        ? defaultEntityTypeFor(input.companyType)
+        : current.entityType);
+    const updated = await this.repo.update(current.id, {
+      ...(entityType !== current.entityType && { entityType }),
       ...(input.companyName !== undefined && {
         companyName: redactContactDetails(input.companyName),
       }),
@@ -103,6 +117,12 @@ export class ProducerService {
             : this.logoUrlFromKey(current.id, input.logoKey),
       }),
     });
+    if (entityType === current.entityType) return updated;
+    // A different entityType needs a different set of documents. The badge
+    // goes if the approved documents do not cover the new set, and comes
+    // back on a change back while that approval is still running.
+    await this.producerVerification.recompute(userId, "ENTITY_TYPE_CHANGED");
+    return this.getOwn(userId);
   }
 
   /**
@@ -188,6 +208,7 @@ export class ProducerService {
       ...toProducerPublicView(profile, trust),
       city: profile.city,
       memberSince: profile.createdAt.toISOString(),
+      entityType: profile.entityType,
     };
   }
 

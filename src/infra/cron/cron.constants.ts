@@ -19,6 +19,8 @@ export const CRON_JOB_NAMES = {
   // ON-SET 2 (T-05): saved-search alerts, one job per swept frequency.
   SAVED_SEARCH_INSTANT: "saved-search-instant",
   SAVED_SEARCH_DAILY: "saved-search-daily",
+  // Round 4 set 2: producer approvals end after 12 months.
+  PRODUCER_VERIFICATION_EXPIRY: "producer-verification-expiry",
 } as const satisfies Record<string, string>;
 
 export type CronJobName = (typeof CRON_JOB_NAMES)[keyof typeof CRON_JOB_NAMES];

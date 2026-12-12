@@ -43,7 +43,6 @@ import {
 } from "../../common/errors/app-error";
 import {
   MediaUploadMissingError,
-  ProducerNotVerifiedError,
   ProducerProfileRequiredError,
   ProjectCityInvalidError,
   ProjectCoverKeyInvalidError,
@@ -549,9 +548,10 @@ export class ProjectService {
    * Producer-side: send a DRAFT project to the moderation queue.
    *
    * Invariants enforced (in order so the most actionable error surfaces first):
-   *   1. Producer profile exists + is verified (otherwise the producer should
-   *      finish verification first; we surface ProducerNotVerifiedError so the
-   *      mobile client can route to the verify screen).
+   *   1. Producer profile exists. NOT that it is verified: since round 4
+   *      set 2 an unverified producer may submit (owner Q4, 2026-12-12); the
+   *      business verification gates going live instead — see
+   *      ProjectModerationService.approve (409 PRODUCER_VERIFICATION_REQUIRED).
    *   2. Project is owned by the actor and is in DRAFT (other states are
    *      already in / past moderation — ProjectInvalidTransitionError).
    *   3. Project has at least one role (ProjectRequiresRoleError) — empty
@@ -567,19 +567,10 @@ export class ProjectService {
    */
   async submit(userId: string, projectId: string): Promise<ProjectView> {
     const project = await this.expectOwnership(userId, projectId);
-    // Verification check uses the producer profile already loaded by
-    // expectOwnership. We re-read here only to surface the explicit
-    // ProducerNotVerifiedError (not just ForbiddenError on the producer
-    // profile lookup) — gives the mobile client a code to route on.
     const producer = await this.producers.findByUserId(userId);
     if (!producer) {
       throw new ProducerProfileRequiredError(
         "Producer profile required to submit",
-      );
-    }
-    if (!producer.verified) {
-      throw new ProducerNotVerifiedError(
-        "Producer must be verified before submitting projects",
       );
     }
     if (project.status !== "DRAFT") {

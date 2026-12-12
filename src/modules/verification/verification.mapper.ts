@@ -4,6 +4,8 @@ import {
   type AdminVerificationProfile,
   type AdminVerificationReviewer,
   type AdminVerificationView,
+  type ProducerEntityType,
+  type ProducerVerificationSummary,
   type UserRole,
   type VerificationKind,
   type VerificationStatus,
@@ -32,7 +34,12 @@ export const VERIFICATION_APPLICANT_INCLUDE = {
         },
       },
       producerProfile: {
-        select: { id: true, companyName: true, logoUrl: true },
+        select: {
+          id: true,
+          companyName: true,
+          logoUrl: true,
+          entityType: true,
+        },
       },
     },
   },
@@ -44,10 +51,20 @@ export type VerificationWithApplicant = Prisma.VerificationGetPayload<{
 
 export type ReviewerLookup = ReadonlyMap<string, AdminVerificationReviewer>;
 
+/** Round 4 set 2: each producer applicant's whole case, by user id. */
+export type ProducerCaseLookup = ReadonlyMap<
+  string,
+  {
+    readonly entityType: ProducerEntityType;
+    readonly summary: ProducerVerificationSummary;
+  }
+>;
+
 /** Admin queue row: the owner view plus who filed it. Still no document key. */
 export function toAdminVerificationView(
   v: VerificationWithApplicant,
   reviewers: ReviewerLookup = new Map(),
+  producerCases: ProducerCaseLookup = new Map(),
 ): AdminVerificationView {
   return {
     ...toReviewerVerificationView(v),
@@ -58,7 +75,7 @@ export function toAdminVerificationView(
       fullName: v.user.fullName ?? null,
       phone: v.user.phone ?? null,
     },
-    profile: profileOf(v),
+    profile: profileOf(v, producerCases),
     reviewer: v.reviewedBy
       ? (reviewers.get(v.reviewedBy) ?? {
           userId: v.reviewedBy,
@@ -83,6 +100,7 @@ export function toReviewerVerificationView(
 
 function profileOf(
   v: VerificationWithApplicant,
+  producerCases: ProducerCaseLookup,
 ): AdminVerificationProfile | null {
   const talent = v.user.talentProfile;
   if (talent) {
@@ -95,16 +113,21 @@ function profileOf(
       // DOB is a calendar date stored at UTC midnight; formatting it in a
       // browser's zone shifted it to the previous day / "03:00".
       dob: talent.dob.toISOString().slice(0, 10),
+      entityType: null,
+      verificationSummary: null,
     };
   }
   const producer = v.user.producerProfile;
   if (producer) {
+    const producerCase = producerCases.get(v.user.id);
     return {
       kind: "PRODUCER",
       id: producer.id,
       displayName: producer.companyName,
       photoUrl: producer.logoUrl ?? null,
       dob: null,
+      entityType: producer.entityType,
+      verificationSummary: producerCase?.summary ?? null,
     };
   }
   return null;
@@ -152,5 +175,8 @@ export function toVerificationView(
     rejectionReason:
       v.status === "REJECTED" ? (v.rejectionReason ?? null) : null,
     referenceNumber: v.referenceNumber ?? null,
+    // Round 4 set 2: TAX_ID rows only. The number is the producer's own
+    // entry, so the owner sees it; it is kept after the scan is destroyed.
+    taxIdNumber: v.kind === "TAX_ID" ? (v.taxIdNumber ?? null) : null,
   };
 }

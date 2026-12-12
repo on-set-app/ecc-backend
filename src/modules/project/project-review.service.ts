@@ -10,6 +10,7 @@ import {
 
 import { NotFoundError } from "../../common/errors/app-error";
 import { PrismaService } from "../../infra/prisma/prisma.service";
+import { ProducerVerificationService } from "../verification/producer-verification.service";
 
 import {
   diffAgainstSnapshot,
@@ -37,6 +38,7 @@ export class ProjectReviewService {
   constructor(
     private readonly repo: ProjectRepository,
     private readonly prisma: PrismaService,
+    private readonly producerVerification: ProducerVerificationService,
     @Optional() @Inject(REVIEW_CLOCK) clock?: Clock,
   ) {
     this.now = clock ?? (() => new Date());
@@ -46,18 +48,29 @@ export class ProjectReviewService {
     const project = await this.repo.findById(projectId);
     if (!project) throw new NotFoundError("Project not found");
 
-    const [producer, verificationStatus, counts, moderator] = await Promise.all(
-      [
-        this.loadProducer(project.producerId),
-        this.latestVerificationStatus(project.producerId),
-        this.projectCounts(project.producerId),
-        this.loadModerator(project.moderatedBy),
-      ],
-    );
+    const [
+      producer,
+      verificationStatus,
+      verificationSummary,
+      counts,
+      moderator,
+    ] = await Promise.all([
+      this.loadProducer(project.producerId),
+      this.latestVerificationStatus(project.producerId),
+      // Round 4 set 2: the whole business verification. A project that was
+      // never live can only be approved while this is APPROVED.
+      this.producerVerification.summaryForProducer(
+        project.producerId,
+        this.now(),
+      ),
+      this.projectCounts(project.producerId),
+      this.loadModerator(project.moderatedBy),
+    ]);
 
     const producerView: AdminProjectProducerView = {
       ...producer,
       verificationStatus,
+      verificationSummary,
       projectCounts: counts,
     };
 
@@ -94,7 +107,10 @@ export class ProjectReviewService {
   private async loadProducer(
     producerId: string,
   ): Promise<
-    Omit<AdminProjectProducerView, "verificationStatus" | "projectCounts">
+    Omit<
+      AdminProjectProducerView,
+      "verificationStatus" | "verificationSummary" | "projectCounts"
+    >
   > {
     const row = await this.prisma.producerProfile.findUnique({
       where: { id: producerId },
@@ -117,6 +133,7 @@ export class ProjectReviewService {
       city: row.city,
       governorate: row.governorate,
       verified: row.verified,
+      entityType: row.entityType,
       fullName: row.user.fullName,
       phone: row.user.phone,
       accountCreatedAt: accountCreatedAt.toISOString(),

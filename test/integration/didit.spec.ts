@@ -232,6 +232,133 @@ describe("Didit identity integration", () => {
       ctx.app.get(DiditService).start(producer.id, "en"),
     ).rejects.toThrow("Only talents");
   });
+  // Round 4 set 2: an individual producer verifies its ID through Didit too.
+  // A pass is evidence for the reviewer, not the decision.
+  describe("individual producers (round 4 set 2)", () => {
+    async function makeProducer(entityType: "COMPANY" | "INDIVIDUAL") {
+      const producer = await prisma.user.create({
+        data: {
+          role: "PRODUCER",
+          roleConfirmedAt: new Date(),
+          producerProfile: {
+            create: {
+              companyName: "Didit producer",
+              companyType: entityType === "INDIVIDUAL" ? "freelance" : "studio",
+              entityType,
+              city: "Cairo",
+              governorate: "Cairo",
+            },
+          },
+        },
+      });
+      users.push(producer.id);
+      return producer.id;
+    }
+
+    const producerWebhook = (producerId: string, session: string) =>
+      webhook({ session_id: session, vendor_data: producerId });
+
+    async function startFor(producerId: string) {
+      const started = await ctx.app.get(DiditService).start(producerId, "en");
+      const session = (
+        await prisma.diditVerification.findUniqueOrThrow({
+          where: { verificationId: started.verificationId },
+        })
+      ).sessionId!;
+      return { verificationId: started.verificationId, session };
+    }
+
+    it("keeps a passed check PENDING for the reviewer, who then grants the badge", async () => {
+      const producerId = await makeProducer("INDIVIDUAL");
+      const { verificationId, session } = await startFor(producerId);
+      const service = ctx.app.get(VerificationService);
+
+      await expect(service.approve(verificationId, "admin")).rejects.toThrow(
+        "Wait until Didit has passed this identity check",
+      );
+
+      decisions.get(session)!.status = "Approved";
+      await producerWebhook(producerId, session).expect(200);
+      const passed = await prisma.verification.findUniqueOrThrow({
+        where: { id: verificationId },
+        include: { diditSession: true },
+      });
+      expect(passed.kind).toBe("NATIONAL_ID");
+      expect(passed.status).toBe("PENDING");
+      expect(passed.diditSession!.providerStatus).toBe("Approved");
+      expect(
+        (
+          await prisma.producerProfile.findUniqueOrThrow({
+            where: { userId: producerId },
+          })
+        ).verified,
+      ).toBe(false);
+
+      const admin = await prisma.user.create({ data: { role: "ADMIN" } });
+      users.push(admin.id);
+      await service.approve(verificationId, admin.id);
+      expect(
+        (
+          await prisma.producerProfile.findUniqueOrThrow({
+            where: { userId: producerId },
+          })
+        ).verified,
+      ).toBe(true);
+
+      // A later provider update does not rewrite the reviewer's decision.
+      decisions.get(session)!.status = "Declined";
+      await producerWebhook(producerId, session).expect(200);
+      expect(
+        (
+          await prisma.verification.findUniqueOrThrow({
+            where: { id: verificationId },
+          })
+        ).status,
+      ).toBe("APPROVED");
+
+      // Approved: no new ID check until renewal opens.
+      await expect(
+        ctx.app.get(DiditService).start(producerId, "en"),
+      ).rejects.toMatchObject({ code: "VERIFICATION_ALREADY_APPROVED" });
+    });
+
+    it("rejects on a Didit decline and lets the reviewer reject any time", async () => {
+      const producerId = await makeProducer("INDIVIDUAL");
+      const first = await startFor(producerId);
+      decisions.get(first.session)!.status = "Declined";
+      await producerWebhook(producerId, first.session).expect(200);
+      expect(
+        (
+          await prisma.verification.findUniqueOrThrow({
+            where: { id: first.verificationId },
+          })
+        ).status,
+      ).toBe("REJECTED");
+
+      const second = await startFor(producerId);
+      expect(second.verificationId).not.toBe(first.verificationId);
+      const admin = await prisma.user.create({ data: { role: "ADMIN" } });
+      users.push(admin.id);
+      await ctx.app
+        .get(VerificationService)
+        .reject(second.verificationId, admin.id, { reason: "Not the owner" });
+      expect(
+        (
+          await prisma.verification.findUniqueOrThrow({
+            where: { id: second.verificationId },
+          })
+        ).status,
+      ).toBe("REJECTED");
+    });
+
+    it("leaves a company to upload its representative's ID", async () => {
+      const producerId = await makeProducer("COMPANY");
+      await expect(
+        ctx.app.get(DiditService).start(producerId, "en"),
+      ).rejects.toThrow("Only talents and individual producers");
+    });
+  });
+
   it("rolls back a failed creation and allows retry", async () => {
     decisions.get(sessionId)!.status = "Expired";
     await webhook().expect(200);

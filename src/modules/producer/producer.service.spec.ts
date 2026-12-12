@@ -44,6 +44,11 @@ function baseProfile(
     userId: "u1",
     companyName: "Acme",
     companyType: "studio",
+    entityType: "COMPANY",
+    verifiedAt: null,
+    verificationExpiresAt: null,
+    verificationReminder30SentAt: null,
+    verificationReminder7SentAt: null,
     city: "Cairo",
     governorate: "Cairo",
     website: null,
@@ -90,6 +95,23 @@ function makePlanConfigStub(
   } as unknown as ConstructorParameters<typeof ProducerService>[2];
 }
 
+type VerificationStub = { recompute: jest.Mock };
+
+function makeVerificationStub(): VerificationStub {
+  return { recompute: jest.fn().mockResolvedValue("NONE") };
+}
+
+// Round 4 set 2: the entityType bookkeeping. Fresh per test so a test can
+// assert on it.
+let verificationStub: VerificationStub;
+let verification: ConstructorParameters<typeof ProducerService>[3];
+beforeEach(() => {
+  verificationStub = makeVerificationStub();
+  verification = verificationStub as unknown as ConstructorParameters<
+    typeof ProducerService
+  >[3];
+});
+
 describe("ProducerService", () => {
   it("creates a producer profile", async () => {
     const repo = makeRepo();
@@ -99,6 +121,7 @@ describe("ProducerService", () => {
       repo as unknown as ProducerRepository,
       makeR2Stub(),
       makePlanConfigStub(),
+      verification,
     );
 
     await svc.createForUser("u1", {
@@ -118,6 +141,7 @@ describe("ProducerService", () => {
       repo as unknown as ProducerRepository,
       makeR2Stub(),
       makePlanConfigStub(),
+      verification,
     );
     await expect(
       svc.createForUser("u1", {
@@ -141,6 +165,7 @@ describe("ProducerService", () => {
       repo as unknown as ProducerRepository,
       makeR2Stub(),
       makePlanConfigStub(),
+      verification,
     );
 
     const updated = await svc.updateOwn("u1", {
@@ -153,6 +178,121 @@ describe("ProducerService", () => {
     expect(updated.website).toBe("https://example.com");
   });
 
+  describe("entityType (round 4 set 2)", () => {
+    function svcWith(repo: RepoMock): ProducerService {
+      return new ProducerService(
+        repo as unknown as ProducerRepository,
+        makeR2Stub(),
+        makePlanConfigStub(),
+        verification,
+      );
+    }
+
+    function updatingRepo(current: ProducerProfile): RepoMock {
+      const repo = makeRepo();
+      repo.findByUserId.mockResolvedValue(current);
+      repo.update.mockImplementation(async (id, data) => ({
+        ...current,
+        id,
+        ...data,
+      }));
+      return repo;
+    }
+
+    it.each([
+      ["freelance", "INDIVIDUAL"],
+      ["studio", "COMPANY"],
+      ["brand", "COMPANY"],
+      ["agency", "COMPANY"],
+    ] as const)(
+      "derives it from companyType %s on create (%s)",
+      async (companyType, entityType) => {
+        const repo = makeRepo();
+        repo.findByUserId.mockResolvedValue(null);
+        repo.create.mockImplementation(async ({ data }) => data);
+        await svcWith(repo).createForUser("u1", {
+          companyName: "Acme",
+          companyType,
+          city: "Cairo",
+          governorate: "Cairo",
+        });
+        expect(repo.create.mock.calls[0][0].entityType).toBe(entityType);
+      },
+    );
+
+    it("keeps an explicit entityType on create", async () => {
+      const repo = makeRepo();
+      repo.findByUserId.mockResolvedValue(null);
+      repo.create.mockImplementation(async ({ data }) => data);
+      await svcWith(repo).createForUser("u1", {
+        companyName: "Acme",
+        companyType: "freelance",
+        city: "Cairo",
+        governorate: "Cairo",
+        entityType: "COMPANY",
+      });
+      expect(repo.create.mock.calls[0][0].entityType).toBe("COMPANY");
+    });
+
+    it("follows a companyType change that does not send entityType, and recomputes", async () => {
+      const repo = updatingRepo(baseProfile());
+      await svcWith(repo).updateOwn("u1", { companyType: "freelance" });
+      expect(repo.update).toHaveBeenCalledWith("p1", {
+        entityType: "INDIVIDUAL",
+        companyType: "freelance",
+      });
+      expect(verificationStub.recompute).toHaveBeenCalledWith(
+        "u1",
+        "ENTITY_TYPE_CHANGED",
+      );
+    });
+
+    it("lets an explicit entityType win over the companyType default", async () => {
+      const repo = updatingRepo(baseProfile());
+      await svcWith(repo).updateOwn("u1", {
+        companyType: "freelance",
+        entityType: "COMPANY",
+      });
+      expect(repo.update).toHaveBeenCalledWith("p1", {
+        companyType: "freelance",
+      });
+      expect(verificationStub.recompute).not.toHaveBeenCalled();
+    });
+
+    it("leaves entityType alone when companyType is re-sent unchanged", async () => {
+      const repo = updatingRepo(
+        baseProfile({ companyType: "freelance", entityType: "COMPANY" }),
+      );
+      await svcWith(repo).updateOwn("u1", { companyType: "freelance" });
+      expect(repo.update).toHaveBeenCalledWith("p1", {
+        companyType: "freelance",
+      });
+      expect(verificationStub.recompute).not.toHaveBeenCalled();
+    });
+
+    it("recomputes on an explicit entityType change", async () => {
+      const repo = updatingRepo(baseProfile());
+      await svcWith(repo).updateOwn("u1", { entityType: "INDIVIDUAL" });
+      expect(repo.update).toHaveBeenCalledWith("p1", {
+        entityType: "INDIVIDUAL",
+      });
+      expect(verificationStub.recompute).toHaveBeenCalledTimes(1);
+    });
+
+    it("puts entityType on the owner's view only", async () => {
+      const repo = makeRepo();
+      repo.findByUserId.mockResolvedValue(
+        baseProfile({ entityType: "INDIVIDUAL" }),
+      );
+      repo.findById.mockResolvedValue(
+        baseProfile({ entityType: "INDIVIDUAL" }),
+      );
+      const svc = svcWith(repo);
+      expect((await svc.getOwnPublicView("u1")).entityType).toBe("INDIVIDUAL");
+      expect(await svc.getPublicView("p1")).not.toHaveProperty("entityType");
+    });
+  });
+
   it("throws NotFound when updating without a profile", async () => {
     const repo = makeRepo();
     repo.findByUserId.mockResolvedValue(null);
@@ -160,6 +300,7 @@ describe("ProducerService", () => {
       repo as unknown as ProducerRepository,
       makeR2Stub(),
       makePlanConfigStub(),
+      verification,
     );
     await expect(
       svc.updateOwn("u1", { companyName: "x" }),
@@ -173,6 +314,7 @@ describe("ProducerService", () => {
       repo as unknown as ProducerRepository,
       makeR2Stub(),
       makePlanConfigStub(),
+      verification,
     );
     const view = await svc.getPublicView("p1");
     expect(view).toMatchObject({
@@ -202,6 +344,7 @@ describe("ProducerService", () => {
       repo as unknown as ProducerRepository,
       makeR2Stub(),
       makePlanConfigStub(),
+      verification,
     );
 
     const own = await svc.getOwnPublicView("u1");
@@ -225,6 +368,7 @@ describe("ProducerService", () => {
       repo as unknown as ProducerRepository,
       makeR2Stub(),
       makePlanConfigStub(),
+      verification,
     );
 
     const pub = await svc.getPublicView("p1");
@@ -240,6 +384,7 @@ describe("ProducerService", () => {
       repo as unknown as ProducerRepository,
       makeR2Stub(),
       makePlanConfigStub(),
+      verification,
     );
 
     const view = await svc.createLogoUploadUrl("u1", {
@@ -258,6 +403,7 @@ describe("ProducerService", () => {
       repo as unknown as ProducerRepository,
       makeR2Stub(),
       makePlanConfigStub(),
+      verification,
     );
 
     await expect(
@@ -274,6 +420,7 @@ describe("ProducerService", () => {
       repo as unknown as ProducerRepository,
       makeR2Stub(),
       makePlanConfigStub(),
+      verification,
     );
 
     await svc.updateOwn("u1", { logoKey: "producer/p1/logo/x.png" });
@@ -293,6 +440,7 @@ describe("ProducerService", () => {
       repo as unknown as ProducerRepository,
       makeR2Stub(),
       makePlanConfigStub(null),
+      verification,
     );
     expect(unset.planPreview().priceEgpPerMonth).toBeNull();
 
@@ -300,6 +448,7 @@ describe("ProducerService", () => {
       repo as unknown as ProducerRepository,
       makeR2Stub(),
       makePlanConfigStub(900),
+      verification,
     );
     expect(configured.planPreview().priceEgpPerMonth).toBe(900);
   });
@@ -313,6 +462,7 @@ describe("ProducerService", () => {
         repo as unknown as ProducerRepository,
         makeR2Stub(),
         makePlanConfigStub(),
+        verification,
       );
 
       const profile = await svc.getPublicProfile("p1");
@@ -332,6 +482,7 @@ describe("ProducerService", () => {
         repo as unknown as ProducerRepository,
         makeR2Stub(),
         makePlanConfigStub(),
+        verification,
       );
       await expect(svc.getPublicProfile("p1")).rejects.toBeInstanceOf(
         NotFoundError,
@@ -347,6 +498,7 @@ describe("ProducerService", () => {
         repo as unknown as ProducerRepository,
         makeR2Stub(),
         makePlanConfigStub(),
+        verification,
       );
       await expect(svc.getPublicProfile("p1")).rejects.toBeInstanceOf(
         NotFoundError,
@@ -366,6 +518,7 @@ describe("ProducerService — companyName redaction", () => {
       repo as unknown as ProducerRepository,
       makeR2Stub(),
       makePlanConfigStub(),
+      verification,
     );
     await svc.createForUser("u1", {
       companyName: "Acme 01012345678",

@@ -5,6 +5,7 @@ import {
   CreateVerificationInput as CreateVerificationInputSchema,
   type CreateVerificationDocUrlInput,
   type CreateVerificationInput,
+  type ProducerVerificationSummary,
   type VerificationDocUrlView,
   type VerificationView,
 } from "@shared";
@@ -14,8 +15,10 @@ import {
   type AuthUser,
 } from "../../common/decorators/current-user.decorator";
 import { RoleScope } from "../../common/decorators/role-scope.decorator";
+import { Roles } from "../../common/decorators/roles.decorator";
 import { ZodValidationPipe } from "../../common/pipes/zod-validation.pipe";
 
+import { ProducerVerificationService } from "./producer-verification.service";
 import { VerificationService } from "./verification.service";
 
 // =============================================================================
@@ -25,15 +28,19 @@ import { VerificationService } from "./verification.service";
 // authenticated user, because talents now file identity documents here too.
 //
 // That means the decorator no longer distinguishes who may file what. The
-// per-kind check moved into VerificationService.assertKindAllowed, which can
-// see the caller's profiles — a talent filing FILM_SYNDICATE, or a producer
-// filing NATIONAL_ID, is rejected there with 403. Do not assume this
-// controller is still gated by role.
+// per-kind check moved into VerificationService.resolveFiler, which can see
+// the caller's profiles — a talent filing FILM_SYNDICATE, or a company
+// filing NATIONAL_ID (round 4 set 2: only individual producers do), is
+// rejected there with 403. Do not assume this controller is still gated by
+// role; only GET me/summary is (producers).
 // =============================================================================
 @RoleScope("AUTH")
 @Controller({ path: "verifications", version: "1" })
 export class VerificationController {
-  constructor(private readonly verifications: VerificationService) {}
+  constructor(
+    private readonly verifications: VerificationService,
+    private readonly producerVerification: ProducerVerificationService,
+  ) {}
 
   /**
    * Presign an upload into the caller's private identity prefix.
@@ -63,5 +70,18 @@ export class VerificationController {
   @Get("me")
   async listMine(@CurrentUser() user: AuthUser): Promise<VerificationView[]> {
     return this.verifications.listForUser(user.userId);
+  }
+
+  /**
+   * Round 4 set 2 — the producer's business verification as one state: the
+   * only place the producer app reads it from. Producers only (403 for any
+   * other role; 403 PRODUCER_PROFILE_REQUIRED before onboarding finishes).
+   */
+  @Roles("PRODUCER")
+  @Get("me/summary")
+  async mySummary(
+    @CurrentUser() user: AuthUser,
+  ): Promise<ProducerVerificationSummary> {
+    return this.producerVerification.summaryForUser(user.userId);
   }
 }
