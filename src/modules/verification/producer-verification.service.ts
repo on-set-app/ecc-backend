@@ -4,16 +4,20 @@ import { Prisma, type ProducerProfile } from "@prisma/client";
 
 import {
   Events,
+  isVerificationTalentKind,
   PRODUCER_ACCOUNT_GROUPS,
   PRODUCER_REQUIRED_KINDS,
   PRODUCER_VERIFICATION_REMINDER_DAYS,
+  PRODUCER_VERIFICATION_SET_WINDOW_DAYS,
   producerAccountGroup,
+  ProducerEntityTypeValues,
   producerRequirementOf,
   type ProducerEntityType,
   type ProducerVerificationExpiryPayload,
   type ProducerVerificationSummary,
   type VerificationKind,
   VERIFICATION_PRODUCER_KINDS,
+  VERIFICATION_TALENT_KINDS,
 } from "@shared";
 
 import { emitSettled } from "../../common/events/emit-settled";
@@ -33,6 +37,7 @@ import {
   isPartialApproval,
   isStandingApproval,
   renewalOpensAt,
+  staleApprovalSince,
   summarize,
   type PolicyProfile,
   type PolicyRow,
@@ -385,6 +390,88 @@ export class ProducerVerificationService {
       );
     }
     return changed;
+  }
+
+  /**
+   * Close approvals that no longer count (staleApprovalSince): EXPIRED,
+   * ending when they stopped counting (an end already on the row is kept).
+   * Otherwise GET /v1/verifications/me shows APPROVED for a document the
+   * summary lists as missing. A talent's own ID (a user with a talent
+   * profile files NATIONAL_ID / PASSPORT as a talent) is left alone. One
+   * producer at a time under the user's lock; idempotent, since only
+   * APPROVED rows change. Bounded per pass; returns how many rows closed.
+   */
+  async expireStaleApprovals(now: Date, limit: number): Promise<number> {
+    const cutoff = new Date(
+      now.getTime() - PRODUCER_VERIFICATION_SET_WINDOW_DAYS * MS_PER_DAY,
+    );
+    // The same rule as staleApprovalSince, so a producer it picks always
+    // has something to close and cannot crowd out the rest.
+    const requiredKind = Prisma.join(
+      ProducerEntityTypeValues.map(
+        (type) =>
+          Prisma.sql`(p."entityType"::text = ${type} AND v."kind"::text IN (${Prisma.join(
+            PRODUCER_REQUIRED_KINDS[type].flat(),
+          )}))`,
+      ),
+      " OR ",
+    );
+    const users = await this.prisma.$queryRaw<{ userId: string }[]>`
+      SELECT DISTINCT p."userId"
+      FROM "ProducerProfile" p
+      JOIN "Verification" v ON v."userId" = p."userId"
+      WHERE p."deletedAt" IS NULL
+        AND v."status" = 'APPROVED'
+        AND COALESCE(v."reviewedAt", v."createdAt") < ${cutoff}
+        AND (${requiredKind})
+        AND (v."kind"::text NOT IN (${Prisma.join([...VERIFICATION_TALENT_KINDS])})
+             OR NOT EXISTS (SELECT 1 FROM "TalentProfile" t
+                            WHERE t."userId" = p."userId"
+                              AND t."deletedAt" IS NULL))
+        AND ((p."verifiedAt" IS NULL AND p."verified" = false)
+             OR v."createdAt" > p."verifiedAt"
+             OR (p."verifiedAt" IS NOT NULL
+                 AND p."verificationExpiresAt" IS NOT NULL
+                 AND p."verificationExpiresAt" <= ${now}))
+      ORDER BY p."userId"
+      LIMIT ${limit}`;
+    let closed = 0;
+    for (const { userId } of users) {
+      closed += await this.prisma.$transaction(async (tx) => {
+        await lockVerificationsOf(tx, userId);
+        const profile = await tx.producerProfile.findFirst({
+          where: { userId, deletedAt: null },
+        });
+        if (!profile) return 0;
+        const talent = await tx.talentProfile.findFirst({
+          where: { userId, deletedAt: null },
+          select: { id: true },
+        });
+        const rows = await tx.verification.findMany({
+          where: { userId, status: "APPROVED" },
+          select: { ...POLICY_ROW_SELECT, expiresAt: true },
+        });
+        let count = 0;
+        for (const row of rows) {
+          const kind = row.kind as VerificationKind;
+          if (talent && isVerificationTalentKind(kind)) continue;
+          const since = staleApprovalSince(row, profile, now);
+          if (!since) continue;
+          const written = await tx.verification.updateMany({
+            where: { id: row.id, status: "APPROVED" },
+            data: { status: "EXPIRED", expiresAt: row.expiresAt ?? since },
+          });
+          count += written.count;
+        }
+        if (count > 0) {
+          this.logger.log(
+            `Producer ${profile.id}: ${count} approval(s) no longer counting closed`,
+          );
+        }
+        return count;
+      }, VERIFICATION_LOCK_TX);
+    }
+    return closed;
   }
 
   /**

@@ -25,8 +25,11 @@ export const PRODUCER_VERIFICATION_EXPIRY_CRON = "25 * * * *";
 // one notice. Each pass first tidies what the previous revision writes
 // during the rollout: approvals with no end date get dated, and an
 // unverified profile gets the entityType its companyType verifies as.
-// Expiry runs before reminders so a producer whose approval just ended
-// never gets a reminder in the same pass.
+// After the lapses, approved documents that stopped counting (decided over
+// 90 days ago, no running approval rests on them) become EXPIRED, so the
+// producer's list agrees with the summary. Expiry runs before reminders so
+// a producer whose approval just ended never gets a reminder in the same
+// pass.
 //
 // Every step is idempotent (guarded writes), so a retried or doubled run
 // sends nothing twice. Each is bounded per tick except the dating (one
@@ -74,13 +77,19 @@ export class ProducerVerificationExpiryCron implements CronJobSource {
       now,
       SCHEDULED_NOTIFICATION_BATCH_LIMIT,
     );
+    // After the lapses (which close their own cycle's rows): approvals that
+    // stopped counting toward anything.
+    const stale = await this.producerVerification.expireStaleApprovals(
+      now,
+      SCHEDULED_NOTIFICATION_BATCH_LIMIT,
+    );
     const reminded = await this.producerVerification.sweepReminders(
       now,
       SCHEDULED_NOTIFICATION_BATCH_LIMIT,
     );
-    if (dated + retyped + expired + reminded > 0) {
+    if (dated + retyped + expired + stale + reminded > 0) {
       this.log.log(
-        `Producer verification: ${dated} dated, ${retyped} retyped, ${expired} expired, ${reminded} reminded`,
+        `Producer verification: ${dated} dated, ${retyped} retyped, ${expired} expired, ${stale} stale approvals closed, ${reminded} reminded`,
       );
     }
   }

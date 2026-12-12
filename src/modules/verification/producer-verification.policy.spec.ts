@@ -22,6 +22,7 @@ import {
   isStandingApproval,
   renewalOpensAt,
   requirementStatus,
+  staleApprovalSince,
   summarize,
   type PolicyProfile,
   type PolicyRow,
@@ -706,5 +707,72 @@ describe("the 90-day set window (PRODUCER_VERIFICATION_SET_WINDOW_DAYS)", () => 
         "ENTITY_TYPE_CHANGED",
       ).action,
     ).toBe("REVOKE");
+  });
+});
+
+describe("staleApprovalSince (closed by the expiry cron)", () => {
+  it("closes an approval that waited too long for the rest of the set, from day 90", () => {
+    const stale = row("TAX_ID", "APPROVED", days(-101), days(-100));
+    expect(staleApprovalSince(stale, profile(), NOW)).toEqual(days(-10));
+    // Day 90 still counts.
+    expect(
+      staleApprovalSince(row("TAX_ID", "APPROVED", days(-90)), profile(), NOW),
+    ).toBeNull();
+  });
+
+  it("closes a renewal document filed after the cycle start once it is stale", () => {
+    // A grandfathered producer filed early; nothing followed in 90 days.
+    const p = approved(100);
+    const early = row("TAX_ID", "APPROVED", days(-120));
+    expect(isCurrentApproval(early, p, NOW)).toBe(false);
+    expect(staleApprovalSince(early, p, NOW)).toEqual(days(-30));
+  });
+
+  it("never closes the documents a running approval rests on", () => {
+    // Filed before each cycle below started.
+    const old = row("TAX_ID", "APPROVED", days(-400));
+    // Live, before and inside the renewal window.
+    expect(staleApprovalSince(old, approved(100), NOW)).toBeNull();
+    expect(staleApprovalSince(old, approved(10), NOW)).toBeNull();
+    // Revoked by an entityType change: a change back may restore it.
+    expect(
+      staleApprovalSince(old, { ...approved(100), verified: false }, NOW),
+    ).toBeNull();
+    // Undated (the previous revision's approval, until the cron dates it).
+    expect(
+      staleApprovalSince(
+        old,
+        profile({ verified: true, verifiedAt: null }),
+        NOW,
+      ),
+    ).toBeNull();
+  });
+
+  it("closes a cycle that has ended at its end", () => {
+    const p = approved(-5);
+    const old = row("TAX_ID", "APPROVED", days(-380));
+    expect(staleApprovalSince(old, p, NOW)).toEqual(days(-5));
+  });
+
+  it("leaves optional, legacy and other-type kinds, and rows not APPROVED", () => {
+    const at = days(-200);
+    for (const kind of ["BUSINESS_LICENSE", "FILM_SYNDICATE", "PASSPORT"]) {
+      expect(
+        staleApprovalSince(row(kind, "APPROVED", at), profile(), NOW),
+      ).toBeNull();
+    }
+    for (const status of ["PENDING", "REJECTED", "EXPIRED"] as const) {
+      expect(
+        staleApprovalSince(row("TAX_ID", status, at, at), profile(), NOW),
+      ).toBeNull();
+    }
+    // An individual's ID is in its set.
+    expect(
+      staleApprovalSince(
+        row("PASSPORT", "APPROVED", at),
+        profile({ entityType: "INDIVIDUAL" }),
+        NOW,
+      ),
+    ).toEqual(days(-110));
   });
 });

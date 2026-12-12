@@ -989,6 +989,100 @@ describe("integration — producer business verification (round 4 set 2)", () =>
       expect(rows.find((r) => r.id === old.id)!.status).toBe("EXPIRED");
       expect(rows.find((r) => r.id === renewal.id)!.status).toBe("APPROVED");
     });
+
+    it("closes approvals that stopped counting, so the producer's list agrees with the summary", async () => {
+      const producer = await makeProducer();
+      // Approved 100 days ago; the rest of the set never followed.
+      const stale = await prisma.verification.create({
+        data: {
+          userId: producer.userId,
+          kind: "COMMERCIAL_REGISTRY",
+          status: "APPROVED",
+          createdAt: days(-101),
+          reviewedAt: days(-100),
+        },
+      });
+      // Optional kinds never count, so their age does not matter.
+      const optional = await prisma.verification.create({
+        data: {
+          userId: producer.userId,
+          kind: "BUSINESS_LICENSE",
+          status: "APPROVED",
+          createdAt: days(-101),
+          reviewedAt: days(-100),
+        },
+      });
+      const recent = await fileOk(producer, "TAX_ID");
+      await approve(recent.id).expect(200);
+
+      // A live approval's documents stay approved, however old.
+      const verifiedAt = days(-200);
+      const live = await makeProducer({
+        verified: true,
+        verifiedAt,
+        verificationExpiresAt: addMonthsUtc(verifiedAt, 12),
+      });
+      const resting = await prisma.verification.create({
+        data: {
+          userId: live.userId,
+          kind: "COMMERCIAL_REGISTRY",
+          status: "APPROVED",
+          createdAt: days(-1, verifiedAt),
+          reviewedAt: verifiedAt,
+          expiresAt: addMonthsUtc(verifiedAt, 12),
+        },
+      });
+
+      const listOf = async (p: { auth: string }) =>
+        (
+          await http()
+            .get("/v1/verifications/me")
+            .set("Authorization", p.auth)
+            .expect(200)
+        ).body as VerificationView[];
+      const summaryBefore = await summaryOf(producer);
+      expect(summaryBefore.missingKinds).toContain("COMMERCIAL_REGISTRY");
+      expect(
+        (await listOf(producer)).find((v) => v.id === stale.id)!.status,
+      ).toBe("APPROVED");
+
+      await cron.sweep(new Date());
+
+      const mine = await listOf(producer);
+      expect(mine.find((v) => v.id === stale.id)).toMatchObject({
+        status: "EXPIRED",
+        // When it stopped counting: 90 days after the decision.
+        expiresAt: new Date(
+          stale.reviewedAt!.getTime() + 90 * DAY,
+        ).toISOString(),
+      });
+      expect(mine.find((v) => v.id === optional.id)!.status).toBe("APPROVED");
+      expect(mine.find((v) => v.id === recent.id)!.status).toBe("APPROVED");
+      // The summary reads the same as before.
+      expect(await summaryOf(producer)).toEqual(summaryBefore);
+      expect(
+        (
+          await prisma.verification.findUniqueOrThrow({
+            where: { id: resting.id },
+          })
+        ).status,
+      ).toBe("APPROVED");
+      expect((await summaryOf(live)).state).toBe("APPROVED");
+
+      // Idempotent, and the closed kind can be filed again.
+      const after = await prisma.verification.findMany({
+        where: { userId: producer.userId },
+        orderBy: { id: "asc" },
+      });
+      await cron.sweep(new Date());
+      expect(
+        await prisma.verification.findMany({
+          where: { userId: producer.userId },
+          orderBy: { id: "asc" },
+        }),
+      ).toEqual(after);
+      await fileOk(producer, "COMMERCIAL_REGISTRY");
+    });
   });
 
   // ---------------------------------------------------------------------------

@@ -134,6 +134,67 @@ const unverifiedCompany = {
   verifiedEntityType: null,
 };
 
+describe("ProducerVerificationService.expireStaleApprovals", () => {
+  it("closes, under the user's lock, only approvals that stopped counting", async () => {
+    const { svc, prisma, tx } = makeLocked();
+    prisma.$queryRaw.mockResolvedValue([{ userId: "u1" }]);
+    tx.producerProfile.findFirst.mockResolvedValue(unverifiedCompany);
+    const stale = {
+      id: "v1",
+      kind: "COMMERCIAL_REGISTRY",
+      status: "APPROVED",
+      createdAt: days(-101),
+      reviewedAt: days(-100),
+      expiresAt: null,
+    };
+    const recent = { ...stale, id: "v2", kind: "TAX_ID", reviewedAt: days(-2) };
+    const optional = { ...stale, id: "v3", kind: "BUSINESS_LICENSE" };
+    tx.verification.findMany.mockResolvedValue([stale, recent, optional]);
+
+    expect(await svc.expireStaleApprovals(NOW, 10)).toBe(1);
+
+    expect(prisma.$transaction).toHaveBeenCalledWith(
+      expect.any(Function),
+      VERIFICATION_LOCK_TX,
+    );
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+    expect(tx.verification.updateMany).toHaveBeenCalledTimes(1);
+    expect(tx.verification.updateMany).toHaveBeenCalledWith({
+      where: { id: "v1", status: "APPROVED" },
+      data: { status: "EXPIRED", expiresAt: days(-10) },
+    });
+  });
+
+  it("keeps an end already on the row, and leaves a talent's own ID alone", async () => {
+    const { svc, prisma, tx } = makeLocked();
+    prisma.$queryRaw.mockResolvedValue([{ userId: "u1" }]);
+    tx.producerProfile.findFirst.mockResolvedValue({
+      ...unverifiedCompany,
+      entityType: "INDIVIDUAL",
+    });
+    const id = {
+      id: "v1",
+      kind: "PASSPORT",
+      status: "APPROVED",
+      createdAt: days(-200),
+      reviewedAt: days(-200),
+      expiresAt: days(-30),
+    };
+    tx.verification.findMany.mockResolvedValue([id]);
+
+    await svc.expireStaleApprovals(NOW, 10);
+    expect(tx.verification.updateMany).toHaveBeenCalledWith({
+      where: { id: "v1", status: "APPROVED" },
+      data: { status: "EXPIRED", expiresAt: days(-30) },
+    });
+
+    tx.verification.updateMany.mockClear();
+    tx.talentProfile.findFirst.mockResolvedValue({ id: "t1" });
+    expect(await svc.expireStaleApprovals(NOW, 10)).toBe(0);
+    expect(tx.verification.updateMany).not.toHaveBeenCalled();
+  });
+});
+
 describe("ProducerVerificationService.normaliseEntityTypes", () => {
   it("sets an unverified profile's entityType from its companyType, under the user's lock", async () => {
     const { svc, prisma, tx } = makeLocked();
