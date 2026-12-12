@@ -509,3 +509,15 @@ answering 409 `ACCOUNT_EXISTS`; the role is still set with `POST /auth/role` (no
   "create your account" code email for addresses without an account. **Integrated checks** (A + C):
   typecheck ✓, lint ✓, build ✓, unit 128 suites / 2033 ✓, integration 37 suites / 367 ✓.
   Independent review of PR A running; S2-B still running.
+- 2026-12-12 — **Independent review of PR A** (e501e8e): fixes under way on r4s2/fix — keep
+  `TalentUnavailableDay` this release and drop it next (the migrate job runs before the traffic switch,
+  so the old revision would 500 on discovery/hub/invitation/booking), IPv6 /64 rate-limit buckets,
+  hourly sweep of stale `AuthRateLimit` rows, half-made re-signup writes the typed name and locale, env
+  check for the code hold, old-schema parse test. Accepted as is: email/status timing between "no row"
+  and "row" (rate limited, both `false`); calendar routes 404 for the old build (owner chose removal).
+- 2026-12-12 — **S2-B done on r4s2/b** (511fa0a, cef2da2): producer `entityType`, four new kinds
+  (`TAX_ID` + `taxIdNumber`, `REPRESENTATIVE_ID`, `BUSINESS_LICENSE`, `AGENCY_CREDENTIALS`),
+  `GET /v1/verifications/me/summary`, grant/renew on a full required set, 12-month expiry cron with 30/7-day
+  reminders, first-publish approve gated with 409 `PRODUCER_VERIFICATION_REQUIRED`, Didit for individual
+  producers (pass → admin review), Q7 backfill. Worktree checks: typecheck/lint/build ✓, unit 132 suites /
+  2153 ✓, integration 37 suites / 343 ✓. Independent review running.
