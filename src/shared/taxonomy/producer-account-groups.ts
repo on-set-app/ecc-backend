@@ -6,8 +6,9 @@ import type { ProducerEntityType } from "../enums/index";
 // -----------------------------------------------------------------------------
 // A code list, not an admin-managed one. The wire value is the existing
 // `companyType` (older builds send it), so `studio` reads "Production
-// company". Array order is the picker order. `entityType` is the default the
-// server applies when a client sends a companyType without an entityType.
+// company". Array order is the picker order. `entityType` is the one the
+// group verifies as (owner Q2): the server derives it from companyType and
+// refuses an entityType that does not match.
 // =============================================================================
 
 export interface ProducerAccountGroupMeta {
@@ -49,7 +50,11 @@ export function producerAccountGroup(
   return GROUP_BY_VALUE.get(value);
 }
 
-/** freelance → INDIVIDUAL; every other group (and anything unknown) → COMPANY. */
+/**
+ * freelance → INDIVIDUAL; every other group → COMPANY. Anything outside the
+ * four groups also answers COMPANY here (a default only: the server leaves
+ * such a profile's entityType free).
+ */
 export function defaultEntityTypeFor(companyType: string): ProducerEntityType {
   return producerAccountGroup(companyType)?.entityType ?? "COMPANY";
 }

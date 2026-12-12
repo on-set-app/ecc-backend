@@ -104,7 +104,7 @@ describe("integration — producer verification migration (round 4 set 2)", () =
 
   it("finds the backfill in the migration file", () => {
     expect(MIGRATION_SQL.indexOf(BACKFILL_MARKER)).toBeGreaterThan(0);
-    expect(statements(BACKFILL_SQL)).toHaveLength(4);
+    expect(statements(BACKFILL_SQL)).toHaveLength(5);
   });
 
   it("backfills entityType and grandfathered approvals, and is safe to run again", async () => {
@@ -178,14 +178,17 @@ describe("integration — producer verification migration (round 4 set 2)", () =
       verified: false,
       verifiedAt: null,
       verificationExpiresAt: null,
+      verifiedEntityType: null,
     });
 
+    // The grandfathered approval covers the type the profile has now.
     const grandfathered = await profileOf(legacy.producerId);
     expect(grandfathered).toMatchObject({
       entityType: "COMPANY",
       verified: true,
       verifiedAt: approvedAt,
       verificationExpiresAt: new Date("2027-03-10T08:00:00.000Z"),
+      verifiedEntityType: "COMPANY",
     });
     const legacyRows = await prisma.verification.findMany({
       where: { userId: legacy.userId },
@@ -211,6 +214,7 @@ describe("integration — producer verification migration (round 4 set 2)", () =
       entityType: "INDIVIDUAL",
       verifiedAt: new Date("2024-02-29T10:00:00.000Z"),
       verificationExpiresAt: new Date("2025-02-28T10:00:00.000Z"),
+      verifiedEntityType: "INDIVIDUAL",
     });
 
     // Re-running changes nothing — including a producer verified since.

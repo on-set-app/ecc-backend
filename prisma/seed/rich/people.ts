@@ -635,6 +635,9 @@ export async function seedRichProducers(
             verified,
             verifiedAt,
             verificationExpiresAt,
+            verifiedEntityType: verified
+              ? defaultEntityTypeFor(company.type)
+              : null,
             canSearchTalent: verified,
             firstProjectApprovedAt: verified
               ? rng.pastDate(now, 30, 800)

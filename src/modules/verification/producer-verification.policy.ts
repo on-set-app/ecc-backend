@@ -45,6 +45,8 @@ export interface PolicyProfile {
   readonly verified: boolean;
   readonly verifiedAt: Date | null;
   readonly verificationExpiresAt: Date | null;
+  /** The entityType the current (or last) approval was granted for. */
+  readonly verifiedEntityType: ProducerEntityType | null;
 }
 
 export interface PolicyRow {
@@ -316,20 +318,40 @@ export function isPartialApproval(
 export type RecomputeReason = "DECISION" | "ENTITY_TYPE_CHANGED";
 
 export type RecomputeOutcome =
-  /** Grant or renew: every requirement has a fresh approval (`caseRowIds`). */
+  /** Grant or renew: every requirement has a counting approval (`caseRowIds`). */
   | { readonly action: "GRANT"; readonly caseRowIds: readonly string[] }
-  /** entityType change back to a set the live approval still covers. */
+  /** entityType change back to a type the running approval covers. */
   | { readonly action: "RESTORE" }
-  /** entityType change to a set the approval does not cover. */
+  /** entityType change to a type the live approval does not cover. */
   | { readonly action: "REVOKE" }
   | { readonly action: "NONE" };
+
+/**
+ * Does the current approval cover the profile's entityType? The type it was
+ * granted (or backfilled) for, always — that is what was checked, owner Q7
+ * included. Another type only if every one of its requirements has an
+ * approval decided in the last 90 days.
+ */
+export function coversEntityType(
+  profile: PolicyProfile,
+  rows: readonly PolicyRow[],
+  now: Date,
+): boolean {
+  if (profile.verifiedEntityType === profile.entityType) return true;
+  return PRODUCER_REQUIRED_KINDS[profile.entityType].every((kinds) =>
+    rowsFor(kinds, rows).some((row) => isRecentApproval(row, now)),
+  );
+}
 
 /**
  * What the producer's approval bookkeeping should do after a decision or an
  * entityType change. Grants (or renews) on a counting row for every
  * requirement. Never revokes on a decision: a producer approved under the
  * old rules (owner Q7) keeps the badge until it expires, whatever is
- * approved or rejected in the meantime. Expiry itself is the cron's job.
+ * approved or rejected in the meantime. On an entityType change, revokes
+ * only a live approval that does not cover the new type
+ * (coversEntityType), and restores one that covers it again while it still
+ * runs. Expiry itself is the cron's job.
  */
 export function decideRecompute(
   profile: PolicyProfile,
@@ -350,15 +372,16 @@ export function decideRecompute(
 
   if (reason !== "ENTITY_TYPE_CHANGED") return { action: "NONE" };
 
-  const covered = requirements.every((kinds) =>
-    rowsFor(kinds, rows).some((row) => isRecentApproval(row, now)),
-  );
-  if (profile.verified && !covered) return { action: "REVOKE" };
-  const cycleLive =
+  const covered = coversEntityType(profile, rows, now);
+  // An approval that has already ended is the expiry cron's to close.
+  if (isApprovalLive(profile, now) && !covered) return { action: "REVOKE" };
+  const cycleRunning =
     profile.verifiedAt !== null &&
     profile.verificationExpiresAt !== null &&
     profile.verificationExpiresAt.getTime() > now.getTime();
-  if (!profile.verified && covered && cycleLive) return { action: "RESTORE" };
+  if (!profile.verified && covered && cycleRunning) {
+    return { action: "RESTORE" };
+  }
   return { action: "NONE" };
 }
 

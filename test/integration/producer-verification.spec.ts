@@ -94,6 +94,10 @@ describe("integration — producer business verification (round 4 set 2)", () =>
               verified: opts.verified ?? false,
               verifiedAt: opts.verifiedAt ?? null,
               verificationExpiresAt: opts.verificationExpiresAt ?? null,
+              // Approved (or backfilled) as the type it has now.
+              verifiedEntityType: opts.verified
+                ? (opts.entityType ?? "COMPANY")
+                : null,
             },
           });
     const { accessToken } = await tokens.issuePair({
@@ -308,6 +312,7 @@ describe("integration — producer business verification (round 4 set 2)", () =>
       await approve(refiled.id).expect(200);
       const profile = await profileOf(producer.userId);
       expect(profile.verified).toBe(true);
+      expect(profile.verifiedEntityType).toBe("COMPANY");
       expect(profile.verifiedAt!.getTime()).toBeGreaterThanOrEqual(before);
       expect(profile.verificationExpiresAt).toEqual(
         addMonthsUtc(profile.verifiedAt!, 12),
@@ -866,13 +871,26 @@ describe("integration — producer business verification (round 4 set 2)", () =>
         .expect(201);
       expect(created.body.entityType).toBe("INDIVIDUAL");
 
+      // owner Q2: the entity type follows the account group.
       const explicit = await makeProducer({ profile: false });
-      const company = await http()
+      const mismatch = await http()
         .post("/v1/producers/me")
         .set("Authorization", explicit.auth)
         .send({
           companyName: "Mona Adel Films",
           companyType: "freelance",
+          city: "Cairo",
+          governorate: "Cairo",
+          entityType: "COMPANY",
+        })
+        .expect(400);
+      expect(mismatch.body.code).toBe("VALIDATION_FAILED");
+      const company = await http()
+        .post("/v1/producers/me")
+        .set("Authorization", explicit.auth)
+        .send({
+          companyName: "Mona Adel Films",
+          companyType: "studio",
           city: "Cairo",
           governorate: "Cairo",
           entityType: "COMPANY",
@@ -906,15 +924,80 @@ describe("integration — producer business verification (round 4 set 2)", () =>
         missingKinds: ["NATIONAL_ID", "PASSPORT"],
       });
 
-      const back = await http()
+      // An independent professional cannot claim to verify as a company.
+      const claimed = await http()
         .patch("/v1/producers/me")
         .set("Authorization", producer.auth)
         .send({ entityType: "COMPANY" })
+        .expect(400);
+      expect(claimed.body.code).toBe("VALIDATION_FAILED");
+
+      const back = await http()
+        .patch("/v1/producers/me")
+        .set("Authorization", producer.auth)
+        .send({ companyType: "studio" })
         .expect(200);
       expect(back.body).toMatchObject({
         entityType: "COMPANY",
         verified: true,
       });
+      expect((await summaryOf(producer)).state).toBe("APPROVED");
+    });
+
+    it("refuses a production company verifying on a personal ID", async () => {
+      const producer = await makeProducer();
+      const res = await http()
+        .patch("/v1/producers/me")
+        .set("Authorization", producer.auth)
+        .send({ entityType: "INDIVIDUAL" })
+        .expect(400);
+      expect(res.body.code).toBe("VALIDATION_FAILED");
+      expect((await profileOf(producer.userId)).entityType).toBe("COMPANY");
+      const personal = await file(producer, "PASSPORT").expect(403);
+      expect(personal.body.code).toBe("VERIFICATION_KIND_NOT_ALLOWED");
+    });
+
+    it("gives a grandfathered producer its badge back on the change back (owner Q7)", async () => {
+      // Approved under the old rules on a legacy licence 170 days ago, as
+      // a company (the backfill recorded COMPANY as the approved type).
+      const verifiedAt = days(-170);
+      const producer = await makeProducer({
+        verified: true,
+        verifiedAt,
+        verificationExpiresAt: addMonthsUtc(verifiedAt, 12),
+      });
+      await prisma.verification.create({
+        data: {
+          userId: producer.userId,
+          kind: "FILM_SYNDICATE",
+          status: "APPROVED",
+          reviewedAt: verifiedAt,
+          createdAt: days(-1, verifiedAt),
+        },
+      });
+
+      const away = await http()
+        .patch("/v1/producers/me")
+        .set("Authorization", producer.auth)
+        .send({ companyType: "freelance" })
+        .expect(200);
+      expect(away.body).toMatchObject({
+        entityType: "INDIVIDUAL",
+        verified: false,
+      });
+
+      const back = await http()
+        .patch("/v1/producers/me")
+        .set("Authorization", producer.auth)
+        .send({ companyType: "agency" })
+        .expect(200);
+      expect(back.body).toMatchObject({
+        entityType: "COMPANY",
+        verified: true,
+      });
+      const profile = await profileOf(producer.userId);
+      expect(profile.verifiedAt).toEqual(verifiedAt);
+      expect(profile.verifiedEntityType).toBe("COMPANY");
       expect((await summaryOf(producer)).state).toBe("APPROVED");
     });
   });

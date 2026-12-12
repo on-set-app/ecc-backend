@@ -11,6 +11,7 @@ import {
   addMonthsUtc,
   approvalEndFor,
   countsTowardGrant,
+  coversEntityType,
   daysUntil,
   decideRecompute,
   isApprovalLive,
@@ -39,6 +40,7 @@ function profile(overrides: Partial<PolicyProfile> = {}): PolicyProfile {
     verified: false,
     verifiedAt: null,
     verificationExpiresAt: null,
+    verifiedEntityType: null,
     ...overrides,
   };
 }
@@ -67,13 +69,17 @@ const companySet = (status: PolicyRow["status"], at?: Date): PolicyRow[] => [
   row("REPRESENTATIVE_ID", status, at),
 ];
 
-/** Approved a year-minus-`left` days ago, expiring `left` days from NOW. */
+/**
+ * Approved (as a COMPANY unless `verifiedEntityType` says otherwise) a
+ * year-minus-`left` days ago, expiring `left` days from NOW.
+ */
 function approved(left: number, overrides: Partial<PolicyProfile> = {}) {
   const verificationExpiresAt = days(left);
   return profile({
     verified: true,
     verifiedAt: addMonthsUtc(verificationExpiresAt, -12),
     verificationExpiresAt,
+    verifiedEntityType: "COMPANY",
     ...overrides,
   });
 }
@@ -500,13 +506,12 @@ describe("decideRecompute", () => {
     ).toEqual({ action: "REVOKE" });
   });
 
-  it("restores on a change back while that approval is still running", () => {
-    // Approved ~65 days ago on documents decided just before.
-    const p = approved(300, { verified: false });
+  it("restores on a change back to the approved type while that approval still runs, however old its documents", () => {
+    const p = approved(200, { verified: false });
     expect(
       decideRecompute(
         p,
-        companySet("APPROVED", days(-70)),
+        companySet("APPROVED", days(-170)),
         NOW,
         "ENTITY_TYPE_CHANGED",
       ),
@@ -522,18 +527,63 @@ describe("decideRecompute", () => {
     ).toEqual({ action: "NONE" });
   });
 
-  it("leaves a grandfathered producer alone on a change that is still uncovered both ways", () => {
-    // Approved under the old rules on a legacy kind: neither set is covered,
-    // and a change of entityType is still a change of the rules.
-    const p = approved(200);
+  it("revokes a grandfathered producer that changes away from the type it was approved as, and restores it on the change back", () => {
+    // Approved under the old rules (owner Q7) on a legacy licence, as a
+    // company: the backfill recorded COMPANY as the approved type.
+    const legacy = [row("FILM_SYNDICATE", "APPROVED", days(-170))];
+    const away = approved(200, { entityType: "INDIVIDUAL" });
+    expect(decideRecompute(away, legacy, NOW, "ENTITY_TYPE_CHANGED")).toEqual({
+      action: "REVOKE",
+    });
+    const back = approved(200, { verified: false });
+    expect(decideRecompute(back, legacy, NOW, "ENTITY_TYPE_CHANGED")).toEqual({
+      action: "RESTORE",
+    });
+    // Still the approved type: nothing to do.
+    expect(
+      decideRecompute(approved(200), legacy, NOW, "ENTITY_TYPE_CHANGED"),
+    ).toEqual({ action: "NONE" });
+  });
+
+  it("leaves an approval that has already ended to the expiry cron", () => {
+    const ended = approved(-1, { entityType: "INDIVIDUAL" });
     expect(
       decideRecompute(
-        p,
-        [row("FILM_SYNDICATE", "APPROVED", days(-170))],
+        ended,
+        companySet("APPROVED", days(-370)),
         NOW,
         "ENTITY_TYPE_CHANGED",
       ),
-    ).toEqual({ action: "REVOKE" });
+    ).toEqual({ action: "NONE" });
+  });
+});
+
+describe("coversEntityType", () => {
+  it("covers the type the approval was granted for, with or without documents", () => {
+    expect(coversEntityType(approved(200), [], NOW)).toBe(true);
+    expect(
+      coversEntityType(
+        approved(200, {
+          entityType: "INDIVIDUAL",
+          verifiedEntityType: "INDIVIDUAL",
+        }),
+        [],
+        NOW,
+      ),
+    ).toBe(true);
+  });
+
+  it("covers another type only on approvals decided in the last 90 days", () => {
+    const p = approved(200, { entityType: "INDIVIDUAL" });
+    expect(coversEntityType(p, companySet("APPROVED", days(-10)), NOW)).toBe(
+      false,
+    );
+    expect(
+      coversEntityType(p, [row("NATIONAL_ID", "APPROVED", days(-10))], NOW),
+    ).toBe(true);
+    expect(
+      coversEntityType(p, [row("NATIONAL_ID", "APPROVED", days(-120))], NOW),
+    ).toBe(false);
   });
 });
 

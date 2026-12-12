@@ -423,6 +423,7 @@ export class ProducerVerificationService {
             verified: true,
             verifiedAt: now,
             verificationExpiresAt: expiresAt,
+            verifiedEntityType: profile.entityType,
             verificationReminder30SentAt: null,
             verificationReminder7SentAt: null,
           },

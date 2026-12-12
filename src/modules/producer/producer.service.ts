@@ -3,6 +3,7 @@ import type { ProducerProfile } from "@prisma/client";
 
 import {
   defaultEntityTypeFor,
+  producerAccountGroup,
   PRODUCER_LOGO_KEY_SEGMENT,
   PRODUCER_PLAN_FEATURE_KEYS,
   type CreateProducerLogoUrlInput,
@@ -12,13 +13,14 @@ import {
   type ProducerPlanView,
   type ProducerOwnView,
   type ProducerPublicProfile,
+  type ProducerEntityType,
   type ProducerPublicView,
   type UpdateProducerProfileInput,
 } from "@shared";
 import { ulid } from "ulid";
 
 import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
-import { NotFoundError } from "../../common/errors/app-error";
+import { NotFoundError, ValidationError } from "../../common/errors/app-error";
 import {
   ProducerLogoKeyInvalidError,
   ProducerProfileExistsError,
@@ -39,6 +41,31 @@ const LOGO_EXTENSIONS: Record<
   "image/png": "png",
   "image/webp": "webp",
 };
+
+/**
+ * Round 4 set 2 (owner Q2): the entity type follows the account group — a
+ * production company, brand or agency verifies as COMPANY, an independent
+ * professional (freelance) as INDIVIDUAL. An entityType the client sends
+ * must match the group (400 VALIDATION_FAILED otherwise), so a production
+ * company cannot verify on a personal ID. A companyType outside the four
+ * groups (older rows) leaves entityType free: the given one, else
+ * `fallback`.
+ */
+function entityTypeFor(
+  companyType: string,
+  given: ProducerEntityType | undefined,
+  fallback: ProducerEntityType,
+): ProducerEntityType {
+  const group = producerAccountGroup(companyType);
+  if (!group) return given ?? fallback;
+  if (given !== undefined && given !== group.entityType) {
+    throw new ValidationError(
+      "Validation failed",
+      `entityType ${given} does not match companyType "${companyType}" (${group.label.en}), which verifies as ${group.entityType}. Production companies, brands and agencies verify as COMPANY; independent professionals (freelance) as INDIVIDUAL.`,
+    );
+  }
+  return group.entityType;
+}
 
 // Base shape for the public profile screen — bare view enriched with the
 // fields that aren't on ProducerPublicView (city, memberSince). The
@@ -76,7 +103,11 @@ export class ProducerService {
       website: input.website,
       foundedYear: input.foundedYear ?? null,
       // Round 4 set 2: decides which documents the verification needs.
-      entityType: input.entityType ?? defaultEntityTypeFor(input.companyType),
+      entityType: entityTypeFor(
+        input.companyType,
+        input.entityType,
+        defaultEntityTypeFor(input.companyType),
+      ),
     });
   }
 
@@ -86,16 +117,26 @@ export class ProducerService {
   ): Promise<ProducerProfile> {
     const current = await this.repo.findByUserId(userId);
     if (!current) throw new NotFoundError("Producer profile not found");
-    // Round 4 set 2: an explicit entityType wins; otherwise a companyType
-    // change carries its default with it (freelance → INDIVIDUAL).
+    // Round 4 set 2: entityType follows the account group (companyType);
+    // a given entityType must match it.
     const entityType =
-      input.entityType ??
-      (input.companyType !== undefined &&
-      input.companyType !== current.companyType
-        ? defaultEntityTypeFor(input.companyType)
-        : current.entityType);
+      input.companyType === undefined && input.entityType === undefined
+        ? current.entityType
+        : entityTypeFor(
+            input.companyType ?? current.companyType,
+            input.entityType,
+            current.entityType,
+          );
+    const entityTypeChanged = entityType !== current.entityType;
     const updated = await this.repo.update(current.id, {
-      ...(entityType !== current.entityType && { entityType }),
+      ...(entityTypeChanged && { entityType }),
+      // An approval the previous build granted carries no type yet: it was
+      // granted for the type in force until now.
+      ...(entityTypeChanged &&
+        current.verified &&
+        current.verifiedEntityType === null && {
+          verifiedEntityType: current.entityType,
+        }),
       ...(input.companyName !== undefined && {
         companyName: redactContactDetails(input.companyName),
       }),
@@ -117,10 +158,11 @@ export class ProducerService {
             : this.logoUrlFromKey(current.id, input.logoKey),
       }),
     });
-    if (entityType === current.entityType) return updated;
+    if (!entityTypeChanged) return updated;
     // A different entityType needs a different set of documents. The badge
-    // goes if the approved documents do not cover the new set, and comes
-    // back on a change back while that approval is still running.
+    // goes unless the approval covers the new type (it was granted for it,
+    // or recent approvals cover it), and comes back on a change back while
+    // that approval is still running.
     await this.producerVerification.recompute(userId, "ENTITY_TYPE_CHANGED");
     return this.getOwn(userId);
   }
