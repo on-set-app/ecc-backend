@@ -258,6 +258,17 @@ describe("AuthService.emailStatus", () => {
     ]);
   });
 
+  it.each([
+    ["an IPv6 address by its /64", "2001:DB8:A:B:1:2:3:4", "2001:db8:a:b::/64"],
+    ["an IPv4-mapped address by its IPv4", "::ffff:1.2.3.4", "1.2.3.4"],
+  ])("keys the IP bucket of %s", async (_label, ip, subject) => {
+    const { service, prisma } = makeDeps();
+
+    await service.emailStatus({ email: EMAIL }, { ip });
+
+    expect(bucketKeys(prisma)[0]).toBe(`email-status:ip:${subject}`);
+  });
+
   it("counts only the email bucket when the IP is unknown", async () => {
     const { service, prisma } = makeDeps();
 

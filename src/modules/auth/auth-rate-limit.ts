@@ -12,6 +12,8 @@ import { RATE_LIMIT_WINDOW_SECONDS } from "./otp/otp.constants";
 // statement (`INSERT … ON CONFLICT DO UPDATE … RETURNING count`), so parallel
 // requests can never share a count. Used by the code request (otp:email,
 // otp:ip) and the email-status check (email-status:email, email-status:ip).
+// The ip buckets are keyed by rateLimitIpKey: an IPv4 address, or an IPv6
+// /64, so one IPv6 subscriber cannot mint a fresh bucket per address.
 // Over the limit it throws the same 429 for every door: OTP_TOO_MANY_ATTEMPTS
 // with params.retryAfterSeconds — the app handles one shape.
 // =============================================================================

@@ -14,6 +14,7 @@ import type {
 } from "@shared";
 import { isKnownLegalVersion } from "@shared";
 
+import { rateLimitIpKey } from "../../common/net/rate-limit-ip-key";
 import {
   AccountExistsError,
   AccountLockedError,
@@ -73,7 +74,7 @@ export class AuthService {
     if (ctx.ip) {
       await consumeAuthRateLimit(
         this.prisma,
-        `${RATE_LIMIT_SCOPES.STATUS_IP}:${ctx.ip}`,
+        `${RATE_LIMIT_SCOPES.STATUS_IP}:${rateLimitIpKey(ctx.ip)}`,
         limits.maxPerIpPerHour,
         now,
         title,

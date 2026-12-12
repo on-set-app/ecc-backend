@@ -33,8 +33,10 @@ const STATUS_PER_IP = 5;
 const OTP_PER_EMAIL = 4;
 const MINUTE = 60_000;
 const PREFIX = `ef-${process.pid}-`;
-// TEST-NET-3: every IP this suite uses, so its buckets can be swept.
+// TEST-NET-3: every IPv4 this suite uses, so its buckets can be swept.
 const IP_PREFIX = "203.0.113.";
+// The IPv6 documentation range, one /48 per run: its /64 buckets are swept.
+const IPV6_PREFIX = `2001:db8:${(process.pid % 0xffff).toString(16)}:`;
 
 /** The app's OtpService on a clock the test sets (its `now()` seam). */
 class ClockedOtpService extends OtpService {
@@ -60,6 +62,7 @@ describe("integration — email-first sign-up (round 4 set 2, part 1)", () => {
   let clock: ClockedOtpService;
   let seq = 0;
   let ipSeq = 0;
+  let ipv6Seq = 0;
   let email: string;
   let ip: string;
 
@@ -76,6 +79,7 @@ describe("integration — email-first sign-up (round 4 set 2, part 1)", () => {
         OR: [
           { key: { contains: PREFIX } },
           { key: { contains: `:${IP_PREFIX}` } },
+          { key: { contains: `:${IPV6_PREFIX}` } },
         ],
       },
     });
@@ -145,6 +149,11 @@ describe("integration — email-first sign-up (round 4 set 2, part 1)", () => {
 
   function freshIp(): string {
     return `${IP_PREFIX}${++ipSeq}`;
+  }
+
+  /** The first four groups of a fresh IPv6 /64, e.g. `2001:db8:1a2b:3`. */
+  function freshIpv6Net(): string {
+    return `${IPV6_PREFIX}${(++ipv6Seq).toString(16)}`;
   }
 
   // --- account shapes --------------------------------------------------------
@@ -418,6 +427,54 @@ describe("integration — email-first sign-up (round 4 set 2, part 1)", () => {
       expect(tooManyShape(limited)).toEqual(tooManyShape(otpLimited));
       // Another IP is its own bucket.
       await status(`${PREFIX}${seq}-last@example.test`, freshIp()).expect(200);
+    });
+
+    it(`counts one IPv6 /64 as one IP: the ${STATUS_PER_IP + 1}th check from anywhere in it is refused`, async () => {
+      const net = freshIpv6Net();
+      const inNet = [
+        `${net}::1`,
+        `${net}:ffff:ffff:ffff:ffff`,
+        `${net.toUpperCase()}:0:0:0:abcd`,
+        `${net}:1234:5678::9`,
+        `${net}::203.0.113.250`,
+      ];
+      for (const [i, from] of inNet.entries()) {
+        await status(`${PREFIX}${seq}-${i}@example.test`, from).expect(200);
+      }
+
+      const limited = await status(
+        `${PREFIX}${seq}-last@example.test`,
+        `${net}::2`,
+      );
+      expect(limited.status).toBe(429);
+      expect(limited.body.code).toBe("OTP_TOO_MANY_ATTEMPTS");
+      // The neighbouring /64 is its own bucket.
+      await status(
+        `${PREFIX}${seq}-last@example.test`,
+        `${freshIpv6Net()}::1`,
+      ).expect(200);
+
+      const bucket = await prisma.authRateLimit.findUniqueOrThrow({
+        where: { key: `email-status:ip:${net}::/64` },
+      });
+      expect(bucket.count).toBe(STATUS_PER_IP + 1);
+    });
+
+    it("keys the code request's IP bucket the same way: the IPv6 /64, the IPv4 of a mapped address", async () => {
+      const net = freshIpv6Net();
+      const v4 = freshIp();
+      await post("/v1/auth/otp/request", { email }, `${net}::1`).expect(204);
+      await post("/v1/auth/otp/request", { email }, `${net}::2`).expect(204);
+      await post("/v1/auth/otp/request", { email }, v4).expect(204);
+      await post("/v1/auth/otp/request", { email }, `::ffff:${v4}`).expect(204);
+
+      const buckets = await prisma.authRateLimit.findMany({
+        where: { key: { in: [`otp:ip:${net}::/64`, `otp:ip:${v4}`] } },
+      });
+      expect(Object.fromEntries(buckets.map((b) => [b.key, b.count]))).toEqual({
+        [`otp:ip:${net}::/64`]: 2,
+        [`otp:ip:${v4}`]: 2,
+      });
     });
 
     it("never spends the code-request budget, and is not blocked by it", async () => {
