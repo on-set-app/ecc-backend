@@ -333,8 +333,11 @@ language (AR default, EN) and ToS/Privacy consent.
 - **S2-D Onboarding basics.** Language at sign-up (AR default) and consent are already supported;
   verify the contract covers them. Final ToS/Privacy versions are needed before launch.
 
-Contract: `docs/round-4/SET2-CONTRACT.md` (backend ↔ mobile) drafted once the questions below are
-answered; it must be copied byte for byte to the mobile repo.
+Contract: `docs/round-4/SET2-CONTRACT.md`, written by the mobile session (ecc-mobile cb67ebd) and
+copied here byte for byte. **Where it differs from the workstreams above, the contract wins**: the
+route is `POST /v1/auth/email/status`; a verify with a `signup` block on a finished account keeps
+answering 409 `ACCOUNT_EXISTS`; the role is still set with `POST /auth/role` (no `role` in the
+`signup` block); no logout route; the producer kind is `entityType` COMPANY | INDIVIDUAL.
 
 ### Questions for the owner (2026-12-12)
 1. The producer account types (the Notion list, 4 groups, with Arabic): please paste them here. Code
@@ -473,3 +476,23 @@ answered; it must be copied byte for byte to the mobile repo.
 - 2026-12-12 — Owner answered the planning questions (relayed with Allow): email check, one role per
   email, no mismatch flow, remove Calendar entirely, onboarding = intro photos + producer sign-up, this
   set before old set 2. Backend facts mapped; backend plan + 8 questions written to §4b.
+- 2026-12-12 — **Owner answers to the set-2 questions** (relayed with Allow, "go with your picks"):
+  1. Producer account types: a code list now, four groups — production company, brand, agency,
+     independent professional (EN/AR labels).
+  2. Documents: production company and brand = Commercial Registry + Tax ID + representative's ID,
+     all required; agency = the same, agency credentials optional; business licence optional for any
+     company; independent professional = national ID only.
+  3. Automated checks: file type, size and completeness, plus Didit for the person's ID. No OCR or
+     registry lookup.
+  4. Producers can submit their first project while verification is pending; only approval (going
+     live) is blocked.
+  5. At 12 months the badge goes off, live projects stay live, new projects are blocked until
+     re-verified.
+  6. Agency team members are a separate set right after this one; only the organisation profile now.
+  7. Existing verified producers stay verified until their approval date + 12 months.
+  8. Final Terms/Privacy not ready; keep the placeholders.
+  Contract: the mobile session's `SET2-CONTRACT.md` (ecc-mobile cb67ebd), copied here byte for byte;
+  it supersedes §4b where they differ. Backend ships it as **two PRs**: PR A = Part 1 (email-first
+  sign-up) + Calendar removal, on `feat/production-round-4-set2` (mobile PR 1 needs it); PR B =
+  Part 2 (producer verification, the draft), on `feat/production-round-4-set2-producer`, stacked on
+  PR A, so Part 2's names can be confirmed before it reaches TestFlight producers.
