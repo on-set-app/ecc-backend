@@ -1,6 +1,7 @@
 import {
   PRODUCER_REQUIRED_KINDS,
   PRODUCER_VERIFICATION_RENEWAL_WINDOW_DAYS,
+  PRODUCER_VERIFICATION_SET_WINDOW_DAYS,
   PRODUCER_VERIFICATION_VALID_MONTHS,
   ProducerVerificationStates,
   type ProducerEntityType,
@@ -20,11 +21,18 @@ import {
 //                 kind in it satisfies it (INDIVIDUAL: NATIONAL_ID | PASSPORT)
 //   cycle         one approval: verifiedAt (start) .. verificationExpiresAt
 //   fresh         an APPROVED row filed after the cycle start (any APPROVED row
-//                 when the producer was never approved). Only fresh rows can
-//                 grant or renew, so a renewal is a full new set of documents.
-//   current       an APPROVED row that still counts: any APPROVED row, except
-//                 that from 30 days before the end only fresh rows do (the old
-//                 cycle's documents are on their way out).
+//                 when the producer was never approved).
+//   recent        an APPROVED row decided in the last 90 days
+//                 (PRODUCER_VERIFICATION_SET_WINDOW_DAYS).
+//   counting      fresh AND recent. Only counting rows grant or renew, so a
+//                 renewal is a full new set, and a set is filed together: an
+//                 approval left waiting 90 days for the rest stops counting.
+//   standing      an APPROVED row the live approval rests on: filed up to the
+//                 cycle start, while the badge is live and renewal not yet
+//                 open (from 30 days before the end the old cycle's documents
+//                 are on their way out).
+//   current       counting or standing: the requirement is met, and filing
+//                 that document again is refused.
 // Legacy kinds (FILM_SYNDICATE, PORTFOLIO_URL, REFERENCE) are in no
 // requirement, so they never count; optional kinds never count either.
 // =============================================================================
@@ -43,6 +51,8 @@ export interface PolicyRow {
   readonly kind: string;
   readonly status: VerificationStatus;
   readonly createdAt: Date;
+  /** When it was decided; null on rows written without one (then createdAt). */
+  readonly reviewedAt: Date | null;
 }
 
 /**
@@ -109,14 +119,53 @@ export function isFreshApproval(
   );
 }
 
+/** Decided within the last PRODUCER_VERIFICATION_SET_WINDOW_DAYS. */
+export function isRecentApproval(row: PolicyRow, now: Date): boolean {
+  if (row.status !== "APPROVED") return false;
+  const decidedAt = row.reviewedAt ?? row.createdAt;
+  return (
+    decidedAt.getTime() >=
+    now.getTime() - PRODUCER_VERIFICATION_SET_WINDOW_DAYS * MS_PER_DAY
+  );
+}
+
+/** Counts toward a grant or a renewal: fresh and recent. */
+export function countsTowardGrant(
+  row: PolicyRow,
+  profile: PolicyProfile,
+  now: Date,
+): boolean {
+  return isFreshApproval(row, profile) && isRecentApproval(row, now);
+}
+
+/**
+ * Part of the live approval: filed up to the cycle start (the case it was
+ * granted on, however long ago), while the badge is live and renewal is not
+ * open yet.
+ */
+export function isStandingApproval(
+  row: PolicyRow,
+  profile: PolicyProfile,
+  now: Date,
+): boolean {
+  return (
+    row.status === "APPROVED" &&
+    isApprovalLive(profile, now) &&
+    !isRenewalOpen(profile, now) &&
+    !isFreshApproval(row, profile)
+  );
+}
+
+/** The requirement is met by this row: it counts, or it stands. */
 export function isCurrentApproval(
   row: PolicyRow,
   profile: PolicyProfile,
   now: Date,
 ): boolean {
-  if (row.status !== "APPROVED") return false;
-  if (profile.verifiedAt === null) return true;
-  return isRenewalOpen(profile, now) ? isFreshApproval(row, profile) : true;
+  return (
+    countsTowardGrant(row, profile, now) ||
+    isStandingApproval(row, profile, now)
+  );
 }
 
 export type RequirementStatus =
@@ -152,7 +201,8 @@ function latestOf(rows: readonly PolicyRow[]): PolicyRow | undefined {
  * One requirement's status. A current approval satisfies it outright (a
  * later duplicate that was rejected does not un-approve it). Otherwise its
  * latest row decides; an APPROVED row that is no longer current reads as
- * EXPIRED — it belonged to a cycle that is over.
+ * EXPIRED — it belonged to a cycle that is over, or it waited too long for
+ * the rest of the set.
  */
 export function requirementStatus(
   kinds: readonly string[],
@@ -237,8 +287,9 @@ export type RecomputeOutcome =
 
 /**
  * What the producer's approval bookkeeping should do after a decision or an
- * entityType change. Never revokes on a decision: a producer approved under
- * the old rules (owner Q7) keeps the badge until it expires, whatever is
+ * entityType change. Grants (or renews) on a counting row for every
+ * requirement. Never revokes on a decision: a producer approved under the
+ * old rules (owner Q7) keeps the badge until it expires, whatever is
  * approved or rejected in the meantime. Expiry itself is the cron's job.
  */
 export function decideRecompute(
@@ -250,7 +301,9 @@ export function decideRecompute(
   const requirements = PRODUCER_REQUIRED_KINDS[profile.entityType];
 
   const caseRows = requirements.map((kinds) =>
-    latestOf(rowsFor(kinds, rows).filter((r) => isFreshApproval(r, profile))),
+    latestOf(
+      rowsFor(kinds, rows).filter((r) => countsTowardGrant(r, profile, now)),
+    ),
   );
   if (caseRows.every((row): row is PolicyRow => row !== undefined)) {
     return { action: "GRANT", caseRowIds: caseRows.map((row) => row.id) };
@@ -259,7 +312,7 @@ export function decideRecompute(
   if (reason !== "ENTITY_TYPE_CHANGED") return { action: "NONE" };
 
   const covered = requirements.every((kinds) =>
-    rowsFor(kinds, rows).some((row) => row.status === "APPROVED"),
+    rowsFor(kinds, rows).some((row) => isRecentApproval(row, now)),
   );
   if (profile.verified && !covered) return { action: "REVOKE" };
   const cycleLive =

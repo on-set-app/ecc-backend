@@ -25,7 +25,7 @@ import {
   daysUntil,
   decideRecompute,
   isCurrentApproval,
-  isRenewalOpen,
+  isStandingApproval,
   renewalOpensAt,
   summarize,
   type PolicyProfile,
@@ -57,6 +57,7 @@ const POLICY_ROW_SELECT = {
   kind: true,
   status: true,
   createdAt: true,
+  reviewedAt: true,
 } satisfies Prisma.VerificationSelect;
 
 export type ProducerVerificationFacts = {
@@ -152,9 +153,12 @@ export class ProducerVerificationService {
    *   - one PENDING row per requirement (NATIONAL_ID and PASSPORT share one),
    *     one per kind otherwise → VERIFICATION_PENDING_EXISTS;
    *   - a required kind whose requirement is already met by a current
-   *     approval → VERIFICATION_ALREADY_APPROVED until renewal opens, 30 days
-   *     before the approval ends (params.renewableFrom; null when there is no
-   *     approval to renew yet, e.g. the other documents are still missing).
+   *     approval → VERIFICATION_ALREADY_APPROVED. When the live approval
+   *     rests on it, until renewal opens 30 days before the end
+   *     (params.renewableFrom); otherwise (an approval toward a set still
+   *     being completed) renewableFrom is null. An approval that no longer
+   *     counts — decided more than 90 days ago, or from a cycle that is
+   *     over — does not stand in the way.
    * Optional and legacy kinds can be re-filed whenever nothing is pending.
    */
   async assertMayFileInTx(
@@ -177,9 +181,9 @@ export class ProducerVerificationService {
     }
     if (!requirement) return;
     if (!rows.some((row) => isCurrentApproval(row, profile, now))) return;
-    const opensAt = isRenewalOpen(profile, now)
-      ? null
-      : renewalOpensAt(profile);
+    const opensAt = rows.some((row) => isStandingApproval(row, profile, now))
+      ? renewalOpensAt(profile)
+      : null;
     throw new VerificationAlreadyApprovedError(
       "Document already approved",
       opensAt

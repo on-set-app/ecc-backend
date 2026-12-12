@@ -401,6 +401,38 @@ describe("integration — producer business verification (round 4 set 2)", () =>
       ).toBe(1);
     });
 
+    it("needs the set within 90 days: an older approval no longer counts and can be filed again", async () => {
+      const producer = await makeProducer();
+      // Approved 100 days ago; the rest of the set never followed.
+      await prisma.verification.create({
+        data: {
+          userId: producer.userId,
+          kind: "COMMERCIAL_REGISTRY",
+          status: "APPROVED",
+          createdAt: days(-101),
+          reviewedAt: days(-100),
+        },
+      });
+      for (const kind of ["TAX_ID", "REPRESENTATIVE_ID"]) {
+        const filed = await fileOk(producer, kind);
+        await approve(filed.id).expect(200);
+      }
+      expect((await profileOf(producer.userId)).verified).toBe(false);
+      expect(await summaryOf(producer)).toMatchObject({
+        state: "NOT_SUBMITTED",
+        missingKinds: ["COMMERCIAL_REGISTRY"],
+      });
+      expect((await notificationsOf(producer.userId)).at(-1)!.title).toBe(
+        "Verification partly approved",
+      );
+
+      // No VERIFICATION_ALREADY_APPROVED for the stale one.
+      const refiled = await fileOk(producer, "COMMERCIAL_REGISTRY");
+      await approve(refiled.id).expect(200);
+      expect((await profileOf(producer.userId)).verified).toBe(true);
+      expect((await summaryOf(producer)).state).toBe("APPROVED");
+    });
+
     it("never moves the dates on an optional document", async () => {
       const producer = await verifiedCompany();
       const before = await profileOf(producer.userId);

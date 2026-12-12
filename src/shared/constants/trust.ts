@@ -63,6 +63,14 @@ export const PRODUCER_VERIFICATION_VALID_MONTHS = 12;
 /** Days before expiry from which approved documents may be re-filed. */
 export const PRODUCER_VERIFICATION_RENEWAL_WINDOW_DAYS = 30;
 
+/**
+ * How recent an approved document must be to count toward a grant or a
+ * renewal (and toward keeping the badge across an entityType change): its
+ * decision was made within this many days. An older approval no longer
+ * counts and the document can be filed again.
+ */
+export const PRODUCER_VERIFICATION_SET_WINDOW_DAYS = 90;
+
 /** "Approval expires soon" reminders, in days before expiry, largest first. */
 export const PRODUCER_VERIFICATION_REMINDER_DAYS = [30, 7] as const;
 
