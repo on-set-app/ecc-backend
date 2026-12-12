@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 
 import {
+  NO_CONFLICT,
   nextShootDay,
   platformDayStartUtc,
   platformMonthStart,
@@ -14,7 +15,6 @@ import {
 } from "@shared";
 
 import { NotFoundError } from "../../common/errors/app-error";
-import { ConflictService } from "../availability/conflict.service";
 import { publishedLocation } from "../project/published-location";
 import { TalentRepository } from "../talent/talent.repository";
 
@@ -34,9 +34,8 @@ import {
 // broken app, not a fast one.
 //
 // Every read fires together in one Promise.all — seven queries, no waterfall
-// and no N+1. In particular the conflict check for the invitation cards uses
-// ONE pre-loaded schedule rather than one lookup per card. Each query is
-// covered by an index named in the Phase 8 migration.
+// and no N+1. Each query is covered by an index named in the Phase 8
+// migration.
 // =============================================================================
 
 @Injectable()
@@ -44,7 +43,6 @@ export class HubService {
   constructor(
     private readonly repo: HubRepository,
     private readonly talents: TalentRepository,
-    private readonly conflicts: ConflictService,
   ) {}
 
   async load(userId: string, now: Date = new Date()): Promise<HubView> {
@@ -61,7 +59,6 @@ export class HubService {
       savedDrafts,
       tapesRequested,
       completedThisMonth,
-      schedule,
     ] = await Promise.all([
       this.repo.findUpcomingShoots(talent.id, now),
       this.repo.findNextDeadline(talent.id, now),
@@ -70,24 +67,12 @@ export class HubService {
       this.repo.countSavedDrafts(talent.id),
       this.repo.countTapesRequested(talent.id),
       this.repo.countCompletedSince(talent.id, monthStart),
-      this.conflicts.loadSchedule(talent.id, now),
     ]);
 
     return {
       nextShoot: pickNextShoot(shoots, toPlatformDay(now)),
       nextDeadline: deadline ? toNextDeadline(deadline) : null,
-      invitations: invitations.map((inv) =>
-        toHubInvitation(
-          inv,
-          this.conflicts.check(schedule, {
-            id: inv.role.project.id,
-            shootStart: inv.role.project.shootStart,
-            shootEnd: inv.role.project.shootEnd,
-            shootMode: inv.role.project.shootMode,
-            shootDays: inv.role.project.shootDays,
-          }),
-        ),
-      ),
+      invitations: invitations.map(toHubInvitation),
       counters: {
         pendingApplications,
         savedDrafts,
@@ -166,10 +151,7 @@ function toNextDeadline(row: HubDeadlineRow): HubNextDeadline | null {
   };
 }
 
-function toHubInvitation(
-  row: HubInvitationRow,
-  conflict: HubInvitation["conflict"],
-): HubInvitation {
+function toHubInvitation(row: HubInvitationRow): HubInvitation {
   return {
     id: row.id,
     roleId: row.role.id,
@@ -178,6 +160,8 @@ function toHubInvitation(
     projectTitle: row.role.project.title,
     producerName: row.producer.companyName,
     createdAt: row.createdAt.toISOString(),
-    conflict,
+    // Deprecated (round 4 set 2): the Calendar is gone, nothing is checked.
+    // The round-4 app requires the field, so it carries the no-clash shape.
+    conflict: NO_CONFLICT,
   };
 }

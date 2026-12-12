@@ -85,10 +85,10 @@ export const ApplicationRolePreview = z.object({
   projectId: z.string(),
   projectTitle: z.string(),
   category: z.string(),
-  // ON-SET Phase 8: the dates the availability calendar plots a pending
-  // application on. Free to carry — the mapper already holds the project row
-  // — and the alternative was one project read per application to draw a dot.
-  // Null on the projects published before dates were required at submit.
+  // ON-SET Phase 8: the shoot dates of the role applied to. Free to carry —
+  // the mapper already holds the project row — and the alternative was one
+  // project read per application to show them. Null on the projects
+  // published before dates were required at submit.
   shootStart: z.string().datetime().nullable(),
   shootEnd: z.string().datetime().nullable(),
   // Production round 1 — DAYS: the shoot is exactly shootDays (YYYY-MM-DD);

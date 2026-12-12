@@ -12,7 +12,6 @@ import type {
   BookingRolePreview,
   BookingTalentPreview,
   BookingView,
-  ConflictInfo,
 } from "@shared";
 
 import { publishedLocation } from "../project/published-location";
@@ -134,7 +133,7 @@ export function toBookingProducerPreview(
 export function toBookingView(
   booking: BookingWithEmbeds,
   embed: "none" | "talent" | "producer" | "full" | "role" = "full",
-  opts: { viewer?: BookingViewer; conflict?: ConflictInfo | null } = {},
+  opts: { viewer?: BookingViewer } = {},
 ): BookingView {
   const embedRole = embed !== "none";
   const embedTalent = embed === "producer" || embed === "full";
@@ -168,9 +167,7 @@ export function toBookingView(
     // talent went unpaid, and no read path may render it as one.
     paidOnTime: booking.paidOnTime ?? null,
     paidOnTimeAt: booking.paidOnTimeAt?.toISOString() ?? null,
-    // ON-SET Phase 8. `null` means NOT COMPUTED — only the talent-side read of
-    // an ISSUED offer passes a real check, because that is the one moment the
-    // answer changes a decision. It is not the same as `{status: 'NONE'}`.
-    conflict: opts.conflict ?? null,
+    // Deprecated (round 4 set 2): the Calendar is gone, nothing is checked.
+    conflict: null,
   };
 }

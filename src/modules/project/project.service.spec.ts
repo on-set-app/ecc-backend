@@ -2375,9 +2375,8 @@ describe("ProjectService — shoot dates at submit", () => {
   const verified = { id: "p1", userId: "u1", verified: true };
 
   it("rejects a submit with no shoot start date", async () => {
-    // Conflict detection, the T-2 reminder and the shoot-day notification
-    // all key off this field. A published project without one is invisible
-    // to every one of them.
+    // The T-2 reminder and the shoot-day notification both key off this
+    // field. A published project without one is invisible to them.
     const { svc, repo } = makeService(verified);
     repo.findById.mockResolvedValue(
       withRoles(makeProjectRow({ shootStart: null }), [makeRoleRow()]),

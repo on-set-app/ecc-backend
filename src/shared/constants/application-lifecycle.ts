@@ -1,10 +1,10 @@
 // =============================================================================
 // Application lifecycle constants (ON-SET Phase 9) — mirrored to mobile.
 // -----------------------------------------------------------------------------
-// "Which applications are still live" is asked by the talent's calendar, the
-// producer's dashboard counts and the applicant folders. Phase 8 answered it
-// with a private Set inside the mobile schedule code; this is that set,
-// promoted to the shared tree before a second copy could drift from it.
+// "Which applications are still live" is asked by the producer's dashboard
+// counts and the applicant folders. Phase 8 answered it with a private Set
+// inside the mobile schedule code; this is that set, promoted to the shared
+// tree before a second copy could drift from it.
 // =============================================================================
 
 import { ApplicationStatuses, type ApplicationStatus } from "../enums";

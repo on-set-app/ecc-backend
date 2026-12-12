@@ -61,14 +61,7 @@ export type HubInvitationRow = {
   role: {
     id: string;
     title: string;
-    project: {
-      id: string;
-      title: string;
-      shootStart: Date | null;
-      shootEnd: Date | null;
-      shootMode: ShootMode;
-      shootDays: string[];
-    };
+    project: { id: string; title: string };
   };
   producer: { companyName: string };
 };
@@ -199,16 +192,7 @@ export class HubRepository {
           select: {
             id: true,
             title: true,
-            project: {
-              select: {
-                id: true,
-                title: true,
-                shootStart: true,
-                shootEnd: true,
-                shootMode: true,
-                shootDays: true,
-              },
-            },
+            project: { select: { id: true, title: true } },
           },
         },
         producer: { select: { companyName: true } },

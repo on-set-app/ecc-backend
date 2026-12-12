@@ -290,40 +290,25 @@ function makeBookingRow(overrides: Partial<Booking> = {}): BookingWithEmbeds {
   };
 }
 
-/**
- * ON-SET Phase 8 conflict checker. Defaults to a clean calendar so existing
- * tests are unaffected; the conflict-specific tests below override it.
- */
-function makeConflicts() {
-  return {
-    loadSchedule: jest.fn().mockResolvedValue({ commitments: [] }),
-    check: jest.fn().mockReturnValue({ status: "NONE", items: [] }),
-    checkOne: jest.fn().mockResolvedValue({ status: "NONE", items: [] }),
-  };
-}
-
 function makeService(
   overrides: {
     bookings?: ReturnType<typeof makeBookingRepo>;
     talents?: ReturnType<typeof makeTalentRepo>;
     producers?: ReturnType<typeof makeProducerRepo>;
     events?: { emitAsync: jest.Mock };
-    conflicts?: ReturnType<typeof makeConflicts>;
   } = {},
 ) {
   const bookings = overrides.bookings ?? makeBookingRepo();
   const talents = overrides.talents ?? makeTalentRepo();
   const producers = overrides.producers ?? makeProducerRepo();
   const events = overrides.events ?? { emitAsync: jest.fn() };
-  const conflicts = overrides.conflicts ?? makeConflicts();
   const service = new BookingService(
     bookings as unknown as BookingRepository,
     talents as unknown as TalentRepository,
     producers as unknown as ProducerRepository,
     events as unknown as EventEmitter2,
-    conflicts as unknown as ConstructorParameters<typeof BookingService>[4],
   );
-  return { service, bookings, talents, producers, events, conflicts };
+  return { service, bookings, talents, producers, events };
 }
 
 // =============================================================================
@@ -1074,7 +1059,7 @@ describe("BookingService.attestPayment", () => {
 });
 
 // =============================================================================
-// ON-SET Phase 8 — the shoot address reveal (D3) and the conflict check.
+// ON-SET Phase 8 — the shoot address reveal (D3).
 //
 // The address rule is a disclosure rule, so the tests that matter are the
 // ones asserting it stays CLOSED: an address is where a named person will
@@ -1190,47 +1175,19 @@ describe("shoot address reveal", () => {
   });
 });
 
-describe("booking conflict check", () => {
-  it("checks an ISSUED offer, because that is where Accept lives", async () => {
+// Round 4 set 2: the Calendar is gone. BookingView keeps the deprecated
+// `conflict` field for one release (the round-4 app parses it) and always
+// sends null — including on the ISSUED offer that used to carry a check.
+describe("booking conflict field (deprecated)", () => {
+  it("is null on the talent's ISSUED offer", async () => {
     const bookings = makeBookingRepo();
     bookings.findById.mockResolvedValue(makeBookingRow({ status: "ISSUED" }));
-    const conflicts = makeConflicts();
-    conflicts.checkOne.mockResolvedValue({
-      status: "CONFLICT",
-      items: [
-        {
-          kind: "BOOKING",
-          bookingId: "other",
-          projectId: "p9",
-          projectTitle: "Ramadan Ad",
-          start: "2026-09-12",
-          end: "2026-09-14",
-        },
-      ],
-    });
-    const { service } = makeService({ bookings, conflicts });
+    const { service } = makeService({ bookings });
 
-    const view = await service.getOneForTalent("u-t", "b1");
-
-    expect(view.conflict?.status).toBe("CONFLICT");
-    expect(view.conflict?.items[0].projectTitle).toBe("Ramadan Ad");
+    expect((await service.getOneForTalent("u-t", "b1")).conflict).toBeNull();
   });
 
-  it("does not check an ACCEPTED booking", async () => {
-    // The decision has been made. Warning about a clash they committed to
-    // would be a warning about their own past choice.
-    const bookings = makeBookingRepo();
-    bookings.findById.mockResolvedValue(makeBookingRow({ status: "ACCEPTED" }));
-    const conflicts = makeConflicts();
-    const { service } = makeService({ bookings, conflicts });
-
-    const view = await service.getOneForTalent("u-t", "b1");
-
-    expect(conflicts.checkOne).not.toHaveBeenCalled();
-    expect(view.conflict).toBeNull();
-  });
-
-  it("leaves conflict null on the producer-side read", async () => {
+  it("is null on the producer-side read", async () => {
     const bookings = makeBookingRepo();
     bookings.findById.mockResolvedValue(makeBookingRow({ status: "ISSUED" }));
     const { service } = makeService({ bookings });

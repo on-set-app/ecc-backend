@@ -509,37 +509,23 @@ export const NotificationPriorities = {
   Silent: "SILENT",
 } as const satisfies Record<string, NotificationPriority>;
 
-// --- ON-SET Phase 8: schedule conflicts ---------------------------------------
-// What collided with a candidate shoot window.
-//   BOOKING      an ACCEPTED booking whose project window overlaps
-//   BLOCKED_DAY  a day the talent marked unavailable themselves
-export const ConflictKindValues = ["BOOKING", "BLOCKED_DAY"] as const;
-export type ConflictKind = (typeof ConflictKindValues)[number];
-
-export const ConflictKinds = {
-  Booking: "BOOKING",
-  BlockedDay: "BLOCKED_DAY",
-} as const satisfies Record<string, ConflictKind>;
-
+// --- Schedule conflicts (deprecated) -------------------------------------------
 /**
- * The outcome of a conflict check — three states, not a boolean.
+ * @deprecated Calendar removed in round 4 set 2; always no-conflict; field
+ * removed next release.
  *
- *   NONE     checked against a real window, nothing collides
- *   CONFLICT checked, something collides (see `items`)
- *   UNKNOWN  **could not check** — the project has no shoot dates
- *
- * UNKNOWN exists because most projects published before ON-SET Phase 8 have
- * no `shootStart`, and a two-state check would report those as "no conflict".
- * A green tick that actually means "we had nothing to compare" is the one
- * failure mode of this feature that costs a talent a double-booked day.
+ * `conflict.status` on the one view that still sends a conflict object (see
+ * dto/conflict.ts). The calendar's checker also answered CONFLICT and UNKNOWN,
+ * and listed BOOKING / BLOCKED_DAY items; with the checker gone NONE is the
+ * only value sent, so it is the only one listed. Builds that still enumerate
+ * all three parse it unchanged.
  */
-export const ConflictCheckValues = ["NONE", "CONFLICT", "UNKNOWN"] as const;
+export const ConflictCheckValues = ["NONE"] as const;
 export type ConflictCheck = (typeof ConflictCheckValues)[number];
 
+/** @deprecated See ConflictCheckValues. */
 export const ConflictChecks = {
   None: "NONE",
-  Conflict: "CONFLICT",
-  Unknown: "UNKNOWN",
 } as const satisfies Record<string, ConflictCheck>;
 
 // Subject-type keys for the polymorphic `Notification.subjectType` column.
