@@ -121,6 +121,28 @@ export const VERIFICATION_BACK_REQUIRED_KINDS = [
   "REPRESENTATIVE_ID",
 ] as const satisfies readonly VerificationKind[];
 
+/**
+ * Kinds whose document is a person's ID. Its number is personal data: an
+ * admin may not enter it as a `referenceNumber` on approve (400), and it is
+ * never shown on the producer trust card.
+ */
+export const VERIFICATION_PERSONAL_ID_KINDS = [
+  "NATIONAL_ID",
+  "PASSPORT",
+  "REPRESENTATIVE_ID",
+] as const satisfies readonly VerificationKind[];
+
+/**
+ * Licence kinds: the only rows whose reviewer-entered `referenceNumber` the
+ * public producer trust card shows ("Film Syndicate licence #4471"). The tax
+ * card (TAX_ID) is deliberately not one — its number is never published.
+ */
+export const VERIFICATION_LICENCE_KINDS = [
+  "COMMERCIAL_REGISTRY",
+  "FILM_SYNDICATE",
+  "BUSINESS_LICENSE",
+] as const satisfies readonly VerificationKind[];
+
 export function isVerificationLinkKind(kind: VerificationKind): boolean {
   return (VERIFICATION_LINK_KINDS as readonly string[]).includes(kind);
 }
@@ -137,6 +159,10 @@ export function isVerificationBackRequiredKind(
   kind: VerificationKind,
 ): boolean {
   return (VERIFICATION_BACK_REQUIRED_KINDS as readonly string[]).includes(kind);
+}
+
+export function isVerificationPersonalIdKind(kind: VerificationKind): boolean {
+  return (VERIFICATION_PERSONAL_ID_KINDS as readonly string[]).includes(kind);
 }
 
 // --- Round 4 set 2: producer business verification ----------------------------

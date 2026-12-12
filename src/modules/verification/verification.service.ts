@@ -15,6 +15,7 @@ import { ulid } from "ulid";
 
 import {
   Events,
+  isVerificationPersonalIdKind,
   isVerificationTalentKind,
   producerKindsFor,
   VERIFICATION_DOC_KEY_PREFIX,
@@ -332,6 +333,18 @@ export class VerificationService {
     input: ApproveVerificationInput = {},
   ): Promise<VerificationView> {
     const found = await this.findOrThrow(verificationId);
+    // A personal ID's number is personal data, and referenceNumber is what
+    // the public producer trust card shows. Refused rather than dropped, so
+    // the reviewer knows it was not recorded.
+    if (
+      input.referenceNumber !== undefined &&
+      isVerificationPersonalIdKind(found.kind as VerificationKind)
+    ) {
+      throw new ValidationError(
+        "Validation failed",
+        `${found.kind} is a personal ID: do not enter its number as a reference number.`,
+      );
+    }
     const filedAs = await this.filedAsOf(found);
     await this.assertManualDecision(found, filedAs, "approve");
     const v = this.expectPending(found);

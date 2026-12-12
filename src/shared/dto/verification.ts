@@ -331,8 +331,10 @@ export type ListVerificationsQuery = z.infer<typeof ListVerificationsQuery>;
 
 /**
  * Admin-only: approve. `referenceNumber` is optional because only licence
- * kinds have one worth publishing — a national ID number must never be
- * entered here, since this field is public on the producer trust card.
+ * kinds (VERIFICATION_LICENCE_KINDS) have one worth publishing on the
+ * producer trust card. A personal ID's number must never be entered here:
+ * approving a VERIFICATION_PERSONAL_ID_KINDS row with a referenceNumber is a
+ * 400 VALIDATION_FAILED.
  */
 export const ApproveVerificationInput = z.object({
   referenceNumber: z

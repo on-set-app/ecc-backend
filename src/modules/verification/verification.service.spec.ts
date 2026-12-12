@@ -646,6 +646,42 @@ describe("VerificationService", () => {
       );
     });
 
+    it.each(["NATIONAL_ID", "PASSPORT", "REPRESENTATIVE_ID"] as const)(
+      "refuses a reference number on a personal ID (%s): it would be public",
+      async (kind) => {
+        const { svc, repo, events } = make();
+        repo.findById.mockResolvedValue(makeRow({ kind }));
+
+        await expect(
+          svc.approve("v1", "admin1", { referenceNumber: "29001011234567" }),
+        ).rejects.toMatchObject({
+          code: "VALIDATION_FAILED",
+          message: expect.stringContaining("personal ID"),
+        });
+        expect(repo.decide).not.toHaveBeenCalled();
+        expect(events.emitAsync).not.toHaveBeenCalled();
+      },
+    );
+
+    it("approves a personal ID without a reference number", async () => {
+      const { svc, repo, prisma } = make();
+      prisma.talentProfile.findFirst.mockResolvedValue(null);
+      const pending = makeRow({ kind: "REPRESENTATIVE_ID" });
+      repo.findById.mockResolvedValue(pending);
+      prisma.verification.findUniqueOrThrow.mockResolvedValue({
+        ...pending,
+        status: "APPROVED" as const,
+      });
+
+      await svc.approve("v1", "admin1", {});
+
+      expect(repo.decide).toHaveBeenCalledWith(
+        "v1",
+        expect.objectContaining({ referenceNumber: null }),
+        expect.anything(),
+      );
+    });
+
     it("emits the approval event so the user is notified", async () => {
       const { svc, repo, prisma, events } = make();
       repo.findById.mockResolvedValue(makeRow());

@@ -398,6 +398,58 @@ describe("integration — producer business verification (round 4 set 2)", () =>
   });
 
   // ---------------------------------------------------------------------------
+  // The public trust card
+  // ---------------------------------------------------------------------------
+
+  describe("trust card", () => {
+    const approveWith = (id: string, referenceNumber: string) =>
+      http()
+        .post(`/v1/admin/verifications/${id}/approve`)
+        .set("Authorization", `Bearer ${adminToken}`)
+        .send({ referenceNumber });
+
+    it("publishes a licence number only — never a personal ID's or the tax number", async () => {
+      const producer = await makeProducer();
+      const registry = await fileOk(producer, "COMMERCIAL_REGISTRY");
+      const tax = await fileOk(producer, "TAX_ID");
+      const rep = await fileOk(producer, "REPRESENTATIVE_ID");
+
+      const refused = await approveWith(rep.id, "29001011234567").expect(400);
+      expect(refused.body.code).toBe("VALIDATION_FAILED");
+      expect(
+        (await prisma.verification.findUniqueOrThrow({ where: { id: rep.id } }))
+          .status,
+      ).toBe("PENDING");
+
+      await approveWith(registry.id, "CR-4471").expect(200);
+      await approveWith(tax.id, "123456789").expect(200);
+      await approve(rep.id).expect(200);
+      // A personal-ID row approved later with a number on it (written before
+      // this rule existed) must not reach the card either.
+      await prisma.verification.create({
+        data: {
+          userId: producer.userId,
+          kind: "NATIONAL_ID",
+          status: "APPROVED",
+          referenceNumber: "29001011234567",
+          reviewedAt: days(1),
+        },
+      });
+
+      const card = await http()
+        .get(`/v1/producers/${producer.producerId}`)
+        .set("Authorization", producer.auth)
+        .expect(200);
+      expect(card.body).toMatchObject({
+        verified: true,
+        referenceNumber: "CR-4471",
+      });
+      expect(JSON.stringify(card.body)).not.toContain("123456789");
+      expect(JSON.stringify(card.body)).not.toContain("29001011234567");
+    });
+  });
+
+  // ---------------------------------------------------------------------------
   // Individuals, legacy kinds, grandfathering
   // ---------------------------------------------------------------------------
 

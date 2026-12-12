@@ -1,6 +1,8 @@
 import { Injectable } from "@nestjs/common";
 import type { Prisma, ProducerProfile } from "@prisma/client";
 
+import { VERIFICATION_LICENCE_KINDS } from "@shared";
+
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
 @Injectable()
@@ -31,9 +33,12 @@ export class ProducerRepository {
    * live on the profile row: what the platform checked, and how much work
    * this producer has actually published.
    *
-   * The verification lookup takes the most recent APPROVED row for the
-   * owning user. A producer may hold several over time (a licence renewal,
-   * a second registry); the newest approval is the one worth publishing.
+   * The verification lookup takes the most recent APPROVED licence row
+   * (VERIFICATION_LICENCE_KINDS) for the owning user. A producer may hold
+   * several over time (a licence renewal, a second registry); the newest
+   * approval is the one worth publishing. Round 4 set 2: only licence kinds —
+   * a personal ID's number (NATIONAL_ID, PASSPORT, REPRESENTATIVE_ID) and the
+   * tax number are never published here.
    */
   async findTrustFacts(profile: ProducerProfile): Promise<{
     referenceNumber: string | null;
@@ -42,7 +47,11 @@ export class ProducerRepository {
   }> {
     const [verification, projectsCount] = await Promise.all([
       this.prisma.verification.findFirst({
-        where: { userId: profile.userId, status: "APPROVED" },
+        where: {
+          userId: profile.userId,
+          status: "APPROVED",
+          kind: { in: [...VERIFICATION_LICENCE_KINDS] },
+        },
         orderBy: { reviewedAt: "desc" },
         select: { referenceNumber: true, reviewedAt: true },
       }),
