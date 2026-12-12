@@ -526,3 +526,13 @@ answering 409 `ACCOUNT_EXISTS`; the role is still set with `POST /auth/role` (no
   at `55 * * * *` (needs `tofu apply`), half-made re-signup writes name + locale, env check for the code
   hold, frozen old-schema parse test. **Final PR A checks** (6b9e274): typecheck ✓, lint ✓, build ✓,
   unit 130 suites / 2085 ✓, integration 38 suites / 377 ✓ ×3. PR A opened to main (not merged).
+- 2026-12-12 — **PR A = #16** (feat/production-round-4-set2 → main, not merged); CI ✓ (test, image) on
+  a4b1acc. **PR B branch** feat/production-round-4-set2-producer = PR A + r4s2/b (50a545f; cron list
+  conflict resolved: expiry :25, sweep :55). Integrated checks: typecheck ✓, lint ✓, build ✓, unit
+  133 suites / 2196 ✓, integration 40 suites / 403 ✓; CI test ✓. **Independent review of PR B**: fixes
+  under way on r4s2/bfix — no personal ID number on the public card, no producer approval on a sandbox
+  Didit pass, admin reject vs Didit webhook race, approvals older than 90 days don't count, entityType
+  follows the account group (and grandfathered badges survive a group change and back), EXPIRED only
+  after the end date, renewal progress in `missingKinds`, superseded rows expired, old-revision
+  approvals normalised, reminder/renewal race, one upload per row. Checked: the mobile app doesn't
+  runtime-validate responses, so new notification types/kinds don't break the round-4 build.
