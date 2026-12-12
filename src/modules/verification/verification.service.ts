@@ -226,6 +226,7 @@ export class VerificationService {
             "Submitted document does not belong to this user.",
           );
         }
+        await this.assertUploadsUnused(tx, userId, input);
 
         return this.repo.create(
           {
@@ -247,6 +248,44 @@ export class VerificationService {
       throw err;
     }
     return toVerificationView(created);
+  }
+
+  /**
+   * One upload, one row (round 4 set 2): a scan already on another
+   * verification row — the same tax card sent again as the commercial
+   * registry, an approved ID re-filed as is — is refused, as is one upload
+   * sent as both sides. The keys are already known to be the caller's, so
+   * only the caller's rows can hold them. Rows whose document retention has
+   * destroyed no longer carry a key; their bytes are gone anyway.
+   */
+  private async assertUploadsUnused(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    input: CreateVerificationInput,
+  ): Promise<void> {
+    const keys = [input.documentKey, input.backKey].filter(
+      (key): key is string => key !== undefined,
+    );
+    if (keys.length === 0) return;
+    if (new Set(keys).size !== keys.length) {
+      throw new ValidationError(
+        "Validation failed",
+        "The front and back of a document must be two different uploads.",
+      );
+    }
+    const used = await tx.verification.findFirst({
+      where: {
+        userId,
+        OR: [{ documentKey: { in: keys } }, { backKey: { in: keys } }],
+      },
+      select: { id: true },
+    });
+    if (used) {
+      throw new ValidationError(
+        "Validation failed",
+        "This upload is already attached to another verification. Upload the document again.",
+      );
+    }
   }
 
   /** All of the caller's verification requests, latest-first. */

@@ -377,6 +377,30 @@ describe("integration — producer business verification (round 4 set 2)", () =>
       expect(personal.body.code).toBe("VERIFICATION_KIND_NOT_ALLOWED");
     });
 
+    it("takes each upload once", async () => {
+      const producer = await makeProducer();
+      const tax = key(producer.userId, "tax-card");
+      await file(producer, "TAX_ID", { documentKey: tax }).expect(201);
+
+      // The tax card again, as the commercial registry.
+      const reused = await file(producer, "COMMERCIAL_REGISTRY", {
+        documentKey: tax,
+      }).expect(400);
+      expect(reused.body.code).toBe("VALIDATION_FAILED");
+      // ...or as a side of the representative's ID.
+      await file(producer, "REPRESENTATIVE_ID", { backKey: tax }).expect(400);
+
+      const same = key(producer.userId, "rep-front");
+      const bothSides = await file(producer, "REPRESENTATIVE_ID", {
+        documentKey: same,
+        backKey: same,
+      }).expect(400);
+      expect(bothSides.body.code).toBe("VALIDATION_FAILED");
+      expect(
+        await prisma.verification.count({ where: { userId: producer.userId } }),
+      ).toBe(1);
+    });
+
     it("never moves the dates on an optional document", async () => {
       const producer = await verifiedCompany();
       const before = await profileOf(producer.userId);

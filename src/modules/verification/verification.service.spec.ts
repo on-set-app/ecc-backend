@@ -38,7 +38,12 @@ function makePrisma() {
   // Minimal $transaction mock — runs the callback with a tx that delegates
   // back to top-level mock functions. Lets the service drive an atomic
   // approve flow without booting a real DB.
-  const verification = { update: jest.fn(), findUniqueOrThrow: jest.fn() };
+  const verification = {
+    update: jest.fn(),
+    findUniqueOrThrow: jest.fn(),
+    // assertUploadsUnused: no other row holds the submitted keys.
+    findFirst: jest.fn().mockResolvedValue(null),
+  };
   const producerProfile = {
     updateMany: jest.fn().mockResolvedValue({ count: 0 }),
     findFirst: jest.fn().mockResolvedValue(makeProducer()),
@@ -311,6 +316,51 @@ describe("VerificationService", () => {
           documentKey: `${VERIFICATION_DOC_KEY_PREFIX}/u2/front.jpg`,
         }),
       ).rejects.toBeInstanceOf(VerificationDocumentMismatchError);
+      expect(repo.create).not.toHaveBeenCalled();
+    });
+
+    it("refuses an upload another verification row already holds", async () => {
+      const { svc, repo, prisma } = make();
+      repo.findPendingForUser.mockResolvedValue(null);
+      prisma.verification.findFirst.mockResolvedValue({ id: "v0" });
+      const front = `${VERIFICATION_DOC_KEY_PREFIX}/u1/front.jpg`;
+      const back = `${VERIFICATION_DOC_KEY_PREFIX}/u1/back.jpg`;
+
+      await expect(
+        svc.create("u1", {
+          kind: "NATIONAL_ID",
+          documentKey: front,
+          backKey: back,
+        }),
+      ).rejects.toMatchObject({
+        code: "VALIDATION_FAILED",
+        message: expect.stringContaining("already attached"),
+      });
+      expect(prisma.verification.findFirst).toHaveBeenCalledWith({
+        where: {
+          userId: "u1",
+          OR: [
+            { documentKey: { in: [front, back] } },
+            { backKey: { in: [front, back] } },
+          ],
+        },
+        select: { id: true },
+      });
+      expect(repo.create).not.toHaveBeenCalled();
+    });
+
+    it("refuses one upload as both sides", async () => {
+      const { svc, repo } = make();
+      repo.findPendingForUser.mockResolvedValue(null);
+      const key = `${VERIFICATION_DOC_KEY_PREFIX}/u1/front.jpg`;
+
+      await expect(
+        svc.create("u1", {
+          kind: "NATIONAL_ID",
+          documentKey: key,
+          backKey: key,
+        }),
+      ).rejects.toBeInstanceOf(ValidationError);
       expect(repo.create).not.toHaveBeenCalled();
     });
 

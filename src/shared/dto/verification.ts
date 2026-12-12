@@ -121,7 +121,9 @@ export const CreateVerificationInput = z
     /**
      * Two-sided kinds only (NATIONAL_ID, REPRESENTATIVE_ID) — the reverse
      * side. Required for REPRESENTATIVE_ID, and for a producer's NATIONAL_ID
-     * (checked by the server, which knows who is filing).
+     * (checked by the server, which knows who is filing). A different upload
+     * from documentKey; neither key may already be on another verification
+     * (400 VALIDATION_FAILED).
      */
     backKey: z.string().trim().min(1).max(512).optional(),
     /**
@@ -197,6 +199,15 @@ export const CreateVerificationInput = z
         code: z.ZodIssueCode.custom,
         path: ["backKey"],
         message: `${value.kind} requires both sides (documentKey and backKey)`,
+      });
+    }
+    // Round 4 set 2: two sides are two uploads. The server also refuses a
+    // key another verification row already uses.
+    if (value.backKey && value.backKey === value.documentKey) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["backKey"],
+        message: "backKey must be a different upload from documentKey",
       });
     }
   });
