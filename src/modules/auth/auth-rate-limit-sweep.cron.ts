@@ -12,7 +12,7 @@ import { PrismaService } from "../../infra/prisma/prisma.service";
 import { deleteStaleAuthRateLimits } from "./auth-rate-limit";
 
 /** Hourly, on a minute no other sweep uses. */
-export const AUTH_RATE_LIMIT_SWEEP_CRON = "25 * * * *";
+export const AUTH_RATE_LIMIT_SWEEP_CRON = "55 * * * *";
 
 // =============================================================================
 // AuthRateLimitSweepCron — deletes AuthRateLimit rows whose window is long

@@ -47,7 +47,7 @@ Schedules are the constants in `src` (UTC). Keep both in step.
 | `saved-role-deadline` | `50 * * * *` | `SAVED_ROLE_DEADLINE_CRON` |
 | `booking-auto-complete` | `0 3 * * *` | `BOOKING_AUTO_COMPLETE_CRON` |
 | `tape-retention` | `0 4 * * *` | `TAPE_RETENTION_CRON` |
-| `auth-rate-limit-sweep` | `25 * * * *` | `AUTH_RATE_LIMIT_SWEEP_CRON` (new in round 4 set 2; needs `tofu apply`) |
+| `auth-rate-limit-sweep` | `55 * * * *` | `AUTH_RATE_LIMIT_SWEEP_CRON` (new in round 4 set 2; needs `tofu apply`) |
 
 (`grep -rn "@Cron" src` finds 8 decorated handlers; the 9th match is the doc comment in
 `cron-lock.service.ts`.)
