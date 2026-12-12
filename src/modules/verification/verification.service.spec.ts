@@ -96,13 +96,9 @@ function makeProducer(
 function makeProducerVerification() {
   return {
     assertMayFileInTx: jest.fn().mockResolvedValue(undefined),
-    recomputeInTx: jest.fn().mockResolvedValue("NONE"),
-    summaryInTx: jest.fn().mockResolvedValue({
-      state: "APPROVED",
-      approvedAt: null,
-      expiresAt: null,
-      missingKinds: [],
-    }),
+    afterApprovalInTx: jest
+      .fn()
+      .mockResolvedValue({ action: "NONE", incomplete: false }),
     factsForUsers: jest.fn().mockResolvedValue(new Map()),
   };
 }
@@ -581,10 +577,10 @@ describe("VerificationService", () => {
       // Round 4 set 2: one approved document no longer verifies a producer
       // by itself; the bookkeeping grants the badge once the set is complete.
       expect(prisma.producerProfile.updateMany).not.toHaveBeenCalled();
-      expect(producerVerification.recomputeInTx).toHaveBeenCalledWith(
+      expect(producerVerification.afterApprovalInTx).toHaveBeenCalledWith(
         prisma.tx,
         "u1",
-        "DECISION",
+        "PORTFOLIO_URL",
         expect.any(Date),
       );
       expect(prisma.$executeRaw).toHaveBeenCalledTimes(1);
@@ -598,11 +594,9 @@ describe("VerificationService", () => {
       prisma.verification.findUniqueOrThrow.mockResolvedValue(
         makeRow({ kind: "COMMERCIAL_REGISTRY", status: "APPROVED" }),
       );
-      producerVerification.summaryInTx.mockResolvedValue({
-        state: "NOT_SUBMITTED",
-        approvedAt: null,
-        expiresAt: null,
-        missingKinds: ["TAX_ID", "REPRESENTATIVE_ID"],
+      producerVerification.afterApprovalInTx.mockResolvedValue({
+        action: "NONE",
+        incomplete: true,
       });
 
       await svc.approve("v1", "admin1");
@@ -626,7 +620,7 @@ describe("VerificationService", () => {
       await svc.approve("v1", "admin1");
 
       expect(prisma.talentProfile.updateMany).not.toHaveBeenCalled();
-      expect(producerVerification.recomputeInTx).toHaveBeenCalledTimes(1);
+      expect(producerVerification.afterApprovalInTx).toHaveBeenCalledTimes(1);
       expect(events.emitAsync).toHaveBeenCalledWith(
         "verification.approved",
         expect.not.objectContaining({ incomplete: true }),
@@ -687,7 +681,7 @@ describe("VerificationService", () => {
           "ran in Didit's sandbox, which cannot verify a producer",
         );
         expect(repo.decide).not.toHaveBeenCalled();
-        expect(producerVerification.recomputeInTx).not.toHaveBeenCalled();
+        expect(producerVerification.afterApprovalInTx).not.toHaveBeenCalled();
         // The reviewer can still reject it.
         prisma.verification.findUniqueOrThrow.mockResolvedValue(
           makeRow({ kind: "NATIONAL_ID", status: "REJECTED" }),
@@ -728,7 +722,7 @@ describe("VerificationService", () => {
 
       await svc.approve("v1", "admin1");
 
-      expect(producerVerification.recomputeInTx).not.toHaveBeenCalled();
+      expect(producerVerification.afterApprovalInTx).not.toHaveBeenCalled();
       expect(events.emitAsync.mock.calls[0][1].filedAs).toBe("TALENT");
     });
 
@@ -841,7 +835,7 @@ describe("VerificationService", () => {
         VerificationNotPendingError,
       );
       expect(prisma.producerProfile.updateMany).not.toHaveBeenCalled();
-      expect(producerVerification.recomputeInTx).not.toHaveBeenCalled();
+      expect(producerVerification.afterApprovalInTx).not.toHaveBeenCalled();
       expect(events.emitAsync).not.toHaveBeenCalled();
     });
 

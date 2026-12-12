@@ -434,21 +434,14 @@ export class VerificationService {
           return { updated: next, incomplete: false };
         }
 
-        await this.producerVerification.recomputeInTx(
-          tx,
-          v.userId,
-          "DECISION",
-          now,
-        );
-        const summary = await this.producerVerification.summaryInTx(
-          tx,
-          v.userId,
-          now,
-        );
-        return {
-          updated: next,
-          incomplete: summary !== null && summary.state !== "APPROVED",
-        };
+        const { incomplete } =
+          await this.producerVerification.afterApprovalInTx(
+            tx,
+            v.userId,
+            v.kind as VerificationKind,
+            now,
+          );
+        return { updated: next, incomplete };
       },
     );
 

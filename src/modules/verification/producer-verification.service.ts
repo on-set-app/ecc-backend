@@ -25,6 +25,7 @@ import {
   daysUntil,
   decideRecompute,
   isCurrentApproval,
+  isPartialApproval,
   isStandingApproval,
   renewalOpensAt,
   summarize,
@@ -133,19 +134,6 @@ export class ProducerVerificationService {
     return facts;
   }
 
-  /** The summary inside a transaction; null for a user with no producer profile. */
-  async summaryInTx(
-    tx: Prisma.TransactionClient,
-    userId: string,
-    now: Date = new Date(),
-  ): Promise<ProducerVerificationSummary | null> {
-    const profile = await tx.producerProfile.findFirst({
-      where: { userId, deletedAt: null },
-    });
-    if (!profile) return null;
-    return summarize(profile, await this.rowsOf(tx, userId), now);
-  }
-
   /**
    * May this producer file `kind` now? Call inside the transaction that will
    * create the row, under `lockVerificationsOf(userId)`.
@@ -216,6 +204,40 @@ export class ProducerVerificationService {
     );
     await this.apply(tx, profile, outcome, now);
     return outcome.action;
+  }
+
+  /**
+   * The bookkeeping after an admin approved one of this producer's rows
+   * (inside approve's transaction, under the user's lock), and whether the
+   * producer's notice is the "partly approved" one: anything that did not
+   * grant or renew the badge while the producer is not approved, and a
+   * required document that did not complete a renewal while it is.
+   */
+  async afterApprovalInTx(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    kind: VerificationKind,
+    now: Date = new Date(),
+  ): Promise<{
+    readonly action: RecomputeOutcome["action"];
+    readonly incomplete: boolean;
+  }> {
+    const profile = await tx.producerProfile.findFirst({
+      where: { userId, deletedAt: null },
+    });
+    if (!profile) return { action: "NONE", incomplete: false };
+    const outcome = decideRecompute(
+      profile,
+      await this.rowsOf(tx, userId),
+      now,
+      "DECISION",
+    );
+    await this.apply(tx, profile, outcome, now);
+    return {
+      action: outcome.action,
+      incomplete:
+        outcome.action !== "GRANT" && isPartialApproval(profile, kind, now),
+    };
   }
 
   /** recomputeInTx in its own transaction, under the user's lock. */

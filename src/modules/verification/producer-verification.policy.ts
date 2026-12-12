@@ -1,4 +1,5 @@
 import {
+  producerRequirementOf,
   PRODUCER_REQUIRED_KINDS,
   PRODUCER_VERIFICATION_RENEWAL_WINDOW_DAYS,
   PRODUCER_VERIFICATION_SET_WINDOW_DAYS,
@@ -224,24 +225,33 @@ const UNMET: ReadonlySet<RequirementStatus> = new Set([
   "EXPIRED",
 ]);
 
-/** GET /v1/verifications/me/summary, computed live from `now`. */
+/** Has the approval reached its end? (Lapsed — not merely revoked.) */
+export function hasApprovalEnded(profile: PolicyProfile, now: Date): boolean {
+  return (
+    profile.verifiedAt !== null &&
+    profile.verificationExpiresAt !== null &&
+    profile.verificationExpiresAt.getTime() <= now.getTime()
+  );
+}
+
+/**
+ * GET /v1/verifications/me/summary, computed live from `now`.
+ *
+ *   APPROVED   the badge is live. missingKinds is empty, except inside the
+ *              30-day renewal window, where it lists the requirements with
+ *              nothing filed (or only a rejection) for the next cycle — the
+ *              app's "renew" prompt.
+ *   otherwise  from the requirements of the current entityType: REJECTED,
+ *              then EXPIRED (only once the approval has reached its end) or
+ *              NOT_SUBMITTED, then PENDING. After a revoke (entityType
+ *              change) the end is still ahead, so the state is the new
+ *              type's REJECTED / PENDING / NOT_SUBMITTED, with no dates.
+ */
 export function summarize(
   profile: PolicyProfile,
   rows: readonly PolicyRow[],
   now: Date,
 ): ProducerVerificationSummary {
-  const dates = {
-    approvedAt: profile.verifiedAt?.toISOString() ?? null,
-    expiresAt: profile.verificationExpiresAt?.toISOString() ?? null,
-  };
-  if (isApprovalLive(profile, now)) {
-    return {
-      state: ProducerVerificationStates.Approved,
-      ...dates,
-      missingKinds: [],
-    };
-  }
-
   const requirements = PRODUCER_REQUIRED_KINDS[profile.entityType];
   const statuses = requirements.map((kinds) => ({
     kinds,
@@ -251,13 +261,22 @@ export function summarize(
     .filter((s) => UNMET.has(s.status))
     .flatMap((s) => [...s.kinds] as VerificationKind[]);
 
+  if (isApprovalLive(profile, now)) {
+    return {
+      state: ProducerVerificationStates.Approved,
+      approvedAt: profile.verifiedAt?.toISOString() ?? null,
+      expiresAt: profile.verificationExpiresAt?.toISOString() ?? null,
+      missingKinds: isRenewalOpen(profile, now) ? missingKinds : [],
+    };
+  }
+
   let state: ProducerVerificationState;
   if (statuses.some((s) => s.status === "REJECTED")) {
     state = ProducerVerificationStates.Rejected;
   } else if (
     statuses.some((s) => s.status === "MISSING" || s.status === "EXPIRED")
   ) {
-    state = profile.verifiedAt
+    state = hasApprovalEnded(profile, now)
       ? ProducerVerificationStates.Expired
       : ProducerVerificationStates.NotSubmitted;
   } else {
@@ -267,10 +286,30 @@ export function summarize(
   const showDates = state === ProducerVerificationStates.Expired;
   return {
     state,
-    approvedAt: showDates ? dates.approvedAt : null,
-    expiresAt: showDates ? dates.expiresAt : null,
+    approvedAt: showDates ? (profile.verifiedAt?.toISOString() ?? null) : null,
+    expiresAt: showDates
+      ? (profile.verificationExpiresAt?.toISOString() ?? null)
+      : null,
     missingKinds,
   };
+}
+
+/**
+ * After an admin approves a producer's row that did not grant or renew the
+ * badge: is the notice the "partly approved" one? Yes while the producer is
+ * not approved, and also while approved if the row is a required document —
+ * a renewal (or an early filing toward one) that is not complete yet, where
+ * "your account now shows as verified" would claim it is.
+ */
+export function isPartialApproval(
+  profile: PolicyProfile,
+  kind: VerificationKind,
+  now: Date,
+): boolean {
+  return (
+    !isApprovalLive(profile, now) ||
+    producerRequirementOf(profile.entityType, kind) !== undefined
+  );
 }
 
 /** Why the bookkeeping runs. Only an entityType change may take the badge away. */

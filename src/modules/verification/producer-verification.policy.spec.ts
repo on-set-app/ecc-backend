@@ -15,6 +15,7 @@ import {
   decideRecompute,
   isApprovalLive,
   isCurrentApproval,
+  isPartialApproval,
   isRecentApproval,
   isRenewalOpen,
   isStandingApproval,
@@ -327,14 +328,90 @@ describe("summarize", () => {
     expect(s.missingKinds).toEqual(["REPRESENTATIVE_ID"]);
   });
 
-  it("reads EXPIRED, not NOT_SUBMITTED, when an entityType change left a live approval uncovered", () => {
+  it("after a revoke, reads the new type's state with no dates — EXPIRED is only for an approval that ended", () => {
+    // entityType changed to INDIVIDUAL; the company approval ends in 200 days.
     const p = approved(200, { verified: false, entityType: "INDIVIDUAL" });
-    expect(summarize(p, companySet("APPROVED", days(-170)), NOW)).toMatchObject(
-      {
-        state: "EXPIRED",
-        missingKinds: ["NATIONAL_ID", "PASSPORT"],
-      },
+    const companyRows = companySet("APPROVED", days(-170));
+    expect(summarize(p, companyRows, NOW)).toEqual({
+      state: "NOT_SUBMITTED",
+      approvedAt: null,
+      expiresAt: null,
+      missingKinds: ["NATIONAL_ID", "PASSPORT"],
+    });
+    expect(
+      summarize(p, [...companyRows, row("PASSPORT", "PENDING")], NOW).state,
+    ).toBe("PENDING");
+    expect(
+      summarize(p, [...companyRows, row("PASSPORT", "REJECTED")], NOW).state,
+    ).toBe("REJECTED");
+  });
+
+  it("stays APPROVED in the renewal window, listing what has nothing filed for the next cycle", () => {
+    const p = approved(20);
+    const old = companySet("APPROVED", days(-360));
+    expect(summarize(p, old, NOW)).toEqual({
+      state: "APPROVED",
+      approvedAt: p.verifiedAt!.toISOString(),
+      expiresAt: p.verificationExpiresAt!.toISOString(),
+      missingKinds: ["COMMERCIAL_REGISTRY", "TAX_ID", "REPRESENTATIVE_ID"],
+    });
+    // Filed (in review or approved) counts as filed; a rejection does not.
+    const s = summarize(
+      p,
+      [
+        ...old,
+        row("COMMERCIAL_REGISTRY", "PENDING", days(-2)),
+        row("TAX_ID", "APPROVED", days(-2)),
+        row("REPRESENTATIVE_ID", "REJECTED", days(-2)),
+      ],
+      NOW,
     );
+    expect(s).toMatchObject({
+      state: "APPROVED",
+      missingKinds: ["REPRESENTATIVE_ID"],
+    });
+    // A grandfathered producer approved on a legacy kind has the whole set to file.
+    expect(
+      summarize(p, [row("FILM_SYNDICATE", "APPROVED", days(-360))], NOW)
+        .missingKinds,
+    ).toEqual(["COMMERCIAL_REGISTRY", "TAX_ID", "REPRESENTATIVE_ID"]);
+  });
+
+  it("lists nothing while APPROVED outside the renewal window", () => {
+    expect(
+      summarize(approved(31), companySet("APPROVED", days(-330)), NOW)
+        .missingKinds,
+    ).toEqual([]);
+    expect(
+      summarize(approved(200), [row("FILM_SYNDICATE", "APPROVED")], NOW)
+        .missingKinds,
+    ).toEqual([]);
+  });
+});
+
+describe("isPartialApproval", () => {
+  it("is partial while the producer is not approved", () => {
+    expect(isPartialApproval(profile(), "COMMERCIAL_REGISTRY", NOW)).toBe(true);
+    expect(isPartialApproval(profile(), "BUSINESS_LICENSE", NOW)).toBe(true);
+    expect(isPartialApproval(approved(-1), "TAX_ID", NOW)).toBe(true);
+  });
+
+  it("is partial for a required document that did not complete a renewal", () => {
+    expect(isPartialApproval(approved(20), "TAX_ID", NOW)).toBe(true);
+    expect(
+      isPartialApproval(
+        approved(20, { entityType: "INDIVIDUAL" }),
+        "PASSPORT",
+        NOW,
+      ),
+    ).toBe(true);
+  });
+
+  it("is not partial for an optional or legacy document while approved", () => {
+    expect(isPartialApproval(approved(200), "BUSINESS_LICENSE", NOW)).toBe(
+      false,
+    );
+    expect(isPartialApproval(approved(200), "FILM_SYNDICATE", NOW)).toBe(false);
   });
 });
 

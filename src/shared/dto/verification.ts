@@ -290,15 +290,19 @@ export type VerificationView = z.infer<typeof VerificationView>;
  *
  *   state        APPROVED   verified and the approval has not ended
  *                REJECTED   a required document's latest review is a rejection
- *                EXPIRED    a requirement is unmet and the producer was
- *                           approved before (lapsed, or no longer covered)
- *                NOT_SUBMITTED  a requirement is unmet, never approved
+ *                EXPIRED    a requirement is unmet and the approval has
+ *                           reached its end (expiresAt <= now)
+ *                NOT_SUBMITTED  a requirement is unmet otherwise (never
+ *                           approved, or the badge was taken away by an
+ *                           entityType change while the approval still ran)
  *                PENDING    everything required is filed, some awaits review
  *   approvedAt / expiresAt   ISO; null unless state is APPROVED or EXPIRED.
  *                expiresAt = approvedAt + 12 months.
  *   missingKinds every kind that would satisfy a requirement that has no
- *                document, or whose latest document was rejected or expired;
- *                empty when APPROVED.
+ *                counting document (none, or the latest was rejected, or its
+ *                approval is from an ended cycle or over 90 days old). When
+ *                APPROVED: empty, except in the 30 days before expiresAt,
+ *                where it lists what has nothing filed for the renewal yet.
  */
 export const ProducerVerificationSummary = z.object({
   state: z.enum(ProducerVerificationStateValues),

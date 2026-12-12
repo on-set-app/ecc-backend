@@ -14,6 +14,7 @@ import {
 import { PrismaService } from "../../src/infra/prisma/prisma.service";
 import { TokenService } from "../../src/modules/auth/tokens/token.service";
 import { ProducerVerificationExpiryCron } from "../../src/modules/verification/producer-verification-expiry.cron";
+import { ProducerVerificationService } from "../../src/modules/verification/producer-verification.service";
 import { addMonthsUtc } from "../../src/modules/verification/producer-verification.policy";
 import { createTestApp, type TestApp } from "../helpers/test-app";
 
@@ -656,7 +657,10 @@ describe("integration — producer business verification (round 4 set 2)", () =>
         title: "Verification expired",
       });
 
-      const summary = await summaryOf(producer);
+      // The sweep ran a year ahead; ask the summary at the same instant.
+      const summary = await ctx.app
+        .get(ProducerVerificationService)
+        .summaryForUser(producer.userId, now);
       expect(summary).toEqual({
         state: "EXPIRED",
         approvedAt: granted.verifiedAt!.toISOString(),
@@ -767,12 +771,31 @@ describe("integration — producer business verification (round 4 set 2)", () =>
         (await profileOf(producer.userId)).verificationReminder30SentAt,
       ).not.toBeNull();
 
+      // Still approved, and the app is told what to file for the next cycle.
+      expect(await summaryOf(producer)).toMatchObject({
+        state: "APPROVED",
+        expiresAt: expiresAt.toISOString(),
+        missingKinds: ["COMMERCIAL_REGISTRY", "TAX_ID", "REPRESENTATIVE_ID"],
+      });
       const renewal = [];
       for (const kind of ["COMMERCIAL_REGISTRY", "TAX_ID", "REPRESENTATIVE_ID"])
         renewal.push(await fileOk(producer, kind));
-      expect((await summaryOf(producer)).state).toBe("APPROVED");
+      expect(await summaryOf(producer)).toMatchObject({
+        state: "APPROVED",
+        missingKinds: [],
+      });
       const before = Date.now();
       for (const filed of renewal) await approve(filed.id).expect(200);
+      // Only the approval that completes the renewal says "verified".
+      expect(
+        (await notificationsOf(producer.userId))
+          .filter((n) => n.type === "VERIFICATION_APPROVED")
+          .map((n) => n.title),
+      ).toEqual([
+        "Verification partly approved",
+        "Verification partly approved",
+        "Verification approved",
+      ]);
 
       const renewed = await profileOf(producer.userId);
       expect(renewed.verified).toBe(true);
@@ -875,8 +898,11 @@ describe("integration — producer business verification (round 4 set 2)", () =>
         entityType: "INDIVIDUAL",
         verified: false,
       });
-      expect(await summaryOf(producer)).toMatchObject({
-        state: "EXPIRED",
+      // Revoked, not lapsed: the new type's state, without the old dates.
+      expect(await summaryOf(producer)).toEqual({
+        state: "NOT_SUBMITTED",
+        approvedAt: null,
+        expiresAt: null,
         missingKinds: ["NATIONAL_ID", "PASSPORT"],
       });
 
