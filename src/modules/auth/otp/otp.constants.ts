@@ -7,7 +7,8 @@ export const RATE_LIMIT_WINDOW_SECONDS = 3600;
 /**
  * AuthRateLimit.key prefixes: `<scope>:<subject>`. The email-status check
  * (round 4 set 2) has its own buckets, so checking an address never spends
- * the code-request budget, and the other way round.
+ * the code-request budget, and the other way round. The subject of an ip
+ * scope is rateLimitIpKey(ip): the IPv4 address, or the IPv6 /64.
  */
 export const RATE_LIMIT_SCOPES = {
   EMAIL: "otp:email",

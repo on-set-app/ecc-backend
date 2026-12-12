@@ -12,6 +12,7 @@ import {
   OtpResendCooldownError,
   OtpTooManyAttemptsError,
 } from "../../../common/errors/domain-errors";
+import { rateLimitIpKey } from "../../../common/net/rate-limit-ip-key";
 import { PrismaService } from "../../../infra/prisma/prisma.service";
 import { consumeAuthRateLimit } from "../auth-rate-limit";
 import { redactEmail } from "../email/redact-email";
@@ -78,7 +79,7 @@ export class OtpService {
     if (ctx.ip) {
       await consumeAuthRateLimit(
         this.prisma,
-        `${RATE_LIMIT_SCOPES.IP}:${ctx.ip}`,
+        `${RATE_LIMIT_SCOPES.IP}:${rateLimitIpKey(ctx.ip)}`,
         this.config.otp.maxPerIpPerHour,
         now,
       );

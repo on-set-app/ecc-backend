@@ -14,6 +14,7 @@ import type {
 } from "@shared";
 import { isKnownLegalVersion } from "@shared";
 
+import { rateLimitIpKey } from "../../common/net/rate-limit-ip-key";
 import {
   AccountExistsError,
   AccountLockedError,
@@ -73,7 +74,7 @@ export class AuthService {
     if (ctx.ip) {
       await consumeAuthRateLimit(
         this.prisma,
-        `${RATE_LIMIT_SCOPES.STATUS_IP}:${ctx.ip}`,
+        `${RATE_LIMIT_SCOPES.STATUS_IP}:${rateLimitIpKey(ctx.ip)}`,
         limits.maxPerIpPerHour,
         now,
         title,
@@ -167,13 +168,14 @@ export class AuthService {
           })
         : user;
 
-    if (input.signup && !created) {
-      await this.applySignup(verified, input.signup);
-    }
+    const signedIn =
+      input.signup && !created
+        ? await this.applySignup(verified, input.signup)
+        : verified;
 
     const pair = await this.tokens.issuePair({
-      userId: verified.id,
-      role: verified.role,
+      userId: signedIn.id,
+      role: signedIn.role,
       userAgent: ctx.userAgent,
       ip: ctx.ip,
     });
@@ -182,7 +184,7 @@ export class AuthService {
       accessToken: pair.accessToken,
       refreshToken: pair.refreshToken,
       expiresIn: pair.expiresIn,
-      user: toTokenUser(verified),
+      user: toTokenUser(signedIn),
       isNewAccount: created,
     };
   }
@@ -394,18 +396,20 @@ export class AuthService {
   }
 
   /**
-   * Signup block on an EXISTING row that is not a finished account — an
-   * abandoned sign-up (a finished one gets ACCOUNT_EXISTS before this; a new
-   * one gets its consent inside createUserWithConsent).
-   * Consent rows are append-only — a re-signup by an existing address
-   * records a fresh acceptance. fullName is set only when the account has
-   * none: an existing user tapping "Sign up" must not have their legal
-   * name silently overwritten by whatever they typed this time.
+   * Signup block on an EXISTING row that is not an account yet: a half-made
+   * sign-up (no live profile for its role), or the row a racing verify just
+   * created. Nobody's account reaches here — a finished one gets
+   * ACCOUNT_EXISTS, a deleted one ACCOUNT_LOCKED and an admin
+   * ADMIN_AUTH_REQUIRED first — so this is someone filling in the sign-up
+   * screens again, and what they typed now wins: the name and the consent's
+   * language go onto the row, replacing whatever the abandoned attempt left.
+   * Consent rows stay append-only: a fresh acceptance is recorded.
+   * Returns the updated row, so the token pair reports the new locale.
    */
   private async applySignup(
     user: User,
     signup: NonNullable<OtpVerifyInput["signup"]>,
-  ): Promise<void> {
+  ): Promise<User> {
     await this.users.recordConsent(
       user.id,
       [
@@ -414,12 +418,10 @@ export class AuthService {
       ],
       signup.consent.locale,
     );
-    if (user.fullName === null) {
-      await this.prisma.user.update({
-        where: { id: user.id },
-        data: { fullName: signup.fullName },
-      });
-    }
+    return this.prisma.user.update({
+      where: { id: user.id },
+      data: { fullName: signup.fullName, locale: signup.consent.locale },
+    });
   }
 }
 

@@ -219,6 +219,21 @@ export const EnvSchema = EnvObject.superRefine((env, ctx) => {
       message: "must be https in production",
     });
   }
+  // Round 4 set 2 (§1.3): SIGNUP_REQUIRED can be answered as late as the end
+  // of the code's TTL, and the hold must still give the sign-up screens their
+  // full OTP_SIGNUP_HOLD_SECONDS from then without passing the cap from issue.
+  const holdNeeds = env.OTP_TTL_SECONDS + env.OTP_SIGNUP_HOLD_SECONDS;
+  if (env.OTP_SIGNUP_HOLD_MAX_SECONDS < holdNeeds) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["OTP_SIGNUP_HOLD_MAX_SECONDS"],
+      message:
+        `must be at least OTP_TTL_SECONDS + OTP_SIGNUP_HOLD_SECONDS ` +
+        `(${env.OTP_TTL_SECONDS} + ${env.OTP_SIGNUP_HOLD_SECONDS} = ${holdNeeds}); ` +
+        `got ${env.OTP_SIGNUP_HOLD_MAX_SECONDS}, so a code verified late in its ` +
+        `lifetime would get less than OTP_SIGNUP_HOLD_SECONDS for the sign-up screens`,
+    });
+  }
   // Without these, the cron endpoint refuses every call and no sweep runs.
   if (env.NODE_ENV === "production" && cronModeOf(env) === CRON_MODES.HTTP) {
     for (const key of ["CRON_OIDC_AUDIENCE", "CRON_INVOKER_EMAIL"] as const) {

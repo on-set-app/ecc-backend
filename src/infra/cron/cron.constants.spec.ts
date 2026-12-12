@@ -6,9 +6,10 @@ import {
 } from "./cron.constants";
 
 describe("cron constants", () => {
-  it("names exactly the ten Cloud Scheduler jobs in infra/modules/gcp/scheduler.tf", () => {
+  it("names exactly the eleven Cloud Scheduler jobs in infra/modules/gcp/scheduler.tf", () => {
     expect(Object.values(CRON_JOB_NAMES).sort()).toEqual(
       [
+        "auth-rate-limit-sweep",
         "booking-auto-complete",
         "project-apply-deadline",
         "rating-reminder",
