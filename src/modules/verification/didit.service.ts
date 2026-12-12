@@ -15,7 +15,7 @@ import type {
 import { z } from "zod";
 import { AppConfigService } from "../../config/config.service";
 import { PrismaService } from "../../infra/prisma/prisma.service";
-import type { IdentitySessionView } from "@shared";
+import type { IdentityConfigView, IdentitySessionView } from "@shared";
 import { DiditClient, DiditStatus } from "./didit.client";
 import { ProducerVerificationService } from "./producer-verification.service";
 import { lockVerificationsOf } from "./verification-lock";
@@ -30,6 +30,10 @@ const Envelope = z.object({
   vendor_data: z.string().nullable(),
   timestamp: z.number().int(),
 });
+
+/** An individual producer while Didit is not live (round 4 set 2). */
+export const USE_UPLOAD_INSTEAD =
+  "Upload photos of your ID instead of using camera identity verification.";
 
 export function verifyDiditSignature(
   raw: Buffer | undefined,
@@ -119,10 +123,13 @@ export class DiditService {
     private readonly producerVerification: ProducerVerificationService,
   ) {}
 
-  settings() {
+  settings(): IdentityConfigView {
+    const environment = this.config.didit.environment;
     return {
-      enabled: this.config.didit.environment !== "disabled",
-      environment: this.config.didit.environment,
+      enabled: environment !== "disabled",
+      environment,
+      // Round 4 set 2: a sandbox check can never verify a producer.
+      producerIdMethod: environment === "live" ? "DIDIT" : "UPLOAD",
     };
   }
 
@@ -162,6 +169,10 @@ export class DiditService {
             throw new ForbiddenException(
               "Only talents and individual producers can verify their identity here.",
             );
+          // Only a live check can stand behind a producer's approval; in
+          // sandbox the producer uploads its ID (config producerIdMethod).
+          if (config.environment !== "live")
+            throw new ConflictException(USE_UPLOAD_INSTEAD);
         }
         if (talent?.idVerifiedAt && config.environment === "live")
           throw new ConflictException("Your identity is already verified.");

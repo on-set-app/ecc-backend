@@ -121,6 +121,15 @@ export class VerificationService {
   }
 
   /**
+   * Round 4 set 2: only a live Didit check can stand behind a producer's
+   * approval, so an individual producer uses the camera only while Didit is
+   * live, and uploads its ID otherwise (IdentityConfigView.producerIdMethod).
+   */
+  private diditLive(): boolean {
+    return this.config?.didit.environment === "live";
+  }
+
+  /**
    * Presign a PUT into the caller's private identity prefix.
    *
    * Not the media pipeline: identity documents are not MediaAssets, are never
@@ -196,9 +205,12 @@ export class VerificationService {
         await lockVerificationsOf(tx, userId);
         const filer = await this.resolveFiler(tx, userId, input.kind);
 
-        // While Didit is on, an identity document is a camera check, not an
-        // upload — for talents and individual producers alike.
-        if (isVerificationTalentKind(input.kind) && this.diditEnabled()) {
+        // While Didit is on, a talent's identity document is a camera check,
+        // not an upload. An individual producer's is only while Didit is
+        // live: a sandbox check cannot verify a producer.
+        const cameraOnly =
+          filer.as === "PRODUCER" ? this.diditLive() : this.diditEnabled();
+        if (isVerificationTalentKind(input.kind) && cameraOnly) {
           throw new ConflictException(USE_CAMERA_INSTEAD);
         }
 
@@ -512,8 +524,9 @@ export class VerificationService {
    * A Didit session decides a talent's check by itself: its signed result
    * updates the row, so a manual decision would race it. An individual
    * producer's Didit check is evidence for the reviewer instead (round 4
-   * set 2): it may be approved once Didit has passed it, and rejected at any
-   * time.
+   * set 2): it may be approved once a LIVE Didit session has passed it —
+   * sandbox decisions never verify anyone, the same rule as the talent
+   * badge — and rejected at any time.
    */
   private async assertManualDecision(
     db: Prisma.TransactionClient,
@@ -526,7 +539,13 @@ export class VerificationService {
     });
     if (!session) return;
     if (filedAs === "PRODUCER") {
-      if (action === "reject" || session.providerStatus === "Approved") return;
+      if (action === "reject") return;
+      if (session.environment !== "live") {
+        throw new ConflictException(
+          "This identity check ran in Didit's sandbox, which cannot verify a producer. Reject it so the producer can upload their ID instead.",
+        );
+      }
+      if (session.providerStatus === "Approved") return;
       throw new ConflictException(
         "Wait until Didit has passed this identity check before approving it. You can reject it at any time.",
       );

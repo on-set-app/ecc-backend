@@ -12,7 +12,10 @@ import {
 } from "@nestjs/common";
 import { SkipThrottle, Throttle } from "@nestjs/throttler";
 import type { Request } from "express";
-import { StartIdentityVerificationInput } from "@shared";
+import {
+  StartIdentityVerificationInput,
+  type IdentityConfigView,
+} from "@shared";
 import {
   CurrentUser,
   type AuthUser,
@@ -26,8 +29,12 @@ import { DiditService } from "./didit.service";
 @Controller({ path: "verifications/identity", version: "1" })
 export class DiditController {
   constructor(private readonly didit: DiditService) {}
+  /**
+   * Whether Didit is on, and (round 4 set 2) which path an individual
+   * producer's ID takes: `producerIdMethod` DIDIT only while Didit is live.
+   */
   @Get("config")
-  config() {
+  config(): IdentityConfigView {
     return this.didit.settings();
   }
   @Post("session")

@@ -496,7 +496,30 @@ describe("VerificationService", () => {
         }
       });
 
-      it("sends an individual producer's ID to Didit while Didit is on, but not a company's documents", async () => {
+      it("lets an individual producer upload its ID while Didit is in sandbox", async () => {
+        const sandbox = make({ didit: "sandbox" });
+        sandbox.prisma.talentProfile.findFirst.mockResolvedValue(null);
+        sandbox.prisma.producerProfile.findFirst.mockResolvedValue(
+          makeProducer({ entityType: "INDIVIDUAL" }),
+        );
+        sandbox.repo.create.mockResolvedValue(makeRow({ kind: "NATIONAL_ID" }));
+        await sandbox.svc.create("u1", {
+          kind: "NATIONAL_ID",
+          documentKey: `${VERIFICATION_DOC_KEY_PREFIX}/u1/front.jpg`,
+          backKey: `${VERIFICATION_DOC_KEY_PREFIX}/u1/back.jpg`,
+        });
+        expect(sandbox.repo.create).toHaveBeenCalledTimes(1);
+        // ...while a talent still uses the camera in sandbox.
+        const talent = make({ didit: "sandbox" });
+        await expect(
+          talent.svc.create("u1", {
+            kind: "NATIONAL_ID",
+            documentKey: `${VERIFICATION_DOC_KEY_PREFIX}/u1/front.jpg`,
+          }),
+        ).rejects.toThrow("Use camera identity verification");
+      });
+
+      it("sends an individual producer's ID to Didit while Didit is live, but not a company's documents", async () => {
         const individual = make({ didit: "live" });
         individual.prisma.talentProfile.findFirst.mockResolvedValue(null);
         individual.prisma.producerProfile.findFirst.mockResolvedValue(
@@ -633,6 +656,7 @@ describe("VerificationService", () => {
         repo.findById.mockResolvedValue(pending);
         prisma.verification.findUniqueOrThrow.mockResolvedValue(pending);
         prisma.diditVerification.findUnique.mockResolvedValue({
+          environment: "live",
           providerStatus: "In Review",
         });
 
@@ -644,9 +668,33 @@ describe("VerificationService", () => {
         ).resolves.toBeDefined();
 
         prisma.diditVerification.findUnique.mockResolvedValue({
+          environment: "live",
           providerStatus: "Approved",
         });
         await expect(svc.approve("v1", "admin1")).resolves.toBeDefined();
+      });
+
+      it("never approves an individual producer on a sandbox Didit pass", async () => {
+        const { svc, repo, prisma, producerVerification } = make();
+        prisma.talentProfile.findFirst.mockResolvedValue(null);
+        repo.findById.mockResolvedValue(makeRow({ kind: "NATIONAL_ID" }));
+        prisma.diditVerification.findUnique.mockResolvedValue({
+          environment: "sandbox",
+          providerStatus: "Approved",
+        });
+
+        await expect(svc.approve("v1", "admin1")).rejects.toThrow(
+          "ran in Didit's sandbox, which cannot verify a producer",
+        );
+        expect(repo.decide).not.toHaveBeenCalled();
+        expect(producerVerification.recomputeInTx).not.toHaveBeenCalled();
+        // The reviewer can still reject it.
+        prisma.verification.findUniqueOrThrow.mockResolvedValue(
+          makeRow({ kind: "NATIONAL_ID", status: "REJECTED" }),
+        );
+        await expect(
+          svc.reject("v1", "admin1", { reason: "Upload your ID instead" }),
+        ).resolves.toBeDefined();
       });
     });
 

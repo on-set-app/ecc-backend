@@ -219,6 +219,28 @@ export const StartIdentityVerificationInput = z.object({
 export type StartIdentityVerificationInput = z.infer<
   typeof StartIdentityVerificationInput
 >;
+/**
+ * How an individual producer files its personal ID (round 4 set 2):
+ *   DIDIT   the camera check — only while Didit is enabled AND live. A pass
+ *           waits for an admin, who can approve it only because it is live.
+ *   UPLOAD  photos through /verifications/upload-url → POST /verifications:
+ *           NATIONAL_ID with both sides (documentKey + backKey), or PASSPORT.
+ * A sandbox check can never verify a producer, so sandbox means UPLOAD.
+ * Talents and company documents are unaffected (talents follow `enabled`).
+ */
+export const ProducerIdMethodValues = ["DIDIT", "UPLOAD"] as const;
+export type ProducerIdMethod = (typeof ProducerIdMethodValues)[number];
+
+/** GET /v1/verifications/identity/config. */
+export const IdentityConfigView = z.object({
+  /** Didit is on (sandbox or live): a talent verifies with the camera. */
+  enabled: z.boolean(),
+  environment: z.enum(["disabled", "sandbox", "live"]),
+  /** Round 4 set 2: which path an individual producer's ID takes. */
+  producerIdMethod: z.enum(ProducerIdMethodValues),
+});
+export type IdentityConfigView = z.infer<typeof IdentityConfigView>;
+
 export const IdentitySessionView = z.object({
   verificationId: z.string(),
   sessionToken: z.string().min(1),
