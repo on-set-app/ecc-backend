@@ -550,3 +550,8 @@ answering 409 `ACCOUNT_EXISTS`; the role is still set with `POST /auth/role` (no
   row, 20 s lock-transaction timeout. **Final PR B checks** (40762cb): typecheck ✓, lint ✓, build ✓,
   unit 134 suites / 2246 ✓, integration 40 suites / 416 ✓ ×3, migrate diff empty. PR B opened to main
   (not merged; deploy with the mobile PR 2 build).
+- 2026-12-12 — **Owner answers on PR B** (relayed, "go with your picks"): producers verified before set 2
+  keep the badge until their **latest** approval + 12 months (as built); merge and deploy PR B (#17)
+  **once the mobile PR 2 build is ready** — wait for that word, don't merge before. PR B's final names
+  go to the mobile session through the relaying session. `tofu apply` for the scheduler jobs is still
+  to be run by someone with infra access.
