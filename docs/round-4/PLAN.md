@@ -561,3 +561,11 @@ answering 409 `ACCOUNT_EXISTS`; the role is still set with `POST /auth/role` (no
   one), per account for talent only; the tax number now also drops a minus sign, the dashes U+2010–2015
   and direction marks before the 9-digit check, same rule as the app. Checks: typecheck ✓, lint ✓,
   build ✓, unit 134 suites / 2255 ✓, integration 40 suites / 416 ✓.
+- 2026-12-13 — **PR B (#17) merged and deployed** at the user's request (with Allow) once mobile PR 2's
+  Android build (ecc-mobile run 49124224262 on bcbe9e6) passed and CI passed on 510e618 (an earlier push
+  failed CI only on Prettier formatting of the tax-number spec; fixed) → main e6676d0. deploy.yml run
+  49127838283: changes ✓, ci/test ✓, ci/image ✓, Deploy API to Cloud Run ✓ (migration
+  `20261212110000_r4s2_producer_verification` applied by the Cloud Run job, health gate ✓, traffic
+  switched), proxy Worker skipped. Live API not probed from the cloud session. Still outside CI: `tofu
+  apply` for `producer-verification-expiry` and `auth-rate-limit-sweep`; admin-panel follow-up; next
+  release drops `TalentUnavailableDay` and the deprecated `conflict` fields.
