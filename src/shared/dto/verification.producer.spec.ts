@@ -22,11 +22,30 @@ describe("normalizeTaxIdNumber", () => {
     [" 123 456 789 ", "123456789"],
     ["١٢٣-٤٥٦-٧٨٩", "123456789"],
     ["۱۲۳۴۵۶۷۸۹", "123456789"],
+    // A minus sign and the dashes U+2010–2015, as pasted from a document.
+    ["123\u2212456\u2212789", "123456789"],
+    ["123\u2013456\u2014789", "123456789"],
+    ["123\u2010456\u2015789", "123456789"],
+    // Direction marks an Arabic keyboard or a paste carries.
+    ["\u200f١٢٣-٤٥٦-٧٨٩\u200f", "123456789"],
+    ["\u200e123\u061c456\u200e789", "123456789"],
+    ["\u202b123-456-789\u202c", "123456789"],
+    ["\u2067123 456 789\u2069", "123456789"],
+    // Non-breaking spaces count as whitespace.
+    ["123\u00a0456\u202f789", "123456789"],
   ])("reads %j as %j", (raw, expected) => {
     expect(normalizeTaxIdNumber(raw)).toBe(expected);
   });
 
-  it.each(["12345678", "1234567890", "12345678a", "123.456.789", ""])(
+  it.each([
+    "12345678",
+    "1234567890",
+    "12345678a",
+    "123.456.789",
+    "",
+    // Marks alone are not digits.
+    "\u200f\u200e\u2212",
+  ])(
     "refuses %j",
     (raw) => {
       expect(normalizeTaxIdNumber(raw)).toBeNull();

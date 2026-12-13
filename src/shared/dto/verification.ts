@@ -72,15 +72,25 @@ export type VerificationDocUrlView = z.infer<typeof VerificationDocUrlView>;
 const NON_LATIN_DIGITS = /[\u0660-\u0669\u06F0-\u06F9]/g;
 
 /**
+ * What may sit between or around the digits: whitespace, a hyphen, the dashes
+ * U+2010–2015, a minus sign (U+2212), and the direction marks an Arabic
+ * keyboard or a paste carries (U+061C, U+200E/F, U+202A–202E, U+2066–2069).
+ * Kept identical to the app's copy of this rule (ecc-mobile, round 4 set 2).
+ */
+const TAX_ID_SEPARATORS =
+  /[\s\-\u2010-\u2015\u2212\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
+/**
  * Round 4 set 2 — the Egyptian tax registration number on a TAX_ID row.
- * Accepts the printed form (123-456-789, spaces, Arabic-keyboard digits) and
- * yields the nine digits, which is what is stored and returned. Returns null
- * for anything that is not exactly nine digits once separators are removed.
+ * Accepts the printed form (123-456-789, spaces, dashes, a minus sign,
+ * direction marks, Arabic-keyboard digits) and yields the nine digits, which
+ * is what is stored and returned. Returns null for anything that is not
+ * exactly nine digits once separators are removed.
  */
 export function normalizeTaxIdNumber(raw: string): string | null {
   const digits = raw
     .replace(NON_LATIN_DIGITS, (d) => String(d.charCodeAt(0) & 0xf))
-    .replace(/[\s-]/g, "");
+    .replace(TAX_ID_SEPARATORS, "");
   return new RegExp(`^\\d{${EGYPT_TAX_ID_DIGITS}}$`).test(digits)
     ? digits
     : null;
