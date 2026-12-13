@@ -45,12 +45,9 @@ describe("normalizeTaxIdNumber", () => {
     "",
     // Marks alone are not digits.
     "\u200f\u200e\u2212",
-  ])(
-    "refuses %j",
-    (raw) => {
-      expect(normalizeTaxIdNumber(raw)).toBeNull();
-    },
-  );
+  ])("refuses %j", (raw) => {
+    expect(normalizeTaxIdNumber(raw)).toBeNull();
+  });
 });
 
 describe("CreateVerificationInput — new producer kinds", () => {
