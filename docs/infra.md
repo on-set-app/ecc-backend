@@ -43,6 +43,7 @@ Schedules are the constants in `src` (UTC). Keep both in step.
 | `shoot-day` | `10 * * * *` | `SHOOT_DAY_CRON` |
 | `rating-reminder` | `15 * * * *` | `RATING_REMINDER_CRON` |
 | `verification-retention` | `20 * * * *` | `VERIFICATION_RETENTION_CRON` |
+| `producer-verification-expiry` | `25 * * * *` | `PRODUCER_VERIFICATION_EXPIRY_CRON` (new in round 4 set 2; needs `tofu apply`) |
 | `project-apply-deadline` | `35 * * * *` | `PROJECT_DEADLINE_CRON` |
 | `saved-role-deadline` | `50 * * * *` | `SAVED_ROLE_DEADLINE_CRON` |
 | `booking-auto-complete` | `0 3 * * *` | `BOOKING_AUTO_COMPLETE_CRON` |

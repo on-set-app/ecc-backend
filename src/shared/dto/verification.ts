@@ -1,12 +1,16 @@
 import { z } from "zod";
 
 import {
+  EGYPT_TAX_ID_DIGITS,
   VERIFICATION_DOC_MAX_BYTES,
   VERIFICATION_REFERENCE_MAX_LENGTH,
 } from "../constants/trust";
 import {
+  isVerificationBackRequiredKind,
   isVerificationLinkKind,
   isVerificationTwoSidedKind,
+  ProducerEntityTypeValues,
+  ProducerVerificationStateValues,
   UserRoleValues,
   VerificationKindValues,
   VerificationStatusValues,
@@ -64,6 +68,49 @@ export const VerificationDocUrlView = z.object({
 });
 export type VerificationDocUrlView = z.infer<typeof VerificationDocUrlView>;
 
+/** Eastern Arabic (٠-٩) and Persian (۰-۹) digits, as an Arabic keyboard types them. */
+const NON_LATIN_DIGITS = /[\u0660-\u0669\u06F0-\u06F9]/g;
+
+/**
+ * What may sit between or around the digits: whitespace, a hyphen, the dashes
+ * U+2010–2015, a minus sign (U+2212), and the direction marks an Arabic
+ * keyboard or a paste carries (U+061C, U+200E/F, U+202A–202E, U+2066–2069).
+ * Kept identical to the app's copy of this rule (ecc-mobile, round 4 set 2).
+ */
+const TAX_ID_SEPARATORS =
+  /[\s\-\u2010-\u2015\u2212\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
+
+/**
+ * Round 4 set 2 — the Egyptian tax registration number on a TAX_ID row.
+ * Accepts the printed form (123-456-789, spaces, dashes, a minus sign,
+ * direction marks, Arabic-keyboard digits) and yields the nine digits, which
+ * is what is stored and returned. Returns null for anything that is not
+ * exactly nine digits once separators are removed.
+ */
+export function normalizeTaxIdNumber(raw: string): string | null {
+  const digits = raw
+    .replace(NON_LATIN_DIGITS, (d) => String(d.charCodeAt(0) & 0xf))
+    .replace(TAX_ID_SEPARATORS, "");
+  return new RegExp(`^\\d{${EGYPT_TAX_ID_DIGITS}}$`).test(digits)
+    ? digits
+    : null;
+}
+
+export const TaxIdNumberInput = z
+  .string()
+  .max(32)
+  .transform((raw, ctx) => {
+    const normalized = normalizeTaxIdNumber(raw);
+    if (normalized === null) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: `taxIdNumber must be a ${EGYPT_TAX_ID_DIGITS}-digit Egyptian tax registration number`,
+      });
+      return z.NEVER;
+    }
+    return normalized;
+  });
+
 export const CreateVerificationInput = z
   .object({
     kind: z.enum(VerificationKindValues),
@@ -81,13 +128,40 @@ export const CreateVerificationInput = z
       .optional(),
     /** DOCUMENT kinds only — a private object key from /verifications/upload-url. */
     documentKey: z.string().trim().min(1).max(512).optional(),
-    /** NATIONAL_ID only — the reverse side. */
+    /**
+     * Two-sided kinds only (NATIONAL_ID, REPRESENTATIVE_ID) — the reverse
+     * side. Required for REPRESENTATIVE_ID, and for a producer's NATIONAL_ID
+     * (checked by the server, which knows who is filing). A different upload
+     * from documentKey; neither key may already be on another verification
+     * (400 VALIDATION_FAILED).
+     */
     backKey: z.string().trim().min(1).max(512).optional(),
+    /**
+     * TAX_ID only, and required there: the tax registration number. Nine
+     * digits; dashes, spaces and Arabic-keyboard digits are accepted and
+     * normalised away. Kept after the scan is destroyed.
+     */
+    taxIdNumber: TaxIdNumberInput.optional(),
     // Optional free-text "what should we look at" hint, e.g. an IMDb credit
     // ID for PORTFOLIO_URL or a contact name for REFERENCE.
     note: z.string().trim().max(500).optional(),
   })
   .superRefine((value, ctx) => {
+    if (value.kind === "TAX_ID" && value.taxIdNumber === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["taxIdNumber"],
+        message: "TAX_ID requires taxIdNumber",
+      });
+    }
+    if (value.kind !== "TAX_ID" && value.taxIdNumber !== undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["taxIdNumber"],
+        message: `${value.kind} does not carry a tax registration number`,
+      });
+    }
+
     const isLink = isVerificationLinkKind(value.kind);
 
     if (isLink) {
@@ -130,6 +204,22 @@ export const CreateVerificationInput = z
         message: `${value.kind} has no reverse side`,
       });
     }
+    if (!value.backKey && isVerificationBackRequiredKind(value.kind)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["backKey"],
+        message: `${value.kind} requires both sides (documentKey and backKey)`,
+      });
+    }
+    // Round 4 set 2: two sides are two uploads. The server also refuses a
+    // key another verification row already uses.
+    if (value.backKey && value.backKey === value.documentKey) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["backKey"],
+        message: "backKey must be a different upload from documentKey",
+      });
+    }
   });
 export type CreateVerificationInput = z.infer<typeof CreateVerificationInput>;
 
@@ -139,6 +229,28 @@ export const StartIdentityVerificationInput = z.object({
 export type StartIdentityVerificationInput = z.infer<
   typeof StartIdentityVerificationInput
 >;
+/**
+ * How an individual producer files its personal ID (round 4 set 2):
+ *   DIDIT   the camera check — only while Didit is enabled AND live. A pass
+ *           waits for an admin, who can approve it only because it is live.
+ *   UPLOAD  photos through /verifications/upload-url → POST /verifications:
+ *           NATIONAL_ID with both sides (documentKey + backKey), or PASSPORT.
+ * A sandbox check can never verify a producer, so sandbox means UPLOAD.
+ * Talents and company documents are unaffected (talents follow `enabled`).
+ */
+export const ProducerIdMethodValues = ["DIDIT", "UPLOAD"] as const;
+export type ProducerIdMethod = (typeof ProducerIdMethodValues)[number];
+
+/** GET /v1/verifications/identity/config. */
+export const IdentityConfigView = z.object({
+  /** Didit is on (sandbox or live): a talent verifies with the camera. */
+  enabled: z.boolean(),
+  environment: z.enum(["disabled", "sandbox", "live"]),
+  /** Round 4 set 2: which path an individual producer's ID takes. */
+  producerIdMethod: z.enum(ProducerIdMethodValues),
+});
+export type IdentityConfigView = z.infer<typeof IdentityConfigView>;
+
 export const IdentitySessionView = z.object({
   verificationId: z.string(),
   sessionToken: z.string().min(1),
@@ -176,8 +288,41 @@ export const VerificationView = z.object({
   // Reviewer-entered licence/registry number on APPROVED. Producer-facing:
   // this is what renders as "Film Syndicate licence #4471".
   referenceNumber: z.string().nullable(),
+  // Round 4 set 2: the tax registration number the producer entered, nine
+  // digits. TAX_ID rows only; null on every other kind.
+  taxIdNumber: z.string().nullable(),
 });
 export type VerificationView = z.infer<typeof VerificationView>;
+
+/**
+ * Round 4 set 2 — GET /v1/verifications/me/summary (producers only), the
+ * one place the producer app reads its verification state from.
+ *
+ *   state        APPROVED   verified and the approval has not ended
+ *                REJECTED   a required document's latest review is a rejection
+ *                EXPIRED    a requirement is unmet and the approval has
+ *                           reached its end (expiresAt <= now)
+ *                NOT_SUBMITTED  a requirement is unmet otherwise (never
+ *                           approved, or the badge was taken away by an
+ *                           entityType change while the approval still ran)
+ *                PENDING    everything required is filed, some awaits review
+ *   approvedAt / expiresAt   ISO; null unless state is APPROVED or EXPIRED.
+ *                expiresAt = approvedAt + 12 months.
+ *   missingKinds every kind that would satisfy a requirement that has no
+ *                counting document (none, or the latest was rejected, or its
+ *                approval is from an ended cycle or over 90 days old). When
+ *                APPROVED: empty, except in the 30 days before expiresAt,
+ *                where it lists what has nothing filed for the renewal yet.
+ */
+export const ProducerVerificationSummary = z.object({
+  state: z.enum(ProducerVerificationStateValues),
+  approvedAt: z.string().datetime().nullable(),
+  expiresAt: z.string().datetime().nullable(),
+  missingKinds: z.array(z.enum(VerificationKindValues)),
+});
+export type ProducerVerificationSummary = z.infer<
+  typeof ProducerVerificationSummary
+>;
 
 // Admin queue rows additionally say WHO filed the verification — a reviewer
 // cannot judge an anonymous document. Admin-only surface (/v1/admin/**).
@@ -202,6 +347,10 @@ export const AdminVerificationProfile = z.object({
   photoUrl: z.string().nullable(),
   /** Calendar date (YYYY-MM-DD), talents only — never a timestamp. */
   dob: z.string().nullable(),
+  /** Round 4 set 2, producers only (null for talents). */
+  entityType: z.enum(ProducerEntityTypeValues).nullable(),
+  /** Round 4 set 2, producers only (null for talents): the whole case's state. */
+  verificationSummary: ProducerVerificationSummary.nullable(),
 });
 export type AdminVerificationProfile = z.infer<typeof AdminVerificationProfile>;
 
@@ -229,8 +378,10 @@ export type ListVerificationsQuery = z.infer<typeof ListVerificationsQuery>;
 
 /**
  * Admin-only: approve. `referenceNumber` is optional because only licence
- * kinds have one worth publishing — a national ID number must never be
- * entered here, since this field is public on the producer trust card.
+ * kinds (VERIFICATION_LICENCE_KINDS) have one worth publishing on the
+ * producer trust card. A personal ID's number must never be entered here:
+ * approving a VERIFICATION_PERSONAL_ID_KINDS row with a referenceNumber is a
+ * 400 VALIDATION_FAILED.
  */
 export const ApproveVerificationInput = z.object({
   referenceNumber: z

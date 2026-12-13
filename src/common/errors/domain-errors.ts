@@ -246,6 +246,16 @@ export class VerificationDocumentGoneError extends AppError {
   readonly status = 410;
 }
 
+/**
+ * Round 4 set 2 — a producer re-filed a required document that is still
+ * approved, before the renewal window opened. Filing it again would only
+ * queue a review that cannot change anything.
+ */
+export class VerificationAlreadyApprovedError extends AppError {
+  readonly code = ErrorCodes.VERIFICATION_ALREADY_APPROVED;
+  readonly status = 409;
+}
+
 // --- Trust attestations (ON-SET Phase 6) -------------------------------------
 
 /** Attesting on a booking that was never a paid, completed engagement. */
@@ -292,6 +302,16 @@ export class ProjectNotVisibleError extends AppError {
 export class ProducerNotVerifiedError extends AppError {
   readonly code = ErrorCodes.PRODUCER_NOT_VERIFIED;
   readonly status = 403;
+}
+
+/**
+ * Round 4 set 2 — a project's FIRST publish while its producer's verification
+ * is not APPROVED (never approved, pending, rejected or expired). Thrown by
+ * the admin approve only; params.state carries the producer's state.
+ */
+export class ProducerVerificationRequiredError extends AppError {
+  readonly code = ErrorCodes.PRODUCER_VERIFICATION_REQUIRED;
+  readonly status = 409;
 }
 
 /** Action attempted by a user without a producer profile. */

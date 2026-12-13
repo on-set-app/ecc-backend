@@ -13,9 +13,13 @@ import {
 } from "@shared";
 
 import { NotFoundError } from "../../common/errors/app-error";
-import { ProjectInvalidTransitionError } from "../../common/errors/domain-errors";
+import {
+  ProducerVerificationRequiredError,
+  ProjectInvalidTransitionError,
+} from "../../common/errors/domain-errors";
 import { PrismaService } from "../../infra/prisma/prisma.service";
 import { ModerationNotifier } from "../moderation/moderation-notifier.service";
+import { ProducerVerificationService } from "../verification/producer-verification.service";
 
 import { assertDeadlineForFirstPublish } from "./apply-deadline.rules";
 import { buildApprovedSnapshot } from "./project-review-diff";
@@ -41,6 +45,7 @@ export class ProjectModerationService {
     private readonly prisma: PrismaService,
     private readonly events: EventEmitter2,
     private readonly notifier: ModerationNotifier,
+    private readonly producerVerification: ProducerVerificationService,
   ) {}
 
   /**
@@ -86,6 +91,13 @@ export class ProjectModerationService {
     // re-approvable after an edit. While PENDING_REVIEW neither the deadline
     // nor firstPublishedAt can move, so the read above is still current.
     if (project.firstPublishedAt === null) {
+      // Round 4 set 2 (owner Q4/Q5): a project goes live for the first time
+      // only while its producer's business verification is APPROVED. The
+      // producer could submit it unverified; this is where it waits. Checked
+      // before the deadline rules: verification is the thing to fix first.
+      // A re-approval of a project that was live once is not gated — live
+      // projects stay live and editable after an approval expires.
+      await this.assertProducerVerified(project.producerId, moderatedAt);
       assertDeadlineForFirstPublish(
         {
           applyDeadline: project.applyDeadline,
@@ -140,6 +152,22 @@ export class ProjectModerationService {
     await emitSettled(this.events, Events.ProjectApproved, approvedPayload);
     await this.notifier.projectApproved(await this.ownerUserId(result), result);
     return toProjectView(result, "ADMIN");
+  }
+
+  private async assertProducerVerified(
+    producerId: string,
+    now: Date,
+  ): Promise<void> {
+    const { state } = await this.producerVerification.summaryForProducer(
+      producerId,
+      now,
+    );
+    if (state === "APPROVED") return;
+    throw new ProducerVerificationRequiredError(
+      "Producer verification required",
+      `This project has never been live, and its producer's business verification is ${state}. It can be approved once the producer's documents are approved.`,
+      { state },
+    );
   }
 
   async reject(

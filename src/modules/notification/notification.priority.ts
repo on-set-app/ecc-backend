@@ -87,6 +87,10 @@ const PRIORITY_BY_TYPE: Record<NotificationType, NotificationPriority> = {
   // ON-SET 2 (R-18): the producer is waiting on these picks to make casting
   // calls, so they push; STANDARD, not INSTANT, like every non-booking event.
   CLIENT_PICKS_RECEIVED: NotificationPriorities.Standard,
+  // Round 4 set 2: the producer's approval is ending / has ended. Worth a
+  // push (it decides whether new projects can go live), not an interruption.
+  PRODUCER_VERIFICATION_EXPIRING: NotificationPriorities.Standard,
+  PRODUCER_VERIFICATION_EXPIRED: NotificationPriorities.Standard,
 };
 
 /**

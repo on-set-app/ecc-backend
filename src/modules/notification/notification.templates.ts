@@ -41,9 +41,23 @@ interface Template {
   // producer left the field blank is worse than one that says "in Cairo".
   readonly bodyWithAddress?: string;
   // ON-SET 2 (T-05): singular variants, used when the {count} token is "1"
-  // (SAVED_SEARCH_MATCH). "1 new roles" is the bug these exist to prevent.
+  // (SAVED_SEARCH_MATCH) or the {days} token is "1"
+  // (PRODUCER_VERIFICATION_EXPIRING). "1 new roles" is the bug these exist
+  // to prevent.
   readonly titleOne?: string;
   readonly bodyOne?: string;
+  // Round 4 set 2: title and body when the {incomplete} token is set — a
+  // producer document was approved but the business verification still
+  // waits on others (VERIFICATION_APPROVED). "Your account now shows as
+  // verified" would be untrue then. Neither names the document: these reach
+  // a lock screen too.
+  readonly titleIncomplete?: string;
+  readonly bodyIncomplete?: string;
+  // ... and when {renewal} is set too: the producer is already verified and
+  // the document is toward the next cycle, so "shows as verified once…"
+  // would be wrong; the copy talks about the renewal instead.
+  readonly titleRenewal?: string;
+  readonly bodyRenewal?: string;
 }
 
 type TemplatesByLocale = Record<NotificationType, Template>;
@@ -130,6 +144,12 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
     VERIFICATION_APPROVED: {
       title: "Verification approved",
       body: "Your verification was approved. Your account now shows as verified.",
+      titleIncomplete: "Verification partly approved",
+      bodyIncomplete:
+        "One part of your verification was approved. Your account shows as verified once everything required is approved.",
+      titleRenewal: "Renewal document approved",
+      bodyRenewal:
+        "One of your renewal documents was approved. Your verification renews once everything required is approved.",
     },
     VERIFICATION_REJECTED: {
       title: "Verification needs another look",
@@ -210,6 +230,19 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
       title: "Your client sent picks",
       body: "Your client sent picks for {role}: {count} favourites.",
       bodyOne: "Your client sent picks for {role}: 1 favourite.",
+    },
+    // Round 4 set 2: the producer's business verification lapses 12 months
+    // after approval. {days} is the whole days left (30 or 7 normally).
+    // Neither names a document — same lock-screen rule as VERIFICATION_*.
+    PRODUCER_VERIFICATION_EXPIRING: {
+      title: "Verification expires soon",
+      body: "Your business verification expires in {days} days. Renew it to keep publishing new projects.",
+      bodyOne:
+        "Your business verification expires within a day. Renew it to keep publishing new projects.",
+    },
+    PRODUCER_VERIFICATION_EXPIRED: {
+      title: "Verification expired",
+      body: "Your business verification has expired. Live projects stay up; renew it to publish new ones.",
     },
   },
   // Arabic copy is gender-neutral: an actor's name never drives a gendered
@@ -294,6 +327,12 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
     VERIFICATION_APPROVED: {
       title: "حسابك اتوثّق",
       body: "وافقنا على طلب التوثيق. حسابك دلوقتي بيظهر بعلامة التوثيق.",
+      titleIncomplete: "تم قبول جزء من التوثيق",
+      bodyIncomplete:
+        "وافقنا على جزء من طلب التوثيق. حسابك هيظهر بعلامة التوثيق أول ما كل المطلوب يتقبل.",
+      titleRenewal: "تم قبول مستند للتجديد",
+      bodyRenewal:
+        "وافقنا على مستند من مستندات التجديد. توثيق حسابك هيتجدد أول ما كل المطلوب يتقبل.",
     },
     VERIFICATION_REJECTED: {
       title: "التوثيق محتاج مراجعة",
@@ -362,6 +401,17 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
       title: "العميل بعت اختياراته",
       body: "العميل بعت اختياراته لدور {role}. المفضّلين: {count}",
     },
+    // "بعد {days} يوم" reads right for every number, like SHOOT_REMINDER.
+    PRODUCER_VERIFICATION_EXPIRING: {
+      title: "توثيق حسابك قرّب يخلص",
+      body: "توثيق حسابك هينتهي بعد {days} يوم. جدّده عشان تقدر تنشر مشاريع جديدة.",
+      bodyOne:
+        "توثيق حسابك هينتهي خلال يوم. جدّده عشان تقدر تنشر مشاريع جديدة.",
+    },
+    PRODUCER_VERIFICATION_EXPIRED: {
+      title: "توثيق حسابك خلص",
+      body: "توثيق حسابك انتهى. مشاريعك المنشورة هتفضل ظاهرة، بس لازم تجدّده عشان تنشر مشاريع جديدة.",
+    },
   },
 };
 
@@ -401,6 +451,17 @@ export interface RenderTokens {
   count?: string;
   /** The talent's own name for the saved search. */
   search?: string;
+  // --- Round 4 set 2 ------------------------------------------------------
+  /**
+   * "1" when a producer document was approved but the business verification
+   * still waits on other documents (VERIFICATION_APPROVED). Absent otherwise.
+   */
+  incomplete?: string;
+  /**
+   * "1", with `incomplete`, when the producer is verified and the document
+   * is toward renewing that verification. Absent otherwise.
+   */
+  renewal?: string;
 }
 
 // Possessive nouns for the moderation family's {subjectLabel}. Unknown or
@@ -478,11 +539,21 @@ export function renderNotification(
   const derived = deriveTokens(TEMPLATES[locale] ? locale : "en", tokens);
   // Variant selection is deliberately ordered and mutually exclusive: no
   // template defines both, and a reason is the more specific signal.
-  const one = derived.count === "1";
+  const one = derived.count === "1" || derived.days === "1";
   let body = one && tpl.bodyOne ? tpl.bodyOne : tpl.body;
   if (derived.reason && tpl.bodyWithReason) body = tpl.bodyWithReason;
   else if (derived.address && tpl.bodyWithAddress) body = tpl.bodyWithAddress;
-  const title = one && tpl.titleOne ? tpl.titleOne : tpl.title;
+  else if (derived.incomplete && derived.renewal && tpl.bodyRenewal) {
+    body = tpl.bodyRenewal;
+  } else if (derived.incomplete && tpl.bodyIncomplete) {
+    body = tpl.bodyIncomplete;
+  }
+  let title = one && tpl.titleOne ? tpl.titleOne : tpl.title;
+  if (derived.incomplete && derived.renewal && tpl.titleRenewal) {
+    title = tpl.titleRenewal;
+  } else if (derived.incomplete && tpl.titleIncomplete) {
+    title = tpl.titleIncomplete;
+  }
   return {
     title: applyTokens(title, derived),
     body: applyTokens(body, derived),
@@ -508,6 +579,8 @@ const RENDER_TOKEN_KEYS = [
   "subjectTitle",
   "count",
   "search",
+  "incomplete",
+  "renewal",
 ] as const satisfies ReadonlyArray<keyof RenderTokens>;
 
 /**

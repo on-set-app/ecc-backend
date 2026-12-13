@@ -152,6 +152,90 @@ describe("NotificationListener verification deep-links", () => {
     );
   });
 
+  it("routes an individual producer's NATIONAL_ID by who filed it (round 4 set 2)", async () => {
+    const { listener, notifications } = makeListener();
+
+    await listener.onVerificationApproved({
+      ...base,
+      kind: "NATIONAL_ID",
+      filedAs: "PRODUCER",
+    });
+
+    expect(notifications.record).toHaveBeenCalledWith(
+      expect.objectContaining({ actionRoute: "/verify-producer" }),
+    );
+  });
+
+  it("uses the partly-approved copy when the producer still has documents to go", async () => {
+    const { listener, notifications } = makeListener();
+
+    await listener.onVerificationApproved({
+      ...base,
+      kind: "TAX_ID",
+      filedAs: "PRODUCER",
+      incomplete: true,
+    });
+
+    expect(notifications.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Verification partly approved",
+        actionRoute: "/verify-producer",
+      }),
+    );
+  });
+
+  it("uses the renewal copy when an approved producer's renewal is not complete yet", async () => {
+    const { listener, notifications } = makeListener();
+
+    await listener.onVerificationApproved({
+      ...base,
+      kind: "TAX_ID",
+      filedAs: "PRODUCER",
+      incomplete: true,
+      renewal: true,
+    });
+
+    expect(notifications.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "Renewal document approved",
+        body: "One of your renewal documents was approved. Your verification renews once everything required is approved.",
+        params: expect.objectContaining({ incomplete: "1", renewal: "1" }),
+        actionRoute: "/verify-producer",
+      }),
+    );
+  });
+
+  it("writes the expiry notices against the producer profile", async () => {
+    const { listener, notifications } = makeListener();
+    const payload = {
+      producerId: "prod-1",
+      recipientUserId: "u1",
+      expiresAt: "2027-01-01T00:00:00.000Z",
+      daysLeft: 7,
+    };
+
+    await listener.onProducerVerificationExpiring(payload);
+    await listener.onProducerVerificationExpired({ ...payload, daysLeft: 0 });
+
+    expect(notifications.record).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        type: "PRODUCER_VERIFICATION_EXPIRING",
+        subjectType: "profile",
+        subjectId: "prod-1",
+        actionRoute: "/verify-producer",
+        body: expect.stringContaining("7 days"),
+      }),
+    );
+    expect(notifications.record).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        type: "PRODUCER_VERIFICATION_EXPIRED",
+        actionRoute: "/verify-producer",
+      }),
+    );
+  });
+
   it("never names the document type in the rendered notification", async () => {
     // Asserted on the RENDERED title/body, because that is what reaches a
     // lock screen. "National ID rejected" tells anyone glancing at the phone

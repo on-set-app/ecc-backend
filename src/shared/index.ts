@@ -22,4 +22,5 @@ export * from "./taxonomy/egypt";
 export * from "./taxonomy/skills";
 export * from "./taxonomy/skill-taxonomy";
 export * from "./taxonomy/categories";
+export * from "./taxonomy/producer-account-groups";
 export * from "./dto/index";

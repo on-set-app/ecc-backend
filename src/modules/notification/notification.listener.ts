@@ -7,6 +7,7 @@ import type {
   MessageCreatedPayload,
   InvitationCreatedPayload,
   NotificationType,
+  ProducerVerificationExpiryPayload,
   ProjectDatesChangedPayload,
   RatingCreatedPayload,
   RatingReminderPayload,
@@ -30,6 +31,10 @@ import {
   type SendNotificationArgs,
 } from "./notification.sender";
 import type { RenderTokens } from "./notification.templates";
+
+/** Mobile routes for verification rows (kept as-is for older builds). */
+const PRODUCER_VERIFY_ROUTE = "/verify-producer";
+const TALENT_VERIFY_ROUTE = "/verify-identity";
 
 // =============================================================================
 // NotificationListener — single subscriber for every domain event that
@@ -313,16 +318,60 @@ export class NotificationListener {
       // Only `reason` is passed. `kind` is deliberately withheld: this row is
       // rendered on a lock screen, and "National ID rejected" tells whoever
       // is looking at the phone that this person submitted one.
-      tokens: { reason: payload.reason },
+      tokens: {
+        reason: payload.reason,
+        ...(payload.incomplete ? { incomplete: "1" } : {}),
+        ...(payload.incomplete && payload.renewal ? { renewal: "1" } : {}),
+      },
       subjectType: NotificationSubjectTypes.Verification,
       subjectId: payload.verificationId,
-      // Route by KIND, not by a fixed path. A producer whose Film Syndicate
-      // licence was rejected must land on the producer form — sending them
-      // to the talent identity screen would offer them a national-ID
-      // capture they have no way to file.
-      actionRoute: isVerificationTalentKind(payload.kind as VerificationKind)
-        ? "/verify-identity"
-        : "/verify-producer",
+      // Route by WHO FILED IT, not by a fixed path. A producer whose Film
+      // Syndicate licence was rejected must land on the producer form —
+      // sending them to the talent identity screen would offer them a
+      // national-ID capture they have no way to file. Since round 4 set 2 an
+      // individual producer files NATIONAL_ID too, so the kind alone no
+      // longer says whose screen it is; it is only the fallback.
+      actionRoute: this.verificationActionRoute(payload),
+    });
+  }
+
+  private verificationActionRoute(payload: VerificationDecidedPayload): string {
+    if (payload.filedAs === "PRODUCER") return PRODUCER_VERIFY_ROUTE;
+    if (payload.filedAs === "TALENT") return TALENT_VERIFY_ROUTE;
+    return isVerificationTalentKind(payload.kind as VerificationKind)
+      ? TALENT_VERIFY_ROUTE
+      : PRODUCER_VERIFY_ROUTE;
+  }
+
+  // --- Producer verification expiry (round 4 set 2) ------------------------
+  // Written by the expiry cron. Subject is the producer profile: the case is
+  // several verification rows, and the app opens the status page anyway.
+
+  @OnEvent(Events.ProducerVerificationExpiring)
+  async onProducerVerificationExpiring(
+    payload: ProducerVerificationExpiryPayload,
+  ): Promise<void> {
+    await this.materialize({
+      type: NotificationTypes.ProducerVerificationExpiring,
+      recipientUserId: payload.recipientUserId,
+      tokens: { days: String(payload.daysLeft) },
+      subjectType: NotificationSubjectTypes.Profile,
+      subjectId: payload.producerId,
+      actionRoute: PRODUCER_VERIFY_ROUTE,
+    });
+  }
+
+  @OnEvent(Events.ProducerVerificationExpired)
+  async onProducerVerificationExpired(
+    payload: ProducerVerificationExpiryPayload,
+  ): Promise<void> {
+    await this.materialize({
+      type: NotificationTypes.ProducerVerificationExpired,
+      recipientUserId: payload.recipientUserId,
+      tokens: {},
+      subjectType: NotificationSubjectTypes.Profile,
+      subjectId: payload.producerId,
+      actionRoute: PRODUCER_VERIFY_ROUTE,
     });
   }
 

@@ -35,6 +35,12 @@ export const VerificationKindValues = [
   // private pipeline exists at all.
   "NATIONAL_ID",
   "PASSPORT",
+  // Round 4 set 2 — producer business verification (see
+  // PRODUCER_REQUIRED_KINDS below for who files which).
+  "TAX_ID", // tax card scan + the tax registration number (taxIdNumber)
+  "REPRESENTATIVE_ID", // the company representative's ID, front AND back
+  "BUSINESS_LICENSE", // optional, any company
+  "AGENCY_CREDENTIALS", // optional, meant for agencies
 ] as const;
 export type VerificationKind = (typeof VerificationKindValues)[number];
 
@@ -58,21 +64,84 @@ export const VERIFICATION_DOCUMENT_KINDS = [
   "COMMERCIAL_REGISTRY",
   "NATIONAL_ID",
   "PASSPORT",
+  "TAX_ID",
+  "REPRESENTATIVE_ID",
+  "BUSINESS_LICENSE",
+  "AGENCY_CREDENTIALS",
 ] as const;
 
-/** Kinds only a talent may file. */
+/**
+ * Kinds a talent may file. Since round 4 set 2 an INDIVIDUAL producer files
+ * the same two (see PRODUCER_REQUIRED_KINDS), so "talent kind" no longer
+ * means "filed by a talent" — ask who filed the row, not what kind it is.
+ */
 export const VERIFICATION_TALENT_KINDS = ["NATIONAL_ID", "PASSPORT"] as const;
 
-/** Kinds only a producer may file. */
+/**
+ * Producer kinds from before round 4 set 2 that are NOT part of the business
+ * verification. Still accepted, so older builds keep working, but an
+ * approval of one no longer counts toward the producer's approval.
+ */
+export const VERIFICATION_PRODUCER_LEGACY_KINDS = [
+  "FILM_SYNDICATE",
+  "PORTFOLIO_URL",
+  "REFERENCE",
+] as const satisfies readonly VerificationKind[];
+
+/**
+ * Every kind a producer may file, whatever the entity type. Which of them
+ * a given producer may file is `producerKindsFor(entityType)`.
+ */
 export const VERIFICATION_PRODUCER_KINDS = [
   "FILM_SYNDICATE",
   "COMMERCIAL_REGISTRY",
   "PORTFOLIO_URL",
   "REFERENCE",
-] as const;
+  "TAX_ID",
+  "REPRESENTATIVE_ID",
+  "BUSINESS_LICENSE",
+  "AGENCY_CREDENTIALS",
+  "NATIONAL_ID",
+  "PASSPORT",
+] as const satisfies readonly VerificationKind[];
 
-/** Only the Egyptian national ID has a reverse side worth capturing. */
-export const VERIFICATION_TWO_SIDED_KINDS = ["NATIONAL_ID"] as const;
+/** Kinds whose document has a reverse side (sent as `backKey`). */
+export const VERIFICATION_TWO_SIDED_KINDS = [
+  "NATIONAL_ID",
+  "REPRESENTATIVE_ID",
+] as const satisfies readonly VerificationKind[];
+
+/**
+ * Two-sided kinds whose back is REQUIRED by the input schema. A talent's
+ * NATIONAL_ID keeps an optional back (older builds send the front only); a
+ * producer's NATIONAL_ID needs both sides, which the server checks because
+ * the schema cannot see who is filing.
+ */
+export const VERIFICATION_BACK_REQUIRED_KINDS = [
+  "REPRESENTATIVE_ID",
+] as const satisfies readonly VerificationKind[];
+
+/**
+ * Kinds whose document is a person's ID. Its number is personal data: an
+ * admin may not enter it as a `referenceNumber` on approve (400), and it is
+ * never shown on the producer trust card.
+ */
+export const VERIFICATION_PERSONAL_ID_KINDS = [
+  "NATIONAL_ID",
+  "PASSPORT",
+  "REPRESENTATIVE_ID",
+] as const satisfies readonly VerificationKind[];
+
+/**
+ * Licence kinds: the only rows whose reviewer-entered `referenceNumber` the
+ * public producer trust card shows ("Film Syndicate licence #4471"). The tax
+ * card (TAX_ID) is deliberately not one — its number is never published.
+ */
+export const VERIFICATION_LICENCE_KINDS = [
+  "COMMERCIAL_REGISTRY",
+  "FILM_SYNDICATE",
+  "BUSINESS_LICENSE",
+] as const satisfies readonly VerificationKind[];
 
 export function isVerificationLinkKind(kind: VerificationKind): boolean {
   return (VERIFICATION_LINK_KINDS as readonly string[]).includes(kind);
@@ -84,6 +153,90 @@ export function isVerificationTalentKind(kind: VerificationKind): boolean {
 
 export function isVerificationTwoSidedKind(kind: VerificationKind): boolean {
   return (VERIFICATION_TWO_SIDED_KINDS as readonly string[]).includes(kind);
+}
+
+export function isVerificationBackRequiredKind(
+  kind: VerificationKind,
+): boolean {
+  return (VERIFICATION_BACK_REQUIRED_KINDS as readonly string[]).includes(kind);
+}
+
+export function isVerificationPersonalIdKind(kind: VerificationKind): boolean {
+  return (VERIFICATION_PERSONAL_ID_KINDS as readonly string[]).includes(kind);
+}
+
+// --- Round 4 set 2: producer business verification ----------------------------
+
+/**
+ * Does the producer verify as a company or as a person? Drives which
+ * documents are required. Mirrors Prisma's ProducerEntityType.
+ */
+export const ProducerEntityTypeValues = ["COMPANY", "INDIVIDUAL"] as const;
+export type ProducerEntityType = (typeof ProducerEntityTypeValues)[number];
+export const ProducerEntityTypes = {
+  Company: "COMPANY",
+  Individual: "INDIVIDUAL",
+} as const satisfies Record<string, ProducerEntityType>;
+
+/**
+ * What a producer must have approved, per entity type. Each inner list is ONE
+ * requirement, and any one kind in it satisfies that requirement: a company
+ * needs all three documents, an individual needs a national ID or a passport.
+ */
+export const PRODUCER_REQUIRED_KINDS = {
+  COMPANY: [["COMMERCIAL_REGISTRY"], ["TAX_ID"], ["REPRESENTATIVE_ID"]],
+  INDIVIDUAL: [["NATIONAL_ID", "PASSPORT"]],
+} as const satisfies Record<
+  ProducerEntityType,
+  readonly (readonly VerificationKind[])[]
+>;
+
+/**
+ * Kinds a producer may add to the case. Reviewed like the rest, but they
+ * never grant, renew or move the approval dates.
+ */
+export const PRODUCER_OPTIONAL_KINDS = {
+  COMPANY: ["BUSINESS_LICENSE", "AGENCY_CREDENTIALS"],
+  INDIVIDUAL: [],
+} as const satisfies Record<ProducerEntityType, readonly VerificationKind[]>;
+
+/** The producer's verification state, as GET /v1/verifications/me/summary says it. */
+export const ProducerVerificationStateValues = [
+  "NOT_SUBMITTED",
+  "PENDING",
+  "APPROVED",
+  "REJECTED",
+  "EXPIRED",
+] as const;
+export type ProducerVerificationState =
+  (typeof ProducerVerificationStateValues)[number];
+export const ProducerVerificationStates = {
+  NotSubmitted: "NOT_SUBMITTED",
+  Pending: "PENDING",
+  Approved: "APPROVED",
+  Rejected: "REJECTED",
+  Expired: "EXPIRED",
+} as const satisfies Record<string, ProducerVerificationState>;
+
+/** Kinds this producer may file: the case for its entity type, plus legacy kinds. */
+export function producerKindsFor(
+  entityType: ProducerEntityType,
+): readonly VerificationKind[] {
+  return [
+    ...PRODUCER_REQUIRED_KINDS[entityType].flat(),
+    ...PRODUCER_OPTIONAL_KINDS[entityType],
+    ...VERIFICATION_PRODUCER_LEGACY_KINDS,
+  ];
+}
+
+/** The requirement (list of kinds) `kind` satisfies for this entity type, if any. */
+export function producerRequirementOf(
+  entityType: ProducerEntityType,
+  kind: VerificationKind,
+): readonly VerificationKind[] | undefined {
+  return PRODUCER_REQUIRED_KINDS[entityType].find((kinds) =>
+    (kinds as readonly string[]).includes(kind),
+  );
 }
 
 export const ProjectStatusValues = [
@@ -443,6 +596,11 @@ export const NotificationTypeValues = [
   // ON-SET 2 (R-18/R-19): the producer's client sent picks through a client
   // link. params: role, count (favourites).
   "CLIENT_PICKS_RECEIVED",
+  // Round 4 set 2: the producer's business verification. Written by the
+  // expiry cron: EXPIRING 30 and 7 days before (params: days), EXPIRED when
+  // the approval lapses. Both route to /verify-producer.
+  "PRODUCER_VERIFICATION_EXPIRING",
+  "PRODUCER_VERIFICATION_EXPIRED",
 ] as const;
 export type NotificationType = (typeof NotificationTypeValues)[number];
 
@@ -478,6 +636,8 @@ export const NotificationTypes = {
   ReportResolved: "REPORT_RESOLVED",
   SavedSearchMatch: "SAVED_SEARCH_MATCH",
   ClientPicksReceived: "CLIENT_PICKS_RECEIVED",
+  ProducerVerificationExpiring: "PRODUCER_VERIFICATION_EXPIRING",
+  ProducerVerificationExpired: "PRODUCER_VERIFICATION_EXPIRED",
 } as const satisfies Record<string, NotificationType>;
 
 // --- ON-SET Phase 8: notification priority -----------------------------------

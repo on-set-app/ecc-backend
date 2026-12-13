@@ -1,9 +1,13 @@
 import { z } from "zod";
 
+import { ProducerEntityTypeValues } from "../enums";
 import { EgyptGovernorates } from "../taxonomy/egypt";
 import { MEDIA_ALLOWED_IMAGE_TYPES, MEDIA_MAX_IMAGE_BYTES } from "./media";
 import { SafeDisplayNameField } from "./name";
 
+// Round 4 set 2: these four ARE the producer account groups (labels and
+// picker order: PRODUCER_ACCOUNT_GROUPS in taxonomy/producer-account-groups).
+// The wire values stay as they were so older builds keep working.
 export const ProducerCompanyTypeValues = [
   "studio",
   "agency",
@@ -67,6 +71,15 @@ export const CreateProducerProfileInput = z.object({
   governorate: z.enum(EgyptGovernorates),
   website: z.string().url().optional(),
   foundedYear: FoundedYear.optional(),
+  /**
+   * Round 4 set 2 — company or individual; decides which documents the
+   * verification needs. It follows the account group (owner Q2): studio,
+   * brand and agency → COMPANY, freelance → INDIVIDUAL. Optional: omitted,
+   * it is derived from companyType (on create, and whenever an update sends
+   * companyType). Sent, it must match companyType — the one sent, or the
+   * stored one — or the call is 400 VALIDATION_FAILED.
+   */
+  entityType: z.enum(ProducerEntityTypeValues).optional(),
 });
 export type CreateProducerProfileInput = z.infer<
   typeof CreateProducerProfileInput
@@ -130,6 +143,9 @@ export type ProducerPublicView = z.infer<typeof ProducerPublicView>;
 export const ProducerOwnView = ProducerPublicView.extend({
   city: z.string(),
   memberSince: z.string().datetime(),
+  // Round 4 set 2. The verification state itself is
+  // GET /v1/verifications/me/summary.
+  entityType: z.enum(ProducerEntityTypeValues),
 });
 export type ProducerOwnView = z.infer<typeof ProducerOwnView>;
 

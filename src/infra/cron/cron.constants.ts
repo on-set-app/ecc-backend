@@ -21,6 +21,8 @@ export const CRON_JOB_NAMES = {
   SAVED_SEARCH_DAILY: "saved-search-daily",
   // Round 4 set 2: deletes lapsed AuthRateLimit rows.
   AUTH_RATE_LIMIT_SWEEP: "auth-rate-limit-sweep",
+  // Round 4 set 2: producer approvals end after 12 months.
+  PRODUCER_VERIFICATION_EXPIRY: "producer-verification-expiry",
 } as const satisfies Record<string, string>;
 
 export type CronJobName = (typeof CRON_JOB_NAMES)[keyof typeof CRON_JOB_NAMES];

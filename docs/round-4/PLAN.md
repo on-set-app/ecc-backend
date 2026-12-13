@@ -526,3 +526,38 @@ answering 409 `ACCOUNT_EXISTS`; the role is still set with `POST /auth/role` (no
   at `55 * * * *` (needs `tofu apply`), half-made re-signup writes name + locale, env check for the code
   hold, frozen old-schema parse test. **Final PR A checks** (6b9e274): typecheck ✓, lint ✓, build ✓,
   unit 130 suites / 2085 ✓, integration 38 suites / 377 ✓ ×3. PR A opened to main (not merged).
+- 2026-12-12 — **PR A = #16** (feat/production-round-4-set2 → main, not merged); CI ✓ (test, image) on
+  a4b1acc. **PR B branch** feat/production-round-4-set2-producer = PR A + r4s2/b (50a545f; cron list
+  conflict resolved: expiry :25, sweep :55). Integrated checks: typecheck ✓, lint ✓, build ✓, unit
+  133 suites / 2196 ✓, integration 40 suites / 403 ✓; CI test ✓. **Independent review of PR B**: fixes
+  under way on r4s2/bfix — no personal ID number on the public card, no producer approval on a sandbox
+  Didit pass, admin reject vs Didit webhook race, approvals older than 90 days don't count, entityType
+  follows the account group (and grandfathered badges survive a group change and back), EXPIRED only
+  after the end date, renewal progress in `missingKinds`, superseded rows expired, old-revision
+  approvals normalised, reminder/renewal race, one upload per row. Checked: the mobile app doesn't
+  runtime-validate responses, so new notification types/kinds don't break the round-4 build.
+- 2026-12-12 — **PR A (#16) merged and deployed** at the user's request ("merge pr and continue", relayed by
+  another session) after CI passed on a4b1acc → main bbaf44c. deploy.yml run 48992760823: changes ✓,
+  ci/test ✓, ci/image ✓, Deploy API to Cloud Run ✓ (no migrations in PR A), proxy Worker skipped. Live API
+  not probed from the cloud session (host not in its allowlist). Still to do outside CI: `tofu apply` for
+  the new `auth-rate-limit-sweep` Cloud Scheduler job. PR B continues on
+  feat/production-round-4-set2-producer (review fixes running).
+- 2026-12-12 — **PR B review fixes merged** (ed9161e, 40762cb): two rounds — personal ID numbers off
+  the public card, no producer approval on a sandbox Didit pass, reject vs webhook race, 90-day approval
+  window (stale rows closed by the cron), entityType follows the account group + `verifiedEntityType`,
+  EXPIRED only after the end, renewal hints and renewal notice wording, superseded rows expired,
+  rollout-window dating and entityType drift handled by the cron, reminder/renewal race, one upload per
+  row, 20 s lock-transaction timeout. **Final PR B checks** (40762cb): typecheck ✓, lint ✓, build ✓,
+  unit 134 suites / 2246 ✓, integration 40 suites / 416 ✓ ×3, migrate diff empty. PR B opened to main
+  (not merged; deploy with the mobile PR 2 build).
+- 2026-12-12 — **Owner answers on PR B** (relayed, "go with your picks"): producers verified before set 2
+  keep the badge until their **latest** approval + 12 months (as built); merge and deploy PR B (#17)
+  **once the mobile PR 2 build is ready** — wait for that word, don't merge before. PR B's final names
+  go to the mobile session through the relaying session. `tofu apply` for the scheduler jobs is still
+  to be run by someone with infra access.
+- 2026-12-13 — **Mobile PR 2 = ecc-mobile #20** (user, with Allow): merge and deploy PR B (#17) once its
+  Android native build (ecc-mobile run 49124224262) passes. Mobile questions answered: "already in
+  review" (`VERIFICATION_PENDING_EXISTS`) is **per kind** for producers (NATIONAL_ID and PASSPORT share
+  one), per account for talent only; the tax number now also drops a minus sign, the dashes U+2010–2015
+  and direction marks before the 9-digit check, same rule as the app. Checks: typecheck ✓, lint ✓,
+  build ✓, unit 134 suites / 2255 ✓, integration 40 suites / 416 ✓.

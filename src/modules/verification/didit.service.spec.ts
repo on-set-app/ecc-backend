@@ -1,7 +1,13 @@
 import { createHmac } from "node:crypto";
+
+import { IdentityConfigView } from "@shared";
+
+import type { AppConfigService } from "../../config/config.service";
 import {
+  DiditService,
   diditSessionToken,
   mapDiditStatus,
+  producerStatusFor,
   verifyDiditSignature,
 } from "./didit.service";
 
@@ -94,4 +100,42 @@ describe("Didit native session credentials", () => {
       );
     },
   );
+});
+
+describe("Didit status for an individual producer (round 4 set 2)", () => {
+  it("leaves a pass for the reviewer and keeps every other outcome", () => {
+    expect(producerStatusFor(mapDiditStatus("Approved"))).toBe("PENDING");
+    expect(producerStatusFor(mapDiditStatus("Declined"))).toBe("REJECTED");
+    expect(producerStatusFor(mapDiditStatus("Abandoned"))).toBe("EXPIRED");
+    expect(producerStatusFor(mapDiditStatus("In Review"))).toBe("PENDING");
+  });
+});
+
+describe("identity config (round 4 set 2)", () => {
+  const settingsFor = (environment: "disabled" | "sandbox" | "live") =>
+    new DiditService(
+      {} as never,
+      { didit: { environment } } as unknown as AppConfigService,
+      {} as never,
+      {} as never,
+    ).settings();
+
+  it("sends an individual producer to Didit only while Didit is live", () => {
+    expect(IdentityConfigView.parse(settingsFor("live"))).toEqual({
+      enabled: true,
+      environment: "live",
+      producerIdMethod: "DIDIT",
+    });
+    // A sandbox check cannot verify a producer: upload the ID instead.
+    expect(settingsFor("sandbox")).toEqual({
+      enabled: true,
+      environment: "sandbox",
+      producerIdMethod: "UPLOAD",
+    });
+    expect(settingsFor("disabled")).toEqual({
+      enabled: false,
+      environment: "disabled",
+      producerIdMethod: "UPLOAD",
+    });
+  });
 });

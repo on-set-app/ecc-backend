@@ -1365,6 +1365,7 @@ describe("TalentService.getPublicView — audiences (QA 2026-11-02)", () => {
       userId: string;
       canSearchTalent: boolean;
       verified?: boolean;
+      verifiedAt?: Date | null;
     } | null,
   ) {
     return new TalentService(
@@ -1431,6 +1432,21 @@ describe("TalentService.getPublicView — audiences (QA 2026-11-02)", () => {
     }).getPublicView("t1", { userId: "u-prod", role: "PRODUCER" });
     expect(view.weightKg).toBeNull();
     expect(view.heightCm).toBe(170);
+  });
+
+  // Round 4 set 2: an approval lapses after 12 months; the producer keeps
+  // casting its live projects, so weight stays visible to them.
+  it("keeps showing weight to a producer whose approval has lapsed", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(profile());
+    const view = await makeSvc(repo, {
+      id: "p9",
+      userId: "u-prod",
+      canSearchTalent: true,
+      verified: false,
+      verifiedAt: new Date("2025-12-01T00:00:00Z"),
+    }).getPublicView("t1", { userId: "u-prod", role: "PRODUCER" });
+    expect(view.weightKg).not.toBeNull();
   });
 
   it("reveals social links to a producer holding an ACCEPTED booking", async () => {

@@ -196,6 +196,10 @@ enum NotificationType {
   SAVED_SEARCH_MATCH
   // ON-SET 2 (R-18/R-19): a client sent picks through a client link.
   CLIENT_PICKS_RECEIVED
+  // Round 4 set 2: producer business verification, written by the expiry
+  // cron — "expires soon" (30 and 7 days before) and "expired".
+  PRODUCER_VERIFICATION_EXPIRING
+  PRODUCER_VERIFICATION_EXPIRED
 }
 
 // ON-SET Phase 8: how urgently a notification reaches the phone. Decided at
@@ -653,6 +657,14 @@ model TalentProfile {
 
 // --- Producer ------------------------------------------------------------
 
+// Round 4 set 2: does the producer verify as a company (Commercial
+// Registry, Tax ID, representative's ID) or as a person (national ID or
+// passport)? Mirrored in src/shared/enums (ProducerEntityTypeValues).
+enum ProducerEntityType {
+  COMPANY
+  INDIVIDUAL
+}
+
 model ProducerProfile {
   id                     String    @id @default(cuid())
   userId                 String    @unique
@@ -668,9 +680,31 @@ model ProducerProfile {
   // (see ProducerService.createLogoUploadUrl) — never from a client URL.
   logoUrl                String?
   foundedYear            Int?
+  // The badge. Since round 4 set 2 it is granted when every required
+  // document for `entityType` is approved, and taken away by the expiry
+  // cron (or an entityType change that leaves a requirement unmet).
   verified               Boolean   @default(false)
   firstProjectApprovedAt DateTime?
   canSearchTalent        Boolean   @default(false)
+
+  // --- Round 4 set 2: business verification ------------------------------
+  // Defaults to COMPANY; the migration moved companyType 'freelance' rows to
+  // INDIVIDUAL. See ProducerVerificationService for the state machine.
+  entityType             ProducerEntityType @default(COMPANY)
+  // Start and end of the current (or last) approval: verifiedAt is when the
+  // last required document was approved, verificationExpiresAt 12 months
+  // later. Kept when the approval lapses — "ever approved" reads verifiedAt.
+  verifiedAt             DateTime?
+  verificationExpiresAt  DateTime?
+  // The entityType that approval was granted (or, owner Q7, backfilled) for.
+  // An entityType change away from it takes the badge off unless recent
+  // approvals cover the new type; a change back while the approval still
+  // runs gives it back. Null until the first approval.
+  verifiedEntityType     ProducerEntityType?
+  // "Expires soon" reminder stamps, one per step per approval cycle. Reset to
+  // null whenever the approval is granted or renewed.
+  verificationReminder30SentAt DateTime?
+  verificationReminder7SentAt  DateTime?
 
   projects Project[]
   bookings Booking[]
@@ -706,6 +740,8 @@ model ProducerProfile {
   @@index([governorate])
   @@index([deletedAt])
   @@index([hiddenAt])
+  // Round 4 set 2: the expiry cron's scan (verified, ending before X).
+  @@index([verified, verificationExpiresAt])
 }
 
 // --- Project & Role ------------------------------------------------------
@@ -1154,6 +1190,10 @@ model Verification {
   // Optional producer-supplied context, e.g. "IMDb credit ID" or
   // "ask Tarek at Media International".
   note            String?
+  // Round 4 set 2: TAX_ID rows only — the Egyptian tax registration number
+  // the producer typed, normalised to nine digits. Minimal metadata: it
+  // survives the retention sweep that destroys the scan.
+  taxIdNumber     String?
   status          VerificationStatus @default(PENDING)
   // Admin-supplied reason when rejecting — surfaced to the producer so they
   // know what to fix. Since Phase 6 destroys the document on decision, a
@@ -1168,10 +1208,14 @@ model Verification {
   @@index([status, createdAt])
   // Retention sweep: decided rows whose document is still stored.
   @@index([status, documentDeletedAt])
-  // QA 2026-11-02: a partial unique index `Verification_userId_pending_key` (one PENDING request per user) lives in
-  // migration 20261102120000_qa_state_race_guards. Prisma cannot express it,
-  // so it is intentionally absent here and must not be "cleaned up" by a
-  // db pull.
+  // A partial unique index `Verification_userId_kind_pending_key` (one
+  // PENDING request per user and kind) lives in migration
+  // 20261212110000_r4s2_producer_verification, replacing QA 2026-11-02's
+  // one-PENDING-per-user index: a company files three documents at once.
+  // Prisma cannot express it, so it is intentionally absent here and must
+  // not be "cleaned up" by a db pull. The stricter per-user rules (one
+  // pending request per talent; one per requirement per producer) are
+  // enforced by VerificationService under a per-user advisory lock.
 
   // Control Room activity feed: newest verifications, any status.
   @@index([createdAt])
