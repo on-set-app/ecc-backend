@@ -555,3 +555,9 @@ answering 409 `ACCOUNT_EXISTS`; the role is still set with `POST /auth/role` (no
   **once the mobile PR 2 build is ready** — wait for that word, don't merge before. PR B's final names
   go to the mobile session through the relaying session. `tofu apply` for the scheduler jobs is still
   to be run by someone with infra access.
+- 2026-12-13 — **Mobile PR 2 = ecc-mobile #20** (user, with Allow): merge and deploy PR B (#17) once its
+  Android native build (ecc-mobile run 49124224262) passes. Mobile questions answered: "already in
+  review" (`VERIFICATION_PENDING_EXISTS`) is **per kind** for producers (NATIONAL_ID and PASSPORT share
+  one), per account for talent only; the tax number now also drops a minus sign, the dashes U+2010–2015
+  and direction marks before the 9-digit check, same rule as the app. Checks: typecheck ✓, lint ✓,
+  build ✓, unit 134 suites / 2255 ✓, integration 40 suites / 416 ✓.
