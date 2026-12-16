@@ -51,14 +51,29 @@ import { SafeDisplayNameField, SafeNameField } from "./name";
 
 export const TALENT_SKILLS_DETAILED_MAX = 40;
 
+/** A stored pick, as views return it: `level` is a string or absent. */
 export const SkillPick = z.object({
   skill: z.string().trim().min(1),
   level: z.string().trim().min(1).optional(),
 });
 export type SkillPick = z.infer<typeof SkillPick>;
 
+/**
+ * A pick on input (round 4 set 3): `level` may also be `null`.
+ *   string — set the level (it must be on the skill's section scale)
+ *   null   — clear a stored level
+ *   absent — no level, except on a BACKGROUND / LICENCE section, where the
+ *            stored level is kept (SKILL_LEVEL_SCALES_KEPT_WHEN_OMITTED)
+ * The server stores and returns SkillPick: never a null level.
+ */
+export const SkillPickInput = z.object({
+  skill: z.string().trim().min(1),
+  level: z.string().trim().min(1).nullable().optional(),
+});
+export type SkillPickInput = z.infer<typeof SkillPickInput>;
+
 export const SkillsDetailedInput = z
-  .array(SkillPick)
+  .array(SkillPickInput)
   .max(TALENT_SKILLS_DETAILED_MAX)
   .superRefine((picks, ctx) => {
     const seen = new Set<string>();

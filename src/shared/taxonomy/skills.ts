@@ -34,12 +34,17 @@ import type { Dialect, LegacyTalentCategory } from "../enums/index";
 //   kidOnly — shown ONLY for kid-talent accounts (school group)
 // =============================================================================
 
-export type SkillLevelScale = "LANG" | "PRO";
+export type SkillLevelScale = "LANG" | "PRO" | "BACKGROUND" | "LICENCE";
 
 /**
  * Level ladders. Index order is the canonical proficiency order
  * (lowest → highest); the STORED value for a chosen level is the Arabic
- * string at that index.
+ * string at that index — permanent, like a skill value.
+ *
+ * Round 4 set 3 (B2): BACKGROUND (professional background sections) and
+ * LICENCE (driving sections) are new. Their Arabic values were set once in
+ * docs/round-4/SET3-BACKEND-ANSWERS.md, with no diacritics, and no stored
+ * value repeats across scales.
  */
 export const SKILL_LEVELS: Record<
   SkillLevelScale,
@@ -52,6 +57,14 @@ export const SKILL_LEVELS: Record<
   PRO: {
     ar: ["هوبي", "متقدم", "احترافي"],
     en: ["Hobby", "Advanced", "Professional"],
+  },
+  BACKGROUND: {
+    ar: ["على دراية", "اشتغلت فيه", "مؤهل"],
+    en: ["Familiar", "Worked in it", "Qualified"],
+  },
+  LICENCE: {
+    ar: ["بتعلم", "معايا رخصة", "محترف"],
+    en: ["Learner", "Licensed", "Professional"],
   },
 };
 

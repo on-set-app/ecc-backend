@@ -1,9 +1,10 @@
-import type {
-  LocalizedLabelView,
-  SkillGroupView,
-  SkillItemView,
-  SkillSectionView,
-  SkillTaxonomyView,
+import {
+  SKILL_LEVEL_SCALES,
+  type LocalizedLabelView,
+  type SkillGroupView,
+  type SkillItemView,
+  type SkillSectionView,
+  type SkillTaxonomyView,
 } from "@shared";
 import type { Skill, SkillSection } from "@prisma/client";
 
@@ -52,10 +53,17 @@ function toGroupView(group: SkillGroupTreeRow): SkillGroupView {
   };
 }
 
-/** Rows arrive in display order (see SKILL_TAXONOMY_TREE). */
+/**
+ * Rows arrive in display order (see SKILL_TAXONOMY_TREE). `levelScales` is
+ * static code data, served with every tree.
+ */
 export function toSkillTaxonomyView(
   revision: number,
   groups: readonly SkillGroupTreeRow[],
 ): SkillTaxonomyView {
-  return { revision, groups: groups.map(toGroupView) };
+  return {
+    revision,
+    groups: groups.map(toGroupView),
+    levelScales: [...SKILL_LEVEL_SCALES],
+  };
 }

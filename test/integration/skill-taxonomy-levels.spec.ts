@@ -160,6 +160,58 @@ describe("integration — skills taxonomy level stripping and usage", () => {
       .expect(404);
   });
 
+  // Round 4 set 3: the two new scales follow the same rule.
+  it("puts sections on BACKGROUND / LICENCE and strips levels that leave them", async () => {
+    const LICENSED = SKILL_LEVELS.LICENCE.ar[1]!;
+    const QUALIFIED = SKILL_LEVELS.BACKGROUND.ar[2]!;
+    const created = await request(ctx.app.getHttpServer())
+      .post(`${BASE}/groups/${plain.groupId}/sections`)
+      .set("Authorization", `Bearer ${token}`)
+      .send({
+        title: { ar: "خلفية مهنية", en: "Background" },
+        levels: "BACKGROUND",
+      })
+      .expect(201);
+    const background = created.body.groups
+      .flatMap(
+        (g: { sections: { id: string; levels: string }[] }) => g.sections,
+      )
+      .find((s: { levels: string }) => s.levels === "BACKGROUND");
+    expect(background).toBeDefined();
+
+    await as("patch", `/sections/${lang.id}`)
+      .send({ levels: "LICENCE" })
+      .expect(200);
+    const talent = await actors.talent({
+      skillsDetailed: [{ skill: language.value, level: LICENSED }],
+    });
+    await as("patch", `/skills/${language.id}`)
+      .send({ sectionId: background.id })
+      .expect(200);
+    expect((await picksOf(talent.talentId)).skillsDetailed).toEqual([
+      { skill: language.value },
+    ]);
+
+    const other = await actors.talent({
+      skillsDetailed: [{ skill: language.value, level: QUALIFIED }],
+    });
+    await as("patch", `/sections/${background.id}`)
+      .send({ levels: "BACKGROUND" })
+      .expect(200);
+    expect((await picksOf(other.talentId)).skillsDetailed).toEqual([
+      { skill: language.value, level: QUALIFIED },
+    ]);
+    await as("patch", `/sections/${background.id}`)
+      .send({ levels: "LANG" })
+      .expect(200);
+    expect((await picksOf(other.talentId)).skillsDetailed).toEqual([
+      { skill: language.value },
+    ]);
+    await as("patch", `/sections/${background.id}`)
+      .send({ levels: "NOPE" })
+      .expect(400);
+  });
+
   it("counts usage per skill id in grouped queries, omitting unused skills", async () => {
     await actors.talent({
       skillsDetailed: [

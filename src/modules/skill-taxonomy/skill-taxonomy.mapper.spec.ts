@@ -1,4 +1,4 @@
-import { SkillTaxonomyView } from "@shared";
+import { SKILL_LEVEL_SCALES, SkillTaxonomyView } from "@shared";
 
 import { toSkillTaxonomyView } from "./skill-taxonomy.mapper";
 import type { SkillGroupTreeRow } from "./skill-taxonomy.repository";
@@ -90,6 +90,26 @@ describe("toSkillTaxonomyView", () => {
       hideForKids: true,
       archived: true,
     });
+  });
+
+  it("lists every level scale, and maps sections on the new scales", () => {
+    const row = group();
+    row.sections[0] = { ...row.sections[0]!, levels: "BACKGROUND" };
+    row.sections[1] = { ...row.sections[1]!, levels: "LICENCE" };
+    const view = toSkillTaxonomyView(3, [row]);
+
+    expect(view.levelScales).toEqual(SKILL_LEVEL_SCALES);
+    expect(view.levelScales.map((scale) => scale.key)).toEqual([
+      "LANG",
+      "PRO",
+      "BACKGROUND",
+      "LICENCE",
+    ]);
+    expect(view.groups[0]!.sections.map((s) => s.levels)).toEqual([
+      "BACKGROUND",
+      "LICENCE",
+    ]);
+    expect(SkillTaxonomyView.parse(view)).toEqual(view);
   });
 
   it("reads a half-filled title as untitled", () => {
