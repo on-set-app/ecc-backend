@@ -3,6 +3,7 @@ import { Module } from "@nestjs/common";
 import { PrismaModule } from "../../infra/prisma/prisma.module";
 import { RedisModule } from "../../infra/redis/redis.module";
 import { AuthModule } from "../auth/auth.module";
+import { ReferralModule } from "../referral/referral.module";
 import { SkillTaxonomyModule } from "../skill-taxonomy/skill-taxonomy.module";
 
 import { AdminAuditController } from "./audit/admin-audit.controller";
@@ -19,6 +20,9 @@ import { AdminMetricsQueuesService } from "./metrics/admin-metrics-queues.servic
 import { AdminMetricsTeamService } from "./metrics/admin-metrics-team.service";
 import { MetricsCache } from "./metrics/metrics-cache";
 import { MetricsCacheListener } from "./metrics/metrics-cache.listener";
+import { AdminReferralActionsService } from "./referrals/admin-referral-actions.service";
+import { AdminReferralCodesService } from "./referrals/admin-referral-codes.service";
+import { AdminReferralsController } from "./referrals/admin-referrals.controller";
 import { AdminUsersController } from "./users/admin-users.controller";
 import { AdminUsersService } from "./users/admin-users.service";
 import { AdminSkillTaxonomyController } from "./skill-taxonomy/admin-skill-taxonomy.controller";
@@ -34,7 +38,13 @@ import { SkillTaxonomyWriteRepository } from "./skill-taxonomy/skill-taxonomy-wr
  * capabilities land here.
  */
 @Module({
-  imports: [PrismaModule, RedisModule, AuthModule, SkillTaxonomyModule],
+  imports: [
+    PrismaModule,
+    RedisModule,
+    AuthModule,
+    SkillTaxonomyModule,
+    ReferralModule,
+  ],
   controllers: [
     AdminAuthController,
     AdminUsersController,
@@ -42,6 +52,7 @@ import { SkillTaxonomyWriteRepository } from "./skill-taxonomy/skill-taxonomy-wr
     AdminBookingAttentionController,
     AdminMetricsController,
     AdminSkillTaxonomyController,
+    AdminReferralsController,
   ],
   providers: [
     AdminAuthService,
@@ -59,6 +70,8 @@ import { SkillTaxonomyWriteRepository } from "./skill-taxonomy/skill-taxonomy-wr
     SkillGroupAdminService,
     SkillSectionAdminService,
     SkillAdminService,
+    AdminReferralCodesService,
+    AdminReferralActionsService,
   ],
 })
 export class AdminModule {}

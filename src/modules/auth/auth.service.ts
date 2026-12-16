@@ -14,6 +14,7 @@ import type {
 } from "@shared";
 import { isKnownLegalVersion } from "@shared";
 
+import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { rateLimitIpKey } from "../../common/net/rate-limit-ip-key";
 import {
   AccountExistsError,
@@ -25,7 +26,6 @@ import {
 } from "../../common/errors/domain-errors";
 import { AppConfigService } from "../../config/config.service";
 import { PrismaService } from "../../infra/prisma/prisma.service";
-import { isUniqueViolation } from "../referral/referral-codes.service";
 import {
   ReferralRedemptionService,
   type RedemptionPlan,

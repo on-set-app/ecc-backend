@@ -1,7 +1,7 @@
 import { randomInt } from "node:crypto";
 
 import { Injectable } from "@nestjs/common";
-import { Prisma, type ReferralCode } from "@prisma/client";
+import type { Prisma, PrismaClient, ReferralCode } from "@prisma/client";
 
 import {
   generateReferralCode,
@@ -12,6 +12,7 @@ import {
   type SignupConfig,
 } from "@shared";
 
+import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
 import {
@@ -81,44 +82,42 @@ export class ReferralCodesService {
     };
   }
 
-  /**
-   * The talent's PERSONAL code, created on first need (5 seats). Safe under
-   * races: the owner is unique, so a parallel creator's row is read back; a
-   * random-code collision just tries another code. Never inside a
-   * transaction: a caught unique violation would abort it.
-   */
+  /** The talent's PERSONAL code, created on first need. */
   async ensurePersonalCode(userId: string): Promise<ReferralCode> {
-    const db = this.prisma;
-    for (
-      let attempt = 0;
-      attempt < REFERRAL_CODE_CREATE_ATTEMPTS;
-      attempt += 1
-    ) {
-      const existing = await db.referralCode.findUnique({
-        where: { ownerUserId: userId },
-      });
-      if (existing) return existing;
-      try {
-        return await db.referralCode.create({
-          data: {
-            code: generateReferralCode(randomInt),
-            kind: "PERSONAL",
-            ownerUserId: userId,
-            maxUses: REFERRAL_PERSONAL_SEATS_DEFAULT,
-          },
-        });
-      } catch (err) {
-        if (!isUniqueViolation(err)) throw err;
-      }
-    }
-    throw new Error(`Could not create a personal referral code for ${userId}`);
+    return ensurePersonalReferralCode(this.prisma, userId);
   }
 }
 
-export function isUniqueViolation(err: unknown): boolean {
-  return (
-    err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2002"
-  );
+/**
+ * The talent's PERSONAL code, created on first need (5 seats). Safe under
+ * races: the owner is unique, so a parallel creator's row is read back; a
+ * random-code collision just tries another code. Never inside a
+ * transaction: a caught unique violation would abort it. A free function
+ * so the backfill script can run it on its own PrismaClient.
+ */
+export async function ensurePersonalReferralCode(
+  db: Pick<PrismaClient, "referralCode">,
+  userId: string,
+): Promise<ReferralCode> {
+  for (let attempt = 0; attempt < REFERRAL_CODE_CREATE_ATTEMPTS; attempt += 1) {
+    const existing = await db.referralCode.findUnique({
+      where: { ownerUserId: userId },
+    });
+    if (existing) return existing;
+    try {
+      return await db.referralCode.create({
+        data: {
+          code: generateReferralCode(randomInt),
+          kind: "PERSONAL",
+          ownerUserId: userId,
+          maxUses: REFERRAL_PERSONAL_SEATS_DEFAULT,
+        },
+      });
+    } catch (err) {
+      if (!isUniqueViolation(err)) throw err;
+    }
+  }
+  throw new Error(`Could not create a personal referral code for ${userId}`);
 }
 
 /** The owner's first name and photo for the check screen. */

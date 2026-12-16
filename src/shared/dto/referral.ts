@@ -18,6 +18,8 @@ import {
   ReferralInviteeStatusValues,
 } from "../constants/referral";
 
+import { SUSPENSION_REASON_MIN_LENGTH } from "./admin-user";
+
 // =============================================================================
 // Talent referral program DTOs (docs/referral/CONTRACT.md §2–§7).
 // Field names match the contract byte for byte. Mobile ports the public and
@@ -227,7 +229,12 @@ export type AdminReferralRedemptionList = z.infer<
 /** `POST /v1/admin/referrals/codes/:id/revoke`. */
 export const AdminRevokeReferralCodeInput = z.object({
   suspendUsers: z.boolean(),
-  reason: z.string().trim().min(1).max(REFERRAL_ADMIN_REVOKE_REASON_MAX_LENGTH),
+  // Also the suspension reason when suspendUsers: the same minimum.
+  reason: z
+    .string()
+    .trim()
+    .min(SUSPENSION_REASON_MIN_LENGTH)
+    .max(REFERRAL_ADMIN_REVOKE_REASON_MAX_LENGTH),
 });
 export type AdminRevokeReferralCodeInput = z.infer<
   typeof AdminRevokeReferralCodeInput
