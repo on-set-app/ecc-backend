@@ -429,6 +429,52 @@ describe("integration — project types admin", () => {
       });
     });
 
+    it("makes a producer writing a key wait for an admin legacyType change (no stale type)", async () => {
+      const producer = await actors.producer();
+      await createType(general().id).expect(201); // TALK_SHOW, legacy TV
+      const sleep = (ms: number) =>
+        new Promise((resolve) => setTimeout(resolve, ms));
+      let projectId = "";
+
+      // The admin's order: the entry first, then its projects' `type`.
+      const admin = prisma.$transaction(async (tx) => {
+        await tx.projectTypeEntry.update({
+          where: { key: "TALK_SHOW" },
+          data: { legacyType: "SOCIAL" },
+        });
+        await sleep(400); // the producer's insert starts meanwhile
+        await tx.$executeRaw`
+          UPDATE "Project" SET "type" = 'SOCIAL'
+          WHERE "typeKey" = 'TALK_SHOW' AND "type" <> 'SOCIAL'`;
+      });
+      await sleep(100);
+      // A producer's insert that commits only after the admin's rewrite ran:
+      // without the trigger's FOR SHARE it would keep TV for good.
+      const write = prisma.$transaction(
+        async (tx) => {
+          const row = await tx.project.create({
+            data: {
+              producerId: producer.producerId,
+              title: "Racing the admin",
+              type: "TV",
+              typeKey: "TALK_SHOW",
+              description: "A long enough description to satisfy the schema.",
+              city: "Cairo",
+              governorate: "Cairo",
+            },
+          });
+          projectId = row.id;
+          await sleep(600);
+        },
+        { timeout: 10_000 },
+      );
+      await Promise.all([admin, write]);
+
+      expect(
+        await prisma.project.findUniqueOrThrow({ where: { id: projectId } }),
+      ).toMatchObject({ typeKey: "TALK_SHOW", type: "SOCIAL" });
+    });
+
     it("keeps the legacy value of a type the old → new map points at (400)", async () => {
       const res = await as("patch", `/types/${seedProjectType("FILM").id}`)
         .send({ legacyType: "SHORT_FILM" })

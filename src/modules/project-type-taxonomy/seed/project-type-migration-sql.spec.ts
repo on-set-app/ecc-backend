@@ -1,20 +1,25 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import type { ProjectType, ProjectTypeTaxonomyView } from "@shared";
+
 import {
-  LEGACY_PROJECT_TYPE_MAP,
-  PROJECT_TYPE_TAXONOMY_SEED,
-  type ProjectType,
-  type ProjectTypeTaxonomyView,
-} from "@shared";
+  generatedMigrationState,
+  migrationSha256,
+} from "../project-type-shipped-migrations";
 
 import {
   buildLegacyProjectTypeKeySql,
   buildProjectTypeMigrationSql,
   buildProjectTypeSeedSql,
+  PROJECT_TYPE_BASE_MIGRATION,
   PROJECT_TYPE_MIGRATION_FILE,
   PROJECT_TYPE_SEED_STATEMENT_SEPARATOR,
 } from "./project-type-migration-sql";
+import {
+  PROVISIONAL_LEGACY_PROJECT_TYPE_MAP as IDENTITY,
+  PROVISIONAL_PROJECT_TYPE_SEED as PROVISIONAL,
+} from "./provisional-project-types";
 
 const REPO_ROOT = join(__dirname, "../../../..");
 
@@ -41,12 +46,10 @@ function tinySeed(): ProjectTypeTaxonomyView {
   };
 }
 
-const IDENTITY = LEGACY_PROJECT_TYPE_MAP;
-
 describe("buildProjectTypeSeedSql", () => {
   it("inserts every seed group and type idempotently", () => {
-    const sql = buildProjectTypeSeedSql(PROJECT_TYPE_TAXONOMY_SEED);
-    for (const group of PROJECT_TYPE_TAXONOMY_SEED.groups) {
+    const sql = buildProjectTypeSeedSql(PROVISIONAL);
+    for (const group of PROVISIONAL.groups) {
       expect(sql).toContain(`'${group.id}'`);
       for (const type of group.types) expect(sql).toContain(`'${type.key}'`);
     }
@@ -103,10 +106,7 @@ describe("buildLegacyProjectTypeKeySql", () => {
 });
 
 describe("buildProjectTypeMigrationSql", () => {
-  const sql = buildProjectTypeMigrationSql(
-    PROJECT_TYPE_TAXONOMY_SEED,
-    IDENTITY,
-  );
+  const sql = buildProjectTypeMigrationSql(PROVISIONAL, IDENTITY);
 
   it("seeds, then backfills, then tightens the column, then installs the sync trigger", () => {
     const order = [
@@ -131,17 +131,56 @@ describe("buildProjectTypeMigrationSql", () => {
   });
 });
 
+describe("the sync trigger", () => {
+  it("locks the key's row while reading its legacyType (waits for an admin change)", () => {
+    const sql = buildProjectTypeMigrationSql(PROVISIONAL, IDENTITY);
+    expect(sql).toMatch(
+      /SELECT e\."legacyType" INTO key_legacy\s+FROM "ProjectTypeEntry" e\s+WHERE e\."key" = NEW\."typeKey"\s+FOR SHARE;/,
+    );
+  });
+});
+
 describe("committed project type migration", () => {
-  it("matches the generator output (run `pnpm data:project-type-sql` after a seed change)", () => {
-    const committed = readFileSync(
-      join(REPO_ROOT, PROJECT_TYPE_MIGRATION_FILE),
-      "utf8",
+  const committed = readFileSync(
+    join(REPO_ROOT, PROJECT_TYPE_MIGRATION_FILE),
+    "utf8",
+  );
+  const generate = () => buildProjectTypeMigrationSql(PROVISIONAL, IDENTITY);
+
+  it("matches the generator until it ships, then stays as shipped (`pnpm data:project-type-sql`)", () => {
+    expect(["fresh", "frozen"]).toContain(
+      generatedMigrationState(PROJECT_TYPE_BASE_MIGRATION, committed, generate),
     );
-    expect(committed).toBe(
-      buildProjectTypeMigrationSql(
-        PROJECT_TYPE_TAXONOMY_SEED,
-        LEGACY_PROJECT_TYPE_MAP,
+  });
+
+  it("is never regenerated once shipped, only checked by hash", () => {
+    const shipped = {
+      [PROJECT_TYPE_BASE_MIGRATION]: migrationSha256(committed),
+    };
+    const moved = () => "the generator moved on";
+    expect(
+      generatedMigrationState(
+        PROJECT_TYPE_BASE_MIGRATION,
+        committed,
+        moved,
+        shipped,
       ),
-    );
+    ).toBe("frozen");
+    expect(
+      generatedMigrationState(
+        PROJECT_TYPE_BASE_MIGRATION,
+        `${committed}-- edited\n`,
+        generate,
+        shipped,
+      ),
+    ).toBe("edited");
+    expect(
+      generatedMigrationState(
+        PROJECT_TYPE_BASE_MIGRATION,
+        committed,
+        moved,
+        {},
+      ),
+    ).toBe("stale");
   });
 });

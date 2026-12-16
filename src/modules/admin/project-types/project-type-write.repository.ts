@@ -97,6 +97,17 @@ export class ProjectTypeWriteRepository {
   }
 
   /**
+   * Row-locks every project of `key`. Call it before changing the key's
+   * entry: projects first, then the entry, which is the order a producer's
+   * write takes them in (its row, then the sync trigger's FOR SHARE on the
+   * entry), so the two queue up instead of deadlocking.
+   */
+  async lockProjectsOfKey(tx: ProjectTypeTx, key: string): Promise<void> {
+    await tx.$queryRaw`
+      SELECT "id" FROM "Project" WHERE "typeKey" = ${key} FOR UPDATE`;
+  }
+
+  /**
    * Every project of `key` (deleted ones too) now reads `legacyType` as its
    * `type`. Run after the entry itself changed, in the same transaction: the
    * sync trigger then sees a `type` that matches the key and leaves the key

@@ -113,6 +113,9 @@ export class ProjectTypeAdminService {
           assertTypeFree(label, types, typeId);
         }
         const legacyType = plannedLegacyType(current, input.legacyType);
+        // A producer writing this key waits on the entry (trigger FOR
+        // SHARE) until this commits; lock its projects before the entry.
+        if (legacyType) await this.writer.lockProjectsOfKey(tx, current.key);
         const move = await this.planMove(tx, current, input.groupId);
         const updated = await tx.projectTypeEntry.update({
           where: { id: typeId },

@@ -16,9 +16,10 @@ import type { ProjectTypeTaxonomyView } from "./project-types";
 // the 51 types and the map with each old value's closest new key. The
 // invariant (tested in project-types.spec.ts) must keep holding: for every
 // old value t, the type LEGACY_PROJECT_TYPE_MAP[t] names has legacyType t,
-// so a set-2 build reads back the type it wrote. The SQL that loads a seed
-// and moves projects by a map is built from these two constants — see
-// src/modules/project-type-taxonomy/seed/project-type-migration-sql.ts.
+// so a set-2 build reads back the type it wrote. The database gets the same
+// content from a content import migration (docs/round-4/
+// PROJECT-TYPE-IMPORT.md); a unit test keeps these two constants equal to
+// the latest import, or to the frozen provisional list until there is one.
 //
 // Mobile bundles PROJECT_TYPE_TAXONOMY_SEED as its first-launch/offline copy
 // (revision 0, never served). Never edit it to change the live list; use the
