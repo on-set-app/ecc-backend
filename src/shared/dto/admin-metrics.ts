@@ -274,6 +274,8 @@ export const ActivityItem = z.object({
   action: z.string().nullable(),
   /** Reports: priority; projects: type; otherwise null. */
   tag: z.string().nullable(),
+  /** Round 4 set 3 — projects: the type key (next to `tag`); otherwise null. */
+  typeKey: z.string().nullable(),
   subject: z
     .object({ type: z.enum(ActivitySubjectTypeValues), id: z.string() })
     .nullable(),

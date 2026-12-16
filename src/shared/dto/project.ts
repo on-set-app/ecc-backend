@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { ErrorCodes } from "../errors/codes";
 import { EgyptGovernorates, MajorCities } from "../taxonomy/egypt";
+import { ProjectTypeKeyField } from "../taxonomy/project-types";
 import {
   DialectValues,
   GenderValues,
@@ -280,6 +281,24 @@ function refineShootMode(d: ShootScheduleFields, ctx: z.RefinementCtx): void {
   }
 }
 
+/**
+ * Round 4 set 3 (contract §3.3): a new project names its type — `typeKey`
+ * (preferred) or the legacy `type` set-2 builds send. Neither is a 400; when
+ * both come, `typeKey` wins, as on update (the service reads it first).
+ */
+function refineProjectTypeRequired(
+  d: { type?: unknown; typeKey?: unknown },
+  ctx: z.RefinementCtx,
+): void {
+  if (d.type === undefined && d.typeKey === undefined) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["typeKey"],
+      message: "typeKey (or the legacy type) is required",
+    });
+  }
+}
+
 /** lat and lng travel together: both set, both null, or both omitted. */
 function refineLatLngPair(
   d: { lat?: number | null; lng?: number | null },
@@ -302,7 +321,11 @@ function refineLatLngPair(
 export const CreateProjectInput = z
   .object({
     title: Title,
-    type: z.enum(ProjectTypeValues),
+    // Round 4 set 3: optional — send typeKey (an admin-managed project type,
+    // GET /v1/taxonomy/project-types). Set-2 builds keep sending `type`,
+    // stored as LEGACY_PROJECT_TYPE_MAP[type]. One of the two is required.
+    type: z.enum(ProjectTypeValues).optional(),
+    typeKey: ProjectTypeKeyField.optional(),
     description: Description,
     // Production round 2 (decision 6): optional until submit — the wizard
     // asks for the location on its second step. Still taxonomy-checked when
@@ -325,6 +348,7 @@ export const CreateProjectInput = z
     lat: Latitude.optional(),
     lng: Longitude.optional(),
   })
+  .superRefine(refineProjectTypeRequired)
   .superRefine(refineShootMode)
   .superRefine(refineLatLngPair)
   .superRefine(refineCity)
@@ -349,7 +373,12 @@ export type CreateProjectInput = z.infer<typeof CreateProjectInput>;
 export const UpdateProjectInput = z
   .object({
     title: Title.optional(),
+    // Round 4 set 3: typeKey must exist and not be archived when it changes.
+    // A legacy `type` equal to the current key's legacyType is a no-op (it
+    // never overwrites a finer key); a different one sets
+    // LEGACY_PROJECT_TYPE_MAP[type]. Both sent → typeKey wins.
     type: z.enum(ProjectTypeValues).optional(),
+    typeKey: ProjectTypeKeyField.optional(),
     description: Description.optional(),
     city: City.optional(),
     governorate: Governorate.optional(),
@@ -694,7 +723,10 @@ export const ProjectView = z.object({
   id: z.string(),
   producerId: z.string(),
   title: z.string(),
+  // Deprecated scalar kept for set-2 builds: always the typeKey's legacyType.
   type: z.enum(ProjectTypeValues),
+  // Round 4 set 3: the admin-managed project type's permanent key.
+  typeKey: z.string(),
   description: z.string(),
   // Production round 2 (decision 6): null on a draft that has not picked its
   // location yet. Owner/admin view only — every talent-facing project read

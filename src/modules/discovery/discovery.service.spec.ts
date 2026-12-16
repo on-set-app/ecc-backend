@@ -92,6 +92,7 @@ function makeRow(
       producerId: "p1",
       title: "Test Project",
       type: "FILM",
+      typeKey: "FILM",
       description: "Project description",
       city: "Cairo",
       governorate: "Cairo",
@@ -537,6 +538,34 @@ describe("DiscoveryService — filters", () => {
   });
 });
 
+describe("DiscoveryService — project type filters (round 4 set 3)", () => {
+  it.each([[{ projectTypeKey: "TALK_SHOW" }], [{ projectTypeGroup: "tv" }]])(
+    "forwards %o to the repository",
+    async (facet) => {
+      const { svc, repo } = makeService(makeProfile());
+      repo.listOpen.mockResolvedValue([]);
+
+      await svc.listOpenRoles("u1", { limit: 20, sort: "NEWEST", ...facet });
+
+      expect(repo.listOpen).toHaveBeenCalledWith(
+        expect.objectContaining(facet),
+      );
+    },
+  );
+
+  it("puts the type key on the project card next to the legacy type", async () => {
+    const { svc, repo } = makeService(makeProfile());
+    repo.listOpen.mockResolvedValue([makeRow({ id: "r1" })]);
+
+    const result = await svc.listOpenRoles("u1", { limit: 20, sort: "NEWEST" });
+
+    expect(result.items[0].project).toMatchObject({
+      type: "FILM",
+      typeKey: "FILM",
+    });
+  });
+});
+
 describe("DiscoveryService — saved drafts", () => {
   it("marks rows the talent has saved", async () => {
     const { svc, repo } = makeService(makeProfile());
@@ -717,6 +746,8 @@ describe("DiscoveryService — saved-search alert reads", () => {
         q: undefined,
         payStatus: "PAID",
         projectType: undefined,
+        projectTypeKey: undefined,
+        projectTypeGroup: undefined,
         excludeProducerIds: ["p9"],
       },
       window,

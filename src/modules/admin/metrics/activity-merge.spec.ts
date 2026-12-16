@@ -11,6 +11,7 @@ function item(id: string, at: string): ActivityItem {
     target: null,
     action: null,
     tag: null,
+    typeKey: null,
     subject: null,
   };
 }

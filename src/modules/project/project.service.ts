@@ -26,6 +26,7 @@ import {
   type RoleSkillsUpdatedPayload,
   type ProjectDatesChangedPayload,
   ShootModes,
+  type ProjectType,
   ROLE_AGE_BELOW_ADULT_MESSAGE,
   deriveShootWindow,
   hasApplyDeadlinePassed,
@@ -62,6 +63,8 @@ import {
 } from "../../common/errors/domain-errors";
 import { R2Service } from "../../infra/media/r2.service";
 import { ProducerRepository } from "../producer/producer.repository";
+import { ProjectTypeInvalidError } from "../project-type-taxonomy/project-type.errors";
+import { ProjectTypeTaxonomyService } from "../project-type-taxonomy/project-type-taxonomy.service";
 
 import {
   assertDeadlineChange,
@@ -73,6 +76,11 @@ import {
   toRoleView,
   type ProjectWithRoles,
 } from "./project.mapper";
+import {
+  plannedTypeOnCreate,
+  plannedTypeOnUpdate,
+  type PlannedProjectType,
+} from "./project-type-choice";
 import {
   ProjectRepository,
   type LiveBookingBlocker,
@@ -115,6 +123,9 @@ export class ProjectService {
     // presign is guarded by the same ownership check as every other write
     // to that project.
     private readonly r2: R2Service,
+    // Round 4 set 3: the admin-managed project types a project is checked
+    // against (contract §3.3).
+    private readonly projectTypes: ProjectTypeTaxonomyService,
   ) {}
 
   /**
@@ -217,6 +228,15 @@ export class ProjectService {
         "Producer profile required to create projects",
       );
     }
+    const planned = plannedTypeOnCreate(input);
+    if (!planned) {
+      // The schema refuses this already; the service is the write path.
+      throw new ValidationError(
+        "Request validation failed",
+        "typeKey (or the legacy type) is required",
+      );
+    }
+    const projectType = await this.resolveProjectType(planned);
     // Round 4 (G): a draft may open without a deadline (submit requires
     // one), but a deadline that is sent obeys the Cairo-day rules at once.
     assertDeadlineIfSet(
@@ -231,7 +251,9 @@ export class ProjectService {
       // Q1.3: a public casting call must not be a side door for contact
       // details — same redaction as chat, on create and on every patch.
       title: redactContactDetails(input.title),
-      type: input.type,
+      // Round 4 set 3: the key, and its legacyType for set-2 builds.
+      type: projectType.type,
+      typeEntry: { connect: { key: projectType.typeKey } },
       description: redactContactDetails(input.description),
       // Production round 2 (decision 6): optional until submit.
       city: input.city ?? null,
@@ -309,6 +331,13 @@ export class ProjectService {
       new Date(),
     );
     const patch = this.toPatchData(input);
+    // Round 4 set 3: the type moves only when the patch really changes it.
+    const plannedType = plannedTypeOnUpdate(project, input);
+    if (plannedType) {
+      const next = await this.resolveProjectType(plannedType);
+      patch.typeKey = next.typeKey;
+      patch.type = next.type;
+    }
     // Key → URL happens here, not in toPatchData, because it needs the
     // project id to check the prefix against.
     let nextCoverUrl: string | null | undefined;
@@ -333,6 +362,7 @@ export class ProjectService {
     if (isLive) {
       if (
         this.textChanged(project, input) ||
+        plannedType !== null ||
         this.liveContentChanged(project, input, nextCoverUrl)
       ) {
         patch.status = "PENDING_REVIEW";
@@ -367,8 +397,9 @@ export class ProjectService {
 
   /**
    * QA 2026-11-02: the rest of what a live casting call publishes — its
-   * cover (swapped or removed), where it shoots and what kind of production
-   * it is. Any change goes back through moderation like a text change.
+   * cover (swapped or removed) and where it shoots. Any change goes back
+   * through moderation like a text change. What kind of production it is
+   * (round 4 set 3: its type key) is checked by the caller.
    */
   private liveContentChanged(
     current: ProjectWithRoles,
@@ -380,9 +411,23 @@ export class ProjectService {
     return (
       differs(nextCoverUrl, current.coverUrl) ||
       differs(input.city, current.city) ||
-      differs(input.governorate, current.governorate) ||
-      differs(input.type, current.type)
+      differs(input.governorate, current.governorate)
     );
+  }
+
+  /**
+   * Round 4 set 3: the key to store, and its legacyType. A key the client
+   * named must be live (PROJECT_TYPE_INVALID otherwise); a legacy value's
+   * mapped key is taken whatever its state.
+   */
+  private async resolveProjectType(
+    planned: PlannedProjectType,
+  ): Promise<{ typeKey: string; type: ProjectType }> {
+    const entry = planned.checked
+      ? await this.projectTypes.settable(planned.key)
+      : await this.projectTypes.entry(planned.key);
+    if (!entry) throw new ProjectTypeInvalidError(planned.key, false);
+    return { typeKey: entry.key, type: entry.legacyType };
   }
 
   /**
@@ -902,7 +947,7 @@ export class ProjectService {
     const data: Parameters<ProjectRepository["update"]>[1] = {};
     if (input.title !== undefined)
       data.title = redactContactDetails(input.title);
-    if (input.type !== undefined) data.type = input.type;
+    // type / typeKey: see plannedTypeOnUpdate in update().
     if (input.description !== undefined)
       data.description = redactContactDetails(input.description);
     if (input.city !== undefined) data.city = input.city;
