@@ -34,7 +34,8 @@ import {
 //                               thread status from the committed booking
 //                               state (messaging.conversation.ts) ·
 //                               contact.revealed when that confirms it
-//   talent.blocked_producer   → close every thread between the pair
+//   talent.blocked_producer   → after the block's own close: drop the
+//                               pair's counts/badges, close stragglers
 //   talent.unblocked_producer → re-derive those threads; reopen the live ones
 //
 // All handlers swallow + log errors so a malformed payload or template
@@ -100,6 +101,8 @@ export class MessagingListener {
   }
 
   // QA 2026-11-02: a block closes every thread between the two parties.
+  // Round 4 set 3: the block's transaction closed them; this drops the
+  // counts and badges after commit and closes any opened since.
   @OnEvent(Events.TalentBlockedProducer)
   async onTalentBlockedProducer(
     payload: TalentBlockedProducerPayload,
@@ -108,6 +111,7 @@ export class MessagingListener {
       await this.messaging.closeThreadsBetween(
         payload.talentId,
         payload.producerId,
+        payload.closedThreads,
       );
     } catch (err) {
       this.logger.error(

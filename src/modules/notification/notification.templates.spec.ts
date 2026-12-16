@@ -344,3 +344,29 @@ describe("CLIENT_PICKS_RECEIVED (ON-SET 2, R-18)", () => {
     expect(en.body).toBe("Your client sent picks for Lead: 1 favourite.");
   });
 });
+
+// Round 4 set 3: the producer's neutral notice (SET3-BACKEND-ANSWERS Part 4).
+describe("TALENT_UNAVAILABLE template", () => {
+  const tokens = { talent: "Sara Test", project: "Cairo Nights" };
+
+  it("names the talent and the project, in both locales", () => {
+    expect(renderNotification("TALENT_UNAVAILABLE", "en", tokens)).toEqual({
+      title: "Availability update",
+      body: "Sara Test is no longer available for Cairo Nights.",
+    });
+    expect(renderNotification("TALENT_UNAVAILABLE", "ar", tokens)).toEqual({
+      title: "تحديث بخصوص مشروعك",
+      body: "Sara Test مبقاش متاح لـCairo Nights.",
+    });
+  });
+
+  it("never says blocked and never gives a reason", () => {
+    for (const locale of ["en", "ar"] as const) {
+      const { title, body } = renderNotification("TALENT_UNAVAILABLE", locale, {
+        ...tokens,
+        reason: "harassment",
+      });
+      expect(`${title} ${body}`).not.toMatch(/block|harassment|حظر|بلوك/i);
+    }
+  });
+});

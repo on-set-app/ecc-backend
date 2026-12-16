@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { BlockReasonValues } from "../taxonomy/block-reasons";
+
 import { ModerationReason } from "./admin-moderation";
 
 // =============================================================================
@@ -40,6 +42,16 @@ export type ReportStatus = (typeof ReportStatusValues)[number];
 
 export const ReportPriorityValues = ["NORMAL", "HIGH", "URGENT"] as const;
 export type ReportPriority = (typeof ReportPriorityValues)[number];
+
+// Round 4 set 3: where a report came from. DIRECT is POST /v1/reports; BLOCK
+// is a block filed with alsoReport (it carries the block reason).
+export const ReportSourceValues = ["DIRECT", "BLOCK"] as const;
+export type ReportSource = (typeof ReportSourceValues)[number];
+
+export const ReportSources = {
+  Direct: "DIRECT",
+  Block: "BLOCK",
+} as const satisfies Record<string, ReportSource>;
 
 export const ReportResolutionActionValues = [
   "DISMISS",
@@ -140,6 +152,10 @@ export type AdminReportSubject = z.infer<typeof AdminReportSubject>;
 export const AdminReportView = ReportView.extend({
   reporter: AdminReportReporter.nullable(),
   subject: AdminReportSubject,
+  /** Round 4 set 3: DIRECT for POST /v1/reports, BLOCK for a block's report. */
+  source: z.enum(ReportSourceValues),
+  /** The block reason, on a BLOCK report whose block gave one; else null. */
+  blockReason: z.enum(BlockReasonValues).nullable(),
 });
 export type AdminReportView = z.infer<typeof AdminReportView>;
 

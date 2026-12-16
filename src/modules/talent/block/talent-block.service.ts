@@ -1,0 +1,134 @@
+import { Injectable, Logger } from "@nestjs/common";
+import { EventEmitter2 } from "@nestjs/event-emitter";
+
+import {
+  BLOCKED_PRODUCERS_MAX,
+  Events,
+  type BlockProducerInput,
+  type BlockProducerResult,
+  type TalentBlockedProducerPayload,
+  type TalentUnavailablePayload,
+  type TalentUnblockedProducerPayload,
+} from "@shared";
+
+import { NotFoundError } from "../../../common/errors/app-error";
+import { isUniqueViolation } from "../../../common/errors/prisma-errors";
+import { emitSettled } from "../../../common/events/emit-settled";
+import { TalentRepository } from "../talent.repository";
+
+import {
+  TalentBlockRepository,
+  type BlockArgs,
+  type BlockOutcome,
+} from "./talent-block.repository";
+
+// =============================================================================
+// TalentBlockService — a talent blocks or unblocks a producer (round 4 set 3,
+// decision 7; SET3-CONTRACT Part 4).
+// -----------------------------------------------------------------------------
+// block: one transaction (TalentBlockRepository) — block list, block row with
+// the reason and note, the cascade, the optional report. After commit:
+//   talent.blocked_producer → messaging drops the pair's thread counts and
+//                             badges (and closes any thread opened since)
+//   talent.unavailable      → one neutral TALENT_UNAVAILABLE per project the
+//                             cascade changed; none when nothing changed
+// Both are emitted on every block, first or repeat, because the cascade runs
+// every time. The producer never learns of the block or its reason.
+//
+// unblock: list entry and row go together; messaging reopens the threads the
+// block closed, where still live (QA 2026-11-02, N-3). Withdrawn and declined
+// items stay as they are.
+// =============================================================================
+
+@Injectable()
+export class TalentBlockService {
+  private readonly logger = new Logger(TalentBlockService.name);
+
+  constructor(
+    private readonly talents: TalentRepository,
+    private readonly blocks: TalentBlockRepository,
+    private readonly events: EventEmitter2,
+  ) {}
+
+  async block(
+    userId: string,
+    input: BlockProducerInput,
+  ): Promise<BlockProducerResult> {
+    const talent = await this.talents.findByUserId(userId);
+    if (!talent) throw new NotFoundError("Talent profile not found");
+    const outcome = await this.blockOnce({
+      talentId: talent.id,
+      talentUserId: userId,
+      producerId: input.producerId,
+      reason: input.reason,
+      note: input.note,
+      alsoReport: input.alsoReport,
+      max: BLOCKED_PRODUCERS_MAX,
+    });
+    await this.announce(talent, input.producerId, outcome);
+    const { cascade } = outcome;
+    return {
+      withdrawnApplications: cascade.withdrawnApplications,
+      declinedBookings: cascade.declinedBookings,
+      declinedInvitations: cascade.declinedInvitations,
+      closedThreads: cascade.closedThreads,
+      reportId: outcome.reportId,
+    };
+  }
+
+  async unblock(userId: string, producerId: string): Promise<void> {
+    const talent = await this.talents.findByUserId(userId);
+    if (!talent) throw new NotFoundError("Talent profile not found");
+    const removed = await this.blocks.unblock(talent.id, producerId);
+    if (!removed) return;
+    // Messaging reopens what the block closed, where still live (N-3).
+    const payload: TalentUnblockedProducerPayload = {
+      talentId: talent.id,
+      producerId,
+    };
+    await emitSettled(this.events, Events.TalentUnblockedProducer, payload);
+  }
+
+  /**
+   * The report's partial unique index can refuse the insert when the
+   * talent's own POST /v1/reports for this producer commits at the same
+   * instant. The block rolled back whole, so it runs once more and matches
+   * that report instead.
+   */
+  private async blockOnce(args: BlockArgs): Promise<BlockOutcome> {
+    try {
+      return await this.blocks.block(args);
+    } catch (err) {
+      if (!args.alsoReport || !isUniqueViolation(err)) throw err;
+      this.logger.warn(
+        `Block by talent ${args.talentId} raced a report; retrying once`,
+      );
+      return this.blocks.block(args);
+    }
+  }
+
+  private async announce(
+    talent: { id: string; displayName: string },
+    producerId: string,
+    { cascade, producerUserId }: BlockOutcome,
+  ): Promise<void> {
+    const blocked: TalentBlockedProducerPayload = {
+      talentId: talent.id,
+      producerId,
+      closedThreads: cascade.closedThreads,
+    };
+    await emitSettled(this.events, Events.TalentBlockedProducer, blocked);
+    if (cascade.affectedProjects.length === 0) return;
+    const unavailable: TalentUnavailablePayload = {
+      recipientUserId: producerUserId,
+      producerId,
+      talentId: talent.id,
+      talentDisplayName: talent.displayName,
+      projects: cascade.affectedProjects.map((p) => ({
+        projectId: p.projectId,
+        projectTitle: p.projectTitle,
+      })),
+    };
+    await emitSettled(this.events, Events.TalentUnavailable, unavailable);
+  }
+}

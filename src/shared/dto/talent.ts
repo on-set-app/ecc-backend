@@ -24,6 +24,11 @@ import {
 } from "../enums";
 import { TRUST_LADDER_MAX } from "../constants/trust";
 import { FEAR_CHIPS, LOOK_CHANGE_CHIPS } from "../taxonomy/attributes";
+import {
+  BLOCK_NOTE_MAX,
+  BLOCK_REASON_NEEDING_NOTE,
+  BlockReasonValues,
+} from "../taxonomy/block-reasons";
 import { TalentCategoryField } from "./category";
 import { MediaAssetView } from "./media";
 import { SafeDisplayNameField, SafeNameField } from "./name";
@@ -318,10 +323,50 @@ export const UpdateTalentPrivacyInput = z.object({
 });
 export type UpdateTalentPrivacyInput = z.infer<typeof UpdateTalentPrivacyInput>;
 
-export const BlockProducerInput = z.object({
-  producerId: z.string().trim().min(1),
-});
+// =============================================================================
+// Blocking with a reason (round 4 set 3, decision 7) —
+// POST /v1/talents/me/block.
+// -----------------------------------------------------------------------------
+// Set-2 builds send `{ producerId }` only, so every new field is optional and
+// the object is not strict (unknown keys are stripped, never refused). A note
+// is required when the reason is OTHER. Every block, with or without a
+// reason, runs the cascade in one transaction and answers 200 with
+// BlockProducerResult (was 204, no body).
+// =============================================================================
+
+export const BlockProducerInput = z
+  .object({
+    /** Producer PROFILE id (unchanged). */
+    producerId: z.string().trim().min(1),
+    reason: z.enum(BlockReasonValues).optional(),
+    note: z.string().trim().max(BLOCK_NOTE_MAX).optional(),
+    alsoReport: z.boolean().default(false),
+  })
+  .superRefine((value, ctx) => {
+    if (value.reason === BLOCK_REASON_NEEDING_NOTE && !value.note) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["note"],
+        message: `A note is required when the reason is ${BLOCK_REASON_NEEDING_NOTE}`,
+      });
+    }
+  });
 export type BlockProducerInput = z.infer<typeof BlockProducerInput>;
+
+/** What the block changed. Counts are usually 0 on a repeat block. */
+export const BlockProducerResult = z.object({
+  /** SUBMITTED / SHORTLISTED applications on the producer's projects → WITHDRAWN. */
+  withdrawnApplications: z.number().int().min(0),
+  /** ISSUED offers from the producer → DECLINED (ACCEPTED ones stay). */
+  declinedBookings: z.number().int().min(0),
+  /** PENDING invitations from the producer → DECLINED. */
+  declinedInvitations: z.number().int().min(0),
+  /** Open threads between the two → closed (ARCHIVED). */
+  closedThreads: z.number().int().min(0),
+  /** Set when alsoReport filed a report, or matched an open one. */
+  reportId: z.string().nullable(),
+});
+export type BlockProducerResult = z.infer<typeof BlockProducerResult>;
 
 // =============================================================================
 // BlockedProducerList — N-07 Blocked accounts (GET /v1/talents/me/blocks).
