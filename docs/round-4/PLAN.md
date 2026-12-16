@@ -595,3 +595,25 @@ answering 409 `ACCOUNT_EXISTS`; the role is still set with `POST /auth/role` (no
     non-nullable blurb), **#19** skill scales + import tooling, **#20** blocking, **#21** producer account
     types + sign-up extras — open, in review. Project types (W2) still building.
   - Mobile ask (relayed): `TalentSearchRow.reel: { durationSec: number | null } | null`, after #18.
+- 2026-12-16 (evening) — **Set 3 backend merges into the integration branch** (CI green on each PR head; no
+  merge to main, no deploy; backend main still e6676d0):
+  - **#18** talent types → 9 (f100377).
+  - **#20** blocking: the owner's 7 reasons, cascade, neutral notice; review fixes: `FOR NO KEY UPDATE` lock and one
+    retry on a deadlock or serialization failure; a matched open report is raised to the block reason's priority
+    (9b70ea2).
+  - **#24** `TalentSearchRow.reel` (mobile ask; 299584f).
+  - **#21** producer account types and sign-up extras; review fixes: one resolved entity type for contact fields, the
+    backfill repairs mismatched groups, no-op edits don't bump, key-collision suffixing (948d7e6).
+  - **#25** `GET /v1/discover/roles?projectId=` for the talent Project page (mobile ask, owner-approved; not a
+    saved-search facet) (673eefa).
+  - **#19** skill scales and import tooling (97c84e6). Its migration was renamed to `20261216121000_r4s3_skill_level_scales`
+    because the referral PR adds `20261216120000_referral_program`. Deploy order is enforced in code
+    (`LAST_SHIPPED_MIGRATION`), so **skills content goes to main in a later deploy than set 3's code**.
+  - Still open: **#22** project types (review fixes: re-review legacy fallback, trigger `FOR SHARE`, a content import path,
+    key suffixing).
+  - **Referral program** is now open against main: backend #23, admin #6, mobile #33/#34. A trial merge of backend #23
+    into the set-3 branch gives 8 trivial "both added a line" conflicts (notification enum, templates and priority;
+    talent controller and module deps). Admin #6 merges cleanly with the admin set-3 branch. Whichever reaches main
+    second needs a small merge. Backend follow-up #9 (Didit guard codes) waits for #23, because both edit the same decide path.
+  - Admin set-3 screens, part A (talent types, block reports and blocks list, producer types editor and fields), are in
+    progress on `feat/r4s3-admin-lists`.
