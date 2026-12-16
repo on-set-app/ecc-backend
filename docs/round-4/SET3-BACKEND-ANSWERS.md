@@ -28,7 +28,7 @@ the contract.
   | `FITNESS_MODEL` | Fitness / Sports Modeling | موديل فيتنس / رياضة | Sportswear, gyms, active campaigns | لبس رياضي وجيم وإعلانات رياضية |
   | `PARTS_MODEL` | Parts Modeling | موديل أجزاء | Hands, feet, hair close-ups | لقطات قريبة للإيدين والرجلين والشعر |
   | `VOICE_OVER` | Voice acting | أداء صوتي | Voice-over and dubbing | تعليق صوتي ودبلجة |
-  | `MODEL` | Modeling (any type) | موديل (أي نوع) | — | — |
+  | `MODEL` | Modeling (any type) | موديل (أي نوع) | Modeling, kind not chosen yet | موديل، النوع لسه متحددش |
 
   Unchanged: ACTOR, COMMERCIAL_TALENT, CONTENT_CREATOR and EXTRA.
 - **Raw cap** `.max(12)` is accepted.
