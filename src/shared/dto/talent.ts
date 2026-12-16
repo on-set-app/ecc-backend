@@ -449,6 +449,13 @@ export const TalentSearchQuery = z
   );
 export type TalentSearchQuery = z.infer<typeof TalentSearchQuery>;
 
+// Round 4 set 3: showreel summary on a talent search row.
+export const TalentSearchReel = z.object({
+  // Whole seconds, rounded from the stored durationMs.
+  durationSec: z.number().int().nonnegative().nullable(),
+});
+export type TalentSearchReel = z.infer<typeof TalentSearchReel>;
+
 // Compact row shape for producer-side talent search results. Strictly
 // smaller than TalentPublicView — drops bio (500 chars), the media
 // gallery, full skills/languages/dialects arrays. The full profile
@@ -471,6 +478,11 @@ export const TalentSearchRow = z.object({
   // so clients can hide the stars instead of showing a fake 0.0.
   ratingAvg: z.number().nullable(),
   ratingCount: z.number().int(),
+  // Round 4 set 3: the talent's active showreel, so a search tile can mark
+  // "has a reel" and show its length. Null when there is no showreel video;
+  // durationSec is null when the upload never reported a duration. Optional
+  // on the wire so a client parsing rows from an older server still works.
+  reel: TalentSearchReel.nullable().optional(),
 });
 export type TalentSearchRow = z.infer<typeof TalentSearchRow>;
 

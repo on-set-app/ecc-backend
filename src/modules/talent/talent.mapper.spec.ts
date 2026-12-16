@@ -1,5 +1,7 @@
 import type { MediaAsset } from "@prisma/client";
 
+import { TalentSearchRow } from "@shared";
+
 import {
   toBlockedProducerView,
   toTalentPublicView,
@@ -463,6 +465,65 @@ describe("toTalentSearchRow", () => {
   it("respects the verified opt override", () => {
     const row = toTalentSearchRow(talent([image()]), { verified: true });
     expect(row.verified).toBe(true);
+  });
+
+  describe("reel (round 4 set 3)", () => {
+    function video(overrides: Partial<MediaAsset> = {}): MediaAsset {
+      return image({
+        id: "v1",
+        kind: "VIDEO",
+        url: "https://media/reel.mp4",
+        mimeType: "video/mp4",
+        isPrimary: false,
+        isShowreel: true,
+        durationMs: 61_400,
+        ...overrides,
+      });
+    }
+
+    it("is null when the talent has no showreel", () => {
+      expect(toTalentSearchRow(talent([image()])).reel).toBeNull();
+      // A plain gallery video is not a reel.
+      const plain = video({ isShowreel: false });
+      expect(toTalentSearchRow(talent([image(), plain])).reel).toBeNull();
+    });
+
+    it("rounds the showreel length to whole seconds", () => {
+      expect(toTalentSearchRow(talent([image(), video()])).reel).toEqual({
+        durationSec: 61,
+      });
+      const half = video({ durationMs: 1_500 });
+      expect(toTalentSearchRow(talent([half])).reel).toEqual({
+        durationSec: 2,
+      });
+    });
+
+    it("keeps the reel with a null length when none was reported", () => {
+      const unknown = video({ durationMs: null });
+      expect(toTalentSearchRow(talent([unknown])).reel).toEqual({
+        durationSec: null,
+      });
+    });
+
+    it("ignores a deleted showreel", () => {
+      const gone = video({ deletedAt: new Date("2026-12-01T00:00:00Z") });
+      expect(toTalentSearchRow(talent([image(), gone])).reel).toBeNull();
+    });
+
+    it("parses against the shared schema", () => {
+      // The shared fixture predates the rating columns; add them so the
+      // whole row is valid.
+      const rated = {
+        ...talent([image(), video()]),
+        ratingAvg: 4.5,
+        ratingCount: 2,
+      } as TalentWithMedia;
+      const row = toTalentSearchRow(rated);
+      expect(TalentSearchRow.parse(row).reel).toEqual({ durationSec: 61 });
+      // Rows from a server before set 3 carry no reel and still parse.
+      const { reel: _reel, ...older } = row;
+      expect(TalentSearchRow.parse(older).reel).toBeUndefined();
+    });
   });
 });
 
