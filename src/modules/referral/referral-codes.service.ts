@@ -18,6 +18,7 @@ import { PrismaService } from "../../infra/prisma/prisma.service";
 import {
   REFERRAL_CODE_CREATE_ATTEMPTS,
   REFERRAL_CODE_LOOKUP_MAX_LENGTH,
+  REFERRAL_OWNER_DEVICE_IDS_MAX,
 } from "./referral.constants";
 import {
   firstNameOf,
@@ -108,6 +109,20 @@ export class ReferralCodesService {
       code,
       reason: unavailableReason(code, settings.referralsPaused, now),
     };
+  }
+
+  /**
+   * Remember an install id the owner opened Invite friends from: moved to
+   * the front, de-duplicated, the newest REFERRAL_OWNER_DEVICE_IDS_MAX kept.
+   * One statement, and no write when it is already the newest.
+   */
+  async recordOwnerDevice(codeId: string, deviceId: string): Promise<void> {
+    await this.prisma.$executeRaw`
+      UPDATE "ReferralCode"
+      SET "ownerDeviceIds" =
+        (array_prepend(${deviceId}::text, array_remove("ownerDeviceIds", ${deviceId}::text)))[1:${REFERRAL_OWNER_DEVICE_IDS_MAX}]
+      WHERE "id" = ${codeId}
+        AND "ownerDeviceIds"[1] IS DISTINCT FROM ${deviceId}::text`;
   }
 
   /** Why the code `id` cannot be used now (null = usable), read through `db`. */

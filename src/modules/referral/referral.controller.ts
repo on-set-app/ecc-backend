@@ -26,7 +26,8 @@ import { ReferralSettingsService } from "./referral-settings.service";
 // Talent referral program — the app's doors (docs/referral/CONTRACT.md).
 //   GET /v1/public/signup-config  §2, anonymous, cacheable 60 s
 //   GET /v1/referrals/:code       §3, anonymous, reserves nothing
-//   GET /v1/me/referrals          §5, talent only; makes the personal code
+//   GET /v1/me/referrals          §5, adult talent with a live profile only;
+//                                 makes the personal code, records X-Device-Id
 // =============================================================================
 
 @RoleScope("PUBLIC")
@@ -55,13 +56,7 @@ export class ReferralCheckController {
     @Ip() ip: string,
     @Req() req: Request,
   ): Promise<ReferralCheckResult> {
-    const device = req.header(DEVICE_ID_HEADER)?.trim();
-    return this.checks.check(code, {
-      ip,
-      deviceId: device
-        ? device.slice(0, REFERRAL_DEVICE_ID_MAX_LENGTH)
-        : undefined,
-    });
+    return this.checks.check(code, { ip, deviceId: deviceIdOf(req) });
   }
 }
 
@@ -72,7 +67,16 @@ export class MyReferralsController {
 
   @Get("referrals")
   @Roles("TALENT")
-  async mine(@CurrentUser() user: AuthUser): Promise<MyReferrals> {
-    return this.me.forTalent(user.userId);
+  async mine(
+    @CurrentUser() user: AuthUser,
+    @Req() req: Request,
+  ): Promise<MyReferrals> {
+    return this.me.forTalent(user.userId, deviceIdOf(req));
   }
+}
+
+/** The app's install id (X-Device-Id), trimmed and capped; undefined if absent. */
+function deviceIdOf(req: Request): string | undefined {
+  const device = req.header(DEVICE_ID_HEADER)?.trim();
+  return device ? device.slice(0, REFERRAL_DEVICE_ID_MAX_LENGTH) : undefined;
 }

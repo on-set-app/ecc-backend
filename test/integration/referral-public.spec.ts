@@ -367,6 +367,35 @@ describe("integration — referral program read doors", () => {
       },
     );
 
+    it("records the install ids the owner sends, newest first, the last 10", async () => {
+      const owner = await fx.talent();
+      const bearer = await fx.bearer(owner);
+      const open = (device: string) =>
+        get("/v1/me/referrals")
+          .set("Authorization", bearer)
+          .set("X-Device-Id", device)
+          .expect(200);
+      await open("install-a");
+      await open("install-a");
+      await open("install-b");
+      await open("install-a");
+      const ids = async () =>
+        (
+          await prisma.referralCode.findUniqueOrThrow({
+            where: { ownerUserId: owner.id },
+          })
+        ).ownerDeviceIds;
+      expect(await ids()).toEqual(["install-a", "install-b"]);
+      for (let i = 0; i < 12; i += 1) await open(`install-${i}`);
+      const kept = await ids();
+      expect(kept).toHaveLength(10);
+      expect(kept[0]).toBe("install-11");
+      expect(kept).not.toContain("install-a");
+      // No header: nothing recorded, nothing lost.
+      await get("/v1/me/referrals").set("Authorization", bearer).expect(200);
+      expect(await ids()).toEqual(kept);
+    });
+
     it("is talent only", async () => {
       const producer = await prisma.user.create({
         data: {

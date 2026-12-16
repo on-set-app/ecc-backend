@@ -24,3 +24,10 @@ export const REFERRAL_CODE_CREATE_ATTEMPTS = 5;
 
 /** Longest normalised code we look up (a stored code is ≤ 24). */
 export const REFERRAL_CODE_LOOKUP_MAX_LENGTH = 40;
+
+/**
+ * GET /v1/me/referrals keeps the last this-many install ids (X-Device-Id)
+ * the owner sent on their personal code; a redemption from one of them is
+ * flagged as a self-referral (contract §4).
+ */
+export const REFERRAL_OWNER_DEVICE_IDS_MAX = 10;

@@ -1977,6 +1977,10 @@ model ReferralCode {
   // transaction (and released by a role change before the profile exists).
   usesCount   Int                @default(0)
   expiresAt   DateTime?
+  // PERSONAL: the app install ids (X-Device-Id) the owner opened Invite
+  // friends from, newest first, at most REFERRAL_OWNER_DEVICE_IDS_MAX. A
+  // redemption from one of them is flagged as a self-referral.
+  ownerDeviceIds String[]          @default([])
   // Admin who created a CAMPAIGN code (audit trail; no relation on purpose).
   createdBy   String?
   createdAt   DateTime           @default(now())

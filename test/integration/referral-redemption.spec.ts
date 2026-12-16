@@ -305,12 +305,34 @@ describe("integration — referral redemption on POST /v1/auth/role", () => {
       await prisma.user.delete({ where: { id: user.id } });
     });
 
-    it("flags a sign-up from a device the inviter used (push registry)", async () => {
+    it("flags a sign-up from an install the inviter opened Invite friends on", async () => {
+      const { owner, code } = await inviterWithCode();
+      await request(server())
+        .get("/v1/me/referrals")
+        .set(CLIENT_IP_HEADER, ip)
+        .set(PROXY_SECRET_HEADER, PROXY_SECRET)
+        .set("Authorization", await fx.bearer(owner))
+        .set("X-Device-Id", `${PREFIX}inviter-install`)
+        .expect(200);
+      const user = await fx.newSignup();
+      await role(user, {
+        role: "TALENT",
+        referralCode: code.code,
+        deviceId: `${PREFIX}inviter-install`,
+      }).expect(200);
+      const r = await prisma.referralRedemption.findUniqueOrThrow({
+        where: { userId: user.id },
+      });
+      expect(r.flagged).toBe(true);
+      expect(await usesOf(code.id)).toBe(1);
+    });
+
+    it("no longer compares the install id with the inviter's push tokens", async () => {
       const { owner, code } = await inviterWithCode();
       await prisma.deviceToken.create({
         data: {
           userId: owner.id,
-          token: `${PREFIX}inviter-phone`,
+          token: `${PREFIX}inviter-push`,
           platform: "IOS",
         },
       });
@@ -318,13 +340,12 @@ describe("integration — referral redemption on POST /v1/auth/role", () => {
       await role(user, {
         role: "TALENT",
         referralCode: code.code,
-        deviceId: `${PREFIX}inviter-phone`,
+        deviceId: `${PREFIX}inviter-push`,
       }).expect(200);
       const r = await prisma.referralRedemption.findUniqueOrThrow({
         where: { userId: user.id },
       });
-      expect(r.flagged).toBe(true);
-      expect(await usesOf(code.id)).toBe(1);
+      expect(r.flagged).toBe(false);
       await prisma.deviceToken.deleteMany({ where: { userId: owner.id } });
     });
 

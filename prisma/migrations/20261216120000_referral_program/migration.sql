@@ -8,8 +8,13 @@
 --   * User.referredByUserId / User.referralCodeId
 --   * TalentProfile.foundingTalentAt (exposed as foundingTalent)
 --   * notification type REFERRAL_SEAT_EARNED
--- Generated with `prisma migrate diff`.
+-- Generated with `prisma migrate diff`, then hand-tuned for a live table:
+-- a lock timeout, so a busy "User" fails the deploy fast instead of queueing
+-- every query behind it, and the "User" foreign keys added NOT VALID then
+-- validated, so the full-table check takes no exclusive lock.
 -- =============================================================================
+
+SET lock_timeout = '5s';
 
 -- CreateEnum
 CREATE TYPE "ReferralCodeKind" AS ENUM ('PERSONAL', 'CAMPAIGN');
@@ -39,6 +44,7 @@ CREATE TABLE "ReferralCode" (
     "maxUses" INTEGER NOT NULL,
     "usesCount" INTEGER NOT NULL DEFAULT 0,
     "expiresAt" TIMESTAMP(3),
+    "ownerDeviceIds" TEXT[] DEFAULT ARRAY[]::TEXT[],
     "createdBy" TEXT,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
@@ -97,11 +103,13 @@ CREATE INDEX "User_referredByUserId_idx" ON "User"("referredByUserId");
 -- CreateIndex
 CREATE INDEX "User_referralCodeId_idx" ON "User"("referralCodeId");
 
--- AddForeignKey
-ALTER TABLE "User" ADD CONSTRAINT "User_referredByUserId_fkey" FOREIGN KEY ("referredByUserId") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+-- AddForeignKey (NOT VALID, then VALIDATE: no long lock on "User")
+ALTER TABLE "User" ADD CONSTRAINT "User_referredByUserId_fkey" FOREIGN KEY ("referredByUserId") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE NOT VALID;
+ALTER TABLE "User" VALIDATE CONSTRAINT "User_referredByUserId_fkey";
 
--- AddForeignKey
-ALTER TABLE "User" ADD CONSTRAINT "User_referralCodeId_fkey" FOREIGN KEY ("referralCodeId") REFERENCES "ReferralCode"("id") ON DELETE SET NULL ON UPDATE CASCADE;
+-- AddForeignKey (NOT VALID, then VALIDATE: no long lock on "User")
+ALTER TABLE "User" ADD CONSTRAINT "User_referralCodeId_fkey" FOREIGN KEY ("referralCodeId") REFERENCES "ReferralCode"("id") ON DELETE SET NULL ON UPDATE CASCADE NOT VALID;
+ALTER TABLE "User" VALIDATE CONSTRAINT "User_referralCodeId_fkey";
 
 -- AddForeignKey
 ALTER TABLE "ReferralCode" ADD CONSTRAINT "ReferralCode_ownerUserId_fkey" FOREIGN KEY ("ownerUserId") REFERENCES "User"("id") ON DELETE SET NULL ON UPDATE CASCADE;

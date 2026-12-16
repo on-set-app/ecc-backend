@@ -26,7 +26,7 @@ export class ReferralMeService {
     private readonly codes: ReferralCodesService,
   ) {}
 
-  async forTalent(userId: string): Promise<MyReferrals> {
+  async forTalent(userId: string, deviceId?: string): Promise<MyReferrals> {
     const code = await this.codes.ensurePersonalCode(userId);
     if (!code) {
       throw new ForbiddenError(
@@ -34,6 +34,8 @@ export class ReferralMeService {
         "Invite friends opens once your talent profile is set up.",
       );
     }
+    // The app's install id (X-Device-Id): a sign-up from it is flagged.
+    if (deviceId) await this.codes.recordOwnerDevice(code.id, deviceId);
     const [profile, qualifiedCount, redemptions] = await Promise.all([
       this.prisma.talentProfile.findUnique({
         where: { userId },

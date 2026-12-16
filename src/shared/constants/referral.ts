@@ -48,7 +48,11 @@ export const SIGNUP_CONFIG_CACHE_SECONDS = 60;
 /** Mobile route a REFERRAL_SEAT_EARNED notification opens (Invite friends). */
 export const REFERRAL_INVITE_FRIENDS_ROUTE = "/invite-friends";
 
-/** The device header GET /v1/referrals/:code reads for its rate limit. */
+/**
+ * The app's random install id, sent on GET /v1/referrals/:code (its rate
+ * limit) and GET /v1/me/referrals (self-referral detection); the same value
+ * goes in POST /auth/role as `deviceId`.
+ */
 export const DEVICE_ID_HEADER = "X-Device-Id";
 
 /** Keys of the AppSetting table. */

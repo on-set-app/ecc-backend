@@ -141,7 +141,7 @@ export class ReferralRedemptionService {
       kind: code.kind,
       ownerUserId: code.kind === "PERSONAL" ? code.ownerUserId : null,
       deviceId,
-      flagged: await this.isSelfReferral(code.ownerUserId, deviceId),
+      flagged: await this.isSelfReferral(code, deviceId),
       required,
     };
   }
@@ -289,23 +289,22 @@ export class ReferralRedemptionService {
     return row !== null;
   }
 
-  /** The device id is one the inviter used: their push devices or their own redemption. */
+  /**
+   * The install id is one the inviter used: one they opened Invite friends
+   * from (ownerDeviceIds, from X-Device-Id on GET /v1/me/referrals) or the
+   * one on their own redemption.
+   */
   private async isSelfReferral(
-    ownerUserId: string | null,
+    code: { ownerUserId: string | null; ownerDeviceIds: string[] },
     deviceId: string | null,
   ): Promise<boolean> {
-    if (!ownerUserId || !deviceId) return false;
-    const [device, redemption] = await Promise.all([
-      this.prisma.deviceToken.findFirst({
-        where: { userId: ownerUserId, token: deviceId },
-        select: { id: true },
-      }),
-      this.prisma.referralRedemption.findFirst({
-        where: { userId: ownerUserId, deviceId },
-        select: { id: true },
-      }),
-    ]);
-    return device !== null || redemption !== null;
+    if (!code.ownerUserId || !deviceId) return false;
+    if (code.ownerDeviceIds.includes(deviceId)) return true;
+    const redemption = await this.prisma.referralRedemption.findFirst({
+      where: { userId: code.ownerUserId, deviceId },
+      select: { id: true },
+    });
+    return redemption !== null;
   }
 }
 
