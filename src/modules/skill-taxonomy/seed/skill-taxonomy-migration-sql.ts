@@ -265,9 +265,38 @@ DO $$ BEGIN
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;`;
 
+/**
+ * Skills the migration seeded archived when it shipped (round 3 decision 3:
+ * voice-over retired). Round 4 set 3 un-archived them in a later migration
+ * (20261216100000_r4s3_talent_types) and the seed no longer archives them,
+ * but this file is history, so it keeps them archived.
+ */
+export const SKILL_TAXONOMY_MIGRATION_ARCHIVED_VALUES: readonly string[] = [
+  "تعليق صوتي",
+  "دبلجة",
+];
+
+/** The seed as the migration shipped it: the voice skills archived. */
+function asShipped(seed: SkillTaxonomyView): SkillTaxonomyView {
+  return {
+    ...seed,
+    groups: seed.groups.map((group) => ({
+      ...group,
+      sections: group.sections.map((section) => ({
+        ...section,
+        skills: section.skills.map((skill) =>
+          SKILL_TAXONOMY_MIGRATION_ARCHIVED_VALUES.includes(skill.value)
+            ? { ...skill, archived: true }
+            : skill,
+        ),
+      })),
+    })),
+  };
+}
+
 /** The whole migration file: header, guarded DDL, then the seed. */
 export function buildSkillTaxonomyMigrationSql(
   seed: SkillTaxonomyView,
 ): string {
-  return `${HEADER}\n\n${DDL}\n\n-- Seed (SKILL_TAXONOMY_SEED)\n${buildSkillTaxonomySeedSql(seed)}\n`;
+  return `${HEADER}\n\n${DDL}\n\n-- Seed (SKILL_TAXONOMY_SEED)\n${buildSkillTaxonomySeedSql(asShipped(seed))}\n`;
 }

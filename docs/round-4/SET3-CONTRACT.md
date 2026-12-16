@@ -12,6 +12,9 @@ the backend says so in its PR. The backend owns the shared types: where this fil
 names it; mobile follows"**, the backend picks the final name, lists it in its PR, and mobile
 follows.
 
+> **Changed after copying (2026-12-16, owner):** the block reasons in §4.1 and the report mapping in §4.3.
+> Everything else is the mobile draft byte for byte (ecc-mobile PR #26, 2f892c3).
+
 Error envelope and conventions are as in `SET1-CONTRACT.md` (`code` + `params`). `VALIDATION_FAILED`
 is 400, as today. Everything is additive: set-2 builds (TestFlight 17.1) keep working against a
 set-3 server.
@@ -359,8 +362,8 @@ ProducerAccountTypeTaxonomyView = {
 `POST /v1/talents/me/block`, talent only. Today the body is `{ producerId }` and there is no
 response body.
 ```ts
-BlockReasonValues = ['HARASSMENT','INAPPROPRIATE_REQUEST','SCAM_OR_FAKE','OFF_PLATFORM_CONTACT',
-  'NOT_INTERESTED','OTHER'] as const;          // backend names it; mobile follows; list is the owner's call
+BlockReasonValues = ['UNPROFESSIONAL','HARASSMENT','SCAM','PAYMENT','UNSAFE','NOT_INTERESTED',
+  'OTHER'] as const;                           // owner's choice, 2026-12-16 (labels below)
 
 BlockProducerInput = z.object({
   producerId: z.string(),                      // producer PROFILE id (unchanged)
@@ -378,6 +381,18 @@ BlockProducerResult = {
   reportId: string | null,                     // set when alsoReport filed (or matched) a report
 }
 ```
+Reason labels (owner's choice, 2026-12-16):
+
+| Reason | EN | AR |
+|---|---|---|
+| `UNPROFESSIONAL` | Unprofessional behaviour | تعامل مش احترافي |
+| `HARASSMENT` | Harassment or abuse | تحرّش أو إساءة |
+| `SCAM` | Scam or a suspicious request | نصب أو طلب مريب |
+| `PAYMENT` | A payment problem | مشكلة في الفلوس |
+| `UNSAFE` | I didn't feel safe | محستش إني في أمان |
+| `NOT_INTERESTED` | Not interested in their work | مش مهتم بشغلهم |
+| `OTHER` | Something else | حاجة تانية |
+
 Errors:
 - `400 VALIDATION_FAILED`, for example `OTHER` without a note (`path: ['note']`);
 - `404 NOT_FOUND` (unknown producer);
@@ -405,13 +420,14 @@ It runs whether or not a reason was sent, and set-2 builds get it too. On commit
   - `subjectType: 'PRODUCER_PROFILE'`, `subjectId: producerId`, `notes: note`;
   - reason mapped:
 
-    | Block reason | Report reason |
-    |---|---|
-    | `HARASSMENT` | `HARASSMENT` |
-    | `INAPPROPRIATE_REQUEST` | `INAPPROPRIATE_CONTENT` |
-    | `SCAM_OR_FAKE` | `FAKE_PROFILE` |
-    | `OFF_PLATFORM_CONTACT` | `OFF_PLATFORM_CONTACT` |
-    | `NOT_INTERESTED`, `OTHER`, none | `OTHER` |
+    | Block reason | Report reason | Report priority |
+    |---|---|---|
+    | `HARASSMENT` | `HARASSMENT` | `HIGH` |
+    | `UNSAFE` | `OTHER` | `HIGH` |
+    | `SCAM` | `FAKE_PROFILE` | as today |
+    | `UNPROFESSIONAL`, `PAYMENT`, `NOT_INTERESTED`, `OTHER`, none | `OTHER` | as today |
+
+  - The block reason travels with the report, so moderation sees it.
 
   - If the report deduplication finds an open report from this talent on this producer, the
     backend returns that report's id instead of failing the block.
@@ -536,8 +552,8 @@ No other new notifications. The B1 prompts are in-app only. Taxonomy changes not
    leaves `ACCEPTED` (confirmed) bookings and keeps them in force, while still closing the threads.
    Should a block also cancel confirmed bookings, or should their thread stay open until the shoot
    is done?
-2. **Block reasons.** The proposed list is Harassment / Inappropriate request / Scam or fake /
-   Asked to move off the app / Not interested / Other (Other needs a note). Keep, change or shorten?
+2. ~~**Block reasons.**~~ **Answered 2026-12-16:** the owner chose the seven reasons in §4.1
+   (Other needs a note).
 3. **Group decides `entityType`.** "Independent professional" ⇒ individual (ID only); the other
    three groups ⇒ company (company papers), whatever the type. Is there any account type inside
    Agency, Production company or Brand that is really one person and should verify with an ID?

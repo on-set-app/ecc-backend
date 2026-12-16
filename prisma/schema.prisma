@@ -47,15 +47,16 @@ enum ApplicationStatus {
   WITHDRAWN
 }
 
-// ON-SET Phase 2: the canonical set is the first six values minus
-// VOICE_OVER. DANCER, SINGER, PRESENTER and PROMOTER are legacy — remapped
-// by the Phase 2 backfill (DANCER/SINGER → COMMERCIAL_TALENT,
-// PRESENTER/PROMOTER → CONTENT_CREATOR); production round 3 retired
-// VOICE_OVER → ACTOR (migration 20261124150000_retire_voice_over). All five
-// stay in the PG type only because dropping enum values requires a type
-// rebuild. The shared TS union (src/shared/enums TalentCategoryValues)
-// exposes ONLY the five canonical values; input boundaries coerce legacy
-// values, so no new rows ever store them.
+// ON-SET Phase 2: DANCER, SINGER, PRESENTER and PROMOTER are legacy —
+// remapped by the Phase 2 backfill (DANCER/SINGER → COMMERCIAL_TALENT,
+// PRESENTER/PROMOTER → CONTENT_CREATOR) and kept in the PG type only because
+// dropping enum values requires a type rebuild. Production round 3 retired
+// VOICE_OVER → ACTOR (migration 20261124150000_retire_voice_over); round 4
+// set 3 made it canonical again and appended the four modeling kinds with
+// ADD VALUE (migration 20261216100000_r4s3_talent_types). The shared TS
+// union (src/shared/enums TalentCategoryValues) exposes ONLY the ten
+// canonical values, in picker order; input boundaries coerce legacy values,
+// so no new rows ever store them.
 enum TalentCategory {
   ACTOR
   MODEL
@@ -67,6 +68,10 @@ enum TalentCategory {
   SINGER
   PRESENTER
   PROMOTER
+  FASHION_MODEL
+  BEAUTY_MODEL
+  FITNESS_MODEL
+  PARTS_MODEL
 }
 
 // EGYPTIAN = Cairene / general Egyptian. Production round 2 (decision 12)
@@ -200,6 +205,9 @@ enum NotificationType {
   // cron — "expires soon" (30 and 7 days before) and "expired".
   PRODUCER_VERIFICATION_EXPIRING
   PRODUCER_VERIFICATION_EXPIRED
+  // Round 4 set 3: neutral notice to a producer when a talent's block
+  // withdrew or declined something on one of their projects.
+  TALENT_UNAVAILABLE
 }
 
 // ON-SET Phase 8: how urgently a notification reaches the phone. Decided at
@@ -523,6 +531,14 @@ model TalentProfile {
   displayName  String
   bio          String?
   categories   TalentCategory[]
+  // Round 4 set 3 (decision 5): the one-time prompts this talent has handled,
+  // dismissed or answered by a categories write; none is shown again (shared
+  // TalentPromptValues, checked at the route, so text, not an enum).
+  dismissedPrompts         String[]  @default([])
+  // Set once by migration 20261216100000_r4s3_talent_types on talents whose
+  // skills or skillsDetailed held a voice skill retired in round 3: they get
+  // the VOICE_ACTING_BACK prompt while they lack VOICE_OVER.
+  voiceActingBackFlaggedAt DateTime?
   gender       Gender
   dob          DateTime
   city         String
@@ -585,6 +601,8 @@ model TalentProfile {
   hideAge           Boolean           @default(false)
   locationPrecision LocationPrecision @default(CITY)
   blockedProducers  String[]          @default([])
+  // Round 4 set 3: the reason and note behind each entry above (admin only).
+  producerBlocks    TalentProducerBlock[]
   // Ordered array of { platform, url } objects validated by the shared
   // SocialLinksInput Zod schema at the write boundary and safeParse'd in
   // the mapper on read (bad historical rows degrade to []).
@@ -712,6 +730,8 @@ model ProducerProfile {
   ratings  Rating[]
   invitations  Invitation[]
   tapeRequests TapeRequest[]
+  // Round 4 set 3: talents' blocks of this producer (admin only).
+  talentBlocks TalentProducerBlock[]
 
   // Sprint 8: cached reputation (see TalentProfile.ratingAvg above for
   // the same caching rationale + refresh strategy).
@@ -1465,6 +1485,13 @@ enum ReportPriority {
   URGENT
 }
 
+// Round 4 set 3: DIRECT is POST /v1/reports; BLOCK is a block filed with
+// alsoReport.
+enum ReportSource {
+  DIRECT
+  BLOCK
+}
+
 model Report {
   id          String            @id @default(cuid())
   reporterId  String
@@ -1485,6 +1512,12 @@ model Report {
   // Admin-supplied note when resolving — surfaces in AuditLog and lets
   // the next admin reading the queue understand the action taken.
   resolutionNote String?
+  // Round 4 set 3: where the report came from, and the block reason when a
+  // block filed or matched it, so moderation sees why the talent blocked.
+  // Free text on purpose (src/shared/taxonomy/block-reasons.ts holds the
+  // current values; reasons change over time).
+  source      ReportSource      @default(DIRECT)
+  blockReason String?
   createdAt   DateTime          @default(now())
 
   @@index([subjectType, subjectId, status])
@@ -1496,6 +1529,32 @@ model Report {
   // db pull.
 
   // Control Room activity feed: newest reports, any status.
+  @@index([createdAt])
+}
+
+// --- Round 4 set 3: why a talent blocked a producer ------------------------
+// The block itself is still TalentProfile.blockedProducers: every reader
+// (search, discovery, messaging, invitations, client links) uses it. This
+// row rides alongside it, keyed by the pair, written and removed in the same
+// transaction as the array. The reason and note are shown to admins only
+// (GET /v1/admin/talent-blocks), never to the producer.
+model TalentProducerBlock {
+  talentId   String
+  talent     TalentProfile   @relation(fields: [talentId], references: [id], onDelete: Cascade)
+  producerId String
+  producer   ProducerProfile @relation(fields: [producerId], references: [id], onDelete: Cascade)
+  // A BlockReason value (src/shared/taxonomy/block-reasons.ts). Text, not an
+  // enum: the list is the owner's call and has already changed once. Null
+  // for a block made without a reason (set-2 builds, older blocks).
+  reason     String?
+  // Trimmed, contact details redacted (same policy as report notes).
+  note       String?
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+
+  @@id([talentId, producerId])
+  // Admin filter by producer, newest first; and the unfiltered list.
+  @@index([producerId, createdAt])
   @@index([createdAt])
 }
 

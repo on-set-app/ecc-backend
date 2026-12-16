@@ -191,6 +191,11 @@ describe("integration — talent skill picks against the live taxonomy", () => {
   });
 
   it("refuses an archived pick when the profile is created", async () => {
+    // The seed archives nothing since round 4 set 3; archive one first.
+    const retired = active[1]!;
+    await admin("patch", `/skills/${retired.id}`)
+      .send({ archived: true })
+      .expect(200);
     const user = await prisma.user.create({
       data: {
         phone: "+201096899999",
@@ -206,7 +211,7 @@ describe("integration — talent skill picks against the live taxonomy", () => {
       gender: "FEMALE",
       governorate: "Cairo",
       categories: ["ACTOR"],
-      skillsDetailed: [{ skill: "تعليق صوتي" }],
+      skillsDetailed: [{ skill: retired.value }],
     };
 
     const res = await http()

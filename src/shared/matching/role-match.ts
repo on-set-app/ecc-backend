@@ -2,6 +2,8 @@ import { MATCH_TIER_GOOD, MATCH_TIER_STRONG } from "../constants/discovery";
 
 import type { Dialect, Gender, TalentCategory } from "../enums";
 
+import { categoriesMatch } from "./categories-match";
+
 // =============================================================================
 // Role-fit scoring (ON-SET Phase 7) — "how well does this role fit me?"
 // -----------------------------------------------------------------------------
@@ -94,8 +96,9 @@ function scoreCategory(
 ): FacetScore {
   // Role.category is NOT NULL in the schema and categories[] is backfilled
   // from it, so this facet is never null. That guarantee is what keeps the
-  // denominator in scoreRoleForTalent from ever reaching zero.
-  return intersects(role.categories, talent.categories) ? 1 : 0;
+  // denominator in scoreRoleForTalent from ever reaching zero. Round 4 set 3:
+  // the shared rule, so a MODEL role fits every modeling kind.
+  return categoriesMatch(role.categories, talent.categories) ? 1 : 0;
 }
 
 function scoreSkills(

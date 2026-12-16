@@ -3,11 +3,16 @@ import type {
   ExternalCredit,
   Gender,
   Prisma,
-  TalentCategory,
   TalentProfile,
 } from "@prisma/client";
 
-import { BookingStatuses, type BookingStatus } from "@shared";
+import {
+  BookingStatuses,
+  matchingCategories,
+  type BookingStatus,
+  type TalentCategory,
+  type TalentPrompt,
+} from "@shared";
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
@@ -132,33 +137,6 @@ export class TalentRepository {
     });
   }
 
-  // Writes hydrate the relations the public view maps: without them the
-  // mapper computes missingItems from an EMPTY media list and reports every
-  // photo as missing while emitting the stored completeness — so a PATCH on
-  // a finished profile answered "100% complete" and "you're missing a
-  // headshot" in the same body (review finding).
-  /**
-   * QA 2026-11-02 (N-5): add a producer to the block list in ONE statement.
-   * A read-modify-write `set` lost concurrent blocks; `array_append` under
-   * the row's own write lock cannot, and the `NOT ... = ANY` guard keeps the
-   * list free of duplicates. The `cardinality` guard enforces the cap in the
-   * same statement, so parallel blocks cannot overshoot it. Returns true
-   * when the list changed.
-   */
-  async addBlockedProducer(
-    id: string,
-    producerId: string,
-    max: number,
-  ): Promise<boolean> {
-    const changed = await this.prisma.$executeRaw`
-      UPDATE "TalentProfile"
-      SET "blockedProducers" = array_append("blockedProducers", ${producerId}),
-          "updatedAt" = NOW()
-      WHERE "id" = ${id} AND NOT (${producerId} = ANY("blockedProducers"))
-        AND cardinality("blockedProducers") < ${max}`;
-    return changed > 0;
-  }
-
   /**
    * N-07: the talent's block list in stored order (array_append, so the
    * newest block is last). Null when the user has no talent profile.
@@ -183,19 +161,11 @@ export class TalentRepository {
     });
   }
 
-  /** The unblock half of addBlockedProducer: one atomic `array_remove`. */
-  async removeBlockedProducer(
-    id: string,
-    producerId: string,
-  ): Promise<boolean> {
-    const changed = await this.prisma.$executeRaw`
-      UPDATE "TalentProfile"
-      SET "blockedProducers" = array_remove("blockedProducers", ${producerId}),
-          "updatedAt" = NOW()
-      WHERE "id" = ${id} AND ${producerId} = ANY("blockedProducers")`;
-    return changed > 0;
-  }
-
+  // Writes hydrate the relations the public view maps: without them the
+  // mapper computes missingItems from an EMPTY media list and reports every
+  // photo as missing while emitting the stored completeness — so a PATCH on
+  // a finished profile answered "100% complete" and "you're missing a
+  // headshot" in the same body (review finding).
   update(
     id: string,
     data: Prisma.TalentProfileUpdateInput,
@@ -297,7 +267,11 @@ export class TalentRepository {
             ],
           }
         : {}),
-      ...(filter.category ? { categories: { has: filter.category } } : {}),
+      // Round 4 set 3 (§1.2): MODEL finds every modeling kind, and a kind
+      // also finds talents still on MODEL.
+      ...(filter.category
+        ? { categories: { hasSome: matchingCategories([filter.category]) } }
+        : {}),
       ...(filter.gender ? { gender: filter.gender } : {}),
       ...(filter.governorate ? { governorate: filter.governorate } : {}),
       ...(filter.openToTravel !== undefined
@@ -334,5 +308,29 @@ export class TalentRepository {
         },
       },
     });
+  }
+
+  /**
+   * Round 4 set 3: record that the talent dismissed a one-time prompt, in one
+   * guarded `array_append` (the block list's pattern), so a repeat or a race
+   * leaves a single entry. False when the user has no talent profile.
+   */
+  async addDismissedPrompt(
+    userId: string,
+    prompt: TalentPrompt,
+  ): Promise<boolean> {
+    const profile = await this.prisma.talentProfile.findUnique({
+      where: { userId },
+      select: { id: true },
+    });
+    if (!profile) return false;
+    await this.prisma.$executeRaw`
+      UPDATE "TalentProfile"
+      SET "dismissedPrompts" =
+            array_append(COALESCE("dismissedPrompts", ARRAY[]::text[]), ${prompt}),
+          "updatedAt" = NOW()
+      WHERE "id" = ${profile.id}
+        AND NOT (${prompt} = ANY(COALESCE("dismissedPrompts", ARRAY[]::text[])))`;
+    return true;
   }
 }

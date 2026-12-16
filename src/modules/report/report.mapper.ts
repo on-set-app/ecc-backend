@@ -1,8 +1,10 @@
 import type { Report } from "@prisma/client";
 
 import type {
+  AdminReportView,
   ReportPriority,
   ReportReason,
+  ReportSource,
   ReportStatus,
   ReportSubjectType,
   ReportView,
@@ -21,5 +23,15 @@ export function toReportView(row: Report): ReportView {
     createdAt: row.createdAt.toISOString(),
     resolvedAt: row.resolvedAt ? row.resolvedAt.toISOString() : null,
     resolutionNote: row.resolutionNote ?? null,
+  };
+}
+
+/** Round 4 set 3: where an admin queue row came from, and the block reason. */
+export function toAdminReportFields(
+  row: Pick<Report, "source" | "blockReason">,
+): Pick<AdminReportView, "source" | "blockReason"> {
+  return {
+    source: row.source as ReportSource,
+    blockReason: row.blockReason ?? null,
   };
 }

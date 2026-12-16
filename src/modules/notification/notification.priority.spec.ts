@@ -47,6 +47,11 @@ describe("classifyPriority", () => {
     expect(classifyPriority("VERIFICATION_REJECTED")).toBe("INSTANT");
   });
 
+  it("sends the neutral talent-unavailable notice STANDARD", () => {
+    // Round 4 set 3 (SET3-CONTRACT, notifications table).
+    expect(classifyPriority("TALENT_UNAVAILABLE")).toBe("STANDARD");
+  });
+
   it("silences the algorithmic role-match fan-out", () => {
     // The highest-volume notification in the system and the one nobody
     // asked for. Pushing it is the fastest way to make a talent mute the
