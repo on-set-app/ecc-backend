@@ -2,6 +2,9 @@ import { ConflictError, NotFoundError } from "../../../common/errors/app-error";
 import { SuspensionInvalidTransitionError } from "../../../common/errors/domain-errors";
 import type { PrincipalStatusService } from "../../../infra/principal/principal-status.service";
 import type { PrismaService } from "../../../infra/prisma/prisma.service";
+import type { ProducerVerificationService } from "../../verification/producer-verification.service";
+
+import { AdminUserDetail } from "@shared";
 
 import { AdminUsersService } from "./admin-users.service";
 
@@ -48,6 +51,16 @@ function producerRow(overrides: Record<string, unknown> = {}) {
     ratingAvg: 4.5,
     ratingCount: 2,
     deletedAt: null,
+    hiddenAt: null,
+    hiddenReason: null,
+    hiddenBy: null,
+    entityType: "COMPANY",
+    accountGroup: "PRODUCTION_COMPANY",
+    accountTypeKey: "MEDIA_PRODUCTION_HOUSE",
+    contactName: "Mona Adel",
+    jobTitle: "Casting director",
+    about: "We make films.",
+    socialLinks: [],
     ...overrides,
   };
 }
@@ -127,14 +140,26 @@ function makePrisma() {
   };
 }
 
+const PENDING_SUMMARY = {
+  state: "PENDING" as const,
+  approvedAt: null,
+  expiresAt: null,
+  missingKinds: ["TAX_ID" as const],
+};
+
 function makeService(prisma = makePrisma()) {
   const principals = { invalidate: jest.fn().mockResolvedValue(undefined) };
+  const producerVerification = {
+    summaryForProducer: jest.fn().mockResolvedValue(PENDING_SUMMARY),
+  };
   return {
     prisma,
     principals,
+    producerVerification,
     service: new AdminUsersService(
       prisma as unknown as PrismaService,
       principals as unknown as PrincipalStatusService,
+      producerVerification as unknown as ProducerVerificationService,
     ),
   };
 }
@@ -373,6 +398,48 @@ describe("AdminUsersService.getDetail", () => {
     expect(detail.user.verified).toBe(false);
     expect(detail.producerProfile?.canSearchTalent).toBe(true);
     expect(detail.counts.projects).toBe(7);
+  });
+
+  it("round 4 set 3: a producer shows entity type, verification summary and account facts", async () => {
+    const { prisma, producerVerification, service } = makeService();
+    prisma.user.findUnique.mockResolvedValue(
+      userRow({
+        id: "u-prod",
+        role: "PRODUCER",
+        talentProfile: null,
+        producerProfile: producerRow({
+          socialLinks: [
+            { platform: "LINKEDIN", url: "https://linkedin.com/company/nile" },
+          ],
+        }),
+      }),
+    );
+
+    const detail = await service.getDetail("u-prod");
+
+    expect(producerVerification.summaryForProducer).toHaveBeenCalledWith("pp1");
+    expect(detail.producerProfile).toMatchObject({
+      entityType: "COMPANY",
+      verificationSummary: PENDING_SUMMARY,
+      accountGroup: "PRODUCTION_COMPANY",
+      accountTypeKey: "MEDIA_PRODUCTION_HOUSE",
+      contactName: "Mona Adel",
+      jobTitle: "Casting director",
+      about: "We make films.",
+      socialLinks: [
+        { platform: "LINKEDIN", url: "https://linkedin.com/company/nile" },
+      ],
+    });
+    expect(AdminUserDetail.parse(detail)).toBeTruthy();
+  });
+
+  it("round 4 set 3: a talent never asks for a producer verification summary", async () => {
+    const { prisma, producerVerification, service } = makeService();
+    prisma.user.findUnique.mockResolvedValue(userRow());
+
+    await service.getDetail("u1");
+
+    expect(producerVerification.summaryForProducer).not.toHaveBeenCalled();
   });
 });
 

@@ -261,6 +261,13 @@ function makeProducer(
     // ON-SET Phase 6: paid-on-time attestation cache
     paidOnTimeCount: 0,
     paidAttestationCount: 0,
+    // Round 4 set 3: account type and sign-up extras.
+    accountGroup: "PRODUCTION_COMPANY",
+    accountTypeKey: "MEDIA_PRODUCTION_HOUSE",
+    contactName: null,
+    jobTitle: null,
+    about: null,
+    socialLinks: [],
     ...overrides,
   };
 }

@@ -483,6 +483,27 @@ export class ProducerLogoKeyInvalidError extends AppError {
   readonly status = 400;
 }
 
+/**
+ * Round 4 set 3: an accountTypeKey that is unknown, archived or outside the
+ * account's group (params.accountTypeKey, params.accountGroup).
+ */
+export class ProducerAccountTypeInvalidError extends AppError {
+  readonly code = ErrorCodes.PRODUCER_ACCOUNT_TYPE_INVALID;
+  readonly status = 400;
+}
+
+/** Round 4 set 3: a new type's key or label is taken (params.existingTypeId). */
+export class ProducerAccountTypeDuplicateError extends AppError {
+  readonly code = ErrorCodes.PRODUCER_ACCOUNT_TYPE_DUPLICATE;
+  readonly status = 409;
+}
+
+/** Round 4 set 3: a reorder list that is not exactly the group's types. */
+export class ProducerAccountTypeStaleOrderError extends AppError {
+  readonly code = ErrorCodes.PRODUCER_ACCOUNT_TYPE_STALE_ORDER;
+  readonly status = 409;
+}
+
 // =============================================================================
 // Application errors (Sprint 4)
 // =============================================================================

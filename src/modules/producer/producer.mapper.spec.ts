@@ -34,6 +34,13 @@ function makeProfile(
     ratingCount: 0,
     paidOnTimeCount: 0,
     paidAttestationCount: 0,
+    // Round 4 set 3: account type and sign-up extras.
+    accountGroup: "PRODUCTION_COMPANY",
+    accountTypeKey: "MEDIA_PRODUCTION_HOUSE",
+    contactName: null,
+    jobTitle: null,
+    about: null,
+    socialLinks: [],
     createdAt: now,
     updatedAt: now,
     deletedAt: null,

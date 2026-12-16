@@ -1,9 +1,8 @@
 import { Injectable } from "@nestjs/common";
-import type { ProducerProfile } from "@prisma/client";
+import type { Prisma, ProducerProfile } from "@prisma/client";
 
 import {
-  defaultEntityTypeFor,
-  producerAccountGroup,
+  producerAccountGroupMeta,
   PRODUCER_LOGO_KEY_SEGMENT,
   PRODUCER_PLAN_FEATURE_KEYS,
   type CreateProducerLogoUrlInput,
@@ -20,15 +19,21 @@ import {
 import { ulid } from "ulid";
 
 import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
-import { NotFoundError, ValidationError } from "../../common/errors/app-error";
+import { NotFoundError } from "../../common/errors/app-error";
 import {
   ProducerLogoKeyInvalidError,
   ProducerProfileExistsError,
 } from "../../common/errors/domain-errors";
 import { AppConfigService } from "../../config/config.service";
 import { R2Service } from "../../infra/media/r2.service";
+import { ProducerAccountTypeValidator } from "../producer-account-type/producer-account-type.validator";
 import { ProducerVerificationService } from "../verification/producer-verification.service";
 
+import {
+  accountGroupOf,
+  accountTypeKeyOf,
+  planProducerAccount,
+} from "./producer-account.rules";
 import { toProducerPublicView } from "./producer.mapper";
 import { ProducerRepository } from "./producer.repository";
 
@@ -42,29 +47,33 @@ const LOGO_EXTENSIONS: Record<
   "image/webp": "webp",
 };
 
+/** Public free text: contact details are redacted, empty reads as none. */
+function aboutText(about: string | null | undefined): string | null {
+  return about ? redactContactDetails(about) : null;
+}
+
 /**
- * Round 4 set 2 (owner Q2): the entity type follows the account group — a
- * production company, brand or agency verifies as COMPANY, an independent
- * professional (freelance) as INDIVIDUAL. An entityType the client sends
- * must match the group (400 VALIDATION_FAILED otherwise), so a production
- * company cannot verify on a personal ID. A companyType outside the four
- * groups (older rows) leaves entityType free: the given one, else
- * `fallback`.
+ * Round 4 set 3: contactName / jobTitle belong to organisations. An
+ * INDIVIDUAL account clears any stored value (planProducerAccount already
+ * refused a non-null one sent with it); an organisation takes what was sent.
  */
-function entityTypeFor(
-  companyType: string,
-  given: ProducerEntityType | undefined,
-  fallback: ProducerEntityType,
-): ProducerEntityType {
-  const group = producerAccountGroup(companyType);
-  if (!group) return given ?? fallback;
-  if (given !== undefined && given !== group.entityType) {
-    throw new ValidationError(
-      "Validation failed",
-      `entityType ${given} does not match companyType "${companyType}" (${group.label.en}), which verifies as ${group.entityType}. Production companies, brands and agencies verify as COMPANY; independent professionals (freelance) as INDIVIDUAL.`,
-    );
+function contactFields(
+  input: Pick<UpdateProducerProfileInput, "contactName" | "jobTitle">,
+  entityType: ProducerEntityType,
+  current: Pick<ProducerProfile, "contactName" | "jobTitle">,
+): Pick<Prisma.ProducerProfileUpdateInput, "contactName" | "jobTitle"> {
+  const data: Pick<
+    Prisma.ProducerProfileUpdateInput,
+    "contactName" | "jobTitle"
+  > = {};
+  for (const field of ["contactName", "jobTitle"] as const) {
+    if (entityType === "INDIVIDUAL") {
+      if (current[field] !== null) data[field] = null;
+    } else if (input[field] !== undefined) {
+      data[field] = input[field];
+    }
   }
-  return group.entityType;
+  return data;
 }
 
 // Base shape for the public profile screen — bare view enriched with the
@@ -82,6 +91,7 @@ export class ProducerService {
     private readonly r2: R2Service,
     private readonly config: AppConfigService,
     private readonly producerVerification: ProducerVerificationService,
+    private readonly accountTypes: ProducerAccountTypeValidator,
   ) {}
 
   async createForUser(
@@ -94,20 +104,34 @@ export class ProducerService {
         "Producer profile already exists for this user",
       );
     }
+    // Round 4 set 3: the group decides companyType and entityType (which
+    // documents the verification needs); the type must be one of the group's.
+    const account = planProducerAccount(input, null);
+    const accountTypeKey = await this.accountTypes.resolveKey(
+      account.group,
+      input.accountTypeKey,
+      null,
+    );
+    const organisation = account.entityType === "COMPANY";
     return this.repo.create({
       user: { connect: { id: userId } },
       companyName: redactContactDetails(input.companyName),
-      companyType: input.companyType,
+      companyType: producerAccountGroupMeta(account.group).value,
       city: input.city,
       governorate: input.governorate,
       website: input.website,
       foundedYear: input.foundedYear ?? null,
-      // Round 4 set 2: decides which documents the verification needs.
-      entityType: entityTypeFor(
-        input.companyType,
-        input.entityType,
-        defaultEntityTypeFor(input.companyType),
-      ),
+      entityType: account.entityType,
+      accountGroup: account.group,
+      accountType: { connect: { key: accountTypeKey } },
+      ...(organisation && {
+        contactName: input.contactName ?? null,
+        jobTitle: input.jobTitle ?? null,
+      }),
+      about: aboutText(input.about),
+      ...(input.socialLinks !== undefined && {
+        socialLinks: input.socialLinks,
+      }),
     });
   }
 
@@ -117,16 +141,17 @@ export class ProducerService {
   ): Promise<ProducerProfile> {
     const current = await this.repo.findByUserId(userId);
     if (!current) throw new NotFoundError("Producer profile not found");
-    // Round 4 set 2: entityType follows the account group (companyType);
-    // a given entityType must match it.
-    const entityType =
-      input.companyType === undefined && input.entityType === undefined
-        ? current.entityType
-        : entityTypeFor(
-            input.companyType ?? current.companyType,
-            input.entityType,
-            current.entityType,
-          );
+    // Round 4 set 2/3: entityType follows the account group, and changes only
+    // when the call names the group (accountGroup, companyType, entityType).
+    const account = planProducerAccount(input, current);
+    const accountTypeKey = await this.accountTypes.resolveKey(
+      account.group,
+      input.accountTypeKey,
+      accountTypeKeyOf(current, accountGroupOf(current)),
+    );
+    const entityType = account.groupSent
+      ? account.entityType
+      : current.entityType;
     const entityTypeChanged = entityType !== current.entityType;
     const updated = await this.repo.update(current.id, {
       ...(entityTypeChanged && { entityType }),
@@ -137,11 +162,19 @@ export class ProducerService {
         current.verifiedEntityType === null && {
           verifiedEntityType: current.entityType,
         }),
+      // Written when they move — and on a row an older revision left behind.
+      ...(account.group !== current.accountGroup && {
+        accountGroup: account.group,
+      }),
+      ...(accountTypeKey !== current.accountTypeKey && {
+        accountType: { connect: { key: accountTypeKey } },
+      }),
       ...(input.companyName !== undefined && {
         companyName: redactContactDetails(input.companyName),
       }),
-      ...(input.companyType !== undefined && {
-        companyType: input.companyType,
+      ...((input.companyType !== undefined ||
+        input.accountGroup !== undefined) && {
+        companyType: producerAccountGroupMeta(account.group).value,
       }),
       ...(input.city !== undefined && { city: input.city }),
       ...(input.governorate !== undefined && {
@@ -156,6 +189,11 @@ export class ProducerService {
           input.logoKey === null
             ? null
             : this.logoUrlFromKey(current.id, input.logoKey),
+      }),
+      ...contactFields(input, entityType, current),
+      ...(input.about !== undefined && { about: aboutText(input.about) }),
+      ...(input.socialLinks !== undefined && {
+        socialLinks: input.socialLinks,
       }),
     });
     if (!entityTypeChanged) return updated;
@@ -251,6 +289,9 @@ export class ProducerService {
       city: profile.city,
       memberSince: profile.createdAt.toISOString(),
       entityType: profile.entityType,
+      // Round 4 set 3: the owner's eyes only.
+      contactName: profile.contactName ?? null,
+      jobTitle: profile.jobTitle ?? null,
     };
   }
 

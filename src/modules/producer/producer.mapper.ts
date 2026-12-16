@@ -1,7 +1,16 @@
 import type { ProducerProfile } from "@prisma/client";
 
-import type { ProducerCompanyType, ProducerPublicView } from "@shared";
-import { TRUST_PAID_ATTESTATION_MIN_SAMPLE } from "@shared";
+import type {
+  DiscoverRoleProducer,
+  ProducerAccountGroup,
+  ProducerAdminAccountFields,
+  ProducerCompanyType,
+  ProducerPublicView,
+  SocialLink as SocialLinkView,
+} from "@shared";
+import { SocialLink, TRUST_PAID_ATTESTATION_MIN_SAMPLE } from "@shared";
+
+import { accountGroupOf, accountTypeKeyOf } from "./producer-account.rules";
 
 /**
  * Trust facts the profile row cannot supply on its own.
@@ -41,6 +50,70 @@ export function paidOnTimePctOf(p: {
   return Math.round((p.paidOnTimeCount / p.paidAttestationCount) * 100);
 }
 
+/** Round 4 set 3: what every talent-facing producer view adds. */
+export interface ProducerProfileFacts {
+  readonly accountGroup: ProducerAccountGroup;
+  readonly accountTypeKey: string;
+  readonly about: string | null;
+  readonly socialLinks: SocialLinkView[];
+}
+
+/**
+ * socialLinks is a jsonb column: validated on read, so a malformed row
+ * degrades to [] instead of failing the read (as for talent).
+ */
+export function producerSocialLinksOf(
+  p: Pick<ProducerProfile, "socialLinks">,
+): SocialLinkView[] {
+  const parsed = SocialLink.array().safeParse(p.socialLinks);
+  return parsed.success ? parsed.data : [];
+}
+
+/** Group and type (derived when an older revision left them unset), about, links. */
+export function toProducerProfileFacts(
+  p: Pick<
+    ProducerProfile,
+    | "accountGroup"
+    | "accountTypeKey"
+    | "companyType"
+    | "entityType"
+    | "about"
+    | "socialLinks"
+  >,
+): ProducerProfileFacts {
+  const accountGroup = accountGroupOf(p);
+  return {
+    accountGroup,
+    accountTypeKey: accountTypeKeyOf(p, accountGroup),
+    about: p.about ?? null,
+    socialLinks: producerSocialLinksOf(p),
+  };
+}
+
+/** Round 4 set 3: what admin views of a producer add (contact person too). */
+export function toProducerAdminAccountFields(
+  p: Parameters<typeof toProducerProfileFacts>[0] &
+    Pick<ProducerProfile, "contactName" | "jobTitle">,
+): ProducerAdminAccountFields {
+  return {
+    ...toProducerProfileFacts(p),
+    contactName: p.contactName ?? null,
+    jobTitle: p.jobTitle ?? null,
+  };
+}
+
+/** The producer on a discovery card. */
+export function toDiscoverRoleProducer(
+  p: ProducerProfile,
+): DiscoverRoleProducer {
+  return {
+    id: p.id,
+    companyName: p.companyName,
+    verified: p.verified,
+    ...toProducerProfileFacts(p),
+  };
+}
+
 export function toProducerPublicView(
   p: ProducerProfile,
   trust: ProducerTrustFacts = NO_TRUST_FACTS,
@@ -62,5 +135,7 @@ export function toProducerPublicView(
     verifiedAt: trust.verifiedAt ? trust.verifiedAt.toISOString() : null,
     projectsCount: trust.projectsCount,
     paidOnTimePct: paidOnTimePctOf(p),
+    // --- Round 4 set 3 ----------------------------------------------------
+    ...toProducerProfileFacts(p),
   };
 }

@@ -9,6 +9,7 @@ import {
   isVerificationBackRequiredKind,
   isVerificationLinkKind,
   isVerificationTwoSidedKind,
+  ProducerAccountGroupValues,
   ProducerEntityTypeValues,
   ProducerVerificationStateValues,
   UserRoleValues,
@@ -351,6 +352,12 @@ export const AdminVerificationProfile = z.object({
   entityType: z.enum(ProducerEntityTypeValues).nullable(),
   /** Round 4 set 2, producers only (null for talents): the whole case's state. */
   verificationSummary: ProducerVerificationSummary.nullable(),
+  // Round 4 set 3, producers only (null for talents): who the documents
+  // should match — the account group and type, and the contact person.
+  accountGroup: z.enum(ProducerAccountGroupValues).nullable(),
+  accountTypeKey: z.string().nullable(),
+  contactName: z.string().nullable(),
+  jobTitle: z.string().nullable(),
 });
 export type AdminVerificationProfile = z.infer<typeof AdminVerificationProfile>;
 

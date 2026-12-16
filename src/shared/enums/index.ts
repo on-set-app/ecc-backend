@@ -179,6 +179,26 @@ export const ProducerEntityTypes = {
 } as const satisfies Record<string, ProducerEntityType>;
 
 /**
+ * Round 4 set 3: the producer's account group. A fixed code list, because it
+ * decides entityType and the companyType set-2 builds read (the table is
+ * PRODUCER_ACCOUNT_GROUPS); the account TYPES inside a group are
+ * admin-managed. Mirrors Prisma's ProducerAccountGroup.
+ */
+export const ProducerAccountGroupValues = [
+  "AGENCY",
+  "PRODUCTION_COMPANY",
+  "INDEPENDENT",
+  "BRAND",
+] as const;
+export type ProducerAccountGroup = (typeof ProducerAccountGroupValues)[number];
+export const ProducerAccountGroups = {
+  Agency: "AGENCY",
+  ProductionCompany: "PRODUCTION_COMPANY",
+  Independent: "INDEPENDENT",
+  Brand: "BRAND",
+} as const satisfies Record<string, ProducerAccountGroup>;
+
+/**
  * What a producer must have approved, per entity type. Each inner list is ONE
  * requirement, and any one kind in it satisfies that requirement: a company
  * needs all three documents, an individual needs a national ID or a passport.
@@ -501,6 +521,8 @@ export const SocialPlatformValues = [
   "FACEBOOK",
   "X",
   "IMDB",
+  // Round 4 set 3: added for producers (talent may use it too).
+  "LINKEDIN",
   "WEBSITE",
 ] as const;
 export type SocialPlatform = (typeof SocialPlatformValues)[number];

@@ -706,6 +706,24 @@ model ProducerProfile {
   verificationReminder30SentAt DateTime?
   verificationReminder7SentAt  DateTime?
 
+  // --- Round 4 set 3: account type and sign-up extras ---------------------
+  // The group decides companyType and entityType (shared
+  // PRODUCER_ACCOUNT_GROUPS); the type is an admin-managed ProducerAccountType
+  // inside it. Both are null only on a row an older revision wrote during a
+  // rollout: reads derive them from companyType (producer-account.rules).
+  accountGroup   ProducerAccountGroup?
+  accountTypeKey String?
+  accountType    ProducerAccountType?  @relation(fields: [accountTypeKey], references: [key], onDelete: Restrict)
+  // The person behind an organisation. Null for an INDIVIDUAL. Private: the
+  // producer and admins only.
+  contactName    String?
+  jobTitle       String?
+  // Public profile text (contact details redacted) and links. socialLinks is
+  // an ordered array of { platform, url } (shared ProducerSocialLinksInput),
+  // safeParse'd on read like TalentProfile.socialLinks.
+  about          String?
+  socialLinks    Json                  @default("[]")
+
   projects Project[]
   bookings Booking[]
   threads  Thread[]
@@ -742,6 +760,45 @@ model ProducerProfile {
   @@index([hiddenAt])
   // Round 4 set 2: the expiry cron's scan (verified, ending before X).
   @@index([verified, verificationExpiresAt])
+}
+
+// --- Round 4 set 3: producer account types -------------------------------
+// Groups are a fixed code list (they decide entityType); the types inside
+// them are managed from the admin, like the skills taxonomy: archived, never
+// deleted, and every change bumps ProducerAccountTypeMeta.revision.
+
+// Mirrors shared ProducerAccountGroupValues.
+enum ProducerAccountGroup {
+  AGENCY
+  PRODUCTION_COMPANY
+  INDEPENDENT
+  BRAND
+}
+
+model ProducerAccountType {
+  id         String               @id @default(cuid())
+  // Permanent UPPER_SNAKE key from the English label at creation. What
+  // ProducerProfile.accountTypeKey stores. Never changes.
+  key        String               @unique
+  // Fixed at creation: a type never moves between groups.
+  group      ProducerAccountGroup
+  labelAr    String
+  labelEn    String
+  position   Int
+  archivedAt DateTime?
+  createdAt  DateTime             @default(now())
+  updatedAt  DateTime             @updatedAt
+
+  producers ProducerProfile[]
+
+  @@index([group, position])
+}
+
+// Exactly one row (id = 1, enforced by a CHECK in the migration).
+model ProducerAccountTypeMeta {
+  id        Int      @id @default(1)
+  revision  Int      @default(1)
+  updatedAt DateTime @updatedAt
 }
 
 // --- Project & Role ------------------------------------------------------

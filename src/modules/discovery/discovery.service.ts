@@ -21,6 +21,7 @@ import {
   publishedGovernorate,
   publishedLocation,
 } from "../project/published-location";
+import { toDiscoverRoleProducer } from "../producer/producer.mapper";
 import { TalentRepository } from "../talent/talent.repository";
 
 import {
@@ -529,11 +530,7 @@ function toDiscoverRoleView(
       shootMode: row.project.shootMode,
       shootDays: row.project.shootDays,
       applyDeadline: row.project.applyDeadline?.toISOString() ?? null,
-      producer: {
-        id: row.project.producer.id,
-        companyName: row.project.producer.companyName,
-        verified: row.project.producer.verified,
-      },
+      producer: toDiscoverRoleProducer(row.project.producer),
     },
     myApplicationStatus: extras.myStatus,
     matchPct: extras.matchPct,

@@ -5,8 +5,22 @@ import { ProducerProfileExistsError } from "../../common/errors/domain-errors";
 
 import { ProducerLogoKeyInvalidError } from "../../common/errors/domain-errors";
 
+import {
+  buildProducerAccountTypeIndex,
+  PRODUCER_ACCOUNT_TYPE_TAXONOMY_SEED,
+} from "@shared";
+
+import type { ProducerAccountTypeService } from "../producer-account-type/producer-account-type.service";
+import { ProducerAccountTypeValidator } from "../producer-account-type/producer-account-type.validator";
+
 import { ProducerService } from "./producer.service";
 import type { ProducerRepository } from "./producer.repository";
+
+// Round 4 set 3: the seeded account types (each group's default).
+const accountTypes = new ProducerAccountTypeValidator({
+  index: async () =>
+    buildProducerAccountTypeIndex(PRODUCER_ACCOUNT_TYPE_TAXONOMY_SEED),
+} as unknown as ProducerAccountTypeService);
 
 type RepoMock = {
   findByUserId: jest.Mock;
@@ -67,6 +81,13 @@ function baseProfile(
     // ON-SET Phase 6: paid-on-time attestation cache
     paidOnTimeCount: 0,
     paidAttestationCount: 0,
+    // Round 4 set 3: account type and sign-up extras.
+    accountGroup: "PRODUCTION_COMPANY",
+    accountTypeKey: "MEDIA_PRODUCTION_HOUSE",
+    contactName: null,
+    jobTitle: null,
+    about: null,
+    socialLinks: [],
     ...overrides,
   };
 }
@@ -123,6 +144,7 @@ describe("ProducerService", () => {
       makeR2Stub(),
       makePlanConfigStub(),
       verification,
+      accountTypes,
     );
 
     await svc.createForUser("u1", {
@@ -143,6 +165,7 @@ describe("ProducerService", () => {
       makeR2Stub(),
       makePlanConfigStub(),
       verification,
+      accountTypes,
     );
     await expect(
       svc.createForUser("u1", {
@@ -167,6 +190,7 @@ describe("ProducerService", () => {
       makeR2Stub(),
       makePlanConfigStub(),
       verification,
+      accountTypes,
     );
 
     const updated = await svc.updateOwn("u1", {
@@ -186,6 +210,7 @@ describe("ProducerService", () => {
         makeR2Stub(),
         makePlanConfigStub(),
         verification,
+        accountTypes,
       );
     }
 
@@ -266,8 +291,12 @@ describe("ProducerService", () => {
     it("follows a companyType change that does not send entityType, and recomputes", async () => {
       const repo = updatingRepo(baseProfile());
       await svcWith(repo).updateOwn("u1", { companyType: "freelance" });
+      // Round 4 set 3: the group moves with it, and the type resets to the
+      // new group's default.
       expect(repo.update).toHaveBeenCalledWith("p1", {
         entityType: "INDIVIDUAL",
+        accountGroup: "INDEPENDENT",
+        accountType: { connect: { key: "PRODUCER" } },
         companyType: "freelance",
       });
       expect(verificationStub.recompute).toHaveBeenCalledWith(
@@ -302,6 +331,8 @@ describe("ProducerService", () => {
       });
       expect(repo.update).toHaveBeenCalledWith("p1", {
         entityType: "INDIVIDUAL",
+        accountGroup: "INDEPENDENT",
+        accountType: { connect: { key: "PRODUCER" } },
         companyType: "freelance",
       });
       expect(verificationStub.recompute).toHaveBeenCalledTimes(1);
@@ -309,7 +340,12 @@ describe("ProducerService", () => {
 
     it("leaves entityType alone when companyType is re-sent unchanged, or not sent", async () => {
       const repo = updatingRepo(
-        baseProfile({ companyType: "freelance", entityType: "INDIVIDUAL" }),
+        baseProfile({
+          companyType: "freelance",
+          entityType: "INDIVIDUAL",
+          accountGroup: "INDEPENDENT",
+          accountTypeKey: "PRODUCER",
+        }),
       );
       await svcWith(repo).updateOwn("u1", { companyType: "freelance" });
       await svcWith(repo).updateOwn("u1", { city: "Giza" });
@@ -320,11 +356,21 @@ describe("ProducerService", () => {
       expect(verificationStub.recompute).not.toHaveBeenCalled();
     });
 
-    it("leaves entityType free for a companyType outside the four groups", async () => {
-      const repo = updatingRepo(baseProfile({ companyType: "production" }));
-      await svcWith(repo).updateOwn("u1", { entityType: "INDIVIDUAL" });
-      expect(repo.update).toHaveBeenCalledWith("p1", {
+    // Round 4 set 3: such a row has a group (the migration gave it one), and
+    // the group decides entityType like everywhere else.
+    it("lets the stored group decide for a companyType outside the four groups", async () => {
+      const legacy = updatingRepo(baseProfile({ companyType: "production" }));
+      await expect(
+        svcWith(legacy).updateOwn("u1", { entityType: "INDIVIDUAL" }),
+      ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
+      expect(legacy.update).not.toHaveBeenCalled();
+
+      await svcWith(legacy).updateOwn("u1", { accountGroup: "INDEPENDENT" });
+      expect(legacy.update).toHaveBeenCalledWith("p1", {
         entityType: "INDIVIDUAL",
+        accountGroup: "INDEPENDENT",
+        accountType: { connect: { key: "PRODUCER" } },
+        companyType: "freelance",
       });
       expect(verificationStub.recompute).toHaveBeenCalledTimes(1);
     });
@@ -338,6 +384,8 @@ describe("ProducerService", () => {
       expect(repo.update).toHaveBeenCalledWith("p1", {
         entityType: "INDIVIDUAL",
         verifiedEntityType: "COMPANY",
+        accountGroup: "INDEPENDENT",
+        accountType: { connect: { key: "PRODUCER" } },
         companyType: "freelance",
       });
       // Already recorded: left as it is.
@@ -347,6 +395,8 @@ describe("ProducerService", () => {
       await svcWith(recorded).updateOwn("u1", { companyType: "freelance" });
       expect(recorded.update).toHaveBeenCalledWith("p1", {
         entityType: "INDIVIDUAL",
+        accountGroup: "INDEPENDENT",
+        accountType: { connect: { key: "PRODUCER" } },
         companyType: "freelance",
       });
     });
@@ -373,6 +423,7 @@ describe("ProducerService", () => {
       makeR2Stub(),
       makePlanConfigStub(),
       verification,
+      accountTypes,
     );
     await expect(
       svc.updateOwn("u1", { companyName: "x" }),
@@ -387,6 +438,7 @@ describe("ProducerService", () => {
       makeR2Stub(),
       makePlanConfigStub(),
       verification,
+      accountTypes,
     );
     const view = await svc.getPublicView("p1");
     expect(view).toMatchObject({
@@ -417,6 +469,7 @@ describe("ProducerService", () => {
       makeR2Stub(),
       makePlanConfigStub(),
       verification,
+      accountTypes,
     );
 
     const own = await svc.getOwnPublicView("u1");
@@ -441,6 +494,7 @@ describe("ProducerService", () => {
       makeR2Stub(),
       makePlanConfigStub(),
       verification,
+      accountTypes,
     );
 
     const pub = await svc.getPublicView("p1");
@@ -457,6 +511,7 @@ describe("ProducerService", () => {
       makeR2Stub(),
       makePlanConfigStub(),
       verification,
+      accountTypes,
     );
 
     const view = await svc.createLogoUploadUrl("u1", {
@@ -476,6 +531,7 @@ describe("ProducerService", () => {
       makeR2Stub(),
       makePlanConfigStub(),
       verification,
+      accountTypes,
     );
 
     await expect(
@@ -493,6 +549,7 @@ describe("ProducerService", () => {
       makeR2Stub(),
       makePlanConfigStub(),
       verification,
+      accountTypes,
     );
 
     await svc.updateOwn("u1", { logoKey: "producer/p1/logo/x.png" });
@@ -513,6 +570,7 @@ describe("ProducerService", () => {
       makeR2Stub(),
       makePlanConfigStub(null),
       verification,
+      accountTypes,
     );
     expect(unset.planPreview().priceEgpPerMonth).toBeNull();
 
@@ -521,6 +579,7 @@ describe("ProducerService", () => {
       makeR2Stub(),
       makePlanConfigStub(900),
       verification,
+      accountTypes,
     );
     expect(configured.planPreview().priceEgpPerMonth).toBe(900);
   });
@@ -535,6 +594,7 @@ describe("ProducerService", () => {
         makeR2Stub(),
         makePlanConfigStub(),
         verification,
+        accountTypes,
       );
 
       const profile = await svc.getPublicProfile("p1");
@@ -555,6 +615,7 @@ describe("ProducerService", () => {
         makeR2Stub(),
         makePlanConfigStub(),
         verification,
+        accountTypes,
       );
       await expect(svc.getPublicProfile("p1")).rejects.toBeInstanceOf(
         NotFoundError,
@@ -571,6 +632,7 @@ describe("ProducerService", () => {
         makeR2Stub(),
         makePlanConfigStub(),
         verification,
+        accountTypes,
       );
       await expect(svc.getPublicProfile("p1")).rejects.toBeInstanceOf(
         NotFoundError,
@@ -591,6 +653,7 @@ describe("ProducerService — companyName redaction", () => {
       makeR2Stub(),
       makePlanConfigStub(),
       verification,
+      accountTypes,
     );
     await svc.createForUser("u1", {
       companyName: "Acme 01012345678",
