@@ -1,4 +1,8 @@
+import { randomInt } from "node:crypto";
+
 import type { Prisma, PrismaClient } from "@prisma/client";
+
+import { generateReferralCode, REFERRAL_PERSONAL_SEATS_DEFAULT } from "@shared";
 
 import {
   ensurePersonalReferralCode,
@@ -6,13 +10,16 @@ import {
 } from "./referral-codes.service";
 
 // =============================================================================
-// Backfill: every existing talent gets a PERSONAL referral code (contract §8
-// rollout: run before the owner turns the switch on). Idempotent: a talent
-// who already has one is never selected, and a parallel creator (the app's
-// own lazy creation) is read back by ensurePersonalReferralCode.
+// Backfill: every existing adult talent with a live profile gets a PERSONAL
+// referral code (contract §8 rollout: run before the owner turns the switch
+// on; also run by the admin all-talents seat grant). Batched: one createMany
+// per batch, so a large table needs a few statements, not one round trip per
+// talent. Idempotent: a talent who already has one is never selected, and
+// skipDuplicates leaves a parallel creator's row (the app's own lazy
+// creation) alone.
 // =============================================================================
 
-export const REFERRAL_BACKFILL_BATCH_SIZE = 200;
+export const REFERRAL_BACKFILL_BATCH_SIZE = 1000;
 
 /** A live adult talent (minors never get one) with no personal code yet. */
 export const TALENT_WITHOUT_CODE = {
@@ -27,8 +34,10 @@ export interface ReferralBackfillReport {
   readonly created: number;
 }
 
+type BackfillDb = Pick<PrismaClient, "user" | "referralCode">;
+
 export async function backfillPersonalReferralCodes(
-  prisma: Pick<PrismaClient, "user" | "referralCode">,
+  prisma: BackfillDb,
   opts: { dryRun?: boolean; batchSize?: number } = {},
 ): Promise<ReferralBackfillReport> {
   const missing = await prisma.user.count({ where: TALENT_WITHOUT_CODE });
@@ -39,8 +48,8 @@ export async function backfillPersonalReferralCodes(
   let cursor: string | undefined;
   for (;;) {
     const batch = await prisma.user.findMany({
-      // id > cursor, not Prisma's cursor/skip: the last row of a batch now
-      // has a code, so it no longer matches the filter skip would assume.
+      // id > cursor, not Prisma's cursor/skip: the batch's rows now have a
+      // code, so they no longer match the filter skip would assume.
       where: {
         ...TALENT_WITHOUT_CODE,
         ...(cursor ? { id: { gt: cursor } } : {}),
@@ -50,16 +59,43 @@ export async function backfillPersonalReferralCodes(
       take,
     });
     if (batch.length === 0) break;
-    for (const { id } of batch) {
-      const before = await prisma.referralCode.findUnique({
-        where: { ownerUserId: id },
-        select: { id: true },
-      });
-      if (before) continue;
-      if (await ensurePersonalReferralCode(prisma, id)) created += 1;
-    }
+    created += await createBatch(
+      prisma,
+      batch.map((u) => u.id),
+    );
     cursor = batch[batch.length - 1]!.id;
     if (batch.length < take) break;
   }
   return { missing, created };
+}
+
+/** One createMany for the batch; the rare random-code collision one by one. */
+async function createBatch(
+  prisma: BackfillDb,
+  userIds: readonly string[],
+): Promise<number> {
+  const { count } = await prisma.referralCode.createMany({
+    data: userIds.map((ownerUserId) => ({
+      code: generateReferralCode(randomInt),
+      kind: "PERSONAL" as const,
+      ownerUserId,
+      maxUses: REFERRAL_PERSONAL_SEATS_DEFAULT,
+    })),
+    skipDuplicates: true,
+  });
+  if (count === userIds.length) return count;
+
+  // Skipped rows: a code that collided (retry with a fresh one) or an owner
+  // whose code a parallel creator just made (leave it, do not count it).
+  const have = await prisma.referralCode.findMany({
+    where: { ownerUserId: { in: [...userIds] } },
+    select: { ownerUserId: true },
+  });
+  const coded = new Set(have.map((c) => c.ownerUserId));
+  let created = count;
+  for (const id of userIds) {
+    if (coded.has(id)) continue;
+    if (await ensurePersonalReferralCode(prisma, id)) created += 1;
+  }
+  return created;
 }

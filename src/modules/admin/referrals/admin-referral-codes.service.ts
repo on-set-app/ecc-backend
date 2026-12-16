@@ -25,7 +25,10 @@ import {
   NotFoundError,
   ValidationError,
 } from "../../../common/errors/app-error";
-import { ReferralCodeTakenError } from "../../../common/errors/domain-errors";
+import {
+  ReferralCodeRevokedError,
+  ReferralCodeTakenError,
+} from "../../../common/errors/domain-errors";
 import { isUniqueViolation } from "../../../common/errors/prisma-errors";
 import { decodeCursor, encodeCursor } from "../../../common/pagination/cursor";
 import { PrismaService } from "../../../infra/prisma/prisma.service";
@@ -70,6 +73,13 @@ function nextCursorOf<T extends { id: string; createdAt: Date }>(
   return last
     ? encodeCursor({ id: last.id, sortValue: last.createdAt.toISOString() })
     : null;
+}
+
+function revokedError(): ReferralCodeRevokedError {
+  return new ReferralCodeRevokedError(
+    "Referral code revoked",
+    "A revoked code stays revoked, and codes are revoked with POST …/revoke.",
+  );
 }
 
 /** Codes, redemptions and the per-user view of the referral back office. */
@@ -167,7 +177,15 @@ export class AdminReferralCodesService {
         "A personal code takes only status and maxUses.",
       );
     }
-    const data: Prisma.ReferralCodeUpdateInput = {
+    // REVOKED is final, and revoking is POST …/revoke (with its audit and
+    // optional suspension), never a PATCH.
+    if (
+      input.status === "REVOKED" ||
+      (row.status === "REVOKED" && input.status !== undefined)
+    ) {
+      throw revokedError();
+    }
+    const data: Prisma.ReferralCodeUpdateManyMutationInput = {
       ...(input.label !== undefined ? { label: input.label } : {}),
       ...(input.partnerName !== undefined
         ? { partnerName: input.partnerName || null }
@@ -179,12 +197,17 @@ export class AdminReferralCodesService {
       ...(input.status !== undefined ? { status: input.status } : {}),
     };
     if (Object.keys(data).length === 0) return this.view(row);
-    const updated = await this.prisma.referralCode.update({
-      where: { id },
+    // Conditional on the status: a revoke that lands between the read and
+    // this write is never undone by it.
+    const { count } = await this.prisma.referralCode.updateMany({
+      where: {
+        id,
+        ...(input.status !== undefined ? { status: { not: "REVOKED" } } : {}),
+      },
       data,
-      include: ADMIN_CODE_INCLUDE,
     });
-    return this.view(updated);
+    if (count === 0) throw revokedError();
+    return this.view(await this.findOrThrow(id));
   }
 
   async redemptions(

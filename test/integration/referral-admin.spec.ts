@@ -3,6 +3,8 @@ import request from "supertest";
 import type { ReferralCode, User } from "@prisma/client";
 
 import { PrismaService } from "../../src/infra/prisma/prisma.service";
+import { AdminReferralActionsService } from "../../src/modules/admin/referrals/admin-referral-actions.service";
+import { AdminUsersService } from "../../src/modules/admin/users/admin-users.service";
 import { ReferralFixtures } from "../helpers/referral";
 import { createTestApp, type TestApp } from "../helpers/test-app";
 
@@ -289,6 +291,33 @@ describe("integration — admin referrals", () => {
       await patch(`/codes/unknown-id`, { status: "PAUSED" }).expect(404);
     });
 
+    it("refuses 409 REFERRAL_CODE_REVOKED for a status change out of REVOKED or to REVOKED", async () => {
+      const c = await campaign();
+      const toRevoked = await patch(`/codes/${c.id}`, {
+        status: "REVOKED",
+      }).expect(409);
+      expect(toRevoked.body.code).toBe("REFERRAL_CODE_REVOKED");
+      expect(
+        (await prisma.referralCode.findUniqueOrThrow({ where: { id: c.id } }))
+          .status,
+      ).toBe("ACTIVE");
+
+      await post(`/codes/${c.id}/revoke`, {
+        suspendUsers: false,
+        reason: "Campaign over",
+      }).expect(200);
+      for (const status of ["ACTIVE", "PAUSED", "REVOKED"]) {
+        const res = await patch(`/codes/${c.id}`, { status }).expect(409);
+        expect(res.body.code).toBe("REFERRAL_CODE_REVOKED");
+      }
+      const after = await prisma.referralCode.findUniqueOrThrow({
+        where: { id: c.id },
+      });
+      expect(after.status).toBe("REVOKED");
+      // A label fix on a revoked code is still fine.
+      await patch(`/codes/${c.id}`, { label: "Old campaign" }).expect(200);
+    });
+
     it("reads one code in the list item's shape, and 404s an unknown id", async () => {
       const owner = await fx.talent("Mona Adel");
       const code = await fx.personalCode(owner.id, nextCode());
@@ -336,6 +365,10 @@ describe("integration — admin referrals", () => {
 
       const res = await get(`/codes/${code.id}/redemptions`).expect(200);
       expect(res.body.nextCursor).toBeNull();
+      // It shows emails: every read is audited, like the per-user view.
+      expect(
+        await auditRows("admin.referral_redemptions_viewed", code.id),
+      ).toHaveLength(1);
       const byUser = new Map(
         res.body.items.map((r: { userId: string }) => [r.userId, r]),
       );
@@ -373,7 +406,8 @@ describe("integration — admin referrals", () => {
         reason: "Fake accounts from one device",
       }).expect(200);
       expect(res.body.code.status).toBe("REVOKED");
-      expect(res.body.suspendedCount).toBe(2);
+      expect(res.body.suspended).toBe(2);
+      expect(res.body.remaining).toBe(0);
 
       for (const u of [a, b]) {
         const row = await prisma.user.findUniqueOrThrow({
@@ -413,12 +447,73 @@ describe("integration — admin referrals", () => {
       }).expect(200);
       expect(res.body).toMatchObject({
         code: { status: "REVOKED" },
-        suspendedCount: 0,
+        suspended: 0,
+        remaining: 0,
       });
       const row = await prisma.user.findUniqueOrThrow({
         where: { id: joined.id },
       });
       expect(row.suspendedAt).toBeNull();
+    });
+
+    it("suspends in capped batches, oldest first; calling again continues", async () => {
+      const actions = ctx.app.get(AdminReferralActionsService);
+      const c = await campaign();
+      const ref = { id: c.id, ownerUserId: null };
+      const first = await joiner(ref);
+      const second = await joiner(ref);
+      const third = await joiner(ref);
+      const input = { suspendUsers: true, reason: "Bulk fake sign-ups" };
+
+      const one = await actions.revoke(c.id, admin.id, input, {}, 2);
+      expect(one).toMatchObject({ suspended: 2, remaining: 1 });
+      expect(one.code.status).toBe("REVOKED");
+      const suspendedIds = async () =>
+        (
+          await prisma.user.findMany({
+            where: {
+              id: { in: [first.id, second.id, third.id] },
+              suspendedAt: { not: null },
+            },
+            select: { id: true },
+          })
+        ).map((u) => u.id);
+      expect((await suspendedIds()).sort()).toEqual(
+        [first.id, second.id].sort(),
+      );
+
+      // Again on the REVOKED code: the rest.
+      const res = await post(`/codes/${c.id}/revoke`, input).expect(200);
+      expect(res.body).toMatchObject({ suspended: 1, remaining: 0 });
+      expect(await suspendedIds()).toHaveLength(3);
+      for (const u of [first, second, third]) {
+        expect(await auditRows("admin.user_suspend", u.id)).toHaveLength(1);
+      }
+    });
+
+    it("writes each user's suspension audit row right after it, even if a later one fails", async () => {
+      const c = await campaign();
+      const ref = { id: c.id, ownerUserId: null };
+      const ok = await joiner(ref);
+      const boom = await joiner(ref);
+      const users = ctx.app.get(AdminUsersService);
+      const real = users.suspend.bind(users);
+      const spy = jest
+        .spyOn(users, "suspend")
+        .mockImplementation(async (userId, ...rest) => {
+          if (userId === boom.id) throw new Error("database went away");
+          return real(userId, ...rest);
+        });
+      try {
+        await post(`/codes/${c.id}/revoke`, {
+          suspendUsers: true,
+          reason: "Bulk fake sign-ups",
+        }).expect(500);
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await auditRows("admin.user_suspend", ok.id)).toHaveLength(1);
+      expect(await auditRows("admin.user_suspend", boom.id)).toHaveLength(0);
     });
 
     it("needs a reason", async () => {
@@ -490,6 +585,42 @@ describe("integration — admin referrals", () => {
       } finally {
         // Leave other suites' talents as they were: drop the codes this
         // grant backfilled for them (they have no redemptions yet).
+        await prisma.referralCode.deleteMany({
+          where: {
+            kind: "PERSONAL",
+            createdAt: { gte: startedAt },
+            redemptions: { none: {} },
+            NOT: { owner: { is: { email: { startsWith: PREFIX } } } },
+          },
+        });
+      }
+    });
+  });
+
+  describe("seat grants to all talents, in batches", () => {
+    it("creates every missing code in batches and grants them all", async () => {
+      const startedAt = new Date();
+      const talents = await Promise.all(
+        Array.from({ length: 25 }, (_, i) => fx.talent(`Batch Talent ${i}`)),
+      );
+      const minor = await fx.talent("Young Talent", { isMinor: true });
+      try {
+        const res = await post("/seat-grants", {
+          allTalents: true,
+          seats: 1,
+        }).expect(200);
+        expect(res.body.codesUpdated).toBeGreaterThanOrEqual(25);
+        const codes = await prisma.referralCode.findMany({
+          where: { ownerUserId: { in: talents.map((t) => t.id) } },
+        });
+        expect(codes).toHaveLength(25);
+        for (const code of codes) expect(code.maxUses).toBe(6);
+        expect(
+          await prisma.referralCode.findUnique({
+            where: { ownerUserId: minor.id },
+          }),
+        ).toBeNull();
+      } finally {
         await prisma.referralCode.deleteMany({
           where: {
             kind: "PERSONAL",

@@ -243,7 +243,13 @@ export type AdminRevokeReferralCodeInput = z.infer<
 export const AdminRevokeReferralCodeResult = z.object({
   code: AdminReferralCode,
   /** Users suspended by this call (already-suspended ones are skipped). */
-  suspendedCount: z.number().int(),
+  suspended: z.number().int(),
+  /**
+   * Joiners still to suspend: one call suspends at most
+   * REFERRAL_ADMIN_REVOKE_SUSPEND_MAX (oldest first); call revoke again
+   * (the code stays REVOKED) to continue.
+   */
+  remaining: z.number().int(),
 });
 export type AdminRevokeReferralCodeResult = z.infer<
   typeof AdminRevokeReferralCodeResult

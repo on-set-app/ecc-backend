@@ -64,7 +64,7 @@ describe("integration — referral code backfill", () => {
     expect(dry.missing).toBeGreaterThanOrEqual(2);
     expect(await codeOf(a.id)).toBeNull();
 
-    const run = await backfillPersonalReferralCodes(prisma, { batchSize: 1 });
+    const run = await backfillPersonalReferralCodes(prisma, { batchSize: 2 });
     expect(run.created).toBe(run.missing);
     expect(run.created).toBeGreaterThanOrEqual(2);
 

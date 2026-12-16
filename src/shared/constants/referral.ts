@@ -41,6 +41,8 @@ export const REFERRAL_ADMIN_MAX_PAGE_SIZE = 100;
 export const REFERRAL_ADMIN_LABEL_MAX_LENGTH = 120;
 export const REFERRAL_ADMIN_REVOKE_REASON_MAX_LENGTH = 500;
 export const REFERRAL_PAUSED_MESSAGE_MAX_LENGTH = 300;
+/** POST …/codes/:id/revoke suspends at most this many joiners per call. */
+export const REFERRAL_ADMIN_REVOKE_SUSPEND_MAX = 500;
 
 /** GET /v1/public/signup-config may be cached this long. */
 export const SIGNUP_CONFIG_CACHE_SECONDS = 60;

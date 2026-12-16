@@ -1,6 +1,7 @@
 /**
- * Give every existing talent a PERSONAL referral code (talent referral
- * program, docs/referral/BACKEND.md). Idempotent; safe to run again.
+ * Give every existing adult talent with a live profile a PERSONAL referral
+ * code (talent referral program, docs/referral/BACKEND.md). Minors and
+ * accounts with no talent profile get none. Idempotent; safe to run again.
  *
  *   pnpm data:backfill-referral-codes --dry-run   # count, write nothing
  *   pnpm data:backfill-referral-codes             # apply

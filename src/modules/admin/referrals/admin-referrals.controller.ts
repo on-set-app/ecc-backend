@@ -58,7 +58,7 @@ const ALL_TALENTS_SUBJECT_ID = "all-talents";
 
 // =============================================================================
 // Talent referral program back office (contract §7). Every write is audited;
-// so is the per-user view (it shows invitees' emails).
+// so are the per-user view and a code's redemptions (they show emails).
 //
 //   GET  /v1/admin/referrals/settings              the sign-up switch
 //   PUT  /v1/admin/referrals/settings              partial update
@@ -67,7 +67,8 @@ const ALL_TALENTS_SUBJECT_ID = "all-talents";
 //   GET  /v1/admin/referrals/codes/:id             one code, same shape as a list item
 //   PATCH /v1/admin/referrals/codes/:id            personal: status, maxUses only
 //   GET  /v1/admin/referrals/codes/:id/redemptions ?cursor&limit
-//   POST /v1/admin/referrals/codes/:id/revoke      optional suspension of joiners
+//   POST /v1/admin/referrals/codes/:id/revoke      optional suspension of joiners,
+//                                                  ≤ 500 per call; call again to continue
 //   POST /v1/admin/referrals/seat-grants           one talent or all talents
 //   GET  /v1/admin/referrals/users/:userId         code, referred by, invitees
 // =============================================================================
@@ -163,8 +164,20 @@ export class AdminReferralsController {
     @Param("id") id: string,
     @Query(new ZodValidationPipe(AdminReferralRedemptionListQuerySchema))
     query: AdminReferralRedemptionListQuery,
+    @CurrentUser() admin: AuthUser,
+    @AuditCtx() ctx: AuditRequestContext,
   ): Promise<AdminReferralRedemptionList> {
-    return this.codes.redemptions(id, query);
+    const list = await this.codes.redemptions(id, query);
+    // It shows the joiners' emails: audited like the per-user view.
+    await this.audit.log(
+      admin.userId,
+      "admin.referral_redemptions_viewed",
+      SUBJECT_CODE,
+      id,
+      { cursor: query.cursor ?? null, count: list.items.length },
+      ctx,
+    );
+    return list;
   }
 
   @Post("codes/:id/revoke")
@@ -176,10 +189,13 @@ export class AdminReferralsController {
     body: AdminRevokeReferralCodeInput,
     @AuditCtx() ctx: AuditRequestContext,
   ): Promise<AdminRevokeReferralCodeResult> {
-    const { code, suspendedUserIds } = await this.actions.revoke(
+    // Each suspended user's admin.user_suspend row is written by revoke,
+    // right after that user's suspension.
+    const { code, suspended, remaining } = await this.actions.revoke(
       id,
       admin.userId,
       body,
+      ctx,
     );
     await this.audit.log(
       admin.userId,
@@ -189,22 +205,12 @@ export class AdminReferralsController {
       {
         reason: body.reason,
         suspendUsers: body.suspendUsers,
-        suspendedCount: suspendedUserIds.length,
+        suspended,
+        remaining,
       },
       ctx,
     );
-    // The same audit row the suspend endpoint writes, one per user.
-    for (const userId of suspendedUserIds) {
-      await this.audit.log(
-        admin.userId,
-        "admin.user_suspend",
-        SUBJECT_USER,
-        userId,
-        { reason: body.reason, referralCodeId: id },
-        ctx,
-      );
-    }
-    return { code, suspendedCount: suspendedUserIds.length };
+    return { code, suspended, remaining };
   }
 
   @Post("seat-grants")

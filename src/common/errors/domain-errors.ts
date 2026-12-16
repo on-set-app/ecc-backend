@@ -769,3 +769,12 @@ export class ReferralCodeTakenError extends AppError {
   readonly code = ErrorCodes.REFERRAL_CODE_TAKEN;
   readonly status = 409;
 }
+
+/**
+ * Admin PATCH: REVOKED is final (no status change out of it), and a code
+ * is revoked only through POST …/revoke (never `status: REVOKED`).
+ */
+export class ReferralCodeRevokedError extends AppError {
+  readonly code = ErrorCodes.REFERRAL_CODE_REVOKED;
+  readonly status = 409;
+}
