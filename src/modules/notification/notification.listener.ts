@@ -10,6 +10,7 @@ import type {
   ProducerVerificationExpiryPayload,
   ProjectDatesChangedPayload,
   RatingCreatedPayload,
+  ReferralSeatEarnedPayload,
   RatingReminderPayload,
   RoleMatchedPayload,
   SavedRoleDeadlinePayload,
@@ -372,6 +373,30 @@ export class NotificationListener {
       subjectType: NotificationSubjectTypes.Profile,
       subjectId: payload.producerId,
       actionRoute: PRODUCER_VERIFY_ROUTE,
+    });
+  }
+
+  // --- Talent referral program -------------------------------------------
+  // An invitee was ID-verified and the inviter got a seat back. Subject is
+  // the inviter's own profile (an existing subject type, so old builds parse
+  // the row); no route: the new app opens Invite friends from the type (the
+  // push carries it in data), old builds show it generically.
+
+  @OnEvent(Events.ReferralSeatEarned)
+  async onReferralSeatEarned(
+    payload: ReferralSeatEarnedPayload,
+  ): Promise<void> {
+    await this.materialize({
+      type: NotificationTypes.ReferralSeatEarned,
+      recipientUserId: payload.recipientUserId,
+      tokens: { seatsLeft: String(payload.seatsLeft) },
+      subjectType: NotificationSubjectTypes.Profile,
+      subjectId: payload.talentProfileId ?? payload.recipientUserId,
+      actionRoute: null,
+      data: {
+        type: NotificationTypes.ReferralSeatEarned,
+        seatsLeft: payload.seatsLeft,
+      },
     });
   }
 

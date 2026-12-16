@@ -76,6 +76,7 @@ const SHARED_KEYS = [
   "primaryPhotoUrl",
   "verified",
   "idVerifiedAt",
+  "foundingTalent",
   "verifiedCount",
   "completeness",
   "lastActiveBucket",
@@ -262,6 +263,7 @@ function toOwnerView(
     idVerifiedAt: talent.idVerifiedAt
       ? talent.idVerifiedAt.toISOString()
       : null,
+    foundingTalent: talent.foundingTalentAt != null,
     // Computed, never stored: the ladder must reflect the profile as it is
     // right now. The frozen copy on a self-tape slate is the deliberate
     // exception — see tape/helpers/slate.ts.
