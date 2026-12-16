@@ -151,4 +151,48 @@ describe("integration — admin report queue source filter (round 4 set 3)", () 
     expect(res.body.code).toBe("VALIDATION_FAILED");
     expect(res.body.params.issues[0].path).toEqual(["source"]);
   });
+  // Round 4 set 3: the admin report link (a talent block's reportId) opens
+  // one report directly.
+  describe("GET /v1/admin/reports/:id", () => {
+    it("returns one report in the queue's row shape", async () => {
+      const { directId, blockId } = await fileBoth();
+      const admin = await seed.adminToken();
+      const [fromQueue] = (await queue("?source=BLOCK&limit=50")).filter(
+        (i) => i.id === blockId,
+      );
+
+      const res = await request(server())
+        .get(`/v1/admin/reports/${blockId}`)
+        .set("Authorization", `Bearer ${admin}`)
+        .expect(200);
+      expect(res.body).toEqual(fromQueue);
+      expect(res.body).toMatchObject({
+        id: blockId,
+        source: "BLOCK",
+        blockReason: "HARASSMENT",
+      });
+
+      const direct = await request(server())
+        .get(`/v1/admin/reports/${directId}`)
+        .set("Authorization", `Bearer ${admin}`)
+        .expect(200);
+      expect(direct.body).toMatchObject({ id: directId, source: "DIRECT" });
+    });
+
+    it("is a 404 for an unknown report", async () => {
+      await request(server())
+        .get("/v1/admin/reports/no-such-report")
+        .set("Authorization", `Bearer ${await seed.adminToken()}`)
+        .expect(404);
+    });
+
+    it("is for admins only", async () => {
+      const { blockId } = await fileBoth();
+      const talent = await seed.talent("Nour Test");
+      await request(server())
+        .get(`/v1/admin/reports/${blockId}`)
+        .set("Authorization", `Bearer ${talent.token}`)
+        .expect(403);
+    });
+  });
 });
