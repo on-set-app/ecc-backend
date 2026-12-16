@@ -148,6 +148,14 @@ export class ReportRepository {
     return message;
   }
 
+  /** One report with the reporter's public identity (admin report link). */
+  findForAdminWithReporter(id: string): Promise<ReportWithReporter | null> {
+    return this.prisma.report.findUnique({
+      where: { id },
+      include: { reporter: { select: REPORTER_SELECT } },
+    });
+  }
+
   /** Admin queue rows with the reporter's public identity. */
   listForAdminWithReporter(
     filter: ReportListFilter,
