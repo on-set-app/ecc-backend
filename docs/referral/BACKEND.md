@@ -14,7 +14,7 @@ implements it, the rate limits, the rollout and what the owner has to do.
 | Redemption on `POST /v1/auth/role` | `ReferralRedemptionService` (`prepare` / `redeemInTx` / `releaseInTx`), called from `AuthService.setRole` |
 | Safety net on `POST /v1/talents/me` | `ReferralRedemptionService.assertMayCreateTalentProfile`; the personal code is created right after the profile |
 | Qualification | `src/modules/referral/referral-qualification.ts`, called inside `VerificationService.approve` and `DiditService.reconcile` |
-| Notification `REFERRAL_SEAT_EARNED` | `NotificationListener.onReferralSeatEarned`; copy in `notification.templates.ts` |
+| Notification `REFERRAL_SEAT_EARNED` | `NotificationListener.onReferralSeatEarned`, route `REFERRAL_INVITE_FRIENDS_ROUTE` (`/invite-friends`); copy in `notification.templates.ts` |
 | Admin `/v1/admin/referrals/**` | `src/modules/admin/referrals/` |
 | Backfill | `scripts/backfill-referral-codes.ts` → `src/modules/referral/referral-backfill.ts` |
 

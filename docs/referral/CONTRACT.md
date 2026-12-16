@@ -60,7 +60,9 @@ and relies on the `REFERRAL_CODE_REQUIRED` error below to show the field.
 For `role: TALENT`:
 - `talentReferralRequired` on and no code → **400 `REFERRAL_CODE_REQUIRED`**, nothing written.
 - code invalid (any reason above) → **400 `REFERRAL_CODE_INVALID`** with
-  `details: { reason, pausedMessage? }`, nothing written. Applies only when the switch is on;
+  `details: { reason, pausedMessage? }`, nothing written. On the wire these travel in the error
+  envelope's `params` (`params.reason`, `params.pausedMessage`), repeated as the envelope's top-level
+  `details` (`details.reason`). Applies only when the switch is on;
   with the switch off an invalid code is ignored and the role is set as today.
 - code valid → in **one transaction**: conditional update `usesCount = usesCount + 1 WHERE
   status = ACTIVE AND usesCount < maxUses AND (expiresAt IS NULL OR expiresAt > now)`; zero rows →
@@ -83,7 +85,7 @@ earlier redemption), the redemption is `flagged = true`: it counts as a sign-up 
 qualified for rewards, and admin sees it.
 
 ## 5. The talent's own referrals
-`GET /v1/me/referrals` — talent only (403 `FORBIDDEN_ROLE`/existing code otherwise). Creates the
+`GET /v1/me/referrals` — talent only; anyone else gets the existing 403 `FORBIDDEN`. Creates the
 personal code on first call.
 ```json
 { "code": "7KQ4M2XA", "displayCode": "ONSET-7KQ4M2XA",
@@ -103,7 +105,8 @@ verification approved (= qualified).
   +1 seat (cap 20), then if the owner now has ≥ 3 qualified invitees set Founding Talent. Runs on
   approval, idempotent, inside the existing approval path (no timer).
 - Notification to the inviter: new type **`REFERRAL_SEAT_EARNED`**, data `{ "seatsLeft": number }`,
-  EN + AR (Egyptian colloquial). Old apps show it generically. The app opens Invite friends.
+  EN + AR (Egyptian colloquial), `actionRoute: "/invite-friends"` on the stored row and in the push
+  data. Old apps show it generically. The app opens Invite friends.
 - `foundingTalent: boolean` is added (additive) to the talent's own profile DTO and the public talent
   DTO. Never used in search ranking.
 
@@ -112,6 +115,7 @@ verification approved (= qualified).
 - `GET /codes?kind=&status=&q=&cursor=&limit=` → `{ items: AdminReferralCode[], nextCursor }`.
   `AdminReferralCode = { id, code, displayCode, kind, status, label, partnerName, ownerUserId,
   ownerName, maxUses, usesCount, qualifiedCount, flaggedCount, expiresAt, createdAt }`.
+- `GET /codes/:id` → one `AdminReferralCode` (same shape as a list item); unknown id → 404 `NOT_FOUND`.
 - `POST /codes` `{ code?, label, partnerName?, maxUses (1–100000), expiresAt? }` → creates CAMPAIGN;
   `code` taken → 409 `REFERRAL_CODE_TAKEN`.
 - `PATCH /codes/:id` `{ label?, partnerName?, maxUses?, expiresAt?, status? }` (personal codes:
