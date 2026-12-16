@@ -343,6 +343,62 @@ describe("TalentService", () => {
         "رقص",
       ]);
     });
+
+    // Round 4 set 3: null clears a level; an omitted level survives only on
+    // BACKGROUND / LICENCE sections (a set-2 build drops those levels).
+    it("stores the resolved picks: null clears, omitted keeps new-scale levels", async () => {
+      const licensed = buildSkillIndex({
+        ...SKILL_TAXONOMY_SEED,
+        groups: SKILL_TAXONOMY_SEED.groups.map((g) => ({
+          ...g,
+          sections: g.sections.map((s) =>
+            g.slug === "drive" ? { ...s, levels: "LICENCE" as const } : s,
+          ),
+        })),
+      });
+      const svc = new TalentService(
+        makeRepo() as unknown as TalentRepository,
+        makeProducerStub() as unknown as ProducerRepository,
+        makeEventsStub(),
+        new SkillPickValidator({
+          index: async () => licensed,
+        } as unknown as SkillTaxonomyService),
+      );
+      const repo = (svc as unknown as { repo: RepoMock }).repo;
+      repo.findByUserId.mockResolvedValue(
+        baseProfile({
+          skills: ["موتوسيكل", "بيانو"],
+          skillsDetailed: [
+            { skill: "موتوسيكل", level: "معايا رخصة" },
+            { skill: "بيانو", level: "هوبي" },
+          ],
+        } as unknown as TalentProfile),
+      );
+      repo.update.mockImplementation(async (id, data) => ({
+        ...baseProfile(),
+        ...data,
+        id,
+      }));
+
+      await svc.updateOwn("u1", {
+        skillsDetailed: [{ skill: "موتوسيكل" }, { skill: "بيانو" }],
+      });
+      await svc.updateOwn("u1", {
+        skillsDetailed: [{ skill: "موتوسيكل", level: null }],
+      });
+
+      expect(repo.update.mock.calls[0][1].skillsDetailed).toStrictEqual([
+        { skill: "موتوسيكل", level: "معايا رخصة" },
+        { skill: "بيانو" },
+      ]);
+      expect(repo.update.mock.calls[0][1].skills).toEqual([
+        "موتوسيكل",
+        "بيانو",
+      ]);
+      expect(repo.update.mock.calls[1][1].skillsDetailed).toStrictEqual([
+        { skill: "موتوسيكل" },
+      ]);
+    });
   });
 
   // ON-SET Phase 9 — the link that keeps the applicant ranking honest. The

@@ -85,6 +85,8 @@ export type ReportView = z.infer<typeof ReportView>;
 export const ReportListQuery = z.object({
   status: z.enum(ReportStatusValues).optional(),
   priority: z.enum(ReportPriorityValues).optional(),
+  /** Round 4 set 3 follow-up: only DIRECT or only BLOCK reports; absent = both. */
+  source: z.enum(ReportSourceValues).optional(),
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });

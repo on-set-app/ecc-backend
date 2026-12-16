@@ -444,4 +444,12 @@ describe("ReportService.listForAdmin — source", () => {
       ["r2", "BLOCK", "UNSAFE"],
     ]);
   });
+
+  it("hands ?source= to the queue read", async () => {
+    const repo = makeRepo();
+    await makeService(repo).listForAdmin({ source: "BLOCK", limit: 20 });
+    expect(repo.listForAdminWithReporter).toHaveBeenCalledWith(
+      expect.objectContaining({ source: "BLOCK", limit: 20 }),
+    );
+  });
 });

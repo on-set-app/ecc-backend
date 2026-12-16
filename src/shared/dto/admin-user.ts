@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   ApplicationStatusValues,
   BookingStatusValues,
+  ProducerEntityTypeValues,
   ProfileVisibilityValues,
   UserRoleValues,
   VerificationStatusValues,
@@ -10,9 +11,10 @@ import {
 
 import { HiddenFilter, HiddenState } from "./admin-moderation";
 import { MediaAssetView } from "./media";
+import { ProducerAdminAccountFields } from "./producer";
 import { ProjectView } from "./project";
 import { ReportSubjectTypeValues, ReportView } from "./report";
-import { VerificationView } from "./verification";
+import { ProducerVerificationSummary, VerificationView } from "./verification";
 
 // =============================================================================
 // Admin user lookup (/v1/admin/users). Mirror in ecc-admin via `yarn sync:shared`.
@@ -134,8 +136,15 @@ export const AdminProducerProfileView = z
     firstProjectApprovedAt: z.string().datetime().nullable(),
     ratingAvg: z.number().nullable(),
     ratingCount: z.number().int(),
+    // Round 4 set 3: company or individual, and the business verification
+    // case (the shape the admin verification rows carry).
+    entityType: z.enum(ProducerEntityTypeValues),
+    verificationSummary: ProducerVerificationSummary,
   })
-  .merge(HiddenState);
+  .merge(HiddenState)
+  // Round 4 set 3: account group and type, contact person, about, links.
+  .merge(ProducerAdminAccountFields);
+export type AdminProducerProfileView = z.infer<typeof AdminProducerProfileView>;
 
 export const AdminUserApplicationRow = z.object({
   id: z.string(),

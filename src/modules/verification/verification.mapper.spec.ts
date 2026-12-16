@@ -182,6 +182,11 @@ describe("documentUrl (round 4 A3: never expose document URLs to the owner)", ()
           companyName: "Legacy Studio",
           logoUrl: null,
           entityType: "COMPANY",
+          companyType: "studio",
+          accountGroup: "PRODUCTION_COMPANY",
+          accountTypeKey: "MEDIA_PRODUCTION_HOUSE",
+          contactName: null,
+          jobTitle: null,
         },
       },
     };
@@ -233,6 +238,36 @@ describe("documentUrl (round 4 A3: never expose document URLs to the owner)", ()
   );
 });
 
+function producerRow(
+  account: Partial<
+    NonNullable<VerificationWithApplicant["user"]["producerProfile"]>
+  > = {},
+): VerificationWithApplicant {
+  return {
+    ...makeRow({ kind: "COMMERCIAL_REGISTRY", backKey: null }),
+    diditSession: null,
+    user: {
+      id: "u1",
+      role: "PRODUCER",
+      fullName: "Producer",
+      phone: null,
+      talentProfile: null,
+      producerProfile: {
+        id: "p1",
+        companyName: "Studio",
+        logoUrl: null,
+        entityType: "COMPANY",
+        companyType: "agency",
+        accountGroup: "AGENCY",
+        accountTypeKey: "ADVERTISING_AGENCY",
+        contactName: "Mona Adel",
+        jobTitle: "Managing director",
+        ...account,
+      },
+    },
+  };
+}
+
 describe("round 4 set 2: taxIdNumber and the producer's case", () => {
   it("shows the tax number on a TAX_ID row and nowhere else", () => {
     const tax = makeRow({
@@ -247,26 +282,6 @@ describe("round 4 set 2: taxIdNumber and the producer's case", () => {
       toVerificationView(makeRow({ taxIdNumber: "123456789" })).taxIdNumber,
     ).toBeNull();
   });
-
-  function producerRow(): VerificationWithApplicant {
-    return {
-      ...makeRow({ kind: "COMMERCIAL_REGISTRY", backKey: null }),
-      diditSession: null,
-      user: {
-        id: "u1",
-        role: "PRODUCER",
-        fullName: "Producer",
-        phone: null,
-        talentProfile: null,
-        producerProfile: {
-          id: "p1",
-          companyName: "Studio",
-          logoUrl: null,
-          entityType: "COMPANY",
-        },
-      },
-    };
-  }
 
   it("carries entityType and the case summary on a producer applicant", () => {
     const summary = {
@@ -291,6 +306,35 @@ describe("round 4 set 2: taxIdNumber and the producer's case", () => {
     expect(toAdminVerificationView(producerRow()).profile).toMatchObject({
       entityType: "COMPANY",
       verificationSummary: null,
+    });
+  });
+});
+
+describe("round 4 set 3: who the documents should match", () => {
+  it("shows the producer's group, type and contact person to the reviewer", () => {
+    expect(toAdminVerificationView(producerRow()).profile).toMatchObject({
+      accountGroup: "AGENCY",
+      accountTypeKey: "ADVERTISING_AGENCY",
+      contactName: "Mona Adel",
+      jobTitle: "Managing director",
+    });
+  });
+
+  it("derives group and type for a row an older revision wrote", () => {
+    const profile = toAdminVerificationView(
+      producerRow({
+        companyType: "freelance",
+        entityType: "INDIVIDUAL",
+        accountGroup: null,
+        accountTypeKey: null,
+        contactName: null,
+        jobTitle: null,
+      }),
+    ).profile;
+    expect(profile).toMatchObject({
+      accountGroup: "INDEPENDENT",
+      accountTypeKey: "PRODUCER",
+      contactName: null,
     });
   });
 });

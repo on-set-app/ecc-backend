@@ -5,6 +5,7 @@
 import request from "supertest";
 
 import {
+  SKILL_LEVEL_SCALES,
   SKILL_TAXONOMY_SEED,
   SkillTaxonomyView,
   type SkillGroupView,
@@ -79,6 +80,23 @@ describe("integration — skills taxonomy public read", () => {
     ).toEqual([ARCHIVED_SKILL]);
     expect(res.headers.etag).toBe(`"skills-r${base + 1}"`);
     expect(res.headers["cache-control"]).toBe("no-cache");
+  });
+
+  it("lists all four level scales with their labels (round 4 set 3)", async () => {
+    const res = await http().get("/v1/taxonomy/skills").expect(200);
+
+    const view = SkillTaxonomyView.parse(res.body);
+    expect(view.levelScales).toEqual(SKILL_LEVEL_SCALES);
+    expect(view.levelScales.map((scale) => scale.key)).toEqual([
+      "LANG",
+      "PRO",
+      "BACKGROUND",
+      "LICENCE",
+    ]);
+    expect(view.levelScales[0]!.levels[0]).toEqual({
+      value: "مبتدئ",
+      label: { ar: "مبتدئ", en: "Beginner" },
+    });
   });
 
   it("answers 304 with no body when the client already has the revision", async () => {

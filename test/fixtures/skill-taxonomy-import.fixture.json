@@ -1,0 +1,162 @@
+{
+  "groups": [
+    {
+      "slug": "perform",
+      "icon": "theatermasks",
+      "name": { "ar": "التمثيل والأداء", "en": "Acting & performance" },
+      "sections": [
+        {
+          "id": "sks_perform_0",
+          "levels": "PRO",
+          "skills": [
+            {
+              "value": "ارتجال",
+              "label": { "ar": "ارتجال", "en": "Improv" }
+            },
+            {
+              "value": "بكاء عند الطلب",
+              "label": { "ar": "بكاء عند الطلب", "en": "Crying on cue" },
+              "hideForKids": true
+            },
+            {
+              "value": "تقديم برامج",
+              "label": { "ar": "تقديم برامج", "en": "Presenting & hosting" }
+            }
+          ]
+        },
+        {
+          "id": "sks_perform_voice",
+          "title": { "ar": "تمثيل صوتي", "en": "Voice acting" },
+          "skills": [
+            {
+              "value": "دبلجة",
+              "label": { "ar": "دبلجة", "en": "Dubbing" }
+            },
+            {
+              "value": "أداء صوتي للألعاب",
+              "label": { "ar": "أداء صوتي للألعاب", "en": "Game voice acting" }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "slug": "background",
+      "icon": "person.2",
+      "name": { "ar": "الخلفية المهنية", "en": "Professional background" },
+      "audience": "ADULTS",
+      "sections": [
+        {
+          "id": "sks_background_trades",
+          "title": { "ar": "مهن", "en": "Trades" },
+          "levels": "BACKGROUND",
+          "skills": [
+            {
+              "value": "Stunts",
+              "label": { "ar": "مشاهد أكشن خطرة", "en": "Stunt work" },
+              "warn": true,
+              "hideForKids": true
+            },
+            {
+              "value": "حلاقة",
+              "label": { "ar": "حلاقة", "en": "Barbering" }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "slug": "drive",
+      "icon": "car",
+      "name": { "ar": "السواقة", "en": "Driving" },
+      "audience": "ADULTS",
+      "sections": [
+        {
+          "id": "sks_drive_0",
+          "levels": "LICENCE",
+          "skills": [
+            {
+              "value": "سيارة مانيوال",
+              "label": { "ar": "عربية", "en": "Car" }
+            },
+            {
+              "value": "موتوسيكل",
+              "label": { "ar": "موتوسيكل", "en": "Motorcycle" }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "slug": "sport",
+      "icon": "soccerball",
+      "name": { "ar": "الرياضة", "en": "Sports" },
+      "sections": [
+        {
+          "id": "sks_sport_1",
+          "title": { "ar": "رياضات مائية", "en": "Water" },
+          "levels": "PRO",
+          "skills": [
+            {
+              "value": "سباحة",
+              "label": { "ar": "سباحة", "en": "Swimming" }
+            },
+            {
+              "value": "غطس",
+              "label": { "ar": "غطس", "en": "Diving" },
+              "warn": true
+            }
+          ]
+        },
+        {
+          "id": "sks_sport_combat",
+          "title": { "ar": "رياضات قتالية", "en": "Combat" },
+          "levels": "PRO",
+          "skills": [
+            {
+              "value": "بوكس",
+              "label": { "ar": "ملاكمة", "en": "Boxing" }
+            },
+            {
+              "value": "كيك بوكسينج",
+              "label": { "ar": "كيك بوكسينج", "en": "Kickboxing" }
+            },
+            {
+              "value": "كاراتيه",
+              "label": { "ar": "كاراتيه", "en": "Karate" }
+            },
+            {
+              "value": "كونغ فو",
+              "label": { "ar": "كونغ فو", "en": "Kung fu" }
+            },
+            {
+              "value": "تايكوندو",
+              "label": { "ar": "تايكوندو", "en": "Taekwondo" }
+            },
+            {
+              "value": "جودو",
+              "label": { "ar": "جودو", "en": "Judo" }
+            },
+            {
+              "value": "مصارعة",
+              "label": { "ar": "مصارعة", "en": "Wrestling" }
+            },
+            {
+              "value": "مبارزة",
+              "label": { "ar": "مبارزة", "en": "Fencing" }
+            },
+            {
+              "value": "فنون قتالية مختلطة",
+              "label": { "ar": "فنون قتالية مختلطة", "en": "MMA" },
+              "archived": true
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "rewrites": [
+    { "from": "سيارة أوتوماتيك", "to": "سيارة مانيوال" },
+    { "from": "قتال مسرحي", "to": "Stunts" }
+  ]
+}

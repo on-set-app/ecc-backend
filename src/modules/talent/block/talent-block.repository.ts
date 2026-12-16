@@ -9,6 +9,7 @@ import { TalentBlockLimitError } from "../../../common/errors/domain-errors";
 import { PrismaService } from "../../../infra/prisma/prisma.service";
 
 import { runBlockCascade, type BlockCascadeResult } from "./block-cascade";
+import { NEW_BLOCK_ROW_COUNTS, recordBlockOutcome } from "./block-outcome";
 import { fileBlockReport, type BlockReportArgs } from "./block-report";
 
 // =============================================================================
@@ -17,10 +18,11 @@ import { fileBlockReport, type BlockReportArgs } from "./block-report";
 // A block is ONE transaction: the talent's row lock (so one talent's blocks
 // and unblocks run one at a time; see lockTalent), the producer check, the
 // block list (TalentProfile.blockedProducers, the array every reader uses),
-// the block row with its reason and note, the cascade, and the optional
-// report. Any failure — an unknown producer, a full list, a failed write —
-// rolls all of it back: no block, no row, no report, no notices (those go
-// after commit).
+// the block row with its reason and note, the cascade, the optional report,
+// and what the block did (counts and report link) back on the row
+// (block-outcome.ts). Any failure — an unknown producer, a full list, a
+// failed write — rolls all of it back: no block, no row, no report, no
+// notices (those go after commit).
 // =============================================================================
 
 /** The cascade's lock and write round trips are few; leave room anyway. */
@@ -73,6 +75,12 @@ export class TalentBlockRepository {
               ...reportContent(args, row),
             })
           : null;
+        await recordBlockOutcome(tx, {
+          talentId: args.talentId,
+          producerId: args.producerId,
+          cascade,
+          reportId,
+        });
         return { producerUserId: producer.userId, cascade, reportId };
       },
       {
@@ -154,7 +162,8 @@ interface StoredBlock {
 
 /**
  * The reason and note ride on the row; a repeat block updates what it sends.
- * Returns them as stored after this block.
+ * A new row starts its counts at 0 (a repeat keeps its totals; see
+ * block-outcome.ts). Returns the reason and note as stored after this block.
  */
 async function upsertBlockRow(
   tx: Prisma.TransactionClient,
@@ -170,6 +179,7 @@ async function upsertBlockRow(
       producerId,
       reason: reason ?? null,
       note: storedNote ?? null,
+      ...NEW_BLOCK_ROW_COUNTS,
     },
     update: {
       ...(reason !== undefined && { reason }),

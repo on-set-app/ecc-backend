@@ -17,7 +17,6 @@ import {
   BLOCKED_PRODUCERS_LIST_MAX,
   EXTERNAL_CREDITS_MAX,
   Events,
-  SkillPick,
   type ProfileUpdatedPayload,
 } from "@shared";
 
@@ -55,21 +54,6 @@ import { emitSettled } from "../../common/events/emit-settled";
 // mandates Phase 4 wires this).
 const TRAVEL_READINESS_HOME_ONLY = "OWN_GOVERNORATE";
 
-/**
- * Skill values a talent already holds — legacy free text and archived skills
- * among them stay valid in their picks. Both columns count: old clients wrote
- * `skills` directly.
- */
-function heldSkillValues(
-  profile: Pick<TalentProfile, "skills" | "skillsDetailed">,
-): string[] {
-  const picks = SkillPick.array().safeParse(profile.skillsDetailed);
-  return [
-    ...profile.skills,
-    ...(picks.success ? picks.data.map((pick) => pick.skill) : []),
-  ];
-}
-
 @Injectable()
 export class TalentService {
   constructor(
@@ -94,9 +78,12 @@ export class TalentService {
       );
     }
 
-    if (input.skillsDetailed !== undefined) {
-      await this.skillPicks.assertValid(input.skillsDetailed, []);
-    }
+    // Validated against the live taxonomy; what gets stored (round 4 set 3:
+    // never a null level).
+    const skillsDetailed =
+      input.skillsDetailed !== undefined
+        ? await this.skillPicks.resolve(input.skillsDetailed, null)
+        : undefined;
 
     const dob = new Date(input.dob);
     const minor = isMinor(dob);
@@ -105,8 +92,8 @@ export class TalentService {
     // values are mirrored into the legacy skills column in the same write
     // so search/matching keep reading one column.
     const skills =
-      input.skillsDetailed !== undefined
-        ? input.skillsDetailed.map((pick) => pick.skill)
+      skillsDetailed !== undefined
+        ? skillsDetailed.map((pick) => pick.skill)
         : input.skills;
 
     // A profile is created with zero media, so only profile-side items can
@@ -141,9 +128,7 @@ export class TalentService {
         languages: input.languages,
         dialects: input.dialects,
         skills,
-        ...(input.skillsDetailed !== undefined && {
-          skillsDetailed: input.skillsDetailed,
-        }),
+        ...(skillsDetailed !== undefined && { skillsDetailed }),
         ...(input.stageName !== undefined && {
           stageName: redactContactDetails(input.stageName),
         }),
@@ -211,18 +196,17 @@ export class TalentService {
     const current = await this.repo.findByUserId(userId);
     if (!current) throw new NotFoundError("Talent profile not found");
 
-    if (input.skillsDetailed !== undefined) {
-      await this.skillPicks.assertValid(
-        input.skillsDetailed,
-        heldSkillValues(current),
-      );
-    }
+    // Held picks stay valid; an omitted BACKGROUND / LICENCE level is kept.
+    const skillsDetailed =
+      input.skillsDetailed !== undefined
+        ? await this.skillPicks.resolve(input.skillsDetailed, current)
+        : undefined;
 
     // Same mirror rule as createForUser: a skillsDetailed write also
     // rewrites the legacy skills column.
     const skills =
-      input.skillsDetailed !== undefined
-        ? input.skillsDetailed.map((pick) => pick.skill)
+      skillsDetailed !== undefined
+        ? skillsDetailed.map((pick) => pick.skill)
         : input.skills;
 
     // Merge the incoming patch over the stored row so completeness v2 sees
@@ -300,9 +284,7 @@ export class TalentService {
         dismissedPrompts: { push: answeredPrompts },
       }),
       ...(skills !== undefined && { skills }),
-      ...(input.skillsDetailed !== undefined && {
-        skillsDetailed: input.skillsDetailed,
-      }),
+      ...(skillsDetailed !== undefined && { skillsDetailed }),
       ...(input.stageName !== undefined && {
         stageName: redactContactDetails(input.stageName),
       }),

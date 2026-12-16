@@ -504,6 +504,38 @@ describe("DiscoveryService — filters", () => {
       200,
     );
   });
+
+  it("narrows both sorts to one project when projectId is given", async () => {
+    const { svc, repo } = makeService(makeProfile());
+    repo.listOpenCandidates.mockResolvedValue([]);
+    repo.listOpen.mockResolvedValue([]);
+
+    await svc.listOpenRoles("u1", {
+      limit: 50,
+      sort: "MATCH",
+      projectId: "p9",
+    });
+    await svc.listOpenRoles("u1", {
+      limit: 50,
+      sort: "NEWEST",
+      projectId: "p9",
+    });
+
+    expect(repo.listOpenCandidates).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: "p9" }),
+      200,
+    );
+    expect(repo.listOpen).toHaveBeenCalledWith(
+      expect.objectContaining({ projectId: "p9" }),
+    );
+  });
+
+  it("sends no project narrowing without projectId", async () => {
+    const { svc, repo } = makeService(makeProfile());
+    repo.listOpen.mockResolvedValue([]);
+    await svc.listOpenRoles("u1", { limit: 20, sort: "NEWEST" });
+    expect(repo.listOpen.mock.calls[0][0]).not.toHaveProperty("projectId");
+  });
 });
 
 describe("DiscoveryService — project type filters (round 4 set 3)", () => {
