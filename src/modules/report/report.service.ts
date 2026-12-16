@@ -139,6 +139,7 @@ export class ReportService {
     const rows = await this.repo.listForAdminWithReporter({
       status: query.status,
       priority: query.priority,
+      source: query.source,
       cursorId,
       limit: query.limit,
     });

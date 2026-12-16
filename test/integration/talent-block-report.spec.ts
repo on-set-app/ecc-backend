@@ -320,6 +320,15 @@ describe("integration — talent block input, report and admin read (round 4 set
       },
       reason: "OTHER",
       note: "asked for photos",
+      // Set 3 follow-up: what the block did (nothing to undo here) and no
+      // report (talent-block-admin-row.spec has the rest).
+      cascade: {
+        withdrawnApplications: 0,
+        declinedBookings: 0,
+        declinedInvitations: 0,
+        closedThreads: 0,
+      },
+      reportId: null,
       createdAt: expect.any(String),
       updatedAt: expect.any(String),
     });

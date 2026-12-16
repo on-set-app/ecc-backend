@@ -9,6 +9,8 @@ import type {
 
 import { PrismaService } from "../../../infra/prisma/prisma.service";
 
+import { storedCascade } from "./block-outcome";
+
 const BLOCK_ROW_INCLUDE = {
   talent: { select: { id: true, userId: true, displayName: true } },
   producer: { select: { id: true, userId: true, companyName: true } },
@@ -22,6 +24,8 @@ type BlockRowWithParties = Prisma.TalentProducerBlockGetPayload<{
  * Round 4 set 3: the reasons talents gave for blocking producers, for
  * moderation. Read only; newest block first; filter by producer, talent or
  * reason. Only admins reach it — the producer never sees a block reason.
+ * Set 3 follow-up: each row also says what the block did and which report
+ * it filed or matched (block-outcome.ts).
  */
 @Injectable()
 export class TalentBlockAdminService {
@@ -72,6 +76,8 @@ export function toAdminTalentBlockRow(
     },
     reason: row.reason ?? null,
     note: row.note ?? null,
+    cascade: storedCascade(row),
+    reportId: row.reportId ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };

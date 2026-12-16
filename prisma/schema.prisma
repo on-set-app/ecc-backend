@@ -1576,6 +1576,8 @@ model Report {
   source      ReportSource      @default(DIRECT)
   blockReason String?
   createdAt   DateTime          @default(now())
+  // Set 3 follow-up: block rows that link here (TalentProducerBlock.reportId).
+  talentBlocks TalentProducerBlock[]
 
   @@index([subjectType, subjectId, status])
   @@index([status, priority, createdAt])
@@ -1606,6 +1608,19 @@ model TalentProducerBlock {
   reason     String?
   // Trimmed, contact details redacted (same policy as report notes).
   note       String?
+  // Set 3 follow-up: what the block did, for moderation (block-outcome.ts).
+  // The cascade counts, totalled over every block request on the pair while
+  // this row lives: 0 on create, each run adds its own. All four null on a
+  // row from before that change; a CHECK in migration
+  // 20261216150000_r4s3_talent_block_outcome keeps them all null or all >= 0.
+  withdrawnApplications Int?
+  declinedBookings      Int?
+  declinedInvitations   Int?
+  closedThreads         Int?
+  // The report the latest alsoReport run filed or matched; a run without
+  // alsoReport keeps it.
+  reportId   String?
+  report     Report?         @relation(fields: [reportId], references: [id], onDelete: SetNull)
   createdAt  DateTime        @default(now())
   updatedAt  DateTime        @updatedAt
 
@@ -1613,6 +1628,8 @@ model TalentProducerBlock {
   // Admin filter by producer, newest first; and the unfiltered list.
   @@index([producerId, createdAt])
   @@index([createdAt])
+  // ON DELETE SET NULL finds the rows by it when a report is deleted.
+  @@index([reportId])
 }
 
 // --- Audit log -----------------------------------------------------------
