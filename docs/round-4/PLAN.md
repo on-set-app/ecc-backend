@@ -627,3 +627,47 @@ answering 409 `ACCOUNT_EXISTS`; the role is still set with `POST /auth/role` (no
     - ecc-admin **#7** (part A screens, review fixes; 26a92bb);
     - ecc-backend **#26** (reports `source` filter; block rows keep `cascade` and `reportId`; 9973b29).
   - **Next:** #22 project types, then admin part B (skills scale picker, the #26 fields, the project types editor).
+- 2026-12-16 (night) — **Set 3 complete on the round-4 branches: ready to deploy on the owner's word.** Nothing is
+  on main and nothing is deployed.
+  - **Merged since the last entry:**
+    - ecc-backend **#22** project types (fdae178);
+    - ecc-backend **#27** `GET /v1/admin/reports/:id` for linked reports (6e25711). It merged with the CI `image`
+      job red: Docker Hub refused GitHub's runners (429, then auth errors) while pulling buildkit, before the
+      build read the repo. Its `test` job was green, and the owner approved the merge;
+    - ecc-admin **#8** part B: level scale picker, report source filter, direct linked-report read, block
+      outcome columns (dca6cf3);
+    - ecc-admin **#9** part C: the project types editor and typeKey labels on project review (014562d). An
+      independent review's three findings were fixed, each with a test.
+  - **Tips:** backend `feat/production-round-4-set3` 6e25711; admin `feat/production-round-4-set3` 014562d.
+    Mains are untouched (backend e6676d0, admin 68b23de).
+  - **Checks at the tips:**
+
+    | Repo | Check | Result |
+    |---|---|---|
+    | Backend | typecheck, lint, prettier, build | pass |
+    | Backend | unit | 172 suites / 2744 tests |
+    | Backend | integration (fresh DB) | 62 / 587 |
+    | Backend | migrate diff | "-- This is an empty migration." |
+    | Admin | tsc, lint | pass |
+    | Admin | vitest | 77 files / 533 tests |
+    | Admin | build | pass, 17 pages |
+    | Admin | shared files | byte-identical to the backend's `src/shared` |
+  - **Dropped:** the post-deploy smoke and test-account purge scripts. The owner cancelled the end-to-end test;
+    nothing was written or pushed.
+  - **Deploy notes (one deploy, backend and admin together):**
+    1. **Merge order:** merge the backend round-4 branch to main first. That runs the migrate job with the six set-3
+       migrations (20261216100000 … 150000) before the Cloud Run rollout. Then merge the admin round-4 branch to main.
+    2. **Referral:** backend #23 and admin #6 now target the round-4 branches.
+       - Backend #23 merges cleanly with the backend tip. Its CI `test` job failed on the same Docker Hub outage
+         (service container pull).
+       - Admin #6 now conflicts with the admin tip, but only in the `navItems.tsx` Configure line. Keep Producer
+         types, Project types and Referrals.
+       - The referral session owns both PRs. They must merge into the round-4 branches before the deploy if
+         referral ships with its switch off.
+    3. **Docker Hub:** the deploy's `docker build` pulls `node:22-bookworm-slim` from Docker Hub. If the outage
+       persists, the deploy fails at the build step, before anything ships. Retry once Docker Hub recovers.
+    4. **Still pending from set 2:** `tofu apply` for the scheduler jobs.
+    5. **After the deploy:** add the shipped migration to `LAST_SHIPPED_MIGRATION` and
+       `SHIPPED_PROJECT_TYPE_MIGRATIONS`, so the dormant import tooling knows what shipped.
+  - **Deferred:** backend follow-up #9 (Didit guard error codes, admin kind `deletedAt` filter, `hasBackDocument`),
+    until referral #23 merges, because both edit the verification decide path.
