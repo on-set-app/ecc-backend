@@ -10,7 +10,21 @@ import { ValidationError } from "../../common/errors/app-error";
 import { findSkillPickIssues, SkillPickValidator } from "./skill-picks";
 import type { SkillTaxonomyService } from "./skill-taxonomy.service";
 
-const index = buildSkillIndex(SKILL_TAXONOMY_SEED);
+// The seed archives nothing since round 4 set 3 brought the voice skills
+// back, so one skill is archived here to stand in for a retired one.
+const ARCHIVED_VALUE = "تعليق صوتي";
+const index = buildSkillIndex({
+  ...SKILL_TAXONOMY_SEED,
+  groups: SKILL_TAXONOMY_SEED.groups.map((g) => ({
+    ...g,
+    sections: g.sections.map((s) => ({
+      ...s,
+      skills: s.skills.map((k) =>
+        k.value === ARCHIVED_VALUE ? { ...k, archived: true } : k,
+      ),
+    })),
+  })),
+});
 const entries = [...index.values()];
 const leveled = entries.find((e) => e.levels === "PRO" && !e.archived)!;
 const plain = entries.find((e) => e.levels === null && !e.archived)!;

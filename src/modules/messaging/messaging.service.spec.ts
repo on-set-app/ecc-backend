@@ -66,7 +66,7 @@ function makeRepo() {
     closeThread: jest.fn(),
     setConversationStatus: jest.fn(),
     reopenThread: jest.fn(),
-    findOpenBetween: jest.fn().mockResolvedValue([]),
+    closeOpenBetween: jest.fn().mockResolvedValue(0),
     findClosedBetween: jest.fn().mockResolvedValue([]),
     syncConversation: jest.fn(),
   };
@@ -716,10 +716,26 @@ describe("MessagingService app-icon badge invalidation on thread state", () => {
 
   it("closeThreadsBetween (block) drops both participants' badges", async () => {
     const repo = makeRepo();
-    repo.findOpenBetween.mockResolvedValueOnce([{ id: "th1" }]);
+    repo.closeOpenBetween.mockResolvedValueOnce(1);
     const { service, cache } = makeService({ repo });
     await service.closeThreadsBetween("t1", "p1");
     expect(invalidated(cache)).toEqual(expect.arrayContaining(BOTH_BADGES));
+  });
+
+  // Round 4 set 3: the block's transaction closed the threads, so nothing is
+  // left open here, yet the counts and badges still have to drop.
+  it("drops the badges for threads the block's transaction closed", async () => {
+    const repo = makeRepo();
+    const { service, cache } = makeService({ repo });
+    await service.closeThreadsBetween("t1", "p1", 2);
+    expect(invalidated(cache)).toEqual(expect.arrayContaining(BOTH_BADGES));
+  });
+
+  it("drops nothing when no thread closed at all", async () => {
+    const repo = makeRepo();
+    const { service, cache } = makeService({ repo });
+    await service.closeThreadsBetween("t1", "p1", 0);
+    expect(invalidated(cache)).toEqual([]);
   });
 
   it("reopenThreadsBetween (unblock) drops both participants' badges", async () => {
@@ -1130,13 +1146,10 @@ describe("MessagingService blocks", () => {
 
   it("closes every open thread between the two on block", async () => {
     const repo = makeRepo();
-    repo.findOpenBetween = jest
-      .fn()
-      .mockResolvedValue([{ id: "th1" }, { id: "th2" }]);
+    repo.closeOpenBetween.mockResolvedValueOnce(2);
     const { service } = makeService({ repo });
     await service.closeThreadsBetween("t1", "p1");
-    expect(repo.closeThread).toHaveBeenCalledWith("th1");
-    expect(repo.closeThread).toHaveBeenCalledWith("th2");
+    expect(repo.closeOpenBetween).toHaveBeenCalledWith("t1", "p1");
   });
 
   it("re-derives every closed thread between the two on unblock", async () => {

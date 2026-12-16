@@ -168,6 +168,8 @@ function makeTalent(overrides: Partial<TalentProfile> = {}): TalentProfile & {
     displayName: "Mario Talent",
     bio: null,
     categories: ["ACTOR"],
+    dismissedPrompts: [],
+    voiceActingBackFlaggedAt: null,
     gender: "MALE",
     dob: new Date("1995-01-01"),
     city: "Cairo",

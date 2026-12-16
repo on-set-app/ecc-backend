@@ -116,3 +116,52 @@ describe("DiscoveryRepository.findSavedRolesDueForReminder", () => {
     });
   });
 });
+
+// =============================================================================
+// Round 4 set 3 (§1.2): the WHERE that listOpen builds for a category facet
+// expands the category with the shared matching rule (matchingCategories).
+// =============================================================================
+
+describe("DiscoveryRepository — listOpen category WHERE", () => {
+  async function whereFor(
+    category: "MODEL" | "FASHION_MODEL" | "VOICE_OVER",
+  ): Promise<{ categories?: unknown }> {
+    const prisma = { role: { findMany: jest.fn().mockResolvedValue([]) } };
+    const repo = new DiscoveryRepository(prisma as unknown as PrismaService);
+    await repo.listOpen({ category, limit: 10 });
+    return prisma.role.findMany.mock.calls[0][0].where;
+  }
+
+  it("finds roles for any modeling kind when filtering on MODEL", async () => {
+    expect((await whereFor("MODEL")).categories).toEqual({
+      hasSome: [
+        "MODEL",
+        "FASHION_MODEL",
+        "BEAUTY_MODEL",
+        "FITNESS_MODEL",
+        "PARTS_MODEL",
+      ],
+    });
+  });
+
+  it("also finds MODEL roles when filtering on one kind", async () => {
+    expect((await whereFor("FASHION_MODEL")).categories).toEqual({
+      hasSome: ["FASHION_MODEL", "MODEL"],
+    });
+  });
+
+  it("keeps other types an exact match", async () => {
+    expect((await whereFor("VOICE_OVER")).categories).toEqual({
+      hasSome: ["VOICE_OVER"],
+    });
+  });
+
+  it("leaves the facet out when no category is asked for", async () => {
+    const prisma = { role: { findMany: jest.fn().mockResolvedValue([]) } };
+    const repo = new DiscoveryRepository(prisma as unknown as PrismaService);
+    await repo.listOpen({ limit: 10 });
+    expect(prisma.role.findMany.mock.calls[0][0].where).not.toHaveProperty(
+      "categories",
+    );
+  });
+});

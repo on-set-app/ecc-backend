@@ -6,6 +6,7 @@ export * from "./phone";
 export * from "./admin-auth";
 export * from "./admin-moderation";
 export * from "./admin-booking-attention";
+export * from "./admin-talent-block";
 export * from "./admin-project";
 export * from "./admin-user";
 export * from "./booking";

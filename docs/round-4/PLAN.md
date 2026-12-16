@@ -571,12 +571,27 @@ answering 409 `ACCOUNT_EXISTS`; the role is still set with `POST /auth/role` (no
   release drops `TalentUnavailableDay` and the deprecated `conflict` fields.
 - 2026-12-16 — **Set 3 started** (user, with Allow): talent types → 9, skills → 12 groups, admin-managed
   project types (8 groups / 51) and producer account types, blocking with reason + cascade + neutral
-  notice, producer sign-up extras; backend and admin, driven by subagents. Contract drafted:
-  `docs/round-4/SET3-CONTRACT.md` (sent through the relaying session for the mobile session to confirm
-  before it builds). **Merging to main deploys** in both repos (ecc-backend runs the migrate job), and
+  notice, producer sign-up extras; backend and admin, driven by subagents. Contract: the mobile
+  session drafted `docs/round-4/SET3-CONTRACT.md` at the same time (ecc-mobile PR #26, 2f892c3); it is
+  copied here byte for byte and the backend's own draft is withdrawn. Backend names and corrections are in
+  `docs/round-4/SET3-BACKEND-ANSWERS.md` (sent through the relaying session). **Merging to main deploys** in both repos (ecc-backend runs the migrate job), and
   the user said not to deploy or run production migrations, so green PRs merge into the integration
   branches `feat/production-round-4-set3` (backend and admin); merging those to main is the deploy step,
   on the user's word. **Blocked:** the list contents (12 skill groups / ~415 skills, 51 project types,
   29 producer account types) are only in the Notion notes, which this session can't open; asked for them
   to be pasted. Machinery and provisional content go ahead; content lands in its own PRs. Referral
   program (another session): no open PRs in ecc-backend, ecc-mobile or ecc-admin as of today.
+- 2026-12-16 — **Owner: block reasons** (relayed, with Allow): the seven reasons UNPROFESSIONAL, HARASSMENT,
+  SCAM, PAYMENT, UNSAFE, NOT_INTERESTED, OTHER (Other needs a note) replace the draft's six; HARASSMENT and
+  UNSAFE reports are high priority. Folded into SET3-CONTRACT.md §4.1/§4.3 and the answers file. The other
+  four contract questions: build to the draft's proposals until the owner says otherwise.
+- 2026-12-16 — **Set 3 progress.** PRs into the integration branches (no merge to main, no deploy):
+  - ecc-admin **#5** (set-2 producer verification follow-ups: queue grouped by producer, entity type and
+    summary, new kind labels, back side, tax number, Didit approve guard, no reference number on personal
+    IDs, 409 PRODUCER_VERIFICATION_REQUIRED on project approve; review fixes: reviewer credit, live drawer
+    + Refresh, project review invalidation, paging and TZ-safe tests) — CI ✓, **merged** into admin
+    `feat/production-round-4-set3` (710c4a2). Admin main untouched (68b23de).
+  - ecc-backend **#18** talent types → 9 (review: no bugs; fixing one-time prompt persistence and a
+    non-nullable blurb), **#19** skill scales + import tooling, **#20** blocking, **#21** producer account
+    types + sign-up extras — open, in review. Project types (W2) still building.
+  - Mobile ask (relayed): `TalentSearchRow.reel: { durationSec: number | null } | null`, after #18.
