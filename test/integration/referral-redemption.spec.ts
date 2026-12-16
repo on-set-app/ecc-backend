@@ -6,6 +6,7 @@ import {
 } from "../../src/common/middleware/client-ip.middleware";
 import { AppConfigService } from "../../src/config/config.service";
 import { PrismaService } from "../../src/infra/prisma/prisma.service";
+import { ReferralRedemptionService } from "../../src/modules/referral/referral-redemption.service";
 import {
   REFERRAL_CHECK_INVALID_PER_HOUR,
   REFERRAL_RATE_LIMIT_SCOPES,
@@ -170,6 +171,27 @@ describe("integration — referral redemption on POST /v1/auth/role", () => {
       );
       expect(results.map((r) => r.status)).toEqual([200, 200, 200, 200]);
       expect(await usesOf(code.id)).toBe(1);
+    });
+
+    it("identical calls by one user racing for the last seat all succeed with one seat", async () => {
+      for (let round = 0; round < 3; round += 1) {
+        const { code } = await inviterWithCode({ usesCount: 4 });
+        const user = await fx.newSignup();
+        const results = await Promise.all(
+          [0, 1, 2, 3].map(() =>
+            role(user, {
+              role: "TALENT",
+              referralCode: code.code,
+              deviceId: "same-phone",
+            }),
+          ),
+        );
+        expect(results.map((r) => r.status)).toEqual([200, 200, 200, 200]);
+        expect(await usesOf(code.id)).toBe(5);
+        expect(
+          await prisma.referralRedemption.count({ where: { codeId: code.id } }),
+        ).toBe(1);
+      }
     });
 
     it("with one seat left, exactly one of many racing sign-ups gets it", async () => {
@@ -438,6 +460,128 @@ describe("integration — referral redemption on POST /v1/auth/role", () => {
       expect(after.referralRedemption).toBeNull();
       expect(after.referredByUserId).toBeNull();
       expect(after.referralCodeId).toBeNull();
+    });
+  });
+
+  describe("seat release (leaving TALENT)", () => {
+    it("keeps the seat when the user had a talent profile, even a deleted one", async () => {
+      const { code } = await inviterWithCode();
+      const user = await fx.talent("Left Talent");
+      await prisma.referralRedemption.create({
+        data: { codeId: code.id, userId: user.id },
+      });
+      await prisma.referralCode.update({
+        where: { id: code.id },
+        data: { usesCount: 1 },
+      });
+      await prisma.talentProfile.update({
+        where: { userId: user.id },
+        data: { deletedAt: new Date() },
+      });
+      await role(user, { role: "PRODUCER" }).expect(200);
+      expect(await usesOf(code.id)).toBe(1);
+      expect(
+        await prisma.referralRedemption.count({ where: { userId: user.id } }),
+      ).toBe(1);
+    });
+
+    it("keeps the seat of a qualified redemption", async () => {
+      const { code } = await inviterWithCode({ usesCount: 1 });
+      const user = await fx.newSignup({ roleConfirmedAt: new Date() });
+      await prisma.referralRedemption.create({
+        data: { codeId: code.id, userId: user.id, qualifiedAt: new Date() },
+      });
+      await role(user, { role: "PRODUCER" }).expect(200);
+      expect(await usesOf(code.id)).toBe(1);
+    });
+
+    it("a racing TALENT+code call and PRODUCER call never leave a producer holding a seat", async () => {
+      for (let round = 0; round < 6; round += 1) {
+        const { code } = await inviterWithCode();
+        const user = await fx.newSignup();
+        const calls = [
+          role(user, { role: "TALENT", referralCode: code.code }),
+          role(user, { role: "PRODUCER" }),
+        ];
+        if (round % 2) calls.reverse();
+        const results = await Promise.all(calls);
+        expect(results.map((r) => r.status)).toEqual([200, 200]);
+        const after = await prisma.user.findUniqueOrThrow({
+          where: { id: user.id },
+          include: { referralRedemption: true },
+        });
+        const held = after.referralRedemption !== null;
+        expect(await usesOf(code.id)).toBe(held ? 1 : 0);
+        if (after.role === "PRODUCER") expect(held).toBe(false);
+        else expect(held).toBe(true);
+      }
+    });
+  });
+
+  describe("the seat write re-checks the code inside the transaction", () => {
+    async function preparedPlan() {
+      const { owner, code } = await inviterWithCode();
+      const user = await fx.newSignup();
+      const plan = await ctx.app.get(ReferralRedemptionService).prepare({
+        userId: user.id,
+        email: user.email,
+        talentConfirmedAt: null,
+        referralCode: code.code,
+      });
+      expect(plan).not.toBeNull();
+      return { owner, code, user, plan: plan! };
+    }
+
+    const redeem = (
+      userId: string,
+      plan: Parameters<ReferralRedemptionService["redeemInTx"]>[2],
+    ) =>
+      prisma.$transaction((tx) =>
+        ctx.app.get(ReferralRedemptionService).redeemInTx(tx, userId, plan),
+      );
+
+    beforeEach(() => fx.setSwitch({ talentReferralRequired: true }));
+
+    it("refuses REVOKED when the owner was suspended after the check", async () => {
+      const { owner, code, user, plan } = await preparedPlan();
+      await prisma.user.update({
+        where: { id: owner.id },
+        data: { suspendedAt: new Date() },
+      });
+      await expect(redeem(user.id, plan)).rejects.toMatchObject({
+        code: "REFERRAL_CODE_INVALID",
+        details: { reason: "REVOKED" },
+      });
+      expect(await usesOf(code.id)).toBe(0);
+      expect(
+        await prisma.referralRedemption.count({ where: { userId: user.id } }),
+      ).toBe(0);
+    });
+
+    it("refuses PAUSED when referrals were paused after the check", async () => {
+      const { code, user, plan } = await preparedPlan();
+      await fx.setSwitch({
+        talentReferralRequired: true,
+        referralsPaused: true,
+      });
+      await expect(redeem(user.id, plan)).rejects.toMatchObject({
+        code: "REFERRAL_CODE_INVALID",
+        details: { reason: "PAUSED" },
+      });
+      expect(await usesOf(code.id)).toBe(0);
+    });
+
+    it("with the switch off takes nothing and writes nothing", async () => {
+      const { owner, code, user, plan } = await preparedPlan();
+      await prisma.user.update({
+        where: { id: owner.id },
+        data: { deletedAt: new Date() },
+      });
+      expect(await redeem(user.id, { ...plan, required: false })).toBe(false);
+      expect(await usesOf(code.id)).toBe(0);
+      expect(
+        await prisma.referralRedemption.count({ where: { userId: user.id } }),
+      ).toBe(0);
     });
   });
 

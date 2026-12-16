@@ -110,6 +110,20 @@ export class ReferralCodesService {
     };
   }
 
+  /** Why the code `id` cannot be used now (null = usable), read through `db`. */
+  async reasonById(
+    id: string,
+    settings: SignupConfig,
+    now: Date,
+    db: Db = this.prisma,
+  ): Promise<ReferralInvalidReason | null> {
+    const code = await db.referralCode.findUnique({
+      where: { id },
+      include: { owner: { select: OWNER_SELECT } },
+    });
+    return unavailableReason(code, settings.referralsPaused, now);
+  }
+
   /** The talent's PERSONAL code, created on first need; null if they may not hold one. */
   async ensurePersonalCode(userId: string): Promise<ReferralCode | null> {
     return ensurePersonalReferralCode(this.prisma, userId);

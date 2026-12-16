@@ -27,6 +27,7 @@ import {
 import { AppConfigService } from "../../config/config.service";
 import { PrismaService } from "../../infra/prisma/prisma.service";
 import {
+  lockUserForRoleWrite,
   ReferralRedemptionService,
   type RedemptionPlan,
 } from "../referral/referral-redemption.service";
@@ -267,17 +268,20 @@ export class AuthService {
             ip: ctx.ip,
           })
         : null;
-    // Leaving TALENT before the profile exists gives the seat back.
-    const release =
-      input.role !== "TALENT" && !hasTalent && user.referralRedemption !== null;
+    // Leaving TALENT may give the seat back; releaseInTx decides on the
+    // state it reads under the row lock.
+    const mayRelease =
+      input.role !== "TALENT" && user.referralRedemption !== null;
 
     if (alreadyConfirmed) {
       // Already confirmed: accountType is immutable once set, but a
       // pre-backfill NULL may be filled in by a re-confirm from the new
       // funnel (zod already guarantees role/accountType consistency).
       const fill = input.accountType !== undefined && user.accountType === null;
-      if (!fill && !plan) return this.reissueFor(user, ctx);
+      if (!fill && !plan && !mayRelease) return this.reissueFor(user, ctx);
       const updated = await this.prisma.$transaction(async (tx) => {
+        await lockUserForRoleWrite(tx, userId);
+        if (mayRelease) await this.referrals.releaseInTx(tx, userId);
         if (plan) await this.referrals.redeemInTx(tx, userId, plan);
         return tx.user.update({
           where: { id: userId },
@@ -288,13 +292,21 @@ export class AuthService {
     }
 
     const updated = await this.prisma.$transaction(async (tx) => {
-      if (release) await this.referrals.releaseInTx(tx, userId);
+      // One role write per user at a time, reading inside the lock: a
+      // TALENT+code call and a PRODUCER call (or two identical calls) can
+      // no longer interleave their reads and writes.
+      await lockUserForRoleWrite(tx, userId);
+      if (input.role !== "TALENT") await this.referrals.releaseInTx(tx, userId);
       if (plan) await this.referrals.redeemInTx(tx, userId, plan);
+      const fresh = await tx.user.findUniqueOrThrow({
+        where: { id: userId },
+        select: { roleConfirmedAt: true },
+      });
       return tx.user.update({
         where: { id: userId },
         data: {
           role: input.role as UserRole,
-          roleConfirmedAt: user.roleConfirmedAt ?? new Date(),
+          roleConfirmedAt: fresh.roleConfirmedAt ?? new Date(),
           // The account type must follow the role — a TALENT→PRODUCER switch
           // cannot keep ADULT_TALENT. When an old client omits the field,
           // write NULL rather than let the previous role's value survive;

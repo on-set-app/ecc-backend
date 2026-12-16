@@ -23,7 +23,10 @@ import {
   REFERRAL_CHECK_INVALID_PER_HOUR,
   REFERRAL_RATE_LIMIT_SCOPES,
 } from "./referral.constants";
-import { ReferralCodesService } from "./referral-codes.service";
+import {
+  PERSONAL_CODE_HOLDER_WHERE,
+  ReferralCodesService,
+} from "./referral-codes.service";
 import { referralRequiredFor } from "./referral-rules";
 import { ReferralSettingsService } from "./referral-settings.service";
 
@@ -117,6 +120,9 @@ export class ReferralRedemptionService {
       code && code.ownerUserId === input.userId ? "NOT_FOUND" : lookupReason;
     if (reason || !code) {
       if (!required) return null;
+      // An identical call may have just taken this user's seat (often the
+      // last one): that is the idempotent success, not a refusal.
+      if (await this.hasRedemption(input.userId)) return null;
       for (const key of buckets) {
         await consumeAuthRateLimit(
           this.prisma,
@@ -141,12 +147,16 @@ export class ReferralRedemptionService {
   }
 
   /**
-   * Take the seat: one conditional update (ACTIVE, a seat left, not expired),
-   * then the redemption row and the User link. Losing the race for the last
-   * seat throws USED_UP when the switch is on (rolling the role write back
-   * with it) and takes nothing when it is off. Returns whether it redeemed.
-   * A second redemption for the same user fails the unique index (P2002);
-   * the caller retries and finds the first.
+   * Take the seat, inside the role write's transaction (the caller holds the
+   * user's row lock). The redemption row goes in FIRST: its unique userId
+   * makes a second identical call wait here and then fail P2002 (the caller
+   * retries and finds this one), so a user never loses the last seat to
+   * their own duplicate request. Then one conditional update re-checks the
+   * code where it counts: ACTIVE, a seat left, not expired, and for a
+   * personal code an owner who still holds it and is not suspended; the
+   * global pause is re-read here too. A refusal throws REFERRAL_CODE_INVALID
+   * with the current reason when the switch is on (rolling everything back)
+   * and takes nothing when it is off. Returns whether it redeemed.
    */
   async redeemInTx(
     tx: Tx,
@@ -154,26 +164,15 @@ export class ReferralRedemptionService {
     plan: RedemptionPlan,
   ): Promise<boolean> {
     const now = new Date();
-    const { count } = await tx.referralCode.updateMany({
-      where: {
-        id: plan.codeId,
-        status: "ACTIVE",
-        usesCount: { lt: tx.referralCode.fields.maxUses },
-        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-      },
-      data: { usesCount: { increment: 1 } },
+    const existing = await tx.referralRedemption.findUnique({
+      where: { userId },
+      select: { id: true },
     });
-    if (count === 0) {
-      if (plan.required) {
-        throw new ReferralCodeInvalidError(
-          "Referral code invalid",
-          USED_UP_DETAIL,
-          { reason: "USED_UP" },
-        );
-      }
-      return false;
-    }
-    await tx.referralRedemption.create({
+    if (existing) return true;
+    const settings = await this.settings.get(tx);
+    if (settings.referralsPaused) return this.lost(plan, "PAUSED", settings);
+
+    const redemption = await tx.referralRedemption.create({
       data: {
         codeId: plan.codeId,
         userId,
@@ -181,7 +180,33 @@ export class ReferralRedemptionService {
         deviceId: plan.deviceId,
         flagged: plan.flagged,
       },
+      select: { id: true },
     });
+    const { count } = await tx.referralCode.updateMany({
+      where: {
+        id: plan.codeId,
+        status: "ACTIVE",
+        usesCount: { lt: tx.referralCode.fields.maxUses },
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+        ...(plan.kind === "PERSONAL"
+          ? {
+              owner: {
+                is: { ...PERSONAL_CODE_HOLDER_WHERE, suspendedAt: null },
+              },
+            }
+          : {}),
+      },
+      data: { usesCount: { increment: 1 } },
+    });
+    if (count === 0) {
+      const reason =
+        (await this.codes.reasonById(plan.codeId, settings, now, tx)) ??
+        "USED_UP";
+      if (!plan.required) {
+        await tx.referralRedemption.delete({ where: { id: redemption.id } });
+      }
+      return this.lost(plan, reason, settings);
+    }
     await tx.user.update({
       where: { id: userId },
       data: { referredByUserId: plan.ownerUserId, referralCodeId: plan.codeId },
@@ -189,17 +214,38 @@ export class ReferralRedemptionService {
     return true;
   }
 
+  /** The seat was lost after the check: refuse (switch on) or take nothing. */
+  private lost(
+    plan: RedemptionPlan,
+    reason: ReferralInvalidReason,
+    settings: SignupConfig,
+  ): false {
+    if (plan.required) throw invalidError(reason, settings);
+    return false;
+  }
+
   /**
-   * Give the seat back: the user left TALENT before making a talent profile.
-   * Deleting by id first means two racing releases free one seat, not two.
+   * Give the seat back when the user leaves TALENT, inside the role write's
+   * transaction (the caller holds the user's row lock, so this reads the
+   * state a racing TALENT call left). Only for a user who never had a talent
+   * profile (a soft-deleted one counts as had) and whose redemption never
+   * qualified. Deleting by id first means two racing releases free one seat.
    */
   async releaseInTx(tx: Tx, userId: string): Promise<void> {
-    const redemption = await tx.referralRedemption.findUnique({
-      where: { userId },
+    const user = await tx.user.findUnique({
+      where: { id: userId },
+      select: {
+        talentProfile: { select: { id: true } },
+        referralRedemption: {
+          select: { id: true, codeId: true, qualifiedAt: true },
+        },
+      },
     });
-    if (!redemption) return;
+    const redemption = user?.referralRedemption;
+    if (!user || user.talentProfile !== null || !redemption) return;
+    if (redemption.qualifiedAt !== null) return;
     const { count } = await tx.referralRedemption.deleteMany({
-      where: { id: redemption.id },
+      where: { id: redemption.id, qualifiedAt: null },
     });
     if (count === 0) return;
     await tx.referralCode.updateMany({
@@ -233,6 +279,14 @@ export class ReferralRedemptionService {
     if (!user || user.talentProfile || user.referralRedemption) return;
     if (!referralRequiredFor(settings, user.roleConfirmedAt)) return;
     throw requiredError();
+  }
+
+  private async hasRedemption(userId: string): Promise<boolean> {
+    const row = await this.prisma.referralRedemption.findUnique({
+      where: { userId },
+      select: { id: true },
+    });
+    return row !== null;
   }
 
   /** The device id is one the inviter used: their push devices or their own redemption. */
@@ -271,6 +325,14 @@ function requiredError(): ReferralCodeRequiredError {
     "Referral code required",
     "Talent sign-up needs a referral code.",
   );
+}
+
+/** Row-lock the user for one role write (POST /auth/role), inside its transaction. */
+export async function lockUserForRoleWrite(
+  tx: Tx,
+  userId: string,
+): Promise<void> {
+  await tx.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
 }
 
 function invalidError(
