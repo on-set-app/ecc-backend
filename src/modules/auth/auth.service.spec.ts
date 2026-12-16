@@ -955,19 +955,46 @@ describe("AuthService.setRole referral redemption", () => {
     );
     referrals.prepare.mockResolvedValue(PLAN);
 
-    await service.setRole("user-1", {
-      role: "TALENT",
-      referralCode: "ONSET-7KQ4M2XA",
-      deviceId: "dev-1",
-    });
+    await service.setRole(
+      "user-1",
+      {
+        role: "TALENT",
+        referralCode: "ONSET-7KQ4M2XA",
+        deviceId: "dev-1",
+      },
+      { ip: "198.51.100.9" },
+    );
 
     expect(referrals.prepare).toHaveBeenCalledWith({
       userId: "user-1",
       email: "t@example.test",
+      talentConfirmedAt: null,
       referralCode: "ONSET-7KQ4M2XA",
       deviceId: "dev-1",
+      ip: "198.51.100.9",
     });
     expect(referrals.redeemInTx).toHaveBeenCalledWith(prisma, "user-1", PLAN);
+    // The write row-locks the user before it reads and writes.
+    expect(prisma.$queryRaw).toHaveBeenCalled();
+  });
+
+  it("passes when a confirmed talent's role was confirmed (the switch start rule)", async () => {
+    const { service, prisma, referrals } = makeDeps();
+    const confirmedAt = new Date("2026-12-01T00:00:00Z");
+    prisma.user.findUniqueOrThrow.mockResolvedValue(
+      halfMadeUser({
+        role: "TALENT",
+        roleConfirmedAt: confirmedAt,
+        referralRedemption: null,
+      }),
+    );
+    referrals.prepare.mockResolvedValue(null);
+
+    await service.setRole("user-1", { role: "TALENT" });
+
+    expect(referrals.prepare).toHaveBeenCalledWith(
+      expect.objectContaining({ talentConfirmedAt: confirmedAt }),
+    );
   });
 
   it("never asks an existing talent, a redeemed user or a producer", async () => {
@@ -1015,9 +1042,7 @@ describe("AuthService.setRole referral redemption", () => {
     const { service, prisma, referrals } = makeDeps();
     prisma.user.findUniqueOrThrow
       .mockResolvedValueOnce(halfMadeUser({ referralRedemption: null }))
-      .mockResolvedValueOnce(
-        halfMadeUser({ referralRedemption: { id: "r1" } }),
-      );
+      .mockResolvedValue(halfMadeUser({ referralRedemption: { id: "r1" } }));
     referrals.prepare.mockResolvedValue(PLAN);
     referrals.redeemInTx.mockRejectedValueOnce(
       new Prisma.PrismaClientKnownRequestError("dup", {
