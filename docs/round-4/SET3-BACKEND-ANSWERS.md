@@ -35,6 +35,11 @@ the contract.
 - **Prompts:**
   - `TalentPromptValues = ['MODELING_KIND','VOICE_ACTING_BACK']`;
   - the route is `POST /v1/talents/me/prompts/:prompt/dismiss`, idempotent `204`.
+- **One-time, strictly:** a prompt that a profile write answers is recorded as handled, the same as a
+  dismissal. It never comes back, even if an older build later re-saves `MODEL` or drops `VOICE_OVER`
+  (the contract's "clears by itself" made strict).
+- **`MODEL` blurb** (`CATEGORY_META` stays non-nullable): EN "Modeling, kind not chosen yet",
+  AR "موديل، النوع لسه متحددش".
 - **Flag counts:** the production counts are only known when the migration runs at deploy, and this
   session can't reach production. The PR gives the rule plus a read-only SQL query for the counts.
   Whoever deploys runs it.
