@@ -146,6 +146,11 @@ describe("integration — projects on project type keys", () => {
         { type: "SHORT_FILM" },
         { typeKey: "SHORT_FILM", type: "SHORT_FILM" },
       ],
+      [
+        "typeKey when both come (typeKey wins)",
+        { typeKey: "TALK_SHOW", type: "FILM" },
+        { typeKey: "TALK_SHOW", type: "TV" },
+      ],
     ])("stores %s", async (_label, fields, expected) => {
       const res = await create(fields).expect(201);
 
@@ -155,11 +160,8 @@ describe("integration — projects on project type keys", () => {
       expect(read.body).toMatchObject(expected);
     });
 
-    it.each([
-      ["neither", {}],
-      ["both", { typeKey: "TALK_SHOW", type: "TV" }],
-    ])("refuses %s with 400 VALIDATION_FAILED", async (_label, fields) => {
-      const res = await create(fields).expect(400);
+    it("refuses neither with 400 VALIDATION_FAILED", async () => {
+      const res = await create({}).expect(400);
       expect(res.body.code).toBe("VALIDATION_FAILED");
     });
 
@@ -267,6 +269,25 @@ describe("integration — projects on project type keys", () => {
           (item) => item.id === projectId,
         )?.typeKey,
       ).toBe("TALK_SHOW");
+    });
+
+    it("diffs a sibling-key move against an approval from before keys existed", async () => {
+      const projectId = await liveProject("TV");
+      // An approval written before round 4 set 3 has no typeKey.
+      await prisma.$executeRaw`
+        UPDATE "Project"
+        SET "approvedSnapshot" = "approvedSnapshot" #- '{fields,typeKey}'
+        WHERE "id" = ${projectId}`;
+
+      await patch(projectId, { typeKey: "TALK_SHOW" }).expect(200);
+
+      const review = await asAdmin(
+        "get",
+        `/v1/admin/projects/${projectId}`,
+      ).expect(200);
+      expect(review.body.review.changes).toEqual([
+        { field: "typeKey", before: "TV", after: "TALK_SHOW" },
+      ]);
     });
 
     it("keeps a live project live on a set-2 echo of its legacy value", async () => {

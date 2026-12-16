@@ -17,17 +17,18 @@ describe("CreateProjectInput — project type", () => {
   it.each([
     ["typeKey", { typeKey: "TALK_SHOW" }],
     ["legacy type", { type: "FILM" }],
-  ])("accepts %s alone", (_label, fields) => {
+    [
+      "both (typeKey wins in the service, as on update)",
+      { typeKey: "TALK_SHOW", type: "TV" },
+    ],
+  ])("accepts %s", (_label, fields) => {
     expect(CreateProjectInput.safeParse({ ...BASE, ...fields }).success).toBe(
       true,
     );
   });
 
-  it.each([
-    ["names no type", {}],
-    ["sends both", { typeKey: "TALK_SHOW", type: "TV" }],
-  ])("refuses a project that %s (exactly one)", (_label, fields) => {
-    const result = CreateProjectInput.safeParse({ ...BASE, ...fields });
+  it("refuses a project that names no type", () => {
+    const result = CreateProjectInput.safeParse(BASE);
     expect(result.success).toBe(false);
     expect(result.error?.issues[0]?.path).toEqual(["typeKey"]);
   });

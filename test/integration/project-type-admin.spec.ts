@@ -248,7 +248,7 @@ describe("integration — project types admin", () => {
       );
     });
 
-    it("refuses a duplicate label or key with 409 and params.existingTypeId", async () => {
+    it("refuses a duplicate label with 409 and params.existingTypeId", async () => {
       const film = seedProjectType("FILM");
       const byLabel = await createType(general().id, {
         ar: "جديد",
@@ -259,14 +259,6 @@ describe("integration — project types admin", () => {
         params: { existingTypeId: film.id },
       });
 
-      // "Film" generates the key FILM, which is taken (keys are permanent,
-      // archived types included).
-      const byKey = await createType(general().id, {
-        ar: "فيلم",
-        en: "Film",
-      }).expect(409);
-      expect(byKey.body.params).toEqual({ existingTypeId: film.id });
-
       const talk = view((await createType(general().id).expect(201)).body);
       const renamed = await as("patch", `/types/${typeByKey(talk, "TV")!.id}`)
         .send({ label: { ar: "تلفزيون", en: "talk SHOW" } })
@@ -275,6 +267,36 @@ describe("integration — project types admin", () => {
         existingTypeId: typeByKey(talk, "TALK_SHOW")!.id,
       });
       expect(await revision()).toBe(base + 1);
+    });
+
+    it("suffixes a key a live type with another label already holds", async () => {
+      // "Web" → WEB, held by "Web series"; "Film" → FILM, held by "Feature film".
+      const web = view(
+        (
+          await createType(
+            general().id,
+            { ar: "ويب", en: "Web" },
+            "WEB",
+          ).expect(201)
+        ).body,
+      );
+      expect(typeByKey(web, "WEB_2")).toMatchObject({
+        label: { ar: "ويب", en: "Web" },
+        legacyType: "WEB",
+      });
+      const film = view(
+        (await createType(general().id, { ar: "فيلم", en: "Film" }).expect(201))
+          .body,
+      );
+      expect(typeByKey(film, "FILM_2")?.label.en).toBe("Film");
+      const again = view(
+        (
+          await createType(general().id, { ar: "ويب ٢", en: "WEB!" }).expect(
+            201,
+          )
+        ).body,
+      );
+      expect(typeByKey(again, "WEB_3")?.label.en).toBe("WEB!");
     });
 
     it("validates the body (400) and answers 404 for an unknown group or type", async () => {

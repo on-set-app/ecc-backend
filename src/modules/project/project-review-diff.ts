@@ -1,4 +1,9 @@
-import type { ProjectReviewChange } from "@shared";
+import {
+  LEGACY_PROJECT_TYPE_MAP,
+  ProjectTypeValues,
+  type ProjectReviewChange,
+  type ProjectType,
+} from "@shared";
 
 import type { ProjectWithRoles } from "./project.mapper";
 
@@ -11,8 +16,9 @@ import type { ProjectWithRoles } from "./project.mapper";
 
 const PROJECT_FIELDS = [
   "title",
+  // Round 4 set 3: `type` is the key's legacyType, so it is compared only
+  // when `typeKey` moved (see diffAgainstSnapshot).
   "type",
-  // Round 4 set 3. Compared only when the snapshot has it (see below).
   "typeKey",
   "description",
   "coverUrl",
@@ -24,16 +30,6 @@ const PROJECT_FIELDS = [
   "shootDays",
   "applyDeadline",
 ] as const;
-
-/**
- * Fields that never read null, added after snapshots were first written: a
- * snapshot approved before one existed has no entry for it, and comparing
- * would show a phantom change. They are compared only when the snapshot
- * holds them (its `type` covers the old approval).
- */
-const PROJECT_FIELDS_SINCE_SNAPSHOTS: ReadonlySet<string> = new Set([
-  "typeKey",
-]);
 
 const ROLE_FIELDS = [
   "title",
@@ -121,6 +117,25 @@ export function parseApprovedSnapshot(raw: unknown): ApprovedSnapshot | null {
   return candidate as ApprovedSnapshot;
 }
 
+function isProjectType(value: Scalar | undefined): value is ProjectType {
+  return (ProjectTypeValues as readonly (string | null | undefined)[]).includes(
+    value,
+  );
+}
+
+/**
+ * The type key a snapshot approved. Snapshots store it since round 4 set 3;
+ * an older one approved its `type`, whose key is what the migration's
+ * backfill (and any later content import) gave the project:
+ * LEGACY_PROJECT_TYPE_MAP[type].
+ */
+function approvedTypeKey(fields: Record<string, Scalar>): Scalar {
+  if (fields.typeKey !== undefined) return fields.typeKey;
+  return isProjectType(fields.type)
+    ? LEGACY_PROJECT_TYPE_MAP[fields.type]
+    : null;
+}
+
 /** Field-level changes between the last approval and the current row. */
 export function diffAgainstSnapshot(
   snapshot: ApprovedSnapshot,
@@ -129,13 +144,13 @@ export function diffAgainstSnapshot(
   const current = buildApprovedSnapshot(project, new Date(snapshot.approvedAt));
   const changes: ProjectReviewChange[] = [];
 
+  const keyBefore = approvedTypeKey(snapshot.fields);
+  const keyMoved = keyBefore !== (current.fields.typeKey ?? null);
   for (const field of PROJECT_FIELDS) {
-    if (
-      PROJECT_FIELDS_SINCE_SNAPSHOTS.has(field) &&
-      !(field in snapshot.fields)
-    )
-      continue;
-    const before = snapshot.fields[field] ?? null;
+    // Same key → same type, even if an admin changed the key's legacyType.
+    if (field === "type" && !keyMoved) continue;
+    const before =
+      field === "typeKey" ? keyBefore : (snapshot.fields[field] ?? null);
     const after = current.fields[field] ?? null;
     if (before !== after) changes.push({ field, before, after });
   }

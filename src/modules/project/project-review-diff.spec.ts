@@ -1,5 +1,7 @@
 import type { Project, Role } from "@prisma/client";
 
+import { LEGACY_PROJECT_TYPE_MAP } from "@shared";
+
 import {
   buildApprovedSnapshot,
   diffAgainstSnapshot,
@@ -116,13 +118,54 @@ describe("project re-review diff", () => {
     ]);
   });
 
-  it("shows no phantom type key change against a snapshot approved before keys existed", () => {
-    const { typeKey: _dropped, ...fields } = snapshot.fields;
-    const old = { ...snapshot, fields };
-    expect(diffAgainstSnapshot(old, project())).toEqual([]);
-    expect(diffAgainstSnapshot(old, project({ type: "TV" }))).toEqual([
-      { field: "type", before: "FILM", after: "TV" },
-    ]);
+  describe("a snapshot approved before keys existed (no typeKey)", () => {
+    // What the backfill gave the project: LEGACY_PROJECT_TYPE_MAP[type].
+    const preDeploy = (type: "FILM" | "TV") => {
+      const { typeKey: _dropped, ...fields } = buildApprovedSnapshot(
+        project({ type, typeKey: LEGACY_PROJECT_TYPE_MAP[type] }),
+        APPROVED_AT,
+      ).fields;
+      return { ...snapshot, fields };
+    };
+
+    it("shows no change for an untouched project", () => {
+      expect(diffAgainstSnapshot(preDeploy("FILM"), project())).toEqual([]);
+    });
+
+    it("reports a move to a sibling key of the same legacy type", () => {
+      const edited = project({ type: "TV", typeKey: "TALK_SHOW" });
+      expect(diffAgainstSnapshot(preDeploy("TV"), edited)).toEqual([
+        {
+          field: "typeKey",
+          before: LEGACY_PROJECT_TYPE_MAP.TV,
+          after: "TALK_SHOW",
+        },
+      ]);
+    });
+
+    it("reports a move to another legacy type with both fields", () => {
+      const edited = project({
+        type: "TV",
+        typeKey: LEGACY_PROJECT_TYPE_MAP.TV,
+      });
+      expect(diffAgainstSnapshot(preDeploy("FILM"), edited)).toEqual([
+        { field: "type", before: "FILM", after: "TV" },
+        {
+          field: "typeKey",
+          before: LEGACY_PROJECT_TYPE_MAP.FILM,
+          after: LEGACY_PROJECT_TYPE_MAP.TV,
+        },
+      ]);
+    });
+  });
+
+  it("derives the legacy type from the key: an admin legacyType change is no change", () => {
+    const approved = buildApprovedSnapshot(
+      project({ type: "TV", typeKey: "TALK_SHOW" }),
+      APPROVED_AT,
+    );
+    const retyped = project({ type: "SOCIAL", typeKey: "TALK_SHOW" });
+    expect(diffAgainstSnapshot(approved, retyped)).toEqual([]);
   });
 
   it("ignores snapshots it does not understand", () => {

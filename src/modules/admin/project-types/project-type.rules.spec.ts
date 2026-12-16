@@ -1,4 +1,8 @@
-import { LEGACY_PROJECT_TYPE_MAP, type ProjectType } from "@shared";
+import {
+  LEGACY_PROJECT_TYPE_MAP,
+  PROJECT_TYPE_KEY_MAX_LENGTH,
+  type ProjectType,
+} from "@shared";
 
 import {
   findDuplicateType,
@@ -27,60 +31,80 @@ const TYPES = [
 ];
 
 describe("newProjectTypeKey", () => {
-  it("is the English label in UPPER_SNAKE", () => {
-    expect(newProjectTypeKey("Talk show", new Set(["FILM"]))).toBe("TALK_SHOW");
+  const LIVE_WEB = {
+    id: "t3",
+    key: "WEB",
+    labelAr: "ويب سيريز",
+    labelEn: "Web series",
+    archivedAt: null,
+  };
+
+  it("is the English label in UPPER_SNAKE when the key is free", () => {
+    expect(newProjectTypeKey("Talk show", TYPES)).toEqual({
+      key: "TALK_SHOW",
+    });
   });
 
-  it("returns a taken key as is, so the caller reports the clash", () => {
-    expect(newProjectTypeKey("Feature film", new Set(["FEATURE_FILM"]))).toBe(
-      "FEATURE_FILM",
-    );
+  it("points at an archived type holding the label's key (restore it)", () => {
+    expect(newProjectTypeKey("Podcast!", TYPES)).toEqual({
+      archivedTypeId: "t2",
+    });
+  });
+
+  it("suffixes the key when a live type with another label holds it", () => {
+    expect(newProjectTypeKey("Web", [...TYPES, LIVE_WEB])).toEqual({
+      key: "WEB_2",
+    });
+    expect(
+      newProjectTypeKey("Web", [
+        ...TYPES,
+        LIVE_WEB,
+        { ...LIVE_WEB, id: "t4", key: "WEB_2", archivedAt: T },
+        { ...LIVE_WEB, id: "t5", key: "WEB_3" },
+      ]),
+    ).toEqual({ key: "WEB_4" });
+  });
+
+  it("keeps a suffixed key within the maximum length", () => {
+    const long = "A".repeat(PROJECT_TYPE_KEY_MAX_LENGTH);
+    const taken = [{ ...TYPES[0]!, key: long }];
+    const result = newProjectTypeKey(long, taken);
+    expect(result).toEqual({
+      key: `${"A".repeat(PROJECT_TYPE_KEY_MAX_LENGTH - 2)}_2`,
+    });
   });
 
   it("falls back to a numbered key when the label has no latin letters", () => {
-    expect(newProjectTypeKey("فيلم", new Set())).toBe(
+    expect(newProjectTypeKey("فيلم", TYPES)).toEqual({
+      key: PROJECT_TYPE_KEY_FALLBACK,
+    });
+    const fallbacks = [
       PROJECT_TYPE_KEY_FALLBACK,
-    );
-    expect(
-      newProjectTypeKey(
-        "فيلم",
-        new Set([PROJECT_TYPE_KEY_FALLBACK, `${PROJECT_TYPE_KEY_FALLBACK}_2`]),
-      ),
-    ).toBe(`${PROJECT_TYPE_KEY_FALLBACK}_3`);
+      `${PROJECT_TYPE_KEY_FALLBACK}_2`,
+    ].map((key, i) => ({ ...TYPES[1]!, id: `f${i}`, key }));
+    // Even archived: an unrelated label never "restores" a fallback key.
+    expect(newProjectTypeKey("فيلم", fallbacks)).toEqual({
+      key: `${PROJECT_TYPE_KEY_FALLBACK}_3`,
+    });
   });
 });
 
 describe("findDuplicateType", () => {
-  it("clashes on a generated key held by any type, archived included", () => {
-    expect(
-      findDuplicateType(
-        { ar: "بودكاست صوتي", en: "Audio podcast" },
-        "PODCAST",
-        TYPES,
-      ),
-    ).toBe("t2");
-  });
-
   it("clashes on either label of an active type, folded", () => {
     expect(
-      findDuplicateType({ ar: "جديد", en: "  feature   FILM " }, "X", TYPES),
+      findDuplicateType({ ar: "جديد", en: "  feature   FILM " }, TYPES),
     ).toBe("t1");
-    expect(
-      findDuplicateType({ ar: "فيلم روائي", en: "Movie" }, "X", TYPES),
-    ).toBe("t1");
+    expect(findDuplicateType({ ar: "فيلم روائي", en: "Movie" }, TYPES)).toBe(
+      "t1",
+    );
   });
 
   it("ignores the labels of archived types and the type being edited", () => {
     expect(
-      findDuplicateType({ ar: "بودكاست", en: "Podcast" }, null, TYPES),
+      findDuplicateType({ ar: "بودكاست", en: "Podcast" }, TYPES),
     ).toBeNull();
     expect(
-      findDuplicateType(
-        { ar: "فيلم روائي", en: "Feature film" },
-        null,
-        TYPES,
-        "t1",
-      ),
+      findDuplicateType({ ar: "فيلم روائي", en: "Feature film" }, TYPES, "t1"),
     ).toBeNull();
   });
 });

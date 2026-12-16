@@ -71,11 +71,12 @@ export class ProjectTypeAdminService {
       const types = await tx.projectTypeEntry.findMany({
         select: TYPE_LABEL_COLUMNS,
       });
-      const key = newProjectTypeKey(
-        input.label.en,
-        new Set(types.map((t) => t.key)),
-      );
-      assertTypeFree(input.label, key, types);
+      assertTypeFree(input.label, types);
+      const choice = newProjectTypeKey(input.label.en, types);
+      if ("archivedTypeId" in choice) {
+        throw duplicateType(choice.archivedTypeId);
+      }
+      const { key } = choice;
       return tx.projectTypeEntry.create({
         data: {
           key,
@@ -109,7 +110,7 @@ export class ProjectTypeAdminService {
             ar: current.labelAr,
             en: current.labelEn,
           };
-          assertTypeFree(label, null, types, typeId);
+          assertTypeFree(label, types, typeId);
         }
         const legacyType = plannedLegacyType(current, input.legacyType);
         const move = await this.planMove(tx, current, input.groupId);
@@ -223,18 +224,19 @@ async function findProjectType(
 
 function assertTypeFree(
   label: LocalizedLabelInput,
-  key: string | null,
-  types: Parameters<typeof findDuplicateType>[2],
+  types: Parameters<typeof findDuplicateType>[1],
   excludeId?: string,
 ): void {
-  const existingTypeId = findDuplicateType(label, key, types, excludeId);
-  if (existingTypeId) {
-    throw new ProjectTypeDuplicateError(
-      "A project type with this name already exists",
-      undefined,
-      { existingTypeId },
-    );
-  }
+  const existingTypeId = findDuplicateType(label, types, excludeId);
+  if (existingTypeId) throw duplicateType(existingTypeId);
+}
+
+function duplicateType(existingTypeId: string): ProjectTypeDuplicateError {
+  return new ProjectTypeDuplicateError(
+    "A project type with this name already exists",
+    undefined,
+    { existingTypeId },
+  );
 }
 
 /**

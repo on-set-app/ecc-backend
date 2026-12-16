@@ -233,7 +233,7 @@ export class ProjectService {
       // The schema refuses this already; the service is the write path.
       throw new ValidationError(
         "Request validation failed",
-        "Send exactly one of typeKey or the legacy type",
+        "typeKey (or the legacy type) is required",
       );
     }
     const projectType = await this.resolveProjectType(planned);
