@@ -569,3 +569,14 @@ answering 409 `ACCOUNT_EXISTS`; the role is still set with `POST /auth/role` (no
   switched), proxy Worker skipped. Live API not probed from the cloud session. Still outside CI: `tofu
   apply` for `producer-verification-expiry` and `auth-rate-limit-sweep`; admin-panel follow-up; next
   release drops `TalentUnavailableDay` and the deprecated `conflict` fields.
+- 2026-12-16 — **Set 3 started** (user, with Allow): talent types → 9, skills → 12 groups, admin-managed
+  project types (8 groups / 51) and producer account types, blocking with reason + cascade + neutral
+  notice, producer sign-up extras; backend and admin, driven by subagents. Contract drafted:
+  `docs/round-4/SET3-CONTRACT.md` (sent through the relaying session for the mobile session to confirm
+  before it builds). **Merging to main deploys** in both repos (ecc-backend runs the migrate job), and
+  the user said not to deploy or run production migrations, so green PRs merge into the integration
+  branches `feat/production-round-4-set3` (backend and admin); merging those to main is the deploy step,
+  on the user's word. **Blocked:** the list contents (12 skill groups / ~415 skills, 51 project types,
+  29 producer account types) are only in the Notion notes, which this session can't open; asked for them
+  to be pasted. Machinery and provisional content go ahead; content lands in its own PRs. Referral
+  program (another session): no open PRs in ecc-backend, ecc-mobile or ecc-admin as of today.
