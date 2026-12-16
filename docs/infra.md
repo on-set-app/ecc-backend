@@ -26,6 +26,7 @@ Nothing here has been applied. Every cloud change goes through `tofu apply` by a
 | | DMARC, `support@` → founders' Gmail; Resend DKIM/SPF records once `resend_dkim_public_key` is set | `email.tf` |
 | Sentry org `on-set-fq` (EU) | Projects `api`, `mobile`, `admin` + Souvie's two alerts | |
 | Worker `on-set-api-proxy` | `api.on-set.app` → Cloud Run | `infra/workers/api-proxy`, deployed by `deploy.yml` |
+| Worker `on-set-invite-links` | `on-set.app/i/*` invite page + the two `.well-known` app-link files | `infra/workers/invite-links`, deployed by `deploy.yml`; owner steps in `docs/referral/LINKS.md` |
 
 Why a Worker in front of the API: Cloud Run domain mappings are not available in
 `europe-west3`, and a Google HTTPS load balancer is ~$18/month before traffic. A 30-line
