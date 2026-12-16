@@ -62,10 +62,15 @@ the contract.
 - **Unchanged:**
   - `Cache-Control` on the skills read stays `no-cache`;
   - caps confirmed as talent `skills` 30, `skillsDetailed` 40, role skills 20 each.
-- **Content is blocked.** The 12 groups / ~415 skills are only in the owner's Notion notes, which the
-  backend can't open. The scales, `levelScales`, the level rule, the voice-skill un-archive and the
-  import tooling ship first. The content, counts, rewrite table and any new icons come in their own
-  PR.
+- **Content (owner, 2026-12-16): keep today's skills list.** No new list is coming. Production keeps
+  its groups, sections and skills as they are. The only set-3 change to them is the voice-skill
+  un-archive, from decision "voice acting back". Admins manage the list in the skills editor:
+  - groups and sections: add, rename, archive, delete when empty, reorder; a section's level scale
+    now also offers BACKGROUND and LICENCE;
+  - skills: add, rename, archive or restore, move, delete when unused, reorder.
+
+  The import tooling stays dormant, since there are no content files. No skills content deploy is
+  needed.
 
 ## Part 3 — project types and producer account types
 - **Paths, admin routes and codes accepted as written:**
@@ -80,12 +85,15 @@ the contract.
 - **Wire fields accepted:** `type` is kept with the meaning "the key's legacyType", `typeKey` is new,
   and `projectTypeKey` is added on `CreditView` and `ProductionView`.
 - **Filters accepted:** `projectTypeKey` and `projectTypeGroup`, at most one of the three.
-- **Provisional content until the notes arrive:**
-  - `PROJECT_TYPE_TAXONOMY_SEED` holds the 8 old values as types in one provisional group. Each key
-    equals the old value and `legacyType` is itself, so `LEGACY_PROJECT_TYPE_MAP` is the identity.
-  - The content PR replaces the seed with the 51 types, adds the real map and migrates projects.
-  - **Production deploy waits for the content**, so the provisional list should never reach
-    production.
+- **Starting content (owner, 2026-12-16: the lists are managed from the admin panel, no list
+  import):**
+  - `PROJECT_TYPE_TAXONOMY_SEED` holds today's 8 values as types in one group, `general`, which an admin
+    can rename. Each key equals the old value and `legacyType` is itself, so `LEGACY_PROJECT_TYPE_MAP`
+    is the identity.
+  - Admins build the groups and types in the project types editor:
+    - groups: add, rename, archive or restore, reorder;
+    - types: add, rename, archive or restore, move between groups, change the legacy value, reorder.
+  - Nothing is ever hard-deleted.
 - **`ProducerAccountGroupValues = ['AGENCY','PRODUCTION_COMPANY','INDEPENDENT','BRAND']`** is accepted.
   Default type per group, seeded now:
 
@@ -96,7 +104,8 @@ the contract.
   | `INDEPENDENT` | `PRODUCER` | Producer | منتج |
   | `BRAND` | `BRAND` | Brand | براند |
 
-  The other 25 of the 29 come with the content.
+  Admins add more types in the producer types editor: add, rename, archive or restore, reorder. The four
+  groups are fixed in code, because they decide the entity type and the verification documents.
 
 ## Part 4 — blocking
 - **Reasons: the owner chose seven (2026-12-16)**, replacing the draft's six. They are folded into
@@ -160,4 +169,6 @@ Each is a small change if the owner decides otherwise.
 Merging to `main` deploys to production in both ecc-backend (with the migrate job) and ecc-admin.
 The user said not to deploy or run production migrations, so:
 - green PRs merge into the integration branches `feat/production-round-4-set3`;
-- merging those into main is the deploy, on the user's word, once the list contents are in.
+- merging those into main is the deploy, on the user's word.
+- **One deploy** for set 3: no list contents are coming (owner, 2026-12-16), so there is no separate
+  skills content deploy.

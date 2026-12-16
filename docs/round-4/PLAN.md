@@ -617,3 +617,13 @@ answering 409 `ACCOUNT_EXISTS`; the role is still set with `POST /auth/role` (no
     second needs a small merge. Backend follow-up #9 (Didit guard codes) waits for #23, because both edit the same decide path.
   - Admin set-3 screens, part A (talent types, block reports and blocks list, producer types editor and fields), are in
     progress on `feat/r4s3-admin-lists`.
+- 2026-12-16 (late) — **Owner: no new lists** (relayed, with Allow). Today's skills list stays as it is,
+  and the lists are managed from the admin panel. The list contents are no longer a blocker.
+  - **Skills:** production keeps its taxonomy; the only change is the voice-skill un-archive (set-3
+    decision). The import tooling stays dormant, so set 3 is **one deploy**.
+  - **Project types:** start as today's 8 in one group, `general`, which admins rebuild in the editor.
+  - **Producer account types:** start as the four group defaults, and admins add more.
+  - **Merged since the last entry:**
+    - ecc-admin **#7** (part A screens, review fixes; 26a92bb);
+    - ecc-backend **#26** (reports `source` filter; block rows keep `cascade` and `reportId`; 9973b29).
+  - **Next:** #22 project types, then admin part B (skills scale picker, the #26 fields, the project types editor).
