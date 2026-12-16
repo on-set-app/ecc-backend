@@ -24,7 +24,10 @@ export const CreditView = z.object({
   bookingId: z.string(),
   projectId: z.string(),
   projectTitle: z.string(),
+  // Deprecated scalar kept for set-2 builds: the key's legacyType.
   projectType: z.enum(ProjectTypeValues),
+  // Round 4 set 3: the project's admin-managed type key.
+  projectTypeKey: z.string(),
   roleTitle: z.string(),
   producerId: z.string(),
   producerCompanyName: z.string(),
@@ -36,7 +39,10 @@ export type CreditView = z.infer<typeof CreditView>;
 export const ProductionView = z.object({
   projectId: z.string(),
   projectTitle: z.string(),
+  // Deprecated scalar kept for set-2 builds: the key's legacyType.
   projectType: z.enum(ProjectTypeValues),
+  // Round 4 set 3: the project's admin-managed type key.
+  projectTypeKey: z.string(),
   city: z.string(),
   // Distinct talents booked + completed on this project. Repeat bookings of
   // the same talent on the same project count once, not N times.

@@ -28,5 +28,7 @@ export * from "./taxonomy/skills";
 export * from "./taxonomy/skill-taxonomy";
 export * from "./taxonomy/categories";
 export * from "./taxonomy/producer-account-groups";
+export * from "./taxonomy/project-types";
+export * from "./taxonomy/project-type-seed";
 export * from "./taxonomy/producer-account-types";
 export * from "./dto/index";

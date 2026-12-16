@@ -1,0 +1,93 @@
+{
+  "groups": [
+    {
+      "slug": "film",
+      "name": { "ar": "سينما", "en": "Film" },
+      "types": [
+        {
+          "key": "FEATURE_FILM",
+          "label": { "ar": "فيلم روائي طويل", "en": "Feature film" },
+          "legacyType": "FILM"
+        },
+        {
+          "key": "SHORT_FILM",
+          "label": { "ar": "فيلم قصير", "en": "Short film" },
+          "legacyType": "SHORT_FILM"
+        },
+        {
+          "key": "DOCUMENTARY",
+          "label": { "ar": "فيلم وثائقي", "en": "Documentary" },
+          "legacyType": "FILM"
+        }
+      ]
+    },
+    {
+      "slug": "tv",
+      "name": { "ar": "تلفزيون", "en": "Television" },
+      "types": [
+        {
+          "key": "TV_SERIES",
+          "label": { "ar": "مسلسل", "en": "TV series" },
+          "legacyType": "TV"
+        },
+        {
+          "key": "TALK_SHOW",
+          "label": { "ar": "برنامج حواري", "en": "Talk show" },
+          "legacyType": "TV"
+        },
+        {
+          "key": "WEB",
+          "label": { "ar": "ويب سيريز", "en": "Web series" },
+          "legacyType": "WEB"
+        }
+      ]
+    },
+    {
+      "slug": "general",
+      "name": { "ar": "أنواع تانية", "en": "Other" },
+      "types": [
+        {
+          "key": "COMMERCIAL",
+          "label": { "ar": "إعلان", "en": "Commercial" },
+          "legacyType": "COMMERCIAL"
+        },
+        {
+          "key": "SOCIAL_MEDIA",
+          "label": { "ar": "محتوى سوشيال", "en": "Social media content" },
+          "legacyType": "SOCIAL"
+        },
+        {
+          "key": "LIVE_EVENT",
+          "label": { "ar": "حفلة أو إيفنت", "en": "Live event" },
+          "legacyType": "EVENT"
+        },
+        {
+          "key": "MUSIC_VIDEO",
+          "label": { "ar": "فيديو كليب", "en": "Music video" },
+          "legacyType": "MUSIC_VIDEO"
+        },
+        {
+          "key": "PODCAST",
+          "label": { "ar": "بودكاست", "en": "Podcast" },
+          "legacyType": "SOCIAL"
+        },
+        {
+          "key": "RADIO_AD",
+          "label": { "ar": "إعلان راديو", "en": "Radio ad's spot" },
+          "legacyType": "COMMERCIAL",
+          "archived": true
+        }
+      ]
+    }
+  ],
+  "legacyMap": {
+    "FILM": "FEATURE_FILM",
+    "TV": "TV_SERIES",
+    "COMMERCIAL": "COMMERCIAL",
+    "SOCIAL": "SOCIAL_MEDIA",
+    "EVENT": "LIVE_EVENT",
+    "MUSIC_VIDEO": "MUSIC_VIDEO",
+    "WEB": "WEB",
+    "SHORT_FILM": "SHORT_FILM"
+  }
+}

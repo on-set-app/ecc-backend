@@ -4,6 +4,7 @@ import { R2Module } from "../../infra/media/r2.module";
 import { PrismaModule } from "../../infra/prisma/prisma.module";
 import { ModerationModule } from "../moderation/moderation.module";
 import { ProducerModule } from "../producer/producer.module";
+import { ProjectTypeTaxonomyModule } from "../project-type-taxonomy/project-type-taxonomy.module";
 import { VerificationModule } from "../verification/verification.module";
 
 import { ProjectAdminController } from "./project-admin.controller";
@@ -33,6 +34,7 @@ import { RoleRepository } from "./role.repository";
     R2Module,
     ModerationModule,
     VerificationModule,
+    ProjectTypeTaxonomyModule,
   ],
   controllers: [ProjectController, ProjectAdminController, RoleController],
   providers: [

@@ -1,4 +1,9 @@
-import type { ProjectReviewChange } from "@shared";
+import {
+  LEGACY_PROJECT_TYPE_MAP,
+  ProjectTypeValues,
+  type ProjectReviewChange,
+  type ProjectType,
+} from "@shared";
 
 import type { ProjectWithRoles } from "./project.mapper";
 
@@ -11,7 +16,10 @@ import type { ProjectWithRoles } from "./project.mapper";
 
 const PROJECT_FIELDS = [
   "title",
+  // Round 4 set 3: `type` is the key's legacyType, so it is compared only
+  // when `typeKey` moved (see diffAgainstSnapshot).
   "type",
+  "typeKey",
   "description",
   "coverUrl",
   "city",
@@ -109,6 +117,25 @@ export function parseApprovedSnapshot(raw: unknown): ApprovedSnapshot | null {
   return candidate as ApprovedSnapshot;
 }
 
+function isProjectType(value: Scalar | undefined): value is ProjectType {
+  return (ProjectTypeValues as readonly (string | null | undefined)[]).includes(
+    value,
+  );
+}
+
+/**
+ * The type key a snapshot approved. Snapshots store it since round 4 set 3;
+ * an older one approved its `type`, whose key is what the migration's
+ * backfill (and any later content import) gave the project:
+ * LEGACY_PROJECT_TYPE_MAP[type].
+ */
+function approvedTypeKey(fields: Record<string, Scalar>): Scalar {
+  if (fields.typeKey !== undefined) return fields.typeKey;
+  return isProjectType(fields.type)
+    ? LEGACY_PROJECT_TYPE_MAP[fields.type]
+    : null;
+}
+
 /** Field-level changes between the last approval and the current row. */
 export function diffAgainstSnapshot(
   snapshot: ApprovedSnapshot,
@@ -117,8 +144,13 @@ export function diffAgainstSnapshot(
   const current = buildApprovedSnapshot(project, new Date(snapshot.approvedAt));
   const changes: ProjectReviewChange[] = [];
 
+  const keyBefore = approvedTypeKey(snapshot.fields);
+  const keyMoved = keyBefore !== (current.fields.typeKey ?? null);
   for (const field of PROJECT_FIELDS) {
-    const before = snapshot.fields[field] ?? null;
+    // Same key → same type, even if an admin changed the key's legacyType.
+    if (field === "type" && !keyMoved) continue;
+    const before =
+      field === "typeKey" ? keyBefore : (snapshot.fields[field] ?? null);
     const after = current.fields[field] ?? null;
     if (before !== after) changes.push({ field, before, after });
   }

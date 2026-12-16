@@ -157,6 +157,7 @@ function makeEmbed(
         producerId: ownerId,
         title: "Project",
         type: "FILM",
+        typeKey: "FILM",
         description: "desc",
         shootStart: null,
         shootEnd: null,

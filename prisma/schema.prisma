@@ -845,19 +845,27 @@ model ProducerAccountTypeMeta {
 // --- Project & Role ------------------------------------------------------
 
 model Project {
-  id               String          @id @default(cuid())
+  id               String           @id @default(cuid())
   producerId       String
-  producer         ProducerProfile @relation(fields: [producerId], references: [id], onDelete: Cascade)
+  producer         ProducerProfile  @relation(fields: [producerId], references: [id], onDelete: Cascade)
   title            String
+  // Round 4 set 3: the legacy value, kept for set-2 builds and always equal
+  // to the type key's legacyType (see the note on ProjectTypeEntry).
   type             ProjectType
+  // Round 4 set 3: the admin-managed project type (ProjectTypeEntry.key).
+  // A trigger fills it from `type` when a writer sends only the legacy value
+  // (the previous API revision during a deploy, older fixtures), and keeps
+  // `type` = the key's legacyType on every write — hence dbgenerated().
+  typeKey          String           @default(dbgenerated())
+  typeEntry        ProjectTypeEntry @relation(fields: [typeKey], references: [key], onDelete: Restrict)
   description      String
   shootStart       DateTime?
   shootEnd         DateTime?
   // Production round 1. RANGE = every day in shootStart..shootEnd. DAYS =
   // only `shootDays` (YYYY-MM-DD, Cairo calendar days, sorted, unique);
   // shootStart/shootEnd are then derived = first/last day.
-  shootMode        ShootMode       @default(RANGE)
-  shootDays        String[]        @default([])
+  shootMode        ShootMode        @default(RANGE)
+  shootDays        String[]         @default([])
   // Production round 2 (decision 6): optional until submit. The wizard asks
   // for the location on its second step, so a draft opens without one;
   // submit refuses a project missing either (PROJECT_LOCATION_REQUIRED), and
@@ -875,7 +883,7 @@ model Project {
   // owner + talent holding an ACCEPTED booking only. Both set or both null.
   lat              Float?
   lng              Float?
-  status           ProjectStatus   @default(DRAFT)
+  status           ProjectStatus    @default(DRAFT)
   // ON-SET Phase 2: application deadline (Phase 7 wires countdown chips +
   // auto-close cron). NULL = no deadline.
   applyDeadline    DateTime?
@@ -886,7 +894,7 @@ model Project {
   // Admin-supplied reason when rejecting — surfaced to the producer so they
   // know what to fix. Mirrors Verification.rejectionReason.
   rejectionReason  String?
-  rolesFrozen      Boolean         @default(false)
+  rolesFrozen      Boolean          @default(false)
   // ON-SET Phase 9: when the producer wrapped this project. Redundant with
   // `status = CLOSED` for filtering, but the Finished segment sorts by when
   // work ended, not by when the project was drafted — and CLOSED rows that
@@ -932,6 +940,8 @@ model Project {
   // Control Room metrics: published-per-period KPI, review queue by age.
   @@index([firstPublishedAt])
   @@index([status, submittedAt])
+  // Round 4 set 3: discovery's projectTypeKey filter and the admin usage count.
+  @@index([typeKey])
 }
 
 model Role {
@@ -2154,5 +2164,58 @@ model AppSetting {
   key       String   @id
   value     Json
   updatedBy String?
+  updatedAt DateTime @updatedAt
+}
+
+// --- Round 4 set 3: admin-managed project types ----------------------------
+// ProjectTypeGroup → ProjectTypeEntry, edited from the admin back-office and
+// served by GET /v1/taxonomy/project-types (wire contract:
+// src/shared/taxonomy/project-types.ts). Projects store the entry's `key` —
+// permanent, never edited; admins edit labels. Every admin write bumps
+// ProjectTypeTaxonomyMeta.revision in the same transaction. Archive, never
+// delete. (The Prisma enum is already called ProjectType, hence "Entry".)
+
+model ProjectTypeGroup {
+  id         String    @id @default(cuid())
+  // Stable machine key, generated from the English name. Never changes.
+  slug       String    @unique
+  nameAr     String
+  nameEn     String
+  position   Int
+  archivedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  types ProjectTypeEntry[]
+
+  @@index([position])
+}
+
+model ProjectTypeEntry {
+  id         String           @id @default(cuid())
+  // Permanent stored key (UPPER_SNAKE from the English label at creation):
+  // what Project.typeKey holds.
+  key        String           @unique
+  labelAr    String
+  labelEn    String
+  // The closest of the 8 old ProjectType values: what set-2 builds read.
+  legacyType ProjectType
+  groupId    String
+  // Restrict: nothing deletes groups (archive instead).
+  group      ProjectTypeGroup @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  position   Int
+  archivedAt DateTime?
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  projects Project[]
+
+  @@index([groupId, position])
+}
+
+// Exactly one row (id = 1, enforced by a CHECK in the migration).
+model ProjectTypeTaxonomyMeta {
+  id        Int      @id @default(1)
+  revision  Int      @default(1)
   updatedAt DateTime @updatedAt
 }

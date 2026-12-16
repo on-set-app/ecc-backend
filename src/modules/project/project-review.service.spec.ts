@@ -12,6 +12,7 @@ function makeProject(overrides: Record<string, unknown> = {}) {
     producerId: "prod-1",
     title: "Feature film — lead",
     type: "FILM",
+    typeKey: "FILM",
     description: "Honest description.",
     shootStart: null,
     shootEnd: null,
