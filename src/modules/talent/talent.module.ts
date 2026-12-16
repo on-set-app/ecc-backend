@@ -4,6 +4,10 @@ import { PrismaModule } from "../../infra/prisma/prisma.module";
 import { ProducerModule } from "../producer/producer.module";
 import { SkillTaxonomyModule } from "../skill-taxonomy/skill-taxonomy.module";
 
+import { TalentBlockAdminController } from "./block/talent-block-admin.controller";
+import { TalentBlockAdminService } from "./block/talent-block-admin.service";
+import { TalentBlockRepository } from "./block/talent-block.repository";
+import { TalentBlockService } from "./block/talent-block.service";
 import { TalentPromptsController } from "./talent-prompts.controller";
 import { TalentPromptsService } from "./talent-prompts.service";
 import { TalentSearchController } from "./talent-search.controller";
@@ -20,8 +24,16 @@ import { TalentService } from "./talent.service";
     TalentController,
     TalentSearchController,
     TalentPromptsController,
+    TalentBlockAdminController,
   ],
-  providers: [TalentService, TalentRepository, TalentPromptsService],
+  providers: [
+    TalentService,
+    TalentRepository,
+    TalentPromptsService,
+    TalentBlockService,
+    TalentBlockRepository,
+    TalentBlockAdminService,
+  ],
   exports: [TalentService, TalentRepository],
 })
 export class TalentModule {}

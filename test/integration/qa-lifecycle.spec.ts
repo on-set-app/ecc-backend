@@ -312,11 +312,34 @@ describe("integration — QA lifecycle slice", () => {
     expect(view.body.state).toBe("CLOSED");
   });
 
-  // QA 2026-11-02 (N-3): unblocking reopens what the block closed.
+  // QA 2026-11-02 (N-3): unblocking reopens what the block closed, where it
+  // is still live. Round 4 set 3: a block withdraws a shortlisted
+  // application (it stays withdrawn, so its thread stays shut) but leaves an
+  // ACCEPTED booking in force, so that thread is the one an unblock reopens.
   it("an unblock reopens the thread the block closed", async () => {
     const w = await seed();
     const threadId = await shortlist(w);
     const auth = `Bearer ${w.talentToken}`;
+    await prisma.application.update({
+      where: { id: w.applicationId },
+      data: { status: "BOOKED" },
+    });
+    await prisma.booking.create({
+      data: {
+        applicationId: w.applicationId,
+        roleId: w.roleId,
+        talentId: w.talentId,
+        producerId: w.producerId,
+        status: "ACCEPTED",
+        agreedPayStatus: "PAID",
+        agreedPayAmountEgp: 5000,
+        acceptedAt: new Date(),
+      },
+    });
+    await prisma.thread.update({
+      where: { id: threadId },
+      data: { conversationStatus: "CONFIRMED" },
+    });
 
     await request(server())
       .post("/v1/talents/me/block")
@@ -341,7 +364,7 @@ describe("integration — QA lifecycle slice", () => {
       (t) => t.closedAt === null,
     );
     expect(reopened.closedAt).toBeNull();
-    expect(reopened.conversationStatus).toBe("PENDING");
+    expect(reopened.conversationStatus).toBe("CONFIRMED");
 
     await request(server())
       .post(`/v1/threads/${threadId}/messages`)

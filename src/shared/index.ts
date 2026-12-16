@@ -19,6 +19,7 @@ export * from "./scheduling/apply-deadline";
 export * from "./scheduling/platform-day";
 export * from "./scheduling/shoot-end";
 export * from "./taxonomy/attributes";
+export * from "./taxonomy/block-reasons";
 export * from "./taxonomy/egypt";
 export * from "./taxonomy/skills";
 export * from "./taxonomy/skill-taxonomy";

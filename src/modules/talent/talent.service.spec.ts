@@ -2,7 +2,6 @@ import type { TalentProfile } from "@prisma/client";
 
 import {
   BLOCKED_PRODUCERS_LIST_MAX,
-  BLOCKED_PRODUCERS_MAX,
   buildSkillIndex,
   SKILL_TAXONOMY_SEED,
 } from "@shared";
@@ -12,7 +11,6 @@ import {
   ProducerNotApprovedForSearchError,
   ProducerNotVerifiedError,
   ProducerProfileRequiredError,
-  TalentBlockLimitError,
   TalentExternalCreditLimitError,
   TalentProfileExistsError,
 } from "../../common/errors/domain-errors";
@@ -33,8 +31,6 @@ type RepoMock = {
   search: jest.Mock;
   createExternalCredit: jest.Mock;
   deleteExternalCredit: jest.Mock;
-  addBlockedProducer: jest.Mock;
-  removeBlockedProducer: jest.Mock;
   findBlockedProducerIds: jest.Mock;
   findBlockedProducers: jest.Mock;
   hasApplicationToProducer: jest.Mock;
@@ -94,8 +90,6 @@ function makeRepo(): RepoMock {
     deleteExternalCredit: jest.fn(),
     hasApplicationToProducer: jest.fn().mockResolvedValue(false),
     hasAcceptedBookingWithProducer: jest.fn().mockResolvedValue(false),
-    addBlockedProducer: jest.fn(),
-    removeBlockedProducer: jest.fn(),
     findBlockedProducerIds: jest.fn(),
     findBlockedProducers: jest.fn().mockResolvedValue([]),
   };
@@ -628,122 +622,6 @@ describe("TalentService", () => {
       role: "TALENT",
     });
     expect(view.id).toBe("t1");
-  });
-
-  // QA 2026-11-02 (N-5): block and unblock are single atomic array updates
-  // (array_append / array_remove), so parallel calls cannot overwrite each
-  // other. The repository reports whether the row actually changed.
-  function blockService(changed: boolean, blockedAfter: string[] = []) {
-    const repo = makeRepo();
-    repo.findByUserId.mockResolvedValue(baseProfile());
-    repo.findById.mockResolvedValue(
-      baseProfile({ blockedProducers: blockedAfter }),
-    );
-    repo.addBlockedProducer.mockResolvedValue(changed);
-    repo.removeBlockedProducer.mockResolvedValue(changed);
-    const events = makeEventsStub();
-    const svc = new TalentService(
-      repo as unknown as TalentRepository,
-      makeProducerStub() as unknown as ProducerRepository,
-      events,
-      seedSkillPicks(),
-    );
-    return { svc, repo, events };
-  }
-
-  it("blocks a producer with an atomic append and tells messaging", async () => {
-    const { svc, repo, events } = blockService(true);
-    await svc.blockProducer("u1", "p2");
-    expect(repo.addBlockedProducer).toHaveBeenCalledWith(
-      "t1",
-      "p2",
-      BLOCKED_PRODUCERS_MAX,
-    );
-    expect(repo.update).not.toHaveBeenCalled();
-    expect(events.emitAsync).toHaveBeenCalledWith("talent.blocked_producer", {
-      talentId: "t1",
-      producerId: "p2",
-    });
-  });
-
-  it("block is idempotent when producer already blocked", async () => {
-    const { svc, events } = blockService(false, ["p1"]);
-    await svc.blockProducer("u1", "p1");
-    expect(events.emitAsync).not.toHaveBeenCalled();
-  });
-
-  // Every block in force must fit the Blocked accounts list, so blocking
-  // stops at BLOCKED_PRODUCERS_MAX (the repo checks it in the append).
-  it("refuses a block past BLOCKED_PRODUCERS_MAX with TALENT_BLOCK_LIMIT", async () => {
-    const full = Array.from(
-      { length: BLOCKED_PRODUCERS_MAX },
-      (_, i) => `p${i}`,
-    );
-    const { svc, events } = blockService(false, full);
-    const err = await svc.blockProducer("u1", "new").catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(TalentBlockLimitError);
-    expect((err as TalentBlockLimitError).code).toBe("TALENT_BLOCK_LIMIT");
-    expect(events.emitAsync).not.toHaveBeenCalled();
-  });
-
-  it("the list cap is at least the blocking cap", () => {
-    expect(BLOCKED_PRODUCERS_LIST_MAX).toBeGreaterThanOrEqual(
-      BLOCKED_PRODUCERS_MAX,
-    );
-  });
-
-  it("unblocks a producer with an atomic remove and tells messaging", async () => {
-    const { svc, repo, events } = blockService(true);
-    await svc.unblockProducer("u1", "p1");
-    expect(repo.removeBlockedProducer).toHaveBeenCalledWith("t1", "p1");
-    expect(events.emitAsync).toHaveBeenCalledWith("talent.unblocked_producer", {
-      talentId: "t1",
-      producerId: "p1",
-    });
-  });
-
-  it("unblock is idempotent when producer not blocked", async () => {
-    const { svc, events } = blockService(false);
-    await svc.unblockProducer("u1", "p2");
-    expect(events.emitAsync).not.toHaveBeenCalled();
-  });
-
-  // Cloud Run: CPU exists only while the request is open, so the thread
-  // close/reopen must finish before the response, not after it.
-  it("waits for the block listeners before answering", async () => {
-    const { svc, events } = blockService(true);
-    let listenersDone = false;
-    events.emitAsync.mockImplementation(async () => {
-      await new Promise((r) => setTimeout(r, 5));
-      listenersDone = true;
-    });
-    await svc.blockProducer("u1", "p2");
-    expect(listenersDone).toBe(true);
-  });
-
-  it("still answers when an unblock listener fails", async () => {
-    const { svc, events } = blockService(true);
-    events.emitAsync.mockRejectedValue(new Error("reopen failed"));
-    await expect(svc.unblockProducer("u1", "p1")).resolves.toMatchObject({
-      id: "t1",
-    });
-  });
-
-  it("block/unblock throw NotFound when profile missing", async () => {
-    const repo = makeRepo();
-    repo.findByUserId.mockResolvedValue(null);
-    const svc = new TalentService(
-      repo as unknown as TalentRepository,
-      makeProducerStub() as unknown as ProducerRepository,
-      makeEventsStub(),
-      seedSkillPicks(),
-    );
-    await expect(svc.blockProducer("u1", "p1")).rejects.toBeInstanceOf(
-      NotFoundError,
-    );
-    await expect(svc.unblockProducer("u1", "p1")).rejects.toBeInstanceOf(
-      NotFoundError,
-    );
   });
 });
 

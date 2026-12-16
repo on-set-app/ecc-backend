@@ -205,6 +205,9 @@ enum NotificationType {
   // cron — "expires soon" (30 and 7 days before) and "expired".
   PRODUCER_VERIFICATION_EXPIRING
   PRODUCER_VERIFICATION_EXPIRED
+  // Round 4 set 3: neutral notice to a producer when a talent's block
+  // withdrew or declined something on one of their projects.
+  TALENT_UNAVAILABLE
 }
 
 // ON-SET Phase 8: how urgently a notification reaches the phone. Decided at
@@ -598,6 +601,8 @@ model TalentProfile {
   hideAge           Boolean           @default(false)
   locationPrecision LocationPrecision @default(CITY)
   blockedProducers  String[]          @default([])
+  // Round 4 set 3: the reason and note behind each entry above (admin only).
+  producerBlocks    TalentProducerBlock[]
   // Ordered array of { platform, url } objects validated by the shared
   // SocialLinksInput Zod schema at the write boundary and safeParse'd in
   // the mapper on read (bad historical rows degrade to []).
@@ -725,6 +730,8 @@ model ProducerProfile {
   ratings  Rating[]
   invitations  Invitation[]
   tapeRequests TapeRequest[]
+  // Round 4 set 3: talents' blocks of this producer (admin only).
+  talentBlocks TalentProducerBlock[]
 
   // Sprint 8: cached reputation (see TalentProfile.ratingAvg above for
   // the same caching rationale + refresh strategy).
@@ -1478,6 +1485,13 @@ enum ReportPriority {
   URGENT
 }
 
+// Round 4 set 3: DIRECT is POST /v1/reports; BLOCK is a block filed with
+// alsoReport.
+enum ReportSource {
+  DIRECT
+  BLOCK
+}
+
 model Report {
   id          String            @id @default(cuid())
   reporterId  String
@@ -1498,6 +1512,12 @@ model Report {
   // Admin-supplied note when resolving — surfaces in AuditLog and lets
   // the next admin reading the queue understand the action taken.
   resolutionNote String?
+  // Round 4 set 3: where the report came from, and the block reason when a
+  // block filed or matched it, so moderation sees why the talent blocked.
+  // Free text on purpose (src/shared/taxonomy/block-reasons.ts holds the
+  // current values; reasons change over time).
+  source      ReportSource      @default(DIRECT)
+  blockReason String?
   createdAt   DateTime          @default(now())
 
   @@index([subjectType, subjectId, status])
@@ -1509,6 +1529,32 @@ model Report {
   // db pull.
 
   // Control Room activity feed: newest reports, any status.
+  @@index([createdAt])
+}
+
+// --- Round 4 set 3: why a talent blocked a producer ------------------------
+// The block itself is still TalentProfile.blockedProducers: every reader
+// (search, discovery, messaging, invitations, client links) uses it. This
+// row rides alongside it, keyed by the pair, written and removed in the same
+// transaction as the array. The reason and note are shown to admins only
+// (GET /v1/admin/talent-blocks), never to the producer.
+model TalentProducerBlock {
+  talentId   String
+  talent     TalentProfile   @relation(fields: [talentId], references: [id], onDelete: Cascade)
+  producerId String
+  producer   ProducerProfile @relation(fields: [producerId], references: [id], onDelete: Cascade)
+  // A BlockReason value (src/shared/taxonomy/block-reasons.ts). Text, not an
+  // enum: the list is the owner's call and has already changed once. Null
+  // for a block made without a reason (set-2 builds, older blocks).
+  reason     String?
+  // Trimmed, contact details redacted (same policy as report notes).
+  note       String?
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+
+  @@id([talentId, producerId])
+  // Admin filter by producer, newest first; and the unfiltered list.
+  @@index([producerId, createdAt])
   @@index([createdAt])
 }
 
