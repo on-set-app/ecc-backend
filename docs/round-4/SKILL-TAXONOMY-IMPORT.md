@@ -9,7 +9,7 @@ admin panel stays the tool for small edits; use this for a whole new taxonomy.
 Put it at `prisma/skill-taxonomy-imports/<migration>.json`. The file name is the migration folder it
 generates, so it starts with a 14-digit timestamp later than every folder in `prisma/migrations/`,
 e.g. `prisma/skill-taxonomy-imports/20261220120000_r4s3_skill_taxonomy.json`. The generator refuses a
-name that sorts before `20261216120000_r4s3_skill_level_scales`, which adds the new scales' enum values.
+name that sorts before `20261216121000_r4s3_skill_level_scales`, which adds the new scales' enum values.
 
 The file is the **whole** taxonomy, in display order. Anything already in the database that the file
 leaves out gets archived (see section 3).
@@ -131,7 +131,7 @@ doesn't know. If an import moves sections onto `BACKGROUND` or `LICENCE` while t
 runs, every taxonomy read on that revision fails.
 
 So **an import that uses `BACKGROUND` or `LICENCE` must ship in a later deploy than
-`20261216120000_r4s3_skill_level_scales`**, which adds the enum values together with the code that
+`20261216121000_r4s3_skill_level_scales`**, which adds the enum values together with the code that
 reads them. Merge set 3 to `main` without the skills content import first. Then, in the content PR,
 move `LAST_SHIPPED_MIGRATION` up to at least that folder.
 
@@ -142,7 +142,7 @@ The generator and the unit test refuse content that uses a scale from a migratio
 ## 5. Review checklist for the content PR
 
 - The counts and the rewrite table in the migration header match the owner's notes.
-- Deploy order (section 4): `20261216120000_r4s3_skill_level_scales` is already on `main` and
+- Deploy order (section 4): `20261216121000_r4s3_skill_level_scales` is already on `main` and
   deployed, and `LAST_SHIPPED_MIGRATION` was moved up to it in this PR, not further than what `main`
   holds.
 - Every surviving skill keeps its old `value`. Search the diff for values that disappear without a

@@ -39,7 +39,7 @@ export const SKILL_TAXONOMY_IMPORT_MIGRATION_NAME = /^\d{14}_[a-z0-9_]+$/;
  * Prisma applies migrations in folder-name order.
  */
 export const SKILL_LEVEL_SCALES_MIGRATION =
-  "20261216120000_r4s3_skill_level_scales";
+  "20261216121000_r4s3_skill_level_scales";
 
 export function skillTaxonomyImportFile(migration: string): string {
   return `${SKILL_TAXONOMY_IMPORTS_DIR}/${migration}${SKILL_TAXONOMY_IMPORT_EXTENSION}`;

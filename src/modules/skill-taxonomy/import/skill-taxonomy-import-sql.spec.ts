@@ -145,7 +145,7 @@ describe("buildSkillTaxonomyImportSql", () => {
     );
     expect(() =>
       buildSkillTaxonomyImportSql(content, "20261201120000_too_early"),
-    ).toThrow(/must sort after 20261216120000_r4s3_skill_level_scales/);
+    ).toThrow(/must sort after 20261216121000_r4s3_skill_level_scales/);
     const hostile: SkillTaxonomyImport = {
       ...content,
       groups: [
@@ -179,7 +179,7 @@ describe("what has shipped", () => {
     const issues = deployOrderIssues(content, BEFORE_SCALES);
     expect(issues).toHaveLength(2);
     expect(issues[0]).toMatch(
-      /^BACKGROUND \(sks_background_trades\) comes from 20261216120000_r4s3_skill_level_scales, which has not shipped \(LAST_SHIPPED_MIGRATION is 20261212110000_r4s2_producer_verification\)/,
+      /^BACKGROUND \(sks_background_trades\) comes from 20261216121000_r4s3_skill_level_scales, which has not shipped \(LAST_SHIPPED_MIGRATION is 20261212110000_r4s2_producer_verification\)/,
     );
     expect(issues[1]).toMatch(/^LICENCE \(sks_drive_0\) comes from/);
     expect(deployOrderIssues(content, SCALES_SHIPPED)).toEqual([]);
