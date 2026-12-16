@@ -117,6 +117,17 @@ describe("DiscoveryRepository — listOpen category WHERE", () => {
     });
   });
 
+  it("narrows to one project when projectId is given (round 4 set 3)", async () => {
+    const prisma = { role: { findMany: jest.fn().mockResolvedValue([]) } };
+    const repo = new DiscoveryRepository(prisma as unknown as PrismaService);
+    await repo.listOpen({ projectId: "p9", limit: 10 });
+    const where = prisma.role.findMany.mock.calls[0][0].where;
+    expect(where.projectId).toBe("p9");
+    // The open-role predicate still applies on top.
+    expect(where.closedAt).toBeNull();
+    expect(where.project).toMatchObject({ status: "PUBLISHED" });
+  });
+
   it("leaves the facet out when no category is asked for", async () => {
     const prisma = { role: { findMany: jest.fn().mockResolvedValue([]) } };
     const repo = new DiscoveryRepository(prisma as unknown as PrismaService);

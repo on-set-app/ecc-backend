@@ -37,6 +37,11 @@ export interface DiscoverFilter {
   readonly payStatus?: PayStatus;
   readonly projectType?: ProjectType;
   /**
+   * Round 4 set 3: one project's roles (the talent Project page). Feed only;
+   * never part of a saved search.
+   */
+  readonly projectId?: string;
+  /**
    * ON-SET 2 (T-05): producers whose roles this read leaves out. Only the
    * saved-search alert passes it (the talent's own block list, the same rule
    * the role-match alert applies); the feed does not, so its behaviour is
@@ -142,6 +147,7 @@ export class DiscoveryRepository {
   private buildOpenWhere(filter: DiscoverFacets): Prisma.RoleWhereInput {
     return {
       closedAt: null,
+      ...(filter.projectId ? { projectId: filter.projectId } : {}),
       project: {
         // Q1.5 (QA T-18) + QA 2026-11-02: ended shoots, lapsed deadlines and
         // suspended/deleted producers are out of the feed at once, not at
