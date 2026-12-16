@@ -1,0 +1,43 @@
+{
+  // Invite links on the apex: https://on-set.app/i/<code> and the two .well-known files that
+  // let the app open those links (index.js, docs/referral/LINKS.md).
+  // Deployed by .github/workflows/deploy.yml when this folder changes.
+  //
+  // Zone routes, not a custom domain: the Worker takes only these paths, the rest of the apex
+  // is left alone. A route runs only when the hostname resolves through Cloudflare, so the
+  // apex needs a proxied DNS record (orange cloud). If on-set.app has none, add
+  // AAAA on-set.app -> 100:: (proxied); docs/referral/LINKS.md step 1.
+  // The .well-known routes are exact paths so other /.well-known/* files are not taken over.
+  "$schema": "https://unpkg.com/wrangler@4.153.0/config-schema.json",
+  "name": "on-set-invite-links",
+  "main": "index.js",
+  "compatibility_date": "2026-10-01",
+  "routes": [
+    { "pattern": "on-set.app/i/*", "zone_name": "on-set.app" },
+    { "pattern": "on-set.app/.well-known/apple-app-site-association", "zone_name": "on-set.app" },
+    { "pattern": "on-set.app/.well-known/assetlinks.json", "zone_name": "on-set.app" },
+  ],
+  "workers_dev": false,
+  "vars": {
+    // Where GET /v1/referrals/:code is called. deploy.yml sets it to the Cloud Run URL
+    // (API_RUN_URL) so the client IP can be passed on with PROXY_SECRET (lib/api.js).
+    "API_ORIGIN": "https://api.on-set.app",
+    // ecc-mobile app.json: ios.appleTeamId and ios.bundleIdentifier. Not secrets.
+    "APPLE_TEAM_ID": "LY8LHRDJ97",
+    "IOS_BUNDLE_ID": "app.on-set",
+    // ecc-mobile app.json: android.package.
+    "ANDROID_PACKAGE": "app.onset",
+    // SHA-256 of the app signing certificate(s), comma-separated, "AA:BB:…" (32 bytes each).
+    // Play Console -> App integrity -> App signing key certificate (and the upload key's if
+    // sideloaded builds should verify too). Empty: assetlinks.json serves [].
+    "ANDROID_CERT_SHA256": "",
+    // https store pages; empty hides the button.
+    "APP_STORE_URL": "",
+    "PLAY_STORE_URL": "",
+    // GET / redirects here when set (only reached if a route for on-set.app/ is added).
+    "HOME_URL": "",
+  },
+  // Optional secret (wrangler secret put PROXY_SECRET): the same value as GCP secret
+  // proxy-shared-secret. With it, the visitor's IP reaches the API's per-IP rate limit.
+  "observability": { "enabled": true },
+}

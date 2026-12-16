@@ -1,0 +1,9 @@
+{
+  "name": "on-set-invite-links",
+  "private": true,
+  "type": "module",
+  "description": "on-set.app invite-link Worker. No dependencies; tests use node:test.",
+  "scripts": {
+    "test": "node --test"
+  }
+}
