@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { SKILL_GROUPS, type SkillLevelScale } from "./skills";
+import { SKILL_GROUPS, SKILL_LEVELS, type SkillLevelScale } from "./skills";
 
 // =============================================================================
 // Admin-managed skills taxonomy (production round 3, decision 4).
@@ -27,6 +27,21 @@ import { SKILL_GROUPS, type SkillLevelScale } from "./skills";
 export const SkillLevelScaleValues = [
   "LANG",
   "PRO",
+  // Round 4 set 3 (B2): professional background and driving sections.
+  "BACKGROUND",
+  "LICENCE",
+] as const satisfies readonly SkillLevelScale[];
+
+/**
+ * Round 4 set 3: on a profile save, a pick that leaves out `level` keeps
+ * its stored level only on these scales. A set-2 build drops levels on
+ * scales it does not know, so without this its next save would wipe them.
+ * On LANG / PRO an absent level still means "no level"; `null` clears a
+ * level on every scale.
+ */
+export const SKILL_LEVEL_SCALES_KEPT_WHEN_OMITTED = [
+  "BACKGROUND",
+  "LICENCE",
 ] as const satisfies readonly SkillLevelScale[];
 
 /**
@@ -136,11 +151,44 @@ export const SkillGroupView = z.object({
 });
 export type SkillGroupView = z.infer<typeof SkillGroupView>;
 
+/** One rung of a level scale. `value` is what a stored pick holds. */
+export const SkillLevelView = z.object({
+  value: z.string(),
+  label: LocalizedLabelView,
+});
+export type SkillLevelView = z.infer<typeof SkillLevelView>;
+
+export const SkillLevelScaleView = z.object({
+  key: z.enum(SkillLevelScaleValues),
+  /** Lowest → highest. */
+  levels: z.array(SkillLevelView),
+});
+export type SkillLevelScaleView = z.infer<typeof SkillLevelScaleView>;
+
+/**
+ * Every level scale as data (round 4 set 3), in SkillLevelScaleValues order,
+ * built from SKILL_LEVELS: the Arabic label is the stored value itself.
+ */
+export const SKILL_LEVEL_SCALES: readonly SkillLevelScaleView[] =
+  SkillLevelScaleValues.map((key) => ({
+    key,
+    levels: SKILL_LEVELS[key].ar.map((value, index) => ({
+      value,
+      label: { ar: value, en: SKILL_LEVELS[key].en[index] ?? value },
+    })),
+  }));
+
 export const SkillTaxonomyView = z.object({
   /** Bumped by every admin change. 0 = the bundled seed, never served. */
   revision: z.number().int().nonnegative(),
   /** Display order. */
   groups: z.array(SkillGroupView),
+  /**
+   * Round 4 set 3: all four level scales with their labels, so level labels
+   * are data. Static (not part of the revision); clients that predate it
+   * ignore it.
+   */
+  levelScales: z.array(SkillLevelScaleView),
 });
 export type SkillTaxonomyView = z.infer<typeof SkillTaxonomyView>;
 
@@ -443,6 +491,7 @@ export const SEED_SECTION_TITLE_AR: Readonly<Record<string, string>> = {
 
 export const SKILL_TAXONOMY_SEED: SkillTaxonomyView = {
   revision: 0,
+  levelScales: [...SKILL_LEVEL_SCALES],
   groups: SKILL_GROUPS.map((group) => ({
     id: `skg_${group.id}`,
     slug: group.id,

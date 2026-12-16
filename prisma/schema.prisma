@@ -1855,6 +1855,9 @@ enum SkillGroupAudience {
 enum SkillLevelScale {
   LANG
   PRO
+  // Round 4 set 3 (B2): professional background and driving sections.
+  BACKGROUND
+  LICENCE
 }
 
 model SkillGroup {

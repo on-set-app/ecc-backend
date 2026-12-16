@@ -14,6 +14,7 @@ const REPO_ROOT = join(__dirname, "../../../..");
 function tinySeed(): SkillTaxonomyView {
   return {
     revision: 0,
+    levelScales: [],
     groups: [
       {
         id: "skg_x",
