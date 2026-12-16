@@ -131,6 +131,30 @@ describe("planProducerAccount — create", () => {
     ).toThrow(/entityType COMPANY does not match companyType "freelance"/);
   });
 
+  it("names the field the client sent in the entityType message", () => {
+    expect(() =>
+      planProducerAccount(
+        { accountGroup: "BRAND", entityType: "INDIVIDUAL" },
+        null,
+      ),
+    ).toThrow(/^entityType INDIVIDUAL does not match accountGroup BRAND /);
+    expect(() =>
+      planProducerAccount(
+        {
+          accountGroup: "BRAND",
+          companyType: "brand",
+          entityType: "INDIVIDUAL",
+        },
+        null,
+      ),
+    ).toThrow(/does not match accountGroup BRAND /);
+    expect(() =>
+      planProducerAccount({ entityType: "INDIVIDUAL" }, stored()),
+    ).toThrow(
+      /^entityType INDIVIDUAL does not match the account's group PRODUCTION_COMPANY /,
+    );
+  });
+
   it("refuses neither group nor companyType", () => {
     expect(issuePathOf(() => planProducerAccount({}, null))).toBe(
       "accountGroup",

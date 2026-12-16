@@ -4,18 +4,20 @@ import type { Prisma, ProducerAccountGroup } from "@prisma/client";
 import type { ProducerAccountTypeUsageResponse } from "@shared";
 
 import { PrismaService } from "../../../infra/prisma/prisma.service";
+import { accountTypeKeyOf } from "../../producer/producer-account.rules";
 import { PRODUCER_ACCOUNT_TYPE_META_ID } from "../../producer-account-type/producer-account-type.repository";
 
 // =============================================================================
 // Write side of the producer account types: the revision-bumping transaction
-// and the set-based SQL the admin service needs (reorder, usage counts).
+// and the set-based queries the admin service needs (reorder, usage counts).
 // =============================================================================
 
 export type AccountTypeTx = Prisma.TransactionClient;
 
-interface UsageRow {
-  id: string;
-  producers: number;
+/** What a write produced, and whether it changed anything stored. */
+export interface AccountTypeWrite<T> {
+  readonly value: T;
+  readonly changed: boolean;
 }
 
 @Injectable()
@@ -23,19 +25,31 @@ export class ProducerAccountTypeWriteRepository {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * Runs `fn` in one transaction that first bumps the revision. Bumping first
-   * takes the meta row lock, so concurrent writes run one after another and
-   * each sees what the previous one committed — the duplicate and stale-order
-   * checks cannot race. A failed check rolls the bump back with the rest.
+   * Runs `fn` in one transaction that first locks the revision row, so
+   * concurrent writes run one after another and each sees what the previous
+   * one committed — the duplicate and stale-order checks cannot race. The
+   * revision moves only when `fn` reports a change: a no-op keeps every
+   * client's cached list valid. A failed check rolls everything back. (The
+   * migration seeds the row; without it the lock is skipped and the bump
+   * creates it.)
    */
-  write<T>(fn: (tx: AccountTypeTx) => Promise<T>): Promise<T> {
+  write<T>(
+    fn: (tx: AccountTypeTx) => Promise<AccountTypeWrite<T>>,
+  ): Promise<AccountTypeWrite<T>> {
     return this.prisma.$transaction(async (tx) => {
-      await tx.producerAccountTypeMeta.upsert({
-        where: { id: PRODUCER_ACCOUNT_TYPE_META_ID },
-        create: { id: PRODUCER_ACCOUNT_TYPE_META_ID, revision: 1 },
-        update: { revision: { increment: 1 } },
-      });
-      return fn(tx);
+      await tx.$queryRaw`
+        SELECT "id" FROM "ProducerAccountTypeMeta"
+        WHERE "id" = ${PRODUCER_ACCOUNT_TYPE_META_ID}
+        FOR UPDATE`;
+      const outcome = await fn(tx);
+      if (outcome.changed) {
+        await tx.producerAccountTypeMeta.upsert({
+          where: { id: PRODUCER_ACCOUNT_TYPE_META_ID },
+          create: { id: PRODUCER_ACCOUNT_TYPE_META_ID, revision: 1 },
+          update: { revision: { increment: 1 } },
+        });
+      }
+      return outcome;
     });
   }
 
@@ -60,16 +74,35 @@ export class ProducerAccountTypeWriteRepository {
       WHERE t.id = o.id`;
   }
 
-  /** Live producer profiles per type id; unused types are left out. */
+  /**
+   * Live producer profiles per type id; unused types are left out. Counted
+   * by the type the API reads for each profile (accountTypeKeyOf), not the
+   * stored key: an older revision still serving during a rollout writes
+   * profiles without a group or type, or moves companyType without them,
+   * and those rows only take their derived values when next saved. Grouping
+   * by the four deciding columns first keeps the rows read to a handful,
+   * however many producers there are.
+   */
   async usage(): Promise<ProducerAccountTypeUsageResponse> {
-    const rows = await this.prisma.$queryRaw<UsageRow[]>`
-      SELECT t.id, COUNT(p.id)::int AS producers
-      FROM "ProducerAccountType" t
-      JOIN "ProducerProfile" p
-        ON p."accountTypeKey" = t.key AND p."deletedAt" IS NULL
-      GROUP BY t.id`;
+    const [types, groups] = await Promise.all([
+      this.prisma.producerAccountType.findMany({
+        select: { id: true, key: true },
+      }),
+      this.prisma.producerProfile.groupBy({
+        by: ["accountGroup", "accountTypeKey", "companyType", "entityType"],
+        where: { deletedAt: null },
+        _count: { _all: true },
+      }),
+    ]);
+    const idByKey = new Map(types.map((type) => [type.key, type.id]));
     const byTypeId: ProducerAccountTypeUsageResponse["byTypeId"] = {};
-    for (const row of rows) byTypeId[row.id] = { producers: row.producers };
+    for (const row of groups) {
+      const id = idByKey.get(accountTypeKeyOf(row));
+      if (!id) continue;
+      byTypeId[id] = {
+        producers: (byTypeId[id]?.producers ?? 0) + row._count._all,
+      };
+    }
     return { byTypeId };
   }
 }

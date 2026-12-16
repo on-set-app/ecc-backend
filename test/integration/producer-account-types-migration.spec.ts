@@ -171,10 +171,26 @@ describe("integration — producer account types migration (round 4 set 3)", () 
       accountGroup: "AGENCY",
       accountTypeKey: "CASTING_AGENCY",
     });
-    // A key from another group (an old revision moved companyType): reset.
-    const moved = await makeProducer({
+    // The rollout window: an old revision changes companyType (and, as set 2
+    // does, entityType with it) but knows nothing of accountGroup, so the
+    // stored group and type keep the old values. companyType wins, the type
+    // resets to the new group's default.
+    const movedToBrand = await makeProducer({
       companyType: "brand",
-      accountGroup: "BRAND",
+      accountGroup: "AGENCY",
+      accountTypeKey: "CASTING_AGENCY",
+    });
+    const movedToFreelance = await makeProducer({
+      companyType: "freelance",
+      entityType: "INDIVIDUAL",
+      accountGroup: "PRODUCTION_COMPANY",
+      accountTypeKey: "MEDIA_PRODUCTION_HOUSE",
+    });
+    // A legacy companyType outside the four says nothing: the stored group
+    // stays.
+    const legacyStored = await makeProducer({
+      companyType: "PRODUCTION_HOUSE",
+      accountGroup: "AGENCY",
       accountTypeKey: "ADVERTISING_AGENCY",
     });
 
@@ -188,7 +204,9 @@ describe("integration — producer account types migration (round 4 set 3)", () 
       [legacyCompany, "PRODUCTION_COMPANY", "MEDIA_PRODUCTION_HOUSE"],
       [legacyPerson, "INDEPENDENT", "PRODUCER"],
       [chosen, "AGENCY", "CASTING_AGENCY"],
-      [moved, "BRAND", "BRAND"],
+      [movedToBrand, "BRAND", "BRAND"],
+      [movedToFreelance, "INDEPENDENT", "PRODUCER"],
+      [legacyStored, "AGENCY", "ADVERTISING_AGENCY"],
     ];
     for (const [row, accountGroup, accountTypeKey] of expected) {
       expect(await profileOf(row.id)).toMatchObject({

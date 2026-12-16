@@ -37,7 +37,8 @@ import { ProducerAccountTypeAdminService } from "./producer-account-type-admin.s
 // from the back-office (round 4 set 3). Route table and errors: the contract
 // in src/shared/taxonomy/producer-account-types.ts. Every mutation runs in one
 // transaction that bumps the revision, writes an audit row (before / after),
-// and answers with the fresh full list.
+// and answers with the fresh full list. A no-op (same labels, archived state
+// or order) bumps nothing and writes no audit row.
 // =============================================================================
 @RoleScope("ADMIN")
 @Controller({ path: "admin/producer-account-types", version: "1" })
@@ -94,13 +95,17 @@ export class AdminProducerAccountTypeController {
     return this.record(ACTIONS.TYPES_REORDER, change, admin, ctx);
   }
 
-  /** Audit after the commit (best-effort, like every admin action). */
+  /**
+   * Audit after the commit (best-effort, like every admin action). A no-op
+   * (same labels, archived state or order) changed nothing: no audit row.
+   */
   private async record(
     action: ProducerAccountTypeAuditAction,
     change: ProducerAccountTypeChange,
     admin: AuthUser,
     ctx: AuditRequestContext,
   ): Promise<ProducerAccountTypeTaxonomyView> {
+    if (!change.changed) return change.taxonomy;
     await this.audit.log(
       admin.userId,
       action,

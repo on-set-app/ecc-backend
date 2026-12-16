@@ -5,6 +5,7 @@ import {
   producerAccountTypeKeyFromLabel,
   ProducerAccountGroupValues,
   type CreateProducerAccountTypeInput,
+  type LocalizedLabelInput,
   type ProducerAccountGroup,
   type ProducerAccountTypeUsageResponse,
   type ReorderProducerAccountTypesInput,
@@ -27,8 +28,11 @@ import {
   type ProducerAccountTypeChange,
 } from "./producer-account-type.change";
 import {
-  findDuplicateAccountType,
-  type AccountTypeCandidate,
+  changesAccountType,
+  findLabelClash,
+  isSameOrder,
+  newAccountTypeKey,
+  type AccountTypeLabelRow,
 } from "./producer-account-type.rules";
 import {
   ProducerAccountTypeWriteRepository,
@@ -58,21 +62,27 @@ export class ProducerAccountTypeAdminService {
   async create(
     input: CreateProducerAccountTypeInput,
   ): Promise<ProducerAccountTypeChange> {
-    const created = await this.writer.write(async (tx) => {
+    const { value: created } = await this.writer.write(async (tx) => {
       // The input's LabelText already trimmed and single-spaced the labels.
-      const key = producerAccountTypeKeyFromLabel(input.label.en);
-      await assertFree(tx, { key, label: input.label });
-      return tx.producerAccountType.create({
+      const rows = await readLabelRows(tx);
+      assertLabelFree(input.label, rows);
+      const key = newAccountTypeKey(
+        producerAccountTypeKeyFromLabel(input.label.en),
+        rows,
+      );
+      if ("existingTypeId" in key) throw duplicate(key.existingTypeId);
+      const type = await tx.producerAccountType.create({
         data: {
-          key,
+          key: key.key,
           group: input.group,
           labelAr: input.label.ar,
           labelEn: input.label.en,
           position: await this.writer.nextPosition(tx, input.group),
         },
       });
+      return { value: type, changed: true };
     });
-    return this.change(SUBJECTS.TYPE, created.id, {
+    return this.change(SUBJECTS.TYPE, created.id, true, {
       before: null,
       after: accountTypeSnapshot(created),
     });
@@ -82,15 +92,18 @@ export class ProducerAccountTypeAdminService {
     typeId: string,
     input: UpdateProducerAccountTypeInput,
   ): Promise<ProducerAccountTypeChange> {
-    const { before, after } = await this.writer.write(async (tx) => {
+    const { value, changed } = await this.writer.write(async (tx) => {
       const current = await findType(tx, typeId);
+      if (!changesAccountType(current, input)) {
+        return { value: { before: current, after: current }, changed: false };
+      }
       const restoring = input.archived === false && current.archivedAt;
       if (input.label || restoring) {
         const label = input.label ?? {
           ar: current.labelAr,
           en: current.labelEn,
         };
-        await assertFree(tx, { label }, typeId);
+        assertLabelFree(label, await readLabelRows(tx), typeId);
       }
       const updated = await tx.producerAccountType.update({
         where: { id: typeId },
@@ -106,11 +119,11 @@ export class ProducerAccountTypeAdminService {
           ),
         },
       });
-      return { before: current, after: updated };
+      return { value: { before: current, after: updated }, changed: true };
     });
-    return this.change(SUBJECTS.TYPE, typeId, {
-      before: accountTypeSnapshot(before),
-      after: accountTypeSnapshot(after),
+    return this.change(SUBJECTS.TYPE, typeId, changed, {
+      before: accountTypeSnapshot(value.before),
+      after: accountTypeSnapshot(value.after),
     });
   }
 
@@ -120,7 +133,7 @@ export class ProducerAccountTypeAdminService {
     input: ReorderProducerAccountTypesInput,
   ): Promise<ProducerAccountTypeChange> {
     const accountGroup = parseGroup(group);
-    const before = await this.writer.write(async (tx) => {
+    const { value: before, changed } = await this.writer.write(async (tx) => {
       const current = await tx.producerAccountType.findMany({
         where: { group: accountGroup },
         select: { id: true },
@@ -134,10 +147,13 @@ export class ProducerAccountTypeAdminService {
           { expected: currentIds.length, received: input.ids.length },
         );
       }
+      if (isSameOrder(input.ids, currentIds)) {
+        return { value: currentIds, changed: false };
+      }
       await this.writer.applyOrder(tx, input.ids);
-      return currentIds;
+      return { value: currentIds, changed: true };
     });
-    return this.change(SUBJECTS.GROUP, accountGroup, {
+    return this.change(SUBJECTS.GROUP, accountGroup, changed, {
       before,
       after: input.ids,
     });
@@ -150,10 +166,12 @@ export class ProducerAccountTypeAdminService {
   private async change(
     subjectType: ProducerAccountTypeChange["subjectType"],
     subjectId: string,
+    changed: boolean,
     params: Record<string, unknown>,
   ): Promise<ProducerAccountTypeChange> {
     return {
       taxonomy: await this.accountTypes.view(),
+      changed,
       subjectType,
       subjectId,
       params,
@@ -179,18 +197,24 @@ async function findType(
   return type;
 }
 
-async function assertFree(
-  tx: AccountTypeTx,
-  candidate: AccountTypeCandidate,
+function readLabelRows(tx: AccountTypeTx): Promise<AccountTypeLabelRow[]> {
+  return tx.producerAccountType.findMany({ select: LABEL_COLUMNS });
+}
+
+/** 409 when a live type already uses one of the labels. */
+function assertLabelFree(
+  label: LocalizedLabelInput,
+  rows: readonly AccountTypeLabelRow[],
   excludeId?: string,
-): Promise<void> {
-  const rows = await tx.producerAccountType.findMany({ select: LABEL_COLUMNS });
-  const existingTypeId = findDuplicateAccountType(candidate, rows, excludeId);
-  if (existingTypeId) {
-    throw new ProducerAccountTypeDuplicateError(
-      "A producer account type with this name already exists",
-      undefined,
-      { existingTypeId },
-    );
-  }
+): void {
+  const existingTypeId = findLabelClash(label, rows, excludeId);
+  if (existingTypeId) throw duplicate(existingTypeId);
+}
+
+function duplicate(existingTypeId: string): ProducerAccountTypeDuplicateError {
+  return new ProducerAccountTypeDuplicateError(
+    "A producer account type with this name already exists",
+    undefined,
+    { existingTypeId },
+  );
 }

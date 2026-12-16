@@ -206,20 +206,61 @@ describe("integration — producer account types (round 4 set 3)", () => {
       });
     });
 
-    it("refuses a duplicate key or label with 409 and the clashing type", async () => {
+    it("refuses a label a live type uses with 409 and the clashing type", async () => {
       const brand = typesOf(PRODUCER_ACCOUNT_TYPE_TAXONOMY_SEED, "BRAND")[0]!;
 
-      const sameKey = await create("AGENCY", "brand!", "براند جديد").expect(
-        409,
-      );
-      expect(sameKey.body.code).toBe("PRODUCER_ACCOUNT_TYPE_DUPLICATE");
-      expect(sameKey.body.params).toEqual({ existingTypeId: brand.id });
+      // Same English label, folded: the key would clash too, the label decides.
+      const sameEnglish = await create(
+        "AGENCY",
+        "  brand ",
+        "براند جديد",
+      ).expect(409);
+      expect(sameEnglish.body.code).toBe("PRODUCER_ACCOUNT_TYPE_DUPLICATE");
+      expect(sameEnglish.body.params).toEqual({ existingTypeId: brand.id });
 
       const sameArabic = await create("AGENCY", "Brand house", "براند").expect(
         409,
       );
       expect(sameArabic.body.code).toBe("PRODUCER_ACCOUNT_TYPE_DUPLICATE");
+      expect(sameArabic.body.params).toEqual({ existingTypeId: brand.id });
       expect(await revision()).toBe(base);
+    });
+
+    it("numbers the key when a live type with a different label holds it", async () => {
+      const second = await create("BRAND", "Brand!", "براند تاني").expect(201);
+      const third = await create("BRAND", "Brand?", "براند تالت").expect(201);
+
+      expect(typesOf(view(second.body), "BRAND").map((t) => t.key)).toEqual([
+        "BRAND",
+        "BRAND_2",
+      ]);
+      expect(typesOf(view(third.body), "BRAND").map((t) => t.key)).toEqual([
+        "BRAND",
+        "BRAND_2",
+        "BRAND_3",
+      ]);
+      expect(await revision()).toBe(base + 2);
+    });
+
+    it("refuses a key an archived type holds with 409 naming it, so the admin restores it", async () => {
+      const created = view(
+        (await create("AGENCY", "PR Agency", "وكالة علاقات عامة").expect(201))
+          .body,
+      );
+      const archived = typesOf(created, "AGENCY").at(-1)!;
+      await as("patch", `/types/${archived.id}`)
+        .send({ archived: true })
+        .expect(200);
+      const before = await revision();
+
+      // A different label that folds to the archived type's key.
+      const clash = await create("AGENCY", "PR agency!", "مكتب علاقات").expect(
+        409,
+      );
+
+      expect(clash.body.code).toBe("PRODUCER_ACCOUNT_TYPE_DUPLICATE");
+      expect(clash.body.params).toEqual({ existingTypeId: archived.id });
+      expect(await revision()).toBe(before);
     });
 
     it("refuses a bad body with 400", async () => {
@@ -293,6 +334,22 @@ describe("integration — producer account types (round 4 set 3)", () => {
       await as("patch", `/types/${brand.id}`).send({}).expect(400);
       expect(await revision()).toBe(base);
     });
+
+    it("answers a no-op PATCH with the list as it is: no bump, no audit", async () => {
+      const brand = typesOf(PRODUCER_ACCOUNT_TYPE_TAXONOMY_SEED, "BRAND")[0]!;
+
+      const res = await as("patch", `/types/${brand.id}`)
+        .send({ label: { ...brand.label }, archived: false })
+        .expect(200);
+
+      expect(view(res.body).revision).toBe(base);
+      expect(await revision()).toBe(base);
+      expect(
+        await prisma.auditLog.count({
+          where: { action: "admin.producer_account_type_update" },
+        }),
+      ).toBe(0);
+    });
   });
 
   describe("reorder", () => {
@@ -336,33 +393,70 @@ describe("integration — producer account types (round 4 set 3)", () => {
         .expect(404);
       expect(await revision()).toBe(base);
     });
+
+    it("answers a reorder to the same order with the list as it is: no bump, no audit", async () => {
+      const brand = typesOf(PRODUCER_ACCOUNT_TYPE_TAXONOMY_SEED, "BRAND")[0]!;
+
+      const res = await as("put", "/groups/BRAND/types-order")
+        .send({ ids: [brand.id] })
+        .expect(200);
+
+      expect(view(res.body).revision).toBe(base);
+      expect(await revision()).toBe(base);
+      expect(
+        await prisma.auditLog.count({
+          where: { action: "admin.producer_account_types_reorder" },
+        }),
+      ).toBe(0);
+    });
   });
 
   describe("usage", () => {
+    let phoneSeq = 0;
+    async function producer(data: {
+      companyType: string;
+      accountGroup: ProducerAccountGroup | null;
+      accountTypeKey: string | null;
+      deleted?: boolean;
+    }): Promise<void> {
+      phoneSeq += 1;
+      const user = await prisma.user.create({
+        data: {
+          phone: `+2010955880${String(phoneSeq).padStart(2, "0")}`,
+          role: "PRODUCER",
+        },
+      });
+      await prisma.producerProfile.create({
+        data: {
+          userId: user.id,
+          companyName: `Usage ${phoneSeq}`,
+          companyType: data.companyType,
+          city: "Cairo",
+          governorate: "Cairo",
+          accountGroup: data.accountGroup,
+          accountTypeKey: data.accountTypeKey,
+          deletedAt: data.deleted ? new Date() : null,
+        },
+      });
+    }
+
     it("counts the live producers on each type", async () => {
-      const users = await Promise.all(
-        [1, 2, 3].map((n) =>
-          prisma.user.create({
-            data: { phone: `+20109558800${n}`, role: "PRODUCER" },
-          }),
-        ),
-      );
-      await Promise.all(
-        users.map((user, n) =>
-          prisma.producerProfile.create({
-            data: {
-              userId: user.id,
-              companyName: `Usage ${n}`,
-              companyType: n === 2 ? "brand" : "agency",
-              city: "Cairo",
-              governorate: "Cairo",
-              accountGroup: n === 2 ? "BRAND" : "AGENCY",
-              accountTypeKey: n === 2 ? "BRAND" : "ADVERTISING_AGENCY",
-              deletedAt: n === 1 ? new Date() : null,
-            },
-          }),
-        ),
-      );
+      await producer({
+        companyType: "agency",
+        accountGroup: "AGENCY",
+        accountTypeKey: "ADVERTISING_AGENCY",
+      });
+      await producer({
+        companyType: "agency",
+        accountGroup: "AGENCY",
+        accountTypeKey: "ADVERTISING_AGENCY",
+        deleted: true,
+      });
+      await producer({
+        companyType: "brand",
+        accountGroup: "BRAND",
+        accountTypeKey: "BRAND",
+      });
 
       const res = await as("get", "/usage").expect(200);
 
@@ -371,6 +465,31 @@ describe("integration — producer account types (round 4 set 3)", () => {
         pat_advertising_agency: { producers: 1 },
         pat_brand: { producers: 1 },
       });
+    });
+
+    it("counts a row an older revision wrote under the type the API reads for it", async () => {
+      // Created without a group or type: the group's default.
+      await producer({
+        companyType: "studio",
+        accountGroup: null,
+        accountTypeKey: null,
+      });
+      // companyType moved, the stored group and type stayed behind: the new
+      // group's default, not the stale key.
+      await producer({
+        companyType: "brand",
+        accountGroup: "AGENCY",
+        accountTypeKey: "ADVERTISING_AGENCY",
+      });
+
+      const res = await as("get", "/usage").expect(200);
+
+      expect(ProducerAccountTypeUsageResponse.parse(res.body).byTypeId).toEqual(
+        {
+          pat_media_production_house: { producers: 1 },
+          pat_brand: { producers: 1 },
+        },
+      );
     });
   });
 });

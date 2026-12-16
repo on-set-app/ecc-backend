@@ -492,7 +492,10 @@ export class ProducerAccountTypeInvalidError extends AppError {
   readonly status = 400;
 }
 
-/** Round 4 set 3: a new type's key or label is taken (params.existingTypeId). */
+/**
+ * Round 4 set 3: a label a live type uses, or a new type's key an archived
+ * type holds (params.existingTypeId).
+ */
 export class ProducerAccountTypeDuplicateError extends AppError {
   readonly code = ErrorCodes.PRODUCER_ACCOUNT_TYPE_DUPLICATE;
   readonly status = 409;

@@ -199,8 +199,9 @@ export const ErrorCodes = {
   // Company logo (ON-SET Phase 9) — same key discipline as the cover.
   PRODUCER_LOGO_KEY_INVALID: "PRODUCER_LOGO_KEY_INVALID",
 
-  // Round 4 set 3: admin-managed producer account types. A new type's key or
-  // label clashes with an existing type (params.existingTypeId); a reorder
+  // Round 4 set 3: admin-managed producer account types. A label clashes
+  // with a live type, or a new type's key with an archived one
+  // (params.existingTypeId); a reorder
   // list is not exactly the group's types; a profile's accountTypeKey is
   // unknown, archived or outside its group (params.accountTypeKey,
   // params.accountGroup).

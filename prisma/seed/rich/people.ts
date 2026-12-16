@@ -8,9 +8,13 @@
  * is "Talent 1 / Cairo / 1995-01-01" hide every layout and null-handling bug
  * the console has.
  */
-import type { PrismaClient } from "@prisma/client";
+import type { PrismaClient, ProducerAccountGroup } from "@prisma/client";
 
-import { defaultEntityTypeFor } from "../../../src/shared/taxonomy/producer-account-groups";
+import {
+  defaultEntityTypeFor,
+  PRODUCER_ACCOUNT_DEFAULT_TYPE_KEYS,
+  producerAccountGroupOfCompanyType,
+} from "../../../src/shared/taxonomy/producer-account-groups";
 
 import { MediaFactory, initialsOf, type GeneratedMedia } from "./media";
 import {
@@ -627,6 +631,13 @@ export async function seedRichProducers(
             companyName: company.ar,
             companyType: company.type,
             entityType: defaultEntityTypeFor(company.type),
+            // Round 4 set 3: the group and its default type, as the API reads
+            // them (a legacy "production_house" is a production company).
+            accountGroup: seedAccountGroup(company.type),
+            accountTypeKey:
+              PRODUCER_ACCOUNT_DEFAULT_TYPE_KEYS[
+                seedAccountGroup(company.type)
+              ],
             city: place.city,
             governorate: place.governorate,
             website: `https://${company.type}-${i + 1}.onset.test`,
@@ -710,4 +721,9 @@ export async function seedRichProducers(
   }
 
   return seeded;
+}
+
+/** The group a seeded companyType reads as (accountGroupOf, for COMPANY rows). */
+function seedAccountGroup(companyType: string): ProducerAccountGroup {
+  return producerAccountGroupOfCompanyType(companyType) ?? "PRODUCTION_COMPANY";
 }

@@ -24,6 +24,9 @@ import { LocalizedLabelInput, LocalizedLabelView } from "./skill-taxonomy";
 // Storage rule: ProducerProfile.accountTypeKey stores a type's `key`. Keys are
 // UPPER_SNAKE, generated from the English label when the type is created, and
 // never change; admins edit labels only. A type never moves between groups.
+// When a live type already holds the generated key (a different label that
+// folds to it: "Post-production" / "Post production"), the new type gets
+// KEY_2, KEY_3, … instead.
 //
 // `PRODUCER_ACCOUNT_TYPE_TAXONOMY_SEED` is the frozen first version (revision
 // 0): the migration inserted exactly this and the mobile app bundles it as its
@@ -82,6 +85,8 @@ export function producerAccountTypesEtag(revision: number): string {
 // Admin — /v1/admin/producer-account-types/**
 // Every mutation responds with the full, fresh ProducerAccountTypeTaxonomyView
 // (archived types included) and bumps the revision in the same transaction.
+// A no-op (a PATCH to the same labels / archived state, a reorder to the same
+// order) answers 200 with the list as it is: no bump, no audit row.
 //
 //   GET   /v1/admin/producer-account-types                           → view
 //   GET   /v1/admin/producer-account-types/usage                     → ProducerAccountTypeUsageResponse
@@ -91,9 +96,9 @@ export function producerAccountTypesEtag(revision: number): string {
 //
 // No DELETE (archive instead) and no group CRUD (groups are a code list).
 // Errors: 404 NOT_FOUND (type id, or a group that is not one of the four);
-// 409 PRODUCER_ACCOUNT_TYPE_DUPLICATE (params.existingTypeId: the key the
-// English label gives is taken — archived types included, restore it
-// instead — or a label matches a live type's); 409
+// 409 PRODUCER_ACCOUNT_TYPE_DUPLICATE (params.existingTypeId: a label matches
+// a live type's, or an ARCHIVED type holds the key the English label gives —
+// restore it instead; a live holder gets a numbered key, no 409); 409
 // PRODUCER_ACCOUNT_TYPE_STALE_ORDER (ids are not exactly the group's types);
 // 400 VALIDATION_FAILED.
 // -----------------------------------------------------------------------------

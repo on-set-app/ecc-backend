@@ -116,6 +116,18 @@ function requestedGroup(
   );
 }
 
+/** Where the group came from, as the client would recognise it. */
+function groupSource(
+  input: ProducerAccountInput,
+  group: ProducerAccountGroup,
+): string {
+  if (input.accountGroup !== undefined) return `accountGroup ${group}`;
+  if (input.companyType !== undefined) {
+    return `companyType "${input.companyType}"`;
+  }
+  return `the account's group ${group}`;
+}
+
 /**
  * Where a create (`current` null) or an update leaves the account's group,
  * or 400 VALIDATION_FAILED when the call contradicts itself: companyType vs
@@ -133,7 +145,7 @@ export function planProducerAccount(
   if (input.entityType !== undefined && input.entityType !== meta.entityType) {
     throw fieldError(
       "entityType",
-      `entityType ${input.entityType} does not match companyType "${meta.value}" (${meta.label.en}), which verifies as ${meta.entityType}. Production companies, brands and agencies verify as COMPANY; independent professionals (freelance) as INDIVIDUAL.`,
+      `entityType ${input.entityType} does not match ${groupSource(input, group)} (${meta.label.en}), which verifies as ${meta.entityType}. Production companies, brands and agencies verify as COMPANY; independent professionals (freelance) as INDIVIDUAL.`,
     );
   }
   if (meta.entityType === "INDIVIDUAL") {

@@ -26,6 +26,8 @@ export type ProducerAccountTypeAuditSubject =
 
 export interface ProducerAccountTypeChange {
   readonly taxonomy: ProducerAccountTypeTaxonomyView;
+  /** False for a no-op (same labels / state / order): nothing to audit. */
+  readonly changed: boolean;
   readonly subjectType: ProducerAccountTypeAuditSubject;
   readonly subjectId: string;
   /** `before` / `after` (null on create). */

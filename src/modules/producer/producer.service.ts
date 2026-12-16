@@ -56,10 +56,14 @@ function aboutText(about: string | null | undefined): string | null {
  * Round 4 set 3: contactName / jobTitle belong to organisations. An
  * INDIVIDUAL account clears any stored value (planProducerAccount already
  * refused a non-null one sent with it); an organisation takes what was sent.
+ * `groupEntityType` is the entity type of the group the account ends up in —
+ * the one planProducerAccount checked against — not the stored entityType,
+ * which a verified set-2 row can hold out of step with its group. One source
+ * for both steps: a value either saves or is a 400, never silently dropped.
  */
 function contactFields(
   input: Pick<UpdateProducerProfileInput, "contactName" | "jobTitle">,
-  entityType: ProducerEntityType,
+  groupEntityType: ProducerEntityType,
   current: Pick<ProducerProfile, "contactName" | "jobTitle">,
 ): Pick<Prisma.ProducerProfileUpdateInput, "contactName" | "jobTitle"> {
   const data: Pick<
@@ -67,7 +71,7 @@ function contactFields(
     "contactName" | "jobTitle"
   > = {};
   for (const field of ["contactName", "jobTitle"] as const) {
-    if (entityType === "INDIVIDUAL") {
+    if (groupEntityType === "INDIVIDUAL") {
       if (current[field] !== null) data[field] = null;
     } else if (input[field] !== undefined) {
       data[field] = input[field];
@@ -190,7 +194,7 @@ export class ProducerService {
             ? null
             : this.logoUrlFromKey(current.id, input.logoKey),
       }),
-      ...contactFields(input, entityType, current),
+      ...contactFields(input, account.entityType, current),
       ...(input.about !== undefined && { about: aboutText(input.about) }),
       ...(input.socialLinks !== undefined && {
         socialLinks: input.socialLinks,

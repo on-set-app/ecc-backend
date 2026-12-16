@@ -124,6 +124,8 @@ async function seedVerifiedProducer(prisma: PrismaClient): Promise<void> {
           companyName: "استوديو الاختبار",
           companyType: "studio",
           entityType: "COMPANY",
+          accountGroup: "PRODUCTION_COMPANY",
+          accountTypeKey: "MEDIA_PRODUCTION_HOUSE",
           city: "Cairo",
           governorate: "Cairo",
           verified: true,
@@ -167,6 +169,9 @@ async function seedUnverifiedProducer(prisma: PrismaClient): Promise<void> {
           // Round 4 set 2: an independent professional verifies with a
           // personal ID; nothing filed yet (state NOT_SUBMITTED).
           entityType: "INDIVIDUAL",
+          // Round 4 set 3: the independent group and its default type.
+          accountGroup: "INDEPENDENT",
+          accountTypeKey: "PRODUCER",
           city: "Giza",
           governorate: "Giza",
         },

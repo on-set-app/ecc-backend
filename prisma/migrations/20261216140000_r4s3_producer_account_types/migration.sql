@@ -78,23 +78,35 @@ INSERT INTO "ProducerAccountTypeMeta" ("id", "revision", "updatedAt") VALUES (1,
 -- ---- runs everything below this line again) ---------------------------------
 
 -- The group follows the set-2 company type: studio, agency, freelance, brand.
--- A legacy value outside those four falls back on the entity type: a person
--- is an independent professional, anything else a production company.
-UPDATE "ProducerProfile"
-SET "accountGroup" = CASE "companyType"
-      WHEN 'studio' THEN 'PRODUCTION_COMPANY'::"ProducerAccountGroup"
-      WHEN 'agency' THEN 'AGENCY'::"ProducerAccountGroup"
-      WHEN 'freelance' THEN 'INDEPENDENT'::"ProducerAccountGroup"
-      WHEN 'brand' THEN 'BRAND'::"ProducerAccountGroup"
-      ELSE CASE "entityType"
-        WHEN 'INDIVIDUAL' THEN 'INDEPENDENT'::"ProducerAccountGroup"
-        ELSE 'PRODUCTION_COMPANY'::"ProducerAccountGroup"
-      END
-    END
-WHERE "accountGroup" IS NULL;
+-- That also repairs a row an older revision changed during the rollout: it
+-- moves companyType but leaves the stored group behind, and companyType (the
+-- newer write) wins. A legacy value outside those four says nothing: the
+-- stored group stays, and a row without one goes by its entity type (a
+-- person is an independent professional, anything else a production
+-- company). The API reads rows the same way (accountGroupOf).
+UPDATE "ProducerProfile" p
+SET "accountGroup" = g."group"
+FROM (
+  SELECT "id",
+    (CASE "companyType"
+      WHEN 'studio' THEN 'PRODUCTION_COMPANY'
+      WHEN 'agency' THEN 'AGENCY'
+      WHEN 'freelance' THEN 'INDEPENDENT'
+      WHEN 'brand' THEN 'BRAND'
+      ELSE COALESCE("accountGroup"::text,
+        CASE "entityType"
+          WHEN 'INDIVIDUAL' THEN 'INDEPENDENT'
+          ELSE 'PRODUCTION_COMPANY'
+        END)
+    END)::"ProducerAccountGroup" AS "group"
+  FROM "ProducerProfile"
+) g
+WHERE g."id" = p."id"
+  AND p."accountGroup" IS DISTINCT FROM g."group";
 
 -- Every profile starts on its group's default type. A key that is missing or
--- belongs to another group (an old revision changed companyType) is reset.
+-- belongs to another group (the group just moved above) is reset; a type of
+-- the profile's own group, archived or not, stays.
 UPDATE "ProducerProfile" p
 SET "accountTypeKey" = CASE p."accountGroup"
       WHEN 'PRODUCTION_COMPANY' THEN 'MEDIA_PRODUCTION_HOUSE'

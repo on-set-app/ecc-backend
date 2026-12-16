@@ -280,7 +280,7 @@ describe("ProducerService — account group and type on update", () => {
     expect(updated()).toEqual({ companyType: "agency" });
   });
 
-  it("moves to another group: default type, companyType and entityType follow", async () => {
+  it("moves to another organisation group: default type and companyType follow, entityType stays COMPANY", async () => {
     const { service, updated, recompute } = setup();
     await service.updateOwn("u1", { accountGroup: "BRAND" });
     expect(updated()).toEqual({
@@ -339,6 +339,57 @@ describe("ProducerService — account group and type on update", () => {
     // null is fine (nothing to clear).
     await service.updateOwn("u1", { contactName: null, city: "Giza" });
     expect(repo.update).toHaveBeenCalledWith("p1", { city: "Giza" });
+  });
+
+  describe("a verified row set 2 left with entityType out of step with its group", () => {
+    // normaliseEntityTypes skips verified rows, so these exist. The group's
+    // entity type decides the contact fields — when they are checked and
+    // when they are kept — so a value either saves or is a 400.
+    it("saves a contact person on a studio still verified as INDIVIDUAL", async () => {
+      const studio = profile({
+        companyType: "studio",
+        entityType: "INDIVIDUAL",
+        verified: true,
+        verifiedEntityType: "INDIVIDUAL",
+        accountGroup: "PRODUCTION_COMPANY",
+        accountTypeKey: "MEDIA_PRODUCTION_HOUSE",
+        contactName: null,
+        jobTitle: null,
+      });
+      const { service, updated, recompute } = setup(studio);
+
+      await service.updateOwn("u1", { contactName: "Mona", jobTitle: "CEO" });
+
+      expect(updated()).toEqual({ contactName: "Mona", jobTitle: "CEO" });
+      expect(recompute).not.toHaveBeenCalled();
+    });
+
+    it("refuses, and clears, a contact person on a freelancer still verified as COMPANY", async () => {
+      const freelancer = profile({
+        companyType: "freelance",
+        entityType: "COMPANY",
+        verified: true,
+        verifiedEntityType: "COMPANY",
+        accountGroup: "INDEPENDENT",
+        accountTypeKey: "PRODUCER",
+      });
+      const { service, repo } = setup(freelancer);
+
+      await expect(
+        service.updateOwn("u1", { contactName: "Karim" }),
+      ).rejects.toMatchObject({
+        code: "VALIDATION_FAILED",
+        params: { field: "contactName" },
+      });
+      expect(repo.update).not.toHaveBeenCalled();
+
+      await service.updateOwn("u1", { city: "Giza" });
+      expect(repo.update).toHaveBeenCalledWith("p1", {
+        city: "Giza",
+        contactName: null,
+        jobTitle: null,
+      });
+    });
   });
 
   it("sets and clears the contact person, about and links of an organisation", async () => {

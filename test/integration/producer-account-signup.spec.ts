@@ -276,6 +276,38 @@ describe("integration — producer sign-up extras (round 4 set 3)", () => {
       expect(res.status).toBe(400);
       expect(res.body.params.issues[0].path).toEqual(["jobTitle"]);
     });
+
+    it("saves a contact person on a verified studio set 2 left as INDIVIDUAL", async () => {
+      // normaliseEntityTypes skips verified rows, so a studio can still be
+      // verified as a person. Its group decides the contact fields.
+      const producer = await signIn("PRODUCER");
+      await prisma.producerProfile.create({
+        data: {
+          userId: producer.userId,
+          companyName: "Nile Films",
+          companyType: "studio",
+          entityType: "INDIVIDUAL",
+          verified: true,
+          verifiedAt: new Date(),
+          verifiedEntityType: "INDIVIDUAL",
+          city: "Cairo",
+          governorate: "Cairo",
+          accountGroup: "PRODUCTION_COMPANY",
+          accountTypeKey: "MEDIA_PRODUCTION_HOUSE",
+        },
+      });
+
+      const res = await patchMe(producer.auth, {
+        contactName: "Mona Adel",
+        jobTitle: "Producer",
+      }).expect(200);
+
+      expect(res.body).toMatchObject({
+        entityType: "INDIVIDUAL",
+        contactName: "Mona Adel",
+        jobTitle: "Producer",
+      });
+    });
   });
 
   describe("who sees what", () => {
