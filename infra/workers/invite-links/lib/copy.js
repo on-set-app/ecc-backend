@@ -16,6 +16,7 @@ export const COPY = {
     headingPersonal: "{name} invited you to ON-SET",
     headingPartner: "An invite from {partner}",
     headingGeneric: "You're invited to ON-SET",
+    headingNeutral: "Join ON-SET with this code",
     photoAlt: "Photo of {name}",
     intro: "ON-SET is where talent in Egypt finds casting calls.",
     codeLabel: "Your referral code",
@@ -50,10 +51,6 @@ export const COPY = {
         "Invites are paused for now",
         "Sign-ups with invites are paused. Try again later.",
       ],
-      RATE_LIMITED: [
-        "Too many tries",
-        "Wait a little, then open the link again.",
-      ],
       ERROR: [
         "We couldn't check this invite",
         "Check your connection and try again. You can still type the code in the app.",
@@ -70,6 +67,7 @@ export const COPY = {
     headingPersonal: "وصلتك دعوة من {name} لـ ON-SET",
     headingPartner: "وصلتك دعوة من {partner}",
     headingGeneric: "وصلتك دعوة لـ ON-SET",
+    headingNeutral: "انضم لـ ON-SET بالكود ده",
     photoAlt: "صورة {name}",
     intro: "ON-SET هو المكان اللي المواهب في مصر بتلاقي فيه إعلانات الكاستينج.",
     codeLabel: "كود الدعوة بتاعك",
@@ -98,7 +96,6 @@ export const COPY = {
         "الدعوات واقفة دلوقتي",
         "التسجيل بالدعوات واقف مؤقتًا. جرّب تاني بعدين.",
       ],
-      RATE_LIMITED: ["محاولات كتير", "استنى شوية وافتح اللينك تاني."],
       ERROR: [
         "معرفناش نتأكد من الدعوة",
         "اتأكد إن النت شغّال وجرّب تاني. تقدر برضه تكتب الكود في التطبيق.",

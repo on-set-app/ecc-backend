@@ -2,21 +2,25 @@
 //   { state: "VALID", code, displayCode, inviterFirstName, inviterPhotoUrl, partnerName }
 //   { state: "NOT_FOUND" | "USED_UP" | "EXPIRED" | "REVOKED" }
 //   { state: "PAUSED", pausedMessage: { en, ar } | null }
-//   { state: "RATE_LIMITED" }   the API answered 429
-//   { state: "ERROR" }          anything else: network, timeout, 5xx, unexpected body
+//   { state: "NEUTRAL" }   no lookup (see below), or the API answered 429
+//   { state: "ERROR" }     anything else: bad API_ORIGIN, network, timeout, 5xx, unexpected body
 //
 // Client IP: the API rate-limits invalid lookups per IP (10 an hour). It trusts the caller's
 // address only from x-onset-client-ip sent together with x-onset-proxy-secret, the pattern of
-// infra/workers/api-proxy and src/common/middleware/client-ip.middleware.ts. So when this
-// Worker has the PROXY_SECRET secret it sends both; without it, every visitor shares this
-// Worker's address in the API's eyes. The api-proxy drops incoming copies of both headers,
-// so this only takes effect when API_ORIGIN is the Cloud Run URL (docs/referral/LINKS.md).
+// infra/workers/api-proxy and src/common/middleware/client-ip.middleware.ts. The api-proxy at
+// api.on-set.app drops incoming copies of both headers, so the IP gets through only with the
+// PROXY_SECRET secret AND API_ORIGIN set to the Cloud Run URL (docs/referral/LINKS.md).
+// Otherwise every visitor would share this Worker's address, and ten bad links would lock
+// every invite page for an hour: so then there is no lookup at all, and the page is the
+// neutral one (the code, Copy, Open in the app). A 429 also gets the neutral page.
 
 import { displayCode as toDisplayCode } from "./code.js";
 
 export const CLIENT_IP_HEADER = "x-onset-client-ip";
 export const PROXY_SECRET_HEADER = "x-onset-proxy-secret";
 export const DEFAULT_API_ORIGIN = "https://api.on-set.app";
+/** The public API host, behind the api-proxy: client-IP headers never get through it. */
+export const PUBLIC_API_HOST = "api.on-set.app";
 const TIMEOUT_MS = 4000;
 
 export const INVALID_REASONS = [
@@ -37,15 +41,28 @@ export function apiOrigin(env) {
 }
 
 export async function lookupCode(code, request, env, fetchImpl = fetch) {
+  let origin;
+  try {
+    origin = apiOrigin(env);
+  } catch {
+    return { state: "ERROR" };
+  }
+  const clientIp = request.headers.get("cf-connecting-ip");
+  if (
+    !env.PROXY_SECRET ||
+    !clientIp ||
+    new URL(origin).hostname === PUBLIC_API_HOST
+  ) {
+    return { state: "NEUTRAL" };
+  }
   let response;
   try {
-    const target = `${apiOrigin(env)}/v1/referrals/${encodeURIComponent(code)}`;
-    const headers = { accept: "application/json" };
-    const clientIp = request.headers.get("cf-connecting-ip");
-    if (env.PROXY_SECRET && clientIp) {
-      headers[CLIENT_IP_HEADER] = clientIp;
-      headers[PROXY_SECRET_HEADER] = env.PROXY_SECRET;
-    }
+    const target = `${origin}/v1/referrals/${encodeURIComponent(code)}`;
+    const headers = {
+      accept: "application/json",
+      [CLIENT_IP_HEADER]: clientIp,
+      [PROXY_SECRET_HEADER]: env.PROXY_SECRET,
+    };
     response = await fetchImpl(target, {
       method: "GET",
       headers,
@@ -55,7 +72,8 @@ export async function lookupCode(code, request, env, fetchImpl = fetch) {
   } catch {
     return { state: "ERROR" };
   }
-  if (response.status === 429) return { state: "RATE_LIMITED" };
+  // Rate-limited (this visitor, or a shared address): say nothing about the code.
+  if (response.status === 429) return { state: "NEUTRAL" };
   if (response.status !== 200) return { state: "ERROR" };
   let body;
   try {

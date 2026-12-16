@@ -24,6 +24,15 @@ export function parseCode(raw) {
   return NORMALISED.test(code) ? code : null;
 }
 
+// A code that can exist: personal codes are 8 symbols, campaign codes 4–24 after
+// normalisation (CONTRACT §1). The neutral page (no lookup) shows only these.
+const EXISTING_FORMAT = /^[A-Z0-9]{4,24}$/;
+
+/** True when a normalised code has a format the backend can have stored. */
+export function looksLikeCode(code) {
+  return typeof code === "string" && EXISTING_FORMAT.test(code);
+}
+
 export function displayCode(code) {
   return `${PREFIX}-${code}`;
 }

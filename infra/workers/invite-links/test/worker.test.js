@@ -5,8 +5,12 @@ import worker from "../index.js";
 import { CLIENT_IP_HEADER, PROXY_SECRET_HEADER } from "../lib/api.js";
 import { escapeHtml } from "../lib/page.js";
 
+// The lookup is on: a secret, and an API origin that is not the public api.on-set.app host.
+const SECRET = "s".repeat(64);
+const VISITOR_IP = "203.0.113.7";
 const ENV = {
   API_ORIGIN: "https://api.example.test",
+  PROXY_SECRET: SECRET,
   APPLE_TEAM_ID: "TEAM123456",
   IOS_BUNDLE_ID: "app.on-set",
   ANDROID_PACKAGE: "app.onset",
@@ -46,8 +50,24 @@ afterEach(() => {
 
 function get(path, { headers = {}, env = ENV, method = "GET" } = {}) {
   return worker.fetch(
-    new Request(`https://on-set.app${path}`, { method, headers }),
+    new Request(`https://on-set.app${path}`, {
+      method,
+      headers: { "cf-connecting-ip": VISITOR_IP, ...headers },
+    }),
     env,
+  );
+}
+
+/** The neutral page: the code, Copy, Open in the app, stores; nothing about the invite. */
+function assertNeutral(html, display = "ONSET-7KQ4M2XA") {
+  assert.match(html, new RegExp(`>${display}<`));
+  assert.match(html, /<button id="copy"/);
+  assert.match(html, /href="onset:\/\/i\/7KQ4M2XA"/);
+  assert.match(html, /<script nonce=/);
+  assert.doesNotMatch(html, /<img|<bdi>|invited you|Mona/);
+  assert.doesNotMatch(
+    html,
+    /used up|expired|no longer works|paused|couldn&#39;t (find|check)|Too many/i,
   );
 }
 
@@ -308,12 +328,12 @@ describe("GET /i/:code — API failure", () => {
     assert.equal((await get("/i/7KQ4M2XA")).status, 502);
   });
 
-  it("renders a rate-limited state on 429", async () => {
-    apiAnswers({ code: "RATE_LIMITED" }, 429);
+  it("renders the neutral page, not an error, when the API answers 429", async () => {
+    apiAnswers({ code: "OTP_TOO_MANY_ATTEMPTS" }, 429);
     const res = await get("/i/7KQ4M2XA?lang=en");
-    assert.equal(res.status, 429);
+    assert.equal(res.status, 200);
     assert.equal(res.headers.get("cache-control"), "no-store");
-    assert.match(await res.text(), /Too many tries/);
+    assertNeutral(await res.text());
   });
 
   it("refuses a non-https API_ORIGIN", async () => {
@@ -326,24 +346,71 @@ describe("GET /i/:code — API failure", () => {
 });
 
 describe("client IP forwarding", () => {
-  it("sends no trust headers without PROXY_SECRET", async () => {
-    await get("/i/7KQ4M2XA", {
-      headers: { "cf-connecting-ip": "203.0.113.7" },
-    });
+  it("sends the visitor's IP with the shared secret", async () => {
+    await get("/i/7KQ4M2XA");
     const headers = calls[0].init.headers;
-    assert.equal(headers[CLIENT_IP_HEADER], undefined);
-    assert.equal(headers[PROXY_SECRET_HEADER], undefined);
+    assert.equal(headers[CLIENT_IP_HEADER], VISITOR_IP);
+    assert.equal(headers[PROXY_SECRET_HEADER], SECRET);
+  });
+});
+
+describe("GET /i/:code — neutral page when the visitor's IP cannot reach the API", () => {
+  // Without the IP, every visitor would share one rate-limit bucket at the API.
+  const cases = [
+    ["no PROXY_SECRET", { ...ENV, PROXY_SECRET: "" }, {}],
+    ["no API_ORIGIN (the public host)", { ...ENV, API_ORIGIN: "" }, {}],
+    [
+      "API_ORIGIN is api.on-set.app",
+      { ...ENV, API_ORIGIN: "https://api.on-set.app" },
+      {},
+    ],
+    [
+      "API_ORIGIN is api.on-set.app with a path",
+      { ...ENV, API_ORIGIN: "https://API.on-set.app/" },
+      {},
+    ],
+    ["no visitor IP", ENV, { "cf-connecting-ip": "" }],
+  ];
+  for (const [label, env, headers] of cases) {
+    it(`${label}: no API call, the code with Copy and Open in the app`, async () => {
+      const res = await get("/i/onset-7kq4-m2xa?lang=en", { env, headers });
+      assert.equal(calls.length, 0);
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get("cache-control"), "no-store");
+      const html = await res.text();
+      assertNeutral(html);
+      assert.match(html, /Join ON-SET with this code/);
+      const ar = await (await get("/i/7KQ4M2XA", { env, headers })).text();
+      assert.match(ar, /<h1>انضم لـ ON-SET بالكود ده<\/h1>/);
+      assert.equal(calls.length, 0);
+    });
+  }
+
+  it("shows the store buttons", async () => {
+    const env = {
+      ...ENV,
+      PROXY_SECRET: "",
+      APP_STORE_URL: "https://apps.apple.com/app/id1",
+      PLAY_STORE_URL: "https://play.google.com/store/apps/details?id=app.onset",
+    };
+    const html = await (await get("/i/7KQ4M2XA?lang=en", { env })).text();
+    assert.match(html, /Download on the App Store/);
+    assert.match(html, /Get it on Google Play/);
   });
 
-  it("sends the visitor's IP with the shared secret when PROXY_SECRET is set", async () => {
-    const env = { ...ENV, PROXY_SECRET: "s".repeat(64) };
-    await get("/i/7KQ4M2XA", {
-      env,
-      headers: { "cf-connecting-ip": "203.0.113.7" },
-    });
-    const headers = calls[0].init.headers;
-    assert.equal(headers[CLIENT_IP_HEADER], "203.0.113.7");
-    assert.equal(headers[PROXY_SECRET_HEADER], "s".repeat(64));
+  it("shows only a code of a format that can exist (4 to 24 letters and digits)", async () => {
+    const env = { ...ENV, PROXY_SECRET: "" };
+    for (const raw of ["ABC", "A".repeat(25)]) {
+      const res = await get(`/i/${raw}?lang=en`, { env });
+      assert.equal(res.status, 404);
+      const html = await res.text();
+      assert.match(html, /We couldn&#39;t find this invite/);
+      assert.doesNotMatch(html, /<button id="copy"/);
+    }
+    const campaign = await get("/i/onset-auc-theatre?lang=en", { env });
+    assert.equal(campaign.status, 200);
+    assert.match(await campaign.text(), />ONSET-AUCTHEATRE</);
+    assert.equal(calls.length, 0);
   });
 });
 

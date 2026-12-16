@@ -194,7 +194,8 @@ jobs:
           API_RUN_URL: ${{ vars.API_RUN_URL }}
         run: |
           # Call the API on Cloud Run directly when its URL is known, so the visitor's IP can
-          # reach the rate limit (needs the Worker secret PROXY_SECRET); else api.on-set.app.
+          # reach the rate limit (needs the Worker secret PROXY_SECRET). Without both, the
+          # invite page looks nothing up and shows the neutral page (docs/referral/LINKS.md).
           if [ -n "$API_RUN_URL" ]; then
             npx --yes wrangler@4.153.0 deploy --var "API_ORIGIN:${API_RUN_URL}"
           else

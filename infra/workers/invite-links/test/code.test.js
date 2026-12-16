@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { displayCode, normaliseCode, parseCode } from "../lib/code.js";
+import {
+  displayCode,
+  looksLikeCode,
+  normaliseCode,
+  parseCode,
+} from "../lib/code.js";
 
 describe("normaliseCode (CONTRACT §1)", () => {
   it("handles the contract's examples", () => {
@@ -44,5 +49,20 @@ describe("parseCode", () => {
 describe("displayCode", () => {
   it("adds the ONSET- prefix", () => {
     assert.equal(displayCode("7KQ4M2XA"), "ONSET-7KQ4M2XA");
+  });
+});
+
+describe("looksLikeCode (a format the backend can have stored)", () => {
+  it("accepts 4 to 24 letters and digits", () => {
+    assert.equal(looksLikeCode("7KQ4M2XA"), true);
+    assert.equal(looksLikeCode("FEST"), true);
+    assert.equal(looksLikeCode("A".repeat(24)), true);
+  });
+
+  it("refuses anything else", () => {
+    assert.equal(looksLikeCode("ABC"), false);
+    assert.equal(looksLikeCode("A".repeat(25)), false);
+    assert.equal(looksLikeCode("7kq4m2xa"), false);
+    assert.equal(looksLikeCode(null), false);
   });
 });

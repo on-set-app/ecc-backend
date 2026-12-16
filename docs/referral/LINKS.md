@@ -5,7 +5,7 @@ The Worker `on-set-invite-links` (`infra/workers/invite-links/`) serves three th
 
 | Path | What |
 |---|---|
-| `GET /i/:code` | The invite page. Normalises the code (CONTRACT §1), calls `GET /v1/referrals/:code` (§3) and shows the inviter's first name and photo (or the partner name), the code as `ONSET-XXXXXXXX` with a Copy button, **Open in the app** (`onset://i/<code>`), the store buttons, or a clear message for `NOT_FOUND`, `USED_UP`, `EXPIRED`, `REVOKED`, `PAUSED` (with the admin's paused message), too many tries (429) and API failure. Arabic first; `?lang=en` or an English `Accept-Language` gives English. |
+| `GET /i/:code` | The invite page. Normalises the code (CONTRACT §1). **With inviter details on** (step 6) it calls `GET /v1/referrals/:code` (§3) and shows the inviter's first name and photo (or the partner name), the code as `ONSET-XXXXXXXX` with a Copy button, **Open in the app** (`onset://i/<code>`), the store buttons, or a clear message for `NOT_FOUND`, `USED_UP`, `EXPIRED`, `REVOKED`, `PAUSED` (with the admin's paused message) and API failure. **Otherwise**, and whenever the API answers 429, it makes no claim about the code: a neutral page with the code in large type (only a format that can exist: 4–24 letters and digits), Copy, Open in the app and the store buttons, no inviter details. Arabic first; `?lang=en` or an English `Accept-Language` gives English. |
 | `GET /.well-known/apple-app-site-association` | iOS Universal Links: `LY8LHRDJ97.app.on-set`, paths `/i/*`. |
 | `GET /.well-known/assetlinks.json` | Android App Links for `app.onset`. `[]` until a fingerprint is set. |
 
@@ -48,18 +48,26 @@ Valid pages are cached for 60 s in the browser; every other state is `no-store`.
      public on the App Store (TestFlight links don't belong here).
    - `PLAY_STORE_URL`: `https://play.google.com/store/apps/details?id=app.onset` once the app is
      published on Google Play.
-6. **The visitor's IP** (recommended before the referral switch is turned on). The API allows
-   10 invalid code lookups per IP per hour. Without help, every page visitor looks like the same
-   Cloudflare address to the API, so a handful of bad links could put every invite page into
-   the "Too many tries" state for an hour. The Worker passes the real IP the same way the API
-   proxy does (`x-onset-client-ip` + `x-onset-proxy-secret`), once it has the secret:
-   ```sh
-   cd infra/workers/invite-links
-   printf %s "$PROXY" | npx wrangler@4.153.0 secret put PROXY_SECRET   # same value as proxy-shared-secret
-   ```
-   This works because `deploy.yml` points `API_ORIGIN` at the Cloud Run URL (`API_RUN_URL`);
-   the API proxy at `api.on-set.app` drops these two headers from anyone who calls it. Without
-   the secret the page still works, with the shared limit.
+6. **Inviter details on the page** (optional). The API allows 10 invalid code lookups per IP per
+   hour. The page may look a code up only when it can pass the visitor's real IP the way the API
+   proxy does (`x-onset-client-ip` + `x-onset-proxy-secret`); otherwise every visitor would look
+   like the same Cloudflare address, and ten bad links would lock every invite page for an hour.
+   So until both of these are set, the page shows the neutral version (the code, Copy, Open in
+   the app, stores) and calls nothing:
+   - the Worker secret **`PROXY_SECRET`**, the same value as the GCP secret
+     `proxy-shared-secret`:
+     ```sh
+     cd infra/workers/invite-links
+     printf %s "$PROXY" | npx wrangler@4.153.0 secret put PROXY_SECRET
+     ```
+   - the repository variable **`API_RUN_URL`** (the Cloud Run URL), which `deploy.yml` passes as
+     `API_ORIGIN`. The Worker never looks codes up through `api.on-set.app`: the API proxy there
+     drops both headers from anyone who calls it.
+
+   With both set, the page shows who invited the visitor and whether the code still works. If the
+   API answers 429 anyway, that visitor gets the neutral page, never a "too many tries" error.
+   (A separate secret for this Worker, instead of reusing `proxy-shared-secret`, would need the
+   API to accept a second proxy secret; not done.)
 7. **Merge to `main`.** `deploy.yml`'s `links` job runs the Worker tests, deploys the Worker when
    `infra/workers/invite-links/**` changed (or on a manual run) and checks that
    `https://on-set.app/.well-known/apple-app-site-association` answers. That check fails until
@@ -80,5 +88,6 @@ cd infra/workers/invite-links && node --test
 ```
 
 No dependencies (`node:test`, Node 22). They cover normalisation, every state in both languages,
-HTML escaping, the CSP nonce, IP forwarding, both `.well-known` files and the 404s. The backend's
+the neutral page (no secret, public API host, no visitor IP, a 429), HTML escaping, the CSP
+nonce, IP forwarding, both `.well-known` files and the 404s. The backend's
 `pnpm lint`, `pnpm typecheck` and Jest don't look at `infra/`.

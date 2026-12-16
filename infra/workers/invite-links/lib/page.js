@@ -3,6 +3,7 @@
 // Colours are the app's design tokens (ecc-mobile src/design/tokens.ts): paper and ink
 // grounds and one amber accent for the single primary action.
 
+import { displayCode } from "./code.js";
 import { COPY } from "./copy.js";
 
 export function escapeHtml(value) {
@@ -32,12 +33,18 @@ function fill(template, values, { isolate = false } = {}) {
 export function renderPage({ lang, nonce, result, code, stores }) {
   const t = COPY[lang];
   const valid = result.state === "VALID";
+  const neutral = result.state === "NEUTRAL";
   const heading = valid
     ? validHeading(t, result, true)
-    : escapeHtml(t.states[result.state][0]);
+    : neutral
+      ? escapeHtml(t.headingNeutral)
+      : escapeHtml(t.states[result.state][0]);
   const body = valid
     ? validBody(t, result, stores)
-    : stateBody(t, result, code, stores, lang);
+    : neutral
+      ? invitePanel(t, code, displayCode(code), stores)
+      : stateBody(t, result, code, stores, lang);
+  const copyScript = valid || neutral || result.state === "ERROR";
   return `<!doctype html>
 <html lang="${lang}" dir="${t.dir}">
 <head>
@@ -61,7 +68,7 @@ export function renderPage({ lang, nonce, result, code, stores }) {
 ${valid ? photo(t, result) : ""}<h1>${heading}</h1>
 ${body}
 </main>
-${valid || result.state === "ERROR" ? `<script nonce="${escapeHtml(nonce)}">${SCRIPT}</script>\n` : ""}</body>
+${copyScript ? `<script nonce="${escapeHtml(nonce)}">${SCRIPT}</script>\n` : ""}</body>
 </html>
 `;
 }
@@ -87,9 +94,15 @@ function photo(t, result) {
 }
 
 function validBody(t, result, stores) {
+  return invitePanel(t, result.code, result.displayCode, stores);
+}
+
+// The code, Copy, Open in the app and the stores. Also the neutral page (no lookup, or the
+// API rate-limited this visitor): it says nothing about who sent the code or whether it works.
+function invitePanel(t, code, display, stores) {
   return `<p class="intro">${escapeHtml(t.intro)}</p>
-${codeBlock(t, result.displayCode)}
-<a class="button primary" href="onset://i/${encodeURIComponent(result.code)}">${escapeHtml(t.open)}</a>
+${codeBlock(t, display)}
+<a class="button primary" href="onset://i/${encodeURIComponent(code)}">${escapeHtml(t.open)}</a>
 <p class="note">${escapeHtml(t.steps)}</p>
 ${storeLinks(t, stores)}`;
 }
@@ -100,12 +113,12 @@ function stateBody(t, result, code, stores, lang) {
     message = result.pausedMessage[lang] || message;
   }
   const parts = [`<p class="intro">${escapeHtml(message)}</p>`];
-  if (result.state === "ERROR" || result.state === "RATE_LIMITED") {
+  if (result.state === "ERROR") {
     parts.push(`<a class="button" href="">${escapeHtml(t.retry)}</a>`);
   }
   if (result.state === "ERROR" && code) {
     // The API could not be reached: the code may still be good, so let them carry it over.
-    parts.push(codeBlock(t, `ONSET-${code}`), storeLinks(t, stores));
+    parts.push(codeBlock(t, displayCode(code)), storeLinks(t, stores));
   }
   return parts.join("\n");
 }

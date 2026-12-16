@@ -6,7 +6,7 @@
 // Everything else is 404. No analytics, no cookies, nothing stored.
 
 import { lookupCode } from "./lib/api.js";
-import { parseCode } from "./lib/code.js";
+import { looksLikeCode, parseCode } from "./lib/code.js";
 import { pickLang } from "./lib/copy.js";
 import { renderPage } from "./lib/page.js";
 import { appleAppSiteAssociation, assetLinks } from "./lib/well-known.js";
@@ -25,7 +25,7 @@ const STATUS_BY_STATE = {
   EXPIRED: 200,
   REVOKED: 200,
   PAUSED: 200,
-  RATE_LIMITED: 429,
+  NEUTRAL: 200,
   ERROR: 502,
 };
 
@@ -60,9 +60,13 @@ async function invitePage(request, env, url) {
   const code = parseCode(
     safeDecode(url.pathname.slice(INVITE_PREFIX.length).replace(/\/+$/, "")),
   );
-  const result = code
+  let result = code
     ? await lookupCode(code, request, env)
     : { state: "NOT_FOUND" };
+  // The neutral page shows the code as typed; only a format that can exist.
+  if (result.state === "NEUTRAL" && !looksLikeCode(code)) {
+    result = { state: "NOT_FOUND" };
+  }
   const lang = pickLang(url, request.headers.get("accept-language"));
   const nonce = crypto.randomUUID().replace(/-/g, "");
   const html = renderPage({
@@ -93,7 +97,6 @@ async function invitePage(request, env, url) {
     "x-content-type-options": "nosniff",
     "x-robots-tag": "noindex, nofollow",
   };
-  if (result.state === "RATE_LIMITED") headers["retry-after"] = "600";
   const status = STATUS_BY_STATE[result.state] ?? 502;
   return new Response(request.method === "HEAD" ? null : html, {
     status,
