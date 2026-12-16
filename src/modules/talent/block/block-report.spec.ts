@@ -2,19 +2,30 @@ import type { Prisma } from "@prisma/client";
 
 import { fileBlockReport, type BlockReportArgs } from "./block-report";
 
-function makeTx(opts: { existingId?: string; openCount?: number } = {}) {
+interface OpenReport {
+  id: string;
+  priority: "NORMAL" | "HIGH" | "URGENT";
+  blockReason: string | null;
+}
+
+function makeTx(opts: { existing?: OpenReport; openCount?: number } = {}) {
   const tx = {
     report: {
-      findFirst: jest
-        .fn()
-        .mockResolvedValue(opts.existingId ? { id: opts.existingId } : null),
+      findFirst: jest.fn().mockResolvedValue(opts.existing ?? null),
       count: jest.fn().mockResolvedValue(opts.openCount ?? 0),
       updateMany: jest.fn().mockResolvedValue({ count: 0 }),
+      update: jest.fn().mockResolvedValue({}),
       create: jest.fn().mockResolvedValue({ id: "r-new" }),
     },
   };
   return { tx, client: tx as unknown as Prisma.TransactionClient };
 }
+
+const OPEN_DIRECT: OpenReport = {
+  id: "r-open",
+  priority: "NORMAL",
+  blockReason: null,
+};
 
 const BASE: BlockReportArgs = {
   reporterUserId: "u-talent",
@@ -31,7 +42,7 @@ function createdData(tx: ReturnType<typeof makeTx>["tx"]) {
 
 describe("fileBlockReport", () => {
   it("returns the open report's id instead of filing a second one", async () => {
-    const { tx, client } = makeTx({ existingId: "r-open" });
+    const { tx, client } = makeTx({ existing: OPEN_DIRECT });
     await expect(fileBlockReport(client, BASE)).resolves.toBe("r-open");
     expect(tx.report.findFirst).toHaveBeenCalledWith({
       where: {
@@ -40,9 +51,70 @@ describe("fileBlockReport", () => {
         subjectId: "p1",
         status: { in: ["OPEN", "REVIEWING"] },
       },
-      select: { id: true },
+      select: { id: true, priority: true, blockReason: true },
     });
     expect(tx.report.create).not.toHaveBeenCalled();
+    // Nothing to carry over: no reason, so no priority floor or block reason.
+    expect(tx.report.update).not.toHaveBeenCalled();
+  });
+
+  it.each(["HARASSMENT", "UNSAFE"] as const)(
+    "raises a matched report to HIGH and gives it the block reason (%s)",
+    async (reason) => {
+      const { tx, client } = makeTx({ existing: OPEN_DIRECT });
+      await expect(fileBlockReport(client, { ...BASE, reason })).resolves.toBe(
+        "r-open",
+      );
+      expect(tx.report.update).toHaveBeenCalledWith({
+        where: { id: "r-open" },
+        data: { priority: "HIGH", blockReason: reason },
+      });
+    },
+  );
+
+  it("gives a matched report the block reason without raising it", async () => {
+    const { tx, client } = makeTx({ existing: OPEN_DIRECT });
+    await fileBlockReport(client, { ...BASE, reason: "SCAM" });
+    expect(tx.report.update).toHaveBeenCalledWith({
+      where: { id: "r-open" },
+      data: { priority: "NORMAL", blockReason: "SCAM" },
+    });
+  });
+
+  it("never lowers a matched report, and keeps its earlier block reason", async () => {
+    const urgent = makeTx({
+      existing: { id: "r-open", priority: "URGENT", blockReason: null },
+    });
+    await fileBlockReport(urgent.client, { ...BASE, reason: "HARASSMENT" });
+    expect(urgent.tx.report.update).toHaveBeenCalledWith({
+      where: { id: "r-open" },
+      data: { priority: "URGENT", blockReason: "HARASSMENT" },
+    });
+
+    const earlier = makeTx({
+      existing: { id: "r-open", priority: "NORMAL", blockReason: "PAYMENT" },
+    });
+    await fileBlockReport(earlier.client, { ...BASE, reason: "HARASSMENT" });
+    expect(earlier.tx.report.update).toHaveBeenCalledWith({
+      where: { id: "r-open" },
+      data: { priority: "HIGH", blockReason: "PAYMENT" },
+    });
+
+    const settled = makeTx({
+      existing: { id: "r-open", priority: "HIGH", blockReason: "UNSAFE" },
+    });
+    await fileBlockReport(settled.client, { ...BASE, reason: "HARASSMENT" });
+    expect(settled.tx.report.update).not.toHaveBeenCalled();
+  });
+
+  it("files a stored reason this build does not know as OTHER, keeping it", async () => {
+    const { tx, client } = makeTx();
+    await fileBlockReport(client, { ...BASE, reason: "RETIRED_REASON" });
+    expect(createdData(tx)).toMatchObject({
+      reason: "OTHER",
+      priority: "NORMAL",
+      blockReason: "RETIRED_REASON",
+    });
   });
 
   it("files a PRODUCER_PROFILE report marked as coming from a block", async () => {

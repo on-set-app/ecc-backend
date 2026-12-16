@@ -5,7 +5,6 @@ import type {
   AdminTalentBlockList,
   AdminTalentBlockListQuery,
   AdminTalentBlockRow,
-  BlockReason,
 } from "@shared";
 
 import { PrismaService } from "../../../infra/prisma/prisma.service";
@@ -71,7 +70,7 @@ export function toAdminTalentBlockRow(
       userId: row.producer.userId,
       companyName: row.producer.companyName,
     },
-    reason: (row.reason as BlockReason | null) ?? null,
+    reason: row.reason ?? null,
     note: row.note ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),

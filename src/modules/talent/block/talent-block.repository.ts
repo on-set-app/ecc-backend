@@ -9,17 +9,18 @@ import { TalentBlockLimitError } from "../../../common/errors/domain-errors";
 import { PrismaService } from "../../../infra/prisma/prisma.service";
 
 import { runBlockCascade, type BlockCascadeResult } from "./block-cascade";
-import { fileBlockReport } from "./block-report";
+import { fileBlockReport, type BlockReportArgs } from "./block-report";
 
 // =============================================================================
 // TalentBlockRepository — the block and unblock transactions (round 4 set 3).
 // -----------------------------------------------------------------------------
 // A block is ONE transaction: the talent's row lock (so one talent's blocks
-// and unblocks run one at a time), the producer check, the block list
-// (TalentProfile.blockedProducers, the array every reader uses), the block
-// row with its reason and note, the cascade, and the optional report. Any
-// failure — an unknown producer, a full list, a failed write — rolls all of
-// it back: no block, no row, no report, no notices (those go after commit).
+// and unblocks run one at a time; see lockTalent), the producer check, the
+// block list (TalentProfile.blockedProducers, the array every reader uses),
+// the block row with its reason and note, the cascade, and the optional
+// report. Any failure — an unknown producer, a full list, a failed write —
+// rolls all of it back: no block, no row, no report, no notices (those go
+// after commit).
 // =============================================================================
 
 /** The cascade's lock and write round trips are few; leave room anyway. */
@@ -58,7 +59,7 @@ export class TalentBlockRepository {
         });
         if (!producer) throw new NotFoundError("Producer not found");
         await addToBlockList(tx, args);
-        await upsertBlockRow(tx, args);
+        const row = await upsertBlockRow(tx, args);
         const now = new Date();
         const cascade = await runBlockCascade(tx, {
           talentId: args.talentId,
@@ -69,8 +70,7 @@ export class TalentBlockRepository {
           ? await fileBlockReport(tx, {
               reporterUserId: args.talentUserId,
               producerId: args.producerId,
-              reason: args.reason ?? null,
-              note: args.note || null,
+              ...reportContent(args, row),
             })
           : null;
         return { producerUserId: producer.userId, cascade, reportId };
@@ -103,12 +103,21 @@ export class TalentBlockRepository {
   }
 }
 
+/**
+ * Serialises one talent's blocks and unblocks. FOR NO KEY UPDATE, not FOR
+ * UPDATE: the foreign-key checks on Booking, TapeRequest, Invitation and
+ * Thread take FOR KEY SHARE on the talent row, which FOR UPDATE would block.
+ * A producer issuing an offer (Application lock, then the booking insert's
+ * check on talentId) would then wait on the block while the block waits on
+ * that Application: a deadlock. NO KEY UPDATE still excludes another
+ * block's, unblock's or profile write's lock on the row.
+ */
 async function lockTalent(
   tx: Prisma.TransactionClient,
   talentId: string,
 ): Promise<void> {
   await tx.$queryRaw(
-    Prisma.sql`SELECT "id" FROM "TalentProfile" WHERE "id" = ${talentId} FOR UPDATE`,
+    Prisma.sql`SELECT "id" FROM "TalentProfile" WHERE "id" = ${talentId} FOR NO KEY UPDATE`,
   );
 }
 
@@ -138,15 +147,23 @@ async function addToBlockList(
   }
 }
 
-/** The reason and note ride on the row; a repeat block updates what it sends. */
+interface StoredBlock {
+  readonly reason: string | null;
+  readonly note: string | null;
+}
+
+/**
+ * The reason and note ride on the row; a repeat block updates what it sends.
+ * Returns them as stored after this block.
+ */
 async function upsertBlockRow(
   tx: Prisma.TransactionClient,
   { talentId, producerId, reason, note }: BlockArgs,
-): Promise<void> {
+): Promise<StoredBlock> {
   // Admin-only, but stored with the same contact redaction as report notes.
   const storedNote =
     note === undefined ? undefined : redactContactDetails(note) || null;
-  await tx.talentProducerBlock.upsert({
+  return tx.talentProducerBlock.upsert({
     where: { talentId_producerId: { talentId, producerId } },
     create: {
       talentId,
@@ -158,5 +175,23 @@ async function upsertBlockRow(
       ...(reason !== undefined && { reason }),
       ...(storedNote !== undefined && { note: storedNote }),
     },
+    select: { reason: true, note: true },
   });
+}
+
+/**
+ * What the report says: the block as it stands after this request. The
+ * reason is the row's (this request's when it sent one, else the earlier
+ * one). The note is the request's own, raw, so the report's redaction can
+ * flag it; a request without one reports the note given earlier (already
+ * redacted on the row) — a repeat block with alsoReport and no note.
+ */
+function reportContent(
+  { note }: BlockArgs,
+  row: StoredBlock,
+): Pick<BlockReportArgs, "reason" | "note"> {
+  return {
+    reason: row.reason,
+    note: note === undefined ? row.note : note || null,
+  };
 }

@@ -43,7 +43,12 @@ export const AdminTalentBlockRow = z.object({
     userId: z.string(),
     companyName: z.string(),
   }),
-  reason: z.enum(BlockReasonValues).nullable(),
+  /**
+   * Free text on purpose (reasons change over time); null for a block made
+   * without one. Label it with blockReasonLabel, which falls back to the
+   * raw value.
+   */
+  reason: z.string().nullable(),
   note: z.string().nullable(),
   createdAt: z.string().datetime(),
   /** Moves when a repeat block sends a reason or a note; a bare repeat leaves it. */

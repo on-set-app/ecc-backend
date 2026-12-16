@@ -1,6 +1,6 @@
-import type { Prisma } from "@prisma/client";
+import type { Prisma, ReportPriority } from "@prisma/client";
 
-import { ReportSources, blockReportFor, type BlockReason } from "@shared";
+import { ReportSources, blockReportFor } from "@shared";
 
 import { sanitizeMessageBody } from "../../../common/anti-leakage/anti-leakage";
 import {
@@ -14,11 +14,16 @@ import {
 // -----------------------------------------------------------------------------
 // Inside the block's transaction, so a failed block files nothing. The rules
 // are POST /v1/reports' own (report-rules.ts): one undecided report per
-// reporter and subject (the existing one's id is returned, the block does not
-// fail), notes redacted and flagged like any report, and the usual
-// auto-priority — raised to HIGH where the block reason asks for it
+// reporter and subject, notes redacted and flagged like any report, and the
+// usual auto-priority — raised to HIGH where the block reason asks for it
 // (HARASSMENT, UNSAFE). The row says it came from a block and carries the
 // block reason, so moderation sees why.
+//
+// When the talent already has an undecided report on this producer, the
+// block does not fail and files nothing new: it returns that report's id,
+// after raising it to at least the block reason's priority (never lowering
+// it) and filling in its blockReason if it has none. Its source, reason and
+// notes stay as filed.
 //
 // The partial unique index can still refuse the insert when the talent's own
 // POST /v1/reports lands at the same instant; the transaction then rolls
@@ -31,7 +36,8 @@ const SUBJECT_TYPE = "PRODUCER_PROFILE" as const;
 export interface BlockReportArgs {
   readonly reporterUserId: string;
   readonly producerId: string;
-  readonly reason: BlockReason | null;
+  /** The block's reason as stored on its row (free text; unknown → OTHER). */
+  readonly reason: string | null;
   readonly note: string | null;
 }
 
@@ -41,17 +47,20 @@ export async function fileBlockReport(
   args: BlockReportArgs,
 ): Promise<string> {
   const subject = { subjectType: SUBJECT_TYPE, subjectId: args.producerId };
+  const mapping = blockReportFor(args.reason);
   const existing = await tx.report.findFirst({
     where: {
       reporterId: args.reporterUserId,
       ...subject,
       status: { in: [...UNDECIDED_REPORT_STATUSES] },
     },
-    select: { id: true },
+    select: { id: true, priority: true, blockReason: true },
   });
-  if (existing) return existing.id;
+  if (existing) {
+    await raiseMatchedReport(tx, existing, args.reason, mapping.priority);
+    return existing.id;
+  }
 
-  const mapping = blockReportFor(args.reason);
   const sanitized = args.note ? sanitizeMessageBody(args.note) : null;
   const openCount = await tx.report.count({
     where: { ...subject, status: "OPEN" },
@@ -77,4 +86,30 @@ export async function fileBlockReport(
     select: { id: true },
   });
   return created.id;
+}
+
+/**
+ * The block matched an undecided report instead of filing one: carry the
+ * block's weight onto it. Priority only goes up; a blockReason already there
+ * (an earlier block's) stays.
+ */
+async function raiseMatchedReport(
+  tx: Prisma.TransactionClient,
+  existing: {
+    id: string;
+    priority: ReportPriority;
+    blockReason: string | null;
+  },
+  reason: string | null,
+  floor: ReportPriority | null,
+): Promise<void> {
+  const priority = atLeastPriority(existing.priority, floor);
+  const blockReason = existing.blockReason ?? reason;
+  if (priority === existing.priority && blockReason === existing.blockReason) {
+    return;
+  }
+  await tx.report.update({
+    where: { id: existing.id },
+    data: { priority, blockReason },
+  });
 }

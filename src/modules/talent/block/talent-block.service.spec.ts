@@ -41,6 +41,29 @@ function uniqueViolation(): Prisma.PrismaClientKnownRequestError {
   });
 }
 
+/** Prisma 5.22 shapes of a transaction Postgres aborted (prisma-errors.ts). */
+function deadlockRaw(): Prisma.PrismaClientKnownRequestError {
+  return new Prisma.PrismaClientKnownRequestError("Raw query failed", {
+    code: "P2010",
+    clientVersion: "test",
+    meta: { code: "40P01", message: "ERROR: deadlock detected" },
+  });
+}
+
+function deadlockModel(): Prisma.PrismaClientUnknownRequestError {
+  return new Prisma.PrismaClientUnknownRequestError(
+    'QueryError(PostgresError { code: "40P01", message: "deadlock detected" })',
+    { clientVersion: "test" },
+  );
+}
+
+function writeConflict(): Prisma.PrismaClientKnownRequestError {
+  return new Prisma.PrismaClientKnownRequestError("conflict", {
+    code: "P2034",
+    clientVersion: "test",
+  });
+}
+
 function setup() {
   const talents = {
     findByUserId: jest
@@ -220,6 +243,38 @@ describe("TalentBlockService.block", () => {
       twice.svc.block("u1", { producerId: "p1", alsoReport: true }),
     ).rejects.toBeInstanceOf(Prisma.PrismaClientKnownRequestError);
     expect(twice.blocks.block).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["a raw-query deadlock", deadlockRaw()],
+    ["a model-query deadlock", deadlockModel()],
+    ["Prisma's write conflict", writeConflict()],
+  ])(
+    "retries once after %s, with or without a report",
+    async (_label, error) => {
+      for (const alsoReport of [false, true]) {
+        const { svc, blocks, events } = setup();
+        blocks.block
+          .mockRejectedValueOnce(error)
+          .mockResolvedValueOnce(outcome({ declinedBookings: 1 }));
+        await expect(
+          svc.block("u1", { producerId: "p1", alsoReport }),
+        ).resolves.toMatchObject({ declinedBookings: 1 });
+        expect(blocks.block).toHaveBeenCalledTimes(2);
+        // Events only for the run that committed.
+        expect(emitted(events)).toEqual(["talent.blocked_producer"]);
+      }
+    },
+  );
+
+  it("gives up after a second deadlock", async () => {
+    const { svc, blocks, events } = setup();
+    blocks.block.mockRejectedValue(deadlockRaw());
+    await expect(
+      svc.block("u1", { producerId: "p1", alsoReport: false }),
+    ).rejects.toBeInstanceOf(Prisma.PrismaClientKnownRequestError);
+    expect(blocks.block).toHaveBeenCalledTimes(2);
+    expect(events.emitAsync).not.toHaveBeenCalled();
   });
 
   // Cloud Run: CPU exists only while the request is open, so the thread

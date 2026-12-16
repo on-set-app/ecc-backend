@@ -1499,9 +1499,10 @@ model Report {
   // Admin-supplied note when resolving — surfaces in AuditLog and lets
   // the next admin reading the queue understand the action taken.
   resolutionNote String?
-  // Round 4 set 3: where the report came from, and on a BLOCK report the
-  // block reason (a BlockReason value, src/shared/taxonomy/block-reasons.ts)
-  // so moderation sees why the talent blocked.
+  // Round 4 set 3: where the report came from, and the block reason when a
+  // block filed or matched it, so moderation sees why the talent blocked.
+  // Free text on purpose (src/shared/taxonomy/block-reasons.ts holds the
+  // current values; reasons change over time).
   source      ReportSource      @default(DIRECT)
   blockReason String?
   createdAt   DateTime          @default(now())

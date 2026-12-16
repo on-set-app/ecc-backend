@@ -21,6 +21,8 @@ describe("integration — talent block input, report and admin read (round 4 set
   let seed: TalentBlockFixtures;
 
   const server = () => ctx.app.getHttpServer();
+  const reportsBy = (reporterId: string) =>
+    prisma.report.findMany({ where: { reporterId } });
   const blockedBy = async (talentId: string) =>
     (await prisma.talentProfile.findUniqueOrThrow({ where: { id: talentId } }))
       .blockedProducers;
@@ -160,7 +162,7 @@ describe("integration — talent block input, report and admin read (round 4 set
     });
   });
 
-  it("returns the talent's open report instead of filing a second one", async () => {
+  it("carries a HARASSMENT block onto the talent's open DIRECT report instead of filing a second one", async () => {
     const talent = await seed.talent();
     const producer = await seed.producer();
     const direct = await request(server())
@@ -172,20 +174,100 @@ describe("integration — talent block input, report and admin read (round 4 set
         reason: "SPAM",
       });
     expect(direct.status).toBe(201);
+    expect(direct.body.priority).toBe("NORMAL");
 
     const res = await seed
       .block(talent, {
         producerId: producer.profileId,
-        reason: "SCAM",
+        reason: "HARASSMENT",
         alsoReport: true,
       })
       .expect(200);
     expect(res.body.reportId).toBe(direct.body.id);
-    const reports = await prisma.report.findMany({
-      where: { reporterId: talent.userId },
-    });
+    const reports = await reportsBy(talent.userId);
     expect(reports).toHaveLength(1);
-    expect(reports[0]).toMatchObject({ source: "DIRECT", blockReason: null });
+    // Raised and given the block reason; filed as it was otherwise.
+    expect(reports[0]).toMatchObject({
+      source: "DIRECT",
+      reason: "SPAM",
+      priority: "HIGH",
+      blockReason: "HARASSMENT",
+    });
+  });
+
+  it("raises the first block's open report when a repeat block turns PAYMENT into HARASSMENT", async () => {
+    const talent = await seed.talent();
+    const producer = await seed.producer();
+    const first = await seed
+      .block(talent, {
+        producerId: producer.profileId,
+        reason: "PAYMENT",
+        alsoReport: true,
+      })
+      .expect(200);
+    expect(await reportsBy(talent.userId)).toEqual([
+      expect.objectContaining({
+        id: first.body.reportId,
+        source: "BLOCK",
+        reason: "OTHER",
+        priority: "NORMAL",
+        blockReason: "PAYMENT",
+      }),
+    ]);
+
+    const repeat = await seed
+      .block(talent, {
+        producerId: producer.profileId,
+        reason: "HARASSMENT",
+        alsoReport: true,
+      })
+      .expect(200);
+    expect(repeat.body.reportId).toBe(first.body.reportId);
+    // Priority follows the new reason; the report keeps the reason it was
+    // filed with, and the block row (the admin block list) has the new one.
+    expect(await reportsBy(talent.userId)).toEqual([
+      expect.objectContaining({
+        id: first.body.reportId,
+        source: "BLOCK",
+        priority: "HIGH",
+        blockReason: "PAYMENT",
+      }),
+    ]);
+    const row = await prisma.talentProducerBlock.findUniqueOrThrow({
+      where: {
+        talentId_producerId: {
+          talentId: talent.profileId,
+          producerId: producer.profileId,
+        },
+      },
+    });
+    expect(row.reason).toBe("HARASSMENT");
+  });
+
+  it("reports the stored reason and note when a repeat block asks for a report without them", async () => {
+    const talent = await seed.talent();
+    const producer = await seed.producer();
+    await seed
+      .block(talent, {
+        producerId: producer.profileId,
+        reason: "OTHER",
+        note: "asked me to pay for the audition",
+      })
+      .expect(200);
+    expect(await reportsBy(talent.userId)).toEqual([]);
+
+    const res = await seed
+      .block(talent, { producerId: producer.profileId, alsoReport: true })
+      .expect(200);
+    expect(await reportsBy(talent.userId)).toEqual([
+      expect.objectContaining({
+        id: res.body.reportId,
+        source: "BLOCK",
+        reason: "OTHER",
+        notes: "asked me to pay for the audition",
+        blockReason: "OTHER",
+      }),
+    ]);
   });
 
   // ===========================================================================

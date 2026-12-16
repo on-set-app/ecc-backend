@@ -32,11 +32,19 @@ import { closeOpenThreadsBetween } from "../../messaging/thread-closure";
 // the talent saying no. With the offers already declined there is nothing
 // left for the withdrawal to cancel.
 //
-// Lock order: the pair's Application rows first (id order), then Booking,
-// TapeRequest, Invitation, Thread — the order every booking transition takes
-// (Application → Booking), so a concurrent accept or decline queues behind
-// the block instead of deadlocking with it. Every write is guarded on the
-// status it moves from, and only rows that actually moved are counted.
+// Locks. The repository already holds the talent row, FOR NO KEY UPDATE so
+// other transactions' foreign-key checks on talentId still pass (see
+// lockTalent). Here the pair's Application rows are locked first, FOR
+// UPDATE in id order — the lock BookingRepository and ApplicationRepository
+// take first on every offer issue, accept, decline and status change — so
+// those queue behind the block, or the block behind them, on the same row.
+// Bookings, tape requests, invitations and threads are then written one row
+// at a time, each guarded on the status it moves from; only rows that moved
+// are counted. Writers that do not lock the Application first (tape and
+// invitation answers, thread writes) are single statements. This narrows
+// the chance of a deadlock but does not prove there is none. If Postgres
+// still aborts the block as a deadlock victim, the whole block rolls back
+// and TalentBlockService runs it once more.
 // =============================================================================
 
 /** Statuses a withdrawal leaves from (ApplicationService LEAVABLE). */

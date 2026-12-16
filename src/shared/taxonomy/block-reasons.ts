@@ -112,9 +112,13 @@ export function blockReasonLabel(value: string, lang: "ar" | "en"): string {
   return META_BY_VALUE.get(value)?.label[lang] ?? value;
 }
 
-/** The report a block files when the talent also reports (contract §4.3). */
+/**
+ * The report a block files when the talent also reports (contract §4.3).
+ * Takes the stored value, free text: one this build does not know (a
+ * retired reason) maps like a block without a reason.
+ */
 export function blockReportFor(
-  reason: BlockReason | null | undefined,
+  reason: string | null | undefined,
 ): BlockReportMapping {
   if (!reason) return BLOCK_WITHOUT_REASON_REPORT;
   return META_BY_VALUE.get(reason)?.report ?? BLOCK_WITHOUT_REASON_REPORT;

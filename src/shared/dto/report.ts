@@ -1,7 +1,5 @@
 import { z } from "zod";
 
-import { BlockReasonValues } from "../taxonomy/block-reasons";
-
 import { ModerationReason } from "./admin-moderation";
 
 // =============================================================================
@@ -154,8 +152,12 @@ export const AdminReportView = ReportView.extend({
   subject: AdminReportSubject,
   /** Round 4 set 3: DIRECT for POST /v1/reports, BLOCK for a block's report. */
   source: z.enum(ReportSourceValues),
-  /** The block reason, on a BLOCK report whose block gave one; else null. */
-  blockReason: z.enum(BlockReasonValues).nullable(),
+  /**
+   * The block reason, on a report a block filed or matched, when the block
+   * gave one; else null. Free text on purpose (reasons change over time):
+   * label it with blockReasonLabel, which falls back to the raw value.
+   */
+  blockReason: z.string().nullable(),
 });
 export type AdminReportView = z.infer<typeof AdminReportView>;
 

@@ -12,7 +12,10 @@ import {
 } from "@shared";
 
 import { NotFoundError } from "../../../common/errors/app-error";
-import { isUniqueViolation } from "../../../common/errors/prisma-errors";
+import {
+  isTransactionConflict,
+  isUniqueViolation,
+} from "../../../common/errors/prisma-errors";
 import { emitSettled } from "../../../common/events/emit-settled";
 import { TalentRepository } from "../talent.repository";
 
@@ -90,18 +93,22 @@ export class TalentBlockService {
   }
 
   /**
-   * The report's partial unique index can refuse the insert when the
-   * talent's own POST /v1/reports for this producer commits at the same
-   * instant. The block rolled back whole, so it runs once more and matches
-   * that report instead.
+   * Runs the block transaction once more, and only once, when it rolled back
+   * whole for a reason a second run clears:
+   *   - Postgres aborted it as a deadlock victim or for a serialization
+   *     failure (a producer acting on the same rows at the same instant);
+   *   - with alsoReport, the report's partial unique index refused the
+   *     insert because the talent's own POST /v1/reports for this producer
+   *     committed at the same instant — the second run matches that report.
    */
   private async blockOnce(args: BlockArgs): Promise<BlockOutcome> {
     try {
       return await this.blocks.block(args);
     } catch (err) {
-      if (!args.alsoReport || !isUniqueViolation(err)) throw err;
+      const raced = args.alsoReport && isUniqueViolation(err);
+      if (!raced && !isTransactionConflict(err)) throw err;
       this.logger.warn(
-        `Block by talent ${args.talentId} raced a report; retrying once`,
+        `Block by talent ${args.talentId} ${raced ? "raced a report" : "hit a transaction conflict"}; retrying once`,
       );
       return this.blocks.block(args);
     }

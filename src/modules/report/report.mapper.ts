@@ -2,7 +2,6 @@ import type { Report } from "@prisma/client";
 
 import type {
   AdminReportView,
-  BlockReason,
   ReportPriority,
   ReportReason,
   ReportSource,
@@ -33,6 +32,6 @@ export function toAdminReportFields(
 ): Pick<AdminReportView, "source" | "blockReason"> {
   return {
     source: row.source as ReportSource,
-    blockReason: (row.blockReason as BlockReason | null) ?? null,
+    blockReason: row.blockReason ?? null,
   };
 }
