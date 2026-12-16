@@ -9,6 +9,7 @@ import type {
   MediaKind,
   ShotType,
   TalentPublicView,
+  TalentSearchReel,
   TalentSearchRow,
 } from "@shared";
 import { normalizeTalentCategories, SkillPick, SocialLink } from "@shared";
@@ -374,5 +375,24 @@ export function toTalentSearchRow(
     verified: opts.verified ?? false,
     ratingAvg: talent.ratingCount > 0 ? talent.ratingAvg : null,
     ratingCount: talent.ratingCount,
+    reel: toSearchReel(assets),
+  };
+}
+
+/**
+ * Round 4 set 3: the active showreel (a live VIDEO flagged isShowreel; the
+ * partial unique index keeps it to one), reduced to its length in whole
+ * seconds. Null when the talent has no showreel.
+ */
+function toSearchReel(assets: readonly MediaAsset[]): TalentSearchReel | null {
+  const reel = assets.find(
+    (m) => m.isShowreel && m.kind === "VIDEO" && m.deletedAt === null,
+  );
+  if (!reel) return null;
+  return {
+    durationSec:
+      reel.durationMs === null || reel.durationMs < 0
+        ? null
+        : Math.round(reel.durationMs / 1000),
   };
 }

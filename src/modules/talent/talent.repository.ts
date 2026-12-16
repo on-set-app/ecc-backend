@@ -333,13 +333,21 @@ export class TalentRepository {
       // profiles waste producer time. id DESC tie-break keeps cursor
       // pagination stable when many talents share the same lastActiveAt.
       orderBy: [{ lastActiveAt: "desc" }, { id: "desc" }],
-      // The search row only ever projects the primary headshot — loading
-      // the full gallery (every image and video row) per result was the
-      // most expensive part of this query at scale.
+      // The search row only projects the primary headshot and the showreel's
+      // length — loading the full gallery (every image and video row) per
+      // result was the most expensive part of this query at scale. At most
+      // two rows per talent: one primary image, and one live showreel (a
+      // partial unique index).
       include: {
         mediaAssets: {
-          where: { deletedAt: null, isPrimary: true, kind: "IMAGE" },
-          take: 1,
+          where: {
+            deletedAt: null,
+            OR: [
+              { isPrimary: true, kind: "IMAGE" },
+              { isShowreel: true, kind: "VIDEO" },
+            ],
+          },
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
         },
       },
     });
