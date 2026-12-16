@@ -3,11 +3,16 @@ import type {
   ExternalCredit,
   Gender,
   Prisma,
-  TalentCategory,
   TalentProfile,
 } from "@prisma/client";
 
-import { BookingStatuses, type BookingStatus } from "@shared";
+import {
+  BookingStatuses,
+  matchingCategories,
+  type BookingStatus,
+  type TalentCategory,
+  type TalentPrompt,
+} from "@shared";
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
@@ -297,7 +302,11 @@ export class TalentRepository {
             ],
           }
         : {}),
-      ...(filter.category ? { categories: { has: filter.category } } : {}),
+      // Round 4 set 3 (§1.2): MODEL finds every modeling kind, and a kind
+      // also finds talents still on MODEL.
+      ...(filter.category
+        ? { categories: { hasSome: matchingCategories([filter.category]) } }
+        : {}),
       ...(filter.gender ? { gender: filter.gender } : {}),
       ...(filter.governorate ? { governorate: filter.governorate } : {}),
       ...(filter.openToTravel !== undefined
@@ -334,5 +343,29 @@ export class TalentRepository {
         },
       },
     });
+  }
+
+  /**
+   * Round 4 set 3: record that the talent dismissed a one-time prompt, in one
+   * guarded `array_append` (the block list's pattern), so a repeat or a race
+   * leaves a single entry. False when the user has no talent profile.
+   */
+  async addDismissedPrompt(
+    userId: string,
+    prompt: TalentPrompt,
+  ): Promise<boolean> {
+    const profile = await this.prisma.talentProfile.findUnique({
+      where: { userId },
+      select: { id: true },
+    });
+    if (!profile) return false;
+    await this.prisma.$executeRaw`
+      UPDATE "TalentProfile"
+      SET "dismissedPrompts" =
+            array_append(COALESCE("dismissedPrompts", ARRAY[]::text[]), ${prompt}),
+          "updatedAt" = NOW()
+      WHERE "id" = ${profile.id}
+        AND NOT (${prompt} = ANY(COALESCE("dismissedPrompts", ARRAY[]::text[])))`;
+    return true;
   }
 }

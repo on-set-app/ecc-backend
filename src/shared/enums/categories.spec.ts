@@ -1,40 +1,90 @@
 import { CATEGORY_META } from "../taxonomy/categories";
 import { TalentCategoryField } from "../dto/category";
-import { CreateTalentProfileInput } from "../dto/talent";
 import {
+  CreateTalentProfileInput,
+  TALENT_CATEGORIES_INPUT_MAX,
+  UpdateTalentProfileInput,
+} from "../dto/talent";
+import {
+  ANY_MODELING_CATEGORY,
   coerceTalentCategory,
+  LEGACY_TALENT_CATEGORY_MAP,
   LegacyTalentCategoryValues,
+  MODELING_TALENT_CATEGORIES,
   normalizeTalentCategories,
+  PICKABLE_TALENT_CATEGORIES,
   TalentCategoryInputValues,
   TalentCategoryValues,
+  TalentPromptValues,
 } from "./index";
 
 // =============================================================================
-// Production round 3 (decision 1) — VOICE_OVER is retired the same way the
-// Phase 2 legacy four were: the API never emits it, and every input boundary
-// still accepts it (old builds) and coerces it to ACTOR.
+// Round 4 set 3 (decisions 1 and 5) — talent types → 9. VOICE_OVER, retired
+// to ACTOR in round 3, is canonical again; the four modeling kinds are new;
+// MODEL stays as the transitional "modeling, kind not said yet" value. The
+// Phase 2 legacy four are still accepted on input and coerced as before.
 // =============================================================================
 
+const PROFILE = {
+  displayName: "Salma",
+  dob: "1995-04-02T00:00:00.000Z",
+  gender: "FEMALE",
+  governorate: "Cairo",
+} as const;
+
 describe("Talent categories", () => {
-  it("emits the five canonical categories and never VOICE_OVER", () => {
-    expect([...TalentCategoryValues].sort()).toEqual([
+  it("emits the nine types plus MODEL, in picker order with MODEL last", () => {
+    expect(TalentCategoryValues).toEqual([
       "ACTOR",
       "COMMERCIAL_TALENT",
+      "FASHION_MODEL",
+      "BEAUTY_MODEL",
+      "FITNESS_MODEL",
+      "PARTS_MODEL",
       "CONTENT_CREATOR",
+      "VOICE_OVER",
       "EXTRA",
       "MODEL",
     ]);
-    expect(TalentCategoryValues).not.toContain("VOICE_OVER");
   });
 
-  it("still accepts VOICE_OVER at input boundaries, as a legacy value", () => {
-    expect(LegacyTalentCategoryValues).toContain("VOICE_OVER");
+  it("offers every type but MODEL in new pickers, in the same order", () => {
+    expect(PICKABLE_TALENT_CATEGORIES).toEqual(
+      TalentCategoryValues.filter((value) => value !== ANY_MODELING_CATEGORY),
+    );
+    expect(PICKABLE_TALENT_CATEGORIES).toHaveLength(9);
+  });
+
+  it("names the modeling family", () => {
+    expect(ANY_MODELING_CATEGORY).toBe("MODEL");
+    expect(MODELING_TALENT_CATEGORIES).toEqual([
+      "FASHION_MODEL",
+      "BEAUTY_MODEL",
+      "FITNESS_MODEL",
+      "PARTS_MODEL",
+    ]);
+    for (const kind of MODELING_TALENT_CATEGORIES) {
+      expect(TalentCategoryValues).toContain(kind);
+    }
+  });
+
+  it("no longer treats VOICE_OVER as legacy", () => {
+    expect(LegacyTalentCategoryValues).toEqual([
+      "DANCER",
+      "SINGER",
+      "PRESENTER",
+      "PROMOTER",
+    ]);
+    expect(Object.keys(LEGACY_TALENT_CATEGORY_MAP)).not.toContain("VOICE_OVER");
     expect(TalentCategoryInputValues).toContain("VOICE_OVER");
   });
 
-  it("coerces VOICE_OVER to ACTOR", () => {
-    expect(coerceTalentCategory("VOICE_OVER")).toBe("ACTOR");
-    expect(TalentCategoryField.parse("VOICE_OVER")).toBe("ACTOR");
+  it("keeps VOICE_OVER and MODEL as sent", () => {
+    expect(coerceTalentCategory("VOICE_OVER")).toBe("VOICE_OVER");
+    expect(TalentCategoryField.parse("VOICE_OVER")).toBe("VOICE_OVER");
+    expect(coerceTalentCategory("MODEL")).toBe("MODEL");
+    expect(TalentCategoryField.parse("MODEL")).toBe("MODEL");
+    expect(TalentCategoryField.parse("PARTS_MODEL")).toBe("PARTS_MODEL");
   });
 
   it("keeps the Phase 2 legacy mapping", () => {
@@ -43,29 +93,22 @@ describe("Talent categories", () => {
     expect(coerceTalentCategory("PRESENTER")).toBe("CONTENT_CREATOR");
     expect(coerceTalentCategory("PROMOTER")).toBe("CONTENT_CREATOR");
     expect(coerceTalentCategory("NOT_A_CATEGORY")).toBeUndefined();
+    expect(() => TalentCategoryField.parse("NOT_A_CATEGORY")).toThrow();
   });
 
-  it("dedupes VOICE_OVER into an ACTOR already listed, keeping order", () => {
+  it("normalizes without folding VOICE_OVER into ACTOR", () => {
     expect(normalizeTalentCategories(["MODEL", "VOICE_OVER", "ACTOR"])).toEqual(
-      ["MODEL", "ACTOR"],
+      ["MODEL", "VOICE_OVER", "ACTOR"],
     );
-    expect(normalizeTalentCategories(["VOICE_OVER"])).toEqual(["ACTOR"]);
+    expect(
+      normalizeTalentCategories(["DANCER", "SINGER", "COMMERCIAL_TALENT"]),
+    ).toEqual(["COMMERCIAL_TALENT"]);
   });
 
-  it("still saves an old build's six categories, VOICE_OVER included", () => {
+  it("still saves an old build's categories, MODEL included", () => {
     const parsed = CreateTalentProfileInput.safeParse({
-      displayName: "Salma",
-      dob: "1995-04-02T00:00:00.000Z",
-      gender: "FEMALE",
-      governorate: "Cairo",
-      categories: [
-        "ACTOR",
-        "MODEL",
-        "EXTRA",
-        "CONTENT_CREATOR",
-        "VOICE_OVER",
-        "COMMERCIAL_TALENT",
-      ],
+      ...PROFILE,
+      categories: ["ACTOR", "MODEL", "EXTRA", "CONTENT_CREATOR", "DANCER"],
     });
     expect(parsed.success && parsed.data.categories).toEqual([
       "ACTOR",
@@ -76,9 +119,66 @@ describe("Talent categories", () => {
     ]);
   });
 
-  it("has display metadata for exactly the canonical categories", () => {
-    expect(CATEGORY_META.map((meta) => meta.value).sort()).toEqual(
-      [...TalentCategoryValues].sort(),
-    );
+  it("takes up to 12 raw values, so all ten types fit", () => {
+    expect(TALENT_CATEGORIES_INPUT_MAX).toBe(12);
+    const all = CreateTalentProfileInput.safeParse({
+      ...PROFILE,
+      categories: [...TalentCategoryValues, "DANCER", "PROMOTER"],
+    });
+    expect(all.success && all.data.categories).toEqual([
+      ...TalentCategoryValues,
+    ]);
+    const tooMany = CreateTalentProfileInput.safeParse({
+      ...PROFILE,
+      categories: [...TalentCategoryValues, "DANCER", "SINGER", "PRESENTER"],
+    });
+    expect(tooMany.success).toBe(false);
+    expect(
+      CreateTalentProfileInput.safeParse({ ...PROFILE, categories: [] })
+        .success,
+    ).toBe(false);
+  });
+
+  it("lets a PATCH swap MODEL for modeling kinds and add VOICE_OVER", () => {
+    const parsed = UpdateTalentProfileInput.safeParse({
+      categories: ["FASHION_MODEL", "BEAUTY_MODEL", "VOICE_OVER"],
+    });
+    expect(parsed.success && parsed.data.categories).toEqual([
+      "FASHION_MODEL",
+      "BEAUTY_MODEL",
+      "VOICE_OVER",
+    ]);
+  });
+
+  it("has display metadata for exactly the canonical categories, in picker order", () => {
+    expect(CATEGORY_META.map((meta) => meta.value)).toEqual([
+      ...TalentCategoryValues,
+    ]);
+  });
+
+  it("gives every pickable type a blurb and MODEL none", () => {
+    for (const meta of CATEGORY_META) {
+      if (meta.value === ANY_MODELING_CATEGORY) {
+        expect(meta.blurb).toBeNull();
+      } else {
+        expect(meta.blurb?.ar).toBeTruthy();
+        expect(meta.blurb?.en).toBeTruthy();
+      }
+    }
+    const byValue = new Map(CATEGORY_META.map((m) => [m.value, m]));
+    expect(byValue.get("VOICE_OVER")?.label).toEqual({
+      ar: "أداء صوتي",
+      en: "Voice acting",
+    });
+    expect(byValue.get("MODEL")?.label).toEqual({
+      ar: "موديل (أي نوع)",
+      en: "Modeling (any type)",
+    });
+  });
+});
+
+describe("Talent prompts", () => {
+  it("names the two one-time prompts", () => {
+    expect(TalentPromptValues).toEqual(["MODELING_KIND", "VOICE_ACTING_BACK"]);
   });
 });

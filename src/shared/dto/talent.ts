@@ -19,6 +19,7 @@ import {
   SocialPlatformValues,
   TalentCategoryInputValues,
   TalentCategoryValues,
+  TalentPromptValues,
   TravelReadinessValues,
   type SocialPlatform,
 } from "../enums";
@@ -243,6 +244,13 @@ const LanguageList = z
   .array(z.string().trim().min(1).max(TALENT_LANGUAGE_MAX_LENGTH))
   .max(TALENT_LANGUAGES_MAX);
 
+/**
+ * Raw cap on `categories` in a profile write (round 4 set 3; was 6). Ten
+ * canonical values plus room for an old build's legacy duplicates; the
+ * normalized list is what gets stored.
+ */
+export const TALENT_CATEGORIES_INPUT_MAX = 12;
+
 export const CreateTalentProfileInput = z.object({
   // QA 2026-11-02: bidi controls stripped, markup refused.
   displayName: SafeDisplayNameField(2, 80),
@@ -264,14 +272,12 @@ export const CreateTalentProfileInput = z.object({
   governorate: z.enum(EgyptGovernorates),
   // Accepts legacy category values from shipped clients; always stores
   // canonical (min/max bound the RAW input — normalization may dedupe
-  // two legacy values into one canonical, which is fine). Max 6 is the
-  // pre-round-3 taxonomy: there are five canonical categories now, but an
-  // old build may still send all six it knows (VOICE_OVER included), and
-  // that save must not start failing.
+  // two legacy values into one canonical, which is fine, so the stored list
+  // never exceeds TalentCategoryValues.length).
   categories: z
     .array(z.enum(TalentCategoryInputValues))
     .min(1)
-    .max(6)
+    .max(TALENT_CATEGORIES_INPUT_MAX)
     .transform((values) => normalizeTalentCategories(values)),
   heightCm: z.number().int().min(100).max(230).optional(),
   weightKg: z.number().int().min(30).max(200).optional(),
@@ -532,5 +538,16 @@ export const TalentPublicView = z.object({
   hideAge: z.boolean().optional(),
   ageAlwaysHidden: z.boolean().optional(),
   locationPrecision: z.enum(LocationPrecisionValues).optional(),
+  // Owner view only (round 4 set 3, decision 5): the one-time prompts to
+  // show, at most one per session, the app's choice. MODELING_KIND while the
+  // categories hold MODEL; VOICE_ACTING_BACK for talents flagged at the
+  // release who still lack VOICE_OVER. Each clears by itself once answered
+  // (a PATCH of `categories`) or for good once dismissed
+  // (POST /v1/talents/me/prompts/:prompt/dismiss). ABSENT for every other
+  // audience; a missing key also means a pre-set-3 server.
+  pendingPrompts: z.array(z.enum(TalentPromptValues)).optional(),
 });
 export type TalentPublicView = z.infer<typeof TalentPublicView>;
+
+/** `:prompt` of POST /v1/talents/me/prompts/:prompt/dismiss. */
+export const TalentPromptParam = z.enum(TalentPromptValues);

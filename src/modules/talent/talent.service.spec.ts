@@ -60,9 +60,23 @@ function makeProducerStub(verifiedAndSearchable = false) {
 }
 
 // Round 3: skill picks validate against the live taxonomy; the frozen seed
-// stands in for the database here.
+// stands in for the database here, with one skill archived (the seed archives
+// none since round 4 set 3 brought the voice skills back).
+const ARCHIVED_SKILL = "تعليق صوتي";
+
 function seedSkillPicks(): SkillPickValidator {
-  const index = buildSkillIndex(SKILL_TAXONOMY_SEED);
+  const index = buildSkillIndex({
+    ...SKILL_TAXONOMY_SEED,
+    groups: SKILL_TAXONOMY_SEED.groups.map((g) => ({
+      ...g,
+      sections: g.sections.map((s) => ({
+        ...s,
+        skills: s.skills.map((k) =>
+          k.value === ARCHIVED_SKILL ? { ...k, archived: true } : k,
+        ),
+      })),
+    })),
+  });
   return new SkillPickValidator({
     index: async () => index,
   } as unknown as SkillTaxonomyService);
@@ -98,6 +112,8 @@ function baseProfile(overrides: Partial<TalentProfile> = {}): TalentProfile {
     displayName: "Layla",
     bio: null,
     categories: ["ACTOR"],
+    dismissedPrompts: [],
+    voiceActingBackFlaggedAt: null,
     gender: "FEMALE",
     dob: new Date("2000-04-18"),
     city: "Cairo",
