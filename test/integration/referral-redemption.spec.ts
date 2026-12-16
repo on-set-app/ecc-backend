@@ -1,6 +1,15 @@
 import request from "supertest";
 
+import {
+  CLIENT_IP_HEADER,
+  PROXY_SECRET_HEADER,
+} from "../../src/common/middleware/client-ip.middleware";
+import { AppConfigService } from "../../src/config/config.service";
 import { PrismaService } from "../../src/infra/prisma/prisma.service";
+import {
+  REFERRAL_CHECK_INVALID_PER_HOUR,
+  REFERRAL_RATE_LIMIT_SCOPES,
+} from "../../src/modules/referral/referral.constants";
 import { ReferralFixtures } from "../helpers/referral";
 import { createTestApp, type TestApp } from "../helpers/test-app";
 
@@ -11,17 +20,28 @@ import { createTestApp, type TestApp } from "../helpers/test-app";
 const PREFIX = `refred-${process.pid}-`;
 const P = `RED${process.pid}`;
 const CAMPAIGN = `${P}CAMP`;
+const PROXY_SECRET = "referral-redemption-proxy-secret-0123456789";
+// TEST-NET-3, one address per test (the role call's per-IP code limit).
+const IP_PREFIX = "203.0.113.";
 
 describe("integration — referral redemption on POST /v1/auth/role", () => {
   let ctx: TestApp;
   let prisma: PrismaService;
   let fx: ReferralFixtures;
   let n = 0;
+  let ipSeq = 0;
+  let ip: string;
   const server = () => ctx.app.getHttpServer();
   const nextCode = () => `${P}C${++n}`;
 
   beforeAll(async () => {
-    ctx = await createTestApp();
+    const config = AppConfigService.fromProcessEnv({
+      ...process.env,
+      PROXY_SHARED_SECRET: PROXY_SECRET,
+    });
+    ctx = await createTestApp((b) =>
+      b.overrideProvider(AppConfigService).useValue(config),
+    );
     prisma = ctx.app.get(PrismaService);
     fx = new ReferralFixtures(prisma, ctx, PREFIX);
     await fx.sweep([CAMPAIGN]);
@@ -29,19 +49,28 @@ describe("integration — referral redemption on POST /v1/auth/role", () => {
 
   afterAll(async () => {
     await fx.sweep([CAMPAIGN]);
+    await prisma.authRateLimit.deleteMany({
+      where: { key: { contains: `:${IP_PREFIX}` } },
+    });
     await ctx.close();
   });
 
-  beforeEach(() => fx.resetSwitch());
+  beforeEach(async () => {
+    ip = `${IP_PREFIX}${++ipSeq}`;
+    await fx.resetSwitch();
+  });
 
   /** POST /v1/auth/role as `user`; await it, or `.expect(status)`. */
   function role(
     user: { id: string; role: "TALENT" | "PRODUCER" | "ADMIN" },
     body: Record<string, unknown>,
+    from = ip,
   ) {
     const send = async () =>
       request(server())
         .post("/v1/auth/role")
+        .set(CLIENT_IP_HEADER, from)
+        .set(PROXY_SECRET_HEADER, PROXY_SECRET)
         .set("Authorization", await fx.bearer(user))
         .send(body);
     const pending = send();
@@ -296,6 +325,57 @@ describe("integration — referral redemption on POST /v1/auth/role", () => {
         where: { userId: user.id },
       });
       expect(r.flagged).toBe(true);
+    });
+
+    it(`refuses 429 after ${REFERRAL_CHECK_INVALID_PER_HOUR} invalid codes per user, valid codes included`, async () => {
+      const { code } = await inviterWithCode();
+      const user = await fx.newSignup();
+      for (let i = 0; i < REFERRAL_CHECK_INVALID_PER_HOUR; i += 1) {
+        // A new IP each time: only the user bucket fills.
+        const res = await role(
+          user,
+          { role: "TALENT", referralCode: `WRONG${i}` },
+          `${IP_PREFIX}${100 + i}`,
+        ).expect(400);
+        expect(res.body.code).toBe("REFERRAL_CODE_INVALID");
+      }
+      const limited = await role(
+        user,
+        { role: "TALENT", referralCode: code.code },
+        `${IP_PREFIX}120`,
+      ).expect(429);
+      expect(limited.body.code).toBe("OTP_TOO_MANY_ATTEMPTS");
+      expect(limited.body.params.retryAfterSeconds).toBeGreaterThan(0);
+      expect(await usesOf(code.id)).toBe(0);
+      // Another user from a fresh IP is unaffected.
+      await role(await fx.newSignup(), {
+        role: "TALENT",
+        referralCode: code.code,
+      }).expect(200);
+      await prisma.authRateLimit.deleteMany({
+        where: {
+          key: `${REFERRAL_RATE_LIMIT_SCOPES.ROLE_USER}:${user.id}`,
+        },
+      });
+    });
+
+    it(`refuses 429 after ${REFERRAL_CHECK_INVALID_PER_HOUR} invalid codes per IP across users`, async () => {
+      for (let i = 0; i < REFERRAL_CHECK_INVALID_PER_HOUR; i += 1) {
+        await role(await fx.newSignup(), {
+          role: "TALENT",
+          referralCode: `BAD${i}`,
+        }).expect(400);
+      }
+      const { code } = await inviterWithCode();
+      await role(await fx.newSignup(), {
+        role: "TALENT",
+        referralCode: code.code,
+      }).expect(429);
+      // A missing code is not a lookup and is not limited.
+      const res = await role(await fx.newSignup(), { role: "TALENT" }).expect(
+        400,
+      );
+      expect(res.body.code).toBe("REFERRAL_CODE_REQUIRED");
     });
 
     it("ignores the fields for a producer: nothing asked, nothing taken", async () => {

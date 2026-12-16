@@ -264,6 +264,7 @@ export class AuthService {
               user.role === "TALENT" ? user.roleConfirmedAt : null,
             referralCode: input.referralCode,
             deviceId: input.deviceId,
+            ip: ctx.ip,
           })
         : null;
     // Leaving TALENT before the profile exists gives the seat back.

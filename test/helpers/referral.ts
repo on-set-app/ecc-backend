@@ -149,7 +149,7 @@ export class ReferralFixtures {
     await this.prisma.auditLog.deleteMany({ where: { actor: users } });
     await this.prisma.user.deleteMany({ where: users });
     await this.prisma.authRateLimit.deleteMany({
-      where: { key: { startsWith: "referral-check:" } },
+      where: { key: { startsWith: "referral-" } },
     });
   }
 }

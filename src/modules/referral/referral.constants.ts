@@ -4,9 +4,10 @@
 // =============================================================================
 
 /**
- * GET /v1/referrals/:code: at most this many INVALID results per hour per IP
- * and per X-Device-Id (contract §3). A valid result is never counted; once a
- * bucket is full every check from it answers 429 until the hour is over.
+ * At most this many INVALID code lookups per hour (contract §3, §4):
+ * GET /v1/referrals/:code per IP and per X-Device-Id, and POST /v1/auth/role
+ * (switch on) per user and per IP. A valid result is never counted; once a
+ * bucket is full every lookup from it answers 429 until the hour is over.
  */
 export const REFERRAL_CHECK_INVALID_PER_HOUR = 10;
 
@@ -14,6 +15,8 @@ export const REFERRAL_CHECK_INVALID_PER_HOUR = 10;
 export const REFERRAL_RATE_LIMIT_SCOPES = {
   CHECK_IP: "referral-check:ip",
   CHECK_DEVICE: "referral-check:device",
+  ROLE_USER: "referral-role:user",
+  ROLE_IP: "referral-role:ip",
 } as const;
 
 /** Tries at a fresh random code before giving up on a unique collision. */

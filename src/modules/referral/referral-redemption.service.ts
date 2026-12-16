@@ -12,8 +12,17 @@ import {
   ReferralCodeInvalidError,
   ReferralCodeRequiredError,
 } from "../../common/errors/domain-errors";
+import { rateLimitIpKey } from "../../common/net/rate-limit-ip-key";
 import { PrismaService } from "../../infra/prisma/prisma.service";
+import {
+  consumeAuthRateLimit,
+  peekAuthRateLimit,
+} from "../auth/auth-rate-limit";
 
+import {
+  REFERRAL_CHECK_INVALID_PER_HOUR,
+  REFERRAL_RATE_LIMIT_SCOPES,
+} from "./referral.constants";
 import { ReferralCodesService } from "./referral-codes.service";
 import { referralRequiredFor } from "./referral-rules";
 import { ReferralSettingsService } from "./referral-settings.service";
@@ -42,9 +51,12 @@ export interface RedemptionCandidate {
   readonly talentConfirmedAt: Date | null;
   readonly referralCode?: string;
   readonly deviceId?: string;
+  /** The caller's IP, for the per-IP bucket of invalid lookups. */
+  readonly ip?: string;
 }
 
 const USED_UP_DETAIL = "This invite was just used up";
+const TOO_MANY = "Too many invalid referral codes; try again later";
 
 /**
  * Taking and releasing a seat (contract §4). The role write in AuthService
@@ -82,17 +94,39 @@ export class ReferralRedemptionService {
       );
     }
 
+    const now = new Date();
+    // Only a refusal tells the caller anything about a code, so the limit
+    // applies while the switch can refuse (required).
+    const buckets = required ? roleBuckets(input) : [];
+    for (const key of buckets) {
+      await peekAuthRateLimit(
+        this.prisma,
+        key,
+        REFERRAL_CHECK_INVALID_PER_HOUR,
+        now,
+        TOO_MANY,
+      );
+    }
     const { code, reason: lookupReason } = await this.codes.lookup(
       raw,
       settings,
-      new Date(),
+      now,
     );
     // Your own personal code reads as not found, not as "yours".
     const reason =
       code && code.ownerUserId === input.userId ? "NOT_FOUND" : lookupReason;
     if (reason || !code) {
-      if (required) throw invalidError(reason ?? "NOT_FOUND", settings);
-      return null;
+      if (!required) return null;
+      for (const key of buckets) {
+        await consumeAuthRateLimit(
+          this.prisma,
+          key,
+          REFERRAL_CHECK_INVALID_PER_HOUR,
+          now,
+          TOO_MANY,
+        );
+      }
+      throw invalidError(reason ?? "NOT_FOUND", settings);
     }
 
     const deviceId = input.deviceId?.trim() || null;
@@ -219,6 +253,17 @@ export class ReferralRedemptionService {
     ]);
     return device !== null || redemption !== null;
   }
+}
+
+/** The role call's buckets of invalid lookups: per user and per IP. */
+function roleBuckets(input: RedemptionCandidate): string[] {
+  const keys = [`${REFERRAL_RATE_LIMIT_SCOPES.ROLE_USER}:${input.userId}`];
+  if (input.ip) {
+    keys.push(
+      `${REFERRAL_RATE_LIMIT_SCOPES.ROLE_IP}:${rateLimitIpKey(input.ip)}`,
+    );
+  }
+  return keys;
 }
 
 function requiredError(): ReferralCodeRequiredError {
