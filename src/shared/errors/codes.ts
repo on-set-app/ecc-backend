@@ -246,6 +246,19 @@ export const ErrorCodes = {
   SKILL_IN_USE: "SKILL_IN_USE",
   SKILL_TAXONOMY_NOT_EMPTY: "SKILL_TAXONOMY_NOT_EMPTY",
   SKILL_TAXONOMY_STALE_ORDER: "SKILL_TAXONOMY_STALE_ORDER",
+
+  // Talent referral program (docs/referral/CONTRACT.md). POST /auth/role as
+  // TALENT (and the POST /talents/me safety net) while the switch is on:
+  // REQUIRED — no code sent (or no redemption on file); INVALID — the code
+  // cannot be used, params/details { reason, pausedMessage? }; EMAIL_NOT_ALLOWED
+  // — a disposable email domain. TAKEN — admin campaign code already exists.
+  // REVOKED — admin PATCH tried to change a revoked code's status, or to set
+  // REVOKED (that is POST …/revoke).
+  REFERRAL_CODE_REQUIRED: "REFERRAL_CODE_REQUIRED",
+  REFERRAL_CODE_INVALID: "REFERRAL_CODE_INVALID",
+  REFERRAL_CODE_TAKEN: "REFERRAL_CODE_TAKEN",
+  REFERRAL_CODE_REVOKED: "REFERRAL_CODE_REVOKED",
+  EMAIL_NOT_ALLOWED: "EMAIL_NOT_ALLOWED",
 } as const;
 
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];

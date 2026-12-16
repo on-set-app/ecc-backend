@@ -244,6 +244,14 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
       title: "Verification expired",
       body: "Your business verification has expired. Live projects stay up; renew it to publish new ones.",
     },
+    // Talent referral program: an invitee's ID check was approved and the
+    // inviter got a seat back. {seatsLeft} is the seats now free. Never names
+    // the invitee — it reaches a lock screen.
+    REFERRAL_SEAT_EARNED: {
+      title: "You earned an invite",
+      body: "A friend you invited got verified. You have {seatsLeft} invites left.",
+      bodyOne: "A friend you invited got verified. You have 1 invite left.",
+    },
   },
   // Arabic copy is gender-neutral: an actor's name never drives a gendered
   // verb ("قبل/قبلت" read as a form, not a sentence), and the reader is
@@ -412,6 +420,11 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
       title: "توثيق حسابك خلص",
       body: "توثيق حسابك انتهى. مشاريعك المنشورة هتفضل ظاهرة، بس لازم تجدّده عشان تنشر مشاريع جديدة.",
     },
+    // Count after a colon, so one sentence fits every number.
+    REFERRAL_SEAT_EARNED: {
+      title: "عندك دعوة زيادة",
+      body: "حد من اللي دعيتهم اتوثّق حسابه. الدعوات الباقية: {seatsLeft}",
+    },
   },
 };
 
@@ -462,6 +475,9 @@ export interface RenderTokens {
    * is toward renewing that verification. Absent otherwise.
    */
   renewal?: string;
+  // --- Talent referral program --------------------------------------------
+  /** Free invite seats after the one just earned (REFERRAL_SEAT_EARNED). */
+  seatsLeft?: string;
 }
 
 // Possessive nouns for the moderation family's {subjectLabel}. Unknown or
@@ -539,7 +555,8 @@ export function renderNotification(
   const derived = deriveTokens(TEMPLATES[locale] ? locale : "en", tokens);
   // Variant selection is deliberately ordered and mutually exclusive: no
   // template defines both, and a reason is the more specific signal.
-  const one = derived.count === "1" || derived.days === "1";
+  const one =
+    derived.count === "1" || derived.days === "1" || derived.seatsLeft === "1";
   let body = one && tpl.bodyOne ? tpl.bodyOne : tpl.body;
   if (derived.reason && tpl.bodyWithReason) body = tpl.bodyWithReason;
   else if (derived.address && tpl.bodyWithAddress) body = tpl.bodyWithAddress;
@@ -581,6 +598,7 @@ const RENDER_TOKEN_KEYS = [
   "search",
   "incomplete",
   "renewal",
+  "seatsLeft",
 ] as const satisfies ReadonlyArray<keyof RenderTokens>;
 
 /**
