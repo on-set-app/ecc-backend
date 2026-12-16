@@ -60,9 +60,23 @@ function makeProducerStub(verifiedAndSearchable = false) {
 }
 
 // Round 3: skill picks validate against the live taxonomy; the frozen seed
-// stands in for the database here.
+// stands in for the database here, with one skill archived (the seed archives
+// none since round 4 set 3 brought the voice skills back).
+const ARCHIVED_SKILL = "تعليق صوتي";
+
 function seedSkillPicks(): SkillPickValidator {
-  const index = buildSkillIndex(SKILL_TAXONOMY_SEED);
+  const index = buildSkillIndex({
+    ...SKILL_TAXONOMY_SEED,
+    groups: SKILL_TAXONOMY_SEED.groups.map((g) => ({
+      ...g,
+      sections: g.sections.map((s) => ({
+        ...s,
+        skills: s.skills.map((k) =>
+          k.value === ARCHIVED_SKILL ? { ...k, archived: true } : k,
+        ),
+      })),
+    })),
+  });
   return new SkillPickValidator({
     index: async () => index,
   } as unknown as SkillTaxonomyService);
@@ -98,6 +112,8 @@ function baseProfile(overrides: Partial<TalentProfile> = {}): TalentProfile {
     displayName: "Layla",
     bio: null,
     categories: ["ACTOR"],
+    dismissedPrompts: [],
+    voiceActingBackFlaggedAt: null,
     gender: "FEMALE",
     dob: new Date("2000-04-18"),
     city: "Cairo",
@@ -889,6 +905,93 @@ describe("TalentService — Phase 4 comp-card", () => {
       role: "TALENT",
     });
     expect(view.id).toBe("t1");
+  });
+});
+
+// Round 4 set 3 (decision 5, contract §1.3): a profile write that answers a
+// one-time prompt records it as handled in the same write, so the prompt
+// never comes back, whatever a later write sends.
+describe("TalentService.updateOwn — one-time prompts", () => {
+  const FLAGGED_AT = new Date("2026-12-16T10:00:00.000Z");
+
+  async function patchCategories(
+    current: Partial<TalentProfile>,
+    input: Parameters<TalentService["updateOwn"]>[1],
+  ): Promise<Record<string, unknown>> {
+    const repo = makeRepo();
+    repo.findByUserId.mockResolvedValue(
+      baseProfile({ mediaAssets: [], ...current } as unknown as TalentProfile),
+    );
+    repo.update.mockImplementation(async (id, data) => ({
+      ...baseProfile(current),
+      ...data,
+      id,
+    }));
+    const svc = new TalentService(
+      repo as unknown as TalentRepository,
+      makeProducerStub() as unknown as ProducerRepository,
+      makeEventsStub(),
+      seedSkillPicks(),
+    );
+    await svc.updateOwn("u1", input);
+    expect(repo.update).toHaveBeenCalledTimes(1);
+    return repo.update.mock.calls[0][1];
+  }
+
+  it("records MODELING_KIND when MODEL is replaced by a kind", async () => {
+    const data = await patchCategories(
+      { categories: ["ACTOR", "MODEL"] },
+      { categories: ["ACTOR", "FASHION_MODEL"] },
+    );
+    expect(data.categories).toEqual(["ACTOR", "FASHION_MODEL"]);
+    expect(data.dismissedPrompts).toEqual({ push: ["MODELING_KIND"] });
+  });
+
+  it("records VOICE_ACTING_BACK when a flagged talent adds VOICE_OVER", async () => {
+    const data = await patchCategories(
+      { categories: ["ACTOR"], voiceActingBackFlaggedAt: FLAGGED_AT },
+      { categories: ["ACTOR", "VOICE_OVER"] },
+    );
+    expect(data.dismissedPrompts).toEqual({ push: ["VOICE_ACTING_BACK"] });
+  });
+
+  it("records both when one write answers both", async () => {
+    const data = await patchCategories(
+      { categories: ["MODEL"], voiceActingBackFlaggedAt: FLAGGED_AT },
+      { categories: ["PARTS_MODEL", "VOICE_OVER"] },
+    );
+    expect(data.dismissedPrompts).toEqual({
+      push: ["MODELING_KIND", "VOICE_ACTING_BACK"],
+    });
+  });
+
+  it("writes nothing to dismissedPrompts when no prompt is answered", async () => {
+    // Unflagged talent adding VOICE_OVER; MODEL kept; already handled.
+    type Input = Parameters<TalentService["updateOwn"]>[1];
+    const cases: Array<[Partial<TalentProfile>, Input["categories"]]> = [
+      [{ categories: ["ACTOR"] }, ["ACTOR", "VOICE_OVER"]],
+      [{ categories: ["MODEL"] }, ["MODEL", "EXTRA"]],
+      [
+        {
+          categories: ["MODEL"],
+          voiceActingBackFlaggedAt: FLAGGED_AT,
+          dismissedPrompts: ["MODELING_KIND", "VOICE_ACTING_BACK"],
+        },
+        ["BEAUTY_MODEL", "VOICE_OVER"],
+      ],
+    ];
+    for (const [current, categories] of cases) {
+      const data = await patchCategories(current, { categories });
+      expect(data).not.toHaveProperty("dismissedPrompts");
+    }
+  });
+
+  it("leaves prompts alone on a write without categories", async () => {
+    const data = await patchCategories(
+      { categories: ["MODEL"], voiceActingBackFlaggedAt: FLAGGED_AT },
+      { bio: "تحديث" },
+    );
+    expect(data).not.toHaveProperty("dismissedPrompts");
   });
 });
 

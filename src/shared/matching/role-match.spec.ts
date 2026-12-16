@@ -1,3 +1,5 @@
+import type { TalentCategory } from "../enums";
+
 import {
   ageFromDob,
   matchTier,
@@ -181,6 +183,19 @@ describe("scoreRoleForTalent — facets", () => {
       makeTalent({ categories: ["ACTOR"] }),
     );
     expect(score).toBe(100);
+  });
+
+  // Round 4 set 3 (§1.2): MODEL means any modeling type, and a talent still
+  // on MODEL keeps matching a role for one kind.
+  it("scores the modeling family with the shared category rule", () => {
+    const score = (role: TalentCategory, talent: TalentCategory) =>
+      scoreRoleForTalent(
+        makeRole({ categories: [role] }),
+        makeTalent({ categories: [talent] }),
+      );
+    expect(score("MODEL", "BEAUTY_MODEL")).toBe(100);
+    expect(score("FITNESS_MODEL", "MODEL")).toBe(100);
+    expect(score("FASHION_MODEL", "PARTS_MODEL")).toBe(26);
   });
 });
 

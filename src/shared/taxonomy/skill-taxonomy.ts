@@ -395,11 +395,14 @@ const SEED_GROUP_ICONS: Readonly<Record<string, SkillGroupIcon>> = {
   school: "backpack",
 };
 
-/** Round 3 decision 3: voice-over is retired; these start archived. */
-export const SEED_ARCHIVED_SKILL_VALUES: readonly string[] = [
-  "تعليق صوتي",
-  "دبلجة",
-];
+/**
+ * Seed skills that start archived. Round 3 (decision 3) archived the two voice
+ * skills, 'تعليق صوتي' and 'دبلجة'; round 4 set 3 un-archived them with their
+ * values unchanged (migration 20261216100000_r4s3_talent_types), so none is
+ * archived now. The round-3 skill taxonomy migration is history and keeps
+ * its own copy (SKILL_TAXONOMY_MIGRATION_ARCHIVED_VALUES).
+ */
+export const SEED_ARCHIVED_SKILL_VALUES: readonly string[] = [];
 
 /**
  * Better Arabic display labels for seed skills (value → label), from the

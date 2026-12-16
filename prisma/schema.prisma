@@ -47,15 +47,16 @@ enum ApplicationStatus {
   WITHDRAWN
 }
 
-// ON-SET Phase 2: the canonical set is the first six values minus
-// VOICE_OVER. DANCER, SINGER, PRESENTER and PROMOTER are legacy — remapped
-// by the Phase 2 backfill (DANCER/SINGER → COMMERCIAL_TALENT,
-// PRESENTER/PROMOTER → CONTENT_CREATOR); production round 3 retired
-// VOICE_OVER → ACTOR (migration 20261124150000_retire_voice_over). All five
-// stay in the PG type only because dropping enum values requires a type
-// rebuild. The shared TS union (src/shared/enums TalentCategoryValues)
-// exposes ONLY the five canonical values; input boundaries coerce legacy
-// values, so no new rows ever store them.
+// ON-SET Phase 2: DANCER, SINGER, PRESENTER and PROMOTER are legacy —
+// remapped by the Phase 2 backfill (DANCER/SINGER → COMMERCIAL_TALENT,
+// PRESENTER/PROMOTER → CONTENT_CREATOR) and kept in the PG type only because
+// dropping enum values requires a type rebuild. Production round 3 retired
+// VOICE_OVER → ACTOR (migration 20261124150000_retire_voice_over); round 4
+// set 3 made it canonical again and appended the four modeling kinds with
+// ADD VALUE (migration 20261216100000_r4s3_talent_types). The shared TS
+// union (src/shared/enums TalentCategoryValues) exposes ONLY the ten
+// canonical values, in picker order; input boundaries coerce legacy values,
+// so no new rows ever store them.
 enum TalentCategory {
   ACTOR
   MODEL
@@ -67,6 +68,10 @@ enum TalentCategory {
   SINGER
   PRESENTER
   PROMOTER
+  FASHION_MODEL
+  BEAUTY_MODEL
+  FITNESS_MODEL
+  PARTS_MODEL
 }
 
 // EGYPTIAN = Cairene / general Egyptian. Production round 2 (decision 12)
@@ -523,6 +528,14 @@ model TalentProfile {
   displayName  String
   bio          String?
   categories   TalentCategory[]
+  // Round 4 set 3 (decision 5): the one-time prompts this talent has handled,
+  // dismissed or answered by a categories write; none is shown again (shared
+  // TalentPromptValues, checked at the route, so text, not an enum).
+  dismissedPrompts         String[]  @default([])
+  // Set once by migration 20261216100000_r4s3_talent_types on talents whose
+  // skills or skillsDetailed held a voice skill retired in round 3: they get
+  // the VOICE_ACTING_BACK prompt while they lack VOICE_OVER.
+  voiceActingBackFlaggedAt DateTime?
   gender       Gender
   dob          DateTime
   city         String
