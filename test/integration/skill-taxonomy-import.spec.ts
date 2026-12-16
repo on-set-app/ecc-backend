@@ -56,9 +56,16 @@ describe("integration — skills content import migration", () => {
     (await prisma.skillTaxonomyMeta.findUniqueOrThrow({ where: { id: 1 } }))
       .revision;
 
+  const GYM = "جيم"; // left out by the fixture
+  const MMA = "فنون قتالية مختلطة"; // archived by the fixture
+  const VOICE_OVER = "تعليق صوتي"; // live since set 3, left out by the fixture
+
   it("upserts the tree, archives what the file leaves out and bumps the revision once", async () => {
-    const voiceOver = await prisma.skill.findUniqueOrThrow({
-      where: { value: "تعليق صوتي" },
+    // Archived before the import: one the file leaves out, one it archives.
+    const archivedEarlier = new Date("2026-11-01T10:00:00.000Z");
+    await prisma.skill.updateMany({
+      where: { value: { in: [GYM, MMA] } },
+      data: { archivedAt: archivedEarlier },
     });
 
     await runImport();
@@ -125,15 +132,16 @@ describe("integration — skills content import migration", () => {
       archivedAt: null,
     });
     expect((await skill(AUTO)).archivedAt).not.toBeNull();
-    expect((await skill("فنون قتالية مختلطة")).archivedAt).not.toBeNull();
     const combat = await skill(STAGE_COMBAT);
     expect(combat.archivedAt).not.toBeNull();
     expect(combat.sectionId).toBe("sks_perform_0");
     expect(combat.position).toBeGreaterThanOrEqual(3);
-    // Already archived: keeps its original stamp.
-    expect((await skill("تعليق صوتي")).archivedAt).toEqual(
-      voiceOver.archivedAt,
-    );
+    // Already archived: keeps its original stamp, left out or archived.
+    expect((await skill(GYM)).archivedAt).toEqual(archivedEarlier);
+    expect((await skill(MMA)).archivedAt).toEqual(archivedEarlier);
+    // The file is the whole taxonomy: a live voice skill it omits is
+    // archived again (the fixture keeps دبلجة, not تعليق صوتي).
+    expect((await skill(VOICE_OVER)).archivedAt).not.toBeNull();
   });
 
   it("serves the imported tree, new scales included, on the next read", async () => {

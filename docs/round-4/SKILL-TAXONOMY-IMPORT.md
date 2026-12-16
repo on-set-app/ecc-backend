@@ -147,6 +147,8 @@ The generator and the unit test refuse content that uses a scale from a migratio
   holds.
 - Every surviving skill keeps its old `value`. Search the diff for values that disappear without a
   rewrite: those skills get archived, which is right only for a dropped skill.
+- A content file that omits a voice skill re-archives it. تعليق صوتي and دبلجة are live again after
+  set 3, so keep them unless the owner removes them.
 - Every Arabic label is reviewed (PLAN B2), and the slugs and section ids above are kept.
 - No offered Arabic label equals a value the file leaves out entirely. The generator checks labels
   only against the values in the file and the rewrites, because it can't see the database.
