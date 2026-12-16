@@ -15,6 +15,7 @@ import {
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
 import { ReferralCodesService } from "./referral-codes.service";
+import { referralRequiredFor } from "./referral-rules";
 import { ReferralSettingsService } from "./referral-settings.service";
 
 type Tx = Prisma.TransactionClient;
@@ -33,6 +34,12 @@ export interface RedemptionPlan {
 export interface RedemptionCandidate {
   readonly userId: string;
   readonly email: string | null;
+  /**
+   * When the user's TALENT role was confirmed; null when they are not a
+   * confirmed TALENT yet. A talent confirmed before the switch went on is
+   * never asked for a code (referralRequiredFor).
+   */
+  readonly talentConfirmedAt: Date | null;
   readonly referralCode?: string;
   readonly deviceId?: string;
 }
@@ -61,8 +68,8 @@ export class ReferralRedemptionService {
    * before; a usable one still takes its seat.
    */
   async prepare(input: RedemptionCandidate): Promise<RedemptionPlan | null> {
-    const settings = await this.settings.get();
-    const required = settings.talentReferralRequired;
+    const settings = await this.settings.load();
+    const required = referralRequiredFor(settings, input.talentConfirmedAt);
     const raw = input.referralCode?.trim() ?? "";
     if (!raw) {
       if (required) throw requiredError();
@@ -172,22 +179,25 @@ export class ReferralRedemptionService {
   }
 
   /**
-   * POST /talents/me safety net: with the switch on, a user with no
-   * redemption cannot create a talent profile. A user who already has a
-   * talent profile is never refused here (existing talents keep working).
+   * POST /talents/me safety net: with the switch on, a user whose role was
+   * confirmed while it was on (or not yet) and who has no redemption cannot
+   * create a talent profile. Accounts confirmed before the switch went on,
+   * and users who already have a talent profile, are never refused here.
    */
   async assertMayCreateTalentProfile(userId: string): Promise<void> {
-    const settings = await this.settings.get();
+    const settings = await this.settings.load();
     if (!settings.talentReferralRequired) return;
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: {
+        roleConfirmedAt: true,
         talentProfile: { select: { id: true } },
         referralRedemption: { select: { id: true } },
       },
     });
     // A user who already has a profile row gets the create path's own answer.
     if (!user || user.talentProfile || user.referralRedemption) return;
+    if (!referralRequiredFor(settings, user.roleConfirmedAt)) return;
     throw requiredError();
   }
 

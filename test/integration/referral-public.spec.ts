@@ -414,6 +414,25 @@ describe("integration — referral program read doors", () => {
       ).toBeNull();
     });
 
+    it("never strands a talent confirmed before the switch went on", async () => {
+      const user = await fx.newSignup({
+        roleConfirmedAt: new Date(Date.now() - 60_000),
+      });
+      await fx.setSwitch({ talentReferralRequired: true });
+      await create(await fx.bearer(user)).expect(201);
+    });
+
+    it("refuses a talent confirmed at or after the switch went on", async () => {
+      const since = new Date(Date.now() - 60_000);
+      await fx.setSwitch({
+        talentReferralRequired: true,
+        talentReferralRequiredSince: since.toISOString(),
+      });
+      const user = await fx.newSignup({ roleConfirmedAt: since });
+      const res = await create(await fx.bearer(user)).expect(400);
+      expect(res.body.code).toBe("REFERRAL_CODE_REQUIRED");
+    });
+
     it("lets a redeemed user create the profile with the switch on", async () => {
       await fx.setSwitch({ talentReferralRequired: true });
       const owner = await fx.talent();

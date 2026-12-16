@@ -322,6 +322,28 @@ describe("integration — referral redemption on POST /v1/auth/role", () => {
       expect(await usesOf(code.id)).toBe(1);
     });
 
+    it("never asks a talent confirmed before the switch went on, but still takes a valid code", async () => {
+      const user = await fx.newSignup({
+        roleConfirmedAt: new Date(Date.now() - 60_000),
+      });
+      await fx.setSwitch({ talentReferralRequired: true });
+      await role(user, { role: "TALENT" }).expect(200);
+      await role(user, { role: "TALENT", referralCode: "NOPE" }).expect(200);
+      const { code } = await inviterWithCode();
+      await role(user, { role: "TALENT", referralCode: code.code }).expect(200);
+      expect(await usesOf(code.id)).toBe(1);
+    });
+
+    it("still asks a producer confirmed before the switch who becomes a talent", async () => {
+      const user = await fx.newSignup({
+        role: "PRODUCER",
+        roleConfirmedAt: new Date(Date.now() - 60_000),
+      });
+      await fx.setSwitch({ talentReferralRequired: true });
+      const res = await role(user, { role: "TALENT" }).expect(400);
+      expect(res.body.code).toBe("REFERRAL_CODE_REQUIRED");
+    });
+
     it("releases the seat when the user switches to PRODUCER before the profile", async () => {
       const { code } = await inviterWithCode();
       const user = await fx.newSignup();

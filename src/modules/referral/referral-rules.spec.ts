@@ -3,6 +3,7 @@ import {
   inviteeStatus,
   inviterIsPublic,
   mayHoldPersonalCode,
+  referralRequiredFor,
   seatsOf,
   unavailableReason,
   type CodeOwnerState,
@@ -138,6 +139,40 @@ describe("inviterIsPublic", () => {
       inviterIsPublic({ ...visible, visibility: "APPLICATIONS_ONLY" }),
     ).toBe(false);
     expect(inviterIsPublic({ ...visible, visibility: "HIDDEN" })).toBe(false);
+  });
+});
+
+describe("referralRequiredFor (the switch, by talent-role confirmation)", () => {
+  const since = new Date("2026-12-16T10:00:00.000Z");
+  const on = {
+    talentReferralRequired: true,
+    talentReferralRequiredSince: since,
+  };
+  const before = new Date("2026-12-16T09:59:59.999Z");
+
+  it("is false while the switch is off", () => {
+    expect(
+      referralRequiredFor(
+        { talentReferralRequired: false, talentReferralRequiredSince: null },
+        null,
+      ),
+    ).toBe(false);
+  });
+
+  it("applies to a role confirmed at or after the switch went on, or not yet", () => {
+    expect(referralRequiredFor(on, null)).toBe(true);
+    expect(referralRequiredFor(on, since)).toBe(true);
+    expect(referralRequiredFor(on, NOW)).toBe(true);
+  });
+
+  it("never applies to a role confirmed before the switch went on", () => {
+    expect(referralRequiredFor(on, before)).toBe(false);
+  });
+
+  it("with no recorded start, strands no confirmed account", () => {
+    const unknown = { ...on, talentReferralRequiredSince: null };
+    expect(referralRequiredFor(unknown, before)).toBe(false);
+    expect(referralRequiredFor(unknown, null)).toBe(true);
   });
 });
 

@@ -105,11 +105,22 @@ export class ReferralFixtures {
     return `Bearer ${pair.accessToken}`;
   }
 
-  async setSwitch(config: Partial<SignupConfig>): Promise<void> {
+  /**
+   * Store the switch as the admin PUT would: turning talentReferralRequired
+   * on records now as talentReferralRequiredSince unless the test gives one.
+   */
+  async setSwitch(
+    config: Partial<SignupConfig> & {
+      talentReferralRequiredSince?: string | null;
+    },
+  ): Promise<void> {
     const value = {
       talentReferralRequired: false,
       referralsPaused: false,
       referralsPausedMessage: null,
+      talentReferralRequiredSince: config.talentReferralRequired
+        ? new Date().toISOString()
+        : null,
       ...config,
     };
     await this.prisma.appSetting.upsert({

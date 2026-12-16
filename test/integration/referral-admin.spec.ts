@@ -131,6 +131,44 @@ describe("integration — admin referrals", () => {
       expect(await auditRows("admin.referral_settings_update")).toHaveLength(1);
     });
 
+    it("records when the switch went on, keeps it while on, clears it when off", async () => {
+      const put = (body: object) =>
+        request(server())
+          .put(`${BASE}/settings`)
+          .set("Authorization", auth)
+          .send(body)
+          .expect(200);
+      const stored = async () =>
+        (
+          (
+            await prisma.appSetting.findUniqueOrThrow({
+              where: { key: "referrals" },
+            })
+          ).value as Record<string, unknown>
+        ).talentReferralRequiredSince;
+
+      const t0 = Date.now();
+      const on = await put({ talentReferralRequired: true });
+      // Internal: never on the wire.
+      expect(on.body).not.toHaveProperty("talentReferralRequiredSince");
+      const since = await stored();
+      expect(typeof since).toBe("string");
+      expect(new Date(since as string).getTime()).toBeGreaterThanOrEqual(
+        t0 - 1000,
+      );
+
+      await put({ talentReferralRequired: true });
+      await put({ referralsPaused: true });
+      expect(await stored()).toBe(since);
+
+      await put({ talentReferralRequired: false });
+      expect(await stored()).toBeNull();
+      const pub = await request(server())
+        .get("/v1/public/signup-config")
+        .expect(200);
+      expect(pub.body).not.toHaveProperty("talentReferralRequiredSince");
+    });
+
     it("refuses an unknown key", async () => {
       await request(server())
         .put(`${BASE}/settings`)

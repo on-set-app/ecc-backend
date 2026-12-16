@@ -99,6 +99,26 @@ export function unavailableReason(
   return null;
 }
 
+/**
+ * Does the sign-up switch apply to an account whose role was confirmed at
+ * `roleConfirmedAt`? Only to accounts confirmed while the switch was on (at
+ * or after `talentReferralRequiredSince`) or not confirmed yet: an account
+ * confirmed before the owner turned it on is never stranded by it. With no
+ * recorded start (a row written by hand), no confirmed account is held.
+ */
+export function referralRequiredFor(
+  settings: {
+    readonly talentReferralRequired: boolean;
+    readonly talentReferralRequiredSince: Date | null;
+  },
+  roleConfirmedAt: Date | null,
+): boolean {
+  if (!settings.talentReferralRequired) return false;
+  if (roleConfirmedAt === null) return true;
+  const since = settings.talentReferralRequiredSince;
+  return since !== null && roleConfirmedAt.getTime() >= since.getTime();
+}
+
 /** Seats as GET /v1/me/referrals shows them. */
 export function seatsOf(code: { maxUses: number; usesCount: number }): {
   seatsTotal: number;

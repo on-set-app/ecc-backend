@@ -260,6 +260,8 @@ export class AuthService {
         ? await this.referrals.prepare({
             userId,
             email: user.email,
+            talentConfirmedAt:
+              user.role === "TALENT" ? user.roleConfirmedAt : null,
             referralCode: input.referralCode,
             deviceId: input.deviceId,
           })
