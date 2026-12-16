@@ -581,3 +581,7 @@ answering 409 `ACCOUNT_EXISTS`; the role is still set with `POST /auth/role` (no
   29 producer account types) are only in the Notion notes, which this session can't open; asked for them
   to be pasted. Machinery and provisional content go ahead; content lands in its own PRs. Referral
   program (another session): no open PRs in ecc-backend, ecc-mobile or ecc-admin as of today.
+- 2026-12-16 — **Owner: block reasons** (relayed, with Allow): the seven reasons UNPROFESSIONAL, HARASSMENT,
+  SCAM, PAYMENT, UNSAFE, NOT_INTERESTED, OTHER (Other needs a note) replace the draft's six; HARASSMENT and
+  UNSAFE reports are high priority. Folded into SET3-CONTRACT.md §4.1/§4.3 and the answers file. The other
+  four contract questions: build to the draft's proposals until the owner says otherwise.

@@ -94,24 +94,24 @@ the contract.
   The other 25 of the 29 come with the content.
 
 ## Part 4 — blocking
+- **Reasons: the owner chose seven (2026-12-16)**, replacing the draft's six. They are folded into
+  `SET3-CONTRACT.md` §4.1 and §4.3:
+  `BlockReasonValues = ['UNPROFESSIONAL','HARASSMENT','SCAM','PAYMENT','UNSAFE','NOT_INTERESTED','OTHER']`.
+
+  | Reason | EN | AR | Report reason | Report priority |
+  |---|---|---|---|---|
+  | `UNPROFESSIONAL` | Unprofessional behaviour | تعامل مش احترافي | `OTHER` | as today |
+  | `HARASSMENT` | Harassment or abuse | تحرّش أو إساءة | `HARASSMENT` | `HIGH` |
+  | `SCAM` | Scam or a suspicious request | نصب أو طلب مريب | `FAKE_PROFILE` | as today |
+  | `PAYMENT` | A payment problem | مشكلة في الفلوس | `OTHER` | as today |
+  | `UNSAFE` | I didn't feel safe | محستش إني في أمان | `OTHER` | `HIGH` |
+  | `NOT_INTERESTED` | Not interested in their work | مش مهتم بشغلهم | `OTHER` | as today |
+  | `OTHER` | Something else | حاجة تانية | `OTHER` | as today |
 - **Accepted as written:**
-  - `BlockReasonValues`, the owner's call;
   - `note`, required when the reason is `OTHER`;
   - `alsoReport`;
   - the 200 `BlockProducerResult`;
-  - the report reason mapping;
   - returning the existing open report's id when one exists.
-
-  Labels:
-
-  | Reason | EN | AR |
-  |---|---|---|
-  | `HARASSMENT` | Harassment or abuse | تحرّش أو إساءة |
-  | `INAPPROPRIATE_REQUEST` | Inappropriate request | طلب مش لائق |
-  | `SCAM_OR_FAKE` | Scam or fake account | نصب أو حساب مزيّف |
-  | `OFF_PLATFORM_CONTACT` | Asked to move off the app | طلب نكمّل برّه الأبلكيشن |
-  | `NOT_INTERESTED` | Not interested | مش مهتم |
-  | `OTHER` | Something else | حاجة تانية |
 - **Today's DTO is not strict.** `BlockProducerInput` is a plain `z.object` parsed by the
   validation pipe with `.parse`, so unknown keys are stripped. A new build on an old server blocks
   fine.
@@ -144,7 +144,7 @@ the contract.
 ## Open questions for the owner (contract list)
 Until the owner answers, the backend builds to the contract's proposals:
 1. Accepted bookings stay in force.
-2. The reason list as proposed.
+2. ~~The reason list~~ answered: the owner chose the seven reasons above.
 3. The group decides `entityType`.
 4. Contact person and job title private to the producer and admins.
 5. Accents with no level.
