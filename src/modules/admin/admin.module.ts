@@ -23,6 +23,7 @@ import { MetricsCache } from "./metrics/metrics-cache";
 import { MetricsCacheListener } from "./metrics/metrics-cache.listener";
 import { AdminUsersController } from "./users/admin-users.controller";
 import { AdminUsersService } from "./users/admin-users.service";
+import { AdminProjectTypesModule } from "./project-types/admin-project-types.module";
 import { AdminSkillTaxonomyController } from "./skill-taxonomy/admin-skill-taxonomy.controller";
 import { SkillAdminService } from "./skill-taxonomy/skill-admin.service";
 import { SkillGroupAdminService } from "./skill-taxonomy/skill-group-admin.service";
@@ -41,6 +42,7 @@ import { SkillTaxonomyWriteRepository } from "./skill-taxonomy/skill-taxonomy-wr
     RedisModule,
     AuthModule,
     SkillTaxonomyModule,
+    AdminProjectTypesModule,
     // Round 4 set 3: /v1/admin/producer-account-types/**.
     AdminProducerAccountTypeModule,
     // Round 4 set 3: the producer's verification summary on user detail.

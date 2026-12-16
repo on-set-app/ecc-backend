@@ -68,6 +68,7 @@ export function toProjectView(
     producerId: project.producerId,
     title: project.title,
     type: project.type as ProjectType,
+    typeKey: project.typeKey,
     description: project.description,
     city: project.city,
     governorate: project.governorate,

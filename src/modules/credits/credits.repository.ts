@@ -41,6 +41,7 @@ export interface ProductionRow {
   projectId: string;
   projectTitle: string;
   projectType: string;
+  projectTypeKey: string;
   city: string;
   talentCount: number;
   lastCompletedAt: Date;
@@ -103,6 +104,7 @@ export class CreditsRepository {
         projectId: string;
         projectTitle: string;
         projectType: string;
+        projectTypeKey: string;
         city: string;
         talentCount: bigint;
         lastCompletedAt: Date;
@@ -112,6 +114,7 @@ export class CreditsRepository {
         p."id"          AS "projectId",
         p."title"       AS "projectTitle",
         p."type"::text  AS "projectType",
+        p."typeKey"     AS "projectTypeKey",
         -- Project.city is nullable (decision 6: a draft may lack it). A
         -- COMPLETED booking only exists past submit, which requires it; the
         -- COALESCE is the explicit fallback of published-location.ts, so the
@@ -126,7 +129,7 @@ export class CreditsRepository {
         AND p."deletedAt" IS NULL
         AND b."status" = 'COMPLETED'
         AND b."completedAt" IS NOT NULL
-      GROUP BY p."id", p."title", p."type", p."city"
+      GROUP BY p."id", p."title", p."type", p."typeKey", p."city"
       ORDER BY MAX(b."completedAt") DESC, p."id" DESC
       LIMIT ${limit}
     `;
@@ -135,6 +138,7 @@ export class CreditsRepository {
       projectId: r.projectId,
       projectTitle: r.projectTitle,
       projectType: r.projectType,
+      projectTypeKey: r.projectTypeKey,
       city: r.city,
       talentCount: Number(r.talentCount),
       lastCompletedAt: r.lastCompletedAt,

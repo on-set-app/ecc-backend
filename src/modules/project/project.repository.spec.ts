@@ -19,6 +19,7 @@ function makePrisma() {
       update: jest.fn(),
       updateMany: jest.fn(),
       findFirst: jest.fn(),
+      count: jest.fn(),
     },
   };
 }
@@ -68,6 +69,38 @@ describe("ProjectRepository.update — expected-status guard", () => {
       .catch((e) => e);
     expect(err).toBeInstanceOf(ProjectNotEditableError);
     expect(err.status).toBe(409);
+  });
+
+  // Round 4 set 3: a set-2 build echoing the stored type leaves nothing to
+  // write. Prisma answers updateMany({ data: {} }) with count 0 without a
+  // query, which must not read as "it changed state".
+  it("checks the guard without writing when the patch is empty", async () => {
+    const { repo, prisma } = makeRepo();
+    prisma.project.count.mockResolvedValue(1);
+    prisma.project.findFirst.mockResolvedValue({ id: "pr1", roles: [] });
+
+    await expect(
+      repo.update("pr1", {}, { expectStatus: "PUBLISHED" }),
+    ).resolves.toEqual({ id: "pr1", roles: [] });
+
+    expect(prisma.project.count).toHaveBeenCalledWith({
+      where: { id: "pr1", deletedAt: null, status: "PUBLISHED" },
+    });
+    expect(prisma.project.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("still answers 409 for an empty patch when the status moved", async () => {
+    const { repo, prisma } = makeRepo();
+    prisma.project.count.mockResolvedValue(0);
+    prisma.project.findFirst.mockResolvedValue({
+      id: "pr1",
+      status: "CLOSED",
+      roles: [],
+    });
+
+    await expect(
+      repo.update("pr1", {}, { expectStatus: "PUBLISHED" }),
+    ).rejects.toBeInstanceOf(ProjectNotEditableError);
   });
 
   it("maps a project deleted mid-save to 404", async () => {

@@ -31,6 +31,8 @@
     "data:close-minor-roles": "tsx scripts/close-minor-roles.ts",
     "data:backfill-system-params": "tsx scripts/backfill-system-params.ts",
     "data:skill-taxonomy-sql": "tsx scripts/generate-skill-taxonomy-seed-sql.ts",
+    "data:project-type-sql": "tsx scripts/generate-project-type-taxonomy-sql.ts",
+    "data:project-type-import-sql": "tsx scripts/generate-project-type-import-sql.ts",
     "data:skill-taxonomy-import-sql": "tsx scripts/generate-skill-taxonomy-import-sql.ts",
     "db:studio": "prisma studio --schema=prisma/schema.prisma"
   },

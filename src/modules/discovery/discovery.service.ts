@@ -434,7 +434,14 @@ function compareScored(
 /** The feed query's facets: what a saved search stores. */
 export type DiscoverFacetsQuery = Pick<
   DiscoverRolesQuery,
-  "category" | "gender" | "governorate" | "q" | "payStatus" | "projectType"
+  | "category"
+  | "gender"
+  | "governorate"
+  | "q"
+  | "payStatus"
+  | "projectType"
+  | "projectTypeKey"
+  | "projectTypeGroup"
 >;
 
 /**
@@ -449,6 +456,8 @@ function facetsOf(query: DiscoverFacetsQuery): DiscoverFacets {
     q: query.q,
     payStatus: query.payStatus,
     projectType: query.projectType,
+    projectTypeKey: query.projectTypeKey,
+    projectTypeGroup: query.projectTypeGroup,
   };
 }
 
@@ -524,6 +533,7 @@ function toDiscoverRoleView(
       id: row.project.id,
       title: row.project.title,
       type: row.project.type,
+      typeKey: row.project.typeKey,
       // PUBLISHED only (open-role predicate), so both are set; see
       // published-location.ts for the explicit fallback.
       ...publishedLocation(row.project),

@@ -29,6 +29,7 @@ function makeRow(overrides: Partial<Project> = {}): ProjectWithRoles {
     producerId: "p1",
     title: "Casting call",
     type: "FILM",
+    typeKey: "FILM",
     description: "A long enough description for a casting call.",
     shootStart: SHOOT,
     shootEnd: day("2027-02-03"),

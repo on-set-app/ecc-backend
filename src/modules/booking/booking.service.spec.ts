@@ -100,6 +100,7 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     submittedAt: null,
     title: "Cairo Nights",
     type: "FILM",
+    typeKey: "FILM",
     description: "desc",
     shootStart: null,
     shootEnd: null,
