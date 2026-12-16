@@ -31,7 +31,12 @@ export interface DiscoverFilter {
   readonly governorate?: string;
   readonly q?: string;
   readonly payStatus?: PayStatus;
+  /** Legacy: projects whose type key's legacyType is this (= Project.type). */
   readonly projectType?: ProjectType;
+  /** Round 4 set 3: one type key; an unknown key matches nothing. */
+  readonly projectTypeKey?: string;
+  /** Round 4 set 3: any type of the group with this slug. */
+  readonly projectTypeGroup?: string;
   /**
    * ON-SET 2 (T-05): producers whose roles this read leaves out. Only the
    * saved-search alert passes it (the talent's own block list, the same rule
@@ -57,6 +62,20 @@ export interface LiveWindow {
 export type DiscoverableRoleRow = Role & {
   project: Project & { producer: ProducerProfile };
 };
+
+/**
+ * Round 4 set 3 (contract §3.5): at most one of the three is set (the query
+ * schema refuses more). Project.type always holds the key's legacyType, so
+ * the legacy facet keeps reading it. Archived types and groups still match.
+ */
+function projectTypeWhere(filter: DiscoverFacets): Prisma.ProjectWhereInput {
+  if (filter.projectTypeKey) return { typeKey: filter.projectTypeKey };
+  if (filter.projectTypeGroup) {
+    return { typeEntry: { group: { slug: filter.projectTypeGroup } } };
+  }
+  if (filter.projectType) return { type: filter.projectType };
+  return {};
+}
 
 @Injectable()
 export class DiscoveryRepository {
@@ -143,7 +162,7 @@ export class DiscoveryRepository {
         // the next hourly sweep. See open-role.predicate.ts.
         ...openRoleProjectWhere(new Date()),
         ...(filter.governorate ? { governorate: filter.governorate } : {}),
-        ...(filter.projectType ? { type: filter.projectType } : {}),
+        ...projectTypeWhere(filter),
       },
       // ON-SET Phase 2: filter targets categories[] (GIN-indexed). The
       // backfill guarantees categories ⊇ {category} on every row, so this

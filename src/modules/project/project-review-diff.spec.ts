@@ -47,6 +47,7 @@ function project(
     producerId: "pp1",
     title: "Cairo Nights",
     type: "FILM",
+    typeKey: "FILM",
     description: "A film.",
     shootStart: null,
     shootEnd: null,
@@ -104,6 +105,23 @@ describe("project re-review diff", () => {
     expect(diffAgainstSnapshot(snapshot, edited)).toEqual([
       { field: "roles[Extra]", before: null, after: "added" },
       { field: "roles[Lead]", before: "present", after: "removed" },
+    ]);
+  });
+
+  it("reports a type key change next to the legacy type (round 4 set 3)", () => {
+    const edited = project({ typeKey: "TALK_SHOW", type: "TV" });
+    expect(diffAgainstSnapshot(snapshot, edited)).toEqual([
+      { field: "type", before: "FILM", after: "TV" },
+      { field: "typeKey", before: "FILM", after: "TALK_SHOW" },
+    ]);
+  });
+
+  it("shows no phantom type key change against a snapshot approved before keys existed", () => {
+    const { typeKey: _dropped, ...fields } = snapshot.fields;
+    const old = { ...snapshot, fields };
+    expect(diffAgainstSnapshot(old, project())).toEqual([]);
+    expect(diffAgainstSnapshot(old, project({ type: "TV" }))).toEqual([
+      { field: "type", before: "FILM", after: "TV" },
     ]);
   });
 

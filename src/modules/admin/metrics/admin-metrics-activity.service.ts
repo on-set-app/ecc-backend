@@ -50,6 +50,7 @@ function entry(
     target: fields.target ?? null,
     action: fields.action ?? null,
     tag: fields.tag ?? null,
+    typeKey: fields.typeKey ?? null,
     subject: fields.subject ?? null,
   };
 }
@@ -135,9 +136,16 @@ export class AdminMetricsActivityService {
    */
   private async projectsSubmitted({ take, lt }: Page): Promise<ActivityItem[]> {
     const rows = await this.prisma.$queryRaw<
-      { id: string; title: string; type: string; at: Date; company: string }[]
+      {
+        id: string;
+        title: string;
+        type: string;
+        typeKey: string;
+        at: Date;
+        company: string;
+      }[]
     >`
-      SELECT p."id", p."title", p."type", ${PROJECT_SINCE} AS "at",
+      SELECT p."id", p."title", p."type", p."typeKey", ${PROJECT_SINCE} AS "at",
         pp."companyName" AS "company"
       FROM "Project" p JOIN "ProducerProfile" pp ON pp."id" = p."producerId"
       WHERE p."status" = ${REVIEW_PROJECT_STATUS}::"ProjectStatus" AND p."deletedAt" IS NULL
@@ -149,6 +157,7 @@ export class AdminMetricsActivityService {
         actor: p.company,
         target: p.title,
         tag: p.type,
+        typeKey: p.typeKey,
         subject: { type: "project", id: p.id },
       }),
     );
@@ -163,6 +172,7 @@ export class AdminMetricsActivityService {
         id: true,
         title: true,
         type: true,
+        typeKey: true,
         firstPublishedAt: true,
         producer: { select: { companyName: true } },
       },
@@ -174,6 +184,7 @@ export class AdminMetricsActivityService {
               actor: p.producer.companyName,
               target: p.title,
               tag: p.type,
+              typeKey: p.typeKey,
               subject: { type: "project", id: p.id },
             }),
           ]

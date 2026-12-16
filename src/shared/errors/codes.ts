@@ -246,6 +246,14 @@ export const ErrorCodes = {
   SKILL_IN_USE: "SKILL_IN_USE",
   SKILL_TAXONOMY_NOT_EMPTY: "SKILL_TAXONOMY_NOT_EMPTY",
   SKILL_TAXONOMY_STALE_ORDER: "SKILL_TAXONOMY_STALE_ORDER",
+  // Round 4 set 3: admin-managed project types. A new type or group name
+  // clashes with an existing one (params.existingTypeId for types,
+  // params.existingGroupId for groups); a reorder list is not exactly the
+  // current children; a project names a type key that does not exist or is
+  // archived (400, params.typeKey, params.archived).
+  PROJECT_TYPE_DUPLICATE: "PROJECT_TYPE_DUPLICATE",
+  PROJECT_TYPE_STALE_ORDER: "PROJECT_TYPE_STALE_ORDER",
+  PROJECT_TYPE_INVALID: "PROJECT_TYPE_INVALID",
 } as const;
 
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];

@@ -1,6 +1,10 @@
 import type { Project, ProducerProfile, Role } from "@prisma/client";
 
-import type { AddRoleInput } from "@shared";
+import {
+  buildProjectTypeIndex,
+  PROJECT_TYPE_TAXONOMY_SEED,
+  type AddRoleInput,
+} from "@shared";
 
 import {
   ForbiddenError,
@@ -79,6 +83,7 @@ function makeProjectRow(overrides: Partial<Project> = {}): Project {
     producerId: "p1",
     title: "تجربة أداء",
     type: "FILM",
+    typeKey: "FILM",
     description: "وصف للمشروع تجريبي للاختبار.",
     shootStart: null,
     shootEnd: null,
@@ -154,12 +159,20 @@ function makeService(
       contentType: "image/jpeg",
     }),
   };
+  // Round 4 set 3: the provisional list (project.service.type-key.spec.ts
+  // covers the type rules themselves).
+  const seedTypes = buildProjectTypeIndex(PROJECT_TYPE_TAXONOMY_SEED);
+  const projectTypes = {
+    entry: jest.fn(async (key: string) => seedTypes.get(key)),
+    settable: jest.fn(async (key: string) => seedTypes.get(key)),
+  };
   const svc = new ProjectService(
     repo as unknown as ProjectRepository,
     roleRepo as unknown as RoleRepository,
     producers as unknown as ProducerRepository,
     events as unknown as ConstructorParameters<typeof ProjectService>[3],
     r2 as unknown as ConstructorParameters<typeof ProjectService>[4],
+    projectTypes as unknown as ConstructorParameters<typeof ProjectService>[5],
   );
   return { svc, repo, roleRepo, producers, r2 };
 }
@@ -195,6 +208,7 @@ describe("ProjectService.createForUser", () => {
         producer: { connect: { id: "p1" } },
         title: validInput.title,
         type: "FILM",
+        typeEntry: { connect: { key: "FILM" } },
       }),
     );
   });

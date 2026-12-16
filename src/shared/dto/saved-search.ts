@@ -1,6 +1,9 @@
 import { z } from "zod";
 
-import { DiscoverRolesQuery } from "./discovery";
+import {
+  DiscoverRolesQueryFields,
+  refineOneProjectTypeFilter,
+} from "./discovery";
 
 // =============================================================================
 // Saved searches — ON-SET 2 (T-04 Searches, T-05 Save this search).
@@ -38,14 +41,19 @@ export const SavedSearchFrequencies = {
  * cursor or limit: those are how a page is read, not what is being looked
  * for. Strict, so a client cannot park arbitrary JSON in the column.
  */
-export const SavedSearchFilters = DiscoverRolesQuery.pick({
+export const SavedSearchFilters = DiscoverRolesQueryFields.pick({
   category: true,
   gender: true,
   governorate: true,
   q: true,
   payStatus: true,
   projectType: true,
-}).strict();
+  // Round 4 set 3. Stored searches with a legacy projectType keep it.
+  projectTypeKey: true,
+  projectTypeGroup: true,
+})
+  .strict()
+  .superRefine(refineOneProjectTypeFilter);
 export type SavedSearchFilters = z.infer<typeof SavedSearchFilters>;
 
 const SavedSearchName = z.string().trim().min(1).max(SAVED_SEARCH_NAME_MAX);

@@ -751,7 +751,15 @@ model Project {
   producerId      String
   producer        ProducerProfile @relation(fields: [producerId], references: [id], onDelete: Cascade)
   title           String
+  // Round 4 set 3: the legacy value, kept for set-2 builds and always equal
+  // to the type key's legacyType (see the note on ProjectTypeEntry).
   type            ProjectType
+  // Round 4 set 3: the admin-managed project type (ProjectTypeEntry.key).
+  // A trigger fills it from `type` when a writer sends only the legacy value
+  // (the previous API revision during a deploy, older fixtures), and keeps
+  // `type` = the key's legacyType on every write — hence dbgenerated().
+  typeKey         String          @default(dbgenerated())
+  typeEntry       ProjectTypeEntry @relation(fields: [typeKey], references: [key], onDelete: Restrict)
   description     String
   shootStart      DateTime?
   shootEnd        DateTime?
@@ -835,6 +843,8 @@ model Project {
   // Control Room metrics: published-per-period KPI, review queue by age.
   @@index([firstPublishedAt])
   @@index([status, submittedAt])
+  // Round 4 set 3: discovery's projectTypeKey filter and the admin usage count.
+  @@index([typeKey])
 }
 
 model Role {
@@ -1919,6 +1929,59 @@ model Skill {
 
 // Exactly one row (id = 1, enforced by a CHECK in the migration).
 model SkillTaxonomyMeta {
+  id        Int      @id @default(1)
+  revision  Int      @default(1)
+  updatedAt DateTime @updatedAt
+}
+
+// --- Round 4 set 3: admin-managed project types ----------------------------
+// ProjectTypeGroup → ProjectTypeEntry, edited from the admin back-office and
+// served by GET /v1/taxonomy/project-types (wire contract:
+// src/shared/taxonomy/project-types.ts). Projects store the entry's `key` —
+// permanent, never edited; admins edit labels. Every admin write bumps
+// ProjectTypeTaxonomyMeta.revision in the same transaction. Archive, never
+// delete. (The Prisma enum is already called ProjectType, hence "Entry".)
+
+model ProjectTypeGroup {
+  id         String    @id @default(cuid())
+  // Stable machine key, generated from the English name. Never changes.
+  slug       String    @unique
+  nameAr     String
+  nameEn     String
+  position   Int
+  archivedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  types ProjectTypeEntry[]
+
+  @@index([position])
+}
+
+model ProjectTypeEntry {
+  id         String           @id @default(cuid())
+  // Permanent stored key (UPPER_SNAKE from the English label at creation):
+  // what Project.typeKey holds.
+  key        String           @unique
+  labelAr    String
+  labelEn    String
+  // The closest of the 8 old ProjectType values: what set-2 builds read.
+  legacyType ProjectType
+  groupId    String
+  // Restrict: nothing deletes groups (archive instead).
+  group      ProjectTypeGroup @relation(fields: [groupId], references: [id], onDelete: Restrict)
+  position   Int
+  archivedAt DateTime?
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  projects Project[]
+
+  @@index([groupId, position])
+}
+
+// Exactly one row (id = 1, enforced by a CHECK in the migration).
+model ProjectTypeTaxonomyMeta {
   id        Int      @id @default(1)
   revision  Int      @default(1)
   updatedAt DateTime @updatedAt

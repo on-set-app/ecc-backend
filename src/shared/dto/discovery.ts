@@ -2,6 +2,10 @@ import { z } from "zod";
 
 import { EgyptGovernorates } from "../taxonomy/egypt";
 import {
+  ProjectTypeGroupSlugField,
+  ProjectTypeKeyField,
+} from "../taxonomy/project-types";
+import {
   DISCOVER_QUERY_MAX_LENGTH,
   DISCOVER_QUERY_MIN_LENGTH,
 } from "../constants/discovery";
@@ -26,7 +30,12 @@ import { TalentCategoryField } from "./category";
 // Skill-based ranking + dialect match come in a later sprint.
 // =============================================================================
 
-export const DiscoverRolesQuery = z.object({
+/**
+ * The feed query's fields, before the cross-field rule below. Exported so
+ * `.pick` keeps working (SavedRolesQuery, SavedSearchFilters); parse with
+ * DiscoverRolesQuery.
+ */
+export const DiscoverRolesQueryFields = z.object({
   // Accepts legacy values from shipped clients; normalized to canonical.
   category: TalentCategoryField.optional(),
   gender: z.enum(GenderValues).optional(),
@@ -44,11 +53,44 @@ export const DiscoverRolesQuery = z.object({
   // see the header of shared/matching/role-match.ts. Keeping both in one
   // file is deliberate: the distinction only stays clear if it is visible.
   payStatus: z.enum(PayStatusValues).optional(),
+  // Legacy: every project whose type key's legacyType equals it.
   projectType: z.enum(ProjectTypeValues).optional(),
+  // --- Round 4 set 3 (contract §3.5) -----------------------------------
+  // One admin-managed type, or any type of a group (by slug). An unknown key
+  // or slug matches nothing (no error), so a stale phone is never locked
+  // out; archived types and groups still filter.
+  projectTypeKey: ProjectTypeKeyField.optional(),
+  projectTypeGroup: ProjectTypeGroupSlugField.optional(),
   sort: z.enum(DiscoverSortValues).default("MATCH"),
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });
+
+/** At most one of projectType | projectTypeKey | projectTypeGroup. */
+export function refineOneProjectTypeFilter(
+  d: {
+    projectType?: unknown;
+    projectTypeKey?: unknown;
+    projectTypeGroup?: unknown;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  const sent = [d.projectType, d.projectTypeKey, d.projectTypeGroup].filter(
+    (value) => value !== undefined,
+  );
+  if (sent.length > 1) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["projectTypeKey"],
+      message:
+        "send at most one of projectType, projectTypeKey and projectTypeGroup",
+    });
+  }
+}
+
+export const DiscoverRolesQuery = DiscoverRolesQueryFields.superRefine(
+  refineOneProjectTypeFilter,
+);
 export type DiscoverRolesQuery = z.infer<typeof DiscoverRolesQuery>;
 
 /**
@@ -65,7 +107,7 @@ export type DiscoverRolesQuery = z.infer<typeof DiscoverRolesQuery>;
  * would fight the one ordering the feature promises, and faceting a
  * hand-curated list of a few dozen items is speculative.
  */
-export const SavedRolesQuery = DiscoverRolesQuery.pick({
+export const SavedRolesQuery = DiscoverRolesQueryFields.pick({
   cursor: true,
   limit: true,
 });
@@ -84,7 +126,10 @@ export type DiscoverRoleProducer = z.infer<typeof DiscoverRoleProducer>;
 export const DiscoverRoleProject = z.object({
   id: z.string(),
   title: z.string(),
+  // Deprecated scalar kept for set-2 builds: always the typeKey's legacyType.
   type: z.enum(ProjectTypeValues),
+  // Round 4 set 3: the admin-managed project type's permanent key.
+  typeKey: z.string(),
   city: z.string(),
   governorate: z.string(),
   // ON-SET Phase 9 — the producer's cover. Safe on a public feed because a

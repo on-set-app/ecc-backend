@@ -31,6 +31,45 @@ describe("DiscoveryRepository — ended-shoot filter", () => {
 });
 
 // =============================================================================
+// Round 4 set 3 (contract §3.5): project type facets. The legacy value reads
+// Project.type (always the key's legacyType); a key or group slug reads the
+// key. Unknown values are passed through and simply match nothing.
+// =============================================================================
+
+describe("DiscoveryRepository — project type facets", () => {
+  async function whereFor(facets: Record<string, string>) {
+    const prisma = { role: { findMany: jest.fn().mockResolvedValue([]) } };
+    const repo = new DiscoveryRepository(prisma as unknown as PrismaService);
+    await repo.listOpen({ limit: 10, ...facets });
+    return prisma.role.findMany.mock.calls[0][0].where.project;
+  }
+
+  it("filters the legacy value on Project.type", async () => {
+    const where = await whereFor({ projectType: "TV" });
+    expect(where.type).toBe("TV");
+    expect(where.typeKey).toBeUndefined();
+  });
+
+  it("filters one key on Project.typeKey", async () => {
+    const where = await whereFor({ projectTypeKey: "TALK_SHOW" });
+    expect(where.typeKey).toBe("TALK_SHOW");
+    expect(where.type).toBeUndefined();
+  });
+
+  it("filters a group by its slug through the type", async () => {
+    const where = await whereFor({ projectTypeGroup: "tv" });
+    expect(where.typeEntry).toEqual({ group: { slug: "tv" } });
+  });
+
+  it("adds nothing without a type facet", async () => {
+    const where = await whereFor({});
+    expect(where).not.toHaveProperty("type");
+    expect(where).not.toHaveProperty("typeKey");
+    expect(where).not.toHaveProperty("typeEntry");
+  });
+});
+
+// =============================================================================
 // Production round 4 (G): the apply deadline is a Cairo calendar day. A role
 // stays listed through its whole deadline day, and the saved-call reminder
 // fires when that day ends within the next 24 hours.

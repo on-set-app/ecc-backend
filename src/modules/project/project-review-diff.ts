@@ -12,6 +12,8 @@ import type { ProjectWithRoles } from "./project.mapper";
 const PROJECT_FIELDS = [
   "title",
   "type",
+  // Round 4 set 3. Compared only when the snapshot has it (see below).
+  "typeKey",
   "description",
   "coverUrl",
   "city",
@@ -22,6 +24,16 @@ const PROJECT_FIELDS = [
   "shootDays",
   "applyDeadline",
 ] as const;
+
+/**
+ * Fields that never read null, added after snapshots were first written: a
+ * snapshot approved before one existed has no entry for it, and comparing
+ * would show a phantom change. They are compared only when the snapshot
+ * holds them (its `type` covers the old approval).
+ */
+const PROJECT_FIELDS_SINCE_SNAPSHOTS: ReadonlySet<string> = new Set([
+  "typeKey",
+]);
 
 const ROLE_FIELDS = [
   "title",
@@ -118,6 +130,11 @@ export function diffAgainstSnapshot(
   const changes: ProjectReviewChange[] = [];
 
   for (const field of PROJECT_FIELDS) {
+    if (
+      PROJECT_FIELDS_SINCE_SNAPSHOTS.has(field) &&
+      !(field in snapshot.fields)
+    )
+      continue;
     const before = snapshot.fields[field] ?? null;
     const after = current.fields[field] ?? null;
     if (before !== after) changes.push({ field, before, after });
