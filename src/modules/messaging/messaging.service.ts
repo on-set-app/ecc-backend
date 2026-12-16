@@ -384,19 +384,20 @@ export class MessagingService {
 
   /**
    * Block (QA 2026-11-02): close every open thread between a talent and a
-   * producer. Called by the listener on talent.blocked_producer. Reads and
+   * producer. Called by the listener on talent.blocked_producer. Since round
+   * 4 set 3 the block's own transaction has already closed them
+   * (`closedByBlock`), so this closes any opened since and drops both sides'
+   * counts and badges, which only an after-commit step may do. Reads and
    * sends are also guarded at request time (isBlocked), so a missed event
    * can never leave a blocked pair able to message.
    */
   async closeThreadsBetween(
     talentId: string,
     producerId: string,
+    closedByBlock = 0,
   ): Promise<void> {
-    const open = await this.repo.findOpenBetween(talentId, producerId);
-    for (const thread of open) {
-      await this.repo.closeThread(thread.id);
-    }
-    if (open.length > 0)
+    const closed = await this.repo.closeOpenBetween(talentId, producerId);
+    if (closed + closedByBlock > 0)
       await this.invalidateOpenStateChange(talentId, producerId);
   }
 

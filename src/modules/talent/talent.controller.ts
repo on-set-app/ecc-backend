@@ -16,6 +16,7 @@ import {
   UpdateTalentPrivacyInput as UpdateTalentPrivacyInputSchema,
   UpdateTalentProfileInput as UpdateTalentProfileInputSchema,
   type BlockProducerInput,
+  type BlockProducerResult,
   type BlockedProducerList,
   type CreateTalentProfileInput,
   type ExternalCreditInput,
@@ -34,13 +35,17 @@ import { RoleScope } from "../../common/decorators/role-scope.decorator";
 import { Roles } from "../../common/decorators/roles.decorator";
 import { ZodValidationPipe } from "../../common/pipes/zod-validation.pipe";
 
+import { TalentBlockService } from "./block/talent-block.service";
 import { toTalentPublicView, type TalentWithMedia } from "./talent.mapper";
 import { TalentService } from "./talent.service";
 
 @RoleScope("TALENT")
 @Controller({ path: "talents", version: "1" })
 export class TalentController {
-  constructor(private readonly talent: TalentService) {}
+  constructor(
+    private readonly talent: TalentService,
+    private readonly blocks: TalentBlockService,
+  ) {}
 
   @Post("me")
   @Roles("TALENT")
@@ -90,15 +95,19 @@ export class TalentController {
     });
   }
 
+  /**
+   * Round 4 set 3: block with an optional reason, note and report. Runs the
+   * cascade on every block; answers 200 with what changed (was 204).
+   */
   @Post("me/block")
   @Roles("TALENT")
-  @HttpCode(204)
-  async block(
+  @HttpCode(200)
+  block(
     @CurrentUser() user: AuthUser,
     @Body(new ZodValidationPipe(BlockProducerInputSchema))
     body: BlockProducerInput,
-  ): Promise<void> {
-    await this.talent.blockProducer(user.userId, body.producerId);
+  ): Promise<BlockProducerResult> {
+    return this.blocks.block(user.userId, body);
   }
 
   /** N-07 Blocked accounts: the caller's own blocks, newest first. */
@@ -137,7 +146,7 @@ export class TalentController {
     @CurrentUser() user: AuthUser,
     @Param("producerId") producerId: string,
   ): Promise<void> {
-    await this.talent.unblockProducer(user.userId, producerId);
+    await this.blocks.unblock(user.userId, producerId);
   }
 
   @Public()

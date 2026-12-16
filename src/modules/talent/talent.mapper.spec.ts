@@ -226,6 +226,27 @@ describe("toTalentPublicView — socialLinks + openToTravel", () => {
     }
   });
 
+  // Round 4 set 3 (§1.3): the one-time prompts are the talent's own; the
+  // key is absent off the owner view, like blockedProducerIds.
+  it("gives pendingPrompts to the owner only", () => {
+    const t = {
+      ...talent([]),
+      categories: ["MODEL"],
+      dismissedPrompts: [],
+      voiceActingBackFlaggedAt: new Date("2026-12-16T10:00:00Z"),
+    } as unknown as TalentWithMedia;
+    expect(toTalentPublicView(t, { audience: "OWNER" }).pendingPrompts).toEqual(
+      ["MODELING_KIND", "VOICE_ACTING_BACK"],
+    );
+    expect(
+      toTalentPublicView(talent([]), { viewerIsOwner: true }).pendingPrompts,
+    ).toEqual([]);
+    for (const audience of ["CASTING", "PUBLIC"] as const) {
+      const view = toTalentPublicView(t, { audience, revealContact: true });
+      expect(view).not.toHaveProperty("pendingPrompts");
+    }
+  });
+
   // P-10 opens on the current choice; nobody else learns the setting.
   it("gives visibility to the owner only", () => {
     const t = { ...talent([]), visibility: "APPLICATIONS_ONLY" as const };
@@ -540,6 +561,7 @@ describe("toTalentPublicView — non-owner allow-list", () => {
       expect(view).not.toHaveProperty("hiddenAt");
       expect(view).not.toHaveProperty("hiddenReason");
       expect(view).not.toHaveProperty("blockedProducerIds");
+      expect(view).not.toHaveProperty("pendingPrompts");
       expect(view.bloodType).toBeNull();
       expect(view.allergies).toBeNull();
       expect(view.fears).toEqual([]);
