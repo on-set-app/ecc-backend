@@ -25,6 +25,11 @@ import {
 } from "../../common/errors/domain-errors";
 import { AppConfigService } from "../../config/config.service";
 import { PrismaService } from "../../infra/prisma/prisma.service";
+import { isUniqueViolation } from "../referral/referral-codes.service";
+import {
+  ReferralRedemptionService,
+  type RedemptionPlan,
+} from "../referral/referral-redemption.service";
 import { UsersService } from "../users/users.service";
 
 import { consumeAuthRateLimit } from "./auth-rate-limit";
@@ -55,6 +60,7 @@ export class AuthService {
     private readonly tokens: TokenService,
     private readonly users: UsersService,
     private readonly config: AppConfigService,
+    private readonly referrals: ReferralRedemptionService,
   ) {}
 
   /**
@@ -194,9 +200,29 @@ export class AuthService {
     input: SetRoleInput,
     ctx: AuthContext = {},
   ): Promise<TokenPair> {
+    try {
+      return await this.applyRole(userId, input, ctx);
+    } catch (err) {
+      // Two role calls raced on one user's first redemption: the loser's
+      // insert hit the unique userId and rolled back with its seat. Run
+      // again: it now finds the winner's redemption and takes nothing.
+      if (!isUniqueViolation(err)) throw err;
+      return this.applyRole(userId, input, ctx);
+    }
+  }
+
+  private async applyRole(
+    userId: string,
+    input: SetRoleInput,
+    ctx: AuthContext,
+  ): Promise<TokenPair> {
     const user = await this.prisma.user.findUniqueOrThrow({
       where: { id: userId },
-      include: { talentProfile: true, producerProfile: true },
+      include: {
+        talentProfile: true,
+        producerProfile: true,
+        referralRedemption: { select: { id: true } },
+      },
     });
 
     if (user.role === "ADMIN") {
@@ -205,48 +231,75 @@ export class AuthService {
       );
     }
 
-    if (user.role === input.role && user.roleConfirmedAt !== null) {
-      // Already confirmed: accountType is immutable once set, but a
-      // pre-backfill NULL may be filled in by a re-confirm from the new
-      // funnel (zod already guarantees role/accountType consistency).
-      if (input.accountType !== undefined && user.accountType === null) {
-        const filled = await this.prisma.user.update({
-          where: { id: userId },
-          data: { accountType: input.accountType },
-        });
-        return this.reissueFor(filled, ctx);
-      }
-      return this.reissueFor(user, ctx);
-    }
-
     const hasTalent =
       user.talentProfile !== null && user.talentProfile.deletedAt === null;
     const hasProducer =
       user.producerProfile !== null && user.producerProfile.deletedAt === null;
+    const alreadyConfirmed =
+      user.role === input.role && user.roleConfirmedAt !== null;
 
-    if (input.role === "TALENT" && hasProducer) {
-      throw new ProfileLockedRoleSwitchError(
-        "Cannot switch to TALENT while an active producer profile exists.",
-      );
-    }
-    if (input.role === "PRODUCER" && hasTalent) {
-      throw new ProfileLockedRoleSwitchError(
-        "Cannot switch to PRODUCER while an active talent profile exists.",
-      );
+    if (!alreadyConfirmed) {
+      if (input.role === "TALENT" && hasProducer) {
+        throw new ProfileLockedRoleSwitchError(
+          "Cannot switch to TALENT while an active producer profile exists.",
+        );
+      }
+      if (input.role === "PRODUCER" && hasTalent) {
+        throw new ProfileLockedRoleSwitchError(
+          "Cannot switch to PRODUCER while an active talent profile exists.",
+        );
+      }
     }
 
-    const updated = await this.prisma.user.update({
-      where: { id: userId },
-      data: {
-        role: input.role as UserRole,
-        roleConfirmedAt: user.roleConfirmedAt ?? new Date(),
-        // The account type must follow the role — a TALENT→PRODUCER switch
-        // cannot keep ADULT_TALENT. When an old client omits the field,
-        // write NULL rather than let the previous role's value survive;
-        // NULL keeps the "repairable later" semantics of the backfill and
-        // the fill-on-reconfirm branch above.
-        accountType: input.accountType ?? null,
-      },
+    // Talent referral program (contract §4). Only a talent still without a
+    // talent profile and without a redemption is asked for a code: existing
+    // talents and repeat calls are never affected. Every refusal is thrown
+    // here, before anything is written.
+    const plan: RedemptionPlan | null =
+      input.role === "TALENT" && !hasTalent && !user.referralRedemption
+        ? await this.referrals.prepare({
+            userId,
+            email: user.email,
+            referralCode: input.referralCode,
+            deviceId: input.deviceId,
+          })
+        : null;
+    // Leaving TALENT before the profile exists gives the seat back.
+    const release =
+      input.role !== "TALENT" && !hasTalent && user.referralRedemption !== null;
+
+    if (alreadyConfirmed) {
+      // Already confirmed: accountType is immutable once set, but a
+      // pre-backfill NULL may be filled in by a re-confirm from the new
+      // funnel (zod already guarantees role/accountType consistency).
+      const fill = input.accountType !== undefined && user.accountType === null;
+      if (!fill && !plan) return this.reissueFor(user, ctx);
+      const updated = await this.prisma.$transaction(async (tx) => {
+        if (plan) await this.referrals.redeemInTx(tx, userId, plan);
+        return tx.user.update({
+          where: { id: userId },
+          data: fill ? { accountType: input.accountType } : {},
+        });
+      });
+      return this.reissueFor(updated, ctx);
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      if (release) await this.referrals.releaseInTx(tx, userId);
+      if (plan) await this.referrals.redeemInTx(tx, userId, plan);
+      return tx.user.update({
+        where: { id: userId },
+        data: {
+          role: input.role as UserRole,
+          roleConfirmedAt: user.roleConfirmedAt ?? new Date(),
+          // The account type must follow the role — a TALENT→PRODUCER switch
+          // cannot keep ADULT_TALENT. When an old client omits the field,
+          // write NULL rather than let the previous role's value survive;
+          // NULL keeps the "repairable later" semantics of the backfill and
+          // the fill-on-reconfirm branch above.
+          accountType: input.accountType ?? null,
+        },
+      });
     });
 
     return this.reissueFor(updated, ctx);

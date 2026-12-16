@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   HttpCode,
+  Logger,
   Param,
   Patch,
   Post,
@@ -33,6 +34,8 @@ import { Public } from "../../common/decorators/public.decorator";
 import { RoleScope } from "../../common/decorators/role-scope.decorator";
 import { Roles } from "../../common/decorators/roles.decorator";
 import { ZodValidationPipe } from "../../common/pipes/zod-validation.pipe";
+import { ReferralCodesService } from "../referral/referral-codes.service";
+import { ReferralRedemptionService } from "../referral/referral-redemption.service";
 
 import { toTalentPublicView, type TalentWithMedia } from "./talent.mapper";
 import { TalentService } from "./talent.service";
@@ -40,7 +43,13 @@ import { TalentService } from "./talent.service";
 @RoleScope("TALENT")
 @Controller({ path: "talents", version: "1" })
 export class TalentController {
-  constructor(private readonly talent: TalentService) {}
+  private readonly log = new Logger(TalentController.name);
+
+  constructor(
+    private readonly talent: TalentService,
+    private readonly referrals: ReferralRedemptionService,
+    private readonly referralCodes: ReferralCodesService,
+  ) {}
 
   @Post("me")
   @Roles("TALENT")
@@ -49,7 +58,21 @@ export class TalentController {
     @Body(new ZodValidationPipe(CreateTalentProfileInputSchema))
     body: CreateTalentProfileInput,
   ): Promise<TalentPublicView> {
+    // Talent referral program safety net (contract §4): with the switch on,
+    // no redemption, no profile → REFERRAL_CODE_REQUIRED.
+    await this.referrals.assertMayCreateTalentProfile(user.userId);
     const profile = await this.talent.createForUser(user.userId, body);
+    // Every talent gets a personal code. Best effort: GET /me/referrals
+    // creates it lazily if this fails, so the profile is never lost over it.
+    await this.referralCodes
+      .ensurePersonalCode(user.userId)
+      .catch((err: unknown) =>
+        this.log.warn(
+          `Personal referral code not created for ${user.userId}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        ),
+      );
     return toTalentPublicView(profile as TalentWithMedia, {
       viewerIsOwner: true,
     });

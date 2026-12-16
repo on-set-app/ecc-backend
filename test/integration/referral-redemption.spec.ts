@@ -1,0 +1,362 @@
+import request from "supertest";
+
+import { PrismaService } from "../../src/infra/prisma/prisma.service";
+import { ReferralFixtures } from "../helpers/referral";
+import { createTestApp, type TestApp } from "../helpers/test-app";
+
+// =============================================================================
+// Talent referral program — POST /v1/auth/role takes the seat (contract §4).
+// =============================================================================
+
+const PREFIX = `refred-${process.pid}-`;
+const P = `RED${process.pid}`;
+const CAMPAIGN = `${P}CAMP`;
+
+describe("integration — referral redemption on POST /v1/auth/role", () => {
+  let ctx: TestApp;
+  let prisma: PrismaService;
+  let fx: ReferralFixtures;
+  let n = 0;
+  const server = () => ctx.app.getHttpServer();
+  const nextCode = () => `${P}C${++n}`;
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+    prisma = ctx.app.get(PrismaService);
+    fx = new ReferralFixtures(prisma, ctx, PREFIX);
+    await fx.sweep([CAMPAIGN]);
+  });
+
+  afterAll(async () => {
+    await fx.sweep([CAMPAIGN]);
+    await ctx.close();
+  });
+
+  beforeEach(() => fx.resetSwitch());
+
+  /** POST /v1/auth/role as `user`; await it, or `.expect(status)`. */
+  function role(
+    user: { id: string; role: "TALENT" | "PRODUCER" | "ADMIN" },
+    body: Record<string, unknown>,
+  ) {
+    const send = async () =>
+      request(server())
+        .post("/v1/auth/role")
+        .set("Authorization", await fx.bearer(user))
+        .send(body);
+    const pending = send();
+    return Object.assign(pending, {
+      expect: async (status: number) => {
+        const res = await pending;
+        if (res.status !== status) {
+          throw new Error(
+            `expected ${status}, got ${res.status}: ${JSON.stringify(res.body)}`,
+          );
+        }
+        return res;
+      },
+    });
+  }
+
+  async function inviterWithCode(over = {}) {
+    const owner = await fx.talent("Mona Hassan");
+    const code = await fx.personalCode(owner.id, nextCode(), over);
+    return { owner, code };
+  }
+
+  const usesOf = async (id: string) =>
+    (await prisma.referralCode.findUniqueOrThrow({ where: { id } })).usesCount;
+
+  describe("switch on", () => {
+    beforeEach(() => fx.setSwitch({ talentReferralRequired: true }));
+
+    it("refuses a talent with no code: REFERRAL_CODE_REQUIRED, nothing written", async () => {
+      const user = await fx.newSignup();
+      const res = await role(user, { role: "TALENT" }).expect(400);
+      expect(res.body.code).toBe("REFERRAL_CODE_REQUIRED");
+      const after = await prisma.user.findUniqueOrThrow({
+        where: { id: user.id },
+      });
+      expect(after.roleConfirmedAt).toBeNull();
+    });
+
+    it("takes a seat and links the inviter in one write", async () => {
+      const { owner, code } = await inviterWithCode();
+      const user = await fx.newSignup();
+      const res = await role(user, {
+        role: "TALENT",
+        accountType: "ADULT_TALENT",
+        referralCode: `onset-${code.code.toLowerCase()}`,
+        deviceId: "device-a",
+      }).expect(200);
+      expect(res.body.user.roleConfirmed).toBe(true);
+      expect(await usesOf(code.id)).toBe(1);
+      const after = await prisma.user.findUniqueOrThrow({
+        where: { id: user.id },
+        include: { referralRedemption: true },
+      });
+      expect(after.referredByUserId).toBe(owner.id);
+      expect(after.referralCodeId).toBe(code.id);
+      expect(after.referralRedemption).toMatchObject({
+        codeId: code.id,
+        inviterUserId: owner.id,
+        deviceId: "device-a",
+        flagged: false,
+        qualifiedAt: null,
+      });
+    });
+
+    it("a campaign code links no inviter", async () => {
+      const code = await prisma.referralCode.create({
+        data: { code: CAMPAIGN, kind: "CAMPAIGN", label: "x", maxUses: 3 },
+      });
+      const user = await fx.newSignup();
+      await role(user, { role: "TALENT", referralCode: CAMPAIGN }).expect(200);
+      const after = await prisma.user.findUniqueOrThrow({
+        where: { id: user.id },
+      });
+      expect(after.referredByUserId).toBeNull();
+      expect(after.referralCodeId).toBe(code.id);
+    });
+
+    it("is idempotent: a second call never takes a second seat", async () => {
+      const { code } = await inviterWithCode();
+      const user = await fx.newSignup();
+      await role(user, { role: "TALENT", referralCode: code.code }).expect(200);
+      await role(user, { role: "TALENT", referralCode: code.code }).expect(200);
+      await role(user, { role: "TALENT" }).expect(200);
+      expect(await usesOf(code.id)).toBe(1);
+      expect(
+        await prisma.referralRedemption.count({ where: { userId: user.id } }),
+      ).toBe(1);
+    });
+
+    it("parallel calls by one user take one seat", async () => {
+      const { code } = await inviterWithCode();
+      const user = await fx.newSignup();
+      const results = await Promise.all(
+        [0, 1, 2, 3].map(() =>
+          role(user, { role: "TALENT", referralCode: code.code }),
+        ),
+      );
+      expect(results.map((r) => r.status)).toEqual([200, 200, 200, 200]);
+      expect(await usesOf(code.id)).toBe(1);
+    });
+
+    it("with one seat left, exactly one of many racing sign-ups gets it", async () => {
+      const { code } = await inviterWithCode({ usesCount: 4 });
+      const users = await Promise.all(
+        [0, 1, 2, 3, 4].map(() => fx.newSignup()),
+      );
+      const results = await Promise.all(
+        users.map((u) => role(u, { role: "TALENT", referralCode: code.code })),
+      );
+      const ok = results.filter((r) => r.status === 200);
+      const refused = results.filter((r) => r.status === 400);
+      expect(ok).toHaveLength(1);
+      expect(refused).toHaveLength(4);
+      for (const r of refused) {
+        expect(r.body.code).toBe("REFERRAL_CODE_INVALID");
+        expect(r.body.details).toMatchObject({ reason: "USED_UP" });
+        expect(r.body.params).toMatchObject({ reason: "USED_UP" });
+      }
+      expect(await usesOf(code.id)).toBe(5);
+      expect(
+        await prisma.referralRedemption.count({ where: { codeId: code.id } }),
+      ).toBe(1);
+      // The losers' roles were not confirmed.
+      const confirmed = await prisma.user.count({
+        where: {
+          id: { in: users.map((u) => u.id) },
+          roleConfirmedAt: { not: null },
+        },
+      });
+      expect(confirmed).toBe(1);
+    });
+
+    it.each([
+      ["NOT_FOUND", "NOSUCH1", {}],
+      ["USED_UP", null, { usesCount: 5 }],
+      ["EXPIRED", null, { expiresAt: new Date(Date.now() - 1000) }],
+      ["REVOKED", null, { status: "REVOKED" }],
+      ["PAUSED", null, { status: "PAUSED" }],
+    ] as const)(
+      "refuses an unusable code: REFERRAL_CODE_INVALID %s",
+      async (reason, raw, over) => {
+        const { code } = await inviterWithCode(over);
+        const user = await fx.newSignup();
+        const res = await role(user, {
+          role: "TALENT",
+          referralCode: raw ?? code.code,
+        }).expect(400);
+        expect(res.body.code).toBe("REFERRAL_CODE_INVALID");
+        expect(res.body.details.reason).toBe(reason);
+        const after = await prisma.user.findUniqueOrThrow({
+          where: { id: user.id },
+        });
+        expect(after.roleConfirmedAt).toBeNull();
+      },
+    );
+
+    it("PAUSED carries the global message", async () => {
+      const message = { en: "Paused", ar: "متوقفين" };
+      await fx.setSwitch({
+        talentReferralRequired: true,
+        referralsPaused: true,
+        referralsPausedMessage: message,
+      });
+      const { code } = await inviterWithCode();
+      const user = await fx.newSignup();
+      const res = await role(user, {
+        role: "TALENT",
+        referralCode: code.code,
+      }).expect(400);
+      expect(res.body.details).toEqual({
+        reason: "PAUSED",
+        pausedMessage: message,
+      });
+    });
+
+    it("your own personal code reads as NOT_FOUND", async () => {
+      const user = await fx.newSignup();
+      const own = await fx.personalCode(user.id, nextCode());
+      const res = await role(user, {
+        role: "TALENT",
+        referralCode: own.code,
+      }).expect(400);
+      expect(res.body.details.reason).toBe("NOT_FOUND");
+    });
+
+    it("refuses a disposable email: EMAIL_NOT_ALLOWED", async () => {
+      const { code } = await inviterWithCode();
+      const user = await prisma.user.create({
+        data: { email: `${PREFIX}x@mailinator.com`, role: "TALENT" },
+      });
+      const res = await role(user, {
+        role: "TALENT",
+        referralCode: code.code,
+      }).expect(400);
+      expect(res.body.code).toBe("EMAIL_NOT_ALLOWED");
+      expect(await usesOf(code.id)).toBe(0);
+      await prisma.user.delete({ where: { id: user.id } });
+    });
+
+    it("flags a sign-up from a device the inviter used (push registry)", async () => {
+      const { owner, code } = await inviterWithCode();
+      await prisma.deviceToken.create({
+        data: {
+          userId: owner.id,
+          token: `${PREFIX}inviter-phone`,
+          platform: "IOS",
+        },
+      });
+      const user = await fx.newSignup();
+      await role(user, {
+        role: "TALENT",
+        referralCode: code.code,
+        deviceId: `${PREFIX}inviter-phone`,
+      }).expect(200);
+      const r = await prisma.referralRedemption.findUniqueOrThrow({
+        where: { userId: user.id },
+      });
+      expect(r.flagged).toBe(true);
+      expect(await usesOf(code.id)).toBe(1);
+      await prisma.deviceToken.deleteMany({ where: { userId: owner.id } });
+    });
+
+    it("flags a sign-up from the device of the inviter's own redemption", async () => {
+      const { owner, code } = await inviterWithCode();
+      const upstream = await fx.personalCode(
+        (await fx.talent()).id,
+        nextCode(),
+      );
+      await prisma.referralRedemption.create({
+        data: { codeId: upstream.id, userId: owner.id, deviceId: "shared-dev" },
+      });
+      const user = await fx.newSignup();
+      await role(user, {
+        role: "TALENT",
+        referralCode: code.code,
+        deviceId: "shared-dev",
+      }).expect(200);
+      const r = await prisma.referralRedemption.findUniqueOrThrow({
+        where: { userId: user.id },
+      });
+      expect(r.flagged).toBe(true);
+    });
+
+    it("ignores the fields for a producer: nothing asked, nothing taken", async () => {
+      const { code } = await inviterWithCode();
+      const user = await fx.newSignup();
+      await role(user, { role: "PRODUCER" }).expect(200);
+      const other = await fx.newSignup();
+      await role(other, { role: "PRODUCER", referralCode: code.code }).expect(
+        200,
+      );
+      expect(await usesOf(code.id)).toBe(0);
+    });
+
+    it("never asks an existing talent", async () => {
+      const talent = await fx.talent();
+      await role(talent, { role: "TALENT" }).expect(200);
+    });
+
+    it("lets a confirmed talent without a profile redeem on a later call", async () => {
+      const { code } = await inviterWithCode();
+      const user = await fx.newSignup({ roleConfirmedAt: new Date() });
+      await role(user, { role: "TALENT" }).expect(400);
+      await role(user, { role: "TALENT", referralCode: code.code }).expect(200);
+      expect(await usesOf(code.id)).toBe(1);
+    });
+
+    it("releases the seat when the user switches to PRODUCER before the profile", async () => {
+      const { code } = await inviterWithCode();
+      const user = await fx.newSignup();
+      await role(user, { role: "TALENT", referralCode: code.code }).expect(200);
+      expect(await usesOf(code.id)).toBe(1);
+      await role(user, { role: "PRODUCER" }).expect(200);
+      expect(await usesOf(code.id)).toBe(0);
+      const after = await prisma.user.findUniqueOrThrow({
+        where: { id: user.id },
+        include: { referralRedemption: true },
+      });
+      expect(after.referralRedemption).toBeNull();
+      expect(after.referredByUserId).toBeNull();
+      expect(after.referralCodeId).toBeNull();
+    });
+  });
+
+  describe("switch off (the default)", () => {
+    it("sets the role as today with no code", async () => {
+      const user = await fx.newSignup();
+      await role(user, { role: "TALENT" }).expect(200);
+    });
+
+    it("ignores an invalid code", async () => {
+      const { code } = await inviterWithCode({ usesCount: 5 });
+      const user = await fx.newSignup();
+      await role(user, { role: "TALENT", referralCode: code.code }).expect(200);
+      await role(await fx.newSignup(), {
+        role: "TALENT",
+        referralCode: "NOPE",
+      }).expect(200);
+      expect(await usesOf(code.id)).toBe(5);
+    });
+
+    it("still records a valid code", async () => {
+      const { code } = await inviterWithCode();
+      const user = await fx.newSignup();
+      await role(user, { role: "TALENT", referralCode: code.code }).expect(200);
+      expect(await usesOf(code.id)).toBe(1);
+    });
+
+    it("does not refuse a disposable email", async () => {
+      const user = await prisma.user.create({
+        data: { email: `${PREFIX}y@yopmail.com`, role: "TALENT" },
+      });
+      await role(user, { role: "TALENT" }).expect(200);
+      await prisma.refreshToken.deleteMany({ where: { userId: user.id } });
+      await prisma.user.delete({ where: { id: user.id } });
+    });
+  });
+});

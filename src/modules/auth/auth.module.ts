@@ -4,6 +4,7 @@ import { JwtModule } from "@nestjs/jwt";
 import { AppConfigModule } from "../../config/config.module";
 import { AppConfigService } from "../../config/config.service";
 import { PrismaModule } from "../../infra/prisma/prisma.module";
+import { ReferralModule } from "../referral/referral.module";
 import { UsersModule } from "../users/users.module";
 
 import { AuthRateLimitSweepCron } from "./auth-rate-limit-sweep.cron";
@@ -16,7 +17,13 @@ import { EMAIL_PORT } from "./ports/email.port";
 import { TokenService } from "./tokens/token.service";
 
 @Module({
-  imports: [AppConfigModule, PrismaModule, JwtModule.register({}), UsersModule],
+  imports: [
+    AppConfigModule,
+    PrismaModule,
+    JwtModule.register({}),
+    UsersModule,
+    ReferralModule,
+  ],
   controllers: [AuthController],
   providers: [
     AuthService,
