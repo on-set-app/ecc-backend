@@ -251,6 +251,44 @@ describe("integration — admin referrals", () => {
       await patch(`/codes/unknown-id`, { status: "PAUSED" }).expect(404);
     });
 
+    it("reads one code in the list item's shape, and 404s an unknown id", async () => {
+      const owner = await fx.talent("Mona Adel");
+      const code = await fx.personalCode(owner.id, nextCode());
+      await joiner(code, { qualified: true });
+      await joiner(code, { flagged: true });
+
+      const one = await get(`/codes/${code.id}`).expect(200);
+      const listed = await get(
+        `/codes?q=${encodeURIComponent(code.code)}`,
+      ).expect(200);
+      expect(one.body).toEqual(listed.body.items[0]);
+      expect(one.body).toMatchObject({
+        id: code.id,
+        kind: "PERSONAL",
+        ownerUserId: owner.id,
+        usesCount: 2,
+        qualifiedCount: 1,
+        flaggedCount: 1,
+      });
+
+      const c = await campaign({ partnerName: "AUC" });
+      const campaignOne = await get(`/codes/${c.id}`).expect(200);
+      expect(campaignOne.body).toEqual(c);
+      // A read, like the list: nothing audited beyond the create.
+      expect(
+        await prisma.auditLog.count({
+          where: { actorId: admin.id, subjectId: c.id },
+        }),
+      ).toBe(1);
+
+      const missing = await get(`/codes/unknown-id`).expect(404);
+      expect(missing.body.code).toBe("NOT_FOUND");
+      await request(server())
+        .get(`${BASE}/codes/${code.id}`)
+        .set("Authorization", await fx.bearer(owner))
+        .expect(403);
+    });
+
     it("lists a code's redemptions with qualified, flagged and suspended", async () => {
       const owner = await fx.talent();
       const code = await fx.personalCode(owner.id, nextCode());

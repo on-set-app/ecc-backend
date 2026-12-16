@@ -64,6 +64,7 @@ const ALL_TALENTS_SUBJECT_ID = "all-talents";
 //   PUT  /v1/admin/referrals/settings              partial update
 //   GET  /v1/admin/referrals/codes                 ?kind&status&q&cursor&limit
 //   POST /v1/admin/referrals/codes                 new CAMPAIGN code
+//   GET  /v1/admin/referrals/codes/:id             one code, same shape as a list item
 //   PATCH /v1/admin/referrals/codes/:id            personal: status, maxUses only
 //   GET  /v1/admin/referrals/codes/:id/redemptions ?cursor&limit
 //   POST /v1/admin/referrals/codes/:id/revoke      optional suspension of joiners
@@ -130,6 +131,11 @@ export class AdminReferralsController {
       ctx,
     );
     return code;
+  }
+
+  @Get("codes/:id")
+  async getCode(@Param("id") id: string): Promise<AdminReferralCode> {
+    return this.codes.get(id);
   }
 
   @Patch("codes/:id")
