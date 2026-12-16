@@ -7,7 +7,7 @@ implements it, the rate limits, the rollout and what the owner has to do.
 
 | Part | Code |
 | --- | --- |
-| Tables | `ReferralCode` (incl. `ownerDeviceIds`), `ReferralRedemption`, `AppSetting`; `User.referredByUserId`, `User.referralCodeId`, `TalentProfile.foundingTalentAt` — migration `20261216120000_referral_program` (additive only; `lock_timeout` 5 s, the `User` foreign keys added `NOT VALID` then validated) |
+| Tables | `ReferralCode` (incl. `ownerDeviceIds`), `ReferralRedemption`, `AppSetting`; `User.referredByUserId`, `User.referralCodeId`, `TalentProfile.foundingTalentAt` — migration `20261216200000_referral_program` (additive only; `lock_timeout` 5 s, the `User` foreign keys added `NOT VALID` then validated) |
 | Shared names, DTOs, normalisation | `src/shared/constants/referral.ts`, `src/shared/dto/referral.ts`, `src/shared/referral/code.ts`, `src/shared/constants/disposable-email-domains.ts` |
 | Switch (`AppSetting` row `referrals`, plus the internal `talentReferralRequiredSince`) | `src/modules/referral/referral-settings.service.ts` |
 | Who may hold a personal code, who is gated, check reasons | `src/modules/referral/referral-rules.ts` (`mayHoldPersonalCode`, `referralRequiredFor`, `inviterIsPublic`, `unavailableReason`) |

@@ -15,13 +15,9 @@ import type {
 } from "@shared";
 import {
   BLOCKED_PRODUCERS_LIST_MAX,
-  BLOCKED_PRODUCERS_MAX,
   EXTERNAL_CREDITS_MAX,
   Events,
-  SkillPick,
   type ProfileUpdatedPayload,
-  type TalentBlockedProducerPayload,
-  type TalentUnblockedProducerPayload,
 } from "@shared";
 
 import type { AuthUser } from "../../common/decorators/current-user.decorator";
@@ -32,7 +28,6 @@ import {
   ProducerNotApprovedForSearchError,
   ProducerNotVerifiedError,
   ProducerProfileRequiredError,
-  TalentBlockLimitError,
   TalentExternalCreditLimitError,
   TalentProfileExistsError,
 } from "../../common/errors/domain-errors";
@@ -42,6 +37,7 @@ import { SkillPickValidator } from "../skill-taxonomy/skill-picks";
 
 import { computeCompleteness } from "./helpers/completeness";
 import { isMinor } from "./helpers/age";
+import { answeredTalentPrompts } from "./helpers/pending-prompts";
 import { slugBaseFromDisplayName } from "./helpers/slug";
 import {
   toBlockedProducerView,
@@ -57,21 +53,6 @@ import { emitSettled } from "../../common/events/emit-settled";
 // old clients filtering on openToTravel keep working (schema comment
 // mandates Phase 4 wires this).
 const TRAVEL_READINESS_HOME_ONLY = "OWN_GOVERNORATE";
-
-/**
- * Skill values a talent already holds — legacy free text and archived skills
- * among them stay valid in their picks. Both columns count: old clients wrote
- * `skills` directly.
- */
-function heldSkillValues(
-  profile: Pick<TalentProfile, "skills" | "skillsDetailed">,
-): string[] {
-  const picks = SkillPick.array().safeParse(profile.skillsDetailed);
-  return [
-    ...profile.skills,
-    ...(picks.success ? picks.data.map((pick) => pick.skill) : []),
-  ];
-}
 
 @Injectable()
 export class TalentService {
@@ -97,9 +78,12 @@ export class TalentService {
       );
     }
 
-    if (input.skillsDetailed !== undefined) {
-      await this.skillPicks.assertValid(input.skillsDetailed, []);
-    }
+    // Validated against the live taxonomy; what gets stored (round 4 set 3:
+    // never a null level).
+    const skillsDetailed =
+      input.skillsDetailed !== undefined
+        ? await this.skillPicks.resolve(input.skillsDetailed, null)
+        : undefined;
 
     const dob = new Date(input.dob);
     const minor = isMinor(dob);
@@ -108,8 +92,8 @@ export class TalentService {
     // values are mirrored into the legacy skills column in the same write
     // so search/matching keep reading one column.
     const skills =
-      input.skillsDetailed !== undefined
-        ? input.skillsDetailed.map((pick) => pick.skill)
+      skillsDetailed !== undefined
+        ? skillsDetailed.map((pick) => pick.skill)
         : input.skills;
 
     // A profile is created with zero media, so only profile-side items can
@@ -144,9 +128,7 @@ export class TalentService {
         languages: input.languages,
         dialects: input.dialects,
         skills,
-        ...(input.skillsDetailed !== undefined && {
-          skillsDetailed: input.skillsDetailed,
-        }),
+        ...(skillsDetailed !== undefined && { skillsDetailed }),
         ...(input.stageName !== undefined && {
           stageName: redactContactDetails(input.stageName),
         }),
@@ -214,18 +196,17 @@ export class TalentService {
     const current = await this.repo.findByUserId(userId);
     if (!current) throw new NotFoundError("Talent profile not found");
 
-    if (input.skillsDetailed !== undefined) {
-      await this.skillPicks.assertValid(
-        input.skillsDetailed,
-        heldSkillValues(current),
-      );
-    }
+    // Held picks stay valid; an omitted BACKGROUND / LICENCE level is kept.
+    const skillsDetailed =
+      input.skillsDetailed !== undefined
+        ? await this.skillPicks.resolve(input.skillsDetailed, current)
+        : undefined;
 
     // Same mirror rule as createForUser: a skillsDetailed write also
     // rewrites the legacy skills column.
     const skills =
-      input.skillsDetailed !== undefined
-        ? input.skillsDetailed.map((pick) => pick.skill)
+      skillsDetailed !== undefined
+        ? skillsDetailed.map((pick) => pick.skill)
         : input.skills;
 
     // Merge the incoming patch over the stored row so completeness v2 sees
@@ -285,16 +266,25 @@ export class TalentService {
       merged.mediaAssets ?? [],
     );
 
+    // Round 4 set 3 (decision 5): a categories write that answers a one-time
+    // prompt records it as handled in the same write, so it never comes back
+    // (helpers/pending-prompts.ts).
+    const answeredPrompts =
+      input.categories !== undefined
+        ? answeredTalentPrompts(current, input.categories)
+        : [];
+
     const updated = await this.repo.update(current.id, {
       ...(input.displayName !== undefined && {
         displayName: redactContactDetails(input.displayName),
       }),
       ...(input.bio !== undefined && { bio: redactContactDetails(input.bio) }),
       ...(input.categories !== undefined && { categories: input.categories }),
-      ...(skills !== undefined && { skills }),
-      ...(input.skillsDetailed !== undefined && {
-        skillsDetailed: input.skillsDetailed,
+      ...(answeredPrompts.length > 0 && {
+        dismissedPrompts: { push: answeredPrompts },
       }),
+      ...(skills !== undefined && { skills }),
+      ...(skillsDetailed !== undefined && { skillsDetailed }),
       ...(input.stageName !== undefined && {
         stageName: redactContactDetails(input.stageName),
       }),
@@ -404,58 +394,6 @@ export class TalentService {
         locationPrecision: input.locationPrecision,
       }),
     });
-  }
-
-  async blockProducer(
-    userId: string,
-    producerId: string,
-  ): Promise<TalentProfile> {
-    const current = await this.repo.findByUserId(userId);
-    if (!current) throw new NotFoundError("Talent profile not found");
-    // One atomic append (N-5): parallel blocks no longer overwrite each other,
-    // and the cap is checked in the same statement.
-    const added = await this.repo.addBlockedProducer(
-      current.id,
-      producerId,
-      BLOCKED_PRODUCERS_MAX,
-    );
-    const after = (await this.repo.findById(current.id)) ?? current;
-    // Not added and not already there: the list is full.
-    if (!added && !after.blockedProducers.includes(producerId)) {
-      throw new TalentBlockLimitError(
-        `You can block up to ${BLOCKED_PRODUCERS_MAX} producers; unblock one to block another`,
-      );
-    }
-    if (added) {
-      // Messaging closes the open threads between the pair.
-      const payload: TalentBlockedProducerPayload = {
-        talentId: current.id,
-        producerId,
-      };
-      await emitSettled(this.events, Events.TalentBlockedProducer, payload);
-    }
-    return after;
-  }
-
-  async unblockProducer(
-    userId: string,
-    producerId: string,
-  ): Promise<TalentProfile> {
-    const current = await this.repo.findByUserId(userId);
-    if (!current) throw new NotFoundError("Talent profile not found");
-    const removed = await this.repo.removeBlockedProducer(
-      current.id,
-      producerId,
-    );
-    if (removed) {
-      // Messaging reopens what the block closed, where still live (N-3).
-      const payload: TalentUnblockedProducerPayload = {
-        talentId: current.id,
-        producerId,
-      };
-      await emitSettled(this.events, Events.TalentUnblockedProducer, payload);
-    }
-    return (await this.repo.findById(current.id)) ?? current;
   }
 
   /**

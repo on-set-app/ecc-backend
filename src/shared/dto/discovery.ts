@@ -10,12 +10,14 @@ import {
   DiscoverSortValues,
   GenderValues,
   PayStatusValues,
+  ProducerAccountGroupValues,
   ProjectTypeValues,
   ShootModeValues,
   TalentCategoryValues,
 } from "../enums";
 
 import { TalentCategoryField } from "./category";
+import { SocialLink } from "./talent";
 
 // =============================================================================
 // Discovery — Sprint 5 talent-side role browse.
@@ -45,6 +47,10 @@ export const DiscoverRolesQuery = z.object({
   // file is deliberate: the distinction only stays clear if it is visible.
   payStatus: z.enum(PayStatusValues).optional(),
   projectType: z.enum(ProjectTypeValues).optional(),
+  // Round 4 set 3: one project's open roles, for the talent Project page.
+  // A narrowing of this feed, not a facet: a saved search never stores it.
+  // An unknown, closed or hidden project gives an empty page, not a 404.
+  projectId: z.string().trim().min(1).max(64).optional(),
   sort: z.enum(DiscoverSortValues).default("MATCH"),
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
@@ -78,6 +84,11 @@ export const DiscoverRoleProducer = z.object({
   id: z.string(),
   companyName: z.string(),
   verified: z.boolean(),
+  // Round 4 set 3: as on ProducerPublicView.
+  accountGroup: z.enum(ProducerAccountGroupValues),
+  accountTypeKey: z.string(),
+  about: z.string().nullable(),
+  socialLinks: z.array(SocialLink),
 });
 export type DiscoverRoleProducer = z.infer<typeof DiscoverRoleProducer>;
 

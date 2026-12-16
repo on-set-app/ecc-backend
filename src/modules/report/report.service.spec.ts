@@ -80,6 +80,8 @@ function row(overrides: Partial<Report> = {}): Report {
     resolvedAt: null,
     resolvedBy: null,
     resolutionNote: null,
+    source: "DIRECT",
+    blockReason: null,
     createdAt: now,
     ...overrides,
   };
@@ -405,5 +407,49 @@ describe("ReportService.resolve — once", () => {
     ).rejects.toBeInstanceOf(ReportAlreadyResolvedError);
     expect(repo.claimResolution).not.toHaveBeenCalled();
     expect(visibility.hide).not.toHaveBeenCalled();
+  });
+});
+
+// Round 4 set 3: a report filed by a block says so, with the block reason.
+describe("ReportService.listForAdmin — source", () => {
+  function withReporter(overrides: Partial<Report>) {
+    return {
+      ...row(overrides),
+      reporter: {
+        id: "u-rep",
+        role: "TALENT",
+        phone: null,
+        fullName: null,
+        talentProfile: { displayName: "Sara" },
+        producerProfile: null,
+      },
+    };
+  }
+
+  it("shows source and blockReason on every queue row", async () => {
+    const repo = makeRepo();
+    repo.listForAdminWithReporter.mockResolvedValue([
+      withReporter({ id: "r1" }),
+      withReporter({
+        id: "r2",
+        subjectType: "PRODUCER_PROFILE",
+        subjectId: "p1",
+        source: "BLOCK",
+        blockReason: "UNSAFE",
+      }),
+    ]);
+    const result = await makeService(repo).listForAdmin({ limit: 20 });
+    expect(result.items.map((i) => [i.id, i.source, i.blockReason])).toEqual([
+      ["r1", "DIRECT", null],
+      ["r2", "BLOCK", "UNSAFE"],
+    ]);
+  });
+
+  it("hands ?source= to the queue read", async () => {
+    const repo = makeRepo();
+    await makeService(repo).listForAdmin({ source: "BLOCK", limit: 20 });
+    expect(repo.listForAdminWithReporter).toHaveBeenCalledWith(
+      expect.objectContaining({ source: "BLOCK", limit: 20 }),
+    );
   });
 });

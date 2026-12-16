@@ -1158,6 +1158,11 @@ describe("VerificationService", () => {
         // Round 4 set 2: producer-only fields.
         entityType: null,
         verificationSummary: null,
+        // Round 4 set 3: producer-only fields.
+        accountGroup: null,
+        accountTypeKey: null,
+        contactName: null,
+        jobTitle: null,
       });
       expect(item?.reviewer).toEqual({
         userId: "admin1",

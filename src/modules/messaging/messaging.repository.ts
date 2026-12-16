@@ -19,6 +19,7 @@ import type {
   ThreadWithApplicationStatus,
   ThreadWithEmbeds,
 } from "./messaging.mapper";
+import { closeOpenThreadsBetween } from "./thread-closure";
 
 export interface ListThreadsForUserFilter {
   readonly side: "TALENT" | "PRODUCER";
@@ -136,15 +137,13 @@ export class MessagingRepository {
     }) as Promise<ThreadWithApplicationStatus | null>;
   }
 
-  /** Open threads between one talent and one producer (block cascade). */
-  findOpenBetween(
-    talentId: string,
-    producerId: string,
-  ): Promise<Array<{ id: string }>> {
-    return this.prisma.thread.findMany({
-      where: { talentId, producerId, closedAt: null },
-      select: { id: true },
-    });
+  /**
+   * Close every open thread between one talent and one producer (block).
+   * Returns how many it closed. The block's own transaction runs the same
+   * write (thread-closure.ts); this is the listener's safety net.
+   */
+  closeOpenBetween(talentId: string, producerId: string): Promise<number> {
+    return closeOpenThreadsBetween(this.prisma, talentId, producerId);
   }
 
   /**

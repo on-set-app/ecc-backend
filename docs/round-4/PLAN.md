@@ -561,3 +561,69 @@ answering 409 `ACCOUNT_EXISTS`; the role is still set with `POST /auth/role` (no
   one), per account for talent only; the tax number now also drops a minus sign, the dashes U+2010–2015
   and direction marks before the 9-digit check, same rule as the app. Checks: typecheck ✓, lint ✓,
   build ✓, unit 134 suites / 2255 ✓, integration 40 suites / 416 ✓.
+- 2026-12-13 — **PR B (#17) merged and deployed** at the user's request (with Allow) once mobile PR 2's
+  Android build (ecc-mobile run 49124224262 on bcbe9e6) passed and CI passed on 510e618 (an earlier push
+  failed CI only on Prettier formatting of the tax-number spec; fixed) → main e6676d0. deploy.yml run
+  49127838283: changes ✓, ci/test ✓, ci/image ✓, Deploy API to Cloud Run ✓ (migration
+  `20261212110000_r4s2_producer_verification` applied by the Cloud Run job, health gate ✓, traffic
+  switched), proxy Worker skipped. Live API not probed from the cloud session. Still outside CI: `tofu
+  apply` for `producer-verification-expiry` and `auth-rate-limit-sweep`; admin-panel follow-up; next
+  release drops `TalentUnavailableDay` and the deprecated `conflict` fields.
+- 2026-12-16 — **Set 3 started** (user, with Allow): talent types → 9, skills → 12 groups, admin-managed
+  project types (8 groups / 51) and producer account types, blocking with reason + cascade + neutral
+  notice, producer sign-up extras; backend and admin, driven by subagents. Contract: the mobile
+  session drafted `docs/round-4/SET3-CONTRACT.md` at the same time (ecc-mobile PR #26, 2f892c3); it is
+  copied here byte for byte and the backend's own draft is withdrawn. Backend names and corrections are in
+  `docs/round-4/SET3-BACKEND-ANSWERS.md` (sent through the relaying session). **Merging to main deploys** in both repos (ecc-backend runs the migrate job), and
+  the user said not to deploy or run production migrations, so green PRs merge into the integration
+  branches `feat/production-round-4-set3` (backend and admin); merging those to main is the deploy step,
+  on the user's word. **Blocked:** the list contents (12 skill groups / ~415 skills, 51 project types,
+  29 producer account types) are only in the Notion notes, which this session can't open; asked for them
+  to be pasted. Machinery and provisional content go ahead; content lands in its own PRs. Referral
+  program (another session): no open PRs in ecc-backend, ecc-mobile or ecc-admin as of today.
+- 2026-12-16 — **Owner: block reasons** (relayed, with Allow): the seven reasons UNPROFESSIONAL, HARASSMENT,
+  SCAM, PAYMENT, UNSAFE, NOT_INTERESTED, OTHER (Other needs a note) replace the draft's six; HARASSMENT and
+  UNSAFE reports are high priority. Folded into SET3-CONTRACT.md §4.1/§4.3 and the answers file. The other
+  four contract questions: build to the draft's proposals until the owner says otherwise.
+- 2026-12-16 — **Set 3 progress.** PRs into the integration branches (no merge to main, no deploy):
+  - ecc-admin **#5** (set-2 producer verification follow-ups: queue grouped by producer, entity type and
+    summary, new kind labels, back side, tax number, Didit approve guard, no reference number on personal
+    IDs, 409 PRODUCER_VERIFICATION_REQUIRED on project approve; review fixes: reviewer credit, live drawer
+    + Refresh, project review invalidation, paging and TZ-safe tests) — CI ✓, **merged** into admin
+    `feat/production-round-4-set3` (710c4a2). Admin main untouched (68b23de).
+  - ecc-backend **#18** talent types → 9 (review: no bugs; fixing one-time prompt persistence and a
+    non-nullable blurb), **#19** skill scales + import tooling, **#20** blocking, **#21** producer account
+    types + sign-up extras — open, in review. Project types (W2) still building.
+  - Mobile ask (relayed): `TalentSearchRow.reel: { durationSec: number | null } | null`, after #18.
+- 2026-12-16 (evening) — **Set 3 backend merges into the integration branch** (CI green on each PR head; no
+  merge to main, no deploy; backend main still e6676d0):
+  - **#18** talent types → 9 (f100377).
+  - **#20** blocking: the owner's 7 reasons, cascade, neutral notice; review fixes: `FOR NO KEY UPDATE` lock and one
+    retry on a deadlock or serialization failure; a matched open report is raised to the block reason's priority
+    (9b70ea2).
+  - **#24** `TalentSearchRow.reel` (mobile ask; 299584f).
+  - **#21** producer account types and sign-up extras; review fixes: one resolved entity type for contact fields, the
+    backfill repairs mismatched groups, no-op edits don't bump, key-collision suffixing (948d7e6).
+  - **#25** `GET /v1/discover/roles?projectId=` for the talent Project page (mobile ask, owner-approved; not a
+    saved-search facet) (673eefa).
+  - **#19** skill scales and import tooling (97c84e6). Its migration was renamed to `20261216121000_r4s3_skill_level_scales`
+    because the referral PR adds `20261216120000_referral_program`. Deploy order is enforced in code
+    (`LAST_SHIPPED_MIGRATION`), so **skills content goes to main in a later deploy than set 3's code**.
+  - Still open: **#22** project types (review fixes: re-review legacy fallback, trigger `FOR SHARE`, a content import path,
+    key suffixing).
+  - **Referral program** is now open against main: backend #23, admin #6, mobile #33/#34. A trial merge of backend #23
+    into the set-3 branch gives 8 trivial "both added a line" conflicts (notification enum, templates and priority;
+    talent controller and module deps). Admin #6 merges cleanly with the admin set-3 branch. Whichever reaches main
+    second needs a small merge. Backend follow-up #9 (Didit guard codes) waits for #23, because both edit the same decide path.
+  - Admin set-3 screens, part A (talent types, block reports and blocks list, producer types editor and fields), are in
+    progress on `feat/r4s3-admin-lists`.
+- 2026-12-16 (late) — **Owner: no new lists** (relayed, with Allow). Today's skills list stays as it is,
+  and the lists are managed from the admin panel. The list contents are no longer a blocker.
+  - **Skills:** production keeps its taxonomy; the only change is the voice-skill un-archive (set-3
+    decision). The import tooling stays dormant, so set 3 is **one deploy**.
+  - **Project types:** start as today's 8 in one group, `general`, which admins rebuild in the editor.
+  - **Producer account types:** start as the four group defaults, and admins add more.
+  - **Merged since the last entry:**
+    - ecc-admin **#7** (part A screens, review fixes; 26a92bb);
+    - ecc-backend **#26** (reports `source` filter; block rows keep `cascade` and `reportId`; 9973b29).
+  - **Next:** #22 project types, then admin part B (skills scale picker, the #26 fields, the project types editor).

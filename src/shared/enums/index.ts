@@ -179,6 +179,26 @@ export const ProducerEntityTypes = {
 } as const satisfies Record<string, ProducerEntityType>;
 
 /**
+ * Round 4 set 3: the producer's account group. A fixed code list, because it
+ * decides entityType and the companyType set-2 builds read (the table is
+ * PRODUCER_ACCOUNT_GROUPS); the account TYPES inside a group are
+ * admin-managed. Mirrors Prisma's ProducerAccountGroup.
+ */
+export const ProducerAccountGroupValues = [
+  "AGENCY",
+  "PRODUCTION_COMPANY",
+  "INDEPENDENT",
+  "BRAND",
+] as const;
+export type ProducerAccountGroup = (typeof ProducerAccountGroupValues)[number];
+export const ProducerAccountGroups = {
+  Agency: "AGENCY",
+  ProductionCompany: "PRODUCTION_COMPANY",
+  Independent: "INDEPENDENT",
+  Brand: "BRAND",
+} as const satisfies Record<string, ProducerAccountGroup>;
+
+/**
  * What a producer must have approved, per entity type. Each inner list is ONE
  * requirement, and any one kind in it satisfies that requirement: a company
  * needs all three documents, an individual needs a national ID or a passport.
@@ -284,34 +304,74 @@ export const ApplicationStatuses = {
 } as const satisfies Record<string, ApplicationStatus>;
 
 // --- ON-SET Phase 2: canonical talent categories -----------------------------
-// The ON-SET taxonomy collapsed the original eight categories to six, and
-// production round 3 retired VOICE_OVER, leaving five. These are the ONLY
-// values the API emits and the only values new writes may persist. The
-// legacy values below survive in the PG enum and in shipped mobile clients,
-// so every INPUT boundary must accept them and coerce via
+// The ON-SET taxonomy collapsed the original eight categories to six,
+// production round 3 retired VOICE_OVER, and round 4 set 3 (decisions 1 and
+// 5) grew the list to nine types: VOICE_OVER is canonical again and the
+// four modeling kinds are new. MODEL stays a live value meaning "model, kind
+// not said yet": set-2 builds still offer it, it is stored as sent, and it
+// matches the whole modeling family (shared/matching/categories-match.ts).
+// These are the ONLY values the API emits and the only values new writes may
+// persist. The legacy values below survive in the PG enum and in shipped
+// mobile clients, so every INPUT boundary must accept them and coerce via
 // coerceTalentCategory/normalizeTalentCategories — never add a legacy value
-// back to this list.
+// back to this list. Order is the picker order, with MODEL last.
 export const TalentCategoryValues = [
   "ACTOR",
-  "MODEL",
-  "EXTRA",
-  "CONTENT_CREATOR",
   "COMMERCIAL_TALENT",
+  "FASHION_MODEL",
+  "BEAUTY_MODEL",
+  "FITNESS_MODEL",
+  "PARTS_MODEL",
+  "CONTENT_CREATOR",
+  "VOICE_OVER",
+  "EXTRA",
+  "MODEL",
 ] as const;
 export type TalentCategory = (typeof TalentCategoryValues)[number];
+
+/** "Modeling, any kind": the transitional value old builds still send. */
+export const ANY_MODELING_CATEGORY = "MODEL" as const satisfies TalentCategory;
+
+/** The four modeling kinds, in picker order. */
+export const MODELING_TALENT_CATEGORIES = [
+  "FASHION_MODEL",
+  "BEAUTY_MODEL",
+  "FITNESS_MODEL",
+  "PARTS_MODEL",
+] as const satisfies readonly TalentCategory[];
+export type ModelingTalentCategory =
+  (typeof MODELING_TALENT_CATEGORIES)[number];
+
+/** The nine types a new picker offers, in picker order: every value but MODEL. */
+export const PICKABLE_TALENT_CATEGORIES = [
+  "ACTOR",
+  "COMMERCIAL_TALENT",
+  "FASHION_MODEL",
+  "BEAUTY_MODEL",
+  "FITNESS_MODEL",
+  "PARTS_MODEL",
+  "CONTENT_CREATOR",
+  "VOICE_OVER",
+  "EXTRA",
+] as const satisfies readonly Exclude<
+  TalentCategory,
+  typeof ANY_MODELING_CATEGORY
+>[];
+export type PickableTalentCategory =
+  (typeof PICKABLE_TALENT_CATEGORIES)[number];
 
 // Retired categories. Locked mapping (user decision 2026-08-02):
 // DANCER/SINGER → COMMERCIAL_TALENT, PRESENTER/PROMOTER → CONTENT_CREATOR;
 // the Phase 2 migration preserved the old identity as a skill tag (see
-// taxonomy/skills.ts LEGACY_CATEGORY_SKILL_TAGS). Round 3: VOICE_OVER →
-// ACTOR (dubbing is acting), with no skill tag — voice-over is gone from
-// the product, not renamed (migration 20261124150000_retire_voice_over).
+// taxonomy/skills.ts LEGACY_CATEGORY_SKILL_TAGS). VOICE_OVER was retired to
+// ACTOR in round 3 and is canonical again since round 4 set 3; the round-3
+// remap (migration 20261124150000_retire_voice_over) is NOT reversed,
+// because nothing recorded who had it.
 export const LegacyTalentCategoryValues = [
   "DANCER",
   "SINGER",
   "PRESENTER",
   "PROMOTER",
-  "VOICE_OVER",
 ] as const;
 export type LegacyTalentCategory = (typeof LegacyTalentCategoryValues)[number];
 
@@ -320,7 +380,6 @@ export const LEGACY_TALENT_CATEGORY_MAP = {
   SINGER: "COMMERCIAL_TALENT",
   PRESENTER: "CONTENT_CREATOR",
   PROMOTER: "CONTENT_CREATOR",
-  VOICE_OVER: "ACTOR",
 } as const satisfies Record<LegacyTalentCategory, TalentCategory>;
 
 // Union accepted at input boundaries (zod: z.enum(TalentCategoryInputValues)).
@@ -353,6 +412,17 @@ export function normalizeTalentCategories(
   }
   return out;
 }
+
+// Round 4 set 3 (decision 5): one-time in-app prompts on the talent's own
+// profile (TalentPublicView.pendingPrompts, owner only). MODELING_KIND asks a
+// talent still holding MODEL which kind of modeling they do; VOICE_ACTING_BACK
+// tells a talent who held a voice skill when voice acting was retired that it
+// is back. Dismissed with POST /v1/talents/me/prompts/:prompt/dismiss.
+export const TalentPromptValues = [
+  "MODELING_KIND",
+  "VOICE_ACTING_BACK",
+] as const;
+export type TalentPrompt = (typeof TalentPromptValues)[number];
 
 // Production round 2 (decision 12): fourteen dialects, listed here in picker
 // order (Egyptian group, Arabic group, OTHER last). The Postgres enum only
@@ -501,6 +571,8 @@ export const SocialPlatformValues = [
   "FACEBOOK",
   "X",
   "IMDB",
+  // Round 4 set 3: added for producers (talent may use it too).
+  "LINKEDIN",
   "WEBSITE",
 ] as const;
 export type SocialPlatform = (typeof SocialPlatformValues)[number];
@@ -604,6 +676,11 @@ export const NotificationTypeValues = [
   // Talent referral program: an invitee was ID-verified and the inviter got
   // a seat back. params: seatsLeft. The app opens Invite friends.
   "REFERRAL_SEAT_EARNED",
+  // Round 4 set 3: a talent's block withdrew or declined something on one of
+  // the producer's projects. One per affected project, to the producer.
+  // Neutral by design: never says "blocked" and never gives the reason.
+  // params: talent, project. Routes to /projects/<projectId>.
+  "TALENT_UNAVAILABLE",
 ] as const;
 export type NotificationType = (typeof NotificationTypeValues)[number];
 
@@ -642,6 +719,7 @@ export const NotificationTypes = {
   ProducerVerificationExpiring: "PRODUCER_VERIFICATION_EXPIRING",
   ProducerVerificationExpired: "PRODUCER_VERIFICATION_EXPIRED",
   ReferralSeatEarned: "REFERRAL_SEAT_EARNED",
+  TalentUnavailable: "TALENT_UNAVAILABLE",
 } as const satisfies Record<string, NotificationType>;
 
 // --- ON-SET Phase 8: notification priority -----------------------------------

@@ -15,6 +15,7 @@ import type {
   RoleMatchedPayload,
   SavedRoleDeadlinePayload,
   ShootEventPayload,
+  TalentUnavailablePayload,
   TapeRequestEventPayload,
   VerificationDecidedPayload,
 } from "@shared";
@@ -241,6 +242,30 @@ export class NotificationListener {
     payload: TapeRequestEventPayload,
   ): Promise<void> {
     await this.materializeTapeRequest(NotificationTypes.TapeCancelled, payload);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Talent unavailable (round 4 set 3)
+  // ---------------------------------------------------------------------------
+  // A talent's block withdrew or declined something on the producer's
+  // projects: one neutral row per project, sent as one batch. The per-item
+  // notices those changes would normally send are never emitted.
+
+  @OnEvent(Events.TalentUnavailable)
+  async onTalentUnavailable(payload: TalentUnavailablePayload): Promise<void> {
+    await this.sender.sendMany(
+      payload.projects.map((project) => ({
+        type: NotificationTypes.TalentUnavailable,
+        recipientUserId: payload.recipientUserId,
+        tokens: {
+          talent: payload.talentDisplayName,
+          project: project.projectTitle,
+        },
+        subjectType: NotificationSubjectTypes.Project,
+        subjectId: project.projectId,
+        actionRoute: `/projects/${project.projectId}`,
+      })),
+    );
   }
 
   // ---------------------------------------------------------------------------

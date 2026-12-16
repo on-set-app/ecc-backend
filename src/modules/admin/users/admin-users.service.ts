@@ -4,7 +4,6 @@ import type { Prisma, User } from "@prisma/client";
 import {
   ADMIN_USER_RECENT_LIMIT,
   hiddenFilterValue,
-  type HiddenState,
   type AdminResolveSubjectQuery,
   type AdminUserApplicationRow,
   type AdminUserBookingRow,
@@ -27,7 +26,13 @@ import { normalizeEgyptPhone } from "../../auth/otp/phone";
 import { toMediaAssetView } from "../../media/media.mapper";
 import { toProjectView } from "../../project/project.mapper";
 import { toReportView } from "../../report/report.mapper";
+import { ProducerVerificationService } from "../../verification/producer-verification.service";
 import { toReviewerVerificationView } from "../../verification/verification.mapper";
+
+import {
+  hiddenStateOf,
+  toAdminProducerProfileView,
+} from "./admin-user-profile.mapper";
 
 // One page per person. Read-only: interventions (suspend etc.) are separate
 // endpoints so this surface can never accidentally mutate.
@@ -47,6 +52,7 @@ export class AdminUsersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly principals: PrincipalStatusService,
+    private readonly producerVerification: ProducerVerificationService,
   ) {}
 
   /** Everyone newest-first; `q` narrows, `role`/`hidden` filter. Offset-paged. */
@@ -164,6 +170,7 @@ export class AdminUsersService {
       recentApplications,
       recentBookings,
       mediaAssets,
+      producerVerificationSummary,
     ] = await Promise.all([
       this.prisma.verification.findFirst({
         where: { userId },
@@ -243,6 +250,11 @@ export class AdminUsersService {
             orderBy: [{ position: "asc" }, { createdAt: "asc" }],
           })
         : [],
+      // Round 4 set 3: the business verification case, as the admin
+      // verification rows carry it.
+      producerId
+        ? this.producerVerification.summaryForProducer(producerId)
+        : null,
     ]);
 
     return {
@@ -261,23 +273,13 @@ export class AdminUsersService {
             ...hiddenStateOf(user.talentProfile),
           }
         : null,
-      producerProfile: user.producerProfile
-        ? {
-            id: user.producerProfile.id,
-            companyName: user.producerProfile.companyName,
-            companyType: user.producerProfile.companyType,
-            city: user.producerProfile.city,
-            governorate: user.producerProfile.governorate,
-            verified: user.producerProfile.verified,
-            canSearchTalent: user.producerProfile.canSearchTalent,
-            firstProjectApprovedAt:
-              user.producerProfile.firstProjectApprovedAt?.toISOString() ??
-              null,
-            ratingAvg: user.producerProfile.ratingAvg ?? null,
-            ratingCount: user.producerProfile.ratingCount,
-            ...hiddenStateOf(user.producerProfile),
-          }
-        : null,
+      producerProfile:
+        user.producerProfile && producerVerificationSummary
+          ? toAdminProducerProfileView(
+              user.producerProfile,
+              producerVerificationSummary,
+            )
+          : null,
       media: mediaAssets.map(toMediaAssetView),
       latestVerificationStatus:
         (latestVerification?.status as VerificationStatus | undefined) ?? null,
@@ -580,18 +582,6 @@ function hiddenProfileWhere(hidden: boolean): Prisma.UserWhereInput {
         ],
       },
     ],
-  };
-}
-
-function hiddenStateOf(profile: {
-  hiddenAt: Date | null;
-  hiddenReason: string | null;
-  hiddenBy: string | null;
-}): HiddenState {
-  return {
-    hiddenAt: profile.hiddenAt?.toISOString() ?? null,
-    hiddenReason: profile.hiddenReason,
-    hiddenBy: profile.hiddenBy,
   };
 }
 

@@ -40,7 +40,7 @@ import { ReportService } from "./report.service";
 // All endpoints require role=ADMIN. Mirrors VerificationAdminController +
 // ProjectAdminController structure:
 //
-//   GET   /v1/admin/reports[?status=&priority=&cursor=&limit=]
+//   GET   /v1/admin/reports[?status=&priority=&source=&cursor=&limit=]
 //   POST  /v1/admin/reports/:id/review     — OPEN → REVIEWING
 //   POST  /v1/admin/reports/:id/resolve    — terminal action
 //

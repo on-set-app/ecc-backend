@@ -5,6 +5,7 @@ import { RedisModule } from "../../infra/redis/redis.module";
 import { AuthModule } from "../auth/auth.module";
 import { ReferralModule } from "../referral/referral.module";
 import { SkillTaxonomyModule } from "../skill-taxonomy/skill-taxonomy.module";
+import { VerificationModule } from "../verification/verification.module";
 
 import { AdminAuditController } from "./audit/admin-audit.controller";
 import { AdminAuditService } from "./audit/admin-audit.service";
@@ -18,6 +19,7 @@ import { AdminMetricsFunnelService } from "./metrics/admin-metrics-funnel.servic
 import { AdminMetricsOverviewService } from "./metrics/admin-metrics-overview.service";
 import { AdminMetricsQueuesService } from "./metrics/admin-metrics-queues.service";
 import { AdminMetricsTeamService } from "./metrics/admin-metrics-team.service";
+import { AdminProducerAccountTypeModule } from "./producer-account-type/admin-producer-account-type.module";
 import { MetricsCache } from "./metrics/metrics-cache";
 import { MetricsCacheListener } from "./metrics/metrics-cache.listener";
 import { AdminReferralActionsService } from "./referrals/admin-referral-actions.service";
@@ -44,6 +46,10 @@ import { SkillTaxonomyWriteRepository } from "./skill-taxonomy/skill-taxonomy-wr
     AuthModule,
     SkillTaxonomyModule,
     ReferralModule,
+    // Round 4 set 3: /v1/admin/producer-account-types/**.
+    AdminProducerAccountTypeModule,
+    // Round 4 set 3: the producer's verification summary on user detail.
+    VerificationModule,
   ],
   controllers: [
     AdminAuthController,

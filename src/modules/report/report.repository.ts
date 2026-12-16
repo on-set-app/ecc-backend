@@ -156,6 +156,7 @@ export class ReportRepository {
       where: {
         ...(filter.status ? { status: filter.status } : {}),
         ...(filter.priority ? { priority: filter.priority } : {}),
+        ...(filter.source ? { source: filter.source } : {}),
       },
       // Priority desc → URGENT/HIGH/NORMAL float to top, then oldest-first
       // within priority bucket so older complaints get worked first.

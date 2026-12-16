@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import { type Report, type ReportPriority } from "@prisma/client";
+import { type Report } from "@prisma/client";
 
 import type {
   AdminReportListResult,
@@ -22,13 +22,14 @@ import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { ContentVisibilityService } from "../moderation/content-visibility.service";
 import { ModerationNotifier } from "../moderation/moderation-notifier.service";
 
-import { toReportView } from "./report.mapper";
+import { toAdminReportFields, toReportView } from "./report.mapper";
 import {
   MISSING_SUBJECT,
   ReportRepository,
   subjectKey,
   type ReportWithReporter,
 } from "./report.repository";
+import { autoReportPriority } from "./report-rules";
 
 // =============================================================================
 // ReportService — Phase 1 of the Reports + safety queue feature.
@@ -44,13 +45,8 @@ import {
 // winner under parallel resolves); HIDE is the reversible hidden state, not
 // deletedAt; WARN notifies the subject; the reporter hears the outcome.
 //
-// Auto-priority on submit:
-//   - MINOR_SAFETY → URGENT (always)
-//   - 3rd+ OPEN report on same subject → HIGH (also bumps existing
-//     NORMAL rows on the same subject so the queue groups them)
+// Auto-priority on submit: see report-rules.ts (shared with the block path).
 // =============================================================================
-
-const HIGH_PRIORITY_REPORT_THRESHOLD = 3;
 
 @Injectable()
 export class ReportService {
@@ -101,11 +97,11 @@ export class ReportService {
       input.subjectType,
       input.subjectId,
     );
-    let priority: ReportPriority = "NORMAL";
-    if (input.reason === "MINOR_SAFETY") {
-      priority = "URGENT";
-    } else if (existingOpenCount + 1 >= HIGH_PRIORITY_REPORT_THRESHOLD) {
-      priority = "HIGH";
+    const { priority, bumpSubject } = autoReportPriority(
+      input.reason,
+      existingOpenCount,
+    );
+    if (bumpSubject) {
       await this.repo.bumpPriorityForSubject(
         input.subjectType,
         input.subjectId,
@@ -143,6 +139,7 @@ export class ReportService {
     const rows = await this.repo.listForAdminWithReporter({
       status: query.status,
       priority: query.priority,
+      source: query.source,
       cursorId,
       limit: query.limit,
     });
@@ -157,6 +154,7 @@ export class ReportService {
       items: items.map(
         (row): AdminReportView => ({
           ...toReportView(row),
+          ...toAdminReportFields(row),
           reporter: reporterOf(row),
           subject:
             subjects.get(subjectKey(row.subjectType, row.subjectId)) ??

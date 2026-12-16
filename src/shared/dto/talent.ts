@@ -19,11 +19,17 @@ import {
   SocialPlatformValues,
   TalentCategoryInputValues,
   TalentCategoryValues,
+  TalentPromptValues,
   TravelReadinessValues,
   type SocialPlatform,
 } from "../enums";
 import { TRUST_LADDER_MAX } from "../constants/trust";
 import { FEAR_CHIPS, LOOK_CHANGE_CHIPS } from "../taxonomy/attributes";
+import {
+  BLOCK_NOTE_MAX,
+  BLOCK_REASON_NEEDING_NOTE,
+  BlockReasonValues,
+} from "../taxonomy/block-reasons";
 import { TalentCategoryField } from "./category";
 import { MediaAssetView } from "./media";
 import { SafeDisplayNameField, SafeNameField } from "./name";
@@ -45,14 +51,29 @@ import { SafeDisplayNameField, SafeNameField } from "./name";
 
 export const TALENT_SKILLS_DETAILED_MAX = 40;
 
+/** A stored pick, as views return it: `level` is a string or absent. */
 export const SkillPick = z.object({
   skill: z.string().trim().min(1),
   level: z.string().trim().min(1).optional(),
 });
 export type SkillPick = z.infer<typeof SkillPick>;
 
+/**
+ * A pick on input (round 4 set 3): `level` may also be `null`.
+ *   string — set the level (it must be on the skill's section scale)
+ *   null   — clear a stored level
+ *   absent — no level, except on a BACKGROUND / LICENCE section, where the
+ *            stored level is kept (SKILL_LEVEL_SCALES_KEPT_WHEN_OMITTED)
+ * The server stores and returns SkillPick: never a null level.
+ */
+export const SkillPickInput = z.object({
+  skill: z.string().trim().min(1),
+  level: z.string().trim().min(1).nullable().optional(),
+});
+export type SkillPickInput = z.infer<typeof SkillPickInput>;
+
 export const SkillsDetailedInput = z
-  .array(SkillPick)
+  .array(SkillPickInput)
   .max(TALENT_SKILLS_DETAILED_MAX)
   .superRefine((picks, ctx) => {
     const seen = new Set<string>();
@@ -89,6 +110,7 @@ export const SOCIAL_PLATFORM_HOSTS: Readonly<
   FACEBOOK: ["facebook.com", "fb.com"],
   X: ["x.com", "twitter.com"],
   IMDB: ["imdb.com"],
+  LINKEDIN: ["linkedin.com"],
   WEBSITE: [],
 };
 
@@ -243,6 +265,13 @@ const LanguageList = z
   .array(z.string().trim().min(1).max(TALENT_LANGUAGE_MAX_LENGTH))
   .max(TALENT_LANGUAGES_MAX);
 
+/**
+ * Raw cap on `categories` in a profile write (round 4 set 3; was 6). Ten
+ * canonical values plus room for an old build's legacy duplicates; the
+ * normalized list is what gets stored.
+ */
+export const TALENT_CATEGORIES_INPUT_MAX = 12;
+
 export const CreateTalentProfileInput = z.object({
   // QA 2026-11-02: bidi controls stripped, markup refused.
   displayName: SafeDisplayNameField(2, 80),
@@ -264,14 +293,12 @@ export const CreateTalentProfileInput = z.object({
   governorate: z.enum(EgyptGovernorates),
   // Accepts legacy category values from shipped clients; always stores
   // canonical (min/max bound the RAW input — normalization may dedupe
-  // two legacy values into one canonical, which is fine). Max 6 is the
-  // pre-round-3 taxonomy: there are five canonical categories now, but an
-  // old build may still send all six it knows (VOICE_OVER included), and
-  // that save must not start failing.
+  // two legacy values into one canonical, which is fine, so the stored list
+  // never exceeds TalentCategoryValues.length).
   categories: z
     .array(z.enum(TalentCategoryInputValues))
     .min(1)
-    .max(6)
+    .max(TALENT_CATEGORIES_INPUT_MAX)
     .transform((values) => normalizeTalentCategories(values)),
   heightCm: z.number().int().min(100).max(230).optional(),
   weightKg: z.number().int().min(30).max(200).optional(),
@@ -318,10 +345,50 @@ export const UpdateTalentPrivacyInput = z.object({
 });
 export type UpdateTalentPrivacyInput = z.infer<typeof UpdateTalentPrivacyInput>;
 
-export const BlockProducerInput = z.object({
-  producerId: z.string().trim().min(1),
-});
+// =============================================================================
+// Blocking with a reason (round 4 set 3, decision 7) —
+// POST /v1/talents/me/block.
+// -----------------------------------------------------------------------------
+// Set-2 builds send `{ producerId }` only, so every new field is optional and
+// the object is not strict (unknown keys are stripped, never refused). A note
+// is required when the reason is OTHER. Every block, with or without a
+// reason, runs the cascade in one transaction and answers 200 with
+// BlockProducerResult (was 204, no body).
+// =============================================================================
+
+export const BlockProducerInput = z
+  .object({
+    /** Producer PROFILE id (unchanged). */
+    producerId: z.string().trim().min(1),
+    reason: z.enum(BlockReasonValues).optional(),
+    note: z.string().trim().max(BLOCK_NOTE_MAX).optional(),
+    alsoReport: z.boolean().default(false),
+  })
+  .superRefine((value, ctx) => {
+    if (value.reason === BLOCK_REASON_NEEDING_NOTE && !value.note) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["note"],
+        message: `A note is required when the reason is ${BLOCK_REASON_NEEDING_NOTE}`,
+      });
+    }
+  });
 export type BlockProducerInput = z.infer<typeof BlockProducerInput>;
+
+/** What the block changed. Counts are usually 0 on a repeat block. */
+export const BlockProducerResult = z.object({
+  /** SUBMITTED / SHORTLISTED applications on the producer's projects → WITHDRAWN. */
+  withdrawnApplications: z.number().int().min(0),
+  /** ISSUED offers from the producer → DECLINED (ACCEPTED ones stay). */
+  declinedBookings: z.number().int().min(0),
+  /** PENDING invitations from the producer → DECLINED. */
+  declinedInvitations: z.number().int().min(0),
+  /** Open threads between the two → closed (ARCHIVED). */
+  closedThreads: z.number().int().min(0),
+  /** Set when alsoReport filed a report, or matched an open one. */
+  reportId: z.string().nullable(),
+});
+export type BlockProducerResult = z.infer<typeof BlockProducerResult>;
 
 // =============================================================================
 // BlockedProducerList — N-07 Blocked accounts (GET /v1/talents/me/blocks).
@@ -398,6 +465,13 @@ export const TalentSearchQuery = z
   );
 export type TalentSearchQuery = z.infer<typeof TalentSearchQuery>;
 
+// Round 4 set 3: showreel summary on a talent search row.
+export const TalentSearchReel = z.object({
+  // Whole seconds, rounded from the stored durationMs.
+  durationSec: z.number().int().nonnegative().nullable(),
+});
+export type TalentSearchReel = z.infer<typeof TalentSearchReel>;
+
 // Compact row shape for producer-side talent search results. Strictly
 // smaller than TalentPublicView — drops bio (500 chars), the media
 // gallery, full skills/languages/dialects arrays. The full profile
@@ -420,6 +494,11 @@ export const TalentSearchRow = z.object({
   // so clients can hide the stars instead of showing a fake 0.0.
   ratingAvg: z.number().nullable(),
   ratingCount: z.number().int(),
+  // Round 4 set 3: the talent's active showreel, so a search tile can mark
+  // "has a reel" and show its length. Null when there is no showreel video;
+  // durationSec is null when the upload never reported a duration. Optional
+  // on the wire so a client parsing rows from an older server still works.
+  reel: TalentSearchReel.nullable().optional(),
 });
 export type TalentSearchRow = z.infer<typeof TalentSearchRow>;
 
@@ -535,5 +614,17 @@ export const TalentPublicView = z.object({
   hideAge: z.boolean().optional(),
   ageAlwaysHidden: z.boolean().optional(),
   locationPrecision: z.enum(LocationPrecisionValues).optional(),
+  // Owner view only (round 4 set 3, decision 5): the one-time prompts to
+  // show, at most one per session, the app's choice. MODELING_KIND while the
+  // categories hold MODEL; VOICE_ACTING_BACK for talents flagged at the
+  // release who still lack VOICE_OVER. Each is one-time: once answered (a
+  // categories write that resolves it) or dismissed
+  // (POST /v1/talents/me/prompts/:prompt/dismiss) it never comes back, even
+  // if a later write brings MODEL back or drops VOICE_OVER. ABSENT for every
+  // other audience; a missing key also means a pre-set-3 server.
+  pendingPrompts: z.array(z.enum(TalentPromptValues)).optional(),
 });
 export type TalentPublicView = z.infer<typeof TalentPublicView>;
+
+/** `:prompt` of POST /v1/talents/me/prompts/:prompt/dismiss. */
+export const TalentPromptParam = z.enum(TalentPromptValues);

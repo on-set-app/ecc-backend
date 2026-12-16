@@ -2,7 +2,6 @@ import type { TalentProfile } from "@prisma/client";
 
 import {
   BLOCKED_PRODUCERS_LIST_MAX,
-  BLOCKED_PRODUCERS_MAX,
   buildSkillIndex,
   SKILL_TAXONOMY_SEED,
 } from "@shared";
@@ -12,7 +11,6 @@ import {
   ProducerNotApprovedForSearchError,
   ProducerNotVerifiedError,
   ProducerProfileRequiredError,
-  TalentBlockLimitError,
   TalentExternalCreditLimitError,
   TalentProfileExistsError,
 } from "../../common/errors/domain-errors";
@@ -33,8 +31,6 @@ type RepoMock = {
   search: jest.Mock;
   createExternalCredit: jest.Mock;
   deleteExternalCredit: jest.Mock;
-  addBlockedProducer: jest.Mock;
-  removeBlockedProducer: jest.Mock;
   findBlockedProducerIds: jest.Mock;
   findBlockedProducers: jest.Mock;
   hasApplicationToProducer: jest.Mock;
@@ -60,9 +56,23 @@ function makeProducerStub(verifiedAndSearchable = false) {
 }
 
 // Round 3: skill picks validate against the live taxonomy; the frozen seed
-// stands in for the database here.
+// stands in for the database here, with one skill archived (the seed archives
+// none since round 4 set 3 brought the voice skills back).
+const ARCHIVED_SKILL = "تعليق صوتي";
+
 function seedSkillPicks(): SkillPickValidator {
-  const index = buildSkillIndex(SKILL_TAXONOMY_SEED);
+  const index = buildSkillIndex({
+    ...SKILL_TAXONOMY_SEED,
+    groups: SKILL_TAXONOMY_SEED.groups.map((g) => ({
+      ...g,
+      sections: g.sections.map((s) => ({
+        ...s,
+        skills: s.skills.map((k) =>
+          k.value === ARCHIVED_SKILL ? { ...k, archived: true } : k,
+        ),
+      })),
+    })),
+  });
   return new SkillPickValidator({
     index: async () => index,
   } as unknown as SkillTaxonomyService);
@@ -80,8 +90,6 @@ function makeRepo(): RepoMock {
     deleteExternalCredit: jest.fn(),
     hasApplicationToProducer: jest.fn().mockResolvedValue(false),
     hasAcceptedBookingWithProducer: jest.fn().mockResolvedValue(false),
-    addBlockedProducer: jest.fn(),
-    removeBlockedProducer: jest.fn(),
     findBlockedProducerIds: jest.fn(),
     findBlockedProducers: jest.fn().mockResolvedValue([]),
   };
@@ -98,6 +106,8 @@ function baseProfile(overrides: Partial<TalentProfile> = {}): TalentProfile {
     displayName: "Layla",
     bio: null,
     categories: ["ACTOR"],
+    dismissedPrompts: [],
+    voiceActingBackFlaggedAt: null,
     gender: "FEMALE",
     dob: new Date("2000-04-18"),
     city: "Cairo",
@@ -332,6 +342,62 @@ describe("TalentService", () => {
       expect(repo.update.mock.calls[0][1].skills).toEqual([
         "تعليق صوتي",
         "رقص",
+      ]);
+    });
+
+    // Round 4 set 3: null clears a level; an omitted level survives only on
+    // BACKGROUND / LICENCE sections (a set-2 build drops those levels).
+    it("stores the resolved picks: null clears, omitted keeps new-scale levels", async () => {
+      const licensed = buildSkillIndex({
+        ...SKILL_TAXONOMY_SEED,
+        groups: SKILL_TAXONOMY_SEED.groups.map((g) => ({
+          ...g,
+          sections: g.sections.map((s) =>
+            g.slug === "drive" ? { ...s, levels: "LICENCE" as const } : s,
+          ),
+        })),
+      });
+      const svc = new TalentService(
+        makeRepo() as unknown as TalentRepository,
+        makeProducerStub() as unknown as ProducerRepository,
+        makeEventsStub(),
+        new SkillPickValidator({
+          index: async () => licensed,
+        } as unknown as SkillTaxonomyService),
+      );
+      const repo = (svc as unknown as { repo: RepoMock }).repo;
+      repo.findByUserId.mockResolvedValue(
+        baseProfile({
+          skills: ["موتوسيكل", "بيانو"],
+          skillsDetailed: [
+            { skill: "موتوسيكل", level: "معايا رخصة" },
+            { skill: "بيانو", level: "هوبي" },
+          ],
+        } as unknown as TalentProfile),
+      );
+      repo.update.mockImplementation(async (id, data) => ({
+        ...baseProfile(),
+        ...data,
+        id,
+      }));
+
+      await svc.updateOwn("u1", {
+        skillsDetailed: [{ skill: "موتوسيكل" }, { skill: "بيانو" }],
+      });
+      await svc.updateOwn("u1", {
+        skillsDetailed: [{ skill: "موتوسيكل", level: null }],
+      });
+
+      expect(repo.update.mock.calls[0][1].skillsDetailed).toStrictEqual([
+        { skill: "موتوسيكل", level: "معايا رخصة" },
+        { skill: "بيانو" },
+      ]);
+      expect(repo.update.mock.calls[0][1].skills).toEqual([
+        "موتوسيكل",
+        "بيانو",
+      ]);
+      expect(repo.update.mock.calls[1][1].skillsDetailed).toStrictEqual([
+        { skill: "موتوسيكل" },
       ]);
     });
   });
@@ -614,122 +680,6 @@ describe("TalentService", () => {
     });
     expect(view.id).toBe("t1");
   });
-
-  // QA 2026-11-02 (N-5): block and unblock are single atomic array updates
-  // (array_append / array_remove), so parallel calls cannot overwrite each
-  // other. The repository reports whether the row actually changed.
-  function blockService(changed: boolean, blockedAfter: string[] = []) {
-    const repo = makeRepo();
-    repo.findByUserId.mockResolvedValue(baseProfile());
-    repo.findById.mockResolvedValue(
-      baseProfile({ blockedProducers: blockedAfter }),
-    );
-    repo.addBlockedProducer.mockResolvedValue(changed);
-    repo.removeBlockedProducer.mockResolvedValue(changed);
-    const events = makeEventsStub();
-    const svc = new TalentService(
-      repo as unknown as TalentRepository,
-      makeProducerStub() as unknown as ProducerRepository,
-      events,
-      seedSkillPicks(),
-    );
-    return { svc, repo, events };
-  }
-
-  it("blocks a producer with an atomic append and tells messaging", async () => {
-    const { svc, repo, events } = blockService(true);
-    await svc.blockProducer("u1", "p2");
-    expect(repo.addBlockedProducer).toHaveBeenCalledWith(
-      "t1",
-      "p2",
-      BLOCKED_PRODUCERS_MAX,
-    );
-    expect(repo.update).not.toHaveBeenCalled();
-    expect(events.emitAsync).toHaveBeenCalledWith("talent.blocked_producer", {
-      talentId: "t1",
-      producerId: "p2",
-    });
-  });
-
-  it("block is idempotent when producer already blocked", async () => {
-    const { svc, events } = blockService(false, ["p1"]);
-    await svc.blockProducer("u1", "p1");
-    expect(events.emitAsync).not.toHaveBeenCalled();
-  });
-
-  // Every block in force must fit the Blocked accounts list, so blocking
-  // stops at BLOCKED_PRODUCERS_MAX (the repo checks it in the append).
-  it("refuses a block past BLOCKED_PRODUCERS_MAX with TALENT_BLOCK_LIMIT", async () => {
-    const full = Array.from(
-      { length: BLOCKED_PRODUCERS_MAX },
-      (_, i) => `p${i}`,
-    );
-    const { svc, events } = blockService(false, full);
-    const err = await svc.blockProducer("u1", "new").catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(TalentBlockLimitError);
-    expect((err as TalentBlockLimitError).code).toBe("TALENT_BLOCK_LIMIT");
-    expect(events.emitAsync).not.toHaveBeenCalled();
-  });
-
-  it("the list cap is at least the blocking cap", () => {
-    expect(BLOCKED_PRODUCERS_LIST_MAX).toBeGreaterThanOrEqual(
-      BLOCKED_PRODUCERS_MAX,
-    );
-  });
-
-  it("unblocks a producer with an atomic remove and tells messaging", async () => {
-    const { svc, repo, events } = blockService(true);
-    await svc.unblockProducer("u1", "p1");
-    expect(repo.removeBlockedProducer).toHaveBeenCalledWith("t1", "p1");
-    expect(events.emitAsync).toHaveBeenCalledWith("talent.unblocked_producer", {
-      talentId: "t1",
-      producerId: "p1",
-    });
-  });
-
-  it("unblock is idempotent when producer not blocked", async () => {
-    const { svc, events } = blockService(false);
-    await svc.unblockProducer("u1", "p2");
-    expect(events.emitAsync).not.toHaveBeenCalled();
-  });
-
-  // Cloud Run: CPU exists only while the request is open, so the thread
-  // close/reopen must finish before the response, not after it.
-  it("waits for the block listeners before answering", async () => {
-    const { svc, events } = blockService(true);
-    let listenersDone = false;
-    events.emitAsync.mockImplementation(async () => {
-      await new Promise((r) => setTimeout(r, 5));
-      listenersDone = true;
-    });
-    await svc.blockProducer("u1", "p2");
-    expect(listenersDone).toBe(true);
-  });
-
-  it("still answers when an unblock listener fails", async () => {
-    const { svc, events } = blockService(true);
-    events.emitAsync.mockRejectedValue(new Error("reopen failed"));
-    await expect(svc.unblockProducer("u1", "p1")).resolves.toMatchObject({
-      id: "t1",
-    });
-  });
-
-  it("block/unblock throw NotFound when profile missing", async () => {
-    const repo = makeRepo();
-    repo.findByUserId.mockResolvedValue(null);
-    const svc = new TalentService(
-      repo as unknown as TalentRepository,
-      makeProducerStub() as unknown as ProducerRepository,
-      makeEventsStub(),
-      seedSkillPicks(),
-    );
-    await expect(svc.blockProducer("u1", "p1")).rejects.toBeInstanceOf(
-      NotFoundError,
-    );
-    await expect(svc.unblockProducer("u1", "p1")).rejects.toBeInstanceOf(
-      NotFoundError,
-    );
-  });
 });
 
 // =============================================================================
@@ -890,6 +840,93 @@ describe("TalentService — Phase 4 comp-card", () => {
       role: "TALENT",
     });
     expect(view.id).toBe("t1");
+  });
+});
+
+// Round 4 set 3 (decision 5, contract §1.3): a profile write that answers a
+// one-time prompt records it as handled in the same write, so the prompt
+// never comes back, whatever a later write sends.
+describe("TalentService.updateOwn — one-time prompts", () => {
+  const FLAGGED_AT = new Date("2026-12-16T10:00:00.000Z");
+
+  async function patchCategories(
+    current: Partial<TalentProfile>,
+    input: Parameters<TalentService["updateOwn"]>[1],
+  ): Promise<Record<string, unknown>> {
+    const repo = makeRepo();
+    repo.findByUserId.mockResolvedValue(
+      baseProfile({ mediaAssets: [], ...current } as unknown as TalentProfile),
+    );
+    repo.update.mockImplementation(async (id, data) => ({
+      ...baseProfile(current),
+      ...data,
+      id,
+    }));
+    const svc = new TalentService(
+      repo as unknown as TalentRepository,
+      makeProducerStub() as unknown as ProducerRepository,
+      makeEventsStub(),
+      seedSkillPicks(),
+    );
+    await svc.updateOwn("u1", input);
+    expect(repo.update).toHaveBeenCalledTimes(1);
+    return repo.update.mock.calls[0][1];
+  }
+
+  it("records MODELING_KIND when MODEL is replaced by a kind", async () => {
+    const data = await patchCategories(
+      { categories: ["ACTOR", "MODEL"] },
+      { categories: ["ACTOR", "FASHION_MODEL"] },
+    );
+    expect(data.categories).toEqual(["ACTOR", "FASHION_MODEL"]);
+    expect(data.dismissedPrompts).toEqual({ push: ["MODELING_KIND"] });
+  });
+
+  it("records VOICE_ACTING_BACK when a flagged talent adds VOICE_OVER", async () => {
+    const data = await patchCategories(
+      { categories: ["ACTOR"], voiceActingBackFlaggedAt: FLAGGED_AT },
+      { categories: ["ACTOR", "VOICE_OVER"] },
+    );
+    expect(data.dismissedPrompts).toEqual({ push: ["VOICE_ACTING_BACK"] });
+  });
+
+  it("records both when one write answers both", async () => {
+    const data = await patchCategories(
+      { categories: ["MODEL"], voiceActingBackFlaggedAt: FLAGGED_AT },
+      { categories: ["PARTS_MODEL", "VOICE_OVER"] },
+    );
+    expect(data.dismissedPrompts).toEqual({
+      push: ["MODELING_KIND", "VOICE_ACTING_BACK"],
+    });
+  });
+
+  it("writes nothing to dismissedPrompts when no prompt is answered", async () => {
+    // Unflagged talent adding VOICE_OVER; MODEL kept; already handled.
+    type Input = Parameters<TalentService["updateOwn"]>[1];
+    const cases: Array<[Partial<TalentProfile>, Input["categories"]]> = [
+      [{ categories: ["ACTOR"] }, ["ACTOR", "VOICE_OVER"]],
+      [{ categories: ["MODEL"] }, ["MODEL", "EXTRA"]],
+      [
+        {
+          categories: ["MODEL"],
+          voiceActingBackFlaggedAt: FLAGGED_AT,
+          dismissedPrompts: ["MODELING_KIND", "VOICE_ACTING_BACK"],
+        },
+        ["BEAUTY_MODEL", "VOICE_OVER"],
+      ],
+    ];
+    for (const [current, categories] of cases) {
+      const data = await patchCategories(current, { categories });
+      expect(data).not.toHaveProperty("dismissedPrompts");
+    }
+  });
+
+  it("leaves prompts alone on a write without categories", async () => {
+    const data = await patchCategories(
+      { categories: ["MODEL"], voiceActingBackFlaggedAt: FLAGGED_AT },
+      { bio: "تحديث" },
+    );
+    expect(data).not.toHaveProperty("dismissedPrompts");
   });
 });
 

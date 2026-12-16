@@ -41,6 +41,16 @@ export type ReportStatus = (typeof ReportStatusValues)[number];
 export const ReportPriorityValues = ["NORMAL", "HIGH", "URGENT"] as const;
 export type ReportPriority = (typeof ReportPriorityValues)[number];
 
+// Round 4 set 3: where a report came from. DIRECT is POST /v1/reports; BLOCK
+// is a block filed with alsoReport (it carries the block reason).
+export const ReportSourceValues = ["DIRECT", "BLOCK"] as const;
+export type ReportSource = (typeof ReportSourceValues)[number];
+
+export const ReportSources = {
+  Direct: "DIRECT",
+  Block: "BLOCK",
+} as const satisfies Record<string, ReportSource>;
+
 export const ReportResolutionActionValues = [
   "DISMISS",
   "RESOLVE_HIDE_SUBJECT",
@@ -75,6 +85,8 @@ export type ReportView = z.infer<typeof ReportView>;
 export const ReportListQuery = z.object({
   status: z.enum(ReportStatusValues).optional(),
   priority: z.enum(ReportPriorityValues).optional(),
+  /** Round 4 set 3 follow-up: only DIRECT or only BLOCK reports; absent = both. */
+  source: z.enum(ReportSourceValues).optional(),
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });
@@ -140,6 +152,14 @@ export type AdminReportSubject = z.infer<typeof AdminReportSubject>;
 export const AdminReportView = ReportView.extend({
   reporter: AdminReportReporter.nullable(),
   subject: AdminReportSubject,
+  /** Round 4 set 3: DIRECT for POST /v1/reports, BLOCK for a block's report. */
+  source: z.enum(ReportSourceValues),
+  /**
+   * The block reason, on a report a block filed or matched, when the block
+   * gave one; else null. Free text on purpose (reasons change over time):
+   * label it with blockReasonLabel, which falls back to the raw value.
+   */
+  blockReason: z.string().nullable(),
 });
 export type AdminReportView = z.infer<typeof AdminReportView>;
 

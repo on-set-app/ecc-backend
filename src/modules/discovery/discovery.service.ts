@@ -21,6 +21,7 @@ import {
   publishedGovernorate,
   publishedLocation,
 } from "../project/published-location";
+import { toDiscoverRoleProducer } from "../producer/producer.mapper";
 import { TalentRepository } from "../talent/talent.repository";
 
 import {
@@ -89,6 +90,9 @@ export class DiscoveryService {
     // the feed (saved-search alerts already skip them; one rule for both).
     const filter: DiscoverFilter = {
       ...facetsOf(query),
+      // Not a facet (a saved search never stores it), so it is added here
+      // rather than in facetsOf.
+      ...(query.projectId ? { projectId: query.projectId } : {}),
       limit: query.limit,
       ...(actor.blockedProducerIds.length
         ? { excludeProducerIds: actor.blockedProducerIds }
@@ -529,11 +533,7 @@ function toDiscoverRoleView(
       shootMode: row.project.shootMode,
       shootDays: row.project.shootDays,
       applyDeadline: row.project.applyDeadline?.toISOString() ?? null,
-      producer: {
-        id: row.project.producer.id,
-        companyName: row.project.producer.companyName,
-        verified: row.project.producer.verified,
-      },
+      producer: toDiscoverRoleProducer(row.project.producer),
     },
     myApplicationStatus: extras.myStatus,
     matchPct: extras.matchPct,

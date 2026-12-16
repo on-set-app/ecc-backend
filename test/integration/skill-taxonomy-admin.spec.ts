@@ -85,8 +85,16 @@ describe("integration — skills taxonomy admin", () => {
     });
 
     it("lets an admin read the full taxonomy, archived nodes included", async () => {
+      // The seed archives nothing since round 4 set 3; archive one first.
+      const first = view((await as("get", "")).body);
+      expect(first.revision).toBe(base);
+      const voiceOver = skillByValue(first, "تعليق صوتي")!;
+      expect(voiceOver.archived).toBe(false);
+      await as("patch", `/skills/${voiceOver.id}`)
+        .send({ archived: true })
+        .expect(200);
       const res = await as("get", "").expect(200);
-      expect(view(res.body).revision).toBe(base);
+      expect(view(res.body).revision).toBe(base + 1);
       expect(skillByValue(view(res.body), "تعليق صوتي")?.archived).toBe(true);
     });
   });
@@ -277,6 +285,11 @@ describe("integration — skills taxonomy admin", () => {
       const section = seedSection(null);
       const taxonomy = view((await as("get", "")).body);
       const voiceOver = skillByValue(taxonomy, "تعليق صوتي")!;
+      // Archived in place (the seed archives nothing since round 4 set 3).
+      await prisma.skill.update({
+        where: { id: voiceOver.id },
+        data: { archivedAt: new Date() },
+      });
       const archivedClash = await as("post", `/sections/${section.id}/skills`)
         .send({ label: { ar: "تعليق صوتي", en: "Narration" } })
         .expect(409);

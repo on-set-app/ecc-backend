@@ -1,5 +1,7 @@
 import type { MediaAsset } from "@prisma/client";
 
+import { TalentSearchRow } from "@shared";
+
 import {
   toBlockedProducerView,
   toTalentPublicView,
@@ -226,6 +228,27 @@ describe("toTalentPublicView — socialLinks + openToTravel", () => {
     }
   });
 
+  // Round 4 set 3 (§1.3): the one-time prompts are the talent's own; the
+  // key is absent off the owner view, like blockedProducerIds.
+  it("gives pendingPrompts to the owner only", () => {
+    const t = {
+      ...talent([]),
+      categories: ["MODEL"],
+      dismissedPrompts: [],
+      voiceActingBackFlaggedAt: new Date("2026-12-16T10:00:00Z"),
+    } as unknown as TalentWithMedia;
+    expect(toTalentPublicView(t, { audience: "OWNER" }).pendingPrompts).toEqual(
+      ["MODELING_KIND", "VOICE_ACTING_BACK"],
+    );
+    expect(
+      toTalentPublicView(talent([]), { viewerIsOwner: true }).pendingPrompts,
+    ).toEqual([]);
+    for (const audience of ["CASTING", "PUBLIC"] as const) {
+      const view = toTalentPublicView(t, { audience, revealContact: true });
+      expect(view).not.toHaveProperty("pendingPrompts");
+    }
+  });
+
   // P-10 opens on the current choice; nobody else learns the setting.
   it("gives visibility to the owner only", () => {
     const t = { ...talent([]), visibility: "APPLICATIONS_ONLY" as const };
@@ -443,6 +466,65 @@ describe("toTalentSearchRow", () => {
     const row = toTalentSearchRow(talent([image()]), { verified: true });
     expect(row.verified).toBe(true);
   });
+
+  describe("reel (round 4 set 3)", () => {
+    function video(overrides: Partial<MediaAsset> = {}): MediaAsset {
+      return image({
+        id: "v1",
+        kind: "VIDEO",
+        url: "https://media/reel.mp4",
+        mimeType: "video/mp4",
+        isPrimary: false,
+        isShowreel: true,
+        durationMs: 61_400,
+        ...overrides,
+      });
+    }
+
+    it("is null when the talent has no showreel", () => {
+      expect(toTalentSearchRow(talent([image()])).reel).toBeNull();
+      // A plain gallery video is not a reel.
+      const plain = video({ isShowreel: false });
+      expect(toTalentSearchRow(talent([image(), plain])).reel).toBeNull();
+    });
+
+    it("rounds the showreel length to whole seconds", () => {
+      expect(toTalentSearchRow(talent([image(), video()])).reel).toEqual({
+        durationSec: 61,
+      });
+      const half = video({ durationMs: 1_500 });
+      expect(toTalentSearchRow(talent([half])).reel).toEqual({
+        durationSec: 2,
+      });
+    });
+
+    it("keeps the reel with a null length when none was reported", () => {
+      const unknown = video({ durationMs: null });
+      expect(toTalentSearchRow(talent([unknown])).reel).toEqual({
+        durationSec: null,
+      });
+    });
+
+    it("ignores a deleted showreel", () => {
+      const gone = video({ deletedAt: new Date("2026-12-01T00:00:00Z") });
+      expect(toTalentSearchRow(talent([image(), gone])).reel).toBeNull();
+    });
+
+    it("parses against the shared schema", () => {
+      // The shared fixture predates the rating columns; add them so the
+      // whole row is valid.
+      const rated = {
+        ...talent([image(), video()]),
+        ratingAvg: 4.5,
+        ratingCount: 2,
+      } as TalentWithMedia;
+      const row = toTalentSearchRow(rated);
+      expect(TalentSearchRow.parse(row).reel).toEqual({ durationSec: 61 });
+      // Rows from a server before set 3 carry no reel and still parse.
+      const { reel: _reel, ...older } = row;
+      expect(TalentSearchRow.parse(older).reel).toBeUndefined();
+    });
+  });
 });
 
 // QA 2026-11-02 (N-6): every non-owner view is built from an allow-list, so a
@@ -541,6 +623,7 @@ describe("toTalentPublicView — non-owner allow-list", () => {
       expect(view).not.toHaveProperty("hiddenAt");
       expect(view).not.toHaveProperty("hiddenReason");
       expect(view).not.toHaveProperty("blockedProducerIds");
+      expect(view).not.toHaveProperty("pendingPrompts");
       expect(view.bloodType).toBeNull();
       expect(view.allergies).toBeNull();
       expect(view.fears).toEqual([]);
