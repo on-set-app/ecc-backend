@@ -10,12 +10,14 @@ import {
   DiscoverSortValues,
   GenderValues,
   PayStatusValues,
+  ProducerAccountGroupValues,
   ProjectTypeValues,
   ShootModeValues,
   TalentCategoryValues,
 } from "../enums";
 
 import { TalentCategoryField } from "./category";
+import { SocialLink } from "./talent";
 
 // =============================================================================
 // Discovery — Sprint 5 talent-side role browse.
@@ -78,6 +80,11 @@ export const DiscoverRoleProducer = z.object({
   id: z.string(),
   companyName: z.string(),
   verified: z.boolean(),
+  // Round 4 set 3: as on ProducerPublicView.
+  accountGroup: z.enum(ProducerAccountGroupValues),
+  accountTypeKey: z.string(),
+  about: z.string().nullable(),
+  socialLinks: z.array(SocialLink),
 });
 export type DiscoverRoleProducer = z.infer<typeof DiscoverRoleProducer>;
 

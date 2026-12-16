@@ -10,6 +10,7 @@ import {
 
 import { NotFoundError } from "../../common/errors/app-error";
 import { PrismaService } from "../../infra/prisma/prisma.service";
+import { toProducerAdminAccountFields } from "../producer/producer.mapper";
 import { ProducerVerificationService } from "../verification/producer-verification.service";
 
 import {
@@ -134,6 +135,8 @@ export class ProjectReviewService {
       governorate: row.governorate,
       verified: row.verified,
       entityType: row.entityType,
+      // Round 4 set 3: group, type, contact person, about, links.
+      ...toProducerAdminAccountFields(row),
       fullName: row.user.fullName,
       phone: row.user.phone,
       accountCreatedAt: accountCreatedAt.toISOString(),

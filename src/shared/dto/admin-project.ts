@@ -7,6 +7,7 @@ import {
 } from "../enums";
 
 import { HiddenFilter, HiddenState } from "./admin-moderation";
+import { ProducerAdminAccountFields } from "./producer";
 import { ProjectView } from "./project";
 import { ProducerVerificationSummary } from "./verification";
 
@@ -34,34 +35,38 @@ export const ScamSignal = z.object({
 });
 export type ScamSignal = z.infer<typeof ScamSignal>;
 
-export const AdminProjectProducerView = z.object({
-  id: z.string(),
-  companyName: z.string(),
-  companyType: z.string(),
-  city: z.string(),
-  governorate: z.string(),
-  verified: z.boolean(),
-  /** Latest identity verification on the account, if any was ever submitted. */
-  verificationStatus: z.enum(VerificationStatusValues).nullable(),
-  /** Round 4 set 2: company or individual. */
-  entityType: z.enum(ProducerEntityTypeValues),
-  /**
-   * Round 4 set 2: the producer's business verification. A project that has
-   * never been live can only be approved while `state` is APPROVED
-   * (otherwise 409 PRODUCER_VERIFICATION_REQUIRED).
-   */
-  verificationSummary: ProducerVerificationSummary,
-  fullName: z.string().nullable(),
-  phone: z.string().nullable(),
-  accountCreatedAt: z.string().datetime(),
-  accountAgeDays: z.number().int().nonnegative(),
-  projectCounts: z.object({
-    total: z.number().int().nonnegative(),
-    published: z.number().int().nonnegative(),
-    rejected: z.number().int().nonnegative(),
-    pendingReview: z.number().int().nonnegative(),
-  }),
-});
+// Round 4 set 3: + ProducerAdminAccountFields (group, type, contact person,
+// about, links), so the reviewer sees them.
+export const AdminProjectProducerView = z
+  .object({
+    id: z.string(),
+    companyName: z.string(),
+    companyType: z.string(),
+    city: z.string(),
+    governorate: z.string(),
+    verified: z.boolean(),
+    /** Latest identity verification on the account, if any was ever submitted. */
+    verificationStatus: z.enum(VerificationStatusValues).nullable(),
+    /** Round 4 set 2: company or individual. */
+    entityType: z.enum(ProducerEntityTypeValues),
+    /**
+     * Round 4 set 2: the producer's business verification. A project that has
+     * never been live can only be approved while `state` is APPROVED
+     * (otherwise 409 PRODUCER_VERIFICATION_REQUIRED).
+     */
+    verificationSummary: ProducerVerificationSummary,
+    fullName: z.string().nullable(),
+    phone: z.string().nullable(),
+    accountCreatedAt: z.string().datetime(),
+    accountAgeDays: z.number().int().nonnegative(),
+    projectCounts: z.object({
+      total: z.number().int().nonnegative(),
+      published: z.number().int().nonnegative(),
+      rejected: z.number().int().nonnegative(),
+      pendingReview: z.number().int().nonnegative(),
+    }),
+  })
+  .merge(ProducerAdminAccountFields);
 export type AdminProjectProducerView = z.infer<typeof AdminProjectProducerView>;
 
 // QA 2026-11-02: a project that was approved before and came back to review

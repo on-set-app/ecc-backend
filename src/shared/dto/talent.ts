@@ -95,6 +95,7 @@ export const SOCIAL_PLATFORM_HOSTS: Readonly<
   FACEBOOK: ["facebook.com", "fb.com"],
   X: ["x.com", "twitter.com"],
   IMDB: ["imdb.com"],
+  LINKEDIN: ["linkedin.com"],
   WEBSITE: [],
 };
 
