@@ -50,6 +50,7 @@ describe("SkillTaxonomyImportFile", () => {
     expect(content.groups[1]!.sections[0]!.levels).toBe("BACKGROUND");
     expect(content.rewrites).toEqual([
       { from: "سيارة أوتوماتيك", to: "سيارة مانيوال" },
+      { from: "قتال مسرحي", to: "Stunts" },
     ]);
   });
 
@@ -115,6 +116,35 @@ describe("SkillTaxonomyImportFile", () => {
     const ok = raw();
     skills(ok, 3, 1)[8]!.label = { ar: "ملاكمة", en: "Boxing" };
     expect(() => parseSkillTaxonomyImport(ok)).not.toThrow();
+  });
+
+  it("refuses an active skill whose Arabic label is another stored value", () => {
+    const file = raw();
+    // Archived in the file, and rewritten away: both are still stored values.
+    skills(file, 0, 1)[1]!.label = { ar: " فنون  قتالية مختلطة", en: "Game" };
+    skills(file, 0, 0)[0]!.label = { ar: "قتال مسرحي", en: "Improv" };
+    expect(refusal(file)).toEqual([
+      "groups.0.sections.0.skills.0.label.ar: label clashes with the stored value قتال مسرحي",
+      "groups.0.sections.1.skills.1.label.ar: label clashes with the stored value فنون قتالية مختلطة",
+    ]);
+    // Its own value is fine, and so is an archived skill's label.
+    const ok = raw();
+    skills(ok, 3, 1)[8]!.label = { ar: "بوكس", en: "MMA" };
+    expect(() => parseSkillTaxonomyImport(ok)).not.toThrow();
+  });
+
+  it("refuses NUL and other control characters in values and labels", () => {
+    const file = raw();
+    skills(file)[0]!.value = "ارتجال\u0000";
+    skills(file)[1]!.label = { ar: "بكاء\u0007", en: "Crying\u007f" };
+    file.rewrites = [{ from: "x\u0085", to: "سباحة" }];
+    const message = "control characters (NUL included) are not allowed";
+    expect(refusal(file)).toEqual([
+      `groups.0.sections.0.skills.0.value: ${message}`,
+      `groups.0.sections.0.skills.1.label.ar: ${message}`,
+      `groups.0.sections.0.skills.1.label.en: ${message}`,
+      `rewrites.0.from: ${message}`,
+    ]);
   });
 
   it("only rewrites to a skill the file keeps offering", () => {

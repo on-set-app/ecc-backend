@@ -19,6 +19,11 @@ import {
   summarizeSkillTaxonomyImport,
 } from "./skill-taxonomy-import-sql";
 import {
+  deployOrderIssues,
+  isShippedMigration,
+  LAST_SHIPPED_MIGRATION,
+} from "./skill-taxonomy-import-release";
+import {
   parseSkillTaxonomyImport,
   type SkillTaxonomyImport,
 } from "./skill-taxonomy-import.schema";
@@ -59,11 +64,12 @@ describe("summarizeSkillTaxonomyImport", () => {
       },
       skills: 20,
       archivedSkills: 1,
-      rewrites: 1,
+      rewrites: 2,
     });
-    expect(describeSkillTaxonomyImport(content).at(-1)).toBe(
+    expect(describeSkillTaxonomyImport(content).slice(-2)).toEqual([
       "  سيارة أوتوماتيك → سيارة مانيوال",
-    );
+      "  قتال مسرحي → Stunts",
+    ]);
   });
 });
 
@@ -153,16 +159,62 @@ describe("buildSkillTaxonomyImportSql", () => {
   });
 });
 
-describe("committed skill taxonomy imports", () => {
-  it("know the migration that adds the level scales", () => {
-    expect(
-      existsSync(
-        join(REPO_ROOT, "prisma/migrations", SKILL_LEVEL_SCALES_MIGRATION),
-      ),
-    ).toBe(true);
+describe("what has shipped", () => {
+  const SCALES_SHIPPED = SKILL_LEVEL_SCALES_MIGRATION;
+  const BEFORE_SCALES = "20261212110000_r4s2_producer_verification";
+
+  it("freezes an import at or before the last shipped migration", () => {
+    expect(isShippedMigration("20261212110000_a", "20261212110000_a")).toBe(
+      true,
+    );
+    expect(isShippedMigration("20261201120000_a", "20261212110000_a")).toBe(
+      true,
+    );
+    expect(isShippedMigration("20261220120000_a", "20261212110000_a")).toBe(
+      false,
+    );
   });
 
-  it("match the generator (run `pnpm data:skill-taxonomy-import-sql` after a content change)", () => {
+  it("refuses content using a scale whose enum value ships in the same deploy", () => {
+    const issues = deployOrderIssues(content, BEFORE_SCALES);
+    expect(issues).toHaveLength(2);
+    expect(issues[0]).toMatch(
+      /^BACKGROUND \(sks_background_trades\) comes from 20261216120000_r4s3_skill_level_scales, which has not shipped \(LAST_SHIPPED_MIGRATION is 20261212110000_r4s2_producer_verification\)/,
+    );
+    expect(issues[1]).toMatch(/^LICENCE \(sks_drive_0\) comes from/);
+    expect(deployOrderIssues(content, SCALES_SHIPPED)).toEqual([]);
+  });
+
+  it("lets content on the shipped scales through", () => {
+    const shippedScalesOnly: SkillTaxonomyImport = {
+      ...content,
+      groups: content.groups.filter((group) =>
+        group.sections.every(
+          (section) =>
+            section.levels !== "BACKGROUND" && section.levels !== "LICENCE",
+        ),
+      ),
+    };
+    expect(shippedScalesOnly.groups.length).toBeGreaterThan(0);
+    expect(deployOrderIssues(shippedScalesOnly, BEFORE_SCALES)).toEqual([]);
+  });
+});
+
+describe("committed skill taxonomy imports", () => {
+  it("know the migrations the release rules name", () => {
+    for (const migration of [
+      SKILL_LEVEL_SCALES_MIGRATION,
+      LAST_SHIPPED_MIGRATION,
+    ]) {
+      expect(existsSync(join(REPO_ROOT, "prisma/migrations", migration))).toBe(
+        true,
+      );
+    }
+  });
+
+  // A shipped import is frozen: its migration ran as it is, so it is not
+  // compared with today's generator.
+  it("match the generator until they ship, and use only shipped scales (run `pnpm data:skill-taxonomy-import-sql`; once an import is on main, move LAST_SHIPPED_MIGRATION to it)", () => {
     const dir = join(REPO_ROOT, SKILL_TAXONOMY_IMPORTS_DIR);
     const files = existsSync(dir)
       ? readdirSync(dir).filter((f) =>
@@ -171,14 +223,20 @@ describe("committed skill taxonomy imports", () => {
       : [];
     for (const file of files) {
       const migration = basename(file, SKILL_TAXONOMY_IMPORT_EXTENSION);
+      const committed = join(
+        REPO_ROOT,
+        skillTaxonomyImportMigrationFile(migration),
+      );
+      if (isShippedMigration(migration)) {
+        expect(existsSync(committed)).toBe(true);
+        continue;
+      }
       const raw: unknown = JSON.parse(readFileSync(join(dir, file), "utf8"));
-      const committed = readFileSync(
-        join(REPO_ROOT, skillTaxonomyImportMigrationFile(migration)),
-        "utf8",
+      const imported = parseSkillTaxonomyImport(raw);
+      expect(readFileSync(committed, "utf8")).toBe(
+        buildSkillTaxonomyImportSql(imported, migration),
       );
-      expect(committed).toBe(
-        buildSkillTaxonomyImportSql(parseSkillTaxonomyImport(raw), migration),
-      );
+      expect(deployOrderIssues(imported)).toEqual([]);
     }
   });
 });

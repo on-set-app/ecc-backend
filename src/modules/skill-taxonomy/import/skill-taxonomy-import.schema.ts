@@ -28,13 +28,31 @@ const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const NODE_ID = /^[A-Za-z0-9_-]+$/;
 const NODE_ID_MAX_LENGTH = 64;
 
-const Label = LocalizedLabelInput.strict();
+/** NUL and the other control characters (C0, DEL, C1). */
+const CONTROL_CHARACTER = /\p{Cc}/u;
+const NO_CONTROL_CHARACTERS = {
+  message: "control characters (NUL included) are not allowed",
+};
+const hasNoControlCharacter = (text: string) => !CONTROL_CHARACTER.test(text);
+
+const Label = LocalizedLabelInput.strict().superRefine((label, ctx) => {
+  for (const key of ["ar", "en"] as const) {
+    if (!hasNoControlCharacter(label[key])) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [key],
+        ...NO_CONTROL_CHARACTERS,
+      });
+    }
+  }
+});
 
 /** A stored value: written exactly as talents and roles hold it. */
 const StoredValue = z
   .string()
   .min(1)
   .max(SKILL_TAXONOMY_LABEL_MAX_LENGTH)
+  .refine(hasNoControlCharacter, NO_CONTROL_CHARACTERS)
   .refine((value) => value === value.trim().replace(/\s+/g, " "), {
     message:
       "a value is stored exactly as written: trim it and use single spaces",
@@ -89,11 +107,39 @@ interface SkillSeen {
   path: (string | number)[];
   /** Neither the skill nor its group is archived. */
   offered: boolean;
+  labelAr: string;
+}
+
+type Fail = (path: (string | number)[], message: string) => void;
+
+/**
+ * The admin's findDuplicateSkill rule: an offered skill's Arabic label may
+ * not equal another stored value, archived skills and rewritten-away values
+ * included (the value is the permanent key; restore that skill instead).
+ */
+function checkLabelsAgainstValues(
+  file: ImportFileShape,
+  skills: ReadonlyMap<string, SkillSeen>,
+  fail: Fail,
+): void {
+  const values = new Map<string, string>();
+  const stored = [...skills.keys(), ...file.rewrites.map(({ from }) => from)];
+  for (const value of stored) values.set(normalizeSkillLabel(value), value);
+  for (const [value, seen] of skills) {
+    if (!seen.offered) continue;
+    const clash = values.get(normalizeSkillLabel(seen.labelAr));
+    if (clash !== undefined && clash !== value) {
+      fail(
+        [...seen.path, "label", "ar"],
+        `label clashes with the stored value ${clash}`,
+      );
+    }
+  }
 }
 
 /** Cross-node rules zod's shape can't express; issues in file order. */
 function checkConsistency(file: ImportFileShape, ctx: z.RefinementCtx): void {
-  const fail = (path: (string | number)[], message: string) =>
+  const fail: Fail = (path, message) =>
     ctx.addIssue({ code: z.ZodIssueCode.custom, path, message });
   const slugs = new Set<string>();
   const groupNames = new Map<string, number>();
@@ -130,7 +176,7 @@ function checkConsistency(file: ImportFileShape, ctx: z.RefinementCtx): void {
           return;
         }
         const offered = !skill.archived && !group.archived;
-        skills.set(skill.value, { path, offered });
+        skills.set(skill.value, { path, offered, labelAr: skill.label.ar });
         if (!offered) return;
         const labels = [skill.label.ar, skill.label.en].map(
           normalizeSkillLabel,
@@ -146,6 +192,8 @@ function checkConsistency(file: ImportFileShape, ctx: z.RefinementCtx): void {
       });
     });
   });
+
+  checkLabelsAgainstValues(file, skills, fail);
 
   const rewritten = new Set<string>();
   file.rewrites.forEach(({ from, to }, r) => {

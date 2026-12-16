@@ -1,9 +1,9 @@
 // =============================================================================
 // Round 4 set 3 (B2) — the skills content import migration, generated from
 // test/fixtures/skill-taxonomy-import.fixture.json and run against the seeded
-// taxonomy twice: the first run upserts the tree, archives what the file
-// leaves out, rewrites merged values, clears off-scale levels, re-scores live
-// applications and bumps the revision once; the second run changes nothing.
+// taxonomy: the tree it writes, the revision it bumps once, and a second run
+// that changes nothing. What it does to talents, roles, applications and
+// approvals: skill-taxonomy-import-people.spec.ts.
 // =============================================================================
 import request from "supertest";
 
@@ -13,30 +13,19 @@ import { PrismaService } from "../../src/infra/prisma/prisma.service";
 import { RedisService } from "../../src/infra/redis/redis.service";
 import { TokenService } from "../../src/modules/auth/tokens/token.service";
 import { importedSkillId } from "../../src/modules/skill-taxonomy/import/skill-taxonomy-import-data.sql";
-import { buildSkillTaxonomyImportSql } from "../../src/modules/skill-taxonomy/import/skill-taxonomy-import-sql";
-import { parseSkillTaxonomyImport } from "../../src/modules/skill-taxonomy/import/skill-taxonomy-import.schema";
-import fixture from "../fixtures/skill-taxonomy-import.fixture.json";
 import {
   clearPeople,
   resetSkillTaxonomy,
   taxonomyActors,
   type TaxonomyActors,
 } from "../helpers/skill-taxonomy";
+import {
+  AUTO,
+  IMPORT_SQL,
+  seedImportPeople,
+  STAGE_COMBAT,
+} from "../helpers/skill-taxonomy-import";
 import { createTestApp, type TestApp } from "../helpers/test-app";
-
-const IMPORT_SQL = buildSkillTaxonomyImportSql(
-  parseSkillTaxonomyImport(fixture),
-  "20261220120000_fixture_import",
-);
-
-const AUTO = "سيارة أوتوماتيك"; // merged into MANUAL by the fixture
-const MANUAL = "سيارة مانيوال";
-const SWIM = "سباحة";
-const DIVE = "غطس";
-const LICENSED = "معايا رخصة";
-const PRO_ADVANCED = "متقدم";
-const PRO_TOP = "احترافي";
-const FLUENT = "بطلاقة";
 
 describe("integration — skills content import migration", () => {
   let ctx: TestApp;
@@ -66,85 +55,6 @@ describe("integration — skills content import migration", () => {
   const revision = async () =>
     (await prisma.skillTaxonomyMeta.findUniqueOrThrow({ where: { id: 1 } }))
       .revision;
-  const talentRow = (id: string) =>
-    prisma.talentProfile.findUniqueOrThrow({
-      where: { id },
-      select: { skills: true, skillsDetailed: true },
-    });
-  const roleRow = (id: string) =>
-    prisma.role.findUniqueOrThrow({
-      where: { id },
-      select: { requiredSkills: true, preferredSkills: true },
-    });
-
-  /** Talents and roles holding every case the import rewrites or clears. */
-  async function seedPeople() {
-    const driver = await actors.talent({
-      skills: [AUTO, MANUAL, SWIM],
-      skillsDetailed: [
-        { skill: AUTO },
-        { skill: MANUAL },
-        { skill: SWIM, level: PRO_ADVANCED },
-      ],
-    });
-    const merger = await actors.talent({
-      skillsDetailed: [{ skill: MANUAL }, { skill: AUTO, level: LICENSED }],
-    });
-    const stunt = await actors.talent({
-      skills: ["Stunts", "بوكس", "إنجليزي", "رقص"],
-      skillsDetailed: [
-        { skill: "Stunts", level: PRO_TOP },
-        { skill: "بوكس", level: PRO_ADVANCED },
-        { skill: "إنجليزي", level: FLUENT },
-        { skill: "رقص", level: PRO_ADVANCED },
-      ],
-    });
-    const odd = await actors.talent({ skills: [AUTO] });
-    await prisma.talentProfile.update({
-      where: { id: odd.talentId },
-      data: { skillsDetailed: {} },
-    });
-    const both = await actors.role({
-      requiredSkills: [AUTO, SWIM],
-      preferredSkills: [MANUAL],
-    });
-    const merged = await actors.role({
-      requiredSkills: [AUTO, MANUAL],
-      preferredSkills: [DIVE],
-    });
-    const untouched = await actors.role({ requiredSkills: [SWIM] });
-    const live = await prisma.application.create({
-      data: {
-        roleId: both.roleId,
-        talentId: driver.talentId,
-        selectedMediaIds: [],
-        status: "SUBMITTED",
-        requiredSkillHits: 2,
-        preferredSkillHits: 1,
-      },
-    });
-    const closed = await prisma.application.create({
-      data: {
-        roleId: merged.roleId,
-        talentId: driver.talentId,
-        selectedMediaIds: [],
-        status: "REJECTED",
-        requiredSkillHits: 2,
-        preferredSkillHits: 0,
-      },
-    });
-    return {
-      driver,
-      merger,
-      stunt,
-      odd,
-      both,
-      merged,
-      untouched,
-      live,
-      closed,
-    };
-  }
 
   it("upserts the tree, archives what the file leaves out and bumps the revision once", async () => {
     const voiceOver = await prisma.skill.findUniqueOrThrow({
@@ -216,7 +126,7 @@ describe("integration — skills content import migration", () => {
     });
     expect((await skill(AUTO)).archivedAt).not.toBeNull();
     expect((await skill("فنون قتالية مختلطة")).archivedAt).not.toBeNull();
-    const combat = await skill("قتال مسرحي");
+    const combat = await skill(STAGE_COMBAT);
     expect(combat.archivedAt).not.toBeNull();
     expect(combat.sectionId).toBe("sks_perform_0");
     expect(combat.position).toBeGreaterThanOrEqual(3);
@@ -244,71 +154,8 @@ describe("integration — skills content import migration", () => {
     expect(view.levelScales.map((s) => s.key)).toContain("BACKGROUND");
   });
 
-  it("rewrites merged values on talents and roles, de-duplicated, and re-scores live applications", async () => {
-    const people = await seedPeople();
-
-    await runImport();
-
-    expect(await talentRow(people.driver.talentId)).toEqual({
-      skills: [MANUAL, SWIM],
-      skillsDetailed: [{ skill: MANUAL }, { skill: SWIM, level: PRO_ADVANCED }],
-    });
-    // The merged pick keeps the level one of its parts had (now on LICENCE).
-    expect(await talentRow(people.merger.talentId)).toEqual({
-      skills: [MANUAL],
-      skillsDetailed: [{ skill: MANUAL, level: LICENSED }],
-    });
-    expect(await talentRow(people.odd.talentId)).toEqual({
-      skills: [MANUAL],
-      skillsDetailed: {},
-    });
-    // Required wins over preferred.
-    expect(await roleRow(people.both.roleId)).toEqual({
-      requiredSkills: [MANUAL, SWIM],
-      preferredSkills: [],
-    });
-    expect(await roleRow(people.merged.roleId)).toEqual({
-      requiredSkills: [MANUAL],
-      preferredSkills: [DIVE],
-    });
-    expect(await roleRow(people.untouched.roleId)).toEqual({
-      requiredSkills: [SWIM],
-      preferredSkills: [],
-    });
-    const application = (id: string) =>
-      prisma.application.findUniqueOrThrow({
-        where: { id },
-        select: { requiredSkillHits: true, preferredSkillHits: true },
-      });
-    expect(await application(people.live.id)).toEqual({
-      requiredSkillHits: 2,
-      preferredSkillHits: 0,
-    });
-    expect(await application(people.closed.id)).toEqual({
-      requiredSkillHits: 2,
-      preferredSkillHits: 0,
-    });
-  });
-
-  it("clears stored levels that leave their skill's scale and keeps the rest", async () => {
-    const { stunt } = await seedPeople();
-
-    await runImport();
-
-    expect(await talentRow(stunt.talentId)).toEqual({
-      skills: ["Stunts", "بوكس", "إنجليزي", "رقص"],
-      skillsDetailed: [
-        { skill: "Stunts" },
-        { skill: "بوكس", level: PRO_ADVANCED },
-        { skill: "إنجليزي", level: FLUENT },
-        // Legacy free text is not the taxonomy's to judge.
-        { skill: "رقص", level: PRO_ADVANCED },
-      ],
-    });
-  });
-
   it("changes nothing the second time, revision included", async () => {
-    await seedPeople();
+    await seedImportPeople(prisma, actors);
     await runImport();
     const snapshot = async () => ({
       meta: await prisma.skillTaxonomyMeta.findMany(),
@@ -321,6 +168,7 @@ describe("integration — skills content import migration", () => {
           id: true,
           skills: true,
           skillsDetailed: true,
+          completeness: true,
           updatedAt: true,
         },
       }),
@@ -328,9 +176,18 @@ describe("integration — skills content import migration", () => {
         orderBy: { id: "asc" },
         select: { id: true, requiredSkills: true, preferredSkills: true },
       }),
+      projects: await prisma.project.findMany({
+        orderBy: { id: "asc" },
+        select: { id: true, approvedSnapshot: true, updatedAt: true },
+      }),
       applications: await prisma.application.findMany({
         orderBy: { id: "asc" },
-        select: { id: true, requiredSkillHits: true, preferredSkillHits: true },
+        select: {
+          id: true,
+          requiredSkillHits: true,
+          preferredSkillHits: true,
+          updatedAt: true,
+        },
       }),
     });
     const first = await snapshot();

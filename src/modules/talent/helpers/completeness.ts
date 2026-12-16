@@ -89,6 +89,14 @@ const ATTRIBUTE_FIELDS = [
 /** `attributes` counts filled once at least this many of the 18 are set. */
 const ATTRIBUTES_FILLED_MIN = 8;
 
+/**
+ * The `skills` item: filled from this many skills. Exported for the skills
+ * content import, which lowers the stored score of a talent whose merged
+ * skills drop below it (src/modules/skill-taxonomy/import/).
+ */
+export const COMPLETENESS_SKILLS_MIN = 3;
+export const COMPLETENESS_SKILLS_WEIGHT = 10;
+
 interface CompletenessItem {
   readonly key: MissingItemKey;
   readonly weight: number;
@@ -129,7 +137,11 @@ const ITEMS: readonly CompletenessItem[] = [
     weight: 5,
     filled: (p) => (p.categories?.length ?? 0) > 0,
   },
-  { key: "skills", weight: 10, filled: (p) => (p.skills?.length ?? 0) >= 3 },
+  {
+    key: "skills",
+    weight: COMPLETENESS_SKILLS_WEIGHT,
+    filled: (p) => (p.skills?.length ?? 0) >= COMPLETENESS_SKILLS_MIN,
+  },
   {
     key: "languages",
     weight: 5,

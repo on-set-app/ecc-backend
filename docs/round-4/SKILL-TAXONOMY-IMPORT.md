@@ -49,11 +49,18 @@ leaves out gets archived (see section 3).
 | section `levels` | `null` (default), `LANG`, `PRO`, `BACKGROUND` or `LICENCE`. |
 | skill `value` | **Stable key**: what talents and roles store. A surviving skill keeps its value exactly, character for character; only its label may change. A new skill's value is normally its Arabic label. |
 | skill flags | `warn`, `hideForKids`, `archived`: all default `false`. |
-| labels | `{ ar, en }`, 1–60 characters each. Arabic is Egyptian colloquial (mobile `docs/i18n/ar-eg-style.md`). |
+| labels | `{ ar, en }`, 1–60 characters each, no control characters. Arabic is Egyptian colloquial (mobile `docs/i18n/ar-eg-style.md`). |
 | `rewrites` | Merged skills: `from` (an old stored value) becomes `to`, a skill the file still offers. `from` must not be offered by the file. Optional. |
 
-The generator refuses the file, issue by issue, when keys repeat (slug, section id, value), two
-offered skills share a label, two groups share a name, or a rewrite doesn't fit the rules above.
+The generator refuses the file, issue by issue, when:
+
+- keys repeat (slug, section id, value), or two groups share a name;
+- two offered skills share a label;
+- an offered skill's Arabic label equals another stored value in the file, archived skills and rewrite
+  `from` values included (the admin's rule: restore that skill instead);
+- a value or label holds a control character (NUL included);
+- a rewrite doesn't fit the rules above;
+- a section uses a level scale that has not shipped yet (section 4).
 
 ## 2. Generate the migration
 
@@ -62,10 +69,18 @@ pnpm data:skill-taxonomy-import-sql            # writes prisma/migrations/<migra
 pnpm data:skill-taxonomy-import-sql --check    # exit 1 when a generated file is stale
 ```
 
-It prints the counts (groups, sections per scale, skills, archived, the rewrite table). A unit test
-fails when a committed migration doesn't match its content file. Never edit the SQL by hand, and
-regenerate only before the migration ships. Once it has run in production the content file is
-history: make later changes in the admin, or with a new content file.
+It prints the counts (groups, sections per scale, skills, archived, the rewrite table). Never edit the
+SQL by hand.
+
+**Shipped imports are frozen.** `LAST_SHIPPED_MIGRATION` in
+`src/modules/skill-taxonomy/import/skill-taxonomy-import-release.ts` names the newest migration folder
+that has run in production, which is the newest one on `main` (merging to `main` deploys). An import
+at or before it is frozen: the generator skips it, `--check` skips it, and the unit test
+(`skill-taxonomy-import-sql.spec.ts`) doesn't compare it with today's generator. Prisma refuses an
+applied migration whose file changed, so a generator change must never rewrite a shipped one. Until an
+import ships, the unit test fails when its committed SQL doesn't match the generator. Once it has run
+in production, move `LAST_SHIPPED_MIGRATION` up to it in the next PR. The content file is then history:
+make later changes in the admin, or with a new content file.
 
 ## 3. What the migration does
 
@@ -77,29 +92,68 @@ One DO block, so it runs as one statement in one transaction:
 2. Archives (never deletes) the groups and skills the file leaves out. A skill stays in its old section
    with its label, so stored picks still render. A section the file leaves out is deleted once it is
    empty; otherwise it stays, holding its archived skills, after the file's sections.
-3. Applies `rewrites` to `TalentProfile.skills`, `TalentProfile.skillsDetailed`, `Role.requiredSkills`
-   and `Role.preferredSkills`:
+3. Applies `rewrites` to `TalentProfile.skills`, `TalentProfile.skillsDetailed`, `Role.requiredSkills`,
+   `Role.preferredSkills`, and the role lists in `Project.approvedSnapshot`:
    - duplicates collapse, and the first position wins;
-   - a merged pick keeps the first level any of its parts had;
-   - a role keeps a skill in required over preferred.
+   - a merged pick keeps the surviving skill's own level if that level is on the surviving skill's
+     scale; otherwise it takes the first level, by position, of a merged part that is on that scale;
+     otherwise it has no level. For example, `[{A, متقدم}, {B, مؤهل}]` with A → B and B on
+     `BACKGROUND` becomes `[{B, مؤهل}]`;
+   - a role keeps a skill in required over preferred;
+   - approved snapshots get the same rewrite, so a re-review shows no change the producer didn't
+     make. `Project.updatedAt` is left alone, because it orders the review queue;
+   - a talent whose `skills` drop from 3 or more to fewer loses the completeness `skills` item's
+     weight from the stored score (`COMPLETENESS_SKILLS_MIN` and `COMPLETENESS_SKILLS_WEIGHT` in
+     `src/modules/talent/helpers/completeness.ts`).
 4. Clears stored levels that are not on their skill's section scale (the admin's rule). Picks of values
    outside the taxonomy are left alone.
-5. Re-scores live applications (`SUBMITTED`, `SHORTLISTED`) of rewritten talents and roles.
+5. Re-scores live applications (`SUBMITTED`, `SHORTLISTED`) of rewritten talents and roles, and touches
+   their `updatedAt`.
 6. Bumps `SkillTaxonomyMeta.revision` once, only if the tree changed, so phones refresh by ETag.
 
 Running it again changes nothing. The migrate job log gets one `NOTICE` line with the database-side
-counts: nodes upserted and archived, sections deleted, talents and roles rewritten, levels cleared and
-applications re-scored.
+counts:
 
-## 4. Review checklist for the content PR
+- nodes upserted;
+- nodes left out. These count rows archived or only repositioned, such as an already archived skill
+  moved after the file's skills;
+- sections deleted;
+- talents rewritten, and how many of them lost the completeness skills item;
+- roles and approved snapshots rewritten;
+- levels cleared;
+- applications re-scored.
+
+## 4. Deploy order
+
+Merging to `main` deploys. The migrate job runs first, and the old revision keeps serving traffic
+until the new one passes its health gate. The old revision's Prisma client can't read an enum value it
+doesn't know. If an import moves sections onto `BACKGROUND` or `LICENCE` while the old revision still
+runs, every taxonomy read on that revision fails.
+
+So **an import that uses `BACKGROUND` or `LICENCE` must ship in a later deploy than
+`20261216120000_r4s3_skill_level_scales`**, which adds the enum values together with the code that
+reads them. Merge set 3 to `main` without the skills content import first. Then, in the content PR,
+move `LAST_SHIPPED_MIGRATION` up to at least that folder.
+
+The generator and the unit test refuse content that uses a scale from a migration newer than
+`LAST_SHIPPED_MIGRATION`. They name the sections and the migration to ship first.
+`SKILL_LEVEL_SCALE_MIGRATIONS` lists which migration added each scale; a later scale goes in there too.
+
+## 5. Review checklist for the content PR
 
 - The counts and the rewrite table in the migration header match the owner's notes.
+- Deploy order (section 4): `20261216120000_r4s3_skill_level_scales` is already on `main` and
+  deployed, and `LAST_SHIPPED_MIGRATION` was moved up to it in this PR, not further than what `main`
+  holds.
 - Every surviving skill keeps its old `value`. Search the diff for values that disappear without a
   rewrite: those skills get archived, which is right only for a dropped skill.
 - Every Arabic label is reviewed (PLAN B2), and the slugs and section ids above are kept.
+- No offered Arabic label equals a value the file leaves out entirely. The generator checks labels
+  only against the values in the file and the rewrites, because it can't see the database.
 - New icons are in `SKILL_GROUP_ICON_OPTIONS`, and mobile has their Android mapping.
 - Do a dry run on a scratch copy of the database (`psql -f prisma/migrations/<migration>/migration.sql`).
   Read the `NOTICE` counts, then run the file a second time: every count is 0 and the revision stays
-  put. `test/integration/skill-taxonomy-import.spec.ts` does the same with a fixture.
+  put. `test/integration/skill-taxonomy-import.spec.ts` and `skill-taxonomy-import-people.spec.ts` do
+  the same with a fixture.
 - The PR states, per contract §2.6: group slugs; total and archived counts of groups, sections and
   skills; the rewrite table; and how many stored levels were cleared (from the `NOTICE` line).

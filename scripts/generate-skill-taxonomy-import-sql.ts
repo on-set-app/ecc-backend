@@ -5,9 +5,12 @@
  *   pnpm data:skill-taxonomy-import-sql --check   # exit 1 when one is stale
  *
  * Reads every prisma/skill-taxonomy-imports/<migration>.json and writes
- * prisma/migrations/<migration>/migration.sql. A file that breaks a rule is
- * reported issue by issue and nothing is written for it. Regenerate only
- * BEFORE the migration ships. Workflow: docs/round-4/SKILL-TAXONOMY-IMPORT.md.
+ * prisma/migrations/<migration>/migration.sql. A file that breaks a rule, or
+ * uses a level scale whose enum value has not shipped yet, is reported issue
+ * by issue and nothing is written for it. An import at or before
+ * LAST_SHIPPED_MIGRATION has run in production: it is frozen, so it is
+ * neither regenerated nor checked. Workflow:
+ * docs/round-4/SKILL-TAXONOMY-IMPORT.md.
  */
 import {
   existsSync,
@@ -25,6 +28,11 @@ import {
   formatSkillTaxonomyImportIssues,
   parseSkillTaxonomyImport,
 } from "../src/modules/skill-taxonomy/import/skill-taxonomy-import.schema";
+import {
+  deployOrderIssues,
+  isShippedMigration,
+  LAST_SHIPPED_MIGRATION,
+} from "../src/modules/skill-taxonomy/import/skill-taxonomy-import-release";
 import {
   buildSkillTaxonomyImportSql,
   describeSkillTaxonomyImport,
@@ -55,7 +63,8 @@ function generate(migration: string): { sql: string } | { errors: string[] } {
     for (const line of describeSkillTaxonomyImport(content)) {
       process.stdout.write(`  ${line}\n`);
     }
-    return { sql };
+    const unshipped = deployOrderIssues(content);
+    return unshipped.length > 0 ? { errors: unshipped } : { sql };
   } catch (error) {
     if (error instanceof ZodError) {
       return { errors: formatSkillTaxonomyImportIssues(error) };
@@ -87,6 +96,12 @@ function main(): void {
     const migration = basename(file, SKILL_TAXONOMY_IMPORT_EXTENSION);
     const target = skillTaxonomyImportMigrationFile(migration);
     process.stdout.write(`${skillTaxonomyImportFile(migration)}\n`);
+    if (isShippedMigration(migration)) {
+      process.stdout.write(
+        `  frozen: shipped (LAST_SHIPPED_MIGRATION is ${LAST_SHIPPED_MIGRATION}); not regenerated\n`,
+      );
+      continue;
+    }
     const result = generate(migration);
     if ("errors" in result) {
       failed = true;

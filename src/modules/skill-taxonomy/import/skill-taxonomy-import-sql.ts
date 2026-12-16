@@ -6,7 +6,10 @@ import {
   DROP_IMPORT_TABLES_SQL,
   importDataSql,
 } from "./skill-taxonomy-import-data.sql";
-import { IMPORT_PICKS_SQL } from "./skill-taxonomy-import-picks.sql";
+import {
+  IMPORT_PICKS_SQL,
+  PICKS_DECLARATIONS,
+} from "./skill-taxonomy-import-picks.sql";
 import type { SkillTaxonomyImport } from "./skill-taxonomy-import.schema";
 import {
   IMPORT_TREE_SQL,
@@ -124,7 +127,8 @@ ${summary}
 --        (never delete) the groups and skills the file leaves out; delete a
 --        left-out section only once it is empty;
 --   5.   rewrite old values to surviving ones on talents (skills,
---        skillsDetailed) and roles (requiredSkills, preferredSkills),
+--        skillsDetailed, and the completeness skills item), roles
+--        (requiredSkills, preferredSkills) and approved project snapshots,
 --        de-duplicated;
 --   6.   clear stored levels that are not on their skill's section scale;
 --   7.   re-score live applications of rewritten talents and roles;
@@ -134,12 +138,7 @@ ${summary}
 
 const DECLARATIONS = [
   ...TREE_COUNTERS.map((name) => `  ${name} integer := 0;`),
-  "  rewrite_from text[] := '{}';",
-  "  rewritten_talents text[] := '{}';",
-  "  rewritten_roles text[] := '{}';",
-  "  levels_cleared integer := 0;",
-  "  leveled_talents integer := 0;",
-  "  rescored integer := 0;",
+  ...PICKS_DECLARATIONS,
   "  revision_bumped boolean := false;",
 ].join("\n");
 
@@ -156,12 +155,15 @@ const BUMP_REVISION = `  -- 8. One revision bump, only when the tree changed (ph
     revision_bumped := true;
   END IF;`;
 
+// "archived or repositioned": a left-out node counts when it was archived or
+// only moved after the file's nodes (already archived before).
 function notice(migration: string): string {
   return `  RAISE NOTICE
-    'skill taxonomy import ${migration}: groups % upserted, % left out (archived); sections % upserted, % deleted, % left out; skills % upserted, % left out (archived); rewrites on % talents and % roles; % levels cleared on % talents; % live applications re-scored; revision bumped: %',
+    'skill taxonomy import ${migration}: groups % upserted, % left out (archived or repositioned); sections % upserted, % deleted, % left out (repositioned); skills % upserted, % left out (archived or repositioned); rewrites on % talents (% lost the completeness skills item), % roles and % approved snapshots; % levels cleared on % talents; % live applications re-scored; revision bumped: %',
     groups_upserted, groups_left_out, sections_upserted, sections_deleted, sections_left_out,
-    skills_upserted, skills_left_out, cardinality(rewritten_talents), cardinality(rewritten_roles),
-    levels_cleared, leveled_talents, rescored, revision_bumped;`;
+    skills_upserted, skills_left_out, cardinality(rewritten_talents), cardinality(thinned_talents),
+    cardinality(rewritten_roles), rewritten_snapshots, levels_cleared, leveled_talents, rescored,
+    revision_bumped;`;
 }
 
 const DOLLAR_TAG = "$skill_taxonomy_import$";
