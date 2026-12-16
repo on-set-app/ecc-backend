@@ -282,19 +282,19 @@ function refineShootMode(d: ShootScheduleFields, ctx: z.RefinementCtx): void {
 }
 
 /**
- * Round 4 set 3 (contract §3.3): a new project names its type — `typeKey`
- * (preferred) or the legacy `type` set-2 builds send. When both are sent,
- * `typeKey` wins (the service reads it first).
+ * Round 4 set 3 (contract §3.3): a new project names its type with exactly
+ * one of `typeKey` (preferred) or the legacy `type` set-2 builds send —
+ * neither or both is a 400. (On update both may come; `typeKey` wins.)
  */
 function refineProjectTypeRequired(
   d: { type?: unknown; typeKey?: unknown },
   ctx: z.RefinementCtx,
 ): void {
-  if (d.type === undefined && d.typeKey === undefined) {
+  if ((d.type === undefined) === (d.typeKey === undefined)) {
     ctx.addIssue({
       code: z.ZodIssueCode.custom,
       path: ["typeKey"],
-      message: "typeKey (or the legacy type) is required",
+      message: "Send exactly one of typeKey or the legacy type",
     });
   }
 }

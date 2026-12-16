@@ -20,7 +20,10 @@ export interface PlannedProjectType {
   readonly checked: boolean;
 }
 
-/** typeKey wins; else the legacy value's mapped key; null when neither. */
+/**
+ * typeKey, else the legacy value's mapped key; null when neither. (The
+ * schema lets a create send only one; typeKey is read first regardless.)
+ */
 export function plannedTypeOnCreate(
   input: ProjectTypeChoiceInput,
 ): PlannedProjectType | null {
