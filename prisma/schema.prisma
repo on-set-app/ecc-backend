@@ -528,8 +528,9 @@ model TalentProfile {
   displayName  String
   bio          String?
   categories   TalentCategory[]
-  // Round 4 set 3 (decision 5): the one-time prompts this talent dismissed
-  // (shared TalentPromptValues, checked at the route, so text, not an enum).
+  // Round 4 set 3 (decision 5): the one-time prompts this talent has handled,
+  // dismissed or answered by a categories write; none is shown again (shared
+  // TalentPromptValues, checked at the route, so text, not an enum).
   dismissedPrompts         String[]  @default([])
   // Set once by migration 20261216100000_r4s3_talent_types on talents whose
   // skills or skillsDetailed held a voice skill retired in round 3: they get

@@ -79,11 +79,11 @@ describe("DiscoveryRepository.findSavedRolesDueForReminder", () => {
 });
 
 // =============================================================================
-// Round 4 set 3 (§1.2): the category facet uses the shared matching rule, so
-// the feed, saved-search alerts (same WHERE) and match scoring agree.
+// Round 4 set 3 (§1.2): the WHERE that listOpen builds for a category facet
+// expands the category with the shared matching rule (matchingCategories).
 // =============================================================================
 
-describe("DiscoveryRepository — category facet", () => {
+describe("DiscoveryRepository — listOpen category WHERE", () => {
   async function whereFor(
     category: "MODEL" | "FASHION_MODEL" | "VOICE_OVER",
   ): Promise<{ categories?: unknown }> {

@@ -4,12 +4,31 @@
 // =============================================================================
 import request from "supertest";
 
-import { SKILL_TAXONOMY_SEED, SkillTaxonomyView } from "@shared";
+import {
+  SKILL_TAXONOMY_SEED,
+  SkillTaxonomyView,
+  type SkillGroupView,
+} from "@shared";
 
 import { PrismaService } from "../../src/infra/prisma/prisma.service";
 import { RedisService } from "../../src/infra/redis/redis.service";
 import { resetSkillTaxonomy } from "../helpers/skill-taxonomy";
 import { createTestApp, type TestApp } from "../helpers/test-app";
+
+const ARCHIVED_SKILL = "دبلجة";
+
+/** The seed's groups with one skill archived. */
+function withArchived(value: string): SkillGroupView[] {
+  return SKILL_TAXONOMY_SEED.groups.map((group) => ({
+    ...group,
+    sections: group.sections.map((section) => ({
+      ...section,
+      skills: section.skills.map((skill) =>
+        skill.value === value ? { ...skill, archived: true } : skill,
+      ),
+    })),
+  }));
+}
 
 describe("integration — skills taxonomy public read", () => {
   let ctx: TestApp;
@@ -34,12 +53,31 @@ describe("integration — skills taxonomy public read", () => {
   const http = () => request(ctx.app.getHttpServer());
 
   it("serves the seeded taxonomy to anyone, archived skills flagged", async () => {
+    // The seed archives nothing since round 4 set 3; archive one first, the
+    // way an admin write does (row + revision in one transaction).
+    await prisma.$transaction([
+      prisma.skill.update({
+        where: { value: ARCHIVED_SKILL },
+        data: { archivedAt: new Date() },
+      }),
+      prisma.skillTaxonomyMeta.update({
+        where: { id: 1 },
+        data: { revision: { increment: 1 } },
+      }),
+    ]);
+
     const res = await http().get("/v1/taxonomy/skills").expect(200);
 
     const view = SkillTaxonomyView.parse(res.body);
-    expect(view.revision).toBe(base);
-    expect(view.groups).toEqual(SKILL_TAXONOMY_SEED.groups);
-    expect(res.headers.etag).toBe(`"skills-r${base}"`);
+    expect(view.revision).toBe(base + 1);
+    expect(view.groups).toEqual(withArchived(ARCHIVED_SKILL));
+    expect(
+      view.groups
+        .flatMap((g) => g.sections.flatMap((s) => s.skills))
+        .filter((skill) => skill.archived)
+        .map((skill) => skill.value),
+    ).toEqual([ARCHIVED_SKILL]);
+    expect(res.headers.etag).toBe(`"skills-r${base + 1}"`);
     expect(res.headers["cache-control"]).toBe("no-cache");
   });
 

@@ -1,4 +1,8 @@
-import { pendingTalentPrompts, type PromptTalent } from "./pending-prompts";
+import {
+  answeredTalentPrompts,
+  pendingTalentPrompts,
+  type PromptTalent,
+} from "./pending-prompts";
 
 // =============================================================================
 // Round 4 set 3 (decision 5, contract §1.3): which one-time prompts a talent
@@ -93,6 +97,73 @@ describe("pendingTalentPrompts", () => {
         dismissedPrompts: undefined,
         voiceActingBackFlaggedAt: undefined,
       }),
+    ).toEqual(["MODELING_KIND"]);
+  });
+});
+
+describe("answeredTalentPrompts", () => {
+  it("records MODELING_KIND once MODEL is replaced by a kind", () => {
+    expect(
+      answeredTalentPrompts(talent({ categories: ["ACTOR", "MODEL"] }), [
+        "ACTOR",
+        "FASHION_MODEL",
+      ]),
+    ).toEqual(["MODELING_KIND"]);
+  });
+
+  it("records VOICE_ACTING_BACK once a flagged talent adds VOICE_OVER", () => {
+    expect(
+      answeredTalentPrompts(talent({ voiceActingBackFlaggedAt: FLAGGED_AT }), [
+        "ACTOR",
+        "VOICE_OVER",
+      ]),
+    ).toEqual(["VOICE_ACTING_BACK"]);
+  });
+
+  it("records both when one write answers both", () => {
+    expect(
+      answeredTalentPrompts(
+        talent({
+          categories: ["MODEL"],
+          voiceActingBackFlaggedAt: FLAGGED_AT,
+        }),
+        ["BEAUTY_MODEL", "VOICE_OVER"],
+      ),
+    ).toEqual(["MODELING_KIND", "VOICE_ACTING_BACK"]);
+  });
+
+  it("records nothing while the write leaves a prompt open", () => {
+    expect(
+      answeredTalentPrompts(
+        talent({
+          categories: ["MODEL"],
+          voiceActingBackFlaggedAt: FLAGGED_AT,
+        }),
+        ["MODEL", "ACTOR"],
+      ),
+    ).toEqual([]);
+  });
+
+  it("records nothing that was not pending (unflagged, or already handled)", () => {
+    expect(
+      answeredTalentPrompts(talent(), ["VOICE_OVER", "FASHION_MODEL"]),
+    ).toEqual([]);
+    expect(
+      answeredTalentPrompts(
+        talent({
+          categories: ["MODEL"],
+          voiceActingBackFlaggedAt: FLAGGED_AT,
+          dismissedPrompts: ["MODELING_KIND", "VOICE_ACTING_BACK"],
+        }),
+        ["FITNESS_MODEL", "VOICE_OVER"],
+      ),
+    ).toEqual([]);
+  });
+
+  it("reads legacy values on the way in, as the profile does", () => {
+    // PRESENTER reads as CONTENT_CREATOR, so MODEL is gone.
+    expect(
+      answeredTalentPrompts(talent({ categories: ["MODEL"] }), ["PRESENTER"]),
     ).toEqual(["MODELING_KIND"]);
   });
 });

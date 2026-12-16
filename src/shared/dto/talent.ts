@@ -541,10 +541,11 @@ export const TalentPublicView = z.object({
   // Owner view only (round 4 set 3, decision 5): the one-time prompts to
   // show, at most one per session, the app's choice. MODELING_KIND while the
   // categories hold MODEL; VOICE_ACTING_BACK for talents flagged at the
-  // release who still lack VOICE_OVER. Each clears by itself once answered
-  // (a PATCH of `categories`) or for good once dismissed
-  // (POST /v1/talents/me/prompts/:prompt/dismiss). ABSENT for every other
-  // audience; a missing key also means a pre-set-3 server.
+  // release who still lack VOICE_OVER. Each is one-time: once answered (a
+  // categories write that resolves it) or dismissed
+  // (POST /v1/talents/me/prompts/:prompt/dismiss) it never comes back, even
+  // if a later write brings MODEL back or drops VOICE_OVER. ABSENT for every
+  // other audience; a missing key also means a pre-set-3 server.
   pendingPrompts: z.array(z.enum(TalentPromptValues)).optional(),
 });
 export type TalentPublicView = z.infer<typeof TalentPublicView>;

@@ -8,8 +8,8 @@ import type { TalentCategory } from "../enums/index";
 // category chip row must render in THIS order, not enum order. MODEL is last
 // and is never offered in a new picker (PICKABLE_TALENT_CATEGORIES): it is
 // the transitional "modeling, kind not said yet" value old builds still send,
-// labelled for the roles, saved searches and profiles that hold it, and it
-// has no blurb.
+// labelled for the roles, saved searches and profiles that hold it. Its
+// blurb says the kind is still open.
 //
 // iconPath is a 24x24 stroke SVG path, a fallback only: the apps own the
 // picker art. ACTOR, COMMERCIAL_TALENT, CONTENT_CREATOR, EXTRA and MODEL (a
@@ -22,8 +22,7 @@ export interface CategoryMeta {
   value: TalentCategory;
   iconPath: string;
   label: { ar: string; en: string };
-  /** Null for MODEL, which no picker offers. */
-  blurb: { ar: string; en: string } | null;
+  blurb: { ar: string; en: string };
 }
 
 export const CATEGORY_META: readonly CategoryMeta[] = [
@@ -125,7 +124,10 @@ export const CATEGORY_META: readonly CategoryMeta[] = [
     iconPath:
       "M14.5 4h-5L7.9 6H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-3.9zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z",
     label: { ar: "موديل (أي نوع)", en: "Modeling (any type)" },
-    blurb: null,
+    blurb: {
+      ar: "موديل، النوع لسه متحددش",
+      en: "Modeling, kind not chosen yet",
+    },
   },
 ];
 

@@ -3,7 +3,7 @@
 // real Postgres:
 //   - VOICE_OVER and the modeling kinds round-trip through the profile API;
 //   - the one-time prompts: owner only, dismissed for good (204, idempotent),
-//     400 for an unknown prompt, cleared by answering them;
+//     400 for an unknown prompt, answered for good by a categories PATCH;
 //   - MODEL means "any modeling type" in the discover filter, producer talent
 //     search, ROLE_MATCHED fan-out and saved-search alerts, and a specific
 //     kind still reaches talents on MODEL.
@@ -321,7 +321,52 @@ describe("integration — talent types → 9 (round 4 set 3)", () => {
       expect(res.status).toBe(404);
     });
 
-    it("clears both by themselves once answered with a PATCH", async () => {
+    const storedPrompts = async (talent: TalentActor) =>
+      (
+        await prisma.talentProfile.findUniqueOrThrow({
+          where: { id: talent.talentId },
+        })
+      ).dismissedPrompts;
+
+    it("records MODELING_KIND once answered, and never asks it again", async () => {
+      const talent = await makeTalent({ categories: ["MODEL", "ACTOR"] });
+      const answered = await as(talent)
+        .patch(ME, { categories: ["FASHION_MODEL", "ACTOR"] })
+        .expect(200);
+      expect(answered.body.pendingPrompts).toEqual([]);
+      expect(await storedPrompts(talent)).toEqual(["MODELING_KIND"]);
+
+      // An older build re-saves MODEL: the prompt stays answered.
+      const resaved = await as(talent)
+        .patch(ME, { categories: ["MODEL", "ACTOR"] })
+        .expect(200);
+      expect(resaved.body.categories).toEqual(["MODEL", "ACTOR"]);
+      expect(resaved.body.pendingPrompts).toEqual([]);
+      expect(await storedPrompts(talent)).toEqual(["MODELING_KIND"]);
+    });
+
+    it("records VOICE_ACTING_BACK once answered, even if re-saved without VOICE_OVER", async () => {
+      const talent = await makeTalent({
+        categories: ["ACTOR"],
+        voiceActingBackFlaggedAt: FLAGGED_AT,
+      });
+      const answered = await as(talent)
+        .patch(ME, { categories: ["ACTOR", "VOICE_OVER"] })
+        .expect(200);
+      expect(answered.body.pendingPrompts).toEqual([]);
+      expect(await storedPrompts(talent)).toEqual(["VOICE_ACTING_BACK"]);
+
+      // A set-2 build re-saves the categories without VOICE_OVER.
+      const resaved = await as(talent)
+        .patch(ME, { categories: ["ACTOR"] })
+        .expect(200);
+      expect(resaved.body.pendingPrompts).toEqual([]);
+      const me = await as(talent).get(ME).expect(200);
+      expect(me.body.pendingPrompts).toEqual([]);
+      expect(await storedPrompts(talent)).toEqual(["VOICE_ACTING_BACK"]);
+    });
+
+    it("records both when one PATCH answers both", async () => {
       const talent = await makeTalent({
         categories: ["MODEL", "ACTOR"],
         voiceActingBackFlaggedAt: FLAGGED_AT,
@@ -338,11 +383,15 @@ describe("integration — talent types → 9 (round 4 set 3)", () => {
         "ACTOR",
         "VOICE_OVER",
       ]);
-      const row = await prisma.talentProfile.findUniqueOrThrow({
-        where: { id: talent.talentId },
-      });
-      // Answered, not dismissed: nothing is written for it.
-      expect(row.dismissedPrompts).toEqual([]);
+      expect(await storedPrompts(talent)).toEqual([
+        "MODELING_KIND",
+        "VOICE_ACTING_BACK",
+      ]);
+
+      const resaved = await as(talent)
+        .patch(ME, { categories: ["MODEL"] })
+        .expect(200);
+      expect(resaved.body.pendingPrompts).toEqual([]);
     });
   });
 

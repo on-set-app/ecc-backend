@@ -156,14 +156,10 @@ describe("Talent categories", () => {
     ]);
   });
 
-  it("gives every pickable type a blurb and MODEL none", () => {
+  it("gives every category a blurb, MODEL one that says the kind is open", () => {
     for (const meta of CATEGORY_META) {
-      if (meta.value === ANY_MODELING_CATEGORY) {
-        expect(meta.blurb).toBeNull();
-      } else {
-        expect(meta.blurb?.ar).toBeTruthy();
-        expect(meta.blurb?.en).toBeTruthy();
-      }
+      expect(meta.blurb.ar).toBeTruthy();
+      expect(meta.blurb.en).toBeTruthy();
     }
     const byValue = new Map(CATEGORY_META.map((m) => [m.value, m]));
     expect(byValue.get("VOICE_OVER")?.label).toEqual({
@@ -173,6 +169,10 @@ describe("Talent categories", () => {
     expect(byValue.get("MODEL")?.label).toEqual({
       ar: "موديل (أي نوع)",
       en: "Modeling (any type)",
+    });
+    expect(byValue.get(ANY_MODELING_CATEGORY)?.blurb).toEqual({
+      ar: "موديل، النوع لسه متحددش",
+      en: "Modeling, kind not chosen yet",
     });
   });
 });
