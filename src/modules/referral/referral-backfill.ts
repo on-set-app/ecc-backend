@@ -1,6 +1,9 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 
-import { ensurePersonalReferralCode } from "./referral-codes.service";
+import {
+  ensurePersonalReferralCode,
+  PERSONAL_CODE_HOLDER_WHERE,
+} from "./referral-codes.service";
 
 // =============================================================================
 // Backfill: every existing talent gets a PERSONAL referral code (contract §8
@@ -11,11 +14,9 @@ import { ensurePersonalReferralCode } from "./referral-codes.service";
 
 export const REFERRAL_BACKFILL_BATCH_SIZE = 200;
 
-/** A live talent with no personal code yet. */
+/** A live adult talent (minors never get one) with no personal code yet. */
 export const TALENT_WITHOUT_CODE = {
-  role: "TALENT",
-  deletedAt: null,
-  talentProfile: { is: { deletedAt: null } },
+  ...PERSONAL_CODE_HOLDER_WHERE,
   personalReferralCode: { is: null },
 } as const satisfies Prisma.UserWhereInput;
 
@@ -55,8 +56,7 @@ export async function backfillPersonalReferralCodes(
         select: { id: true },
       });
       if (before) continue;
-      await ensurePersonalReferralCode(prisma, id);
-      created += 1;
+      if (await ensurePersonalReferralCode(prisma, id)) created += 1;
     }
     cursor = batch[batch.length - 1]!.id;
     if (batch.length < take) break;

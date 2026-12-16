@@ -217,6 +217,19 @@ describe("integration — referral redemption on POST /v1/auth/role", () => {
       });
     });
 
+    it("refuses a personal code whose owner never made a talent profile: REVOKED", async () => {
+      // Every new account is TALENT with no profile: its code must not work.
+      const owner = await fx.newSignup();
+      const code = await fx.personalCode(owner.id, nextCode());
+      const user = await fx.newSignup();
+      const res = await role(user, {
+        role: "TALENT",
+        referralCode: code.code,
+      }).expect(400);
+      expect(res.body.details.reason).toBe("REVOKED");
+      expect(await usesOf(code.id)).toBe(0);
+    });
+
     it("your own personal code reads as NOT_FOUND", async () => {
       const user = await fx.newSignup();
       const own = await fx.personalCode(user.id, nextCode());

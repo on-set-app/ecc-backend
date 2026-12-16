@@ -62,8 +62,9 @@ export class TalentController {
     // no redemption, no profile → REFERRAL_CODE_REQUIRED.
     await this.referrals.assertMayCreateTalentProfile(user.userId);
     const profile = await this.talent.createForUser(user.userId, body);
-    // Every talent gets a personal code. Best effort: GET /me/referrals
-    // creates it lazily if this fails, so the profile is never lost over it.
+    // Every adult talent gets a personal code (minors none: ensure returns
+    // null). Best effort: GET /me/referrals creates it lazily if this fails,
+    // so the profile is never lost over it.
     await this.referralCodes
       .ensurePersonalCode(user.userId)
       .catch((err: unknown) =>

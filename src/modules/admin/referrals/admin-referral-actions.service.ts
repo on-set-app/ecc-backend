@@ -14,7 +14,10 @@ import {
 import { SuspensionInvalidTransitionError } from "../../../common/errors/domain-errors";
 import { PrismaService } from "../../../infra/prisma/prisma.service";
 import { backfillPersonalReferralCodes } from "../../referral/referral-backfill";
-import { ReferralCodesService } from "../../referral/referral-codes.service";
+import {
+  PERSONAL_CODE_HOLDER_WHERE,
+  ReferralCodesService,
+} from "../../referral/referral-codes.service";
 import { AdminUsersService } from "../users/admin-users.service";
 
 import { AdminReferralCodesService } from "./admin-referral-codes.service";
@@ -94,25 +97,18 @@ export class AdminReferralActionsService {
     if (input.userId !== undefined) {
       const user = await this.prisma.user.findUnique({
         where: { id: input.userId },
-        select: {
-          role: true,
-          deletedAt: true,
-          talentProfile: { select: { deletedAt: true } },
-        },
+        select: { id: true },
       });
       if (!user) throw new NotFoundError("User not found");
-      if (
-        user.role !== "TALENT" ||
-        user.deletedAt !== null ||
-        !user.talentProfile ||
-        user.talentProfile.deletedAt !== null
-      ) {
+      // Null for anyone who may not hold a personal code (no live adult
+      // talent profile).
+      const code = await this.personalCodes.ensurePersonalCode(input.userId);
+      if (!code) {
         throw new ValidationError(
           "Validation failed",
-          "Seats go to a talent with a live talent profile.",
+          "Seats go to an adult talent with a live talent profile.",
         );
       }
-      const code = await this.personalCodes.ensurePersonalCode(input.userId);
       const { count } = await this.prisma.referralCode.updateMany({
         where: { id: code.id, maxUses: { lte: ceiling } },
         data: { maxUses: { increment: input.seats } },
@@ -131,13 +127,7 @@ export class AdminReferralActionsService {
       where: {
         kind: "PERSONAL",
         maxUses: { lte: ceiling },
-        owner: {
-          is: {
-            role: "TALENT",
-            deletedAt: null,
-            talentProfile: { is: { deletedAt: null } },
-          },
-        },
+        owner: { is: PERSONAL_CODE_HOLDER_WHERE },
       },
       data: { maxUses: { increment: input.seats } },
     });

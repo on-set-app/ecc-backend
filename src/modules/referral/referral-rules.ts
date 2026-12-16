@@ -10,6 +10,18 @@ import {
 // Pure referral rules (contract §1, §3, §5, §6), unit-tested on their own.
 // =============================================================================
 
+/** What the rules need about a personal code's owner. */
+export interface CodeOwnerState {
+  readonly role: string;
+  readonly deletedAt: Date | null;
+  readonly suspendedAt: Date | null;
+  /** The talent profile row, deleted or not; null when there never was one. */
+  readonly talentProfile: {
+    readonly deletedAt: Date | null;
+    readonly isMinor: boolean;
+  } | null;
+}
+
 export interface CodeState {
   readonly kind: ReferralCodeKind;
   readonly status: ReferralCodeStatus;
@@ -17,17 +29,54 @@ export interface CodeState {
   readonly usesCount: number;
   readonly expiresAt: Date | null;
   /** PERSONAL: the owner row (null when the owner was erased). */
-  readonly owner: {
+  readonly owner: CodeOwnerState | null;
+}
+
+/**
+ * Only a TALENT with a live, adult talent profile holds (gets, shows or
+ * shares) a personal code. A fresh sign-up is a TALENT row with no profile,
+ * so the role alone is not enough; minors never get one. Suspension is not
+ * checked here: a suspended owner's code reads REVOKED (unavailableReason).
+ */
+export function mayHoldPersonalCode(owner: CodeOwnerState | null): boolean {
+  return (
+    owner !== null &&
+    owner.role === "TALENT" &&
+    owner.deletedAt === null &&
+    owner.talentProfile !== null &&
+    owner.talentProfile.deletedAt === null &&
+    !owner.talentProfile.isMinor
+  );
+}
+
+/**
+ * The check screen shows the inviter's first name and photo only when their
+ * talent profile is public anyway: live, visibility PUBLIC, not hidden by a
+ * moderator, and not a minor's.
+ */
+export function inviterIsPublic(
+  profile: {
     readonly deletedAt: Date | null;
-    readonly suspendedAt: Date | null;
-  } | null;
+    readonly hiddenAt: Date | null;
+    readonly isMinor: boolean;
+    readonly visibility: string;
+  } | null,
+): boolean {
+  return (
+    profile !== null &&
+    profile.deletedAt === null &&
+    profile.hiddenAt === null &&
+    !profile.isMinor &&
+    profile.visibility === "PUBLIC"
+  );
 }
 
 /**
  * Why a code cannot be used right now, or null when it can. Checked in this
  * order: NOT_FOUND, REVOKED (the code, or a personal code whose owner is
- * gone, deleted or suspended), PAUSED (the code, or the global pause),
- * EXPIRED, USED_UP.
+ * gone, deleted, suspended, or no longer holds a personal code — see
+ * mayHoldPersonalCode), PAUSED (the code, or the global pause), EXPIRED,
+ * USED_UP.
  */
 export function unavailableReason(
   code: CodeState | null,
@@ -38,9 +87,7 @@ export function unavailableReason(
   if (code.status === "REVOKED") return "REVOKED";
   if (
     code.kind === "PERSONAL" &&
-    (!code.owner ||
-      code.owner.deletedAt !== null ||
-      code.owner.suspendedAt !== null)
+    (!mayHoldPersonalCode(code.owner) || code.owner?.suspendedAt != null)
   ) {
     return "REVOKED";
   }

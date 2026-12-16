@@ -19,13 +19,38 @@ import {
   REFERRAL_CODE_CREATE_ATTEMPTS,
   REFERRAL_CODE_LOOKUP_MAX_LENGTH,
 } from "./referral.constants";
-import { firstNameOf, unavailableReason } from "./referral-rules";
+import {
+  firstNameOf,
+  inviterIsPublic,
+  mayHoldPersonalCode,
+  unavailableReason,
+} from "./referral-rules";
 
 type Db = PrismaService | Prisma.TransactionClient;
+
+/**
+ * Users who may hold a personal code (mayHoldPersonalCode as a filter): a
+ * TALENT with a live, adult talent profile. Every new account is a TALENT
+ * row with no profile, so the role alone never qualifies.
+ */
+export const PERSONAL_CODE_HOLDER_WHERE = {
+  role: "TALENT",
+  deletedAt: null,
+  talentProfile: { is: { deletedAt: null, isMinor: false } },
+} as const satisfies Prisma.UserWhereInput;
+
+/** What mayHoldPersonalCode reads. */
+const HOLDER_SELECT = {
+  role: true,
+  deletedAt: true,
+  suspendedAt: true,
+  talentProfile: { select: { deletedAt: true, isMinor: true } },
+} as const satisfies Prisma.UserSelect;
 
 /** What a check needs about the owner of a personal code. */
 const OWNER_SELECT = {
   id: true,
+  role: true,
   deletedAt: true,
   suspendedAt: true,
   fullName: true,
@@ -33,6 +58,9 @@ const OWNER_SELECT = {
     select: {
       displayName: true,
       deletedAt: true,
+      isMinor: true,
+      visibility: true,
+      hiddenAt: true,
       mediaAssets: {
         where: { isPrimary: true, kind: "IMAGE", deletedAt: null },
         select: { url: true },
@@ -82,23 +110,36 @@ export class ReferralCodesService {
     };
   }
 
-  /** The talent's PERSONAL code, created on first need. */
-  async ensurePersonalCode(userId: string): Promise<ReferralCode> {
+  /** The talent's PERSONAL code, created on first need; null if they may not hold one. */
+  async ensurePersonalCode(userId: string): Promise<ReferralCode | null> {
     return ensurePersonalReferralCode(this.prisma, userId);
   }
 }
 
+async function userMayHoldPersonalCode(
+  db: Pick<PrismaClient, "user">,
+  userId: string,
+): Promise<boolean> {
+  const user = await db.user.findUnique({
+    where: { id: userId },
+    select: HOLDER_SELECT,
+  });
+  return mayHoldPersonalCode(user);
+}
+
 /**
- * The talent's PERSONAL code, created on first need (5 seats). Safe under
- * races: the owner is unique, so a parallel creator's row is read back; a
- * random-code collision just tries another code. Never inside a
- * transaction: a caught unique violation would abort it. A free function
- * so the backfill script can run it on its own PrismaClient.
+ * The talent's PERSONAL code, created on first need (5 seats), or null when
+ * the user may not hold one (mayHoldPersonalCode: no live adult talent
+ * profile). Safe under races: the owner is unique, so a parallel creator's
+ * row is read back; a random-code collision just tries another code. Never
+ * inside a transaction: a caught unique violation would abort it. A free
+ * function so the backfill script can run it on its own PrismaClient.
  */
 export async function ensurePersonalReferralCode(
-  db: Pick<PrismaClient, "referralCode">,
+  db: Pick<PrismaClient, "referralCode" | "user">,
   userId: string,
-): Promise<ReferralCode> {
+): Promise<ReferralCode | null> {
+  if (!(await userMayHoldPersonalCode(db, userId))) return null;
   for (let attempt = 0; attempt < REFERRAL_CODE_CREATE_ATTEMPTS; attempt += 1) {
     const existing = await db.referralCode.findUnique({
       where: { ownerUserId: userId },
@@ -120,19 +161,20 @@ export async function ensurePersonalReferralCode(
   throw new Error(`Could not create a personal referral code for ${userId}`);
 }
 
-/** The owner's first name and photo for the check screen. */
+/**
+ * The owner's first name and photo for the check screen — only when their
+ * talent profile is public anyway (inviterIsPublic): an anonymous caller
+ * must not learn who is behind a private, hidden or minor's profile.
+ */
 export function inviterOf(code: CodeWithOwner): {
   firstName: string | null;
   photoUrl: string | null;
 } {
   const owner = code.owner;
-  if (code.kind !== "PERSONAL" || !owner) {
+  const profile = owner?.talentProfile ?? null;
+  if (code.kind !== "PERSONAL" || !owner || !inviterIsPublic(profile)) {
     return { firstName: null, photoUrl: null };
   }
-  const profile =
-    owner.talentProfile && owner.talentProfile.deletedAt === null
-      ? owner.talentProfile
-      : null;
   return {
     firstName: firstNameOf(profile?.displayName, owner.fullName),
     photoUrl: profile?.mediaAssets[0]?.url ?? null,

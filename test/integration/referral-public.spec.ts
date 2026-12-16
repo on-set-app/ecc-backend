@@ -171,6 +171,56 @@ describe("integration — referral program read doors", () => {
       });
     });
 
+    it("reads a personal code as REVOKED when its owner holds no live adult talent profile", async () => {
+      const base = `PUB${process.pid}N`;
+      // A fresh sign-up: TALENT, unconfirmed, no profile.
+      const signup = await fx.newSignup();
+      await fx.personalCode(signup.id, `${base}1`);
+      const gone = await fx.talent();
+      await prisma.talentProfile.update({
+        where: { userId: gone.id },
+        data: { deletedAt: new Date() },
+      });
+      await fx.personalCode(gone.id, `${base}2`);
+      const minor = await fx.talent("Young Talent", { isMinor: true });
+      await fx.personalCode(minor.id, `${base}3`);
+      const producer = await fx.newSignup({
+        role: "PRODUCER",
+        roleConfirmedAt: new Date(),
+      });
+      await fx.personalCode(producer.id, `${base}4`);
+      for (const suffix of ["1", "2", "3", "4"]) {
+        const res = await get(`/v1/referrals/${base}${suffix}`).expect(200);
+        expect(res.body).toEqual({ valid: false, reason: "REVOKED" });
+      }
+    });
+
+    it.each([
+      [
+        "visibility APPLICATIONS_ONLY",
+        "A",
+        { visibility: "APPLICATIONS_ONLY" },
+      ],
+      ["visibility HIDDEN", "H", { visibility: "HIDDEN" }],
+      ["hidden by a moderator", "M", { hiddenAt: new Date() }],
+    ] as const)(
+      "shows no inviter name or photo when the owner's profile is not public (%s)",
+      async (_label, suffix, over) => {
+        const owner = await fx.talent("Mona Hassan", over);
+        const code = await fx.personalCode(
+          owner.id,
+          `PUB${process.pid}V${suffix}`,
+        );
+        const res = await get(`/v1/referrals/${code.code}`).expect(200);
+        expect(res.body).toMatchObject({
+          valid: true,
+          kind: "PERSONAL",
+          inviterFirstName: null,
+          inviterPhotoUrl: null,
+        });
+      },
+    );
+
     it("answers PAUSED with the message while referrals are paused", async () => {
       const owner = await fx.talent();
       const code = await fx.personalCode(owner.id, `PUB${process.pid}P`);
@@ -285,6 +335,37 @@ describe("integration — referral program read doors", () => {
         ["Omar", "JOINED"],
       ]);
     });
+
+    it.each([
+      ["an unconfirmed sign-up with no talent profile", "signup"],
+      ["a talent whose profile was deleted", "deleted"],
+      ["a minor", "minor"],
+    ] as const)(
+      "refuses %s with 403 FORBIDDEN and makes no code",
+      async (_label, kind) => {
+        const user =
+          kind === "signup"
+            ? await fx.newSignup()
+            : kind === "minor"
+              ? await fx.talent("Young Talent", { isMinor: true })
+              : await fx.talent();
+        if (kind === "deleted") {
+          await prisma.talentProfile.update({
+            where: { userId: user.id },
+            data: { deletedAt: new Date() },
+          });
+        }
+        const res = await get("/v1/me/referrals")
+          .set("Authorization", await fx.bearer(user))
+          .expect(403);
+        expect(res.body.code).toBe("FORBIDDEN");
+        expect(
+          await prisma.referralCode.findUnique({
+            where: { ownerUserId: user.id },
+          }),
+        ).toBeNull();
+      },
+    );
 
     it("is talent only", async () => {
       const producer = await prisma.user.create({

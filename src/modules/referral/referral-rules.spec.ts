@@ -1,13 +1,22 @@
 import {
   firstNameOf,
   inviteeStatus,
+  inviterIsPublic,
+  mayHoldPersonalCode,
   seatsOf,
   unavailableReason,
+  type CodeOwnerState,
   type CodeState,
 } from "./referral-rules";
 
 const NOW = new Date("2026-12-16T12:00:00.000Z");
-const live = { deletedAt: null, suspendedAt: null };
+const profile = { deletedAt: null, isMinor: false };
+const live: CodeOwnerState = {
+  role: "TALENT",
+  deletedAt: null,
+  suspendedAt: null,
+  talentProfile: profile,
+};
 const personal = (over: Partial<CodeState> = {}): CodeState => ({
   kind: "PERSONAL",
   status: "ACTIVE",
@@ -36,13 +45,41 @@ describe("unavailableReason (contract §3)", () => {
     ["erased owner", personal({ owner: null }), false, "REVOKED"],
     [
       "deleted owner",
-      personal({ owner: { deletedAt: NOW, suspendedAt: null } }),
+      personal({ owner: { ...live, deletedAt: NOW } }),
       false,
       "REVOKED",
     ],
     [
       "suspended owner",
-      personal({ owner: { deletedAt: null, suspendedAt: NOW } }),
+      personal({ owner: { ...live, suspendedAt: NOW } }),
+      false,
+      "REVOKED",
+    ],
+    [
+      "owner with no talent profile (unconfirmed sign-up)",
+      personal({ owner: { ...live, talentProfile: null } }),
+      false,
+      "REVOKED",
+    ],
+    [
+      "owner whose talent profile is deleted",
+      personal({
+        owner: { ...live, talentProfile: { ...profile, deletedAt: NOW } },
+      }),
+      false,
+      "REVOKED",
+    ],
+    [
+      "minor owner",
+      personal({
+        owner: { ...live, talentProfile: { ...profile, isMinor: true } },
+      }),
+      false,
+      "REVOKED",
+    ],
+    [
+      "owner who is no longer a talent",
+      personal({ owner: { ...live, role: "PRODUCER" } }),
       false,
       "REVOKED",
     ],
@@ -57,6 +94,50 @@ describe("unavailableReason (contract §3)", () => {
     ["used up", personal({ usesCount: 5 }), false, "USED_UP"],
   ])("%s → %s", (_label, code, paused, reason) => {
     expect(unavailableReason(code, paused, NOW)).toBe(reason);
+  });
+});
+
+describe("mayHoldPersonalCode", () => {
+  it("is true only for a talent with a live, adult talent profile", () => {
+    expect(mayHoldPersonalCode(live)).toBe(true);
+    // Suspension is checked where the code is used, not here.
+    expect(mayHoldPersonalCode({ ...live, suspendedAt: NOW })).toBe(true);
+    expect(mayHoldPersonalCode(null)).toBe(false);
+    expect(mayHoldPersonalCode({ ...live, talentProfile: null })).toBe(false);
+    expect(mayHoldPersonalCode({ ...live, deletedAt: NOW })).toBe(false);
+    expect(mayHoldPersonalCode({ ...live, role: "ADMIN" })).toBe(false);
+    expect(
+      mayHoldPersonalCode({
+        ...live,
+        talentProfile: { deletedAt: NOW, isMinor: false },
+      }),
+    ).toBe(false);
+    expect(
+      mayHoldPersonalCode({
+        ...live,
+        talentProfile: { deletedAt: null, isMinor: true },
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("inviterIsPublic", () => {
+  const visible = {
+    deletedAt: null,
+    hiddenAt: null,
+    isMinor: false,
+    visibility: "PUBLIC" as const,
+  };
+  it("is true only for a live, public, unhidden adult profile", () => {
+    expect(inviterIsPublic(visible)).toBe(true);
+    expect(inviterIsPublic(null)).toBe(false);
+    expect(inviterIsPublic({ ...visible, deletedAt: NOW })).toBe(false);
+    expect(inviterIsPublic({ ...visible, hiddenAt: NOW })).toBe(false);
+    expect(inviterIsPublic({ ...visible, isMinor: true })).toBe(false);
+    expect(
+      inviterIsPublic({ ...visible, visibility: "APPLICATIONS_ONLY" }),
+    ).toBe(false);
+    expect(inviterIsPublic({ ...visible, visibility: "HIDDEN" })).toBe(false);
   });
 });
 

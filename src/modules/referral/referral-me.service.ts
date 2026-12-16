@@ -7,12 +7,18 @@ import {
   type MyReferrals,
 } from "@shared";
 
+import { ForbiddenError } from "../../common/errors/app-error";
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
 import { ReferralCodesService } from "./referral-codes.service";
 import { firstNameOf, inviteeStatus, seatsOf } from "./referral-rules";
 
-/** GET /v1/me/referrals (contract §5). */
+/**
+ * GET /v1/me/referrals (contract §5). Only a talent with a live, adult
+ * talent profile has a personal code; anyone else (a fresh TALENT sign-up
+ * with no profile, a deleted profile, a minor) gets 403 FORBIDDEN and no
+ * code is made.
+ */
 @Injectable()
 export class ReferralMeService {
   constructor(
@@ -22,6 +28,12 @@ export class ReferralMeService {
 
   async forTalent(userId: string): Promise<MyReferrals> {
     const code = await this.codes.ensurePersonalCode(userId);
+    if (!code) {
+      throw new ForbiddenError(
+        "Forbidden",
+        "Invite friends opens once your talent profile is set up.",
+      );
+    }
     const [profile, qualifiedCount, redemptions] = await Promise.all([
       this.prisma.talentProfile.findUnique({
         where: { userId },

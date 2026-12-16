@@ -52,8 +52,11 @@ export class ReferralFixtures {
     });
   }
 
-  /** A finished talent with a live profile. */
-  async talent(displayName = "Mona Hassan"): Promise<User> {
+  /** A finished talent with a live profile (profile fields overridable). */
+  async talent(
+    displayName = "Mona Hassan",
+    profile: Partial<Prisma.TalentProfileCreateWithoutUserInput> = {},
+  ): Promise<User> {
     return this.prisma.user.create({
       data: {
         email: this.email(),
@@ -71,6 +74,7 @@ export class ReferralFixtures {
             languages: [],
             dialects: [],
             skills: [],
+            ...profile,
           },
         },
       },
