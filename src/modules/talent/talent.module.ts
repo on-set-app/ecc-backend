@@ -8,6 +8,8 @@ import { TalentBlockAdminController } from "./block/talent-block-admin.controlle
 import { TalentBlockAdminService } from "./block/talent-block-admin.service";
 import { TalentBlockRepository } from "./block/talent-block.repository";
 import { TalentBlockService } from "./block/talent-block.service";
+import { TalentPromptsController } from "./talent-prompts.controller";
+import { TalentPromptsService } from "./talent-prompts.service";
 import { TalentSearchController } from "./talent-search.controller";
 import { TalentController } from "./talent.controller";
 import { TalentRepository } from "./talent.repository";
@@ -21,11 +23,13 @@ import { TalentService } from "./talent.service";
   controllers: [
     TalentController,
     TalentSearchController,
+    TalentPromptsController,
     TalentBlockAdminController,
   ],
   providers: [
     TalentService,
     TalentRepository,
+    TalentPromptsService,
     TalentBlockService,
     TalentBlockRepository,
     TalentBlockAdminService,

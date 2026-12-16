@@ -38,6 +38,7 @@ import { SkillPickValidator } from "../skill-taxonomy/skill-picks";
 
 import { computeCompleteness } from "./helpers/completeness";
 import { isMinor } from "./helpers/age";
+import { answeredTalentPrompts } from "./helpers/pending-prompts";
 import { slugBaseFromDisplayName } from "./helpers/slug";
 import {
   toBlockedProducerView,
@@ -281,12 +282,23 @@ export class TalentService {
       merged.mediaAssets ?? [],
     );
 
+    // Round 4 set 3 (decision 5): a categories write that answers a one-time
+    // prompt records it as handled in the same write, so it never comes back
+    // (helpers/pending-prompts.ts).
+    const answeredPrompts =
+      input.categories !== undefined
+        ? answeredTalentPrompts(current, input.categories)
+        : [];
+
     const updated = await this.repo.update(current.id, {
       ...(input.displayName !== undefined && {
         displayName: redactContactDetails(input.displayName),
       }),
       ...(input.bio !== undefined && { bio: redactContactDetails(input.bio) }),
       ...(input.categories !== undefined && { categories: input.categories }),
+      ...(answeredPrompts.length > 0 && {
+        dismissedPrompts: { push: answeredPrompts },
+      }),
       ...(skills !== undefined && { skills }),
       ...(input.skillsDetailed !== undefined && {
         skillsDetailed: input.skillsDetailed,

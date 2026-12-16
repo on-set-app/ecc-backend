@@ -11,7 +11,11 @@ import type {
   TalentCategory,
 } from "@prisma/client";
 
-import { applyDeadlineCutoff } from "@shared";
+import {
+  applyDeadlineCutoff,
+  matchingCategories,
+  type TalentCategory as CanonicalTalentCategory,
+} from "@shared";
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
 import {
@@ -26,7 +30,7 @@ import {
  * selling position. See shared/matching/role-match.ts.
  */
 export interface DiscoverFilter {
-  readonly category?: TalentCategory;
+  readonly category?: CanonicalTalentCategory;
   readonly gender?: Gender;
   readonly governorate?: string;
   readonly q?: string;
@@ -78,7 +82,8 @@ export class DiscoveryRepository {
    *   - The `role.project` relation is included in one query (no N+1).
    *
    * Filters:
-   *   - category   → exact match on Role.category enum
+   *   - category   → Role.categories overlaps the values the shared rule
+   *                  matches (round 4 set 3: MODEL ↔ the modeling family)
    *   - gender     → exact match on Role.gender (talent's matching gender)
    *   - governorate → exact match on Project.governorate (location facet
    *                   is on the project, not the role)
@@ -148,7 +153,11 @@ export class DiscoveryRepository {
       // ON-SET Phase 2: filter targets categories[] (GIN-indexed). The
       // backfill guarantees categories ⊇ {category} on every row, so this
       // strictly widens the old scalar match once multi-category roles ship.
-      ...(filter.category ? { categories: { has: filter.category } } : {}),
+      // Round 4 set 3 (§1.2): a MODEL filter finds roles for any modeling
+      // kind, and a kind's filter also finds MODEL ("any kind") roles.
+      ...(filter.category
+        ? { categories: { hasSome: matchingCategories([filter.category]) } }
+        : {}),
       ...(filter.gender ? { gender: filter.gender } : {}),
       ...(filter.payStatus ? { payStatus: filter.payStatus } : {}),
       // ON-SET Phase 7 free text. This is `ILIKE '%term%'`, which no B-tree

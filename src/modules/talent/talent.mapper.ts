@@ -16,6 +16,7 @@ import { normalizeTalentCategories, SkillPick, SocialLink } from "@shared";
 import { ageBucketOf, ageFromDob } from "./helpers/age";
 import { computeCompleteness } from "./helpers/completeness";
 import { lastActiveBucket } from "./helpers/last-active";
+import { pendingTalentPrompts } from "./helpers/pending-prompts";
 import { buildVerifiedCount } from "./helpers/verified-count";
 
 export type TalentWithMedia = TalentProfile & {
@@ -109,8 +110,8 @@ const SHARED_KEYS = [
  * scars + tattooLocation are body-identifying marks; fears, maritalStatus
  * and educationLevel are personal circumstances casting does not need;
  * missingItems is the owner's own to-do list. Owner-only keys the mobile
- * schema does not require (hiddenAt, hiddenReason, blockedProducerIds) are
- * left out altogether.
+ * schema does not require (hiddenAt, hiddenReason, blockedProducerIds,
+ * pendingPrompts, …) are left out altogether.
  */
 type OwnerOnlyKey =
   | "bloodType"
@@ -313,6 +314,8 @@ function toOwnerView(
     hideAge: talent.hideAge,
     ageAlwaysHidden: talent.isMinor,
     locationPrecision: talent.locationPrecision,
+    // Round 4 set 3: computed fresh, so an answered prompt clears itself.
+    pendingPrompts: pendingTalentPrompts(talent),
   };
 }
 

@@ -2,7 +2,12 @@ import { Injectable, Logger } from "@nestjs/common";
 import { EventEmitter2, OnEvent } from "@nestjs/event-emitter";
 
 import type { ProjectApprovedPayload, RoleMatchedPayload } from "@shared";
-import { Events } from "@shared";
+import {
+  categoriesMatch,
+  Events,
+  matchingCategories,
+  normalizeTalentCategories,
+} from "@shared";
 
 import { DiscoveryRepository } from "./discovery.repository";
 
@@ -16,6 +21,8 @@ import { emitSettled } from "../../common/events/emit-settled";
 // visible talents by category AND gender and emit one RoleMatched event per
 // talent (the notification listener renders + pushes it). One alert per
 // talent per approval — never one per role — to keep the bell useful.
+// Categories match by the shared rule (round 4 set 3): a MODEL role reaches
+// every modeling kind, and a kind's role reaches talents still on MODEL.
 //
 // QA 2026-11-02:
 //   - gender is advisory for applying, but an alert is the platform saying
@@ -43,7 +50,11 @@ function roleFits(
 ): boolean {
   const genderOk = role.gender === null || role.gender === talent.gender;
   return (
-    genderOk && talent.categories.includes(role.category as TalentCategory)
+    genderOk &&
+    categoriesMatch(
+      normalizeTalentCategories([role.category]),
+      normalizeTalentCategories(talent.categories),
+    )
   );
 }
 
@@ -62,9 +73,11 @@ export class RoleMatchListener {
       const roles = await this.repo.listOpenRolesForProject(payload.projectId);
       if (roles.length === 0) return;
 
-      const categories = [
-        ...new Set(roles.map((r) => r.category as TalentCategory)),
-      ];
+      // Every talent category any role here matches, so the query finds
+      // the same talents roleFits accepts.
+      const categories = matchingCategories(
+        normalizeTalentCategories(roles.map((r) => r.category)),
+      );
       const matches = await this.repo.findMatchingTalentUsers(
         categories,
         ROLE_MATCH_FANOUT_CAP,

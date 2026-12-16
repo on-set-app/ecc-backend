@@ -11,6 +11,7 @@ export * from "./constants/trust";
 export * from "./enums/index";
 export * from "./errors/codes";
 export * from "./events/index";
+export * from "./matching/categories-match";
 export * from "./matching/role-match";
 export * from "./matching/skill-hits";
 export * from "./matching/weights";

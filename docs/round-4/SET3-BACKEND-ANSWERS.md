@@ -28,13 +28,18 @@ the contract.
   | `FITNESS_MODEL` | Fitness / Sports Modeling | موديل فيتنس / رياضة | Sportswear, gyms, active campaigns | لبس رياضي وجيم وإعلانات رياضية |
   | `PARTS_MODEL` | Parts Modeling | موديل أجزاء | Hands, feet, hair close-ups | لقطات قريبة للإيدين والرجلين والشعر |
   | `VOICE_OVER` | Voice acting | أداء صوتي | Voice-over and dubbing | تعليق صوتي ودبلجة |
-  | `MODEL` | Modeling (any type) | موديل (أي نوع) | — | — |
+  | `MODEL` | Modeling (any type) | موديل (أي نوع) | Modeling, kind not chosen yet | موديل، النوع لسه متحددش |
 
   Unchanged: ACTOR, COMMERCIAL_TALENT, CONTENT_CREATOR and EXTRA.
 - **Raw cap** `.max(12)` is accepted.
 - **Prompts:**
   - `TalentPromptValues = ['MODELING_KIND','VOICE_ACTING_BACK']`;
   - the route is `POST /v1/talents/me/prompts/:prompt/dismiss`, idempotent `204`.
+- **One-time, strictly:** a prompt that a profile write answers is recorded as handled, the same as a
+  dismissal. It never comes back, even if an older build later re-saves `MODEL` or drops `VOICE_OVER`
+  (the contract's "clears by itself" made strict).
+- **`MODEL` blurb** (`CATEGORY_META` stays non-nullable): EN "Modeling, kind not chosen yet",
+  AR "موديل، النوع لسه متحددش".
 - **Flag counts:** the production counts are only known when the migration runs at deploy, and this
   session can't reach production. The PR gives the rule plus a read-only SQL query for the counts.
   Whoever deploys runs it.

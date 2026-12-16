@@ -585,3 +585,13 @@ answering 409 `ACCOUNT_EXISTS`; the role is still set with `POST /auth/role` (no
   SCAM, PAYMENT, UNSAFE, NOT_INTERESTED, OTHER (Other needs a note) replace the draft's six; HARASSMENT and
   UNSAFE reports are high priority. Folded into SET3-CONTRACT.md §4.1/§4.3 and the answers file. The other
   four contract questions: build to the draft's proposals until the owner says otherwise.
+- 2026-12-16 — **Set 3 progress.** PRs into the integration branches (no merge to main, no deploy):
+  - ecc-admin **#5** (set-2 producer verification follow-ups: queue grouped by producer, entity type and
+    summary, new kind labels, back side, tax number, Didit approve guard, no reference number on personal
+    IDs, 409 PRODUCER_VERIFICATION_REQUIRED on project approve; review fixes: reviewer credit, live drawer
+    + Refresh, project review invalidation, paging and TZ-safe tests) — CI ✓, **merged** into admin
+    `feat/production-round-4-set3` (710c4a2). Admin main untouched (68b23de).
+  - ecc-backend **#18** talent types → 9 (review: no bugs; fixing one-time prompt persistence and a
+    non-nullable blurb), **#19** skill scales + import tooling, **#20** blocking, **#21** producer account
+    types + sign-up extras — open, in review. Project types (W2) still building.
+  - Mobile ask (relayed): `TalentSearchRow.reel: { durationSec: number | null } | null`, after #18.
