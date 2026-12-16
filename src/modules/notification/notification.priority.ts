@@ -91,6 +91,9 @@ const PRIORITY_BY_TYPE: Record<NotificationType, NotificationPriority> = {
   // push (it decides whether new projects can go live), not an interruption.
   PRODUCER_VERIFICATION_EXPIRING: NotificationPriorities.Standard,
   PRODUCER_VERIFICATION_EXPIRED: NotificationPriorities.Standard,
+  // Talent referral program: good news the talent did not wait for; a push,
+  // never an interruption.
+  REFERRAL_SEAT_EARNED: NotificationPriorities.Standard,
 };
 
 /**

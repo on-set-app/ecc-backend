@@ -601,6 +601,9 @@ export const NotificationTypeValues = [
   // the approval lapses. Both route to /verify-producer.
   "PRODUCER_VERIFICATION_EXPIRING",
   "PRODUCER_VERIFICATION_EXPIRED",
+  // Talent referral program: an invitee was ID-verified and the inviter got
+  // a seat back. params: seatsLeft. The app opens Invite friends.
+  "REFERRAL_SEAT_EARNED",
 ] as const;
 export type NotificationType = (typeof NotificationTypeValues)[number];
 
@@ -638,6 +641,7 @@ export const NotificationTypes = {
   ClientPicksReceived: "CLIENT_PICKS_RECEIVED",
   ProducerVerificationExpiring: "PRODUCER_VERIFICATION_EXPIRING",
   ProducerVerificationExpired: "PRODUCER_VERIFICATION_EXPIRED",
+  ReferralSeatEarned: "REFERRAL_SEAT_EARNED",
 } as const satisfies Record<string, NotificationType>;
 
 // --- ON-SET Phase 8: notification priority -----------------------------------

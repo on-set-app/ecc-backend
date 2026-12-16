@@ -200,6 +200,9 @@ enum NotificationType {
   // cron — "expires soon" (30 and 7 days before) and "expired".
   PRODUCER_VERIFICATION_EXPIRING
   PRODUCER_VERIFICATION_EXPIRED
+  // Talent referral program: a qualified invitee gave the inviter a seat
+  // back. params: seatsLeft.
+  REFERRAL_SEAT_EARNED
 }
 
 // ON-SET Phase 8: how urgently a notification reaches the phone. Decided at
@@ -399,10 +402,22 @@ model User {
   // hydrate or on a manual locale toggle. (Pre-Phase-2 rows keep whatever
   // they had — the default flip is not backfilled.)
   locale          String    @default("ar")
+  // Talent referral program (docs/referral/CONTRACT.md). Set together with
+  // the ReferralRedemption row when a talent signs up with a code:
+  // referredByUserId only for a PERSONAL code (its owner), referralCodeId for
+  // either kind. Cleared when the seat is released.
+  referredByUserId String?
+  referredBy       User?         @relation("UserReferredBy", fields: [referredByUserId], references: [id], onDelete: SetNull)
+  referrals        User[]        @relation("UserReferredBy")
+  referralCodeId   String?
+  referralCode     ReferralCode? @relation("UserReferralCode", fields: [referralCodeId], references: [id], onDelete: SetNull)
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
   deletedAt       DateTime?
 
+  // The talent's PERSONAL referral code (at most one: ownerUserId is unique).
+  personalReferralCode ReferralCode?       @relation("ReferralCodeOwner")
+  referralRedemption   ReferralRedemption? @relation("ReferralRedemptionUser")
   talentProfile    TalentProfile?
   producerProfile  ProducerProfile?
   verifications    Verification[]
@@ -421,6 +436,8 @@ model User {
   @@index([role, createdAt])
   @@index([deletedAt])
   @@index([suspendedAt])
+  @@index([referredByUserId])
+  @@index([referralCodeId])
 }
 
 // --- Sprint 7: Push notification device tokens --------------------------
@@ -601,6 +618,10 @@ model TalentProfile {
   // applicant list; ordering through a relation subquery is not indexable.
   // Written only by VerificationService.approve.
   idVerifiedAt DateTime?
+  // Talent referral program: set once, the first time this talent has
+  // REFERRAL_FOUNDING_THRESHOLD qualified invitees. Exposed as the boolean
+  // foundingTalent; never a search ranking input.
+  foundingTalentAt DateTime?
 
   applications Application[]
   bookings     Booking[]
@@ -1921,5 +1942,82 @@ model Skill {
 model SkillTaxonomyMeta {
   id        Int      @id @default(1)
   revision  Int      @default(1)
+  updatedAt DateTime @updatedAt
+}
+
+// --- Talent referral program (docs/referral/CONTRACT.md) --------------------
+
+enum ReferralCodeKind {
+  PERSONAL
+  CAMPAIGN
+}
+
+enum ReferralCodeStatus {
+  ACTIVE
+  PAUSED
+  REVOKED
+}
+
+model ReferralCode {
+  id          String             @id @default(cuid())
+  // Normalised (src/shared/referral/code.ts): upper-case, no spaces, dashes,
+  // underscores or ONSET prefix. Unique across both kinds.
+  code        String             @unique
+  kind        ReferralCodeKind
+  status      ReferralCodeStatus @default(ACTIVE)
+  // PERSONAL: the talent who owns it. Unique, so a talent has at most one
+  // personal code; NULL for every CAMPAIGN code (NULLs never collide).
+  ownerUserId String?            @unique
+  owner       User?              @relation("ReferralCodeOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
+  // CAMPAIGN: admin-facing name and the partner shown on the check screen.
+  label       String?
+  partnerName String?
+  maxUses     Int
+  // Seats taken. Changed only by the conditional update in the redemption
+  // transaction (and released by a role change before the profile exists).
+  usesCount   Int                @default(0)
+  expiresAt   DateTime?
+  // Admin who created a CAMPAIGN code (audit trail; no relation on purpose).
+  createdBy   String?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  redemptions   ReferralRedemption[]
+  referredUsers User[]               @relation("UserReferralCode")
+
+  @@index([kind, status, createdAt])
+}
+
+model ReferralRedemption {
+  id            String       @id @default(cuid())
+  codeId        String
+  code          ReferralCode @relation(fields: [codeId], references: [id], onDelete: Cascade)
+  // One redemption per user, ever: a second POST /auth/role never takes a
+  // second seat.
+  userId        String       @unique
+  user          User         @relation("ReferralRedemptionUser", fields: [userId], references: [id], onDelete: Cascade)
+  // The code owner at redemption time (PERSONAL only).
+  inviterUserId String?
+  // The X-Device-Id / body deviceId the app sent, if any.
+  deviceId      String?
+  // Self-referral suspected (the inviter used this device): counts as a
+  // sign-up, never qualifies for rewards.
+  flagged       Boolean      @default(false)
+  // Set when the invitee's ID verification is approved (and not flagged).
+  qualifiedAt   DateTime?
+  createdAt     DateTime     @default(now())
+
+  @@index([codeId, createdAt])
+  @@index([inviterUserId, createdAt])
+  @@index([deviceId])
+}
+
+// Small DB-backed settings store, one JSON value per key, admin-editable.
+// Keys live in src/shared/constants/referral.ts (APP_SETTING_KEYS). A missing
+// row means "defaults".
+model AppSetting {
+  key       String   @id
+  value     Json
+  updatedBy String?
   updatedAt DateTime @updatedAt
 }

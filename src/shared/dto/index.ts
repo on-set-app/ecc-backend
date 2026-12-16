@@ -19,6 +19,7 @@ export * from "./messaging";
 export * from "./notification";
 export * from "./invitation";
 export * from "./rating";
+export * from "./referral";
 export * from "./saved-search";
 export * from "./tape-request";
 export * from "./report";
