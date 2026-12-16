@@ -379,8 +379,13 @@ describe("MessagingListener talent.blocked_producer", () => {
     await listener.onTalentBlockedProducer({
       talentId: "talent-1",
       producerId: "producer-1",
+      closedThreads: 2,
     });
-    expect(closeThreadsBetween).toHaveBeenCalledWith("talent-1", "producer-1");
+    expect(closeThreadsBetween).toHaveBeenCalledWith(
+      "talent-1",
+      "producer-1",
+      2,
+    );
   });
 });
 

@@ -244,6 +244,13 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
       title: "Verification expired",
       body: "Your business verification has expired. Live projects stay up; renew it to publish new ones.",
     },
+    // Round 4 set 3: sent when a talent's block withdrew or declined
+    // something on the project. Neutral on purpose: it never says "blocked"
+    // and never gives a reason.
+    TALENT_UNAVAILABLE: {
+      title: "Availability update",
+      body: "{talent} is no longer available for {project}.",
+    },
   },
   // Arabic copy is gender-neutral: an actor's name never drives a gendered
   // verb ("قبل/قبلت" read as a form, not a sentence), and the reader is
@@ -411,6 +418,11 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
     PRODUCER_VERIFICATION_EXPIRED: {
       title: "توثيق حسابك خلص",
       body: "توثيق حسابك انتهى. مشاريعك المنشورة هتفضل ظاهرة، بس لازم تجدّده عشان تنشر مشاريع جديدة.",
+    },
+    // Same neutrality as the English: no block, no reason.
+    TALENT_UNAVAILABLE: {
+      title: "تحديث بخصوص مشروعك",
+      body: "{talent} مبقاش متاح لـ{project}.",
     },
   },
 };
