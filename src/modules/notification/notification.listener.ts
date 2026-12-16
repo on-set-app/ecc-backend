@@ -23,6 +23,7 @@ import {
   isVerificationTalentKind,
   NotificationSubjectTypes,
   NotificationTypes,
+  REFERRAL_INVITE_FRIENDS_ROUTE,
   type VerificationKind,
 } from "@shared";
 
@@ -379,8 +380,8 @@ export class NotificationListener {
   // --- Talent referral program -------------------------------------------
   // An invitee was ID-verified and the inviter got a seat back. Subject is
   // the inviter's own profile (an existing subject type, so old builds parse
-  // the row); no route: the new app opens Invite friends from the type (the
-  // push carries it in data), old builds show it generically.
+  // the row); the route opens Invite friends on the row and the push, and the
+  // push data also carries the type. Old builds show it generically.
 
   @OnEvent(Events.ReferralSeatEarned)
   async onReferralSeatEarned(
@@ -392,7 +393,7 @@ export class NotificationListener {
       tokens: { seatsLeft: String(payload.seatsLeft) },
       subjectType: NotificationSubjectTypes.Profile,
       subjectId: payload.talentProfileId ?? payload.recipientUserId,
-      actionRoute: null,
+      actionRoute: REFERRAL_INVITE_FRIENDS_ROUTE,
       data: {
         type: NotificationTypes.ReferralSeatEarned,
         seatsLeft: payload.seatsLeft,

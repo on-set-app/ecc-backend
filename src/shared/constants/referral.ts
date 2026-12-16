@@ -45,6 +45,9 @@ export const REFERRAL_PAUSED_MESSAGE_MAX_LENGTH = 300;
 /** GET /v1/public/signup-config may be cached this long. */
 export const SIGNUP_CONFIG_CACHE_SECONDS = 60;
 
+/** Mobile route a REFERRAL_SEAT_EARNED notification opens (Invite friends). */
+export const REFERRAL_INVITE_FRIENDS_ROUTE = "/invite-friends";
+
 /** The device header GET /v1/referrals/:code reads for its rate limit. */
 export const DEVICE_ID_HEADER = "X-Device-Id";
 

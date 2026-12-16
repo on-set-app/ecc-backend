@@ -168,6 +168,7 @@ describe("integration — referral qualification on ID approval", () => {
       expect(notes).toHaveLength(1);
       // seatsLeft = 6 - 1 = 5, in the owner's locale (default English).
       expect(notes[0]!.body).toContain("5");
+      expect(notes[0]!.actionRoute).toBe("/invite-friends");
 
       const mine = await request(server())
         .get("/v1/me/referrals")

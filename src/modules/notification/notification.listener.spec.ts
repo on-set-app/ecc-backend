@@ -404,7 +404,7 @@ describe("NotificationListener.onReferralSeatEarned (talent referral program)", 
         type: "REFERRAL_SEAT_EARNED",
         subjectType: "profile",
         subjectId: "tp-1",
-        actionRoute: null,
+        actionRoute: "/invite-friends",
         params: { seatsLeft: "3" },
         body: "A friend you invited got verified. You have 3 invites left.",
       }),
@@ -416,6 +416,7 @@ describe("NotificationListener.onReferralSeatEarned (talent referral program)", 
         (p: { recipientUserId?: string }) => p?.recipientUserId === "inviter-1",
       );
     expect(pushed).toMatchObject({
+      actionRoute: "/invite-friends",
       data: { type: "REFERRAL_SEAT_EARNED", seatsLeft: 3 },
     });
   });
