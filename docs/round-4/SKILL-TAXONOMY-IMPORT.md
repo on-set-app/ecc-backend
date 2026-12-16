@@ -8,7 +8,8 @@ admin panel stays the tool for small edits; use this for a whole new taxonomy.
 
 Put it at `prisma/skill-taxonomy-imports/<migration>.json`. The file name is the migration folder it
 generates, so it starts with a 14-digit timestamp later than every folder in `prisma/migrations/`,
-e.g. `prisma/skill-taxonomy-imports/20261220120000_r4s3_skill_taxonomy.json`.
+e.g. `prisma/skill-taxonomy-imports/20261220120000_r4s3_skill_taxonomy.json`. The generator refuses a
+name that sorts before `20261216120000_r4s3_skill_level_scales`, which adds the new scales' enum values.
 
 The file is the **whole** taxonomy, in display order. Anything already in the database that the file
 leaves out gets archived (see section 3).

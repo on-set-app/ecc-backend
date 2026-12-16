@@ -30,6 +30,13 @@ export const SKILL_TAXONOMY_IMPORTS_DIR = "prisma/skill-taxonomy-imports";
 export const SKILL_TAXONOMY_IMPORT_EXTENSION = ".json";
 /** A Prisma migration folder name: timestamp, underscore, snake_case. */
 export const SKILL_TAXONOMY_IMPORT_MIGRATION_NAME = /^\d{14}_[a-z0-9_]+$/;
+/**
+ * Adds the BACKGROUND / LICENCE enum values. An import must run after it:
+ * Postgres can't use an enum value in the transaction that added it, and
+ * Prisma applies migrations in folder-name order.
+ */
+export const SKILL_LEVEL_SCALES_MIGRATION =
+  "20261216120000_r4s3_skill_level_scales";
 
 export function skillTaxonomyImportFile(migration: string): string {
   return `${SKILL_TAXONOMY_IMPORTS_DIR}/${migration}${SKILL_TAXONOMY_IMPORT_EXTENSION}`;
@@ -167,6 +174,11 @@ export function buildSkillTaxonomyImportSql(
   if (!SKILL_TAXONOMY_IMPORT_MIGRATION_NAME.test(migration)) {
     throw new Error(
       `${migration} is not a migration folder name (<14-digit timestamp>_<snake_case>)`,
+    );
+  }
+  if (migration <= SKILL_LEVEL_SCALES_MIGRATION) {
+    throw new Error(
+      `${migration} must sort after ${SKILL_LEVEL_SCALES_MIGRATION} (the level scales it may use)`,
     );
   }
   const body = [

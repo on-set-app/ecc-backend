@@ -12,6 +12,7 @@ import {
 import {
   buildSkillTaxonomyImportSql,
   describeSkillTaxonomyImport,
+  SKILL_LEVEL_SCALES_MIGRATION,
   SKILL_TAXONOMY_IMPORT_EXTENSION,
   SKILL_TAXONOMY_IMPORTS_DIR,
   skillTaxonomyImportMigrationFile,
@@ -136,6 +137,9 @@ describe("buildSkillTaxonomyImportSql", () => {
     expect(() => buildSkillTaxonomyImportSql(content, "skills")).toThrow(
       /migration folder name/,
     );
+    expect(() =>
+      buildSkillTaxonomyImportSql(content, "20261201120000_too_early"),
+    ).toThrow(/must sort after 20261216120000_r4s3_skill_level_scales/);
     const hostile: SkillTaxonomyImport = {
       ...content,
       groups: [
@@ -150,6 +154,14 @@ describe("buildSkillTaxonomyImportSql", () => {
 });
 
 describe("committed skill taxonomy imports", () => {
+  it("know the migration that adds the level scales", () => {
+    expect(
+      existsSync(
+        join(REPO_ROOT, "prisma/migrations", SKILL_LEVEL_SCALES_MIGRATION),
+      ),
+    ).toBe(true);
+  });
+
   it("match the generator (run `pnpm data:skill-taxonomy-import-sql` after a content change)", () => {
     const dir = join(REPO_ROOT, SKILL_TAXONOMY_IMPORTS_DIR);
     const files = existsSync(dir)
