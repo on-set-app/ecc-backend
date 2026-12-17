@@ -3,6 +3,7 @@ import { type Report } from "@prisma/client";
 
 import type {
   AdminReportListResult,
+  AdminReportSubject,
   AdminReportView,
   CreateReportInput,
   ReportListQuery,
@@ -151,18 +152,20 @@ export class ReportService {
         : null;
     const subjects = await this.repo.describeSubjects(items);
     return {
-      items: items.map(
-        (row): AdminReportView => ({
-          ...toReportView(row),
-          ...toAdminReportFields(row),
-          reporter: reporterOf(row),
-          subject:
-            subjects.get(subjectKey(row.subjectType, row.subjectId)) ??
-            MISSING_SUBJECT,
-        }),
-      ),
+      items: items.map((row) => toAdminReport(row, subjects)),
       nextCursor,
     };
+  }
+
+  /**
+   * Round 4 set 3: one report in the queue's row shape, whatever its status,
+   * so an admin link (a talent block's report) opens it directly.
+   */
+  async getForAdmin(reportId: string): Promise<AdminReportView> {
+    const row = await this.repo.findForAdminWithReporter(reportId);
+    if (!row) throw new NotFoundError("Report not found");
+    const subjects = await this.repo.describeSubjects([row]);
+    return toAdminReport(row, subjects);
   }
 
   async markReviewing(reportId: string): Promise<ReportView> {
@@ -273,6 +276,21 @@ function alreadyResolved(report: Report | null): ReportAlreadyResolvedError {
     `This report was ${status.toLowerCase()} on ${report?.resolvedAt?.toISOString() ?? "an earlier date"}.`,
     { status },
   );
+}
+
+/** One admin queue row: the report, the reporter and the subject preview. */
+function toAdminReport(
+  row: ReportWithReporter,
+  subjects: ReadonlyMap<string, AdminReportSubject>,
+): AdminReportView {
+  return {
+    ...toReportView(row),
+    ...toAdminReportFields(row),
+    reporter: reporterOf(row),
+    subject:
+      subjects.get(subjectKey(row.subjectType, row.subjectId)) ??
+      MISSING_SUBJECT,
+  };
 }
 
 function reporterOf(row: ReportWithReporter): AdminReportView["reporter"] {
