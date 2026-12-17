@@ -503,9 +503,17 @@ export class TalentService {
     isOwner: boolean,
   ): void {
     if (isOwner) return;
-    if (talent.deletedAt !== null || talent.hiddenAt !== null)
-      throw new NotFoundError("Talent profile not found");
+    this.assertNotWithheld(talent);
     if (talent.visibility !== "PUBLIC")
+      throw new NotFoundError("Talent profile not found");
+  }
+
+  /**
+   * The predicates no relationship lifts: a soft-deleted account, a
+   * moderation hide, and a minor without approved guardian consent.
+   */
+  private assertNotWithheld(talent: TalentWithMedia): void {
+    if (talent.deletedAt !== null || talent.hiddenAt !== null)
       throw new NotFoundError("Talent profile not found");
     if (talent.isMinor && talent.guardianConsentStatus !== "APPROVED") {
       throw new NotFoundError("Talent profile not found");
@@ -535,18 +543,16 @@ export class TalentService {
     viewer: AuthUser | undefined,
   ): Promise<TalentPublicView> {
     const isOwner = viewer?.userId === talent.userId;
-    this.assertReadableByViewer(talent, isOwner);
     if (isOwner) return toTalentPublicView(talent, { audience: "OWNER" });
     if (viewer?.role === "PRODUCER") {
+      // Visibility for a producer depends on the two of them (the matrix in
+      // docs/mvp-plan.md), so it is decided in assertProducerMayView.
+      this.assertNotWithheld(talent);
       const producer = await this.assertProducerMayView(talent, viewer.userId);
-      // Contact stays hidden until a booking is confirmed (product rule).
-      const revealContact = await this.repo.hasAcceptedBookingWithProducer(
-        talent.id,
-        producer.id,
-      );
       return toTalentPublicView(talent, {
         audience: "CASTING",
-        revealContact,
+        // Contact stays hidden until a booking is confirmed (product rule).
+        revealContact: producer.booked,
         // Wardrobe and casting need weight; an unverified producer only
         // reaches a profile through their own applicants (N-6). Round 4
         // set 2: "verified" here means verified at some point — a producer
@@ -554,6 +560,7 @@ export class TalentService {
         revealWeight: producer.verified,
       });
     }
+    this.assertReadableByViewer(talent, false);
     if (viewer?.role === "ADMIN") {
       return toTalentPublicView(talent, {
         audience: "CASTING",
@@ -567,13 +574,25 @@ export class TalentService {
     return toTalentPublicView(talent, { audience: "PUBLIC" });
   }
 
-  /** Returns the viewing producer once every gate has passed. */
+  /**
+   * Returns the viewing producer once every gate has passed. In order:
+   *   1. a producer the talent blocked gets 404, whatever else holds;
+   *   2. visibility (docs/mvp-plan.md, "Visibility Matrix"): PUBLIC shows;
+   *      APPLICATIONS_ONLY shows to a producer the talent applied to (an
+   *      application not withdrawn) or holds an accepted booking with;
+   *      HIDDEN only to an accepted booking. Otherwise 404, as for anyone;
+   *   3. the search lock (403), unless the talent applied to them.
+   */
   private async assertProducerMayView(
     talent: TalentWithMedia,
     producerUserId: string,
-  ): Promise<{ id: string; verified: boolean }> {
+  ): Promise<{ id: string; verified: boolean; booked: boolean }> {
     const producer = await this.producers.findByUserId(producerUserId);
     if (!producer) {
+      // No producer profile to relate to the talent: only PUBLIC exists.
+      if (talent.visibility !== "PUBLIC") {
+        throw new NotFoundError("Talent profile not found");
+      }
       throw new ProducerNotApprovedForSearchError(
         "Publish your first project to view talent profiles",
       );
@@ -581,9 +600,17 @@ export class TalentService {
     if (talent.blockedProducers.includes(producer.id)) {
       throw new NotFoundError("Talent profile not found");
     }
+    const booked = await this.repo.hasAcceptedBookingWithProducer(
+      talent.id,
+      producer.id,
+    );
+    if (!(await this.visibleToProducer(talent, producer.id, booked))) {
+      throw new NotFoundError("Talent profile not found");
+    }
     const viewing = {
       id: producer.id,
       verified: producer.verified === true || Boolean(producer.verifiedAt),
+      booked,
     };
     if (producer.canSearchTalent) return viewing;
     const applied = await this.repo.hasApplicationToProducer(
@@ -605,6 +632,17 @@ export class TalentService {
       );
     }
     return viewing;
+  }
+
+  /** Step 2 of assertProducerMayView: may this producer see the profile at all? */
+  private async visibleToProducer(
+    talent: TalentWithMedia,
+    producerId: string,
+    booked: boolean,
+  ): Promise<boolean> {
+    if (talent.visibility === "PUBLIC" || booked) return true;
+    if (talent.visibility !== "APPLICATIONS_ONLY") return false;
+    return this.repo.hasLiveApplicationToProducer(talent.id, producerId);
   }
 
   /**
