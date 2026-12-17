@@ -143,8 +143,10 @@ Who applies: the person running `tofu apply` needs Owner on `on-set-prod` and Bi
 Account Administrator on the billing account (budget, drift reader's billing viewer).
 
 **Deferred table drop.** `deploy.yml` migrates before the traffic switch, so a release never
-drops a table the previous revision reads: `TalentUnavailableDay` (Calendar, removed in round 4
-set 2) is unused but kept; drop it in the next release.
+drops a table the previous revision reads: drop it one release after the last revision that reads
+it. `TalentUnavailableDay` (Calendar, removed in round 4 set 2) was kept through the set-2 and
+set-3 releases and is dropped by `20261217100000_drop_talent_unavailable_day`, since the revision
+in production (main f09b6bd, 2026-12-17) no longer reads it.
 
 ## Backend changes the deploy needs (not made here)
 

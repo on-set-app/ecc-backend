@@ -671,3 +671,16 @@ answering 409 `ACCOUNT_EXISTS`; the role is still set with `POST /auth/role` (no
        `SHIPPED_PROJECT_TYPE_MIGRATIONS`, so the dormant import tooling knows what shipped.
   - **Deferred:** backend follow-up #9 (Didit guard error codes, admin kind `deletedAt` filter, `hasBackDocument`),
     until referral #23 merges, because both edit the verification decide path.
+- 2026-12-17 — **Set 3 + referral deployed** (main f09b6bd; migrations through `20261216200000_referral_program`
+  ran in production). Two follow-up PRs to main, open and not merged (merging deploys):
+  - **#29** records what shipped: `LAST_SHIPPED_MIGRATION` → `20261216200000_referral_program`;
+    `SHIPPED_PROJECT_TYPE_MIGRATIONS` gets `20261216110000_project_types` with its sha256.
+  - **#31** the planned next-release cleanup: migration `20261217100000_drop_talent_unavailable_day` drops
+    `TalentUnavailableDay` and the schema loses the model and the `TalentProfile.unavailableDays` back-relation.
+    The revision in production never reads it; `calendar-removed.spec.ts` now pins that the table is gone.
+  - **Kept: the deprecated `conflict` fields.** Mobile main (1258090) still reads them on all four views:
+    discover role (`RoleRequirements`, role detail), booking (detail, accept sheet), invitation (Applications
+    tab), and the hub card, whose mobile schema still requires `HubInvitation.conflict`. They go once the app
+    stops reading them and that build is on phones. Admin main (2fbb08d) only mirrors the deprecated enums.
+  - `tofu apply` from set 2 is done: the owner's `gcloud scheduler jobs list` shows `cron-auth-rate-limit-sweep`
+    and `cron-producer-verification-expiry` enabled in `on-set-prod`.
