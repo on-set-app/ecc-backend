@@ -148,6 +148,14 @@ export class ReportRepository {
     return message;
   }
 
+  /** One report with the reporter's public identity (admin report link). */
+  findForAdminWithReporter(id: string): Promise<ReportWithReporter | null> {
+    return this.prisma.report.findUnique({
+      where: { id },
+      include: { reporter: { select: REPORTER_SELECT } },
+    });
+  }
+
   /** Admin queue rows with the reporter's public identity. */
   listForAdminWithReporter(
     filter: ReportListFilter,
@@ -156,6 +164,7 @@ export class ReportRepository {
       where: {
         ...(filter.status ? { status: filter.status } : {}),
         ...(filter.priority ? { priority: filter.priority } : {}),
+        ...(filter.source ? { source: filter.source } : {}),
       },
       // Priority desc → URGENT/HIGH/NORMAL float to top, then oldest-first
       // within priority bucket so older complaints get worked first.

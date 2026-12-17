@@ -157,13 +157,69 @@ describe("RoleMatchListener", () => {
     );
   });
 
-  it("passes the deduped category set and the producer to the matcher", async () => {
+  it("passes the deduped matching category set and the producer to the matcher", async () => {
     const { listener, repo } = makeListener();
     await listener.onProjectApproved(PAYLOAD);
+    // Round 4 set 3: the MODEL role reaches every modeling kind.
     expect(repo.findMatchingTalentUsers).toHaveBeenCalledWith(
-      ["ACTOR", "MODEL"],
+      [
+        "ACTOR",
+        "MODEL",
+        "FASHION_MODEL",
+        "BEAUTY_MODEL",
+        "FITNESS_MODEL",
+        "PARTS_MODEL",
+      ],
       expect.any(Number),
       "p1",
+    );
+  });
+
+  it("asks for a kind and talents still on MODEL for a role for one kind", async () => {
+    const { listener, repo } = makeListener({
+      roles: [{ ...ROLES[1], category: "FITNESS_MODEL" }],
+    });
+    await listener.onProjectApproved(PAYLOAD);
+    expect(repo.findMatchingTalentUsers).toHaveBeenCalledWith(
+      ["FITNESS_MODEL", "MODEL"],
+      expect.any(Number),
+      "p1",
+    );
+  });
+
+  // Round 4 set 3 (§1.2): MODEL means any modeling type both ways.
+  it("matches the modeling family by the shared rule", async () => {
+    const woman = (talentId: string, categories: string[]) => ({
+      userId: `u-${talentId}`,
+      talentId,
+      gender: "FEMALE",
+      categories,
+    });
+    const anyKind = makeListener({
+      matches: [
+        woman("fashion", ["FASHION_MODEL"]),
+        woman("voice", ["VOICE_OVER"]),
+      ],
+    });
+    await anyKind.listener.onProjectApproved(PAYLOAD);
+    expect(anyKind.events.emitAsync).toHaveBeenCalledTimes(1);
+    expect(anyKind.events.emitAsync).toHaveBeenCalledWith(
+      Events.RoleMatched,
+      expect.objectContaining({
+        recipientUserId: "u-fashion",
+        roleId: "r-model",
+      }),
+    );
+
+    const oneKind = makeListener({
+      roles: [{ ...ROLES[1], category: "BEAUTY_MODEL" }],
+      matches: [woman("legacy", ["MODEL"]), woman("parts", ["PARTS_MODEL"])],
+    });
+    await oneKind.listener.onProjectApproved(PAYLOAD);
+    expect(oneKind.events.emitAsync).toHaveBeenCalledTimes(1);
+    expect(oneKind.events.emitAsync).toHaveBeenCalledWith(
+      Events.RoleMatched,
+      expect.objectContaining({ recipientUserId: "u-legacy" }),
     );
   });
 

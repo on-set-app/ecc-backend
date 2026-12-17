@@ -6,6 +6,7 @@ import { SKILL_TAXONOMY_SEED, type SkillTaxonomyView } from "@shared";
 import {
   buildSkillTaxonomyMigrationSql,
   buildSkillTaxonomySeedSql,
+  SKILL_TAXONOMY_MIGRATION_ARCHIVED_VALUES,
   SKILL_TAXONOMY_MIGRATION_FILE,
 } from "./skill-taxonomy-migration-sql";
 
@@ -14,6 +15,7 @@ const REPO_ROOT = join(__dirname, "../../../..");
 function tinySeed(): SkillTaxonomyView {
   return {
     revision: 0,
+    levelScales: [],
     groups: [
       {
         id: "skg_x",
@@ -88,5 +90,26 @@ describe("committed skill taxonomy migration", () => {
       "utf8",
     );
     expect(committed).toBe(buildSkillTaxonomyMigrationSql(SKILL_TAXONOMY_SEED));
+  });
+
+  // Round 4 set 3 un-archived the voice skills in a later migration; the
+  // seed follows, but the round-3 file is history and keeps them archived.
+  it("keeps the voice skills archived as shipped, whatever the seed says", () => {
+    const skillRow = (sql: string, value: string) =>
+      sql
+        .split("\n")
+        .find(
+          (line) =>
+            line.trimStart().startsWith("('sk_") &&
+            line.includes(`, '${value}', `),
+        );
+    const shipped = buildSkillTaxonomyMigrationSql(SKILL_TAXONOMY_SEED);
+    const live = buildSkillTaxonomySeedSql(SKILL_TAXONOMY_SEED);
+    for (const value of SKILL_TAXONOMY_MIGRATION_ARCHIVED_VALUES) {
+      expect(skillRow(shipped, value)).toMatch(
+        /, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP\),?$/,
+      );
+      expect(skillRow(live, value)).toMatch(/, NULL, CURRENT_TIMESTAMP\),?$/);
+    }
   });
 });

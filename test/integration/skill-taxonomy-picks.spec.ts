@@ -143,7 +143,59 @@ describe("integration — talent skill picks against the live taxonomy", () => {
     ]).expect(200);
   });
 
+  // Round 4 set 3: SkillPick.level is nullable on input. null clears a
+  // stored level; an omitted level survives only on BACKGROUND / LICENCE
+  // sections, so a set-2 build that can't show those levels doesn't wipe
+  // them; on LANG / PRO it still means "no level".
+  it("keeps an omitted LICENCE level, clears it on null, and drops omitted PRO levels", async () => {
+    const LICENSED = SKILL_LEVELS.LICENCE.ar[1]!;
+    const drive = seedSection(null, 1);
+    await admin("patch", `/sections/${drive.id}`)
+      .send({ levels: "LICENCE" })
+      .expect(200);
+    const car = drive.skills.find((k) => !k.archived)!;
+    const talent = await actors.talent();
+    const stored = async () =>
+      (
+        await prisma.talentProfile.findUniqueOrThrow({
+          where: { id: talent.talentId },
+        })
+      ).skillsDetailed;
+
+    await patchPicks(talent.token, [
+      { skill: car.value, level: LICENSED },
+      { skill: guitarLike.value, level: PRO_TOP },
+    ]).expect(200);
+    const saved = await patchPicks(talent.token, [
+      { skill: car.value },
+      { skill: guitarLike.value },
+    ]).expect(200);
+    expect(await stored()).toEqual([
+      { skill: car.value, level: LICENSED },
+      { skill: guitarLike.value },
+    ]);
+    expect(saved.body.skillsDetailed).toEqual([
+      { skill: car.value, level: LICENSED },
+      { skill: guitarLike.value },
+    ]);
+
+    await patchPicks(talent.token, [{ skill: car.value, level: null }]).expect(
+      200,
+    );
+    expect(await stored()).toEqual([{ skill: car.value }]);
+
+    const offScale = await patchPicks(talent.token, [
+      { skill: car.value, level: PRO_TOP },
+    ]).expect(400);
+    expect(offScale.body.params.field).toBe("skillsDetailed.0.level");
+  });
+
   it("refuses an archived pick when the profile is created", async () => {
+    // The seed archives nothing since round 4 set 3; archive one first.
+    const retired = active[1]!;
+    await admin("patch", `/skills/${retired.id}`)
+      .send({ archived: true })
+      .expect(200);
     const user = await prisma.user.create({
       data: {
         phone: "+201096899999",
@@ -159,7 +211,7 @@ describe("integration — talent skill picks against the live taxonomy", () => {
       gender: "FEMALE",
       governorate: "Cairo",
       categories: ["ACTOR"],
-      skillsDetailed: [{ skill: "تعليق صوتي" }],
+      skillsDetailed: [{ skill: retired.value }],
     };
 
     const res = await http()

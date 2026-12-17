@@ -12,6 +12,7 @@ import {
   ReportListQuery as ReportListQuerySchema,
   ResolveReportInput as ResolveReportInputSchema,
   type AdminReportListResult,
+  type AdminReportView,
   type ReportListQuery,
   type ReportView,
   type ResolveReportInput,
@@ -40,7 +41,7 @@ import { ReportService } from "./report.service";
 // All endpoints require role=ADMIN. Mirrors VerificationAdminController +
 // ProjectAdminController structure:
 //
-//   GET   /v1/admin/reports[?status=&priority=&cursor=&limit=]
+//   GET   /v1/admin/reports[?status=&priority=&source=&cursor=&limit=]
 //   POST  /v1/admin/reports/:id/review     — OPEN → REVIEWING
 //   POST  /v1/admin/reports/:id/resolve    — terminal action
 //
@@ -61,6 +62,16 @@ export class ReportAdminController {
     @Query(new ZodValidationPipe(ReportListQuerySchema)) query: ReportListQuery,
   ): Promise<AdminReportListResult> {
     return this.reports.listForAdmin(query);
+  }
+
+  /**
+   * Round 4 set 3: one report in the queue's row shape, whatever its status,
+   * so an admin link (a talent block's report) opens it directly. 404 when
+   * there is no such report.
+   */
+  @Get(":id")
+  async get(@Param("id") id: string): Promise<AdminReportView> {
+    return this.reports.getForAdmin(id);
   }
 
   @Post(":id/review")

@@ -27,6 +27,7 @@ type RepoMock = {
   claimResolution: jest.Mock;
   redactMessage: jest.Mock;
   listForAdminWithReporter: jest.Mock;
+  findForAdminWithReporter: jest.Mock;
   describeSubjects: jest.Mock;
 };
 
@@ -61,6 +62,7 @@ function makeRepo(): RepoMock {
       .fn()
       .mockResolvedValue({ fromId: "u-author", threadId: "th1" }),
     listForAdminWithReporter: jest.fn().mockResolvedValue([]),
+    findForAdminWithReporter: jest.fn().mockResolvedValue(null),
     describeSubjects: jest.fn().mockResolvedValue(new Map()),
   };
 }
@@ -80,6 +82,8 @@ function row(overrides: Partial<Report> = {}): Report {
     resolvedAt: null,
     resolvedBy: null,
     resolutionNote: null,
+    source: "DIRECT",
+    blockReason: null,
     createdAt: now,
     ...overrides,
   };
@@ -405,5 +409,85 @@ describe("ReportService.resolve — once", () => {
     ).rejects.toBeInstanceOf(ReportAlreadyResolvedError);
     expect(repo.claimResolution).not.toHaveBeenCalled();
     expect(visibility.hide).not.toHaveBeenCalled();
+  });
+});
+
+// Round 4 set 3: a report filed by a block says so, with the block reason.
+describe("ReportService.listForAdmin — source", () => {
+  function withReporter(overrides: Partial<Report>) {
+    return {
+      ...row(overrides),
+      reporter: {
+        id: "u-rep",
+        role: "TALENT",
+        phone: null,
+        fullName: null,
+        talentProfile: { displayName: "Sara" },
+        producerProfile: null,
+      },
+    };
+  }
+
+  it("shows source and blockReason on every queue row", async () => {
+    const repo = makeRepo();
+    repo.listForAdminWithReporter.mockResolvedValue([
+      withReporter({ id: "r1" }),
+      withReporter({
+        id: "r2",
+        subjectType: "PRODUCER_PROFILE",
+        subjectId: "p1",
+        source: "BLOCK",
+        blockReason: "UNSAFE",
+      }),
+    ]);
+    const result = await makeService(repo).listForAdmin({ limit: 20 });
+    expect(result.items.map((i) => [i.id, i.source, i.blockReason])).toEqual([
+      ["r1", "DIRECT", null],
+      ["r2", "BLOCK", "UNSAFE"],
+    ]);
+  });
+
+  it("reads one report in the queue's row shape, whatever its status", async () => {
+    const repo = makeRepo();
+    repo.findForAdminWithReporter.mockResolvedValue(
+      withReporter({
+        id: "r9",
+        status: "RESOLVED",
+        subjectType: "PRODUCER_PROFILE",
+        subjectId: "p1",
+        source: "BLOCK",
+        blockReason: "SCAM",
+      }),
+    );
+    const subject = { type: "PRODUCER_PROFILE", id: "p1", label: "Nile" };
+    repo.describeSubjects.mockResolvedValue(
+      new Map([["PRODUCER_PROFILE:p1", subject]]),
+    );
+    const view = await makeService(repo).getForAdmin("r9");
+    expect(repo.findForAdminWithReporter).toHaveBeenCalledWith("r9");
+    expect(view).toMatchObject({
+      id: "r9",
+      status: "RESOLVED",
+      source: "BLOCK",
+      blockReason: "SCAM",
+      reporter: { userId: "u-rep", displayName: "Sara" },
+    });
+    expect(view.subject).toBe(subject);
+  });
+
+  it("is a 404 for an unknown report", async () => {
+    const repo = makeRepo();
+    await expect(makeService(repo).getForAdmin("nope")).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    expect(repo.describeSubjects).not.toHaveBeenCalled();
+  });
+
+  it("hands ?source= to the queue read", async () => {
+    const repo = makeRepo();
+    await makeService(repo).listForAdmin({ source: "BLOCK", limit: 20 });
+    expect(repo.listForAdminWithReporter).toHaveBeenCalledWith(
+      expect.objectContaining({ source: "BLOCK", limit: 20 }),
+    );
   });
 });

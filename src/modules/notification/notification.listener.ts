@@ -10,10 +10,12 @@ import type {
   ProducerVerificationExpiryPayload,
   ProjectDatesChangedPayload,
   RatingCreatedPayload,
+  ReferralSeatEarnedPayload,
   RatingReminderPayload,
   RoleMatchedPayload,
   SavedRoleDeadlinePayload,
   ShootEventPayload,
+  TalentUnavailablePayload,
   TapeRequestEventPayload,
   VerificationDecidedPayload,
 } from "@shared";
@@ -22,6 +24,7 @@ import {
   isVerificationTalentKind,
   NotificationSubjectTypes,
   NotificationTypes,
+  REFERRAL_INVITE_FRIENDS_ROUTE,
   type VerificationKind,
 } from "@shared";
 
@@ -242,6 +245,30 @@ export class NotificationListener {
   }
 
   // ---------------------------------------------------------------------------
+  // Talent unavailable (round 4 set 3)
+  // ---------------------------------------------------------------------------
+  // A talent's block withdrew or declined something on the producer's
+  // projects: one neutral row per project, sent as one batch. The per-item
+  // notices those changes would normally send are never emitted.
+
+  @OnEvent(Events.TalentUnavailable)
+  async onTalentUnavailable(payload: TalentUnavailablePayload): Promise<void> {
+    await this.sender.sendMany(
+      payload.projects.map((project) => ({
+        type: NotificationTypes.TalentUnavailable,
+        recipientUserId: payload.recipientUserId,
+        tokens: {
+          talent: payload.talentDisplayName,
+          project: project.projectTitle,
+        },
+        subjectType: NotificationSubjectTypes.Project,
+        subjectId: project.projectId,
+        actionRoute: `/projects/${project.projectId}`,
+      })),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
   // Rating events (Sprint 10)
   // ---------------------------------------------------------------------------
 
@@ -372,6 +399,30 @@ export class NotificationListener {
       subjectType: NotificationSubjectTypes.Profile,
       subjectId: payload.producerId,
       actionRoute: PRODUCER_VERIFY_ROUTE,
+    });
+  }
+
+  // --- Talent referral program -------------------------------------------
+  // An invitee was ID-verified and the inviter got a seat back. Subject is
+  // the inviter's own profile (an existing subject type, so old builds parse
+  // the row); the route opens Invite friends on the row and the push, and the
+  // push data also carries the type. Old builds show it generically.
+
+  @OnEvent(Events.ReferralSeatEarned)
+  async onReferralSeatEarned(
+    payload: ReferralSeatEarnedPayload,
+  ): Promise<void> {
+    await this.materialize({
+      type: NotificationTypes.ReferralSeatEarned,
+      recipientUserId: payload.recipientUserId,
+      tokens: { seatsLeft: String(payload.seatsLeft) },
+      subjectType: NotificationSubjectTypes.Profile,
+      subjectId: payload.talentProfileId ?? payload.recipientUserId,
+      actionRoute: REFERRAL_INVITE_FRIENDS_ROUTE,
+      data: {
+        type: NotificationTypes.ReferralSeatEarned,
+        seatsLeft: payload.seatsLeft,
+      },
     });
   }
 

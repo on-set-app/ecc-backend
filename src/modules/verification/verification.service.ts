@@ -56,6 +56,10 @@ import {
 } from "./verification.mapper";
 import { VerificationRepository } from "./verification.repository";
 import { emitSettled } from "../../common/events/emit-settled";
+import {
+  announceSeatEarned,
+  qualifyReferralInTx,
+} from "../referral/referral-qualification";
 
 // =============================================================================
 // Verification service (ON-SET Phase 6).
@@ -401,52 +405,64 @@ export class VerificationService {
     const v = this.expectPending(found);
     const now = new Date();
 
-    const { updated, incomplete, renewal } = await this.prisma.$transaction(
-      async (tx) => {
-        await lockVerificationsOf(tx, v.userId);
-        // Again under the lock: a Didit update may have landed since.
-        await this.assertManualDecision(tx, found, filedAs, "approve");
-        // QA 2026-11-02: status-guarded, so parallel approve/reject calls
-        // have exactly one winner; the rest 409 and run no side effects.
-        const won = await this.repo.decide(
-          verificationId,
-          {
-            status: "APPROVED",
-            reviewedAt: now,
-            reviewedBy: adminUserId,
-            rejectionReason: null,
-            referenceNumber: input.referenceNumber ?? null,
-          },
-          tx,
-        );
-        if (!won) throw alreadyDecided();
-        const next = await tx.verification.findUniqueOrThrow({
-          where: { id: verificationId },
-        });
-
-        if (filedAs === "TALENT") {
-          // updateMany, not update: a user without a talent profile is a
-          // no-op rather than a thrown transaction.
-          await tx.talentProfile.updateMany({
-            where: { userId: v.userId, deletedAt: null },
-            data: { idVerifiedAt: now },
-          });
-          return { updated: next, incomplete: false, renewal: false };
-        }
-
-        const { incomplete, renewal } =
-          await this.producerVerification.afterApprovalInTx(
+    const { updated, incomplete, renewal, seatEarned } =
+      await this.prisma.$transaction(
+        async (tx) => {
+          await lockVerificationsOf(tx, v.userId);
+          // Again under the lock: a Didit update may have landed since.
+          await this.assertManualDecision(tx, found, filedAs, "approve");
+          // QA 2026-11-02: status-guarded, so parallel approve/reject calls
+          // have exactly one winner; the rest 409 and run no side effects.
+          const won = await this.repo.decide(
+            verificationId,
+            {
+              status: "APPROVED",
+              reviewedAt: now,
+              reviewedBy: adminUserId,
+              rejectionReason: null,
+              referenceNumber: input.referenceNumber ?? null,
+            },
             tx,
-            v.userId,
-            v.kind as VerificationKind,
-            now,
           );
-        return { updated: next, incomplete, renewal };
-      },
-      // A Didit start or reconcile may hold the user's lock across a call
-      // to Didit; the default 5 s would time this decision out behind it.
-      VERIFICATION_LOCK_TX,
-    );
+          if (!won) throw alreadyDecided();
+          const next = await tx.verification.findUniqueOrThrow({
+            where: { id: verificationId },
+          });
+
+          if (filedAs === "TALENT") {
+            // updateMany, not update: a user without a talent profile is a
+            // no-op rather than a thrown transaction.
+            const stamped = await tx.talentProfile.updateMany({
+              where: { userId: v.userId, deletedAt: null },
+              data: { idVerifiedAt: now },
+            });
+            // Talent referral program (contract §6): a verified talent
+            // qualifies their redemption, in this same transaction.
+            const seatEarned =
+              stamped.count > 0
+                ? await qualifyReferralInTx(tx, v.userId, now)
+                : null;
+            return {
+              updated: next,
+              incomplete: false,
+              renewal: false,
+              seatEarned,
+            };
+          }
+
+          const { incomplete, renewal } =
+            await this.producerVerification.afterApprovalInTx(
+              tx,
+              v.userId,
+              v.kind as VerificationKind,
+              now,
+            );
+          return { updated: next, incomplete, renewal, seatEarned: null };
+        },
+        // A Didit start or reconcile may hold the user's lock across a call
+        // to Didit; the default 5 s would time this decision out behind it.
+        VERIFICATION_LOCK_TX,
+      );
 
     await emitSettled(this.events, Events.VerificationApproved, {
       verificationId: updated.id,
@@ -456,6 +472,8 @@ export class VerificationService {
       ...(incomplete ? { incomplete: true } : {}),
       ...(incomplete && renewal ? { renewal: true } : {}),
     });
+
+    await announceSeatEarned(this.events, seatEarned);
 
     // Admin-only caller: keep the raw documentUrl (round 4 A3).
     return toReviewerVerificationView(updated);

@@ -34,12 +34,17 @@ import type { Dialect, LegacyTalentCategory } from "../enums/index";
 //   kidOnly — shown ONLY for kid-talent accounts (school group)
 // =============================================================================
 
-export type SkillLevelScale = "LANG" | "PRO";
+export type SkillLevelScale = "LANG" | "PRO" | "BACKGROUND" | "LICENCE";
 
 /**
  * Level ladders. Index order is the canonical proficiency order
  * (lowest → highest); the STORED value for a chosen level is the Arabic
- * string at that index.
+ * string at that index — permanent, like a skill value.
+ *
+ * Round 4 set 3 (B2): BACKGROUND (professional background sections) and
+ * LICENCE (driving sections) are new. Their Arabic values were set once in
+ * docs/round-4/SET3-BACKEND-ANSWERS.md, with no diacritics, and no stored
+ * value repeats across scales.
  */
 export const SKILL_LEVELS: Record<
   SkillLevelScale,
@@ -52,6 +57,14 @@ export const SKILL_LEVELS: Record<
   PRO: {
     ar: ["هوبي", "متقدم", "احترافي"],
     en: ["Hobby", "Advanced", "Professional"],
+  },
+  BACKGROUND: {
+    ar: ["على دراية", "اشتغلت فيه", "مؤهل"],
+    en: ["Familiar", "Worked in it", "Qualified"],
+  },
+  LICENCE: {
+    ar: ["بتعلم", "معايا رخصة", "محترف"],
+    en: ["Learner", "Licensed", "Professional"],
   },
 };
 
@@ -392,18 +405,16 @@ export function skillMeta(value: string): SkillMeta | undefined {
  * Skill tag appended by the Phase 2 migration to preserve a talent's
  * pre-ON-SET category identity when their category is remapped
  * (locked decision 2026-08-02). 'غناء' is a canonical taxonomy item;
- * 'رقص' and 'تقديم' live in the legacy bucket by design. VOICE_OVER (retired
- * in production round 3) has no tag: voice-over left the product.
+ * 'رقص' and 'تقديم' live in the legacy bucket by design. VOICE_OVER was
+ * never tagged (round 3 retired it to ACTOR) and is a canonical category
+ * again since round 4 set 3, so it is not a legacy category any more.
  */
 export const LEGACY_CATEGORY_SKILL_TAGS = {
   DANCER: "رقص",
   SINGER: "غناء",
   PRESENTER: "تقديم",
   PROMOTER: "تقديم",
-} as const satisfies Record<
-  Exclude<LegacyTalentCategory, "VOICE_OVER">,
-  string
->;
+} as const satisfies Record<LegacyTalentCategory, string>;
 
 /**
  * Production round 2 (decision 12): the dialect "skills" the talk group used

@@ -223,7 +223,7 @@ describe("integration — QA talent API pieces", () => {
 
     await as(talent)
       .post("/v1/talents/me/block", { producerId: blocked.producerId })
-      .expect(204);
+      .expect(200);
 
     const me = await as(talent).get("/v1/talents/me").expect(200);
     expect(me.body.blockedProducerIds).toEqual([blocked.producerId]);
@@ -267,10 +267,10 @@ describe("integration — QA talent API pieces", () => {
 
     await as(talent)
       .post("/v1/talents/me/block", { producerId: first.producerId })
-      .expect(204);
+      .expect(200);
     await as(talent)
       .post("/v1/talents/me/block", { producerId: second.producerId })
-      .expect(204);
+      .expect(200);
 
     const list = await as(talent).get("/v1/talents/me/blocks").expect(200);
     expect(

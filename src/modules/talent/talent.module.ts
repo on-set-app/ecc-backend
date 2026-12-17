@@ -2,8 +2,15 @@ import { Module } from "@nestjs/common";
 
 import { PrismaModule } from "../../infra/prisma/prisma.module";
 import { ProducerModule } from "../producer/producer.module";
+import { ReferralModule } from "../referral/referral.module";
 import { SkillTaxonomyModule } from "../skill-taxonomy/skill-taxonomy.module";
 
+import { TalentBlockAdminController } from "./block/talent-block-admin.controller";
+import { TalentBlockAdminService } from "./block/talent-block-admin.service";
+import { TalentBlockRepository } from "./block/talent-block.repository";
+import { TalentBlockService } from "./block/talent-block.service";
+import { TalentPromptsController } from "./talent-prompts.controller";
+import { TalentPromptsService } from "./talent-prompts.service";
 import { TalentSearchController } from "./talent-search.controller";
 import { TalentController } from "./talent.controller";
 import { TalentRepository } from "./talent.repository";
@@ -13,9 +20,21 @@ import { TalentService } from "./talent.service";
 // for the canSearchTalent gate on talent search (Sprint 3). The same import
 // pattern is used in ProjectModule for the cross-module ownership check.
 @Module({
-  imports: [PrismaModule, ProducerModule, SkillTaxonomyModule],
-  controllers: [TalentController, TalentSearchController],
-  providers: [TalentService, TalentRepository],
+  imports: [PrismaModule, ProducerModule, SkillTaxonomyModule, ReferralModule],
+  controllers: [
+    TalentController,
+    TalentSearchController,
+    TalentPromptsController,
+    TalentBlockAdminController,
+  ],
+  providers: [
+    TalentService,
+    TalentRepository,
+    TalentPromptsService,
+    TalentBlockService,
+    TalentBlockRepository,
+    TalentBlockAdminService,
+  ],
   exports: [TalentService, TalentRepository],
 })
 export class TalentModule {}

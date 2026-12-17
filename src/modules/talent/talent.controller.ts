@@ -4,6 +4,7 @@ import {
   Delete,
   Get,
   HttpCode,
+  Logger,
   Param,
   Patch,
   Post,
@@ -16,6 +17,7 @@ import {
   UpdateTalentPrivacyInput as UpdateTalentPrivacyInputSchema,
   UpdateTalentProfileInput as UpdateTalentProfileInputSchema,
   type BlockProducerInput,
+  type BlockProducerResult,
   type BlockedProducerList,
   type CreateTalentProfileInput,
   type ExternalCreditInput,
@@ -33,14 +35,24 @@ import { Public } from "../../common/decorators/public.decorator";
 import { RoleScope } from "../../common/decorators/role-scope.decorator";
 import { Roles } from "../../common/decorators/roles.decorator";
 import { ZodValidationPipe } from "../../common/pipes/zod-validation.pipe";
+import { ReferralCodesService } from "../referral/referral-codes.service";
+import { ReferralRedemptionService } from "../referral/referral-redemption.service";
 
+import { TalentBlockService } from "./block/talent-block.service";
 import { toTalentPublicView, type TalentWithMedia } from "./talent.mapper";
 import { TalentService } from "./talent.service";
 
 @RoleScope("TALENT")
 @Controller({ path: "talents", version: "1" })
 export class TalentController {
-  constructor(private readonly talent: TalentService) {}
+  private readonly log = new Logger(TalentController.name);
+
+  constructor(
+    private readonly talent: TalentService,
+    private readonly blocks: TalentBlockService,
+    private readonly referrals: ReferralRedemptionService,
+    private readonly referralCodes: ReferralCodesService,
+  ) {}
 
   @Post("me")
   @Roles("TALENT")
@@ -49,7 +61,22 @@ export class TalentController {
     @Body(new ZodValidationPipe(CreateTalentProfileInputSchema))
     body: CreateTalentProfileInput,
   ): Promise<TalentPublicView> {
+    // Talent referral program safety net (contract §4): with the switch on,
+    // no redemption, no profile → REFERRAL_CODE_REQUIRED.
+    await this.referrals.assertMayCreateTalentProfile(user.userId);
     const profile = await this.talent.createForUser(user.userId, body);
+    // Every adult talent gets a personal code (minors none: ensure returns
+    // null). Best effort: GET /me/referrals creates it lazily if this fails,
+    // so the profile is never lost over it.
+    await this.referralCodes
+      .ensurePersonalCode(user.userId)
+      .catch((err: unknown) =>
+        this.log.warn(
+          `Personal referral code not created for ${user.userId}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        ),
+      );
     return toTalentPublicView(profile as TalentWithMedia, {
       viewerIsOwner: true,
     });
@@ -90,15 +117,19 @@ export class TalentController {
     });
   }
 
+  /**
+   * Round 4 set 3: block with an optional reason, note and report. Runs the
+   * cascade on every block; answers 200 with what changed (was 204).
+   */
   @Post("me/block")
   @Roles("TALENT")
-  @HttpCode(204)
-  async block(
+  @HttpCode(200)
+  block(
     @CurrentUser() user: AuthUser,
     @Body(new ZodValidationPipe(BlockProducerInputSchema))
     body: BlockProducerInput,
-  ): Promise<void> {
-    await this.talent.blockProducer(user.userId, body.producerId);
+  ): Promise<BlockProducerResult> {
+    return this.blocks.block(user.userId, body);
   }
 
   /** N-07 Blocked accounts: the caller's own blocks, newest first. */
@@ -137,7 +168,7 @@ export class TalentController {
     @CurrentUser() user: AuthUser,
     @Param("producerId") producerId: string,
   ): Promise<void> {
-    await this.talent.unblockProducer(user.userId, producerId);
+    await this.blocks.unblock(user.userId, producerId);
   }
 
   @Public()

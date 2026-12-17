@@ -11,7 +11,11 @@ import type {
   TalentCategory,
 } from "@prisma/client";
 
-import { applyDeadlineCutoff } from "@shared";
+import {
+  applyDeadlineCutoff,
+  matchingCategories,
+  type TalentCategory as CanonicalTalentCategory,
+} from "@shared";
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
 import {
@@ -26,12 +30,22 @@ import {
  * selling position. See shared/matching/role-match.ts.
  */
 export interface DiscoverFilter {
-  readonly category?: TalentCategory;
+  readonly category?: CanonicalTalentCategory;
   readonly gender?: Gender;
   readonly governorate?: string;
   readonly q?: string;
   readonly payStatus?: PayStatus;
+  /** Legacy: projects whose type key's legacyType is this (= Project.type). */
   readonly projectType?: ProjectType;
+  /** Round 4 set 3: one type key; an unknown key matches nothing. */
+  readonly projectTypeKey?: string;
+  /** Round 4 set 3: any type of the group with this slug. */
+  readonly projectTypeGroup?: string;
+  /**
+   * Round 4 set 3: one project's roles (the talent Project page). Feed only;
+   * never part of a saved search.
+   */
+  readonly projectId?: string;
   /**
    * ON-SET 2 (T-05): producers whose roles this read leaves out. Only the
    * saved-search alert passes it (the talent's own block list, the same rule
@@ -58,6 +72,20 @@ export type DiscoverableRoleRow = Role & {
   project: Project & { producer: ProducerProfile };
 };
 
+/**
+ * Round 4 set 3 (contract §3.5): at most one of the three is set (the query
+ * schema refuses more). Project.type always holds the key's legacyType, so
+ * the legacy facet keeps reading it. Archived types and groups still match.
+ */
+function projectTypeWhere(filter: DiscoverFacets): Prisma.ProjectWhereInput {
+  if (filter.projectTypeKey) return { typeKey: filter.projectTypeKey };
+  if (filter.projectTypeGroup) {
+    return { typeEntry: { group: { slug: filter.projectTypeGroup } } };
+  }
+  if (filter.projectType) return { type: filter.projectType };
+  return {};
+}
+
 @Injectable()
 export class DiscoveryRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -78,7 +106,8 @@ export class DiscoveryRepository {
    *   - The `role.project` relation is included in one query (no N+1).
    *
    * Filters:
-   *   - category   → exact match on Role.category enum
+   *   - category   → Role.categories overlaps the values the shared rule
+   *                  matches (round 4 set 3: MODEL ↔ the modeling family)
    *   - gender     → exact match on Role.gender (talent's matching gender)
    *   - governorate → exact match on Project.governorate (location facet
    *                   is on the project, not the role)
@@ -137,18 +166,23 @@ export class DiscoveryRepository {
   private buildOpenWhere(filter: DiscoverFacets): Prisma.RoleWhereInput {
     return {
       closedAt: null,
+      ...(filter.projectId ? { projectId: filter.projectId } : {}),
       project: {
         // Q1.5 (QA T-18) + QA 2026-11-02: ended shoots, lapsed deadlines and
         // suspended/deleted producers are out of the feed at once, not at
         // the next hourly sweep. See open-role.predicate.ts.
         ...openRoleProjectWhere(new Date()),
         ...(filter.governorate ? { governorate: filter.governorate } : {}),
-        ...(filter.projectType ? { type: filter.projectType } : {}),
+        ...projectTypeWhere(filter),
       },
       // ON-SET Phase 2: filter targets categories[] (GIN-indexed). The
       // backfill guarantees categories ⊇ {category} on every row, so this
       // strictly widens the old scalar match once multi-category roles ship.
-      ...(filter.category ? { categories: { has: filter.category } } : {}),
+      // Round 4 set 3 (§1.2): a MODEL filter finds roles for any modeling
+      // kind, and a kind's filter also finds MODEL ("any kind") roles.
+      ...(filter.category
+        ? { categories: { hasSome: matchingCategories([filter.category]) } }
+        : {}),
       ...(filter.gender ? { gender: filter.gender } : {}),
       ...(filter.payStatus ? { payStatus: filter.payStatus } : {}),
       // ON-SET Phase 7 free text. This is `ILIKE '%term%'`, which no B-tree

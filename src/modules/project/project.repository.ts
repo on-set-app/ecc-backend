@@ -105,17 +105,28 @@ export class ProjectRepository {
    */
   async update(
     id: string,
-    data: Prisma.ProjectUpdateInput,
+    // Unchecked: scalar foreign keys (typeKey) work in the guarded
+    // updateMany below, where relation writes would not.
+    data: Prisma.ProjectUncheckedUpdateInput,
     options: { expectStatus?: ProjectStatus } = {},
   ): Promise<ProjectWithRoles> {
     if (options.expectStatus) {
-      const result = await this.prisma.project.updateMany({
-        where: { id, deletedAt: null, status: options.expectStatus },
-        data: data as Prisma.ProjectUpdateManyMutationInput,
-      });
+      const where = { id, deletedAt: null, status: options.expectStatus };
+      // An empty patch (a set-2 build echoing the stored type) writes
+      // nothing: Prisma answers updateMany({ data: {} }) with count 0 and no
+      // query, so check the guard with a count instead.
+      const matched =
+        Object.keys(data).length === 0
+          ? await this.prisma.project.count({ where })
+          : (
+              await this.prisma.project.updateMany({
+                where,
+                data: data as Prisma.ProjectUncheckedUpdateManyInput,
+              })
+            ).count;
       const fresh = await this.findById(id);
       if (!fresh) throw new NotFoundError("Project not found");
-      if (result.count === 0) {
+      if (matched === 0) {
         throw new ProjectNotEditableError(
           "Project not editable — it changed state while saving",
         );

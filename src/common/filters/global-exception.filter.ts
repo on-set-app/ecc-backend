@@ -21,8 +21,18 @@ export interface ErrorEnvelope {
   title: string;
   detail?: string;
   params?: Record<string, unknown>;
+  // Talent referral program: REFERRAL_CODE_INVALID repeats its params here,
+  // the name docs/referral/CONTRACT.md uses. Absent on every other error.
+  details?: Record<string, unknown>;
   requestId: string;
   timestamp: string;
+}
+
+function hasDetails(
+  exception: AppError,
+): exception is AppError & { details: Record<string, unknown> } {
+  const details = (exception as { details?: unknown }).details;
+  return typeof details === "object" && details !== null;
 }
 
 // RFC 7807 `type` is an identifier, not a link. A URN keeps it stable and
@@ -82,6 +92,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
         params: Object.keys(exception.params).length
           ? exception.params
           : undefined,
+        ...(hasDetails(exception) ? { details: exception.details } : {}),
         requestId,
         timestamp,
       };

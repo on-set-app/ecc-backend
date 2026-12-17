@@ -12,6 +12,11 @@ import {
   type VerificationView,
 } from "@shared";
 
+import {
+  accountGroupOf,
+  accountTypeKeyOf,
+} from "../producer/producer-account.rules";
+
 export const VERIFICATION_APPLICANT_INCLUDE = {
   diditSession: true,
   user: {
@@ -39,6 +44,12 @@ export const VERIFICATION_APPLICANT_INCLUDE = {
           companyName: true,
           logoUrl: true,
           entityType: true,
+          // Round 4 set 3 (accountGroupOf reads companyType too).
+          companyType: true,
+          accountGroup: true,
+          accountTypeKey: true,
+          contactName: true,
+          jobTitle: true,
         },
       },
     },
@@ -98,6 +109,22 @@ export function toReviewerVerificationView(
   return { ...toVerificationView(v), documentUrl: v.documentUrl ?? null };
 }
 
+/** Group and type (derived for a row an older revision wrote), contact person. */
+function producerAccountOf(
+  producer: NonNullable<VerificationWithApplicant["user"]["producerProfile"]>,
+): Pick<
+  AdminVerificationProfile,
+  "accountGroup" | "accountTypeKey" | "contactName" | "jobTitle"
+> {
+  const accountGroup = accountGroupOf(producer);
+  return {
+    accountGroup,
+    accountTypeKey: accountTypeKeyOf(producer, accountGroup),
+    contactName: producer.contactName ?? null,
+    jobTitle: producer.jobTitle ?? null,
+  };
+}
+
 function profileOf(
   v: VerificationWithApplicant,
   producerCases: ProducerCaseLookup,
@@ -115,6 +142,10 @@ function profileOf(
       dob: talent.dob.toISOString().slice(0, 10),
       entityType: null,
       verificationSummary: null,
+      accountGroup: null,
+      accountTypeKey: null,
+      contactName: null,
+      jobTitle: null,
     };
   }
   const producer = v.user.producerProfile;
@@ -128,6 +159,8 @@ function profileOf(
       dob: null,
       entityType: producer.entityType,
       verificationSummary: producerCase?.summary ?? null,
+      // Round 4 set 3: who the documents should match.
+      ...producerAccountOf(producer),
     };
   }
   return null;

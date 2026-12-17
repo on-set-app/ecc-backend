@@ -199,6 +199,16 @@ export const ErrorCodes = {
   // Company logo (ON-SET Phase 9) — same key discipline as the cover.
   PRODUCER_LOGO_KEY_INVALID: "PRODUCER_LOGO_KEY_INVALID",
 
+  // Round 4 set 3: admin-managed producer account types. A label clashes
+  // with a live type, or a new type's key with an archived one
+  // (params.existingTypeId); a reorder
+  // list is not exactly the group's types; a profile's accountTypeKey is
+  // unknown, archived or outside its group (params.accountTypeKey,
+  // params.accountGroup).
+  PRODUCER_ACCOUNT_TYPE_DUPLICATE: "PRODUCER_ACCOUNT_TYPE_DUPLICATE",
+  PRODUCER_ACCOUNT_TYPE_STALE_ORDER: "PRODUCER_ACCOUNT_TYPE_STALE_ORDER",
+  PRODUCER_ACCOUNT_TYPE_INVALID: "PRODUCER_ACCOUNT_TYPE_INVALID",
+
   // Admin back-office auth. One generic credentials error on purpose — the
   // response never says which half was wrong. ADMIN_AUTH_REQUIRED is what the
   // mobile doors return when an admin account tries to use them.
@@ -246,6 +256,27 @@ export const ErrorCodes = {
   SKILL_IN_USE: "SKILL_IN_USE",
   SKILL_TAXONOMY_NOT_EMPTY: "SKILL_TAXONOMY_NOT_EMPTY",
   SKILL_TAXONOMY_STALE_ORDER: "SKILL_TAXONOMY_STALE_ORDER",
+
+  // Talent referral program (docs/referral/CONTRACT.md). POST /auth/role as
+  // TALENT (and the POST /talents/me safety net) while the switch is on:
+  // REQUIRED — no code sent (or no redemption on file); INVALID — the code
+  // cannot be used, params/details { reason, pausedMessage? }; EMAIL_NOT_ALLOWED
+  // — a disposable email domain. TAKEN — admin campaign code already exists.
+  // REVOKED — admin PATCH tried to change a revoked code's status, or to set
+  // REVOKED (that is POST …/revoke).
+  REFERRAL_CODE_REQUIRED: "REFERRAL_CODE_REQUIRED",
+  REFERRAL_CODE_INVALID: "REFERRAL_CODE_INVALID",
+  REFERRAL_CODE_TAKEN: "REFERRAL_CODE_TAKEN",
+  REFERRAL_CODE_REVOKED: "REFERRAL_CODE_REVOKED",
+  EMAIL_NOT_ALLOWED: "EMAIL_NOT_ALLOWED",
+  // Round 4 set 3: admin-managed project types. A new type or group name
+  // clashes with an existing one (params.existingTypeId for types,
+  // params.existingGroupId for groups); a reorder list is not exactly the
+  // current children; a project names a type key that does not exist or is
+  // archived (400, params.typeKey, params.archived).
+  PROJECT_TYPE_DUPLICATE: "PROJECT_TYPE_DUPLICATE",
+  PROJECT_TYPE_STALE_ORDER: "PROJECT_TYPE_STALE_ORDER",
+  PROJECT_TYPE_INVALID: "PROJECT_TYPE_INVALID",
 } as const;
 
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];

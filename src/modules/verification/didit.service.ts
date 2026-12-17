@@ -12,10 +12,15 @@ import type {
   ProducerProfile,
   VerificationStatus,
 } from "@prisma/client";
+import { EventEmitter2 } from "@nestjs/event-emitter";
 import { z } from "zod";
 import { AppConfigService } from "../../config/config.service";
 import { PrismaService } from "../../infra/prisma/prisma.service";
 import type { IdentityConfigView, IdentitySessionView } from "@shared";
+import {
+  announceSeatEarned,
+  qualifyReferralInTx,
+} from "../referral/referral-qualification";
 import { DiditClient, DiditStatus } from "./didit.client";
 import { ProducerVerificationService } from "./producer-verification.service";
 import { lockVerificationsOf, VERIFICATION_LOCK_TX } from "./verification-lock";
@@ -121,6 +126,7 @@ export class DiditService {
     private readonly config: AppConfigService,
     private readonly client: DiditClient,
     private readonly producerVerification: ProducerVerificationService,
+    private readonly events: EventEmitter2,
   ) {}
 
   settings(): IdentityConfigView {
@@ -303,7 +309,7 @@ export class DiditService {
 
   private async reconcile(sessionId: string, userId: string): Promise<void> {
     const config = this.enabled();
-    await this.prisma.$transaction(async (tx) => {
+    const seatEarned = await this.prisma.$transaction(async (tx) => {
       // Serialize all sessions for this user, including retries and the app's refresh.
       // Fetch authoritative state INSIDE the lock: delayed webhooks cannot rewind a decision.
       await this.lock(tx, userId);
@@ -322,7 +328,7 @@ export class DiditService {
           throw new ServiceUnavailableException(
             "Identity session is not ready; retry delivery.",
           );
-        return;
+        return null;
       }
       if (
         session.verification.userId !== userId ||
@@ -371,7 +377,7 @@ export class DiditService {
       // A row an admin has decided (an individual producer's; a talent's
       // Didit row cannot be decided by hand) is the admin's: Didit's later
       // updates are recorded on the session but do not rewrite it.
-      if (session.verification.reviewedBy) return;
+      if (session.verification.reviewedBy) return null;
       const reviewedAt =
         effectiveStatus === "PENDING"
           ? null
@@ -394,17 +400,24 @@ export class DiditService {
               : null,
         },
       });
-      if (count === 0) return;
+      if (count === 0) return null;
       // Sandbox decisions are visible for development but can never mint a real trust badge.
       if (config.environment === "live" && !newer && !filedByProducer) {
-        await tx.talentProfile.updateMany({
+        const stamped = await tx.talentProfile.updateMany({
           where: { userId, deletedAt: null },
           data: {
             idVerifiedAt: status === "APPROVED" ? reviewedAt : null,
           },
         });
+        // Talent referral program (contract §6): a live approval qualifies
+        // the talent's redemption in this same transaction.
+        if (status === "APPROVED" && reviewedAt && stamped.count > 0) {
+          return qualifyReferralInTx(tx, userId, reviewedAt);
+        }
       }
+      return null;
     }, VERIFICATION_LOCK_TX);
+    await announceSeatEarned(this.events, seatEarned);
   }
 
   /** An individual producer's session (no talent profile, a producer one). */

@@ -9,6 +9,7 @@ import type {
   MediaKind,
   ShotType,
   TalentPublicView,
+  TalentSearchReel,
   TalentSearchRow,
 } from "@shared";
 import { normalizeTalentCategories, SkillPick, SocialLink } from "@shared";
@@ -16,6 +17,7 @@ import { normalizeTalentCategories, SkillPick, SocialLink } from "@shared";
 import { ageBucketOf, ageFromDob } from "./helpers/age";
 import { computeCompleteness } from "./helpers/completeness";
 import { lastActiveBucket } from "./helpers/last-active";
+import { pendingTalentPrompts } from "./helpers/pending-prompts";
 import { buildVerifiedCount } from "./helpers/verified-count";
 
 export type TalentWithMedia = TalentProfile & {
@@ -76,6 +78,7 @@ const SHARED_KEYS = [
   "primaryPhotoUrl",
   "verified",
   "idVerifiedAt",
+  "foundingTalent",
   "verifiedCount",
   "completeness",
   "lastActiveBucket",
@@ -109,8 +112,8 @@ const SHARED_KEYS = [
  * scars + tattooLocation are body-identifying marks; fears, maritalStatus
  * and educationLevel are personal circumstances casting does not need;
  * missingItems is the owner's own to-do list. Owner-only keys the mobile
- * schema does not require (hiddenAt, hiddenReason, blockedProducerIds) are
- * left out altogether.
+ * schema does not require (hiddenAt, hiddenReason, blockedProducerIds,
+ * pendingPrompts, …) are left out altogether.
  */
 type OwnerOnlyKey =
   | "bloodType"
@@ -262,6 +265,7 @@ function toOwnerView(
     idVerifiedAt: talent.idVerifiedAt
       ? talent.idVerifiedAt.toISOString()
       : null,
+    foundingTalent: talent.foundingTalentAt != null,
     // Computed, never stored: the ladder must reflect the profile as it is
     // right now. The frozen copy on a self-tape slate is the deliberate
     // exception — see tape/helpers/slate.ts.
@@ -313,6 +317,8 @@ function toOwnerView(
     hideAge: talent.hideAge,
     ageAlwaysHidden: talent.isMinor,
     locationPrecision: talent.locationPrecision,
+    // Round 4 set 3: computed fresh, so an answered prompt clears itself.
+    pendingPrompts: pendingTalentPrompts(talent),
   };
 }
 
@@ -371,5 +377,24 @@ export function toTalentSearchRow(
     verified: opts.verified ?? false,
     ratingAvg: talent.ratingCount > 0 ? talent.ratingAvg : null,
     ratingCount: talent.ratingCount,
+    reel: toSearchReel(assets),
+  };
+}
+
+/**
+ * Round 4 set 3: the active showreel (a live VIDEO flagged isShowreel; the
+ * partial unique index keeps it to one), reduced to its length in whole
+ * seconds. Null when the talent has no showreel.
+ */
+function toSearchReel(assets: readonly MediaAsset[]): TalentSearchReel | null {
+  const reel = assets.find(
+    (m) => m.isShowreel && m.kind === "VIDEO" && m.deletedAt === null,
+  );
+  if (!reel) return null;
+  return {
+    durationSec:
+      reel.durationMs === null || reel.durationMs < 0
+        ? null
+        : Math.round(reel.durationMs / 1000),
   };
 }

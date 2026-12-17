@@ -68,17 +68,18 @@ describe("SKILL_TAXONOMY_SEED", () => {
     }
   });
 
-  it("starts the voice-over skills archived (round 3 decision 3)", () => {
+  // Round 3 (decision 3) archived the voice skills; round 4 set 3 brought
+  // them back with their values unchanged.
+  it("offers the voice skills again (round 4 set 3)", () => {
+    expect(SEED_ARCHIVED_SKILL_VALUES).toEqual([]);
     const index = buildSkillIndex(SKILL_TAXONOMY_SEED);
-    for (const value of SEED_ARCHIVED_SKILL_VALUES) {
-      expect(index.get(value)?.archived).toBe(true);
-    }
     const adult = pickableGroups(SKILL_TAXONOMY_SEED, "adult");
     const offered = adult.flatMap((g) =>
       g.sections.flatMap((s) => s.skills.map((k) => k.value)),
     );
-    for (const value of SEED_ARCHIVED_SKILL_VALUES) {
-      expect(offered).not.toContain(value);
+    for (const value of ["تعليق صوتي", "دبلجة"]) {
+      expect(index.get(value)?.archived).toBe(false);
+      expect(offered).toContain(value);
     }
   });
 

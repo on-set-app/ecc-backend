@@ -483,6 +483,30 @@ export class ProducerLogoKeyInvalidError extends AppError {
   readonly status = 400;
 }
 
+/**
+ * Round 4 set 3: an accountTypeKey that is unknown, archived or outside the
+ * account's group (params.accountTypeKey, params.accountGroup).
+ */
+export class ProducerAccountTypeInvalidError extends AppError {
+  readonly code = ErrorCodes.PRODUCER_ACCOUNT_TYPE_INVALID;
+  readonly status = 400;
+}
+
+/**
+ * Round 4 set 3: a label a live type uses, or a new type's key an archived
+ * type holds (params.existingTypeId).
+ */
+export class ProducerAccountTypeDuplicateError extends AppError {
+  readonly code = ErrorCodes.PRODUCER_ACCOUNT_TYPE_DUPLICATE;
+  readonly status = 409;
+}
+
+/** Round 4 set 3: a reorder list that is not exactly the group's types. */
+export class ProducerAccountTypeStaleOrderError extends AppError {
+  readonly code = ErrorCodes.PRODUCER_ACCOUNT_TYPE_STALE_ORDER;
+  readonly status = 409;
+}
+
 // =============================================================================
 // Application errors (Sprint 4)
 // =============================================================================
@@ -732,5 +756,49 @@ export class SkillTaxonomyNotEmptyError extends AppError {
 /** A reorder list that is not exactly the current children. */
 export class SkillTaxonomyStaleOrderError extends AppError {
   readonly code = ErrorCodes.SKILL_TAXONOMY_STALE_ORDER;
+  readonly status = 409;
+}
+
+// --- Talent referral program (docs/referral/CONTRACT.md) ---------------------
+
+/** The switch is on and the talent sent no code (or has no redemption). */
+export class ReferralCodeRequiredError extends AppError {
+  readonly code = ErrorCodes.REFERRAL_CODE_REQUIRED;
+  readonly status = 400;
+}
+
+/**
+ * The code cannot be used. `params` carries `{ reason, pausedMessage? }`;
+ * the envelope repeats it as `details`, the name the contract uses.
+ */
+export class ReferralCodeInvalidError extends AppError {
+  readonly code = ErrorCodes.REFERRAL_CODE_INVALID;
+  readonly status = 400;
+  readonly details: Record<string, unknown>;
+
+  constructor(title: string, detail: string, details: Record<string, unknown>) {
+    super(title, detail, details);
+    this.details = details;
+  }
+}
+
+/** A disposable email domain, refused for talents while the switch is on. */
+export class EmailNotAllowedError extends AppError {
+  readonly code = ErrorCodes.EMAIL_NOT_ALLOWED;
+  readonly status = 400;
+}
+
+/** Admin: a campaign code that already exists (after normalisation). */
+export class ReferralCodeTakenError extends AppError {
+  readonly code = ErrorCodes.REFERRAL_CODE_TAKEN;
+  readonly status = 409;
+}
+
+/**
+ * Admin PATCH: REVOKED is final (no status change out of it), and a code
+ * is revoked only through POST …/revoke (never `status: REVOKED`).
+ */
+export class ReferralCodeRevokedError extends AppError {
+  readonly code = ErrorCodes.REFERRAL_CODE_REVOKED;
   readonly status = 409;
 }

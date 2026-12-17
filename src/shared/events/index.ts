@@ -44,6 +44,10 @@ export const Events = {
   // ProducerProfile), one EXPIRED per cycle (dedup: the verified flip).
   ProducerVerificationExpiring: "producer_verification.expiring",
   ProducerVerificationExpired: "producer_verification.expired",
+  // Talent referral program: an invitee's ID verification was approved and
+  // the inviter's personal code got a seat back. Emitted after the approval
+  // commits, once per invitee (qualifiedAt is the dedup).
+  ReferralSeatEarned: "referral.seat_earned",
   // ON-SET Phase 7: a role the talent saved to drafts enters the final 24
   // hours before its apply deadline. Emitted by the saved-role sweep, one
   // per save, at most once per save (deadlineNotifiedAt is the dedup).
@@ -71,14 +75,21 @@ export const Events = {
   TapeRequestSubmitted: "tape_request.submitted",
   TapeRequestDeclined: "tape_request.declined",
   TapeRequestCancelled: "tape_request.cancelled",
-  // QA 2026-11-02: a talent blocked a producer. The messaging listener closes
-  // every thread between the two. Emitted by TalentService.blockProducer.
+  // QA 2026-11-02: a talent blocked a producer. Since round 4 set 3 the
+  // block's own transaction closes every thread between the two; the
+  // messaging listener drops both sides' thread counts and badges and closes
+  // any thread opened since. Emitted by TalentBlockService.block.
   TalentBlockedProducer: "talent.blocked_producer",
   // QA 2026-11-02 (N-3): the talent removed a producer from their block
   // list. The messaging listener reopens the threads the block closed, where
   // the application and booking state would have them open. Emitted by
-  // TalentService.unblockProducer.
+  // TalentBlockService.unblock.
   TalentUnblockedProducer: "talent.unblocked_producer",
+  // Round 4 set 3: a block withdrew or declined something on the producer's
+  // projects. The notification listener writes one neutral
+  // TALENT_UNAVAILABLE row per project. Emitted by TalentBlockService.block,
+  // after commit, only when a project was affected.
+  TalentUnavailable: "talent.unavailable",
   // Control Room (2026-11-10): an AuditLog row was written. Emitted by
   // AuditService after a successful write; the admin metrics cache listens
   // so a queue count drops the moment an operator decides.
@@ -218,11 +229,27 @@ export interface InvitationCreatedPayload {
 export interface TalentBlockedProducerPayload {
   talentId: string;
   producerId: string;
+  /** Threads the block's own transaction closed (round 4 set 3). */
+  closedThreads: number;
 }
 
 // QA 2026-11-02 (N-3): emitted after a talent removes a producer from their
-// block list. Same shape as the block payload.
-export type TalentUnblockedProducerPayload = TalentBlockedProducerPayload;
+// block list.
+export interface TalentUnblockedProducerPayload {
+  talentId: string;
+  producerId: string;
+}
+
+// Round 4 set 3: one event per block, one notification per project in it.
+// Never carries the block or its reason: the producer must not learn either.
+export interface TalentUnavailablePayload {
+  /** The producer's user. */
+  recipientUserId: string;
+  producerId: string;
+  talentId: string;
+  talentDisplayName: string;
+  projects: ReadonlyArray<{ projectId: string; projectTitle: string }>;
+}
 
 // Sprint 10: emitted by ProjectService.approve after the publish commit.
 export interface ProjectApprovedPayload {
@@ -355,6 +382,16 @@ export interface ProducerVerificationExpiryPayload {
   expiresAt: string;
   /** Whole days left, rounded up (EXPIRING only; 0 on EXPIRED). */
   daysLeft: number;
+}
+
+export interface ReferralSeatEarnedPayload {
+  /** The inviter (owner of the personal code). */
+  recipientUserId: string;
+  /** The inviter's talent profile, the notification's subject. */
+  talentProfileId: string | null;
+  codeId: string;
+  /** Free seats on the code after the one just earned. */
+  seatsLeft: number;
 }
 
 export interface RoleSkillsUpdatedPayload {

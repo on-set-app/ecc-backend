@@ -1,9 +1,11 @@
 import { z } from "zod";
 
-import { ProducerEntityTypeValues } from "../enums";
+import { ProducerAccountGroupValues, ProducerEntityTypeValues } from "../enums";
 import { EgyptGovernorates } from "../taxonomy/egypt";
+import { PRODUCER_ACCOUNT_TYPE_KEY_MAX_LENGTH } from "../taxonomy/producer-account-types";
 import { MEDIA_ALLOWED_IMAGE_TYPES, MEDIA_MAX_IMAGE_BYTES } from "./media";
 import { SafeDisplayNameField } from "./name";
+import { SocialLink, SocialLinksInput } from "./talent";
 
 // Round 4 set 2: these four ARE the producer account groups (labels and
 // picker order: PRODUCER_ACCOUNT_GROUPS in taxonomy/producer-account-groups).
@@ -62,10 +64,52 @@ const FoundedYear = z
     message: "foundedYear cannot be in the future",
   });
 
-export const CreateProducerProfileInput = z.object({
+// --- Round 4 set 3: sign-up extras (contract §5.1) ---------------------------
+export const PRODUCER_CONTACT_FIELD_MIN_LENGTH = 2;
+export const PRODUCER_CONTACT_FIELD_MAX_LENGTH = 80;
+export const PRODUCER_ABOUT_MAX_LENGTH = 1000;
+
+/** The person behind an organisation, and their title. Trimmed, 2..80. */
+const ContactField = SafeDisplayNameField(
+  PRODUCER_CONTACT_FIELD_MIN_LENGTH,
+  PRODUCER_CONTACT_FIELD_MAX_LENGTH,
+);
+const About = z.string().trim().max(PRODUCER_ABOUT_MAX_LENGTH);
+const AccountTypeKey = z
+  .string()
+  .trim()
+  .min(1)
+  .max(PRODUCER_ACCOUNT_TYPE_KEY_MAX_LENGTH);
+
+/**
+ * Talent's social-link rules (host allowlist, one link per platform, https,
+ * full-array replace), minus WEBSITE: a producer has `website` for that.
+ */
+export const ProducerSocialLinksInput = SocialLinksInput.superRefine(
+  (links, ctx) => {
+    links.forEach((link, index) => {
+      if (link.platform === "WEBSITE") {
+        ctx.addIssue({
+          code: "custom",
+          path: [index, "platform"],
+          message: "WEBSITE is not a producer social link; use `website`",
+        });
+      }
+    });
+  },
+);
+export type ProducerSocialLinksInput = z.infer<typeof ProducerSocialLinksInput>;
+
+const ProducerProfileFields = z.object({
   // QA 2026-11-02: bidi controls stripped, markup refused.
   companyName: SafeDisplayNameField(2, 120),
-  companyType: z.enum(ProducerCompanyTypeValues),
+  /**
+   * Set-2 builds' account group. Round 4 set 3: optional; on create exactly
+   * one of companyType | accountGroup is required (both only if they agree,
+   * see PRODUCER_ACCOUNT_GROUPS). The server keeps it in step with the group
+   * and emits it in every view.
+   */
+  companyType: z.enum(ProducerCompanyTypeValues).optional(),
   city: z.string().trim().min(1),
   // Q2.9: taxonomy key, localised client-side.
   governorate: z.enum(EgyptGovernorates),
@@ -75,22 +119,63 @@ export const CreateProducerProfileInput = z.object({
    * Round 4 set 2 — company or individual; decides which documents the
    * verification needs. It follows the account group (owner Q2): studio,
    * brand and agency → COMPANY, freelance → INDIVIDUAL. Optional: omitted,
-   * it is derived from companyType (on create, and whenever an update sends
-   * companyType). Sent, it must match companyType — the one sent, or the
-   * stored one — or the call is 400 VALIDATION_FAILED.
+   * it is derived from the group (on create, and whenever an update sends
+   * companyType or accountGroup). Sent, it must match the group — the one
+   * sent, or the stored one — or the call is 400 VALIDATION_FAILED.
    */
   entityType: z.enum(ProducerEntityTypeValues).optional(),
+  /**
+   * Round 4 set 3: the group decides companyType and entityType. A sent
+   * companyType / entityType that disagrees with it is 400 VALIDATION_FAILED.
+   */
+  accountGroup: z.enum(ProducerAccountGroupValues).optional(),
+  /**
+   * A live (not archived) type of the account's group, from
+   * GET /v1/taxonomy/producer-account-types; otherwise 400
+   * PRODUCER_ACCOUNT_TYPE_INVALID, params { accountTypeKey, accountGroup }.
+   * An update may re-send the stored key even once it is archived. Omitted:
+   * the group's default type (PRODUCER_ACCOUNT_DEFAULT_TYPE_KEYS) on create,
+   * and on an update that moves the account to another group.
+   */
+  accountTypeKey: AccountTypeKey.optional(),
+  /**
+   * Organisations only: sent non-null for an INDIVIDUAL account → 400
+   * VALIDATION_FAILED (path = the field). Optional on the wire (set-2 builds
+   * never send them); cleared when the account becomes INDIVIDUAL. Private:
+   * the producer and admins see them, talent does not.
+   */
+  contactName: ContactField.optional(),
+  jobTitle: ContactField.optional(),
+  /** Public. Contact details in it are redacted, as in a talent bio. */
+  about: About.optional(),
+  socialLinks: ProducerSocialLinksInput.optional(),
 });
+
+export const CreateProducerProfileInput = ProducerProfileFields.superRefine(
+  (input, ctx) => {
+    if (input.companyType === undefined && input.accountGroup === undefined) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["accountGroup"],
+        message: "send accountGroup (set-2 builds: companyType)",
+      });
+    }
+  },
+);
 export type CreateProducerProfileInput = z.infer<
   typeof CreateProducerProfileInput
 >;
 
 export const UpdateProducerProfileInput =
-  CreateProducerProfileInput.partial().extend({
+  ProducerProfileFields.partial().extend({
     // Null clears each of these. `logoKey` is the key from the logo presign.
     website: z.string().url().nullable().optional(),
     foundedYear: FoundedYear.nullable().optional(),
     logoKey: z.string().trim().min(1).max(300).nullable().optional(),
+    // Round 4 set 3.
+    contactName: ContactField.nullable().optional(),
+    jobTitle: ContactField.nullable().optional(),
+    about: About.nullable().optional(),
   });
 export type UpdateProducerProfileInput = z.infer<
   typeof UpdateProducerProfileInput
@@ -127,8 +212,32 @@ export const ProducerPublicView = z.object({
   // has simply never been asked. This number is talent-reported, not
   // verified; UI copy must say so.
   paidOnTimePct: z.number().int().min(0).max(100).nullable(),
+
+  // --- Round 4 set 3 ---------------------------------------------------
+  // Labels come from the cached GET /v1/taxonomy/producer-account-types.
+  accountGroup: z.enum(ProducerAccountGroupValues),
+  accountTypeKey: z.string(),
+  about: z.string().nullable(),
+  socialLinks: z.array(SocialLink),
 });
 export type ProducerPublicView = z.infer<typeof ProducerPublicView>;
+
+/**
+ * Round 4 set 3: the account and profile fields every admin view of a
+ * producer carries (user detail, project review), so admins see them in
+ * review. The contact person is admin- and owner-only.
+ */
+export const ProducerAdminAccountFields = z.object({
+  accountGroup: z.enum(ProducerAccountGroupValues),
+  accountTypeKey: z.string(),
+  contactName: z.string().nullable(),
+  jobTitle: z.string().nullable(),
+  about: z.string().nullable(),
+  socialLinks: z.array(SocialLink),
+});
+export type ProducerAdminAccountFields = z.infer<
+  typeof ProducerAdminAccountFields
+>;
 
 /**
  * What the producer sees of their OWN account (ON-SET Phase 9).
@@ -146,6 +255,10 @@ export const ProducerOwnView = ProducerPublicView.extend({
   // Round 4 set 2. The verification state itself is
   // GET /v1/verifications/me/summary.
   entityType: z.enum(ProducerEntityTypeValues),
+  // Round 4 set 3: organisations only (null for an INDIVIDUAL). Never on the
+  // public view.
+  contactName: z.string().nullable(),
+  jobTitle: z.string().nullable(),
 });
 export type ProducerOwnView = z.infer<typeof ProducerOwnView>;
 

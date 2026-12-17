@@ -6,6 +6,7 @@ name: Deploy
 #   3. run `prisma migrate deploy` as a Cloud Run job (session pooler URL), and stop on failure
 #   4. roll out a tagged revision with no traffic, health-gate it, then move traffic
 #   5. deploy the api.on-set.app proxy Worker when it changed
+#   6. deploy the on-set.app invite-links Worker when it changed (docs/referral/LINKS.md)
 # Infra itself (infra/) is applied by hand: `tofu apply` (docs/infra.md).
 
 on:
@@ -43,6 +44,7 @@ jobs:
     outputs:
       api: ${{ steps.filter.outputs.api }}
       proxy: ${{ steps.filter.outputs.proxy }}
+      links: ${{ steps.filter.outputs.links }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
@@ -60,6 +62,8 @@ jobs:
               - '.github/workflows/deploy.yml'
             proxy:
               - 'infra/workers/api-proxy/**'
+            links:
+              - 'infra/workers/invite-links/**'
 
   api:
     name: Deploy API to Cloud Run
@@ -168,3 +172,40 @@ jobs:
       - name: Health
         run: |
           for i in $(seq 1 10); do curl -fsS https://api.on-set.app/v1/health/live && exit 0; sleep 6; done; exit 1
+
+  links:
+    name: Deploy on-set.app invite-links Worker
+    needs: [ci, changes]
+    if: needs.changes.outputs.links == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Worker tests
+        working-directory: infra/workers/invite-links
+        run: node --test
+      - name: wrangler deploy
+        working-directory: infra/workers/invite-links
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          API_RUN_URL: ${{ vars.API_RUN_URL }}
+        run: |
+          # Call the API on Cloud Run directly when its URL is known, so the visitor's IP can
+          # reach the rate limit (needs the Worker secret PROXY_SECRET). Without both, the
+          # invite page looks nothing up and shows the neutral page (docs/referral/LINKS.md).
+          if [ -n "$API_RUN_URL" ]; then
+            npx --yes wrangler@4.153.0 deploy --var "API_ORIGIN:${API_RUN_URL}"
+          else
+            npx --yes wrangler@4.153.0 deploy
+          fi
+      - name: Health
+        run: |
+          for i in $(seq 1 10); do
+            curl -fsS https://on-set.app/.well-known/apple-app-site-association | grep -q '"applinks"' && exit 0
+            sleep 6
+          done
+          echo "::error::on-set.app/.well-known/apple-app-site-association is not served; is the apex DNS record proxied? (docs/referral/LINKS.md)"
+          exit 1

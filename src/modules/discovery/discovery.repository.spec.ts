@@ -31,6 +31,45 @@ describe("DiscoveryRepository — ended-shoot filter", () => {
 });
 
 // =============================================================================
+// Round 4 set 3 (contract §3.5): project type facets. The legacy value reads
+// Project.type (always the key's legacyType); a key or group slug reads the
+// key. Unknown values are passed through and simply match nothing.
+// =============================================================================
+
+describe("DiscoveryRepository — project type facets", () => {
+  async function whereFor(facets: Record<string, string>) {
+    const prisma = { role: { findMany: jest.fn().mockResolvedValue([]) } };
+    const repo = new DiscoveryRepository(prisma as unknown as PrismaService);
+    await repo.listOpen({ limit: 10, ...facets });
+    return prisma.role.findMany.mock.calls[0][0].where.project;
+  }
+
+  it("filters the legacy value on Project.type", async () => {
+    const where = await whereFor({ projectType: "TV" });
+    expect(where.type).toBe("TV");
+    expect(where.typeKey).toBeUndefined();
+  });
+
+  it("filters one key on Project.typeKey", async () => {
+    const where = await whereFor({ projectTypeKey: "TALK_SHOW" });
+    expect(where.typeKey).toBe("TALK_SHOW");
+    expect(where.type).toBeUndefined();
+  });
+
+  it("filters a group by its slug through the type", async () => {
+    const where = await whereFor({ projectTypeGroup: "tv" });
+    expect(where.typeEntry).toEqual({ group: { slug: "tv" } });
+  });
+
+  it("adds nothing without a type facet", async () => {
+    const where = await whereFor({});
+    expect(where).not.toHaveProperty("type");
+    expect(where).not.toHaveProperty("typeKey");
+    expect(where).not.toHaveProperty("typeEntry");
+  });
+});
+
+// =============================================================================
 // Production round 4 (G): the apply deadline is a Cairo calendar day. A role
 // stays listed through its whole deadline day, and the saved-call reminder
 // fires when that day ends within the next 24 hours.
@@ -75,5 +114,65 @@ describe("DiscoveryRepository.findSavedRolesDueForReminder", () => {
       gte: new Date("2026-07-14T21:00:00.000Z"),
       lt: new Date("2026-07-15T21:00:00.000Z"),
     });
+  });
+});
+
+// =============================================================================
+// Round 4 set 3 (§1.2): the WHERE that listOpen builds for a category facet
+// expands the category with the shared matching rule (matchingCategories).
+// =============================================================================
+
+describe("DiscoveryRepository — listOpen category WHERE", () => {
+  async function whereFor(
+    category: "MODEL" | "FASHION_MODEL" | "VOICE_OVER",
+  ): Promise<{ categories?: unknown }> {
+    const prisma = { role: { findMany: jest.fn().mockResolvedValue([]) } };
+    const repo = new DiscoveryRepository(prisma as unknown as PrismaService);
+    await repo.listOpen({ category, limit: 10 });
+    return prisma.role.findMany.mock.calls[0][0].where;
+  }
+
+  it("finds roles for any modeling kind when filtering on MODEL", async () => {
+    expect((await whereFor("MODEL")).categories).toEqual({
+      hasSome: [
+        "MODEL",
+        "FASHION_MODEL",
+        "BEAUTY_MODEL",
+        "FITNESS_MODEL",
+        "PARTS_MODEL",
+      ],
+    });
+  });
+
+  it("also finds MODEL roles when filtering on one kind", async () => {
+    expect((await whereFor("FASHION_MODEL")).categories).toEqual({
+      hasSome: ["FASHION_MODEL", "MODEL"],
+    });
+  });
+
+  it("keeps other types an exact match", async () => {
+    expect((await whereFor("VOICE_OVER")).categories).toEqual({
+      hasSome: ["VOICE_OVER"],
+    });
+  });
+
+  it("narrows to one project when projectId is given (round 4 set 3)", async () => {
+    const prisma = { role: { findMany: jest.fn().mockResolvedValue([]) } };
+    const repo = new DiscoveryRepository(prisma as unknown as PrismaService);
+    await repo.listOpen({ projectId: "p9", limit: 10 });
+    const where = prisma.role.findMany.mock.calls[0][0].where;
+    expect(where.projectId).toBe("p9");
+    // The open-role predicate still applies on top.
+    expect(where.closedAt).toBeNull();
+    expect(where.project).toMatchObject({ status: "PUBLISHED" });
+  });
+
+  it("leaves the facet out when no category is asked for", async () => {
+    const prisma = { role: { findMany: jest.fn().mockResolvedValue([]) } };
+    const repo = new DiscoveryRepository(prisma as unknown as PrismaService);
+    await repo.listOpen({ limit: 10 });
+    expect(prisma.role.findMany.mock.calls[0][0].where).not.toHaveProperty(
+      "categories",
+    );
   });
 });

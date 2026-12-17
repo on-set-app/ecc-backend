@@ -386,3 +386,97 @@ describe("NotificationListener stores template params", () => {
     );
   });
 });
+
+describe("NotificationListener.onReferralSeatEarned (talent referral program)", () => {
+  it("stores REFERRAL_SEAT_EARNED on the inviter's profile and pushes seatsLeft", async () => {
+    const { listener, notifications, push } = makeListener();
+
+    await listener.onReferralSeatEarned({
+      recipientUserId: "inviter-1",
+      talentProfileId: "tp-1",
+      codeId: "code-1",
+      seatsLeft: 3,
+    });
+
+    expect(notifications.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: "inviter-1",
+        type: "REFERRAL_SEAT_EARNED",
+        subjectType: "profile",
+        subjectId: "tp-1",
+        actionRoute: "/invite-friends",
+        params: { seatsLeft: "3" },
+        body: "A friend you invited got verified. You have 3 invites left.",
+      }),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    const pushed = [...push.fanOut.mock.calls, ...push.fanOutMany.mock.calls]
+      .flat(2)
+      .find(
+        (p: { recipientUserId?: string }) => p?.recipientUserId === "inviter-1",
+      );
+    expect(pushed).toMatchObject({
+      actionRoute: "/invite-friends",
+      data: { type: "REFERRAL_SEAT_EARNED", seatsLeft: 3 },
+    });
+  });
+});
+
+// Round 4 set 3: the producer's neutral notice after a talent's block.
+describe("NotificationListener.onTalentUnavailable", () => {
+  const payload = {
+    recipientUserId: "user-producer",
+    producerId: "producer-1",
+    talentId: "talent-1",
+    talentDisplayName: "Sara Test",
+    projects: [
+      { projectId: "proj-1", projectTitle: "Cairo Nights" },
+      { projectId: "proj-2", projectTitle: "Nile Ad" },
+    ],
+  };
+
+  it("writes one STANDARD row per project, linked to the project", async () => {
+    const { listener, notifications } = makeListener();
+    await listener.onTalentUnavailable(payload);
+    expect(notifications.record).toHaveBeenCalledTimes(2);
+    expect(notifications.record).toHaveBeenCalledWith({
+      userId: "user-producer",
+      type: "TALENT_UNAVAILABLE",
+      priority: "STANDARD",
+      title: "Availability update",
+      body: "Sara Test is no longer available for Nile Ad.",
+      subjectType: "project",
+      subjectId: "proj-2",
+      actionRoute: "/projects/proj-2",
+      params: { talent: "Sara Test", project: "Nile Ad" },
+    });
+  });
+
+  it("never mentions a block or a reason", async () => {
+    const { listener, notifications } = makeListener();
+    await listener.onTalentUnavailable(payload);
+    const rows = notifications.record.mock.calls.map(
+      ([row]) => row as { title: string; body: string },
+    );
+    for (const row of rows) {
+      expect(`${row.title} ${row.body}`).not.toMatch(/block|reason/i);
+    }
+  });
+
+  it("pushes the batch in one fan-out", async () => {
+    const { listener, push } = makeListener();
+    await listener.onTalentUnavailable(payload);
+    expect(push.fanOutMany).toHaveBeenCalledTimes(1);
+    expect(push.fanOutMany).toHaveBeenCalledWith([
+      expect.objectContaining({ actionRoute: "/projects/proj-1" }),
+      expect.objectContaining({ actionRoute: "/projects/proj-2" }),
+    ]);
+  });
+
+  it("writes nothing for an empty project list", async () => {
+    const { listener, notifications, push } = makeListener();
+    await listener.onTalentUnavailable({ ...payload, projects: [] });
+    expect(notifications.record).not.toHaveBeenCalled();
+    expect(push.fanOutMany).not.toHaveBeenCalled();
+  });
+});

@@ -1,6 +1,7 @@
 import type { ArgumentsHost } from "@nestjs/common";
 
 import { NotFoundError } from "../errors/app-error";
+import { ReferralCodeInvalidError } from "../errors/domain-errors";
 
 import { GlobalExceptionFilter } from "./global-exception.filter";
 
@@ -59,6 +60,30 @@ describe("GlobalExceptionFilter", () => {
       }),
     );
     expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  it("repeats a referral error's params as `details` (contract §4)", () => {
+    const { host, res } = makeHost();
+    new GlobalExceptionFilter().catch(
+      new ReferralCodeInvalidError("Referral code invalid", "used up", {
+        reason: "USED_UP",
+      }),
+      host,
+    );
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: "REFERRAL_CODE_INVALID",
+        params: { reason: "USED_UP" },
+        details: { reason: "USED_UP" },
+      }),
+    );
+  });
+
+  it("sends no `details` for other errors", () => {
+    const { host, res } = makeHost();
+    new GlobalExceptionFilter().catch(new NotFoundError("x"), host);
+    expect(res.json.mock.calls[0][0]).not.toHaveProperty("details");
   });
 
   it("still answers 500 for an unknown error", () => {

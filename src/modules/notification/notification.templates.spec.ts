@@ -101,6 +101,7 @@ describe("renderNotification — every type, both locales", () => {
     address: "1 Nile St",
     subjectType: "PROJECT",
     subjectTitle: "Night Shift",
+    seatsLeft: "3",
   };
 
   it.each(
@@ -342,5 +343,58 @@ describe("CLIENT_PICKS_RECEIVED (ON-SET 2, R-18)", () => {
       count: "1",
     });
     expect(en.body).toBe("Your client sent picks for Lead: 1 favourite.");
+  });
+});
+
+describe("REFERRAL_SEAT_EARNED (talent referral program)", () => {
+  it("says how many invites are left, with a singular for one", () => {
+    expect(
+      renderNotification("REFERRAL_SEAT_EARNED", "en", { seatsLeft: "3" }),
+    ).toEqual({
+      title: "You earned an invite",
+      body: "A friend you invited got verified. You have 3 invites left.",
+    });
+    expect(
+      renderNotification("REFERRAL_SEAT_EARNED", "en", { seatsLeft: "1" }).body,
+    ).toBe("A friend you invited got verified. You have 1 invite left.");
+  });
+
+  it("has Egyptian Arabic copy with the count after a colon", () => {
+    expect(
+      renderNotification("REFERRAL_SEAT_EARNED", "ar", { seatsLeft: "4" }),
+    ).toEqual({
+      title: "عندك دعوة زيادة",
+      body: "حد من اللي دعيتهم اتوثّق حسابه. الدعوات الباقية: 4",
+    });
+  });
+
+  it("keeps {seatsLeft} when narrowing stored params", () => {
+    expect(toRenderTokens({ seatsLeft: "2" })).toEqual({ seatsLeft: "2" });
+  });
+});
+
+// Round 4 set 3: the producer's neutral notice (SET3-BACKEND-ANSWERS Part 4).
+describe("TALENT_UNAVAILABLE template", () => {
+  const tokens = { talent: "Sara Test", project: "Cairo Nights" };
+
+  it("names the talent and the project, in both locales", () => {
+    expect(renderNotification("TALENT_UNAVAILABLE", "en", tokens)).toEqual({
+      title: "Availability update",
+      body: "Sara Test is no longer available for Cairo Nights.",
+    });
+    expect(renderNotification("TALENT_UNAVAILABLE", "ar", tokens)).toEqual({
+      title: "تحديث بخصوص مشروعك",
+      body: "Sara Test مبقاش متاح لـCairo Nights.",
+    });
+  });
+
+  it("never says blocked and never gives a reason", () => {
+    for (const locale of ["en", "ar"] as const) {
+      const { title, body } = renderNotification("TALENT_UNAVAILABLE", locale, {
+        ...tokens,
+        reason: "harassment",
+      });
+      expect(`${title} ${body}`).not.toMatch(/block|harassment|حظر|بلوك/i);
+    }
   });
 });
