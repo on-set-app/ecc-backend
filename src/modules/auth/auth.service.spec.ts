@@ -428,6 +428,7 @@ describe("AuthService.verifyOtp — existing account", () => {
       role: "TALENT",
       roleConfirmed: false,
       locale: "ar",
+      fullName: null,
     });
     expect(pair.isNewAccount).toBe(false);
   });
@@ -619,6 +620,7 @@ describe("AuthService.verifyOtp — signup on an existing account (A1)", () => {
       role: "PRODUCER",
       roleConfirmed: true,
       locale: "ar",
+      fullName: "Original Name",
     });
     expect(pair.isNewAccount).toBe(false);
   });

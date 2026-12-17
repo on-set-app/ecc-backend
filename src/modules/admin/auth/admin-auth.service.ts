@@ -256,6 +256,7 @@ function toTokenPair(
       role: user.role,
       roleConfirmed: user.roleConfirmedAt !== null,
       locale: user.locale,
+      fullName: user.fullName,
     },
   };
 }

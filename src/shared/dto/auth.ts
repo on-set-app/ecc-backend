@@ -124,8 +124,18 @@ export const TokenPair = z.object({
     role: z.enum(UserRoleValues),
     roleConfirmed: z.boolean(),
     locale: z.string(),
+    // Round 4: the account's full name, null until the name step (PATCH
+    // /v1/me, or the email-code sign-up's signup block) sets it. On every
+    // token response, so the app can tell someone who quit before the name
+    // step.
+    fullName: z.string().nullable(),
   }),
-  // Only on POST /auth/otp/verify: true when this call created the account.
+  // True only when this call created the account; false otherwise (a
+  // sign-in, a sign-up that became a sign-in, an Apple/Google link, a
+  // reset). Sent by POST /auth/otp/verify and, since round 4, by
+  // /auth/password/signup, /auth/password/login, /auth/password/reset,
+  // /auth/apple and /auth/google. Absent on /auth/role and /auth/refresh.
+  // The app decides the name step from user.fullName, not from this.
   isNewAccount: z.boolean().optional(),
 });
 export type TokenPair = z.infer<typeof TokenPair>;
@@ -167,3 +177,13 @@ export const SetRoleInput = z
     }
   });
 export type SetRoleInput = z.infer<typeof SetRoleInput>;
+
+/**
+ * PATCH /v1/me — the name step. The password and Apple/Google sign-ups take
+ * no name (Apple's first-time name aside), so the app sends it here; the
+ * email-code sign-up keeps sending it in otp/verify's signup block.
+ */
+export const UpdateMeInput = z.object({
+  fullName: SafeNameField(2, 120),
+});
+export type UpdateMeInput = z.infer<typeof UpdateMeInput>;

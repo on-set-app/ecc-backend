@@ -493,15 +493,17 @@ export class AuthService {
   }
 }
 
-function toLoginLocale(locale: string | undefined): LoginLocale {
+export function toLoginLocale(locale: string | undefined): LoginLocale {
   return locale === "en" ? "en" : "ar";
 }
 
+/** TokenPair.user, for every mobile token response (the one place it is built). */
 function toTokenUser(user: User): TokenPair["user"] {
   return {
     id: user.id,
     role: user.role,
     roleConfirmed: user.roleConfirmedAt !== null,
     locale: user.locale,
+    fullName: user.fullName,
   };
 }

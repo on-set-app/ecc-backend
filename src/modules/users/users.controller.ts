@@ -8,7 +8,7 @@ import {
 } from "@nestjs/common";
 import { z } from "zod";
 
-import { RecordConsentInput } from "@shared";
+import { RecordConsentInput, UpdateMeInput } from "@shared";
 
 import { AuditCtx } from "../../common/decorators/audit-context.decorator";
 import {
@@ -76,6 +76,20 @@ export class UsersController {
       docs.push({ doc: "PRIVACY", version: body.privacyVersion });
     }
     await this.users.recordConsent(user.userId, docs, body.locale);
+  }
+
+  // Round 4: the name step of the password and Apple/Google sign-ups
+  // (docs/round-4/AUTH-CONTRACT.md). Same rule as otp/verify's signup block:
+  // SafeNameField(2, 120). Answers the stored name. A write, so a suspended
+  // account is refused (SuspensionGuard).
+  @Patch()
+  @HttpCode(200)
+  async updateMe(
+    @CurrentUser() user: AuthUser,
+    @Body(new ZodValidationPipe(UpdateMeInput)) body: UpdateMeInput,
+  ): Promise<{ fullName: string }> {
+    await this.users.setFullName(user.userId, body.fullName);
+    return { fullName: body.fullName };
   }
 
   @Patch("locale")

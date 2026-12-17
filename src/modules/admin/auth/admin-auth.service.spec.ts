@@ -75,6 +75,7 @@ describe("AdminAuthService.login", () => {
       role: "ADMIN",
       roleConfirmed: true,
       locale: "en",
+      fullName: "Ops Lead",
     });
     expect(audit.log).toHaveBeenCalledWith(
       "adm-1",
