@@ -1,3 +1,6 @@
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+
 import request from "supertest";
 
 import {
@@ -32,7 +35,11 @@ describe("integration — referral redemption on POST /v1/auth/role", () => {
   let n = 0;
   let ipSeq = 0;
   let ip: string;
-  const server = () => ctx.app.getHttpServer();
+  // The app's own URL. Handed the bare server, supertest starts a listener per
+  // request on it and closes the server when that response ends, so in the
+  // parallel cases below the first reply shut the server on the others
+  // (ECONNREFUSED). One listener for the whole file, as client-links.spec.ts.
+  let baseUrl: string;
   const nextCode = () => `${P}C${++n}`;
 
   beforeAll(async () => {
@@ -43,6 +50,11 @@ describe("integration — referral redemption on POST /v1/auth/role", () => {
     ctx = await createTestApp((b) =>
       b.overrideProvider(AppConfigService).useValue(config),
     );
+    const server = ctx.app.getHttpServer() as Server;
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
     prisma = ctx.app.get(PrismaService);
     fx = new ReferralFixtures(prisma, ctx, PREFIX);
     await fx.sweep([CAMPAIGN]);
@@ -68,7 +80,7 @@ describe("integration — referral redemption on POST /v1/auth/role", () => {
     from = ip,
   ) {
     const send = async () =>
-      request(server())
+      request(baseUrl)
         .post("/v1/auth/role")
         .set(CLIENT_IP_HEADER, from)
         .set(PROXY_SECRET_HEADER, PROXY_SECRET)
@@ -307,7 +319,7 @@ describe("integration — referral redemption on POST /v1/auth/role", () => {
 
     it("flags a sign-up from an install the inviter opened Invite friends on", async () => {
       const { owner, code } = await inviterWithCode();
-      await request(server())
+      await request(baseUrl)
         .get("/v1/me/referrals")
         .set(CLIENT_IP_HEADER, ip)
         .set(PROXY_SECRET_HEADER, PROXY_SECRET)
