@@ -32,6 +32,13 @@ export const ErrorCodes = {
   TALENT_COMPLETENESS_TOO_LOW: "TALENT_COMPLETENESS_TOO_LOW",
   TALENT_PROFILE_EXISTS: "TALENT_PROFILE_EXISTS",
   TALENT_MINOR_CONSENT_REQUIRED: "TALENT_MINOR_CONSENT_REQUIRED",
+  // 404 on a talent profile read by id (GET /v1/talents/:id,
+  // /v1/public/talents/:id and its /credits) when a signed-in producer opens
+  // a profile that exists but is not available to them: the talent hid it,
+  // withdrew, blocked them or was hidden by moderation. Neutral on purpose:
+  // it never says which. A missing or deleted id stays NOT_FOUND, and every
+  // other reader (and every share-slug read) gets NOT_FOUND.
+  TALENT_PROFILE_UNAVAILABLE: "TALENT_PROFILE_UNAVAILABLE",
 
   // Producer
   PRODUCER_NOT_APPROVED_FOR_SEARCH: "PRODUCER_NOT_APPROVED_FOR_SEARCH",

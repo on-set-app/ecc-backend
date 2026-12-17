@@ -108,6 +108,17 @@ export class MinorConsentRequiredError extends AppError {
   readonly status = 403;
 }
 
+/**
+ * A producer opened a talent profile by id that exists but is not available
+ * to them. 404 like NOT_FOUND, so builds that only read the status behave as
+ * before; the code lets the app say "no longer available" instead of
+ * "doesn't exist". Never says why (a block included).
+ */
+export class TalentProfileUnavailableError extends AppError {
+  readonly code = ErrorCodes.TALENT_PROFILE_UNAVAILABLE;
+  readonly status = 404;
+}
+
 /** QA 2026-11-02: visibility is frozen while an admin has the profile hidden. */
 export class ContentHiddenByModerationError extends AppError {
   readonly code = ErrorCodes.CONTENT_HIDDEN_BY_MODERATION;

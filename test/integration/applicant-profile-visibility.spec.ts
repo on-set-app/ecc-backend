@@ -5,9 +5,13 @@
 // An APPLICATIONS_ONLY talent may apply (only HIDDEN may not), so they show
 // in the producer's applicant list. Opening their profile went through a
 // single-profile read that refused every non-PUBLIC profile, and the app
-// showed the 404 as a missing profile. The visibility matrix (docs/mvp-plan.md)
-// shows an APPLICATIONS_ONLY talent to the producer they applied to, and any
-// talent to a producer holding an accepted booking. Nobody else's view moves.
+// showed the 404 as a missing profile. A producer now sees a talent who has a
+// live (not withdrawn) application with them, whatever the visibility, and
+// any talent they hold an accepted booking with (docs/mvp-plan.md). When a
+// producer may not, a read by id answers 404 TALENT_PROFILE_UNAVAILABLE — one
+// neutral code for a block, a moderation hide or the talent's visibility —
+// and 404 NOT_FOUND stays for a missing or deleted id. Nobody else's view
+// moves.
 // =============================================================================
 import request from "supertest";
 
@@ -155,6 +159,17 @@ describe("integration — a producer opens an applicant's profile", () => {
     return token ? call.set("Authorization", `Bearer ${token}`) : call;
   };
 
+  async function expectUnavailable(call: request.Test) {
+    const res = await call.expect(404);
+    expect(res.body.code).toBe("TALENT_PROFILE_UNAVAILABLE");
+    return res;
+  }
+  async function expectNotFound(call: request.Test) {
+    const res = await call.expect(404);
+    expect(res.body.code).toBe("NOT_FOUND");
+    return res;
+  }
+
   it("shows an APPLICATIONS_ONLY applicant to the producer they applied to, on both profile routes", async () => {
     const producer = await makeProducer();
     const talent = await makeTalent("APPLICATIONS_ONLY");
@@ -165,22 +180,32 @@ describe("integration — a producer opens an applicant's profile", () => {
     // Contact still waits for an accepted booking.
     expect(res.body.socialLinks).toEqual([]);
     await readPublic(talent.talentId, producer.token).expect(200);
+    await http()
+      .get(`/v1/public/talents/${talent.talentId}/credits`)
+      .set("Authorization", `Bearer ${producer.token}`)
+      .expect(200);
   });
 
-  it("still hides that applicant (404) from another producer, other talents and anonymous readers", async () => {
+  it("still hides that applicant from another producer (UNAVAILABLE), other talents and anonymous readers (NOT_FOUND)", async () => {
     const producer = await makeProducer();
     const other = await makeProducer();
     const otherTalent = await makeTalent("PUBLIC");
     const talent = await makeTalent("APPLICATIONS_ONLY");
     await apply(talent.talentId, await makeRole(producer.producerId));
 
-    await read(talent.talentId, other.token).expect(404);
-    await read(talent.talentId, otherTalent.token).expect(404);
-    await read(talent.talentId).expect(404);
-    await readPublic(talent.talentId).expect(404);
+    await expectUnavailable(read(talent.talentId, other.token));
+    await expectUnavailable(readPublic(talent.talentId, other.token));
+    await expectUnavailable(
+      http()
+        .get(`/v1/public/talents/${talent.talentId}/credits`)
+        .set("Authorization", `Bearer ${other.token}`),
+    );
+    await expectNotFound(read(talent.talentId, otherTalent.token));
+    await expectNotFound(read(talent.talentId));
+    await expectNotFound(readPublic(talent.talentId));
   });
 
-  it("hides it again (404) once the talent withdrew their only application", async () => {
+  it("answers UNAVAILABLE once the talent withdrew their only application", async () => {
     const producer = await makeProducer();
     const talent = await makeTalent("APPLICATIONS_ONLY");
     await apply(
@@ -189,17 +214,47 @@ describe("integration — a producer opens an applicant's profile", () => {
       "WITHDRAWN",
     );
 
-    await read(talent.talentId, producer.token).expect(404);
+    await expectUnavailable(read(talent.talentId, producer.token));
   });
 
-  it("shows a HIDDEN talent only to a producer holding an accepted booking, with contact", async () => {
+  it("answers NOT_FOUND for an unknown or deleted id", async () => {
+    const producer = await makeProducer();
+    const talent = await makeTalent("PUBLIC");
+    await apply(talent.talentId, await makeRole(producer.producerId));
+
+    await expectNotFound(read("ckunknowntalentid000000000", producer.token));
+    await prisma.talentProfile.update({
+      where: { id: talent.talentId },
+      data: { deletedAt: new Date() },
+    });
+    await expectNotFound(read(talent.talentId, producer.token));
+    await expectNotFound(readPublic(talent.talentId, producer.token));
+  });
+
+  it("shows a talent who went HIDDEN after applying to that producer, contact still masked", async () => {
+    const producer = await makeProducer();
+    const talent = await makeTalent("PUBLIC");
+    await apply(talent.talentId, await makeRole(producer.producerId));
+    await prisma.talentProfile.update({
+      where: { id: talent.talentId },
+      data: { visibility: "HIDDEN" },
+    });
+
+    const res = await readPublic(talent.talentId, producer.token).expect(200);
+    expect(res.body.socialLinks).toEqual([]);
+    // Discover: a producer who only saw them in search.
+    const other = await makeProducer();
+    await expectUnavailable(read(talent.talentId, other.token));
+  });
+
+  it("shows a HIDDEN talent to a producer holding an accepted booking, with contact", async () => {
     const producer = await makeProducer();
     const talent = await makeTalent("HIDDEN");
     const roleId = await makeRole(producer.producerId);
-    const application = await apply(talent.talentId, roleId);
+    const application = await apply(talent.talentId, roleId, "WITHDRAWN");
 
-    // Applied, no booking: HIDDEN stays hidden.
-    await read(talent.talentId, producer.token).expect(404);
+    // Withdrawn, no booking: HIDDEN stays hidden.
+    await expectUnavailable(read(talent.talentId, producer.token));
 
     await prisma.application.update({
       where: { id: application.id },
@@ -219,7 +274,7 @@ describe("integration — a producer opens an applicant's profile", () => {
     expect(res.body.socialLinks).toHaveLength(1);
   });
 
-  it("never lifts a block or a moderation hide", async () => {
+  it("never lifts a block or a moderation hide, and answers both alike", async () => {
     const producer = await makeProducer();
     const talent = await makeTalent("APPLICATIONS_ONLY");
     await apply(talent.talentId, await makeRole(producer.producerId));
@@ -228,7 +283,9 @@ describe("integration — a producer opens an applicant's profile", () => {
       where: { id: talent.talentId },
       data: { blockedProducers: [producer.producerId] },
     });
-    await read(talent.talentId, producer.token).expect(404);
+    const blocked = await expectUnavailable(
+      read(talent.talentId, producer.token),
+    );
 
     await prisma.talentProfile.update({
       where: { id: talent.talentId },
@@ -238,6 +295,31 @@ describe("integration — a producer opens an applicant's profile", () => {
         hiddenReason: "Spam",
       },
     });
-    await read(talent.talentId, producer.token).expect(404);
+    const hidden = await expectUnavailable(
+      read(talent.talentId, producer.token),
+    );
+    // Neutral: the producer can't tell a block from a moderation hide.
+    const neutral = (body: Record<string, unknown>) => {
+      const { requestId: _r, timestamp: _t, ...rest } = body;
+      return rest;
+    };
+    expect(neutral(blocked.body)).toEqual(neutral(hidden.body));
+    expect(JSON.stringify(blocked.body)).not.toMatch(/block/i);
+  });
+
+  it("keeps a share-slug read neutral: NOT_FOUND, never UNAVAILABLE", async () => {
+    const producer = await makeProducer();
+    const talent = await makeTalent("PUBLIC");
+    await apply(talent.talentId, await makeRole(producer.producerId));
+    await prisma.talentProfile.update({
+      where: { id: talent.talentId },
+      data: { slug: "talent-one", blockedProducers: [producer.producerId] },
+    });
+
+    await expectNotFound(
+      http()
+        .get("/v1/public/talents/by-slug/talent-one")
+        .set("Authorization", `Bearer ${producer.token}`),
+    );
   });
 });

@@ -13,6 +13,7 @@ import {
   ProducerProfileRequiredError,
   TalentExternalCreditLimitError,
   TalentProfileExistsError,
+  TalentProfileUnavailableError,
 } from "../../common/errors/domain-errors";
 import type { ProducerRepository } from "../producer/producer.repository";
 
@@ -1314,7 +1315,7 @@ describe("TalentService.getPublicView — producer gating", () => {
   }
   const PRODUCER_VIEWER = { userId: "u-prod", role: "PRODUCER" as const };
 
-  it("hides the profile (404) from a producer the talent has blocked", async () => {
+  it("hides the profile (404 TALENT_PROFILE_UNAVAILABLE) from a producer the talent has blocked", async () => {
     const repo = makeRepo();
     repo.findById.mockResolvedValue(baseProfile({ blockedProducers: ["p9"] }));
     const svc = makeSvc(
@@ -1323,7 +1324,10 @@ describe("TalentService.getPublicView — producer gating", () => {
     );
     await expect(
       svc.getPublicView("t1", PRODUCER_VIEWER),
-    ).rejects.toBeInstanceOf(NotFoundError);
+    ).rejects.toMatchObject({
+      code: "TALENT_PROFILE_UNAVAILABLE",
+      status: 404,
+    });
   });
 
   it("refuses a producer who has not unlocked talent search and has no applicant relation", async () => {
@@ -1419,7 +1423,7 @@ describe("TalentService.getPublicView — producer gating", () => {
       expect(view.id).toBe("t1");
     });
 
-    it("hides an APPLICATIONS_ONLY talent (404) from a producer with no live application", async () => {
+    it("answers TALENT_PROFILE_UNAVAILABLE for an APPLICATIONS_ONLY talent with no live application", async () => {
       // Search unlocked, but no relation: open search excludes them too.
       const repo = makeRepo();
       repo.findById.mockResolvedValue(
@@ -1432,7 +1436,7 @@ describe("TalentService.getPublicView — producer gating", () => {
           "t1",
           PRODUCER_VIEWER,
         ),
-      ).rejects.toBeInstanceOf(NotFoundError);
+      ).rejects.toBeInstanceOf(TalentProfileUnavailableError);
     });
 
     it("shows a HIDDEN talent to a producer holding an accepted booking, contact included", async () => {
@@ -1454,54 +1458,121 @@ describe("TalentService.getPublicView — producer gating", () => {
       expect(view.socialLinks).toHaveLength(1);
     });
 
-    it("keeps a HIDDEN talent hidden (404) from a producer they only applied to", async () => {
+    it("shows a talent who went HIDDEN after applying to that producer, contact still masked", async () => {
+      const repo = makeRepo();
+      repo.findById.mockResolvedValue(
+        baseProfile({
+          visibility: "HIDDEN",
+          socialLinks: [
+            { platform: "INSTAGRAM", url: "https://instagram.com/layla" },
+          ],
+        } as Partial<TalentProfile>),
+      );
+      repo.hasLiveApplicationToProducer.mockResolvedValue(true);
+      repo.hasApplicationToProducer.mockResolvedValue(true);
+      const view = await makeSvc(repo, producerStub(SEARCHING)).getPublicView(
+        "t1",
+        PRODUCER_VIEWER,
+      );
+      expect(view.id).toBe("t1");
+      expect(view.socialLinks).toEqual([]);
+    });
+
+    it("answers TALENT_PROFILE_UNAVAILABLE for a HIDDEN talent with no live application or booking", async () => {
       const repo = makeRepo();
       repo.findById.mockResolvedValue(baseProfile({ visibility: "HIDDEN" }));
-      repo.hasLiveApplicationToProducer.mockResolvedValue(true);
       repo.hasApplicationToProducer.mockResolvedValue(true);
       await expect(
         makeSvc(repo, producerStub(SEARCHING)).getPublicView(
           "t1",
           PRODUCER_VIEWER,
         ),
-      ).rejects.toBeInstanceOf(NotFoundError);
+      ).rejects.toMatchObject({
+        code: "TALENT_PROFILE_UNAVAILABLE",
+        status: 404,
+      });
     });
 
-    it("never lifts a block, a moderation hide, a deletion or the minor gate", async () => {
+    it("never lifts a block, a moderation hide or the minor gate, and never says which", async () => {
       const cases: Partial<TalentProfile>[] = [
         { visibility: "APPLICATIONS_ONLY", blockedProducers: ["p9"] },
         { visibility: "APPLICATIONS_ONLY", hiddenAt: new Date() },
-        { visibility: "APPLICATIONS_ONLY", deletedAt: new Date() },
         {
           visibility: "APPLICATIONS_ONLY",
           isMinor: true,
           guardianConsentStatus: "PENDING",
         },
         { visibility: "PUBLIC", blockedProducers: ["p9"] },
+        { visibility: "HIDDEN", blockedProducers: ["p9"] },
       ];
+      const errors: unknown[] = [];
       for (const overrides of cases) {
         const repo = makeRepo();
         repo.findById.mockResolvedValue(baseProfile(overrides));
         repo.hasLiveApplicationToProducer.mockResolvedValue(true);
         repo.hasApplicationToProducer.mockResolvedValue(true);
         repo.hasAcceptedBookingWithProducer.mockResolvedValue(true);
-        await expect(
-          makeSvc(repo, producerStub(SEARCHING)).getPublicView(
-            "t1",
-            PRODUCER_VIEWER,
-          ),
-        ).rejects.toBeInstanceOf(NotFoundError);
+        const error = await makeSvc(repo, producerStub(SEARCHING))
+          .getPublicView("t1", PRODUCER_VIEWER)
+          .then(
+            () => null,
+            (e: unknown) => e,
+          );
+        expect(error).toBeInstanceOf(TalentProfileUnavailableError);
+        errors.push(error);
       }
+      // One code and one message for every cause: a block reads exactly
+      // like a moderation hide.
+      const shapes = errors.map((e) => {
+        const err = e as TalentProfileUnavailableError;
+        return `${err.status} ${err.code} ${err.message}`;
+      });
+      expect(new Set(shapes).size).toBe(1);
     });
 
-    it("answers 404, not the search lock, to a producer account with no profile on a non-PUBLIC talent", async () => {
+    it("answers NOT_FOUND for a deleted talent, whatever the relation", async () => {
+      const repo = makeRepo();
+      repo.findById.mockResolvedValue(
+        baseProfile({ visibility: "PUBLIC", deletedAt: new Date() }),
+      );
+      repo.hasLiveApplicationToProducer.mockResolvedValue(true);
+      repo.hasAcceptedBookingWithProducer.mockResolvedValue(true);
+      const error = await makeSvc(repo, producerStub(SEARCHING))
+        .getPublicView("t1", PRODUCER_VIEWER)
+        .then(
+          () => null,
+          (e: unknown) => e,
+        );
+      expect(error).toBeInstanceOf(NotFoundError);
+    });
+
+    it("answers TALENT_PROFILE_UNAVAILABLE, not the search lock, to a producer account with no profile on a non-PUBLIC talent", async () => {
       const repo = makeRepo();
       repo.findById.mockResolvedValue(
         baseProfile({ visibility: "APPLICATIONS_ONLY" }),
       );
       await expect(
         makeSvc(repo, producerStub(null)).getPublicView("t1", PRODUCER_VIEWER),
-      ).rejects.toBeInstanceOf(NotFoundError);
+      ).rejects.toBeInstanceOf(TalentProfileUnavailableError);
+    });
+
+    it("answers plain NOT_FOUND on a share-slug read a producer may not see", async () => {
+      // A slug comes from the name and can be guessed: no existence oracle.
+      for (const overrides of [
+        { visibility: "PUBLIC", blockedProducers: ["p9"] },
+        { visibility: "HIDDEN" },
+        { visibility: "PUBLIC", hiddenAt: new Date() },
+      ] as Partial<TalentProfile>[]) {
+        const repo = makeRepo();
+        repo.findBySlug.mockResolvedValue(baseProfile(overrides));
+        const error = await makeSvc(repo, producerStub(SEARCHING))
+          .getPublicViewBySlug("layla", PRODUCER_VIEWER)
+          .then(
+            () => null,
+            (e: unknown) => e,
+          );
+        expect(error).toBeInstanceOf(NotFoundError);
+      }
     });
 
     it("still shows a non-PUBLIC talent to nobody else (talent, anonymous, admin)", async () => {
