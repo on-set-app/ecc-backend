@@ -1,3 +1,4 @@
+import { hashPassword } from "../../../common/crypto/password";
 import { RefreshTokenInvalidError } from "../../../common/errors/domain-errors";
 import {
   AdminInvalidCredentialsError,
@@ -8,7 +9,6 @@ import type { PrismaService } from "../../../infra/prisma/prisma.service";
 import type { TokenService } from "../../auth/tokens/token.service";
 
 import { AdminAuthService } from "./admin-auth.service";
-import { hashPassword } from "./password";
 
 const PAIR = {
   accessToken: "a",

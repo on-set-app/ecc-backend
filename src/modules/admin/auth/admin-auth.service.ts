@@ -9,6 +9,7 @@ import type {
 } from "@shared";
 import { AdminEmail } from "@shared";
 
+import { hashPassword, verifyPassword } from "../../../common/crypto/password";
 import {
   AdminInvalidCredentialsError,
   AdminLoginLockedError,
@@ -20,8 +21,6 @@ import {
 } from "../../../infra/audit/audit.service";
 import { PrismaService } from "../../../infra/prisma/prisma.service";
 import { TokenService } from "../../auth/tokens/token.service";
-
-import { hashPassword, verifyPassword } from "./password";
 
 const ADMIN_ROLES = ["ADMIN"] as const;
 

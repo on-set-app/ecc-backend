@@ -14,7 +14,7 @@
  */
 import type { PrismaClient } from "@prisma/client";
 
-import { hashPassword } from "../../src/modules/admin/auth/password";
+import { hashPassword } from "../../src/common/crypto/password";
 
 import { seedE2eGalleries, seedRichFixtures } from "./rich";
 
