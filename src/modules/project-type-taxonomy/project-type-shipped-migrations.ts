@@ -13,7 +13,11 @@ import { createHash } from "node:crypto";
 // =============================================================================
 
 export const SHIPPED_PROJECT_TYPE_MIGRATIONS: Readonly<Record<string, string>> =
-  {};
+  {
+    // Production, 2026-12-17 (main f09b6bd: round 4 set 3 + referral).
+    "20261216110000_project_types":
+      "7f5b9648979e144c986d332ab8f863925b13855c1852c43e5f458134bd1e7875",
+  };
 
 export function migrationSha256(sql: string): string {
   return createHash("sha256").update(sql, "utf8").digest("hex");
