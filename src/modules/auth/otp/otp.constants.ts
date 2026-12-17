@@ -15,4 +15,14 @@ export const RATE_LIMIT_SCOPES = {
   IP: "otp:ip",
   STATUS_EMAIL: "email-status:email",
   STATUS_IP: "email-status:ip",
+  // Round 4: the password and Apple/Google doors (password.constants.ts has
+  // the limits). LOGIN_EMAIL counts failed logins only; the rest count every
+  // request.
+  LOGIN_EMAIL: "password-login:email",
+  LOGIN_IP: "password-login:ip",
+  SIGNUP_IP: "password-signup:ip",
+  FORGOT_EMAIL: "password-forgot:email",
+  FORGOT_IP: "password-forgot:ip",
+  RESET_IP: "password-reset:ip",
+  SOCIAL_IP: "social-signin:ip",
 } as const satisfies Record<string, string>;

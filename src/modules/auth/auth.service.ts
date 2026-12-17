@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import type { User } from "@prisma/client";
+import type { AuthProvider, Prisma, User } from "@prisma/client";
 
 import type {
   EmailStatusInput,
@@ -9,6 +9,7 @@ import type {
   OtpVerifyInput,
   RefreshInput,
   SetRoleInput,
+  SignupConsentInput,
   TokenPair,
   UserRole,
 } from "@shared";
@@ -49,6 +50,43 @@ export interface AuthContext {
   readonly userAgent?: string;
   readonly ip?: string;
 }
+
+/** The role half of POST /auth/role: what a role write needs. */
+type RoleChoice = Pick<
+  SetRoleInput,
+  "role" | "accountType" | "referralCode" | "deviceId"
+>;
+
+/**
+ * Round 4: an account made by the password, Apple or Google sign-up. It is
+ * created with its consent, its role confirmed and its referral seat taken
+ * exactly as otp/verify + POST /auth/role leave a new account.
+ */
+export interface NewAccount {
+  readonly email: string;
+  /** The address is proven (a provider vouched for it): emailVerifiedAt now. */
+  readonly emailVerified: boolean;
+  readonly passwordHash?: string;
+  readonly fullName?: string | null;
+  readonly role: Exclude<UserRole, "ADMIN">;
+  readonly referralCode?: string;
+  readonly deviceId?: string;
+  readonly consent: SignupConsentInput;
+  /** The Apple/Google account it is created from, linked in the same write. */
+  readonly identity?: {
+    readonly provider: AuthProvider;
+    readonly subject: string;
+    readonly email: string | null;
+    readonly emailVerified: boolean;
+    readonly isPrivateRelay: boolean;
+  };
+}
+
+/** The account type POST /auth/role's funnel sends with each role. */
+const ACCOUNT_TYPE_FOR_ROLE = {
+  TALENT: "ADULT_TALENT",
+  PRODUCER: "AGENT_CLIENT",
+} as const satisfies Record<NewAccount["role"], SetRoleInput["accountType"]>;
 
 // The mobile doors. Admin accounts use /v1/admin/auth/* exclusively.
 const MOBILE_ROLES = ["TALENT", "PRODUCER"] as const;
@@ -168,12 +206,7 @@ export class AuthService {
     }
 
     const verified =
-      user.emailVerifiedAt === null
-        ? await this.prisma.user.update({
-            where: { id: user.id },
-            data: { emailVerifiedAt: new Date() },
-          })
-        : user;
+      user.emailVerifiedAt === null ? await this.proveEmail(user) : user;
 
     const signedIn =
       input.signup && !created
@@ -258,15 +291,7 @@ export class AuthService {
     // here, before anything is written.
     const plan: RedemptionPlan | null =
       input.role === "TALENT" && !hasTalent && !user.referralRedemption
-        ? await this.referrals.prepare({
-            userId,
-            email: user.email,
-            talentConfirmedAt:
-              user.role === "TALENT" ? user.roleConfirmedAt : null,
-            referralCode: input.referralCode,
-            deviceId: input.deviceId,
-            ip: ctx.ip,
-          })
+        ? await this.prepareRedemption(user, input, ctx)
         : null;
     // Leaving TALENT may give the seat back; releaseInTx decides on the
     // state it reads under the row lock.
@@ -291,33 +316,173 @@ export class AuthService {
       return this.reissueFor(updated, ctx);
     }
 
-    const updated = await this.prisma.$transaction(async (tx) => {
-      // One role write per user at a time, reading inside the lock: a
-      // TALENT+code call and a PRODUCER call (or two identical calls) can
-      // no longer interleave their reads and writes.
-      await lockUserForRoleWrite(tx, userId);
-      if (input.role !== "TALENT") await this.referrals.releaseInTx(tx, userId);
-      if (plan) await this.referrals.redeemInTx(tx, userId, plan);
-      const fresh = await tx.user.findUniqueOrThrow({
-        where: { id: userId },
-        select: { roleConfirmedAt: true },
-      });
-      return tx.user.update({
-        where: { id: userId },
-        data: {
-          role: input.role as UserRole,
-          roleConfirmedAt: fresh.roleConfirmedAt ?? new Date(),
-          // The account type must follow the role — a TALENT→PRODUCER switch
-          // cannot keep ADULT_TALENT. When an old client omits the field,
-          // write NULL rather than let the previous role's value survive;
-          // NULL keeps the "repairable later" semantics of the backfill and
-          // the fill-on-reconfirm branch above.
-          accountType: input.accountType ?? null,
-        },
-      });
-    });
+    const updated = await this.prisma.$transaction((tx) =>
+      this.confirmRoleInTx(tx, userId, input, plan),
+    );
 
     return this.reissueFor(updated, ctx);
+  }
+
+  /** The referral check of a role write (contract §4); refuses before any write. */
+  private prepareRedemption(
+    user: Pick<User, "id" | "email" | "role" | "roleConfirmedAt">,
+    input: RoleChoice,
+    ctx: AuthContext,
+  ): Promise<RedemptionPlan | null> {
+    return this.referrals.prepare({
+      userId: user.id,
+      email: user.email,
+      talentConfirmedAt: user.role === "TALENT" ? user.roleConfirmedAt : null,
+      referralCode: input.referralCode,
+      deviceId: input.deviceId,
+      ip: ctx.ip,
+    });
+  }
+
+  /**
+   * The write of POST /auth/role for a role not confirmed yet, inside the
+   * caller's transaction. Also the role half of a round-4 sign-up
+   * (createAccount), so both leave an account exactly alike.
+   */
+  private async confirmRoleInTx(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    input: RoleChoice,
+    plan: RedemptionPlan | null,
+  ): Promise<User> {
+    // One role write per user at a time, reading inside the lock: a
+    // TALENT+code call and a PRODUCER call (or two identical calls) can
+    // no longer interleave their reads and writes.
+    await lockUserForRoleWrite(tx, userId);
+    if (input.role !== "TALENT") await this.referrals.releaseInTx(tx, userId);
+    if (plan) await this.referrals.redeemInTx(tx, userId, plan);
+    const fresh = await tx.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: { roleConfirmedAt: true },
+    });
+    return tx.user.update({
+      where: { id: userId },
+      data: {
+        role: input.role as UserRole,
+        roleConfirmedAt: fresh.roleConfirmedAt ?? new Date(),
+        // The account type must follow the role — a TALENT→PRODUCER switch
+        // cannot keep ADULT_TALENT. When an old client omits the field,
+        // write NULL rather than let the previous role's value survive;
+        // NULL keeps the "repairable later" semantics of the backfill and
+        // the fill-on-reconfirm branch above.
+        accountType: input.accountType ?? null,
+      },
+    });
+  }
+
+  /**
+   * Round 4: create an account for the password, Apple or Google sign-up,
+   * in ONE transaction: the user row with its TERMS + PRIVACY consent (as
+   * createUserWithConsent), the linked identity when there is one, then the
+   * role write of POST /auth/role (confirmRoleInTx) with its referral check
+   * (prepareRedemption) — so a refused referral code leaves nothing behind
+   * and the email stays free for the retry. Throws CONSENT_VERSION_UNKNOWN,
+   * the referral refusals, and the raw unique violation when the email (or
+   * the identity) was taken meanwhile: each caller decides what that means.
+   */
+  async createAccount(account: NewAccount, ctx: AuthContext): Promise<User> {
+    this.assertKnownConsentVersions(account.consent);
+    const { consent } = account;
+    const now = new Date();
+    const choice: RoleChoice = {
+      role: account.role,
+      accountType: ACCOUNT_TYPE_FOR_ROLE[account.role],
+      referralCode: account.referralCode,
+      deviceId: account.deviceId,
+    };
+    return this.prisma.$transaction(async (tx) => {
+      const user = await tx.user.create({
+        data: {
+          email: account.email,
+          emailVerifiedAt: account.emailVerified ? now : null,
+          passwordHash: account.passwordHash ?? null,
+          // As otp/verify creates every account; confirmRoleInTx sets the role.
+          role: "TALENT",
+          locale: consent.locale,
+          fullName: account.fullName ?? null,
+          consents: {
+            create: [
+              {
+                doc: "TERMS",
+                version: consent.termsVersion,
+                locale: consent.locale,
+              },
+              {
+                doc: "PRIVACY",
+                version: consent.privacyVersion,
+                locale: consent.locale,
+              },
+            ],
+          },
+          ...(account.identity
+            ? {
+                authIdentities: {
+                  create: {
+                    ...account.identity,
+                    createdAt: now,
+                    lastUsedAt: now,
+                  },
+                },
+              }
+            : {}),
+        },
+      });
+      const plan =
+        choice.role === "TALENT"
+          ? await this.prepareRedemption(user, choice, ctx)
+          : null;
+      return this.confirmRoleInTx(tx, user.id, choice, plan);
+    });
+  }
+
+  /**
+   * Round 4: the TokenPair of the password, Apple and Google doors — the
+   * same pair otp/verify issues, with isNewAccount (true only when this call
+   * created the account).
+   */
+  async issueSession(
+    user: User,
+    ctx: AuthContext,
+    isNewAccount: boolean,
+  ): Promise<TokenPair> {
+    const pair = await this.tokens.issuePair({
+      userId: user.id,
+      role: user.role,
+      userAgent: ctx.userAgent,
+      ip: ctx.ip,
+    });
+    return {
+      accessToken: pair.accessToken,
+      refreshToken: pair.refreshToken,
+      expiresIn: pair.expiresIn,
+      user: toTokenUser(user),
+      isNewAccount,
+    };
+  }
+
+  /**
+   * The first proof of the address (a login code here). Round 4, the
+   * pre-account-takeover guard (AUTH-CONTRACT.md): a password set while the
+   * address was unproven may have been set by someone else, so it is
+   * cleared and every session of the account ends. The owner sets their
+   * own through "Forgot password".
+   */
+  private async proveEmail(user: User): Promise<User> {
+    const hadPassword = user.passwordHash != null;
+    const proven = await this.prisma.user.update({
+      where: { id: user.id },
+      data: {
+        emailVerifiedAt: new Date(),
+        ...(hadPassword ? { passwordHash: null } : {}),
+      },
+    });
+    if (hadPassword) await this.tokens.revokeAllSessionsForUser(user.id);
+    return proven;
   }
 
   async refresh(

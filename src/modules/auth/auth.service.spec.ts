@@ -37,6 +37,7 @@ function makeUser(overrides: Record<string, unknown> = {}) {
     phone: "+201000000010",
     email: EMAIL,
     emailVerifiedAt: new Date("2026-11-01T00:00:00Z"),
+    passwordHash: null,
     role: "TALENT",
     roleConfirmedAt: null,
     accountType: null,
@@ -99,6 +100,7 @@ function makeDeps() {
   const tokens = {
     issuePair: jest.fn().mockResolvedValue(PAIR),
     revokeAllForUser: jest.fn().mockResolvedValue(undefined),
+    revokeAllSessionsForUser: jest.fn().mockResolvedValue(undefined),
     rotate: jest.fn(),
   };
   const users = { recordConsent: jest.fn().mockResolvedValue(undefined) };
@@ -445,6 +447,33 @@ describe("AuthService.verifyOtp — existing account", () => {
       where: { id: "user-1" },
       data: { emailVerifiedAt: expect.any(Date) },
     });
+  });
+
+  it("clears a password set before the address was proven and ends every session (takeover guard)", async () => {
+    const { service, prisma, tokens } = makeDeps();
+    prisma.user.findUnique.mockResolvedValue(
+      makeUser({ emailVerifiedAt: null, passwordHash: "scrypt$planted" }),
+    );
+
+    await service.verifyOtp({ email: EMAIL, code: "000000" });
+
+    expect(prisma.user.update).toHaveBeenCalledWith({
+      where: { id: "user-1" },
+      data: { emailVerifiedAt: expect.any(Date), passwordHash: null },
+    });
+    expect(tokens.revokeAllSessionsForUser).toHaveBeenCalledWith("user-1");
+  });
+
+  it("leaves the password and sessions alone once the address is already proven", async () => {
+    const { service, prisma, tokens } = makeDeps();
+    prisma.user.findUnique.mockResolvedValue(
+      makeUser({ passwordHash: "scrypt$owned" }),
+    );
+
+    await service.verifyOtp({ email: EMAIL, code: "000000" });
+
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(tokens.revokeAllSessionsForUser).not.toHaveBeenCalled();
   });
 
   it("appends consent and writes the typed name and locale over a half-made row's", async () => {

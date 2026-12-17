@@ -7,12 +7,39 @@ import {
   EMAIL_PORT,
   type EmailPort,
   type LoginCodeEmail,
+  type PasswordResetEmail,
 } from "../../src/modules/auth/ports/email.port";
 
-/** Records every login-code email instead of sending it. */
+/** Records every login-code and password-reset email instead of sending it. */
 export class CapturingEmail implements EmailPort {
   private readonly sent: LoginCodeEmail[] = [];
+  private readonly resets: PasswordResetEmail[] = [];
   private failures = 0;
+
+  async sendPasswordReset(message: PasswordResetEmail): Promise<void> {
+    if (this.failures > 0) {
+      this.failures -= 1;
+      throw new Error("simulated delivery failure");
+    }
+    this.resets.push(message);
+  }
+
+  /** Every reset email sent to `email`, oldest first. */
+  resetsFor(email: string): PasswordResetEmail[] {
+    const key = email.trim().toLowerCase();
+    return this.resets.filter((m) => m.to === key);
+  }
+
+  /** The token of the last reset link sent to `email`. */
+  lastResetTokenFor(email: string): string {
+    const last = this.resetsFor(email).at(-1);
+    if (!last) {
+      throw new Error(`No password reset email captured for ${email}`);
+    }
+    const token = new URL(last.link).searchParams.get("token");
+    if (!token) throw new Error(`No token in ${last.link}`);
+    return token;
+  }
 
   async sendLoginCode(message: LoginCodeEmail): Promise<void> {
     if (this.failures > 0) {
@@ -47,6 +74,7 @@ export class CapturingEmail implements EmailPort {
 
   clear(): void {
     this.sent.length = 0;
+    this.resets.length = 0;
     this.failures = 0;
   }
 }

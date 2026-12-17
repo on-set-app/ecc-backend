@@ -271,6 +271,25 @@ export class TokenService {
     });
   }
 
+  /**
+   * Round 4: end every session of the user, access tokens included — a
+   * password reset, and the pre-account-takeover guard (AUTH-CONTRACT.md).
+   * Each family with a live refresh token is revoked as a logout revokes it,
+   * so the guard refuses its access tokens at once; then any other live row
+   * goes too. The pair the caller issues next starts a new family.
+   */
+  async revokeAllSessionsForUser(userId: string): Promise<void> {
+    const live = await this.prisma.refreshToken.findMany({
+      where: { userId, revokedAt: null, expiresAt: { gt: new Date() } },
+      select: { family: true },
+      distinct: ["family"],
+    });
+    for (const { family } of live) {
+      await this.revokeFamily(family);
+    }
+    await this.revokeAllForUser(userId);
+  }
+
   private hashJti(jti: string): string {
     return createHash("sha256").update(jti).digest("hex");
   }

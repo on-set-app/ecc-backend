@@ -1,0 +1,40 @@
+// =============================================================================
+// Round 4: password sign-in limits (AUTH-CONTRACT.md). Every window is the
+// one hour of the other auth doors (RATE_LIMIT_WINDOW_SECONDS), in the same
+// AuthRateLimit table, swept by the same hourly job, and answered with the
+// same 429 OTP_TOO_MANY_ATTEMPTS { retryAfterSeconds }. Per-IP limits are
+// generous: Egyptian mobile carriers put many people behind one address.
+// =============================================================================
+
+/** Failed logins per address per hour; then every login to it is refused. */
+export const LOGIN_FAILURES_PER_EMAIL_PER_HOUR = 10;
+/** Login attempts per client IP per hour. */
+export const LOGIN_PER_IP_PER_HOUR = 60;
+/** Password sign-ups per client IP per hour. */
+export const SIGNUP_PER_IP_PER_HOUR = 30;
+/** "Forgot password" requests per address per hour. */
+export const FORGOT_PER_EMAIL_PER_HOUR = 5;
+/** "Forgot password" requests per client IP per hour. */
+export const FORGOT_PER_IP_PER_HOUR = 30;
+/** Reset attempts (any outcome) per client IP per hour. */
+export const RESET_PER_IP_PER_HOUR = 30;
+/** Apple + Google sign-in attempts per client IP per hour. */
+export const SOCIAL_PER_IP_PER_HOUR = 60;
+
+/** A reset link works for this long, once. */
+export const RESET_TOKEN_TTL_MINUTES = 60;
+/** Random bytes in a reset token: base64url without padding, 43 characters. */
+export const RESET_TOKEN_BYTES = 32;
+/**
+ * A reset token row is kept this long after it expires, so a late click
+ * still answers RESET_TOKEN_EXPIRED (then RESET_TOKEN_INVALID once gone).
+ * The hourly auth sweep deletes it after that.
+ */
+export const RESET_TOKEN_RETENTION_AFTER_EXPIRY_SECONDS = 24 * 3600;
+
+/**
+ * At most this many password hashes or verifications run at once per
+ * instance. One scrypt at the shared cost (N=2^16, r=8) takes 64 MiB; the API
+ * runs on 512 MiB Cloud Run instances, so the rest queue briefly.
+ */
+export const PASSWORD_HASH_CONCURRENCY = 2;

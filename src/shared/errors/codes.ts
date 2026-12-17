@@ -24,6 +24,35 @@ export const ErrorCodes = {
   ACCOUNT_EXISTS: "ACCOUNT_EXISTS",
   // PUT /me/phone: the number is already on another account.
   PHONE_IN_USE: "PHONE_IN_USE",
+  // Round 4: email + password and Apple/Google sign-in
+  // (docs/round-4/AUTH-CONTRACT.md).
+  //   EMAIL_IN_USE        409 password sign-up (or a new Apple/Google
+  //                       account) with an email any account already uses.
+  //   WEAK_PASSWORD       400 the new password breaks the policy (8–128
+  //                       characters, not only spaces); params.reason
+  //                       TOO_SHORT | TOO_LONG | BLANK, minLength, maxLength.
+  //   INVALID_CREDENTIALS 401 password login: unknown email, wrong password,
+  //                       or an account with no password (one answer for
+  //                       all, and for an admin's email).
+  //   ACCOUNT_NOT_FOUND   404 Apple/Google sign-in (intent "signin") that
+  //                       matches no account.
+  //   RESET_TOKEN_INVALID 400 reset link unknown or already used.
+  //   RESET_TOKEN_EXPIRED 400 reset link unused but past its 60 minutes.
+  //   SOCIAL_TOKEN_INVALID 401 the Apple/Google token failed verification;
+  //                       params.reason EXPIRED | NONCE_MISMATCH | INVALID.
+  //   AUTH_PROVIDER_NOT_CONFIGURED 503 Apple/Google sign-in is not set up on
+  //                       this server (APPLE_CLIENT_IDS / GOOGLE_CLIENT_IDS).
+  //   AUTH_PROVIDER_UNAVAILABLE    503 the provider's signing keys could not
+  //                       be fetched; retry later.
+  EMAIL_IN_USE: "EMAIL_IN_USE",
+  WEAK_PASSWORD: "WEAK_PASSWORD",
+  INVALID_CREDENTIALS: "INVALID_CREDENTIALS",
+  ACCOUNT_NOT_FOUND: "ACCOUNT_NOT_FOUND",
+  RESET_TOKEN_INVALID: "RESET_TOKEN_INVALID",
+  RESET_TOKEN_EXPIRED: "RESET_TOKEN_EXPIRED",
+  SOCIAL_TOKEN_INVALID: "SOCIAL_TOKEN_INVALID",
+  AUTH_PROVIDER_NOT_CONFIGURED: "AUTH_PROVIDER_NOT_CONFIGURED",
+  AUTH_PROVIDER_UNAVAILABLE: "AUTH_PROVIDER_UNAVAILABLE",
   REFRESH_TOKEN_INVALID: "REFRESH_TOKEN_INVALID",
   REFRESH_TOKEN_REUSED: "REFRESH_TOKEN_REUSED",
   PROFILE_LOCKED_ROLE_SWITCH: "PROFILE_LOCKED_ROLE_SWITCH",
