@@ -166,6 +166,28 @@ describe("NotificationListener verification deep-links", () => {
     );
   });
 
+  it("says 'verified' for an approval that grants — the expiry sweep's grant sends the same (2026-12-17)", async () => {
+    const { listener, notifications } = makeListener();
+
+    // What ProducerVerificationService.grantCompletedSets emits.
+    await listener.onVerificationApproved({
+      ...base,
+      kind: "REPRESENTATIVE_ID",
+      filedAs: "PRODUCER",
+    });
+
+    expect(notifications.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "VERIFICATION_APPROVED",
+        title: "Verification approved",
+        body: "Your verification was approved. Your account now shows as verified.",
+        subjectId: "v1",
+        actionRoute: "/verify-producer",
+        params: expect.not.objectContaining({ incomplete: "1" }),
+      }),
+    );
+  });
+
   it("uses the partly-approved copy when the producer still has documents to go", async () => {
     const { listener, notifications } = makeListener();
 
@@ -189,7 +211,7 @@ describe("NotificationListener verification deep-links", () => {
 
     await listener.onVerificationApproved({
       ...base,
-      kind: "TAX_ID",
+      kind: "REPRESENTATIVE_ID",
       filedAs: "PRODUCER",
       incomplete: true,
       renewal: true,

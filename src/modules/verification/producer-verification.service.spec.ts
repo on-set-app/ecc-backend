@@ -1,7 +1,9 @@
 import type { EventEmitter2 } from "@nestjs/event-emitter";
+import type { Prisma } from "@prisma/client";
 
 import type { PrismaService } from "../../infra/prisma/prisma.service";
 
+import { approvalEndFor } from "./producer-verification.policy";
 import { ProducerVerificationService } from "./producer-verification.service";
 import { VERIFICATION_LOCK_TX } from "./verification-lock";
 
@@ -106,22 +108,47 @@ function makeLocked() {
     talentProfile: { findFirst: jest.fn().mockResolvedValue(null) },
     verification: {
       findMany: jest.fn().mockResolvedValue([]),
+      findUniqueOrThrow: jest.fn(),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
   };
+  // Commits are recorded, so a test can tell what was emitted after one.
+  const commits: string[] = [];
   const prisma = {
     $queryRaw: jest.fn().mockResolvedValue([]),
     $transaction: jest.fn(
-      async (fn: (t: typeof tx) => Promise<unknown>, _options?: unknown) =>
-        fn(tx),
+      async (fn: (t: typeof tx) => Promise<unknown>, _options?: unknown) => {
+        const result = await fn(tx);
+        commits.push("commit");
+        return result;
+      },
     ),
     producerProfile: { findMany: jest.fn().mockResolvedValue([]) },
   };
+  const events = {
+    emitAsync: jest.fn(async (event: string) => {
+      commits.push(`emit ${event}`);
+      return [];
+    }),
+  };
   const svc = new ProducerVerificationService(
     prisma as unknown as PrismaService,
-    { emitAsync: jest.fn() } as unknown as EventEmitter2,
+    events as unknown as EventEmitter2,
   );
-  return { svc, prisma, tx };
+  return { svc, prisma, tx, events, commits };
+}
+
+/** The Prisma.Sql fragments a mocked `$queryRaw` tagged template received. */
+function sqlFragments(call: unknown[]): Prisma.Sql[] {
+  return call
+    .slice(1)
+    .filter(
+      (v): v is Prisma.Sql =>
+        typeof v === "object" &&
+        v !== null &&
+        typeof (v as Prisma.Sql).sql === "string" &&
+        Array.isArray((v as Prisma.Sql).values),
+    );
 }
 
 const unverifiedCompany = {
@@ -141,15 +168,19 @@ describe("ProducerVerificationService.expireStaleApprovals", () => {
     tx.producerProfile.findFirst.mockResolvedValue(unverifiedCompany);
     const stale = {
       id: "v1",
-      kind: "COMMERCIAL_REGISTRY",
+      kind: "REPRESENTATIVE_ID",
       status: "APPROVED",
       createdAt: days(-101),
       reviewedAt: days(-100),
       expiresAt: null,
     };
-    const recent = { ...stale, id: "v2", kind: "TAX_ID", reviewedAt: days(-2) };
-    const optional = { ...stale, id: "v3", kind: "BUSINESS_LICENSE" };
-    tx.verification.findMany.mockResolvedValue([stale, recent, optional]);
+    const recent = { ...stale, id: "v2", reviewedAt: days(-2) };
+    // Optional kinds never count, so they never go stale: since 2026-12-17
+    // that includes the registry and the tax card.
+    const optional = ["BUSINESS_LICENSE", "COMMERCIAL_REGISTRY", "TAX_ID"].map(
+      (kind, i) => ({ ...stale, id: `v${i + 3}`, kind }),
+    );
+    tx.verification.findMany.mockResolvedValue([stale, recent, ...optional]);
 
     expect(await svc.expireStaleApprovals(NOW, 10)).toBe(1);
 
@@ -174,15 +205,18 @@ describe("ProducerVerificationService.expireStaleApprovals", () => {
     });
     const id = {
       id: "v1",
-      kind: "PASSPORT",
+      kind: "NATIONAL_ID",
       status: "APPROVED",
       createdAt: days(-200),
       reviewedAt: days(-200),
       expiresAt: days(-30),
     };
-    tx.verification.findMany.mockResolvedValue([id]);
+    // A passport is optional for an individual since 2026-12-17.
+    const passport = { ...id, id: "v2", kind: "PASSPORT" };
+    tx.verification.findMany.mockResolvedValue([id, passport]);
 
     await svc.expireStaleApprovals(NOW, 10);
+    expect(tx.verification.updateMany).toHaveBeenCalledTimes(1);
     expect(tx.verification.updateMany).toHaveBeenCalledWith({
       where: { id: "v1", status: "APPROVED" },
       data: { status: "EXPIRED", expiresAt: days(-30) },
@@ -192,6 +226,137 @@ describe("ProducerVerificationService.expireStaleApprovals", () => {
     tx.talentProfile.findFirst.mockResolvedValue({ id: "t1" });
     expect(await svc.expireStaleApprovals(NOW, 10)).toBe(0);
     expect(tx.verification.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("ProducerVerificationService.expireStaleApprovals query", () => {
+  it("looks only at the required kinds of each entity type", async () => {
+    const { svc, prisma } = makeLocked();
+    await svc.expireStaleApprovals(NOW, 10);
+    const [requiredKind] = sqlFragments(prisma.$queryRaw.mock.calls[0]!);
+    expect(requiredKind!.sql).toContain(`p."entityType"::text = ?`);
+    expect(requiredKind!.values).toEqual([
+      "COMPANY",
+      "REPRESENTATIVE_ID",
+      "INDIVIDUAL",
+      "NATIONAL_ID",
+    ]);
+  });
+});
+
+describe("ProducerVerificationService.grantCompletedSets", () => {
+  const repId = {
+    id: "v1",
+    kind: "REPRESENTATIVE_ID",
+    status: "APPROVED",
+    createdAt: days(-10),
+    reviewedAt: days(-9),
+  };
+
+  it("grants, under the user's lock, a producer whose required ID already counts, and sends the approval notice after the commit", async () => {
+    const { svc, prisma, tx, events, commits } = makeLocked();
+    prisma.$queryRaw.mockResolvedValue([{ userId: "u1" }]);
+    tx.producerProfile.findFirst.mockResolvedValue(unverifiedCompany);
+    tx.verification.findMany.mockResolvedValue([
+      repId,
+      { ...repId, id: "v2", kind: "COMMERCIAL_REGISTRY", status: "PENDING" },
+      { ...repId, id: "v3", kind: "TAX_ID", status: "PENDING" },
+    ]);
+    tx.verification.findUniqueOrThrow.mockResolvedValue({
+      id: "v1",
+      kind: "REPRESENTATIVE_ID",
+    });
+
+    expect(await svc.grantCompletedSets(NOW, 10)).toBe(1);
+
+    expect(prisma.$transaction).toHaveBeenCalledWith(
+      expect.any(Function),
+      VERIFICATION_LOCK_TX,
+    );
+    expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
+    expect(tx.producerProfile.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { userId: "u1", deletedAt: null, verified: false },
+      }),
+    );
+    expect(tx.producerProfile.update).toHaveBeenCalledWith({
+      where: { id: "p1" },
+      data: expect.objectContaining({
+        verified: true,
+        verifiedAt: NOW,
+        verificationExpiresAt: approvalEndFor(NOW),
+        verifiedEntityType: "COMPANY",
+      }),
+    });
+    // Only the ID row is a case row; the optional documents stay as they are.
+    expect(tx.verification.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["v1"] } },
+      data: { expiresAt: approvalEndFor(NOW) },
+    });
+    // The notice of an approval that grants: no `incomplete`.
+    expect(events.emitAsync).toHaveBeenCalledTimes(1);
+    expect(events.emitAsync).toHaveBeenCalledWith("verification.approved", {
+      verificationId: "v1",
+      recipientUserId: "u1",
+      kind: "REPRESENTATIVE_ID",
+      filedAs: "PRODUCER",
+    });
+    expect(commits).toEqual(["commit", "emit verification.approved"]);
+  });
+
+  it("grants nothing, and sends nothing, when the policy does not grant", async () => {
+    const { svc, prisma, tx, events } = makeLocked();
+    prisma.$queryRaw.mockResolvedValue([{ userId: "u1" }]);
+    // An individual with an approved passport only (optional since 2026-12-17).
+    tx.producerProfile.findFirst.mockResolvedValue({
+      ...unverifiedCompany,
+      entityType: "INDIVIDUAL",
+    });
+    tx.verification.findMany.mockResolvedValue([
+      { ...repId, kind: "PASSPORT" },
+    ]);
+
+    expect(await svc.grantCompletedSets(NOW, 10)).toBe(0);
+    expect(tx.producerProfile.update).not.toHaveBeenCalled();
+    expect(tx.verification.updateMany).not.toHaveBeenCalled();
+    expect(events.emitAsync).not.toHaveBeenCalled();
+  });
+
+  it("leaves a producer verified (or deleted) since the read alone", async () => {
+    const { svc, prisma, tx, events } = makeLocked();
+    prisma.$queryRaw.mockResolvedValue([{ userId: "u1" }]);
+    tx.producerProfile.findFirst.mockResolvedValue(null);
+
+    expect(await svc.grantCompletedSets(NOW, 10)).toBe(0);
+    expect(tx.verification.findMany).not.toHaveBeenCalled();
+    expect(tx.producerProfile.update).not.toHaveBeenCalled();
+    expect(events.emitAsync).not.toHaveBeenCalled();
+  });
+
+  it("reads unverified producers with an approval of each required kind that counts toward a grant, bounded", async () => {
+    const { svc, prisma } = makeLocked();
+    await svc.grantCompletedSets(NOW, 7);
+    const call = prisma.$queryRaw.mock.calls[0]!;
+    const text = (call[0] as readonly string[]).join("?");
+    expect(text).toContain(`p."deletedAt" IS NULL`);
+    expect(text).toContain(`p."verified" = false`);
+    expect(call.at(-1)).toBe(7);
+    const [complete] = sqlFragments(call);
+    // Fresh (filed after the cycle start) and decided in the last 90 days.
+    expect(complete!.sql).toContain(
+      `(p."verifiedAt" IS NULL OR v."createdAt" > p."verifiedAt")`,
+    );
+    expect(complete!.sql).toContain(
+      `COALESCE(v."reviewedAt", v."createdAt") >= ?`,
+    );
+    expect(complete!.values).toContainEqual(days(-90));
+    // From PRODUCER_REQUIRED_KINDS: never an optional kind.
+    expect(complete!.values).toEqual(
+      expect.arrayContaining(["REPRESENTATIVE_ID", "NATIONAL_ID"]),
+    );
+    for (const optional of ["COMMERCIAL_REGISTRY", "TAX_ID"]) {
+      expect(complete!.values).not.toContain(optional);
+    }
   });
 });
 

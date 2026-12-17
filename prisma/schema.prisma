@@ -694,9 +694,11 @@ model TalentProfile {
 
 // --- Producer ------------------------------------------------------------
 
-// Round 4 set 2: does the producer verify as a company (Commercial
-// Registry, Tax ID, representative's ID) or as a person (national ID or
-// passport)? Mirrored in src/shared/enums (ProducerEntityTypeValues).
+// Round 4 set 2: does the producer verify as a company (the
+// representative's ID; the registry and tax card are optional) or as a
+// person (the national ID; the passport is optional)? The documents are
+// PRODUCER_REQUIRED_KINDS / PRODUCER_OPTIONAL_KINDS (owner, 2026-12-17).
+// Mirrored in src/shared/enums (ProducerEntityTypeValues).
 enum ProducerEntityType {
   COMPANY
   INDIVIDUAL
@@ -1310,11 +1312,12 @@ model Verification {
   // A partial unique index `Verification_userId_kind_pending_key` (one
   // PENDING request per user and kind) lives in migration
   // 20261212110000_r4s2_producer_verification, replacing QA 2026-11-02's
-  // one-PENDING-per-user index: a company files three documents at once.
+  // one-PENDING-per-user index: a company files several documents at once.
   // Prisma cannot express it, so it is intentionally absent here and must
   // not be "cleaned up" by a db pull. The stricter per-user rules (one
-  // pending request per talent; one per requirement per producer) are
-  // enforced by VerificationService under a per-user advisory lock.
+  // pending request per talent; one per requirement or optional kind per
+  // producer) are enforced by VerificationService under a per-user
+  // advisory lock.
 
   @@index([userId, status])
   @@index([status, createdAt])

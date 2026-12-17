@@ -24,10 +24,14 @@ export const PRODUCER_VERIFICATION_EXPIRY_CRON = "25 * * * *";
 // adds is the bookkeeping: verified → false, the cycle's rows → EXPIRED and
 // one notice. Each pass first tidies what the previous revision writes
 // during the rollout: approvals with no end date get dated, and an
-// unverified profile gets the entityType its companyType verifies as.
-// After the lapses, approved documents that stopped counting (decided over
-// 90 days ago, no running approval rests on them) become EXPIRED, so the
-// producer's list agrees with the summary. Expiry runs before reminders so
+// unverified profile gets the entityType its companyType verifies as. Then
+// it grants producers whose approvals already meet the requirement but were
+// never granted: since 2026-12-17 a producer needs only its national ID, and
+// one approved while the old rule waited on more documents has no review
+// left to trigger the grant (grantCompletedSets). After the lapses,
+// approved required documents that stopped counting (decided over 90 days
+// ago, no running approval rests on them) become EXPIRED, so the producer's
+// list agrees with the summary. Expiry runs before reminders so
 // a producer whose approval just ended never gets a reminder in the same
 // pass.
 //
@@ -73,6 +77,13 @@ export class ProducerVerificationExpiryCron implements CronJobSource {
       SCHEDULED_NOTIFICATION_BATCH_LIMIT,
       now,
     );
+    // Then grant a producer whose approvals already meet the requirement
+    // (the national ID only, since 2026-12-17) but never ran the grant. After
+    // the entityType tidy-up, whose own bookkeeping may already grant some.
+    const granted = await this.producerVerification.grantCompletedSets(
+      now,
+      SCHEDULED_NOTIFICATION_BATCH_LIMIT,
+    );
     const expired = await this.producerVerification.sweepExpired(
       now,
       SCHEDULED_NOTIFICATION_BATCH_LIMIT,
@@ -87,9 +98,9 @@ export class ProducerVerificationExpiryCron implements CronJobSource {
       now,
       SCHEDULED_NOTIFICATION_BATCH_LIMIT,
     );
-    if (dated + retyped + expired + stale + reminded > 0) {
+    if (dated + retyped + granted + expired + stale + reminded > 0) {
       this.log.log(
-        `Producer verification: ${dated} dated, ${retyped} retyped, ${expired} expired, ${stale} stale approvals closed, ${reminded} reminded`,
+        `Producer verification: ${dated} dated, ${retyped} retyped, ${granted} granted, ${expired} expired, ${stale} stale approvals closed, ${reminded} reminded`,
       );
     }
   }

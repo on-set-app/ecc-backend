@@ -36,9 +36,10 @@ export const VerificationKindValues = [
   "NATIONAL_ID",
   "PASSPORT",
   // Round 4 set 2 — producer business verification (see
-  // PRODUCER_REQUIRED_KINDS below for who files which).
+  // PRODUCER_REQUIRED_KINDS / PRODUCER_OPTIONAL_KINDS below for who files
+  // which, and which of them verify).
   "TAX_ID", // tax card scan + the tax registration number (taxIdNumber)
-  "REPRESENTATIVE_ID", // the company representative's ID, front AND back
+  "REPRESENTATIVE_ID", // the company representative's national ID, front AND back
   "BUSINESS_LICENSE", // optional, any company
   "AGENCY_CREDENTIALS", // optional, meant for agencies
 ] as const;
@@ -72,8 +73,10 @@ export const VERIFICATION_DOCUMENT_KINDS = [
 
 /**
  * Kinds a talent may file. Since round 4 set 2 an INDIVIDUAL producer files
- * the same two (see PRODUCER_REQUIRED_KINDS), so "talent kind" no longer
- * means "filed by a talent" — ask who filed the row, not what kind it is.
+ * the same two (NATIONAL_ID required, PASSPORT optional: see
+ * PRODUCER_REQUIRED_KINDS), so "talent kind" no longer means "filed by a
+ * talent" — ask who filed the row, not what kind it is. Either still
+ * verifies a talent.
  */
 export const VERIFICATION_TALENT_KINDS = ["NATIONAL_ID", "PASSPORT"] as const;
 
@@ -200,12 +203,14 @@ export const ProducerAccountGroups = {
 
 /**
  * What a producer must have approved, per entity type. Each inner list is ONE
- * requirement, and any one kind in it satisfies that requirement: a company
- * needs all three documents, an individual needs a national ID or a passport.
+ * requirement, and any one kind in it satisfies that requirement. Owner
+ * decision 2026-12-17: a producer needs its national ID only — a company its
+ * representative's Egyptian national ID (REPRESENTATIVE_ID, both sides), an
+ * individual its NATIONAL_ID (a passport no longer meets it).
  */
 export const PRODUCER_REQUIRED_KINDS = {
-  COMPANY: [["COMMERCIAL_REGISTRY"], ["TAX_ID"], ["REPRESENTATIVE_ID"]],
-  INDIVIDUAL: [["NATIONAL_ID", "PASSPORT"]],
+  COMPANY: [["REPRESENTATIVE_ID"]],
+  INDIVIDUAL: [["NATIONAL_ID"]],
 } as const satisfies Record<
   ProducerEntityType,
   readonly (readonly VerificationKind[])[]
@@ -213,11 +218,18 @@ export const PRODUCER_REQUIRED_KINDS = {
 
 /**
  * Kinds a producer may add to the case. Reviewed like the rest, but they
- * never grant, renew or move the approval dates.
+ * never grant, renew or move the approval dates. A company's registry and
+ * tax card (TAX_ID still needs its taxIdNumber), and an individual's
+ * passport, were required before 2026-12-17.
  */
 export const PRODUCER_OPTIONAL_KINDS = {
-  COMPANY: ["BUSINESS_LICENSE", "AGENCY_CREDENTIALS"],
-  INDIVIDUAL: [],
+  COMPANY: [
+    "COMMERCIAL_REGISTRY",
+    "TAX_ID",
+    "BUSINESS_LICENSE",
+    "AGENCY_CREDENTIALS",
+  ],
+  INDIVIDUAL: ["PASSPORT"],
 } as const satisfies Record<ProducerEntityType, readonly VerificationKind[]>;
 
 /** The producer's verification state, as GET /v1/verifications/me/summary says it. */
@@ -238,7 +250,10 @@ export const ProducerVerificationStates = {
   Expired: "EXPIRED",
 } as const satisfies Record<string, ProducerVerificationState>;
 
-/** Kinds this producer may file: the case for its entity type, plus legacy kinds. */
+/**
+ * Kinds this producer may file: the required and optional kinds for its
+ * entity type (in that order), plus legacy kinds.
+ */
 export function producerKindsFor(
   entityType: ProducerEntityType,
 ): readonly VerificationKind[] {
