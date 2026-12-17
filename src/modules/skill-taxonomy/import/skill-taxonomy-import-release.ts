@@ -27,8 +27,7 @@ export const SKILL_TAXONOMY_IMPORT_RELEASE_FILE =
  * one on main. Move it forward after a deploy, or in a content PR once main
  * holds what the content needs (never past a folder that is not on main).
  */
-export const LAST_SHIPPED_MIGRATION =
-  "20261212110000_r4s2_producer_verification";
+export const LAST_SHIPPED_MIGRATION = "20261216200000_referral_program";
 
 /** Level scales added after the taxonomy, by the migration that added each. */
 export const SKILL_LEVEL_SCALE_MIGRATIONS: Readonly<
