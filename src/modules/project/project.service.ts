@@ -55,6 +55,7 @@ import {
   ProjectNothingToReopenError,
   ProjectNotDeletableError,
   ProjectRequiresRoleError,
+  ProjectRoleDeadlinePassedError,
   RoleAgeBelowAdultError,
   RoleNotClosableError,
   RoleNotDeletableError,
@@ -66,6 +67,7 @@ import { ProducerRepository } from "../producer/producer.repository";
 import { ProjectTypeInvalidError } from "../project-type-taxonomy/project-type.errors";
 import { ProjectTypeTaxonomyService } from "../project-type-taxonomy/project-type-taxonomy.service";
 
+import { acceptsNewRoles, isRoleDeadlinePassed } from "./add-role.rules";
 import {
   assertDeadlineChange,
   assertDeadlineForSubmit,
@@ -1019,8 +1021,12 @@ export class ProjectService {
   // ===========================================================================
 
   /**
-   * Attach a new role to a DRAFT project. Adding a role is a structural
-   * edit to the project body, so the project status guard (DRAFT) applies.
+   * Attach a new role to a DRAFT (roles not frozen) or PUBLISHED project.
+   * Adding a role is a structural edit to the project body, so the project
+   * status guard applies first; then the apply deadline (owner rule
+   * 2026-12-17). Refusals in order: ownership (404/403), status (409
+   * PROJECT_NOT_EDITABLE), deadline (409 PROJECT_ROLE_DEADLINE_PASSED).
+   * toProjectView's canAddRoles is the same two checks.
    */
   async addRole(
     userId: string,
@@ -1029,12 +1035,20 @@ export class ProjectService {
   ): Promise<RoleView> {
     const project = await this.expectOwnership(userId, projectId);
     // Decision G: a live call can grow a role (and goes back to review).
-    const editable =
-      project.status === "PUBLISHED" ||
-      (project.status === "DRAFT" && !project.rolesFrozen);
-    if (!editable) {
+    if (!acceptsNewRoles(project)) {
       throw new ProjectNotEditableError(
         `Cannot add role while project is ${project.status.toLowerCase()}`,
+      );
+    }
+    // Owner rule 2026-12-17: roles only until the deadline — the whole Cairo
+    // day of it, by the one shared rule. Drafts too: a draft moves its
+    // deadline with PATCH, a live call with PATCH or reopen-applications,
+    // and either re-allows this. No deadline (legacy rows) means no limit.
+    if (isRoleDeadlinePassed(project, new Date())) {
+      throw new ProjectRoleDeadlinePassedError(
+        "The project's deadline has passed",
+        "The deadline for this project has passed. Move the deadline to add roles.",
+        { applyDeadline: project.applyDeadline.toISOString() },
       );
     }
     // QA 2026-11-02: a new role on a live call is new public content, so the

@@ -455,6 +455,19 @@ export class ProjectApplyDeadlineAfterShootError extends AppError {
 }
 
 /**
+ * Owner rule 2026-12-17 — add-role on a project whose apply deadline has
+ * passed (the Cairo-day rule in shared/scheduling/apply-deadline.ts). Drafts
+ * and live projects alike; a project with no deadline has no limit.
+ * params.applyDeadline carries the stored deadline (ISO). Thrown after the
+ * editable check, so a project that takes no roles at all still answers
+ * PROJECT_NOT_EDITABLE.
+ */
+export class ProjectRoleDeadlinePassedError extends AppError {
+  readonly code = ErrorCodes.PROJECT_ROLE_DEADLINE_PASSED;
+  readonly status = 409;
+}
+
+/**
  * ON-SET Phase 7 — reopen called on a project with no auto-closed roles.
  * Silently succeeding would tell the producer their casting call is live
  * again when nothing changed.

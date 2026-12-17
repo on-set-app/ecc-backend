@@ -13,6 +13,8 @@ import {
   type RoleView,
 } from "@shared";
 
+import { canAddRoles } from "./add-role.rules";
+
 // Every query that returns this type eagerly includes roles (DRAFT projects
 // just have an empty array). Making the field non-optional surfaces any
 // future query that forgets the `include` as a tsc error rather than as a
@@ -59,9 +61,14 @@ export function toRoleView(role: Role): RoleView {
  */
 export type ProjectViewAudience = "OWNER" | "ADMIN";
 
+/**
+ * `now` only feeds canAddRoles (the deadline half of it); tests pin it,
+ * every caller in the app leaves it to the clock.
+ */
 export function toProjectView(
   project: ProjectWithRoles,
   audience: ProjectViewAudience = "OWNER",
+  now: Date = new Date(),
 ): ProjectView {
   return {
     id: project.id,
@@ -90,6 +97,8 @@ export function toProjectView(
     lng: project.lng ?? null,
     status: project.status as ProjectStatus,
     rolesFrozen: project.rolesFrozen,
+    // Owner rule 2026-12-17 — exactly what addRole checks (add-role.rules).
+    canAddRoles: canAddRoles(project, now),
     moderatedAt: project.moderatedAt ? project.moderatedAt.toISOString() : null,
     moderatedBy: audience === "ADMIN" ? (project.moderatedBy ?? null) : null,
     closedAt: project.closedAt ? project.closedAt.toISOString() : null,
