@@ -185,8 +185,10 @@ export class DiditService {
         where: {
           userId,
           status: "PENDING",
-          // A producer's other documents in review are not in the way.
-          ...(producer ? { kind: { in: ["NATIONAL_ID", "PASSPORT"] } } : {}),
+          // A producer's other documents in review are not in the way — a
+          // passport included: it is optional since 2026-12-17, and this
+          // check is the national ID the producer needs.
+          ...(producer ? { kind: "NATIONAL_ID" } : {}),
         },
         include: { diditSession: true },
       });

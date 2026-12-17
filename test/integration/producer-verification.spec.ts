@@ -1,7 +1,10 @@
 // =============================================================================
 // Round 4 set 2 (S2-B) — producer business verification against a real
 // Postgres: filing, the case summary, grant and renewal, the publish gate,
-// the expiry cron and its notices, and entityType changes.
+// the expiry cron and its notices, and entityType changes. Since the owner's
+// decision of 2026-12-17 a producer needs only its national ID: a company
+// its REPRESENTATIVE_ID (the registry and tax card are optional), an
+// individual its NATIONAL_ID (a passport is optional).
 // =============================================================================
 import request from "supertest";
 
@@ -177,7 +180,10 @@ describe("integration — producer business verification (round 4 set 2)", () =>
       orderBy: { createdAt: "asc" },
     });
 
-  /** A company with the full required set approved through the admin API. */
+  /**
+   * A company verified through the admin API: the optional registry and tax
+   * card approved first, then the representative's ID, which grants.
+   */
   async function verifiedCompany() {
     const producer = await makeProducer();
     for (const kind of ["COMMERCIAL_REGISTRY", "TAX_ID", "REPRESENTATIVE_ID"]) {
@@ -243,17 +249,17 @@ describe("integration — producer business verification (round 4 set 2)", () =>
       expect(res.body.code).toBe("PRODUCER_PROFILE_REQUIRED");
     });
 
-    it("starts NOT_SUBMITTED with the entity type's required kinds", async () => {
+    it("starts NOT_SUBMITTED with the entity type's required ID", async () => {
       expect(await summaryOf(await makeProducer())).toEqual({
         state: "NOT_SUBMITTED",
         approvedAt: null,
         expiresAt: null,
-        missingKinds: ["COMMERCIAL_REGISTRY", "TAX_ID", "REPRESENTATIVE_ID"],
+        missingKinds: ["REPRESENTATIVE_ID"],
       });
       expect(
         (await summaryOf(await makeProducer({ entityType: "INDIVIDUAL" })))
           .missingKinds,
-      ).toEqual(["NATIONAL_ID", "PASSPORT"]);
+      ).toEqual(["NATIONAL_ID"]);
     });
   });
 
@@ -262,7 +268,7 @@ describe("integration — producer business verification (round 4 set 2)", () =>
   // ---------------------------------------------------------------------------
 
   describe("a company's documents", () => {
-    it("files all three at once, then grants the badge only on the full set", async () => {
+    it("files the ID with the optional documents at once; the ID alone grants, the others never do", async () => {
       const producer = await makeProducer();
 
       // Parallel: one PENDING per kind, so all three land.
@@ -284,6 +290,7 @@ describe("integration — producer business verification (round 4 set 2)", () =>
       const dup = await file(producer, "TAX_ID").expect(409);
       expect(dup.body.code).toBe("VERIFICATION_PENDING_EXISTS");
 
+      // An optional document approved while not verified: "partly approved".
       await approve(registry!.id).expect(200);
       expect((await profileOf(producer.userId)).verified).toBe(false);
       const [partly] = await notificationsOf(producer.userId);
@@ -293,14 +300,17 @@ describe("integration — producer business verification (round 4 set 2)", () =>
         actionRoute: "/verify-producer",
       });
 
-      // An approved requirement cannot be re-filed before renewal opens.
-      const again = await file(producer, "COMMERCIAL_REGISTRY").expect(409);
-      expect(again.body).toMatchObject({
-        code: "VERIFICATION_ALREADY_APPROVED",
-        params: { kind: "COMMERCIAL_REGISTRY", renewableFrom: null },
-      });
+      // An approved optional document can be filed again ("already
+      // approved" is for the required ID only).
+      const registryAgain = await fileOk(producer, "COMMERCIAL_REGISTRY");
 
-      await approve(tax!.id).expect(200);
+      // A rejected optional document does not make the case REJECTED...
+      await reject(tax!.id).expect(200);
+      expect(await summaryOf(producer)).toMatchObject({
+        state: "PENDING",
+        missingKinds: [],
+      });
+      // ... a rejected ID does.
       await reject(rep!.id).expect(200);
       expect(await summaryOf(producer)).toEqual({
         state: "REJECTED",
@@ -328,19 +338,45 @@ describe("integration — producer business verification (round 4 set 2)", () =>
         missingKinds: [],
       });
 
-      // The case rows carry the approval's end; the rejected one does not.
+      // Only the ID carries the approval's end.
       const rows = await prisma.verification.findMany({
         where: { userId: producer.userId },
       });
       for (const row of rows) {
         expect(row.expiresAt).toEqual(
-          row.status === "APPROVED" ? profile.verificationExpiresAt : null,
+          row.id === refiled.id ? profile.verificationExpiresAt : null,
         );
       }
+      expect(rows.find((r) => r.id === registry!.id)!.status).toBe("APPROVED");
       const notices = await notificationsOf(producer.userId);
       expect(notices.at(-1)).toMatchObject({
         type: "VERIFICATION_APPROVED",
         title: "Verification approved",
+        subjectId: refiled.id,
+      });
+
+      // The approved ID cannot be re-filed before renewal opens.
+      const again = await file(producer, "REPRESENTATIVE_ID").expect(409);
+      expect(again.body).toMatchObject({
+        code: "VERIFICATION_ALREADY_APPROVED",
+        params: {
+          kind: "REPRESENTATIVE_ID",
+          renewableFrom: new Date(
+            profile.verificationExpiresAt!.getTime() - 30 * DAY,
+          ).toISOString(),
+        },
+      });
+
+      // An optional document approved while verified: the plain notice,
+      // and the dates stay.
+      await approve(registryAgain.id).expect(200);
+      expect((await notificationsOf(producer.userId)).at(-1)).toMatchObject({
+        title: "Verification approved",
+        subjectId: registryAgain.id,
+      });
+      expect(await profileOf(producer.userId)).toMatchObject({
+        verifiedAt: profile.verifiedAt,
+        verificationExpiresAt: profile.verificationExpiresAt,
       });
 
       // The owner list carries the tax number back.
@@ -354,15 +390,12 @@ describe("integration — producer business verification (round 4 set 2)", () =>
       ).toBe("123456789");
     });
 
-    it("grants exactly once when the last two documents are approved in parallel", async () => {
+    it("grants exactly once when the ID is approved twice in parallel", async () => {
       const producer = await makeProducer();
-      const registry = await fileOk(producer, "COMMERCIAL_REGISTRY");
-      const tax = await fileOk(producer, "TAX_ID");
       const rep = await fileOk(producer, "REPRESENTATIVE_ID");
-      await approve(registry.id).expect(200);
 
-      const results = await Promise.all([approve(tax.id), approve(rep.id)]);
-      expect(results.map((r) => r.status)).toEqual([200, 200]);
+      const results = await Promise.all([approve(rep.id), approve(rep.id)]);
+      expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
       expect((await profileOf(producer.userId)).verified).toBe(true);
       const full = (await notificationsOf(producer.userId)).filter(
         (n) => n.title === "Verification approved",
@@ -411,55 +444,85 @@ describe("integration — producer business verification (round 4 set 2)", () =>
       ).toBe(1);
     });
 
-    it("needs the set within 90 days: an older approval no longer counts and can be filed again", async () => {
+    it("needs the ID approved within 90 days: an older approval no longer counts and can be filed again", async () => {
       const producer = await makeProducer();
-      // Approved 100 days ago; the rest of the set never followed.
+      // Approved 100 days ago, never granted (the old rule waited on more).
       await prisma.verification.create({
         data: {
           userId: producer.userId,
-          kind: "COMMERCIAL_REGISTRY",
+          kind: "REPRESENTATIVE_ID",
           status: "APPROVED",
           createdAt: days(-101),
           reviewedAt: days(-100),
         },
       });
-      for (const kind of ["TAX_ID", "REPRESENTATIVE_ID"]) {
+      for (const kind of ["COMMERCIAL_REGISTRY", "TAX_ID"]) {
         const filed = await fileOk(producer, kind);
         await approve(filed.id).expect(200);
       }
       expect((await profileOf(producer.userId)).verified).toBe(false);
       expect(await summaryOf(producer)).toMatchObject({
         state: "NOT_SUBMITTED",
-        missingKinds: ["COMMERCIAL_REGISTRY"],
+        missingKinds: ["REPRESENTATIVE_ID"],
       });
       expect((await notificationsOf(producer.userId)).at(-1)!.title).toBe(
         "Verification partly approved",
       );
 
       // No VERIFICATION_ALREADY_APPROVED for the stale one.
-      const refiled = await fileOk(producer, "COMMERCIAL_REGISTRY");
+      const refiled = await fileOk(producer, "REPRESENTATIVE_ID");
       await approve(refiled.id).expect(200);
       expect((await profileOf(producer.userId)).verified).toBe(true);
       expect((await summaryOf(producer)).state).toBe("APPROVED");
     });
 
-    it("never moves the dates on an optional document", async () => {
+    it("never grants on, or moves the dates on, an optional document", async () => {
+      // The registry and tax card alone never verify a company.
+      const unverified = await makeProducer();
+      for (const kind of [
+        "COMMERCIAL_REGISTRY",
+        "TAX_ID",
+        "BUSINESS_LICENSE",
+      ]) {
+        const filed = await fileOk(unverified, kind);
+        await approve(filed.id).expect(200);
+      }
+      expect((await profileOf(unverified.userId)).verified).toBe(false);
+      expect(await summaryOf(unverified)).toMatchObject({
+        state: "NOT_SUBMITTED",
+        missingKinds: ["REPRESENTATIVE_ID"],
+      });
+
       const producer = await verifiedCompany();
       const before = await profileOf(producer.userId);
-      const licence = await fileOk(producer, "BUSINESS_LICENSE");
-      await approve(licence.id).expect(200);
-      const after = await profileOf(producer.userId);
-      expect(after.verifiedAt).toEqual(before.verifiedAt);
-      expect(after.verificationExpiresAt).toEqual(before.verificationExpiresAt);
-      expect(
-        (
-          await prisma.verification.findUniqueOrThrow({
-            where: { id: licence.id },
-          })
-        ).expiresAt,
-      ).toBeNull();
-      // Optional kinds can be filed again whenever nothing is pending.
-      await fileOk(producer, "BUSINESS_LICENSE");
+      for (const kind of [
+        "BUSINESS_LICENSE",
+        "COMMERCIAL_REGISTRY",
+        "TAX_ID",
+      ]) {
+        const filed = await fileOk(producer, kind);
+        await approve(filed.id).expect(200);
+        const after = await profileOf(producer.userId);
+        expect(after.verifiedAt).toEqual(before.verifiedAt);
+        expect(after.verificationExpiresAt).toEqual(
+          before.verificationExpiresAt,
+        );
+        expect(
+          (
+            await prisma.verification.findUniqueOrThrow({
+              where: { id: filed.id },
+            })
+          ).expiresAt,
+        ).toBeNull();
+        // While verified: the plain notice, not "partly approved".
+        expect((await notificationsOf(producer.userId)).at(-1)!.title).toBe(
+          "Verification approved",
+        );
+        // Optional kinds can be filed again whenever nothing is pending.
+        const again = await fileOk(producer, kind);
+        await reject(again.id).expect(200);
+        expect((await summaryOf(producer)).state).toBe("APPROVED");
+      }
     });
   });
 
@@ -520,27 +583,71 @@ describe("integration — producer business verification (round 4 set 2)", () =>
   // ---------------------------------------------------------------------------
 
   describe("other producers", () => {
-    it("verifies an individual on one uploaded personal ID (Didit off)", async () => {
+    it("verifies an individual on an uploaded national ID; a passport is optional (Didit off)", async () => {
       const producer = await makeProducer({
         entityType: "INDIVIDUAL",
         companyType: "freelance",
       });
       const company = await file(producer, "TAX_ID").expect(403);
-      expect(company.body.code).toBe("VERIFICATION_KIND_NOT_ALLOWED");
+      expect(company.body).toMatchObject({
+        code: "VERIFICATION_KIND_NOT_ALLOWED",
+        detail:
+          "TAX_ID is for company accounts. An individual producer verifies with NATIONAL_ID.",
+      });
       // An individual producer's national ID needs both sides.
       await file(producer, "NATIONAL_ID", { backKey: undefined }).expect(400);
 
+      // A passport is still accepted, as an optional document. It no longer
+      // shares the ID's slot: the national ID can be in review beside it.
       const passport = await fileOk(producer, "PASSPORT");
-      // NATIONAL_ID and PASSPORT are one requirement: one in review at a time.
+      expect(await summaryOf(producer)).toMatchObject({
+        state: "NOT_SUBMITTED",
+        missingKinds: ["NATIONAL_ID"],
+      });
+      const id = await fileOk(producer, "NATIONAL_ID");
       const second = await file(producer, "NATIONAL_ID").expect(409);
       expect(second.body.code).toBe("VERIFICATION_PENDING_EXISTS");
 
       await approve(passport.id).expect(200);
+      expect((await profileOf(producer.userId)).verified).toBe(false);
+      expect((await notificationsOf(producer.userId)).at(-1)!.title).toBe(
+        "Verification partly approved",
+      );
+      expect(await summaryOf(producer)).toMatchObject({
+        state: "PENDING",
+        missingKinds: [],
+      });
+
+      await approve(id.id).expect(200);
       expect((await profileOf(producer.userId)).verified).toBe(true);
       expect((await summaryOf(producer)).state).toBe("APPROVED");
+      expect((await notificationsOf(producer.userId)).at(-1)!.title).toBe(
+        "Verification approved",
+      );
     });
 
-    it("supersedes an individual's stale ID approval when the new one grants", async () => {
+    it("never verifies an individual on a passport alone", async () => {
+      const producer = await makeProducer({
+        entityType: "INDIVIDUAL",
+        companyType: "freelance",
+      });
+      const passport = await fileOk(producer, "PASSPORT");
+      await approve(passport.id).expect(200);
+      expect((await profileOf(producer.userId)).verified).toBe(false);
+      expect(await summaryOf(producer)).toEqual({
+        state: "NOT_SUBMITTED",
+        approvedAt: null,
+        expiresAt: null,
+        missingKinds: ["NATIONAL_ID"],
+      });
+      // ... not by the expiry sweep either.
+      await cron.sweep(new Date());
+      expect((await profileOf(producer.userId)).verified).toBe(false);
+      // An approved passport can be filed again: it is optional.
+      await fileOk(producer, "PASSPORT");
+    });
+
+    it("supersedes an individual's stale ID approval when the new one grants, and leaves the passport alone", async () => {
       const producer = await makeProducer({
         entityType: "INDIVIDUAL",
         companyType: "freelance",
@@ -548,10 +655,19 @@ describe("integration — producer business verification (round 4 set 2)", () =>
       const stale = await prisma.verification.create({
         data: {
           userId: producer.userId,
-          kind: "PASSPORT",
+          kind: "NATIONAL_ID",
           status: "APPROVED",
           createdAt: days(-121),
           reviewedAt: days(-120),
+        },
+      });
+      const passport = await prisma.verification.create({
+        data: {
+          userId: producer.userId,
+          kind: "PASSPORT",
+          status: "APPROVED",
+          createdAt: days(-11),
+          reviewedAt: days(-10),
         },
       });
       const id = await fileOk(producer, "NATIONAL_ID");
@@ -562,6 +678,10 @@ describe("integration — producer business verification (round 4 set 2)", () =>
       });
       expect(rows.find((r) => r.id === stale.id)!.status).toBe("EXPIRED");
       expect(rows.find((r) => r.id === id.id)!.status).toBe("APPROVED");
+      expect(rows.find((r) => r.id === passport.id)).toMatchObject({
+        status: "APPROVED",
+        expiresAt: null,
+      });
     });
 
     it("no longer verifies a producer on a legacy kind", async () => {
@@ -590,19 +710,77 @@ describe("integration — producer business verification (round 4 set 2)", () =>
       });
       expect((await summaryOf(producer)).state).toBe("APPROVED");
 
-      const tax = await fileOk(producer, "TAX_ID");
-      await reject(tax.id).expect(200);
+      const rep = await fileOk(producer, "REPRESENTATIVE_ID");
+      await reject(rep.id).expect(200);
       expect((await profileOf(producer.userId)).verified).toBe(true);
       expect((await summaryOf(producer)).state).toBe("APPROVED");
 
-      // A new required document while still approved is toward the next
-      // cycle: the notice talks about the renewal.
+      // The registry is optional: approving it while approved is the plain
+      // notice, and the dates stay.
       const registry = await fileOk(producer, "COMMERCIAL_REGISTRY");
       await approve(registry.id).expect(200);
       expect((await notificationsOf(producer.userId)).at(-1)).toMatchObject({
         type: "VERIFICATION_APPROVED",
-        title: "Renewal document approved",
+        title: "Verification approved",
       });
+      expect((await profileOf(producer.userId)).verifiedAt).toEqual(verifiedAt);
+    });
+
+    it("keeps an individual approved on a passport under the old rules until the end; renewing needs a national ID", async () => {
+      const expiresAt = days(20);
+      const verifiedAt = addMonthsUtc(expiresAt, -12);
+      const producer = await makeProducer({
+        entityType: "INDIVIDUAL",
+        companyType: "freelance",
+        verified: true,
+        verifiedAt,
+        verificationExpiresAt: expiresAt,
+      });
+      const oldPassport = await prisma.verification.create({
+        data: {
+          userId: producer.userId,
+          kind: "PASSPORT",
+          status: "APPROVED",
+          reviewedAt: verifiedAt,
+          expiresAt,
+          createdAt: days(-1, verifiedAt),
+        },
+      });
+      // Nothing revokes it: decisions and the sweep leave the badge on.
+      const passport = await fileOk(producer, "PASSPORT");
+      await approve(passport.id).expect(200);
+      await cron.sweep(new Date());
+      expect(await profileOf(producer.userId)).toMatchObject({
+        verified: true,
+        verifiedAt,
+        verificationExpiresAt: expiresAt,
+      });
+      // In the renewal window: the national ID only.
+      expect(await summaryOf(producer)).toMatchObject({
+        state: "APPROVED",
+        missingKinds: ["NATIONAL_ID"],
+      });
+
+      const id = await fileOk(producer, "NATIONAL_ID");
+      await approve(id.id).expect(200);
+      const renewed = await profileOf(producer.userId);
+      expect(renewed.verified).toBe(true);
+      expect(renewed.verificationExpiresAt).toEqual(
+        addMonthsUtc(renewed.verifiedAt!, 12),
+      );
+      expect(renewed.verifiedAt!.getTime()).toBeGreaterThan(
+        verifiedAt.getTime(),
+      );
+      // The passports are optional: not superseded.
+      for (const row of [oldPassport, passport]) {
+        expect(
+          (
+            await prisma.verification.findUniqueOrThrow({
+              where: { id: row.id },
+            })
+          ).status,
+        ).toBe("APPROVED");
+      }
     });
   });
 
@@ -680,6 +858,7 @@ describe("integration — producer business verification (round 4 set 2)", () =>
       expect(lapsed.verificationExpiresAt).toEqual(
         granted.verificationExpiresAt,
       );
+      // The cycle's rows, optional ones included, as before 2026-12-17.
       const rows = await prisma.verification.findMany({
         where: { userId: producer.userId },
       });
@@ -707,7 +886,7 @@ describe("integration — producer business verification (round 4 set 2)", () =>
         state: "EXPIRED",
         approvedAt: granted.verifiedAt!.toISOString(),
         expiresAt: granted.verificationExpiresAt!.toISOString(),
-        missingKinds: ["COMMERCIAL_REGISTRY", "TAX_ID", "REPRESENTATIVE_ID"],
+        missingKinds: ["REPRESENTATIVE_ID"],
       });
 
       // A second run finds nothing to do.
@@ -718,16 +897,73 @@ describe("integration — producer business verification (round 4 set 2)", () =>
         ),
       ).toHaveLength(1);
 
-      // Re-verifying after the lapse is a full new set.
-      for (const kind of [
-        "COMMERCIAL_REGISTRY",
-        "TAX_ID",
-        "REPRESENTATIVE_ID",
-      ]) {
-        const filed = await fileOk(producer, kind);
-        await approve(filed.id).expect(200);
-      }
+      // Re-verifying after the lapse needs a new representative's ID only.
+      const filed = await fileOk(producer, "REPRESENTATIVE_ID");
+      await approve(filed.id).expect(200);
       expect((await profileOf(producer.userId)).verified).toBe(true);
+    });
+
+    it("lists only the ID to renew once an approval has ended, before and after the sweep", async () => {
+      const verifiedAt = addMonthsUtc(days(-1), -12);
+      const expiresAt = addMonthsUtc(verifiedAt, 12);
+      const cases = [
+        // A company approved under the old three-document rule.
+        {
+          entityType: "COMPANY" as const,
+          kinds: ["COMMERCIAL_REGISTRY", "TAX_ID", "REPRESENTATIVE_ID"],
+          missing: ["REPRESENTATIVE_ID"],
+        },
+        { entityType: "INDIVIDUAL" as const, kinds: ["NATIONAL_ID"] },
+        // An individual approved on a passport under the old rule.
+        { entityType: "INDIVIDUAL" as const, kinds: ["PASSPORT"] },
+      ];
+      const producers = [];
+      for (const c of cases) {
+        const producer = await makeProducer({
+          entityType: c.entityType,
+          verified: true,
+          verifiedAt,
+          verificationExpiresAt: expiresAt,
+        });
+        for (const kind of c.kinds)
+          await prisma.verification.create({
+            data: {
+              userId: producer.userId,
+              kind,
+              status: "APPROVED",
+              reviewedAt: verifiedAt,
+              expiresAt,
+              createdAt: days(-1, verifiedAt),
+            },
+          });
+        producers.push({
+          producer,
+          missing: c.missing ?? ["NATIONAL_ID"],
+        });
+      }
+      const expected = (missing: string[]) => ({
+        state: "EXPIRED",
+        approvedAt: verifiedAt.toISOString(),
+        expiresAt: expiresAt.toISOString(),
+        missingKinds: missing,
+      });
+
+      // Before the sweep: ended by the clock, rows still APPROVED.
+      for (const { producer, missing } of producers) {
+        expect((await profileOf(producer.userId)).verified).toBe(true);
+        expect(await summaryOf(producer)).toEqual(expected(missing));
+      }
+
+      await cron.sweep(new Date());
+
+      for (const { producer, missing } of producers) {
+        expect((await profileOf(producer.userId)).verified).toBe(false);
+        const rows = await prisma.verification.findMany({
+          where: { userId: producer.userId },
+        });
+        expect(rows.every((r) => r.status === "EXPIRED")).toBe(true);
+        expect(await summaryOf(producer)).toEqual(expected(missing));
+      }
     });
 
     it("dates an approval the previous revision granted during the rollout, once", async () => {
@@ -861,7 +1097,7 @@ describe("integration — producer business verification (round 4 set 2)", () =>
       expect(profile.verificationReminder30SentAt).not.toBeNull();
     });
 
-    it("renews inside the 30-day window: new dates, reminders reset, badge never off", async () => {
+    it("renews a company approved on the old full set with the representative's ID alone: new dates, reminders reset, badge never off", async () => {
       const expiresAt = days(20);
       const verifiedAt = addMonthsUtc(expiresAt, -12);
       const producer = await makeProducer({
@@ -869,6 +1105,7 @@ describe("integration — producer business verification (round 4 set 2)", () =>
         verifiedAt,
         verificationExpiresAt: expiresAt,
       });
+      // Approved under the old rules: registry, tax card and the ID.
       for (const kind of ["COMMERCIAL_REGISTRY", "TAX_ID", "REPRESENTATIVE_ID"])
         await prisma.verification.create({
           data: {
@@ -885,35 +1122,33 @@ describe("integration — producer business verification (round 4 set 2)", () =>
         (await profileOf(producer.userId)).verificationReminder30SentAt,
       ).not.toBeNull();
 
-      // Still approved, and the app is told what to file for the next cycle.
+      // Still approved, and the app is told to file the ID for the next cycle.
       expect(await summaryOf(producer)).toMatchObject({
         state: "APPROVED",
         expiresAt: expiresAt.toISOString(),
-        missingKinds: ["COMMERCIAL_REGISTRY", "TAX_ID", "REPRESENTATIVE_ID"],
+        missingKinds: ["REPRESENTATIVE_ID"],
       });
-      const renewal = [];
-      for (const kind of ["COMMERCIAL_REGISTRY", "TAX_ID", "REPRESENTATIVE_ID"])
-        renewal.push(await fileOk(producer, kind));
+      const registry = await fileOk(producer, "COMMERCIAL_REGISTRY");
+      const rep = await fileOk(producer, "REPRESENTATIVE_ID");
       expect(await summaryOf(producer)).toMatchObject({
         state: "APPROVED",
         missingKinds: [],
       });
+      // An optional renewal document neither renews nor says "renewal".
+      await approve(registry.id).expect(200);
+      expect(await profileOf(producer.userId)).toMatchObject({
+        verifiedAt,
+        verificationExpiresAt: expiresAt,
+      });
       const before = Date.now();
-      for (const filed of renewal) await approve(filed.id).expect(200);
-      // Only the approval that completes the renewal says "verified"; the
-      // others say a renewal document was approved (never "shows as
-      // verified once…" to a producer who already is).
+      await approve(rep.id).expect(200);
       const approvals = (await notificationsOf(producer.userId)).filter(
         (n) => n.type === "VERIFICATION_APPROVED",
       );
       expect(approvals.map((n) => n.title)).toEqual([
-        "Renewal document approved",
-        "Renewal document approved",
+        "Verification approved",
         "Verification approved",
       ]);
-      expect(approvals[0]!.body).toBe(
-        "One of your renewal documents was approved. Your verification renews once everything required is approved.",
-      );
 
       const renewed = await profileOf(producer.userId);
       expect(renewed.verified).toBe(true);
@@ -924,40 +1159,46 @@ describe("integration — producer business verification (round 4 set 2)", () =>
       expect(renewed.verificationReminder30SentAt).toBeNull();
       expect(renewed.verificationReminder7SentAt).toBeNull();
 
-      // The previous cycle's rows are superseded: one approval per kind.
+      // The previous cycle's ID is superseded: one approved ID. The registry
+      // and tax card are optional now, so they are left as they were.
       const mine = (
         await http()
           .get("/v1/verifications/me")
           .set("Authorization", producer.auth)
           .expect(200)
       ).body as VerificationView[];
-      expect(mine).toHaveLength(6);
-      for (const kind of [
-        "COMMERCIAL_REGISTRY",
-        "TAX_ID",
-        "REPRESENTATIVE_ID",
-      ]) {
-        const rows = mine.filter((v) => v.kind === kind);
-        expect(rows.map((v) => v.status).sort()).toEqual([
-          "APPROVED",
-          "EXPIRED",
-        ]);
-        expect(rows.find((v) => v.status === "APPROVED")!.expiresAt).toBe(
-          renewed.verificationExpiresAt!.toISOString(),
-        );
-        expect(rows.find((v) => v.status === "EXPIRED")!.expiresAt).toBe(
-          renewed.verifiedAt!.toISOString(),
-        );
-      }
+      expect(mine).toHaveLength(5);
+      const ids = mine.filter((v) => v.kind === "REPRESENTATIVE_ID");
+      expect(ids.map((v) => v.status).sort()).toEqual(["APPROVED", "EXPIRED"]);
+      expect(ids.find((v) => v.status === "APPROVED")!.expiresAt).toBe(
+        renewed.verificationExpiresAt!.toISOString(),
+      );
+      expect(ids.find((v) => v.status === "EXPIRED")!.expiresAt).toBe(
+        renewed.verifiedAt!.toISOString(),
+      );
+      expect(
+        mine
+          .filter((v) => v.kind !== "REPRESENTATIVE_ID")
+          .map((v) => [v.kind, v.status, v.expiresAt])
+          .sort(),
+      ).toEqual(
+        [
+          ["COMMERCIAL_REGISTRY", "APPROVED", expiresAt.toISOString()],
+          ["COMMERCIAL_REGISTRY", "APPROVED", null],
+          ["TAX_ID", "APPROVED", expiresAt.toISOString()],
+        ].sort(),
+      );
 
-      // Outside the window again: no re-filing until 30 days before the end.
-      const early = await file(producer, "TAX_ID").expect(409);
+      // Outside the window again: no re-filing the ID until 30 days before
+      // the end; an optional document is fine.
+      const early = await file(producer, "REPRESENTATIVE_ID").expect(409);
       expect(early.body.code).toBe("VERIFICATION_ALREADY_APPROVED");
       expect(early.body.params.renewableFrom).toBe(
         new Date(
           renewed.verificationExpiresAt!.getTime() - 30 * DAY,
         ).toISOString(),
       );
+      await fileOk(producer, "TAX_ID");
     });
 
     it("keeps renewal documents approved in the window when the old cycle lapses", async () => {
@@ -990,30 +1231,53 @@ describe("integration — producer business verification (round 4 set 2)", () =>
       expect(rows.find((r) => r.id === renewal.id)!.status).toBe("APPROVED");
     });
 
-    it("closes approvals that stopped counting, so the producer's list agrees with the summary", async () => {
+    it("closes required approvals that stopped counting, so the producer's list agrees with the summary", async () => {
       const producer = await makeProducer();
-      // Approved 100 days ago; the rest of the set never followed.
+      // Approved 100 days ago, never granted (the old rule waited on more).
       const stale = await prisma.verification.create({
         data: {
           userId: producer.userId,
-          kind: "COMMERCIAL_REGISTRY",
+          kind: "REPRESENTATIVE_ID",
           status: "APPROVED",
           createdAt: days(-101),
           reviewedAt: days(-100),
         },
       });
-      // Optional kinds never count, so their age does not matter.
-      const optional = await prisma.verification.create({
+      // Optional kinds never count, so their age does not matter: since
+      // 2026-12-17 that includes the registry and the tax card.
+      const optional = [];
+      for (const kind of ["BUSINESS_LICENSE", "COMMERCIAL_REGISTRY", "TAX_ID"])
+        optional.push(
+          await prisma.verification.create({
+            data: {
+              userId: producer.userId,
+              kind,
+              status: "APPROVED",
+              createdAt: days(-101),
+              reviewedAt: days(-100),
+            },
+          }),
+        );
+      // ... and an individual's passport.
+      const individual = await makeProducer({ entityType: "INDIVIDUAL" });
+      const passport = await prisma.verification.create({
         data: {
-          userId: producer.userId,
-          kind: "BUSINESS_LICENSE",
+          userId: individual.userId,
+          kind: "PASSPORT",
           status: "APPROVED",
           createdAt: days(-101),
           reviewedAt: days(-100),
         },
       });
-      const recent = await fileOk(producer, "TAX_ID");
-      await approve(recent.id).expect(200);
+      const staleId = await prisma.verification.create({
+        data: {
+          userId: individual.userId,
+          kind: "NATIONAL_ID",
+          status: "APPROVED",
+          createdAt: days(-101),
+          reviewedAt: days(-100),
+        },
+      });
 
       // A live approval's documents stay approved, however old.
       const verifiedAt = days(-200);
@@ -1025,7 +1289,7 @@ describe("integration — producer business verification (round 4 set 2)", () =>
       const resting = await prisma.verification.create({
         data: {
           userId: live.userId,
-          kind: "COMMERCIAL_REGISTRY",
+          kind: "REPRESENTATIVE_ID",
           status: "APPROVED",
           createdAt: days(-1, verifiedAt),
           reviewedAt: verifiedAt,
@@ -1041,7 +1305,7 @@ describe("integration — producer business verification (round 4 set 2)", () =>
             .expect(200)
         ).body as VerificationView[];
       const summaryBefore = await summaryOf(producer);
-      expect(summaryBefore.missingKinds).toContain("COMMERCIAL_REGISTRY");
+      expect(summaryBefore.missingKinds).toEqual(["REPRESENTATIVE_ID"]);
       expect(
         (await listOf(producer)).find((v) => v.id === stale.id)!.status,
       ).toBe("APPROVED");
@@ -1056,10 +1320,18 @@ describe("integration — producer business verification (round 4 set 2)", () =>
           stale.reviewedAt!.getTime() + 90 * DAY,
         ).toISOString(),
       });
-      expect(mine.find((v) => v.id === optional.id)!.status).toBe("APPROVED");
-      expect(mine.find((v) => v.id === recent.id)!.status).toBe("APPROVED");
+      for (const row of optional) {
+        expect(mine.find((v) => v.id === row.id)!.status).toBe("APPROVED");
+      }
       // The summary reads the same as before.
       expect(await summaryOf(producer)).toEqual(summaryBefore);
+      const individualRows = await listOf(individual);
+      expect(individualRows.find((v) => v.id === passport.id)!.status).toBe(
+        "APPROVED",
+      );
+      expect(individualRows.find((v) => v.id === staleId.id)!.status).toBe(
+        "EXPIRED",
+      );
       expect(
         (
           await prisma.verification.findUniqueOrThrow({
@@ -1081,7 +1353,205 @@ describe("integration — producer business verification (round 4 set 2)", () =>
           orderBy: { id: "asc" },
         }),
       ).toEqual(after);
-      await fileOk(producer, "COMMERCIAL_REGISTRY");
+      await fileOk(producer, "REPRESENTATIVE_ID");
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Transition (owner decision 2026-12-17): approvals that already meet the
+  // new rule are granted by the expiry sweep (grantCompletedSets)
+  // ---------------------------------------------------------------------------
+
+  describe("transition to the national-ID-only rule", () => {
+    it("grants a company whose representative's ID was approved while it waited on the registry and tax card, once, with the 'verified' notice", async () => {
+      const producer = await makeProducer();
+      const rep = await prisma.verification.create({
+        data: {
+          userId: producer.userId,
+          kind: "REPRESENTATIVE_ID",
+          status: "APPROVED",
+          createdAt: days(-6),
+          reviewedAt: days(-5),
+        },
+      });
+      const registry = await prisma.verification.create({
+        data: {
+          userId: producer.userId,
+          kind: "COMMERCIAL_REGISTRY",
+          status: "APPROVED",
+          createdAt: days(-6),
+          reviewedAt: days(-5),
+        },
+      });
+      const tax = await fileOk(producer, "TAX_ID");
+      // Before the sweep: everything required is approved, nothing grants.
+      expect(await summaryOf(producer)).toMatchObject({
+        state: "PENDING",
+        missingKinds: [],
+      });
+
+      const before = Date.now();
+      await cron.sweep(new Date());
+
+      const granted = await profileOf(producer.userId);
+      expect(granted).toMatchObject({
+        verified: true,
+        verifiedEntityType: "COMPANY",
+      });
+      expect(granted.verifiedAt!.getTime()).toBeGreaterThanOrEqual(before);
+      expect(granted.verificationExpiresAt).toEqual(
+        addMonthsUtc(granted.verifiedAt!, 12),
+      );
+      expect(await summaryOf(producer)).toEqual({
+        state: "APPROVED",
+        approvedAt: granted.verifiedAt!.toISOString(),
+        expiresAt: granted.verificationExpiresAt!.toISOString(),
+        missingKinds: [],
+      });
+      const rows = await prisma.verification.findMany({
+        where: { userId: producer.userId },
+      });
+      expect(rows.find((r) => r.id === rep.id)).toMatchObject({
+        status: "APPROVED",
+        expiresAt: granted.verificationExpiresAt,
+      });
+      expect(rows.find((r) => r.id === registry.id)).toMatchObject({
+        status: "APPROVED",
+        expiresAt: null,
+      });
+      expect(rows.find((r) => r.id === tax.id)!.status).toBe("PENDING");
+
+      // The notice of an approval that grants, on the ID row.
+      const notices = await notificationsOf(producer.userId);
+      expect(notices).toHaveLength(1);
+      expect(notices[0]).toMatchObject({
+        type: "VERIFICATION_APPROVED",
+        title: "Verification approved",
+        body: "Your verification was approved. Your account now shows as verified.",
+        subjectType: "verification",
+        subjectId: rep.id,
+        actionRoute: "/verify-producer",
+      });
+      expect(notices[0]!.params).not.toHaveProperty("incomplete");
+
+      // Never twice.
+      await cron.sweep(new Date());
+      expect(await notificationsOf(producer.userId)).toHaveLength(1);
+      expect(await profileOf(producer.userId)).toEqual(granted);
+
+      // The optional tax card is still reviewed, and moves nothing.
+      await approve(tax.id).expect(200);
+      expect(await profileOf(producer.userId)).toMatchObject({
+        verifiedAt: granted.verifiedAt,
+        verificationExpiresAt: granted.verificationExpiresAt,
+      });
+    });
+
+    it("grants nobody the policy would not", async () => {
+      // The ID was approved over 90 days ago.
+      const stale = await makeProducer();
+      await prisma.verification.create({
+        data: {
+          userId: stale.userId,
+          kind: "REPRESENTATIVE_ID",
+          status: "APPROVED",
+          createdAt: days(-101),
+          reviewedAt: days(-100),
+        },
+      });
+      // Optional documents only.
+      const optionalOnly = await makeProducer();
+      for (const kind of ["COMMERCIAL_REGISTRY", "TAX_ID"])
+        await prisma.verification.create({
+          data: {
+            userId: optionalOnly.userId,
+            kind,
+            status: "APPROVED",
+            createdAt: days(-6),
+            reviewedAt: days(-5),
+          },
+        });
+      // An individual with a passport only.
+      const passport = await makeProducer({ entityType: "INDIVIDUAL" });
+      await prisma.verification.create({
+        data: {
+          userId: passport.userId,
+          kind: "PASSPORT",
+          status: "APPROVED",
+          createdAt: days(-6),
+          reviewedAt: days(-5),
+        },
+      });
+      // Revoked: the badge was taken off while the approval still runs; the
+      // ID it rests on was filed before that approval started.
+      const verifiedAt = days(-30);
+      const revoked = await makeProducer({
+        verified: false,
+        verifiedAt,
+        verificationExpiresAt: addMonthsUtc(verifiedAt, 12),
+      });
+      await prisma.verification.create({
+        data: {
+          userId: revoked.userId,
+          kind: "REPRESENTATIVE_ID",
+          status: "APPROVED",
+          createdAt: days(-1, verifiedAt),
+          reviewedAt: verifiedAt,
+        },
+      });
+      // A deleted profile.
+      const deleted = await makeProducer();
+      await prisma.verification.create({
+        data: {
+          userId: deleted.userId,
+          kind: "REPRESENTATIVE_ID",
+          status: "APPROVED",
+          createdAt: days(-6),
+          reviewedAt: days(-5),
+        },
+      });
+      await prisma.producerProfile.update({
+        where: { id: deleted.producerId },
+        data: { deletedAt: new Date() },
+      });
+      // A talent who is also an individual producer: the ID was approved as
+      // the talent's, so it stays the talent's.
+      const both = await makeProducer({ entityType: "INDIVIDUAL" });
+      await prisma.talentProfile.create({
+        data: {
+          userId: both.userId,
+          displayName: "Both sides",
+          gender: "FEMALE",
+          dob: new Date("1995-01-01T00:00:00.000Z"),
+          city: "Cairo",
+          governorate: "Cairo",
+        },
+      });
+      await prisma.verification.create({
+        data: {
+          userId: both.userId,
+          kind: "NATIONAL_ID",
+          status: "APPROVED",
+          createdAt: days(-6),
+          reviewedAt: days(-5),
+        },
+      });
+
+      const producers = [stale, optionalOnly, passport, revoked, deleted, both];
+      await cron.sweep(new Date());
+
+      for (const producer of producers) {
+        expect((await profileOf(producer.userId)).verified).toBe(false);
+        expect(
+          (await notificationsOf(producer.userId)).filter(
+            (n) => n.type === "VERIFICATION_APPROVED",
+          ),
+        ).toHaveLength(0);
+      }
+      expect(await summaryOf(passport)).toMatchObject({
+        state: "NOT_SUBMITTED",
+        missingKinds: ["NATIONAL_ID"],
+      });
     });
   });
 
@@ -1098,6 +1568,20 @@ describe("integration — producer business verification (round 4 set 2)", () =>
         entityType: "COMPANY",
       });
       // ... and it may already have the approval its real type needs.
+      const idHolder = await makeProducer({
+        companyType: "freelance",
+        entityType: "COMPANY",
+      });
+      await prisma.verification.create({
+        data: {
+          userId: idHolder.userId,
+          kind: "NATIONAL_ID",
+          status: "APPROVED",
+          createdAt: days(-3),
+          reviewedAt: days(-2),
+        },
+      });
+      // A passport is not that approval (optional since 2026-12-17).
       const passport = await makeProducer({
         companyType: "freelance",
         entityType: "COMPANY",
@@ -1137,14 +1621,22 @@ describe("integration — producer business verification (round 4 set 2)", () =>
       );
       expect(await summaryOf(freelancer)).toMatchObject({
         state: "NOT_SUBMITTED",
-        missingKinds: ["NATIONAL_ID", "PASSPORT"],
+        missingKinds: ["NATIONAL_ID"],
       });
-      // The same bookkeeping as the change made in the app: the passport on
-      // file verifies the independent professional.
-      expect(await profileOf(passport.userId)).toMatchObject({
+      // The same bookkeeping as the change made in the app: the national ID
+      // on file verifies the independent professional; a passport does not.
+      expect(await profileOf(idHolder.userId)).toMatchObject({
         entityType: "INDIVIDUAL",
         verified: true,
         verifiedEntityType: "INDIVIDUAL",
+      });
+      expect(await profileOf(passport.userId)).toMatchObject({
+        entityType: "INDIVIDUAL",
+        verified: false,
+      });
+      expect(await summaryOf(passport)).toMatchObject({
+        state: "NOT_SUBMITTED",
+        missingKinds: ["NATIONAL_ID"],
       });
       expect((await profileOf(studio.userId)).entityType).toBe("COMPANY");
       expect(await profileOf(grandfathered.userId)).toMatchObject({
@@ -1223,7 +1715,7 @@ describe("integration — producer business verification (round 4 set 2)", () =>
         state: "NOT_SUBMITTED",
         approvedAt: null,
         expiresAt: null,
-        missingKinds: ["NATIONAL_ID", "PASSPORT"],
+        missingKinds: ["NATIONAL_ID"],
       });
 
       // An independent professional cannot claim to verify as a company.
@@ -1325,7 +1817,7 @@ describe("integration — producer business verification (round 4 set 2)", () =>
         entityType: "COMPANY",
         verificationSummary: {
           state: "NOT_SUBMITTED",
-          missingKinds: ["COMMERCIAL_REGISTRY", "REPRESENTATIVE_ID"],
+          missingKinds: ["REPRESENTATIVE_ID"],
         },
       },
     });

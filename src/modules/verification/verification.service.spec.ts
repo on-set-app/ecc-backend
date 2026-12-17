@@ -446,6 +446,20 @@ describe("VerificationService", () => {
         },
       );
 
+      it("tells an individual producer it verifies with a national ID only", async () => {
+        const { svc } = asProducer("INDIVIDUAL");
+        await expect(
+          svc.create("u1", {
+            kind: "COMMERCIAL_REGISTRY",
+            documentKey: `${VERIFICATION_DOC_KEY_PREFIX}/u1/doc.pdf`,
+          }),
+        ).rejects.toMatchObject({
+          code: "VERIFICATION_KIND_NOT_ALLOWED",
+          message:
+            "COMMERCIAL_REGISTRY is for company accounts. An individual producer verifies with NATIONAL_ID.",
+        });
+      });
+
       it.each(["NATIONAL_ID", "PASSPORT"] as const)(
         "refuses a personal ID (%s) from a company — it files REPRESENTATIVE_ID",
         async (kind) => {
@@ -462,7 +476,7 @@ describe("VerificationService", () => {
         },
       );
 
-      it("lets an individual producer upload a passport", async () => {
+      it("lets an individual producer upload a passport (optional since 2026-12-17)", async () => {
         const { svc, repo } = asProducer("INDIVIDUAL");
         await svc.create("u1", {
           kind: "PASSPORT",
@@ -617,9 +631,9 @@ describe("VerificationService", () => {
 
     it("marks a document toward a renewal, so the notice says so", async () => {
       const { svc, repo, prisma, events, producerVerification } = make();
-      repo.findById.mockResolvedValue(makeRow({ kind: "TAX_ID" }));
+      repo.findById.mockResolvedValue(makeRow({ kind: "REPRESENTATIVE_ID" }));
       prisma.verification.findUniqueOrThrow.mockResolvedValue(
-        makeRow({ kind: "TAX_ID", status: "APPROVED" }),
+        makeRow({ kind: "REPRESENTATIVE_ID", status: "APPROVED" }),
       );
       producerVerification.afterApprovalInTx.mockResolvedValue({
         action: "NONE",

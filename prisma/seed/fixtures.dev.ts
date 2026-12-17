@@ -90,8 +90,10 @@ export async function seedDevFixtures(prisma: PrismaClient): Promise<void> {
 // =============================================================================
 
 async function seedVerifiedProducer(prisma: PrismaClient): Promise<void> {
-  // Round 4 set 2: verified = every required company document approved, for
-  // 12 months from the seed run (so the badge is live whenever it is seeded).
+  // Round 4 set 2: verified = the representative's ID approved (required
+  // since 2026-12-17; the registry and tax card are optional and on file
+  // too), for 12 months from the seed run (so the badge is live whenever it
+  // is seeded).
   const verifiedAt = new Date();
   const verificationExpiresAt = new Date(verifiedAt);
   verificationExpiresAt.setUTCFullYear(verifiedAt.getUTCFullYear() + 1);
@@ -102,7 +104,8 @@ async function seedVerifiedProducer(prisma: PrismaClient): Promise<void> {
     taxIdNumber,
     reviewedAt: verifiedAt,
     reviewedBy: "seed-admin",
-    expiresAt: verificationExpiresAt,
+    // Only the required ID carries the approval's end.
+    expiresAt: kind === "REPRESENTATIVE_ID" ? verificationExpiresAt : null,
     // The retention sweep has already destroyed the scans of decided rows.
     documentDeletedAt: verifiedAt,
     createdAt: filedAt,

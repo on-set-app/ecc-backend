@@ -15,6 +15,7 @@ import {
   type ProducerEntityType,
   type ProducerVerificationExpiryPayload,
   type ProducerVerificationSummary,
+  type VerificationDecidedPayload,
   type VerificationKind,
   VERIFICATION_PRODUCER_KINDS,
   VERIFICATION_TALENT_KINDS,
@@ -56,7 +57,10 @@ import { lockVerificationsOf, VERIFICATION_LOCK_TX } from "./verification-lock";
 //
 // Grant / renewal: the badge goes on for 12 months from now, the rows it was
 // granted on carry the end date, and the previous cycle's APPROVED rows for
-// the same requirements become EXPIRED (superseded).
+// the same requirements become EXPIRED (superseded). Since 2026-12-17 the
+// requirement is the national ID alone (a company's REPRESENTATIVE_ID, an
+// individual's NATIONAL_ID); optional documents are reviewed but never
+// grant, renew or get superseded.
 //
 // Expiry: an approval lasts 12 months. At the end the cron takes the badge
 // off (verified = false), marks the cycle's APPROVED rows EXPIRED and sends
@@ -152,8 +156,9 @@ export class ProducerVerificationService {
    * May this producer file `kind` now? Call inside the transaction that will
    * create the row, under `lockVerificationsOf(userId)`.
    *
-   *   - one PENDING row per requirement (NATIONAL_ID and PASSPORT share one),
-   *     one per kind otherwise → VERIFICATION_PENDING_EXISTS;
+   *   - one PENDING row per requirement, one per kind otherwise (since
+   *     2026-12-17 every requirement is a single kind, so one per kind) →
+   *     VERIFICATION_PENDING_EXISTS;
    *   - a required kind whose requirement is already met by a current
    *     approval → VERIFICATION_ALREADY_APPROVED. When the live approval
    *     rests on it, until renewal opens 30 days before the end
@@ -197,19 +202,19 @@ export class ProducerVerificationService {
 
   /**
    * Apply the approval bookkeeping inside the caller's transaction, which
-   * must already hold `lockVerificationsOf(userId)`. A user with no producer
-   * profile is a no-op.
+   * must already hold `lockVerificationsOf(userId)`, and return what the
+   * policy decided. A user with no producer profile is a no-op.
    */
   async recomputeInTx(
     tx: Prisma.TransactionClient,
     userId: string,
     reason: RecomputeReason,
     now: Date = new Date(),
-  ): Promise<RecomputeOutcome["action"]> {
+  ): Promise<RecomputeOutcome> {
     const profile = await tx.producerProfile.findFirst({
       where: { userId, deletedAt: null },
     });
-    if (!profile) return "NONE";
+    if (!profile) return { action: "NONE" };
     const outcome = decideRecompute(
       profile,
       await this.rowsOf(tx, userId),
@@ -217,7 +222,7 @@ export class ProducerVerificationService {
       reason,
     );
     await this.apply(tx, profile, outcome, now);
-    return outcome.action;
+    return outcome;
   }
 
   /**
@@ -268,7 +273,7 @@ export class ProducerVerificationService {
   ): Promise<RecomputeOutcome["action"]> {
     return this.prisma.$transaction(async (tx) => {
       await lockVerificationsOf(tx, userId);
-      return this.recomputeInTx(tx, userId, reason, now);
+      return (await this.recomputeInTx(tx, userId, reason, now)).action;
     }, VERIFICATION_LOCK_TX);
   }
 
@@ -390,6 +395,95 @@ export class ProducerVerificationService {
       );
     }
     return changed;
+  }
+
+  /**
+   * Transition for the owner decision of 2026-12-17 (a producer needs only
+   * its national ID: a company its representative's, an individual its own).
+   * A producer whose required ID was approved while it waited on documents
+   * that are optional now meets the rule, but nothing re-checks it: no review
+   * is left to run the bookkeeping, so its summary would sit at PENDING with
+   * nothing to review. Grant those here by the same rule as an approval
+   * (recomputeInTx, "DECISION": decideRecompute grants only when every
+   * requirement has an approval that counts toward a grant), and send the
+   * notice an approval that grants sends, after the commit.
+   *
+   * Candidates are read in SQL by countsTowardGrant's rule: not deleted, not
+   * verified, and every requirement of the entityType has an APPROVED row
+   * filed after the last cycle start (any, if never approved) and decided in
+   * the last 90 days. A talent's own ID is left out, as in
+   * expireStaleApprovals: its approval never ran the producer bookkeeping.
+   * Each is re-checked under the user's lock (still unverified, then the
+   * policy). Idempotent: a grant sets verified = true and moves verifiedAt
+   * past every row, so a second run finds nothing. Bounded per pass;
+   * returns how many producers were granted.
+   */
+  async grantCompletedSets(now: Date, limit: number): Promise<number> {
+    const cutoff = new Date(
+      now.getTime() - PRODUCER_VERIFICATION_SET_WINDOW_DAYS * MS_PER_DAY,
+    );
+    const talentKinds = Prisma.join([...VERIFICATION_TALENT_KINDS]);
+    const counting = (kinds: readonly string[]) => Prisma.sql`EXISTS (
+          SELECT 1 FROM "Verification" v
+          WHERE v."userId" = p."userId"
+            AND v."status" = 'APPROVED'
+            AND v."kind"::text IN (${Prisma.join([...kinds])})
+            AND COALESCE(v."reviewedAt", v."createdAt") >= ${cutoff}
+            AND (p."verifiedAt" IS NULL OR v."createdAt" > p."verifiedAt")
+            AND (v."kind"::text NOT IN (${talentKinds})
+                 OR NOT EXISTS (SELECT 1 FROM "TalentProfile" t
+                                WHERE t."userId" = p."userId"
+                                  AND t."deletedAt" IS NULL)))`;
+    const complete = Prisma.join(
+      ProducerEntityTypeValues.map(
+        (type) =>
+          Prisma.sql`(p."entityType"::text = ${type} AND ${Prisma.join(
+            PRODUCER_REQUIRED_KINDS[type].map(counting),
+            " AND ",
+          )})`,
+      ),
+      " OR ",
+    );
+    const users = await this.prisma.$queryRaw<{ userId: string }[]>`
+      SELECT p."userId"
+      FROM "ProducerProfile" p
+      WHERE p."deletedAt" IS NULL
+        AND p."verified" = false
+        AND (${complete})
+      ORDER BY p."userId"
+      LIMIT ${limit}`;
+    let granted = 0;
+    for (const { userId } of users) {
+      const caseRow = await this.prisma.$transaction(async (tx) => {
+        await lockVerificationsOf(tx, userId);
+        const profile = await tx.producerProfile.findFirst({
+          where: { userId, deletedAt: null, verified: false },
+          select: { id: true },
+        });
+        if (!profile) return null;
+        const outcome = await this.recomputeInTx(tx, userId, "DECISION", now);
+        if (outcome.action !== "GRANT") return null;
+        // One requirement per entity type: the ID row is the case row.
+        const row = await tx.verification.findUniqueOrThrow({
+          where: { id: outcome.caseRowIds[0] },
+          select: { id: true, kind: true },
+        });
+        this.logger.log(
+          `Producer ${profile.id}: granted on an approval that already meets the rule of 2026-12-17`,
+        );
+        return row;
+      }, VERIFICATION_LOCK_TX);
+      if (!caseRow) continue;
+      granted += 1;
+      const payload: VerificationDecidedPayload = {
+        verificationId: caseRow.id,
+        recipientUserId: userId,
+        kind: caseRow.kind,
+        filedAs: "PRODUCER",
+      };
+      await emitSettled(this.events, Events.VerificationApproved, payload);
+    }
+    return granted;
   }
 
   /**
@@ -657,6 +751,8 @@ export class ProducerVerificationService {
         // Superseded: every other APPROVED row for these requirements (the
         // previous cycle's set, an approval that went stale, a second ID)
         // ends now, so the producer's list shows one approval per kind.
+        // Optional kinds are not touched: a company's registry and tax card
+        // and an individual's passport stay approved.
         await tx.verification.updateMany({
           where: {
             userId: profile.userId,

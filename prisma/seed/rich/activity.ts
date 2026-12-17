@@ -744,9 +744,12 @@ export async function seedVerifications(
  *
  *   0  PENDING   registry, tax card (with number) and both sides of the
  *                representative's ID, all waiting for review
- *   1  REJECTED  registry approved, tax card rejected, representative missing
- *   2  APPROVED  the full set, approved when the badge was granted
- *   3  APPROVED  the full set plus an optional business licence
+ *   1  REJECTED  registry approved, tax card and representative's ID
+ *                rejected (only the ID's rejection makes the case REJECTED)
+ *   2  APPROVED  the ID with the optional registry and tax card
+ *   3  APPROVED  the same plus an optional business licence
+ * Since 2026-12-17 only the representative's ID is required; the registry,
+ * tax card and licence are optional.
  */
 async function seedProducerBusinessVerifications(
   prisma: PrismaClient,
@@ -769,6 +772,7 @@ async function seedProducerBusinessVerifications(
     [
       { kind: "COMMERCIAL_REGISTRY", status: "APPROVED" },
       { kind: "TAX_ID", status: "REJECTED", taxIdNumber: "311456789" },
+      { kind: "REPRESENTATIVE_ID", status: "REJECTED", backSide: true },
     ],
     [
       { kind: "COMMERCIAL_REGISTRY", status: "APPROVED" },
@@ -841,10 +845,10 @@ async function seedProducerBusinessVerifications(
             doc.status === "REJECTED" ? REJECTION_REASONS[0]! : null,
           reviewedAt,
           reviewedBy: decided ? "seed-admin" : null,
-          // Required documents carry the approval's end; optional ones never
-          // move it, so they carry none.
+          // The required ID carries the approval's end; optional documents
+          // never move it, so they carry none.
           expiresAt:
-            doc.status === "APPROVED" && doc.kind !== "BUSINESS_LICENSE"
+            doc.status === "APPROVED" && doc.kind === "REPRESENTATIVE_ID"
               ? profile.verificationExpiresAt
               : null,
           createdAt: filedAt,
