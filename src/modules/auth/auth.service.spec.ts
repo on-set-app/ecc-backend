@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { LEGAL_DOC_VERSIONS } from "@shared";
 
 import {
@@ -10,6 +11,7 @@ import {
 } from "../../common/errors/domain-errors";
 import type { AppConfigService } from "../../config/config.service";
 import type { PrismaService } from "../../infra/prisma/prisma.service";
+import type { ReferralRedemptionService } from "../referral/referral-redemption.service";
 import type { UsersService } from "../users/users.service";
 
 import { AuthService } from "./auth.service";
@@ -74,6 +76,15 @@ function makeDeps() {
     $queryRaw: jest
       .fn()
       .mockResolvedValue([{ count: 1, windowStart: new Date() }]),
+    $transaction: jest.fn(),
+  };
+  prisma.$transaction.mockImplementation((fn: (tx: typeof prisma) => unknown) =>
+    fn(prisma),
+  );
+  const referrals = {
+    prepare: jest.fn().mockResolvedValue(null),
+    redeemInTx: jest.fn().mockResolvedValue(true),
+    releaseInTx: jest.fn().mockResolvedValue(undefined),
   };
   const otp = {
     request: jest.fn().mockResolvedValue(undefined),
@@ -97,8 +108,9 @@ function makeDeps() {
     tokens as unknown as TokenService,
     users as unknown as UsersService,
     config as unknown as AppConfigService,
+    referrals as unknown as ReferralRedemptionService,
   );
-  return { prisma, otp, tokens, users, service };
+  return { prisma, otp, tokens, users, referrals, service };
 }
 
 const SIGNUP = {
@@ -918,5 +930,130 @@ describe("AuthService refuses ADMIN accounts on the mobile doors", () => {
     // nothing to someone without the mailbox in hand.
     expect(otp.consume).toHaveBeenCalledTimes(1);
     expect(tokens.issuePair).not.toHaveBeenCalled();
+  });
+});
+
+// =============================================================================
+// Talent referral program (contract §4): which role calls ask for a code,
+// take a seat or give one back. The rules themselves are in
+// ReferralRedemptionService and test/integration/referral-redemption.spec.ts.
+// =============================================================================
+describe("AuthService.setRole referral redemption", () => {
+  const PLAN = {
+    codeId: "code-1",
+    kind: "PERSONAL" as const,
+    ownerUserId: "owner-1",
+    deviceId: null,
+    flagged: false,
+    required: true,
+  };
+
+  it("prepares and redeems for a talent with no profile and no redemption", async () => {
+    const { service, prisma, referrals } = makeDeps();
+    prisma.user.findUniqueOrThrow.mockResolvedValue(
+      halfMadeUser({ email: "t@example.test", referralRedemption: null }),
+    );
+    referrals.prepare.mockResolvedValue(PLAN);
+
+    await service.setRole(
+      "user-1",
+      {
+        role: "TALENT",
+        referralCode: "ONSET-7KQ4M2XA",
+        deviceId: "dev-1",
+      },
+      { ip: "198.51.100.9" },
+    );
+
+    expect(referrals.prepare).toHaveBeenCalledWith({
+      userId: "user-1",
+      email: "t@example.test",
+      talentConfirmedAt: null,
+      referralCode: "ONSET-7KQ4M2XA",
+      deviceId: "dev-1",
+      ip: "198.51.100.9",
+    });
+    expect(referrals.redeemInTx).toHaveBeenCalledWith(prisma, "user-1", PLAN);
+    // The write row-locks the user before it reads and writes.
+    expect(prisma.$queryRaw).toHaveBeenCalled();
+  });
+
+  it("passes when a confirmed talent's role was confirmed (the switch start rule)", async () => {
+    const { service, prisma, referrals } = makeDeps();
+    const confirmedAt = new Date("2026-12-01T00:00:00Z");
+    prisma.user.findUniqueOrThrow.mockResolvedValue(
+      halfMadeUser({
+        role: "TALENT",
+        roleConfirmedAt: confirmedAt,
+        referralRedemption: null,
+      }),
+    );
+    referrals.prepare.mockResolvedValue(null);
+
+    await service.setRole("user-1", { role: "TALENT" });
+
+    expect(referrals.prepare).toHaveBeenCalledWith(
+      expect.objectContaining({ talentConfirmedAt: confirmedAt }),
+    );
+  });
+
+  it("never asks an existing talent, a redeemed user or a producer", async () => {
+    for (const [user, role] of [
+      [makeUser({ referralRedemption: null }), "TALENT"],
+      [halfMadeUser({ referralRedemption: { id: "r1" } }), "TALENT"],
+      [halfMadeUser({ referralRedemption: null }), "PRODUCER"],
+    ] as const) {
+      const { service, prisma, referrals } = makeDeps();
+      prisma.user.findUniqueOrThrow.mockResolvedValue(user);
+      await service.setRole("user-1", { role, referralCode: "X" });
+      expect(referrals.prepare).not.toHaveBeenCalled();
+      expect(referrals.redeemInTx).not.toHaveBeenCalled();
+    }
+  });
+
+  it("writes nothing when prepare refuses", async () => {
+    const { service, prisma, referrals } = makeDeps();
+    prisma.user.findUniqueOrThrow.mockResolvedValue(
+      halfMadeUser({ referralRedemption: null }),
+    );
+    referrals.prepare.mockRejectedValue(new Error("REFERRAL_CODE_REQUIRED"));
+
+    await expect(service.setRole("user-1", { role: "TALENT" })).rejects.toThrow(
+      "REFERRAL_CODE_REQUIRED",
+    );
+    expect(prisma.user.update).not.toHaveBeenCalled();
+  });
+
+  it("releases the seat when leaving TALENT before the profile exists", async () => {
+    const { service, prisma, referrals } = makeDeps();
+    prisma.user.findUniqueOrThrow.mockResolvedValue(
+      halfMadeUser({
+        roleConfirmedAt: new Date(),
+        referralRedemption: { id: "r1" },
+      }),
+    );
+
+    await service.setRole("user-1", { role: "PRODUCER" });
+
+    expect(referrals.releaseInTx).toHaveBeenCalledWith(prisma, "user-1");
+  });
+
+  it("retries once after a racing first redemption (unique userId)", async () => {
+    const { service, prisma, referrals } = makeDeps();
+    prisma.user.findUniqueOrThrow
+      .mockResolvedValueOnce(halfMadeUser({ referralRedemption: null }))
+      .mockResolvedValue(halfMadeUser({ referralRedemption: { id: "r1" } }));
+    referrals.prepare.mockResolvedValue(PLAN);
+    referrals.redeemInTx.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError("dup", {
+        code: "P2002",
+        clientVersion: "5",
+      }),
+    );
+
+    await service.setRole("user-1", { role: "TALENT", referralCode: "X" });
+
+    expect(referrals.redeemInTx).toHaveBeenCalledTimes(1);
+    expect(prisma.user.update).toHaveBeenCalledTimes(1);
   });
 });

@@ -23,6 +23,11 @@ export interface SendNotificationArgs {
   readonly subjectType: NotificationSubjectType;
   readonly subjectId: string;
   readonly actionRoute: string | null;
+  /**
+   * Extra keys for the push's `data` (never overriding the standard ones).
+   * Talent referral program: REFERRAL_SEAT_EARNED sends { type, seatsLeft }.
+   */
+  readonly data?: Readonly<Record<string, string | number | boolean>>;
 }
 
 // =============================================================================
@@ -165,6 +170,7 @@ export class NotificationSender {
       actionRoute: args.actionRoute,
       subjectType: args.subjectType,
       subjectId: args.subjectId,
+      ...(args.data ? { data: args.data } : {}),
     };
   }
 

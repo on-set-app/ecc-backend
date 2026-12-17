@@ -118,6 +118,7 @@ describe("identity config (round 4 set 2)", () => {
       { didit: { environment } } as unknown as AppConfigService,
       {} as never,
       {} as never,
+      {} as never,
     ).settings();
 
   it("sends an individual producer to Didit only while Didit is live", () => {

@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 
 import { PrismaModule } from "../../infra/prisma/prisma.module";
 import { ProducerModule } from "../producer/producer.module";
+import { ReferralModule } from "../referral/referral.module";
 import { SkillTaxonomyModule } from "../skill-taxonomy/skill-taxonomy.module";
 
 import { TalentBlockAdminController } from "./block/talent-block-admin.controller";
@@ -19,7 +20,7 @@ import { TalentService } from "./talent.service";
 // for the canSearchTalent gate on talent search (Sprint 3). The same import
 // pattern is used in ProjectModule for the cross-module ownership check.
 @Module({
-  imports: [PrismaModule, ProducerModule, SkillTaxonomyModule],
+  imports: [PrismaModule, ProducerModule, SkillTaxonomyModule, ReferralModule],
   controllers: [
     TalentController,
     TalentSearchController,

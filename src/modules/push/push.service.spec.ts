@@ -223,6 +223,25 @@ describe("push delivery tier", () => {
     const msg = await send("INSTANT");
     expect(msg.data).toMatchObject({ priority: "INSTANT" });
   });
+
+  it("adds extra data keys without letting them override the standard ones", async () => {
+    const repo = makeRepo();
+    repo.listLiveForUsers.mockResolvedValue([makeToken()]);
+    const { service } = makeService({ repo });
+    await service.fanOut({
+      recipientUserId: "u1",
+      title: "T",
+      body: "B",
+      actionRoute: null,
+      data: { type: "REFERRAL_SEAT_EARNED", seatsLeft: 4, priority: "X" },
+    });
+    expect(sentMessages[0].data).toMatchObject({
+      type: "REFERRAL_SEAT_EARNED",
+      seatsLeft: 4,
+      actionRoute: null,
+      priority: "STANDARD",
+    });
+  });
 });
 
 // =============================================================================

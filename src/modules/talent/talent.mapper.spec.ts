@@ -550,6 +550,7 @@ describe("toTalentPublicView — non-owner allow-list", () => {
     "primaryPhotoUrl",
     "verified",
     "idVerifiedAt",
+    "foundingTalent",
     "verifiedCount",
     "completeness",
     "lastActiveBucket",
@@ -672,4 +673,23 @@ describe("toBlockedProducerView (N-07)", () => {
       verified: true,
     });
   });
+});
+
+describe("toTalentPublicView — foundingTalent (talent referral program)", () => {
+  it("is false until foundingTalentAt is set", () => {
+    const view = toTalentPublicView(talent([image()]));
+    expect(view.foundingTalent).toBe(false);
+  });
+
+  it.each(["OWNER", "CASTING", "PUBLIC"] as const)(
+    "is true for %s once foundingTalentAt is set",
+    (audience) => {
+      const founded = {
+        ...talent([image()]),
+        foundingTalentAt: new Date("2026-12-16T10:00:00Z"),
+      } as unknown as TalentWithMedia;
+      const view = toTalentPublicView(founded, { audience });
+      expect(view.foundingTalent).toBe(true);
+    },
+  );
 });

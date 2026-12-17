@@ -387,6 +387,41 @@ describe("NotificationListener stores template params", () => {
   });
 });
 
+describe("NotificationListener.onReferralSeatEarned (talent referral program)", () => {
+  it("stores REFERRAL_SEAT_EARNED on the inviter's profile and pushes seatsLeft", async () => {
+    const { listener, notifications, push } = makeListener();
+
+    await listener.onReferralSeatEarned({
+      recipientUserId: "inviter-1",
+      talentProfileId: "tp-1",
+      codeId: "code-1",
+      seatsLeft: 3,
+    });
+
+    expect(notifications.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        userId: "inviter-1",
+        type: "REFERRAL_SEAT_EARNED",
+        subjectType: "profile",
+        subjectId: "tp-1",
+        actionRoute: "/invite-friends",
+        params: { seatsLeft: "3" },
+        body: "A friend you invited got verified. You have 3 invites left.",
+      }),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    const pushed = [...push.fanOut.mock.calls, ...push.fanOutMany.mock.calls]
+      .flat(2)
+      .find(
+        (p: { recipientUserId?: string }) => p?.recipientUserId === "inviter-1",
+      );
+    expect(pushed).toMatchObject({
+      actionRoute: "/invite-friends",
+      data: { type: "REFERRAL_SEAT_EARNED", seatsLeft: 3 },
+    });
+  });
+});
+
 // Round 4 set 3: the producer's neutral notice after a talent's block.
 describe("NotificationListener.onTalentUnavailable", () => {
   const payload = {

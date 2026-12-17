@@ -3,6 +3,7 @@ import { Module } from "@nestjs/common";
 import { PrismaModule } from "../../infra/prisma/prisma.module";
 import { RedisModule } from "../../infra/redis/redis.module";
 import { AuthModule } from "../auth/auth.module";
+import { ReferralModule } from "../referral/referral.module";
 import { SkillTaxonomyModule } from "../skill-taxonomy/skill-taxonomy.module";
 import { VerificationModule } from "../verification/verification.module";
 
@@ -21,6 +22,9 @@ import { AdminMetricsTeamService } from "./metrics/admin-metrics-team.service";
 import { AdminProducerAccountTypeModule } from "./producer-account-type/admin-producer-account-type.module";
 import { MetricsCache } from "./metrics/metrics-cache";
 import { MetricsCacheListener } from "./metrics/metrics-cache.listener";
+import { AdminReferralActionsService } from "./referrals/admin-referral-actions.service";
+import { AdminReferralCodesService } from "./referrals/admin-referral-codes.service";
+import { AdminReferralsController } from "./referrals/admin-referrals.controller";
 import { AdminUsersController } from "./users/admin-users.controller";
 import { AdminUsersService } from "./users/admin-users.service";
 import { AdminProjectTypesModule } from "./project-types/admin-project-types.module";
@@ -42,6 +46,7 @@ import { SkillTaxonomyWriteRepository } from "./skill-taxonomy/skill-taxonomy-wr
     RedisModule,
     AuthModule,
     SkillTaxonomyModule,
+    ReferralModule,
     AdminProjectTypesModule,
     // Round 4 set 3: /v1/admin/producer-account-types/**.
     AdminProducerAccountTypeModule,
@@ -55,6 +60,7 @@ import { SkillTaxonomyWriteRepository } from "./skill-taxonomy/skill-taxonomy-wr
     AdminBookingAttentionController,
     AdminMetricsController,
     AdminSkillTaxonomyController,
+    AdminReferralsController,
   ],
   providers: [
     AdminAuthService,
@@ -72,6 +78,8 @@ import { SkillTaxonomyWriteRepository } from "./skill-taxonomy/skill-taxonomy-wr
     SkillGroupAdminService,
     SkillSectionAdminService,
     SkillAdminService,
+    AdminReferralCodesService,
+    AdminReferralActionsService,
   ],
 })
 export class AdminModule {}

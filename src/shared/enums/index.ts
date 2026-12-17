@@ -673,6 +673,9 @@ export const NotificationTypeValues = [
   // the approval lapses. Both route to /verify-producer.
   "PRODUCER_VERIFICATION_EXPIRING",
   "PRODUCER_VERIFICATION_EXPIRED",
+  // Talent referral program: an invitee was ID-verified and the inviter got
+  // a seat back. params: seatsLeft. The app opens Invite friends.
+  "REFERRAL_SEAT_EARNED",
   // Round 4 set 3: a talent's block withdrew or declined something on one of
   // the producer's projects. One per affected project, to the producer.
   // Neutral by design: never says "blocked" and never gives the reason.
@@ -715,6 +718,7 @@ export const NotificationTypes = {
   ClientPicksReceived: "CLIENT_PICKS_RECEIVED",
   ProducerVerificationExpiring: "PRODUCER_VERIFICATION_EXPIRING",
   ProducerVerificationExpired: "PRODUCER_VERIFICATION_EXPIRED",
+  ReferralSeatEarned: "REFERRAL_SEAT_EARNED",
   TalentUnavailable: "TALENT_UNAVAILABLE",
 } as const satisfies Record<string, NotificationType>;
 

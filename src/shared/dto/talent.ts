@@ -539,6 +539,9 @@ export const TalentPublicView = z.object({
   // ON-SET Phase 6 — government-ID verification. Non-null once a human
   // reviewer approved a NATIONAL_ID or PASSPORT submission.
   idVerifiedAt: z.string().datetime().nullable(),
+  // Talent referral program: true once three people this talent invited
+  // got ID-verified. A badge only; never used in search ranking.
+  foundingTalent: z.boolean(),
   // Filled trust slots out of TRUST_LADDER_MAX (email, completeness,
   // guardian consent, government ID). Computed server-side by
   // buildVerifiedCount so this badge and a self-tape slate can never

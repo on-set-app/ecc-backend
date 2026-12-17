@@ -10,6 +10,7 @@ import type {
   ProducerVerificationExpiryPayload,
   ProjectDatesChangedPayload,
   RatingCreatedPayload,
+  ReferralSeatEarnedPayload,
   RatingReminderPayload,
   RoleMatchedPayload,
   SavedRoleDeadlinePayload,
@@ -23,6 +24,7 @@ import {
   isVerificationTalentKind,
   NotificationSubjectTypes,
   NotificationTypes,
+  REFERRAL_INVITE_FRIENDS_ROUTE,
   type VerificationKind,
 } from "@shared";
 
@@ -397,6 +399,30 @@ export class NotificationListener {
       subjectType: NotificationSubjectTypes.Profile,
       subjectId: payload.producerId,
       actionRoute: PRODUCER_VERIFY_ROUTE,
+    });
+  }
+
+  // --- Talent referral program -------------------------------------------
+  // An invitee was ID-verified and the inviter got a seat back. Subject is
+  // the inviter's own profile (an existing subject type, so old builds parse
+  // the row); the route opens Invite friends on the row and the push, and the
+  // push data also carries the type. Old builds show it generically.
+
+  @OnEvent(Events.ReferralSeatEarned)
+  async onReferralSeatEarned(
+    payload: ReferralSeatEarnedPayload,
+  ): Promise<void> {
+    await this.materialize({
+      type: NotificationTypes.ReferralSeatEarned,
+      recipientUserId: payload.recipientUserId,
+      tokens: { seatsLeft: String(payload.seatsLeft) },
+      subjectType: NotificationSubjectTypes.Profile,
+      subjectId: payload.talentProfileId ?? payload.recipientUserId,
+      actionRoute: REFERRAL_INVITE_FRIENDS_ROUTE,
+      data: {
+        type: NotificationTypes.ReferralSeatEarned,
+        seatsLeft: payload.seatsLeft,
+      },
     });
   }
 

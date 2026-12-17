@@ -67,6 +67,8 @@ export interface PushPayload {
    * upgrading it, so the failure stays quiet in the safe direction.
    */
   readonly priority?: NotificationPriority;
+  /** Extra `data` keys; the standard keys above always win. */
+  readonly data?: Readonly<Record<string, string | number | boolean>>;
 }
 
 /** Tallies for one fan-out call. Mutable while the call runs. */
@@ -209,6 +211,7 @@ export class PushService {
       // returns as `badge`.
       ...(badge !== undefined ? { badge } : {}),
       data: {
+        ...payload.data,
         actionRoute: payload.actionRoute ?? null,
         subjectId: payload.subjectId ?? null,
         subjectType: payload.subjectType ?? null,

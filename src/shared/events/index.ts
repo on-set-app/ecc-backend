@@ -44,6 +44,10 @@ export const Events = {
   // ProducerProfile), one EXPIRED per cycle (dedup: the verified flip).
   ProducerVerificationExpiring: "producer_verification.expiring",
   ProducerVerificationExpired: "producer_verification.expired",
+  // Talent referral program: an invitee's ID verification was approved and
+  // the inviter's personal code got a seat back. Emitted after the approval
+  // commits, once per invitee (qualifiedAt is the dedup).
+  ReferralSeatEarned: "referral.seat_earned",
   // ON-SET Phase 7: a role the talent saved to drafts enters the final 24
   // hours before its apply deadline. Emitted by the saved-role sweep, one
   // per save, at most once per save (deadlineNotifiedAt is the dedup).
@@ -378,6 +382,16 @@ export interface ProducerVerificationExpiryPayload {
   expiresAt: string;
   /** Whole days left, rounded up (EXPIRING only; 0 on EXPIRED). */
   daysLeft: number;
+}
+
+export interface ReferralSeatEarnedPayload {
+  /** The inviter (owner of the personal code). */
+  recipientUserId: string;
+  /** The inviter's talent profile, the notification's subject. */
+  talentProfileId: string | null;
+  codeId: string;
+  /** Free seats on the code after the one just earned. */
+  seatsLeft: number;
 }
 
 export interface RoleSkillsUpdatedPayload {

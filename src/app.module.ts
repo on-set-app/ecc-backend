@@ -51,6 +51,7 @@ import { ProducerModule } from "./modules/producer/producer.module";
 import { PushModule } from "./modules/push/push.module";
 import { InvitationModule } from "./modules/invitation/invitation.module";
 import { RatingModule } from "./modules/rating/rating.module";
+import { ReferralModule } from "./modules/referral/referral.module";
 import { TapeModule } from "./modules/tape/tape.module";
 import { ReportModule } from "./modules/report/report.module";
 import { ProjectModule } from "./modules/project/project.module";
@@ -91,6 +92,8 @@ import { VerificationModule } from "./modules/verification/verification.module";
     TalentModule,
     ProducerModule,
     PublicModule,
+    // Talent referral program (docs/referral/CONTRACT.md).
+    ReferralModule,
     // Round 3: the admin-managed skills taxonomy and its public read.
     SkillTaxonomyModule,
     // Round 4 set 3: the admin-managed project types' public read.

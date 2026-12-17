@@ -70,6 +70,31 @@ export async function consumeAuthRateLimit(
 }
 
 /**
+ * Refuse with the same 429 as consumeAuthRateLimit when `key` has already
+ * reached `limit` in its live window, without counting this request. For
+ * limits that count only some outcomes (the referral check counts invalid
+ * results only): peek before the work, consume after a counted outcome.
+ */
+export async function peekAuthRateLimit(
+  prisma: PrismaService,
+  key: string,
+  limit: number,
+  now: Date,
+  title: string,
+): Promise<void> {
+  const row = await prisma.authRateLimit.findUnique({ where: { key } });
+  if (!row) return;
+  const windowEnds =
+    row.windowStart.getTime() + RATE_LIMIT_WINDOW_SECONDS * 1000;
+  if (windowEnds <= now.getTime() || row.count < limit) return;
+  const retryAfterSeconds = Math.max(
+    1,
+    Math.ceil((windowEnds - now.getTime()) / 1000),
+  );
+  throw new OtpTooManyAttemptsError(title, undefined, { retryAfterSeconds });
+}
+
+/**
  * The hourly sweep (AuthRateLimitSweepCron): deletes every row whose window
  * ended more than AUTH_RATE_LIMIT_SWEEP_GRACE_SECONDS ago, for the longest
  * window any scope uses. Nothing keeps those rows otherwise, and the email
