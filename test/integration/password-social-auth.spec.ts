@@ -1,0 +1,1424 @@
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+
+import type { User } from "@prisma/client";
+import request from "supertest";
+
+import { LEGAL_DOC_VERSIONS, type TokenPair } from "@shared";
+
+import { hashPassword } from "../../src/common/crypto/password";
+import {
+  CLIENT_IP_HEADER,
+  PROXY_SECRET_HEADER,
+} from "../../src/common/middleware/client-ip.middleware";
+import { AppConfigService } from "../../src/config/config.service";
+import { CRON_JOB_NAMES } from "../../src/infra/cron/cron.constants";
+import { PrismaService } from "../../src/infra/prisma/prisma.service";
+import { CronDispatcher } from "../../src/modules/cron/cron-dispatcher.service";
+import { RATE_LIMIT_SCOPES } from "../../src/modules/auth/otp/otp.constants";
+import {
+  FORGOT_PER_EMAIL_PER_HOUR,
+  FORGOT_PER_IP_PER_HOUR,
+  LOGIN_FAILURES_PER_EMAIL_PER_HOUR,
+  LOGIN_PER_IP_PER_HOUR,
+  RESET_PER_IP_PER_HOUR,
+  SIGNUP_PER_IP_PER_HOUR,
+  SOCIAL_PER_IP_PER_HOUR,
+} from "../../src/modules/auth/password/password.constants";
+import { hashResetToken } from "../../src/modules/auth/password/reset-token";
+import { JwksCache } from "../../src/modules/auth/social/jwks-cache";
+import { JWKS_FETCHER } from "../../src/modules/auth/social/jwks.port";
+import {
+  APPLE_JWKS_URL,
+  GOOGLE_JWKS_URL,
+} from "../../src/modules/auth/social/social.constants";
+import { ReferralFixtures } from "../helpers/referral";
+import {
+  appleToken,
+  googleToken,
+  makeSigningKey,
+  StubJwksFetcher,
+  TEST_APPLE_CLIENT_ID,
+  TEST_APPLE_DEV_CLIENT_ID,
+  TEST_GOOGLE_CLIENT_ID,
+  type SigningKey,
+} from "../helpers/social-tokens";
+import { createTestApp, type TestApp } from "../helpers/test-app";
+
+// =============================================================================
+// Round 4 — email + password, Apple and Google sign-in, end to end over HTTP
+// (docs/round-4/AUTH-CONTRACT.md). Apple and Google are never called: their
+// key sets are served by a stub with keys generated here. Every request
+// carries a per-test client IP (TEST-NET-2) through the trusted proxy
+// headers, so the per-IP limits only bite where a test means them to.
+// =============================================================================
+
+const PREFIX = `pwsoc-${process.pid}-`;
+const P = `PWS${process.pid}`;
+const PROXY_SECRET = "password-social-auth-proxy-secret-0123456789";
+const IP_PREFIX = "198.51.100.";
+const RESET_BASE = "https://on-set.app/reset-password";
+const PASSWORD = "correct horse battery";
+const CONSENT = {
+  termsVersion: LEGAL_DOC_VERSIONS.TERMS,
+  privacyVersion: LEGAL_DOC_VERSIONS.PRIVACY,
+  locale: "en" as const,
+};
+
+/** The app's JwksCache on a clock the test moves (its `now()` seam). */
+class ClockedJwksCache extends JwksCache {
+  offsetMs = 0;
+  protected override now(): number {
+    return Date.now() + this.offsetMs;
+  }
+}
+
+describe("integration — email + password, Apple and Google sign-in (round 4)", () => {
+  let ctx: TestApp;
+  let prisma: PrismaService;
+  let fx: ReferralFixtures;
+  let baseUrl: string;
+  let jwks: StubJwksFetcher;
+  let cache: ClockedJwksCache;
+  let appleKey: SigningKey;
+  let googleKey: SigningKey;
+  let ipSeq = 0;
+  let codeSeq = 0;
+  let subSeq = 0;
+  let ip: string;
+  let email: string;
+
+  const nextCode = () => `${P}C${++codeSeq}`;
+  const nextSub = (p: string) => `${p}-${process.pid}-${++subSeq}`;
+
+  async function sweep(): Promise<void> {
+    await fx.sweep();
+    await prisma.authRateLimit.deleteMany({
+      where: {
+        OR: [
+          { key: { contains: PREFIX } },
+          { key: { contains: `:${IP_PREFIX}` } },
+        ],
+      },
+    });
+  }
+
+  beforeAll(async () => {
+    [appleKey, googleKey] = await Promise.all([
+      makeSigningKey(`apple-${process.pid}`),
+      makeSigningKey(`google-${process.pid}`),
+    ]);
+    jwks = new StubJwksFetcher({ apple: [appleKey], google: [googleKey] });
+    const config = AppConfigService.fromProcessEnv({
+      ...process.env,
+      PROXY_SHARED_SECRET: PROXY_SECRET,
+      APPLE_CLIENT_IDS: `${TEST_APPLE_CLIENT_ID},${TEST_APPLE_DEV_CLIENT_ID}`,
+      GOOGLE_CLIENT_IDS: TEST_GOOGLE_CLIENT_ID,
+      PASSWORD_RESET_URL_BASE: RESET_BASE,
+    });
+    ctx = await createTestApp((b) =>
+      b
+        .overrideProvider(AppConfigService)
+        .useValue(config)
+        .overrideProvider(JWKS_FETCHER)
+        .useValue(jwks)
+        .overrideProvider(JwksCache)
+        .useFactory({
+          factory: (fetcher: StubJwksFetcher) => new ClockedJwksCache(fetcher),
+          inject: [JWKS_FETCHER],
+        }),
+    );
+    const server = ctx.app.getHttpServer() as Server;
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
+    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    prisma = ctx.app.get(PrismaService);
+    cache = ctx.app.get(JwksCache) as ClockedJwksCache;
+    fx = new ReferralFixtures(prisma, ctx, PREFIX);
+    await sweep();
+  });
+
+  afterAll(async () => {
+    await sweep();
+    await ctx.close();
+  });
+
+  beforeEach(async () => {
+    ip = `${IP_PREFIX}${++ipSeq}`;
+    email = fx.email();
+    ctx.email.clear();
+    await fx.resetSwitch();
+  });
+
+  // ---------------------------------------------------------------------------
+  // helpers
+  // ---------------------------------------------------------------------------
+
+  function post(path: string, body: unknown, from = ip): request.Test {
+    return request(baseUrl)
+      .post(path)
+      .set(CLIENT_IP_HEADER, from)
+      .set(PROXY_SECRET_HEADER, PROXY_SECRET)
+      .send(body as object);
+  }
+
+  function signup(over: Record<string, unknown> = {}): request.Test {
+    return post("/v1/auth/password/signup", {
+      email,
+      password: PASSWORD,
+      role: "TALENT",
+      consent: CONSENT,
+      ...over,
+    });
+  }
+
+  const login = (address = email, password = PASSWORD, from = ip) =>
+    post("/v1/auth/password/login", { email: address, password }, from);
+  const forgot = (address = email, from = ip) =>
+    post("/v1/auth/password/forgot", { email: address }, from);
+  const reset = (token: string, password: string, from = ip) =>
+    post("/v1/auth/password/reset", { token, password }, from);
+  const refresh = (refreshToken: string) =>
+    post("/v1/auth/refresh", { refreshToken });
+  const authed = (bearer: string) =>
+    request(baseUrl)
+      .get("/v1/notifications/me/unread-count")
+      .set("Authorization", `Bearer ${bearer}`);
+
+  async function apple(
+    args: {
+      subject: string;
+      email?: string | null;
+      emailVerified?: boolean | string;
+      rawNonce?: string;
+      tokenNonce?: string;
+      audience?: string;
+      issuedAt?: number;
+      expiresAt?: number;
+      key?: SigningKey;
+    },
+    body: Record<string, unknown> = {},
+  ): Promise<request.Response> {
+    const rawNonce = args.rawNonce ?? "raw-nonce-apple";
+    const identityToken = await appleToken(args.key ?? appleKey, {
+      subject: args.subject,
+      rawNonce: args.tokenNonce ?? rawNonce,
+      email: args.email,
+      emailVerified: args.emailVerified ?? (args.email ? "true" : undefined),
+      audience: args.audience,
+      issuedAt: args.issuedAt,
+      expiresAt: args.expiresAt,
+    });
+    return post("/v1/auth/apple", {
+      identityToken,
+      rawNonce,
+      intent: "signin",
+      ...body,
+    });
+  }
+
+  async function google(
+    args: {
+      subject: string;
+      email?: string | null;
+      emailVerified?: boolean;
+      tokenRawNonce?: string;
+      issuer?: string;
+    },
+    body: Record<string, unknown> = {},
+  ): Promise<request.Response> {
+    const idToken = await googleToken(googleKey, {
+      subject: args.subject,
+      email: args.email,
+      emailVerified: args.emailVerified ?? (args.email ? true : undefined),
+      rawNonce: args.tokenRawNonce,
+      issuer: args.issuer,
+    });
+    return post("/v1/auth/google", { idToken, intent: "signin", ...body });
+  }
+
+  /** An account as the email-code door leaves it: proven, role confirmed. */
+  function emailCodeAccount(over: Partial<User> = {}): Promise<User> {
+    return prisma.user.create({
+      data: {
+        email,
+        role: "TALENT",
+        accountType: "ADULT_TALENT",
+        roleConfirmedAt: new Date("2026-10-01T00:00:00Z"),
+        emailVerifiedAt: new Date("2026-10-01T00:00:00Z"),
+        fullName: "Code Person",
+        locale: "ar",
+        ...over,
+      } as never,
+    });
+  }
+
+  async function adminAccount(): Promise<User> {
+    return prisma.user.create({
+      data: {
+        email,
+        role: "ADMIN",
+        fullName: "Ops",
+        passwordHash: await hashPassword(PASSWORD),
+        emailVerifiedAt: new Date(),
+      },
+    });
+  }
+
+  async function fillBucket(key: string, count: number): Promise<void> {
+    await prisma.authRateLimit.upsert({
+      where: { key },
+      create: { key, count, windowStart: new Date() },
+      update: { count, windowStart: new Date() },
+    });
+  }
+
+  function expectTooMany(res: request.Response): void {
+    expect(res.status).toBe(429);
+    expect(res.body.code).toBe("OTP_TOO_MANY_ATTEMPTS");
+    expect(res.body.params.retryAfterSeconds).toBeGreaterThan(0);
+  }
+
+  const userOf = (address = email) =>
+    prisma.user.findUniqueOrThrow({
+      where: { email: address },
+      include: { authIdentities: true, consents: true },
+    });
+
+  /** What an error answer says, without its per-request fields. */
+  const said = (res: request.Response) => ({
+    status: res.status,
+    code: res.body.code,
+    title: res.body.title,
+    detail: res.body.detail,
+    params: res.body.params,
+  });
+
+  // ===========================================================================
+  // POST /v1/auth/password/signup
+  // ===========================================================================
+
+  describe("password sign-up", () => {
+    it("creates a talent with its role confirmed and signs it in", async () => {
+      const res = await signup().expect(200);
+      const pair = res.body as TokenPair;
+
+      expect(pair.accessToken).toEqual(expect.any(String));
+      expect(pair.refreshToken).toEqual(expect.any(String));
+      expect(pair.isNewAccount).toBe(true);
+      expect(pair.user).toEqual({
+        id: expect.any(String),
+        role: "TALENT",
+        roleConfirmed: true,
+        locale: "en",
+        fullName: null,
+      });
+      const user = await userOf();
+      expect(user.emailVerifiedAt).toBeNull();
+      expect(user.passwordHash).toMatch(/^scrypt\$65536\$8\$2\$/);
+      expect(user.passwordHash).not.toContain(PASSWORD);
+      expect(user.accountType).toBe("ADULT_TALENT");
+      expect(user.consents.map((c) => c.doc).sort()).toEqual([
+        "PRIVACY",
+        "TERMS",
+      ]);
+      await authed(pair.accessToken).expect(200);
+    });
+
+    it("creates a producer, and a producer never needs a referral code", async () => {
+      await fx.setSwitch({ talentReferralRequired: true });
+      const res = await signup({ role: "PRODUCER" }).expect(200);
+      expect(res.body.user).toMatchObject({
+        role: "PRODUCER",
+        roleConfirmed: true,
+      });
+      expect((await userOf()).accountType).toBe("AGENT_CLIENT");
+    });
+
+    it("normalises the email: another spelling of a used address is EMAIL_IN_USE", async () => {
+      await signup().expect(200);
+      const res = await signup({ email: `  ${email.toUpperCase()} ` });
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe("EMAIL_IN_USE");
+    });
+
+    it.each([
+      ["an email-code account", () => emailCodeAccount()],
+      ["an admin", () => adminAccount()],
+      ["a deleted account", () => emailCodeAccount({ deletedAt: new Date() })],
+    ])("answers 409 EMAIL_IN_USE for %s's email", async (_, make) => {
+      await make();
+      const res = await signup().expect(409);
+      expect(res.body.code).toBe("EMAIL_IN_USE");
+    });
+
+    it.each([
+      ["short1", "TOO_SHORT"],
+      ["x".repeat(129), "TOO_LONG"],
+      [" ".repeat(10), "BLANK"],
+    ])(
+      "answers 400 WEAK_PASSWORD for %j (%s) and creates nothing",
+      async (password, reason) => {
+        const res = await signup({ password }).expect(400);
+        expect(res.body.code).toBe("WEAK_PASSWORD");
+        expect(res.body.params).toEqual({
+          reason,
+          minLength: 8,
+          maxLength: 128,
+        });
+        expect(await prisma.user.count({ where: { email } })).toBe(0);
+      },
+    );
+
+    it("takes a password of exactly 128 characters, counted as characters", async () => {
+      await signup({ password: "ب".repeat(128) }).expect(200);
+      await login(email, "ب".repeat(128)).expect(200);
+    });
+
+    it("answers 400 VALIDATION_FAILED without consent or with the ADMIN role", async () => {
+      expect((await signup({ consent: undefined }).expect(400)).body.code).toBe(
+        "VALIDATION_FAILED",
+      );
+      expect((await signup({ role: "ADMIN" }).expect(400)).body.code).toBe(
+        "VALIDATION_FAILED",
+      );
+    });
+
+    describe("referral rules, as POST /v1/auth/role", () => {
+      beforeEach(() => fx.setSwitch({ talentReferralRequired: true }));
+
+      it("refuses a talent without a code (REFERRAL_CODE_REQUIRED) and leaves the email free", async () => {
+        const res = await signup().expect(400);
+        expect(res.body.code).toBe("REFERRAL_CODE_REQUIRED");
+        expect(await prisma.user.count({ where: { email } })).toBe(0);
+
+        const owner = await fx.talent("Inviter");
+        const code = await fx.personalCode(owner.id, nextCode());
+        const ok = await signup({ referralCode: code.code }).expect(200);
+        expect(ok.body.user.roleConfirmed).toBe(true);
+        expect(
+          await prisma.referralRedemption.count({
+            where: { userId: ok.body.user.id, codeId: code.id },
+          }),
+        ).toBe(1);
+        const used = await prisma.referralCode.findUniqueOrThrow({
+          where: { id: code.id },
+        });
+        expect(used.usesCount).toBe(1);
+      });
+
+      it("refuses an unusable code with REFERRAL_CODE_INVALID and its reason", async () => {
+        const res = await signup({ referralCode: "NOPE-0000" }).expect(400);
+        expect(res.body.code).toBe("REFERRAL_CODE_INVALID");
+        expect(res.body.params).toMatchObject({ reason: "NOT_FOUND" });
+        expect(res.body.details).toMatchObject({ reason: "NOT_FOUND" });
+        expect(await prisma.user.count({ where: { email } })).toBe(0);
+      });
+
+      it("refuses a disposable address with EMAIL_NOT_ALLOWED", async () => {
+        const owner = await fx.talent("Inviter");
+        const code = await fx.personalCode(owner.id, nextCode());
+        const res = await signup({
+          email: `${PREFIX}disp@mailinator.com`,
+          referralCode: code.code,
+        }).expect(400);
+        expect(res.body.code).toBe("EMAIL_NOT_ALLOWED");
+      });
+    });
+
+    it("is limited per IP", async () => {
+      await fillBucket(
+        `${RATE_LIMIT_SCOPES.SIGNUP_IP}:${ip}`,
+        SIGNUP_PER_IP_PER_HOUR,
+      );
+      expectTooMany(await signup());
+      expect(await prisma.user.count({ where: { email } })).toBe(0);
+    });
+  });
+
+  // ===========================================================================
+  // POST /v1/auth/password/login
+  // ===========================================================================
+
+  describe("password login", () => {
+    it("signs in with the right password: same pair, isNewAccount false, fullName", async () => {
+      await signup().expect(200);
+      await prisma.user.update({
+        where: { email },
+        data: { fullName: "Mona Zaki" },
+      });
+
+      const res = await login().expect(200);
+      expect(res.body.isNewAccount).toBe(false);
+      expect(res.body.user).toMatchObject({
+        role: "TALENT",
+        roleConfirmed: true,
+        fullName: "Mona Zaki",
+      });
+    });
+
+    it("gives one 401 INVALID_CREDENTIALS answer for a wrong password, an unknown email, an account without a password, an Apple/Google-only account and an admin", async () => {
+      await signup().expect(200);
+      const wrong = said(await login(email, "wrong password"));
+
+      const unknown = said(await login(`${PREFIX}nobody@example.test`));
+
+      const codeOnly = fx.email();
+      await prisma.user.create({
+        data: {
+          email: codeOnly,
+          role: "TALENT",
+          emailVerifiedAt: new Date(),
+          roleConfirmedAt: new Date(),
+        },
+      });
+      const noPassword = said(await login(codeOnly));
+
+      const socialOnly = fx.email();
+      await prisma.user.create({
+        data: {
+          email: socialOnly,
+          role: "TALENT",
+          emailVerifiedAt: new Date(),
+          authIdentities: {
+            create: { provider: "APPLE", subject: nextSub("a") },
+          },
+        },
+      });
+      const social = said(await login(socialOnly));
+
+      const adminEmail = fx.email();
+      await prisma.user.create({
+        data: {
+          email: adminEmail,
+          role: "ADMIN",
+          passwordHash: await hashPassword(PASSWORD),
+        },
+      });
+      const admin = said(await login(adminEmail));
+
+      expect(wrong).toEqual({
+        status: 401,
+        code: "INVALID_CREDENTIALS",
+        title: expect.any(String),
+        detail: expect.any(String),
+        params: undefined,
+      });
+      for (const answer of [unknown, noPassword, social, admin]) {
+        expect(answer).toEqual(wrong);
+      }
+    });
+
+    it("tells a deleted account it is locked only for its right password", async () => {
+      await signup().expect(200);
+      await prisma.user.update({
+        where: { email },
+        data: { deletedAt: new Date() },
+      });
+      expect((await login().expect(403)).body.code).toBe("ACCOUNT_LOCKED");
+      expect((await login(email, "wrong password")).body.code).toBe(
+        "INVALID_CREDENTIALS",
+      );
+    });
+
+    it("signs a suspended account in; its writes are refused as on the code door", async () => {
+      await signup().expect(200);
+      await prisma.user.update({
+        where: { email },
+        data: { suspendedAt: new Date(), suspensionReason: "Spam" },
+      });
+      const res = await login().expect(200);
+      const write = await request(baseUrl)
+        .patch("/v1/me")
+        .set("Authorization", `Bearer ${res.body.accessToken}`)
+        .send({ fullName: "Mona Zaki" })
+        .expect(403);
+      expect(write.body.code).toBe("ACCOUNT_SUSPENDED");
+    });
+
+    it("counts failed logins per email and then refuses even the right password", async () => {
+      await signup().expect(200);
+      await login(email, "wrong password").expect(401);
+      const key = `${RATE_LIMIT_SCOPES.LOGIN_EMAIL}:${email}`;
+      expect(
+        (await prisma.authRateLimit.findUniqueOrThrow({ where: { key } }))
+          .count,
+      ).toBe(1);
+      // A right password does not count.
+      await login().expect(200);
+      expect(
+        (await prisma.authRateLimit.findUniqueOrThrow({ where: { key } }))
+          .count,
+      ).toBe(1);
+
+      await fillBucket(key, LOGIN_FAILURES_PER_EMAIL_PER_HOUR);
+      expectTooMany(await login());
+    });
+
+    it("is limited per IP", async () => {
+      await signup().expect(200);
+      await fillBucket(
+        `${RATE_LIMIT_SCOPES.LOGIN_IP}:${ip}`,
+        LOGIN_PER_IP_PER_HOUR,
+      );
+      expectTooMany(await login());
+    });
+  });
+
+  // ===========================================================================
+  // POST /v1/auth/password/forgot + /reset
+  // ===========================================================================
+
+  describe("forgot password and reset", () => {
+    async function linkFor(address = email): Promise<string> {
+      await forgot(address).expect(204);
+      return ctx.email.lastResetTokenFor(address);
+    }
+
+    it("emails an https link with a 43-character base64url token, storing only its hash", async () => {
+      await signup().expect(200);
+      await forgot().expect(204);
+
+      const [mail] = ctx.email.resetsFor(email);
+      expect(mail).toMatchObject({ to: email, expiresInMinutes: 60 });
+      expect(mail.link).toMatch(
+        /^https:\/\/on-set\.app\/reset-password\?token=[A-Za-z0-9_-]{43}$/,
+      );
+      const token = ctx.email.lastResetTokenFor(email);
+      const rows = await prisma.passwordResetToken.findMany({
+        where: { user: { email } },
+      });
+      expect(rows).toHaveLength(1);
+      expect(rows[0].tokenHash).toBe(hashResetToken(token));
+      expect(rows[0].tokenHash).not.toBe(token);
+      // 60 minutes from the request (createdAt is the database's clock).
+      const lifetime =
+        rows[0].expiresAt.getTime() - rows[0].createdAt.getTime();
+      expect(Math.abs(lifetime - 60 * 60 * 1000)).toBeLessThan(5_000);
+    });
+
+    it("writes the email in the account's own language", async () => {
+      await emailCodeAccount({ locale: "ar" });
+      await post("/v1/auth/password/forgot", { email, locale: "en" }).expect(
+        204,
+      );
+      expect(ctx.email.resetsFor(email)[0].locale).toBe("ar");
+    });
+
+    it("sets the password, proves the address, ends every old session and signs in", async () => {
+      const first = (await signup().expect(200)).body as TokenPair;
+      const token = await linkFor();
+
+      const res = await reset(token, "a brand new password").expect(200);
+      expect(res.body.isNewAccount).toBe(false);
+      expect(res.body.user.roleConfirmed).toBe(true);
+
+      // Old sessions are gone, access token included.
+      expect((await refresh(first.refreshToken)).status).toBe(401);
+      await authed(first.accessToken).expect(401);
+      // The new one works.
+      await authed(res.body.accessToken).expect(200);
+
+      await login(email, PASSWORD).expect(401);
+      await login(email, "a brand new password").expect(200);
+      expect((await userOf()).emailVerifiedAt).not.toBeNull();
+    });
+
+    it("lets an email-code account set its first password", async () => {
+      const before = await emailCodeAccount();
+      const token = await linkFor();
+      await reset(token, "first password ever").expect(200);
+      const after = await userOf();
+      expect(after.passwordHash).toMatch(/^scrypt\$/);
+      expect(after.emailVerifiedAt).toEqual(before.emailVerifiedAt);
+      await login(email, "first password ever").expect(200);
+    });
+
+    it("answers RESET_TOKEN_INVALID for a used, unknown or superseded link", async () => {
+      await signup().expect(200);
+      const older = await linkFor();
+      const newer = await linkFor();
+
+      await reset(newer, "another password 1").expect(200);
+      for (const token of [newer, older, "x".repeat(43), ""]) {
+        const res = await reset(token, "another password 2").expect(400);
+        expect(res.body.code).toBe("RESET_TOKEN_INVALID");
+      }
+    });
+
+    it("answers RESET_TOKEN_EXPIRED for an unused link past its 60 minutes", async () => {
+      await signup().expect(200);
+      const token = await linkFor();
+      await prisma.passwordResetToken.update({
+        where: { tokenHash: hashResetToken(token) },
+        data: { expiresAt: new Date(Date.now() - 1000) },
+      });
+      const res = await reset(token, "another password").expect(400);
+      expect(res.body.code).toBe("RESET_TOKEN_EXPIRED");
+    });
+
+    it("answers WEAK_PASSWORD and keeps the link usable", async () => {
+      await signup().expect(200);
+      const token = await linkFor();
+      const weak = await reset(token, "x".repeat(129)).expect(400);
+      expect(weak.body.code).toBe("WEAK_PASSWORD");
+      expect(weak.body.params.reason).toBe("TOO_LONG");
+      await reset(token, "a fine password").expect(200);
+    });
+
+    it("lets exactly one of two parallel resets with one link through", async () => {
+      await signup().expect(200);
+      const token = await linkFor();
+      const answers = await Promise.all([
+        reset(token, "parallel password 1"),
+        reset(token, "parallel password 2"),
+      ]);
+      expect(answers.map((r) => r.status).sort()).toEqual([200, 400]);
+    });
+
+    it.each([
+      ["an unknown email", async () => undefined],
+      ["an admin", () => adminAccount()],
+      ["a deleted account", () => emailCodeAccount({ deletedAt: new Date() })],
+      [
+        "an Apple/Google-only account",
+        async () => {
+          const now = new Date();
+          await prisma.user.create({
+            data: {
+              email,
+              role: "TALENT",
+              emailVerifiedAt: now,
+              authIdentities: {
+                create: {
+                  provider: "GOOGLE",
+                  subject: nextSub("g"),
+                  createdAt: now,
+                },
+              },
+            },
+          });
+        },
+      ],
+    ])("answers 204 and sends nothing for %s", async (_, make) => {
+      await make();
+      await forgot().expect(204);
+      expect(ctx.email.resetsFor(email)).toHaveLength(0);
+      expect(
+        await prisma.passwordResetToken.count({ where: { user: { email } } }),
+      ).toBe(0);
+    });
+
+    it("refuses an admin's link (RESET_TOKEN_INVALID) even if one exists", async () => {
+      const admin = await adminAccount();
+      const token = "a".repeat(43);
+      await prisma.passwordResetToken.create({
+        data: {
+          userId: admin.id,
+          tokenHash: hashResetToken(token),
+          expiresAt: new Date(Date.now() + 60_000),
+        },
+      });
+      expect(
+        (await reset(token, "new admin password").expect(400)).body.code,
+      ).toBe("RESET_TOKEN_INVALID");
+    });
+
+    it("uses up a deleted account's link and answers ACCOUNT_LOCKED", async () => {
+      await signup().expect(200);
+      const token = await linkFor();
+      await prisma.user.update({
+        where: { email },
+        data: { deletedAt: new Date() },
+      });
+      expect((await reset(token, "a new password").expect(403)).body.code).toBe(
+        "ACCOUNT_LOCKED",
+      );
+      expect((await reset(token, "a new password").expect(400)).body.code).toBe(
+        "RESET_TOKEN_INVALID",
+      );
+    });
+
+    it("still answers 204 when the email fails, and keeps no token", async () => {
+      await signup().expect(200);
+      ctx.email.failNext();
+      await forgot().expect(204);
+      expect(
+        await prisma.passwordResetToken.count({ where: { user: { email } } }),
+      ).toBe(0);
+    });
+
+    it("limits forgot per email and per IP, and reset per IP", async () => {
+      await signup().expect(200);
+      await fillBucket(
+        `${RATE_LIMIT_SCOPES.FORGOT_EMAIL}:${email}`,
+        FORGOT_PER_EMAIL_PER_HOUR,
+      );
+      expectTooMany(await forgot());
+
+      const other = fx.email();
+      await fillBucket(
+        `${RATE_LIMIT_SCOPES.FORGOT_IP}:${ip}`,
+        FORGOT_PER_IP_PER_HOUR,
+      );
+      expectTooMany(await forgot(other));
+
+      await fillBucket(
+        `${RATE_LIMIT_SCOPES.RESET_IP}:${ip}`,
+        RESET_PER_IP_PER_HOUR,
+      );
+      expectTooMany(await reset("x".repeat(43), "a new password"));
+    });
+
+    it("the hourly auth sweep deletes links a day after they expired", async () => {
+      const user = await emailCodeAccount();
+      const stale = await prisma.passwordResetToken.create({
+        data: {
+          userId: user.id,
+          tokenHash: hashResetToken(`stale-${PREFIX}`),
+          expiresAt: new Date(Date.now() - 25 * 60 * 60 * 1000),
+        },
+      });
+      const recent = await prisma.passwordResetToken.create({
+        data: {
+          userId: user.id,
+          tokenHash: hashResetToken(`recent-${PREFIX}`),
+          expiresAt: new Date(Date.now() - 60 * 60 * 1000),
+        },
+      });
+
+      await ctx.app
+        .get(CronDispatcher)
+        .run(CRON_JOB_NAMES.AUTH_RATE_LIMIT_SWEEP);
+
+      const left = await prisma.passwordResetToken.findMany({
+        where: { userId: user.id },
+        select: { id: true },
+      });
+      expect(left.map((r) => r.id)).toEqual([recent.id]);
+      expect(left.map((r) => r.id)).not.toContain(stale.id);
+    });
+  });
+
+  // ===========================================================================
+  // POST /v1/auth/apple
+  // ===========================================================================
+
+  describe("Sign in with Apple", () => {
+    it("creates an account on sign-up, with Apple's first-time name, then signs it in", async () => {
+      const subject = nextSub("apple");
+      const created = await apple(
+        { subject, email },
+        {
+          intent: "signup",
+          role: "TALENT",
+          consent: CONSENT,
+          fullName: { givenName: "Mona", familyName: "Zaki" },
+        },
+      );
+      expect(created.status).toBe(200);
+      expect(created.body.isNewAccount).toBe(true);
+      expect(created.body.user).toEqual({
+        id: expect.any(String),
+        role: "TALENT",
+        roleConfirmed: true,
+        locale: "en",
+        fullName: "Mona Zaki",
+      });
+      const user = await userOf();
+      expect(user.emailVerifiedAt).not.toBeNull();
+      expect(user.passwordHash).toBeNull();
+      expect(user.authIdentities).toEqual([
+        expect.objectContaining({
+          provider: "APPLE",
+          subject,
+          email,
+          emailVerified: true,
+          isPrivateRelay: false,
+        }),
+      ]);
+
+      // Later: signin, and signup again, sign the same account in.
+      for (const intent of ["signin", "signup"]) {
+        const again = await apple(
+          { subject, email: null },
+          { intent, fullName: { givenName: "Other", familyName: "Name" } },
+        );
+        expect(again.status).toBe(200);
+        expect(again.body.isNewAccount).toBe(false);
+        expect(again.body.user.id).toBe(created.body.user.id);
+        expect(again.body.user.fullName).toBe("Mona Zaki");
+      }
+    });
+
+    it("accepts the dev bundle id as audience", async () => {
+      const res = await apple(
+        {
+          subject: nextSub("apple"),
+          email,
+          audience: TEST_APPLE_DEV_CLIENT_ID,
+        },
+        { intent: "signup", role: "PRODUCER", consent: CONSENT },
+      );
+      expect(res.status).toBe(200);
+      expect(res.body.user.role).toBe("PRODUCER");
+    });
+
+    it("answers 404 ACCOUNT_NOT_FOUND on sign-in with no account", async () => {
+      const res = await apple({ subject: nextSub("apple"), email });
+      expect(res.status).toBe(404);
+      expect(res.body.code).toBe("ACCOUNT_NOT_FOUND");
+      expect(await prisma.user.count({ where: { email } })).toBe(0);
+    });
+
+    it("needs role and consent to create an account (400 VALIDATION_FAILED)", async () => {
+      const subject = nextSub("apple");
+      const noRole = await apple(
+        { subject, email },
+        { intent: "signup", consent: CONSENT },
+      );
+      const noConsent = await apple(
+        { subject, email },
+        { intent: "signup", role: "TALENT" },
+      );
+      for (const res of [noRole, noConsent]) {
+        expect(res.status).toBe(400);
+        expect(res.body.code).toBe("VALIDATION_FAILED");
+      }
+      expect(await prisma.user.count({ where: { email } })).toBe(0);
+    });
+
+    it("links silently to the account with that verified email, changing nothing on it", async () => {
+      const before = await emailCodeAccount();
+      const res = await apple(
+        { subject: nextSub("apple"), email },
+        {
+          intent: "signup",
+          role: "PRODUCER",
+          consent: CONSENT,
+          fullName: { givenName: "Someone", familyName: "Else" },
+        },
+      );
+      expect(res.status).toBe(200);
+      expect(res.body.isNewAccount).toBe(false);
+      expect(res.body.user.id).toBe(before.id);
+      const after = await userOf();
+      expect(after).toMatchObject({
+        role: before.role,
+        accountType: before.accountType,
+        roleConfirmedAt: before.roleConfirmedAt,
+        fullName: "Code Person",
+        emailVerifiedAt: before.emailVerifiedAt,
+      });
+      expect(after.authIdentities).toHaveLength(1);
+    });
+
+    it("fills a missing name from Apple's first-time name, and only a missing one", async () => {
+      await emailCodeAccount({ fullName: null });
+      const res = await apple(
+        { subject: nextSub("apple"), email },
+        { fullName: { givenName: "Mona", familyName: "Zaki" } },
+      );
+      expect(res.body.user.fullName).toBe("Mona Zaki");
+      expect((await userOf()).fullName).toBe("Mona Zaki");
+    });
+
+    it("does not match a Hide My Email relay address to a round-3 account (ACCOUNT_NOT_FOUND)", async () => {
+      await emailCodeAccount();
+      const relay = `${PREFIX}x@privaterelay.appleid.com`;
+      const res = await apple({ subject: nextSub("apple"), email: relay });
+      expect(res.status).toBe(404);
+      expect(res.body.code).toBe("ACCOUNT_NOT_FOUND");
+      expect((await userOf()).authIdentities).toHaveLength(0);
+    });
+
+    it("pre-account-takeover guard: a verified Apple sign-in clears a password set on an unproven address and ends its sessions", async () => {
+      // Someone else signed up with the victim's address and a password.
+      const squatter = (await signup().expect(200)).body as TokenPair;
+
+      const res = await apple({ subject: nextSub("apple"), email });
+      expect(res.status).toBe(200);
+      expect(res.body.user.id).toBe(squatter.user.id);
+
+      const after = await userOf();
+      expect(after.passwordHash).toBeNull();
+      expect(after.emailVerifiedAt).not.toBeNull();
+      expect((await refresh(squatter.refreshToken)).status).toBe(401);
+      await authed(squatter.accessToken).expect(401);
+      expect((await login()).body.code).toBe("INVALID_CREDENTIALS");
+      // The owner can set a password later through Forgot password?
+      // No: the account is Apple-only now, so nothing is sent.
+      await forgot().expect(204);
+      expect(ctx.email.resetsFor(email)).toHaveLength(0);
+    });
+
+    it("keeps the password of a proven address when linking", async () => {
+      await emailCodeAccount({ passwordHash: await hashPassword(PASSWORD) });
+      await apple({ subject: nextSub("apple"), email });
+      expect((await userOf()).passwordHash).toMatch(/^scrypt\$/);
+      await login().expect(200);
+    });
+
+    it("never links an unverified Apple email", async () => {
+      await emailCodeAccount();
+      const signin = await apple({
+        subject: nextSub("apple"),
+        email,
+        emailVerified: "false",
+      });
+      expect(signin.status).toBe(404);
+      const signupRes = await apple(
+        { subject: nextSub("apple"), email, emailVerified: "false" },
+        { intent: "signup", role: "TALENT", consent: CONSENT },
+      );
+      expect(signupRes.status).toBe(409);
+      expect(signupRes.body.code).toBe("EMAIL_IN_USE");
+      expect((await userOf()).authIdentities).toHaveLength(0);
+    });
+
+    it("never finds, links or signs in an admin", async () => {
+      await adminAccount();
+      expect((await apple({ subject: nextSub("apple"), email })).status).toBe(
+        404,
+      );
+      const res = await apple(
+        { subject: nextSub("apple"), email },
+        { intent: "signup", role: "TALENT", consent: CONSENT },
+      );
+      expect(res.status).toBe(409);
+      expect(res.body.code).toBe("EMAIL_IN_USE");
+      expect((await userOf()).authIdentities).toHaveLength(0);
+    });
+
+    it("answers ACCOUNT_LOCKED for a deleted account, by email or by identity, and links nothing", async () => {
+      await emailCodeAccount({ deletedAt: new Date() });
+      const byEmail = await apple({ subject: nextSub("apple"), email });
+      expect(byEmail.status).toBe(403);
+      expect(byEmail.body.code).toBe("ACCOUNT_LOCKED");
+      expect((await userOf()).authIdentities).toHaveLength(0);
+
+      const linkedEmail = fx.email();
+      const subject = nextSub("apple");
+      await prisma.user.create({
+        data: {
+          email: linkedEmail,
+          role: "TALENT",
+          deletedAt: new Date(),
+          authIdentities: { create: { provider: "APPLE", subject } },
+        },
+      });
+      const byIdentity = await apple({ subject, email: null });
+      expect(byIdentity.status).toBe(403);
+      expect(byIdentity.body.code).toBe("ACCOUNT_LOCKED");
+    });
+
+    it("signs a suspended account in", async () => {
+      await emailCodeAccount({ suspendedAt: new Date() });
+      expect((await apple({ subject: nextSub("apple"), email })).status).toBe(
+        200,
+      );
+    });
+
+    it("applies the referral rules of POST /v1/auth/role to a new talent", async () => {
+      await fx.setSwitch({ talentReferralRequired: true });
+      const subject = nextSub("apple");
+      const refused = await apple(
+        { subject, email },
+        { intent: "signup", role: "TALENT", consent: CONSENT },
+      );
+      expect(refused.status).toBe(400);
+      expect(refused.body.code).toBe("REFERRAL_CODE_REQUIRED");
+      expect(await prisma.user.count({ where: { email } })).toBe(0);
+
+      const owner = await fx.talent("Inviter");
+      const code = await fx.personalCode(owner.id, nextCode());
+      const ok = await apple(
+        { subject, email },
+        {
+          intent: "signup",
+          role: "TALENT",
+          consent: CONSENT,
+          referralCode: code.code,
+        },
+      );
+      expect(ok.status).toBe(200);
+      expect(ok.body.user.roleConfirmed).toBe(true);
+    });
+
+    describe("token checks", () => {
+      it("refuses a nonce that is not the SHA-256 of rawNonce", async () => {
+        const res = await apple({
+          subject: nextSub("apple"),
+          email,
+          tokenNonce: "something else",
+        });
+        expect(res.status).toBe(401);
+        expect(res.body).toMatchObject({
+          code: "SOCIAL_TOKEN_INVALID",
+          params: { reason: "NONCE_MISMATCH" },
+        });
+      });
+
+      it("refuses another app's audience and an expired token", async () => {
+        const wrongAud = await apple({
+          subject: nextSub("apple"),
+          audience: "com.example.other",
+        });
+        expect(wrongAud.status).toBe(401);
+        expect(wrongAud.body.params.reason).toBe("INVALID");
+
+        const now = Math.floor(Date.now() / 1000);
+        const expired = await apple({
+          subject: nextSub("apple"),
+          issuedAt: now - 1200,
+          expiresAt: now - 600,
+        });
+        expect(expired.status).toBe(401);
+        expect(expired.body.params.reason).toBe("EXPIRED");
+      });
+
+      it("picks up a rotated-in key once the cooldown has passed, and not a forged one", async () => {
+        // Warm the cache.
+        await apple({ subject: nextSub("apple") });
+        const fetches = jwks.fetchCount(APPLE_JWKS_URL);
+
+        const rotated = await makeSigningKey(`apple-rotated-${process.pid}`);
+        // Not published yet: an unknown kid within the cooldown fetches nothing.
+        const early = await apple({ subject: nextSub("apple"), key: rotated });
+        expect(early.status).toBe(401);
+        expect(jwks.fetchCount(APPLE_JWKS_URL)).toBe(fetches);
+
+        // Apple publishes it; a minute later the unknown kid refetches once.
+        jwks.setKeys(APPLE_JWKS_URL, [appleKey, rotated]);
+        cache.offsetMs += 61_000;
+        const later = await apple(
+          { subject: nextSub("apple"), email, key: rotated },
+          { intent: "signup", role: "TALENT", consent: CONSENT },
+        );
+        expect(later.status).toBe(200);
+        expect(jwks.fetchCount(APPLE_JWKS_URL)).toBe(fetches + 1);
+      });
+
+      it("never calls Google's key set for an Apple token", async () => {
+        const before = jwks.fetchCount(GOOGLE_JWKS_URL);
+        await apple({ subject: nextSub("apple") });
+        expect(jwks.fetchCount(GOOGLE_JWKS_URL)).toBe(before);
+      });
+    });
+
+    it("is limited per IP", async () => {
+      await fillBucket(
+        `${RATE_LIMIT_SCOPES.SOCIAL_IP}:${ip}`,
+        SOCIAL_PER_IP_PER_HOUR,
+      );
+      expectTooMany(await apple({ subject: nextSub("apple"), email }));
+    });
+  });
+
+  // ===========================================================================
+  // POST /v1/auth/google
+  // ===========================================================================
+
+  describe("Sign in with Google", () => {
+    it("creates an account without a name, then signs it in", async () => {
+      const subject = nextSub("google");
+      const created = await google(
+        { subject, email },
+        { intent: "signup", role: "PRODUCER", consent: CONSENT },
+      );
+      expect(created.status).toBe(200);
+      expect(created.body.isNewAccount).toBe(true);
+      expect(created.body.user).toMatchObject({
+        role: "PRODUCER",
+        roleConfirmed: true,
+        fullName: null,
+      });
+      const again = await google({ subject, email });
+      expect(again.status).toBe(200);
+      expect(again.body.isNewAccount).toBe(false);
+      expect(again.body.user.id).toBe(created.body.user.id);
+    });
+
+    it("a named talent signing up through Google as PRODUCER stays a TALENT with the same name", async () => {
+      await fx.setSwitch({ talentReferralRequired: true });
+      const owner = await fx.talent("Inviter");
+      const code = await fx.personalCode(owner.id, nextCode());
+      const talent = await signup({ referralCode: code.code }).expect(200);
+      await prisma.user.update({
+        where: { email },
+        data: { fullName: "Mona Zaki", emailVerifiedAt: new Date() },
+      });
+      const before = await userOf();
+      const redemptionBefore =
+        await prisma.referralRedemption.findUniqueOrThrow({
+          where: { userId: before.id },
+        });
+
+      const res = await google(
+        { subject: nextSub("google"), email },
+        {
+          intent: "signup",
+          role: "PRODUCER",
+          consent: CONSENT,
+          referralCode: "OTHER-CODE",
+        },
+      );
+
+      expect(res.status).toBe(200);
+      expect(res.body.isNewAccount).toBe(false);
+      expect(res.body.user).toMatchObject({
+        id: talent.body.user.id,
+        role: "TALENT",
+        fullName: "Mona Zaki",
+      });
+      const after = await userOf();
+      expect(after).toMatchObject({
+        role: "TALENT",
+        accountType: before.accountType,
+        roleConfirmedAt: before.roleConfirmedAt,
+        fullName: "Mona Zaki",
+      });
+      expect(
+        await prisma.referralRedemption.findUniqueOrThrow({
+          where: { userId: before.id },
+        }),
+      ).toEqual(redemptionBefore);
+      // Linked, and the password (proven address) kept.
+      expect(after.authIdentities).toHaveLength(1);
+      expect(after.passwordHash).toBe(before.passwordHash);
+    });
+
+    it("accepts a hashed nonce and is all or nothing about it", async () => {
+      const subject = nextSub("google");
+      await google(
+        { subject, email },
+        { intent: "signup", role: "TALENT", consent: CONSENT },
+      );
+      const ok = await google(
+        { subject, tokenRawNonce: "n-1" },
+        { rawNonce: "n-1" },
+      );
+      expect(ok.status).toBe(200);
+
+      const tokenOnly = await google({ subject, tokenRawNonce: "n-1" });
+      const rawOnly = await google({ subject }, { rawNonce: "n-1" });
+      const mismatch = await google(
+        { subject, tokenRawNonce: "n-1" },
+        { rawNonce: "n-2" },
+      );
+      for (const res of [tokenOnly, rawOnly, mismatch]) {
+        expect(res.status).toBe(401);
+        expect(res.body.params.reason).toBe("NONCE_MISMATCH");
+      }
+    });
+
+    it("accepts both spellings of Google's issuer", async () => {
+      const res = await google(
+        { subject: nextSub("google"), email, issuer: "accounts.google.com" },
+        { intent: "signup", role: "TALENT", consent: CONSENT },
+      );
+      expect(res.status).toBe(200);
+    });
+
+    it("never links an unverified Google email, and creates an unproven account on a free one", async () => {
+      await emailCodeAccount();
+      expect(
+        (
+          await google({
+            subject: nextSub("google"),
+            email,
+            emailVerified: false,
+          })
+        ).status,
+      ).toBe(404);
+
+      const free = fx.email();
+      const created = await google(
+        { subject: nextSub("google"), email: free, emailVerified: false },
+        { intent: "signup", role: "TALENT", consent: CONSENT },
+      );
+      expect(created.status).toBe(200);
+      const user = await userOf(free);
+      expect(user.emailVerifiedAt).toBeNull();
+      expect(user.authIdentities[0]).toMatchObject({ emailVerified: false });
+    });
+
+    it("needs an email to create an account (400 VALIDATION_FAILED)", async () => {
+      const res = await google(
+        { subject: nextSub("google"), email: null },
+        { intent: "signup", role: "TALENT", consent: CONSENT },
+      );
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe("VALIDATION_FAILED");
+    });
+
+    it("links Google and Apple to the same account", async () => {
+      await emailCodeAccount();
+      expect((await google({ subject: nextSub("google"), email })).status).toBe(
+        200,
+      );
+      expect((await apple({ subject: nextSub("apple"), email })).status).toBe(
+        200,
+      );
+      const providers = (await userOf()).authIdentities
+        .map((i) => i.provider)
+        .sort();
+      expect(providers).toEqual(["APPLE", "GOOGLE"]);
+    });
+
+    it("refuses garbage and a token for another client", async () => {
+      const garbage = await post("/v1/auth/google", {
+        idToken: "not-a-jwt",
+        intent: "signin",
+      });
+      expect(garbage.status).toBe(401);
+      expect(garbage.body.code).toBe("SOCIAL_TOKEN_INVALID");
+
+      const idToken = await googleToken(googleKey, {
+        subject: nextSub("google"),
+        audience: "someone-else.apps.googleusercontent.com",
+      });
+      const other = await post("/v1/auth/google", {
+        idToken,
+        intent: "signin",
+      });
+      expect(other.status).toBe(401);
+      expect(other.body.params.reason).toBe("INVALID");
+    });
+  });
+
+  // ===========================================================================
+  // OTP door: the takeover guard on the first code proof
+  // ===========================================================================
+
+  describe("email-code door", () => {
+    it("the first code proof clears a password set on the unproven address and ends its sessions", async () => {
+      const squatter = (await signup().expect(200)).body as TokenPair;
+
+      await post("/v1/auth/otp/request", { email }).expect(204);
+      const verified = await post("/v1/auth/otp/verify", {
+        email,
+        code: ctx.email.lastCodeFor(email),
+        signup: { fullName: "Real Owner", consent: CONSENT },
+      });
+      expect(verified.status).toBe(200);
+      expect(verified.body.user.fullName).toBe("Real Owner");
+
+      const after = await userOf();
+      expect(after.passwordHash).toBeNull();
+      expect(after.emailVerifiedAt).not.toBeNull();
+      expect((await refresh(squatter.refreshToken)).status).toBe(401);
+      expect((await login()).body.code).toBe("INVALID_CREDENTIALS");
+    });
+  });
+
+  // ===========================================================================
+  // PATCH /v1/me and fullName on every TokenPair
+  // ===========================================================================
+
+  describe("PATCH /v1/me and the name in token answers", () => {
+    it("sets the name with the otp/verify signup rule and every later pair carries it", async () => {
+      const pair = (await signup().expect(200)).body as TokenPair;
+      const patch = (body: unknown) =>
+        request(baseUrl)
+          .patch("/v1/me")
+          .set("Authorization", `Bearer ${pair.accessToken}`)
+          .send(body as object);
+
+      const ok = await patch({ fullName: "  Mo\u202ena Zaki  " }).expect(200);
+      expect(ok.body).toEqual({ fullName: "Mona Zaki" });
+      expect((await userOf()).fullName).toBe("Mona Zaki");
+
+      for (const bad of [
+        { fullName: "M" },
+        { fullName: "x".repeat(121) },
+        {},
+      ]) {
+        expect((await patch(bad).expect(400)).body.code).toBe(
+          "VALIDATION_FAILED",
+        );
+      }
+
+      const refreshed = await refresh(pair.refreshToken).expect(200);
+      expect(refreshed.body.user.fullName).toBe("Mona Zaki");
+      expect(refreshed.body.isNewAccount).toBeUndefined();
+      expect((await login().expect(200)).body.user.fullName).toBe("Mona Zaki");
+    });
+
+    it("refuses an anonymous PATCH /v1/me", async () => {
+      await request(baseUrl)
+        .patch("/v1/me")
+        .send({ fullName: "Mona" })
+        .expect(401);
+    });
+
+    it("POST /v1/auth/role answers the name too", async () => {
+      const user = await fx.newSignup({ fullName: "Role Person" });
+      const res = await request(baseUrl)
+        .post("/v1/auth/role")
+        .set(CLIENT_IP_HEADER, ip)
+        .set(PROXY_SECRET_HEADER, PROXY_SECRET)
+        .set("Authorization", await fx.bearer(user))
+        .send({ role: "PRODUCER" })
+        .expect(200);
+      expect(res.body.user.fullName).toBe("Role Person");
+      expect(res.body.isNewAccount).toBeUndefined();
+    });
+  });
+});
+
+// =============================================================================
+// Apple/Google not configured: the app boots, and the doors answer 503.
+// =============================================================================
+
+describe("integration — Apple/Google sign-in not configured (round 4)", () => {
+  let ctx: TestApp;
+
+  beforeAll(async () => {
+    // process.env carries no APPLE_CLIENT_IDS / GOOGLE_CLIENT_IDS.
+    const env = { ...process.env };
+    delete env.APPLE_CLIENT_IDS;
+    delete env.GOOGLE_CLIENT_IDS;
+    const config = AppConfigService.fromProcessEnv(env);
+    ctx = await createTestApp((b) =>
+      b.overrideProvider(AppConfigService).useValue(config),
+    );
+  });
+
+  afterAll(async () => {
+    await ctx.app.get(PrismaService).authRateLimit.deleteMany({
+      where: {
+        OR: [
+          { key: { contains: `nobody-${process.pid}@` } },
+          { key: { startsWith: `${RATE_LIMIT_SCOPES.FORGOT_IP}:` } },
+        ],
+      },
+    });
+    await ctx.close();
+  });
+
+  it.each([
+    [
+      "/v1/auth/apple",
+      { identityToken: "x.y.z", rawNonce: "n", intent: "signin" },
+      "APPLE",
+    ],
+    ["/v1/auth/google", { idToken: "x.y.z", intent: "signin" }, "GOOGLE"],
+  ])(
+    "%s answers 503 AUTH_PROVIDER_NOT_CONFIGURED",
+    async (path, body, provider) => {
+      const res = await request(ctx.app.getHttpServer()).post(path).send(body);
+      expect(res.status).toBe(503);
+      expect(res.body.code).toBe("AUTH_PROVIDER_NOT_CONFIGURED");
+      expect(res.body.params).toEqual({ provider });
+    },
+  );
+
+  it("keeps the password doors working", async () => {
+    const res = await request(ctx.app.getHttpServer())
+      .post("/v1/auth/password/forgot")
+      .send({ email: `nobody-${process.pid}@example.test` });
+    expect(res.status).toBe(204);
+  });
+});
