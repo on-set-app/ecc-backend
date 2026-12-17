@@ -111,7 +111,8 @@ Jobs-to-be-done:
 - Minors: parental consent + guardian ID
 - E-signatures with hash/timestamp
 - Talent: National ID OCR + selfie liveness → badge (valid 12mo)
-- Producer: Commercial Registry + Tax ID + business license
+- Producer: the representative's ID (company) or the national ID (individual) → badge (valid 12mo);
+  Commercial Registry, Tax ID, business license and the passport are optional (owner, 2026-12-17)
 - Encrypted docs, deleted post-review per retention policy
 
 ---

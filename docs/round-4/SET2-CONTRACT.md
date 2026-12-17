@@ -25,9 +25,12 @@ set-1 builds keep working.
 - Consent is taken only on the account-type screen.
 - First-launch language follows the phone: English when the phone is set to English, Arabic
   otherwise.
-- Producer documents — company: Commercial Registry certificate, Tax ID and the representative's
-  ID are required; business licence and agency credentials are optional. An individual producer
-  with no company needs only their ID.
+- Producer documents — **changed 2026-12-17 (owner):** a company needs only the representative's
+  national ID (`REPRESENTATIVE_ID`, both sides); Commercial Registry, Tax ID, business licence and
+  agency credentials are optional. An individual producer needs only a national ID
+  (`NATIONAL_ID`); a passport is optional. Optional documents are reviewed but never grant, renew
+  or move the dates. (Until 2026-12-17 a company also needed the registry and Tax ID, and an
+  individual's passport counted as their ID.)
 - A producer approval expires 12 months after it was granted. Live projects stay live; new projects
   can't go live until the producer re-verifies.
 - Producers can skip verification, but their first project can't go live until approved.
@@ -72,7 +75,7 @@ with the `signup` block and the **same code**.
   for it again, keeping what the user entered.
 
 ### 1.4 Mobile flow (for reference)
-1. Intro photos (until the first sign-in on the device) → email entry.
+1. Intro photos (show on a signed-out launch until Skip / Get Started) → email entry.
 2. Email → `email/status`.
    - `exists: true` → "You already have an account" under the field with **Sign in** → request
      code → verify without `signup` → in.
@@ -96,14 +99,18 @@ picks the final name, lists it in its PR, and mobile follows.
 - Create/update producer profile inputs accept `entityType`.
 
 ### 2.2 Verification kinds (additive to `VerificationKindValues`)
+Changed 2026-12-17 (owner): only the national ID is required. Until then a company also needed
+`COMMERCIAL_REGISTRY` and `TAX_ID`, and an individual's `PASSPORT` met the ID requirement.
+
 | Kind | Who | Required |
 |---|---|---|
-| `COMMERCIAL_REGISTRY` (exists) | company | yes |
-| `TAX_ID` (new) | company | yes |
-| `REPRESENTATIVE_ID` (new, two-sided document) | company | yes |
+| `REPRESENTATIVE_ID` (new, two-sided document) | company | **yes** |
+| `COMMERCIAL_REGISTRY` (exists) | company | no |
+| `TAX_ID` (new) | company | no (still carries its number when filed) |
 | `BUSINESS_LICENSE` (new) | company | no |
 | `AGENCY_CREDENTIALS` (new) | company | no |
-| `NATIONAL_ID` / `PASSPORT` (exist) | individual producer | yes, one of them |
+| `NATIONAL_ID` (exists) | individual producer | **yes** |
+| `PASSPORT` (exists) | individual producer | no (never grants or renews) |
 
 - New kinds are document kinds and use the existing document-upload flow
   (`CreateVerificationDocUrlInput` → `CreateVerificationInput`).
@@ -119,7 +126,9 @@ picks the final name, lists it in its PR, and mobile follows.
   `GET /v1/verifications/me/summary`) exposes:
   - `state: "NOT_SUBMITTED" | "PENDING" | "APPROVED" | "REJECTED" | "EXPIRED"`;
   - `approvedAt` and `expiresAt` (ISO, null unless approved or expired);
-  - `missingKinds: VerificationKind[]` — required kinds not yet filed or rejected.
+  - `missingKinds: VerificationKind[]` — required kinds not yet filed or rejected. Since
+    2026-12-17 at most one: `["REPRESENTATIVE_ID"]` for a company, `["NATIONAL_ID"]` for an
+    individual (also when `EXPIRED`: that is what renewing needs).
 - `APPROVED` means every required kind for the producer's `entityType` is approved.
 - `expiresAt` = `approvedAt` + 12 months. After it, `state` is `EXPIRED`.
 - `VerificationView` rows keep the set-1 fields; `EXPIRED` is already a known status.

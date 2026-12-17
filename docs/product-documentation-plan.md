@@ -101,7 +101,7 @@
 
 **Talent:** National ID, age verification (parental consent for minors), portfolio check, optional Syndicate membership
 
-**Producers:** Commercial Registry, Tax ID, business license, company rep ID, optional Chamber of Commerce
+**Producers:** the company rep's ID (company) or the national ID (individual) is the only required document; Commercial Registry, Tax ID, business license, agency credentials and the passport are optional (owner, 2026-12-17)
 
 **Agencies/CDs:** Business license, agency registration, rep ID, professional credentials
 
