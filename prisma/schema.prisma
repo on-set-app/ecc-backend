@@ -649,8 +649,6 @@ model TalentProfile {
   tapeRequests    TapeRequest[]
   // ON-SET Phase 2 satellites (write paths arrive in Phases 4/7/8).
   savedRoles      SavedRole[]
-  // Unused since round 4 set 2 (see model TalentUnavailableDay below).
-  unavailableDays TalentUnavailableDay[]
   externalCredits ExternalCredit[]
   roleMatchAlerts RoleMatchAlert[]
   savedSearches   SavedSearch[]
@@ -1958,26 +1956,6 @@ model ClientLinkPick {
 
   @@unique([submissionId, entryId])
   @@index([entryId])
-}
-
-// UNUSED since round 4 set 2: the Calendar was removed, and nothing in src may
-// read or write this table. It is kept for one release so the previous
-// revision, which still reads it (discovery, hub, invitations, bookings), keeps
-// working during the rollout: deploy.yml runs the migrate job before the
-// traffic switch, and the old revision keeps serving if the health gate fails.
-// Drop it in the next release (this model, the TalentProfile.unavailableDays
-// back-relation, and the table).
-//
-// Availability calendar blocked days (Phase 8). One row per blocked date;
-// date-only precision (shoots are day-granular).
-model TalentUnavailableDay {
-  id        String        @id @default(cuid())
-  talentId  String
-  talent    TalentProfile @relation(fields: [talentId], references: [id], onDelete: Cascade)
-  date      DateTime      @db.Date
-  createdAt DateTime      @default(now())
-
-  @@unique([talentId, date])
 }
 
 // Self-reported off-platform work (Phase 4 "External work" section —

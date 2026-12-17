@@ -20,12 +20,13 @@ import { createTestApp, type TestApp } from "../helpers/test-app";
 //   1. The calendar routes no longer exist — a plain router 404 (HTTP_404),
 //      not a NOT_FOUND from a controller that is still mounted.
 //   2. The four views that carried a computed `conflict` still carry the
-//      field for one release, because the round-4 TestFlight app parses it
+//      field until the app stops reading it: mobile main still parses it
 //      (HubInvitation.conflict is required there). It is a constant: null on
 //      the nullable fields, `{status: "NONE", items: []}` on the hub card.
-//   3. The TalentUnavailableDay table is still there (the previous revision
-//      reads it until the rollout finishes; it is dropped next release), and
-//      nothing in this build reads or writes it.
+//   3. The TalentUnavailableDay table is gone (kept one release so the
+//      revision before set 2 could finish its rollout, then dropped by
+//      20261217100000_drop_talent_unavailable_day), and nothing in this build
+//      reads or writes it.
 //   4. What the server sends still parses with the round-4 TestFlight build's
 //      own conflict schemas, frozen below as they were at 7afbe1b.
 //
@@ -320,11 +321,11 @@ describe("integration — calendar removed (round 4 set 2)", () => {
     });
   });
 
-  describe("the kept TalentUnavailableDay table", () => {
-    it("still exists, so the previous revision keeps working during rollout", async () => {
+  describe("the dropped TalentUnavailableDay table", () => {
+    it("no longer exists once the migrations have run", async () => {
       const rows = await prisma.$queryRaw<Array<{ name: string | null }>>`
         SELECT to_regclass('public."TalentUnavailableDay"')::text AS name`;
-      expect(rows[0]?.name).toBe('"TalentUnavailableDay"');
+      expect(rows[0]?.name).toBeNull();
     });
 
     it("is not read or written anywhere in src, the seed or scripts", () => {
