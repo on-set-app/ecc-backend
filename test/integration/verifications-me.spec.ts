@@ -7,6 +7,8 @@
 // `rejectionReason` (null unless rejected) — and never a document key, a Didit
 // session link/token or who reviewed it. Only the caller's own rows appear.
 // =============================================================================
+import { randomUUID } from "node:crypto";
+
 import request from "supertest";
 
 import { VerificationView } from "@shared";
@@ -398,5 +400,97 @@ describe("integration — GET /v1/verifications/me (A3 contract)", () => {
     );
     expect(recent.get(licence.id)?.documentUrl).toBe(scanUrl);
     expect(recent.get(registry.id)?.documentUrl).toBe(registryUrl);
+  });
+
+  // Follow-up #9 (admin PR #5's backend asks): the admin reads who filed a
+  // row from profile.kind, whether a back side exists from hasBackDocument,
+  // and a Didit refusal from its code.
+  it("follow-up #9: back side, live-profile kind and Didit refusal codes", async () => {
+    const admin = await makeUser("ADMIN");
+    const producer = await makeUser("PRODUCER");
+    // A talent profile the account once had, soft-deleted: not the filer.
+    await prisma.talentProfile.create({
+      data: {
+        userId: producer.userId,
+        displayName: "Deleted talent",
+        dob: new Date("1995-05-05T00:00:00.000Z"),
+        gender: "FEMALE",
+        city: "Cairo",
+        governorate: "Cairo",
+        categories: ["ACTOR"],
+        languages: [],
+        skills: [],
+        dialects: [],
+        deletedAt: new Date(),
+      },
+    });
+    const prefix = `private/identity/${producer.userId}`;
+    const frontOnly = await prisma.verification.create({
+      data: {
+        userId: producer.userId,
+        kind: "NATIONAL_ID",
+        documentKey: `${prefix}/front.jpg`,
+      },
+    });
+    const twoSided = await prisma.verification.create({
+      data: {
+        userId: producer.userId,
+        kind: "REPRESENTATIVE_ID",
+        documentKey: `${prefix}/rep-front.jpg`,
+        backKey: `${prefix}/rep-back.jpg`,
+      },
+    });
+
+    const queue = await http()
+      .get("/v1/admin/verifications?status=PENDING")
+      .set("Authorization", `Bearer ${admin.token}`)
+      .expect(200);
+    const byId = new Map(
+      (
+        queue.body as Array<{
+          id: string;
+          hasDocument: boolean;
+          hasBackDocument?: boolean;
+          profile: { kind: string } | null;
+        }>
+      ).map((v) => [v.id, v]),
+    );
+    expect(byId.get(frontOnly.id)).toMatchObject({
+      hasDocument: true,
+      hasBackDocument: false,
+      profile: { kind: "PRODUCER" },
+    });
+    expect(byId.get(twoSided.id)).toMatchObject({
+      hasDocument: true,
+      hasBackDocument: true,
+    });
+    // The owner view is unchanged.
+    const mine = await getMine(producer.token);
+    expect(mine.find((v) => v.id === twoSided.id)).not.toHaveProperty(
+      "hasBackDocument",
+    );
+
+    // The same filer rule on the decide path: a producer's sandbox check.
+    await prisma.diditVerification.create({
+      data: {
+        verificationId: frontOnly.id,
+        sessionId: randomUUID(),
+        environment: "sandbox",
+        workflowId: "wf-follow-up-9",
+        language: "en",
+        providerStatus: "Approved",
+      },
+    });
+    const refused = await http()
+      .post(`/v1/admin/verifications/${frontOnly.id}/approve`)
+      .set("Authorization", `Bearer ${admin.token}`)
+      .send({})
+      .expect(409);
+    expect(refused.body).toMatchObject({
+      code: "VERIFICATION_DIDIT_SANDBOX",
+      status: 409,
+      title:
+        "This identity check ran in Didit's sandbox, which cannot verify a producer. Reject it so the producer can upload their ID instead.",
+    });
   });
 });

@@ -1,7 +1,7 @@
 import type { Verification } from "@prisma/client";
 import type { EventEmitter2 } from "@nestjs/event-emitter";
 
-import { VERIFICATION_DOC_KEY_PREFIX } from "@shared";
+import { ErrorCodes, VERIFICATION_DOC_KEY_PREFIX } from "@shared";
 
 import { NotFoundError, ValidationError } from "../../common/errors/app-error";
 import {
@@ -717,6 +717,68 @@ describe("VerificationService", () => {
         await expect(
           svc.reject("v1", "admin1", { reason: "Upload your ID instead" }),
         ).resolves.toBeDefined();
+      });
+
+      // Follow-up #9: the admin tells these refusals apart by a stable code,
+      // not by matching the message. Still 409, and the message is still the
+      // title the admin shows, so the panel in production reads them as before.
+      describe("refusal codes", () => {
+        it("a sandbox check: VERIFICATION_DIDIT_SANDBOX (409)", async () => {
+          const { svc, repo, prisma } = make();
+          prisma.talentProfile.findFirst.mockResolvedValue(null);
+          repo.findById.mockResolvedValue(makeRow({ kind: "NATIONAL_ID" }));
+          prisma.diditVerification.findUnique.mockResolvedValue({
+            environment: "sandbox",
+            providerStatus: "Approved",
+          });
+
+          await expect(svc.approve("v1", "admin1")).rejects.toMatchObject({
+            code: ErrorCodes.VERIFICATION_DIDIT_SANDBOX,
+            status: 409,
+            title:
+              "This identity check ran in Didit's sandbox, which cannot verify a producer. Reject it so the producer can upload their ID instead.",
+          });
+        });
+
+        it("a live check Didit has not passed: VERIFICATION_DIDIT_NOT_PASSED (409)", async () => {
+          const { svc, repo, prisma } = make();
+          prisma.talentProfile.findFirst.mockResolvedValue(null);
+          repo.findById.mockResolvedValue(makeRow({ kind: "NATIONAL_ID" }));
+          prisma.diditVerification.findUnique.mockResolvedValue({
+            environment: "live",
+            providerStatus: "In Review",
+          });
+
+          await expect(svc.approve("v1", "admin1")).rejects.toMatchObject({
+            code: ErrorCodes.VERIFICATION_DIDIT_NOT_PASSED,
+            status: 409,
+            title:
+              "Wait until Didit has passed this identity check before approving it. You can reject it at any time.",
+          });
+        });
+
+        it("a talent's check, approve or reject: VERIFICATION_DIDIT_DECIDES (409)", async () => {
+          const { svc, repo, prisma } = make();
+          repo.findById.mockResolvedValue(makeRow({ kind: "NATIONAL_ID" }));
+          prisma.diditVerification.findUnique.mockResolvedValue({
+            environment: "live",
+            providerStatus: "Approved",
+          });
+          const refusal = {
+            code: ErrorCodes.VERIFICATION_DIDIT_DECIDES,
+            status: 409,
+            title:
+              "Review this verification in Didit. Its signed result updates ON-SET automatically.",
+          };
+
+          await expect(svc.approve("v1", "admin1")).rejects.toMatchObject(
+            refusal,
+          );
+          await expect(
+            svc.reject("v1", "admin1", { reason: "No" }),
+          ).rejects.toMatchObject(refusal);
+          expect(repo.decide).not.toHaveBeenCalled();
+        });
       });
     });
 

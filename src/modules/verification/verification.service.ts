@@ -14,6 +14,7 @@ import {
 import { ulid } from "ulid";
 
 import {
+  ErrorCodes,
   Events,
   isVerificationPersonalIdKind,
   isVerificationTalentKind,
@@ -35,6 +36,7 @@ import {
 import { AppConfigService } from "../../config/config.service";
 import { NotFoundError, ValidationError } from "../../common/errors/app-error";
 import {
+  VerificationDiditRefusalError,
   VerificationDocumentGoneError,
   VerificationDocumentMismatchError,
   VerificationKindNotAllowedError,
@@ -542,6 +544,9 @@ export class VerificationService {
    * set 2): it may be approved once a LIVE Didit session has passed it —
    * sandbox decisions never verify anyone, the same rule as the talent
    * badge — and rejected at any time.
+   *
+   * Follow-up #9: each refusal carries its own code (still 409, same message)
+   * so the admin can tell them apart without matching the text.
    */
   private async assertManualDecision(
     db: Prisma.TransactionClient,
@@ -556,16 +561,19 @@ export class VerificationService {
     if (filedAs === "PRODUCER") {
       if (action === "reject") return;
       if (session.environment !== "live") {
-        throw new ConflictException(
+        throw new VerificationDiditRefusalError(
+          ErrorCodes.VERIFICATION_DIDIT_SANDBOX,
           "This identity check ran in Didit's sandbox, which cannot verify a producer. Reject it so the producer can upload their ID instead.",
         );
       }
       if (session.providerStatus === "Approved") return;
-      throw new ConflictException(
+      throw new VerificationDiditRefusalError(
+        ErrorCodes.VERIFICATION_DIDIT_NOT_PASSED,
         "Wait until Didit has passed this identity check before approving it. You can reject it at any time.",
       );
     }
-    throw new ConflictException(
+    throw new VerificationDiditRefusalError(
+      ErrorCodes.VERIFICATION_DIDIT_DECIDES,
       "Review this verification in Didit. Its signed result updates ON-SET automatically.",
     );
   }
