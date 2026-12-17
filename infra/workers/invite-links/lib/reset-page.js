@@ -19,6 +19,7 @@ export const APP_HOME_LINK = "onset://";
 // Where each form error is shown: under its field, or above the fields for the whole form.
 const ERROR_FIELD = {
   tooShort: "password",
+  tooLong: "password",
   weak: "password",
   mismatch: "confirm",
   rateLimited: "form",

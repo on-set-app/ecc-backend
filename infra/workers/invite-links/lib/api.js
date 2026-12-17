@@ -34,6 +34,8 @@ const RESET_TIMEOUT_MS = 10000;
 export const RESET_PATH = "/v1/auth/password/reset";
 /** The API answers WEAK_PASSWORD below this; the page checks it first and calls nothing. */
 export const MIN_PASSWORD_LENGTH = 8;
+/** The API's limit, in characters (not bytes); also checked first, without a call. */
+export const MAX_PASSWORD_LENGTH = 128;
 
 /** What a reset attempt came to; anything unexpected is ERROR. */
 export const RESET_OUTCOMES = [

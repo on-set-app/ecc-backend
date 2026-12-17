@@ -276,8 +276,41 @@ describe("POST /reset-password — checked before the API", () => {
     assert.equal(calls.length, 0);
   });
 
-  it("counts characters, not UTF-16 units", () => {
+  it("refuses a password over 128 characters without calling the API", async () => {
+    const long = `S3cret${"x".repeat(123)}`; // 129 characters
+    const res = await post(form({ password: long, confirm: long }));
+    assert.equal(res.status, 400);
+    assertPageHeaders(res);
+    const html = await res.text();
+    assert.match(
+      html,
+      /<p id="password-error" class="error" role="alert">Use at most 128 characters\.<\/p>/,
+    );
+    assert.match(html, /id="password"[^>]* aria-invalid="true"/);
+    assertForm(html);
+    assert.equal(calls.length, 0);
+    const ar = await (
+      await post(form({ password: long, confirm: long }), { query: "?lang=ar" })
+    ).text();
+    assert.match(ar, /استخدم 128 حرف بالكتير\./);
+    assert.equal(calls.length, 0);
+  });
+
+  it("sends a password of exactly 128 characters", async () => {
+    const max = `S3cret${"x".repeat(122)}`;
+    const res = await post(form({ password: max, confirm: max }));
+    assert.equal(res.status, 200);
+    assert.equal(JSON.parse(calls[0].init.body).password, max);
+  });
+
+  it("counts characters, not UTF-16 units or bytes", () => {
     assert.equal(checkNewPassword("😀😀😀😀", "😀😀😀😀"), "tooShort");
+    const emoji128 = "😀".repeat(128); // 256 UTF-16 units, 512 bytes
+    assert.equal(checkNewPassword(emoji128, emoji128), null);
+    const emoji129 = "😀".repeat(129);
+    assert.equal(checkNewPassword(emoji129, emoji129), "tooLong");
+    const arabic128 = "ك".repeat(128); // 256 bytes in UTF-8
+    assert.equal(checkNewPassword(arabic128, arabic128), null);
     assert.equal(checkNewPassword("كلمة سر طويلة", "كلمة سر طويلة"), null);
     assert.equal(checkNewPassword("12345678", "12345679"), "mismatch");
   });

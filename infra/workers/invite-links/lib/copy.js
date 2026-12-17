@@ -70,6 +70,7 @@ export const COPY = {
       submit: "Save new password",
       errors: {
         tooShort: "Use at least 8 characters.",
+        tooLong: "Use at most 128 characters.",
         mismatch: "The two passwords don't match.",
         weak: "Choose a stronger password, at least 8 characters.",
         rateLimited: "Too many tries. Wait a few minutes and try again.",
@@ -149,6 +150,7 @@ export const COPY = {
       submit: "احفظ الباسورد الجديد",
       errors: {
         tooShort: "استخدم 8 حروف على الأقل.",
+        tooLong: "استخدم 128 حرف بالكتير.",
         mismatch: "الباسوردين مش زي بعض.",
         weak: "اختار باسورد أقوى، 8 حروف على الأقل.",
         rateLimited: "محاولات كتير. استنى كام دقيقة وجرّب تاني.",

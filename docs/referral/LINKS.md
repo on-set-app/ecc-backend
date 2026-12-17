@@ -110,7 +110,7 @@ browsers that keep links to themselves, get the page (`lib/reset.js`, `lib/reset
 |---|---|
 | `GET ?token=…` | "Set a new password": **Open in the app** (`onset://auth/reset-password?token=…`) and a form (new password, type it again, save). The token is checked for shape only: 16–256 characters from `A–Z a–z 0–9 - _ . ~`. GET never calls the API, so mail scanners and link previews can't use the link up. |
 | `GET` without a token, or a malformed one | 400 "This link isn't valid. Ask for a new one in the app." |
-| `POST` (form: `token`, `password`, `confirm`) | Checked first, without calling the API: same twice, at least 8 characters. Then the Worker calls `POST /v1/auth/password/reset` `{ token, password }` (server side, no CORS) and shows: |
+| `POST` (form: `token`, `password`, `confirm`) | Checked first, without calling the API: same twice, 8 to 128 characters (counted in characters, the API's limits); otherwise the form again with "Use at least 8 characters." or "Use at most 128 characters." Then the Worker calls `POST /v1/auth/password/reset` `{ token, password }` (server side, no CORS) and shows: |
 | → 2xx | "Your password is changed. Sign in in the app with your new password." + Open in the app (`onset://`). The TokenPair in the body is ignored. |
 | → 400 `RESET_TOKEN_INVALID` | "This link has expired or was already used. Ask for a new one in the app." |
 | → 400 `RESET_TOKEN_EXPIRED` | "This link has expired. Ask for a new one in the app." |

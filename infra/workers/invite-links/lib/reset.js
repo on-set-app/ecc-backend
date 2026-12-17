@@ -3,12 +3,16 @@
 // open the app's "Set a new password" screen and this page is never shown.
 //   GET  ?token=…  Open in the app (onset://auth/reset-password?token=…) and a form. It never
 //                  calls the API, so mail scanners and link previews cannot use the link up.
-//   POST           form-encoded token, password, confirm. Checked here first (same twice, at
-//                  least 8 characters), then POST /v1/auth/password/reset from the Worker.
+//   POST           form-encoded token, password, confirm. Checked here first (same twice, 8
+//                  to 128 characters), then POST /v1/auth/password/reset from the Worker.
 // The token is checked for shape only. Nothing is stored or logged: the token is a credential
 // until it is used or its 60 minutes pass, and the password is never written back out.
 
-import { MIN_PASSWORD_LENGTH, resetPassword } from "./api.js";
+import {
+  MAX_PASSWORD_LENGTH,
+  MIN_PASSWORD_LENGTH,
+  resetPassword,
+} from "./api.js";
 import { COPY, pickLang } from "./copy.js";
 import { RESET_SCRIPT, RESET_STYLES, renderResetPage } from "./reset-page.js";
 
@@ -36,9 +40,11 @@ export function parseResetToken(raw) {
   return typeof raw === "string" && TOKEN_PATTERN.test(raw) ? raw : null;
 }
 
-/** "tooShort" | "mismatch" | null. Length counts characters, not UTF-16 units. */
+/** "tooShort" | "tooLong" | "mismatch" | null. Counts characters, not UTF-16 units or bytes. */
 export function checkNewPassword(password, confirm) {
-  if (Array.from(password).length < MIN_PASSWORD_LENGTH) return "tooShort";
+  const length = Array.from(password).length;
+  if (length < MIN_PASSWORD_LENGTH) return "tooShort";
+  if (length > MAX_PASSWORD_LENGTH) return "tooLong";
   if (password !== confirm) return "mismatch";
   return null;
 }
