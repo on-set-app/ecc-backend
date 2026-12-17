@@ -13,6 +13,12 @@
 // Otherwise every visitor would share this Worker's address, and ten bad links would lock
 // every invite page for an hour: so then there is no lookup at all, and the page is the
 // neutral one (the code, Copy, Open in the app). A 429 also gets the neutral page.
+//
+// POST <API_ORIGIN>/v1/auth/password/reset { token, password } (resetPassword below), for the
+// /reset-password page, reduced to one of RESET_OUTCOMES. Unlike the lookup it always calls:
+// with PROXY_SECRET and the Cloud Run origin the visitor's IP goes along, otherwise the API's
+// per-IP limit counts this Worker's address for every visitor. The token and password go in
+// the JSON body only and are never logged.
 
 import { displayCode as toDisplayCode } from "./code.js";
 
@@ -22,6 +28,28 @@ export const DEFAULT_API_ORIGIN = "https://api.on-set.app";
 /** The public API host, behind the api-proxy: client-IP headers never get through it. */
 export const PUBLIC_API_HOST = "api.on-set.app";
 const TIMEOUT_MS = 4000;
+// Hashing a password takes the API a moment; a timeout after it has saved the password would
+// show "try again" for a link that is now used, so wait longer than the lookup does.
+const RESET_TIMEOUT_MS = 10000;
+export const RESET_PATH = "/v1/auth/password/reset";
+/** The API answers WEAK_PASSWORD below this; the page checks it first and calls nothing. */
+export const MIN_PASSWORD_LENGTH = 8;
+
+/** What a reset attempt came to; anything unexpected is ERROR. */
+export const RESET_OUTCOMES = [
+  "DONE",
+  "TOKEN_INVALID",
+  "TOKEN_EXPIRED",
+  "WEAK_PASSWORD",
+  "RATE_LIMITED",
+  "ERROR",
+];
+// 400 body codes of POST /v1/auth/password/reset.
+const RESET_OUTCOME_BY_CODE = {
+  RESET_TOKEN_INVALID: "TOKEN_INVALID", // unknown or already used
+  RESET_TOKEN_EXPIRED: "TOKEN_EXPIRED", // past its 60 minutes
+  WEAK_PASSWORD: "WEAK_PASSWORD",
+};
 
 export const INVALID_REASONS = [
   "NOT_FOUND",
@@ -47,22 +75,12 @@ export async function lookupCode(code, request, env, fetchImpl = fetch) {
   } catch {
     return { state: "ERROR" };
   }
-  const clientIp = request.headers.get("cf-connecting-ip");
-  if (
-    !env.PROXY_SECRET ||
-    !clientIp ||
-    new URL(origin).hostname === PUBLIC_API_HOST
-  ) {
-    return { state: "NEUTRAL" };
-  }
+  const forwarded = clientIpHeaders(origin, request, env);
+  if (!forwarded) return { state: "NEUTRAL" };
   let response;
   try {
     const target = `${origin}/v1/referrals/${encodeURIComponent(code)}`;
-    const headers = {
-      accept: "application/json",
-      [CLIENT_IP_HEADER]: clientIp,
-      [PROXY_SECRET_HEADER]: env.PROXY_SECRET,
-    };
+    const headers = { accept: "application/json", ...forwarded };
     response = await fetchImpl(target, {
       method: "GET",
       headers,
@@ -82,6 +100,84 @@ export async function lookupCode(code, request, env, fetchImpl = fetch) {
     return { state: "ERROR" };
   }
   return interpret(body, code);
+}
+
+/**
+ * The visitor's IP and the shared secret, or null when they cannot reach the API's rate limit:
+ * no PROXY_SECRET, no visitor IP, or the public host (whose proxy drops both headers).
+ */
+function clientIpHeaders(origin, request, env) {
+  const clientIp = request.headers.get("cf-connecting-ip");
+  if (
+    !env.PROXY_SECRET ||
+    !clientIp ||
+    new URL(origin).hostname === PUBLIC_API_HOST
+  ) {
+    return null;
+  }
+  return {
+    [CLIENT_IP_HEADER]: clientIp,
+    [PROXY_SECRET_HEADER]: env.PROXY_SECRET,
+  };
+}
+
+/**
+ * Sets the new password for a reset token. Resolves to one of RESET_OUTCOMES; never throws.
+ * Success is any 2xx (the API answers 200 with a TokenPair, which is not read: the page
+ * signs nobody in).
+ */
+export async function resetPassword(
+  token,
+  password,
+  request,
+  env,
+  fetchImpl = fetch,
+) {
+  let origin;
+  try {
+    origin = apiOrigin(env);
+  } catch {
+    return "ERROR";
+  }
+  let response;
+  try {
+    response = await fetchImpl(`${origin}${RESET_PATH}`, {
+      method: "POST",
+      headers: {
+        accept: "application/json",
+        "content-type": "application/json",
+        ...clientIpHeaders(origin, request, env),
+      },
+      body: JSON.stringify({ token, password }),
+      redirect: "manual",
+      signal: AbortSignal.timeout(RESET_TIMEOUT_MS),
+    });
+  } catch {
+    return "ERROR";
+  }
+  if (response.status !== 400) {
+    await discard(response);
+    if (response.status >= 200 && response.status < 300) return "DONE";
+    return response.status === 429 ? "RATE_LIMITED" : "ERROR";
+  }
+  let body;
+  try {
+    body = await response.json();
+  } catch {
+    return "ERROR";
+  }
+  const code = body && typeof body === "object" ? body.code : undefined;
+  return Object.hasOwn(RESET_OUTCOME_BY_CODE, code)
+    ? RESET_OUTCOME_BY_CODE[code]
+    : "ERROR";
+}
+
+async function discard(response) {
+  try {
+    await response.body?.cancel();
+  } catch {
+    // Nothing to free.
+  }
 }
 
 export function interpret(body, requestedCode) {

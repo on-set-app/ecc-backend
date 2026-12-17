@@ -151,7 +151,8 @@ function storeLinks(t, stores) {
 // Copy button: hidden until this runs, so a page without JS shows only the selectable code.
 const SCRIPT = `(function(){var b=document.getElementById("copy");if(!b)return;var c=document.getElementById("code"),s=document.getElementById("copy-status");b.hidden=false;function sel(){var r=document.createRange();r.selectNodeContents(c);var g=window.getSelection();g.removeAllRanges();g.addRange(r)}function ok(){s.textContent=b.getAttribute("data-ok")}function fallback(){sel();var done=false;try{done=document.execCommand("copy")}catch(e){}s.textContent=b.getAttribute(done?"data-ok":"data-fail")}b.addEventListener("click",function(){var v=c.textContent.trim();if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(v).then(ok,fallback)}else{fallback()}})})();`;
 
-const STYLES = `
+// Also the base of the /reset-password page (reset-page.js).
+export const STYLES = `
 :root{--bg:#F6F5F3;--surface:#FFFFFF;--ink:#121212;--ink2:#5A5650;--line:#E4E2DE;--control:#8A867F;--accent:#E8A33D;--on-accent:#121212;--focus:#8A5600;color-scheme:light dark}
 @media (prefers-color-scheme:dark){:root{--bg:#0C0C0D;--surface:#18181A;--ink:#F2F1EE;--ink2:#A9A6A0;--line:#2B2B2F;--control:#7A7873;--accent:#F0B23E;--on-accent:#121212;--focus:#F0B23E}}
 *{box-sizing:border-box}
