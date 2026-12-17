@@ -1,6 +1,6 @@
 import type { DiditVerification, Verification } from "@prisma/client";
 
-import { VerificationView } from "@shared";
+import { AdminVerificationView, VerificationView } from "@shared";
 
 import {
   toAdminVerificationView,
@@ -187,6 +187,7 @@ describe("documentUrl (round 4 A3: never expose document URLs to the owner)", ()
           accountTypeKey: "MEDIA_PRODUCTION_HOUSE",
           contactName: null,
           jobTitle: null,
+          deletedAt: null,
         },
       },
     };
@@ -262,6 +263,7 @@ function producerRow(
         accountTypeKey: "ADVERTISING_AGENCY",
         contactName: "Mona Adel",
         jobTitle: "Managing director",
+        deletedAt: null,
         ...account,
       },
     },
@@ -336,5 +338,109 @@ describe("round 4 set 3: who the documents should match", () => {
       accountTypeKey: "PRODUCER",
       contactName: null,
     });
+  });
+});
+
+// =============================================================================
+// Follow-up #9 (round 4 set 3, admin PR #5's backend asks).
+// =============================================================================
+
+function talentProfileOf(
+  overrides: Partial<
+    NonNullable<VerificationWithApplicant["user"]["talentProfile"]>
+  > = {},
+): NonNullable<VerificationWithApplicant["user"]["talentProfile"]> {
+  return {
+    id: "t1",
+    displayName: "Talent",
+    dob: new Date("1995-04-02T00:00:00Z"),
+    mediaAssets: [],
+    deletedAt: null,
+    ...overrides,
+  };
+}
+
+describe("follow-up #9: hasBackDocument on the admin view", () => {
+  it("is true while the stored back side still exists", () => {
+    const view = toAdminVerificationView({
+      ...producerRow(),
+      ...makeRow({ kind: "REPRESENTATIVE_ID" }),
+    });
+    expect(view.hasBackDocument).toBe(true);
+    expect(() => AdminVerificationView.strict().parse(view)).not.toThrow();
+  });
+
+  it("is false on a two-sided kind filed with the front only", () => {
+    // NATIONAL_ID may carry a back side; this one did not.
+    const view = toAdminVerificationView({
+      ...producerRow(),
+      ...makeRow({ kind: "NATIONAL_ID", backKey: null }),
+    });
+    expect(view.hasDocument).toBe(true);
+    expect(view.hasBackDocument).toBe(false);
+  });
+
+  it("is false once retention destroyed the scans", () => {
+    const view = toAdminVerificationView({
+      ...producerRow(),
+      ...makeRow({
+        kind: "REPRESENTATIVE_ID",
+        status: "APPROVED",
+        // Retention stamps documentDeletedAt; a key left behind still reads
+        // as gone, the same rule as hasDocument.
+        documentDeletedAt: new Date("2026-12-02T00:00:00Z"),
+      }),
+    });
+    expect(view.hasDocument).toBe(false);
+    expect(view.hasBackDocument).toBe(false);
+  });
+
+  it("stays off the owner view: the app has no use for it", () => {
+    const owner = toVerificationView(makeRow({ kind: "REPRESENTATIVE_ID" }));
+    expect(owner).not.toHaveProperty("hasBackDocument");
+  });
+});
+
+describe("follow-up #9: the admin profile kind ignores soft-deleted profiles", () => {
+  // The backend decides who filed an identity row (filedAsOf) from profiles
+  // with deletedAt null; the admin reads profile.kind as that answer. The two
+  // must agree, or the panel offers buttons the API refuses.
+  it("a deleted talent profile beside a live producer one reads as PRODUCER", () => {
+    const row = producerRow();
+    const view = toAdminVerificationView({
+      ...row,
+      user: {
+        ...row.user,
+        talentProfile: talentProfileOf({
+          deletedAt: new Date("2026-11-01T00:00:00Z"),
+        }),
+      },
+    });
+    expect(view.profile).toMatchObject({ kind: "PRODUCER", id: "p1" });
+  });
+
+  it("a live talent profile still wins over a live producer one", () => {
+    const row = producerRow();
+    const view = toAdminVerificationView({
+      ...row,
+      user: { ...row.user, talentProfile: talentProfileOf() },
+    });
+    expect(view.profile).toMatchObject({ kind: "TALENT", id: "t1" });
+  });
+
+  it("no profile when every profile on the account is deleted", () => {
+    const row = producerRow({ deletedAt: new Date("2026-11-01T00:00:00Z") });
+    expect(toAdminVerificationView(row).profile).toBeNull();
+    expect(
+      toAdminVerificationView({
+        ...row,
+        user: {
+          ...row.user,
+          talentProfile: talentProfileOf({
+            deletedAt: new Date("2026-11-01T00:00:00Z"),
+          }),
+        },
+      }).profile,
+    ).toBeNull();
   });
 });

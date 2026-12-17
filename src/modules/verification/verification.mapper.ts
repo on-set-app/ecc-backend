@@ -30,6 +30,8 @@ export const VERIFICATION_APPLICANT_INCLUDE = {
           id: true,
           displayName: true,
           dob: true,
+          // Follow-up #9: a soft-deleted profile is not the filer (filedAsOf).
+          deletedAt: true,
           mediaAssets: {
             where: { kind: "IMAGE", deletedAt: null },
             orderBy: [{ isPrimary: "desc" }, { position: "asc" }],
@@ -50,6 +52,7 @@ export const VERIFICATION_APPLICANT_INCLUDE = {
           accountTypeKey: true,
           contactName: true,
           jobTitle: true,
+          deletedAt: true,
         },
       },
     },
@@ -79,6 +82,8 @@ export function toAdminVerificationView(
 ): AdminVerificationView {
   return {
     ...toReviewerVerificationView(v),
+    // Follow-up #9: same rule as hasDocument, for the back side.
+    hasBackDocument: Boolean(v.backKey) && !v.documentDeletedAt,
     reviewedBy: v.reviewedBy ?? null,
     applicant: {
       userId: v.user.id,
@@ -125,11 +130,20 @@ function producerAccountOf(
   };
 }
 
+function liveOrNull<T extends { deletedAt: Date | null }>(
+  profile: T | null,
+): T | null {
+  return profile && !profile.deletedAt ? profile : null;
+}
+
 function profileOf(
   v: VerificationWithApplicant,
   producerCases: ProducerCaseLookup,
 ): AdminVerificationProfile | null {
-  const talent = v.user.talentProfile;
+  // Follow-up #9: the admin reads profile.kind as who filed an identity row,
+  // so a soft-deleted profile counts as absent here, as it does in the
+  // service's filedAsOf. Otherwise the panel and the decide path disagree.
+  const talent = liveOrNull(v.user.talentProfile);
   if (talent) {
     const photo = talent.mediaAssets[0];
     return {
@@ -148,7 +162,7 @@ function profileOf(
       jobTitle: null,
     };
   }
-  const producer = v.user.producerProfile;
+  const producer = liveOrNull(v.user.producerProfile);
   if (producer) {
     const producerCase = producerCases.get(v.user.id);
     return {

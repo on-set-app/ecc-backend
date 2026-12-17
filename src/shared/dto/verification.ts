@@ -371,6 +371,11 @@ export type AdminVerificationReviewer = z.infer<
 >;
 
 export const AdminVerificationView = VerificationView.extend({
+  // Follow-up #9: true while a stored back side still exists, the way
+  // hasDocument is for the front. NATIONAL_ID may be filed with the front
+  // only, so a two-sided kind alone does not say a back side is there.
+  // Optional so a client built before it reads an older response.
+  hasBackDocument: z.boolean().optional(),
   applicant: AdminVerificationApplicant,
   profile: AdminVerificationProfile.nullable(),
   reviewer: AdminVerificationReviewer.nullable(),
