@@ -191,6 +191,13 @@ export const ErrorCodes = {
   // stays listed for builds that still map it.
   PROJECT_DEADLINE_PASSED: "PROJECT_DEADLINE_PASSED",
   PROJECT_NOTHING_TO_REOPEN: "PROJECT_NOTHING_TO_REOPEN",
+  // Owner rule 2026-12-17: a producer adds roles only until the project's
+  // apply deadline (its Cairo day included). 409 on POST
+  // /projects/:id/roles once it has passed, on a draft or a live project;
+  // params.applyDeadline is the stored deadline (ISO). Moving the deadline
+  // (PATCH, or reopen-applications on a live project) allows it again.
+  // ProjectView.canAddRoles says it up front.
+  PROJECT_ROLE_DEADLINE_PASSED: "PROJECT_ROLE_DEADLINE_PASSED",
 
   // Shoot dates (ON-SET Phase 8) — required at submit, not at create.
   PROJECT_SHOOT_DATES_REQUIRED: "PROJECT_SHOOT_DATES_REQUIRED",

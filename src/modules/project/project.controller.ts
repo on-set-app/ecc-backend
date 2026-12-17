@@ -137,6 +137,10 @@ export class ProjectController {
   // The nested path keeps the project context explicit at write-time. Flat
   // PATCH/DELETE endpoints live in RoleController so we don't need a path
   // param for the parent on every role mutation.
+  //
+  // 409 PROJECT_NOT_EDITABLE when the project takes no roles in its status;
+  // 409 PROJECT_ROLE_DEADLINE_PASSED (params.applyDeadline) once its apply
+  // deadline has passed. ProjectView.canAddRoles says both up front.
   // ===========================================================================
   @Post(":projectId/roles")
   async addRole(
