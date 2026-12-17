@@ -35,9 +35,9 @@ export class PublicController {
   ): Promise<TalentPublicProfile> {
     // Sequential: visibility check first (cheap PK lookup), then commit to
     // the credits query. Avoids paying for credits I/O on HIDDEN profiles.
-    // APPLICATIONS_ONLY is intentionally permissive here — getPublicView only
-    // gates on HIDDEN, and that pre-existing visibility contract carries over
-    // to the embedded credits panel.
+    // getPublicView decides visibility (PUBLIC to everyone; APPLICATIONS_ONLY
+    // and HIDDEN only to a related producer), and the embedded credits panel
+    // follows whatever it allowed.
     const bareView = await this.talent.getPublicView(id, viewer);
     // Credits are additive to the profile — degrade gracefully on transient
     // DB hiccups so the rest of the page still renders.

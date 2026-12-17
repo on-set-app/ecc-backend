@@ -30,6 +30,7 @@ import {
   ProducerProfileRequiredError,
   TalentExternalCreditLimitError,
   TalentProfileExistsError,
+  TalentProfileUnavailableError,
 } from "../../common/errors/domain-errors";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import { ProducerRepository } from "../producer/producer.repository";
@@ -53,6 +54,9 @@ import { emitSettled } from "../../common/events/emit-settled";
 // old clients filtering on openToTravel keep working (schema comment
 // mandates Phase 4 wires this).
 const TRAVEL_READINESS_HOME_ONLY = "OWN_GOVERNORATE";
+
+/** How a single profile was looked up: by its cuid, or by the share slug. */
+type TalentLookup = "ID" | "SLUG";
 
 @Injectable()
 export class TalentService {
@@ -487,7 +491,8 @@ export class TalentService {
   }
 
   /**
-   * Gate a single-profile read for a non-owner. Mirrors the four predicates
+   * Gate a single-profile read for a reader with no relationship to the
+   * talent: anonymous, another talent, an admin. Mirrors the four predicates
    * producer search already enforces (talent.repository.ts search()) — before
    * Phase 4 these reads only checked HIDDEN, so a soft-deleted account, an
    * APPLICATIONS_ONLY profile, or a minor without approved guardian consent
@@ -495,21 +500,27 @@ export class TalentService {
    * id into a human-readable URL people paste into chats, so the two paths
    * have to agree.
    *
-   * Everything answers 404, never 403: a distinguishable "hidden" status is
-   * an existence oracle that confirms "this person had an account here".
+   * These readers always get a plain 404 NOT_FOUND, never 403: a
+   * distinguishable "hidden" status is an existence oracle that confirms
+   * "this person had an account here". A producer is gated in
+   * assertProducerMayView instead.
    */
-  private assertReadableByViewer(
-    talent: TalentWithMedia,
-    isOwner: boolean,
-  ): void {
-    if (isOwner) return;
-    if (talent.deletedAt !== null || talent.hiddenAt !== null)
-      throw new NotFoundError("Talent profile not found");
-    if (talent.visibility !== "PUBLIC")
-      throw new NotFoundError("Talent profile not found");
-    if (talent.isMinor && talent.guardianConsentStatus !== "APPROVED") {
+  private assertReadableByViewer(talent: TalentWithMedia): void {
+    if (this.withheldFromEveryone(talent) || talent.visibility !== "PUBLIC") {
       throw new NotFoundError("Talent profile not found");
     }
+  }
+
+  /**
+   * The predicates no relationship lifts: a soft-deleted account, a
+   * moderation hide, and a minor without approved guardian consent.
+   */
+  private withheldFromEveryone(talent: TalentWithMedia): boolean {
+    return (
+      talent.deletedAt !== null ||
+      talent.hiddenAt !== null ||
+      (talent.isMinor && talent.guardianConsentStatus !== "APPROVED")
+    );
   }
 
   async getPublicView(
@@ -518,14 +529,14 @@ export class TalentService {
   ): Promise<TalentPublicView> {
     const talent = (await this.repo.findById(id)) as TalentWithMedia | null;
     if (!talent) throw new NotFoundError("Talent profile not found");
-    return this.viewFor(talent, viewer);
+    return this.viewFor(talent, viewer, "ID");
   }
 
   /**
    * Q1.7 (QA F-21 / P-14). The visibility predicates above are about the
-   * talent; these two are about the producer looking:
-   *   - a producer the talent has blocked gets 404, exactly as search
-   *     already omits her (an existence oracle otherwise)
+   * talent; assertProducerMayView adds the ones about the producer looking:
+   *   - a producer the talent has blocked cannot read it, exactly as search
+   *     already omits her — and is never told it is a block
    *   - a producer who has not unlocked talent search cannot open full
    *     profiles by deep link either — unless the talent applied to one of
    *     their projects, which is the applicant-review path
@@ -533,20 +544,22 @@ export class TalentService {
   private async viewFor(
     talent: TalentWithMedia,
     viewer: AuthUser | undefined,
+    lookup: TalentLookup,
   ): Promise<TalentPublicView> {
     const isOwner = viewer?.userId === talent.userId;
-    this.assertReadableByViewer(talent, isOwner);
     if (isOwner) return toTalentPublicView(talent, { audience: "OWNER" });
     if (viewer?.role === "PRODUCER") {
-      const producer = await this.assertProducerMayView(talent, viewer.userId);
-      // Contact stays hidden until a booking is confirmed (product rule).
-      const revealContact = await this.repo.hasAcceptedBookingWithProducer(
-        talent.id,
-        producer.id,
+      // Visibility for a producer depends on the two of them (the matrix in
+      // docs/mvp-plan.md), so it is decided in assertProducerMayView.
+      const producer = await this.assertProducerMayView(
+        talent,
+        viewer.userId,
+        lookup,
       );
       return toTalentPublicView(talent, {
         audience: "CASTING",
-        revealContact,
+        // Contact stays hidden until a booking is confirmed (product rule).
+        revealContact: producer.booked,
         // Wardrobe and casting need weight; an unverified producer only
         // reaches a profile through their own applicants (N-6). Round 4
         // set 2: "verified" here means verified at some point — a producer
@@ -554,6 +567,7 @@ export class TalentService {
         revealWeight: producer.verified,
       });
     }
+    this.assertReadableByViewer(talent);
     if (viewer?.role === "ADMIN") {
       return toTalentPublicView(talent, {
         audience: "CASTING",
@@ -567,23 +581,56 @@ export class TalentService {
     return toTalentPublicView(talent, { audience: "PUBLIC" });
   }
 
-  /** Returns the viewing producer once every gate has passed. */
+  /**
+   * Returns the viewing producer once every gate has passed. In order:
+   *   1. a soft-deleted account: 404 NOT_FOUND;
+   *   2. a moderation hide, a minor without approved guardian consent, or a
+   *      block of this producer: unavailable, whatever else holds;
+   *   3. visibility (docs/mvp-plan.md, "Visibility Matrix"): PUBLIC shows.
+   *      APPLICATIONS_ONLY and HIDDEN show to a producer the talent has an
+   *      application with that it has not withdrawn (it opted in by
+   *      applying; hiding later does not take back an application it left
+   *      in place, 2026-12-17) or an accepted booking. Otherwise unavailable;
+   *   4. the search lock (403), unless the talent applied to them.
+   * Unavailable is 404 TALENT_PROFILE_UNAVAILABLE on a read by id, so the app
+   * can say "no longer available" rather than "doesn't exist", and never
+   * says why. On a share-slug read it is a plain 404 NOT_FOUND: an id is an
+   * unguessable cuid a producer holds only from a list it was shown, but a
+   * slug comes from the name and can be guessed.
+   */
   private async assertProducerMayView(
     talent: TalentWithMedia,
     producerUserId: string,
-  ): Promise<{ id: string; verified: boolean }> {
+    lookup: TalentLookup,
+  ): Promise<{ id: string; verified: boolean; booked: boolean }> {
+    if (talent.deletedAt !== null) {
+      throw new NotFoundError("Talent profile not found");
+    }
+    const unavailable = (): Error =>
+      lookup === "ID"
+        ? new TalentProfileUnavailableError("This profile is not available")
+        : new NotFoundError("Talent profile not found");
+    if (this.withheldFromEveryone(talent)) throw unavailable();
     const producer = await this.producers.findByUserId(producerUserId);
     if (!producer) {
+      // No producer profile to relate to the talent: only PUBLIC exists.
+      if (talent.visibility !== "PUBLIC") throw unavailable();
       throw new ProducerNotApprovedForSearchError(
         "Publish your first project to view talent profiles",
       );
     }
-    if (talent.blockedProducers.includes(producer.id)) {
-      throw new NotFoundError("Talent profile not found");
+    if (talent.blockedProducers.includes(producer.id)) throw unavailable();
+    const booked = await this.repo.hasAcceptedBookingWithProducer(
+      talent.id,
+      producer.id,
+    );
+    if (!(await this.visibleToProducer(talent, producer.id, booked))) {
+      throw unavailable();
     }
     const viewing = {
       id: producer.id,
       verified: producer.verified === true || Boolean(producer.verifiedAt),
+      booked,
     };
     if (producer.canSearchTalent) return viewing;
     const applied = await this.repo.hasApplicationToProducer(
@@ -607,9 +654,20 @@ export class TalentService {
     return viewing;
   }
 
+  /** Step 3 of assertProducerMayView: may this producer see the profile at all? */
+  private async visibleToProducer(
+    talent: TalentWithMedia,
+    producerId: string,
+    booked: boolean,
+  ): Promise<boolean> {
+    if (talent.visibility === "PUBLIC" || booked) return true;
+    return this.repo.hasLiveApplicationToProducer(talent.id, producerId);
+  }
+
   /**
    * Share-slug read (Phase 4). Identical payload + visibility branching as
-   * getPublicView — only the lookup key differs.
+   * getPublicView — only the lookup key differs, and a producer who may not
+   * read the profile gets NOT_FOUND rather than TALENT_PROFILE_UNAVAILABLE.
    */
   async getPublicViewBySlug(
     slug: string,
@@ -617,7 +675,7 @@ export class TalentService {
   ): Promise<TalentPublicView> {
     const talent = (await this.repo.findBySlug(slug)) as TalentWithMedia | null;
     if (!talent) throw new NotFoundError("Talent profile not found");
-    return this.viewFor(talent, viewer);
+    return this.viewFor(talent, viewer, "SLUG");
   }
 
   /**

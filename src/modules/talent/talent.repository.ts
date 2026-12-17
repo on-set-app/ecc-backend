@@ -7,6 +7,7 @@ import type {
 } from "@prisma/client";
 
 import {
+  ApplicationStatuses,
   BookingStatuses,
   matchingCategories,
   type BookingStatus,
@@ -73,6 +74,25 @@ export class TalentRepository {
   ): Promise<boolean> {
     const count = await this.prisma.application.count({
       where: { talentId, role: { project: { producerId } } },
+    });
+    return count > 0;
+  }
+
+  /**
+   * An application of this talent to one of this producer's roles that the
+   * talent has not withdrawn: the opt-in that shows an APPLICATIONS_ONLY
+   * profile to that producer (visibility matrix, docs/mvp-plan.md).
+   */
+  async hasLiveApplicationToProducer(
+    talentId: string,
+    producerId: string,
+  ): Promise<boolean> {
+    const count = await this.prisma.application.count({
+      where: {
+        talentId,
+        status: { not: ApplicationStatuses.WITHDRAWN },
+        role: { project: { producerId } },
+      },
     });
     return count > 0;
   }
