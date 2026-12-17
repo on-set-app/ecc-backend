@@ -256,6 +256,26 @@ export class VerificationAlreadyApprovedError extends AppError {
   readonly status = 409;
 }
 
+/**
+ * Follow-up #9 — an admin decision Didit's rules refuse. One class, three
+ * codes (see ErrorCodes); 409 like the bare ConflictException it replaces.
+ */
+export type VerificationDiditRefusalCode =
+  | typeof ErrorCodes.VERIFICATION_DIDIT_SANDBOX
+  | typeof ErrorCodes.VERIFICATION_DIDIT_NOT_PASSED
+  | typeof ErrorCodes.VERIFICATION_DIDIT_DECIDES;
+
+export class VerificationDiditRefusalError extends AppError {
+  readonly status = 409;
+
+  constructor(
+    readonly code: VerificationDiditRefusalCode,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 // --- Trust attestations (ON-SET Phase 6) -------------------------------------
 
 /** Attesting on a booking that was never a paid, completed engagement. */

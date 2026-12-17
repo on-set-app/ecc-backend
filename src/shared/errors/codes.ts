@@ -134,6 +134,17 @@ export const ErrorCodes = {
   // kind, renewableFrom (ISO when the window opens later; null when there is
   // no approval to renew yet or the window is already open).
   VERIFICATION_ALREADY_APPROVED: "VERIFICATION_ALREADY_APPROVED",
+  // Follow-up #9: an admin approve/reject refused because Didit decides the
+  // row, all 409 (they were bare HTTP_409 before, same status and message).
+  //   SANDBOX     approving a producer's Didit check that ran in the sandbox,
+  //               which can never verify a producer. Reject it instead.
+  //   NOT_PASSED  approving a producer's live Didit check before Didit has
+  //               passed it. Rejecting it is allowed at any time.
+  //   DECIDES     approving or rejecting a talent's Didit check: Didit's
+  //               signed result decides it.
+  VERIFICATION_DIDIT_SANDBOX: "VERIFICATION_DIDIT_SANDBOX",
+  VERIFICATION_DIDIT_NOT_PASSED: "VERIFICATION_DIDIT_NOT_PASSED",
+  VERIFICATION_DIDIT_DECIDES: "VERIFICATION_DIDIT_DECIDES",
 
   // Trust (ON-SET Phase 6)
   BOOKING_ATTESTATION_NOT_ALLOWED: "BOOKING_ATTESTATION_NOT_ALLOWED",
