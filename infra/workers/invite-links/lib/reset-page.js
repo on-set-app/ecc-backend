@@ -6,15 +6,27 @@
 //
 // The token appears only in the hidden form field, the app link and the language link (both
 // GET only), always HTML-escaped; the password is never written back into the page.
+// Any app can claim the onset:// scheme, so on Android the token goes in an intent: URL pinned
+// to the app's package; elsewhere (iOS opens the https link itself) it is onset://. Pages
+// without a token (done, invalid, locked) just open the app.
 
 import { MIN_PASSWORD_LENGTH } from "./api.js";
 import { COPY } from "./copy.js";
 import { STYLES, escapeHtml } from "./page.js";
 
-/** The app's own reset screen (ecc-mobile); the https link opens it when verified. */
-export const APP_RESET_LINK = "onset://auth/reset-password?token=";
 /** Opens the app wherever it starts; after a reset the next step is signing in. */
 export const APP_HOME_LINK = "onset://";
+
+/**
+ * The app's own reset screen (ecc-mobile). With an Android package, an intent: URL that only
+ * that package can receive (Chrome sends the visitor to Play if it is missing).
+ */
+export function appResetLink(token, androidPackage = null) {
+  const path = `auth/reset-password?token=${encodeURIComponent(token)}`;
+  return androidPackage
+    ? `intent://${path}#Intent;scheme=onset;package=${encodeURIComponent(androidPackage)};end`
+    : `onset://${path}`;
+}
 
 // Where each form error is shown: under its field, or above the fields for the whole form.
 const ERROR_FIELD = {
@@ -30,10 +42,17 @@ const ERROR_FIELD = {
  * @param {object} args
  *   lang: "ar" | "en"
  *   view: { state: "FORM", token, error?: keyof ERROR_FIELD }
- *       | { state: "INVALID" | "TOKEN_INVALID" | "TOKEN_EXPIRED" | "DONE" }
+ *       | { state: "APP_ONLY", token }   no form: the API cannot be called from here
+ *       | { state: "INVALID" | "TOKEN_INVALID" | "TOKEN_EXPIRED" | "ACCOUNT_LOCKED" | "DONE" }
  *   switchHref: the other language's URL, or null for no language link
+ *   androidPackage: set for Android visitors (appResetLink), else null
  */
-export function renderResetPage({ lang, view, switchHref }) {
+export function renderResetPage({
+  lang,
+  view,
+  switchHref,
+  androidPackage = null,
+}) {
   const t = COPY[lang];
   const r = t.reset;
   const isForm = view.state === "FORM";
@@ -41,9 +60,13 @@ export function renderResetPage({ lang, view, switchHref }) {
   const langLink = switchHref
     ? `\n<a class="lang" href="${escapeHtml(switchHref)}" lang="${t.switchLang}" hreflang="${t.switchLang}">${escapeHtml(t.switchLabel)}</a>`
     : "";
+  const withToken = isForm || view.state === "APP_ONLY";
+  const appLink = withToken
+    ? appResetLink(view.token, androidPackage)
+    : APP_HOME_LINK;
   const body = isForm
-    ? formBody(t, view, lang)
-    : `<a class="button primary" href="${APP_HOME_LINK}">${escapeHtml(t.open)}</a>`;
+    ? formBody(t, view, lang, appLink)
+    : `<a class="button primary" href="${escapeHtml(appLink)}">${escapeHtml(t.open)}</a>`;
   return `<!doctype html>
 <html lang="${lang}" dir="${t.dir}">
 <head>
@@ -69,7 +92,7 @@ ${isForm ? `<script>${RESET_SCRIPT}</script>\n` : ""}</body>
 `;
 }
 
-function formBody(t, view, lang) {
+function formBody(t, view, lang, appLink) {
   const r = t.reset;
   const where = ERROR_FIELD[view.error] ?? null;
   const message = where ? escapeHtml(r.errors[view.error]) : "";
@@ -83,7 +106,6 @@ function formBody(t, view, lang) {
     const described = ids.length ? ` aria-describedby="${ids.join(" ")}"` : "";
     return (where === field ? ' aria-invalid="true"' : "") + described;
   };
-  const appLink = APP_RESET_LINK + encodeURIComponent(view.token);
   return [
     `<a class="button" href="${escapeHtml(appLink)}">${escapeHtml(t.open)}</a>`,
     `<form class="panel" method="post" action="/reset-password?lang=${lang}" aria-label="${escapeHtml(r.formLabel)}">`,

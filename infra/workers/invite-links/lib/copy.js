@@ -87,9 +87,17 @@ export const COPY = {
           "This link has expired",
           "Ask for a new one in the app.",
         ],
+        ACCOUNT_LOCKED: [
+          "This account can't be used",
+          "Contact support from the app.",
+        ],
         DONE: [
           "Your password is changed",
           "Sign in in the app with your new password.",
+        ],
+        APP_ONLY: [
+          "Set a new password",
+          "Set your new password in the app. Tap Open in the app.",
         ],
       },
     },
@@ -163,7 +171,12 @@ export const COPY = {
           "اطلب لينك جديد من التطبيق.",
         ],
         TOKEN_EXPIRED: ["صلاحية اللينك ده خلصت", "اطلب لينك جديد من التطبيق."],
+        ACCOUNT_LOCKED: ["الحساب ده مينفعش يتستخدم", "كلّم الدعم من التطبيق."],
         DONE: ["الباسورد اتغيّر", "سجّل دخولك في التطبيق بالباسورد الجديد."],
+        APP_ONLY: [
+          "اختار باسورد جديد",
+          "اختار الباسورد الجديد من التطبيق. دوس «افتح في التطبيق».",
+        ],
       },
     },
   },

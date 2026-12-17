@@ -15,10 +15,11 @@
 // neutral one (the code, Copy, Open in the app). A 429 also gets the neutral page.
 //
 // POST <API_ORIGIN>/v1/auth/password/reset { token, password } (resetPassword below), for the
-// /reset-password page, reduced to one of RESET_OUTCOMES. Unlike the lookup it always calls:
-// with PROXY_SECRET and the Cloud Run origin the visitor's IP goes along, otherwise the API's
-// per-IP limit counts this Worker's address for every visitor. The token and password go in
-// the JSON body only and are never logged.
+// /reset-password page, reduced to one of RESET_OUTCOMES. Same rule as the lookup: only with
+// the visitor's IP (canForwardClientIp). Without it every web reset would count against this
+// Worker's one address, and a few dozen junk posts an hour would shut the form for everyone;
+// so then nothing is sent (UNAVAILABLE) and the page offers only Open in the app. The token
+// and password go in the JSON body only and are never logged.
 
 import { displayCode as toDisplayCode } from "./code.js";
 
@@ -43,14 +44,21 @@ export const RESET_OUTCOMES = [
   "TOKEN_INVALID",
   "TOKEN_EXPIRED",
   "WEAK_PASSWORD",
+  "ACCOUNT_LOCKED",
   "RATE_LIMITED",
+  "UNAVAILABLE", // not sent: the visitor's IP cannot reach the API
   "ERROR",
 ];
-// 400 body codes of POST /v1/auth/password/reset.
+// Error body codes of POST /v1/auth/password/reset, by status.
 const RESET_OUTCOME_BY_CODE = {
-  RESET_TOKEN_INVALID: "TOKEN_INVALID", // unknown or already used
-  RESET_TOKEN_EXPIRED: "TOKEN_EXPIRED", // past its 60 minutes
-  WEAK_PASSWORD: "WEAK_PASSWORD",
+  400: {
+    RESET_TOKEN_INVALID: "TOKEN_INVALID", // unknown or already used
+    RESET_TOKEN_EXPIRED: "TOKEN_EXPIRED", // past its 60 minutes
+    WEAK_PASSWORD: "WEAK_PASSWORD",
+  },
+  403: {
+    ACCOUNT_LOCKED: "ACCOUNT_LOCKED", // the link is used up all the same
+  },
 };
 
 export const INVALID_REASONS = [
@@ -123,10 +131,19 @@ function clientIpHeaders(origin, request, env) {
   };
 }
 
+/** True when the API can be called with the visitor's IP (see clientIpHeaders). */
+export function canForwardClientIp(request, env) {
+  try {
+    return clientIpHeaders(apiOrigin(env), request, env) !== null;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Sets the new password for a reset token. Resolves to one of RESET_OUTCOMES; never throws.
  * Success is any 2xx (the API answers 200 with a TokenPair, which is not read: the page
- * signs nobody in).
+ * signs nobody in). Without the visitor's IP nothing is sent: UNAVAILABLE.
  */
 export async function resetPassword(
   token,
@@ -141,6 +158,8 @@ export async function resetPassword(
   } catch {
     return "ERROR";
   }
+  const forwarded = clientIpHeaders(origin, request, env);
+  if (!forwarded) return "UNAVAILABLE";
   let response;
   try {
     response = await fetchImpl(`${origin}${RESET_PATH}`, {
@@ -148,7 +167,7 @@ export async function resetPassword(
       headers: {
         accept: "application/json",
         "content-type": "application/json",
-        ...clientIpHeaders(origin, request, env),
+        ...forwarded,
       },
       body: JSON.stringify({ token, password }),
       redirect: "manual",
@@ -157,7 +176,8 @@ export async function resetPassword(
   } catch {
     return "ERROR";
   }
-  if (response.status !== 400) {
+  const codes = RESET_OUTCOME_BY_CODE[response.status];
+  if (!codes) {
     await discard(response);
     if (response.status >= 200 && response.status < 300) return "DONE";
     return response.status === 429 ? "RATE_LIMITED" : "ERROR";
@@ -169,9 +189,7 @@ export async function resetPassword(
     return "ERROR";
   }
   const code = body && typeof body === "object" ? body.code : undefined;
-  return Object.hasOwn(RESET_OUTCOME_BY_CODE, code)
-    ? RESET_OUTCOME_BY_CODE[code]
-    : "ERROR";
+  return Object.hasOwn(codes, code) ? codes[code] : "ERROR";
 }
 
 async function discard(response) {

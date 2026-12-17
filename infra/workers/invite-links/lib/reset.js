@@ -1,16 +1,21 @@
 // https://on-set.app/reset-password?token=… — the web fallback for the "Forgot password" email
 // (docs/referral/LINKS.md). With the app installed and the domain verified, iOS and Android
 // open the app's "Set a new password" screen and this page is never shown.
-//   GET  ?token=…  Open in the app (onset://auth/reset-password?token=…) and a form. It never
-//                  calls the API, so mail scanners and link previews cannot use the link up.
+//   GET  ?token=…  Open in the app (reset-page.js appResetLink) and a form. It never calls
+//                  the API, so mail scanners and link previews cannot use the link up.
 //   POST           form-encoded token, password, confirm. Checked here first (same twice, 8
 //                  to 128 characters), then POST /v1/auth/password/reset from the Worker.
+// The form is offered only when the API can see the visitor's IP (PROXY_SECRET and the Cloud
+// Run API_ORIGIN, api.js canForwardClientIp). Otherwise every web reset would share one
+// per-IP bucket and junk posts could shut the form for everyone, so the page offers only
+// Open in the app and calls nothing, the way the invite page goes neutral.
 // The token is checked for shape only. Nothing is stored or logged: the token is a credential
 // until it is used or its 60 minutes pass, and the password is never written back out.
 
 import {
   MAX_PASSWORD_LENGTH,
   MIN_PASSWORD_LENGTH,
+  canForwardClientIp,
   resetPassword,
 } from "./api.js";
 import { COPY, pickLang } from "./copy.js";
@@ -23,17 +28,25 @@ const MAX_FORM_BYTES = 8 * 1024;
 const FORM_TYPE = "application/x-www-form-urlencoded";
 const ALLOW = "GET, HEAD, POST";
 const NO_STORE = "no-store";
+// ecc-mobile app.json android.package; ANDROID_PACKAGE in wrangler.jsonc overrides it.
+const DEFAULT_ANDROID_PACKAGE = "app.onset";
+const ANDROID_PACKAGE_PATTERN =
+  /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/;
 
 // API outcome -> [status, view]. A refused password, a 429 and a failure keep the form (and
-// the token) so the person can try again; a used or expired link cannot be retried.
+// the token) so the person can try again; a used, expired or locked-account link cannot be
+// retried and carries no token.
 const RESULT_BY_OUTCOME = {
   DONE: [200, { state: "DONE" }],
   TOKEN_INVALID: [400, { state: "TOKEN_INVALID" }],
   TOKEN_EXPIRED: [400, { state: "TOKEN_EXPIRED" }],
+  ACCOUNT_LOCKED: [403, { state: "ACCOUNT_LOCKED" }],
   WEAK_PASSWORD: [400, { state: "FORM", error: "weak" }],
   RATE_LIMITED: [429, { state: "FORM", error: "rateLimited" }],
+  UNAVAILABLE: [503, { state: "APP_ONLY" }],
   ERROR: [502, { state: "FORM", error: "failed" }],
 };
+const VIEWS_WITH_TOKEN = ["FORM", "APP_ONLY"];
 
 /** The token when it has the shape of one, else null. */
 export function parseResetToken(raw) {
@@ -58,33 +71,56 @@ export async function resetPasswordPage(request, env, url) {
     });
   }
   const lang = pickLang(url, request.headers.get("accept-language"));
+  const ctx = {
+    request,
+    lang,
+    androidPackage: androidPackageFor(request, env),
+  };
   const other = COPY[lang].switchLang;
+  const usable = canForwardClientIp(request, env);
 
   if (method !== "POST") {
     const token = parseResetToken(url.searchParams.get("token"));
-    if (!token) {
-      return page(request, lang, 400, { state: "INVALID" }, `?lang=${other}`);
-    }
+    if (!token) return page(ctx, 400, { state: "INVALID" }, `?lang=${other}`);
     const switchHref = `?token=${encodeURIComponent(token)}&lang=${other}`;
-    return page(request, lang, 200, { state: "FORM", token }, switchHref);
+    const state = usable ? "FORM" : "APP_ONLY";
+    return page(ctx, 200, { state, token }, switchHref);
   }
 
   // Result pages have no language link: it would have to carry the token in a GET again.
   const form = await readForm(request);
   const token = parseResetToken(form?.get("token"));
-  if (!token) return page(request, lang, 400, { state: "INVALID" });
+  if (!token) return page(ctx, 400, { state: "INVALID" });
+  if (!usable) return page(ctx, 503, { state: "APP_ONLY", token });
   const password = form.get("password") ?? "";
   const problem = checkNewPassword(password, form.get("confirm") ?? "");
   if (problem) {
-    return page(request, lang, 400, { state: "FORM", token, error: problem });
+    return page(ctx, 400, { state: "FORM", token, error: problem });
   }
   const outcome = await resetPassword(token, password, request, env);
   const [status, view] = RESULT_BY_OUTCOME[outcome] ?? RESULT_BY_OUTCOME.ERROR;
-  return page(request, lang, status, { ...view, token });
+  const withToken = VIEWS_WITH_TOKEN.includes(view.state);
+  return page(ctx, status, withToken ? { ...view, token } : view);
 }
 
-async function page(request, lang, status, view, switchHref = null) {
-  const html = renderResetPage({ lang, view, switchHref });
+/** The package an Android visitor's intent: link is pinned to; null for everyone else. */
+function androidPackageFor(request, env) {
+  if (!(request.headers.get("user-agent") ?? "").includes("Android")) {
+    return null;
+  }
+  const configured = (env.ANDROID_PACKAGE ?? "").trim();
+  return ANDROID_PACKAGE_PATTERN.test(configured)
+    ? configured
+    : DEFAULT_ANDROID_PACKAGE;
+}
+
+async function page(
+  { request, lang, androidPackage },
+  status,
+  view,
+  switchHref = null,
+) {
+  const html = renderResetPage({ lang, view, switchHref, androidPackage });
   return new Response(request.method === "HEAD" ? null : html, {
     status,
     headers: {

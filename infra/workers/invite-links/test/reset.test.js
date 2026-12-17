@@ -367,20 +367,6 @@ describe("POST /reset-password — the API", () => {
     });
   });
 
-  it("still calls the API, without the IP headers, when they cannot reach it", async () => {
-    for (const env of [
-      { ...ENV, PROXY_SECRET: "" },
-      { ...ENV, API_ORIGIN: "https://api.on-set.app" },
-    ]) {
-      calls = [];
-      const res = await post(form(), { env });
-      assert.equal(res.status, 200);
-      assert.equal(calls.length, 1);
-      assert.equal(calls[0].init.headers[CLIENT_IP_HEADER], undefined);
-      assert.equal(calls[0].init.headers[PROXY_SECRET_HEADER], undefined);
-    }
-  });
-
   it("shows success and ignores the TokenPair", async () => {
     const res = await post(form());
     assert.equal(res.status, 200);
@@ -435,6 +421,28 @@ describe("POST /reset-password — the API", () => {
     assert.match(ar, /<h1>صلاحية اللينك ده خلصت<\/h1>/);
   });
 
+  it("403 ACCOUNT_LOCKED: its own page, no form, no token", async () => {
+    apiAnswers({ code: "ACCOUNT_LOCKED" }, 403);
+    const res = await post(form());
+    assert.equal(res.status, 403);
+    assertPageHeaders(res);
+    const html = await res.text();
+    assert.match(
+      html,
+      /<h1>This account can&#39;t be used<\/h1>\n<p class="intro">Contact support from the app\.<\/p>/,
+    );
+    assert.match(
+      html,
+      /<a class="button primary" href="onset:\/\/">Open in the app<\/a>/,
+    );
+    assert.doesNotMatch(html, /Something went wrong|Try again/);
+    assertNoForm(html);
+    assertNoPassword(html);
+    const ar = await (await post(form(), { query: "?lang=ar" })).text();
+    assert.match(ar, /<h1>الحساب ده مينفعش يتستخدم<\/h1>/);
+    assert.match(ar, /كلّم الدعم من التطبيق\./);
+  });
+
   it("WEAK_PASSWORD: the form again with the message", async () => {
     apiAnswers({ code: "WEAK_PASSWORD" }, 400);
     const res = await post(form());
@@ -482,6 +490,8 @@ describe("POST /reset-password — the API", () => {
       () => Response.json({ code: "constructor" }, { status: 400 }),
       () => new Response("not json", { status: 400 }),
       () => Response.json({ code: "UNAUTHORIZED" }, { status: 401 }),
+      () => Response.json({ code: "FORBIDDEN" }, { status: 403 }),
+      () => Response.json({ code: "ACCOUNT_LOCKED" }, { status: 400 }),
       () => new Response(null, { status: 302, headers: { location: "/x" } }),
       () => new Response("", { status: 503 }),
     ];
@@ -491,14 +501,6 @@ describe("POST /reset-password — the API", () => {
       assert.equal(res.status, 502);
       assert.match(await res.text(), /Something went wrong/);
     }
-  });
-
-  it("refuses a non-https API_ORIGIN without calling it", async () => {
-    const res = await post(form(), {
-      env: { ...ENV, API_ORIGIN: "http://api.example.test" },
-    });
-    assert.equal(res.status, 502);
-    assert.equal(calls.length, 0);
   });
 
   it("logs nothing", async () => {
@@ -543,6 +545,161 @@ describe("/reset-password — other requests", () => {
   });
 });
 
+describe("/reset-password — without the visitor's IP: Open in the app only", () => {
+  // Every web reset would share one per-IP bucket at the API: no form, no call.
+  const cases = [
+    ["no PROXY_SECRET", { ...ENV, PROXY_SECRET: "" }, {}],
+    ["no API_ORIGIN (the public host)", { ...ENV, API_ORIGIN: "" }, {}],
+    [
+      "API_ORIGIN is api.on-set.app",
+      { ...ENV, API_ORIGIN: "https://api.on-set.app" },
+      {},
+    ],
+    [
+      "a non-https API_ORIGIN",
+      { ...ENV, API_ORIGIN: "http://api.example.test" },
+      {},
+    ],
+    ["no visitor IP", ENV, { "cf-connecting-ip": "" }],
+  ];
+  const appLink = `href="onset://auth/reset-password?token=${TOKEN}"`;
+
+  for (const [label, env, headers] of cases) {
+    it(`${label}: GET shows Open in the app and no form`, async () => {
+      const res = await get(`/reset-password?token=${TOKEN}&lang=en`, {
+        env,
+        headers,
+      });
+      assert.equal(res.status, 200);
+      assertPageHeaders(res);
+      const html = await res.text();
+      assert.match(html, /<h1>Set a new password<\/h1>/);
+      assert.match(
+        html,
+        /<p class="intro">Set your new password in the app\. Tap Open in the app\.<\/p>/,
+      );
+      assert.ok(html.includes(`<a class="button primary" ${appLink}>`));
+      assert.doesNotMatch(html, /<form|<input|<script/);
+      assert.equal(calls.length, 0);
+    });
+
+    it(`${label}: POST calls nothing, whatever the form says`, async () => {
+      for (const fields of [form(), form({ confirm: "S3cret-other" })]) {
+        const res = await post(fields, { env, headers });
+        assert.equal(res.status, 503);
+        assertPageHeaders(res);
+        const html = await res.text();
+        assert.match(html, /Set your new password in the app\./);
+        assert.ok(html.includes(appLink));
+        assert.doesNotMatch(html, /<form|<input|<script|match/);
+        assertNoPassword(html);
+      }
+      assert.equal(calls.length, 0);
+    });
+  }
+
+  it("is in Arabic too", async () => {
+    const env = { ...ENV, PROXY_SECRET: "" };
+    const html = await (
+      await get(`/reset-password?token=${TOKEN}`, { env })
+    ).text();
+    assert.match(html, /<h1>اختار باسورد جديد<\/h1>/);
+    assert.match(html, /اختار الباسورد الجديد من التطبيق\./);
+  });
+
+  it("with the IP headers possible, the form is back and the API gets them", async () => {
+    const html = await (await get(`/reset-password?token=${TOKEN}`)).text();
+    assertForm(html);
+    await post(form());
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].init.headers[CLIENT_IP_HEADER], VISITOR_IP);
+    assert.equal(calls[0].init.headers[PROXY_SECRET_HEADER], SECRET);
+  });
+});
+
+describe("/reset-password — Open in the app on Android and elsewhere", () => {
+  const ANDROID_UA =
+    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36";
+  const IPHONE_UA =
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
+  const intent = (pkg = "app.onset") =>
+    `href="intent://auth/reset-password?token=${TOKEN}#Intent;scheme=onset;package=${pkg};end"`;
+
+  it("Android: an intent: URL pinned to the app's package, never onset:// with the token", async () => {
+    const html = await (
+      await get(`/reset-password?token=${TOKEN}&lang=en`, {
+        headers: { "user-agent": ANDROID_UA },
+      })
+    ).text();
+    assert.ok(
+      html.includes(`<a class="button" ${intent()}>Open in the app</a>`),
+    );
+    assert.doesNotMatch(html, /onset:\/\/auth/);
+    assert.match(html, /<form /);
+  });
+
+  it("Android without the IP headers: the intent link is the only action", async () => {
+    const html = await (
+      await get(`/reset-password?token=${TOKEN}&lang=en`, {
+        env: { ...ENV, PROXY_SECRET: "" },
+        headers: { "user-agent": ANDROID_UA },
+      })
+    ).text();
+    assert.ok(html.includes(`<a class="button primary" ${intent()}>`));
+    assert.doesNotMatch(html, /onset:\/\/auth|<form/);
+  });
+
+  it("Android: the package comes from ANDROID_PACKAGE when it is a package name", async () => {
+    const custom = await (
+      await get(`/reset-password?token=${TOKEN}`, {
+        env: { ...ENV, ANDROID_PACKAGE: "com.example.onset" },
+        headers: { "user-agent": ANDROID_UA },
+      })
+    ).text();
+    assert.ok(custom.includes(intent("com.example.onset")));
+    for (const bad of ["", "evil;end", "app"]) {
+      const html = await (
+        await get(`/reset-password?token=${TOKEN}`, {
+          env: { ...ENV, ANDROID_PACKAGE: bad },
+          headers: { "user-agent": ANDROID_UA },
+        })
+      ).text();
+      assert.ok(
+        html.includes(intent()),
+        `falls back for ${JSON.stringify(bad)}`,
+      );
+    }
+  });
+
+  it("iOS and desktop: onset://auth/reset-password?token=…", async () => {
+    for (const ua of [IPHONE_UA, "Mozilla/5.0 (Macintosh)", ""]) {
+      const html = await (
+        await get(`/reset-password?token=${TOKEN}`, {
+          headers: { "user-agent": ua },
+        })
+      ).text();
+      assert.ok(
+        html.includes(`href="onset://auth/reset-password?token=${TOKEN}"`),
+      );
+      assert.doesNotMatch(html, /intent:/);
+    }
+  });
+
+  it("pages without a token keep plain onset://, on Android too", async () => {
+    const headers = { "user-agent": ANDROID_UA };
+    const done = await (await post(form(), { headers })).text();
+    assert.match(done, /<a class="button primary" href="onset:\/\/">/);
+    apiAnswers({ code: "RESET_TOKEN_EXPIRED" }, 400);
+    const expired = await (await post(form(), { headers })).text();
+    assert.match(expired, /<a class="button primary" href="onset:\/\/">/);
+    const invalid = await (await get("/reset-password", { headers })).text();
+    assert.match(invalid, /<a class="button primary" href="onset:\/\/">/);
+    for (const html of [done, expired, invalid]) {
+      assert.doesNotMatch(html, /intent:|token=/);
+    }
+  });
+});
+
 describe("token shape and escaping", () => {
   it("accepts URL-safe tokens of 16 to 256 characters", () => {
     assert.equal(parseResetToken(TOKEN), TOKEN);
@@ -570,5 +727,21 @@ describe("token shape and escaping", () => {
       html,
       /href="onset:\/\/auth\/reset-password\?token=%22%3E%3Cscript%3Ealert\(1\)%3C%2Fscript%3E%26&#39;"/,
     );
+  });
+
+  it("escapes the token inside the Android intent: URL", () => {
+    const token = `x;package=evil;end#Intent;scheme=evil;end"<`;
+    const html = renderResetPage({
+      lang: "en",
+      view: { state: "APP_ONLY", token },
+      switchHref: null,
+      androidPackage: "app.onset",
+    });
+    const href = /<a class="button primary" href="([^"]*)">/.exec(html)[1];
+    assert.equal(
+      href,
+      "intent://auth/reset-password?token=x%3Bpackage%3Devil%3Bend%23Intent%3Bscheme%3Devil%3Bend%22%3C#Intent;scheme=onset;package=app.onset;end",
+    );
+    assert.equal(href.split("#").length, 2);
   });
 });

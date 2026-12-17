@@ -27,12 +27,13 @@
     // sets it to the Cloud Run URL (API_RUN_URL) so the client IP can be passed on with
     // PROXY_SECRET (lib/api.js). Left at api.on-set.app (or without PROXY_SECRET) the invite
     // page never looks a code up and shows the neutral version: the code, Copy, Open in the
-    // app; the reset page still calls the API, without the visitor's IP.
+    // app; the reset page has no form (Open in the app only) and calls nothing.
     "API_ORIGIN": "https://api.on-set.app",
     // ecc-mobile app.json: ios.appleTeamId and ios.bundleIdentifier. Not secrets.
     "APPLE_TEAM_ID": "LY8LHRDJ97",
     "IOS_BUNDLE_ID": "app.on-set",
-    // ecc-mobile app.json: android.package.
+    // ecc-mobile app.json: android.package. Also the package the reset page's Android
+    // intent: link is pinned to (lib/reset.js).
     "ANDROID_PACKAGE": "app.onset",
     // SHA-256 of the app signing certificate(s), comma-separated, "AA:BB:…" (32 bytes each).
     // Play Console -> App integrity -> App signing key certificate (and the upload key's if
@@ -44,10 +45,10 @@
     // GET / redirects here when set (only reached if a route for on-set.app/ is added).
     "HOME_URL": "",
   },
-  // Optional secret (wrangler secret put PROXY_SECRET): the same value as GCP secret
-  // proxy-shared-secret. With it and the Cloud Run API_ORIGIN, the visitor's IP reaches the
-  // API's per-IP rate limit, the invite page shows inviter details and the code's state, and
-  // reset attempts are rate-limited per visitor instead of per Worker address.
+  // Secret, optional for invites and required for the reset form (wrangler secret put
+  // PROXY_SECRET): the same value as GCP secret proxy-shared-secret. With it and the Cloud
+  // Run API_ORIGIN, the visitor's IP reaches the API's per-IP rate limit, the invite page
+  // shows inviter details and the code's state, and the reset page offers its form.
   // Query strings are left out of request URLs in Workers Logs and traces: a reset link's
   // ?token= is a credential for up to 60 minutes. The Worker itself logs nothing.
   "observability": { "enabled": true, "redact_query_string": true },
