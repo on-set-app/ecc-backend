@@ -404,6 +404,8 @@ It runs whether or not a reason was sent, and set-2 builds get it too. On commit
   projects → `WITHDRAWN`. Their pending tape requests (`REQUESTED`) → `DECLINED`.
 - **Bookings.** `ISSUED` bookings from that producer → `DECLINED`. `ACCEPTED` bookings are **not**
   touched (see open questions); the confirmation sheet tells the talent they stay.
+  *Superseded 2026-12-18 by `simplification/02-block-after-booking.md`: `ACCEPTED` bookings whose
+  shoot has not ended → `CANCELLED`, and the producer's posts answer `THREAD_CLOSED`.*
 - **Invitations.** `PENDING` invitations from that producer → `DECLINED`.
 - **Threads.** Every thread between the two → `CLOSED` / `ARCHIVED`. Posting then answers the
   existing `THREAD_BLOCKED`. Unblocking does not reopen anything.
@@ -548,10 +550,9 @@ Both ways out land on Create project. Verification and the publish gate are set 
 No other new notifications. The B1 prompts are in-app only. Taxonomy changes notify nobody.
 
 ## Open questions for the owner
-1. **Accepted bookings on block.** Decision 7 says to decline *pending* bookings. This contract
-   leaves `ACCEPTED` (confirmed) bookings and keeps them in force, while still closing the threads.
-   Should a block also cancel confirmed bookings, or should their thread stay open until the shoot
-   is done?
+1. ~~**Accepted bookings on block.**~~ **Answered 2026-12-18:** a block cancels `ACCEPTED`
+   bookings whose shoot has not ended; ended ones stay, read only. See
+   `simplification/02-block-after-booking.md`.
 2. ~~**Block reasons.**~~ **Answered 2026-12-16:** the owner chose the seven reasons in §4.1
    (Other needs a note).
 3. **Group decides `entityType`.** "Independent professional" ⇒ individual (ID only); the other
