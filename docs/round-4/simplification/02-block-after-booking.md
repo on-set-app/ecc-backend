@@ -7,6 +7,11 @@ Error envelope and conventions are as in `SET1-CONTRACT.md` (`code` + `params`).
 additive on the wire. Older builds keep working: they ignore the new fields. The two new error
 codes are ordinary `403`s, and the producer's thread send now answers an existing code (§8).
 
+The product owner's answers of 2026-12-18 are built in: the talent's credits keep the booking,
+the producer's Booked folder matches the booked count, the admin block row counts cancelled
+bookings, a cancelled booking frees its seat, a talent can't apply to a producer they blocked
+(§2.4), and legacy bookings with no shoot dates are cancelled by a block.
+
 ## 1. The rule
 Only a talent can block a producer, as before. Producers still can't (`POST /v1/talents/me/block`
 and the new preview both answer `403` to a producer).
@@ -17,7 +22,9 @@ When a talent blocks a producer, inside the block transaction:
   shoot has not ended becomes `CANCELLED`, recorded as cancelled by the block. "Ended" is the
   rule the completion gate already uses: the last shoot day is `shootEnd`, or `shootStart` for a
   one-day shoot, and the shoot has ended once that Cairo day is over. A legacy project with no
-  dates has not ended, so its booking is cancelled too.
+  dates has not ended, so its booking is cancelled too (confirmed by the product owner).
+  A cancelled booking frees its role's headcount seat, so another talent's offer on that role
+  can be accepted.
 - **Bookings whose shoot has ended stay as they are** (`ACCEPTED` or `COMPLETED`). They are read
   only while the block lasts.
 - The rest of the §4.2 cascade is unchanged: applications withdrawn, `ISSUED` offers declined,
@@ -80,6 +87,26 @@ This **replaces QA 2026-11-02 N-3** (the unblock used to reopen the threads the 
   closed while the block lasts. Their `closed` reads `false` again.
 - `closedByBlock` reads `false` after the unblock, even though the thread stays closed.
 - The unblock sends no events and no notices.
+
+### 2.4 `POST /v1/roles/:roleId/applications`: no applying to a producer you blocked
+While a talent has blocked a producer, their application to any of that producer's roles is
+refused. Only the talent sees this answer, so it names the block:
+```jsonc
+// 403
+{
+  "code": "APPLICATION_NOT_ALLOWED",           // existing code
+  "title": "You blocked this producer",
+  "detail": "Unblock them to apply to their roles.",
+  "params": { "reason": "PRODUCER_BLOCKED" }   // new: handle this one
+  // type, status, requestId, timestamp as usual
+}
+```
+- Mobile handles `code === "APPLICATION_NOT_ALLOWED"` with `params.reason === "PRODUCER_BLOCKED"`:
+  say they blocked this producer and point to Blocked accounts to unblock. Other
+  `APPLICATION_NOT_ALLOWED` answers carry no `params.reason`, as before.
+- It is checked after the role-open check, so a closed role still answers `ROLE_NOT_OPEN` first.
+- Nothing is created. After an unblock the talent can apply again.
+- Other producers' roles are not affected.
 
 ## 3. New and changed fields
 
@@ -170,7 +197,7 @@ but can't change them. Every answer is neutral.
 
 | Producer route | Answer while blocked |
 |---|---|
-| `GET /v1/projects/:projectId/applications` | works (unchanged) |
+| `GET /v1/projects/:projectId/applications` | works; `?folder=booked` leaves this talent out, to match the booked count (§9) |
 | `GET /v1/applications/:id` | works (unchanged) |
 | `POST /v1/applications/:id/shortlist` | `403 APPLICATION_CLOSED` |
 | `POST /v1/applications/:id/unshortlist` | `403 APPLICATION_CLOSED` |
@@ -228,6 +255,9 @@ Older `CANCELLED` rows were backfilled as far as the data allows:
   - Mobile picks the key and the en/ar copy.
 - **Producer's application screens:** shortlist, reject and note actions on that talent answer
   `403 APPLICATION_CLOSED`. Show a neutral "This application is closed".
+- **Talent's apply button:** applying to a role of a producer they blocked answers
+  `403 APPLICATION_NOT_ALLOWED` with `params.reason: "PRODUCER_BLOCKED"` (§2.4). Say they
+  blocked this producer, with a way to Blocked accounts.
 - **Thread send, producer:** posting into a block-closed thread now answers `409 THREAD_CLOSED`
   (it was `403 THREAD_BLOCKED`, which gave the block away). The talent still gets
   `403 THREAD_BLOCKED`. Both codes already exist: `THREAD_CLOSED` is the one an archived thread
@@ -238,12 +268,26 @@ Blocked or cancelled bookings no longer count as booked anywhere a producer sees
 - project and role stats `booked`;
 - the producer's lifetime `rolesCast` and `talentBooked`;
 - the public productions list and its total;
-- the contact-reveal check, "has an accepted booking with this producer".
+- the contact-reveal check, "has an accepted booking with this producer";
+- the producer's "Booked" applications folder (`GET /v1/projects/:projectId/applications?folder=booked`),
+  so the list matches the count. The other folders, and the list with no folder, are unchanged.
 
 The rating reminder for an ended booking between a blocked pair is not sent.
 
-Left as they are, as open questions for the owner:
+Decided by the product owner (2026-12-18):
 - The talent's own credits keep the booking: the talent did the shoot.
-- The producer's "Booked" applications folder still lists the application while its count drops.
+- A booking the block cancelled frees its role's headcount seat (§1). An ended booking the block
+  left alone still holds its seat.
+
+Unchanged:
 - The producer's bookings list still shows the booking, marked `closed`.
-- The admin metrics funnel is unchanged.
+- The admin metrics funnel.
+
+## 10. Admin: the block row counts cancelled bookings
+`GET /v1/admin/talent-blocks` rows gain `cascade.cancelledBookings`: the `ACCEPTED` bookings the
+block cancelled, totalled over the block's requests like the other counts.
+- A block made before this change that already had counts shows `0`. That is exact: no block
+  cancelled a booking before.
+- A block from before the counts were kept still shows `cascade: null`.
+- The database CHECK `TalentProducerBlock_cascade_counts` now covers all five counts.
+
