@@ -71,7 +71,12 @@ export async function closeAccountActivity(
   if (issued.length > 0) {
     await tx.booking.updateMany({
       where: { id: { in: issued.map((b) => b.id) }, status: "ISSUED" },
-      data: { status: "CANCELLED", cancelledAt: now },
+      // Neither side's own cancel: reads as such to both (cancelledByViewer).
+      data: {
+        status: "CANCELLED",
+        cancelledAt: now,
+        cancelReasonCode: "SYSTEM",
+      },
     });
   }
 

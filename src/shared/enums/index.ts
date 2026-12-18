@@ -624,6 +624,20 @@ export function isBookingStatus(value: unknown): value is BookingStatus {
   );
 }
 
+// Round 4 simplification 02: who or what cancelled a booking. Mirrors enum
+// BookingCancelReason in prisma/schema.prisma (PRODUCER: their cancel, or a
+// reject / un-shortlist; TALENT: a withdrawal; BLOCKED: the talent blocked
+// the producer before the shoot ended; SYSTEM: an account closure or the
+// minor-roles cleanup). Not on the wire as such: BookingView carries
+// `cancelledByViewer`, and `cancelReasonCode` "BLOCKED" for the talent only.
+export const BookingCancelReasonValues = [
+  "PRODUCER",
+  "TALENT",
+  "BLOCKED",
+  "SYSTEM",
+] as const;
+export type BookingCancelReason = (typeof BookingCancelReasonValues)[number];
+
 // --- Sprint 5: Notification module -------------------------------------------
 // Each NotificationType string is a stable wire identifier — it ends up in
 // the database AND in mobile push payloads later (Sprint 6), so renames are
@@ -696,6 +710,11 @@ export const NotificationTypeValues = [
   // Neutral by design: never says "blocked" and never gives the reason.
   // params: talent, project. Routes to /projects/<projectId>.
   "TALENT_UNAVAILABLE",
+  // Round 4 simplification 02: a talent's block cancelled one of the
+  // producer's bookings (its shoot had not ended). One per booking, to the
+  // producer. Neutral: says the booking was cancelled, never why. params:
+  // talent, role, project. Routes to /applications/<applicationId>.
+  "PRODUCER_BOOKING_CANCELLED",
 ] as const;
 export type NotificationType = (typeof NotificationTypeValues)[number];
 
@@ -735,6 +754,7 @@ export const NotificationTypes = {
   ProducerVerificationExpired: "PRODUCER_VERIFICATION_EXPIRED",
   ReferralSeatEarned: "REFERRAL_SEAT_EARNED",
   TalentUnavailable: "TALENT_UNAVAILABLE",
+  ProducerBookingCancelled: "PRODUCER_BOOKING_CANCELLED",
 } as const satisfies Record<string, NotificationType>;
 
 // --- ON-SET Phase 8: notification priority -----------------------------------

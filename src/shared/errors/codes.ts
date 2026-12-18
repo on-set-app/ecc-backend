@@ -97,6 +97,11 @@ export const ErrorCodes = {
   // ON-SET 2 (R-16): the producer's private notes on one applicant are full
   // (APPLICATION_NOTES_MAX_PER_APPLICATION). Delete one to add another.
   APPLICATION_NOTE_LIMIT: "APPLICATION_NOTE_LIMIT",
+  // Round 4 simplification 02: 403 on a producer's change to an application
+  // (shortlist, un-shortlist, reject, a new private note) while its talent
+  // has blocked that producer. Neutral on purpose, like BOOKING_CLOSED: it
+  // never says why the application is closed.
+  APPLICATION_CLOSED: "APPLICATION_CLOSED",
 
   // Booking (Sprint 5)
   BOOKING_NOT_ALLOWED: "BOOKING_NOT_ALLOWED",
@@ -106,6 +111,11 @@ export const ErrorCodes = {
   BOOKING_APPLICATION_NOT_BOOKABLE: "BOOKING_APPLICATION_NOT_BOOKABLE",
   // Accepting would put more talent on the role than its headcount.
   BOOKING_ROLE_FULL: "BOOKING_ROLE_FULL",
+  // Round 4 simplification 02: 403 on every booking action (offer, accept,
+  // decline, cancel, complete, paid attestation, rating) while the booking's
+  // talent has blocked its producer. Same answer for both sides, and neutral
+  // on purpose: it never says why the booking is closed.
+  BOOKING_CLOSED: "BOOKING_CLOSED",
 
   // Messaging (Sprint 6)
   THREAD_MUST_BE_PRODUCER_INITIATED: "THREAD_MUST_BE_PRODUCER_INITIATED",

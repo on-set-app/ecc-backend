@@ -158,6 +158,7 @@ function makeCreditRow(overrides: Partial<Booking> = {}): CreditRow {
     agreedPayAmountEgp: 50000,
     note: null,
     cancellationReason: null,
+    cancelReasonCode: null,
     declineReason: null,
     issuedAt: now,
     acceptedAt: now,

@@ -8,6 +8,7 @@ import {
 } from "../../common/errors/app-error";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import {
+  ApplicationClosedError,
   ApplicationExistsError,
   ApplicationInvalidTransitionError,
   ApplicationNotAllowedError,
@@ -1272,13 +1273,14 @@ describe("ApplicationService — QA 2026-11-02", () => {
     );
   });
 
+  // Round 4 simplification 02: the cancelled offers record who cancelled them.
   it.each([
-    ["withdraw", "SHORTLISTED", true],
-    ["reject", "SHORTLISTED", true],
-    ["unshortlist", "SHORTLISTED", true],
-    ["shortlist", "SUBMITTED", false],
+    ["withdraw", "SHORTLISTED", "TALENT"],
+    ["reject", "SHORTLISTED", "PRODUCER"],
+    ["unshortlist", "SHORTLISTED", "PRODUCER"],
+    ["shortlist", "SUBMITTED", null],
   ] as const)(
-    "%s cancels ISSUED offers: %s → %s",
+    "%s cancels ISSUED offers: %s → cancelled by %s",
     async (verb, status, cancels) => {
       const { svc, repo } = makeService();
       repo.findById.mockResolvedValue(makeEmbed({ status }));
@@ -1292,7 +1294,7 @@ describe("ApplicationService — QA 2026-11-02", () => {
         "a1",
         expect.any(Array),
         expect.any(String),
-        { cancelIssuedOffers: cancels },
+        { offersCancelledBy: cancels },
       );
     },
   );
@@ -1397,7 +1399,7 @@ describe("ApplicationService.rejectMany", () => {
       ["a1", "a2"],
       ["SUBMITTED", "SHORTLISTED"],
       "REJECTED",
-      { cancelIssuedOffers: true },
+      { offersCancelledBy: "PRODUCER" },
     );
     expect(repo.transition).not.toHaveBeenCalled();
     expect(result.results).toEqual([
@@ -1628,6 +1630,110 @@ describe("ApplicationService.rejectMany", () => {
     const { svc } = makeService();
     await expect(svc.rejectMany("u-prod", [])).rejects.toBeInstanceOf(
       ValidationError,
+    );
+  });
+});
+
+// =============================================================================
+// Round 4 simplification 02 — the talent has blocked the producer: every
+// producer change to the application answers 403 APPLICATION_CLOSED (neutral),
+// whatever state it is in. Reads still work.
+// =============================================================================
+
+describe("ApplicationService — closed to a producer the talent blocked", () => {
+  function blockedEmbed(overrides: Partial<Application> = {}) {
+    const app = makeEmbed(overrides);
+    return {
+      ...app,
+      talent: { ...app.talent, blockedProducers: ["p1"] },
+    } as ApplicationWithEmbeds;
+  }
+
+  it.each([
+    ["shortlist", "SUBMITTED"],
+    ["unshortlist", "SHORTLISTED"],
+    ["reject", "SUBMITTED"],
+    // What the block's cascade leaves behind answers the same.
+    ["shortlist", "WITHDRAWN"],
+    ["reject", "BOOKED"],
+  ] as const)(
+    "%s on a %s application → APPLICATION_CLOSED, nothing written",
+    async (verb, status) => {
+      const { svc, repo, events } = makeService();
+      repo.findById.mockResolvedValue(blockedEmbed({ status }));
+
+      const err = await svc[verb]("u-prod", "a1").catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(ApplicationClosedError);
+      expect(err).toMatchObject({ code: "APPLICATION_CLOSED", status: 403 });
+      expect(JSON.stringify(err)).not.toMatch(/block/i);
+      expect(repo.transition).not.toHaveBeenCalled();
+      expect(events.emitAsync).not.toHaveBeenCalled();
+    },
+  );
+
+  it("still lets the producer read it", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(blockedEmbed({ status: "WITHDRAWN" }));
+    const view = await svc.getOneForProducer("u-prod", "a1");
+    expect(view.status).toBe("WITHDRAWN");
+  });
+
+  it("bulk reject skips it and rejects the rest", async () => {
+    const { svc, repo, producers } = makeService();
+    producers.findById.mockResolvedValue({
+      id: "p1",
+      userId: "u-prod",
+      companyName: "Acme",
+    });
+    repo.findManyByIds.mockResolvedValue([
+      makeEmbed({ id: "a1", status: "SUBMITTED" }),
+      blockedEmbed({ id: "a2", status: "SUBMITTED" }),
+    ]);
+    repo.transitionMany.mockImplementation(async (ids: string[]) =>
+      ids.map((id) => ({
+        application: makeEmbed({ id, status: "REJECTED" }),
+        cancelledBookingIds: [],
+      })),
+    );
+
+    const result = await svc.rejectMany("u-prod", ["a1", "a2"]);
+
+    expect(repo.transitionMany).toHaveBeenCalledWith(
+      ["a1"],
+      expect.any(Array),
+      "REJECTED",
+      { offersCancelledBy: "PRODUCER" },
+    );
+    expect(result.results).toEqual([
+      { applicationId: "a1", outcome: "REJECTED", status: "REJECTED" },
+      { applicationId: "a2", outcome: "SKIPPED", status: "SUBMITTED" },
+    ]);
+  });
+
+  it("assertProducerMayChangeApplication: owner check first, then closed", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValueOnce(blockedEmbed());
+    await expect(
+      svc.assertProducerMayChangeApplication("u-prod", "a1"),
+    ).rejects.toBeInstanceOf(ApplicationClosedError);
+
+    repo.findById.mockResolvedValueOnce(makeEmbed());
+    await expect(
+      svc.assertProducerMayChangeApplication("u-prod", "a1"),
+    ).resolves.toBeUndefined();
+  });
+
+  it("a stranger still gets the 404, never a hint the application is closed", async () => {
+    const { svc, repo } = makeService({
+      producer: { id: "p-other", userId: "u-other-prod" },
+    });
+    repo.findById.mockResolvedValue(blockedEmbed());
+    await expect(
+      svc.assertProducerMayChangeApplication("u-other-prod", "a1"),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    await expect(svc.reject("u-other-prod", "a1")).rejects.toBeInstanceOf(
+      NotFoundError,
     );
   });
 });

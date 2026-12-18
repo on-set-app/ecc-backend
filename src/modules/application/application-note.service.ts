@@ -40,7 +40,10 @@ export function toApplicationNoteView(
 //   - no audit-log row and no log line carrying the body.
 // Ownership is the producer application endpoints' own check (404 for an
 // application on someone else's project), then every query is also scoped
-// to the author.
+// to the author. While the applicant has blocked the producer, a new note is
+// refused like every other change to the application (403
+// APPLICATION_CLOSED, round 4 simplification 02); reading and deleting the
+// producer's own notes still work, as they touch nothing of the talent's.
 // =============================================================================
 @Injectable()
 export class ApplicationNoteService {
@@ -66,7 +69,7 @@ export class ApplicationNoteService {
     applicationId: string,
     input: CreateApplicationNoteInput,
   ): Promise<ApplicationNoteView> {
-    await this.applications.assertProducerOwnsApplication(
+    await this.applications.assertProducerMayChangeApplication(
       userId,
       applicationId,
     );

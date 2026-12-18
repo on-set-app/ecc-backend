@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import type { Prisma, Rating, RatingDirection } from "@prisma/client";
+import { Prisma, type Rating, type RatingDirection } from "@prisma/client";
 
 import {
   RATING_RECOMMEND_MIN_COUNT,
@@ -7,6 +7,7 @@ import {
 } from "@shared";
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
+import { assertBookingOpen } from "../booking/booking-closed";
 
 // =============================================================================
 // RatingRepository — data access for booking ratings + cached aggregates.
@@ -19,7 +20,14 @@ import { PrismaService } from "../../infra/prisma/prisma.service";
 /** Booking context needed to authorize + notify a rating submission. */
 export type BookingForRating = Prisma.BookingGetPayload<{
   include: {
-    talent: { select: { id: true; userId: true; displayName: true } };
+    talent: {
+      select: {
+        id: true;
+        userId: true;
+        displayName: true;
+        blockedProducers: true;
+      };
+    };
     producer: { select: { id: true; userId: true; companyName: true } };
     role: { select: { title: true; project: { select: { title: true } } } };
   };
@@ -43,7 +51,14 @@ export class RatingRepository {
     return this.prisma.booking.findUnique({
       where: { id: bookingId },
       include: {
-        talent: { select: { id: true, userId: true, displayName: true } },
+        talent: {
+          select: {
+            id: true,
+            userId: true,
+            displayName: true,
+            blockedProducers: true,
+          },
+        },
         producer: { select: { id: true, userId: true, companyName: true } },
         role: { select: { title: true, project: { select: { title: true } } } },
       },
@@ -58,9 +73,19 @@ export class RatingRepository {
    * Create the rating and refresh the subject profile's cached
    * aggregates in one transaction. The aggregate is recomputed from the
    * Rating table (not incremented) so it self-heals from any drift.
+   *
+   * Round 4 simplification 02: throws BOOKING_CLOSED while the talent has
+   * blocked the producer. The talent row is locked first, FOR NO KEY UPDATE
+   * like the block's own first lock (TalentBlockRepository.lockTalent), so a
+   * rating and a block on the pair run one after the other and the check
+   * reads what a block before it committed.
    */
   createAndRecalcAggregates(data: CreateRatingData): Promise<Rating> {
     return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw(
+        Prisma.sql`SELECT "id" FROM "TalentProfile" WHERE "id" = ${data.talentId} FOR NO KEY UPDATE`,
+      );
+      await assertBookingOpen(tx, data);
       const rating = await tx.rating.create({
         data: {
           bookingId: data.bookingId,

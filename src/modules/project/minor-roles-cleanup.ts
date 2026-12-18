@@ -145,7 +145,11 @@ export async function closeMinorRoles(
     if (scope.offersCancelled.length > 0) {
       await tx.booking.updateMany({
         where: { id: { in: [...scope.offersCancelled] }, status: "ISSUED" },
-        data: { status: "CANCELLED", cancelledAt: now },
+        data: {
+          status: "CANCELLED",
+          cancelledAt: now,
+          cancelReasonCode: "SYSTEM",
+        },
       });
     }
     if (scope.bookingsFlagged.length > 0) {

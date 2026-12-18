@@ -632,6 +632,39 @@ export class BookingInvalidTransitionError extends AppError {
 }
 
 /**
+ * Round 4 simplification 02: the application's talent has blocked the
+ * producer, so the producer can no longer change it (shortlist, un-shortlist,
+ * reject, add a note) until an unblock. 403 with a neutral title and detail:
+ * it never names the cause. Reads still work.
+ */
+export class ApplicationClosedError extends AppError {
+  readonly code = ErrorCodes.APPLICATION_CLOSED;
+  readonly status = 403;
+
+  constructor() {
+    super(
+      "This application is closed",
+      "No changes can be made to this application.",
+    );
+  }
+}
+
+/**
+ * Round 4 simplification 02: the booking's talent has blocked its producer,
+ * so no action on it (or a new offer between them) is possible until an
+ * unblock. 403, the same code, title and detail for both sides; it never
+ * names the cause, so the producer cannot tell it from any other closure.
+ */
+export class BookingClosedError extends AppError {
+  readonly code = ErrorCodes.BOOKING_CLOSED;
+  readonly status = 403;
+
+  constructor() {
+    super("This booking is closed", "No changes can be made to this booking.");
+  }
+}
+
+/**
  * Producer attempted to issue a second booking for a (role, talent) pair
  * while an existing booking is still ACTIVE (ISSUED or ACCEPTED). They
  * must cancel the existing one first. 409 because the conflict is on

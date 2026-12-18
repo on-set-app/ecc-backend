@@ -5,6 +5,7 @@ import { Events } from "@shared";
 
 import { NotFoundError } from "../../common/errors/app-error";
 import {
+  BookingClosedError,
   ReviewAlreadyExistsError,
   ReviewNotEligibleError,
 } from "../../common/errors/domain-errors";
@@ -32,13 +33,19 @@ function makeBooking(
     agreedPayAmountEgp: 5000,
     note: null,
     cancellationReason: null,
+    cancelReasonCode: null,
     declineReason: null,
     issuedAt: new Date("2026-01-01T10:00:00Z"),
     acceptedAt: new Date("2026-01-02T10:00:00Z"),
     declinedAt: null,
     cancelledAt: null,
     completedAt: new Date("2026-01-10T10:00:00Z"),
-    talent: { id: "t1", userId: "u-talent", displayName: "Sara Test" },
+    talent: {
+      id: "t1",
+      userId: "u-talent",
+      displayName: "Sara Test",
+      blockedProducers: [],
+    },
     producer: { id: "p1", userId: "u-prod", companyName: "Mizan Studios" },
     role: { title: "Lead", project: { title: "Cairo Nights" } },
     ...overrides,
@@ -103,6 +110,48 @@ describe("RatingService.submit", () => {
     await expect(
       service.submit("u-talent", "b1", { score: 5 }),
     ).rejects.toBeInstanceOf(ReviewNotEligibleError);
+  });
+
+  // Round 4 simplification 02: a completed booking stays read only while the
+  // talent has the producer blocked, so neither side can rate it.
+  it.each([
+    ["the talent", "u-talent"],
+    ["the producer", "u-prod"],
+  ])(
+    "refuses a rating from %s with BOOKING_CLOSED while the talent has the producer blocked",
+    async (_who, userId) => {
+      const { service, repo, events } = makeService(
+        makeBooking({
+          talent: {
+            id: "t1",
+            userId: "u-talent",
+            displayName: "Sara Test",
+            blockedProducers: ["p1"],
+          },
+        } as Partial<BookingForRating>),
+      );
+      await expect(
+        service.submit(userId, "b1", { score: 5 }),
+      ).rejects.toBeInstanceOf(BookingClosedError);
+      expect(repo.createAndRecalcAggregates).not.toHaveBeenCalled();
+      expect(events.emitAsync).not.toHaveBeenCalled();
+    },
+  );
+
+  it("still 404s a stranger on a closed booking (no hint it exists)", async () => {
+    const { service } = makeService(
+      makeBooking({
+        talent: {
+          id: "t1",
+          userId: "u-talent",
+          displayName: "Sara Test",
+          blockedProducers: ["p1"],
+        },
+      } as Partial<BookingForRating>),
+    );
+    await expect(
+      service.submit("u-stranger", "b1", { score: 5 }),
+    ).rejects.toBeInstanceOf(NotFoundError);
   });
 
   it("rejects a second rating from the same side", async () => {

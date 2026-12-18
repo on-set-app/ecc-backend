@@ -3,6 +3,7 @@ import {
   Prisma,
   type Application,
   type ApplicationStatus,
+  type BookingCancelReason,
   type MediaAsset,
 } from "@prisma/client";
 
@@ -120,6 +121,15 @@ const APPLICATION_EMBEDS = {
 const BULK_TRANSITION_TIMEOUT_MS = 15_000;
 const BULK_TRANSITION_MAX_WAIT_MS = 5_000;
 
+export interface TransitionOptions {
+  /**
+   * Cancel the application's ISSUED offers in the same transaction, recorded
+   * as cancelled by this side (Booking.cancelReasonCode: TALENT for a
+   * withdrawal, PRODUCER for a reject or un-shortlist). Null leaves them.
+   */
+  readonly offersCancelledBy: BookingCancelReason | null;
+}
+
 export interface TransitionResult {
   readonly application: ApplicationWithEmbeds;
   readonly cancelledBookingIds: string[];
@@ -134,7 +144,7 @@ async function transitionInTx(
   id: string,
   from: readonly ApplicationStatus[],
   to: ApplicationStatus,
-  opts: { readonly cancelIssuedOffers: boolean },
+  opts: TransitionOptions,
 ): Promise<TransitionResult | null> {
   const moved = await tx.application.updateMany({
     where: { id, status: { in: [...from] } },
@@ -142,7 +152,7 @@ async function transitionInTx(
   });
   if (moved.count === 0) return null;
   let cancelledBookingIds: string[] = [];
-  if (opts.cancelIssuedOffers) {
+  if (opts.offersCancelledBy) {
     const issued = await tx.booking.findMany({
       where: { applicationId: id, status: "ISSUED" },
       select: { id: true },
@@ -150,7 +160,11 @@ async function transitionInTx(
     cancelledBookingIds = issued.map((b) => b.id);
     await tx.booking.updateMany({
       where: { id: { in: cancelledBookingIds }, status: "ISSUED" },
-      data: { status: "CANCELLED", cancelledAt: new Date() },
+      data: {
+        status: "CANCELLED",
+        cancelledAt: new Date(),
+        cancelReasonCode: opts.offersCancelledBy,
+      },
     });
   }
   const application = await tx.application.findUniqueOrThrow({
@@ -354,7 +368,7 @@ export class ApplicationRepository {
    * one of `from`. Returns null when it was not, so N parallel requests have
    * exactly one winner (QA 2026-11-02).
    *
-   * With `cancelIssuedOffers`, any ISSUED offer on the application is
+   * With `offersCancelledBy`, any ISSUED offer on the application is
    * cancelled in the same transaction. An offer must not outlive the
    * shortlist it was made from: a withdrawn, rejected or un-shortlisted
    * application used to keep a live offer that the talent could still
@@ -367,7 +381,7 @@ export class ApplicationRepository {
     id: string,
     from: readonly ApplicationStatus[],
     to: ApplicationStatus,
-    opts: { readonly cancelIssuedOffers: boolean },
+    opts: TransitionOptions,
   ): Promise<TransitionResult | null> {
     return this.prisma.$transaction((tx) =>
       transitionInTx(tx, id, from, to, opts),
@@ -394,7 +408,7 @@ export class ApplicationRepository {
     ids: readonly string[],
     from: readonly ApplicationStatus[],
     to: ApplicationStatus,
-    opts: { readonly cancelIssuedOffers: boolean },
+    opts: TransitionOptions,
   ): Promise<TransitionResult[]> {
     if (ids.length === 0 || from.length === 0) return [];
     const { movedIds, cancelled } = await this.prisma.$transaction(
@@ -414,7 +428,7 @@ export class ApplicationRepository {
           data: { status: to },
         });
         let issued: { id: string; applicationId: string }[] = [];
-        if (opts.cancelIssuedOffers) {
+        if (opts.offersCancelledBy) {
           issued = await tx.booking.findMany({
             where: { applicationId: { in: lockedIds }, status: "ISSUED" },
             select: { id: true, applicationId: true },
@@ -422,7 +436,11 @@ export class ApplicationRepository {
           if (issued.length > 0) {
             await tx.booking.updateMany({
               where: { id: { in: issued.map((b) => b.id) }, status: "ISSUED" },
-              data: { status: "CANCELLED", cancelledAt: new Date() },
+              data: {
+                status: "CANCELLED",
+                cancelledAt: new Date(),
+                cancelReasonCode: opts.offersCancelledBy,
+              },
             });
           }
         }
