@@ -297,13 +297,18 @@ describe("integration — QA lifecycle slice", () => {
         if (res.status >= 300) throw new Error(`block ${res.status}`);
       });
 
-    for (const token of [w.producerToken, w.talentToken]) {
+    // Round 4 simplification 02: only the talent is told why; the producer
+    // gets the answer any closed thread gives.
+    for (const [token, status, code] of [
+      [w.producerToken, 409, "THREAD_CLOSED"],
+      [w.talentToken, 403, "THREAD_BLOCKED"],
+    ] as const) {
       const res = await request(server())
         .post(`/v1/threads/${threadId}/messages`)
         .set("Authorization", `Bearer ${token}`)
         .send({ body: "hello" })
-        .expect(403);
-      expect(res.body.code).toBe("THREAD_BLOCKED");
+        .expect(status);
+      expect(res.body.code).toBe(code);
     }
     const view = await request(server())
       .get(`/v1/threads/${threadId}`)
@@ -312,11 +317,11 @@ describe("integration — QA lifecycle slice", () => {
     expect(view.body.state).toBe("CLOSED");
   });
 
-  // QA 2026-11-02 (N-3): unblocking reopens what the block closed, where it
-  // is still live. Round 4 set 3: a block withdraws a shortlisted
-  // application (it stays withdrawn, so its thread stays shut) but leaves an
-  // ACCEPTED booking in force, so that thread is the one an unblock reopens.
-  it("an unblock reopens the thread the block closed", async () => {
+  // Round 4 simplification 02 (replacing QA 2026-11-02 N-3, which reopened
+  // them): closed threads stay closed after an unblock. The block cancelled
+  // the upcoming ACCEPTED booking and closed its thread; the unblock changes
+  // neither.
+  it("an unblock leaves the thread the block closed, closed", async () => {
     const w = await seed();
     const threadId = await shortlist(w);
     const auth = `Bearer ${w.talentToken}`;
@@ -324,7 +329,7 @@ describe("integration — QA lifecycle slice", () => {
       where: { id: w.applicationId },
       data: { status: "BOOKED" },
     });
-    await prisma.booking.create({
+    const booking = await prisma.booking.create({
       data: {
         applicationId: w.applicationId,
         roleId: w.roleId,
@@ -359,18 +364,22 @@ describe("integration — QA lifecycle slice", () => {
       .expect((res) => {
         if (res.status >= 300) throw new Error(`unblock ${res.status}`);
       });
-    const reopened = await eventually(
-      () => prisma.thread.findUniqueOrThrow({ where: { id: threadId } }),
-      (t) => t.closedAt === null,
-    );
-    expect(reopened.closedAt).toBeNull();
-    expect(reopened.conversationStatus).toBe("CONFIRMED");
+    await new Promise((r) => setTimeout(r, 300));
+    const thread = await prisma.thread.findUniqueOrThrow({
+      where: { id: threadId },
+    });
+    expect(thread.closedAt).not.toBeNull();
+    expect(thread.conversationStatus).toBe("ARCHIVED");
+    expect(
+      await prisma.booking.findUniqueOrThrow({ where: { id: booking.id } }),
+    ).toMatchObject({ status: "CANCELLED", cancelReasonCode: "BLOCKED" });
 
-    await request(server())
+    const res = await request(server())
       .post(`/v1/threads/${threadId}/messages`)
       .set("Authorization", `Bearer ${w.producerToken}`)
       .send({ body: "hello again" })
-      .expect(201);
+      .expect(409);
+    expect(res.body.code).toBe("THREAD_CLOSED");
   });
 
   it("an unblock leaves a thread for a withdrawn application closed", async () => {

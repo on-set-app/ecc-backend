@@ -82,8 +82,11 @@ describe("integration — talent block admin row: cascade and report (round 4 se
     const res = await seed
       .block(w.talent, { producerId: w.producer.profileId })
       .expect(200);
-    const { reportId, ...counts } = res.body;
+    // cancelledBookings (round 4 simplification 02) is the talent's answer
+    // only; the admin row does not keep it.
+    const { reportId, cancelledBookings, ...counts } = res.body;
     expect(reportId).toBeNull();
+    expect(cancelledBookings).toBe(0);
 
     const row = await adminRow(w.talent, w.producer.profileId);
     expect(row.cascade).toEqual(counts);
@@ -126,6 +129,7 @@ describe("integration — talent block admin row: cascade and report (round 4 se
     expect(third.body).toEqual({
       ...NONE,
       declinedInvitations: 1,
+      cancelledBookings: 0,
       reportId: null,
     });
     const after = await adminRow(w.talent, P);
@@ -236,11 +240,16 @@ describe("integration — talent block admin row: cascade and report (round 4 se
       .set("Authorization", `Bearer ${w.talent.token}`)
       .expect(204);
 
-    // The unblock reopened the booked thread; blocking again closes it.
+    // The unblock reopened nothing (round 4 simplification 02), so blocking
+    // again has nothing left to do, and the row starts from zero.
     const again = await seed.block(w.talent, { producerId: P }).expect(200);
-    expect(again.body).toEqual({ ...NONE, closedThreads: 1, reportId: null });
+    expect(again.body).toEqual({
+      ...NONE,
+      cancelledBookings: 0,
+      reportId: null,
+    });
     expect(await adminRow(w.talent, P)).toMatchObject({
-      cascade: { ...NONE, closedThreads: 1 },
+      cascade: NONE,
       reportId: null,
     });
   });
