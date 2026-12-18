@@ -25,6 +25,7 @@ jest.mock("./block-outcome", () => ({
 const CASCADE: BlockCascadeResult = {
   withdrawnApplications: 2,
   declinedBookings: 1,
+  cancelledBookings: [],
   declinedInvitations: 1,
   declinedTapeRequests: 1,
   closedThreads: 2,

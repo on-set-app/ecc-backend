@@ -388,17 +388,3 @@ describe("MessagingListener talent.blocked_producer", () => {
     );
   });
 });
-
-describe("MessagingListener talent.unblocked_producer", () => {
-  it("reopens the threads the block closed", async () => {
-    const { listener, messaging } = makeListener();
-    const reopenThreadsBetween = jest.fn().mockResolvedValue(undefined);
-    (messaging as Record<string, unknown>).reopenThreadsBetween =
-      reopenThreadsBetween;
-    await listener.onTalentUnblockedProducer({
-      talentId: "talent-1",
-      producerId: "producer-1",
-    });
-    expect(reopenThreadsBetween).toHaveBeenCalledWith("talent-1", "producer-1");
-  });
-});

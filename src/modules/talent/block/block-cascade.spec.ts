@@ -47,11 +47,13 @@ function makeTx() {
 }
 
 describe("runBlockCascade", () => {
-  it("locks the pair's applications first, then offers before withdrawals", async () => {
+  it("locks the pair's roles and applications first, then offers before withdrawals", async () => {
     const { client, calls } = makeTx();
     await runBlockCascade(client, ARGS);
     expect(calls).toEqual([
-      "lock",
+      "lock", // roles FOR KEY SHARE
+      "lock", // applications FOR UPDATE
+      "booking.findMany",
       "booking.findMany",
       "application.findMany",
       "tapeRequest.findMany",
@@ -80,6 +82,102 @@ describe("runBlockCascade", () => {
       data: { declinedBookingCount: { increment: 1 } },
     });
     expect(result.declinedBookings).toBe(1);
+  });
+
+  it("cancels ACCEPTED bookings whose shoot has not ended, reason BLOCKED, through the cancel write", async () => {
+    const { tx, client } = makeTx();
+    tx.booking.findMany
+      .mockResolvedValueOnce([]) // no ISSUED offers
+      .mockResolvedValueOnce([
+        {
+          id: "b2",
+          applicationId: "a2",
+          role: { title: "Lead", project: { id: "pr2", title: "Nile Ad" } },
+        },
+      ]);
+    const result = await runBlockCascade(client, ARGS);
+    expect(tx.booking.findMany).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        where: {
+          talentId: "t1",
+          producerId: "p1",
+          status: "ACCEPTED",
+          role: {
+            project: {
+              // 2026-12-16 in Cairo starts at 2026-12-15T22:00Z.
+              OR: [
+                { shootEnd: { gte: new Date("2026-12-15T22:00:00.000Z") } },
+                {
+                  shootEnd: null,
+                  shootStart: { gte: new Date("2026-12-15T22:00:00.000Z") },
+                },
+                { shootEnd: null, shootStart: null },
+              ],
+            },
+          },
+        },
+      }),
+    );
+    expect(tx.booking.updateMany).toHaveBeenCalledWith({
+      where: { id: "b2", status: "ACCEPTED" },
+      data: {
+        status: "CANCELLED",
+        cancelledAt: NOW,
+        cancellationReason: null,
+        cancelReasonCode: "BLOCKED",
+      },
+    });
+    // The producer cancel's own side effect: BOOKED → SHORTLISTED.
+    expect(tx.application.update).toHaveBeenCalledWith({
+      where: { id: "a2" },
+      data: {
+        cancelledBookingCount: { increment: 1 },
+        status: "SHORTLISTED",
+      },
+    });
+    expect(result.cancelledBookings).toEqual([
+      {
+        bookingId: "b2",
+        applicationId: "a2",
+        roleTitle: "Lead",
+        projectId: "pr2",
+        projectTitle: "Nile Ad",
+      },
+    ]);
+  });
+
+  it("counts a cancelled booking's application as cancelled, not withdrawn", async () => {
+    const { tx, client } = makeTx();
+    tx.booking.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([
+      {
+        id: "b2",
+        applicationId: "a2",
+        role: { title: "Lead", project: { id: "pr2", title: "Nile Ad" } },
+      },
+    ]);
+    tx.application.findMany.mockResolvedValueOnce([
+      { id: "a2", ...project("pr2") },
+      { id: "a3", ...project("pr3") },
+    ]);
+    const result = await runBlockCascade(client, ARGS);
+    expect(result.cancelledBookings).toHaveLength(1);
+    expect(result.withdrawnApplications).toBe(1);
+  });
+
+  it("does not count a booking another write already moved", async () => {
+    const { tx, client } = makeTx();
+    tx.booking.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([
+      {
+        id: "b2",
+        applicationId: "a2",
+        role: { title: "Lead", project: { id: "pr2", title: "Nile Ad" } },
+      },
+    ]);
+    tx.booking.updateMany.mockResolvedValueOnce({ count: 0 });
+    const result = await runBlockCascade(client, ARGS);
+    expect(result.cancelledBookings).toEqual([]);
+    expect(tx.application.update).not.toHaveBeenCalled();
   });
 
   it("withdraws SUBMITTED/SHORTLISTED applications on the producer's projects", async () => {

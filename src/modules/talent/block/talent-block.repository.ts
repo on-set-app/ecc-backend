@@ -8,6 +8,7 @@ import { NotFoundError } from "../../../common/errors/app-error";
 import { TalentBlockLimitError } from "../../../common/errors/domain-errors";
 import { PrismaService } from "../../../infra/prisma/prisma.service";
 
+import { bookingsABlockCancels } from "./block-bookings";
 import { runBlockCascade, type BlockCascadeResult } from "./block-cascade";
 import { NEW_BLOCK_ROW_COUNTS, recordBlockOutcome } from "./block-outcome";
 import { fileBlockReport, type BlockReportArgs } from "./block-report";
@@ -45,6 +46,19 @@ export interface BlockOutcome {
   readonly producerUserId: string;
   readonly cascade: BlockCascadeResult;
   readonly reportId: string | null;
+}
+
+/** A booking the block preview lists (GET /v1/talents/me/block-preview). */
+export interface BlockPreviewRow {
+  readonly id: string;
+  readonly role: {
+    readonly title: string;
+    readonly project: {
+      readonly title: string;
+      readonly shootStart: Date | null;
+      readonly shootEnd: Date | null;
+    };
+  };
 }
 
 @Injectable()
@@ -88,6 +102,36 @@ export class TalentBlockRepository {
         maxWait: BLOCK_TRANSACTION_MAX_WAIT_MS,
       },
     );
+  }
+
+  /**
+   * The bookings a block would cancel if it ran at `now`: the cascade's own
+   * filter, soonest shoot first. No producer check, so an unknown id reads
+   * as an empty list.
+   */
+  bookingsABlockCancels(
+    talentId: string,
+    producerId: string,
+    now: Date,
+  ): Promise<BlockPreviewRow[]> {
+    return this.prisma.booking.findMany({
+      where: bookingsABlockCancels(talentId, producerId, now),
+      select: {
+        id: true,
+        role: {
+          select: {
+            title: true,
+            project: {
+              select: { title: true, shootStart: true, shootEnd: true },
+            },
+          },
+        },
+      },
+      orderBy: [
+        { role: { project: { shootStart: { sort: "asc", nulls: "last" } } } },
+        { id: "asc" },
+      ],
+    });
   }
 
   /**

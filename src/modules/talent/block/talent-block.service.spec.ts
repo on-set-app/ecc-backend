@@ -17,6 +17,7 @@ import { TalentBlockService } from "./talent-block.service";
 const NOTHING: BlockCascadeResult = {
   withdrawnApplications: 0,
   declinedBookings: 0,
+  cancelledBookings: [],
   declinedInvitations: 0,
   declinedTapeRequests: 0,
   closedThreads: 0,
@@ -33,6 +34,14 @@ function outcome(
     reportId,
   };
 }
+
+const CANCELLED_NILE = {
+  bookingId: "b9",
+  applicationId: "a9",
+  roleTitle: "Lead",
+  projectId: "pr2",
+  projectTitle: "Nile Ad",
+};
 
 function uniqueViolation(): Prisma.PrismaClientKnownRequestError {
   return new Prisma.PrismaClientKnownRequestError("dup", {
@@ -73,6 +82,7 @@ function setup() {
   const blocks = {
     block: jest.fn().mockResolvedValue(outcome()),
     unblock: jest.fn().mockResolvedValue(true),
+    bookingsABlockCancels: jest.fn().mockResolvedValue([]),
   };
   const events = { emitAsync: jest.fn().mockResolvedValue([]) };
   const svc = new TalentBlockService(
@@ -138,10 +148,20 @@ describe("TalentBlockService.block", () => {
     ).resolves.toEqual({
       withdrawnApplications: 2,
       declinedBookings: 1,
+      cancelledBookings: 0,
       declinedInvitations: 3,
       closedThreads: 2,
       reportId: "r1",
     });
+  });
+
+  it("counts the bookings the block cancelled", async () => {
+    const { svc, blocks } = setup();
+    blocks.block.mockResolvedValue(
+      outcome({ cancelledBookings: [CANCELLED_NILE] }),
+    );
+    const res = await svc.block("u1", { producerId: "p1", alsoReport: false });
+    expect(res.cancelledBookings).toBe(1);
   });
 
   it("tells messaging after commit, with the threads the block closed", async () => {
@@ -176,7 +196,48 @@ describe("TalentBlockService.block", () => {
         { projectId: "pr1", projectTitle: "Cairo Nights" },
         { projectId: "pr2", projectTitle: "Nile Ad" },
       ],
+      cancelledBookings: [],
     });
+  });
+
+  it("lists cancelled bookings and drops their project from TALENT_UNAVAILABLE", async () => {
+    const { svc, blocks, events } = setup();
+    blocks.block.mockResolvedValue(
+      outcome({
+        withdrawnApplications: 1,
+        cancelledBookings: [CANCELLED_NILE],
+        affectedProjects: [
+          { projectId: "pr1", projectTitle: "Cairo Nights" },
+          { projectId: "pr2", projectTitle: "Nile Ad" },
+        ],
+      }),
+    );
+    await svc.block("u1", { producerId: "p1", alsoReport: false });
+    expect(events.emitAsync).toHaveBeenCalledWith(
+      "talent.unavailable",
+      expect.objectContaining({
+        projects: [{ projectId: "pr1", projectTitle: "Cairo Nights" }],
+        cancelledBookings: [CANCELLED_NILE],
+      }),
+    );
+  });
+
+  it("sends the booking notice alone when a cancel was the only change", async () => {
+    const { svc, blocks, events } = setup();
+    blocks.block.mockResolvedValue(
+      outcome({
+        cancelledBookings: [CANCELLED_NILE],
+        affectedProjects: [{ projectId: "pr2", projectTitle: "Nile Ad" }],
+      }),
+    );
+    await svc.block("u1", { producerId: "p1", alsoReport: false });
+    expect(events.emitAsync).toHaveBeenCalledWith(
+      "talent.unavailable",
+      expect.objectContaining({
+        projects: [],
+        cancelledBookings: [CANCELLED_NILE],
+      }),
+    );
   });
 
   it("sends no notice when nothing changed (a repeat block)", async () => {
@@ -307,14 +368,13 @@ describe("TalentBlockService.block", () => {
 });
 
 describe("TalentBlockService.unblock", () => {
-  it("drops the block and tells messaging to reopen", async () => {
+  // Round 4 simplification 02: closed threads stay closed, so an unblock
+  // has nothing to tell anyone (it used to ask messaging to reopen them).
+  it("drops the block and emits nothing", async () => {
     const { svc, blocks, events } = setup();
     await svc.unblock("u1", "p1");
     expect(blocks.unblock).toHaveBeenCalledWith("t1", "p1");
-    expect(events.emitAsync).toHaveBeenCalledWith("talent.unblocked_producer", {
-      talentId: "t1",
-      producerId: "p1",
-    });
+    expect(events.emitAsync).not.toHaveBeenCalled();
   });
 
   it("is idempotent when the producer was not blocked", async () => {
@@ -324,15 +384,59 @@ describe("TalentBlockService.unblock", () => {
     expect(events.emitAsync).not.toHaveBeenCalled();
   });
 
-  it("still answers when an unblock listener fails", async () => {
-    const { svc, events } = setup();
-    events.emitAsync.mockRejectedValue(new Error("reopen failed"));
-    await expect(svc.unblock("u1", "p1")).resolves.toBeUndefined();
+  it("throws NotFound without a talent profile", async () => {
+    const { svc, talents } = setup();
+    talents.findByUserId.mockResolvedValue(null);
+    await expect(svc.unblock("u1", "p1")).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+describe("TalentBlockService.preview", () => {
+  it("lists what a block would cancel now, with the producer id echoed", async () => {
+    const { svc, blocks } = setup();
+    blocks.bookingsABlockCancels.mockResolvedValue([
+      {
+        id: "b9",
+        role: {
+          title: "Lead",
+          project: {
+            title: "Nile Ad",
+            shootStart: new Date("2027-01-10T00:00:00.000Z"),
+            shootEnd: null,
+          },
+        },
+      },
+    ]);
+    await expect(svc.preview("u1", "p1")).resolves.toEqual({
+      producerId: "p1",
+      cancelsBookings: [
+        {
+          bookingId: "b9",
+          projectTitle: "Nile Ad",
+          roleTitle: "Lead",
+          shootStart: "2027-01-10T00:00:00.000Z",
+          shootEnd: null,
+        },
+      ],
+    });
+    expect(blocks.bookingsABlockCancels).toHaveBeenCalledWith(
+      "t1",
+      "p1",
+      expect.any(Date),
+    );
+  });
+
+  it("answers an empty list, not an error, for an unknown producer", async () => {
+    const { svc } = setup();
+    await expect(svc.preview("u1", "nobody")).resolves.toEqual({
+      producerId: "nobody",
+      cancelsBookings: [],
+    });
   });
 
   it("throws NotFound without a talent profile", async () => {
     const { svc, talents } = setup();
     talents.findByUserId.mockResolvedValue(null);
-    await expect(svc.unblock("u1", "p1")).rejects.toBeInstanceOf(NotFoundError);
+    await expect(svc.preview("u1", "p1")).rejects.toBeInstanceOf(NotFoundError);
   });
 });

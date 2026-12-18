@@ -53,21 +53,3 @@ export function deriveConversation(
       return { status: ConversationStatuses.Pending, open: true };
   }
 }
-
-/**
- * QA 2026-11-02 (N-3): the answer for a thread a block closed, once the block
- * is lifted. A block can close a shortlisted thread before any booking
- * exists, where deriveConversation has no opinion; a still-shortlisted
- * application means the conversation is live (PENDING, redacted). Every
- * other state defers to deriveConversation.
- */
-export function deriveConversationAfterUnblock(
-  applicationStatus: ApplicationStatus,
-  latest: LatestBookingState | null,
-): DerivedConversation | null {
-  const derived = deriveConversation(applicationStatus, latest);
-  if (derived) return derived;
-  return applicationStatus === "SHORTLISTED"
-    ? { status: ConversationStatuses.Pending, open: true }
-    : null;
-}

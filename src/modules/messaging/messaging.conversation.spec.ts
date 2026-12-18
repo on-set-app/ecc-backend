@@ -1,7 +1,4 @@
-import {
-  deriveConversation,
-  deriveConversationAfterUnblock,
-} from "./messaging.conversation";
+import { deriveConversation } from "./messaging.conversation";
 
 // =============================================================================
 // deriveConversation — the thread's status as a pure function of the
@@ -50,45 +47,5 @@ describe("deriveConversation", () => {
         deriveConversation("SHORTLISTED", { status, acceptedAt: null }),
       ).toEqual({ status: "PENDING", open: true });
     }
-  });
-});
-
-// QA 2026-11-02 (N-3): a block closes a shortlisted thread before any
-// booking exists, a state deriveConversation leaves "unchanged". The
-// unblock derivation answers it: a still-shortlisted application is open.
-describe("deriveConversationAfterUnblock", () => {
-  it("reopens a shortlisted application's thread with no booking yet", () => {
-    expect(deriveConversationAfterUnblock("SHORTLISTED", null)).toEqual({
-      status: "PENDING",
-      open: true,
-    });
-  });
-
-  it("follows the booking state when there is one", () => {
-    expect(
-      deriveConversationAfterUnblock("BOOKED", {
-        status: "ACCEPTED",
-        acceptedAt: at,
-      }),
-    ).toEqual({ status: "CONFIRMED", open: true });
-    expect(
-      deriveConversationAfterUnblock("BOOKED", {
-        status: "COMPLETED",
-        acceptedAt: at,
-      }),
-    ).toEqual({ status: "ARCHIVED", open: false });
-  });
-
-  it("keeps a rejected or withdrawn application closed", () => {
-    for (const status of ["REJECTED", "WITHDRAWN"] as const) {
-      expect(deriveConversationAfterUnblock(status, null)).toEqual({
-        status: "ARCHIVED",
-        open: false,
-      });
-    }
-  });
-
-  it("leaves a SUBMITTED application's thread as it is", () => {
-    expect(deriveConversationAfterUnblock("SUBMITTED", null)).toBeNull();
   });
 });
