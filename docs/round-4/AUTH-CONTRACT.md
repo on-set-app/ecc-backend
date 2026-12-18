@@ -7,6 +7,8 @@ invite-links Worker, built on its own branch) code against it. Error envelope an
 in `SET1-CONTRACT.md` (`code` + `params`; `VALIDATION_FAILED` is 400). Everything is additive: the
 email-code endpoints (`email/status`, `otp/request`, `otp/verify`, `role`, `refresh`, `logout`) keep
 their requests and answers; the only change to their answers is the new `user.fullName` field.
+(Security review: `otp/verify`'s first proof of an address and a reset now also end sessions that
+were in flight, 3.4 and 3.10; such a session's `refresh` answers 401 as any ended session does.)
 
 ## Owner decisions this rests on
 
@@ -14,7 +16,7 @@ their requests and answers; the only change to their answers is the new `user.fu
 |---|---|
 | a | The reset email links to `${PASSWORD_RESET_URL_BASE}?token=<token>`; the base defaults to `https://on-set.app/reset-password` (the universal link / App Link opens the app, the Worker page is the fallback). |
 | b | Password: 8–128 characters (counted as characters), not only whitespace, no breach check. |
-| c | Apple/Google with a provider-verified email that matches an account links silently. |
+| c | Apple/Google with a provider-verified email that matches an account links silently. **Narrowed by the security review (§3.6):** only an email the provider vouches for is used at all — for Google, `email_verified` on an `@gmail.com` address or on a Workspace account whose `hd` is the address's domain. |
 | d | Password sign-ups store `emailVerifiedAt = null`. |
 | — | Every email-code endpoint stays as it is. Email-code users set a password through Forgot password. |
 | — | Sign-ups reuse the referral rules of `POST /v1/auth/role` exactly. |
@@ -62,11 +64,11 @@ All are `@Public()`, JSON, under `/v1/auth`. "429" everywhere below is the exist
 
 | Method + path | Request | Success | Errors (status `code`) |
 |---|---|---|---|
-| `POST /v1/auth/password/signup` | `{ email, password, role: "TALENT"\|"PRODUCER", referralCode?, deviceId?, consent: { termsVersion, privacyVersion, locale } }` | 200 `TokenPair`, `isNewAccount: true`, `fullName: null` | 409 `EMAIL_IN_USE`; 400 `WEAK_PASSWORD`; 400 `REFERRAL_CODE_REQUIRED`; 400 `REFERRAL_CODE_INVALID`; 400 `EMAIL_NOT_ALLOWED`; 400 `CONSENT_VERSION_UNKNOWN`; 400 `VALIDATION_FAILED`; 429 |
-| `POST /v1/auth/password/login` | `{ email, password }` | 200 `TokenPair`, `isNewAccount: false` | 401 `INVALID_CREDENTIALS`; 403 `ACCOUNT_LOCKED`; 400 `VALIDATION_FAILED`; 429 |
-| `POST /v1/auth/password/forgot` | `{ email, locale?: "en"\|"ar" }` | 204, always | 400 `VALIDATION_FAILED`; 429 |
-| `POST /v1/auth/password/reset` | `{ token, password }` | 200 `TokenPair`, `isNewAccount: false` | 400 `RESET_TOKEN_INVALID`; 400 `RESET_TOKEN_EXPIRED`; 400 `WEAK_PASSWORD`; 403 `ACCOUNT_LOCKED`; 400 `VALIDATION_FAILED`; 429 |
-| `POST /v1/auth/apple` | `{ identityToken, rawNonce, fullName?: { givenName?, familyName? }, intent: "signup"\|"signin", role?, referralCode?, deviceId?, consent? }` | 200 `TokenPair` (`isNewAccount` true only when created) | 401 `SOCIAL_TOKEN_INVALID`; 404 `ACCOUNT_NOT_FOUND`; 409 `EMAIL_IN_USE`; 403 `ACCOUNT_LOCKED`; 400 `VALIDATION_FAILED`; 400 `REFERRAL_CODE_REQUIRED` / `REFERRAL_CODE_INVALID` / `EMAIL_NOT_ALLOWED`; 400 `CONSENT_VERSION_UNKNOWN`; 503 `AUTH_PROVIDER_NOT_CONFIGURED`; 503 `AUTH_PROVIDER_UNAVAILABLE`; 429 |
+| `POST /v1/auth/password/signup` | `{ email, password, role: "TALENT"\|"PRODUCER", referralCode?, deviceId?, consent: { termsVersion, privacyVersion, locale } }` | 200 `TokenPair`, `isNewAccount: true`, `fullName: null` | 409 `EMAIL_IN_USE`; 400 `WEAK_PASSWORD`; 400 `REFERRAL_CODE_REQUIRED`; 400 `REFERRAL_CODE_INVALID`; 400 `EMAIL_NOT_ALLOWED`; 400 `CONSENT_VERSION_UNKNOWN`; 400 `VALIDATION_FAILED`; 503 `AUTH_BUSY`; 429 |
+| `POST /v1/auth/password/login` | `{ email, password }` | 200 `TokenPair`, `isNewAccount: false` | 401 `INVALID_CREDENTIALS`; 403 `ACCOUNT_LOCKED`; 400 `VALIDATION_FAILED`; 503 `AUTH_BUSY`; 429 |
+| `POST /v1/auth/password/forgot` | `{ email, locale?: "en"\|"ar" }` | 204, always, after about 1 s | 400 `VALIDATION_FAILED`; 429 |
+| `POST /v1/auth/password/reset` | `{ token, password }` | 200 `TokenPair`, `isNewAccount: false` | 400 `RESET_TOKEN_INVALID`; 400 `RESET_TOKEN_EXPIRED`; 400 `WEAK_PASSWORD`; 403 `ACCOUNT_LOCKED`; 400 `VALIDATION_FAILED`; 503 `AUTH_BUSY`; 429 |
+| `POST /v1/auth/apple` | `{ identityToken, rawNonce, fullName?: { givenName?, familyName? }, intent: "signup"\|"signin", role?, referralCode?, deviceId?, consent? }` | 200 `TokenPair` (`isNewAccount` true only when created) | 401 `SOCIAL_TOKEN_INVALID`; 409 `SOCIAL_EMAIL_UNVERIFIED`; 404 `ACCOUNT_NOT_FOUND`; 409 `EMAIL_IN_USE`; 403 `ACCOUNT_LOCKED`; 400 `VALIDATION_FAILED`; 400 `REFERRAL_CODE_REQUIRED` / `REFERRAL_CODE_INVALID` / `EMAIL_NOT_ALLOWED`; 400 `CONSENT_VERSION_UNKNOWN`; 503 `AUTH_PROVIDER_NOT_CONFIGURED`; 503 `AUTH_PROVIDER_UNAVAILABLE`; 429 |
 | `POST /v1/auth/google` | `{ idToken, rawNonce?, intent, role?, referralCode?, deviceId?, consent? }` | as Apple | as Apple |
 | `PATCH /v1/me` (authenticated) | `{ fullName }` | 200 `{ fullName }` (the stored value) | 400 `VALIDATION_FAILED`; 401; 403 `ACCOUNT_SUSPENDED` |
 
@@ -105,6 +107,14 @@ All are `@Public()`, JSON, under `/v1/auth`. "429" everywhere below is the exist
   code door names the lock only after a correct code); otherwise 401.
 - A suspended account signs in (as on the code door); its writes then answer
   `403 ACCOUNT_SUSPENDED`.
+- **The failed-login budget (3.7) is taken before the password is checked**, atomically, and given
+  back when the attempt was not a failure (right password, locked account, `AUTH_BUSY`). A burst
+  of parallel attempts on one address therefore checks at most 10 passwords; the rest answer 429.
+- **A reset that commits while a login is checking the old password wins**: the session is issued
+  only at the session version read together with the password hash (3.10), else the login answers
+  `401 INVALID_CREDENTIALS` (that password is no longer the account's).
+- `503 AUTH_BUSY` (new): too many password checks are queued on this server instance (3.2). Nothing
+  was checked and nothing counted; the app retries after a moment.
 - Answer: `isNewAccount: false`.
 
 ### 2.3 `POST /v1/auth/password/forgot`
@@ -120,6 +130,13 @@ All are `@Public()`, JSON, under `/v1/auth`. "429" everywhere below is the exist
   only when the account has none (as `otp/request`).
 - If the email provider refuses, the API still answers 204 and the unsent link is dropped (asking
   again sends a new one).
+- **The answer takes the same time for every address** (security review): after the rate limits
+  (a 429 says nothing about the account), the 204 comes **1 s** later, never sooner or later. The
+  lookup, the token insert and the email run meanwhile and normally finish well within it; if the
+  email provider is slower, sending carries on after the answer and a failure is logged (redacted
+  address only). Note for the Cloud Run deploy (`cpu_idle = true`): work still running after the
+  answer may get little CPU until the instance's next request, so such a slow email can arrive
+  late; at the provider's usual latency everything finishes before the answer.
 
 ### 2.4 `POST /v1/auth/password/reset`
 
@@ -133,9 +150,13 @@ All are `@Public()`, JSON, under `/v1/auth`. "429" everywhere below is the exist
   - `403 ACCOUNT_LOCKED` — the account was deleted; the link is used up, nothing else changes.
 - On success, in one transaction: the link is used (single use: of two parallel resets with one
   link exactly one wins, the other gets `RESET_TOKEN_INVALID`), **every other outstanding link of
-  the account is used up too**, the new password is stored, and `emailVerifiedAt` is set if it was
-  null (the link proved the inbox). Then **every session of the account ends** (all refresh tokens
-  revoked and their access tokens refused from the next request), and a new session is issued.
+  the account is used up too**, the new password is stored, the account's **session version**
+  moves (3.10), and `emailVerifiedAt` is set if it was null (the link proved the inbox; that first
+  proof also unlinks any Apple/Google identity whose email the provider did not vouch for, 3.4).
+  Then **every session of the account ends** (all refresh tokens revoked and their access tokens
+  refused from the next request), and a new session is issued. A refresh or login that was in
+  flight when the reset committed cannot leave a session behind (3.10): its old refresh token
+  answers `401 REFRESH_TOKEN_REUSED` or `401 REFRESH_TOKEN_INVALID`, its access token `401`.
 - Answer: **200** `TokenPair`, `isNewAccount: false`. The Worker page treats any 2xx as success
   and ignores the body; the app signs in with it.
 
@@ -144,19 +165,22 @@ All are `@Public()`, JSON, under `/v1/auth`. "429" everywhere below is the exist
 The server verifies the token (§4), then finds the account:
 
 1. **By the linked identity** (provider + `sub`). The email plays no part. → sign in.
-2. Else **by the token's email, only when the provider vouches for it** (`email_verified`), and never
-   an admin → **link silently** (decision c) and sign in. See the takeover guard (§3.4).
-3. Else nobody:
+2. Else the token **must carry an email the provider vouches for** (3.6). If it carries none, or
+   one the provider does not vouch for → **409 `SOCIAL_EMAIL_UNVERIFIED`**, for both intents,
+   before any account is looked up: nothing is linked or created, and the answer says nothing
+   about the address. **App:** "We couldn't confirm your email with Apple/Google. Continue with
+   your email instead." and take the user to the email sign-in (code or password).
+3. **By that email**, never an admin → **link silently** (decision c) and sign in. See the
+   takeover guard (§3.4).
+4. Else nobody:
    - `intent: "signin"` → **404 `ACCOUNT_NOT_FOUND`**;
-   - `intent: "signup"` → if the address belongs to an account this identity may not link to (the
-     provider did not verify the email, or it is an admin) → **409 `EMAIL_IN_USE`**; if the token
-     has no email → **400 `VALIDATION_FAILED`** (`params.field: "email"`); if `role` or `consent` is
-     missing → **400 `VALIDATION_FAILED`** (`params.field: "role"` / `"consent"`); otherwise the
-     account is created exactly as 2.1 (same transaction, consent, role confirmed, referral rules
-     and errors), with `emailVerifiedAt = now` when the provider verified the email (else `null`),
-     no password, and the identity linked. `isNewAccount: true`.
+   - `intent: "signup"` → if the address is an admin's → **409 `EMAIL_IN_USE`**; if `role` or
+     `consent` is missing → **400 `VALIDATION_FAILED`** (`params.field: "role"` / `"consent"`);
+     otherwise the account is created exactly as 2.1 (same transaction, consent, role confirmed,
+     referral rules and errors), with `emailVerifiedAt = now` (the provider proved the address), no
+     password, and the identity linked. `isNewAccount: true`.
 
-- **`intent: "signup"` on an existing account signs in** (step 1 or 2) and **ignores** `role`,
+- **`intent: "signup"` on an existing account signs in** (step 1 or 3) and **ignores** `role`,
   `referralCode` and `consent`.
 - **Signing in or linking never changes the account's `role`, `accountType`, referral attachment or
   `fullName`.** The one exception: **Apple's first-time name fills `fullName` when it is `null`**
@@ -168,7 +192,7 @@ The server verifies the token (§4), then finds the account:
   **404 `ACCOUNT_NOT_FOUND`**. The app then suggests "Sign in with your email code" or
   "Forgot password" for the existing account (and the user can link Apple later by signing in with
   Apple while sharing the real address, or not at all).
-- A deleted account found by 1 or 2 answers **403 `ACCOUNT_LOCKED`** and nothing is linked.
+- A deleted account found by 1 or 3 answers **403 `ACCOUNT_LOCKED`** and nothing is linked.
 - A suspended account signs in (writes then answer `ACCOUNT_SUSPENDED`).
 
 ### 2.6 `PATCH /v1/me` — the name step
@@ -207,7 +231,10 @@ The server verifies the token (§4), then finds the account:
 - **scrypt has no 72-byte truncation** (bcrypt has one; bcrypt is not used). Every byte of a
   128-character password counts.
 - Each hash takes 64 MiB; at most **2** run at once per API instance (512 MiB instances); the rest
-  wait their turn.
+  wait their turn — **at most 32 waiting, each for at most 5 s**. Past either bound the request
+  answers **`503 AUTH_BUSY`** at once (login, sign-up, reset) instead of queueing without bound;
+  nothing was checked or written and a login's failure budget is given back. The app shows "Busy,
+  try again in a moment" and lets the user retry.
 
 ### 3.3 Reset token and link
 
@@ -235,32 +262,50 @@ The server verifies the token (§4), then finds the account:
 Someone could sign up with a password on an address they do not own (decision d leaves it
 unproven) and wait for the owner. So the **first proof of the address** wins:
 
-- **Apple/Google link** (step 2 of 2.5) to an account whose `emailVerifiedAt` is `null`: the
+- **Apple/Google link** (step 3 of 2.5) to an account whose `emailVerifiedAt` is `null`: the
   password is **cleared**, `emailVerifiedAt` is set, and **every session of the account ends**,
   before signing the provider's user in.
-- **Email code** (`otp/verify`) on an account whose `emailVerifiedAt` is `null` and that has a
-  password: the same (password cleared, sessions ended). Consequence for a genuine password
-  sign-up that later uses an email code before ever proving the address: they set a new password
-  with Forgot password.
+- **Email code** (`otp/verify`) on an account whose `emailVerifiedAt` is `null`: the same
+  (password cleared, sessions ended) — whether or not it had a password. Consequence for a genuine
+  password sign-up that later uses an email code before ever proving the address: they set a new
+  password with Forgot password, and their other devices sign in again.
 - **Reset** proves the address too (it sets the new password and ends every session).
+- **Defence in depth (security review)**: wherever `emailVerifiedAt` goes from `null` to set (the
+  three cases above), the same write also **unlinks every Apple/Google identity whose email the
+  provider did not vouch for** and moves the session version (3.10), so nothing attached while the
+  address was unproven survives its first proof. (New unvouched identities cannot be made any more,
+  2.5 step 2; this covers any that exist.)
 - Linking to an account whose address **was** proven keeps its password and sessions.
 
 ### 3.5 Admins, deleted and suspended accounts
 
 | | password/login | password/forgot | password/reset | apple / google | password/signup |
 |---|---|---|---|---|---|
-| **Admin** | 401 `INVALID_CREDENTIALS` (dummy verify; admins sign in on the back office) | 204, nothing sent | `RESET_TOKEN_INVALID` (no link is ever made) | never found or linked: signin 404, signup 409 `EMAIL_IN_USE` | 409 `EMAIL_IN_USE` |
+| **Admin** | 401 `INVALID_CREDENTIALS` (dummy verify; admins sign in on the back office) | 204, nothing sent | `RESET_TOKEN_INVALID` (no link is ever made) | never found or linked: signin 404, signup 409 `EMAIL_IN_USE` (an unvouched email: 409 `SOCIAL_EMAIL_UNVERIFIED` first) | 409 `EMAIL_IN_USE` |
 | **Deleted** (locked) | 403 `ACCOUNT_LOCKED` to its right password, else 401 | 204, nothing sent | link used up, 403 `ACCOUNT_LOCKED` | 403 `ACCOUNT_LOCKED`, nothing linked | 409 `EMAIL_IN_USE` |
 | **Suspended** | signs in | sends the link | sets the password, signs in | signs in | 409 `EMAIL_IN_USE` |
 
 As on the code door: a deleted account is named locked only to someone who proved they hold the
 credential; a suspended account signs in and reads, every write answers `ACCOUNT_SUSPENDED`.
 
-### 3.6 Unverified provider email
+### 3.6 Unverified provider email (security refinement of decision c)
 
-A provider email without `email_verified` (Apple: `true` or `"true"`; Google: boolean `true` only)
-is **never** used to find or link an account. Sign-in → 404; sign-up → 409 if the address is taken,
-otherwise a new account with `emailVerifiedAt = null`.
+Only an email the provider **vouches for** is used to find, link or create an account:
+
+- **Apple**: `email_verified` `true` or `"true"` (unchanged).
+- **Google**: `email_verified` boolean `true` **and** either the address ends in `@gmail.com`, or
+  the token's `hd` (Google Workspace hosted domain) equals the address's domain (compared without
+  case). This is Google's own guidance: `email_verified` is authoritative only where Google owns
+  the mailbox. A consumer Google account registered on any other address (for example
+  `mona@outlook.com`) only proves that address was verified once, not that this person holds it
+  now, so it counts as unverified.
+
+An unvouched email (or none at all) on a token with no linked identity answers **409
+`SOCIAL_EMAIL_UNVERIFIED`** for both intents: no lookup, no link, no account
+(an account made from it would keep the squatter's identity after the real owner proved the
+address). **Consumer Google accounts with a non-Gmail address use email (code or password) or
+Apple sign-in.** An identity that is already linked keeps signing in by `sub` (step 1), and its
+stored "vouched for" flag is never downgraded.
 
 ### 3.7 Rate limits
 
@@ -270,7 +315,7 @@ In Postgres (`AuthRateLimit`, the machinery of `otp/request`), one-hour windows,
 | Endpoint | Per email | Per IP |
 |---|---|---|
 | `password/signup` | — (409 on any used email) | 30 / h |
-| `password/login` | 10 **failed** logins / h; once spent, even the right password is refused until the window ends | 60 / h |
+| `password/login` | 10 **failed** logins / h; once spent, even the right password is refused until the window ends. Each attempt takes its slot before the password check and gives it back unless it failed, so parallel attempts check at most 10 passwords | 60 / h |
 | `password/forgot` | 5 / h | 30 / h |
 | `password/reset` | — | 30 / h |
 | `apple`, `google` | — | 60 / h (together) |
@@ -291,6 +336,29 @@ sent, not the link.
 `exists` keeps its round-3 meaning (a finished account — live profile of its role — or an admin).
 An account made by a password or Apple/Google sign-up that has not created its profile yet
 answers `exists: false`, while `password/signup` on that address answers `EMAIL_IN_USE`.
+
+### 3.10 Ending sessions: the session version
+
+`User.sessionVersion` (new, integer, 0 by default) moves in the same transaction that changes the
+password on a reset, or proves the address for the first time (3.4). Every access and refresh token
+carries the version it was minted at (claim `sv`; a token from before this change has none and
+reads as 0).
+
+- **Refresh** (`POST /v1/auth/refresh`, and the admin back-office's): one transaction holds the
+  user row (`FOR SHARE`), checks the presented token, checks its `sv` against the current version,
+  and stores the next pair. A version-changing write therefore lands entirely before the rotation
+  (the token is refused: `401 REFRESH_TOKEN_INVALID`, its family revoked) or entirely after it (the
+  new pair is stale and is revoked with the rest). A rotation in flight cannot outlive a reset.
+- **Login**: the pair is issued only at the version read with the password hash (2.2).
+- **Every pair** is stamped with the version read under the same row lock as its refresh row's
+  insert.
+- **Access tokens**: the access guard already reads the account's status each request (cached in
+  process for 10 s); the status now carries the version and a token whose `sv` is lower is refused
+  with `401 UNAUTHORIZED`. On the instance that ran the reset this is immediate; another API
+  instance may accept an older access token for up to those 10 s (the family revocation of 2.4
+  usually stops it sooner). A newer token than the cached status is always accepted.
+
+The app needs no change: an old session simply gets a 401 and signs in again.
 
 ---
 
@@ -313,11 +381,17 @@ answers `exists: false`, while `password/signup` on that address answers `EMAIL_
   - Any mismatch: `401 SOCIAL_TOKEN_INVALID` `params.reason: "NONCE_MISMATCH"`.
 - Other failures: `401 SOCIAL_TOKEN_INVALID` with `params.reason` `"EXPIRED"` (past `exp`) or
   `"INVALID"` (anything else: bad signature, unknown key, wrong `aud`/`iss`, not a JWT).
+- **Email.** The verified identity carries the email (trimmed, lower-cased) and whether the
+  provider vouches for it — for Google, by the `@gmail.com` / `hd` rule of 3.6.
 - **Key caching** (per instance, in memory): fetched on first use, refetched after 1 h; a token
   naming a key id the cache lacks refetches once (a rotated-in key), but not within 60 s of the
   last fetch (made-up key ids cannot force a fetch per request); parallel fetches share one
   request; if a refetch fails the cached keys keep serving. With no keys at all and the provider
   unreachable: `503 AUTH_PROVIDER_UNAVAILABLE` (retry later). Fetch timeout 5 s.
+- **Outage backoff** (security review): after a failed fetch, that key set is **not fetched again
+  for 60 s**. Meanwhile sign-ins answer at once — from the cached keys if there are any, else
+  `503 AUTH_PROVIDER_UNAVAILABLE` (also for a token naming an unknown key) — instead of each
+  waiting out the 5 s timeout. The first successful fetch after the 60 s clears it.
 - **Not configured**: with `APPLE_CLIENT_IDS` (or `GOOGLE_CLIENT_IDS`) unset or empty, that endpoint
   answers **`503 AUTH_PROVIDER_NOT_CONFIGURED`** `params.provider: "APPLE" | "GOOGLE"` and verifies
   nothing. **The API boots normally with both unset.** The app can hide the button on 503.
@@ -328,30 +402,33 @@ answers `exists: false`, while `password/signup` on that address answers `EMAIL_
 
 | Code | Status | When | `params` |
 |---|---|---|---|
-| `EMAIL_IN_USE` | 409 | password sign-up on any used email; Apple/Google sign-up on a taken address it may not link to (unverified email, admin) | — |
+| `EMAIL_IN_USE` | 409 | password sign-up on any used email; Apple/Google sign-up on an admin's address | — |
 | `WEAK_PASSWORD` | 400 | new password breaks 3.1 (signup, reset) | `reason` (`TOO_SHORT`\|`TOO_LONG`\|`BLANK`), `minLength: 8`, `maxLength: 128` |
 | `INVALID_CREDENTIALS` | 401 | password login: unknown email, wrong password, account with no password, admin | — |
-| `ACCOUNT_NOT_FOUND` | 404 | Apple/Google `intent: "signin"` with no account to sign in (incl. a relay email or an unverified email that matches nothing linkable) | — |
+| `ACCOUNT_NOT_FOUND` | 404 | Apple/Google `intent: "signin"` with a vouched-for email and no account to sign in (incl. a relay email) | — |
+| `SOCIAL_EMAIL_UNVERIFIED` (new) | 409 | Apple/Google, no linked identity, and the token has no email the provider vouches for (3.6), either intent. App: send the user to email sign-in | — |
 | `RESET_TOKEN_INVALID` | 400 | reset link unknown, used, superseded, or an admin's | — |
 | `RESET_TOKEN_EXPIRED` | 400 | reset link unused but past its 60 minutes | — |
 | `SOCIAL_TOKEN_INVALID` | 401 | Apple/Google token failed verification | `reason` (`EXPIRED`\|`NONCE_MISMATCH`\|`INVALID`) |
 | `AUTH_PROVIDER_NOT_CONFIGURED` | 503 | that provider's client ids are not set on the server | `provider` (`APPLE`\|`GOOGLE`) |
-| `AUTH_PROVIDER_UNAVAILABLE` | 503 | the provider's keys could not be fetched (and none cached) | — |
+| `AUTH_PROVIDER_UNAVAILABLE` | 503 | the provider's keys could not be fetched (and none cached), or a fetch failed less than 60 s ago | — |
+| `AUTH_BUSY` (new) | 503 | password login, sign-up or reset while too many password checks are queued on the instance (3.2). App: "busy, try again in a moment" | — |
 | `ACCOUNT_LOCKED` (existing) | 403 | deleted account (see 3.5) | — |
 | `REFERRAL_CODE_REQUIRED` (existing) | 400 | as `/auth/role` | — |
 | `REFERRAL_CODE_INVALID` (existing) | 400 | as `/auth/role` | `reason`, `pausedMessage?` (also in `details`) |
 | `EMAIL_NOT_ALLOWED` (existing) | 400 | as `/auth/role` | — |
 | `CONSENT_VERSION_UNKNOWN` (existing) | 400 | unknown legal version in `consent` | as `otp/verify` |
 | `OTP_TOO_MANY_ATTEMPTS` (existing) | 429 | any limit in 3.7 | `retryAfterSeconds` |
-| `VALIDATION_FAILED` (existing) | 400 | malformed body; Apple/Google sign-up without role, consent or email | `field` where given |
+| `VALIDATION_FAILED` (existing) | 400 | malformed body; Apple/Google sign-up without role or consent | `field` where given |
 | `ACCOUNT_SUSPENDED` (existing) | 403 | `PATCH /v1/me` by a suspended account | as today |
+| `REFRESH_TOKEN_REUSED` / `REFRESH_TOKEN_INVALID` (existing) | 401 | `refresh` with a token from before a reset or the takeover guard (3.10) | — |
 
 ---
 
 ## 6. Data
 
 Migration **`prisma/migrations/20261217120000_password_social_auth/migration.sql`** — additive
-only (one enum, two tables, `lock_timeout 5s`):
+only (one enum, two tables, one column, `lock_timeout 5s`):
 
 - `enum AuthProvider { APPLE GOOGLE }`
 - **`AuthIdentity`** — `id`, `userId` (→ `User`, cascade delete), `provider`, `subject` (the
@@ -361,6 +438,8 @@ only (one enum, two tables, `lock_timeout 5s`):
   hex), `expiresAt`, `usedAt?`, `createdAt`; indexes `userId`, `expiresAt`. Rows are deleted a day
   after expiry by the existing hourly `auth-rate-limit-sweep` job (same Cloud Scheduler job, no
   new one).
+- **`User.sessionVersion`** — `INTEGER NOT NULL DEFAULT 0` (3.10). A constant default, so adding
+  it is a catalog change with no table rewrite.
 - `User.passwordHash` and `User.emailVerifiedAt` already existed and are reused.
 
 ---
