@@ -44,7 +44,12 @@ export interface RedemptionPlan {
 }
 
 export interface RedemptionCandidate {
-  readonly userId: string;
+  /**
+   * null for an account still to be created (round-4 sign-up, checked
+   * before its transaction opens): no per-user bucket, no redemption of its
+   * own yet, and no personal code of its own.
+   */
+  readonly userId: string | null;
   readonly email: string | null;
   /**
    * When the user's TALENT role was confirmed; null when they are not a
@@ -116,13 +121,18 @@ export class ReferralRedemptionService {
       now,
     );
     // Your own personal code reads as not found, not as "yours".
-    const reason =
-      code && code.ownerUserId === input.userId ? "NOT_FOUND" : lookupReason;
+    const own =
+      code !== null &&
+      input.userId !== null &&
+      code.ownerUserId === input.userId;
+    const reason = own ? "NOT_FOUND" : lookupReason;
     if (reason || !code) {
       if (!required) return null;
       // An identical call may have just taken this user's seat (often the
       // last one): that is the idempotent success, not a refusal.
-      if (await this.hasRedemption(input.userId)) return null;
+      if (input.userId && (await this.hasRedemption(input.userId))) {
+        return null;
+      }
       for (const key of buckets) {
         await consumeAuthRateLimit(
           this.prisma,
@@ -308,9 +318,14 @@ export class ReferralRedemptionService {
   }
 }
 
-/** The role call's buckets of invalid lookups: per user and per IP. */
+/**
+ * The role call's buckets of invalid lookups: per user (an existing one)
+ * and per IP.
+ */
 function roleBuckets(input: RedemptionCandidate): string[] {
-  const keys = [`${REFERRAL_RATE_LIMIT_SCOPES.ROLE_USER}:${input.userId}`];
+  const keys = input.userId
+    ? [`${REFERRAL_RATE_LIMIT_SCOPES.ROLE_USER}:${input.userId}`]
+    : [];
   if (input.ip) {
     keys.push(
       `${REFERRAL_RATE_LIMIT_SCOPES.ROLE_IP}:${rateLimitIpKey(input.ip)}`,

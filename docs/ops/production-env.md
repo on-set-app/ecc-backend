@@ -24,6 +24,9 @@ the blueprint (`render.yaml`).
 | `OTP_MAX_PER_IP_PER_HOUR`, `OTP_RESEND_COOLDOWN_SECONDS` | no | Defaults 30 / 30. Codes and limits live in Postgres (`EmailOtp`, `AuthRateLimit`), not Redis. |
 | `OTP_SIGNUP_HOLD_SECONDS`, `OTP_SIGNUP_HOLD_MAX_SECONDS` | no | Defaults 900 / 1800. After verify answers `SIGNUP_REQUIRED`, the code stays usable at least 15 min from then, never past 30 min from issue. The API refuses to boot unless MAX ≥ `OTP_TTL_SECONDS` + HOLD. |
 | `EMAIL_STATUS_MAX_PER_HOUR`, `EMAIL_STATUS_MAX_PER_IP_PER_HOUR` | no | Defaults 10 / 30. `POST /v1/auth/email/status` limits, in their own `AuthRateLimit` buckets (`email-status:email:*`, `email-status:ip:*`). |
+| `APPLE_CLIENT_IDS` | for Sign in with Apple | Comma-separated audiences, e.g. `app.on-set,app.on-set.dev`. Unset: `POST /v1/auth/apple` answers 503 `AUTH_PROVIDER_NOT_CONFIGURED`; the API still boots. See `docs/round-4/AUTH-CONTRACT.md` §7. |
+| `GOOGLE_CLIENT_IDS` | for Google sign-in | Comma-separated audiences: the Web client ID (plus the iOS client ID if iOS tokens carry it). Unset: `POST /v1/auth/google` answers 503. |
+| `PASSWORD_RESET_URL_BASE` | no | Default `https://on-set.app/reset-password`; the reset email links to `<base>?token=…`. No query string or fragment; https (or `onset://…`) in production. |
 | `OTP_DEV_FIXED_CODE` | **must be empty** | A fixed code in production is an open door. |
 | `CORS_ALLOWED_ORIGINS` | yes | The admin panel origin(s) on Vercel. |
 | `SEED_ADMIN_PASSWORD` | **must be empty** | Admins are created with `pnpm admin:create`, twice (decision A-04). |

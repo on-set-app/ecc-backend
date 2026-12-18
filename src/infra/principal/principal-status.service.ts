@@ -23,6 +23,12 @@ export interface PrincipalStatus {
   readonly deletedAt: string | null;
   readonly suspendedAt: string | null;
   readonly suspensionReason: string | null;
+  /**
+   * Round 4: User.sessionVersion. An access token minted at a lower version
+   * (claim `sv`) is refused: its sessions were ended by a reset or the
+   * takeover guard. Other instances see a move within the TTL.
+   */
+  readonly sessionVersion: number;
 }
 
 @Injectable()
@@ -46,6 +52,7 @@ export class PrincipalStatusService {
             deletedAt: true,
             suspendedAt: true,
             suspensionReason: true,
+            sessionVersion: true,
           },
         });
         if (!row) return null;
@@ -53,6 +60,7 @@ export class PrincipalStatusService {
           deletedAt: row.deletedAt?.toISOString() ?? null,
           suspendedAt: row.suspendedAt?.toISOString() ?? null,
           suspensionReason: row.suspensionReason,
+          sessionVersion: row.sessionVersion,
         };
       },
     );

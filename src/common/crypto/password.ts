@@ -5,6 +5,11 @@ import {
   type ScryptOptions,
 } from "node:crypto";
 
+// Password hashing for every password door: the admin back-office
+// (admin-auth.service.ts) and, since round 4, talent/producer password
+// sign-in (modules/auth/password). Moved here unchanged from
+// modules/admin/auth so both doors share one implementation.
+//
 // Node's built-in scrypt: no native dependency to build, OWASP-acceptable
 // parameters. The stored string carries its own parameters
 // (scrypt$N$r$p$salt$hash) so the cost can be raised later without

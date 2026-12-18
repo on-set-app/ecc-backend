@@ -846,3 +846,75 @@ export class ReferralCodeRevokedError extends AppError {
   readonly code = ErrorCodes.REFERRAL_CODE_REVOKED;
   readonly status = 409;
 }
+
+// --- Round 4: password and Apple/Google sign-in (docs/round-4/AUTH-CONTRACT.md)
+
+/** Password sign-up, or a new Apple/Google account, on an email in use. */
+export class EmailInUseError extends AppError {
+  readonly code = ErrorCodes.EMAIL_IN_USE;
+  readonly status = 409;
+}
+
+/** The new password breaks the policy; params { reason, minLength, maxLength }. */
+export class WeakPasswordError extends AppError {
+  readonly code = ErrorCodes.WEAK_PASSWORD;
+  readonly status = 400;
+}
+
+/**
+ * Password login: one answer for an unknown email, a wrong password and an
+ * account that has no password.
+ */
+export class InvalidCredentialsError extends AppError {
+  readonly code = ErrorCodes.INVALID_CREDENTIALS;
+  readonly status = 401;
+}
+
+/** Apple/Google sign-in (intent "signin") that matches no account. */
+export class AccountNotFoundError extends AppError {
+  readonly code = ErrorCodes.ACCOUNT_NOT_FOUND;
+  readonly status = 404;
+}
+
+export class ResetTokenInvalidError extends AppError {
+  readonly code = ErrorCodes.RESET_TOKEN_INVALID;
+  readonly status = 400;
+}
+
+export class ResetTokenExpiredError extends AppError {
+  readonly code = ErrorCodes.RESET_TOKEN_EXPIRED;
+  readonly status = 400;
+}
+
+/** The Apple/Google token failed verification; params.reason. */
+export class SocialTokenInvalidError extends AppError {
+  readonly code = ErrorCodes.SOCIAL_TOKEN_INVALID;
+  readonly status = 401;
+}
+
+/** Apple/Google sign-in is not configured on this server. */
+export class AuthProviderNotConfiguredError extends AppError {
+  readonly code = ErrorCodes.AUTH_PROVIDER_NOT_CONFIGURED;
+  readonly status = 503;
+}
+
+/** The provider's signing keys could not be fetched. */
+export class AuthProviderUnavailableError extends AppError {
+  readonly code = ErrorCodes.AUTH_PROVIDER_UNAVAILABLE;
+  readonly status = 503;
+}
+
+/**
+ * Apple/Google sign-in without a linked identity, whose token has no email
+ * the provider vouches for: nothing is linked or created.
+ */
+export class SocialEmailUnverifiedError extends AppError {
+  readonly code = ErrorCodes.SOCIAL_EMAIL_UNVERIFIED;
+  readonly status = 409;
+}
+
+/** Too many password checks are queued on this instance; retry shortly. */
+export class AuthBusyError extends AppError {
+  readonly code = ErrorCodes.AUTH_BUSY;
+  readonly status = 503;
+}

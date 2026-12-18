@@ -9,6 +9,7 @@ function makeDeps(
     deletedAt: Date | null;
     suspendedAt: Date | null;
     suspensionReason: string | null;
+    sessionVersion?: number;
   } | null,
 ) {
   const prisma = {
@@ -50,11 +51,13 @@ describe("PrincipalStatusService", () => {
       deletedAt: new Date("2026-09-15T10:00:00Z"),
       suspendedAt: null,
       suspensionReason: null,
+      sessionVersion: 2,
     });
     await expect(service.getStatus("u1")).resolves.toEqual({
       deletedAt: "2026-09-15T10:00:00.000Z",
       suspendedAt: null,
       suspensionReason: null,
+      sessionVersion: 2,
     });
   });
 

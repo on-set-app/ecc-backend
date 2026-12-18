@@ -9,8 +9,11 @@ import {
   type CronConfig,
   defaultClientLinkBaseUrl,
   parseEnv,
+  PASSWORD_RESET_URL_BASE_DEFAULT,
+  type PasswordResetConfig,
   type ProxyConfig,
   r2EndpointFor,
+  type SocialAuthConfig,
 } from "./env.schema";
 
 type MediaConfig = AppConfig["media"] & { readonly endpoint: string };
@@ -84,6 +87,18 @@ export class AppConfigService {
       this.config.clientLinks ?? {
         baseUrl: defaultClientLinkBaseUrl(this.config.env, this.config.port),
       }
+    );
+  }
+
+  get socialAuth(): SocialAuthConfig {
+    return (
+      this.config.socialAuth ?? { appleClientIds: [], googleClientIds: [] }
+    );
+  }
+
+  get passwordReset(): PasswordResetConfig {
+    return (
+      this.config.passwordReset ?? { urlBase: PASSWORD_RESET_URL_BASE_DEFAULT }
     );
   }
 

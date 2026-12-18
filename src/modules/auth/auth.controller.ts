@@ -12,15 +12,27 @@ import { Throttle } from "@nestjs/throttler";
 import type { Request } from "express";
 
 import {
+  AppleSignInInput as AppleSignInInputSchema,
   EmailStatusInput as EmailStatusInputSchema,
+  GoogleSignInInput as GoogleSignInInputSchema,
   OtpRequestInput as OtpRequestInputSchema,
   OtpVerifyInput as OtpVerifyInputSchema,
+  PasswordForgotInput as PasswordForgotInputSchema,
+  PasswordLoginInput as PasswordLoginInputSchema,
+  PasswordResetInput as PasswordResetInputSchema,
+  PasswordSignupInput as PasswordSignupInputSchema,
   RefreshInput as RefreshInputSchema,
   SetRoleInput as SetRoleInputSchema,
+  type AppleSignInInput,
   type EmailStatusInput,
   type EmailStatusResult,
+  type GoogleSignInInput,
   type OtpRequestInput,
   type OtpVerifyInput,
+  type PasswordForgotInput,
+  type PasswordLoginInput,
+  type PasswordResetInput,
+  type PasswordSignupInput,
   type RefreshInput,
   type SetRoleInput,
   type TokenPair,
@@ -34,12 +46,22 @@ import { Public } from "../../common/decorators/public.decorator";
 import { RoleScope } from "../../common/decorators/role-scope.decorator";
 import { ZodValidationPipe } from "../../common/pipes/zod-validation.pipe";
 
-import { AuthService } from "./auth.service";
+import { AuthService, type AuthContext } from "./auth.service";
+import { PasswordAuthService } from "./password/password-auth.service";
+import { SocialAuthService } from "./social/social-auth.service";
+
+function contextOf(req: Request, ip: string): AuthContext {
+  return { userAgent: req.header("user-agent") ?? undefined, ip };
+}
 
 @RoleScope("AUTH")
 @Controller({ path: "auth", version: "1" })
 export class AuthController {
-  constructor(private readonly auth: AuthService) {}
+  constructor(
+    private readonly auth: AuthService,
+    private readonly passwords: PasswordAuthService,
+    private readonly social: SocialAuthService,
+  ) {}
 
   // Round 4 set 2 (§1.1): email-first sign-up — does this address already
   // have an account? 200 { exists }. Route-level backstop as on otp/request;
@@ -118,5 +140,91 @@ export class AuthController {
       userAgent: req.header("user-agent") ?? undefined,
       ip,
     });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Round 4: email + password, Apple and Google (docs/round-4/AUTH-CONTRACT.md).
+  // Each answers the TokenPair of otp/verify with isNewAccount. The route
+  // throttle is a backstop; the real limits live in Postgres (AuthRateLimit,
+  // password.constants.ts), with the same 429 as otp/request.
+  // ---------------------------------------------------------------------------
+
+  @Public()
+  @Post("password/signup")
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 60, ttl: 3600_000 } })
+  @UsePipes(new ZodValidationPipe(PasswordSignupInputSchema))
+  async passwordSignup(
+    @Body() body: PasswordSignupInput,
+    @Req() req: Request,
+    @Ip() ip: string,
+  ): Promise<TokenPair> {
+    return this.passwords.signup(body, contextOf(req, ip));
+  }
+
+  @Public()
+  @Post("password/login")
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 60, ttl: 3600_000 } })
+  @UsePipes(new ZodValidationPipe(PasswordLoginInputSchema))
+  async passwordLogin(
+    @Body() body: PasswordLoginInput,
+    @Req() req: Request,
+    @Ip() ip: string,
+  ): Promise<TokenPair> {
+    return this.passwords.login(body, contextOf(req, ip));
+  }
+
+  @Public()
+  @Post("password/forgot")
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Throttle({ default: { limit: 60, ttl: 3600_000 } })
+  @UsePipes(new ZodValidationPipe(PasswordForgotInputSchema))
+  async passwordForgot(
+    @Body() body: PasswordForgotInput,
+    @Req() req: Request,
+    @Ip() ip: string,
+  ): Promise<void> {
+    await this.passwords.forgot(body, contextOf(req, ip));
+  }
+
+  // Also called by the on-set.app reset page (server to server, no CORS).
+  @Public()
+  @Post("password/reset")
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 60, ttl: 3600_000 } })
+  @UsePipes(new ZodValidationPipe(PasswordResetInputSchema))
+  async passwordReset(
+    @Body() body: PasswordResetInput,
+    @Req() req: Request,
+    @Ip() ip: string,
+  ): Promise<TokenPair> {
+    return this.passwords.reset(body, contextOf(req, ip));
+  }
+
+  @Public()
+  @Post("apple")
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 60, ttl: 3600_000 } })
+  @UsePipes(new ZodValidationPipe(AppleSignInInputSchema))
+  async apple(
+    @Body() body: AppleSignInInput,
+    @Req() req: Request,
+    @Ip() ip: string,
+  ): Promise<TokenPair> {
+    return this.social.apple(body, contextOf(req, ip));
+  }
+
+  @Public()
+  @Post("google")
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 60, ttl: 3600_000 } })
+  @UsePipes(new ZodValidationPipe(GoogleSignInInputSchema))
+  async google(
+    @Body() body: GoogleSignInInput,
+    @Req() req: Request,
+    @Ip() ip: string,
+  ): Promise<TokenPair> {
+    return this.social.google(body, contextOf(req, ip));
   }
 }

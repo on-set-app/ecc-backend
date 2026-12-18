@@ -22,6 +22,21 @@ const optionalString = z.preprocess(
   z.string().optional(),
 );
 
+// A comma-separated list ("a, b,,c" → ["a", "b", "c"]); unset or "" → [].
+const csvList = z
+  .string()
+  .default("")
+  .transform((raw) =>
+    raw
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean),
+  );
+
+/** Default for PASSWORD_RESET_URL_BASE: the on-set.app Worker's page. */
+export const PASSWORD_RESET_URL_BASE_DEFAULT =
+  "https://on-set.app/reset-password";
+
 const EnvObject = z.object({
   NODE_ENV: z
     .enum(["development", "test", "staging", "production"])
@@ -141,6 +156,29 @@ const EnvObject = z.object({
       .optional(),
   ),
 
+  // Round 4: Apple and Google sign-in (docs/round-4/AUTH-CONTRACT.md). The
+  // token audiences the API accepts, comma-separated: for Apple the iOS
+  // bundle id (app.on-set) and any Services ID; for Google the Web client ID
+  // and the iOS client ID. Not secrets. Empty (the default): that provider's
+  // endpoint answers 503 AUTH_PROVIDER_NOT_CONFIGURED and accepts no token.
+  APPLE_CLIENT_IDS: csvList,
+  GOOGLE_CLIENT_IDS: csvList,
+  // Round 4: the "forgot password" email links to
+  // `${PASSWORD_RESET_URL_BASE}?token=<token>`. The on-set.app Worker serves
+  // the page and the universal link; `onset://auth/reset-password` opens the
+  // app directly (but many mail apps do not make custom-scheme links
+  // clickable). No query string or fragment of its own.
+  PASSWORD_RESET_URL_BASE: z.preprocess(
+    (v) => (v === "" ? undefined : v),
+    z
+      .string()
+      .url()
+      .refine((v) => !v.includes("?") && !v.includes("#"), {
+        message: "must not carry a query string or fragment",
+      })
+      .default(PASSWORD_RESET_URL_BASE_DEFAULT),
+  ),
+
   RATE_LIMIT_SEARCH_PER_HOUR: z.coerce.number().int().positive().default(120),
   // ON-SET Phase 9 — the producer plan preview's monthly price. UNSET by
   // design: the figure has not been confirmed, and the preview screen says
@@ -219,6 +257,17 @@ export const EnvSchema = EnvObject.superRefine((env, ctx) => {
       message: "must be https in production",
     });
   }
+  // The reset link carries a sign-in credential: never over plain HTTP.
+  if (
+    env.NODE_ENV === "production" &&
+    env.PASSWORD_RESET_URL_BASE.startsWith("http://")
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["PASSWORD_RESET_URL_BASE"],
+      message: "must be https (or the app's own scheme) in production",
+    });
+  }
   // Round 4 set 2 (§1.3): SIGNUP_REQUIRED can be answered as late as the end
   // of the code's TTL, and the hold must still give the sign-up screens their
   // full OTP_SIGNUP_HOLD_SECONDS from then without passing the cap from issue.
@@ -290,6 +339,17 @@ export function r2EndpointFor(accountId: string): string {
   return `https://${accountId}.r2.cloudflarestorage.com`;
 }
 
+/** Round 4: Apple and Google sign-in. An empty list = not configured. */
+export interface SocialAuthConfig {
+  readonly appleClientIds: readonly string[];
+  readonly googleClientIds: readonly string[];
+}
+
+export interface PasswordResetConfig {
+  /** The link is `${urlBase}?token=<token>`. */
+  readonly urlBase: string;
+}
+
 export interface DiditConfig {
   readonly environment: "disabled" | "sandbox" | "live";
   readonly apiKey?: string;
@@ -319,6 +379,8 @@ export interface AppConfig {
   readonly proxy?: ProxyConfig;
   readonly build?: BuildConfig;
   readonly clientLinks?: ClientLinkConfig;
+  readonly socialAuth?: SocialAuthConfig;
+  readonly passwordReset?: PasswordResetConfig;
   readonly auth: {
     readonly accessSecret: string;
     readonly refreshSecret: string;
@@ -400,6 +462,11 @@ export function buildAppConfig(env: Env): AppConfig {
         defaultClientLinkBaseUrl(env.NODE_ENV, env.PORT)
       ).replace(/\/+$/, ""),
     },
+    socialAuth: {
+      appleClientIds: Object.freeze([...env.APPLE_CLIENT_IDS]),
+      googleClientIds: Object.freeze([...env.GOOGLE_CLIENT_IDS]),
+    },
+    passwordReset: { urlBase: env.PASSWORD_RESET_URL_BASE },
     auth: {
       accessSecret: env.JWT_ACCESS_SECRET,
       refreshSecret: env.JWT_REFRESH_SECRET,

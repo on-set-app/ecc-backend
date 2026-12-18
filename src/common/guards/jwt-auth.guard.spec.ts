@@ -39,6 +39,7 @@ type StatusRow = {
   deletedAt: string | null;
   suspendedAt: string | null;
   suspensionReason: string | null;
+  sessionVersion?: number;
 };
 
 function makePrincipals(
@@ -46,6 +47,7 @@ function makePrincipals(
     deletedAt: null,
     suspendedAt: null,
     suspensionReason: null,
+    sessionVersion: 0,
   },
 ) {
   return { getStatus: jest.fn().mockResolvedValue(status) };
@@ -346,5 +348,82 @@ describe("JwtAuthGuard — revoked session family (QA 2026-11-02)", () => {
     await expect(
       guard.canActivate(makeCtx({ authorization: "Bearer x.y.z" }) as never),
     ).resolves.toBe(true);
+  });
+});
+
+describe("JwtAuthGuard — session version (round 4, security review 4)", () => {
+  const tokenAt = (sv: number | undefined) => async () => ({
+    sub: "u1",
+    role: "TALENT",
+    typ: "access",
+    jti: "a1",
+    ...(sv === undefined ? {} : { sv }),
+  });
+  const statusAt = (sessionVersion: number) =>
+    makePrincipals({
+      deletedAt: null,
+      suspendedAt: null,
+      suspensionReason: null,
+      sessionVersion,
+    }) as unknown as PrincipalStatusService;
+  const bearer = () => makeCtx({ authorization: "Bearer xxx.yyy.zzz" });
+
+  it("refuses a token minted before the account's sessions were ended", async () => {
+    const guard = new JwtAuthGuard(
+      makeReflector(false),
+      makeJwt(tokenAt(1)),
+      config,
+      statusAt(2),
+    );
+    await expect(guard.canActivate(bearer() as never)).rejects.toBeInstanceOf(
+      UnauthorizedError,
+    );
+  });
+
+  it("reads a token without the claim as version 0", async () => {
+    const at0 = new JwtAuthGuard(
+      makeReflector(false),
+      makeJwt(tokenAt(undefined)),
+      config,
+      statusAt(0),
+    );
+    await expect(at0.canActivate(bearer() as never)).resolves.toBe(true);
+    const at1 = new JwtAuthGuard(
+      makeReflector(false),
+      makeJwt(tokenAt(undefined)),
+      config,
+      statusAt(1),
+    );
+    await expect(at1.canActivate(bearer() as never)).rejects.toBeInstanceOf(
+      UnauthorizedError,
+    );
+  });
+
+  it("admits the current version, and a newer one than a stale cached status", async () => {
+    for (const [sv, cached] of [
+      [2, 2],
+      [3, 2],
+    ] as const) {
+      const guard = new JwtAuthGuard(
+        makeReflector(false),
+        makeJwt(tokenAt(sv)),
+        config,
+        statusAt(cached),
+      );
+      await expect(guard.canActivate(bearer() as never)).resolves.toBe(true);
+    }
+  });
+
+  it("stays anonymous on a @Public() route with an ended session's token", async () => {
+    const ctx = bearer();
+    const req = ctx.switchToHttp().getRequest() as { user?: unknown };
+    const guard = new JwtAuthGuard(
+      makeReflector(true),
+      makeJwt(tokenAt(0)),
+      config,
+      statusAt(1),
+    );
+    await expect(guard.canActivate(ctx as never)).resolves.toBe(true);
+    expect(req.user).toBeUndefined();
   });
 });

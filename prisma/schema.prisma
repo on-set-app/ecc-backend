@@ -386,11 +386,23 @@ model User {
   // 20261102130000_email_auth) makes the uniqueness case-insensitive even
   // for a row written around the DTO edge.
   email            String?       @unique
-  // Set the first time the owner proves the address with a login code.
+  // Set the first time the owner proves the address: a login code, a
+  // password reset link, or an Apple/Google sign-in whose provider vouches
+  // for it. NULL for a password sign-up that has not proved it yet.
   emailVerifiedAt  DateTime?
-  // Admin back-office sign-in (scrypt, self-describing format). NULL for
-  // every talent/producer — they authenticate by email + OTP only.
+  // Password sign-in (scrypt, self-describing format; src/common/crypto/
+  // password.ts): the admin back-office, and since round 4 talents and
+  // producers who sign up or reset with a password
+  // (docs/round-4/AUTH-CONTRACT.md). NULL for an account that signs in by
+  // email code or Apple/Google only.
   passwordHash     String?
+  // Round 4: moves whenever every session of the account must end (a
+  // password reset, the first proof of the address). Every refresh and
+  // access token carries the version it was minted at (claim `sv`, 0 when
+  // absent) and is refused once it is behind, so no session minted from
+  // credentials or a refresh token older than the change survives it
+  // (src/modules/auth/tokens/token.service.ts).
+  sessionVersion   Int           @default(0)
   // Admin suspension (back-office M7). A suspended account can sign in and
   // read; every write is refused with ACCOUNT_SUSPENDED. Reason is shown to
   // the user; suspendedBy is the admin's user id for the audit trail.
@@ -424,22 +436,24 @@ model User {
   deletedAt        DateTime?
 
   // The talent's PERSONAL referral code (at most one: ownerUserId is unique).
-  personalReferralCode ReferralCode?       @relation("ReferralCodeOwner")
-  referralRedemption   ReferralRedemption? @relation("ReferralRedemptionUser")
+  personalReferralCode ReferralCode?        @relation("ReferralCodeOwner")
+  referralRedemption   ReferralRedemption?  @relation("ReferralRedemptionUser")
   talentProfile        TalentProfile?
   producerProfile      ProducerProfile?
   verifications        Verification[]
-  sentMessages         Message[]           @relation("from")
-  receivedMessages     Message[]           @relation("to")
+  sentMessages         Message[]            @relation("from")
+  receivedMessages     Message[]            @relation("to")
   refreshTokens        RefreshToken[]
-  auditLogs            AuditLog[]          @relation("actor")
+  auditLogs            AuditLog[]           @relation("actor")
   notifications        Notification[]
   deviceTokens         DeviceToken[]
-  reportsFiled         Report[]            @relation("reporter")
-  reportsResolved      Report[]            @relation("resolver")
+  reportsFiled         Report[]             @relation("reporter")
+  reportsResolved      Report[]             @relation("resolver")
   consents             UserConsent[]
   applicationNotes     ApplicationNote[]
   clientLinks          ClientLink[]
+  authIdentities       AuthIdentity[]
+  passwordResetTokens  PasswordResetToken[]
 
   @@index([role, createdAt])
   @@index([deletedAt])
@@ -525,6 +539,52 @@ model EmailOtp {
   lastSentAt DateTime @default(now())
   createdAt  DateTime @default(now())
 
+  @@index([expiresAt])
+}
+
+// --- Password and Apple/Google sign-in (round 4) -------------------------
+// docs/round-4/AUTH-CONTRACT.md. An Apple or Google account linked to a user:
+// found by (provider, subject) on every sign-in, so a changed or hidden email
+// never loses the link. `email` is what the provider last reported (an Apple
+// relay address included) and is never used to sign anyone in.
+enum AuthProvider {
+  APPLE
+  GOOGLE
+}
+
+model AuthIdentity {
+  id             String       @id @default(cuid())
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider       AuthProvider
+  // The provider's stable user id (the token's `sub`).
+  subject        String
+  email          String?
+  // The provider vouched for `email` (Apple/Google `email_verified`).
+  emailVerified  Boolean      @default(false)
+  // An Apple "Hide My Email" relay address.
+  isPrivateRelay Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+  lastUsedAt     DateTime     @default(now())
+
+  @@unique([provider, subject])
+  @@index([userId])
+}
+
+// One "forgot password" link. Only the SHA-256 (hex) of the 32-byte random
+// token is stored; the token itself exists only in the email. Valid for 60
+// minutes, once. A successful reset marks every outstanding token of the user
+// used. The hourly auth sweep deletes rows a day after they expire.
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
   @@index([expiresAt])
 }
 

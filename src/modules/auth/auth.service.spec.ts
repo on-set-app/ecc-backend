@@ -14,7 +14,7 @@ import type { PrismaService } from "../../infra/prisma/prisma.service";
 import type { ReferralRedemptionService } from "../referral/referral-redemption.service";
 import type { UsersService } from "../users/users.service";
 
-import { AuthService } from "./auth.service";
+import { AuthService, toTokenUser } from "./auth.service";
 import type { OtpService } from "./otp/otp.service";
 import type { TokenService } from "./tokens/token.service";
 
@@ -37,6 +37,7 @@ function makeUser(overrides: Record<string, unknown> = {}) {
     phone: "+201000000010",
     email: EMAIL,
     emailVerifiedAt: new Date("2026-11-01T00:00:00Z"),
+    passwordHash: null,
     role: "TALENT",
     roleConfirmedAt: null,
     accountType: null,
@@ -72,6 +73,7 @@ function makeDeps() {
         ),
       findUniqueOrThrow: jest.fn(),
     },
+    authIdentity: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     // AuthRateLimit upsert (email/status); under the limit by default.
     $queryRaw: jest
       .fn()
@@ -99,6 +101,7 @@ function makeDeps() {
   const tokens = {
     issuePair: jest.fn().mockResolvedValue(PAIR),
     revokeAllForUser: jest.fn().mockResolvedValue(undefined),
+    revokeAllSessionsForUser: jest.fn().mockResolvedValue(undefined),
     rotate: jest.fn(),
   };
   const users = { recordConsent: jest.fn().mockResolvedValue(undefined) };
@@ -428,22 +431,68 @@ describe("AuthService.verifyOtp — existing account", () => {
       role: "TALENT",
       roleConfirmed: false,
       locale: "ar",
+      fullName: null,
+      email: EMAIL,
     });
     expect(pair.isNewAccount).toBe(false);
   });
 
-  it("stamps emailVerifiedAt the first time the address is proven", async () => {
-    const { service, prisma } = makeDeps();
+  it("review 1: the first proof of the address unlinks unverified identities and ends every session", async () => {
+    const { service, prisma, tokens } = makeDeps();
     prisma.user.findUnique.mockResolvedValue(
       makeUser({ emailVerifiedAt: null }),
     );
 
     await service.verifyOtp({ email: EMAIL, code: "000000" });
 
+    expect(prisma.authIdentity.deleteMany).toHaveBeenCalledWith({
+      where: { userId: "user-1", emailVerified: false },
+    });
     expect(prisma.user.update).toHaveBeenCalledWith({
       where: { id: "user-1" },
-      data: { emailVerifiedAt: expect.any(Date) },
+      data: {
+        emailVerifiedAt: expect.any(Date),
+        passwordHash: null,
+        sessionVersion: { increment: 1 },
+      },
     });
+    // Not only when there was a password: whatever was attached before the
+    // proof may be someone else's.
+    expect(tokens.revokeAllSessionsForUser).toHaveBeenCalledWith("user-1");
+    expect(
+      tokens.revokeAllSessionsForUser.mock.invocationCallOrder[0],
+    ).toBeLessThan(tokens.issuePair.mock.invocationCallOrder[0]);
+  });
+
+  it("clears a password set before the address was proven and ends every session (takeover guard)", async () => {
+    const { service, prisma, tokens } = makeDeps();
+    prisma.user.findUnique.mockResolvedValue(
+      makeUser({ emailVerifiedAt: null, passwordHash: "scrypt$planted" }),
+    );
+
+    await service.verifyOtp({ email: EMAIL, code: "000000" });
+
+    expect(prisma.user.update).toHaveBeenCalledWith({
+      where: { id: "user-1" },
+      data: {
+        emailVerifiedAt: expect.any(Date),
+        passwordHash: null,
+        sessionVersion: { increment: 1 },
+      },
+    });
+    expect(tokens.revokeAllSessionsForUser).toHaveBeenCalledWith("user-1");
+  });
+
+  it("leaves the password and sessions alone once the address is already proven", async () => {
+    const { service, prisma, tokens } = makeDeps();
+    prisma.user.findUnique.mockResolvedValue(
+      makeUser({ passwordHash: "scrypt$owned" }),
+    );
+
+    await service.verifyOtp({ email: EMAIL, code: "000000" });
+
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(tokens.revokeAllSessionsForUser).not.toHaveBeenCalled();
   });
 
   it("appends consent and writes the typed name and locale over a half-made row's", async () => {
@@ -619,6 +668,8 @@ describe("AuthService.verifyOtp — signup on an existing account (A1)", () => {
       role: "PRODUCER",
       roleConfirmed: true,
       locale: "ar",
+      fullName: "Original Name",
+      email: EMAIL,
     });
     expect(pair.isNewAccount).toBe(false);
   });
@@ -1011,6 +1062,59 @@ describe("AuthService.setRole referral redemption", () => {
     }
   });
 
+  it("review 5: a round-4 sign-up checks the referral before its transaction opens", async () => {
+    const { service, prisma, referrals } = makeDeps();
+    prisma.user.findUniqueOrThrow.mockResolvedValue({ roleConfirmedAt: null });
+    referrals.prepare.mockResolvedValue(PLAN);
+
+    await service.createAccount(
+      {
+        email: "new@example.test",
+        emailVerified: true,
+        role: "TALENT",
+        referralCode: "ONSET-7KQ4M2XA",
+        deviceId: "dev-1",
+        consent: SIGNUP.consent,
+      },
+      { ip: "198.51.100.9" },
+    );
+
+    // No row yet: no user id, nothing confirmed.
+    expect(referrals.prepare).toHaveBeenCalledWith({
+      userId: null,
+      email: "new@example.test",
+      talentConfirmedAt: null,
+      referralCode: "ONSET-7KQ4M2XA",
+      deviceId: "dev-1",
+      ip: "198.51.100.9",
+    });
+    // Outside the transaction, so it never needs a second connection while
+    // the transaction holds one.
+    expect(referrals.prepare.mock.invocationCallOrder[0]).toBeLessThan(
+      prisma.$transaction.mock.invocationCallOrder[0],
+    );
+    expect(referrals.redeemInTx).toHaveBeenCalledWith(prisma, "user-new", PLAN);
+  });
+
+  it("a refused referral on a round-4 sign-up writes nothing", async () => {
+    const { service, prisma, referrals } = makeDeps();
+    referrals.prepare.mockRejectedValue(new Error("REFERRAL_CODE_REQUIRED"));
+
+    await expect(
+      service.createAccount(
+        {
+          email: "new@example.test",
+          emailVerified: false,
+          role: "TALENT",
+          consent: SIGNUP.consent,
+        },
+        {},
+      ),
+    ).rejects.toThrow("REFERRAL_CODE_REQUIRED");
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.user.create).not.toHaveBeenCalled();
+  });
+
   it("writes nothing when prepare refuses", async () => {
     const { service, prisma, referrals } = makeDeps();
     prisma.user.findUniqueOrThrow.mockResolvedValue(
@@ -1055,5 +1159,65 @@ describe("AuthService.setRole referral redemption", () => {
 
     expect(referrals.redeemInTx).toHaveBeenCalledTimes(1);
     expect(prisma.user.update).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("toTokenUser — TokenPair.user on every mobile token answer", () => {
+  it("carries the stored email, and null for a phone-only account", () => {
+    const base = {
+      id: "user-1",
+      role: "TALENT",
+      roleConfirmedAt: new Date("2026-12-01T00:00:00Z"),
+      locale: "en",
+      fullName: "Mona Zaki",
+    };
+    expect(
+      toTokenUser({ ...base, email: "mona@example.com" } as never),
+    ).toEqual({
+      id: "user-1",
+      role: "TALENT",
+      roleConfirmed: true,
+      locale: "en",
+      fullName: "Mona Zaki",
+      email: "mona@example.com",
+    });
+    expect(
+      toTokenUser({
+        ...base,
+        email: null,
+        phone: "+201000000010",
+        roleConfirmedAt: null,
+        fullName: null,
+      } as never),
+    ).toEqual({
+      id: "user-1",
+      role: "TALENT",
+      roleConfirmed: false,
+      locale: "en",
+      fullName: null,
+      email: null,
+    });
+  });
+
+  it("refresh answers the user row as it is now, not as the token claims", async () => {
+    const { service, prisma, tokens } = makeDeps();
+    tokens.rotate.mockResolvedValue({
+      ...PAIR,
+      userId: "user-1",
+      role: "TALENT",
+    });
+    prisma.user.findUniqueOrThrow.mockResolvedValue(
+      makeUser({ fullName: "Named Later", email: "sara@demo.on-set.app" }),
+    );
+
+    const pair = await service.refresh({ refreshToken: "r" });
+
+    expect(prisma.user.findUniqueOrThrow).toHaveBeenCalledWith({
+      where: { id: "user-1" },
+    });
+    expect(pair.user).toMatchObject({
+      fullName: "Named Later",
+      email: "sara@demo.on-set.app",
+    });
   });
 });
