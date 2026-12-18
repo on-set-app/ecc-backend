@@ -4,6 +4,7 @@ import type { Prisma, ProducerProfile } from "@prisma/client";
 import { VERIFICATION_LICENCE_KINDS } from "@shared";
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
+import { talentHasNotBlocked } from "../booking/booking-closed";
 
 @Injectable()
 export class ProducerRepository {
@@ -88,6 +89,10 @@ export class ProducerRepository {
    * Four bounded aggregates, no row ever loaded. Everything counted is work
    * that happened: a project once published, a booking once completed.
    * Nothing here can be moved by drafting, spending, or intending.
+   *
+   * Round 4 simplification 02: a booking with a talent who has blocked the
+   * producer does not count as booked (rolesCast, talentBooked) while the
+   * block lasts.
    */
   async lifetimeStats(producerId: string): Promise<{
     projectsPublished: number;
@@ -101,13 +106,21 @@ export class ProducerRepository {
           where: { producerId, status: { in: ["PUBLISHED", "CLOSED"] } },
         }),
         this.prisma.booking.count({
-          where: { producerId, status: "COMPLETED" },
+          where: {
+            producerId,
+            status: "COMPLETED",
+            talent: talentHasNotBlocked(producerId),
+          },
         }),
         // groupBy rather than a distinct count so the same talent booked on
         // three projects counts once — "talent booked" is people, not jobs.
         this.prisma.booking.groupBy({
           by: ["talentId"],
-          where: { producerId, status: "COMPLETED" },
+          where: {
+            producerId,
+            status: "COMPLETED",
+            talent: talentHasNotBlocked(producerId),
+          },
         }),
         this.prisma.application.count({
           where: { role: { project: { producerId } } },

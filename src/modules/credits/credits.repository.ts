@@ -18,6 +18,9 @@ import { PrismaService } from "../../infra/prisma/prisma.service";
 //   - Booking.completedAt must be non-null (defensive vs. legacy data).
 //   - Project.deletedAt must be null (don't surface scrubbed projects).
 //   - Booking.status must be COMPLETED.
+//   - Productions only: not with a talent who has blocked the producer
+//     (round 4 simplification 02: a blocked pair's bookings do not count as
+//     booked while the block lasts). A talent's own credits keep them.
 //   - Soft-deleted producers still appear in talent credits — talent's
 //     work history is theirs to keep even if the company shut down.
 // =============================================================================
@@ -125,10 +128,12 @@ export class CreditsRepository {
       FROM "Project" p
       JOIN "Role" r       ON r."projectId" = p."id"
       JOIN "Booking" b    ON b."roleId" = r."id"
+      JOIN "TalentProfile" t ON t."id" = b."talentId"
       WHERE p."producerId" = ${producerId}
         AND p."deletedAt" IS NULL
         AND b."status" = 'COMPLETED'
         AND b."completedAt" IS NOT NULL
+        AND NOT (${producerId} = ANY(t."blockedProducers"))
       GROUP BY p."id", p."title", p."type", p."typeKey", p."city"
       ORDER BY MAX(b."completedAt") DESC, p."id" DESC
       LIMIT ${limit}
@@ -151,10 +156,12 @@ export class CreditsRepository {
       FROM "Project" p
       JOIN "Role" r    ON r."projectId" = p."id"
       JOIN "Booking" b ON b."roleId" = r."id"
+      JOIN "TalentProfile" t ON t."id" = b."talentId"
       WHERE p."producerId" = ${producerId}
         AND p."deletedAt" IS NULL
         AND b."status" = 'COMPLETED'
         AND b."completedAt" IS NOT NULL
+        AND NOT (${producerId} = ANY(t."blockedProducers"))
     `;
     return Number(rows[0]?.total ?? 0n);
   }
