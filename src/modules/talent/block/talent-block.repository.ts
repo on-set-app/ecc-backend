@@ -10,7 +10,11 @@ import { PrismaService } from "../../../infra/prisma/prisma.service";
 
 import { bookingsABlockCancels } from "./block-bookings";
 import { runBlockCascade, type BlockCascadeResult } from "./block-cascade";
-import { NEW_BLOCK_ROW_COUNTS, recordBlockOutcome } from "./block-outcome";
+import {
+  NEW_BLOCK_ROW_COUNTS,
+  blockOutcomeCounts,
+  recordBlockOutcome,
+} from "./block-outcome";
 import { fileBlockReport, type BlockReportArgs } from "./block-report";
 
 // =============================================================================
@@ -92,7 +96,7 @@ export class TalentBlockRepository {
         await recordBlockOutcome(tx, {
           talentId: args.talentId,
           producerId: args.producerId,
-          cascade,
+          cascade: blockOutcomeCounts(cascade),
           reportId,
         });
         return { producerUserId: producer.userId, cascade, reportId };

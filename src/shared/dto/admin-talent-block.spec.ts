@@ -16,10 +16,12 @@ const COUNTS = {
   declinedBookings: 1,
   declinedInvitations: 1,
   closedThreads: 2,
+  // Round 4 simplification 02.
+  cancelledBookings: 1,
 };
 
 describe("AdminTalentBlockRow — cascade and reportId", () => {
-  it("takes the four counts and a report id", () => {
+  it("takes the five counts and a report id", () => {
     const row = AdminTalentBlockRow.parse({
       ...BASE,
       cascade: COUNTS,
@@ -51,6 +53,14 @@ describe("AdminTalentBlockRow — cascade and reportId", () => {
       AdminTalentBlockRow.safeParse({
         ...BASE,
         cascade: partial,
+        reportId: null,
+      }).success,
+    ).toBe(false);
+    const { cancelledBookings: _missing, ...withoutCancelled } = COUNTS;
+    expect(
+      AdminTalentBlockRow.safeParse({
+        ...BASE,
+        cascade: withoutCancelled,
         reportId: null,
       }).success,
     ).toBe(false);

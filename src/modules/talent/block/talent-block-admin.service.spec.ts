@@ -25,6 +25,7 @@ function row(overrides: Partial<Row> = {}): Row {
     declinedBookings: 1,
     declinedInvitations: 1,
     closedThreads: 2,
+    cancelledBookings: 1,
     reportId: "r1",
     createdAt: CREATED,
     updatedAt: UPDATED,
@@ -46,6 +47,7 @@ describe("toAdminTalentBlockRow", () => {
         declinedBookings: 1,
         declinedInvitations: 1,
         closedThreads: 2,
+        cancelledBookings: 1,
       },
       reportId: "r1",
       createdAt: CREATED.toISOString(),
@@ -60,6 +62,7 @@ describe("toAdminTalentBlockRow", () => {
         declinedBookings: 0,
         declinedInvitations: 0,
         closedThreads: 0,
+        cancelledBookings: 0,
         reportId: null,
       }),
     );
@@ -68,6 +71,7 @@ describe("toAdminTalentBlockRow", () => {
       declinedBookings: 0,
       declinedInvitations: 0,
       closedThreads: 0,
+      cancelledBookings: 0,
     });
     expect(mapped.reportId).toBeNull();
   });
@@ -81,6 +85,7 @@ describe("toAdminTalentBlockRow", () => {
         declinedBookings: null,
         declinedInvitations: null,
         closedThreads: null,
+        cancelledBookings: null,
         reportId: null,
       }),
     );
@@ -99,6 +104,7 @@ describe("toAdminTalentBlockRow", () => {
         declinedBookings: null,
         declinedInvitations: null,
         closedThreads: null,
+        cancelledBookings: null,
         reportId: "r2",
       }),
     );

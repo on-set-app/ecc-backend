@@ -17,7 +17,10 @@ import {
 import type { ProducerRepository } from "../producer/producer.repository";
 import type { TalentRepository } from "../talent/talent.repository";
 
-import { ApplicationService } from "./application.service";
+import {
+  APPLY_REFUSED_PRODUCER_BLOCKED,
+  ApplicationService,
+} from "./application.service";
 import {
   toApplicationView,
   type ApplicationWithEmbeds,
@@ -73,6 +76,8 @@ function makeAppRepo() {
     findRoleSkills: jest
       .fn()
       .mockResolvedValue({ requiredSkills: [], preferredSkills: [] }),
+    // Round 4 simplification 02 — the apply-time block check.
+    findRoleProducerId: jest.fn().mockResolvedValue("p1"),
     recomputeSkillHitsForRole: jest.fn().mockResolvedValue(0),
     recomputeSkillHitsForTalent: jest.fn().mockResolvedValue(0),
   };
@@ -542,6 +547,64 @@ describe("ApplicationService.apply", () => {
       }),
     );
   });
+
+  describe("to a producer the talent has blocked (simplification 02)", () => {
+    function setup(blockedProducers: string[]) {
+      const ctx = makeService({
+        talent: { id: "t1", userId: "u-talent", blockedProducers },
+      });
+      ctx.repo.findByRoleAndTalent.mockResolvedValue(null);
+      ctx.repo.findRoleForApply.mockResolvedValue({
+        id: "r1",
+        closedAt: null,
+        project: { ...LIVE_PROJECT },
+      });
+      ctx.repo.findRoleProducerId.mockResolvedValue("p1");
+      ctx.repo.create.mockResolvedValue(makeEmbed());
+      return ctx;
+    }
+
+    it("refuses with 403 APPLICATION_NOT_ALLOWED, reason PRODUCER_BLOCKED", async () => {
+      const { svc, repo } = setup(["p1"]);
+      const err = await svc
+        .apply("u-talent", "r1", { selectedMediaIds: [] })
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ApplicationNotAllowedError);
+      expect(err).toMatchObject({
+        status: 403,
+        code: "APPLICATION_NOT_ALLOWED",
+        params: { reason: APPLY_REFUSED_PRODUCER_BLOCKED },
+      });
+      expect(APPLY_REFUSED_PRODUCER_BLOCKED).toBe("PRODUCER_BLOCKED");
+      expect(repo.findRoleProducerId).toHaveBeenCalledWith("r1");
+      expect(repo.create).not.toHaveBeenCalled();
+    });
+
+    it("lets the apply through when the role belongs to another producer", async () => {
+      const { svc, repo } = setup(["p-other"]);
+      await svc.apply("u-talent", "r1", { selectedMediaIds: [] });
+      expect(repo.create).toHaveBeenCalledTimes(1);
+    });
+
+    it("skips the lookup when the talent has blocked nobody", async () => {
+      const { svc, repo } = setup([]);
+      await svc.apply("u-talent", "r1", { selectedMediaIds: [] });
+      expect(repo.findRoleProducerId).not.toHaveBeenCalled();
+      expect(repo.create).toHaveBeenCalledTimes(1);
+    });
+
+    it("answers a closed role first, as before", async () => {
+      const { svc, repo } = setup(["p1"]);
+      repo.findRoleForApply.mockResolvedValue({
+        id: "r1",
+        closedAt: new Date(),
+        project: { ...LIVE_PROJECT },
+      });
+      await expect(
+        svc.apply("u-talent", "r1", { selectedMediaIds: [] }),
+      ).rejects.toBeInstanceOf(RoleNotOpenError);
+    });
+  });
 });
 
 describe("ApplicationService.withdraw", () => {
@@ -825,6 +888,36 @@ describe("ApplicationService.listForProducer", () => {
       expect.objectContaining({
         statuses: ["REJECTED", "WITHDRAWN"],
       }),
+    );
+  });
+
+  it("maps folder=booked → BOOKED, leaving out talents who blocked the caller", async () => {
+    const { svc, repo } = makeService();
+    repo.listForProducer.mockResolvedValue([]);
+
+    await svc.listForProducer("u-prod", "pr1", {
+      folder: "booked",
+      limit: 20,
+      sort: "TRUST",
+    });
+
+    expect(repo.listForProducer).toHaveBeenCalledWith(
+      expect.objectContaining({ statuses: ["BOOKED"], excludeBlockedBy: "p1" }),
+    );
+  });
+
+  it("leaves the other folders unfiltered by blocks", async () => {
+    const { svc, repo } = makeService();
+    repo.listForProducer.mockResolvedValue([]);
+
+    await svc.listForProducer("u-prod", "pr1", {
+      folder: "shortlist",
+      limit: 20,
+      sort: "TRUST",
+    });
+
+    expect(repo.listForProducer.mock.calls[0][0]).not.toHaveProperty(
+      "excludeBlockedBy",
     );
   });
 

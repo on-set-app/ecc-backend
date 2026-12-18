@@ -8,6 +8,7 @@ import {
 } from "@prisma/client";
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
+import { talentHasNotBlocked } from "../booking/booking-closed";
 
 import type { ApplicationWithEmbeds } from "./application.mapper";
 
@@ -44,6 +45,12 @@ export interface ListForProducerFilter {
   readonly cursorId?: string;
   readonly limit: number;
   readonly sort: ApplicantSort;
+  /**
+   * Round 4 simplification 02: leave out talents who have blocked this
+   * producer. Set for the Booked folder only, so it lists what the booked
+   * count counts (a blocked pair's bookings do not count as booked).
+   */
+  readonly excludeBlockedBy?: string;
 }
 
 // =============================================================================
@@ -236,6 +243,18 @@ export class ApplicationRepository {
       where: { id: roleId },
       select: { requiredSkills: true, preferredSkills: true },
     });
+  }
+
+  /**
+   * Round 4 simplification 02: the producer who owns the role, for the
+   * apply-time block check. Null when the role does not exist.
+   */
+  async findRoleProducerId(roleId: string): Promise<string | null> {
+    const role = await this.prisma.role.findUnique({
+      where: { id: roleId },
+      select: { project: { select: { producerId: true } } },
+    });
+    return role?.project.producerId ?? null;
   }
 
   /**
@@ -552,6 +571,11 @@ export class ApplicationRepository {
       ...(filter.roleId ? { roleId: filter.roleId } : {}),
       ...(filter.statuses.length > 0
         ? { status: { in: [...filter.statuses] } }
+        : {}),
+      // In AND, not under `talent`: the TRUST groups below spread their own
+      // `talent` filter over this object.
+      ...(filter.excludeBlockedBy
+        ? { AND: [{ talent: talentHasNotBlocked(filter.excludeBlockedBy) }] }
         : {}),
     };
     const take = filter.limit + 1;

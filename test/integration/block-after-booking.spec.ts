@@ -27,7 +27,11 @@ import { createTestApp, type TestApp } from "../helpers/test-app";
 //   - a thread closed by the block reads closedByBlock for the talent only,
 //     and stays closed after an unblock;
 //   - the preview lists exactly what the block then cancels;
-//   - a blocked pair's bookings do not count as booked for the producer;
+//   - a blocked pair's bookings do not count as booked for the producer
+//     (the Booked folder included); the talent's credits keep them;
+//   - a cancelled booking frees its role seat; the admin block row counts
+//     the cancelled bookings;
+//   - the talent cannot apply to a producer they blocked;
 //   - cancelledByViewer says who cancelled, from each side;
 //   - an accept racing the block ends one consistent way or the other;
 //   - the migration's backfill marks only what the data proves.
@@ -665,7 +669,7 @@ describe("integration — blocking after a booking (round 4 simplification 02)",
   // Booked counts
   // ===========================================================================
 
-  it("does not count a blocked pair's bookings as booked for the producer; the talent's credits keep them", async () => {
+  it("does not count a blocked pair's bookings as booked for the producer; the talent's credits keep them; the Booked folder matches", async () => {
     const { talent, producer } = await pair();
     const done = await booked(
       talent,
@@ -690,8 +694,13 @@ describe("integration — blocking after a booking (round 4 simplification 02)",
       const credits = await http()
         .get(`/v1/public/talents/${talent.profileId}/credits`)
         .expect(200);
+      const folder = await http()
+        .get(`/v1/projects/${done.projectId}/applications?folder=booked`)
+        .set("Authorization", bearer(producer))
+        .expect(200);
       return {
         booked: stats.body.booked,
+        bookedFolder: folder.body.items.length,
         rolesCast: lifetime.body.rolesCast,
         talentBooked: lifetime.body.talentBooked,
         productionsTotal: page.body.productionsTotal,
@@ -701,6 +710,7 @@ describe("integration — blocking after a booking (round 4 simplification 02)",
 
     expect(await counts()).toEqual({
       booked: 1,
+      bookedFolder: 1,
       rolesCast: 1,
       talentBooked: 1,
       productionsTotal: 1,
@@ -709,6 +719,7 @@ describe("integration — blocking after a booking (round 4 simplification 02)",
     await block(talent, producer).expect(200);
     expect(await counts()).toEqual({
       booked: 0,
+      bookedFolder: 0,
       rolesCast: 0,
       talentBooked: 0,
       productionsTotal: 0,
@@ -717,11 +728,104 @@ describe("integration — blocking after a booking (round 4 simplification 02)",
     await unblock(talent, producer);
     expect(await counts()).toEqual({
       booked: 1,
+      bookedFolder: 1,
       rolesCast: 1,
       talentBooked: 1,
       productionsTotal: 1,
       credits: 1,
     });
+  });
+
+  it("frees the role's seat when the block cancels its booking", async () => {
+    const { talent, producer } = await pair();
+    // A one-seat role (headcount 1), taken by the booking the block cancels.
+    const upcoming = await booked(
+      talent,
+      producer,
+      "Nile Ad",
+      "ACCEPTED",
+      upcomingShoot(),
+    );
+    const other = await seed.talent("Other Talent");
+    const app = await seed.apply(
+      upcoming.roleId,
+      other.profileId,
+      "SHORTLISTED",
+    );
+    const offer = await seed.offer(app, producer.profileId, "ISSUED");
+    const accept = () =>
+      http()
+        .post(`/v1/bookings/${offer.id}/accept`)
+        .set("Authorization", bearer(other))
+        .send({});
+
+    const full = await accept().expect(409);
+    expect(full.body.code).toBe("BOOKING_ROLE_FULL");
+
+    await block(talent, producer).expect(200);
+    const res = await accept().expect(200);
+    expect(res.body.status).toBe("ACCEPTED");
+  });
+
+  it("counts the cancelled bookings on the admin block row", async () => {
+    const { talent, producer } = await pair();
+    await booked(talent, producer, "Nile Ad", "ACCEPTED", upcomingShoot());
+    await booked(talent, producer, "Desert Ad", "ACCEPTED", upcomingShoot());
+    await booked(talent, producer, "Old Shoot", "ACCEPTED", ENDED_SHOOT);
+
+    const res = await block(talent, producer).expect(200);
+    expect(res.body.cancelledBookings).toBe(2);
+
+    const admin = await http()
+      .get(`/v1/admin/talent-blocks?talentId=${talent.profileId}`)
+      .set("Authorization", `Bearer ${await seed.adminToken()}`)
+      .expect(200);
+    expect(admin.body.items).toHaveLength(1);
+    expect(admin.body.items[0].cascade).toEqual({
+      withdrawnApplications: res.body.withdrawnApplications,
+      declinedBookings: res.body.declinedBookings,
+      declinedInvitations: res.body.declinedInvitations,
+      closedThreads: res.body.closedThreads,
+      cancelledBookings: 2,
+    });
+  });
+
+  it("refuses the talent's application to a producer they blocked, until an unblock", async () => {
+    const { talent, producer } = await pair();
+    const elsewhere = await seed.producer("Other Studio");
+    await block(talent, producer).expect(200);
+    const theirs = await seed.project(
+      producer.profileId,
+      "New Call",
+      upcomingShoot(),
+    );
+    const others = await seed.project(
+      elsewhere.profileId,
+      "Open Call",
+      upcomingShoot(),
+    );
+    const apply = (roleId: string) =>
+      http()
+        .post(`/v1/roles/${roleId}/applications`)
+        .set("Authorization", bearer(talent))
+        .send({ selectedMediaIds: [] });
+
+    const refused = await apply(theirs.roleId).expect(403);
+    expect(refused.body).toMatchObject({
+      code: "APPLICATION_NOT_ALLOWED",
+      params: { reason: "PRODUCER_BLOCKED" },
+    });
+    expect(
+      await prisma.application.count({
+        where: { roleId: theirs.roleId, talentId: talent.profileId },
+      }),
+    ).toBe(0);
+
+    // Another producer's role is not affected.
+    await apply(others.roleId).expect(201);
+
+    await unblock(talent, producer);
+    await apply(theirs.roleId).expect(201);
   });
 
   // ===========================================================================
@@ -1003,9 +1107,10 @@ describe("integration — blocking after a booking (round 4 simplification 02)",
       ),
       "utf8",
     );
-    // The backfill's statements, comments dropped first (they hold ";").
+    // The booking backfill's statements, up to the admin block row's
+    // section, comments dropped first (they hold ";").
     const statements = sql
-      .slice(sql.indexOf("-- Backfill"))
+      .slice(sql.indexOf("-- Backfill"), sql.indexOf("-- The admin block row"))
       .split("\n")
       .filter((line) => !line.trim().startsWith("--"))
       .join("\n")

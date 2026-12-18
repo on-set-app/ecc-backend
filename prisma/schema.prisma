@@ -1719,13 +1719,16 @@ model TalentProducerBlock {
   note                  String?
   // Set 3 follow-up: what the block did, for moderation (block-outcome.ts).
   // The cascade counts, totalled over every block request on the pair while
-  // this row lives: 0 on create, each run adds its own. All four null on a
-  // row from before that change; a CHECK in migration
-  // 20261216150000_r4s3_talent_block_outcome keeps them all null or all >= 0.
+  // this row lives: 0 on create, each run adds its own. All null on a row
+  // from before that change; a CHECK (TalentProducerBlock_cascade_counts,
+  // last rewritten in migration 20261218130000_booking_block_rules) keeps
+  // them all null or all >= 0.
   withdrawnApplications Int?
   declinedBookings      Int?
   declinedInvitations   Int?
   closedThreads         Int?
+  // Round 4 simplification 02: ACCEPTED bookings the block cancelled.
+  cancelledBookings     Int?
   // The report the latest alsoReport run filed or matched; a run without
   // alsoReport keeps it.
   reportId              String?

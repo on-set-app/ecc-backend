@@ -101,6 +101,12 @@ const OFFER_CANCELLED_BY: Partial<
   SUBMITTED: "PRODUCER",
 };
 
+/**
+ * Round 4 simplification 02: params.reason on the 403 APPLICATION_NOT_ALLOWED
+ * a talent gets for applying to a role of a producer they have blocked.
+ */
+export const APPLY_REFUSED_PRODUCER_BLOCKED = "PRODUCER_BLOCKED";
+
 const FOLDER_TO_STATUSES: Record<
   NonNullable<ListProjectApplicationsQuery["folder"]>,
   readonly ApplicationStatus[]
@@ -186,6 +192,24 @@ export class ApplicationService {
     // 4. Project state check via a side query. Cheap because we already
     // need the role for the Prisma create's `connect` call.
     const role = await this.findOpenRole(roleId);
+
+    // Round 4 simplification 02: no applying to a producer the talent has
+    // blocked. Only the talent sees this answer, so it can name the block;
+    // params.reason lets the app offer the unblock. A block that lands
+    // while this apply is in flight is not re-checked: the application then
+    // waits in To review, where every producer change answers
+    // APPLICATION_CLOSED.
+    const blocked = talent.blockedProducers ?? [];
+    if (blocked.length > 0) {
+      const producerId = await this.repo.findRoleProducerId(role.id);
+      if (producerId !== null && blocked.includes(producerId)) {
+        throw new ApplicationNotAllowedError(
+          "You blocked this producer",
+          "Unblock them to apply to their roles.",
+          { reason: APPLY_REFUSED_PRODUCER_BLOCKED },
+        );
+      }
+    }
 
     // Decision F (2026-09-15, QA F-13/T-20/P-27): gender and age stay soft —
     // the producer sees the mismatch — but a minor is hard-blocked. Since
@@ -338,6 +362,9 @@ export class ApplicationService {
       cursorId,
       limit: query.limit,
       sort: query.sort,
+      // Round 4 simplification 02: the Booked folder matches the booked
+      // count, which leaves out talents who have blocked this producer.
+      ...(query.folder === "booked" ? { excludeBlockedBy: producer.id } : {}),
     });
     const hasMore = rows.length > query.limit;
     const page = hasMore ? rows.slice(0, query.limit) : rows;

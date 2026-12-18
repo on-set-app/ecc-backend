@@ -34,14 +34,29 @@ export const NEW_BLOCK_ROW_COUNTS = {
   declinedBookings: 0,
   declinedInvitations: 0,
   closedThreads: 0,
+  cancelledBookings: 0,
 } as const satisfies AdminTalentBlockCascade;
 
 export interface BlockOutcomeRecord {
   readonly talentId: string;
   readonly producerId: string;
-  readonly cascade: Pick<BlockCascadeResult, keyof AdminTalentBlockCascade>;
+  /** This run's counts (blockOutcomeCounts). */
+  readonly cascade: AdminTalentBlockCascade;
   /** The report this run filed or matched; null keeps the stored one. */
   readonly reportId: string | null;
+}
+
+/** The counts a cascade run adds to its row: its cancelled bookings as a number. */
+export function blockOutcomeCounts(
+  cascade: BlockCascadeResult,
+): AdminTalentBlockCascade {
+  return {
+    withdrawnApplications: cascade.withdrawnApplications,
+    declinedBookings: cascade.declinedBookings,
+    declinedInvitations: cascade.declinedInvitations,
+    closedThreads: cascade.closedThreads,
+    cancelledBookings: cascade.cancelledBookings.length,
+  };
 }
 
 /** Adds this run's counts to the row and links its report. */
@@ -55,6 +70,7 @@ export async function recordBlockOutcome(
         "declinedBookings" = "declinedBookings" + ${cascade.declinedBookings},
         "declinedInvitations" = "declinedInvitations" + ${cascade.declinedInvitations},
         "closedThreads" = "closedThreads" + ${cascade.closedThreads},
+        "cancelledBookings" = "cancelledBookings" + ${cascade.cancelledBookings},
         "reportId" = COALESCE(CAST(${reportId} AS TEXT), "reportId")
     WHERE "talentId" = ${talentId} AND "producerId" = ${producerId}`);
 }
@@ -63,8 +79,9 @@ type StoredCounts = Pick<TalentProducerBlock, keyof AdminTalentBlockCascade>;
 
 /**
  * The row's counts for the admin read; null when it has none (a block from
- * before this change). The CHECK in migration
- * 20261216150000_r4s3_talent_block_outcome keeps them all set or all null.
+ * before this change). The CHECK TalentProducerBlock_cascade_counts (last
+ * rewritten in migration 20261218130000_booking_block_rules) keeps them all
+ * set or all null.
  */
 export function storedCascade(
   row: StoredCounts,
@@ -74,12 +91,14 @@ export function storedCascade(
     declinedBookings,
     declinedInvitations,
     closedThreads,
+    cancelledBookings,
   } = row;
   if (
     withdrawnApplications === null ||
     declinedBookings === null ||
     declinedInvitations === null ||
-    closedThreads === null
+    closedThreads === null ||
+    cancelledBookings === null
   ) {
     return null;
   }
@@ -88,5 +107,6 @@ export function storedCascade(
     declinedBookings,
     declinedInvitations,
     closedThreads,
+    cancelledBookings,
   };
 }

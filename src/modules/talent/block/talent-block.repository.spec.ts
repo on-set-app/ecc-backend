@@ -97,10 +97,17 @@ describe("TalentBlockRepository.block — what the row keeps", () => {
     const outcome = await repo.block(ARGS);
     expect(reportMock).not.toHaveBeenCalled();
     expect(recordMock).toHaveBeenCalledTimes(1);
+    // The row keeps counts: the cancelled bookings as a number, no tapes.
     expect(recordMock).toHaveBeenCalledWith(expect.anything(), {
       talentId: "t1",
       producerId: "p1",
-      cascade: CASCADE,
+      cascade: {
+        withdrawnApplications: CASCADE.withdrawnApplications,
+        declinedBookings: CASCADE.declinedBookings,
+        declinedInvitations: CASCADE.declinedInvitations,
+        closedThreads: CASCADE.closedThreads,
+        cancelledBookings: CASCADE.cancelledBookings.length,
+      },
       reportId: null,
     });
     expect(outcome).toEqual({

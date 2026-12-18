@@ -26,6 +26,7 @@ const NONE = {
   declinedBookings: 0,
   declinedInvitations: 0,
   closedThreads: 0,
+  cancelledBookings: 0,
 };
 
 interface AdminRow {
@@ -82,11 +83,8 @@ describe("integration — talent block admin row: cascade and report (round 4 se
     const res = await seed
       .block(w.talent, { producerId: w.producer.profileId })
       .expect(200);
-    // cancelledBookings (round 4 simplification 02) is the talent's answer
-    // only; the admin row does not keep it.
-    const { reportId, cancelledBookings, ...counts } = res.body;
+    const { reportId, ...counts } = res.body;
     expect(reportId).toBeNull();
-    expect(cancelledBookings).toBe(0);
 
     const row = await adminRow(w.talent, w.producer.profileId);
     expect(row.cascade).toEqual(counts);
@@ -95,6 +93,7 @@ describe("integration — talent block admin row: cascade and report (round 4 se
       declinedBookings: 1,
       declinedInvitations: 1,
       closedThreads: 2,
+      cancelledBookings: 0,
     });
     expect(row.reportId).toBeNull();
   });
@@ -129,7 +128,6 @@ describe("integration — talent block admin row: cascade and report (round 4 se
     expect(third.body).toEqual({
       ...NONE,
       declinedInvitations: 1,
-      cancelledBookings: 0,
       reportId: null,
     });
     const after = await adminRow(w.talent, P);
@@ -138,6 +136,7 @@ describe("integration — talent block admin row: cascade and report (round 4 se
       declinedBookings: 1,
       declinedInvitations: 2,
       closedThreads: 2,
+      cancelledBookings: 0,
     });
     // A run without alsoReport keeps the link.
     expect(after.reportId).toBe(reported.body.reportId);
@@ -193,7 +192,8 @@ describe("integration — talent block admin row: cascade and report (round 4 se
     await prisma.$executeRaw`
       UPDATE "TalentProducerBlock"
       SET "withdrawnApplications" = NULL, "declinedBookings" = NULL,
-          "declinedInvitations" = NULL, "closedThreads" = NULL
+          "declinedInvitations" = NULL, "closedThreads" = NULL,
+          "cancelledBookings" = NULL
       WHERE "talentId" = ${w.talent.profileId} AND "producerId" = ${P}`;
     expect(await adminRow(w.talent, P)).toMatchObject({
       cascade: null,
@@ -245,7 +245,6 @@ describe("integration — talent block admin row: cascade and report (round 4 se
     const again = await seed.block(w.talent, { producerId: P }).expect(200);
     expect(again.body).toEqual({
       ...NONE,
-      cancelledBookings: 0,
       reportId: null,
     });
     expect(await adminRow(w.talent, P)).toMatchObject({
@@ -274,6 +273,19 @@ describe("integration — talent block admin row: cascade and report (round 4 se
       prisma.talentProducerBlock.update({
         where,
         data: { declinedBookings: -1 },
+      }),
+    ).rejects.toThrow(/TalentProducerBlock_cascade_counts/);
+    // Round 4 simplification 02: the fifth count is held to the same rule.
+    await expect(
+      prisma.talentProducerBlock.update({
+        where,
+        data: { cancelledBookings: null },
+      }),
+    ).rejects.toThrow(/TalentProducerBlock_cascade_counts/);
+    await expect(
+      prisma.talentProducerBlock.update({
+        where,
+        data: { cancelledBookings: -1 },
       }),
     ).rejects.toThrow(/TalentProducerBlock_cascade_counts/);
   });

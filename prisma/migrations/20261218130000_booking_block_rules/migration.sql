@@ -9,6 +9,8 @@
 --     `cancelledByViewer`, and as `cancelReasonCode` BLOCKED for the talent.
 --   * notification type PRODUCER_BOOKING_CANCELLED: the producer's neutral
 --     notice for each booking a block cancelled.
+--   * TalentProducerBlock.cancelledBookings: the admin block row's count of
+--     bookings the block cancelled (see the end of this file).
 -- DDL generated with `prisma migrate diff`.
 --
 -- Thread.closedByBlock is not stored (it is derived from the block list at
@@ -71,3 +73,29 @@ WHERE b."applicationId" = a."id"
     WHERE c."applicationId" = a."id"
       AND c."status" = 'CANCELLED'
   );
+
+-- -----------------------------------------------------------------------------
+-- The admin block row (GET /v1/admin/talent-blocks) gains cancelledBookings:
+-- the ACCEPTED bookings the block cancelled, totalled like the other cascade
+-- counts (block-outcome.ts). A row that already has counts starts at 0, which
+-- is exact: before this migration a block never cancelled a booking. A row
+-- from before the counts were kept stays all null. The CHECK is rewritten to
+-- cover the fifth count.
+-- -----------------------------------------------------------------------------
+
+-- AlterTable
+ALTER TABLE "TalentProducerBlock" ADD COLUMN     "cancelledBookings" INTEGER;
+
+UPDATE "TalentProducerBlock"
+SET "cancelledBookings" = 0
+WHERE "withdrawnApplications" IS NOT NULL
+  AND "cancelledBookings" IS NULL;
+
+ALTER TABLE "TalentProducerBlock" DROP CONSTRAINT IF EXISTS "TalentProducerBlock_cascade_counts";
+ALTER TABLE "TalentProducerBlock" ADD CONSTRAINT "TalentProducerBlock_cascade_counts" CHECK (
+  num_nulls("withdrawnApplications", "declinedBookings", "declinedInvitations", "closedThreads", "cancelledBookings") = 5
+  OR (
+    num_nulls("withdrawnApplications", "declinedBookings", "declinedInvitations", "closedThreads", "cancelledBookings") = 0
+    AND LEAST("withdrawnApplications", "declinedBookings", "declinedInvitations", "closedThreads", "cancelledBookings") >= 0
+  )
+);
