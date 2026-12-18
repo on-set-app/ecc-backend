@@ -454,7 +454,9 @@ only (one enum, two tables, one column, `lock_timeout 5s`):
 
 ## 7. What Mario must set up
 
-Nothing here is a secret. None of it is changed by this branch.
+Nothing here is a secret. None of it is changed by this branch. The security-review fixes add no
+setting: the `User.sessionVersion` column ships in the same migration (§6), and the limits of 3.2,
+3.7 and §4 are constants in the code.
 
 ### 7.1 API environment variables
 
@@ -497,6 +499,11 @@ signing keys); check this if egress is ever restricted. `RESEND_API_KEY` and the
   id as a URL scheme.
 - **Android client(s)** — package `app.onset` with the **SHA-1** of each signing key: the Play
   **app-signing** key (Play Console → App integrity), the upload key, and the debug/dev key if used.
+- Nothing to configure for the email rule of 3.6, but know its effect: a **Gmail** address or a
+  **Google Workspace** account (token `hd` = the address's domain) signs in or up with Google; a
+  consumer Google account registered on another address (Outlook, Yahoo, a custom domain without
+  Workspace) gets `409 SOCIAL_EMAIL_UNVERIFIED` and uses email or Apple sign-in. This is the strict
+  reading kept until Mario decides otherwise.
 
 ### 7.4 Universal link / App Link for `https://on-set.app/reset-password`
 
@@ -524,7 +531,8 @@ the account is deleted (Apple's `/auth/revoke`). This branch does **not** do it.
   secret in Secret Manager, to sign the client secret;
 - `DELETE /v1/me` to call `/auth/revoke` for each linked Apple identity.
 
-Decide before App Review whether to build it in this round.
+**Open item, not decided:** Mario decides before App Review whether to build it in this round;
+until then it stays flagged here only.
 
 ---
 
