@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Liquid glass review</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&amp;family=IBM+Plex+Sans+Condensed:wght@600&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#8A5600}a:hover{color:#5c3a00}
+h2{margin:0;font-size:22px;font-weight:600;line-height:28px}
+p{margin:0}
+li{margin:0 0 8px 0}
+</style>
+</helmet>
+<div style="width: 880px; box-sizing: border-box; padding: 56px; background: #F6F5F3; color: #121212; font-family: 'IBM Plex Sans', sans-serif; display: flex; flex-direction: column; gap: 32px">
+<div style="display: flex; flex-direction: column; gap: 12px">
+<h1 style="margin: 0; font-family: 'IBM Plex Sans Condensed', sans-serif; font-size: 44px; line-height: 50px; font-weight: 600">Liquid glass in ON-SET</h1>
+<p style="font-size: 20px; line-height: 30px; font-weight: 500">It fits, but only as the frame around the content. Keep it on the floating controls iOS draws for you, and keep it off everything people read, compare or decide on.</p>
+<p style="font-size: 15px; line-height: 22px; color: #5A5650">How I got here: I read the app's code, Apple's guidance for iOS 26, what Apple has published for iOS 27 and your own design system, and compared with how Apple's apps use glass. I can't hold a phone from here, so this isn't a hands-on test. One look on an iPhone with iOS 26 and one Android phone would confirm it.</p>
+</div>
+
+<div style="background: #FFFFFF; border-radius: 16px; padding: 20px 24px; display: flex; flex-direction: column; gap: 12px; border-left: 4px solid #E8A33D">
+<h2>Should On-Set go heavy on glass? No.</h2>
+<p style="font-size: 16px; line-height: 24px">A casting app is read, compared and decided in: headshots, applicant lists, offers, chats and forms. Glass is built to step back from content, so going heavy adds no value to any of those and costs contrast where producers scan fastest.</p>
+<p style="font-size: 16px; line-height: 24px">It also breaks the two-platform rule. Android has no liquid glass, so every glass piece on iOS is either faked on Android or missing there. The way to stay consistent is to share everything people read and tap (layout, colours, type, cards, buttons) and let only the floating frame change: glass on iOS, solid on Android. That is what the tab bar already does.</p>
+</div>
+
+<div style="background: #FFFFFF; border-radius: 16px; padding: 20px 24px; display: flex; flex-direction: column; gap: 12px">
+<h2>What iOS 27 changes</h2>
+<ul style="margin: 0; padding-inline-start: 20px; font-size: 16px; line-height: 24px">
+<li>Apple says glass now has "more uniform refraction and improved contrast", so it reads better on its own.</li>
+<li>People get a slider from ultraclear to fully tinted. Many will turn glass close to solid, so no screen can depend on glass for its look.</li>
+<li>Apple's adoption guide still says to use the system's own bars, sheets and menus, and to avoid overusing glass on custom controls.</li>
+</ul>
+<p style="font-size: 16px; line-height: 24px">None of this changes the answer. It points the same way: glass is the system's frame, and the user now controls how much of it they see.</p>
+</div>
+
+<div style="display: flex; gap: 16px">
+<div style="flex: 1; background: #FFFFFF; border-radius: 16px; padding: 20px 24px; display: flex; flex-direction: column; gap: 12px">
+<h2>Keep glass here</h2>
+<ul style="margin: 0; padding-inline-start: 20px; font-size: 16px; line-height: 24px">
+<li>The tab bar. It's already glass on iOS 26 and a solid capsule on Android, which is right.</li>
+<li>Navigation bars, sheets, menus and the search field. iOS 26 draws these in glass by itself, with no custom code.</li>
+<li>Small controls floating over a photo or video, like close and mute on a reel.</li>
+</ul>
+</div>
+<div style="flex: 1; background: #FFFFFF; border-radius: 16px; padding: 20px 24px; display: flex; flex-direction: column; gap: 12px">
+<h2>Keep it off here</h2>
+<ul style="margin: 0; padding-inline-start: 20px; font-size: 16px; line-height: 24px">
+<li>Applicant rows, role and project cards, the offer, status tags. These are the content.</li>
+<li>The amber button. Glass would wash out the one colour that means "do this".</li>
+<li>Glass on glass, such as a glass button inside a sheet.</li>
+<li>Long text, above all Arabic.</li>
+</ul>
+</div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 12px">
+<h2>Why it only partly fits a casting app</h2>
+<div style="background: #FFFFFF; border-radius: 16px; padding: 8px 24px; display: flex; flex-direction: column; font-size: 16px; line-height: 24px">
+<p style="padding: 12px 0; border-bottom: 1px solid #E4E2DE"><strong style="font-weight: 600">Faces are the product.</strong> Glass is made to let content show through the controls, which suits headshots, as long as the controls stay thin.</p>
+<p style="padding: 12px 0; border-bottom: 1px solid #E4E2DE"><strong style="font-weight: 600">Producers scan long lists.</strong> Dozens of applicants per role read fastest on flat paper with strong contrast. Blur behind text lowers both.</p>
+<p style="padding: 12px 0; border-bottom: 1px solid #E4E2DE"><strong style="font-weight: 600">Arabic suffers first.</strong> Plex Arabic's dots and thin strokes blur into a busy background sooner than Latin letters do. Short labels on glass are fine; sentences aren't.</p>
+<p style="padding: 12px 0; border-bottom: 1px solid #E4E2DE"><strong style="font-weight: 600">Android has no liquid glass.</strong> Limited to the bars, the two phones still feel like one app. Spread into content, Android users would get a different app.</p>
+<p style="padding: 12px 0; border-bottom: 1px solid #E4E2DE"><strong style="font-weight: 600">Accessibility.</strong> With Reduce Transparency or Increase Contrast on, glass has to turn solid. The tab bar already does; every new glass piece would need the same.</p>
+<p style="padding: 12px 0"><strong style="font-weight: 600">Speed.</strong> Blur over a scrolling list of photos costs frames on older iPhones and mid-range Android phones.</p>
+</div>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 12px">
+<h2>What I recommend</h2>
+<div style="background: #FFFFFF; border-radius: 16px; padding: 20px 24px; display: flex; flex-direction: column; gap: 10px; font-size: 16px; line-height: 24px">
+<p><strong style="font-weight: 600">1.</strong> Keep the glass tab bar on iOS 26 and the solid one on Android, as built in PR #44.</p>
+<p><strong style="font-weight: 600">2.</strong> Let iOS draw the bars, sheets and menus. Build no custom glass parts.</p>
+<p><strong style="font-weight: 600">3.</strong> Look again at the system's own tab bar. The custom one exists because hidden tabs had to stay reachable, and this phase retires two of them (Tapes and Bookings), which can become plain redirects. The system bar brings glass and shrink-on-scroll for free.</p>
+<p><strong style="font-weight: 600">4.</strong> The glass buttons in the self-tape studio go with self-tape. After that, glass lives only in the bars.</p>
+<p style="color: #5A5650">Your design system already says this under Materials: glass only on floating controls, never on content, never glass on glass. The plan keeps to it.</p>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":880,"height":2180}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

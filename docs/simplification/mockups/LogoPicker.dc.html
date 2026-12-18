@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Company logo picker</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#8A5600}a:hover{color:#5c3a00}
+p{margin:0}
+button{font-family:inherit;border:0;background:none;padding:0;color:inherit;cursor:pointer}
+label{display:block;font-size:13px;line-height:18px;color:#5A5650;margin-bottom:6px}
+input{box-sizing:border-box;width:100%;height:50px;border-radius:12px;border:1px solid #8A867F;background:#FFFFFF;padding:0 14px;font:inherit;font-size:17px;color:#121212}
+.ico{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; position: relative; overflow: hidden; background: #F6F5F3; color: #121212; font-family: 'IBM Plex Sans', sans-serif">
+<div style="padding: 54px 16px 0; display: flex; flex-direction: column; gap: 24px">
+<div style="display: flex; align-items: center; justify-content: space-between; height: 44px; font-size: 17px">
+<button style="min-height: 44px; color: #121212">Cancel</button>
+<p style="font-weight: 600">Company profile</p>
+<button style="min-height: 44px; font-weight: 600; color: #8A5600">Save</button>
+</div>
+
+<div style="display: flex; flex-direction: column; align-items: center; gap: 10px">
+<button aria-label="Change company logo" style="position: relative; width: 112px; height: 112px">
+<span style="position: absolute; inset: 0; border-radius: 28px; background: #121212; color: #F6F5F3; display: flex; align-items: center; justify-content: center; font-size: 34px; font-weight: 600">NS</span>
+<span style="position: absolute; right: -4px; bottom: -4px; width: 36px; height: 36px; border-radius: 18px; background: #FFFFFF; border: 1px solid #E4E2DE; display: flex; align-items: center; justify-content: center; color: #121212"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="width: 18px; height: 18px"><path d="M4 8h3l2-2h6l2 2h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg></span>
+</button>
+<p style="font-size: 13px; line-height: 18px; color: #5A5650; text-align: center">Tap to add your logo. Until then, your initials show. Remove logo joins this menu once one is set.</p>
+</div>
+
+<div style="display: flex; flex-direction: column; gap: 16px">
+<div><label for="cname">Company name</label><input id="cname" value="Nile Studios"></div>
+<div><label for="ctype">Type</label><input id="ctype" value="Production company"></div>
+</div>
+</div>
+
+<div aria-hidden="true" style="position: absolute; inset: 0; background: rgba(18,18,18,0.32)"></div>
+<div role="menu" aria-label="Company logo" style="position: absolute; left: 8px; right: 8px; bottom: 24px; display: flex; flex-direction: column; gap: 8px">
+<div style="background: rgba(250,250,249,0.94); border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; text-align: center">
+<p style="font-size: 13px; line-height: 18px; color: #5A5650; padding: 14px 16px 12px; border-bottom: 1px solid #E4E2DE">Company logo</p>
+<button role="menuitem" style="height: 56px; font-size: 20px; color: #121212; border-bottom: 1px solid #E4E2DE">Choose from photos</button>
+<button role="menuitem" style="height: 56px; font-size: 20px; color: #121212">Take photo</button>
+</div>
+<button style="height: 56px; border-radius: 14px; background: #FFFFFF; font-size: 20px; font-weight: 600; color: #121212">Cancel</button>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
