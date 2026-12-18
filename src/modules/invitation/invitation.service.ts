@@ -1,48 +1,102 @@
 import { Injectable } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
+import type { TalentProfile } from "@prisma/client";
 
 import type {
   CreateInvitationInput,
   InvitationCreatedPayload,
   InvitationListResult,
+  InvitationRefusalReason,
   InvitationView,
+  InviteRolesResult,
   ListInvitationsQuery,
+  ListInviteRolesQuery,
   ListSentInvitationsQuery,
   SentInvitationListResult,
 } from "@shared";
-import { Events, SENT_INVITATIONS_MAX } from "@shared";
+import { Events, INVITE_ROLES_MAX, SENT_INVITATIONS_MAX } from "@shared";
 
 import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
 import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
 import {
-  InvitationExistsError,
   InvitationNotAllowedError,
   InvitationNotPendingError,
 } from "../../common/errors/domain-errors";
+import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import { ApplicationRepository } from "../application/application.repository";
+import { roleNotOpenReason } from "../application/role-open";
 import { ProducerRepository } from "../producer/producer.repository";
 import { TalentRepository } from "../talent/talent.repository";
+import { TalentService } from "../talent/talent.service";
 
-import { toInvitationView, toSentInvitationItem } from "./invitation.mapper";
-import { InvitationRepository } from "./invitation.repository";
+import {
+  toInvitationView,
+  toInviteRoleItem,
+  toSentInvitationItem,
+} from "./invitation.mapper";
+import {
+  InvitationRepository,
+  type InvitationWithEmbeds,
+} from "./invitation.repository";
 import { emitSettled } from "../../common/events/emit-settled";
 
 // =============================================================================
 // InvitationService — Sprint 10 invite-to-apply.
 // -----------------------------------------------------------------------------
 // Rules:
-//   - Producers invite only to roles on their OWN published projects with
-//     the role still open; anything else 404s (ownership leak guard) or
-//     403s (recoverable state).
+//   - Producers invite only to their OWN roles (else 404, ownership leak
+//     guard) that are open: a talent could apply right now
+//     (roleNotOpenReason) — else 403 INVITATION_NOT_ALLOWED ROLE_NOT_OPEN.
 //   - Talent must be visible to this producer under the same rules as
 //     search (PUBLIC, not blocked, minor-consent approved) — otherwise
 //     404 so hidden profiles can't be probed via invites.
-//   - One invitation ever per (role, talent); an existing application
-//     also blocks (they already applied — inviting is meaningless).
+//   - One invitation ever per (role, talent): 403 ALREADY_INVITED; an
+//     existing application also blocks: 403 ALREADY_APPLIED.
 //   - Acceptance is implicit: the application.submitted listener marks
 //     the pair's PENDING invitation ACCEPTED (see invitation.listener).
+// Contract: docs/round-4/simplification/01-invite-status.md.
 // =============================================================================
+
+/** 403 INVITATION_NOT_ALLOWED with `params.reason`. */
+function refuse(
+  reason: InvitationRefusalReason,
+  message: string,
+): InvitationNotAllowedError {
+  return new InvitationNotAllowedError(message, undefined, { reason });
+}
+
+/** The pair already has an invitation (any status), found or raced. */
+function alreadyInvited(): InvitationNotAllowedError {
+  return refuse(
+    "ALREADY_INVITED",
+    "This talent has already been invited to the role.",
+  );
+}
+
+/**
+ * POST /v1/invitations' talent rule: may this producer invite the talent?
+ * The search predicates: PUBLIC, not deleted, has not blocked the producer,
+ * a minor only with approved guardian consent.
+ */
+function invitableBy(
+  talent: Pick<
+    TalentProfile,
+    | "deletedAt"
+    | "visibility"
+    | "blockedProducers"
+    | "isMinor"
+    | "guardianConsentStatus"
+  >,
+  producerId: string,
+): boolean {
+  return (
+    talent.deletedAt === null &&
+    talent.visibility === "PUBLIC" &&
+    !talent.blockedProducers.includes(producerId) &&
+    (!talent.isMinor || talent.guardianConsentStatus === "APPROVED")
+  );
+}
 
 @Injectable()
 export class InvitationService {
@@ -52,6 +106,8 @@ export class InvitationService {
     private readonly talents: TalentRepository,
     private readonly applications: ApplicationRepository,
     private readonly events: EventEmitter2,
+    // The producer's GET /v1/talents/:id gate, for the invite sheet.
+    private readonly talentViews: TalentService,
   ) {}
 
   async invite(
@@ -65,20 +121,16 @@ export class InvitationService {
     if (!role || role.project.producerId !== producer.id) {
       throw new NotFoundError("Role not found");
     }
-    if (role.project.status !== "PUBLISHED" || role.closedAt !== null) {
-      throw new InvitationNotAllowedError(
-        "Invitations require an open role on a published project.",
+    // A role a talent could not apply to is not invitable either.
+    if (roleNotOpenReason(role, new Date()) !== null) {
+      throw refuse(
+        "ROLE_NOT_OPEN",
+        "Invitations require a role that is open to applications.",
       );
     }
 
     const talent = await this.talents.findById(input.talentId);
-    const visibleToProducer =
-      talent &&
-      talent.deletedAt === null &&
-      talent.visibility === "PUBLIC" &&
-      !talent.blockedProducers.includes(producer.id) &&
-      (!talent.isMinor || talent.guardianConsentStatus === "APPROVED");
-    if (!visibleToProducer) {
+    if (!talent || !invitableBy(talent, producer.id)) {
       throw new NotFoundError("Talent not found");
     }
 
@@ -87,7 +139,8 @@ export class InvitationService {
       input.talentId,
     );
     if (applied) {
-      throw new InvitationNotAllowedError(
+      throw refuse(
+        "ALREADY_APPLIED",
         "This talent has already applied to the role.",
       );
     }
@@ -96,20 +149,24 @@ export class InvitationService {
       input.roleId,
       input.talentId,
     );
-    if (existing) {
-      throw new InvitationExistsError(
-        "This talent has already been invited to the role.",
-      );
-    }
+    if (existing) throw alreadyInvited();
 
-    const created = await this.repo.create({
-      roleId: input.roleId,
-      talentId: input.talentId,
-      producerId: producer.id,
-      // Same contact-leak policy as chat and application notes: a note is
-      // read before any booking, so contact details stay hidden.
-      note: redactContactDetails(input.note) ?? null,
-    });
+    let created: InvitationWithEmbeds;
+    try {
+      created = await this.repo.create({
+        roleId: input.roleId,
+        talentId: input.talentId,
+        producerId: producer.id,
+        // Same contact-leak policy as chat and application notes: a note is
+        // read before any booking, so contact details stay hidden.
+        note: redactContactDetails(input.note) ?? null,
+      });
+    } catch (err) {
+      // Parallel invites all pass the check above; the (roleId, talentId)
+      // unique key settles it. Same answer as the check.
+      if (isUniqueViolation(err)) throw alreadyInvited();
+      throw err;
+    }
 
     const payload: InvitationCreatedPayload = {
       invitationId: created.id,
@@ -166,6 +223,61 @@ export class InvitationService {
       limit: SENT_INVITATIONS_MAX,
     });
     return { items: rows.map(toSentInvitationItem) };
+  }
+
+  /**
+   * Producer-side invite sheet: each open role of the caller (a talent could
+   * apply right now) with this talent's relation to it — APPLIED (any
+   * application status) over INVITED (any invitation status) over NONE.
+   * Gated exactly like GET /v1/talents/:id for this producer. canInvite is
+   * POST /v1/invitations' talent rule: the gate also lets a producer open a
+   * non-PUBLIC applicant, who still cannot be invited.
+   */
+  async listInviteRoles(
+    userId: string,
+    query: ListInviteRolesQuery,
+  ): Promise<InviteRolesResult> {
+    const producer = await this.producers.findByUserId(userId);
+    if (!producer) throw new ForbiddenError("Producer profile required");
+    const talent = await this.talentViews.assertProducerMayViewById(
+      query.talentId,
+      userId,
+    );
+
+    const now = new Date();
+    const candidates = await this.repo.listOpenRoleCandidates(
+      producer.id,
+      INVITE_ROLES_MAX,
+    );
+    const roles = candidates.filter(
+      (role) => roleNotOpenReason(role, now) === null,
+    );
+    const roleIds = roles.map((role) => role.id);
+    const [applications, invitations] =
+      roleIds.length === 0
+        ? [[], []]
+        : await Promise.all([
+            this.repo.findApplicationsForTalent(talent.id, roleIds),
+            this.repo.findInvitationsForTalent(talent.id, roleIds),
+          ]);
+    const applicationIdByRole = new Map(
+      applications.map((app) => [app.roleId, app.id]),
+    );
+    const invitedAtByRole = new Map(
+      invitations.map((inv) => [inv.roleId, inv.createdAt]),
+    );
+
+    return {
+      talentId: talent.id,
+      canInvite: invitableBy(talent, producer.id),
+      items: roles.map((role) =>
+        toInviteRoleItem(
+          role,
+          applicationIdByRole.get(role.id) ?? null,
+          invitedAtByRole.get(role.id) ?? null,
+        ),
+      ),
+    };
   }
 
   async decline(userId: string, invitationId: string): Promise<InvitationView> {

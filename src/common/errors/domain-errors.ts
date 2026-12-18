@@ -714,15 +714,10 @@ export class ReviewAlreadyExistsError extends AppError {
 // Invitation errors (Sprint 10)
 // =============================================================================
 
-/** One invitation ever per (role, talent) pair — repeat invites conflict. */
-export class InvitationExistsError extends AppError {
-  readonly code = ErrorCodes.INVITATION_EXISTS;
-  readonly status = 409;
-}
-
 /**
- * Invite blocked by a recoverable precondition: role closed / project not
- * PUBLISHED / talent already applied. 403 keeps it actionable.
+ * Invite refused for this (role, talent) pair. `params.reason` says why:
+ * ROLE_NOT_OPEN | ALREADY_APPLIED | ALREADY_INVITED (one invitation ever per
+ * pair). Round 4 folded the old 409 INVITATION_EXISTS into ALREADY_INVITED.
  */
 export class InvitationNotAllowedError extends AppError {
   readonly code = ErrorCodes.INVITATION_NOT_ALLOWED;
