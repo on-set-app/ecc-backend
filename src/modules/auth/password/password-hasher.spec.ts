@@ -104,4 +104,81 @@ describe("PasswordHasher", () => {
     await expect(all).resolves.toHaveLength(5);
     expect(peak).toBe(2);
   });
+
+  describe("review 7: a bounded queue", () => {
+    /** Two slots, at most two waiters, each for 200 ms. */
+    class SmallQueueHasher extends PasswordHasher {
+      protected override readonly maxWaiting = 2;
+      protected override readonly waitTimeoutMs = 200;
+    }
+
+    /** scrypt that runs until the test releases it. */
+    function heldScrypt(): Array<() => void> {
+      const releases: Array<() => void> = [];
+      hashPassword.mockImplementation(async () => {
+        await new Promise<void>((resolve) => releases.push(resolve));
+        return "scrypt$stub";
+      });
+      return releases;
+    }
+
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+    it("answers 503 AUTH_BUSY at once when the queue is full", async () => {
+      const releases = heldScrypt();
+      const hasher = new SmallQueueHasher();
+      const running = [hasher.hash("p-1"), hasher.hash("p-2")];
+      const queued = [hasher.hash("p-3"), hasher.hash("p-4")];
+      await settle();
+
+      await expect(hasher.hash("p-5")).rejects.toMatchObject({
+        code: "AUTH_BUSY",
+        status: 503,
+      });
+
+      // The queue still drains.
+      for (let done = 0; done < 4; ) {
+        await settle();
+        const release = releases.shift();
+        if (release) {
+          release();
+          done += 1;
+        }
+      }
+      await expect(Promise.all([...running, ...queued])).resolves.toHaveLength(
+        4,
+      );
+    });
+
+    it("answers 503 AUTH_BUSY to a caller that waited too long, and keeps working", async () => {
+      const releases = heldScrypt();
+      const hasher = new SmallQueueHasher();
+      const running = [hasher.hash("p-1"), hasher.hash("p-2")];
+      const waited = hasher.hash("p-3").catch((err: unknown) => err);
+      await settle();
+
+      await expect(waited).resolves.toMatchObject({ code: "AUTH_BUSY" });
+
+      // The timed-out caller left the queue: the freed slots serve new work.
+      releases.splice(0).forEach((release) => release());
+      await expect(Promise.all(running)).resolves.toHaveLength(2);
+      hashPassword.mockImplementation(async () => "scrypt$stub");
+      await expect(hasher.hash("p-4")).resolves.toBe("scrypt$stub");
+    });
+
+    it("does not keep a dummy hash that was refused for being busy", async () => {
+      const releases = heldScrypt();
+      const hasher = new SmallQueueHasher();
+      const running = [hasher.hash("p-1"), hasher.hash("p-2")];
+      await settle();
+      await expect(
+        hasher.verifyOrDummy("anything", null),
+      ).rejects.toMatchObject({ code: "AUTH_BUSY" });
+
+      releases.splice(0).forEach((release) => release());
+      await Promise.all(running);
+      hashPassword.mockImplementation(actual.hashPassword);
+      await expect(hasher.verifyOrDummy("anything", null)).resolves.toBe(false);
+    });
+  });
 });

@@ -73,6 +73,7 @@ function makeDeps() {
         ),
       findUniqueOrThrow: jest.fn(),
     },
+    authIdentity: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
     // AuthRateLimit upsert (email/status); under the limit by default.
     $queryRaw: jest
       .fn()
@@ -435,18 +436,31 @@ describe("AuthService.verifyOtp — existing account", () => {
     expect(pair.isNewAccount).toBe(false);
   });
 
-  it("stamps emailVerifiedAt the first time the address is proven", async () => {
-    const { service, prisma } = makeDeps();
+  it("review 1: the first proof of the address unlinks unverified identities and ends every session", async () => {
+    const { service, prisma, tokens } = makeDeps();
     prisma.user.findUnique.mockResolvedValue(
       makeUser({ emailVerifiedAt: null }),
     );
 
     await service.verifyOtp({ email: EMAIL, code: "000000" });
 
+    expect(prisma.authIdentity.deleteMany).toHaveBeenCalledWith({
+      where: { userId: "user-1", emailVerified: false },
+    });
     expect(prisma.user.update).toHaveBeenCalledWith({
       where: { id: "user-1" },
-      data: { emailVerifiedAt: expect.any(Date) },
+      data: {
+        emailVerifiedAt: expect.any(Date),
+        passwordHash: null,
+        sessionVersion: { increment: 1 },
+      },
     });
+    // Not only when there was a password: whatever was attached before the
+    // proof may be someone else's.
+    expect(tokens.revokeAllSessionsForUser).toHaveBeenCalledWith("user-1");
+    expect(
+      tokens.revokeAllSessionsForUser.mock.invocationCallOrder[0],
+    ).toBeLessThan(tokens.issuePair.mock.invocationCallOrder[0]);
   });
 
   it("clears a password set before the address was proven and ends every session (takeover guard)", async () => {
@@ -459,7 +473,11 @@ describe("AuthService.verifyOtp — existing account", () => {
 
     expect(prisma.user.update).toHaveBeenCalledWith({
       where: { id: "user-1" },
-      data: { emailVerifiedAt: expect.any(Date), passwordHash: null },
+      data: {
+        emailVerifiedAt: expect.any(Date),
+        passwordHash: null,
+        sessionVersion: { increment: 1 },
+      },
     });
     expect(tokens.revokeAllSessionsForUser).toHaveBeenCalledWith("user-1");
   });
@@ -1040,6 +1058,59 @@ describe("AuthService.setRole referral redemption", () => {
       expect(referrals.prepare).not.toHaveBeenCalled();
       expect(referrals.redeemInTx).not.toHaveBeenCalled();
     }
+  });
+
+  it("review 5: a round-4 sign-up checks the referral before its transaction opens", async () => {
+    const { service, prisma, referrals } = makeDeps();
+    prisma.user.findUniqueOrThrow.mockResolvedValue({ roleConfirmedAt: null });
+    referrals.prepare.mockResolvedValue(PLAN);
+
+    await service.createAccount(
+      {
+        email: "new@example.test",
+        emailVerified: true,
+        role: "TALENT",
+        referralCode: "ONSET-7KQ4M2XA",
+        deviceId: "dev-1",
+        consent: SIGNUP.consent,
+      },
+      { ip: "198.51.100.9" },
+    );
+
+    // No row yet: no user id, nothing confirmed.
+    expect(referrals.prepare).toHaveBeenCalledWith({
+      userId: null,
+      email: "new@example.test",
+      talentConfirmedAt: null,
+      referralCode: "ONSET-7KQ4M2XA",
+      deviceId: "dev-1",
+      ip: "198.51.100.9",
+    });
+    // Outside the transaction, so it never needs a second connection while
+    // the transaction holds one.
+    expect(referrals.prepare.mock.invocationCallOrder[0]).toBeLessThan(
+      prisma.$transaction.mock.invocationCallOrder[0],
+    );
+    expect(referrals.redeemInTx).toHaveBeenCalledWith(prisma, "user-new", PLAN);
+  });
+
+  it("a refused referral on a round-4 sign-up writes nothing", async () => {
+    const { service, prisma, referrals } = makeDeps();
+    referrals.prepare.mockRejectedValue(new Error("REFERRAL_CODE_REQUIRED"));
+
+    await expect(
+      service.createAccount(
+        {
+          email: "new@example.test",
+          emailVerified: false,
+          role: "TALENT",
+          consent: SIGNUP.consent,
+        },
+        {},
+      ),
+    ).rejects.toThrow("REFERRAL_CODE_REQUIRED");
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.user.create).not.toHaveBeenCalled();
   });
 
   it("writes nothing when prepare refuses", async () => {

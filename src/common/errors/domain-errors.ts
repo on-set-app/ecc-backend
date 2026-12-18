@@ -903,3 +903,18 @@ export class AuthProviderUnavailableError extends AppError {
   readonly code = ErrorCodes.AUTH_PROVIDER_UNAVAILABLE;
   readonly status = 503;
 }
+
+/**
+ * Apple/Google sign-in without a linked identity, whose token has no email
+ * the provider vouches for: nothing is linked or created.
+ */
+export class SocialEmailUnverifiedError extends AppError {
+  readonly code = ErrorCodes.SOCIAL_EMAIL_UNVERIFIED;
+  readonly status = 409;
+}
+
+/** Too many password checks are queued on this instance; retry shortly. */
+export class AuthBusyError extends AppError {
+  readonly code = ErrorCodes.AUTH_BUSY;
+  readonly status = 503;
+}

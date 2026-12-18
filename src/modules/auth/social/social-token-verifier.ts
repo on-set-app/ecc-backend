@@ -24,6 +24,7 @@ import {
   APPLE_ISSUER,
   APPLE_JWKS_URL,
   APPLE_PRIVATE_RELAY_DOMAIN,
+  GOOGLE_CONSUMER_DOMAIN,
   GOOGLE_ISSUERS,
   GOOGLE_JWKS_URL,
   SOCIAL_TOKEN_ALGORITHMS,
@@ -134,8 +135,7 @@ export class SocialTokenVerifier {
       provider: "GOOGLE",
       subject: payload.sub,
       email,
-      // Google: a real boolean; anything else is not a verification.
-      emailVerified: email !== null && payload.email_verified === true,
+      emailVerified: googleVouchesFor(email, payload),
       isPrivateRelay: false,
     };
   }
@@ -243,4 +243,23 @@ function normaliseEmail(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const parsed = LoginEmail.safeParse(value);
   return parsed.success ? parsed.data : null;
+}
+
+/**
+ * Google's `email_verified` is authoritative only where Google owns the
+ * mailbox (an @gmail.com address) or the token's Workspace domain (`hd`) is
+ * the address's own domain (Google's guidance). A consumer Google account
+ * registered on any other address only proves that address was verified
+ * once, not that this person holds it now: it counts as unverified, so it
+ * links nothing and creates nothing (AUTH-CONTRACT.md §3.6). Anything but
+ * a real `true` is not a verification.
+ */
+export function googleVouchesFor(
+  email: string | null,
+  payload: JWTPayload,
+): boolean {
+  if (email === null || payload.email_verified !== true) return false;
+  const domain = email.slice(email.lastIndexOf("@") + 1);
+  if (domain === GOOGLE_CONSUMER_DOMAIN) return true;
+  return typeof payload.hd === "string" && payload.hd.toLowerCase() === domain;
 }

@@ -44,6 +44,12 @@ export const ErrorCodes = {
   //                       this server (APPLE_CLIENT_IDS / GOOGLE_CLIENT_IDS).
   //   AUTH_PROVIDER_UNAVAILABLE    503 the provider's signing keys could not
   //                       be fetched; retry later.
+  //   SOCIAL_EMAIL_UNVERIFIED 409 Apple/Google sign-in with no linked
+  //                       identity whose token carries no email the provider
+  //                       vouches for: nothing is linked or created; the app
+  //                       sends the user to email sign-in.
+  //   AUTH_BUSY           503 too many password checks queued on this
+  //                       server; retry in a moment.
   EMAIL_IN_USE: "EMAIL_IN_USE",
   WEAK_PASSWORD: "WEAK_PASSWORD",
   INVALID_CREDENTIALS: "INVALID_CREDENTIALS",
@@ -53,6 +59,8 @@ export const ErrorCodes = {
   SOCIAL_TOKEN_INVALID: "SOCIAL_TOKEN_INVALID",
   AUTH_PROVIDER_NOT_CONFIGURED: "AUTH_PROVIDER_NOT_CONFIGURED",
   AUTH_PROVIDER_UNAVAILABLE: "AUTH_PROVIDER_UNAVAILABLE",
+  SOCIAL_EMAIL_UNVERIFIED: "SOCIAL_EMAIL_UNVERIFIED",
+  AUTH_BUSY: "AUTH_BUSY",
   REFRESH_TOKEN_INVALID: "REFRESH_TOKEN_INVALID",
   REFRESH_TOKEN_REUSED: "REFRESH_TOKEN_REUSED",
   PROFILE_LOCKED_ROLE_SWITCH: "PROFILE_LOCKED_ROLE_SWITCH",

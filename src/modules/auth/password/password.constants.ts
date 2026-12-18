@@ -21,6 +21,15 @@ export const RESET_PER_IP_PER_HOUR = 30;
 /** Apple + Google sign-in attempts per client IP per hour. */
 export const SOCIAL_PER_IP_PER_HOUR = 60;
 
+/**
+ * "Forgot password" answers this long after its rate limits, whatever the
+ * address: the lookup, the token insert and the email (normally well under
+ * a second) run meanwhile, so the answer's timing does not tell an address
+ * with an account from one without. Sending that takes longer finishes
+ * after the answer.
+ */
+export const FORGOT_ANSWER_AFTER_MS = 1_000;
+
 /** A reset link works for this long, once. */
 export const RESET_TOKEN_TTL_MINUTES = 60;
 /** Random bytes in a reset token: base64url without padding, 43 characters. */
@@ -38,3 +47,11 @@ export const RESET_TOKEN_RETENTION_AFTER_EXPIRY_SECONDS = 24 * 3600;
  * runs on 512 MiB Cloud Run instances, so the rest queue briefly.
  */
 export const PASSWORD_HASH_CONCURRENCY = 2;
+/**
+ * At most this many callers wait for a scrypt slot per instance (about two
+ * seconds of work at the shared cost); one more answers 503 AUTH_BUSY at
+ * once instead of queueing without bound.
+ */
+export const PASSWORD_HASH_MAX_WAITING = 32;
+/** A caller waits at most this long for a scrypt slot; then 503 AUTH_BUSY. */
+export const PASSWORD_HASH_WAIT_TIMEOUT_MS = 5_000;

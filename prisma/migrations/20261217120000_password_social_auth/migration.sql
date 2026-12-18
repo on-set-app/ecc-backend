@@ -1,22 +1,30 @@
 -- =============================================================================
 -- Round 4 — email + password, Apple and Google sign-in
--- (docs/round-4/AUTH-CONTRACT.md). Additive only: two new tables and an enum.
+-- (docs/round-4/AUTH-CONTRACT.md). Additive only: two new tables, an enum and
+-- one column.
 --   * AuthIdentity: an Apple or Google account linked to a user, unique per
 --     (provider, subject); deleted with the user.
 --   * PasswordResetToken: one "forgot password" link, stored as the SHA-256 of
 --     its token only; deleted with the user.
+--   * User.sessionVersion: moves when every session of the account must end
+--     (a reset, the first proof of the address); tokens minted at an older
+--     version are refused. NOT NULL with a constant default: since Postgres
+--     11 that is a catalog change, with no table rewrite.
 -- User.passwordHash and User.emailVerifiedAt already exist (admin sign-in and
 -- the login code) and are reused as they are.
 -- Generated with `prisma migrate diff`. The lock timeout makes a busy "User"
--- (the foreign keys briefly lock it) fail the deploy fast instead of queueing
--- every query behind it. Both tables are new and empty, so the foreign keys
--- validate instantly.
+-- (the foreign keys and the new column briefly lock it) fail the deploy fast
+-- instead of queueing every query behind it. Both tables are new and empty,
+-- so the foreign keys validate instantly.
 -- =============================================================================
 
 SET lock_timeout = '5s';
 
 -- CreateEnum
 CREATE TYPE "AuthProvider" AS ENUM ('APPLE', 'GOOGLE');
+
+-- AlterTable
+ALTER TABLE "User" ADD COLUMN     "sessionVersion" INTEGER NOT NULL DEFAULT 0;
 
 -- CreateTable
 CREATE TABLE "AuthIdentity" (

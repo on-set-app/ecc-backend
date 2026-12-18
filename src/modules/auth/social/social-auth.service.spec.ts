@@ -44,7 +44,10 @@ function identity(overrides: Partial<VerifiedIdentity> = {}): VerifiedIdentity {
 
 function makeDeps(verified: VerifiedIdentity) {
   const tx = {
-    authIdentity: { create: jest.fn().mockResolvedValue({}) },
+    authIdentity: {
+      create: jest.fn().mockResolvedValue({}),
+      deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+    },
     user: {
       update: jest.fn(async ({ data }: { data: Partial<User> }) =>
         makeUser(data),
@@ -101,10 +104,7 @@ describe("SocialAuthService — linking never changes the account", () => {
       data: expect.objectContaining({ userId: "user-1", provider: "GOOGLE" }),
     });
     // Nothing on the user changes: no role, accountType, referral or name.
-    expect(tx.user.update).toHaveBeenCalledWith({
-      where: { id: "user-1" },
-      data: {},
-    });
+    expect(tx.user.update).not.toHaveBeenCalled();
     const issued = auth.issueSession.mock.calls[0][0] as User;
     expect(issued.role).toBe("TALENT");
     expect(issued.fullName).toBe("Mona Zaki");
@@ -159,22 +159,54 @@ describe("SocialAuthService — linking never changes the account", () => {
 
     await service.google({ idToken: "t", intent: "signin" });
 
+    // Review 1: unverified identities go and the session version moves in
+    // the same write, before the new identity is linked.
+    expect(tx.authIdentity.deleteMany).toHaveBeenCalledWith({
+      where: { userId: "user-1", emailVerified: false },
+    });
     expect(tx.user.update).toHaveBeenCalledWith({
       where: { id: "user-1" },
-      data: { emailVerifiedAt: expect.any(Date), passwordHash: null },
+      data: {
+        emailVerifiedAt: expect.any(Date),
+        passwordHash: null,
+        sessionVersion: { increment: 1 },
+      },
+    });
+    expect(tx.authIdentity.deleteMany.mock.invocationCallOrder[0]).toBeLessThan(
+      tx.authIdentity.create.mock.invocationCallOrder[0],
+    );
+    expect(tx.authIdentity.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ emailVerified: true }),
     });
     expect(tokens.revokeAllSessionsForUser).toHaveBeenCalledWith("user-1");
   });
 
-  it("never links on an email the provider does not vouch for", async () => {
-    const { service, prisma, tx } = makeDeps(
+  it("review 1: never links or creates on an email the provider does not vouch for (409 SOCIAL_EMAIL_UNVERIFIED)", async () => {
+    const { service, prisma, tx, auth } = makeDeps(
       identity({ emailVerified: false }),
     );
     prisma.user.findUnique.mockResolvedValue(makeUser());
 
-    await expect(
-      service.google({ idToken: "t", intent: "signin" }),
-    ).rejects.toMatchObject({ code: "ACCOUNT_NOT_FOUND", status: 404 });
+    for (const intent of ["signin", "signup"] as const) {
+      await expect(
+        service.google({
+          idToken: "t",
+          intent,
+          role: "TALENT",
+          consent: CONSENT,
+        }),
+      ).rejects.toMatchObject({ code: "SOCIAL_EMAIL_UNVERIFIED", status: 409 });
+    }
+    // Not even looked up: the answer says nothing about the address.
+    expect(prisma.user.findUnique).not.toHaveBeenCalled();
+    expect(tx.authIdentity.create).not.toHaveBeenCalled();
+    expect(auth.createAccount).not.toHaveBeenCalled();
+  });
+
+  it("review 1: a token with no email creates nothing (409 SOCIAL_EMAIL_UNVERIFIED)", async () => {
+    const { service, auth } = makeDeps(
+      identity({ email: null, emailVerified: false }),
+    );
     await expect(
       service.google({
         idToken: "t",
@@ -182,8 +214,45 @@ describe("SocialAuthService — linking never changes the account", () => {
         role: "TALENT",
         consent: CONSENT,
       }),
-    ).rejects.toMatchObject({ code: "EMAIL_IN_USE", status: 409 });
-    expect(tx.authIdentity.create).not.toHaveBeenCalled();
+    ).rejects.toMatchObject({ code: "SOCIAL_EMAIL_UNVERIFIED", status: 409 });
+    expect(auth.createAccount).not.toHaveBeenCalled();
+  });
+
+  it("creates a new account proven, from a vouched-for email only", async () => {
+    const { service, auth } = makeDeps(identity());
+    await service.google({
+      idToken: "t",
+      intent: "signup",
+      role: "TALENT",
+      consent: CONSENT,
+    });
+    expect(auth.createAccount).toHaveBeenCalledWith(
+      expect.objectContaining({
+        emailVerified: true,
+        identity: expect.objectContaining({ emailVerified: true }),
+      }),
+      {},
+    );
+  });
+
+  it("a linked identity still signs in, and its vouched-for flag is never downgraded", async () => {
+    const user = makeUser();
+    const { service, prisma, auth } = makeDeps(
+      identity({ emailVerified: false }),
+    );
+    prisma.authIdentity.findUnique.mockResolvedValue({
+      id: "ai-1",
+      emailVerified: true,
+      user,
+    });
+
+    await service.google({ idToken: "t", intent: "signin" });
+
+    expect(prisma.authIdentity.update).toHaveBeenCalledWith({
+      where: { id: "ai-1" },
+      data: expect.objectContaining({ emailVerified: true }),
+    });
+    expect(auth.issueSession).toHaveBeenCalledWith(user, {}, false);
   });
 
   it("never finds or links an admin", async () => {

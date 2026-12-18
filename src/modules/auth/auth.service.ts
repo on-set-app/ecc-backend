@@ -376,14 +376,18 @@ export class AuthService {
   }
 
   /**
-   * Round 4: create an account for the password, Apple or Google sign-up,
-   * in ONE transaction: the user row with its TERMS + PRIVACY consent (as
-   * createUserWithConsent), the linked identity when there is one, then the
-   * role write of POST /auth/role (confirmRoleInTx) with its referral check
-   * (prepareRedemption) — so a refused referral code leaves nothing behind
-   * and the email stays free for the retry. Throws CONSENT_VERSION_UNKNOWN,
-   * the referral refusals, and the raw unique violation when the email (or
-   * the identity) was taken meanwhile: each caller decides what that means.
+   * Round 4: create an account for the password, Apple or Google sign-up.
+   * The referral check of POST /auth/role runs first, with nothing written
+   * (as applyRole runs it before its transaction: the check reads through
+   * its own connections, so it must not run while a transaction holds one
+   * — a burst of sign-ups would starve the pool). Then ONE transaction: the
+   * user row with its TERMS + PRIVACY consent (as createUserWithConsent),
+   * the linked identity when there is one, and the role write
+   * (confirmRoleInTx) taking the seat — so a refused referral code leaves
+   * nothing behind and the email stays free for the retry. Throws
+   * CONSENT_VERSION_UNKNOWN, the referral refusals, and the raw unique
+   * violation when the email (or the identity) was taken meanwhile: each
+   * caller decides what that means.
    */
   async createAccount(account: NewAccount, ctx: AuthContext): Promise<User> {
     this.assertKnownConsentVersions(account.consent);
@@ -395,6 +399,19 @@ export class AuthService {
       referralCode: account.referralCode,
       deviceId: account.deviceId,
     };
+    // A new account: no row yet (no per-user bucket, no redemption, no
+    // personal code of its own) and no confirmed talent role.
+    const plan =
+      choice.role === "TALENT"
+        ? await this.referrals.prepare({
+            userId: null,
+            email: account.email,
+            talentConfirmedAt: null,
+            referralCode: choice.referralCode,
+            deviceId: choice.deviceId,
+            ip: ctx.ip,
+          })
+        : null;
     return this.prisma.$transaction(async (tx) => {
       const user = await tx.user.create({
         data: {
@@ -432,10 +449,6 @@ export class AuthService {
             : {}),
         },
       });
-      const plan =
-        choice.role === "TALENT"
-          ? await this.prepareRedemption(user, choice, ctx)
-          : null;
       return this.confirmRoleInTx(tx, user.id, choice, plan);
     });
   }
@@ -443,18 +456,23 @@ export class AuthService {
   /**
    * Round 4: the TokenPair of the password, Apple and Google doors — the
    * same pair otp/verify issues, with isNewAccount (true only when this call
-   * created the account).
+   * created the account). With `sessionVersion` (a password login: the
+   * version read with the hash it checked), the pair is issued only if the
+   * account's sessions have not been ended since (SessionVersionChangedError
+   * otherwise; token.service.ts).
    */
   async issueSession(
     user: User,
     ctx: AuthContext,
     isNewAccount: boolean,
+    opts: { sessionVersion?: number } = {},
   ): Promise<TokenPair> {
     const pair = await this.tokens.issuePair({
       userId: user.id,
       role: user.role,
       userAgent: ctx.userAgent,
       ip: ctx.ip,
+      sessionVersion: opts.sessionVersion,
     });
     return {
       accessToken: pair.accessToken,
@@ -467,21 +485,18 @@ export class AuthService {
 
   /**
    * The first proof of the address (a login code here). Round 4, the
-   * pre-account-takeover guard (AUTH-CONTRACT.md): a password set while the
-   * address was unproven may have been set by someone else, so it is
-   * cleared and every session of the account ends. The owner sets their
-   * own through "Forgot password".
+   * pre-account-takeover guard (AUTH-CONTRACT.md §3.4): whatever was attached
+   * while the address was unproven may be someone else's, so in one write
+   * the password is cleared, every Apple/Google identity whose email the
+   * provider did not vouch for is unlinked, and the session version moves;
+   * then every session of the account ends. The owner sets their own
+   * password through "Forgot password".
    */
   private async proveEmail(user: User): Promise<User> {
-    const hadPassword = user.passwordHash != null;
-    const proven = await this.prisma.user.update({
-      where: { id: user.id },
-      data: {
-        emailVerifiedAt: new Date(),
-        ...(hadPassword ? { passwordHash: null } : {}),
-      },
-    });
-    if (hadPassword) await this.tokens.revokeAllSessionsForUser(user.id);
+    const proven = await this.prisma.$transaction((tx) =>
+      proveAddressInTx(tx, user.id, { emailVerifiedAt: new Date() }),
+    );
+    await this.tokens.revokeAllSessionsForUser(user.id);
     return proven;
   }
 
@@ -656,6 +671,33 @@ export class AuthService {
       data: { fullName: signup.fullName, locale: signup.consent.locale },
     });
   }
+}
+
+/**
+ * Round 4, the pre-account-takeover guard (AUTH-CONTRACT.md §3.4), inside the
+ * caller's transaction, wherever an account's address goes from unproven to
+ * proven (a login code, a provider-verified Apple/Google link, a reset
+ * link): unlink every Apple/Google identity whose email the provider did
+ * not vouch for, and move the session version, so no session minted before
+ * this write — by a refresh or a login already in flight included — lives
+ * on (token.service.ts). `data` is the rest of the user write: the proof
+ * itself, and the password change or removal. The caller then revokes every
+ * session (revokeAllSessionsForUser).
+ */
+export async function proveAddressInTx(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  data: { emailVerifiedAt: Date; passwordHash?: string | null },
+): Promise<User> {
+  await tx.authIdentity.deleteMany({ where: { userId, emailVerified: false } });
+  return tx.user.update({
+    where: { id: userId },
+    data: {
+      emailVerifiedAt: data.emailVerifiedAt,
+      passwordHash: data.passwordHash ?? null,
+      sessionVersion: { increment: 1 },
+    },
+  });
 }
 
 export function toLoginLocale(locale: string | undefined): LoginLocale {

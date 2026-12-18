@@ -126,6 +126,8 @@ export function googleToken(
     emailVerified?: boolean | string;
     rawNonce?: string;
     nonce?: string;
+    /** Google Workspace hosted domain (`hd`). */
+    hd?: string;
     audience?: string;
     issuer?: string;
     claims?: JWTPayload;
@@ -153,6 +155,7 @@ export function googleToken(
       ...(args.emailVerified === undefined
         ? {}
         : { email_verified: args.emailVerified }),
+      ...(args.hd === undefined ? {} : { hd: args.hd }),
       ...args.claims,
     },
   });

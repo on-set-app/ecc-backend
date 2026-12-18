@@ -317,6 +317,64 @@ describe("SocialTokenVerifier key rotation (JWKS cache)", () => {
     });
   });
 
+  it("review 7: does not refetch within a minute of a failed fetch (no key set yet)", async () => {
+    const { verifier, fetcher, cache } = setup();
+    const token = await appleToken(appleKey, { subject: "s", rawNonce: "n" });
+    fetcher.fail = true;
+    for (let i = 0; i < 3; i += 1) {
+      await expect(verifier.verifyApple(token, "n")).rejects.toMatchObject({
+        code: "AUTH_PROVIDER_UNAVAILABLE",
+      });
+    }
+    expect(fetcher.fetchCount(APPLE_JWKS_URL)).toBe(1);
+
+    // The provider is back; the next fetch waits for the backoff to end.
+    fetcher.fail = false;
+    cache.at += 59_000;
+    await expect(verifier.verifyApple(token, "n")).rejects.toMatchObject({
+      code: "AUTH_PROVIDER_UNAVAILABLE",
+    });
+    expect(fetcher.fetchCount(APPLE_JWKS_URL)).toBe(1);
+    cache.at += 2_000;
+    await expect(verifier.verifyApple(token, "n")).resolves.toMatchObject({
+      subject: "s",
+    });
+    expect(fetcher.fetchCount(APPLE_JWKS_URL)).toBe(2);
+  });
+
+  it("review 7: serves the stale set without refetching within a minute of a failed refetch", async () => {
+    const { verifier, fetcher, cache } = setup();
+    const token = await appleToken(appleKey, { subject: "s", rawNonce: "n" });
+    await verifier.verifyApple(token, "n");
+    cache.at += 60 * 60 * 1000 + 1;
+    fetcher.fail = true;
+    for (let i = 0; i < 3; i += 1) {
+      await expect(verifier.verifyApple(token, "n")).resolves.toMatchObject({
+        subject: "s",
+      });
+    }
+    expect(fetcher.fetchCount(APPLE_JWKS_URL)).toBe(2);
+
+    // An unknown kid during the backoff fetches nothing either: 503.
+    cache.at += 1_000;
+    const unknown = await appleToken(rotatedKey, {
+      subject: "s",
+      rawNonce: "n",
+    });
+    await expect(verifier.verifyApple(unknown, "n")).rejects.toMatchObject({
+      code: "AUTH_PROVIDER_UNAVAILABLE",
+    });
+    expect(fetcher.fetchCount(APPLE_JWKS_URL)).toBe(2);
+
+    // After the backoff a success clears it.
+    fetcher.fail = false;
+    cache.at += 60_000;
+    await verifier.verifyApple(token, "n");
+    expect(fetcher.fetchCount(APPLE_JWKS_URL)).toBe(3);
+    await verifier.verifyApple(token, "n");
+    expect(fetcher.fetchCount(APPLE_JWKS_URL)).toBe(3);
+  });
+
   it("shares one fetch between parallel first requests", async () => {
     const { verifier, fetcher } = setup();
     const token = await appleToken(appleKey, { subject: "s", rawNonce: "n" });
@@ -409,6 +467,47 @@ describe("SocialTokenVerifier.verifyGoogle", () => {
       await expect(
         verifier.verifyGoogle(token, undefined),
       ).resolves.toMatchObject({ email: "a@b.co", emailVerified: false });
+    }
+  });
+
+  it("review 2: trusts email_verified only for @gmail.com or a matching Workspace hd", async () => {
+    const { verifier } = setup();
+    const cases: Array<{
+      email: string;
+      hd?: string;
+      emailVerified?: boolean;
+      vouched: boolean;
+    }> = [
+      { email: "Mona@Gmail.com", vouched: true },
+      { email: "mona@gmail.com", hd: "gmail.com", vouched: true },
+      { email: "mona@gmail.com", emailVerified: false, vouched: false },
+      // A consumer Google account on another provider's address.
+      { email: "mona@example.co", vouched: false },
+      { email: "mona@outlook.com", vouched: false },
+      // Workspace: the hosted domain must be the address's own domain.
+      { email: "mona@example.co", hd: "example.co", vouched: true },
+      { email: "mona@example.co", hd: "EXAMPLE.CO", vouched: true },
+      { email: "mona@example.co", hd: "other.co", vouched: false },
+      { email: "mona@sub.example.co", hd: "example.co", vouched: false },
+      {
+        email: "mona@example.co",
+        hd: "example.co",
+        emailVerified: false,
+        vouched: false,
+      },
+      // Look-alikes of the Gmail domain.
+      { email: "mona@notgmail.com", vouched: false },
+      { email: "mona@gmail.com.evil.co", vouched: false },
+    ];
+    for (const c of cases) {
+      const token = await googleToken(googleKey, {
+        subject: "g-1",
+        email: c.email,
+        emailVerified: c.emailVerified ?? true,
+        hd: c.hd,
+      });
+      const identity = await verifier.verifyGoogle(token, undefined);
+      expect({ ...c, vouched: identity.emailVerified }).toEqual(c);
     }
   });
 

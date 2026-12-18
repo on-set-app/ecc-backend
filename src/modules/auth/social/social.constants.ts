@@ -14,6 +14,11 @@ export const GOOGLE_ISSUERS = [
   "accounts.google.com",
 ] as const;
 export const GOOGLE_JWKS_URL = "https://www.googleapis.com/oauth2/v3/certs";
+/**
+ * The one domain whose mailboxes Google owns: there, `email_verified` is
+ * authoritative without a Workspace `hd` (social-token-verifier.ts).
+ */
+export const GOOGLE_CONSUMER_DOMAIN = "gmail.com";
 
 /** Both providers sign ID tokens with RS256; nothing else is accepted. */
 export const SOCIAL_TOKEN_ALGORITHMS = ["RS256"] as const;
@@ -43,3 +48,10 @@ export const JWKS_UNKNOWN_KID_COOLDOWN_MS = 60 * 1000;
 
 /** Timeout of one key-set fetch. */
 export const JWKS_FETCH_TIMEOUT_MS = 5_000;
+
+/**
+ * After a key-set fetch fails, that set is not fetched again for this long:
+ * during a provider outage sign-ins answer at once (from the cached set, or
+ * 503 AUTH_PROVIDER_UNAVAILABLE) instead of each waiting out the timeout.
+ */
+export const JWKS_FAILURE_BACKOFF_MS = 60 * 1000;

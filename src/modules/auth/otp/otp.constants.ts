@@ -16,8 +16,9 @@ export const RATE_LIMIT_SCOPES = {
   STATUS_EMAIL: "email-status:email",
   STATUS_IP: "email-status:ip",
   // Round 4: the password and Apple/Google doors (password.constants.ts has
-  // the limits). LOGIN_EMAIL counts failed logins only; the rest count every
-  // request.
+  // the limits). LOGIN_EMAIL counts failed logins only (each attempt takes a
+  // slot before its password check and gives it back unless it failed); the
+  // rest count every request.
   LOGIN_EMAIL: "password-login:email",
   LOGIN_IP: "password-login:ip",
   SIGNUP_IP: "password-signup:ip",

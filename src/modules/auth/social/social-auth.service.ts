@@ -13,12 +13,17 @@ import {
   AccountLockedError,
   AccountNotFoundError,
   EmailInUseError,
+  SocialEmailUnverifiedError,
 } from "../../../common/errors/domain-errors";
 import { isUniqueViolation } from "../../../common/errors/prisma-errors";
 import { rateLimitIpKey } from "../../../common/net/rate-limit-ip-key";
 import { PrismaService } from "../../../infra/prisma/prisma.service";
 import { consumeAuthRateLimit } from "../auth-rate-limit";
-import { AuthService, type AuthContext } from "../auth.service";
+import {
+  AuthService,
+  proveAddressInTx,
+  type AuthContext,
+} from "../auth.service";
 import { RATE_LIMIT_SCOPES } from "../otp/otp.constants";
 import { SOCIAL_PER_IP_PER_HOUR } from "../password/password.constants";
 import { TokenService } from "../tokens/token.service";
@@ -41,26 +46,33 @@ const FullName = SafeNameField(2, 120);
 // -----------------------------------------------------------------------------
 // After the token is verified (SocialTokenVerifier), the account is found:
 //   1. by the linked identity (provider, sub) — the email plays no part;
-//   2. else by the token's email, ONLY when the provider vouches for it
-//      (email_verified): the identity is linked silently (owner decision c).
+//   2. else the token must carry an email the provider vouches for (Apple:
+//      email_verified; Google: email_verified for an @gmail.com address or
+//      a matching Workspace hd). If it does not, 409
+//      SOCIAL_EMAIL_UNVERIFIED for both intents: nothing is looked up,
+//      linked or created — an account made from an address nobody proved
+//      would be the squatter's, not the mailbox owner's (security review,
+//      AUTH-CONTRACT.md §3.6). The app sends the user to email sign-in;
+//   3. by that email: the identity is linked silently (owner decision c).
 //      Linking to an account whose own address was never proven (a password
 //      sign-up that never confirmed) is the pre-account-takeover guard: the
 //      provider proved the mailbox and whoever set the password may not own
-//      it, so the password is cleared, every session ends and the address is
-//      marked proven before signing in.
-//   3. else nobody: "signin" → 404 ACCOUNT_NOT_FOUND; "signup" creates the
-//      account (role + consent required, referral as POST /auth/role), unless
-//      the address is taken by an account it may not link to (unverified
-//      email, an admin) → 409 EMAIL_IN_USE.
+//      it, so the password and any unverified identity are removed, every
+//      session ends and the address is marked proven before signing in;
+//   4. else nobody: "signin" → 404 ACCOUNT_NOT_FOUND; "signup" creates the
+//      account (role + consent required, referral as POST /auth/role),
+//      proven from the start, unless the address is an admin's → 409
+//      EMAIL_IN_USE.
 // Admins are never found, linked or signed in here. A deleted account found
-// by 1 or 2 answers ACCOUNT_LOCKED (the token proved the person, as a code
+// by 1 or 3 answers ACCOUNT_LOCKED (the token proved the person, as a code
 // does on the code door) and is not touched. Suspended accounts sign in, as
 // on the code door. Sign-up on an existing account signs in and ignores the
 // role, referral and consent it sent.
-// Signing in to (or linking) an existing account by 1 or 2 never changes its
+// Signing in to (or linking) an existing account by 1 or 3 never changes its
 // role, accountType, referral attachment or fullName. The one exception:
 // Apple's first-time name fills a fullName that is null. (The takeover guard
-// of 2 changes only the password, the sessions and emailVerifiedAt.)
+// of 3 changes only the password, unverified identities, the sessions and
+// emailVerifiedAt.)
 // =============================================================================
 
 @Injectable()
@@ -138,7 +150,9 @@ export class SocialAuthService {
         data: {
           lastUsedAt: now,
           email: identity.email,
-          emailVerified: identity.emailVerified,
+          // Never downgraded: a vouched-for identity stays one (an unvouched
+          // one would be dropped by the next proof of the address).
+          emailVerified: linked.emailVerified || identity.emailVerified,
           isPrivateRelay: identity.isPrivateRelay,
         },
       });
@@ -146,27 +160,23 @@ export class SocialAuthService {
       return this.auth.issueSession(user, ctx, false);
     }
 
-    // 2. The provider-verified email.
-    const byEmail = identity.email
-      ? await this.prisma.user.findUnique({ where: { email: identity.email } })
-      : null;
-    if (byEmail && byEmail.role !== "ADMIN" && identity.emailVerified) {
+    // 2. Past here only an email the provider vouches for counts.
+    if (!identity.email || !identity.emailVerified) throw emailUnverified();
+
+    // 3. The provider-verified email.
+    const byEmail = await this.prisma.user.findUnique({
+      where: { email: identity.email },
+    });
+    if (byEmail && byEmail.role !== "ADMIN") {
       if (byEmail.deletedAt) throw accountLocked();
       const user = await this.link(byEmail, identity, fullName, now);
       return this.auth.issueSession(user, ctx, false);
     }
 
-    // 3. Nobody to sign in to.
+    // 4. Nobody to sign in to.
     if (input.intent === "signin") throw this.noAccount(input);
-    // The address belongs to an account this identity may not link to.
+    // The address is an admin's: this identity may not link to it.
     if (byEmail) throw emailInUse();
-    if (!identity.email) {
-      throw new ValidationError(
-        "Request validation failed",
-        "The sign-in provider shared no email address; allow the email scope.",
-        { field: "email" },
-      );
-    }
     if (!input.role || !input.consent) {
       throw new ValidationError(
         "Request validation failed",
@@ -177,7 +187,7 @@ export class SocialAuthService {
     const user = await this.auth.createAccount(
       {
         email: identity.email,
-        emailVerified: identity.emailVerified,
+        emailVerified: true,
         fullName,
         role: input.role,
         referralCode: input.referralCode,
@@ -187,7 +197,7 @@ export class SocialAuthService {
           provider: identity.provider,
           subject: identity.subject,
           email: identity.email,
-          emailVerified: identity.emailVerified,
+          emailVerified: true,
           isPrivateRelay: identity.isPrivateRelay,
         },
       },
@@ -197,11 +207,13 @@ export class SocialAuthService {
   }
 
   /**
-   * Link the identity to an existing account found by a provider-verified
-   * email. An account whose address was never proven gets the takeover
-   * guard: password cleared, sessions ended, address marked proven — the
-   * identity's createdAt and emailVerifiedAt are the same instant, so the
-   * account then counts as Apple/Google only (sign-in-methods.ts).
+   * Link the identity (its email vouched for) to the existing account with
+   * that email. An account whose address was never proven gets the takeover
+   * guard (proveAddressInTx): password cleared, unverified identities
+   * unlinked, session version moved, then every session ended, address
+   * marked proven — the identity's createdAt and emailVerifiedAt are the
+   * same instant, so the account then counts as Apple/Google only
+   * (sign-in-methods.ts).
    */
   private async link(
     user: User,
@@ -211,25 +223,23 @@ export class SocialAuthService {
   ): Promise<User> {
     const unproven = user.emailVerifiedAt === null;
     const linked = await this.prisma.$transaction(async (tx) => {
+      const proven = unproven
+        ? await proveAddressInTx(tx, user.id, { emailVerifiedAt: now })
+        : user;
       await tx.authIdentity.create({
         data: {
           userId: user.id,
           provider: identity.provider,
           subject: identity.subject,
           email: identity.email,
-          emailVerified: identity.emailVerified,
+          emailVerified: true,
           isPrivateRelay: identity.isPrivateRelay,
           createdAt: now,
           lastUsedAt: now,
         },
       });
-      return tx.user.update({
-        where: { id: user.id },
-        data: {
-          ...(unproven ? { emailVerifiedAt: now, passwordHash: null } : {}),
-          ...(fullName && !user.fullName ? { fullName } : {}),
-        },
-      });
+      if (!fullName || proven.fullName) return proven;
+      return tx.user.update({ where: { id: user.id }, data: { fullName } });
     });
     if (unproven) await this.tokens.revokeAllSessionsForUser(user.id);
     return linked;
@@ -281,6 +291,13 @@ function emailInUse(): EmailInUseError {
   return new EmailInUseError(
     "Email in use",
     "An account already uses this email. Sign in with it instead.",
+  );
+}
+
+function emailUnverified(): SocialEmailUnverifiedError {
+  return new SocialEmailUnverifiedError(
+    "Email not verified",
+    "The sign-in provider does not vouch for this email address. Sign in with your email instead.",
   );
 }
 

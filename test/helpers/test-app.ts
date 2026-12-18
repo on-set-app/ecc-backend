@@ -15,13 +15,22 @@ export class CapturingEmail implements EmailPort {
   private readonly sent: LoginCodeEmail[] = [];
   private readonly resets: PasswordResetEmail[] = [];
   private failures = 0;
+  private resetDelayMs = 0;
 
   async sendPasswordReset(message: PasswordResetEmail): Promise<void> {
     if (this.failures > 0) {
       this.failures -= 1;
       throw new Error("simulated delivery failure");
     }
+    const delay = this.resetDelayMs;
+    this.resetDelayMs = 0;
+    if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
     this.resets.push(message);
+  }
+
+  /** Make the next reset email take `ms` to send, as a slow provider would. */
+  delayNextReset(ms: number): void {
+    this.resetDelayMs = ms;
   }
 
   /** Every reset email sent to `email`, oldest first. */
@@ -76,6 +85,7 @@ export class CapturingEmail implements EmailPort {
     this.sent.length = 0;
     this.resets.length = 0;
     this.failures = 0;
+    this.resetDelayMs = 0;
   }
 }
 
