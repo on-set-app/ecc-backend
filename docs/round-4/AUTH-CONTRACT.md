@@ -6,7 +6,8 @@ This is the final shape the API answers. The mobile app and the `on-set.app` res
 invite-links Worker, built on its own branch) code against it. Error envelope and conventions are as
 in `SET1-CONTRACT.md` (`code` + `params`; `VALIDATION_FAILED` is 400). Everything is additive: the
 email-code endpoints (`email/status`, `otp/request`, `otp/verify`, `role`, `refresh`, `logout`) keep
-their requests and answers; the only change to their answers is the new `user.fullName` field.
+their requests and answers; the only change to their answers is the new `user.fullName` and
+`user.email` fields.
 (Security review: `otp/verify`'s first proof of an address and a reset now also end sessions that
 were in flight, 3.4 and 3.10; such a session's `refresh` answers 401 as any ended session does.)
 
@@ -37,7 +38,8 @@ Every endpoint below that signs in answers the same `TokenPair` as `otp/verify`:
     "role": "TALENT",            // TALENT | PRODUCER
     "roleConfirmed": true,
     "locale": "en",              // en | ar
-    "fullName": "Mona Zaki"      // NEW: string | null
+    "fullName": "Mona Zaki",     // NEW: string | null
+    "email": "mona@example.com"  // NEW: string | null
   },
   "isNewAccount": true           // see below
 }
@@ -47,6 +49,12 @@ Every endpoint below that signs in answers the same `TokenPair` as `otp/verify`:
   `role`, and the six new endpoints (and the admin back-office login). It is built in one place
   (`toTokenUser` in `auth.service.ts`). `null` means the name step was not done: the app shows the
   name step when `fullName` is `null`, whatever the endpoint.
+- **`user.email`** (new, `string | null`) is on **every** token answer too, built in the same
+  place: the account's sign-in address **as stored** (trimmed and lower-cased, whatever case the
+  user typed), or `null` for a phone-only account (pre-email accounts that never added one).
+- **`refresh` and `role` read the user row from the database** on every call (not from the
+  token's claims), so a name set with `PATCH /v1/me` shows in `user.fullName` on the very next
+  `refresh`, and an address or role change shows the same way.
 - **`isNewAccount`** (existing, optional boolean) is `true` only when **this call created the
   account**, `false` otherwise (a sign-in, a sign-up that became a sign-in, an Apple/Google link, a
   reset). Sent by `otp/verify`, `password/signup`, `password/login`, `password/reset`, `apple` and

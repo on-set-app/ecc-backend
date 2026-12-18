@@ -704,13 +704,20 @@ export function toLoginLocale(locale: string | undefined): LoginLocale {
   return locale === "en" ? "en" : "ar";
 }
 
-/** TokenPair.user, for every mobile token response (the one place it is built). */
-function toTokenUser(user: User): TokenPair["user"] {
+/**
+ * TokenPair.user, for every mobile token response (the one place it is
+ * built), always from the user row as read from the database: refresh and
+ * /auth/role read it afresh, so a PATCH /v1/me name shows on the next
+ * refresh. `email` is the address as stored (trimmed, lower-cased), null for
+ * a phone-only account.
+ */
+export function toTokenUser(user: User): TokenPair["user"] {
   return {
     id: user.id,
     role: user.role,
     roleConfirmed: user.roleConfirmedAt !== null,
     locale: user.locale,
     fullName: user.fullName,
+    email: user.email,
   };
 }

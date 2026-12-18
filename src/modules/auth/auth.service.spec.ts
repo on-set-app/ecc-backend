@@ -14,7 +14,7 @@ import type { PrismaService } from "../../infra/prisma/prisma.service";
 import type { ReferralRedemptionService } from "../referral/referral-redemption.service";
 import type { UsersService } from "../users/users.service";
 
-import { AuthService } from "./auth.service";
+import { AuthService, toTokenUser } from "./auth.service";
 import type { OtpService } from "./otp/otp.service";
 import type { TokenService } from "./tokens/token.service";
 
@@ -432,6 +432,7 @@ describe("AuthService.verifyOtp — existing account", () => {
       roleConfirmed: false,
       locale: "ar",
       fullName: null,
+      email: EMAIL,
     });
     expect(pair.isNewAccount).toBe(false);
   });
@@ -668,6 +669,7 @@ describe("AuthService.verifyOtp — signup on an existing account (A1)", () => {
       roleConfirmed: true,
       locale: "ar",
       fullName: "Original Name",
+      email: EMAIL,
     });
     expect(pair.isNewAccount).toBe(false);
   });
@@ -1157,5 +1159,65 @@ describe("AuthService.setRole referral redemption", () => {
 
     expect(referrals.redeemInTx).toHaveBeenCalledTimes(1);
     expect(prisma.user.update).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("toTokenUser — TokenPair.user on every mobile token answer", () => {
+  it("carries the stored email, and null for a phone-only account", () => {
+    const base = {
+      id: "user-1",
+      role: "TALENT",
+      roleConfirmedAt: new Date("2026-12-01T00:00:00Z"),
+      locale: "en",
+      fullName: "Mona Zaki",
+    };
+    expect(
+      toTokenUser({ ...base, email: "mona@example.com" } as never),
+    ).toEqual({
+      id: "user-1",
+      role: "TALENT",
+      roleConfirmed: true,
+      locale: "en",
+      fullName: "Mona Zaki",
+      email: "mona@example.com",
+    });
+    expect(
+      toTokenUser({
+        ...base,
+        email: null,
+        phone: "+201000000010",
+        roleConfirmedAt: null,
+        fullName: null,
+      } as never),
+    ).toEqual({
+      id: "user-1",
+      role: "TALENT",
+      roleConfirmed: false,
+      locale: "en",
+      fullName: null,
+      email: null,
+    });
+  });
+
+  it("refresh answers the user row as it is now, not as the token claims", async () => {
+    const { service, prisma, tokens } = makeDeps();
+    tokens.rotate.mockResolvedValue({
+      ...PAIR,
+      userId: "user-1",
+      role: "TALENT",
+    });
+    prisma.user.findUniqueOrThrow.mockResolvedValue(
+      makeUser({ fullName: "Named Later", email: "sara@demo.on-set.app" }),
+    );
+
+    const pair = await service.refresh({ refreshToken: "r" });
+
+    expect(prisma.user.findUniqueOrThrow).toHaveBeenCalledWith({
+      where: { id: "user-1" },
+    });
+    expect(pair.user).toMatchObject({
+      fullName: "Named Later",
+      email: "sara@demo.on-set.app",
+    });
   });
 });

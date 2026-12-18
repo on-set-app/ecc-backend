@@ -257,6 +257,7 @@ function toTokenPair(
       roleConfirmed: user.roleConfirmedAt !== null,
       locale: user.locale,
       fullName: user.fullName,
+      email: user.email,
     },
   };
 }

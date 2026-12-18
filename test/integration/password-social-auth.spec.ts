@@ -323,6 +323,7 @@ describe("integration — email + password, Apple and Google sign-in (round 4)",
         roleConfirmed: true,
         locale: "en",
         fullName: null,
+        email,
       });
       const user = await userOf();
       expect(user.emailVerifiedAt).toBeNull();
@@ -858,6 +859,7 @@ describe("integration — email + password, Apple and Google sign-in (round 4)",
         roleConfirmed: true,
         locale: "en",
         fullName: "Mona Zaki",
+        email,
       });
       const user = await userOf();
       expect(user.emailVerifiedAt).not.toBeNull();
@@ -1627,7 +1629,7 @@ describe("integration — email + password, Apple and Google sign-in (round 4)",
         .expect(401);
     });
 
-    it("POST /v1/auth/role answers the name too", async () => {
+    it("POST /v1/auth/role answers the name and the email too", async () => {
       const user = await fx.newSignup({ fullName: "Role Person" });
       const res = await request(baseUrl)
         .post("/v1/auth/role")
@@ -1637,7 +1639,59 @@ describe("integration — email + password, Apple and Google sign-in (round 4)",
         .send({ role: "PRODUCER" })
         .expect(200);
       expect(res.body.user.fullName).toBe("Role Person");
+      expect(res.body.user.email).toBe(user.email);
       expect(res.body.isNewAccount).toBeUndefined();
+    });
+  });
+
+  // ===========================================================================
+  // email on every TokenPair.user
+  // ===========================================================================
+
+  describe("the email in token answers", () => {
+    it("password login, Google sign-in and refresh answer the stored address", async () => {
+      const typed = email.toUpperCase();
+      await signup({ email: `  ${typed} ` }).expect(200);
+
+      const logged = (await login(typed).expect(200)).body as TokenPair;
+      expect(logged.user.email).toBe(email);
+      const refreshed = await refresh(logged.refreshToken).expect(200);
+      expect(refreshed.body.user.email).toBe(email);
+
+      const other = fx.email();
+      const subject = nextSub("google");
+      const viaGoogle = await google(
+        { subject, email: other },
+        { intent: "signup", role: "PRODUCER", consent: CONSENT },
+      );
+      expect(viaGoogle.status).toBe(200);
+      expect(viaGoogle.body.user.email).toBe(other);
+      const again = await google({ subject, email: other });
+      expect(again.status).toBe(200);
+      expect(again.body.user.email).toBe(other);
+    });
+
+    it("a phone-only account answers email null", async () => {
+      const phoneOnly = await prisma.user.create({
+        data: {
+          phone: `+2010${String(process.pid).padStart(8, "0").slice(-8)}`,
+          role: "TALENT",
+          roleConfirmedAt: new Date(),
+          fullName: `${PREFIX}phone only`,
+        },
+      });
+      try {
+        const pair = await ctx.app
+          .get(TokenService)
+          .issuePair({ userId: phoneOnly.id, role: "TALENT" });
+        const res = await refresh(pair.refreshToken).expect(200);
+        expect(res.body.user).toMatchObject({ id: phoneOnly.id, email: null });
+      } finally {
+        await prisma.refreshToken.deleteMany({
+          where: { userId: phoneOnly.id },
+        });
+        await prisma.user.delete({ where: { id: phoneOnly.id } });
+      }
     });
   });
 });

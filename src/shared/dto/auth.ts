@@ -129,6 +129,9 @@ export const TokenPair = z.object({
     // token response, so the app can tell someone who quit before the name
     // step.
     fullName: z.string().nullable(),
+    // Round 4: the account's sign-in email as stored (trimmed, lower-cased);
+    // null for a phone-only account. On every token response.
+    email: z.string().nullable(),
   }),
   // True only when this call created the account; false otherwise (a
   // sign-in, a sign-up that became a sign-in, an Apple/Google link, a
