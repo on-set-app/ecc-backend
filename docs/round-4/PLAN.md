@@ -209,7 +209,7 @@ Mobile: the reason sheet and the confirmation copy. Tests cover each cascade bra
     keyboard is open (today they hide exactly when you're about to type) and fade out once the user
     starts typing or has sent their first message.
   - Tapping a chip fills the input with the cursor at the end. It still never sends by itself.
-  - Producer actions (Request tape, Send offer…) move into a **+** button inside the input bar. They
+  - Producer actions (Send offer…; Request tape was removed later, see SIMPLIFICATION.md) move into a **+** button inside the input bar. They
     stay reachable for the whole conversation, and the strip stays one clean row of replies.
   - Arabic wording review, RTL order, 44pt targets, and tests in `chat-quick-actions.test.ts`.
 
