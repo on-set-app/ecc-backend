@@ -8,7 +8,6 @@ export * from "./constants/notifications";
 export * from "./constants/referral";
 export * from "./constants/disposable-email-domains";
 export * from "./constants/schedule";
-export * from "./constants/tape";
 export * from "./constants/trust";
 export * from "./enums/index";
 export * from "./errors/codes";

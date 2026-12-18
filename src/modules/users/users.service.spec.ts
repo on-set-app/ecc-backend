@@ -20,7 +20,6 @@ type PrismaMock = {
   refreshToken: { updateMany: jest.Mock };
   booking: { findMany: jest.Mock; updateMany: jest.Mock };
   bookingAttention: { createMany: jest.Mock };
-  tapeRequest: { updateMany: jest.Mock };
   thread: { updateMany: jest.Mock };
   project: { findMany: jest.Mock; updateMany: jest.Mock };
   role: { updateMany: jest.Mock };
@@ -44,7 +43,6 @@ function makePrisma(): PrismaMock {
       updateMany: jest.fn(),
     },
     bookingAttention: { createMany: jest.fn() },
-    tapeRequest: { updateMany: jest.fn() },
     thread: { updateMany: jest.fn() },
     project: {
       findMany: jest.fn().mockResolvedValue([]),

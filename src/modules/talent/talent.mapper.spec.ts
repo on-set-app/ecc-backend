@@ -135,8 +135,8 @@ describe("toTalentPublicView — media gallery", () => {
         image({
           id: "v1",
           kind: "VIDEO",
-          url: "https://media/tape.mp4",
-          thumbUrl: "https://media/tape-poster.jpg",
+          url: "https://media/reel.mp4",
+          thumbUrl: "https://media/reel-poster.jpg",
           durationMs: 30_000,
           isPrimary: false,
           position: 1,
@@ -145,7 +145,7 @@ describe("toTalentPublicView — media gallery", () => {
     );
     expect(view.media[0]).toMatchObject({
       kind: "VIDEO",
-      thumbUrl: "https://media/tape-poster.jpg",
+      thumbUrl: "https://media/reel-poster.jpg",
       durationMs: 30_000,
     });
   });

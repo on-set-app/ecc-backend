@@ -31,10 +31,6 @@ function makeTx() {
       updateMany: jest.fn(track("application.updateMany", { count: 1 })),
       update: jest.fn(track("application.update", {})),
     },
-    tapeRequest: {
-      findMany: jest.fn(track("tapeRequest.findMany", [])),
-      updateMany: jest.fn(track("tapeRequest.updateMany", { count: 1 })),
-    },
     invitation: {
       findMany: jest.fn(track("invitation.findMany", [])),
       updateMany: jest.fn(track("invitation.updateMany", { count: 1 })),
@@ -54,7 +50,6 @@ describe("runBlockCascade", () => {
       "lock",
       "booking.findMany",
       "application.findMany",
-      "tapeRequest.findMany",
       "invitation.findMany",
       "thread.updateMany",
     ]);
@@ -105,24 +100,16 @@ describe("runBlockCascade", () => {
     expect(result.withdrawnApplications).toBe(2);
   });
 
-  it("declines REQUESTED tape requests and PENDING invitations from the producer", async () => {
+  it("declines PENDING invitations from the producer", async () => {
     const { tx, client } = makeTx();
-    tx.tapeRequest.findMany.mockResolvedValueOnce([
-      { id: "tr1", application: project("pr1") },
-    ]);
     tx.invitation.findMany.mockResolvedValueOnce([
       { id: "i1", ...project("pr3") },
     ]);
     const result = await runBlockCascade(client, ARGS);
-    expect(tx.tapeRequest.updateMany).toHaveBeenCalledWith({
-      where: { id: "tr1", status: "REQUESTED" },
-      data: { status: "DECLINED", declinedAt: NOW, declineReason: null },
-    });
     expect(tx.invitation.updateMany).toHaveBeenCalledWith({
       where: { id: "i1", status: "PENDING" },
       data: { status: "DECLINED", respondedAt: NOW },
     });
-    expect(result.declinedTapeRequests).toBe(1);
     expect(result.declinedInvitations).toBe(1);
   });
 

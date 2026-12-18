@@ -18,7 +18,6 @@ describe("integration — close minor roles", () => {
 
   async function cleanup(): Promise<void> {
     await prisma.bookingAttention.deleteMany();
-    await prisma.tapeRequest.deleteMany();
     await prisma.booking.deleteMany();
     await prisma.application.deleteMany();
     await prisma.role.deleteMany();
@@ -124,15 +123,6 @@ describe("integration — close minor roles", () => {
     const adultOnKid = await app(kidRange.id, adultTalent, "SHORTLISTED");
     const adultOnTeen = await app(teenMax.id, adultTalent, "SHORTLISTED");
 
-    const tape = await prisma.tapeRequest.create({
-      data: {
-        applicationId: teenOnAdult.id,
-        talentId: teen,
-        producerId: producer.id,
-        instructions: "Read the scene",
-      },
-    });
-
     const booking = (
       applicationId: string,
       roleId: string,
@@ -171,7 +161,6 @@ describe("integration — close minor roles", () => {
     return {
       roles: { kidRange, kidGroup, teenMax, adult },
       apps: { teenOnAdult, flaggedOnAdult, adultOnAdult },
-      tape,
       offerOnKid,
       acceptedOnTeen,
       adultOffer,
@@ -222,11 +211,6 @@ describe("integration — close minor roles", () => {
     expect(byId.get(w.apps.teenOnAdult.id)).toBe("WITHDRAWN");
     expect(byId.get(w.apps.flaggedOnAdult.id)).toBe("WITHDRAWN");
     expect(byId.get(w.apps.adultOnAdult.id)).toBe("SUBMITTED");
-
-    expect(
-      (await prisma.tapeRequest.findUniqueOrThrow({ where: { id: w.tape.id } }))
-        .status,
-    ).toBe("CANCELLED");
 
     const bookings = new Map(
       (await prisma.booking.findMany()).map((b) => [b.id, b.status]),

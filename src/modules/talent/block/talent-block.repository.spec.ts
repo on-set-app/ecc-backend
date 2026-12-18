@@ -26,7 +26,6 @@ const CASCADE: BlockCascadeResult = {
   withdrawnApplications: 2,
   declinedBookings: 1,
   declinedInvitations: 1,
-  declinedTapeRequests: 1,
   closedThreads: 2,
   affectedProjects: [{ projectId: "pr1", projectTitle: "Cairo Nights" }],
 };

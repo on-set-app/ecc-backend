@@ -61,13 +61,6 @@ const SYSTEM_EVENT_KEYS = [
   "booking.declined",
   "booking.cancelled",
   "booking.completed",
-  // ON-SET Phase 9 — self-tape requests narrate into the thread too. A tape
-  // request was already a thing that happened between these two people; it
-  // just happened somewhere the conversation could not see.
-  "tape_request.created",
-  "tape_request.submitted",
-  "tape_request.declined",
-  "tape_request.cancelled",
   CONTACT_REVEALED_KEY,
 ] as const;
 
@@ -120,30 +113,6 @@ const TEMPLATES: Record<
       },
     },
     "booking.completed": both({ body: "Booking marked complete." }),
-    "tape_request.created": {
-      TALENT: { body: "{producer} asked you for a self-tape for {role}." },
-      PRODUCER: { body: "You asked {talent} for a self-tape for {role}." },
-    },
-    "tape_request.submitted": {
-      TALENT: { body: "You sent your self-tape." },
-      PRODUCER: { body: "{talent} sent their self-tape." },
-    },
-    "tape_request.declined": {
-      TALENT: {
-        body: "You turned down the self-tape request.",
-        bodyWithReason:
-          "You turned down the self-tape request. Reason: {reason}",
-      },
-      PRODUCER: {
-        body: "{talent} turned down the self-tape request.",
-        bodyWithReason:
-          "{talent} turned down the self-tape request. Reason: {reason}",
-      },
-    },
-    "tape_request.cancelled": {
-      TALENT: { body: "{producer} withdrew the self-tape request." },
-      PRODUCER: { body: "You withdrew the self-tape request." },
-    },
     "contact.revealed": both({
       body: "Booking confirmed — you can now share phone numbers and contact details in this chat.",
     }),
@@ -186,29 +155,6 @@ const TEMPLATES: Record<
       },
     },
     "booking.completed": both({ body: "الحجز اتسجّل كمكتمل." }),
-    "tape_request.created": {
-      TALENT: { body: "طلب سيلف تيب من {producer} لدور {role}." },
-      PRODUCER: { body: "طلبت سيلف تيب من {talent} لدور {role}." },
-    },
-    "tape_request.submitted": {
-      TALENT: { body: "بعت السيلف تيب." },
-      PRODUCER: { body: "وصل السيلف تيب من {talent}." },
-    },
-    "tape_request.declined": {
-      TALENT: {
-        body: "اعتذرت عن طلب السيلف تيب.",
-        bodyWithReason: "اعتذرت عن طلب السيلف تيب. السبب: {reason}",
-      },
-      PRODUCER: {
-        body: "وصلك اعتذار من {talent} عن طلب السيلف تيب.",
-        bodyWithReason:
-          "وصلك اعتذار من {talent} عن طلب السيلف تيب. السبب: {reason}",
-      },
-    },
-    "tape_request.cancelled": {
-      TALENT: { body: "طلب السيلف تيب اتسحب بطلب من {producer}." },
-      PRODUCER: { body: "سحبت طلب السيلف تيب." },
-    },
     "contact.revealed": both({
       body: "الحجز اتأكد. تقدروا دلوقتي تتبادلوا أرقام التليفون وبيانات التواصل هنا.",
     }),
@@ -227,10 +173,6 @@ const NEUTRAL: Record<SupportedLocale, Record<SystemEventKey, string>> = {
     "booking.declined": "Booking declined.",
     "booking.cancelled": "Booking cancelled.",
     "booking.completed": "Booking marked complete.",
-    "tape_request.created": "Self-tape requested.",
-    "tape_request.submitted": "Self-tape sent.",
-    "tape_request.declined": "Self-tape request turned down.",
-    "tape_request.cancelled": "Self-tape request withdrawn.",
     "contact.revealed": TEMPLATES.en["contact.revealed"].TALENT.body,
   },
   ar: {
@@ -240,10 +182,6 @@ const NEUTRAL: Record<SupportedLocale, Record<SystemEventKey, string>> = {
     "booking.declined": "اعتذار عن الحجز.",
     "booking.cancelled": "الحجز اتلغى.",
     "booking.completed": "الحجز اتسجّل كمكتمل.",
-    "tape_request.created": "فيه طلب سيلف تيب جديد.",
-    "tape_request.submitted": "السيلف تيب اتبعت.",
-    "tape_request.declined": "وصل اعتذار عن طلب السيلف تيب.",
-    "tape_request.cancelled": "طلب السيلف تيب اتسحب.",
     "contact.revealed": TEMPLATES.ar["contact.revealed"].TALENT.body,
   },
 };

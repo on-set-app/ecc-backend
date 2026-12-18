@@ -51,10 +51,9 @@ export interface ListForProducerFilter {
 // ⚠️ The ranking inputs are, exhaustively:
 //
 //      1. identity verification   (has a human checked who this person is)
-//      2. self-tape submitted     (did they do the work asked of them)
-//      3. required-skill overlap  (how much of the brief they match)
-//      4. preferred-skill overlap (the softer half of the same question)
-//      5. application recency, OLDEST first
+//      2. required-skill overlap  (how much of the brief they match)
+//      3. preferred-skill overlap (the softer half of the same question)
+//      4. application recency, OLDEST first
 //
 // No payment, plan tier, promotion or spend signal may be added to this
 // array — not "as a tiebreak", not "behind a flag". If a future phase sells
@@ -68,17 +67,15 @@ export interface ListForProducerFilter {
 // Key 1 is a yes/no, and is applied by querying the verified group before the
 // unverified one (see listForProducer). It used to be an ORDER BY on the
 // verification TIMESTAMP, which is unique per person, so among verified
-// applicants keys 2-5 never broke a tie: whoever verified most recently came
-// first, tape or not (QA 2026-11-02). Prisma cannot order by an IS NOT NULL
-// expression, hence the two queries.
+// applicants keys 2-4 never broke a tie: whoever verified most recently came
+// first (QA 2026-11-02). Prisma cannot order by an IS NOT NULL expression,
+// hence the two queries.
 //
-// TRUST_TIEBREAK is keys 2-5, applied within each group.
+// TRUST_TIEBREAK is keys 2-4, applied within each group.
 const TRUST_TIEBREAK: Prisma.ApplicationOrderByWithRelationInput[] = [
-  { hasTape: "desc" },
-  // ON-SET Phase 9: skill overlap, BELOW verification and tape and above
-  // nothing but recency. It is a tiebreak — how well someone matches the
-  // brief must never outrank having proved who they are or having done the
-  // work that was asked of them.
+  // ON-SET Phase 9: skill overlap, BELOW verification and above nothing but
+  // recency. It is a tiebreak — how well someone matches the brief must
+  // never outrank having proved who they are.
   { requiredSkillHits: "desc" },
   { preferredSkillHits: "desc" },
   { createdAt: "asc" },

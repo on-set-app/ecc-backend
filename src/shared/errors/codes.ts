@@ -125,11 +125,6 @@ export const ErrorCodes = {
   INVITATION_NOT_ALLOWED: "INVITATION_NOT_ALLOWED",
   INVITATION_NOT_PENDING: "INVITATION_NOT_PENDING",
 
-  // Self-tape requests (Sprint 11)
-  TAPE_REQUEST_NOT_ALLOWED: "TAPE_REQUEST_NOT_ALLOWED",
-  TAPE_REQUEST_EXISTS: "TAPE_REQUEST_EXISTS",
-  TAPE_REQUEST_INVALID_TRANSITION: "TAPE_REQUEST_INVALID_TRANSITION",
-
   // Media
   MEDIA_UPLOAD_MISMATCH: "MEDIA_UPLOAD_MISMATCH",
   MEDIA_LIMIT_REACHED: "MEDIA_LIMIT_REACHED",
@@ -295,11 +290,10 @@ export const ErrorCodes = {
   // reporter, and a resolution is written once.
   REPORT_SUBJECT_INVALID: "REPORT_SUBJECT_INVALID",
   REPORT_ALREADY_RESOLVED: "REPORT_ALREADY_RESOLVED",
-  // Q1.6 (QA F-05/F-07/F-16): an upload must exist before it is registered,
-  // a key registers once, and a tape respects the producer's time limit.
+  // Q1.6 (QA F-05/F-07): an upload must exist before it is registered, and
+  // a key registers once.
   MEDIA_UPLOAD_MISSING: "MEDIA_UPLOAD_MISSING",
   MEDIA_ALREADY_REGISTERED: "MEDIA_ALREADY_REGISTERED",
-  TAPE_TOO_LONG: "TAPE_TOO_LONG",
   // QA 2026-11-02 (moderation): hide is reversible and written once per
   // state — hiding a hidden subject or unhiding a visible one is a conflict.
   CONTENT_ALREADY_HIDDEN: "CONTENT_ALREADY_HIDDEN",

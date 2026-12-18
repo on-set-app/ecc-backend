@@ -23,7 +23,6 @@ import {
   CLIENT_LINK_PICKS_NOTIFY_GAP_MS,
   CLIENT_LINK_SUBMISSION_WINDOW_MS,
   CLIENT_LINK_SUBMISSIONS_PER_HOUR,
-  CLIENT_LINK_TAPES_PER_ENTRY,
   CLIENT_LINK_VIEW_DEDUP_MS,
 } from "./client-link.constants";
 import {
@@ -46,7 +45,6 @@ import type {
   LinkHeader,
   PinPageModel,
   PublicEntry,
-  PublicTape,
   SharePageModel,
 } from "./client-link.page";
 import {
@@ -179,18 +177,11 @@ export class ClientLinkPublicService {
     ]);
     const entries = await this.publicEntries(link, latest);
     await this.links.recordView(link.id, now, CLIENT_LINK_VIEW_DEDUP_MS);
-    const media = entries.flatMap((e) => [
-      ...e.photoUrls,
-      ...e.tapes.flatMap((t) => [
-        t.videoUrl,
-        ...(t.posterUrl ? [t.posterUrl] : []),
-      ]),
-    ]);
+    const media = entries.flatMap((e) => e.photoUrls);
     return {
       kind: "share",
       model: {
         ...this.header(link),
-        includeTapes: link.includeTapes,
         entries,
         reviewerName: latest?.reviewerName ?? "",
         sent,
@@ -405,13 +396,10 @@ export class ClientLinkPublicService {
       isEntryVisible(e.application, link.project.producerId),
     );
     const applicationIds = visible.map((e) => e.application.id);
-    const [photos, tapes, notes] = await Promise.all([
+    const [photos, notes] = await Promise.all([
       link.includePhotos
         ? this.photosFor(visible)
         : new Map<string, string[]>(),
-      link.includeTapes
-        ? this.tapesFor(visible)
-        : new Map<string, PublicTape[]>(),
       link.includeNotes
         ? this.notesFor(applicationIds, link.ownerUserId)
         : new Map<string, string[]>(),
@@ -427,7 +415,6 @@ export class ClientLinkPublicService {
         location: publicLocation(talent),
         heightCm: talent.heightCm,
         photoUrls: photos.get(entry.application.id) ?? [],
-        tapes: tapes.get(entry.application.id) ?? [],
         notes: notes.get(entry.application.id) ?? [],
         favourite: pick?.favourite ?? false,
         comment: pick?.comment ?? "",
@@ -463,46 +450,6 @@ export class ClientLinkPublicService {
         .slice(0, CLIENT_LINK_PHOTOS_PER_ENTRY);
       const urls = await Promise.all(keys.map((key) => this.sign(key)));
       out.set(w.applicationId, urls.filter(isSafeMediaUrl));
-    }
-    return out;
-  }
-
-  /**
-   * Submitted tapes, re-signed. A tape is used only when it belongs to the
-   * entry's talent and its keys sit under that talent's own media prefix;
-   * a poster outside it is dropped, a video outside it drops the tape.
-   */
-  private async tapesFor(
-    entries: readonly EntryRow[],
-  ): Promise<Map<string, PublicTape[]>> {
-    const talentOf = new Map(
-      entries.map((e) => [e.application.id, e.application.talent.id]),
-    );
-    const rows = await this.links.findTapes([...talentOf.keys()]);
-    const usable = rows.filter((t) => {
-      const talentId = talentOf.get(t.applicationId);
-      return (
-        !!talentId &&
-        t.talentId === talentId &&
-        !!t.videoKey &&
-        isTalentMediaKey(t.videoKey, talentId)
-      );
-    });
-    const out = new Map<string, PublicTape[]>();
-    for (const [applicationId, list] of groupBy(
-      usable,
-      (r) => r.applicationId,
-    )) {
-      const tapes = await Promise.all(
-        list.slice(0, CLIENT_LINK_TAPES_PER_ENTRY).map(async (t) => ({
-          videoUrl: await this.sign(t.videoKey as string),
-          posterUrl:
-            t.thumbKey && isTalentMediaKey(t.thumbKey, t.talentId)
-              ? await this.sign(t.thumbKey)
-              : null,
-        })),
-      );
-      out.set(applicationId, tapes);
     }
     return out;
   }

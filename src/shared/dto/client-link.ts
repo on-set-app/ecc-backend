@@ -57,7 +57,12 @@ export const CreateClientLinkInput = z.object({
     .min(1)
     .max(CLIENT_LINK_APPLICATION_IDS_HARD_MAX),
   includePhotos: z.boolean().default(true),
-  includeTapes: z.boolean().default(true),
+  /**
+   * @deprecated Self-tape removed (simplification); accepted and ignored so
+   * builds already on phones that still send it are not refused; field
+   * removed next release.
+   */
+  includeTapes: z.boolean().optional(),
   includeNotes: z.boolean().default(false),
   requirePin: z.boolean().default(false),
   expiresInDays: ExpiryDays.default(CLIENT_LINK_DEFAULT_EXPIRY_DAYS),
@@ -92,7 +97,11 @@ export const ClientLinkView = z.object({
   status: z.enum(ClientLinkStatusValues),
   expiresAt: z.string().datetime(),
   includePhotos: z.boolean(),
-  includeTapes: z.boolean(),
+  /**
+   * @deprecated Self-tape removed (simplification); always false; field
+   * removed next release. Builds already on phones still read it.
+   */
+  includeTapes: z.literal(false),
   includeNotes: z.boolean(),
   pin: z.string().nullable(),
   entryCount: z.number().int(),

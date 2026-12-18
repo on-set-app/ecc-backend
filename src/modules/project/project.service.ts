@@ -8,7 +8,6 @@ import {
   CreateProjectCoverUrlInput,
   PROJECT_COVER_KEY_SEGMENT,
   ProjectCoverUrlView,
-  type TapeRequestEventPayload,
   AddRoleInput,
   CLOSE_BLOCKERS_NAMED_MAX,
   CreateProjectInput,
@@ -725,9 +724,8 @@ export class ProjectService {
    * this is the only thing that assigns it.
    *
    * Close REFUSES while any booking is ISSUED or ACCEPTED. It does not
-   * cascade through them, and that asymmetry is deliberate: everything close
-   * does touch (open roles, outstanding tape requests) costs a talent an
-   * opportunity, while cancelling an ACCEPTED booking costs them a day they
+   * cascade through them, and that asymmetry is deliberate: what close does
+   * touch (open roles) costs a talent an opportunity, while cancelling an ACCEPTED booking costs them a day they
    * already cleared and turned other work down for. The producer cancels
    * those one at a time through the booking state machine, which notifies
    * the talent — the path they would take if they had thought about it.
@@ -735,10 +733,6 @@ export class ProjectService {
    * What it does cascade to:
    *   - every still-open role → closed (no `autoClosedAt`, so a later
    *     deadline extension cannot resurrect a project the producer wrapped)
-   *   - every REQUESTED self-tape → CANCELLED, with the talent notified
-   *     through the ordinary cancellation event. Asking someone to spend an
-   *     evening recording for a project that is over is exactly the waste
-   *     the refusal rule above exists to prevent.
    *
    * Applications keep their own status. There is no "project ended"
    * application state, and inventing one mid-phase would fork a vocabulary
@@ -777,24 +771,6 @@ export class ProjectService {
         LIVE_BOOKING_STATUSES,
       );
       throw this.liveBookingsError(raced);
-    }
-
-    // After the commit, never inside it: an emit that fired on a transaction
-    // that then rolled back would tell talents their tape request was
-    // cancelled when it is still open on their screen.
-    for (const request of result.cancelledTapeRequests) {
-      await emitSettled(this.events, Events.TapeRequestCancelled, {
-        tapeRequestId: request.id,
-        applicationId: request.applicationId,
-        roleId: request.application.role.id,
-        talentId: request.talentId,
-        producerId: request.producerId,
-        recipientUserId: request.talent.userId,
-        roleTitle: request.application.role.title,
-        projectTitle: request.application.role.project.title,
-        producerCompanyName: request.producer.companyName,
-        talentDisplayName: request.talent.displayName,
-      } satisfies TapeRequestEventPayload);
     }
 
     return toProjectView(result.project);

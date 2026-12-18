@@ -91,7 +91,11 @@ export type HubInvitation = z.infer<typeof HubInvitation>;
 export const HubCounters = z.object({
   pendingApplications: z.number().int().nonnegative(),
   savedDrafts: z.number().int().nonnegative(),
-  tapesRequested: z.number().int().nonnegative(),
+  /**
+   * @deprecated Self-tape removed (simplification); always 0; field removed
+   * next release. Builds already on phones still read it.
+   */
+  tapesRequested: z.literal(0),
   completedThisMonth: z.number().int().nonnegative(),
 });
 export type HubCounters = z.infer<typeof HubCounters>;

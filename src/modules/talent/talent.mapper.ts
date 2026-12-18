@@ -267,8 +267,7 @@ function toOwnerView(
       : null,
     foundingTalent: talent.foundingTalentAt != null,
     // Computed, never stored: the ladder must reflect the profile as it is
-    // right now. The frozen copy on a self-tape slate is the deliberate
-    // exception — see tape/helpers/slate.ts.
+    // right now.
     verifiedCount: buildVerifiedCount({
       completeness: talent.completeness,
       isMinor: talent.isMinor,

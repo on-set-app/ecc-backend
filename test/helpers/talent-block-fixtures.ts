@@ -180,20 +180,9 @@ export class TalentBlockFixtures {
     });
   }
 
-  tape(applicationId: string, talentId: string, producerId: string) {
-    return this.prisma.tapeRequest.create({
-      data: {
-        applicationId,
-        talentId,
-        producerId,
-        instructions: "Read the scene to camera.",
-      },
-    });
-  }
-
   /**
    * Everything a block on `producer` touches, plus what it must not:
-   *   Cairo Nights — a1 SUBMITTED (+ REQUESTED tape), a2 SHORTLISTED
+   *   Cairo Nights — a1 SUBMITTED, a2 SHORTLISTED
    *                  (+ ISSUED offer, open thread t2)
    *   Nile Ad      — a3 BOOKED (+ ACCEPTED booking, CONFIRMED thread t3)
    *   Red Sea      — a PENDING and an ACCEPTED invitation
@@ -215,7 +204,6 @@ export class TalentBlockFixtures {
     const elsewhere2 = await this.role(elsewhere.projectId);
 
     const a1 = await this.apply(nights.roleId, T, "SUBMITTED");
-    const tapeRequest = await this.tape(a1.id, T, P);
     const a2 = await this.apply(nights2.roleId, T, "SHORTLISTED");
     const issued = await this.offer(a2, P, "ISSUED");
     const t2 = await this.thread(a2.id, T, P);
@@ -238,7 +226,6 @@ export class TalentBlockFixtures {
       a1,
       a2,
       a3,
-      tapeRequest,
       issued,
       accepted,
       t2,

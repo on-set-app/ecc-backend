@@ -3,8 +3,6 @@
 // -----------------------------------------------------------------------------
 //   - The owner view carries blockedProducerIds; no other view does.
 //   - ThreadView.counterparty.profileId is the other side's PROFILE id.
-//   - Accepting an offer cancels the application's open tape request in the
-//     same transaction, and never touches an already-answered one.
 //   - The apply response returns the stored (redacted) note.
 // =============================================================================
 import request from "supertest";
@@ -169,26 +167,6 @@ describe("integration — QA talent API pieces", () => {
       },
     });
     return app.id;
-  }
-
-  async function makeTapeRequest(
-    applicationId: string,
-    talent: TalentActor,
-    producer: ProducerActor,
-    status: "REQUESTED" | "SUBMITTED" | "DECLINED" = "REQUESTED",
-  ): Promise<string> {
-    const row = await prisma.tapeRequest.create({
-      data: {
-        applicationId,
-        talentId: talent.talentId,
-        producerId: producer.producerId,
-        instructions: "Read the attached scene",
-        status,
-        ...(status === "SUBMITTED" ? { submittedAt: new Date() } : {}),
-        ...(status === "DECLINED" ? { declinedAt: new Date() } : {}),
-      },
-    });
-    return row.id;
   }
 
   function as(actor: Actor) {
@@ -387,96 +365,7 @@ describe("integration — QA talent API pieces", () => {
   });
 
   // ===========================================================================
-  // 3. Accept cancels the open tape request
-  // ===========================================================================
-
-  it("accepting an offer cancels the application's open tape request only", async () => {
-    const producer = await makeProducer();
-    const talent = await makeTalent();
-    const roleId = await makeRole(producer);
-    const applicationId = await makeApplication(roleId, talent);
-    const answered = await makeTapeRequest(
-      applicationId,
-      talent,
-      producer,
-      "SUBMITTED",
-    );
-    const open = await makeTapeRequest(applicationId, talent, producer);
-    // Another application's open request must not move.
-    const otherTalent = await makeTalent();
-    const otherApp = await makeApplication(roleId, otherTalent);
-    const otherOpen = await makeTapeRequest(otherApp, otherTalent, producer);
-
-    const offer = await as(producer)
-      .post(`/v1/applications/${applicationId}/book`)
-      .expect(201);
-    await as(talent).post(`/v1/bookings/${offer.body.id}/accept`).expect(200);
-
-    const rows = await prisma.tapeRequest.findMany({
-      select: { id: true, status: true, cancelledAt: true },
-    });
-    const byId = new Map(rows.map((r) => [r.id, r]));
-    expect(byId.get(open)?.status).toBe("CANCELLED");
-    expect(byId.get(open)?.cancelledAt).not.toBeNull();
-    expect(byId.get(answered)?.status).toBe("SUBMITTED");
-    expect(byId.get(otherOpen)?.status).toBe("REQUESTED");
-
-    // The talent's tape inbox no longer lists it.
-    const inbox = await as(talent).get("/v1/tape-requests/me").expect(200);
-    expect(
-      (inbox.body.items as Array<{ id: string }>).map((i) => i.id),
-    ).not.toContain(open);
-  });
-
-  it("a refused accept leaves the open tape request alone", async () => {
-    const producer = await makeProducer();
-    const talent = await makeTalent();
-    const roleId = await makeRole(producer);
-    const applicationId = await makeApplication(roleId, talent);
-    const open = await makeTapeRequest(applicationId, talent, producer);
-    const offer = await as(producer)
-      .post(`/v1/applications/${applicationId}/book`)
-      .expect(201);
-    // The role fills before this talent accepts.
-    await prisma.role.update({ where: { id: roleId }, data: { headcount: 0 } });
-
-    const res = await as(talent).post(`/v1/bookings/${offer.body.id}/accept`);
-    expect(res.status).toBe(409);
-    const row = await prisma.tapeRequest.findUniqueOrThrow({
-      where: { id: open },
-    });
-    expect(row.status).toBe("REQUESTED");
-  });
-
-  it("accept racing a tape decline: the rows agree whichever lands first", async () => {
-    const producer = await makeProducer();
-    const talent = await makeTalent();
-    const roleId = await makeRole(producer);
-    const applicationId = await makeApplication(roleId, talent);
-    const open = await makeTapeRequest(applicationId, talent, producer);
-    const offer = await as(producer)
-      .post(`/v1/applications/${applicationId}/book`)
-      .expect(201);
-
-    const [accept, decline] = await Promise.all([
-      as(talent).post(`/v1/bookings/${offer.body.id}/accept`),
-      as(talent).post(`/v1/tape-requests/${open}/decline`, {}),
-    ]);
-
-    expect(accept.status).toBe(200);
-    const row = await prisma.tapeRequest.findUniqueOrThrow({
-      where: { id: open },
-    });
-    if (decline.status === 201) {
-      expect(row.status).toBe("DECLINED");
-    } else {
-      expect(decline.status).toBe(409);
-      expect(row.status).toBe("CANCELLED");
-    }
-  });
-
-  // ===========================================================================
-  // 4. Apply returns the stored, redacted note
+  // 3. Apply returns the stored, redacted note
   // ===========================================================================
 
   it("returns the stored, redacted note from apply", async () => {

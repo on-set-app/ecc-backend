@@ -65,7 +65,6 @@ function link(overrides: Partial<ClientLinkPageRow> = {}): ClientLinkPageRow {
     id: LINK_ID,
     ownerUserId: "owner1",
     includePhotos: true,
-    includeTapes: true,
     includeNotes: true,
     pin: null,
     pinAttempts: 0,
@@ -99,21 +98,6 @@ function setup(row: ClientLinkPageRow | null = link()) {
         id: "m-e1",
         talentId: "t-e1",
         url: "https://example.test/media/talent/t-e1/image/a.jpg",
-      },
-    ]),
-    findTapes: jest.fn().mockResolvedValue([
-      {
-        applicationId: "app-e1",
-        talentId: "t-e1",
-        videoKey: "talent/t-e1/tape/x.mp4",
-        thumbKey: "talent/t-e1/thumb/x.jpg",
-      },
-      // Not under the talent's prefix: never signed.
-      {
-        applicationId: "app-e1",
-        talentId: "t-e1",
-        videoKey: "talent/t-other/tape/y.mp4",
-        thumbKey: null,
       },
     ]),
     findOwnerNotes: jest
@@ -188,34 +172,23 @@ describe("page", () => {
     expect(e1.photoUrls).toEqual([
       "https://r2.example/talent/t-e1/image/a.jpg?sig=1",
     ]);
-    expect(e1.tapes[0].videoUrl).toBe(
-      "https://r2.example/talent/t-e1/tape/x.mp4?sig=1",
-    );
     expect(e1.notes[0]).not.toContain("01012345678");
     expect(r2.createPresignedGet).toHaveBeenCalledWith(
       expect.objectContaining({ ttlSeconds: 1800 }),
     );
     expect(out.mediaOrigins).toEqual(["https://r2.example"]);
-    expect(e1.tapes).toHaveLength(1);
-    expect(e1.tapes[0].posterUrl).toBe(
-      "https://r2.example/talent/t-e1/thumb/x.jpg?sig=1",
-    );
-    expect(r2.createPresignedGet).not.toHaveBeenCalledWith(
-      expect.objectContaining({ key: "talent/t-other/tape/y.mp4" }),
-    );
     expect(repo.recordView).toHaveBeenCalledWith(LINK_ID, NOW, 30_000);
     expect(out.model.acceptsPicks).toBe(true);
   });
 
-  it("skips photos, tapes and notes the link does not include", async () => {
+  it("skips photos and notes the link does not include", async () => {
     const { service, repo } = setup(
-      link({ includePhotos: false, includeTapes: false, includeNotes: false }),
+      link({ includePhotos: false, includeNotes: false }),
     );
     const out = await service.page(TOKEN, noCookie, false);
     if (out.kind !== "share") throw new Error(out.kind);
     expect(out.model.entries[0].photoUrls).toEqual([]);
     expect(repo.findPhotos).not.toHaveBeenCalled();
-    expect(repo.findTapes).not.toHaveBeenCalled();
     expect(repo.findOwnerNotes).not.toHaveBeenCalled();
   });
 });

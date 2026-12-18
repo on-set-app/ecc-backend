@@ -20,7 +20,7 @@ import { ScheduleService } from "./schedule.service";
 // ScheduleCron (ON-SET Phase 8) — the three scheduled notification sweeps.
 // -----------------------------------------------------------------------------
 // Minute offsets, not a shared slot. The existing sweeps already occupy :20
-// (verification/tape retention), :35 (apply-deadline close) and :50 (saved-call
+// (verification retention), :35 (apply-deadline close) and :50 (saved-call
 // reminder); these take :05, :10 and :15 so no two sweeps contend for the
 // same connection burst, and a slow one cannot delay an unrelated one.
 //

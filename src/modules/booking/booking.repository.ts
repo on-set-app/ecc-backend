@@ -224,8 +224,7 @@ export class BookingRepository {
 
   /**
    * Talent accepts: Booking ISSUED → ACCEPTED + Application SHORTLISTED →
-   * BOOKED, atomically and status-guarded. The application's open
-   * (REQUESTED) tape request is cancelled in the same transaction.
+   * BOOKED, atomically and status-guarded.
    *
    * Lock order is Role → Application → Booking, the order every transition
    * here and in ApplicationRepository takes, so two transitions on the same
@@ -266,16 +265,6 @@ export class BookingRepository {
         });
         // Throwing rolls the application write back with it.
         if (moved.count === 0) throw new StaleBookingTransition();
-        // A booked talent owes no audition: the application's open tape
-        // request closes with the accept. Guarded on REQUESTED like every
-        // tape answer, so a submit/decline that lands first keeps its
-        // result and one that lands after loses with 409. TapeRequest is
-        // taken last, after Role → Application → Booking; the tape paths
-        // lock only their own row, so no cycle can form.
-        await tx.tapeRequest.updateMany({
-          where: { applicationId, status: "REQUESTED" },
-          data: { status: "CANCELLED", cancelledAt: new Date() },
-        });
         const booking = await tx.booking.findUniqueOrThrow({
           where: { id: bookingId },
           include: this.fullInclude,

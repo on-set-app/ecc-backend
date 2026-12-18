@@ -85,9 +85,8 @@ import {
 // =============================================================================
 
 /**
- * Rows per sweep tick. Bounded for the same reason the tape sweep is: an
- * unbounded query plus sequential deletes would let a backlog turn one tick
- * into an unbounded run. The job is hourly, so a backlog drains quickly and
+ * Rows per sweep tick. Bounded because an unbounded query plus sequential
+ * deletes would let a backlog turn one tick into an unbounded run. The job is hourly, so a backlog drains quickly and
  * nothing is lost — untouched rows are simply picked up next hour.
  */
 export const VERIFICATION_RETENTION_BATCH_LIMIT = 200;

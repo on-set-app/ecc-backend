@@ -38,11 +38,6 @@ export interface PageContext {
   readonly basePath: string;
 }
 
-export interface PublicTape {
-  readonly videoUrl: string;
-  readonly posterUrl: string | null;
-}
-
 export interface PublicEntry {
   /** Opaque ClientLinkEntry id: the only id the page carries. */
   readonly entryId: string;
@@ -51,7 +46,6 @@ export interface PublicEntry {
   readonly location: string;
   readonly heightCm: number | null;
   readonly photoUrls: readonly string[];
-  readonly tapes: readonly PublicTape[];
   readonly notes: readonly string[];
   /** Prefilled from the latest submission, so a revisit can revise it. */
   readonly favourite: boolean;
@@ -66,7 +60,6 @@ export interface LinkHeader {
 }
 
 export interface SharePageModel extends LinkHeader {
-  readonly includeTapes: boolean;
   readonly entries: readonly PublicEntry[];
   readonly reviewerName: string;
   /** Just sent through the no-JS form path. */
@@ -217,27 +210,6 @@ function photosBlock(ctx: PageContext, copy: PageCopy, e: PublicEntry): string {
   return `<div class="photos">${imgs.join("")}</div>`;
 }
 
-function tapesBlock(
-  ctx: PageContext,
-  copy: PageCopy,
-  model: SharePageModel,
-  e: PublicEntry,
-): string {
-  if (!model.includeTapes) return "";
-  const tapes = e.tapes.filter((t) => isSafeMediaUrl(t.videoUrl));
-  if (tapes.length === 0) return `<p class="muted">${esc(copy.noTape)}</p>`;
-  return tapes
-    .map((t, i) => {
-      const label = fill(copy.tapeLabel, { count: numberFor(ctx.lang, i + 1) });
-      const poster =
-        t.posterUrl && isSafeMediaUrl(t.posterUrl)
-          ? ` poster="${esc(t.posterUrl)}"`
-          : "";
-      return `<div class="tape"><span class="label">${esc(label)}</span><video controls playsinline preload="none"${poster} src="${esc(t.videoUrl)}" aria-label="${esc(`${label} · ${e.name}`)}"></video></div>`;
-    })
-    .join("");
-}
-
 function notesBlock(copy: PageCopy, company: string, e: PublicEntry): string {
   if (e.notes.length === 0) return "";
   const paragraphs = e.notes.map((n) => `<p dir="auto">${esc(n)}</p>`).join("");
@@ -258,7 +230,6 @@ function entryCard(
     '<div class="body">',
     `<h2 class="name" id="${nameId}" dir="auto">${esc(e.name)}</h2>`,
     `<p class="meta">${metaLine(ctx, copy, e)}</p>`,
-    tapesBlock(ctx, copy, model, e),
     notesBlock(copy, model.company, e),
     `<label class="fav"><input type="checkbox" name="fav-${id}" value="1"${e.favourite ? " checked" : ""}>${STAR_SVG}<span>${esc(copy.favourite)}</span><span class="sr"> · ${esc(e.name)}</span></label>`,
     `<label class="field"><span>${esc(fill(copy.commentLabel, { company: model.company }))}</span>`,

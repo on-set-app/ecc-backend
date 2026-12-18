@@ -103,7 +103,8 @@ export class R2Service {
   }
 
   /**
-   * Short-lived read URL for a private object (ON-SET Phase 5 self-tapes).
+   * Short-lived read URL for a private object (identity documents, client
+   * link photos).
    *
    * Unlike `publicUrlFor`, the result EXPIRES. Callers must mint one per
    * response and must never persist it — a stored signed URL decays into

@@ -9,8 +9,8 @@ import { createTestApp, type TestApp } from "../helpers/test-app";
 // Round 4 set 3 (D, decision 7) — blocking with a reason: the cascade.
 // -----------------------------------------------------------------------------
 // POST /v1/talents/me/block runs one transaction: block list + block row
-// (reason, note) + cascade (offers, applications, tape requests, invitations,
-// threads) + optional report. After commit: one neutral TALENT_UNAVAILABLE
+// (reason, note) + cascade (offers, applications, invitations, threads) +
+// optional report. After commit: one neutral TALENT_UNAVAILABLE
 // per affected project and none of the per-item notices. Validation, the
 // report and the admin read are in talent-block-report.spec.
 // =============================================================================
@@ -28,7 +28,7 @@ describe("integration — talent block cascade (round 4 set 3)", () => {
     talentId_producerId: { talentId, producerId },
   });
   const statusOf = async (
-    model: "application" | "booking" | "tapeRequest" | "invitation",
+    model: "application" | "booking" | "invitation",
     id: string,
   ) => {
     const delegate = prisma[model] as unknown as {
@@ -100,13 +100,6 @@ describe("integration — talent block cascade (round 4 set 3)", () => {
     expect(a2.declinedBookingCount).toBe(1);
     expect(await statusOf("booking", w.accepted.id)).toBe("ACCEPTED");
 
-    // Tape request declined.
-    const tape = await prisma.tapeRequest.findUniqueOrThrow({
-      where: { id: w.tapeRequest.id },
-    });
-    expect(tape.status).toBe("DECLINED");
-    expect(tape.declinedAt).not.toBeNull();
-
     // Invitations: this producer's PENDING one declined, the rest kept.
     expect(await statusOf("invitation", w.pendingInvite.id)).toBe("DECLINED");
     expect(await statusOf("invitation", w.acceptedInvite.id)).toBe("ACCEPTED");
@@ -138,7 +131,7 @@ describe("integration — talent block cascade (round 4 set 3)", () => {
     const rows = await prisma.notification.findMany({
       where: { userId: { in: [w.producer.userId, w.talent.userId] } },
     });
-    // Cairo Nights (applications, offer, tape) and Red Sea (invitation).
+    // Cairo Nights (applications, offer) and Red Sea (invitation).
     // Nile Ad only lost its thread: the booking stands, so no notice.
     expect(rows.map((r) => r.type)).toEqual([
       "TALENT_UNAVAILABLE",
@@ -236,7 +229,7 @@ describe("integration — talent block cascade (round 4 set 3)", () => {
       `CREATE OR REPLACE FUNCTION ${FAIL_TRIGGER}() RETURNS trigger AS $$
        BEGIN RAISE EXCEPTION 'simulated cascade failure'; END; $$ LANGUAGE plpgsql`,
     );
-    // Invitations are declined after offers, applications and tapes moved.
+    // Invitations are declined after offers and applications moved.
     await prisma.$executeRawUnsafe(
       `CREATE TRIGGER ${FAIL_TRIGGER} BEFORE UPDATE ON "Invitation"
        FOR EACH ROW EXECUTE FUNCTION ${FAIL_TRIGGER}()`,
@@ -270,7 +263,6 @@ describe("integration — talent block cascade (round 4 set 3)", () => {
     });
     expect(a2.declinedBookingCount).toBe(0);
     expect(await statusOf("booking", w.issued.id)).toBe("ISSUED");
-    expect(await statusOf("tapeRequest", w.tapeRequest.id)).toBe("REQUESTED");
     expect(await statusOf("invitation", w.pendingInvite.id)).toBe("PENDING");
     expect(
       await prisma.thread.count({

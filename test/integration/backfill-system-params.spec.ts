@@ -16,7 +16,6 @@ describe("integration — backfill system params", () => {
   async function cleanup(): Promise<void> {
     await prisma.message.deleteMany();
     await prisma.thread.deleteMany();
-    await prisma.tapeRequest.deleteMany();
     await prisma.booking.deleteMany();
     await prisma.application.deleteMany();
     await prisma.role.deleteMany();

@@ -120,24 +120,6 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
       title: "Shoot dates changed",
       body: "{producer} moved the shoot for {project} — check the new dates.",
     },
-    TAPE_REQUESTED: {
-      title: "Self-tape requested",
-      body: "{producer} asked for a self-tape for {role} on {project}.",
-    },
-    TAPE_SUBMITTED: {
-      title: "Self-tape received",
-      body: "{talent} submitted their self-tape for {role}.",
-    },
-    TAPE_DECLINED: {
-      title: "Self-tape declined",
-      body: "{talent} declined the self-tape request for {role}.",
-      bodyWithReason:
-        "{talent} declined the self-tape request for {role}. Reason: {reason}",
-    },
-    TAPE_CANCELLED: {
-      title: "Self-tape cancelled",
-      body: "{producer} cancelled the self-tape request for {role}.",
-    },
     // ON-SET Phase 6. No {kind} token: naming the document type on a lock
     // screen tells anyone glancing at the phone that this person submitted
     // a national ID.
@@ -320,24 +302,6 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
     PROJECT_DATES_CHANGED: {
       title: "مواعيد التصوير اتغيّرت",
       body: "فيه تعديل من {producer} على مواعيد تصوير {project}. شوف المواعيد الجديدة.",
-    },
-    TAPE_REQUESTED: {
-      title: "مطلوب سيلف تيب",
-      body: "طلب سيلف تيب من {producer} لدور {role} في مشروع {project}.",
-    },
-    TAPE_SUBMITTED: {
-      title: "وصل السيلف تيب",
-      body: "وصل السيلف تيب من {talent} لدور {role}.",
-    },
-    TAPE_DECLINED: {
-      title: "اعتذار عن السيلف تيب",
-      body: "وصلك اعتذار من {talent} عن طلب السيلف تيب لدور {role}.",
-      bodyWithReason:
-        "وصلك اعتذار من {talent} عن طلب السيلف تيب لدور {role}. السبب: {reason}",
-    },
-    TAPE_CANCELLED: {
-      title: "طلب السيلف تيب اتلغى",
-      body: "طلب السيلف تيب لدور {role} اتلغى بطلب من {producer}.",
     },
     VERIFICATION_APPROVED: {
       title: "حسابك اتوثّق",

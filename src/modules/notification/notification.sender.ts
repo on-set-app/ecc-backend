@@ -108,7 +108,7 @@ export class NotificationSender {
    * events (reject/withdraw) concurrently with this one. Waiting for the
    * event to settle makes the badge include that write every time; outside
    * an event the push goes out at once. (The SYSTEM lines it writes for
-   * shortlist, booking and tape events never count toward the badge.)
+   * shortlist and booking events never count toward the badge.)
    */
   private pushAfterEvent(push: () => Promise<unknown>): Promise<void> {
     return afterEventSettled(push);
