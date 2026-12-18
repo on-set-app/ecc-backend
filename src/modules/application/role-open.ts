@@ -1,0 +1,82 @@
+import {
+  hasApplyDeadlinePassed,
+  hasShootEnded,
+  isAdultAgeRangeValid,
+} from "@shared";
+
+import type { RoleForApply } from "./application.repository";
+
+/** The fields the open-role rule reads (RoleForApply minus its payload). */
+export type RoleOpenFields = Pick<
+  RoleForApply,
+  "closedAt" | "ageMin" | "ageMax" | "project"
+>;
+
+/**
+ * Why a role cannot take an application right now, in the order checked:
+ *   PROJECT_NOT_LIVE   project not PUBLISHED, deleted, or hidden by moderation
+ *   ROLE_CLOSED        the role has closedAt
+ *   DEADLINE_PASSED    the apply deadline's Cairo day is over
+ *   SHOOT_ENDED        the shoot has ended
+ *   OWNER_UNAVAILABLE  the producer or its account is deleted, hidden or
+ *                      suspended
+ *   AGE_RANGE_NOT_ADULT a legacy role whose age range goes below 18
+ */
+export type RoleNotOpenReason =
+  | "PROJECT_NOT_LIVE"
+  | "ROLE_CLOSED"
+  | "DEADLINE_PASSED"
+  | "SHOOT_ENDED"
+  | "OWNER_UNAVAILABLE"
+  | "AGE_RANGE_NOT_ADULT";
+
+/**
+ * "Open role" = a role a talent could apply to right now. One rule for
+ * applying (ApplicationService.findOpenRole), inviting and the invite
+ * sheet's role list (InvitationService). Pure: null when open.
+ */
+export function roleNotOpenReason(
+  role: RoleOpenFields,
+  now: Date,
+): RoleNotOpenReason | null {
+  const { project } = role;
+  // A project hidden by moderation reads as not open, like the feed.
+  if (
+    project.status !== "PUBLISHED" ||
+    project.deletedAt !== null ||
+    project.hiddenAt !== null
+  ) {
+    return "PROJECT_NOT_LIVE";
+  }
+  if (role.closedAt !== null) return "ROLE_CLOSED";
+  // QA 2026-11-02: the deadline sweep is hourly, so between sweeps a
+  // lapsed deadline still read as open. Round 4 (G): lapsed = its Cairo day
+  // is over, the sweep's own rule.
+  if (
+    project.applyDeadline &&
+    hasApplyDeadlinePassed(project.applyDeadline, now)
+  ) {
+    return "DEADLINE_PASSED";
+  }
+  // Q1.5 (QA T-18): between sweeps an ended shoot is still closedAt=null.
+  if (project.shootEnd && hasShootEnded(project.shootEnd, now)) {
+    return "SHOOT_ENDED";
+  }
+  // A deleted, suspended or hidden producer stops accepting applications.
+  const owner = project.producer;
+  if (
+    owner.deletedAt !== null ||
+    owner.hiddenAt !== null ||
+    owner.user.deletedAt !== null ||
+    owner.user.suspendedAt !== null
+  ) {
+    return "OWNER_UNAVAILABLE";
+  }
+  // Decision 2026-11-02: no minor roles. A legacy role whose range goes
+  // below 18 stays closed to applications until the close-minor-roles
+  // script (or the owner) closes it.
+  if (!isAdultAgeRangeValid({ ageMin: role.ageMin, ageMax: role.ageMax })) {
+    return "AGE_RANGE_NOT_ADULT";
+  }
+  return null;
+}
