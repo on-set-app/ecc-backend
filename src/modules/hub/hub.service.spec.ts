@@ -19,6 +19,7 @@ function makeRepo() {
     findUpcomingShoots: jest.fn().mockResolvedValue([]),
     findNextDeadline: jest.fn().mockResolvedValue(null),
     listPendingInvitations: jest.fn().mockResolvedValue([]),
+    countPendingInvitations: jest.fn().mockResolvedValue(0),
     countPendingApplications: jest.fn().mockResolvedValue(0),
     countSavedDrafts: jest.fn().mockResolvedValue(0),
     countCompletedSince: jest.fn().mockResolvedValue(0),
@@ -83,6 +84,7 @@ describe("HubService.load", () => {
       nextDeadline: null,
       invitations: [],
       counters: {
+        pendingInvitations: 0,
         pendingApplications: 0,
         savedDrafts: 0,
         tapesRequested: 0,
@@ -104,6 +106,7 @@ describe("HubService.load", () => {
     expect(repo.findUpcomingShoots).toHaveBeenCalledTimes(1);
     expect(repo.findNextDeadline).toHaveBeenCalledTimes(1);
     expect(repo.listPendingInvitations).toHaveBeenCalledTimes(1);
+    expect(repo.countPendingInvitations).toHaveBeenCalledTimes(1);
     expect(repo.countPendingApplications).toHaveBeenCalledTimes(1);
     expect(repo.countSavedDrafts).toHaveBeenCalledTimes(1);
     expect(repo.countCompletedSince).toHaveBeenCalledTimes(1);
@@ -298,14 +301,28 @@ describe("HubService.load", () => {
     });
   });
 
+  it("counts every pending invitation, not just the capped list", async () => {
+    const repo = makeRepo();
+    // The list is capped (HUB_INVITATION_LIMIT); the count is not.
+    repo.listPendingInvitations.mockResolvedValue([]);
+    repo.countPendingInvitations.mockResolvedValue(12);
+    const { service } = makeService(repo);
+
+    const hub = await service.load("u1", NOW);
+    expect(hub.invitations).toHaveLength(0);
+    expect(hub.counters.pendingInvitations).toBe(12);
+  });
+
   it("passes the counters through unchanged; tapesRequested is always 0", async () => {
     const repo = makeRepo();
+    repo.countPendingInvitations.mockResolvedValue(7);
     repo.countPendingApplications.mockResolvedValue(4);
     repo.countSavedDrafts.mockResolvedValue(9);
     repo.countCompletedSince.mockResolvedValue(2);
     const { service } = makeService(repo);
 
     expect((await service.load("u1", NOW)).counters).toEqual({
+      pendingInvitations: 7,
       pendingApplications: 4,
       savedDrafts: 9,
       // Self-tape removed: the deprecated constant old builds still read.

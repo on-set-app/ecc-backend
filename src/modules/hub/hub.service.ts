@@ -55,6 +55,7 @@ export class HubService {
       shoots,
       deadline,
       invitations,
+      pendingInvitations,
       pendingApplications,
       savedDrafts,
       completedThisMonth,
@@ -62,6 +63,7 @@ export class HubService {
       this.repo.findUpcomingShoots(talent.id, now),
       this.repo.findNextDeadline(talent.id, now),
       this.repo.listPendingInvitations(talent.id),
+      this.repo.countPendingInvitations(talent.id),
       this.repo.countPendingApplications(talent.id),
       this.repo.countSavedDrafts(talent.id),
       this.repo.countCompletedSince(talent.id, monthStart),
@@ -72,6 +74,7 @@ export class HubService {
       nextDeadline: deadline ? toNextDeadline(deadline) : null,
       invitations: invitations.map(toHubInvitation),
       counters: {
+        pendingInvitations,
         pendingApplications,
         savedDrafts,
         // Self-tape removed: a constant for builds that still read it.

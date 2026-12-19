@@ -89,6 +89,12 @@ export type HubInvitation = z.infer<typeof HubInvitation>;
  * window would silently drop a job the user still counts.
  */
 export const HubCounters = z.object({
+  /**
+   * Every pending invitation `invitations` draws from (same filter), not
+   * capped: `invitations` holds at most HUB_INVITATION_LIMIT of them, so
+   * "N invitations to apply" reads this, not the list's length.
+   */
+  pendingInvitations: z.number().int().nonnegative(),
   pendingApplications: z.number().int().nonnegative(),
   savedDrafts: z.number().int().nonnegative(),
   /**

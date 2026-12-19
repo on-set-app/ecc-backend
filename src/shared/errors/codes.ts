@@ -121,7 +121,11 @@ export const ErrorCodes = {
   REVIEW_ALREADY_EXISTS: "REVIEW_ALREADY_EXISTS",
 
   // Invitations (Sprint 10)
+  // No longer returned by POST /v1/invitations (round 4): an already-invited
+  // pair is 403 INVITATION_NOT_ALLOWED with params.reason ALREADY_INVITED.
   INVITATION_EXISTS: "INVITATION_EXISTS",
+  // 403; params.reason ROLE_NOT_OPEN | ALREADY_APPLIED | ALREADY_INVITED
+  // (InvitationRefusalReasonValues, dto/invitation.ts).
   INVITATION_NOT_ALLOWED: "INVITATION_NOT_ALLOWED",
   INVITATION_NOT_PENDING: "INVITATION_NOT_PENDING",
 

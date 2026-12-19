@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import type { Prisma } from "@prisma/client";
 
 import {
   HUB_INVITATION_LIMIT,
@@ -178,11 +179,7 @@ export class HubRepository {
    */
   listPendingInvitations(talentId: string): Promise<HubInvitationRow[]> {
     return this.prisma.invitation.findMany({
-      where: {
-        talentId,
-        status: "PENDING",
-        role: { closedAt: null, project: { deletedAt: null } },
-      },
+      where: pendingInvitationsWhere(talentId),
       orderBy: { createdAt: "desc" },
       take: HUB_INVITATION_LIMIT,
       select: {
@@ -207,6 +204,16 @@ export class HubRepository {
    * is not an outcome, it is a longer wait. REJECTED, BOOKED and WITHDRAWN
    * are all decided.
    */
+  /**
+   * All pending invitations the list above draws from, uncapped: the
+   * "N invitations to apply" count. Same filter as the list.
+   */
+  countPendingInvitations(talentId: string): Promise<number> {
+    return this.prisma.invitation.count({
+      where: pendingInvitationsWhere(talentId),
+    });
+  }
+
   countPendingApplications(talentId: string): Promise<number> {
     return this.prisma.application.count({
       where: { talentId, status: { in: ["SUBMITTED", "SHORTLISTED"] } },
@@ -226,4 +233,19 @@ export class HubRepository {
       where: { talentId, status: "COMPLETED", completedAt: { gte: since } },
     });
   }
+}
+
+/**
+ * A talent's pending invitations that are still actionable: PENDING, on a
+ * role that is not closed, in a project that is not deleted. Shared by the
+ * capped list and its count so the two never disagree.
+ */
+function pendingInvitationsWhere(
+  talentId: string,
+): Prisma.InvitationWhereInput {
+  return {
+    talentId,
+    status: "PENDING",
+    role: { closedAt: null, project: { deletedAt: null } },
+  };
 }
