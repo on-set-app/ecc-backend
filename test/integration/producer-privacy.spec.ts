@@ -3,6 +3,7 @@ import request from "supertest";
 import { PrismaService } from "../../src/infra/prisma/prisma.service";
 import { RedisService } from "../../src/infra/redis/redis.service";
 import {
+  ENDED_SHOOT,
   TalentBlockFixtures,
   type BlockParty,
 } from "../helpers/talent-block-fixtures";
@@ -22,6 +23,9 @@ import { createTestApp, type TestApp } from "../helpers/test-app";
 //     key is absent on every other status, on a booking closed by a block,
 //     on the talent's own read and on both lists. Another producer still
 //     gets 404.
+//   - End to end through the real endpoints (issue → accept → complete,
+//     issue → accept → cancel, invitations, the producer's notifications):
+//     no write response or read carries the keys or the value.
 // =============================================================================
 
 const PHONE_PREFIX = "+2010779452";
@@ -33,6 +37,11 @@ const WITHHELD = [
   "educationLevel",
   "allergies",
 ] as const;
+
+const NOTIFY_WAIT_MS = 5_000;
+const POLL_MS = 25;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 type SeedBookingStatus =
   | "ISSUED"
@@ -283,11 +292,37 @@ describe("integration — producer privacy (profile phase B2)", () => {
       expectWithheld(detail.body.talent);
       expectNoTrace(detail.body);
 
-      const header = await http()
-        .get(`/v1/threads/${thread.id}`)
+      // Book the talent on that application: the thread now carries the
+      // ACCEPTED offer card (BookingView) for both sides.
+      await prisma.application.update({
+        where: { id: app.id },
+        data: { status: "BOOKED" },
+      });
+      const offer = await seed.offer(app, w.producer.profileId, "ACCEPTED");
+      await prisma.thread.update({
+        where: { id: thread.id },
+        data: { conversationStatus: "CONFIRMED" },
+      });
+
+      const booked = await http()
+        .get(`/v1/applications/${app.id}`)
         .set("Authorization", bearer(w.producer))
         .expect(200);
-      expectNoTrace(header.body);
+      expect(booked.body.activeBookingId).toBe(offer.id);
+      expectWithheld(booked.body.talent);
+      expectNoTrace(booked.body);
+
+      for (const reader of [w.producer, w.talent]) {
+        const header = await http()
+          .get(`/v1/threads/${thread.id}`)
+          .set("Authorization", bearer(reader))
+          .expect(200);
+        expect(header.body.booking).not.toBeNull();
+        expect(header.body.booking.id).toBe(offer.id);
+        expect(header.body.booking.status).toBe("ACCEPTED");
+        expect(header.body.booking).not.toHaveProperty("talentAllergies");
+        expectNoTrace(header.body);
+      }
     });
 
     it("the client link (producer JSON and public HTML) carries none of them", async () => {
@@ -340,8 +375,13 @@ describe("integration — producer privacy (profile phase B2)", () => {
       producer: BlockParty,
       talent: BlockParty,
       status: SeedBookingStatus,
+      shoot?: { start: Date; end: Date | null },
     ) {
-      const role = await seed.project(producer.profileId, `Shoot ${status}`);
+      const role = await seed.project(
+        producer.profileId,
+        `Shoot ${status}`,
+        shoot,
+      );
       const booked = status === "ACCEPTED" || status === "COMPLETED";
       const app = await seed.apply(
         role.roleId,
@@ -402,16 +442,24 @@ describe("integration — producer privacy (profile phase B2)", () => {
     );
 
     it("leaves the key out of an ACCEPTED booking closed by a block", async () => {
+      // The only ACCEPTED-and-closed state production reaches: a block
+      // cancels ACCEPTED bookings without dates or with a shoot still to
+      // come, and leaves a past shoot's booking ACCEPTED and closed.
       const w = await world();
-      const b = await booking(w.producer, w.talent, "ACCEPTED");
-      await prisma.talentProfile.update({
-        where: { id: w.talent.profileId },
-        data: { blockedProducers: [w.producer.profileId] },
-      });
+      const b = await booking(w.producer, w.talent, "ACCEPTED", ENDED_SHOOT);
+      const before = await producerRead(w.producer, b.id).expect(200);
+      expect(before.body).toHaveProperty("talentAllergies", ALLERGIES);
+
+      const blocked = await seed
+        .block(w.talent, { producerId: w.producer.profileId })
+        .expect(200);
+      expect(blocked.body.cancelledBookings).toBe(0);
+
       const res = await producerRead(w.producer, b.id).expect(200);
       expect(res.body.status).toBe("ACCEPTED");
       expect(res.body.closed).toBe(true);
       expect(res.body).not.toHaveProperty("talentAllergies");
+      expect(JSON.stringify(res.body)).not.toContain(MARKER);
     });
 
     it("leaves the key out of the talent's own read of the ACCEPTED booking", async () => {
@@ -470,6 +518,135 @@ describe("integration — producer privacy (profile phase B2)", () => {
       const res = await http().get(`/v1/bookings/${b.id}`);
       expect(res.status).toBe(401);
       expect(JSON.stringify(res.body)).not.toContain(MARKER);
+    });
+  });
+  // ---------------------------------------------------------------------------
+  // End-to-end guard: the real booking flow, invitations and notifications
+  // ---------------------------------------------------------------------------
+  describe("end-to-end guard", () => {
+    /** The producer's inbox, once the accept notification has landed. */
+    async function producerInbox(producer: BlockParty) {
+      const deadline = Date.now() + NOTIFY_WAIT_MS;
+      for (;;) {
+        const res = await http()
+          .get("/v1/notifications/me")
+          .set("Authorization", bearer(producer))
+          .expect(200);
+        const items = res.body.items as { type: string }[];
+        if (
+          items.some((n) => n.type === "BOOKING_ACCEPTED") ||
+          Date.now() > deadline
+        ) {
+          return res;
+        }
+        await sleep(POLL_MS);
+      }
+    }
+
+    it("no write response, invitation read or notification carries them", async () => {
+      const w = await world();
+      const T = w.talent.profileId;
+      // No shoot dates: a dateless project may be completed right away.
+      const first = await seed.project(w.producer.profileId, "Live Flow");
+      const second = await seed.role(first.projectId);
+      const third = await seed.role(first.projectId);
+      const a1 = await seed.apply(first.roleId, T, "SHORTLISTED");
+      const a2 = await seed.apply(second.roleId, T, "SHORTLISTED");
+
+      // issue → accept → complete
+      const issued = await http()
+        .post(`/v1/applications/${a1.id}/book`)
+        .set("Authorization", bearer(w.producer))
+        .send({ note: "See you on set" })
+        .expect(201);
+      expect(issued.body.status).toBe("ISSUED");
+      expect(issued.body).not.toHaveProperty("talentAllergies");
+      expectNoTrace(issued.body);
+
+      const accepted = await http()
+        .post(`/v1/bookings/${issued.body.id}/accept`)
+        .set("Authorization", bearer(w.talent))
+        .send({})
+        .expect(200);
+      expect(accepted.body.status).toBe("ACCEPTED");
+      expect(accepted.body).not.toHaveProperty("talentAllergies");
+      expectNoTrace(accepted.body);
+
+      // The flow really reached the one state that reveals it.
+      const detail = await http()
+        .get(`/v1/bookings/${issued.body.id}`)
+        .set("Authorization", bearer(w.producer))
+        .expect(200);
+      expect(detail.body).toHaveProperty("talentAllergies", ALLERGIES);
+
+      const inbox = await producerInbox(w.producer);
+      expect(
+        (inbox.body.items as { type: string }[]).map((n) => n.type),
+      ).toContain("BOOKING_ACCEPTED");
+      expectNoTrace(inbox.body);
+
+      const completed = await http()
+        .post(`/v1/bookings/${issued.body.id}/complete`)
+        .set("Authorization", bearer(w.producer))
+        .send({})
+        .expect(200);
+      expect(completed.body.status).toBe("COMPLETED");
+      expect(completed.body).not.toHaveProperty("talentAllergies");
+      expectNoTrace(completed.body);
+
+      // issue → accept → cancel
+      const issued2 = await http()
+        .post(`/v1/applications/${a2.id}/book`)
+        .set("Authorization", bearer(w.producer))
+        .send({})
+        .expect(201);
+      expectNoTrace(issued2.body);
+      await http()
+        .post(`/v1/bookings/${issued2.body.id}/accept`)
+        .set("Authorization", bearer(w.talent))
+        .send({})
+        .expect(200);
+      const cancelled = await http()
+        .post(`/v1/bookings/${issued2.body.id}/cancel`)
+        .set("Authorization", bearer(w.producer))
+        .send({ reason: "Schedule moved" })
+        .expect(200);
+      expect(cancelled.body.status).toBe("CANCELLED");
+      expect(cancelled.body).not.toHaveProperty("talentAllergies");
+      expectNoTrace(cancelled.body);
+
+      // Invitations: the invite, the invite sheet and the sent list.
+      const invited = await http()
+        .post("/v1/invitations")
+        .set("Authorization", bearer(w.producer))
+        .send({ roleId: third.roleId, talentId: T })
+        .expect(201);
+      expectNoTrace(invited.body);
+
+      const sheet = await http()
+        .get("/v1/invitations/roles")
+        .query({ talentId: T })
+        .set("Authorization", bearer(w.producer))
+        .expect(200);
+      expect(sheet.body.talentId).toBe(T);
+      expectNoTrace(sheet.body);
+
+      const sent = await http()
+        .get("/v1/invitations/sent")
+        .query({ talentId: T })
+        .set("Authorization", bearer(w.producer))
+        .expect(200);
+      expect((sent.body.items as { id: string }[]).map((i) => i.id)).toContain(
+        invited.body.id,
+      );
+      expectNoTrace(sent.body);
+
+      // And the producer's inbox once everything has happened.
+      const finalInbox = await http()
+        .get("/v1/notifications/me")
+        .set("Authorization", bearer(w.producer))
+        .expect(200);
+      expectNoTrace(finalInbox.body);
     });
   });
 });

@@ -97,8 +97,15 @@ carried the values.
     caller and another talent get none of the four keys. `/v1/talents/me` and the owner's read on
     the public path have them.
   - None of the four appears on search rows, the applicant list and detail, the thread, or the
-    client link (producer JSON and public HTML).
-  - Booking detail: the full status matrix, the closed booking, the talent's read, both lists,
-    another producer (404), a talent (403) and an unauthenticated caller (401).
+    client link (producer JSON and public HTML). The thread check covers both sides, and it has an
+    ACCEPTED booking, so the offer card (`booking`) is included and has no `talentAllergies`.
+  - Booking detail: the full status matrix, the talent's read, both lists, another producer (404),
+    a talent (403) and an unauthenticated caller (401). The closed booking is a past shoot blocked
+    through `POST /v1/talents/me/block`, the only ACCEPTED-and-closed state production reaches.
+  - End-to-end guard through the real endpoints. It runs issue → accept → complete and
+    issue → accept → cancel, then creates an invitation and reads the invite sheet
+    (`/v1/invitations/roles`) and the sent list (`/v1/invitations/sent`). It also reads the
+    producer's `GET /v1/notifications/me` after the accept and again at the end. None of these
+    carries the keys or the value.
 - Updated: `talent.service.spec.ts` and `test/integration/qa-projects.spec.ts` asserted `null` for
   these keys and now assert that the keys are absent.
