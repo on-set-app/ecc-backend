@@ -379,8 +379,14 @@ export type BlockProducerInput = z.infer<typeof BlockProducerInput>;
 export const BlockProducerResult = z.object({
   /** SUBMITTED / SHORTLISTED applications on the producer's projects → WITHDRAWN. */
   withdrawnApplications: z.number().int().min(0),
-  /** ISSUED offers from the producer → DECLINED (ACCEPTED ones stay). */
+  /** ISSUED offers from the producer → DECLINED. */
   declinedBookings: z.number().int().min(0),
+  /**
+   * Round 4 simplification 02: ACCEPTED bookings with the producer whose
+   * shoot had not ended → CANCELLED (reason BLOCKED). Ones whose shoot
+   * ended stay as they are, read only.
+   */
+  cancelledBookings: z.number().int().min(0),
   /** PENDING invitations from the producer → DECLINED. */
   declinedInvitations: z.number().int().min(0),
   /** Open threads between the two → closed (ARCHIVED). */
@@ -389,6 +395,38 @@ export const BlockProducerResult = z.object({
   reportId: z.string().nullable(),
 });
 export type BlockProducerResult = z.infer<typeof BlockProducerResult>;
+
+// =============================================================================
+// Block preview (round 4 simplification 02) —
+// GET /v1/talents/me/block-preview?producerId=…
+// -----------------------------------------------------------------------------
+// What a block on that producer would cancel if it ran now: the talent's
+// ACCEPTED bookings with them whose shoot has not ended (the block cascade's
+// own rule). The block sheet warns when the list is not empty. An unknown
+// producer id gives an empty list, never an error.
+// =============================================================================
+
+export const BlockPreviewQuery = z.object({
+  /** Producer PROFILE id, as for POST /v1/talents/me/block. */
+  producerId: z.string().trim().min(1),
+});
+export type BlockPreviewQuery = z.infer<typeof BlockPreviewQuery>;
+
+export const BlockPreviewBooking = z.object({
+  bookingId: z.string(),
+  projectTitle: z.string(),
+  roleTitle: z.string(),
+  shootStart: z.string().datetime().nullable(),
+  shootEnd: z.string().datetime().nullable(),
+});
+export type BlockPreviewBooking = z.infer<typeof BlockPreviewBooking>;
+
+export const BlockPreviewResult = z.object({
+  producerId: z.string(),
+  /** The bookings a block would cancel now, soonest shoot first. */
+  cancelsBookings: z.array(BlockPreviewBooking),
+});
+export type BlockPreviewResult = z.infer<typeof BlockPreviewResult>;
 
 // =============================================================================
 // BlockedProducerList — N-07 Blocked accounts (GET /v1/talents/me/blocks).
@@ -544,8 +582,7 @@ export const TalentPublicView = z.object({
   foundingTalent: z.boolean(),
   // Filled trust slots out of TRUST_LADDER_MAX (email, completeness,
   // guardian consent, government ID). Computed server-side by
-  // buildVerifiedCount so this badge and a self-tape slate can never
-  // disagree about the same talent.
+  // buildVerifiedCount, the one table behind the number.
   verifiedCount: z.number().int().min(0).max(TRUST_LADDER_MAX),
   completeness: z.number().int().min(0).max(100),
   lastActiveBucket: z.enum(["today", "this_week", "this_month", "older"]),

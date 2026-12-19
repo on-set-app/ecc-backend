@@ -108,3 +108,63 @@ export const SentInvitationListResult = z.object({
   items: z.array(SentInvitationItem),
 });
 export type SentInvitationListResult = z.infer<typeof SentInvitationListResult>;
+
+// =============================================================================
+// Invite to apply (round 4 simplification): one call for the invite sheet.
+// docs/round-4/simplification/01-invite-status.md is the contract.
+// =============================================================================
+
+/**
+ * `params.reason` on POST /v1/invitations' 403 INVITATION_NOT_ALLOWED:
+ *   ROLE_NOT_OPEN    the role is not open (a talent could not apply to it)
+ *   ALREADY_APPLIED  the talent has an application to the role (any status)
+ *   ALREADY_INVITED  the pair already has an invitation (any status)
+ */
+export const InvitationRefusalReasonValues = [
+  "ROLE_NOT_OPEN",
+  "ALREADY_APPLIED",
+  "ALREADY_INVITED",
+] as const;
+export type InvitationRefusalReason =
+  (typeof InvitationRefusalReasonValues)[number];
+
+/** Most roles GET /v1/invitations/roles lists (newest projects first). */
+export const INVITE_ROLES_MAX = 200;
+
+export const ListInviteRolesQuery = z.object({
+  talentId: z.string().trim().min(1),
+});
+export type ListInviteRolesQuery = z.infer<typeof ListInviteRolesQuery>;
+
+/**
+ * The talent's relation to one role: APPLIED (an application in any
+ * status; applicationId set), else INVITED (an invitation in any status;
+ * invitedAt set), else NONE.
+ */
+export const InviteRoleRelationValues = ["APPLIED", "INVITED", "NONE"] as const;
+export type InviteRoleRelation = (typeof InviteRoleRelationValues)[number];
+
+export const InviteRoleItem = z.object({
+  roleId: z.string(),
+  roleTitle: z.string(),
+  projectId: z.string(),
+  projectTitle: z.string(),
+  category: z.enum(TalentCategoryValues),
+  relation: z.enum(InviteRoleRelationValues),
+  applicationId: z.string().nullable(),
+  invitedAt: z.string().datetime().nullable(),
+});
+export type InviteRoleItem = z.infer<typeof InviteRoleItem>;
+
+export const InviteRolesResult = z.object({
+  talentId: z.string(),
+  /**
+   * Whether POST /v1/invitations would accept this talent at all (PUBLIC,
+   * has not blocked the caller, not deleted, a minor only with approved
+   * guardian consent). False for a non-PUBLIC applicant the caller may
+   * still view: hide "Invite" on NONE roles.
+   */
+  canInvite: z.boolean(),
+  items: z.array(InviteRoleItem),
+});
+export type InviteRolesResult = z.infer<typeof InviteRolesResult>;

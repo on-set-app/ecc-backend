@@ -1,7 +1,7 @@
 /**
  * The interaction graph on top of the seeded people: projects and roles,
- * applications, bookings, ratings, conversations, self-tapes, invitations,
- * reports, verifications and notifications.
+ * applications, bookings, ratings, conversations, invitations, reports,
+ * verifications and notifications.
  *
  * Without this the back-office queues are empty and a person page shows six
  * zeroes — you cannot tell a working screen from a broken one. Every row here
@@ -24,8 +24,6 @@ import {
   REJECTION_REASONS,
   REPORT_NOTES,
   SKILLS,
-  TAPE_INSTRUCTIONS,
-  TAPE_SIDES,
   VERIFICATION_KINDS,
 } from "./pools";
 import { seedId, type SeededProducer, type SeededTalent } from "./people";
@@ -259,7 +257,6 @@ export async function seedEngagement(
             status,
             cancelledBookingCount: rng.int(0, 1),
             declinedBookingCount: rng.int(0, 2),
-            hasTape: rng.bool(0.35),
             requiredSkillHits: rng.int(0, 3),
             preferredSkillHits: rng.int(0, 3),
             producerSeenAt: seen ? rng.pastDate(now, 0, 30) : null,
@@ -289,14 +286,6 @@ export async function seedEngagement(
           if (booking) {
             await seedRatings(prisma, rng, now, booking, ratingTally);
           }
-        }
-
-        if (rng.bool(0.25)) {
-          await seedTapeRequest(prisma, rng, now, {
-            applicationId: application.id,
-            talentProfileId: talent.talentProfileId,
-            producerProfileId: producer.producerProfileId,
-          });
         }
       }
 
@@ -448,6 +437,8 @@ async function seedBooking(
       note: "التصوير في الموقع المتفق عليه، الحضور قبل الميعاد بنص ساعة.",
       cancellationReason:
         status === "CANCELLED" ? "تأجيل التصوير لأسباب إنتاجية." : null,
+      // The producer's own cancel (with a reason), as the API records it.
+      cancelReasonCode: status === "CANCELLED" ? "PRODUCER" : null,
       declineReason:
         status === "DECLINED" ? "ارتباط بتصوير آخر في نفس التواريخ." : null,
       issuedAt,
@@ -575,78 +566,6 @@ async function applyRatingAggregates(
   }
 }
 
-interface TapeContext {
-  applicationId: string;
-  talentProfileId: string;
-  producerProfileId: string;
-}
-
-async function seedTapeRequest(
-  prisma: PrismaClient,
-  rng: Rng,
-  now: Date,
-  ctx: TapeContext,
-): Promise<void> {
-  const status = rng.pick([
-    "REQUESTED",
-    "SUBMITTED",
-    "SUBMITTED",
-    "DECLINED",
-    "CANCELLED",
-  ] as const);
-  const createdAt = rng.pastDate(now, 2, 40);
-  const submitted = status === "SUBMITTED";
-
-  await prisma.tapeRequest.create({
-    data: {
-      applicationId: ctx.applicationId,
-      talentId: ctx.talentProfileId,
-      producerId: ctx.producerProfileId,
-      instructions: rng.pick(TAPE_INSTRUCTIONS),
-      sides: rng.pick(TAPE_SIDES),
-      dueAt: rng.futureDate(now, 2, 20),
-      status,
-      tapeLimitSec: rng.pick([45, 60, 90]),
-      slateSnapshot: {
-        name: "اسم المتقدم",
-        heightCm: rng.int(155, 190),
-        age: rng.int(19, 45),
-        city: rng.pick(PLACES).city,
-        verifiedCount: rng.int(0, 5),
-        credits: rng.int(0, 12),
-      },
-      // Tapes are streamed through signed URLs minted per read, so only the
-      // KEY is stored — never a durable URL.
-      videoKey: submitted
-        ? `talent/${ctx.talentProfileId}/tape/${ctx.applicationId}.mp4`
-        : null,
-      thumbKey: submitted
-        ? `talent/${ctx.talentProfileId}/thumb/tape-${ctx.applicationId}.jpg`
-        : null,
-      durationMs: submitted ? rng.int(20, 60) * 1000 : null,
-      declineReason:
-        status === "DECLINED" ? "مرتبط بتصوير في نفس التوقيت." : null,
-      createdAt,
-      submittedAt: submitted
-        ? new Date(createdAt.getTime() + 86_400_000)
-        : null,
-      declinedAt:
-        status === "DECLINED"
-          ? new Date(createdAt.getTime() + 43_200_000)
-          : null,
-      cancelledAt:
-        status === "CANCELLED"
-          ? new Date(createdAt.getTime() + 172_800_000)
-          : null,
-      expiredAt: null,
-      watchedAt:
-        submitted && rng.bool(0.5)
-          ? new Date(createdAt.getTime() + 172_800_000)
-          : null,
-    },
-  });
-}
-
 // =============================================================================
 // Trust & safety: verifications and reports — the two admin queues
 // =============================================================================
@@ -744,9 +663,12 @@ export async function seedVerifications(
  *
  *   0  PENDING   registry, tax card (with number) and both sides of the
  *                representative's ID, all waiting for review
- *   1  REJECTED  registry approved, tax card rejected, representative missing
- *   2  APPROVED  the full set, approved when the badge was granted
- *   3  APPROVED  the full set plus an optional business licence
+ *   1  REJECTED  registry approved, tax card and representative's ID
+ *                rejected (only the ID's rejection makes the case REJECTED)
+ *   2  APPROVED  the ID with the optional registry and tax card
+ *   3  APPROVED  the same plus an optional business licence
+ * Since 2026-12-17 only the representative's ID is required; the registry,
+ * tax card and licence are optional.
  */
 async function seedProducerBusinessVerifications(
   prisma: PrismaClient,
@@ -769,6 +691,7 @@ async function seedProducerBusinessVerifications(
     [
       { kind: "COMMERCIAL_REGISTRY", status: "APPROVED" },
       { kind: "TAX_ID", status: "REJECTED", taxIdNumber: "311456789" },
+      { kind: "REPRESENTATIVE_ID", status: "REJECTED", backSide: true },
     ],
     [
       { kind: "COMMERCIAL_REGISTRY", status: "APPROVED" },
@@ -841,10 +764,10 @@ async function seedProducerBusinessVerifications(
             doc.status === "REJECTED" ? REJECTION_REASONS[0]! : null,
           reviewedAt,
           reviewedBy: decided ? "seed-admin" : null,
-          // Required documents carry the approval's end; optional ones never
-          // move it, so they carry none.
+          // The required ID carries the approval's end; optional documents
+          // never move it, so they carry none.
           expiresAt:
-            doc.status === "APPROVED" && doc.kind !== "BUSINESS_LICENSE"
+            doc.status === "APPROVED" && doc.kind === "REPRESENTATIVE_ID"
               ? profile.verificationExpiresAt
               : null,
           createdAt: filedAt,
@@ -934,11 +857,6 @@ export async function seedNotifications(
       type: "MESSAGE_RECEIVED",
       title: "رسالة جديدة",
       body: "عندك رسالة جديدة من المنتج.",
-    },
-    {
-      type: "TAPE_REQUESTED",
-      title: "مطلوب سيلف تيب",
-      body: "المنتج طلب منك تيب للدور.",
     },
     {
       type: "VERIFICATION_APPROVED",

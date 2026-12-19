@@ -19,7 +19,9 @@ import {
 // -----------------------------------------------------------------------------
 // Vocabulary:
 //   requirement   one inner list of PRODUCER_REQUIRED_KINDS[entityType]; any
-//                 kind in it satisfies it (INDIVIDUAL: NATIONAL_ID | PASSPORT)
+//                 kind in it satisfies it. Since 2026-12-17 (owner) there is
+//                 one, the national ID: a company's REPRESENTATIVE_ID, an
+//                 individual's NATIONAL_ID.
 //   cycle         one approval: verifiedAt (start) .. verificationExpiresAt
 //   fresh         an APPROVED row filed after the cycle start (any APPROVED row
 //                 when the producer was never approved).
@@ -38,7 +40,9 @@ import {
 //                 that no running cycle rests on; the cron marks it EXPIRED
 //                 (staleApprovalSince).
 // Legacy kinds (FILM_SYNDICATE, PORTFOLIO_URL, REFERENCE) are in no
-// requirement, so they never count; optional kinds never count either.
+// requirement, so they never count; optional kinds (PRODUCER_OPTIONAL_KINDS:
+// a company's registry, tax card, licence and agency credentials, an
+// individual's passport) never count either, and never go stale.
 // =============================================================================
 
 const MS_PER_DAY = 86_400_000;

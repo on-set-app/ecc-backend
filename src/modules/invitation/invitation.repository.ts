@@ -39,6 +39,41 @@ const INVITATION_EMBEDS = {
   producer: { select: { id: true, companyName: true, verified: true } },
 } satisfies Prisma.InvitationInclude;
 
+// The open-role fields (RoleOpenFields in application/role-open.ts; the
+// service passes rows to roleNotOpenReason, so a missing field fails to
+// compile) plus what the invite needs: ownership, titles, category.
+const ROLE_FOR_INVITE_SELECT = {
+  id: true,
+  title: true,
+  category: true,
+  projectId: true,
+  closedAt: true,
+  ageMin: true,
+  ageMax: true,
+  project: {
+    select: {
+      title: true,
+      producerId: true,
+      status: true,
+      shootEnd: true,
+      applyDeadline: true,
+      deletedAt: true,
+      hiddenAt: true,
+      producer: {
+        select: {
+          deletedAt: true,
+          hiddenAt: true,
+          user: { select: { deletedAt: true, suspendedAt: true } },
+        },
+      },
+    },
+  },
+} satisfies Prisma.RoleSelect;
+
+export type RoleForInvite = Prisma.RoleGetPayload<{
+  select: typeof ROLE_FOR_INVITE_SELECT;
+}>;
+
 export interface ListForTalentFilter {
   readonly talentId: string;
   readonly cursorId?: string;
@@ -58,21 +93,63 @@ export class InvitationRepository {
     });
   }
 
-  /** Minimal role+project shape for the invite authorization checks. */
-  findRoleForInvite(roleId: string): Promise<{
-    id: string;
-    title: string;
-    closedAt: Date | null;
-    project: { status: string; producerId: string; title: string };
-  } | null> {
+  /** Role + project shape for the invite ownership and open-role checks. */
+  findRoleForInvite(roleId: string): Promise<RoleForInvite | null> {
     return this.prisma.role.findUnique({
       where: { id: roleId },
-      select: {
-        id: true,
-        title: true,
-        closedAt: true,
-        project: { select: { status: true, producerId: true, title: true } },
+      select: ROLE_FOR_INVITE_SELECT,
+    });
+  }
+
+  /**
+   * Invite sheet: the producer's roles that might be open (PUBLISHED, not
+   * deleted or hidden, role not closed), newest project first, then role
+   * creation order. The caller applies roleNotOpenReason to the rest.
+   */
+  listOpenRoleCandidates(
+    producerId: string,
+    limit: number,
+  ): Promise<RoleForInvite[]> {
+    return this.prisma.role.findMany({
+      where: {
+        closedAt: null,
+        project: {
+          producerId,
+          status: "PUBLISHED",
+          deletedAt: null,
+          hiddenAt: null,
+        },
       },
+      orderBy: [
+        { project: { createdAt: "desc" } },
+        { projectId: "desc" },
+        { createdAt: "asc" },
+        { id: "asc" },
+      ],
+      take: limit,
+      select: ROLE_FOR_INVITE_SELECT,
+    });
+  }
+
+  /** The talent's applications (any status) to any of these roles. */
+  findApplicationsForTalent(
+    talentId: string,
+    roleIds: readonly string[],
+  ): Promise<{ id: string; roleId: string }[]> {
+    return this.prisma.application.findMany({
+      where: { talentId, roleId: { in: [...roleIds] } },
+      select: { id: true, roleId: true },
+    });
+  }
+
+  /** The talent's invitations (any status) to any of these roles. */
+  findInvitationsForTalent(
+    talentId: string,
+    roleIds: readonly string[],
+  ): Promise<{ roleId: string; createdAt: Date }[]> {
+    return this.prisma.invitation.findMany({
+      where: { talentId, roleId: { in: [...roleIds] } },
+      select: { roleId: true, createdAt: true },
     });
   }
 

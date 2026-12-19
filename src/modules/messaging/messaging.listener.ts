@@ -6,8 +6,6 @@ import {
   type ApplicationStatusChangedPayload,
   type BookingEventPayload,
   type TalentBlockedProducerPayload,
-  type TalentUnblockedProducerPayload,
-  type TapeRequestEventPayload,
 } from "@shared";
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
@@ -36,7 +34,8 @@ import {
 //                               contact.revealed when that confirms it
 //   talent.blocked_producer   → after the block's own close: drop the
 //                               pair's counts/badges, close stragglers
-//   talent.unblocked_producer → re-derive those threads; reopen the live ones
+// An unblock reopens nothing: closed threads stay closed (round 4
+// simplification 02, replacing QA 2026-11-02 N-3).
 //
 // All handlers swallow + log errors so a malformed payload or template
 // can't break the original domain transaction (which has already
@@ -122,25 +121,6 @@ export class MessagingListener {
     }
   }
 
-  // QA 2026-11-02 (N-3): an unblock reopens what the block closed.
-  @OnEvent(Events.TalentUnblockedProducer)
-  async onTalentUnblockedProducer(
-    payload: TalentUnblockedProducerPayload,
-  ): Promise<void> {
-    try {
-      await this.messaging.reopenThreadsBetween(
-        payload.talentId,
-        payload.producerId,
-      );
-    } catch (err) {
-      this.logger.error(
-        `reopenThreadsBetween failed for talent ${payload.talentId}: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
-      );
-    }
-  }
-
   @OnEvent(Events.ApplicationRejected)
   async onApplicationRejected(
     payload: ApplicationStatusChangedPayload,
@@ -182,82 +162,6 @@ export class MessagingListener {
   @OnEvent(Events.BookingCompleted)
   async onBookingCompleted(payload: BookingEventPayload): Promise<void> {
     await this.narrateBooking(Events.BookingCompleted, payload);
-  }
-
-  // ---------------------------------------------------------------------------
-  // Self-tape request events (ON-SET Phase 9) — narration only.
-  // -----------------------------------------------------------------------------
-  // A tape request has always been a thing that happened between these two
-  // people; it just happened somewhere the conversation could not see, so a
-  // talent opening the thread found no trace of the ask they were answering.
-  //
-  // Narration ONLY: no conversation-status transition. Tape requests do not
-  // move the redaction gate — that belongs to bookings, and a tape request
-  // is not a commitment.
-  // ---------------------------------------------------------------------------
-
-  @OnEvent(Events.TapeRequestCreated)
-  async onTapeRequestCreated(payload: TapeRequestEventPayload): Promise<void> {
-    await this.narrateTapeRequest(Events.TapeRequestCreated, payload);
-  }
-
-  @OnEvent(Events.TapeRequestSubmitted)
-  async onTapeRequestSubmitted(
-    payload: TapeRequestEventPayload,
-  ): Promise<void> {
-    await this.narrateTapeRequest(Events.TapeRequestSubmitted, payload);
-  }
-
-  @OnEvent(Events.TapeRequestDeclined)
-  async onTapeRequestDeclined(payload: TapeRequestEventPayload): Promise<void> {
-    await this.narrateTapeRequest(Events.TapeRequestDeclined, payload);
-  }
-
-  @OnEvent(Events.TapeRequestCancelled)
-  async onTapeRequestCancelled(
-    payload: TapeRequestEventPayload,
-  ): Promise<void> {
-    await this.narrateTapeRequest(Events.TapeRequestCancelled, payload);
-  }
-
-  private async narrateTapeRequest(
-    eventName:
-      | typeof Events.TapeRequestCreated
-      | typeof Events.TapeRequestSubmitted
-      | typeof Events.TapeRequestDeclined
-      | typeof Events.TapeRequestCancelled,
-    payload: TapeRequestEventPayload,
-  ): Promise<void> {
-    try {
-      const thread = await this.prisma.thread.findUnique({
-        where: { applicationId: payload.applicationId },
-        select: { id: true, talent: { select: { userId: true } } },
-      });
-      // No thread is ordinary here, not a warning: a producer can request a
-      // tape from an applicant they have not shortlisted, and the thread is
-      // created by shortlisting.
-      if (!thread) return;
-
-      await this.narrate({
-        threadId: thread.id,
-        eventKey: eventName,
-        recipientUserId: payload.recipientUserId,
-        talentUserId: thread.talent.userId,
-        tokens: {
-          role: payload.roleTitle,
-          project: payload.projectTitle,
-          producer: payload.producerCompanyName,
-          talent: payload.talentDisplayName,
-          reason: payload.reason,
-        },
-      });
-    } catch (err) {
-      this.logger.error(
-        `narrateTapeRequest ${eventName} failed for application ${payload.applicationId}: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
-      );
-    }
   }
 
   // ---------------------------------------------------------------------------

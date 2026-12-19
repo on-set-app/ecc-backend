@@ -231,11 +231,15 @@ export type StartIdentityVerificationInput = z.infer<
   typeof StartIdentityVerificationInput
 >;
 /**
- * How an individual producer files its personal ID (round 4 set 2):
- *   DIDIT   the camera check — only while Didit is enabled AND live. A pass
- *           waits for an admin, who can approve it only because it is live.
+ * How an individual producer files its national ID (round 4 set 2):
+ *   DIDIT   the camera check, filed as NATIONAL_ID — only while Didit is
+ *           enabled AND live. A pass waits for an admin, who can approve it
+ *           only because it is live.
  *   UPLOAD  photos through /verifications/upload-url → POST /verifications:
- *           NATIONAL_ID with both sides (documentKey + backKey), or PASSPORT.
+ *           NATIONAL_ID with both sides (documentKey + backKey).
+ * Since 2026-12-17 (owner) only the NATIONAL_ID verifies an individual
+ * producer. A PASSPORT is still accepted by upload, as an optional document
+ * that never grants, renews or moves the dates.
  * A sandbox check can never verify a producer, so sandbox means UPLOAD.
  * Talents and company documents are unaffected (talents follow `enabled`).
  */
@@ -314,6 +318,11 @@ export type VerificationView = z.infer<typeof VerificationView>;
  *                approval is from an ended cycle or over 90 days old). When
  *                APPROVED: empty, except in the 30 days before expiresAt,
  *                where it lists what has nothing filed for the renewal yet.
+ * Required (owner, 2026-12-17): the national ID only — REPRESENTATIVE_ID for
+ * a company, NATIONAL_ID for an individual — so missingKinds is at most that
+ * one kind. Optional documents (a company's registry, tax card, licence and
+ * agency credentials; an individual's passport) are never listed, and a
+ * rejected one does not make the state REJECTED.
  */
 export const ProducerVerificationSummary = z.object({
   state: z.enum(ProducerVerificationStateValues),

@@ -95,6 +95,21 @@ export async function peekAuthRateLimit(
 }
 
 /**
+ * Give back one request consumeAuthRateLimit counted, for limits that take
+ * the slot BEFORE the work so parallel requests cannot all pass a check
+ * (the password login's failure budget), when the work turned out not to be
+ * a counted outcome. One statement; never below zero.
+ */
+export async function refundAuthRateLimit(
+  prisma: PrismaService,
+  key: string,
+): Promise<void> {
+  await prisma.$executeRaw`
+    UPDATE "AuthRateLimit" SET "count" = GREATEST("count" - 1, 0)
+    WHERE "key" = ${key}`;
+}
+
+/**
  * The hourly sweep (AuthRateLimitSweepCron): deletes every row whose window
  * ended more than AUTH_RATE_LIMIT_SWEEP_GRACE_SECONDS ago, for the longest
  * window any scope uses. Nothing keeps those rows otherwise, and the email

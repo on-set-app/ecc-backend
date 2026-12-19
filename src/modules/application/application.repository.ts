@@ -3,10 +3,12 @@ import {
   Prisma,
   type Application,
   type ApplicationStatus,
+  type BookingCancelReason,
   type MediaAsset,
 } from "@prisma/client";
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
+import { talentHasNotBlocked } from "../booking/booking-closed";
 
 import type { ApplicationWithEmbeds } from "./application.mapper";
 
@@ -43,6 +45,12 @@ export interface ListForProducerFilter {
   readonly cursorId?: string;
   readonly limit: number;
   readonly sort: ApplicantSort;
+  /**
+   * Round 4 simplification 02: leave out talents who have blocked this
+   * producer. Set for the Booked folder only, so it lists what the booked
+   * count counts (a blocked pair's bookings do not count as booked).
+   */
+  readonly excludeBlockedBy?: string;
 }
 
 // =============================================================================
@@ -51,10 +59,9 @@ export interface ListForProducerFilter {
 // ⚠️ The ranking inputs are, exhaustively:
 //
 //      1. identity verification   (has a human checked who this person is)
-//      2. self-tape submitted     (did they do the work asked of them)
-//      3. required-skill overlap  (how much of the brief they match)
-//      4. preferred-skill overlap (the softer half of the same question)
-//      5. application recency, OLDEST first
+//      2. required-skill overlap  (how much of the brief they match)
+//      3. preferred-skill overlap (the softer half of the same question)
+//      4. application recency, OLDEST first
 //
 // No payment, plan tier, promotion or spend signal may be added to this
 // array — not "as a tiebreak", not "behind a flag". If a future phase sells
@@ -68,17 +75,15 @@ export interface ListForProducerFilter {
 // Key 1 is a yes/no, and is applied by querying the verified group before the
 // unverified one (see listForProducer). It used to be an ORDER BY on the
 // verification TIMESTAMP, which is unique per person, so among verified
-// applicants keys 2-5 never broke a tie: whoever verified most recently came
-// first, tape or not (QA 2026-11-02). Prisma cannot order by an IS NOT NULL
-// expression, hence the two queries.
+// applicants keys 2-4 never broke a tie: whoever verified most recently came
+// first (QA 2026-11-02). Prisma cannot order by an IS NOT NULL expression,
+// hence the two queries.
 //
-// TRUST_TIEBREAK is keys 2-5, applied within each group.
+// TRUST_TIEBREAK is keys 2-4, applied within each group.
 const TRUST_TIEBREAK: Prisma.ApplicationOrderByWithRelationInput[] = [
-  { hasTape: "desc" },
-  // ON-SET Phase 9: skill overlap, BELOW verification and tape and above
-  // nothing but recency. It is a tiebreak — how well someone matches the
-  // brief must never outrank having proved who they are or having done the
-  // work that was asked of them.
+  // ON-SET Phase 9: skill overlap, BELOW verification and above nothing but
+  // recency. It is a tiebreak — how well someone matches the brief must
+  // never outrank having proved who they are.
   { requiredSkillHits: "desc" },
   { preferredSkillHits: "desc" },
   { createdAt: "asc" },
@@ -120,6 +125,15 @@ const APPLICATION_EMBEDS = {
 const BULK_TRANSITION_TIMEOUT_MS = 15_000;
 const BULK_TRANSITION_MAX_WAIT_MS = 5_000;
 
+export interface TransitionOptions {
+  /**
+   * Cancel the application's ISSUED offers in the same transaction, recorded
+   * as cancelled by this side (Booking.cancelReasonCode: TALENT for a
+   * withdrawal, PRODUCER for a reject or un-shortlist). Null leaves them.
+   */
+  readonly offersCancelledBy: BookingCancelReason | null;
+}
+
 export interface TransitionResult {
   readonly application: ApplicationWithEmbeds;
   readonly cancelledBookingIds: string[];
@@ -134,7 +148,7 @@ async function transitionInTx(
   id: string,
   from: readonly ApplicationStatus[],
   to: ApplicationStatus,
-  opts: { readonly cancelIssuedOffers: boolean },
+  opts: TransitionOptions,
 ): Promise<TransitionResult | null> {
   const moved = await tx.application.updateMany({
     where: { id, status: { in: [...from] } },
@@ -142,7 +156,7 @@ async function transitionInTx(
   });
   if (moved.count === 0) return null;
   let cancelledBookingIds: string[] = [];
-  if (opts.cancelIssuedOffers) {
+  if (opts.offersCancelledBy) {
     const issued = await tx.booking.findMany({
       where: { applicationId: id, status: "ISSUED" },
       select: { id: true },
@@ -150,7 +164,11 @@ async function transitionInTx(
     cancelledBookingIds = issued.map((b) => b.id);
     await tx.booking.updateMany({
       where: { id: { in: cancelledBookingIds }, status: "ISSUED" },
-      data: { status: "CANCELLED", cancelledAt: new Date() },
+      data: {
+        status: "CANCELLED",
+        cancelledAt: new Date(),
+        cancelReasonCode: opts.offersCancelledBy,
+      },
     });
   }
   const application = await tx.application.findUniqueOrThrow({
@@ -222,6 +240,18 @@ export class ApplicationRepository {
       where: { id: roleId },
       select: { requiredSkills: true, preferredSkills: true },
     });
+  }
+
+  /**
+   * Round 4 simplification 02: the producer who owns the role, for the
+   * apply-time block check. Null when the role does not exist.
+   */
+  async findRoleProducerId(roleId: string): Promise<string | null> {
+    const role = await this.prisma.role.findUnique({
+      where: { id: roleId },
+      select: { project: { select: { producerId: true } } },
+    });
+    return role?.project.producerId ?? null;
   }
 
   /**
@@ -354,7 +384,7 @@ export class ApplicationRepository {
    * one of `from`. Returns null when it was not, so N parallel requests have
    * exactly one winner (QA 2026-11-02).
    *
-   * With `cancelIssuedOffers`, any ISSUED offer on the application is
+   * With `offersCancelledBy`, any ISSUED offer on the application is
    * cancelled in the same transaction. An offer must not outlive the
    * shortlist it was made from: a withdrawn, rejected or un-shortlisted
    * application used to keep a live offer that the talent could still
@@ -367,7 +397,7 @@ export class ApplicationRepository {
     id: string,
     from: readonly ApplicationStatus[],
     to: ApplicationStatus,
-    opts: { readonly cancelIssuedOffers: boolean },
+    opts: TransitionOptions,
   ): Promise<TransitionResult | null> {
     return this.prisma.$transaction((tx) =>
       transitionInTx(tx, id, from, to, opts),
@@ -394,7 +424,7 @@ export class ApplicationRepository {
     ids: readonly string[],
     from: readonly ApplicationStatus[],
     to: ApplicationStatus,
-    opts: { readonly cancelIssuedOffers: boolean },
+    opts: TransitionOptions,
   ): Promise<TransitionResult[]> {
     if (ids.length === 0 || from.length === 0) return [];
     const { movedIds, cancelled } = await this.prisma.$transaction(
@@ -414,7 +444,7 @@ export class ApplicationRepository {
           data: { status: to },
         });
         let issued: { id: string; applicationId: string }[] = [];
-        if (opts.cancelIssuedOffers) {
+        if (opts.offersCancelledBy) {
           issued = await tx.booking.findMany({
             where: { applicationId: { in: lockedIds }, status: "ISSUED" },
             select: { id: true, applicationId: true },
@@ -422,7 +452,11 @@ export class ApplicationRepository {
           if (issued.length > 0) {
             await tx.booking.updateMany({
               where: { id: { in: issued.map((b) => b.id) }, status: "ISSUED" },
-              data: { status: "CANCELLED", cancelledAt: new Date() },
+              data: {
+                status: "CANCELLED",
+                cancelledAt: new Date(),
+                cancelReasonCode: opts.offersCancelledBy,
+              },
             });
           }
         }
@@ -534,6 +568,11 @@ export class ApplicationRepository {
       ...(filter.roleId ? { roleId: filter.roleId } : {}),
       ...(filter.statuses.length > 0
         ? { status: { in: [...filter.statuses] } }
+        : {}),
+      // In AND, not under `talent`: the TRUST groups below spread their own
+      // `talent` filter over this object.
+      ...(filter.excludeBlockedBy
+        ? { AND: [{ talent: talentHasNotBlocked(filter.excludeBlockedBy) }] }
         : {}),
     };
     const take = filter.limit + 1;

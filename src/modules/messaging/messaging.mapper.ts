@@ -215,14 +215,22 @@ export function toThreadView(
   unreadCount: number,
 ): ThreadView {
   const lastMessage = thread.messages[0] ?? null;
+  const blocked = isBlocked(thread);
   return {
     id: thread.id,
-    state: thread.closedAt === null && !isBlocked(thread) ? "OPEN" : "CLOSED",
+    state: thread.closedAt === null && !blocked ? "OPEN" : "CLOSED",
     // Denormalized lifecycle column — read verbatim, never re-derived
     // (the listener is the single writer; see shared/enums
     // ConversationStatus for the state semantics).
     conversationStatus: thread.conversationStatus,
     closedAt: thread.closedAt?.toISOString() ?? null,
+    // Round 4 simplification 02: derived, like `state`, from the block list
+    // rather than stored. A blocked pair's threads are all closed (by the
+    // block's transaction, or read CLOSED above until it lands), so "closed
+    // because of a block" is "the talent has blocked this producer"; it
+    // turns false the moment an unblock lands. The talent's only: the
+    // producer never learns of the block.
+    closedByBlock: viewer.side === "TALENT" && blocked,
     lastMessageAt: thread.lastMessageAt.toISOString(),
     unreadCount,
     lastMessageBody: lastMessage ? messageBodyFor(lastMessage, viewer) : null,

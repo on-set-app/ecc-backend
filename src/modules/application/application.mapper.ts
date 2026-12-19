@@ -145,7 +145,8 @@ export function toApplicationView(
     role: embed === "talent" ? toRolePreview(app.role) : null,
     activeBookingId:
       app.bookings && app.bookings.length > 0 ? app.bookings[0].id : null,
-    hasTape: app.hasTape,
+    // Self-tape removed: a constant for builds that still read it.
+    hasTape: false,
     skillMatch: embed === "producer" ? toSkillMatch(app, app.role) : null,
     selectedMedia: extras.selectedMedia
       ? orderBySelection(app.selectedMediaIds, extras.selectedMedia).map(

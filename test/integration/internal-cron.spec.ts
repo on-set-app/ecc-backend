@@ -92,6 +92,9 @@ describe("internal cron endpoint", () => {
 
   it("answers 404 for an unknown job", async () => {
     await post("drop-tables", GOOD_TOKEN).expect(404);
+    // Self-tape removed: its retention job is gone with it. Cloud Scheduler's
+    // cron-tape-retention answers 404 until tofu removes it.
+    await post("tape-retention", GOOD_TOKEN).expect(404);
   });
 
   it("lets exactly one of two overlapping runs of the same job work", async () => {
@@ -101,21 +104,25 @@ describe("internal cron endpoint", () => {
     let entered!: () => void;
     const holding = new Promise<void>((resolve) => (entered = resolve));
 
-    const first = locks.runExclusive("tape-retention", 10_000, async () => {
-      entered();
-      await gate;
-      return "first";
-    });
+    const first = locks.runExclusive(
+      "booking-auto-complete",
+      10_000,
+      async () => {
+        entered();
+        await gate;
+        return "first";
+      },
+    );
     await holding;
     const [second, http] = await Promise.all([
-      locks.runExclusive("tape-retention", 10_000, async () => "second"),
-      post("tape-retention", GOOD_TOKEN),
+      locks.runExclusive("booking-auto-complete", 10_000, async () => "second"),
+      post("booking-auto-complete", GOOD_TOKEN),
     ]);
     release();
 
     expect(await first).toEqual({ ran: true, value: "first" });
     expect(second).toEqual({ ran: false });
     expect(http.status).toBe(200);
-    expect(http.body).toEqual({ job: "tape-retention", ran: false });
+    expect(http.body).toEqual({ job: "booking-auto-complete", ran: false });
   });
 });

@@ -29,6 +29,11 @@ import { cloudLoggingLevel } from "./cloud-logging";
               "req.body.email",
               "req.body.accessToken",
               "req.body.refreshToken",
+              // Round 4: reset links, Apple/Google tokens and their nonces.
+              "req.body.token",
+              "req.body.identityToken",
+              "req.body.idToken",
+              "req.body.rawNonce",
               'res.headers["set-cookie"]',
             ],
             censor: "[REDACTED]",

@@ -68,27 +68,16 @@ export const Events = {
   // Q2.8 (QA P-26): a role's skill lists changed after applications existed;
   // the application module re-scores the stored hit counts.
   RoleSkillsUpdated: "role.skills_updated",
-  // Sprint 11: self-tape request lifecycle. Every transition emits the
-  // same TapeRequestEventPayload shape so the notification listener can
-  // branch on event name only (same convention as bookings).
-  TapeRequestCreated: "tape_request.created",
-  TapeRequestSubmitted: "tape_request.submitted",
-  TapeRequestDeclined: "tape_request.declined",
-  TapeRequestCancelled: "tape_request.cancelled",
   // QA 2026-11-02: a talent blocked a producer. Since round 4 set 3 the
   // block's own transaction closes every thread between the two; the
   // messaging listener drops both sides' thread counts and badges and closes
   // any thread opened since. Emitted by TalentBlockService.block.
   TalentBlockedProducer: "talent.blocked_producer",
-  // QA 2026-11-02 (N-3): the talent removed a producer from their block
-  // list. The messaging listener reopens the threads the block closed, where
-  // the application and booking state would have them open. Emitted by
-  // TalentBlockService.unblock.
-  TalentUnblockedProducer: "talent.unblocked_producer",
   // Round 4 set 3: a block withdrew or declined something on the producer's
   // projects. The notification listener writes one neutral
-  // TALENT_UNAVAILABLE row per project. Emitted by TalentBlockService.block,
-  // after commit, only when a project was affected.
+  // TALENT_UNAVAILABLE row per project, and (simplification 02) one neutral
+  // PRODUCER_BOOKING_CANCELLED row per booking the block cancelled. Emitted
+  // by TalentBlockService.block, after commit, only when something changed.
   TalentUnavailable: "talent.unavailable",
   // Control Room (2026-11-10): an AuditLog row was written. Emitted by
   // AuditService after a successful write; the admin metrics cache listens
@@ -233,13 +222,6 @@ export interface TalentBlockedProducerPayload {
   closedThreads: number;
 }
 
-// QA 2026-11-02 (N-3): emitted after a talent removes a producer from their
-// block list.
-export interface TalentUnblockedProducerPayload {
-  talentId: string;
-  producerId: string;
-}
-
 // Round 4 set 3: one event per block, one notification per project in it.
 // Never carries the block or its reason: the producer must not learn either.
 export interface TalentUnavailablePayload {
@@ -248,7 +230,20 @@ export interface TalentUnavailablePayload {
   producerId: string;
   talentId: string;
   talentDisplayName: string;
+  /** TALENT_UNAVAILABLE, one per project. */
   projects: ReadonlyArray<{ projectId: string; projectTitle: string }>;
+  /**
+   * Simplification 02: PRODUCER_BOOKING_CANCELLED, one per booking the block
+   * cancelled. A project listed here is left out of `projects`: the booking
+   * notice already tells the producer the talent is out of it.
+   */
+  cancelledBookings: ReadonlyArray<{
+    bookingId: string;
+    applicationId: string;
+    roleTitle: string;
+    projectId: string;
+    projectTitle: string;
+  }>;
 }
 
 // Sprint 10: emitted by ProjectService.approve after the publish commit.
@@ -266,27 +261,6 @@ export interface RoleMatchedPayload {
   roleId: string;
   roleTitle: string;
   producerCompanyName: string;
-}
-
-// Sprint 11: shared self-tape request event payload. Every tape-request
-// transition emits the same shape (see BookingEventPayload for the same
-// pattern). recipientUserId is the OTHER side of the transition:
-//   created   → talent      submitted → producer
-//   declined  → producer    cancelled → talent
-export interface TapeRequestEventPayload {
-  tapeRequestId: string;
-  applicationId: string;
-  roleId: string;
-  talentId: string;
-  producerId: string;
-  recipientUserId: string;
-  // Context for notification body
-  roleTitle: string;
-  projectTitle: string;
-  producerCompanyName: string;
-  talentDisplayName: string;
-  // Optional human-readable decline reason (already sanitized).
-  reason?: string;
 }
 
 /**

@@ -14,8 +14,6 @@ import { SavedSearchCron } from "../saved-search/saved-search.cron";
 import { SavedSearchModule } from "../saved-search/saved-search.module";
 import { ScheduleCron } from "../schedule/schedule.cron";
 import { ScheduleModule } from "../schedule/schedule.module";
-import { TapeRetentionCron } from "../tape/tape-retention.cron";
-import { TapeModule } from "../tape/tape.module";
 import { ProducerVerificationExpiryCron } from "../verification/producer-verification-expiry.cron";
 import { VerificationRetentionCron } from "../verification/verification-retention.cron";
 import { VerificationModule } from "../verification/verification.module";
@@ -34,7 +32,6 @@ const SOURCES = [
   ProjectDeadlineCron,
   SavedRoleDeadlineCron,
   BookingAutoCompleteCron,
-  TapeRetentionCron,
   SavedSearchCron,
   AuthRateLimitSweepCron,
 ] as const;
@@ -46,7 +43,6 @@ const SOURCES = [
     ProjectModule,
     DiscoveryModule,
     BookingModule,
-    TapeModule,
     SavedSearchModule,
     AuthModule,
   ],

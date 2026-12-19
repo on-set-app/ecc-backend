@@ -40,9 +40,6 @@ body{margin:0;background:var(--paper);color:var(--ink);font:400 17px/1.45 var(--
 .body{padding:14px 16px 16px;display:flex;flex-direction:column;gap:12px}
 .name{margin:0;font-size:22px;font-weight:600;line-height:1.25}
 .meta{margin:-8px 0 0;color:var(--ink-2);font-size:15px}
-.tape{display:flex;flex-direction:column;gap:6px}
-.tape video{width:100%;max-height:70vh;border-radius:12px;background:#000}
-.label{font-size:13px;color:var(--ink-2)}
 .muted{color:var(--ink-2);font-size:15px;margin:0}
 .notes{background:var(--chip);border-radius:12px;padding:10px 12px}
 .notes h3{margin:0 0 4px;font-size:13px;font-weight:600;color:var(--ink-2)}

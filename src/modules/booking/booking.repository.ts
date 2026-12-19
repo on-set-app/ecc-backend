@@ -11,6 +11,8 @@ import { shootEndCutoff } from "@shared";
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
+import { cancelBookingInTx } from "./booking-cancel";
+import { assertBookingOpen, type BookingPair } from "./booking-closed";
 import type { BookingWithEmbeds } from "./booking.mapper";
 
 // Statuses that count as "this booking is still in motion" for the unique-
@@ -52,6 +54,8 @@ export interface ApplicationForBookingPreflight {
   readonly status: Application["status"];
   readonly roleId: string;
   readonly talentId: string;
+  /** For the BOOKING_CLOSED check (booking-closed.ts). */
+  readonly talent: { readonly blockedProducers: readonly string[] };
   readonly role: {
     readonly id: string;
     readonly closedAt: Date | null;
@@ -99,6 +103,7 @@ export class BookingRepository {
         status: true,
         roleId: true,
         talentId: true,
+        talent: { select: { blockedProducers: true } },
         role: {
           select: {
             id: true,
@@ -203,14 +208,18 @@ export class BookingRepository {
    * unique index `Booking_applicationId_active_key` (one ISSUED/ACCEPTED
    * row per application); the loser's P2002 surfaces to the service.
    *
-   * Returns null when the application is no longer SHORTLISTED.
+   * Returns null when the application is no longer SHORTLISTED; throws
+   * BOOKING_CLOSED when the talent has blocked the producer (checked under
+   * the lock, so an offer racing a block lands before it or is refused).
    */
   async issueInTransaction(
     applicationId: string,
     data: Prisma.BookingCreateWithoutApplicationInput,
+    pair: BookingPair,
   ): Promise<BookingWithEmbeds | null> {
     return this.prisma.$transaction(async (tx) => {
       const status = await this.lockApplication(tx, applicationId);
+      await assertBookingOpen(tx, pair);
       if (status !== "SHORTLISTED") return null;
       return tx.booking.create({
         data: {
@@ -224,22 +233,27 @@ export class BookingRepository {
 
   /**
    * Talent accepts: Booking ISSUED → ACCEPTED + Application SHORTLISTED →
-   * BOOKED, atomically and status-guarded. The application's open
-   * (REQUESTED) tape request is cancelled in the same transaction.
+   * BOOKED, atomically and status-guarded.
    *
    * Lock order is Role → Application → Booking, the order every transition
    * here and in ApplicationRepository takes, so two transitions on the same
    * rows queue rather than deadlock. The role row lock serialises accepts
-   * across the role, which is what makes the headcount check hold.
+   * across the role, which is what makes the headcount check hold. The
+   * Application lock is taken up front for the BOOKING_CLOSED check: a block
+   * locks the pair's Application rows, so an accept racing a block either
+   * lands first (and the block then cancels it) or is refused.
    */
   async acceptInTransaction(
     bookingId: string,
     applicationId: string,
     roleId: string,
+    pair: BookingPair,
   ): Promise<AcceptOutcome> {
     try {
       return await this.prisma.$transaction(async (tx) => {
         const headcount = await this.lockRole(tx, roleId);
+        await this.lockApplication(tx, applicationId);
+        await assertBookingOpen(tx, pair);
         // A double-tap queued behind its own first accept: report the stale
         // transition, not the full role that the first tap just filled.
         const current = await tx.booking.findUnique({
@@ -266,16 +280,6 @@ export class BookingRepository {
         });
         // Throwing rolls the application write back with it.
         if (moved.count === 0) throw new StaleBookingTransition();
-        // A booked talent owes no audition: the application's open tape
-        // request closes with the accept. Guarded on REQUESTED like every
-        // tape answer, so a submit/decline that lands first keeps its
-        // result and one that lands after loses with 409. TapeRequest is
-        // taken last, after Role → Application → Booking; the tape paths
-        // lock only their own row, so no cycle can form.
-        await tx.tapeRequest.updateMany({
-          where: { applicationId, status: "REQUESTED" },
-          data: { status: "CANCELLED", cancelledAt: new Date() },
-        });
         const booking = await tx.booking.findUniqueOrThrow({
           where: { id: bookingId },
           include: this.fullInclude,
@@ -299,10 +303,14 @@ export class BookingRepository {
    */
   async attestPaymentInTransaction(
     bookingId: string,
-    producerId: string,
+    applicationId: string,
+    pair: BookingPair,
     paidOnTime: boolean,
   ): Promise<BookingWithEmbeds> {
+    const { producerId } = pair;
     return this.prisma.$transaction(async (tx) => {
+      await this.lockApplication(tx, applicationId);
+      await assertBookingOpen(tx, pair);
       const updated = await tx.booking.update({
         where: { id: bookingId, paidOnTime: null },
         data: { paidOnTime, paidOnTimeAt: new Date() },
@@ -333,9 +341,11 @@ export class BookingRepository {
     bookingId: string,
     applicationId: string,
     declineReason: string | null,
+    pair: BookingPair,
   ): Promise<BookingWithEmbeds | null> {
     return this.prisma.$transaction(async (tx) => {
       await this.lockApplication(tx, applicationId);
+      await assertBookingOpen(tx, pair);
       const moved = await tx.booking.updateMany({
         where: { id: bookingId, status: "ISSUED" },
         data: {
@@ -362,7 +372,8 @@ export class BookingRepository {
    * accept fails instead of cancelling a booking it never saw accepted.
    * Application reverts BOOKED → SHORTLISTED when the booking had been
    * accepted. cancelledBookingCount++ on the application gives the producer
-   * "previously cancelled X times" UX.
+   * "previously cancelled X times" UX. The write is cancelBookingInTx, the
+   * one a block's cancel makes too.
    *
    * Returns null when the booking was no longer in `expectedStatus`.
    */
@@ -371,25 +382,20 @@ export class BookingRepository {
     applicationId: string,
     expectedStatus: BookingStatus,
     cancellationReason: string | null,
+    pair: BookingPair,
   ): Promise<BookingWithEmbeds | null> {
     return this.prisma.$transaction(async (tx) => {
       await this.lockApplication(tx, applicationId);
-      const moved = await tx.booking.updateMany({
-        where: { id: bookingId, status: expectedStatus },
-        data: {
-          status: "CANCELLED",
-          cancelledAt: new Date(),
-          cancellationReason,
-        },
+      await assertBookingOpen(tx, pair);
+      const moved = await cancelBookingInTx(tx, {
+        bookingId,
+        applicationId,
+        expectedStatus,
+        cancellationReason,
+        cancelReasonCode: "PRODUCER",
+        now: new Date(),
       });
-      if (moved.count === 0) return null;
-      await tx.application.update({
-        where: { id: applicationId },
-        data: {
-          cancelledBookingCount: { increment: 1 },
-          ...(expectedStatus === "ACCEPTED" ? { status: "SHORTLISTED" } : {}),
-        },
-      });
+      if (!moved) return null;
       return tx.booking.findUniqueOrThrow({
         where: { id: bookingId },
         include: this.fullInclude,
@@ -426,12 +432,17 @@ export class BookingRepository {
   /**
    * Producer marks complete after the shoot. ACCEPTED → COMPLETED. Application
    * stays BOOKED (it is the source-of-truth for the talent's "I worked this"
-   * paper trail; future ratings hang off it).
+   * paper trail; future ratings hang off it). Throws BOOKING_CLOSED while the
+   * pair is blocked (the auto-complete sweep skips those).
    */
   async completeInTransaction(
     bookingId: string,
+    applicationId: string,
+    pair: BookingPair,
   ): Promise<BookingWithEmbeds | null> {
     return this.prisma.$transaction(async (tx) => {
+      await this.lockApplication(tx, applicationId);
+      await assertBookingOpen(tx, pair);
       const moved = await tx.booking.updateMany({
         where: { id: bookingId, status: "ACCEPTED" },
         data: { status: "COMPLETED", completedAt: new Date() },

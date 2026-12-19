@@ -1,9 +1,17 @@
 import { Injectable, Logger } from "@nestjs/common";
 
 import { AppConfigService } from "../../../config/config.service";
-import type { EmailPort, LoginCodeEmail } from "../ports/email.port";
+import type {
+  EmailPort,
+  LoginCodeEmail,
+  PasswordResetEmail,
+} from "../ports/email.port";
 
-import { renderLoginCodeEmail } from "./login-code.template";
+import {
+  renderLoginCodeEmail,
+  type RenderedEmail,
+} from "./login-code.template";
+import { renderPasswordResetEmail } from "./password-reset.template";
 import { redactEmail } from "./redact-email";
 
 // =============================================================================
@@ -26,11 +34,28 @@ export class ResendEmailService implements EmailPort {
   constructor(private readonly config: AppConfigService) {}
 
   async sendLoginCode(message: LoginCodeEmail): Promise<void> {
+    await this.send(message.to, renderLoginCodeEmail(message), "login code");
+  }
+
+  async sendPasswordReset(message: PasswordResetEmail): Promise<void> {
+    // The rendered body carries the reset link: it goes to Resend only and
+    // is never logged, not even on a refusal.
+    await this.send(
+      message.to,
+      renderPasswordResetEmail(message),
+      "password reset email",
+    );
+  }
+
+  private async send(
+    to: string,
+    mail: RenderedEmail,
+    what: string,
+  ): Promise<void> {
     const { resendApiKey, from } = this.config.email;
     if (!resendApiKey) {
       throw new Error("RESEND_API_KEY is not configured");
     }
-    const mail = renderLoginCodeEmail(message);
 
     const response = await fetch(`${RESEND_API_BASE}/emails`, {
       method: "POST",
@@ -40,7 +65,7 @@ export class ResendEmailService implements EmailPort {
       },
       body: JSON.stringify({
         from,
-        to: [message.to],
+        to: [to],
         subject: mail.subject,
         text: mail.text,
         html: mail.html,
@@ -50,7 +75,7 @@ export class ResendEmailService implements EmailPort {
     if (!response.ok) {
       const detail = await response.text().catch(() => "");
       this.logger.error(
-        `Resend refused the login code to ${redactEmail(message.to)}: ${response.status} ${detail.slice(0, 200)}`,
+        `Resend refused the ${what} to ${redactEmail(to)}: ${response.status} ${detail.slice(0, 200)}`,
       );
       throw new Error(`Resend responded ${response.status}`);
     }

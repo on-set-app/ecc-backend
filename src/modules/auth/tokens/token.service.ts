@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import { Injectable } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
+import type { Prisma } from "@prisma/client";
 import { ulid } from "ulid";
 
 import type { UserRole } from "@shared";
@@ -28,6 +29,8 @@ export interface AccessClaims {
   jti: string;
   // Session family, so revoking the family can stop its access tokens too.
   fam: string;
+  // The user's sessionVersion when minted (round 4); absent reads as 0.
+  sv: number;
 }
 
 export interface RefreshClaims {
@@ -36,11 +39,44 @@ export interface RefreshClaims {
   typ: "refresh";
   jti: string;
   family: string;
+  // The user's sessionVersion when minted (round 4); absent reads as 0.
+  sv?: number;
 }
 
 export interface RotatedPair extends TokenPair {
   userId: string;
   role: UserRole;
+}
+
+/**
+ * issuePair was asked for a pair at a session version the account has moved
+ * past: its sessions were ended after the caller checked the credentials.
+ * Each door answers it as its own refusal (login: INVALID_CREDENTIALS).
+ */
+export class SessionVersionChangedError extends Error {
+  constructor() {
+    super(
+      "The account's sessions were ended after the credentials were checked",
+    );
+    this.name = "SessionVersionChangedError";
+  }
+}
+
+type Tx = Prisma.TransactionClient;
+
+/**
+ * The user's session version, holding the row FOR SHARE until the caller's
+ * transaction ends: a write that moves the version (a reset, the takeover
+ * guard) waits for a pair being issued to commit — and then revokes it —
+ * or commits first, and the pair is refused. null when there is no user.
+ */
+async function lockSessionVersion(
+  tx: Tx,
+  userId: string,
+): Promise<number | null> {
+  const rows = await tx.$queryRaw<Array<{ sessionVersion: number }>>`
+    SELECT "sessionVersion" FROM "User" WHERE "id" = ${userId} FOR SHARE`;
+  return rows[0]?.sessionVersion ?? null;
 }
 
 @Injectable()
@@ -52,13 +88,38 @@ export class TokenService {
     private readonly principals: PrincipalStatusService,
   ) {}
 
-  async issuePair(params: {
-    userId: string;
-    role: UserRole;
-    family?: string;
-    userAgent?: string;
-    ip?: string;
-  }): Promise<TokenPair & { refreshJti: string }> {
+  /**
+   * A new access + refresh pair, stamped with the user's current session
+   * version, read under a row lock in the same transaction as the refresh
+   * row's insert (`tx`: the caller's, else its own). With `sessionVersion`
+   * the caller states the version its proof was checked at (a password
+   * login); if the account has moved past it, SessionVersionChangedError and
+   * nothing is issued.
+   */
+  async issuePair(
+    params: {
+      userId: string;
+      role: UserRole;
+      family?: string;
+      userAgent?: string;
+      ip?: string;
+      sessionVersion?: number;
+    },
+    tx?: Tx,
+  ): Promise<TokenPair & { refreshJti: string }> {
+    if (!tx) {
+      return this.prisma.$transaction((own) => this.issuePair(params, own));
+    }
+    const version = await lockSessionVersion(tx, params.userId);
+    if (version === null) {
+      throw new RefreshTokenInvalidError("No such account");
+    }
+    if (
+      params.sessionVersion !== undefined &&
+      params.sessionVersion !== version
+    ) {
+      throw new SessionVersionChangedError();
+    }
     const family = params.family ?? ulid();
     const accessJti = ulid();
     const refreshJti = ulid();
@@ -71,6 +132,7 @@ export class TokenService {
         typ: "access",
         jti: accessJti,
         fam: family,
+        sv: version,
       } satisfies AccessClaims,
       {
         secret: this.config.auth.accessSecret,
@@ -85,6 +147,7 @@ export class TokenService {
         typ: "refresh",
         jti: refreshJti,
         family,
+        sv: version,
       } satisfies RefreshClaims,
       {
         secret: this.config.auth.refreshSecret,
@@ -94,7 +157,7 @@ export class TokenService {
 
     const expiresAt = new Date(Date.now() + ttlToSeconds(refreshTtl) * 1000);
 
-    await this.prisma.refreshToken.create({
+    await tx.refreshToken.create({
       data: {
         userId: params.userId,
         jtiHash: this.hashJti(refreshJti),
@@ -193,16 +256,25 @@ export class TokenService {
 
     const jtiHash = this.hashJti(claims.jti);
 
-    // Compare-and-swap: atomically revoke the presented token if it is still
-    // active. Only one of N racing rotations can transition revokedAt null→now;
-    // losers get count === 0 and are treated as reuse.
+    // One transaction, under the user's row lock (lockSessionVersion):
+    // compare-and-swap the presented token (only one of N racing rotations
+    // can move revokedAt null→now; losers get count === 0 and are treated as
+    // reuse), check its session version, and store the next pair. A reset or
+    // the takeover guard that moves the version therefore lands entirely
+    // before this rotation (the token is refused) or entirely after it (the
+    // new pair is stale and revoked with the rest): a rotation in flight
+    // cannot outlive it (AUTH-CONTRACT.md §3.10).
     const decision = await this.prisma.$transaction(async (tx) => {
+      const version = await lockSessionVersion(tx, claims.sub);
       const existing = await tx.refreshToken.findUnique({ where: { jtiHash } });
-      if (!existing) return { kind: "invalid" as const };
+      if (!existing || version === null) return { kind: "invalid" as const };
       if (existing.expiresAt.getTime() <= Date.now())
         return { kind: "invalid" as const };
       if (existing.revokedAt) {
         return { kind: "reused" as const, family: existing.family };
+      }
+      if ((claims.sv ?? 0) !== version) {
+        return { kind: "ended" as const, family: existing.family };
       }
 
       const revoked = await tx.refreshToken.updateMany({
@@ -212,7 +284,23 @@ export class TokenService {
       if (revoked.count === 0) {
         return { kind: "reused" as const, family: existing.family };
       }
-      return { kind: "ok" as const, existing };
+
+      const next = await this.issuePair(
+        {
+          userId: claims.sub,
+          role: claims.role,
+          family: claims.family,
+          userAgent: ctx.userAgent,
+          ip: ctx.ip,
+          sessionVersion: version,
+        },
+        tx,
+      );
+      await tx.refreshToken.update({
+        where: { id: existing.id },
+        data: { replacedById: this.hashJti(next.refreshJti) },
+      });
+      return { kind: "ok" as const, next };
     });
 
     if (decision.kind === "invalid") {
@@ -224,19 +312,12 @@ export class TokenService {
         "Refresh token reuse detected; family revoked",
       );
     }
-
-    const next = await this.issuePair({
-      userId: claims.sub,
-      role: claims.role,
-      family: claims.family,
-      userAgent: ctx.userAgent,
-      ip: ctx.ip,
-    });
-
-    await this.prisma.refreshToken.update({
-      where: { id: decision.existing.id },
-      data: { replacedById: this.hashJti(next.refreshJti) },
-    });
+    if (decision.kind === "ended") {
+      // Minted before the account's sessions were ended: not reuse, just over.
+      await this.revokeFamily(decision.family);
+      throw new RefreshTokenInvalidError("Session ended; sign in again");
+    }
+    const { next } = decision;
 
     return {
       accessToken: next.accessToken,
@@ -269,6 +350,31 @@ export class TokenService {
       where: { userId, revokedAt: null },
       data: { revokedAt: new Date() },
     });
+  }
+
+  /**
+   * Round 4: end every session of the user, access tokens included — a
+   * password reset, and the pre-account-takeover guard (AUTH-CONTRACT.md).
+   * Each family with a live refresh token is revoked as a logout revokes it,
+   * so the guard refuses its access tokens at once; then any other live row
+   * goes too. The pair the caller issues next starts a new family. Called
+   * after the caller's transaction moved User.sessionVersion, which is what
+   * stops a pair issued concurrently with this sweep (it carries the old
+   * version); the sweep ends the sessions it can see at once.
+   */
+  async revokeAllSessionsForUser(userId: string): Promise<void> {
+    const live = await this.prisma.refreshToken.findMany({
+      where: { userId, revokedAt: null, expiresAt: { gt: new Date() } },
+      select: { family: true },
+      distinct: ["family"],
+    });
+    for (const { family } of live) {
+      await this.revokeFamily(family);
+    }
+    await this.revokeAllForUser(userId);
+    // The caller moved the session version: this instance's access guard
+    // sees it on the next request (others within the status cache's TTL).
+    await this.principals.invalidate(userId);
   }
 
   private hashJti(jti: string): string {

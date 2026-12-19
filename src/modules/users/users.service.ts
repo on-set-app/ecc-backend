@@ -66,6 +66,19 @@ export class UsersService {
   }
 
   /**
+   * Round 4: the name step (PATCH /v1/me). The password and Apple/Google
+   * sign-ups take no name, so the app sends it here once the account
+   * exists. The value is already sanitised by SafeNameField(2, 120) — the
+   * rule otp/verify's signup block applies — and stored as it is there.
+   */
+  async setFullName(userId: string, fullName: string): Promise<void> {
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: { fullName },
+    });
+  }
+
+  /**
    * Decision H (2026-09-15): "delete my account" LOCKS the account. Profiles
    * are hidden, sessions revoked and every guard refuses the user from the
    * next request on; an admin can restore it, and the erasure job (D4)

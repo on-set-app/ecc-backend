@@ -73,9 +73,11 @@ import {
 //   1. A document key belongs to the caller. The DTO sees a string; only
 //      here do we know whose prefix it must sit under.
 //   2. A kind matches the caller's account type. Talents file identity
-//      documents; producers file the documents their entityType needs
-//      (round 4 set 2: a company its registry, tax card and representative's
-//      ID, an individual producer a national ID or passport).
+//      documents; producers file the documents their entityType allows
+//      (round 4 set 2; owner decision 2026-12-17: a company needs its
+//      representative's national ID, and may add its registry, tax card and
+//      the other optional documents; an individual producer needs its
+//      national ID, and may add a passport).
 //   3. An identity document never acquires a public URL. `createPresignedPut`
 //      hands back a `publicUrl` field and nothing in the type system stops
 //      it being forwarded — so it is destructured away at the call site,
@@ -83,9 +85,8 @@ import {
 // =============================================================================
 
 /**
- * Rows per sweep tick. Bounded for the same reason the tape sweep is: an
- * unbounded query plus sequential deletes would let a backlog turn one tick
- * into an unbounded run. The job is hourly, so a backlog drains quickly and
+ * Rows per sweep tick. Bounded because an unbounded query plus sequential
+ * deletes would let a backlog turn one tick into an unbounded run. The job is hourly, so a backlog drains quickly and
  * nothing is lost — untouched rows are simply picked up next hour.
  */
 export const VERIFICATION_RETENTION_BATCH_LIMIT = 200;
@@ -183,8 +184,9 @@ export class VerificationService {
    *
    * Duplicates: a talent may have one PENDING request at a time. A producer
    * files several documents at once (round 4 set 2), so it may have one
-   * PENDING request per requirement — and may not re-file a required
-   * document that is already approved until renewal opens (see
+   * PENDING request per kind — and may not re-file its required ID while it
+   * is already approved until renewal opens; optional documents can be
+   * re-filed whenever none is pending (see
    * ProducerVerificationService.assertMayFileInTx).
    *
    * Everything runs under the user's advisory lock, so parallel submits are
@@ -380,8 +382,9 @@ export class VerificationService {
    * ladder and puts the applicant at the top of a trust-sorted list. A
    * producer's document is one part of the business verification (round 4
    * set 2): the badge is granted — or renewed for another 12 months — only
-   * once every required document has a fresh approval; see
-   * ProducerVerificationService. Both land in the same transaction as the
+   * once every required document has a fresh approval (since 2026-12-17 the
+   * national ID alone: a company's REPRESENTATIVE_ID, an individual's
+   * NATIONAL_ID); see ProducerVerificationService. Both land in the same transaction as the
    * status change so a half-applied approval cannot exist.
    */
   async approve(
@@ -631,9 +634,11 @@ export class VerificationService {
 
   /**
    * Who is filing `kind`, or 403 VERIFICATION_KIND_NOT_ALLOWED. A talent may
-   * only file identity kinds. A producer may file what its entityType needs
-   * (`producerKindsFor`): a company its company documents, an individual
-   * producer a national ID or passport — plus the optional and legacy kinds.
+   * only file identity kinds. A producer may file what its entityType allows
+   * (`producerKindsFor`): a company its representative's ID (required) and
+   * its registry, tax card, licence and agency credentials (optional); an
+   * individual producer its national ID (required) and a passport
+   * (optional) — plus the legacy kinds.
    *
    * Asserted here rather than in the controller because the controller
    * cannot see which profiles the user has — and since Phase 6 widened the
@@ -664,7 +669,7 @@ export class VerificationService {
         "Verification kind not allowed",
         producer.entityType === "COMPANY"
           ? `${kind} is for individual producers. A company verifies its representative with REPRESENTATIVE_ID.`
-          : `${kind} is for company accounts. An individual producer verifies with NATIONAL_ID or PASSPORT.`,
+          : `${kind} is for company accounts. An individual producer verifies with NATIONAL_ID.`,
       );
     }
     throw new VerificationKindNotAllowedError(

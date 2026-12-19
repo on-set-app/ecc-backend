@@ -11,11 +11,14 @@ import {
 import {
   CreateInvitationInput as CreateInvitationInputSchema,
   ListInvitationsQuery as ListInvitationsQuerySchema,
+  ListInviteRolesQuery as ListInviteRolesQuerySchema,
   ListSentInvitationsQuery as ListSentInvitationsQuerySchema,
   type CreateInvitationInput,
   type InvitationListResult,
   type InvitationView,
+  type InviteRolesResult,
   type ListInvitationsQuery,
+  type ListInviteRolesQuery,
   type ListSentInvitationsQuery,
   type SentInvitationListResult,
 } from "@shared";
@@ -35,6 +38,7 @@ import { InvitationService } from "./invitation.service";
 //   POST /v1/invitations            (PRODUCER) create invite
 //   GET  /v1/invitations/me         (TALENT)   pending invites inbox
 //   GET  /v1/invitations/sent       (PRODUCER) what I sent one talent
+//   GET  /v1/invitations/roles      (PRODUCER) my open roles vs one talent
 //   POST /v1/invitations/:id/decline (TALENT)  explicit decline
 // Acceptance has no route — applying to the role marks it ACCEPTED.
 // =============================================================================
@@ -72,6 +76,16 @@ export class InvitationController {
     query: ListSentInvitationsQuery,
   ): Promise<SentInvitationListResult> {
     return this.invitations.listSent(user.userId, query);
+  }
+
+  @Get("roles")
+  @Roles("PRODUCER")
+  listInviteRoles(
+    @CurrentUser() user: AuthUser,
+    @Query(new ZodValidationPipe(ListInviteRolesQuerySchema))
+    query: ListInviteRolesQuery,
+  ): Promise<InviteRolesResult> {
+    return this.invitations.listInviteRoles(user.userId, query);
   }
 
   @Post(":id/decline")

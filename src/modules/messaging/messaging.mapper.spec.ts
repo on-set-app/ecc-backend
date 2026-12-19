@@ -49,10 +49,6 @@ describe("messageBodyFor", () => {
       "booking.declined",
       "booking.cancelled",
       "booking.completed",
-      "tape_request.created",
-      "tape_request.submitted",
-      "tape_request.declined",
-      "tape_request.cancelled",
       "contact.revealed",
     ]) {
       const msg = system(event, null, "STORED");

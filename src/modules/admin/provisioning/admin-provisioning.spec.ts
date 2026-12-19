@@ -1,4 +1,4 @@
-import { verifyPassword } from "../auth/password";
+import { verifyPassword } from "../../../common/crypto/password";
 
 import { provisionAdmin, type ProvisioningPrisma } from "./admin-provisioning";
 

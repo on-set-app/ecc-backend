@@ -12,11 +12,12 @@ import {
 } from "./client-link.http";
 
 describe("buildPageCsp", () => {
-  it("allows media only from the given origins, style/script only by nonce", () => {
+  it("allows images only from the given origins, style/script only by nonce", () => {
     const csp = buildPageCsp("abc", ["https://m.example"]);
     expect(csp).toContain("default-src 'none'");
     expect(csp).toContain("img-src https://m.example");
-    expect(csp).toContain("media-src https://m.example");
+    // No video since self-tapes were removed.
+    expect(csp).toContain("media-src 'none'");
     expect(csp).toContain("style-src 'nonce-abc'");
     expect(csp).toContain("script-src 'nonce-abc'");
     expect(csp).toContain("form-action 'self'");

@@ -209,7 +209,7 @@ Mobile: the reason sheet and the confirmation copy. Tests cover each cascade bra
     keyboard is open (today they hide exactly when you're about to type) and fade out once the user
     starts typing or has sent their first message.
   - Tapping a chip fills the input with the cursor at the end. It still never sends by itself.
-  - Producer actions (Request tape, Send offer…) move into a **+** button inside the input bar. They
+  - Producer actions (Send offer…; Request tape was removed later, see SIMPLIFICATION.md) move into a **+** button inside the input bar. They
     stay reachable for the whole conversation, and the strip stays one clean row of replies.
   - Arabic wording review, RTL order, 44pt targets, and tests in `chat-quick-actions.test.ts`.
 
@@ -481,7 +481,8 @@ answering 409 `ACCOUNT_EXISTS`; the role is still set with `POST /auth/role` (no
      independent professional (EN/AR labels).
   2. Documents: production company and brand = Commercial Registry + Tax ID + representative's ID,
      all required; agency = the same, agency credentials optional; business licence optional for any
-     company; independent professional = national ID only.
+     company; independent professional = national ID only. *(Superseded 2026-12-17: only the ID is
+     required; see the status log of that date.)*
   3. Automated checks: file type, size and completeness, plus Didit for the person's ID. No OCR or
      registry lookup.
   4. Producers can submit their first project while verification is pending; only approval (going
@@ -557,8 +558,8 @@ answering 409 `ACCOUNT_EXISTS`; the role is still set with `POST /auth/role` (no
   to be run by someone with infra access.
 - 2026-12-13 — **Mobile PR 2 = ecc-mobile #20** (user, with Allow): merge and deploy PR B (#17) once its
   Android native build (ecc-mobile run 49124224262) passes. Mobile questions answered: "already in
-  review" (`VERIFICATION_PENDING_EXISTS`) is **per kind** for producers (NATIONAL_ID and PASSPORT share
-  one), per account for talent only; the tax number now also drops a minus sign, the dashes U+2010–2015
+  review" (`VERIFICATION_PENDING_EXISTS`) is **per kind** for producers (NATIONAL_ID and PASSPORT shared
+  one until 2026-12-17), per account for talent only; the tax number now also drops a minus sign, the dashes U+2010–2015
   and direction marks before the 9-digit check, same rule as the app. Checks: typecheck ✓, lint ✓,
   build ✓, unit 134 suites / 2255 ✓, integration 40 suites / 416 ✓.
 - 2026-12-13 — **PR B (#17) merged and deployed** at the user's request (with Allow) once mobile PR 2's
@@ -684,3 +685,36 @@ answering 409 `ACCOUNT_EXISTS`; the role is still set with `POST /auth/role` (no
     stops reading them and that build is on phones. Admin main (2fbb08d) only mirrors the deprecated enums.
   - `tofu apply` from set 2 is done: the owner's `gcloud scheduler jobs list` shows `cron-auth-rate-limit-sweep`
     and `cron-producer-verification-expiry` enabled in `on-set-prod`.
+- 2026-12-17 — **Owner decision: a producer needs only the national ID** (branch `feat/r4-producer-id-only`
+  in backend and admin; not merged).
+  - **Rule.** A company needs the representative's ID (`REPRESENTATIVE_ID`). An individual needs the
+    national ID (`NATIONAL_ID`). Everything else is optional: the Commercial Registry, Tax ID, business
+    license and agency credentials for a company, and the passport for an individual.
+    - The table is `PRODUCER_REQUIRED_KINDS` / `PRODUCER_OPTIONAL_KINDS` in `src/shared/enums`.
+    - An optional document can be filed, reviewed and re-filed as before (`TAX_ID` still needs
+      `taxIdNumber`). Approving it never grants, renews or moves the dates. Rejecting it never makes the
+      summary REJECTED.
+    - "Already approved" applies only to the required ID.
+    - `summary.missingKinds` is now at most the one ID: `["REPRESENTATIVE_ID"]` or `["NATIONAL_ID"]`. This
+      holds before filing, while pending, after rejection and once an approval has ended (EXPIRED).
+  - **Passport.** The owner decided a passport no longer counts for a producer.
+    - An individual approved on a passport under the old rule keeps the badge until it ends. Renewing it
+      needs a national ID.
+    - The expiry sweep no longer closes approved passports as stale.
+    - A grant supersedes only an old national ID, never the passport.
+    - A pending passport no longer blocks a pending national ID: the pending slot is per kind. This also
+      means a passport no longer blocks the Didit check, which always files `NATIONAL_ID`.
+    - Talent is unchanged: a talent's passport still verifies the talent.
+  - **Transition.** A new step in the hourly expiry sweep, `grantCompletedSets`, runs after the entity-type
+    fix and before lapses.
+    - It grants producers who are not verified but already hold an approved ID that counts. Typically
+      this is a company whose representative's ID was approved while the registry or tax card was still
+      pending.
+    - Each user is checked under the verification lock with the same policy as an approval (`decideRecompute`),
+      so it adds no rule and never grants twice. It is bounded per run.
+    - Each grant sends the ordinary "Verification approved" notice for the ID row. The summary log line now
+      counts "granted".
+  - **Ships with mobile in the same release.** No code ties the two together. Mobile reads `missingKinds`
+    and shows the registry, tax card and passport as optional. Both go out together.
+  - **Docs.** `SET2-CONTRACT.md` §2.2, §2.3 and the owner-decisions list now state the rule. §1.4 now says
+    the intro photos show on a signed-out launch until Skip / Get Started, matching mobile #43.

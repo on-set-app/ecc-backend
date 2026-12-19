@@ -16,10 +16,12 @@ const COUNTS = {
   declinedBookings: 1,
   declinedInvitations: 1,
   closedThreads: 2,
+  // Round 4 simplification 02.
+  cancelledBookings: 1,
 };
 
 describe("AdminTalentBlockRow — cascade and reportId", () => {
-  it("takes the four counts and a report id", () => {
+  it("takes the five counts and a report id", () => {
     const row = AdminTalentBlockRow.parse({
       ...BASE,
       cascade: COUNTS,
@@ -54,14 +56,13 @@ describe("AdminTalentBlockRow — cascade and reportId", () => {
         reportId: null,
       }).success,
     ).toBe(false);
-  });
-
-  it("does not put the tape request count on the wire", () => {
-    const row = AdminTalentBlockRow.parse({
-      ...BASE,
-      cascade: { ...COUNTS, declinedTapeRequests: 1 },
-      reportId: null,
-    });
-    expect(row.cascade).toEqual(COUNTS);
+    const { cancelledBookings: _missing, ...withoutCancelled } = COUNTS;
+    expect(
+      AdminTalentBlockRow.safeParse({
+        ...BASE,
+        cascade: withoutCancelled,
+        reportId: null,
+      }).success,
+    ).toBe(false);
   });
 });

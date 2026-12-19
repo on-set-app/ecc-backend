@@ -24,6 +24,43 @@ export const ErrorCodes = {
   ACCOUNT_EXISTS: "ACCOUNT_EXISTS",
   // PUT /me/phone: the number is already on another account.
   PHONE_IN_USE: "PHONE_IN_USE",
+  // Round 4: email + password and Apple/Google sign-in
+  // (docs/round-4/AUTH-CONTRACT.md).
+  //   EMAIL_IN_USE        409 password sign-up (or a new Apple/Google
+  //                       account) with an email any account already uses.
+  //   WEAK_PASSWORD       400 the new password breaks the policy (8–128
+  //                       characters, not only spaces); params.reason
+  //                       TOO_SHORT | TOO_LONG | BLANK, minLength, maxLength.
+  //   INVALID_CREDENTIALS 401 password login: unknown email, wrong password,
+  //                       or an account with no password (one answer for
+  //                       all, and for an admin's email).
+  //   ACCOUNT_NOT_FOUND   404 Apple/Google sign-in (intent "signin") that
+  //                       matches no account.
+  //   RESET_TOKEN_INVALID 400 reset link unknown or already used.
+  //   RESET_TOKEN_EXPIRED 400 reset link unused but past its 60 minutes.
+  //   SOCIAL_TOKEN_INVALID 401 the Apple/Google token failed verification;
+  //                       params.reason EXPIRED | NONCE_MISMATCH | INVALID.
+  //   AUTH_PROVIDER_NOT_CONFIGURED 503 Apple/Google sign-in is not set up on
+  //                       this server (APPLE_CLIENT_IDS / GOOGLE_CLIENT_IDS).
+  //   AUTH_PROVIDER_UNAVAILABLE    503 the provider's signing keys could not
+  //                       be fetched; retry later.
+  //   SOCIAL_EMAIL_UNVERIFIED 409 Apple/Google sign-in with no linked
+  //                       identity whose token carries no email the provider
+  //                       vouches for: nothing is linked or created; the app
+  //                       sends the user to email sign-in.
+  //   AUTH_BUSY           503 too many password checks queued on this
+  //                       server; retry in a moment.
+  EMAIL_IN_USE: "EMAIL_IN_USE",
+  WEAK_PASSWORD: "WEAK_PASSWORD",
+  INVALID_CREDENTIALS: "INVALID_CREDENTIALS",
+  ACCOUNT_NOT_FOUND: "ACCOUNT_NOT_FOUND",
+  RESET_TOKEN_INVALID: "RESET_TOKEN_INVALID",
+  RESET_TOKEN_EXPIRED: "RESET_TOKEN_EXPIRED",
+  SOCIAL_TOKEN_INVALID: "SOCIAL_TOKEN_INVALID",
+  AUTH_PROVIDER_NOT_CONFIGURED: "AUTH_PROVIDER_NOT_CONFIGURED",
+  AUTH_PROVIDER_UNAVAILABLE: "AUTH_PROVIDER_UNAVAILABLE",
+  SOCIAL_EMAIL_UNVERIFIED: "SOCIAL_EMAIL_UNVERIFIED",
+  AUTH_BUSY: "AUTH_BUSY",
   REFRESH_TOKEN_INVALID: "REFRESH_TOKEN_INVALID",
   REFRESH_TOKEN_REUSED: "REFRESH_TOKEN_REUSED",
   PROFILE_LOCKED_ROLE_SWITCH: "PROFILE_LOCKED_ROLE_SWITCH",
@@ -32,6 +69,13 @@ export const ErrorCodes = {
   TALENT_COMPLETENESS_TOO_LOW: "TALENT_COMPLETENESS_TOO_LOW",
   TALENT_PROFILE_EXISTS: "TALENT_PROFILE_EXISTS",
   TALENT_MINOR_CONSENT_REQUIRED: "TALENT_MINOR_CONSENT_REQUIRED",
+  // 404 on a talent profile read by id (GET /v1/talents/:id,
+  // /v1/public/talents/:id and its /credits) when a signed-in producer opens
+  // a profile that exists but is not available to them: the talent hid it,
+  // withdrew, blocked them or was hidden by moderation. Neutral on purpose:
+  // it never says which. A missing or deleted id stays NOT_FOUND, and every
+  // other reader (and every share-slug read) gets NOT_FOUND.
+  TALENT_PROFILE_UNAVAILABLE: "TALENT_PROFILE_UNAVAILABLE",
 
   // Producer
   PRODUCER_NOT_APPROVED_FOR_SEARCH: "PRODUCER_NOT_APPROVED_FOR_SEARCH",
@@ -53,6 +97,11 @@ export const ErrorCodes = {
   // ON-SET 2 (R-16): the producer's private notes on one applicant are full
   // (APPLICATION_NOTES_MAX_PER_APPLICATION). Delete one to add another.
   APPLICATION_NOTE_LIMIT: "APPLICATION_NOTE_LIMIT",
+  // Round 4 simplification 02: 403 on a producer's change to an application
+  // (shortlist, un-shortlist, reject, a new private note) while its talent
+  // has blocked that producer. Neutral on purpose, like BOOKING_CLOSED: it
+  // never says why the application is closed.
+  APPLICATION_CLOSED: "APPLICATION_CLOSED",
 
   // Booking (Sprint 5)
   BOOKING_NOT_ALLOWED: "BOOKING_NOT_ALLOWED",
@@ -62,6 +111,11 @@ export const ErrorCodes = {
   BOOKING_APPLICATION_NOT_BOOKABLE: "BOOKING_APPLICATION_NOT_BOOKABLE",
   // Accepting would put more talent on the role than its headcount.
   BOOKING_ROLE_FULL: "BOOKING_ROLE_FULL",
+  // Round 4 simplification 02: 403 on every booking action (offer, accept,
+  // decline, cancel, complete, paid attestation, rating) while the booking's
+  // talent has blocked its producer. Same answer for both sides, and neutral
+  // on purpose: it never says why the booking is closed.
+  BOOKING_CLOSED: "BOOKING_CLOSED",
 
   // Messaging (Sprint 6)
   THREAD_MUST_BE_PRODUCER_INITIATED: "THREAD_MUST_BE_PRODUCER_INITIATED",
@@ -77,14 +131,13 @@ export const ErrorCodes = {
   REVIEW_ALREADY_EXISTS: "REVIEW_ALREADY_EXISTS",
 
   // Invitations (Sprint 10)
+  // No longer returned by POST /v1/invitations (round 4): an already-invited
+  // pair is 403 INVITATION_NOT_ALLOWED with params.reason ALREADY_INVITED.
   INVITATION_EXISTS: "INVITATION_EXISTS",
+  // 403; params.reason ROLE_NOT_OPEN | ALREADY_APPLIED | ALREADY_INVITED
+  // (InvitationRefusalReasonValues, dto/invitation.ts).
   INVITATION_NOT_ALLOWED: "INVITATION_NOT_ALLOWED",
   INVITATION_NOT_PENDING: "INVITATION_NOT_PENDING",
-
-  // Self-tape requests (Sprint 11)
-  TAPE_REQUEST_NOT_ALLOWED: "TAPE_REQUEST_NOT_ALLOWED",
-  TAPE_REQUEST_EXISTS: "TAPE_REQUEST_EXISTS",
-  TAPE_REQUEST_INVALID_TRANSITION: "TAPE_REQUEST_INVALID_TRANSITION",
 
   // Media
   MEDIA_UPLOAD_MISMATCH: "MEDIA_UPLOAD_MISMATCH",
@@ -184,6 +237,13 @@ export const ErrorCodes = {
   // stays listed for builds that still map it.
   PROJECT_DEADLINE_PASSED: "PROJECT_DEADLINE_PASSED",
   PROJECT_NOTHING_TO_REOPEN: "PROJECT_NOTHING_TO_REOPEN",
+  // Owner rule 2026-12-17: a producer adds roles only until the project's
+  // apply deadline (its Cairo day included). 409 on POST
+  // /projects/:id/roles once it has passed, on a draft or a live project;
+  // params.applyDeadline is the stored deadline (ISO). Moving the deadline
+  // (PATCH, or reopen-applications on a live project) allows it again.
+  // ProjectView.canAddRoles says it up front.
+  PROJECT_ROLE_DEADLINE_PASSED: "PROJECT_ROLE_DEADLINE_PASSED",
 
   // Shoot dates (ON-SET Phase 8) — required at submit, not at create.
   PROJECT_SHOOT_DATES_REQUIRED: "PROJECT_SHOOT_DATES_REQUIRED",
@@ -244,11 +304,10 @@ export const ErrorCodes = {
   // reporter, and a resolution is written once.
   REPORT_SUBJECT_INVALID: "REPORT_SUBJECT_INVALID",
   REPORT_ALREADY_RESOLVED: "REPORT_ALREADY_RESOLVED",
-  // Q1.6 (QA F-05/F-07/F-16): an upload must exist before it is registered,
-  // a key registers once, and a tape respects the producer's time limit.
+  // Q1.6 (QA F-05/F-07): an upload must exist before it is registered, and
+  // a key registers once.
   MEDIA_UPLOAD_MISSING: "MEDIA_UPLOAD_MISSING",
   MEDIA_ALREADY_REGISTERED: "MEDIA_ALREADY_REGISTERED",
-  TAPE_TOO_LONG: "TAPE_TOO_LONG",
   // QA 2026-11-02 (moderation): hide is reversible and written once per
   // state — hiding a hidden subject or unhiding a visible one is a conflict.
   CONTENT_ALREADY_HIDDEN: "CONTENT_ALREADY_HIDDEN",

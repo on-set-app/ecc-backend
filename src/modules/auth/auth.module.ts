@@ -13,7 +13,14 @@ import { AuthService } from "./auth.service";
 import { OtpService } from "./otp/otp.service";
 import { LogEmailService } from "./email/log-email.service";
 import { ResendEmailService } from "./email/resend-email.service";
+import { PasswordAuthService } from "./password/password-auth.service";
+import { PasswordHasher } from "./password/password-hasher";
 import { EMAIL_PORT } from "./ports/email.port";
+import { HttpJwksFetcher } from "./social/http-jwks-fetcher";
+import { JwksCache } from "./social/jwks-cache";
+import { JWKS_FETCHER } from "./social/jwks.port";
+import { SocialAuthService } from "./social/social-auth.service";
+import { SocialTokenVerifier } from "./social/social-token-verifier";
 import { TokenService } from "./tokens/token.service";
 
 @Module({
@@ -32,6 +39,14 @@ import { TokenService } from "./tokens/token.service";
     TokenService,
     LogEmailService,
     ResendEmailService,
+    // Round 4: password and Apple/Google sign-in (AUTH-CONTRACT.md).
+    PasswordAuthService,
+    PasswordHasher,
+    SocialAuthService,
+    SocialTokenVerifier,
+    JwksCache,
+    // The providers' published keys over HTTPS; tests bind a local stub.
+    { provide: JWKS_FETCHER, useClass: HttpJwksFetcher },
     {
       provide: EMAIL_PORT,
       // Resend when RESEND_API_KEY is set, the logging adapter otherwise.

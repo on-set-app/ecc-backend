@@ -163,6 +163,10 @@ export class ScheduleService {
       now,
     );
     for (const row of due) {
+      // Round 4 simplification 02: closed while the talent has the producer
+      // blocked (a rating answers BOOKING_CLOSED), so no nudge. Stamped
+      // above all the same, so the row does not come back every run.
+      if (row.talent.blockedProducers.includes(row.producerId)) continue;
       const payload: RatingReminderPayload = {
         bookingId: row.id,
         recipientUserId: row.talent.userId,

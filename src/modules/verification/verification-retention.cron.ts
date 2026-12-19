@@ -17,10 +17,9 @@ export const VERIFICATION_RETENTION_CRON = "20 * * * *";
 // VerificationRetentionCron — destroys identity documents once a human has
 // decided on them.
 // -----------------------------------------------------------------------------
-// Why hourly rather than daily like the tape sweep: a national ID has no
-// remaining purpose the moment the verdict is recorded. The tape sweep waits
-// 30 days because a producer may still be casting; there is no equivalent
-// reason to hold an identity document for even one more night.
+// Why hourly rather than daily: a national ID has no remaining purpose the
+// moment the verdict is recorded, and there is no reason to hold an identity
+// document for even one more night.
 //
 // What survives: status, kind, reviewer, reference number, timestamps and the
 // rejection reason. What is destroyed: the image. That is the whole point —

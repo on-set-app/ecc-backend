@@ -34,8 +34,6 @@ export interface PageCopy {
   readonly years: string;
   readonly cm: string;
   readonly photoAlt: string;
-  readonly tapeLabel: string;
-  readonly noTape: string;
   readonly notesHeading: string;
   readonly favourite: string;
   readonly commentLabel: string;
@@ -70,7 +68,7 @@ const EN: PageCopy = {
   picksFullBanner:
     "This link can't take more picks. {company} has the ones you sent.",
   expiresOn: "Link expires {date}",
-  how: "Watch each tape, tap Favourite on the people you want, and send your picks. No account needed.",
+  how: "Look through the shortlist, tap Favourite on the people you want, and send your picks. No account needed.",
   pinLabel: "Enter the 4-digit PIN from {company}",
   pinHint: "5 tries, then the link locks for an hour.",
   pinWrong: "That PIN didn't work. {count} tries left.",
@@ -80,8 +78,6 @@ const EN: PageCopy = {
   years: "{count} years",
   cm: "{count} cm",
   photoAlt: "{name}, photo {count}",
-  tapeLabel: "Self-tape {count}",
-  noTape: "No tape yet.",
   notesHeading: "Notes from {company}",
   favourite: "Favourite",
   commentLabel: "Comment for {company}",
@@ -117,7 +113,7 @@ const AR: PageCopy = {
   picksFullBanner:
     "الرابط ده مبقاش بيقبل اختيارات جديدة. {company} وصلتها اختياراتك.",
   expiresOn: "صلاحية الرابط بتخلص يوم {date}",
-  how: "شوف كل سيلف تيب، ودوس «مفضّل» عند كل شخص تختاره، وابعت اختياراتك. مش محتاج حساب.",
+  how: "اتفرّج على قائمة الترشيحات، ودوس «مفضّل» عند كل شخص تختاره، وابعت اختياراتك. مش محتاج حساب.",
   pinLabel: "اكتب الرقم السري اللي وصلك من {company} (4 أرقام)",
   pinHint: "5 محاولات، وبعدها الرابط بيتقفل ساعة.",
   pinWrong: "الرقم السري غلط. المحاولات الباقية: {count}",
@@ -127,8 +123,6 @@ const AR: PageCopy = {
   years: "{count} سنة",
   cm: "{count} سم",
   photoAlt: "{name}، صورة {count}",
-  tapeLabel: "سيلف تيب {count}",
-  noTape: "لسه مفيش سيلف تيب.",
   notesHeading: "ملاحظات {company}",
   favourite: "مفضّل",
   commentLabel: "تعليق لـ{company}",

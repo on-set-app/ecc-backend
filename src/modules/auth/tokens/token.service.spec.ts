@@ -10,7 +10,7 @@ import {
 import type { PrincipalStatusService } from "../../../infra/principal/principal-status.service";
 import type { PrismaService } from "../../../infra/prisma/prisma.service";
 
-import { TokenService } from "./token.service";
+import { SessionVersionChangedError, TokenService } from "./token.service";
 
 type RefreshRow = {
   id: string;
@@ -27,6 +27,9 @@ type RefreshRow = {
 function makePrismaShim() {
   const rows = new Map<string, RefreshRow>();
   let nextId = 1;
+  // Open transactions, and for each refresh row whether it was written in one.
+  let depth = 0;
+  const writtenInTx = new Map<string, boolean>();
 
   const refreshToken = {
     create: jest.fn(async ({ data }: { data: Partial<RefreshRow> }) => {
@@ -42,7 +45,17 @@ function makePrismaShim() {
         ip: data.ip ?? null,
       };
       rows.set(row.id, row);
+      writtenInTx.set(row.id, depth > 0);
       return row;
+    }),
+    findMany: jest.fn(async ({ where }: { where: { userId: string } }) => {
+      const families = new Set<string>();
+      for (const row of rows.values()) {
+        if (row.userId === where.userId && row.revokedAt === null) {
+          families.add(row.family);
+        }
+      }
+      return [...families].map((family) => ({ family }));
     }),
     findUnique: jest.fn(async ({ where }: { where: { jtiHash: string } }) => {
       for (const row of rows.values()) {
@@ -98,15 +111,29 @@ function makePrismaShim() {
     })),
   };
 
+  // User.sessionVersion (0 unless a test moves it), read FOR SHARE.
+  const versions = new Map<string, number>();
+  const $queryRaw = jest.fn(
+    async (_sql: TemplateStringsArray, userId: string) => [
+      { sessionVersion: versions.get(userId) ?? 0 },
+    ],
+  );
+  const tx = { refreshToken, $queryRaw };
+
   const api = {
     refreshToken,
     user,
-    $transaction: jest.fn(
-      <T>(fn: (tx: { refreshToken: typeof refreshToken }) => Promise<T>) =>
-        fn({ refreshToken }),
-    ),
+    $queryRaw,
+    $transaction: jest.fn(async <T>(fn: (t: typeof tx) => Promise<T>) => {
+      depth += 1;
+      try {
+        return await fn(tx);
+      } finally {
+        depth -= 1;
+      }
+    }),
   };
-  return { api, rows, deletedUsers };
+  return { api, rows, deletedUsers, versions, writtenInTx };
 }
 
 function makeConfig(): AppConfigService {
@@ -160,9 +187,10 @@ describe("TokenService", () => {
   function makeService() {
     const config = makeConfig();
     const jwt = new JwtService({});
-    const { api, rows, deletedUsers } = makePrismaShim();
+    const { api, rows, deletedUsers, versions, writtenInTx } = makePrismaShim();
     const principals = {
       markFamilyRevoked: jest.fn().mockResolvedValue(undefined),
+      invalidate: jest.fn().mockResolvedValue(undefined),
     };
     const service = new TokenService(
       jwt,
@@ -170,7 +198,17 @@ describe("TokenService", () => {
       api as unknown as PrismaService,
       principals as unknown as PrincipalStatusService,
     );
-    return { service, api, rows, jwt, config, deletedUsers, principals };
+    return {
+      service,
+      api,
+      rows,
+      jwt,
+      config,
+      deletedUsers,
+      principals,
+      versions,
+      writtenInTx,
+    };
   }
 
   it("issues an access/refresh pair and persists the refresh jti", async () => {
@@ -260,6 +298,79 @@ describe("TokenService", () => {
     await expect(service.rotate("not.a.jwt")).rejects.toBeInstanceOf(
       RefreshTokenInvalidError,
     );
+  });
+
+  describe("review 4: the session version", () => {
+    it("stamps the account's session version on both tokens", async () => {
+      const { service, jwt, versions } = makeService();
+      versions.set("u1", 3);
+      const pair = await service.issuePair({ userId: "u1", role: "TALENT" });
+      expect(jwt.decode(pair.accessToken)).toMatchObject({ sv: 3 });
+      expect(jwt.decode(pair.refreshToken)).toMatchObject({ sv: 3 });
+    });
+
+    it("issues nothing at a version the account has moved past", async () => {
+      const { service, rows, versions } = makeService();
+      versions.set("u1", 1);
+      await expect(
+        service.issuePair({ userId: "u1", role: "TALENT", sessionVersion: 0 }),
+      ).rejects.toBeInstanceOf(SessionVersionChangedError);
+      expect(rows.size).toBe(0);
+      await expect(
+        service.issuePair({ userId: "u1", role: "TALENT", sessionVersion: 1 }),
+      ).resolves.toBeTruthy();
+    });
+
+    it("refuses to rotate a refresh token minted before the version moved, and ends its family", async () => {
+      const { service, rows, jwt, versions, principals } = makeService();
+      const first = await service.issuePair({ userId: "u1", role: "TALENT" });
+      versions.set("u1", 1);
+
+      const err = await service
+        .rotate(first.refreshToken)
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(RefreshTokenInvalidError);
+      expect(rows.size).toBe(1);
+      expect([...rows.values()][0].revokedAt).not.toBeNull();
+      const { family } = jwt.decode(first.refreshToken) as { family: string };
+      expect(principals.markFamilyRevoked).toHaveBeenCalledWith(family, 900);
+    });
+
+    it("rotates a token from before the version existed as version 0", async () => {
+      const { service, rows, jwt, config } = makeService();
+      const legacy = await jwt.signAsync(
+        { sub: "u1", role: "TALENT", typ: "refresh", jti: "old", family: "f" },
+        { secret: config.auth.refreshSecret, expiresIn: "1h" },
+      );
+      await service.issuePair({ userId: "u1", role: "TALENT" });
+      const [row] = [...rows.values()];
+      const { createHash } = await import("node:crypto");
+      row.jtiHash = createHash("sha256").update("old").digest("hex");
+      row.family = "f";
+
+      const rotated = await service.rotate(legacy);
+      expect(jwt.decode(rotated.refreshToken)).toMatchObject({ sv: 0 });
+    });
+
+    it("rotates in ONE transaction: the next pair is stored with the swap", async () => {
+      const { service, api, rows, writtenInTx } = makeService();
+      const first = await service.issuePair({ userId: "u1", role: "TALENT" });
+      api.$transaction.mockClear();
+
+      await service.rotate(first.refreshToken);
+
+      expect(api.$transaction).toHaveBeenCalledTimes(1);
+      const [old, next] = [...rows.values()];
+      expect(writtenInTx.get(next.id)).toBe(true);
+      expect(old.replacedById).toBe(next.jtiHash);
+    });
+
+    it("revokeAllSessionsForUser drops the cached principal status", async () => {
+      const { service, principals } = makeService();
+      await service.issuePair({ userId: "u1", role: "TALENT" });
+      await service.revokeAllSessionsForUser("u1");
+      expect(principals.invalidate).toHaveBeenCalledWith("u1");
+    });
   });
 
   describe("admin sessions", () => {

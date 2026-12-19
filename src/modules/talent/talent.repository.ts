@@ -7,6 +7,7 @@ import type {
 } from "@prisma/client";
 
 import {
+  ApplicationStatuses,
   BookingStatuses,
   matchingCategories,
   type BookingStatus,
@@ -15,6 +16,7 @@ import {
 } from "@shared";
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
+import { talentHasNotBlocked } from "../booking/booking-closed";
 
 import type { BlockedProducerRow } from "./talent.mapper";
 
@@ -78,8 +80,29 @@ export class TalentRepository {
   }
 
   /**
+   * An application of this talent to one of this producer's roles that the
+   * talent has not withdrawn: the opt-in that shows an APPLICATIONS_ONLY
+   * profile to that producer (visibility matrix, docs/mvp-plan.md).
+   */
+  async hasLiveApplicationToProducer(
+    talentId: string,
+    producerId: string,
+  ): Promise<boolean> {
+    const count = await this.prisma.application.count({
+      where: {
+        talentId,
+        status: { not: ApplicationStatuses.WITHDRAWN },
+        role: { project: { producerId } },
+      },
+    });
+    return count > 0;
+  }
+
+  /**
    * QA 2026-11-02: contact details (social links) are revealed to a producer
-   * only once a booking between the two was accepted.
+   * only once a booking between the two was accepted. Never while the talent
+   * has blocked the producer (round 4 simplification 02: a blocked pair's
+   * bookings do not count as booked; the profile read 404s before this).
    */
   async hasAcceptedBookingWithProducer(
     talentId: string,
@@ -90,6 +113,7 @@ export class TalentRepository {
         talentId,
         producerId,
         status: { in: [...CONTACT_REVEAL_BOOKING_STATUSES] },
+        talent: talentHasNotBlocked(producerId),
       },
     });
     return count > 0;

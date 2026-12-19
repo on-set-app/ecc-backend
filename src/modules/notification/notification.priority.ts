@@ -53,10 +53,6 @@ const PRIORITY_BY_TYPE: Record<NotificationType, NotificationPriority> = {
   MESSAGE_RECEIVED: NotificationPriorities.Standard,
   REVIEW_RECEIVED: NotificationPriorities.Standard,
   INVITE_RECEIVED: NotificationPriorities.Standard,
-  TAPE_REQUESTED: NotificationPriorities.Standard,
-  TAPE_SUBMITTED: NotificationPriorities.Standard,
-  TAPE_DECLINED: NotificationPriorities.Standard,
-  TAPE_CANCELLED: NotificationPriorities.Standard,
   SAVED_ROLE_DEADLINE: NotificationPriorities.Standard,
   SHOOT_REMINDER: NotificationPriorities.Standard,
 
@@ -97,6 +93,10 @@ const PRIORITY_BY_TYPE: Record<NotificationType, NotificationPriority> = {
   // Round 4 set 3: a talent left one of the producer's projects (a block,
   // never named). Worth knowing to re-cast; not an interruption.
   TALENT_UNAVAILABLE: NotificationPriorities.Standard,
+  // Round 4 simplification 02: a booking the producer counted on is off (a
+  // block, never named). Same tier as BOOKING_CANCELLED: re-casting before
+  // the shoot is the whole point of hearing it.
+  PRODUCER_BOOKING_CANCELLED: NotificationPriorities.Instant,
 };
 
 /**

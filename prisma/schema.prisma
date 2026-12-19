@@ -154,6 +154,23 @@ enum BookingStatus {
   COMPLETED
 }
 
+// Who or what cancelled a CANCELLED booking (round 4 simplification 02).
+// Mirrored in src/shared/enums.
+//   PRODUCER  the producer: their cancel, or a reject / un-shortlist that
+//             took the offer's application off the shortlist
+//   TALENT    the talent withdrew the application the offer came from
+//   BLOCKED   the talent blocked the producer before the shoot ended
+//   SYSTEM    the platform: an account closure, the minor-roles cleanup
+// BookingView reads it as `cancelledByViewer` (both sides) and, for the
+// talent only, `cancelReasonCode` BLOCKED. Null on a booking that is not
+// cancelled, and on an old cancelled row the backfill could not attribute.
+enum BookingCancelReason {
+  PRODUCER
+  TALENT
+  BLOCKED
+  SYSTEM
+}
+
 enum NotificationType {
   APPLICATION_SHORTLISTED
   APPLICATION_REJECTED
@@ -174,11 +191,6 @@ enum NotificationType {
   // Decision G (2026-09-15): a live project's shoot dates moved; every
   // live applicant is told.
   PROJECT_DATES_CHANGED
-  // Sprint 11: self-tape (audition tape) request lifecycle
-  TAPE_REQUESTED
-  TAPE_SUBMITTED
-  TAPE_DECLINED
-  TAPE_CANCELLED
   // ON-SET Phase 6: a human reviewer decided an identity / licence check.
   VERIFICATION_APPROVED
   VERIFICATION_REJECTED
@@ -211,6 +223,9 @@ enum NotificationType {
   // Round 4 set 3: neutral notice to a producer when a talent's block
   // withdrew or declined something on one of their projects.
   TALENT_UNAVAILABLE
+  // Round 4 simplification 02: to the producer, one per booking a talent's
+  // block cancelled. Neutral: it says the booking was cancelled, nothing more.
+  PRODUCER_BOOKING_CANCELLED
 }
 
 // ON-SET Phase 8: how urgently a notification reaches the phone. Decided at
@@ -386,11 +401,23 @@ model User {
   // 20261102130000_email_auth) makes the uniqueness case-insensitive even
   // for a row written around the DTO edge.
   email            String?       @unique
-  // Set the first time the owner proves the address with a login code.
+  // Set the first time the owner proves the address: a login code, a
+  // password reset link, or an Apple/Google sign-in whose provider vouches
+  // for it. NULL for a password sign-up that has not proved it yet.
   emailVerifiedAt  DateTime?
-  // Admin back-office sign-in (scrypt, self-describing format). NULL for
-  // every talent/producer — they authenticate by email + OTP only.
+  // Password sign-in (scrypt, self-describing format; src/common/crypto/
+  // password.ts): the admin back-office, and since round 4 talents and
+  // producers who sign up or reset with a password
+  // (docs/round-4/AUTH-CONTRACT.md). NULL for an account that signs in by
+  // email code or Apple/Google only.
   passwordHash     String?
+  // Round 4: moves whenever every session of the account must end (a
+  // password reset, the first proof of the address). Every refresh and
+  // access token carries the version it was minted at (claim `sv`, 0 when
+  // absent) and is refused once it is behind, so no session minted from
+  // credentials or a refresh token older than the change survives it
+  // (src/modules/auth/tokens/token.service.ts).
+  sessionVersion   Int           @default(0)
   // Admin suspension (back-office M7). A suspended account can sign in and
   // read; every write is refused with ACCOUNT_SUSPENDED. Reason is shown to
   // the user; suspendedBy is the admin's user id for the audit trail.
@@ -424,22 +451,24 @@ model User {
   deletedAt        DateTime?
 
   // The talent's PERSONAL referral code (at most one: ownerUserId is unique).
-  personalReferralCode ReferralCode?       @relation("ReferralCodeOwner")
-  referralRedemption   ReferralRedemption? @relation("ReferralRedemptionUser")
+  personalReferralCode ReferralCode?        @relation("ReferralCodeOwner")
+  referralRedemption   ReferralRedemption?  @relation("ReferralRedemptionUser")
   talentProfile        TalentProfile?
   producerProfile      ProducerProfile?
   verifications        Verification[]
-  sentMessages         Message[]           @relation("from")
-  receivedMessages     Message[]           @relation("to")
+  sentMessages         Message[]            @relation("from")
+  receivedMessages     Message[]            @relation("to")
   refreshTokens        RefreshToken[]
-  auditLogs            AuditLog[]          @relation("actor")
+  auditLogs            AuditLog[]           @relation("actor")
   notifications        Notification[]
   deviceTokens         DeviceToken[]
-  reportsFiled         Report[]            @relation("reporter")
-  reportsResolved      Report[]            @relation("resolver")
+  reportsFiled         Report[]             @relation("reporter")
+  reportsResolved      Report[]             @relation("resolver")
   consents             UserConsent[]
   applicationNotes     ApplicationNote[]
   clientLinks          ClientLink[]
+  authIdentities       AuthIdentity[]
+  passwordResetTokens  PasswordResetToken[]
 
   @@index([role, createdAt])
   @@index([deletedAt])
@@ -525,6 +554,52 @@ model EmailOtp {
   lastSentAt DateTime @default(now())
   createdAt  DateTime @default(now())
 
+  @@index([expiresAt])
+}
+
+// --- Password and Apple/Google sign-in (round 4) -------------------------
+// docs/round-4/AUTH-CONTRACT.md. An Apple or Google account linked to a user:
+// found by (provider, subject) on every sign-in, so a changed or hidden email
+// never loses the link. `email` is what the provider last reported (an Apple
+// relay address included) and is never used to sign anyone in.
+enum AuthProvider {
+  APPLE
+  GOOGLE
+}
+
+model AuthIdentity {
+  id             String       @id @default(cuid())
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider       AuthProvider
+  // The provider's stable user id (the token's `sub`).
+  subject        String
+  email          String?
+  // The provider vouched for `email` (Apple/Google `email_verified`).
+  emailVerified  Boolean      @default(false)
+  // An Apple "Hide My Email" relay address.
+  isPrivateRelay Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+  lastUsedAt     DateTime     @default(now())
+
+  @@unique([provider, subject])
+  @@index([userId])
+}
+
+// One "forgot password" link. Only the SHA-256 (hex) of the 32-byte random
+// token is stored; the token itself exists only in the email. Valid for 60
+// minutes, once. A successful reset marks every outstanding token of the user
+// used. The hourly auth sweep deletes rows a day after they expire.
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
   @@index([expiresAt])
 }
 
@@ -646,7 +721,6 @@ model TalentProfile {
   threads         Thread[]
   ratings         Rating[]
   invitations     Invitation[]
-  tapeRequests    TapeRequest[]
   // ON-SET Phase 2 satellites (write paths arrive in Phases 4/7/8).
   savedRoles      SavedRole[]
   externalCredits ExternalCredit[]
@@ -694,9 +768,11 @@ model TalentProfile {
 
 // --- Producer ------------------------------------------------------------
 
-// Round 4 set 2: does the producer verify as a company (Commercial
-// Registry, Tax ID, representative's ID) or as a person (national ID or
-// passport)? Mirrored in src/shared/enums (ProducerEntityTypeValues).
+// Round 4 set 2: does the producer verify as a company (the
+// representative's ID; the registry and tax card are optional) or as a
+// person (the national ID; the passport is optional)? The documents are
+// PRODUCER_REQUIRED_KINDS / PRODUCER_OPTIONAL_KINDS (owner, 2026-12-17).
+// Mirrored in src/shared/enums (ProducerEntityTypeValues).
 enum ProducerEntityType {
   COMPANY
   INDIVIDUAL
@@ -766,7 +842,6 @@ model ProducerProfile {
   threads      Thread[]
   ratings      Rating[]
   invitations  Invitation[]
-  tapeRequests TapeRequest[]
   // Round 4 set 3: talents' blocks of this producer (admin only).
   talentBlocks TalentProducerBlock[]
 
@@ -1029,18 +1104,14 @@ model Application {
   // tracked separately so the producer can read past behaviour fairly.
   cancelledBookingCount Int               @default(0)
   declinedBookingCount  Int               @default(0)
-  // ON-SET Phase 6: has this applicant submitted a self-tape? Denormalised
-  // for the same reason as TalentProfile.idVerifiedAt — it is a sort key on
-  // the trust-first applicant order. Written by TapeService.submit.
-  hasTape               Boolean           @default(false)
   // ON-SET Phase 9: how much of what the role asked for this talent listed,
   // frozen at apply time and recomputed when either side's lists change.
   //
-  // Denormalised for exactly the reason hasTape is: these are sort keys on
-  // the trust-first applicant order, and that order is a Prisma `orderBy`
-  // which cannot count an array intersection. They sit BELOW verification
-  // and tape in that order and must stay there — skill overlap is a
-  // tiebreak, never a thing that outranks having proved who you are.
+  // Denormalised because these are sort keys on the trust-first applicant
+  // order, and that order is a Prisma `orderBy` which cannot count an array
+  // intersection. They sit BELOW verification in that order and must stay
+  // there — skill overlap is a tiebreak, never a thing that outranks having
+  // proved who you are.
   requiredSkillHits     Int               @default(0)
   preferredSkillHits    Int               @default(0)
   // ON-SET Phase 9: when the producer last acknowledged this application.
@@ -1054,8 +1125,6 @@ model Application {
   // producer shortlists. Optional because SUBMITTED / REJECTED /
   // WITHDRAWN applications never get a thread.
   thread            Thread?
-  // Sprint 11: self-tape requests (0..1 REQUESTED at a time; history kept).
-  tapeRequests      TapeRequest[]
   applicationNotes  ApplicationNote[]
   clientLinkEntries ClientLinkEntry[]
 
@@ -1065,9 +1134,7 @@ model Application {
   @@unique([roleId, talentId])
   @@index([talentId, status, createdAt])
   @@index([roleId, status])
-  // ON-SET Phase 6: trust-first applicant order, secondary sort key.
-  @@index([roleId, hasTape])
-  // ON-SET Phase 9: the skill tiebreaks that sit under it.
+  // ON-SET Phase 9: the skill tiebreaks of the trust-first applicant order.
   @@index([roleId, requiredSkillHits, preferredSkillHits])
   // ON-SET Phase 9: the dashboard's "N new" counts unseen applications per
   // role. Without this the count is a scan of every application on the role.
@@ -1310,11 +1377,12 @@ model Verification {
   // A partial unique index `Verification_userId_kind_pending_key` (one
   // PENDING request per user and kind) lives in migration
   // 20261212110000_r4s2_producer_verification, replacing QA 2026-11-02's
-  // one-PENDING-per-user index: a company files three documents at once.
+  // one-PENDING-per-user index: a company files several documents at once.
   // Prisma cannot express it, so it is intentionally absent here and must
   // not be "cleaned up" by a db pull. The stricter per-user rules (one
-  // pending request per talent; one per requirement per producer) are
-  // enforced by VerificationService under a per-user advisory lock.
+  // pending request per talent; one per requirement or optional kind per
+  // producer) are enforced by VerificationService under a per-user
+  // advisory lock.
 
   @@index([userId, status])
   @@index([status, createdAt])
@@ -1356,6 +1424,8 @@ model Booking {
   agreedPayAmountEgp Int?
   note               String?
   cancellationReason String?
+  // Who or what cancelled it (BookingCancelReason); set on every cancel.
+  cancelReasonCode   BookingCancelReason?
   declineReason      String?
   // Lifecycle timestamps — one column per terminal state for clean indexing
   // and analytics. issuedAt is the canonical "when did this offer happen"
@@ -1634,13 +1704,16 @@ model TalentProducerBlock {
   note                  String?
   // Set 3 follow-up: what the block did, for moderation (block-outcome.ts).
   // The cascade counts, totalled over every block request on the pair while
-  // this row lives: 0 on create, each run adds its own. All four null on a
-  // row from before that change; a CHECK in migration
-  // 20261216150000_r4s3_talent_block_outcome keeps them all null or all >= 0.
+  // this row lives: 0 on create, each run adds its own. All null on a row
+  // from before that change; a CHECK (TalentProducerBlock_cascade_counts,
+  // last rewritten in migration 20261218130000_booking_block_rules) keeps
+  // them all null or all >= 0.
   withdrawnApplications Int?
   declinedBookings      Int?
   declinedInvitations   Int?
   closedThreads         Int?
+  // Round 4 simplification 02: ACCEPTED bookings the block cancelled.
+  cancelledBookings     Int?
   // The report the latest alsoReport run filed or matched; a run without
   // alsoReport keeps it.
   reportId              String?
@@ -1700,73 +1773,6 @@ model Invitation {
   respondedAt DateTime?
 
   @@unique([roleId, talentId])
-  @@index([talentId, status, createdAt])
-  @@index([producerId, createdAt])
-}
-
-// --- Sprint 11: Self-tape requests -----------------------------------------
-// A producer asks an applicant for an audition tape ("self-tape") with a
-// brief (instructions), optional scene text (sides) and an optional due
-// date. The talent uploads a video (never a MediaAsset row — the tape
-// lives only on this request) and submits, or declines with an optional
-// reason. The producer can cancel while still REQUESTED. One REQUESTED
-// tape request at a time per application; history is kept.
-
-enum TapeRequestStatus {
-  REQUESTED
-  SUBMITTED
-  DECLINED
-  CANCELLED
-}
-
-model TapeRequest {
-  id            String            @id @default(cuid())
-  applicationId String
-  application   Application       @relation(fields: [applicationId], references: [id], onDelete: Cascade)
-  // Denormalized like Booking — both sides are hot lookup paths.
-  talentId      String
-  talent        TalentProfile     @relation(fields: [talentId], references: [id], onDelete: Cascade)
-  producerId    String
-  producer      ProducerProfile   @relation(fields: [producerId], references: [id], onDelete: Cascade)
-  // Producer's brief: what to perform, framing, wardrobe, etc.
-  instructions  String
-  // Optional scene text / lines to read.
-  sides         String?
-  dueAt         DateTime?
-  status        TapeRequestStatus @default(REQUESTED)
-  // ON-SET Phase 2: per-request tape length cap in seconds (NULL = the
-  // service default, 60). Phase 5 studio enforces it at record time.
-  tapeLimitSec  Int?
-  // ON-SET Phase 2: auto-slate card frozen at submit time
-  // ({ name, heightCm, age, city, verifiedCount, credits } — rendered
-  // above the player, Phase 5). NULL until the slate flow ships.
-  slateSnapshot Json?
-  // ON-SET Phase 2: set on first producer playback of the submitted tape
-  // — drives the "watched" receipt on the talent's Sent tab (Phase 5).
-  watchedAt     DateTime?
-  // ON-SET Phase 5: object-storage KEYS are the source of truth. Streaming
-  // URLs are signed per read (TAPE_STREAM_TTL_SECONDS) and never persisted —
-  // a stored durable URL is an unauthenticated permanent copy of someone's
-  // audition, which is exactly what Phase 5 removed.
-  videoKey      String?
-  thumbKey      String?
-  durationMs    Int?
-  declineReason String?
-  createdAt     DateTime          @default(now())
-  submittedAt   DateTime?
-  declinedAt    DateTime?
-  cancelledAt   DateTime?
-  // ON-SET Phase 5: set by the retention sweep once the media is deleted.
-  // The request row survives expiry — only the bytes go.
-  expiredAt     DateTime?
-  // QA 2026-11-02: a partial unique index `TapeRequest_applicationId_requested_key` (one REQUESTED request per application) lives in
-  // migration 20261102120000_qa_state_race_guards. Prisma cannot express it,
-  // so it is intentionally absent here and must not be "cleaned up" by a
-  // db pull.
-
-  @@index([applicationId, status])
-  // Retention sweep: submitted, not yet expired, older than the cutoff.
-  @@index([status, submittedAt, expiredAt])
   @@index([talentId, status, createdAt])
   @@index([producerId, createdAt])
 }
@@ -1883,7 +1889,6 @@ model ClientLink {
   owner              User      @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
   name               String
   includePhotos      Boolean   @default(true)
-  includeTapes       Boolean   @default(true)
   includeNotes       Boolean   @default(false)
   // Optional 4-digit PIN, stored as-is so the owner can read it back: it is a
   // speed bump against a forwarded link, not a credential.

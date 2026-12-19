@@ -20,7 +20,6 @@ type PrismaMock = {
   refreshToken: { updateMany: jest.Mock };
   booking: { findMany: jest.Mock; updateMany: jest.Mock };
   bookingAttention: { createMany: jest.Mock };
-  tapeRequest: { updateMany: jest.Mock };
   thread: { updateMany: jest.Mock };
   project: { findMany: jest.Mock; updateMany: jest.Mock };
   role: { updateMany: jest.Mock };
@@ -44,7 +43,6 @@ function makePrisma(): PrismaMock {
       updateMany: jest.fn(),
     },
     bookingAttention: { createMany: jest.fn() },
-    tapeRequest: { updateMany: jest.fn() },
     thread: { updateMany: jest.fn() },
     project: {
       findMany: jest.fn().mockResolvedValue([]),
@@ -201,5 +199,23 @@ describe("UsersService.softDeleteAccount — suspension (QA 2026-11-02)", () => 
       AccountSuspendedError,
     );
     expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe("UsersService.setFullName", () => {
+  it("stores the (already sanitised) name on the user", async () => {
+    const prisma = makePrisma();
+    const svc = new UsersService(
+      prisma as unknown as PrismaService,
+      PRINCIPALS,
+      EVENTS,
+    );
+
+    await svc.setFullName("u1", "Mona Zaki");
+
+    expect(prisma.user.update).toHaveBeenCalledWith({
+      where: { id: "u1" },
+      data: { fullName: "Mona Zaki" },
+    });
   });
 });

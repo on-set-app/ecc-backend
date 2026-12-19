@@ -8,6 +8,7 @@ import {
 } from "../../common/errors/app-error";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import {
+  ApplicationClosedError,
   ApplicationExistsError,
   ApplicationInvalidTransitionError,
   ApplicationNotAllowedError,
@@ -16,7 +17,10 @@ import {
 import type { ProducerRepository } from "../producer/producer.repository";
 import type { TalentRepository } from "../talent/talent.repository";
 
-import { ApplicationService } from "./application.service";
+import {
+  APPLY_REFUSED_PRODUCER_BLOCKED,
+  ApplicationService,
+} from "./application.service";
 import {
   toApplicationView,
   type ApplicationWithEmbeds,
@@ -72,6 +76,8 @@ function makeAppRepo() {
     findRoleSkills: jest
       .fn()
       .mockResolvedValue({ requiredSkills: [], preferredSkills: [] }),
+    // Round 4 simplification 02 — the apply-time block check.
+    findRoleProducerId: jest.fn().mockResolvedValue("p1"),
     recomputeSkillHitsForRole: jest.fn().mockResolvedValue(0),
     recomputeSkillHitsForTalent: jest.fn().mockResolvedValue(0),
   };
@@ -541,6 +547,64 @@ describe("ApplicationService.apply", () => {
       }),
     );
   });
+
+  describe("to a producer the talent has blocked (simplification 02)", () => {
+    function setup(blockedProducers: string[]) {
+      const ctx = makeService({
+        talent: { id: "t1", userId: "u-talent", blockedProducers },
+      });
+      ctx.repo.findByRoleAndTalent.mockResolvedValue(null);
+      ctx.repo.findRoleForApply.mockResolvedValue({
+        id: "r1",
+        closedAt: null,
+        project: { ...LIVE_PROJECT },
+      });
+      ctx.repo.findRoleProducerId.mockResolvedValue("p1");
+      ctx.repo.create.mockResolvedValue(makeEmbed());
+      return ctx;
+    }
+
+    it("refuses with 403 APPLICATION_NOT_ALLOWED, reason PRODUCER_BLOCKED", async () => {
+      const { svc, repo } = setup(["p1"]);
+      const err = await svc
+        .apply("u-talent", "r1", { selectedMediaIds: [] })
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ApplicationNotAllowedError);
+      expect(err).toMatchObject({
+        status: 403,
+        code: "APPLICATION_NOT_ALLOWED",
+        params: { reason: APPLY_REFUSED_PRODUCER_BLOCKED },
+      });
+      expect(APPLY_REFUSED_PRODUCER_BLOCKED).toBe("PRODUCER_BLOCKED");
+      expect(repo.findRoleProducerId).toHaveBeenCalledWith("r1");
+      expect(repo.create).not.toHaveBeenCalled();
+    });
+
+    it("lets the apply through when the role belongs to another producer", async () => {
+      const { svc, repo } = setup(["p-other"]);
+      await svc.apply("u-talent", "r1", { selectedMediaIds: [] });
+      expect(repo.create).toHaveBeenCalledTimes(1);
+    });
+
+    it("skips the lookup when the talent has blocked nobody", async () => {
+      const { svc, repo } = setup([]);
+      await svc.apply("u-talent", "r1", { selectedMediaIds: [] });
+      expect(repo.findRoleProducerId).not.toHaveBeenCalled();
+      expect(repo.create).toHaveBeenCalledTimes(1);
+    });
+
+    it("answers a closed role first, as before", async () => {
+      const { svc, repo } = setup(["p1"]);
+      repo.findRoleForApply.mockResolvedValue({
+        id: "r1",
+        closedAt: new Date(),
+        project: { ...LIVE_PROJECT },
+      });
+      await expect(
+        svc.apply("u-talent", "r1", { selectedMediaIds: [] }),
+      ).rejects.toBeInstanceOf(RoleNotOpenError);
+    });
+  });
 });
 
 describe("ApplicationService.withdraw", () => {
@@ -824,6 +888,36 @@ describe("ApplicationService.listForProducer", () => {
       expect.objectContaining({
         statuses: ["REJECTED", "WITHDRAWN"],
       }),
+    );
+  });
+
+  it("maps folder=booked → BOOKED, leaving out talents who blocked the caller", async () => {
+    const { svc, repo } = makeService();
+    repo.listForProducer.mockResolvedValue([]);
+
+    await svc.listForProducer("u-prod", "pr1", {
+      folder: "booked",
+      limit: 20,
+      sort: "TRUST",
+    });
+
+    expect(repo.listForProducer).toHaveBeenCalledWith(
+      expect.objectContaining({ statuses: ["BOOKED"], excludeBlockedBy: "p1" }),
+    );
+  });
+
+  it("leaves the other folders unfiltered by blocks", async () => {
+    const { svc, repo } = makeService();
+    repo.listForProducer.mockResolvedValue([]);
+
+    await svc.listForProducer("u-prod", "pr1", {
+      folder: "shortlist",
+      limit: 20,
+      sort: "TRUST",
+    });
+
+    expect(repo.listForProducer.mock.calls[0][0]).not.toHaveProperty(
+      "excludeBlockedBy",
     );
   });
 
@@ -1272,13 +1366,14 @@ describe("ApplicationService — QA 2026-11-02", () => {
     );
   });
 
+  // Round 4 simplification 02: the cancelled offers record who cancelled them.
   it.each([
-    ["withdraw", "SHORTLISTED", true],
-    ["reject", "SHORTLISTED", true],
-    ["unshortlist", "SHORTLISTED", true],
-    ["shortlist", "SUBMITTED", false],
+    ["withdraw", "SHORTLISTED", "TALENT"],
+    ["reject", "SHORTLISTED", "PRODUCER"],
+    ["unshortlist", "SHORTLISTED", "PRODUCER"],
+    ["shortlist", "SUBMITTED", null],
   ] as const)(
-    "%s cancels ISSUED offers: %s → %s",
+    "%s cancels ISSUED offers: %s → cancelled by %s",
     async (verb, status, cancels) => {
       const { svc, repo } = makeService();
       repo.findById.mockResolvedValue(makeEmbed({ status }));
@@ -1292,7 +1387,7 @@ describe("ApplicationService — QA 2026-11-02", () => {
         "a1",
         expect.any(Array),
         expect.any(String),
-        { cancelIssuedOffers: cancels },
+        { offersCancelledBy: cancels },
       );
     },
   );
@@ -1397,7 +1492,7 @@ describe("ApplicationService.rejectMany", () => {
       ["a1", "a2"],
       ["SUBMITTED", "SHORTLISTED"],
       "REJECTED",
-      { cancelIssuedOffers: true },
+      { offersCancelledBy: "PRODUCER" },
     );
     expect(repo.transition).not.toHaveBeenCalled();
     expect(result.results).toEqual([
@@ -1628,6 +1723,110 @@ describe("ApplicationService.rejectMany", () => {
     const { svc } = makeService();
     await expect(svc.rejectMany("u-prod", [])).rejects.toBeInstanceOf(
       ValidationError,
+    );
+  });
+});
+
+// =============================================================================
+// Round 4 simplification 02 — the talent has blocked the producer: every
+// producer change to the application answers 403 APPLICATION_CLOSED (neutral),
+// whatever state it is in. Reads still work.
+// =============================================================================
+
+describe("ApplicationService — closed to a producer the talent blocked", () => {
+  function blockedEmbed(overrides: Partial<Application> = {}) {
+    const app = makeEmbed(overrides);
+    return {
+      ...app,
+      talent: { ...app.talent, blockedProducers: ["p1"] },
+    } as ApplicationWithEmbeds;
+  }
+
+  it.each([
+    ["shortlist", "SUBMITTED"],
+    ["unshortlist", "SHORTLISTED"],
+    ["reject", "SUBMITTED"],
+    // What the block's cascade leaves behind answers the same.
+    ["shortlist", "WITHDRAWN"],
+    ["reject", "BOOKED"],
+  ] as const)(
+    "%s on a %s application → APPLICATION_CLOSED, nothing written",
+    async (verb, status) => {
+      const { svc, repo, events } = makeService();
+      repo.findById.mockResolvedValue(blockedEmbed({ status }));
+
+      const err = await svc[verb]("u-prod", "a1").catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(ApplicationClosedError);
+      expect(err).toMatchObject({ code: "APPLICATION_CLOSED", status: 403 });
+      expect(JSON.stringify(err)).not.toMatch(/block/i);
+      expect(repo.transition).not.toHaveBeenCalled();
+      expect(events.emitAsync).not.toHaveBeenCalled();
+    },
+  );
+
+  it("still lets the producer read it", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(blockedEmbed({ status: "WITHDRAWN" }));
+    const view = await svc.getOneForProducer("u-prod", "a1");
+    expect(view.status).toBe("WITHDRAWN");
+  });
+
+  it("bulk reject skips it and rejects the rest", async () => {
+    const { svc, repo, producers } = makeService();
+    producers.findById.mockResolvedValue({
+      id: "p1",
+      userId: "u-prod",
+      companyName: "Acme",
+    });
+    repo.findManyByIds.mockResolvedValue([
+      makeEmbed({ id: "a1", status: "SUBMITTED" }),
+      blockedEmbed({ id: "a2", status: "SUBMITTED" }),
+    ]);
+    repo.transitionMany.mockImplementation(async (ids: string[]) =>
+      ids.map((id) => ({
+        application: makeEmbed({ id, status: "REJECTED" }),
+        cancelledBookingIds: [],
+      })),
+    );
+
+    const result = await svc.rejectMany("u-prod", ["a1", "a2"]);
+
+    expect(repo.transitionMany).toHaveBeenCalledWith(
+      ["a1"],
+      expect.any(Array),
+      "REJECTED",
+      { offersCancelledBy: "PRODUCER" },
+    );
+    expect(result.results).toEqual([
+      { applicationId: "a1", outcome: "REJECTED", status: "REJECTED" },
+      { applicationId: "a2", outcome: "SKIPPED", status: "SUBMITTED" },
+    ]);
+  });
+
+  it("assertProducerMayChangeApplication: owner check first, then closed", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValueOnce(blockedEmbed());
+    await expect(
+      svc.assertProducerMayChangeApplication("u-prod", "a1"),
+    ).rejects.toBeInstanceOf(ApplicationClosedError);
+
+    repo.findById.mockResolvedValueOnce(makeEmbed());
+    await expect(
+      svc.assertProducerMayChangeApplication("u-prod", "a1"),
+    ).resolves.toBeUndefined();
+  });
+
+  it("a stranger still gets the 404, never a hint the application is closed", async () => {
+    const { svc, repo } = makeService({
+      producer: { id: "p-other", userId: "u-other-prod" },
+    });
+    repo.findById.mockResolvedValue(blockedEmbed());
+    await expect(
+      svc.assertProducerMayChangeApplication("u-other-prod", "a1"),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    await expect(svc.reject("u-other-prod", "a1")).rejects.toBeInstanceOf(
+      NotFoundError,
     );
   });
 });

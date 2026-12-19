@@ -1,4 +1,9 @@
-import { BlockProducerInput, BlockProducerResult } from "./talent";
+import {
+  BlockPreviewQuery,
+  BlockPreviewResult,
+  BlockProducerInput,
+  BlockProducerResult,
+} from "./talent";
 
 // Round 4 set 3 (SET3-CONTRACT §4.1): the block body grows, additively.
 describe("BlockProducerInput", () => {
@@ -73,15 +78,66 @@ describe("BlockProducerInput", () => {
 });
 
 describe("BlockProducerResult", () => {
-  it("has the four counts and a nullable report id", () => {
+  it("has the five counts and a nullable report id", () => {
     expect(
       BlockProducerResult.parse({
         withdrawnApplications: 1,
         declinedBookings: 0,
+        cancelledBookings: 1,
         declinedInvitations: 2,
         closedThreads: 1,
         reportId: null,
       }),
-    ).toMatchObject({ reportId: null });
+    ).toMatchObject({ cancelledBookings: 1, reportId: null });
+  });
+
+  // Round 4 simplification 02: a count, not a list of bookings.
+  it("takes cancelledBookings as a non-negative whole number only", () => {
+    const base = {
+      withdrawnApplications: 0,
+      declinedBookings: 0,
+      declinedInvitations: 0,
+      closedThreads: 0,
+      reportId: null,
+    };
+    for (const bad of [[], [{ bookingId: "b1" }], -1, 1.5, "1", undefined]) {
+      expect(
+        BlockProducerResult.safeParse({ ...base, cancelledBookings: bad })
+          .success,
+      ).toBe(false);
+    }
+  });
+});
+
+describe("BlockPreviewResult", () => {
+  it("lists the bookings a block would cancel, dates nullable", () => {
+    expect(
+      BlockPreviewResult.parse({
+        producerId: "p1",
+        cancelsBookings: [
+          {
+            bookingId: "b1",
+            projectTitle: "Nile Ad",
+            roleTitle: "Lead",
+            shootStart: "2027-01-10T00:00:00.000Z",
+            shootEnd: null,
+          },
+        ],
+      }).cancelsBookings,
+    ).toHaveLength(1);
+    expect(
+      BlockPreviewResult.parse({ producerId: "p1", cancelsBookings: [] })
+        .cancelsBookings,
+    ).toEqual([]);
+  });
+
+  it("requires a producerId on the query", () => {
+    expect(BlockPreviewQuery.safeParse({}).success).toBe(false);
+    expect(BlockPreviewQuery.safeParse({ producerId: " " }).success).toBe(
+      false,
+    );
+    expect(BlockPreviewQuery.parse({ producerId: "p1" })).toEqual({
+      producerId: "p1",
+    });
   });
 });

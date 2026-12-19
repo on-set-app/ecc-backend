@@ -6,7 +6,7 @@
  *   1. Rich fixtures (prisma/seed/rich/) — 10 production companies and 50
  *      talents on `+20101…`, with complete profiles, real gallery files and
  *      the whole interaction graph (projects, applications, bookings,
- *      ratings, conversations, tapes, verifications, reports).
+ *      ratings, conversations, verifications, reports).
  *   2. E2E test accounts — named producers, talents, one admin, and
  *      pre-built sample projects in every ProjectStatus the UI renders.
  *      Sign-in emails documented in E2E_EMAILS below; the code is `000000`
@@ -14,7 +14,7 @@
  */
 import type { PrismaClient } from "@prisma/client";
 
-import { hashPassword } from "../../src/modules/admin/auth/password";
+import { hashPassword } from "../../src/common/crypto/password";
 
 import { seedE2eGalleries, seedRichFixtures } from "./rich";
 
@@ -90,8 +90,10 @@ export async function seedDevFixtures(prisma: PrismaClient): Promise<void> {
 // =============================================================================
 
 async function seedVerifiedProducer(prisma: PrismaClient): Promise<void> {
-  // Round 4 set 2: verified = every required company document approved, for
-  // 12 months from the seed run (so the badge is live whenever it is seeded).
+  // Round 4 set 2: verified = the representative's ID approved (required
+  // since 2026-12-17; the registry and tax card are optional and on file
+  // too), for 12 months from the seed run (so the badge is live whenever it
+  // is seeded).
   const verifiedAt = new Date();
   const verificationExpiresAt = new Date(verifiedAt);
   verificationExpiresAt.setUTCFullYear(verifiedAt.getUTCFullYear() + 1);
@@ -102,7 +104,8 @@ async function seedVerifiedProducer(prisma: PrismaClient): Promise<void> {
     taxIdNumber,
     reviewedAt: verifiedAt,
     reviewedBy: "seed-admin",
-    expiresAt: verificationExpiresAt,
+    // Only the required ID carries the approval's end.
+    expiresAt: kind === "REPRESENTATIVE_ID" ? verificationExpiresAt : null,
     // The retention sweep has already destroyed the scans of decided rows.
     documentDeletedAt: verifiedAt,
     createdAt: filedAt,

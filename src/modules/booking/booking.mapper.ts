@@ -16,6 +16,8 @@ import type {
 
 import { publishedLocation } from "../project/published-location";
 
+import { isBookingClosed } from "./booking-closed";
+
 // =============================================================================
 // Booking read-model assembly.
 // -----------------------------------------------------------------------------
@@ -38,7 +40,9 @@ function pickPrimaryPhoto(media: MediaAsset[]): string | null {
 }
 
 /**
- * Who is reading this booking. Drives the address reveal and nothing else.
+ * Who is reading this booking. Drives the address reveal and, since round 4
+ * simplification 02, `cancelReasonCode` (the talent's only) and
+ * `cancelledByViewer`, nothing else.
  *
  * `'unknown'` is the default everywhere, and it reveals nothing. A reveal
  * rule that fails open is a reveal rule that will eventually be got wrong at
@@ -115,6 +119,24 @@ export function toBookingProducerPreview(
 }
 
 /**
+ * Round 4 simplification 02: did the reader's own action cancel it? The
+ * producer's cancel, reject or un-shortlist (PRODUCER) for the producer; a
+ * withdrawal (TALENT) for the talent. A block (BLOCKED: the talent blocked,
+ * they did not cancel), a platform cancel (SYSTEM) and an old row the
+ * backfill could not attribute (null) read false for both, so neither side
+ * is told "You cancelled" for something they did not do.
+ */
+function cancelledByViewer(
+  booking: Pick<BookingWithEmbeds, "status" | "cancelReasonCode">,
+  viewer: BookingViewer,
+): boolean {
+  if (booking.status !== "CANCELLED") return false;
+  if (viewer === "producer") return booking.cancelReasonCode === "PRODUCER";
+  if (viewer === "talent") return booking.cancelReasonCode === "TALENT";
+  return false;
+}
+
+/**
  * Project a Booking row to the wire shape. The embed parameter mirrors the
  * application mapper:
  *   - 'talent'   → embeds role + producer (talent's bookings list)
@@ -129,11 +151,15 @@ export function toBookingProducerPreview(
  * previews to attach, and 'full' is used by write responses read by both
  * parties — inferring the audience from it would reveal a producer's shoot
  * address to whoever happened to trigger the write. Pass `opts.viewer`.
+ *
+ * `opts.side` names the reading side where the address must still stay
+ * hidden (the thread offer card): it drives `cancelReasonCode` and
+ * `cancelledByViewer` only. It defaults to `opts.viewer`.
  */
 export function toBookingView(
   booking: BookingWithEmbeds,
   embed: "none" | "talent" | "producer" | "full" | "role" = "full",
-  opts: { viewer?: BookingViewer } = {},
+  opts: { viewer?: BookingViewer; side?: BookingViewer } = {},
 ): BookingView {
   const embedRole = embed !== "none";
   const embedTalent = embed === "producer" || embed === "full";
@@ -142,6 +168,7 @@ export function toBookingView(
     booking.status,
     opts.viewer ?? "unknown",
   );
+  const side = opts.side ?? opts.viewer ?? "unknown";
 
   return {
     id: booking.id,
@@ -155,6 +182,17 @@ export function toBookingView(
     note: booking.note ?? null,
     declineReason: booking.declineReason ?? null,
     cancellationReason: booking.cancellationReason ?? null,
+    // Round 4 simplification 02: that the talent's block cancelled it is the
+    // talent's to know only. The producer, and an 'unknown' reader, get null.
+    cancelReasonCode:
+      side === "talent" &&
+      booking.status === "CANCELLED" &&
+      booking.cancelReasonCode === "BLOCKED"
+        ? "BLOCKED"
+        : null,
+    cancelledByViewer: cancelledByViewer(booking, side),
+    // Neutral, same for both sides: no action works while it is true.
+    closed: isBookingClosed(booking),
     issuedAt: booking.issuedAt.toISOString(),
     acceptedAt: booking.acceptedAt?.toISOString() ?? null,
     declinedAt: booking.declinedAt?.toISOString() ?? null,

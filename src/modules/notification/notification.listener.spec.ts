@@ -166,6 +166,28 @@ describe("NotificationListener verification deep-links", () => {
     );
   });
 
+  it("says 'verified' for an approval that grants — the expiry sweep's grant sends the same (2026-12-17)", async () => {
+    const { listener, notifications } = makeListener();
+
+    // What ProducerVerificationService.grantCompletedSets emits.
+    await listener.onVerificationApproved({
+      ...base,
+      kind: "REPRESENTATIVE_ID",
+      filedAs: "PRODUCER",
+    });
+
+    expect(notifications.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "VERIFICATION_APPROVED",
+        title: "Verification approved",
+        body: "Your verification was approved. Your account now shows as verified.",
+        subjectId: "v1",
+        actionRoute: "/verify-producer",
+        params: expect.not.objectContaining({ incomplete: "1" }),
+      }),
+    );
+  });
+
   it("uses the partly-approved copy when the producer still has documents to go", async () => {
     const { listener, notifications } = makeListener();
 
@@ -189,7 +211,7 @@ describe("NotificationListener verification deep-links", () => {
 
     await listener.onVerificationApproved({
       ...base,
-      kind: "TAX_ID",
+      kind: "REPRESENTATIVE_ID",
       filedAs: "PRODUCER",
       incomplete: true,
       renewal: true,
@@ -433,6 +455,7 @@ describe("NotificationListener.onTalentUnavailable", () => {
       { projectId: "proj-1", projectTitle: "Cairo Nights" },
       { projectId: "proj-2", projectTitle: "Nile Ad" },
     ],
+    cancelledBookings: [],
   };
 
   it("writes one STANDARD row per project, linked to the project", async () => {
@@ -478,5 +501,61 @@ describe("NotificationListener.onTalentUnavailable", () => {
     await listener.onTalentUnavailable({ ...payload, projects: [] });
     expect(notifications.record).not.toHaveBeenCalled();
     expect(push.fanOutMany).not.toHaveBeenCalled();
+  });
+
+  // Simplification 02: a booking the block cancelled.
+  const cancelled = {
+    ...payload,
+    projects: [{ projectId: "proj-1", projectTitle: "Cairo Nights" }],
+    cancelledBookings: [
+      {
+        bookingId: "booking-9",
+        applicationId: "app-9",
+        roleTitle: "Lead",
+        projectId: "proj-2",
+        projectTitle: "Nile Ad",
+      },
+    ],
+  };
+
+  it("writes one INSTANT PRODUCER_BOOKING_CANCELLED row per cancelled booking, in the same batch", async () => {
+    const { listener, notifications, push } = makeListener();
+    await listener.onTalentUnavailable(cancelled);
+    expect(notifications.record).toHaveBeenCalledTimes(2);
+    expect(notifications.record).toHaveBeenCalledWith({
+      userId: "user-producer",
+      type: "PRODUCER_BOOKING_CANCELLED",
+      priority: "INSTANT",
+      title: "Booking cancelled",
+      body: "Your booking of Sara Test for Lead on Nile Ad was cancelled.",
+      subjectType: "booking",
+      subjectId: "booking-9",
+      actionRoute: "/applications/app-9",
+      params: { talent: "Sara Test", role: "Lead", project: "Nile Ad" },
+    });
+    expect(notifications.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "TALENT_UNAVAILABLE",
+        subjectId: "proj-1",
+      }),
+    );
+    expect(push.fanOutMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the booking notice neutral in both languages", async () => {
+    const { listener, notifications, prisma } = makeListener();
+    prisma.user.findMany.mockImplementation(
+      async (args: { where: { id: { in: string[] } } }) =>
+        args.where.id.in.map((id) => ({ id, locale: "ar" })),
+    );
+    await listener.onTalentUnavailable({ ...cancelled, projects: [] });
+    const [row] = notifications.record.mock.calls.map(
+      ([r]) => r as { title: string; body: string },
+    );
+    expect(row).toMatchObject({
+      title: "الحجز اتلغى",
+      body: "حجز Sara Test لدور Lead في Nile Ad اتلغى.",
+    });
+    expect(`${row.title} ${row.body}`).not.toMatch(/block|reason|حظر|بلوك/i);
   });
 });

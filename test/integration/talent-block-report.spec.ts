@@ -327,6 +327,7 @@ describe("integration — talent block input, report and admin read (round 4 set
         declinedBookings: 0,
         declinedInvitations: 0,
         closedThreads: 0,
+        cancelledBookings: 0,
       },
       reportId: null,
       createdAt: expect.any(String),

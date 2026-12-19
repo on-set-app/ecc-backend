@@ -756,6 +756,15 @@ export const ProjectView = z.object({
   lng: z.number().nullable(),
   status: z.enum(ProjectStatusValues),
   rolesFrozen: z.boolean(),
+  // Owner rule 2026-12-17: may the producer add a role right now? True iff
+  // the status takes roles (PUBLISHED, or DRAFT with rolesFrozen false) AND
+  // applyDeadline has not passed — the same Cairo-day rule as applications:
+  // open through the whole deadline day, passed from the first instant of
+  // the next Cairo day. A null deadline never passes. Computed when the view
+  // is built. The app hides the add-role button when false, and still
+  // handles 409 PROJECT_ROLE_DEADLINE_PASSED from POST /projects/:id/roles,
+  // which a screen left open across midnight will meet.
+  canAddRoles: z.boolean(),
   moderatedAt: z.string().datetime().nullable(),
   moderatedBy: z.string().nullable(),
   // ON-SET Phase 9 — when the producer wrapped this. Null on every status
@@ -814,8 +823,11 @@ export const RoleStats = FunnelCounts.extend({
    * mark-seen call, never by a GET.
    */
   newCount: z.number().int(),
-  /** Live applications carrying a submitted self-tape. */
-  withTape: z.number().int(),
+  /**
+   * @deprecated Self-tape removed (simplification); always 0; field removed
+   * next release. Builds already on phones still read it.
+   */
+  withTape: z.literal(0),
 });
 export type RoleStats = z.infer<typeof RoleStats>;
 

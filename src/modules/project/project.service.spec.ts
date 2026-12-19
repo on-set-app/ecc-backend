@@ -1200,6 +1200,171 @@ describe("ProjectService.addRole", () => {
   });
 });
 
+// Owner rule 2026-12-17: roles only until the project's apply deadline, by the
+// shared Cairo-day rule. January, so Cairo is UTC+2: the 15th's Cairo day runs
+// 2026-01-14T22:00Z → 2026-01-15T22:00Z.
+describe("ProjectService.addRole — the project's deadline (owner rule 2026-12-17)", () => {
+  // The DateField encoding of the 15th: 02:00 in Cairo, on the 15th.
+  const DEADLINE = new Date("2026-01-15T00:00:00.000Z");
+  const DEADLINE_PASSED = {
+    code: "PROJECT_ROLE_DEADLINE_PASSED",
+    status: 409,
+    params: { applyDeadline: "2026-01-15T00:00:00.000Z" },
+  };
+
+  afterEach(() => jest.useRealTimers());
+
+  function serviceFor(project: Partial<Project>, now: string) {
+    jest.useFakeTimers({ now: new Date(now) });
+    const made = makeService();
+    made.repo.findById.mockResolvedValue(
+      withRoles(makeProjectRow(project as Partial<Project>)),
+    );
+    made.roleRepo.create.mockResolvedValue(makeRoleRow());
+    return made;
+  }
+
+  it.each(["DRAFT", "PUBLISHED"] as const)(
+    "adds a role to a %s project before its deadline day",
+    async (status) => {
+      const { svc, roleRepo } = serviceFor(
+        { status, applyDeadline: DEADLINE } as Partial<Project>,
+        "2026-01-13T10:00:00.000Z",
+      );
+      await svc.addRole("u1", "pr1", validAddRoleInput);
+      expect(roleRepo.create).toHaveBeenCalled();
+    },
+  );
+
+  it("adds a role late on the deadline day itself (23:30 in Cairo)", async () => {
+    const { svc, roleRepo } = serviceFor(
+      { applyDeadline: DEADLINE } as Partial<Project>,
+      "2026-01-15T21:30:00.000Z",
+    );
+    await svc.addRole("u1", "pr1", validAddRoleInput);
+    expect(roleRepo.create).toHaveBeenCalled();
+  });
+
+  it("adds a role up to the last instant of the deadline day (23:59:59.999 in Cairo)", async () => {
+    const { svc, roleRepo } = serviceFor(
+      { applyDeadline: DEADLINE } as Partial<Project>,
+      "2026-01-15T21:59:59.999Z",
+    );
+    await svc.addRole("u1", "pr1", validAddRoleInput);
+    expect(roleRepo.create).toHaveBeenCalled();
+  });
+
+  it.each(["DRAFT", "PUBLISHED"] as const)(
+    "refuses a %s project from the first instant of the next Cairo day (409 PROJECT_ROLE_DEADLINE_PASSED)",
+    async (status) => {
+      const { svc, roleRepo } = serviceFor(
+        { status, applyDeadline: DEADLINE } as Partial<Project>,
+        "2026-01-15T22:00:00.000Z",
+      );
+      await expect(
+        svc.addRole("u1", "pr1", validAddRoleInput),
+      ).rejects.toMatchObject({
+        ...DEADLINE_PASSED,
+        message:
+          "The deadline for this project has passed. Move the deadline to add roles.",
+      });
+      // Nothing written — and a live project is not sent back to review.
+      expect(roleRepo.create).not.toHaveBeenCalled();
+    },
+  );
+
+  it("refuses days after the deadline too", async () => {
+    const { svc } = serviceFor(
+      { status: "PUBLISHED", applyDeadline: DEADLINE } as Partial<Project>,
+      "2026-03-01T09:00:00.000Z",
+    );
+    await expect(
+      svc.addRole("u1", "pr1", validAddRoleInput),
+    ).rejects.toMatchObject(DEADLINE_PASSED);
+  });
+
+  it("goes by the Cairo day whatever time of day the client encoded", async () => {
+    // Cairo midnight of the 15th is still the 14th in UTC.
+    const cairoMidnight = new Date("2026-01-14T22:00:00.000Z");
+    const open = serviceFor(
+      { applyDeadline: cairoMidnight } as Partial<Project>,
+      "2026-01-15T21:59:00.000Z",
+    );
+    await open.svc.addRole("u1", "pr1", validAddRoleInput);
+    expect(open.roleRepo.create).toHaveBeenCalled();
+
+    const closed = serviceFor(
+      { applyDeadline: cairoMidnight } as Partial<Project>,
+      "2026-01-15T22:00:00.000Z",
+    );
+    await expect(
+      closed.svc.addRole("u1", "pr1", validAddRoleInput),
+    ).rejects.toMatchObject({
+      code: "PROJECT_ROLE_DEADLINE_PASSED",
+      params: { applyDeadline: "2026-01-14T22:00:00.000Z" },
+    });
+  });
+
+  it.each(["DRAFT", "PUBLISHED"] as const)(
+    "has no limit on a %s project without a deadline (legacy rows)",
+    async (status) => {
+      const { svc, roleRepo } = serviceFor(
+        { status, applyDeadline: null } as Partial<Project>,
+        "2030-01-01T00:00:00.000Z",
+      );
+      await svc.addRole("u1", "pr1", validAddRoleInput);
+      expect(roleRepo.create).toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["CLOSED", {}],
+    ["PENDING_REVIEW", {}],
+    ["REJECTED", { rolesFrozen: true }],
+    ["DRAFT", { rolesFrozen: true }],
+  ] as const)(
+    "answers PROJECT_NOT_EDITABLE, not the deadline, on a %s project past it",
+    async (status, extra) => {
+      const { svc, roleRepo } = serviceFor(
+        { status, applyDeadline: DEADLINE, ...extra } as Partial<Project>,
+        "2026-02-01T10:00:00.000Z",
+      );
+      await expect(
+        svc.addRole("u1", "pr1", validAddRoleInput),
+      ).rejects.toMatchObject({ code: "PROJECT_NOT_EDITABLE", status: 409 });
+      expect(roleRepo.create).not.toHaveBeenCalled();
+    },
+  );
+
+  it("still answers 404 to a non-owner of a project past its deadline", async () => {
+    const { svc } = serviceFor(
+      { producerId: "p-other", applyDeadline: DEADLINE } as Partial<Project>,
+      "2026-02-01T10:00:00.000Z",
+    );
+    await expect(
+      svc.addRole("u1", "pr1", validAddRoleInput),
+    ).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it.each([
+    ["late on the deadline day", "2026-01-15T21:30:00.000Z", true],
+    [
+      "at the first instant of the next Cairo day",
+      "2026-01-15T22:00:00.000Z",
+      false,
+    ],
+  ])(
+    "getOne says canAddRoles the same way, %s",
+    async (_label, now, expected) => {
+      const { svc } = serviceFor(
+        { status: "PUBLISHED", applyDeadline: DEADLINE } as Partial<Project>,
+        now,
+      );
+      expect((await svc.getOne("u1", "pr1")).canAddRoles).toBe(expected);
+    },
+  );
+});
+
 describe("ProjectService.updateRole", () => {
   it("patches a role on a DRAFT project the actor owns", async () => {
     const { svc, roleRepo } = makeService();
@@ -2700,7 +2865,6 @@ describe("ProjectService.close", () => {
       raced: false,
       project: closed,
       rolesClosed: 2,
-      cancelledTapeRequests: [],
     });
 
     const view = await svc.close("u1", "pr1");
@@ -2803,54 +2967,6 @@ describe("ProjectService.close", () => {
     });
   });
 
-  it("notifies each talent whose self-tape request the close cancelled", async () => {
-    const { svc, repo } = makeService();
-    repo.findById.mockResolvedValue(
-      withRoles(makeProjectRow({ status: "PUBLISHED" })),
-    );
-    repo.findLiveBookings.mockResolvedValue([]);
-    repo.closeProject.mockResolvedValue({
-      raced: false,
-      project: withRoles(
-        makeProjectRow({ status: "CLOSED", closedAt: new Date() }),
-      ),
-      rolesClosed: 1,
-      cancelledTapeRequests: [
-        {
-          id: "tr1",
-          applicationId: "a1",
-          talentId: "t1",
-          producerId: "p1",
-          talent: { displayName: "Nour", userId: "u-talent" },
-          producer: { companyName: "Studio" },
-          application: {
-            role: {
-              id: "r1",
-              title: "بطل أول",
-              project: { title: "تجربة أداء" },
-            },
-          },
-        },
-      ],
-    });
-
-    await svc.close("u1", "pr1");
-
-    // The ordinary cancellation event, not a bespoke one — the talent gets
-    // the same notification they would if the producer had cancelled by hand.
-    expect(
-      (svc as unknown as { events: { emitAsync: jest.Mock } }).events.emitAsync,
-    ).toHaveBeenCalledWith(
-      "tape_request.cancelled",
-      expect.objectContaining({
-        tapeRequestId: "tr1",
-        recipientUserId: "u-talent",
-        roleTitle: "بطل أول",
-        projectTitle: "تجربة أداء",
-      }),
-    );
-  });
-
   it.each(["DRAFT", "PENDING_REVIEW", "CLOSED", "REJECTED"] as const)(
     "refuses to close a %s project",
     async (status) => {
@@ -2897,7 +3013,7 @@ describe("ProjectService.statsForProject", () => {
         booked: 1,
         rejected: 5,
         newCount: 3,
-        withTape: 2,
+        withTape: 0 as const,
       },
     ],
   };

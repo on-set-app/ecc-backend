@@ -171,7 +171,7 @@ describe("link state", () => {
 describe("isTalentMediaKey", () => {
   it("accepts only keys under the talent's own prefix, with no odd segments", () => {
     expect(isTalentMediaKey("talent/t1/image/a.jpg", "t1")).toBe(true);
-    expect(isTalentMediaKey("talent/t1/tape/x.mp4", "t1")).toBe(true);
+    expect(isTalentMediaKey("talent/t1/video/x.mp4", "t1")).toBe(true);
     expect(isTalentMediaKey("talent/t2/image/a.jpg", "t1")).toBe(false);
     expect(isTalentMediaKey("talent/t10/image/a.jpg", "t1")).toBe(false);
     expect(isTalentMediaKey("talent/t1/../t2/image/a.jpg", "t1")).toBe(false);

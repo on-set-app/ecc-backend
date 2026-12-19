@@ -1,3 +1,4 @@
+import { BookingClosedError } from "../../common/errors/domain-errors";
 import type { PrismaService } from "../../infra/prisma/prisma.service";
 
 import { RatingRepository, type CreateRatingData } from "./rating.repository";
@@ -21,8 +22,14 @@ function makePrisma() {
       aggregate: jest.fn(),
       count: jest.fn(),
     },
-    talentProfile: { update: jest.fn().mockResolvedValue(undefined) },
+    talentProfile: {
+      update: jest.fn().mockResolvedValue(undefined),
+      // assertBookingOpen: 0 = the talent has not blocked the producer.
+      count: jest.fn().mockResolvedValue(0),
+    },
     producerProfile: { update: jest.fn().mockResolvedValue(undefined) },
+    // The talent row lock taken before the block check.
+    $queryRaw: jest.fn().mockResolvedValue([]),
   };
   const prisma = {
     $transaction: jest
@@ -111,6 +118,25 @@ describe("RatingRepository.createAndRecalcAggregates — recommendPct", () => {
       where: { id: "p1" },
       data: { ratingAvg: 4, ratingCount: 1 },
     });
+    expect(tx.talentProfile.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("RatingRepository.createAndRecalcAggregates — block (simplification 02)", () => {
+  it("locks the talent row, then refuses with BOOKING_CLOSED when the talent blocked the producer", async () => {
+    const { prisma, tx } = makePrisma();
+    tx.talentProfile.count.mockResolvedValue(1);
+
+    const repo = new RatingRepository(prisma as unknown as PrismaService);
+    await expect(repo.createAndRecalcAggregates(ratingData())).rejects.toThrow(
+      BookingClosedError,
+    );
+
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(tx.talentProfile.count).toHaveBeenCalledWith({
+      where: { id: "t1", blockedProducers: { has: "p1" } },
+    });
+    expect(tx.rating.create).not.toHaveBeenCalled();
     expect(tx.talentProfile.update).not.toHaveBeenCalled();
   });
 });

@@ -8,8 +8,13 @@ import { NotFoundError } from "../../../common/errors/app-error";
 import { TalentBlockLimitError } from "../../../common/errors/domain-errors";
 import { PrismaService } from "../../../infra/prisma/prisma.service";
 
+import { bookingsABlockCancels } from "./block-bookings";
 import { runBlockCascade, type BlockCascadeResult } from "./block-cascade";
-import { NEW_BLOCK_ROW_COUNTS, recordBlockOutcome } from "./block-outcome";
+import {
+  NEW_BLOCK_ROW_COUNTS,
+  blockOutcomeCounts,
+  recordBlockOutcome,
+} from "./block-outcome";
 import { fileBlockReport, type BlockReportArgs } from "./block-report";
 
 // =============================================================================
@@ -47,6 +52,19 @@ export interface BlockOutcome {
   readonly reportId: string | null;
 }
 
+/** A booking the block preview lists (GET /v1/talents/me/block-preview). */
+export interface BlockPreviewRow {
+  readonly id: string;
+  readonly role: {
+    readonly title: string;
+    readonly project: {
+      readonly title: string;
+      readonly shootStart: Date | null;
+      readonly shootEnd: Date | null;
+    };
+  };
+}
+
 @Injectable()
 export class TalentBlockRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -78,7 +96,7 @@ export class TalentBlockRepository {
         await recordBlockOutcome(tx, {
           talentId: args.talentId,
           producerId: args.producerId,
-          cascade,
+          cascade: blockOutcomeCounts(cascade),
           reportId,
         });
         return { producerUserId: producer.userId, cascade, reportId };
@@ -88,6 +106,36 @@ export class TalentBlockRepository {
         maxWait: BLOCK_TRANSACTION_MAX_WAIT_MS,
       },
     );
+  }
+
+  /**
+   * The bookings a block would cancel if it ran at `now`: the cascade's own
+   * filter, soonest shoot first. No producer check, so an unknown id reads
+   * as an empty list.
+   */
+  bookingsABlockCancels(
+    talentId: string,
+    producerId: string,
+    now: Date,
+  ): Promise<BlockPreviewRow[]> {
+    return this.prisma.booking.findMany({
+      where: bookingsABlockCancels(talentId, producerId, now),
+      select: {
+        id: true,
+        role: {
+          select: {
+            title: true,
+            project: {
+              select: { title: true, shootStart: true, shootEnd: true },
+            },
+          },
+        },
+      },
+      orderBy: [
+        { role: { project: { shootStart: { sort: "asc", nulls: "last" } } } },
+        { id: "asc" },
+      ],
+    });
   }
 
   /**
@@ -113,8 +161,8 @@ export class TalentBlockRepository {
 
 /**
  * Serialises one talent's blocks and unblocks. FOR NO KEY UPDATE, not FOR
- * UPDATE: the foreign-key checks on Booking, TapeRequest, Invitation and
- * Thread take FOR KEY SHARE on the talent row, which FOR UPDATE would block.
+ * UPDATE: the foreign-key checks on Booking, Invitation and Thread take
+ * FOR KEY SHARE on the talent row, which FOR UPDATE would block.
  * A producer issuing an offer (Application lock, then the booking insert's
  * check on talentId) would then wait on the block while the block waits on
  * that Application: a deadlock. NO KEY UPDATE still excludes another

@@ -1,7 +1,9 @@
-// on-set.app invite links (docs/referral/LINKS.md, docs/referral/CONTRACT.md §1 and §3).
+// on-set.app invite links (docs/referral/LINKS.md, docs/referral/CONTRACT.md §1 and §3)
+// and the password reset link's web fallback.
 //   GET /i/:code                                 the invite page (Arabic first, ?lang=en)
-//   GET /.well-known/apple-app-site-association  iOS Universal Links for /i/*
-//   GET /.well-known/assetlinks.json             Android App Links for /i/*
+//   GET|POST /reset-password                     set a new password (lib/reset.js)
+//   GET /.well-known/apple-app-site-association  iOS Universal Links for /i/*, /reset-password
+//   GET /.well-known/assetlinks.json             Android App Links (domain-wide)
 //   GET /                                        302 to HOME_URL when set (needs its own route)
 // Everything else is 404. No analytics, no cookies, nothing stored.
 
@@ -9,6 +11,7 @@ import { lookupCode } from "./lib/api.js";
 import { looksLikeCode, parseCode } from "./lib/code.js";
 import { pickLang } from "./lib/copy.js";
 import { renderPage } from "./lib/page.js";
+import { RESET_PAGE_PATHS, resetPasswordPage } from "./lib/reset.js";
 import { appleAppSiteAssociation, assetLinks } from "./lib/well-known.js";
 
 const INVITE_PREFIX = "/i/";
@@ -31,14 +34,18 @@ const STATUS_BY_STATE = {
 
 export default {
   async fetch(request, env) {
+    const url = new URL(request.url);
+    const path = url.pathname;
+    // The only path that takes a POST; it answers its own 405s.
+    if (RESET_PAGE_PATHS.includes(path)) {
+      return resetPasswordPage(request, env, url);
+    }
     if (request.method !== "GET" && request.method !== "HEAD") {
       return new Response("Method not allowed", {
         status: 405,
         headers: { allow: "GET, HEAD" },
       });
     }
-    const url = new URL(request.url);
-    const path = url.pathname;
 
     if (path === AASA_PATH) return json(request, appleAppSiteAssociation(env));
     if (path === ASSETLINKS_PATH) return json(request, assetLinks(env));

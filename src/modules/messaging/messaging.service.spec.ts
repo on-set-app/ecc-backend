@@ -24,7 +24,6 @@ import type {
   ThreadWithApplicationStatus,
 } from "./messaging.mapper";
 import type { MessagingRepository } from "./messaging.repository";
-import { deriveConversationAfterUnblock } from "./messaging.conversation";
 import { MessagingService } from "./messaging.service";
 
 // =============================================================================
@@ -67,7 +66,6 @@ function makeRepo() {
     setConversationStatus: jest.fn(),
     reopenThread: jest.fn(),
     closeOpenBetween: jest.fn().mockResolvedValue(0),
-    findClosedBetween: jest.fn().mockResolvedValue([]),
     syncConversation: jest.fn(),
   };
 }
@@ -423,8 +421,11 @@ describe("MessagingService.getThread", () => {
 
     const detail = await service.getThread("u-talent", "th1");
 
+    // The reading side rides along for cancelledByViewer (round 4
+    // simplification 02); the card still reveals no address.
     expect(bookingService.findLatestViewForApplication).toHaveBeenCalledWith(
       "a1",
+      "talent",
     );
     expect(detail.applicationStatus).toBe("BOOKED");
     expect(detail.booking?.id).toBe("bk1");
@@ -736,19 +737,6 @@ describe("MessagingService app-icon badge invalidation on thread state", () => {
     const { service, cache } = makeService({ repo });
     await service.closeThreadsBetween("t1", "p1", 0);
     expect(invalidated(cache)).toEqual([]);
-  });
-
-  it("reopenThreadsBetween (unblock) drops both participants' badges", async () => {
-    const repo = makeRepo();
-    repo.findClosedBetween.mockResolvedValueOnce([{ applicationId: "a1" }]);
-    repo.syncConversation.mockResolvedValueOnce({
-      threadId: "th1",
-      before: { open: false, status: "PENDING" },
-      after: { open: true, status: "PENDING" },
-    });
-    const { service, cache } = makeService({ repo });
-    await service.reopenThreadsBetween("t1", "p1");
-    expect(invalidated(cache)).toEqual(expect.arrayContaining(BOTH_BADGES));
   });
 
   it("still drops the thread counts when the user lookup fails", async () => {
@@ -1102,18 +1090,20 @@ function blockedThread(overrides: Partial<ThreadWithApplicationStatus> = {}) {
 }
 
 describe("MessagingService blocks", () => {
+  // Round 4 simplification 02: only the talent is told why; the producer
+  // gets the answer any closed thread gives.
   it.each([
-    ["the talent", "u-talent"],
-    ["the producer", "u-prod"],
+    ["the talent", "u-talent", ThreadBlockedError],
+    ["the producer", "u-prod", ThreadClosedError],
   ])(
     "refuses a message from %s once the talent blocked the producer",
-    async (_who, userId) => {
+    async (_who, userId, error) => {
       const repo = makeRepo();
       repo.findById.mockResolvedValueOnce(blockedThread());
       const { service } = makeService({ repo });
       await expect(
         service.sendMessage(userId, "th1", { body: "hello" }),
-      ).rejects.toThrow(ThreadBlockedError);
+      ).rejects.toThrow(error);
       expect(repo.appendUserMessageInTransaction).not.toHaveBeenCalled();
     },
   );
@@ -1124,6 +1114,44 @@ describe("MessagingService blocks", () => {
     const { service } = makeService({ repo });
     const view = await service.getThread("u-prod", "th1");
     expect(view.state).toBe("CLOSED");
+  });
+
+  // Round 4 simplification 02: the same closed thread, both sides.
+  it("tells only the talent the thread closed because of their block", async () => {
+    const repo = makeRepo();
+    const closed = blockedThread({
+      closedAt: new Date("2026-12-16T10:00:00.000Z"),
+      conversationStatus: "ARCHIVED",
+    });
+    repo.findById.mockResolvedValue(closed);
+    repo.listForUser.mockResolvedValue([closed]);
+    const { service } = makeService({ repo });
+
+    const talentDetail = await service.getThread("u-talent", "th1");
+    const producerDetail = await service.getThread("u-prod", "th1");
+    const talentInbox = await service.listThreads("u-talent", { limit: 20 });
+    const producerInbox = await service.listThreads("u-prod", { limit: 20 });
+
+    expect(talentDetail).toMatchObject({
+      state: "CLOSED",
+      closedByBlock: true,
+    });
+    expect(talentInbox.items[0]).toMatchObject({ closedByBlock: true });
+    expect(producerDetail).toMatchObject({
+      state: "CLOSED",
+      closedByBlock: false,
+    });
+    expect(producerInbox.items[0]).toMatchObject({ closedByBlock: false });
+  });
+
+  it("does not mark a thread closed for another reason as closed by a block", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValueOnce(
+      makeThreadRow({ closedAt: new Date(), conversationStatus: "ARCHIVED" }),
+    );
+    const { service } = makeService({ repo });
+    const view = await service.getThread("u-talent", "th1");
+    expect(view).toMatchObject({ state: "CLOSED", closedByBlock: false });
   });
 
   it("does not open a thread between blocked parties", async () => {
@@ -1150,35 +1178,5 @@ describe("MessagingService blocks", () => {
     const { service } = makeService({ repo });
     await service.closeThreadsBetween("t1", "p1");
     expect(repo.closeOpenBetween).toHaveBeenCalledWith("t1", "p1");
-  });
-
-  it("re-derives every closed thread between the two on unblock", async () => {
-    const repo = makeRepo();
-    repo.findClosedBetween.mockResolvedValue([
-      { applicationId: "a1" },
-      { applicationId: "a2" },
-    ]);
-    repo.syncConversation
-      .mockResolvedValueOnce({
-        threadId: "th1",
-        before: { status: "ARCHIVED", open: false },
-        after: { status: "PENDING", open: true },
-      })
-      .mockResolvedValueOnce({
-        threadId: "th2",
-        before: { status: "ARCHIVED", open: false },
-        after: { status: "ARCHIVED", open: false },
-      });
-    const { service } = makeService({ repo });
-    await service.reopenThreadsBetween("t1", "p1");
-    expect(repo.findClosedBetween).toHaveBeenCalledWith("t1", "p1");
-    expect(repo.syncConversation).toHaveBeenCalledWith(
-      "a1",
-      deriveConversationAfterUnblock,
-    );
-    expect(repo.syncConversation).toHaveBeenCalledWith(
-      "a2",
-      deriveConversationAfterUnblock,
-    );
   });
 });

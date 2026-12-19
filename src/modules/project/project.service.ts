@@ -8,7 +8,6 @@ import {
   CreateProjectCoverUrlInput,
   PROJECT_COVER_KEY_SEGMENT,
   ProjectCoverUrlView,
-  type TapeRequestEventPayload,
   AddRoleInput,
   CLOSE_BLOCKERS_NAMED_MAX,
   CreateProjectInput,
@@ -55,6 +54,7 @@ import {
   ProjectNothingToReopenError,
   ProjectNotDeletableError,
   ProjectRequiresRoleError,
+  ProjectRoleDeadlinePassedError,
   RoleAgeBelowAdultError,
   RoleNotClosableError,
   RoleNotDeletableError,
@@ -66,6 +66,7 @@ import { ProducerRepository } from "../producer/producer.repository";
 import { ProjectTypeInvalidError } from "../project-type-taxonomy/project-type.errors";
 import { ProjectTypeTaxonomyService } from "../project-type-taxonomy/project-type-taxonomy.service";
 
+import { acceptsNewRoles, isRoleDeadlinePassed } from "./add-role.rules";
 import {
   assertDeadlineChange,
   assertDeadlineForSubmit,
@@ -723,9 +724,8 @@ export class ProjectService {
    * this is the only thing that assigns it.
    *
    * Close REFUSES while any booking is ISSUED or ACCEPTED. It does not
-   * cascade through them, and that asymmetry is deliberate: everything close
-   * does touch (open roles, outstanding tape requests) costs a talent an
-   * opportunity, while cancelling an ACCEPTED booking costs them a day they
+   * cascade through them, and that asymmetry is deliberate: what close does
+   * touch (open roles) costs a talent an opportunity, while cancelling an ACCEPTED booking costs them a day they
    * already cleared and turned other work down for. The producer cancels
    * those one at a time through the booking state machine, which notifies
    * the talent — the path they would take if they had thought about it.
@@ -733,10 +733,6 @@ export class ProjectService {
    * What it does cascade to:
    *   - every still-open role → closed (no `autoClosedAt`, so a later
    *     deadline extension cannot resurrect a project the producer wrapped)
-   *   - every REQUESTED self-tape → CANCELLED, with the talent notified
-   *     through the ordinary cancellation event. Asking someone to spend an
-   *     evening recording for a project that is over is exactly the waste
-   *     the refusal rule above exists to prevent.
    *
    * Applications keep their own status. There is no "project ended"
    * application state, and inventing one mid-phase would fork a vocabulary
@@ -775,24 +771,6 @@ export class ProjectService {
         LIVE_BOOKING_STATUSES,
       );
       throw this.liveBookingsError(raced);
-    }
-
-    // After the commit, never inside it: an emit that fired on a transaction
-    // that then rolled back would tell talents their tape request was
-    // cancelled when it is still open on their screen.
-    for (const request of result.cancelledTapeRequests) {
-      await emitSettled(this.events, Events.TapeRequestCancelled, {
-        tapeRequestId: request.id,
-        applicationId: request.applicationId,
-        roleId: request.application.role.id,
-        talentId: request.talentId,
-        producerId: request.producerId,
-        recipientUserId: request.talent.userId,
-        roleTitle: request.application.role.title,
-        projectTitle: request.application.role.project.title,
-        producerCompanyName: request.producer.companyName,
-        talentDisplayName: request.talent.displayName,
-      } satisfies TapeRequestEventPayload);
     }
 
     return toProjectView(result.project);
@@ -1019,8 +997,12 @@ export class ProjectService {
   // ===========================================================================
 
   /**
-   * Attach a new role to a DRAFT project. Adding a role is a structural
-   * edit to the project body, so the project status guard (DRAFT) applies.
+   * Attach a new role to a DRAFT (roles not frozen) or PUBLISHED project.
+   * Adding a role is a structural edit to the project body, so the project
+   * status guard applies first; then the apply deadline (owner rule
+   * 2026-12-17). Refusals in order: ownership (404/403), status (409
+   * PROJECT_NOT_EDITABLE), deadline (409 PROJECT_ROLE_DEADLINE_PASSED).
+   * toProjectView's canAddRoles is the same two checks.
    */
   async addRole(
     userId: string,
@@ -1029,12 +1011,20 @@ export class ProjectService {
   ): Promise<RoleView> {
     const project = await this.expectOwnership(userId, projectId);
     // Decision G: a live call can grow a role (and goes back to review).
-    const editable =
-      project.status === "PUBLISHED" ||
-      (project.status === "DRAFT" && !project.rolesFrozen);
-    if (!editable) {
+    if (!acceptsNewRoles(project)) {
       throw new ProjectNotEditableError(
         `Cannot add role while project is ${project.status.toLowerCase()}`,
+      );
+    }
+    // Owner rule 2026-12-17: roles only until the deadline — the whole Cairo
+    // day of it, by the one shared rule. Drafts too: a draft moves its
+    // deadline with PATCH, a live call with PATCH or reopen-applications,
+    // and either re-allows this. No deadline (legacy rows) means no limit.
+    if (isRoleDeadlinePassed(project, new Date())) {
+      throw new ProjectRoleDeadlinePassedError(
+        "The project's deadline has passed",
+        "The deadline for this project has passed. Move the deadline to add roles.",
+        { applyDeadline: project.applyDeadline.toISOString() },
       );
     }
     // QA 2026-11-02: a new role on a live call is new public content, so the

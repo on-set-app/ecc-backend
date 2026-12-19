@@ -10,6 +10,7 @@ import {
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
 import { deleteStaleAuthRateLimits } from "./auth-rate-limit";
+import { deleteStalePasswordResetTokens } from "./password/reset-token";
 
 /** Hourly, on a minute no other sweep uses. */
 export const AUTH_RATE_LIMIT_SWEEP_CRON = "55 * * * *";
@@ -23,6 +24,8 @@ export const AUTH_RATE_LIMIT_SWEEP_CRON = "55 * * * *";
 // in plain text, for good. This sweep deletes a row once the longest window
 // any scope uses has ended more than an hour ago (auth-rate-limit.ts), which
 // changes no limit's answer. Idempotent, so a retried or skipped run is safe.
+// Round 4: the same run deletes password reset tokens a day after they
+// expired (reset-token.ts); the job keeps its name for Cloud Scheduler.
 // =============================================================================
 
 @Injectable()
@@ -52,9 +55,14 @@ export class AuthRateLimitSweepCron implements CronJobSource {
   }
 
   private async sweep(): Promise<void> {
-    const deleted = await deleteStaleAuthRateLimits(this.prisma, new Date());
+    const now = new Date();
+    const deleted = await deleteStaleAuthRateLimits(this.prisma, now);
     if (deleted > 0) {
       this.log.log(`Deleted ${deleted} lapsed auth rate-limit row(s)`);
+    }
+    const resets = await deleteStalePasswordResetTokens(this.prisma, now);
+    if (resets > 0) {
+      this.log.log(`Deleted ${resets} expired password reset token(s)`);
     }
   }
 }

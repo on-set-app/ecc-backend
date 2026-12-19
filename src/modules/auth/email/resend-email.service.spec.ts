@@ -113,3 +113,46 @@ describe("ResendEmailService.sendLoginCode", () => {
     ).rejects.toThrow(/RESEND_API_KEY/);
   });
 });
+
+describe("ResendEmailService.sendPasswordReset", () => {
+  const LINK = "https://on-set.app/reset-password?token=AbC_-123";
+
+  it("POSTs the reset email with the link, in the requested locale", async () => {
+    const fetchMock = mockFetch();
+    const service = new ResendEmailService(makeConfig());
+
+    await service.sendPasswordReset({
+      to: "mona@example.com",
+      link: LINK,
+      locale: "ar",
+      expiresInMinutes: 60,
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(`${RESEND_API_BASE}/emails`);
+    const body = JSON.parse(init.body as string) as Record<string, unknown>;
+    expect(body.to).toEqual(["mona@example.com"]);
+    expect(body.subject).toBe("تغيير كلمة السر لحسابك على ON-SET");
+    expect(body.text).toContain(LINK);
+    expect(body.html).toContain('lang="ar"');
+  });
+
+  it("throws when Resend refuses, without the link in the error", async () => {
+    mockFetch(500, '{"message":"down"}');
+    const service = new ResendEmailService(makeConfig());
+
+    const err = await service
+      .sendPasswordReset({
+        to: "a@b.co",
+        link: LINK,
+        locale: "en",
+        expiresInMinutes: 60,
+      })
+      .catch((e: unknown) => e as Error);
+
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toMatch(/500/);
+    expect((err as Error).message).not.toContain("AbC_-123");
+  });
+});

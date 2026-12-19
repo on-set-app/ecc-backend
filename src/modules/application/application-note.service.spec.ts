@@ -3,6 +3,7 @@ import type { ApplicationNote } from "@prisma/client";
 import { APPLICATION_NOTES_MAX_PER_APPLICATION, ErrorCodes } from "@shared";
 
 import { NotFoundError } from "../../common/errors/app-error";
+import { ApplicationClosedError } from "../../common/errors/domain-errors";
 
 import type { ApplicationNoteRepository } from "./application-note.repository";
 import {
@@ -22,7 +23,7 @@ function note(over: Partial<ApplicationNote> = {}): ApplicationNote {
     id: "n1",
     applicationId: "a1",
     authorUserId: "u-prod",
-    body: "Great timing in the tape",
+    body: "Great timing in the audition",
     createdAt: new Date("2026-11-10T10:00:00.000Z"),
     updatedAt: new Date("2026-11-10T10:00:00.000Z"),
     ...over,
@@ -38,6 +39,8 @@ function makeService() {
   };
   const applications = {
     assertProducerOwnsApplication: jest.fn().mockResolvedValue(undefined),
+    // Ownership, then 403 APPLICATION_CLOSED under a block (simplification 02).
+    assertProducerMayChangeApplication: jest.fn().mockResolvedValue(undefined),
   };
   const svc = new ApplicationNoteService(
     repo as unknown as ApplicationNoteRepository,
@@ -62,7 +65,7 @@ describe("ApplicationNoteService.list", () => {
       {
         id: "n1",
         applicationId: "a1",
-        body: "Great timing in the tape",
+        body: "Great timing in the audition",
         createdAt: "2026-11-10T10:00:00.000Z",
         updatedAt: "2026-11-10T10:00:00.000Z",
       },
@@ -117,7 +120,7 @@ describe("ApplicationNoteService.create", () => {
 
   it("does not write for a stranger's application", async () => {
     const { svc, repo, applications } = makeService();
-    applications.assertProducerOwnsApplication.mockRejectedValue(
+    applications.assertProducerMayChangeApplication.mockRejectedValue(
       new NotFoundError("Application not found"),
     );
 
@@ -125,6 +128,30 @@ describe("ApplicationNoteService.create", () => {
       svc.create("u-other", "a1", { body: "x" }),
     ).rejects.toBeInstanceOf(NotFoundError);
     expect(repo.createCapped).not.toHaveBeenCalled();
+  });
+});
+
+describe("ApplicationNoteService — the applicant blocked the producer", () => {
+  it("refuses a new note with APPLICATION_CLOSED and writes nothing", async () => {
+    const { svc, repo, applications } = makeService();
+    applications.assertProducerMayChangeApplication.mockRejectedValue(
+      new ApplicationClosedError(),
+    );
+    await expect(
+      svc.create("u-prod", "a1", { body: "x" }),
+    ).rejects.toBeInstanceOf(ApplicationClosedError);
+    expect(repo.createCapped).not.toHaveBeenCalled();
+  });
+
+  it("still lists and deletes the producer's own notes (ownership check only)", async () => {
+    const { svc, repo, applications } = makeService();
+    await svc.list("u-prod", "a1");
+    await svc.remove("u-prod", "a1", "n1");
+    expect(
+      applications.assertProducerMayChangeApplication,
+    ).not.toHaveBeenCalled();
+    expect(applications.assertProducerOwnsApplication).toHaveBeenCalledTimes(2);
+    expect(repo.deleteForAuthor).toHaveBeenCalledWith("n1", "a1", "u-prod");
   });
 });
 

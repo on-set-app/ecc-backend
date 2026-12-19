@@ -302,6 +302,20 @@ describe("Didit identity integration", () => {
       // Live: the camera, and an uploaded ID is refused.
       environment = "live";
       expect((await config()).body.producerIdMethod).toBe("DIDIT");
+      // The passport uploaded in sandbox is optional (2026-12-17): it waits
+      // for review without holding up the national ID check, which is filed
+      // as NATIONAL_ID.
+      const { verificationId } = await startFor(producerId);
+      expect(
+        await prisma.verification.findMany({
+          where: { userId: producerId, status: "PENDING" },
+          select: { id: true, kind: true },
+          orderBy: { createdAt: "asc" },
+        }),
+      ).toEqual([
+        { id: expect.any(String), kind: "PASSPORT" },
+        { id: verificationId, kind: "NATIONAL_ID" },
+      ]);
       const other = await makeProducer("INDIVIDUAL");
       await request(ctx.app.getHttpServer())
         .post("/v1/verifications")

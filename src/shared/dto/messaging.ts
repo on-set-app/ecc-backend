@@ -126,6 +126,14 @@ export const ThreadView = z.object({
   // and gate the composer on it.
   conversationStatus: z.enum(ConversationStatusValues),
   closedAt: z.string().datetime().nullable(),
+  /**
+   * Round 4 simplification 02 — true only when the reader is the talent and
+   * they have blocked this producer (the thread is closed because of it):
+   * the app says "You blocked this producer". Always false for the
+   * producer, who sees `state: CLOSED` / `closedAt` and "This conversation
+   * is closed". False again after an unblock.
+   */
+  closedByBlock: z.boolean(),
   lastMessageAt: z.string().datetime(),
   // Unread count for the *requesting* user (computed server-side from
   // the messages.createdAt > {side}LastReadAt comparison).

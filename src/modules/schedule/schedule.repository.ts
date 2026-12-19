@@ -35,11 +35,12 @@ export type ShootDueRow = {
 
 export type RatingDueRow = {
   id: string;
+  producerId: string;
   role: {
     title: string;
     project: { title: string; producer: { companyName: string } };
   };
-  talent: { userId: string };
+  talent: { userId: string; blockedProducers: string[] };
 };
 
 const SHOOT_SELECT = {
@@ -185,6 +186,7 @@ export class ScheduleRepository {
       },
       select: {
         id: true,
+        producerId: true,
         role: {
           select: {
             title: true,
@@ -196,7 +198,9 @@ export class ScheduleRepository {
             },
           },
         },
-        talent: { select: { userId: true } },
+        // Round 4 simplification 02: a blocked pair cannot rate, so the
+        // sweep stamps their row and sends nothing (see ScheduleService).
+        talent: { select: { userId: true, blockedProducers: true } },
       },
       take: limit,
     });

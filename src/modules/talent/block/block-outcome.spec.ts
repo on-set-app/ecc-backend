@@ -1,7 +1,9 @@
 import type { Prisma } from "@prisma/client";
 
+import type { BlockCascadeResult } from "./block-cascade";
 import {
   NEW_BLOCK_ROW_COUNTS,
+  blockOutcomeCounts,
   recordBlockOutcome,
   storedCascade,
 } from "./block-outcome";
@@ -15,6 +17,7 @@ const COUNTS = {
   declinedBookings: 1,
   declinedInvitations: 3,
   closedThreads: 4,
+  cancelledBookings: 5,
 };
 
 function makeTx() {
@@ -45,10 +48,10 @@ describe("recordBlockOutcome", () => {
       expect(sql).toContain(`"${column}" = "${column}" + $`);
     }
     expect(sql).toContain(
-      `"reportId" = COALESCE(CAST($5 AS TEXT), "reportId")`,
+      `"reportId" = COALESCE(CAST($6 AS TEXT), "reportId")`,
     );
-    expect(sql).toContain(`WHERE "talentId" = $6 AND "producerId" = $7`);
-    expect(statement().values).toEqual([2, 1, 3, 4, "r1", "t1", "p1"]);
+    expect(sql).toContain(`WHERE "talentId" = $7 AND "producerId" = $8`);
+    expect(statement().values).toEqual([2, 1, 3, 4, 5, "r1", "t1", "p1"]);
   });
 
   it("binds a null report id, which keeps the stored one", async () => {
@@ -59,7 +62,7 @@ describe("recordBlockOutcome", () => {
       cascade: NEW_BLOCK_ROW_COUNTS,
       reportId: null,
     });
-    expect(statement().values).toEqual([0, 0, 0, 0, null, "t1", "p1"]);
+    expect(statement().values).toEqual([0, 0, 0, 0, 0, null, "t1", "p1"]);
   });
 
   it("does not touch updatedAt", async () => {
@@ -72,22 +75,34 @@ describe("recordBlockOutcome", () => {
     });
     expect(statement().text).not.toContain("updatedAt");
   });
+});
 
-  it("writes only the four wire counts, not the tape requests", async () => {
-    const { client, statement } = makeTx();
-    await recordBlockOutcome(client, {
-      talentId: "t1",
-      producerId: "p1",
-      cascade: { ...COUNTS, declinedTapeRequests: 9 } as typeof COUNTS,
-      reportId: null,
+describe("blockOutcomeCounts", () => {
+  it("stores the cancelled bookings as a count", () => {
+    const cancelled = { applicationId: "a", roleTitle: "R", projectId: "p" };
+    const cascade = {
+      withdrawnApplications: 2,
+      declinedBookings: 1,
+      declinedInvitations: 3,
+      closedThreads: 4,
+      cancelledBookings: [
+        { ...cancelled, bookingId: "b1", projectTitle: "One" },
+        { ...cancelled, bookingId: "b2", projectTitle: "Two" },
+      ],
+      affectedProjects: [],
+    } as unknown as BlockCascadeResult;
+    expect(blockOutcomeCounts(cascade)).toEqual({
+      withdrawnApplications: 2,
+      declinedBookings: 1,
+      declinedInvitations: 3,
+      closedThreads: 4,
+      cancelledBookings: 2,
     });
-    expect(statement().text).not.toContain("Tape");
-    expect(statement().values).not.toContain(9);
   });
 });
 
 describe("storedCascade", () => {
-  it("gives the four counts when the row has them", () => {
+  it("gives the five counts when the row has them", () => {
     expect(storedCascade(COUNTS)).toEqual(COUNTS);
   });
 
@@ -102,11 +117,13 @@ describe("storedCascade", () => {
         declinedBookings: null,
         declinedInvitations: null,
         closedThreads: null,
+        cancelledBookings: null,
       }),
     ).toBeNull();
   });
 
   it("gives null rather than a partial set", () => {
     expect(storedCascade({ ...COUNTS, closedThreads: null })).toBeNull();
+    expect(storedCascade({ ...COUNTS, cancelledBookings: null })).toBeNull();
   });
 });

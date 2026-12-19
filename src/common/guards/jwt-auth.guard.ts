@@ -9,7 +9,10 @@ import { JwtService } from "@nestjs/jwt";
 import type { Request } from "express";
 
 import { AppConfigService } from "../../config/config.service";
-import { PrincipalStatusService } from "../../infra/principal/principal-status.service";
+import {
+  type PrincipalStatus,
+  PrincipalStatusService,
+} from "../../infra/principal/principal-status.service";
 import { IS_PUBLIC_KEY } from "../decorators/public.decorator";
 import { UnauthorizedError } from "../errors/app-error";
 
@@ -22,6 +25,8 @@ export interface AccessTokenClaims {
   jti: string;
   /** Session family (QA 2026-11-02); absent on tokens minted before it. */
   fam?: string;
+  /** User.sessionVersion when minted (round 4); absent reads as 0. */
+  sv?: number;
   iat?: number;
   exp?: number;
 }
@@ -80,7 +85,11 @@ export class JwtAuthGuard implements CanActivate {
     }
 
     // A logged-out (or reuse-revoked) session's access token stops here
-    // rather than at expiry.
+    // rather than at expiry; so does one minted before the account's
+    // sessions were ended (a reset, the takeover guard).
+    if (sessionEnded(claims, status)) {
+      throw new UnauthorizedError("Session has been revoked");
+    }
     if (claims.fam && (await this.principals.isFamilyRevoked(claims.fam))) {
       throw new UnauthorizedError("Session has been revoked");
     }
@@ -99,6 +108,7 @@ export class JwtAuthGuard implements CanActivate {
       if (claims.typ !== "access") return undefined;
       const status = await this.principals.getStatus(claims.sub);
       if (!status || status.deletedAt) return undefined;
+      if (sessionEnded(claims, status)) return undefined;
       if (claims.fam && (await this.principals.isFamilyRevoked(claims.fam))) {
         return undefined;
       }
@@ -115,4 +125,16 @@ export class JwtAuthGuard implements CanActivate {
     if (scheme?.toLowerCase() !== "bearer" || !token) return undefined;
     return token;
   }
+}
+
+/**
+ * Minted at a session version the account has moved past. Only "behind"
+ * counts: a pair issued right after the move carries a version newer than
+ * a status this instance cached a moment before, and is fine.
+ */
+function sessionEnded(
+  claims: AccessTokenClaims,
+  status: PrincipalStatus,
+): boolean {
+  return (claims.sv ?? 0) < status.sessionVersion;
 }

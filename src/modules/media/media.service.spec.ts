@@ -283,23 +283,15 @@ describe("MediaService", () => {
       );
     });
 
-    it("omits publicUrl for a TAPE presign (Q1.6, QA F-17)", async () => {
-      const { svc, r2 } = make();
-      r2.createPresignedPut.mockResolvedValue({
-        key: "talent/t1/tape/01.mp4",
-        uploadUrl: "https://upload.example/put",
-        publicUrl: "https://media.dev.example.com/talent/t1/tape/01.mp4",
-        expiresAt: new Date("2026-04-18T00:10:00Z"),
-        headers: { "Content-Type": "video/mp4" },
-      });
-      const res = await svc.createUploadUrl("u1", {
+    it("refuses the removed TAPE purpose at the DTO (self-tape removed)", () => {
+      // No new tape object may reach storage once the purge has run.
+      const parsed = CreateUploadUrlInput.safeParse({
         kind: "VIDEO",
         contentType: "video/mp4",
         sizeBytes: 5000,
         purpose: "TAPE",
       });
-      expect(res.key).toBe("talent/t1/tape/01.mp4");
-      expect(res).not.toHaveProperty("publicUrl");
+      expect(parsed.success).toBe(false);
     });
 
     it("rejects THUMBNAIL presigns above the 1MB thumb cap", async () => {

@@ -4,7 +4,10 @@ import type { PrismaClient } from "@prisma/client";
 
 import { ADMIN_PASSWORD_MIN_LENGTH, AdminEmail } from "@shared";
 
-import { hashPassword, type HashPasswordOptions } from "../auth/password";
+import {
+  hashPassword,
+  type HashPasswordOptions,
+} from "../../../common/crypto/password";
 
 export type ProvisioningPrisma = Pick<PrismaClient, "user" | "refreshToken">;
 

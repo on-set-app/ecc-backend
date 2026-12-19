@@ -21,7 +21,7 @@ Nothing here has been applied. Every cloud change goes through `tofu apply` by a
 | | Uptime checks + email alerts: `api.on-set.app/v1/health/ready`, `admin.on-set.app/login`; alert on any failed cron job | `monitoring.tf` |
 | | Budget $20/month with 25 % / 100 % / forecast alerts | |
 | Cloudflare `on-set.app` | R2 `on-set-media-prod` (public at `media.on-set.app`, CORS for admin), R2 `on-set-backups-prod` (35-day expiry) | Location hint `weur`, no EU jurisdiction (see backend change 6) |
-| | WAF rule: `media.on-set.app` refuses `/private/*` and `*/tape/*` | Identity documents and tapes stay presigned-only |
+| | WAF rule: `media.on-set.app` refuses `/private/*` | Identity documents stay presigned-only. The `*/tape/*` clause went with self-tape; apply that change only after the deploy that purged the tapes (docs/round-4/SIMPLIFICATION.md) |
 | | Zone settings: SSL strict, always HTTPS, TLS ≥ 1.2 | |
 | | DMARC, `support@` → founders' Gmail; Resend DKIM/SPF records once `resend_dkim_public_key` is set | `email.tf` |
 | Sentry org `on-set-fq` (EU) | Projects `api`, `mobile`, `admin` + Souvie's two alerts | |
@@ -48,11 +48,14 @@ Schedules are the constants in `src` (UTC). Keep both in step.
 | `project-apply-deadline` | `35 * * * *` | `PROJECT_DEADLINE_CRON` |
 | `saved-role-deadline` | `50 * * * *` | `SAVED_ROLE_DEADLINE_CRON` |
 | `booking-auto-complete` | `0 3 * * *` | `BOOKING_AUTO_COMPLETE_CRON` |
-| `tape-retention` | `0 4 * * *` | `TAPE_RETENTION_CRON` |
 | `auth-rate-limit-sweep` | `55 * * * *` | `AUTH_RATE_LIMIT_SWEEP_CRON` (new in round 4 set 2; needs `tofu apply`) |
 
 (`grep -rn "@Cron" src` finds 8 decorated handlers; the 9th match is the doc comment in
 `cron-lock.service.ts`.)
+
+`tape-retention` (`0 4 * * *`) went with self-tape. Its `tofu apply` goes out with the WAF
+change, after the deploy that purged the tapes; until then, pause `cron-tape-retention` so
+it does not call the removed route (docs/round-4/SIMPLIFICATION.md, "Deploy order").
 
 ## Bootstrap and apply (in order)
 
@@ -182,7 +185,7 @@ in production (main f09b6bd, 2026-12-17) no longer reads it.
    gate can also check the right build is answering, as Souvie does.
 6. **R2.** The endpoint is hard-coded to `https://<account>.r2.cloudflarestorage.com`, which
    is why the buckets are not EU-jurisdiction. If EU jurisdiction is wanted, add
-   `R2_ENDPOINT`. Later, move `private/identity/*` and `talent/*/tape/*` to a second bucket
+   `R2_ENDPOINT`. Later, move `private/identity/*` to a second bucket
    with no public domain (`R2_PRIVATE_BUCKET`) and drop the WAF rule.
 7. **Database.** Runtime uses the transaction pooler (`pgbouncer=true`), migrations the
    session pooler (deploy maps `database-url-direct` into the migrate job). No schema change

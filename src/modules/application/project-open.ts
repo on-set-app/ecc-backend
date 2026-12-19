@@ -1,9 +1,8 @@
 import { RoleNotOpenError } from "../../common/errors/domain-errors";
 
 /**
- * Producer-side work on an application (shortlist, tape request) needs a
- * live call: PUBLISHED and not deleted. Shared with TapeService, which
- * cannot import ApplicationModule.
+ * Producer-side work on an application (shortlist) needs a live call:
+ * PUBLISHED and not deleted.
  */
 export function assertProjectOpen(project: {
   readonly status: string;

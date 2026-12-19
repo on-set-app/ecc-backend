@@ -3,10 +3,12 @@ name: Deploy
 # Ported from Souvie's deploy.yml. On every push to main (or by hand on main):
 #   1. ci.yml must pass (unit, integration, migration replay, image build)
 #   2. build the image once, push it to Artifact Registry
-#   3. run `prisma migrate deploy` as a Cloud Run job (session pooler URL), and stop on failure
-#   4. roll out a tagged revision with no traffic, health-gate it, then move traffic
-#   5. deploy the api.on-set.app proxy Worker when it changed
-#   6. deploy the on-set.app invite-links Worker when it changed (docs/referral/LINKS.md)
+#   3. delete the stored self-tape objects from R2 as a Cloud Run job, before the migration
+#      drops the table their keys live in, and stop on failure (one release only)
+#   4. run `prisma migrate deploy` as a Cloud Run job (session pooler URL), and stop on failure
+#   5. roll out a tagged revision with no traffic, health-gate it, then move traffic
+#   6. deploy the api.on-set.app proxy Worker when it changed
+#   7. deploy the on-set.app invite-links Worker when it changed (docs/referral/LINKS.md)
 # Infra itself (infra/) is applied by hand: `tofu apply` (docs/infra.md).
 
 on:
@@ -94,6 +96,22 @@ jobs:
           docker build -t "$IMAGE:$GITHUB_SHA" .
           docker push "$IMAGE:$GITHUB_SHA"
 
+      # Self-tape removed (docs/round-4/SIMPLIFICATION.md). The migration below drops
+      # TapeRequest, the only record of which R2 objects were tapes and posters, so this job
+      # deletes them first: keys from the table, plus a listing of talent/*/tape/ as a
+      # backstop. Idempotent; once the table is gone it lists only. Any failed delete fails
+      # the job, and the deploy stops before the migration. Same image, bucket, database URL
+      # and R2 credentials as the API service. Remove this step in the release after.
+      - name: Purge stored self-tape objects (Cloud Run job)
+        run: |
+          gcloud run jobs deploy purge-tape-objects --region "$GCP_REGION" --image "$IMAGE:$GITHUB_SHA" \
+            --service-account "$RUNTIME_SA" --cpu 1 --memory 512Mi --task-timeout 10m --max-retries 0 \
+            --command node --args dist/ops/purge-tape-objects.js \
+            --set-env-vars "R2_ACCOUNT_ID=${CLOUDFLARE_ACCOUNT_ID},R2_BUCKET=on-set-media-prod" \
+            --set-secrets "DATABASE_URL=database-url:latest,R2_ACCESS_KEY_ID=r2-access-key-id:latest,R2_SECRET_ACCESS_KEY=r2-secret-access-key:latest" \
+            --quiet
+          gcloud run jobs execute purge-tape-objects --region "$GCP_REGION" --wait --quiet
+
       # The Dockerfile's CMD runs `prisma migrate deploy` on every container start; on Cloud
       # Run that would slow every cold start and run against the transaction pooler, which
       # migrations cannot use. Migrations run once here instead, over the session pooler.
@@ -117,6 +135,11 @@ jobs:
           ENV_VARS+="|CORS_ALLOWED_ORIGINS=https://admin.on-set.app"
           ENV_VARS+="|SUPPORT_CONTACT_EMAIL=support@on-set.app|EMAIL_FROM=ON-SET <no-reply@on-set.app>"
           ENV_VARS+="|CRON_INVOKER_EMAIL=${SCHEDULER_SA}|CRON_OIDC_AUDIENCE=${API_RUN_URL}"
+          # Round 4 sign-in (docs/round-4/AUTH-CONTRACT.md §7.1): the audiences accepted in Apple and
+          # Google ID tokens. Not secrets. Unset, /auth/apple and /auth/google answer 503.
+          # Apple: the iOS bundle ids (production, dev). Google: the Web client ID (created 2026-12-18).
+          ENV_VARS+="|APPLE_CLIENT_IDS=app.on-set,app.on-set.dev"
+          ENV_VARS+="|GOOGLE_CLIENT_IDS=443103957496-savfvg6t283t4po3n3ak0t3m3u22lvkk.apps.googleusercontent.com"
 
           # Every secret named here must already have a version, or the deploy fails.
           SECRETS="DATABASE_URL=database-url:latest"

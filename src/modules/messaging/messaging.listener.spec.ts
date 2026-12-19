@@ -1,7 +1,6 @@
 import type {
   ApplicationStatusChangedPayload,
   BookingEventPayload,
-  TapeRequestEventPayload,
 } from "@shared";
 
 import type { PrismaService } from "../../infra/prisma/prisma.service";
@@ -241,99 +240,6 @@ describe("MessagingListener error discipline", () => {
 });
 
 // =============================================================================
-// Self-tape narration (ON-SET Phase 9)
-// =============================================================================
-function tapePayload(
-  overrides: Partial<TapeRequestEventPayload> = {},
-): TapeRequestEventPayload {
-  return {
-    tapeRequestId: "tape-1",
-    applicationId: "application-1",
-    roleId: "role-1",
-    talentId: "talent-1",
-    producerId: "producer-1",
-    recipientUserId: "user-1",
-    roleTitle: "Lead",
-    projectTitle: "Film",
-    producerCompanyName: "Acme",
-    talentDisplayName: "Nour",
-    ...overrides,
-  };
-}
-
-describe("MessagingListener — self-tape narration", () => {
-  it("narrates a tape request into the thread", async () => {
-    const { listener, messaging } = makeListener();
-
-    // The talent is the recipient of a new request.
-    await listener.onTapeRequestCreated(
-      tapePayload({ recipientUserId: "user-talent" }),
-    );
-
-    expect(messaging.appendSystemMessage).toHaveBeenCalledWith(
-      expect.objectContaining({
-        threadId: "thread-1",
-        toId: "user-talent",
-        systemEventType: "tape_request.created",
-        body: "Acme asked you for a self-tape for Lead.",
-        systemParams: expect.objectContaining({
-          producer: "Acme",
-          talent: "Nour",
-          role: "Lead",
-        }),
-      }),
-    );
-  });
-
-  it("never touches the conversation status", async () => {
-    // The redaction gate belongs to bookings. A tape request is an ask,
-    // not a commitment, and must not unlock contact details.
-    const { listener, messaging } = makeListener();
-
-    await listener.onTapeRequestSubmitted(tapePayload());
-    await listener.onTapeRequestDeclined(
-      tapePayload({ reason: "Away that week" }),
-    );
-    await listener.onTapeRequestCancelled(tapePayload());
-
-    expect(messaging.setConversationStatus).not.toHaveBeenCalled();
-    expect(messaging.closeThreadForApplication).not.toHaveBeenCalled();
-  });
-
-  it("carries a decline reason when there is one", async () => {
-    const { listener, messaging } = makeListener();
-
-    await listener.onTapeRequestDeclined(
-      tapePayload({ reason: "Away that week" }),
-    );
-
-    expect(messaging.appendSystemMessage).toHaveBeenCalledWith(
-      expect.objectContaining({
-        body: "Nour turned down the self-tape request. Reason: Away that week",
-      }),
-    );
-  });
-
-  it("stays quiet when there is no thread — a tape can precede shortlisting", async () => {
-    const { listener, prisma, messaging } = makeListener();
-    prisma.thread.findUnique.mockResolvedValue(null);
-
-    await listener.onTapeRequestCreated(tapePayload());
-
-    expect(messaging.appendSystemMessage).not.toHaveBeenCalled();
-  });
-
-  it("swallows a narration failure rather than breaking the tape transition", async () => {
-    const { listener, messaging } = makeListener();
-    messaging.appendSystemMessage.mockRejectedValueOnce(new Error("db down"));
-
-    await expect(
-      listener.onTapeRequestCreated(tapePayload()),
-    ).resolves.toBeUndefined();
-  });
-});
-
-// =============================================================================
 // QA 2026-11-02 — per-side wording and stored tokens
 // =============================================================================
 describe("MessagingListener per-side narration", () => {
@@ -386,19 +292,5 @@ describe("MessagingListener talent.blocked_producer", () => {
       "producer-1",
       2,
     );
-  });
-});
-
-describe("MessagingListener talent.unblocked_producer", () => {
-  it("reopens the threads the block closed", async () => {
-    const { listener, messaging } = makeListener();
-    const reopenThreadsBetween = jest.fn().mockResolvedValue(undefined);
-    (messaging as Record<string, unknown>).reopenThreadsBetween =
-      reopenThreadsBetween;
-    await listener.onTalentUnblockedProducer({
-      talentId: "talent-1",
-      producerId: "producer-1",
-    });
-    expect(reopenThreadsBetween).toHaveBeenCalledWith("talent-1", "producer-1");
   });
 });

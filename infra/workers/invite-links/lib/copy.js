@@ -2,6 +2,7 @@
 // ecc-mobile docs/i18n/ar-eg-style.md). The inviter's gender is unknown, so the Arabic never
 // conjugates a verb for them ("وصلتك دعوة من {name}", not "بيدعوك").
 // {name} and {partner} are replaced with already-escaped values by page.js.
+// `reset` is the /reset-password page (reset-page.js); its states are [heading, text].
 
 export const LANGS = ["ar", "en"];
 
@@ -56,6 +57,50 @@ export const COPY = {
         "Check your connection and try again. You can still type the code in the app.",
       ],
     },
+    reset: {
+      pageTitle: "New password for ON-SET",
+      heading: "Set a new password",
+      intro:
+        "Have the app? Open this link there. Or choose your new password here.",
+      formLabel: "New password form",
+      password: "New password",
+      confirm: "Type it again",
+      hint: "At least 8 characters.",
+      show: "Show passwords",
+      submit: "Save new password",
+      errors: {
+        tooShort: "Use at least 8 characters.",
+        tooLong: "Use at most 128 characters.",
+        mismatch: "The two passwords don't match.",
+        weak: "Choose a stronger password, at least 8 characters.",
+        rateLimited: "Too many tries. Wait a few minutes and try again.",
+        failed:
+          "Something went wrong and your password wasn't changed. Try again.",
+      },
+      states: {
+        INVALID: ["This link isn't valid", "Ask for a new one in the app."],
+        TOKEN_INVALID: [
+          "This link has expired or was already used",
+          "Ask for a new one in the app.",
+        ],
+        TOKEN_EXPIRED: [
+          "This link has expired",
+          "Ask for a new one in the app.",
+        ],
+        ACCOUNT_LOCKED: [
+          "This account can't be used",
+          "Contact support from the app.",
+        ],
+        DONE: [
+          "Your password is changed",
+          "Sign in in the app with your new password.",
+        ],
+        APP_ONLY: [
+          "Set a new password",
+          "Set your new password in the app. Tap Open in the app.",
+        ],
+      },
+    },
   },
   ar: {
     dir: "rtl",
@@ -100,6 +145,39 @@ export const COPY = {
         "معرفناش نتأكد من الدعوة",
         "اتأكد إن النت شغّال وجرّب تاني. تقدر برضه تكتب الكود في التطبيق.",
       ],
+    },
+    reset: {
+      pageTitle: "باسورد جديد لـ ON-SET",
+      heading: "اختار باسورد جديد",
+      intro: "عندك التطبيق؟ افتح اللينك ده فيه. أو اختار الباسورد الجديد هنا.",
+      formLabel: "فورم الباسورد الجديد",
+      password: "الباسورد الجديد",
+      confirm: "اكتبه تاني",
+      hint: "8 حروف على الأقل.",
+      show: "اعرض الباسورد",
+      submit: "احفظ الباسورد الجديد",
+      errors: {
+        tooShort: "استخدم 8 حروف على الأقل.",
+        tooLong: "استخدم 128 حرف بالكتير.",
+        mismatch: "الباسوردين مش زي بعض.",
+        weak: "اختار باسورد أقوى، 8 حروف على الأقل.",
+        rateLimited: "محاولات كتير. استنى كام دقيقة وجرّب تاني.",
+        failed: "حصلت مشكلة والباسورد متغيّرش. جرّب تاني.",
+      },
+      states: {
+        INVALID: ["اللينك ده مش شغّال", "اطلب لينك جديد من التطبيق."],
+        TOKEN_INVALID: [
+          "صلاحية اللينك ده خلصت أو اتستخدم قبل كده",
+          "اطلب لينك جديد من التطبيق.",
+        ],
+        TOKEN_EXPIRED: ["صلاحية اللينك ده خلصت", "اطلب لينك جديد من التطبيق."],
+        ACCOUNT_LOCKED: ["الحساب ده مينفعش يتستخدم", "كلّم الدعم من التطبيق."],
+        DONE: ["الباسورد اتغيّر", "سجّل دخولك في التطبيق بالباسورد الجديد."],
+        APP_ONLY: [
+          "اختار باسورد جديد",
+          "اختار الباسورد الجديد من التطبيق. دوس «افتح في التطبيق».",
+        ],
+      },
     },
   },
 };

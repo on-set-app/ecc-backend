@@ -108,6 +108,17 @@ export class MinorConsentRequiredError extends AppError {
   readonly status = 403;
 }
 
+/**
+ * A producer opened a talent profile by id that exists but is not available
+ * to them. 404 like NOT_FOUND, so builds that only read the status behave as
+ * before; the code lets the app say "no longer available" instead of
+ * "doesn't exist". Never says why (a block included).
+ */
+export class TalentProfileUnavailableError extends AppError {
+  readonly code = ErrorCodes.TALENT_PROFILE_UNAVAILABLE;
+  readonly status = 404;
+}
+
 /** QA 2026-11-02: visibility is frozen while an admin has the profile hidden. */
 export class ContentHiddenByModerationError extends AppError {
   readonly code = ErrorCodes.CONTENT_HIDDEN_BY_MODERATION;
@@ -179,11 +190,6 @@ export class MediaUploadMissingError extends AppError {
 export class MediaAlreadyRegisteredError extends AppError {
   readonly code = ErrorCodes.MEDIA_ALREADY_REGISTERED;
   readonly status = 409;
-}
-
-export class TapeTooLongError extends AppError {
-  readonly code = ErrorCodes.TAPE_TOO_LONG;
-  readonly status = 400;
 }
 
 // Set-as-showreel only applies to VIDEO assets — the profile showreel row
@@ -455,6 +461,19 @@ export class ProjectApplyDeadlineAfterShootError extends AppError {
 }
 
 /**
+ * Owner rule 2026-12-17 — add-role on a project whose apply deadline has
+ * passed (the Cairo-day rule in shared/scheduling/apply-deadline.ts). Drafts
+ * and live projects alike; a project with no deadline has no limit.
+ * params.applyDeadline carries the stored deadline (ISO). Thrown after the
+ * editable check, so a project that takes no roles at all still answers
+ * PROJECT_NOT_EDITABLE.
+ */
+export class ProjectRoleDeadlinePassedError extends AppError {
+  readonly code = ErrorCodes.PROJECT_ROLE_DEADLINE_PASSED;
+  readonly status = 409;
+}
+
+/**
  * ON-SET Phase 7 — reopen called on a project with no auto-closed roles.
  * Silently succeeding would tell the producer their casting call is live
  * again when nothing changed.
@@ -608,6 +627,39 @@ export class BookingInvalidTransitionError extends AppError {
 }
 
 /**
+ * Round 4 simplification 02: the application's talent has blocked the
+ * producer, so the producer can no longer change it (shortlist, un-shortlist,
+ * reject, add a note) until an unblock. 403 with a neutral title and detail:
+ * it never names the cause. Reads still work.
+ */
+export class ApplicationClosedError extends AppError {
+  readonly code = ErrorCodes.APPLICATION_CLOSED;
+  readonly status = 403;
+
+  constructor() {
+    super(
+      "This application is closed",
+      "No changes can be made to this application.",
+    );
+  }
+}
+
+/**
+ * Round 4 simplification 02: the booking's talent has blocked its producer,
+ * so no action on it (or a new offer between them) is possible until an
+ * unblock. 403, the same code, title and detail for both sides; it never
+ * names the cause, so the producer cannot tell it from any other closure.
+ */
+export class BookingClosedError extends AppError {
+  readonly code = ErrorCodes.BOOKING_CLOSED;
+  readonly status = 403;
+
+  constructor() {
+    super("This booking is closed", "No changes can be made to this booking.");
+  }
+}
+
+/**
  * Producer attempted to issue a second booking for a (role, talent) pair
  * while an existing booking is still ACTIVE (ISSUED or ACCEPTED). They
  * must cancel the existing one first. 409 because the conflict is on
@@ -690,15 +742,10 @@ export class ReviewAlreadyExistsError extends AppError {
 // Invitation errors (Sprint 10)
 // =============================================================================
 
-/** One invitation ever per (role, talent) pair — repeat invites conflict. */
-export class InvitationExistsError extends AppError {
-  readonly code = ErrorCodes.INVITATION_EXISTS;
-  readonly status = 409;
-}
-
 /**
- * Invite blocked by a recoverable precondition: role closed / project not
- * PUBLISHED / talent already applied. 403 keeps it actionable.
+ * Invite refused for this (role, talent) pair. `params.reason` says why:
+ * ROLE_NOT_OPEN | ALREADY_APPLIED | ALREADY_INVITED (one invitation ever per
+ * pair). Round 4 folded the old 409 INVITATION_EXISTS into ALREADY_INVITED.
  */
 export class InvitationNotAllowedError extends AppError {
   readonly code = ErrorCodes.INVITATION_NOT_ALLOWED;
@@ -708,40 +755,6 @@ export class InvitationNotAllowedError extends AppError {
 /** Decline attempted on an invitation that already left PENDING. */
 export class InvitationNotPendingError extends AppError {
   readonly code = ErrorCodes.INVITATION_NOT_PENDING;
-  readonly status = 409;
-}
-
-// =============================================================================
-// Self-tape request errors (Sprint 11)
-// =============================================================================
-
-/**
- * Tape request blocked by a recoverable precondition: application not in
- * SUBMITTED/SHORTLISTED. 403 keeps it actionable — the producer can see
- * the application, the state just doesn't allow a tape right now.
- */
-export class TapeRequestNotAllowedError extends AppError {
-  readonly code = ErrorCodes.TAPE_REQUEST_NOT_ALLOWED;
-  readonly status = 403;
-}
-
-/**
- * A REQUESTED tape request already exists for this application — the
- * producer must cancel it before asking again. 409 because the conflict
- * is on resource state, not the input.
- */
-export class TapeRequestExistsError extends AppError {
-  readonly code = ErrorCodes.TAPE_REQUEST_EXISTS;
-  readonly status = 409;
-}
-
-/**
- * State-machine violation: submit/decline/cancel attempted on a tape
- * request that already left REQUESTED. Mirrors
- * BookingInvalidTransitionError.
- */
-export class TapeRequestInvalidTransitionError extends AppError {
-  readonly code = ErrorCodes.TAPE_REQUEST_INVALID_TRANSITION;
   readonly status = 409;
 }
 
@@ -821,4 +834,76 @@ export class ReferralCodeTakenError extends AppError {
 export class ReferralCodeRevokedError extends AppError {
   readonly code = ErrorCodes.REFERRAL_CODE_REVOKED;
   readonly status = 409;
+}
+
+// --- Round 4: password and Apple/Google sign-in (docs/round-4/AUTH-CONTRACT.md)
+
+/** Password sign-up, or a new Apple/Google account, on an email in use. */
+export class EmailInUseError extends AppError {
+  readonly code = ErrorCodes.EMAIL_IN_USE;
+  readonly status = 409;
+}
+
+/** The new password breaks the policy; params { reason, minLength, maxLength }. */
+export class WeakPasswordError extends AppError {
+  readonly code = ErrorCodes.WEAK_PASSWORD;
+  readonly status = 400;
+}
+
+/**
+ * Password login: one answer for an unknown email, a wrong password and an
+ * account that has no password.
+ */
+export class InvalidCredentialsError extends AppError {
+  readonly code = ErrorCodes.INVALID_CREDENTIALS;
+  readonly status = 401;
+}
+
+/** Apple/Google sign-in (intent "signin") that matches no account. */
+export class AccountNotFoundError extends AppError {
+  readonly code = ErrorCodes.ACCOUNT_NOT_FOUND;
+  readonly status = 404;
+}
+
+export class ResetTokenInvalidError extends AppError {
+  readonly code = ErrorCodes.RESET_TOKEN_INVALID;
+  readonly status = 400;
+}
+
+export class ResetTokenExpiredError extends AppError {
+  readonly code = ErrorCodes.RESET_TOKEN_EXPIRED;
+  readonly status = 400;
+}
+
+/** The Apple/Google token failed verification; params.reason. */
+export class SocialTokenInvalidError extends AppError {
+  readonly code = ErrorCodes.SOCIAL_TOKEN_INVALID;
+  readonly status = 401;
+}
+
+/** Apple/Google sign-in is not configured on this server. */
+export class AuthProviderNotConfiguredError extends AppError {
+  readonly code = ErrorCodes.AUTH_PROVIDER_NOT_CONFIGURED;
+  readonly status = 503;
+}
+
+/** The provider's signing keys could not be fetched. */
+export class AuthProviderUnavailableError extends AppError {
+  readonly code = ErrorCodes.AUTH_PROVIDER_UNAVAILABLE;
+  readonly status = 503;
+}
+
+/**
+ * Apple/Google sign-in without a linked identity, whose token has no email
+ * the provider vouches for: nothing is linked or created.
+ */
+export class SocialEmailUnverifiedError extends AppError {
+  readonly code = ErrorCodes.SOCIAL_EMAIL_UNVERIFIED;
+  readonly status = 409;
+}
+
+/** Too many password checks are queued on this instance; retry shortly. */
+export class AuthBusyError extends AppError {
+  readonly code = ErrorCodes.AUTH_BUSY;
+  readonly status = 503;
 }
