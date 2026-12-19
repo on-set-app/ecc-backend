@@ -25,7 +25,7 @@
 
 **Skip for MVP (defer to post-launch):**
 - Agent/roster B2B tooling
-- Self-tape "sides" delivery (use free-form video upload instead)
+- Self-tape "sides" delivery (use free-form video upload instead; a self-tape flow was built later and removed again, docs/round-4/SIMPLIFICATION.md)
 - In-app audition scheduling calendar (defer; handoff to WhatsApp-style coordination)
 - Union/syndicate enforcement
 - Paid ID-check as a service
@@ -437,7 +437,7 @@ Weights are config-driven (`packages/shared/matching/weights.ts`) so we can A/B 
 - Any payment processing (Vodafone Cash, Fawry, InstaPay, Stripe) — **all financial transactions external**
 - Commission, subscriptions, featured placements
 - AI / ML matching (Phase 2 of matching remains post-MVP)
-- Self-tape "sides" delivery system
+- Self-tape "sides" delivery system (removed again after it was built; docs/round-4/SIMPLIFICATION.md)
 - In-app audition calendar + scheduling
 - Agent / roster tools
 - Automated OCR + liveness (manual review only for MVP)

@@ -1,16 +1,18 @@
 import type { EventEmitter2 } from "@nestjs/event-emitter";
+import { Prisma } from "@prisma/client";
 
 import { Events } from "@shared";
 
 import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
 import {
-  InvitationExistsError,
   InvitationNotAllowedError,
   InvitationNotPendingError,
+  TalentProfileUnavailableError,
 } from "../../common/errors/domain-errors";
 import type { ApplicationRepository } from "../application/application.repository";
 import type { ProducerRepository } from "../producer/producer.repository";
 import type { TalentRepository } from "../talent/talent.repository";
+import type { TalentService } from "../talent/talent.service";
 
 import type {
   InvitationRepository,
@@ -32,13 +34,35 @@ const TALENT = {
   visibility: "PUBLIC",
   blockedProducers: [] as string[],
   isMinor: false,
-  guardianConsentStatus: null,
+  guardianConsentStatus: null as string | null,
 };
+// findRoleForInvite's shape for an open role on a live project whose
+// producer is in good standing.
 const OPEN_ROLE = {
   id: "r1",
   title: "Lead",
+  category: "ACTOR",
+  projectId: "proj1",
   closedAt: null as Date | null,
-  project: { status: "PUBLISHED", producerId: "p1", title: "Cairo Nights" },
+  ageMin: null as number | null,
+  ageMax: null as number | null,
+  project: {
+    title: "Cairo Nights",
+    producerId: "p1",
+    status: "PUBLISHED",
+    shootEnd: null as Date | null,
+    applyDeadline: null as Date | null,
+    deletedAt: null as Date | null,
+    hiddenAt: null as Date | null,
+    producer: {
+      deletedAt: null as Date | null,
+      hiddenAt: null as Date | null,
+      user: {
+        deletedAt: null as Date | null,
+        suspendedAt: null as Date | null,
+      },
+    },
+  },
 };
 
 function makeInvitationRow(
@@ -86,6 +110,9 @@ function makeService(
     listSentByProducer: jest.fn().mockResolvedValue([]),
     decline: jest.fn().mockResolvedValue(undefined),
     markAcceptedByPair: jest.fn(),
+    listOpenRoleCandidates: jest.fn().mockResolvedValue([]),
+    findApplicationsForTalent: jest.fn().mockResolvedValue([]),
+    findInvitationsForTalent: jest.fn().mockResolvedValue([]),
   };
   const producers = { findByUserId: jest.fn().mockResolvedValue(PRODUCER) };
   const talents = {
@@ -100,14 +127,30 @@ function makeService(
     findByRoleAndTalent: jest.fn().mockResolvedValue(null),
   };
   const events = { emitAsync: jest.fn() };
+  const talentViews = {
+    assertProducerMayViewById: jest
+      .fn()
+      .mockResolvedValue(
+        overrides.talent === undefined ? TALENT : overrides.talent,
+      ),
+  };
   const service = new InvitationService(
     repo as unknown as InvitationRepository,
     producers as unknown as ProducerRepository,
     talents as unknown as TalentRepository,
     applications as unknown as ApplicationRepository,
     events as unknown as EventEmitter2,
+    talentViews as unknown as TalentService,
   );
-  return { service, repo, producers, talents, applications, events };
+  return {
+    service,
+    repo,
+    producers,
+    talents,
+    applications,
+    events,
+    talentViews,
+  };
 }
 
 const INPUT = { roleId: "r1", talentId: "t1" };
@@ -190,12 +233,15 @@ describe("InvitationService.invite", () => {
     );
   });
 
-  it("conflicts on a repeat invite for the same pair", async () => {
+  it("refuses a repeat invite for the same pair: 403 ALREADY_INVITED", async () => {
     const { service, repo } = makeService();
     repo.findByRoleAndTalent.mockResolvedValueOnce(makeInvitationRow());
-    await expect(service.invite("u-prod", INPUT)).rejects.toBeInstanceOf(
-      InvitationExistsError,
-    );
+    await expect(service.invite("u-prod", INPUT)).rejects.toMatchObject({
+      status: 403,
+      code: "INVITATION_NOT_ALLOWED",
+      params: { reason: "ALREADY_INVITED" },
+    });
+    expect(repo.create).not.toHaveBeenCalled();
   });
 });
 
@@ -257,12 +303,7 @@ describe("invitation conflict field (deprecated)", () => {
       id: "p1",
       companyName: "Mizan",
     });
-    repo.findRoleForInvite.mockResolvedValue({
-      id: "r1",
-      title: "Lead",
-      closedAt: null,
-      project: { producerId: "p1", status: "PUBLISHED", title: "Cairo Nights" },
-    });
+    repo.findRoleForInvite.mockResolvedValue(OPEN_ROLE);
     talents.findById.mockResolvedValue({
       id: "t1",
       userId: "u-t",
@@ -325,5 +366,280 @@ describe("InvitationService.listSent", () => {
     await expect(
       service.listSent("u-x", { talentId: "t1" }),
     ).rejects.toBeInstanceOf(ForbiddenError);
+  });
+});
+
+// =============================================================================
+// Round 4 simplification — POST /v1/invitations refusals carry
+// params.reason, and the open-role check is the apply rule.
+// =============================================================================
+
+describe("InvitationService.invite refusal reasons", () => {
+  const refusal = (reason: string) => ({
+    status: 403,
+    code: "INVITATION_NOT_ALLOWED",
+    params: { reason },
+  });
+
+  it("ROLE_NOT_OPEN for a role whose apply deadline has passed", async () => {
+    const { service, repo } = makeService({
+      role: {
+        ...OPEN_ROLE,
+        project: {
+          ...OPEN_ROLE.project,
+          applyDeadline: new Date("2020-01-01T00:00:00.000Z"),
+        },
+      },
+    });
+    await expect(service.invite("u-prod", INPUT)).rejects.toMatchObject(
+      refusal("ROLE_NOT_OPEN"),
+    );
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a closed role", { ...OPEN_ROLE, closedAt: new Date() }],
+    [
+      "a deleted project",
+      {
+        ...OPEN_ROLE,
+        project: { ...OPEN_ROLE.project, deletedAt: new Date() },
+      },
+    ],
+    [
+      "an ended shoot",
+      {
+        ...OPEN_ROLE,
+        project: {
+          ...OPEN_ROLE.project,
+          shootEnd: new Date("2020-01-01T00:00:00.000Z"),
+        },
+      },
+    ],
+    ["a legacy minor age range", { ...OPEN_ROLE, ageMin: 10 }],
+  ])("ROLE_NOT_OPEN for %s", async (_label, role) => {
+    const { service } = makeService({ role });
+    await expect(service.invite("u-prod", INPUT)).rejects.toMatchObject(
+      refusal("ROLE_NOT_OPEN"),
+    );
+  });
+
+  it("still 404s a not-owned role, before the open check", async () => {
+    const { service } = makeService({
+      role: {
+        ...OPEN_ROLE,
+        closedAt: new Date(),
+        project: { ...OPEN_ROLE.project, producerId: "p-other" },
+      },
+    });
+    await expect(service.invite("u-prod", INPUT)).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+  });
+
+  it("ALREADY_APPLIED when the talent has an application", async () => {
+    const { service, applications } = makeService();
+    applications.findByRoleAndTalent.mockResolvedValueOnce({ id: "app1" });
+    await expect(service.invite("u-prod", INPUT)).rejects.toMatchObject(
+      refusal("ALREADY_APPLIED"),
+    );
+  });
+
+  it("ALREADY_APPLIED wins over an existing invitation", async () => {
+    const { service, applications, repo } = makeService();
+    applications.findByRoleAndTalent.mockResolvedValueOnce({ id: "app1" });
+    repo.findByRoleAndTalent.mockResolvedValueOnce(makeInvitationRow());
+    await expect(service.invite("u-prod", INPUT)).rejects.toMatchObject(
+      refusal("ALREADY_APPLIED"),
+    );
+  });
+
+  it("ALREADY_INVITED when a parallel invite wins the unique key", async () => {
+    const { service, repo, events } = makeService();
+    repo.create.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
+        code: "P2002",
+        clientVersion: "5.22.0",
+      }),
+    );
+    await expect(service.invite("u-prod", INPUT)).rejects.toMatchObject(
+      refusal("ALREADY_INVITED"),
+    );
+    expect(events.emitAsync).not.toHaveBeenCalled();
+  });
+
+  it("rethrows any other create failure", async () => {
+    const { service, repo } = makeService();
+    const boom = new Error("db down");
+    repo.create.mockRejectedValueOnce(boom);
+    await expect(service.invite("u-prod", INPUT)).rejects.toBe(boom);
+  });
+});
+
+// =============================================================================
+// GET /v1/invitations/roles — the invite sheet.
+// =============================================================================
+
+function roleRow(id: string, patch: Partial<typeof OPEN_ROLE> = {}) {
+  return { ...OPEN_ROLE, id, title: `Role ${id}`, ...patch };
+}
+
+describe("InvitationService.listInviteRoles", () => {
+  const QUERY = { talentId: "t1" };
+
+  it("lists each open role with the talent's relation to it", async () => {
+    const { service, repo } = makeService();
+    repo.listOpenRoleCandidates.mockResolvedValue([
+      roleRow("r1"),
+      roleRow("r2"),
+      roleRow("r3"),
+    ]);
+    repo.findApplicationsForTalent.mockResolvedValue([
+      { id: "app1", roleId: "r1" },
+    ]);
+    repo.findInvitationsForTalent.mockResolvedValue([
+      { roleId: "r2", createdAt: new Date("2027-01-02T09:00:00.000Z") },
+    ]);
+
+    const result = await service.listInviteRoles("u-prod", QUERY);
+
+    expect(result).toEqual({
+      talentId: "t1",
+      canInvite: true,
+      items: [
+        {
+          roleId: "r1",
+          roleTitle: "Role r1",
+          projectId: "proj1",
+          projectTitle: "Cairo Nights",
+          category: "ACTOR",
+          relation: "APPLIED",
+          applicationId: "app1",
+          invitedAt: null,
+        },
+        {
+          roleId: "r2",
+          roleTitle: "Role r2",
+          projectId: "proj1",
+          projectTitle: "Cairo Nights",
+          category: "ACTOR",
+          relation: "INVITED",
+          applicationId: null,
+          invitedAt: "2027-01-02T09:00:00.000Z",
+        },
+        {
+          roleId: "r3",
+          roleTitle: "Role r3",
+          projectId: "proj1",
+          projectTitle: "Cairo Nights",
+          category: "ACTOR",
+          relation: "NONE",
+          applicationId: null,
+          invitedAt: null,
+        },
+      ],
+    });
+    expect(repo.listOpenRoleCandidates).toHaveBeenCalledWith("p1", 200);
+    expect(repo.findApplicationsForTalent).toHaveBeenCalledWith("t1", [
+      "r1",
+      "r2",
+      "r3",
+    ]);
+    expect(repo.findInvitationsForTalent).toHaveBeenCalledWith("t1", [
+      "r1",
+      "r2",
+      "r3",
+    ]);
+  });
+
+  it("APPLIED wins over INVITED (the invite was accepted by applying)", async () => {
+    const { service, repo } = makeService();
+    repo.listOpenRoleCandidates.mockResolvedValue([roleRow("r1")]);
+    repo.findApplicationsForTalent.mockResolvedValue([
+      { id: "app1", roleId: "r1" },
+    ]);
+    repo.findInvitationsForTalent.mockResolvedValue([
+      { roleId: "r1", createdAt: new Date("2027-01-02T09:00:00.000Z") },
+    ]);
+
+    const { items } = await service.listInviteRoles("u-prod", QUERY);
+
+    expect(items).toEqual([
+      expect.objectContaining({
+        relation: "APPLIED",
+        applicationId: "app1",
+        invitedAt: null,
+      }),
+    ]);
+  });
+
+  it("drops candidates a talent could not apply to", async () => {
+    const { service, repo } = makeService();
+    repo.listOpenRoleCandidates.mockResolvedValue([
+      roleRow("past-deadline", {
+        project: {
+          ...OPEN_ROLE.project,
+          applyDeadline: new Date("2020-01-01T00:00:00.000Z"),
+        },
+      }),
+      roleRow("open"),
+      roleRow("minor-range", { ageMax: 15 }),
+    ]);
+
+    const { items } = await service.listInviteRoles("u-prod", QUERY);
+
+    expect(items.map((item) => item.roleId)).toEqual(["open"]);
+    expect(repo.findApplicationsForTalent).toHaveBeenCalledWith("t1", ["open"]);
+  });
+
+  it("skips the relation queries when there is no open role", async () => {
+    const { service, repo } = makeService();
+    const result = await service.listInviteRoles("u-prod", QUERY);
+    expect(result).toEqual({ talentId: "t1", canInvite: true, items: [] });
+    expect(repo.findApplicationsForTalent).not.toHaveBeenCalled();
+    expect(repo.findInvitationsForTalent).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["an APPLICATIONS_ONLY applicant", { visibility: "APPLICATIONS_ONLY" }],
+    ["a HIDDEN applicant", { visibility: "HIDDEN" }],
+    ["a minor without approved consent", { isMinor: true }],
+    ["a talent who blocked the caller", { blockedProducers: ["p1"] }],
+  ])("canInvite is false for %s", async (_label, patch) => {
+    const { service } = makeService({ talent: { ...TALENT, ...patch } });
+    const result = await service.listInviteRoles("u-prod", QUERY);
+    expect(result.canInvite).toBe(false);
+  });
+
+  it("canInvite is true for a minor with approved guardian consent", async () => {
+    const { service } = makeService({
+      talent: { ...TALENT, isMinor: true, guardianConsentStatus: "APPROVED" },
+    });
+    const result = await service.listInviteRoles("u-prod", QUERY);
+    expect(result.canInvite).toBe(true);
+  });
+
+  it("runs the producer's GET /v1/talents/:id gate and passes its errors", async () => {
+    const { service, talentViews, repo } = makeService();
+    talentViews.assertProducerMayViewById.mockRejectedValueOnce(
+      new TalentProfileUnavailableError("This profile is not available"),
+    );
+    await expect(
+      service.listInviteRoles("u-prod", QUERY),
+    ).rejects.toBeInstanceOf(TalentProfileUnavailableError);
+    expect(talentViews.assertProducerMayViewById).toHaveBeenCalledWith(
+      "t1",
+      "u-prod",
+    );
+    expect(repo.listOpenRoleCandidates).not.toHaveBeenCalled();
+  });
+
+  it("403s a caller without a producer profile, before the gate", async () => {
+    const { service, producers, talentViews } = makeService();
+    producers.findByUserId.mockResolvedValue(null);
+    await expect(service.listInviteRoles("u-x", QUERY)).rejects.toBeInstanceOf(
+      ForbiddenError,
+    );
+    expect(talentViews.assertProducerMayViewById).not.toHaveBeenCalled();
   });
 });

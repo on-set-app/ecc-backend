@@ -75,10 +75,9 @@ export const CLIENT_LINK_VIEW_DEDUP_MS = 30_000;
 export const CLIENT_LINK_MAX_BODY_BYTES = 128 * 1024;
 
 // --- What the page shows (Decision 5) ----------------------------------------
-/** Presigned GET lifetime for photos and tapes on the page. */
+/** Presigned GET lifetime for photos on the page. */
 export const CLIENT_LINK_MEDIA_TTL_SECONDS = 1800;
 export const CLIENT_LINK_PHOTOS_PER_ENTRY = 6;
-export const CLIENT_LINK_TAPES_PER_ENTRY = 3;
 /** The owner's newest notes per person, when includeNotes. */
 export const CLIENT_LINK_NOTES_PER_ENTRY = 3;
 

@@ -1,8 +1,8 @@
 // =============================================================================
 // QA 2026-11-02 — state-machine races and stale-state transitions.
 // -----------------------------------------------------------------------------
-// Every check-then-write in the booking / application / tape / verification /
-// report paths was a read followed by an unguarded write, so N parallel
+// Every check-then-write in the booking / application / verification / report
+// paths was a read followed by an unguarded write, so N parallel
 // requests all passed the check. Each race here fires its requests together
 // with Promise.all and asserts exactly one wins.
 // =============================================================================
@@ -162,7 +162,7 @@ describe("integration — QA 2026-11-02 state races", () => {
     roleId: string,
     talent: TalentActor,
     status: "SUBMITTED" | "SHORTLISTED" = "SHORTLISTED",
-    extra: { hasTape?: boolean; createdAt?: Date } = {},
+    extra: { requiredSkillHits?: number; createdAt?: Date } = {},
   ): Promise<string> {
     const app = await prisma.application.create({
       data: {
@@ -170,7 +170,7 @@ describe("integration — QA 2026-11-02 state races", () => {
         talentId: talent.talentId,
         status,
         selectedMediaIds: [],
-        hasTape: extra.hasTape ?? false,
+        requiredSkillHits: extra.requiredSkillHits ?? 0,
         ...(extra.createdAt ? { createdAt: extra.createdAt } : {}),
       },
     });
@@ -511,17 +511,17 @@ describe("integration — QA 2026-11-02 state races", () => {
       },
     );
 
-    it("fair order: verified ties are broken by tape, not by when they verified", async () => {
+    it("fair order: verified ties are broken by skill overlap, not by when they verified", async () => {
       const producer = await makeProducer();
       const { projectId, roleId } = await makeRole(producer, { headcount: 5 });
-      // Verified early, WITH a tape. Sorting on the verification timestamp
-      // put the more recently verified talent above them regardless.
+      // Verified early, WITH a skill hit. Sorting on the verification
+      // timestamp put the more recently verified talent above them regardless.
       const early = await makeTalent({ idVerifiedAt: new Date("2026-01-01") });
-      // Verified later, no tape, applied first.
+      // Verified later, no skill hit, applied first.
       const late = await makeTalent({ idVerifiedAt: new Date("2026-10-01") });
       const unverified = await makeTalent();
       const earlyApp = await makeApplication(roleId, early, "SUBMITTED", {
-        hasTape: true,
+        requiredSkillHits: 1,
         createdAt: new Date("2026-10-11"),
       });
       const lateApp = await makeApplication(roleId, late, "SUBMITTED", {
@@ -531,7 +531,7 @@ describe("integration — QA 2026-11-02 state races", () => {
         roleId,
         unverified,
         "SUBMITTED",
-        { hasTape: true, createdAt: new Date("2026-10-09") },
+        { requiredSkillHits: 1, createdAt: new Date("2026-10-09") },
       );
 
       const all = await request(server)
@@ -602,74 +602,6 @@ describe("integration — QA 2026-11-02 state races", () => {
           thumbUrl: "https://example.test/media/a-thumb.jpg",
         }),
       ]);
-    });
-  });
-
-  // ===========================================================================
-  // Tape requests
-  // ===========================================================================
-
-  describe("tape requests", () => {
-    it("parallel tape requests open exactly one", async () => {
-      const producer = await makeProducer();
-      const talent = await makeTalent();
-      const { roleId } = await makeRole(producer);
-      const appId = await makeApplication(roleId, talent);
-
-      const responses = await Promise.all(
-        Array.from({ length: PARALLEL }, () =>
-          post(`/v1/applications/${appId}/tape-requests`, producer, {
-            instructions: "Read the attached scene",
-          }),
-        ),
-      );
-      expect(responses.filter((r) => r.status === 201)).toHaveLength(1);
-      for (const r of responses.filter((x) => x.status !== 201)) {
-        expect(r.status).toBe(409);
-        expect(r.body.code).toBe("TAPE_REQUEST_EXISTS");
-      }
-    });
-
-    it("decline and cancel sent together: one wins", async () => {
-      const producer = await makeProducer();
-      const talent = await makeTalent();
-      const { roleId } = await makeRole(producer);
-      const appId = await makeApplication(roleId, talent);
-      const created = await post(
-        `/v1/applications/${appId}/tape-requests`,
-        producer,
-        { instructions: "Read the attached scene" },
-      ).expect(201);
-      const id = created.body.id as string;
-
-      const responses = await Promise.all(
-        Array.from({ length: 10 }, (_, i) =>
-          i % 2 === 0
-            ? post(`/v1/tape-requests/${id}/decline`, talent, {})
-            : post(`/v1/tape-requests/${id}/cancel`, producer, {}),
-        ),
-      );
-      // These two POSTs answer 201 (no @HttpCode on the controller).
-      expect(responses.filter((r) => r.status === 201)).toHaveLength(1);
-      for (const r of responses.filter((x) => x.status !== 201)) {
-        expect(r.status).toBe(409);
-        expect(r.body.code).toBe("TAPE_REQUEST_INVALID_TRANSITION");
-      }
-    });
-
-    it("a tape request on a CLOSED project is refused with 409", async () => {
-      const producer = await makeProducer();
-      const talent = await makeTalent();
-      const { roleId } = await makeRole(producer, { projectStatus: "CLOSED" });
-      const appId = await makeApplication(roleId, talent);
-
-      const res = await post(
-        `/v1/applications/${appId}/tape-requests`,
-        producer,
-        { instructions: "Read the attached scene" },
-      );
-      expect(res.status).toBe(409);
-      expect(res.body.code).toBe("ROLE_NOT_OPEN");
     });
   });
 

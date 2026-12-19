@@ -13,8 +13,8 @@ locals {
 }
 
 # One bucket, as the API expects today (R2_BUCKET). Public objects (talent photos, covers,
-# logos) are served at media.<domain>; private ones (private/identity/*, talent/*/tape/*)
-# are refused there by the WAF rule in waf.tf and only read through presigned GET URLs.
+# logos) are served at media.<domain>; private ones (private/identity/*) are refused
+# there by the WAF rule in waf.tf and only read through presigned GET URLs.
 resource "cloudflare_r2_bucket" "media" {
   account_id = var.account_id
   name       = "on-set-media-${var.env}"
@@ -54,7 +54,7 @@ resource "cloudflare_r2_custom_domain" "media" {
 }
 
 # Phones upload with signed PUT URLs (native code, no CORS). The admin back office reads
-# identity documents and tapes in the browser through presigned GET URLs.
+# identity documents in the browser through presigned GET URLs.
 resource "cloudflare_r2_bucket_cors" "media" {
   account_id  = var.account_id
   bucket_name = cloudflare_r2_bucket.media.name

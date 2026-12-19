@@ -87,8 +87,8 @@ export const UnreadCountResult = z.object({
    * writes a MESSAGE_RECEIVED bell row, but reading the thread never marks
    * those rows read, so counting them would double count and keep the icon
    * up after the chat was read. Every other event counts by its bell row:
-   * the SYSTEM lines that shortlist, booking and tape events also write in
-   * the thread never count (they stay unread in the Messages tab, whose
+   * the SYSTEM lines that shortlist and booking events also write in the
+   * thread never count (they stay unread in the Messages tab, whose
    * counts are separate). See BadgeRepository for the exact rules.
    */
   badge: z.number().int().min(0),

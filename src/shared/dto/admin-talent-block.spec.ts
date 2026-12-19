@@ -65,13 +65,4 @@ describe("AdminTalentBlockRow — cascade and reportId", () => {
       }).success,
     ).toBe(false);
   });
-
-  it("does not put the tape request count on the wire", () => {
-    const row = AdminTalentBlockRow.parse({
-      ...BASE,
-      cascade: { ...COUNTS, declinedTapeRequests: 1 },
-      reportId: null,
-    });
-    expect(row.cascade).toEqual(COUNTS);
-  });
 });

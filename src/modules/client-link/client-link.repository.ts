@@ -61,7 +61,6 @@ const PAGE_SELECT = {
   id: true,
   ownerUserId: true,
   includePhotos: true,
-  includeTapes: true,
   includeNotes: true,
   pin: true,
   pinAttempts: true,
@@ -151,7 +150,6 @@ export interface NewClientLink {
   readonly ownerUserId: string;
   readonly name: string;
   readonly includePhotos: boolean;
-  readonly includeTapes: boolean;
   readonly includeNotes: boolean;
   readonly pin: string | null;
   readonly expiresAt: Date;
@@ -362,33 +360,6 @@ export class ClientLinkRepository {
     return this.prisma.mediaAsset.findMany({
       where: { id: { in: [...mediaIds] }, kind: "IMAGE", deletedAt: null },
       select: { id: true, talentId: true, url: true },
-    });
-  }
-
-  /** Submitted self-tapes whose bytes still exist, newest first. */
-  findTapes(applicationIds: readonly string[]): Promise<
-    {
-      applicationId: string;
-      talentId: string;
-      videoKey: string | null;
-      thumbKey: string | null;
-    }[]
-  > {
-    if (applicationIds.length === 0) return Promise.resolve([]);
-    return this.prisma.tapeRequest.findMany({
-      where: {
-        applicationId: { in: [...applicationIds] },
-        status: "SUBMITTED",
-        videoKey: { not: null },
-        expiredAt: null,
-      },
-      orderBy: [{ submittedAt: "desc" }, { id: "desc" }],
-      select: {
-        applicationId: true,
-        talentId: true,
-        videoKey: true,
-        thumbKey: true,
-      },
     });
   }
 

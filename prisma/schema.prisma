@@ -191,11 +191,6 @@ enum NotificationType {
   // Decision G (2026-09-15): a live project's shoot dates moved; every
   // live applicant is told.
   PROJECT_DATES_CHANGED
-  // Sprint 11: self-tape (audition tape) request lifecycle
-  TAPE_REQUESTED
-  TAPE_SUBMITTED
-  TAPE_DECLINED
-  TAPE_CANCELLED
   // ON-SET Phase 6: a human reviewer decided an identity / licence check.
   VERIFICATION_APPROVED
   VERIFICATION_REJECTED
@@ -726,7 +721,6 @@ model TalentProfile {
   threads         Thread[]
   ratings         Rating[]
   invitations     Invitation[]
-  tapeRequests    TapeRequest[]
   // ON-SET Phase 2 satellites (write paths arrive in Phases 4/7/8).
   savedRoles      SavedRole[]
   externalCredits ExternalCredit[]
@@ -848,7 +842,6 @@ model ProducerProfile {
   threads      Thread[]
   ratings      Rating[]
   invitations  Invitation[]
-  tapeRequests TapeRequest[]
   // Round 4 set 3: talents' blocks of this producer (admin only).
   talentBlocks TalentProducerBlock[]
 
@@ -1111,18 +1104,14 @@ model Application {
   // tracked separately so the producer can read past behaviour fairly.
   cancelledBookingCount Int               @default(0)
   declinedBookingCount  Int               @default(0)
-  // ON-SET Phase 6: has this applicant submitted a self-tape? Denormalised
-  // for the same reason as TalentProfile.idVerifiedAt — it is a sort key on
-  // the trust-first applicant order. Written by TapeService.submit.
-  hasTape               Boolean           @default(false)
   // ON-SET Phase 9: how much of what the role asked for this talent listed,
   // frozen at apply time and recomputed when either side's lists change.
   //
-  // Denormalised for exactly the reason hasTape is: these are sort keys on
-  // the trust-first applicant order, and that order is a Prisma `orderBy`
-  // which cannot count an array intersection. They sit BELOW verification
-  // and tape in that order and must stay there — skill overlap is a
-  // tiebreak, never a thing that outranks having proved who you are.
+  // Denormalised because these are sort keys on the trust-first applicant
+  // order, and that order is a Prisma `orderBy` which cannot count an array
+  // intersection. They sit BELOW verification in that order and must stay
+  // there — skill overlap is a tiebreak, never a thing that outranks having
+  // proved who you are.
   requiredSkillHits     Int               @default(0)
   preferredSkillHits    Int               @default(0)
   // ON-SET Phase 9: when the producer last acknowledged this application.
@@ -1136,8 +1125,6 @@ model Application {
   // producer shortlists. Optional because SUBMITTED / REJECTED /
   // WITHDRAWN applications never get a thread.
   thread            Thread?
-  // Sprint 11: self-tape requests (0..1 REQUESTED at a time; history kept).
-  tapeRequests      TapeRequest[]
   applicationNotes  ApplicationNote[]
   clientLinkEntries ClientLinkEntry[]
 
@@ -1147,9 +1134,7 @@ model Application {
   @@unique([roleId, talentId])
   @@index([talentId, status, createdAt])
   @@index([roleId, status])
-  // ON-SET Phase 6: trust-first applicant order, secondary sort key.
-  @@index([roleId, hasTape])
-  // ON-SET Phase 9: the skill tiebreaks that sit under it.
+  // ON-SET Phase 9: the skill tiebreaks of the trust-first applicant order.
   @@index([roleId, requiredSkillHits, preferredSkillHits])
   // ON-SET Phase 9: the dashboard's "N new" counts unseen applications per
   // role. Without this the count is a scan of every application on the role.
@@ -1792,73 +1777,6 @@ model Invitation {
   @@index([producerId, createdAt])
 }
 
-// --- Sprint 11: Self-tape requests -----------------------------------------
-// A producer asks an applicant for an audition tape ("self-tape") with a
-// brief (instructions), optional scene text (sides) and an optional due
-// date. The talent uploads a video (never a MediaAsset row — the tape
-// lives only on this request) and submits, or declines with an optional
-// reason. The producer can cancel while still REQUESTED. One REQUESTED
-// tape request at a time per application; history is kept.
-
-enum TapeRequestStatus {
-  REQUESTED
-  SUBMITTED
-  DECLINED
-  CANCELLED
-}
-
-model TapeRequest {
-  id            String            @id @default(cuid())
-  applicationId String
-  application   Application       @relation(fields: [applicationId], references: [id], onDelete: Cascade)
-  // Denormalized like Booking — both sides are hot lookup paths.
-  talentId      String
-  talent        TalentProfile     @relation(fields: [talentId], references: [id], onDelete: Cascade)
-  producerId    String
-  producer      ProducerProfile   @relation(fields: [producerId], references: [id], onDelete: Cascade)
-  // Producer's brief: what to perform, framing, wardrobe, etc.
-  instructions  String
-  // Optional scene text / lines to read.
-  sides         String?
-  dueAt         DateTime?
-  status        TapeRequestStatus @default(REQUESTED)
-  // ON-SET Phase 2: per-request tape length cap in seconds (NULL = the
-  // service default, 60). Phase 5 studio enforces it at record time.
-  tapeLimitSec  Int?
-  // ON-SET Phase 2: auto-slate card frozen at submit time
-  // ({ name, heightCm, age, city, verifiedCount, credits } — rendered
-  // above the player, Phase 5). NULL until the slate flow ships.
-  slateSnapshot Json?
-  // ON-SET Phase 2: set on first producer playback of the submitted tape
-  // — drives the "watched" receipt on the talent's Sent tab (Phase 5).
-  watchedAt     DateTime?
-  // ON-SET Phase 5: object-storage KEYS are the source of truth. Streaming
-  // URLs are signed per read (TAPE_STREAM_TTL_SECONDS) and never persisted —
-  // a stored durable URL is an unauthenticated permanent copy of someone's
-  // audition, which is exactly what Phase 5 removed.
-  videoKey      String?
-  thumbKey      String?
-  durationMs    Int?
-  declineReason String?
-  createdAt     DateTime          @default(now())
-  submittedAt   DateTime?
-  declinedAt    DateTime?
-  cancelledAt   DateTime?
-  // ON-SET Phase 5: set by the retention sweep once the media is deleted.
-  // The request row survives expiry — only the bytes go.
-  expiredAt     DateTime?
-  // QA 2026-11-02: a partial unique index `TapeRequest_applicationId_requested_key` (one REQUESTED request per application) lives in
-  // migration 20261102120000_qa_state_race_guards. Prisma cannot express it,
-  // so it is intentionally absent here and must not be "cleaned up" by a
-  // db pull.
-
-  @@index([applicationId, status])
-  // Retention sweep: submitted, not yet expired, older than the cutoff.
-  @@index([status, submittedAt, expiredAt])
-  @@index([talentId, status, createdAt])
-  @@index([producerId, createdAt])
-}
-
 // --- ON-SET Phase 2 satellites -------------------------------------------
 // Columns land now so later phases ship pure behavior; no write paths yet.
 
@@ -1971,7 +1889,6 @@ model ClientLink {
   owner              User      @relation(fields: [ownerUserId], references: [id], onDelete: Cascade)
   name               String
   includePhotos      Boolean   @default(true)
-  includeTapes       Boolean   @default(true)
   includeNotes       Boolean   @default(false)
   // Optional 4-digit PIN, stored as-is so the owner can read it back: it is a
   // speed bump against a forwarded link, not a credential.

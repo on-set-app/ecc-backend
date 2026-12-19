@@ -582,8 +582,7 @@ export const TalentPublicView = z.object({
   foundingTalent: z.boolean(),
   // Filled trust slots out of TRUST_LADDER_MAX (email, completeness,
   // guardian consent, government ID). Computed server-side by
-  // buildVerifiedCount so this badge and a self-tape slate can never
-  // disagree about the same talent.
+  // buildVerifiedCount, the one table behind the number.
   verifiedCount: z.number().int().min(0).max(TRUST_LADDER_MAX),
   completeness: z.number().int().min(0).max(100),
   lastActiveBucket: z.enum(["today", "this_week", "this_month", "older"]),

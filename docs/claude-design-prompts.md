@@ -302,7 +302,6 @@ Sheet 2 — Add materials
 - Heading "أضف موادك".
 - Cover-note multiline input (300 char).
 - "اختر من معرضك" 3×2 thumbnail grid with checkable tiles (up to 5).
-- Optional self-tape upload tile (60s max).
 - Primary "متابعة".
 
 Sheet 3 — Review & submit

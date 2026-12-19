@@ -17,8 +17,7 @@ import {
 //                PENDING_REVIEW) whose ageMin/ageMax is under 18, or whose
 //                legacy ageGroup is KID, gets closedAt.
 //   apps       → SUBMITTED / SHORTLISTED applications by talents under 18
-//                (isMinor, or dob less than 18 years ago) become WITHDRAWN;
-//                their outstanding self-tape requests are CANCELLED.
+//                (isMinor, or dob less than 18 years ago) become WITHDRAWN.
 //   offers     → ISSUED bookings on those roles, or to a talent under 18,
 //                become CANCELLED.
 //   bookings   → ACCEPTED bookings in the same scope are queued for an admin
@@ -132,14 +131,6 @@ export async function closeMinorRoles(
           status: { in: [...LIVE_APPLICATION_STATUSES] },
         },
         data: { status: "WITHDRAWN" },
-      });
-      // A self-tape ask on a withdrawn application will never be answered.
-      await tx.tapeRequest.updateMany({
-        where: {
-          applicationId: { in: [...scope.applicationsWithdrawn] },
-          status: "REQUESTED",
-        },
-        data: { status: "CANCELLED", cancelledAt: now },
       });
     }
     if (scope.offersCancelled.length > 0) {

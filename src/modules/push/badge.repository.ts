@@ -26,8 +26,8 @@ import { PrismaService } from "../../infra/prisma/prisma.service";
 // conversation. So those rows are skipped here (they still count in the
 // bell's own `unreadCount`, which is unchanged).
 //
-// Everything else counts by bell row. Shortlist, booking and tape-request
-// events write a bell row AND a SYSTEM line in the thread. The bell row
+// Everything else counts by bell row. Shortlist and booking events write a
+// bell row AND a SYSTEM line in the thread. The bell row
 // already counts the event, so SYSTEM lines never count here (owner
 // decision, round 4): counting both showed one event as 2, and the icon
 // stayed at 1 after the user opened the notification from its push.

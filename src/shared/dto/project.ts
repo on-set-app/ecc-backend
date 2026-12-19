@@ -823,8 +823,11 @@ export const RoleStats = FunnelCounts.extend({
    * mark-seen call, never by a GET.
    */
   newCount: z.number().int(),
-  /** Live applications carrying a submitted self-tape. */
-  withTape: z.number().int(),
+  /**
+   * @deprecated Self-tape removed (simplification); always 0; field removed
+   * next release. Builds already on phones still read it.
+   */
+  withTape: z.literal(0),
 });
 export type RoleStats = z.infer<typeof RoleStats>;
 

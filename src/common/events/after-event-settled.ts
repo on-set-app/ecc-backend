@@ -10,8 +10,8 @@ import { Logger } from "@nestjs/common";
 // threads with unread chat, and the thread for the same event (closed on
 // reject/withdraw) is written by a DIFFERENT listener. Counted from inside
 // the notification listener, the badge could land before that write and be
-// off by one. (SYSTEM lines written for shortlist, booking and tape events
-// never count toward the badge, so their timing does not matter to it.)
+// off by one. (SYSTEM lines written for shortlist and booking events never
+// count toward the badge, so their timing does not matter to it.)
 //
 // So emitSettled runs each event inside a scope. A listener hands work to
 // `afterEventSettled`; inside a scope it is queued and runs after EVERY

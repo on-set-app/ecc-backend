@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import type { Prisma } from "@prisma/client";
 
 import {
   HUB_INVITATION_LIMIT,
@@ -12,12 +13,12 @@ import { PrismaService } from "../../infra/prisma/prisma.service";
 // =============================================================================
 // Hub persistence — ON-SET Phase 8.
 // -----------------------------------------------------------------------------
-// The hub reads across five aggregates (bookings, saved roles, applications,
-// tape requests, invitations) to paint one screen. It talks to Prisma
-// directly rather than importing five modules: each read is a single scoped
-// query, and routing them through five services would mean five modules'
-// worth of pagination, mapping and permission logic for data that is only
-// ever counted or shown as one card.
+// The hub reads across four aggregates (bookings, saved roles, applications,
+// invitations) to paint one screen. It talks to Prisma directly rather than
+// importing four modules: each read is a single scoped query, and routing
+// them through four services would mean four modules' worth of pagination,
+// mapping and permission logic for data that is only ever counted or shown
+// as one card.
 //
 // Every method here is one query. The service issues them together — see the
 // Promise.all in HubService.load.
@@ -178,11 +179,7 @@ export class HubRepository {
    */
   listPendingInvitations(talentId: string): Promise<HubInvitationRow[]> {
     return this.prisma.invitation.findMany({
-      where: {
-        talentId,
-        status: "PENDING",
-        role: { closedAt: null, project: { deletedAt: null } },
-      },
+      where: pendingInvitationsWhere(talentId),
       orderBy: { createdAt: "desc" },
       take: HUB_INVITATION_LIMIT,
       select: {
@@ -207,6 +204,16 @@ export class HubRepository {
    * is not an outcome, it is a longer wait. REJECTED, BOOKED and WITHDRAWN
    * are all decided.
    */
+  /**
+   * All pending invitations the list above draws from, uncapped: the
+   * "N invitations to apply" count. Same filter as the list.
+   */
+  countPendingInvitations(talentId: string): Promise<number> {
+    return this.prisma.invitation.count({
+      where: pendingInvitationsWhere(talentId),
+    });
+  }
+
   countPendingApplications(talentId: string): Promise<number> {
     return this.prisma.application.count({
       where: { talentId, status: { in: ["SUBMITTED", "SHORTLISTED"] } },
@@ -220,17 +227,25 @@ export class HubRepository {
     });
   }
 
-  /** Self-tapes the talent has been asked for and not yet answered. */
-  countTapesRequested(talentId: string): Promise<number> {
-    return this.prisma.tapeRequest.count({
-      where: { talentId, status: "REQUESTED" },
-    });
-  }
-
   /** Bookings completed since `since` — the caller supplies the month start. */
   countCompletedSince(talentId: string, since: Date): Promise<number> {
     return this.prisma.booking.count({
       where: { talentId, status: "COMPLETED", completedAt: { gte: since } },
     });
   }
+}
+
+/**
+ * A talent's pending invitations that are still actionable: PENDING, on a
+ * role that is not closed, in a project that is not deleted. Shared by the
+ * capped list and its count so the two never disagree.
+ */
+function pendingInvitationsWhere(
+  talentId: string,
+): Prisma.InvitationWhereInput {
+  return {
+    talentId,
+    status: "PENDING",
+    role: { closedAt: null, project: { deletedAt: null } },
+  };
 }

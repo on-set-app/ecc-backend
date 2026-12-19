@@ -1,9 +1,8 @@
 # The media bucket mixes public and private objects (the API uses one bucket). The public
-# domain must never serve the private prefixes, even to someone holding a key:
+# domain must never serve the private prefix, even to someone holding a key:
 #   private/identity/<user>/...   identity documents   (VERIFICATION_DOC_KEY_PREFIX)
-#   talent/<id>/tape/...          self-tapes           (TAPE_KEY_SEGMENT)
 # Those are read only through short-lived presigned URLs on the R2 S3 endpoint, which this
-# zone rule does not touch. Free plan: custom rules, no regex, so path prefix + contains.
+# zone rule does not touch. Free plan: custom rules, no regex, so a path prefix.
 # Replace with a second, private bucket when the API supports one (docs/infra.md).
 
 resource "cloudflare_ruleset" "zone_custom_firewall" {
@@ -16,7 +15,7 @@ resource "cloudflare_ruleset" "zone_custom_firewall" {
   rules = [{
     ref         = "media_private_prefixes"
     description = "Block private media prefixes on ${local.media_host}"
-    expression  = "(http.host eq \"${local.media_host}\" and (starts_with(http.request.uri.path, \"/private/\") or http.request.uri.path contains \"/tape/\"))"
+    expression  = "(http.host eq \"${local.media_host}\" and starts_with(http.request.uri.path, \"/private/\"))"
     action      = "block"
     enabled     = true
   }]

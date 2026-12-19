@@ -1,7 +1,7 @@
 # Backup and restore
 
 Two stores hold everything: Postgres (all records) and the R2 bucket
-(photos, showreels, tapes, identity documents). Nothing else is state.
+(photos, showreels, identity documents). Nothing else is state.
 
 ## Postgres
 
@@ -44,7 +44,7 @@ Two stores hold everything: Postgres (all records) and the R2 bucket
 
 1. `GET /v1/health/ready` is 200.
 2. An admin can sign in and open the three moderation queues.
-3. A talent profile renders its primary photo; a tape streams through a
-   signed URL.
+3. A talent profile renders its primary photo; an admin opens an identity
+   document through a signed URL.
 4. `SELECT count(*) FROM "User"` matches the pre-incident number from Sentry
    or the last dump's row count.

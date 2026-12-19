@@ -16,7 +16,6 @@ import { bookingsABlockCancels } from "./block-bookings";
 //                 cancelReasonCode BLOCKED (block-bookings.ts)
 //   applications  SUBMITTED / SHORTLISTED on the producer's
 //                 projects (Project.producerId)             → WITHDRAWN
-//   tape requests REQUESTED ones from the producer          → DECLINED
 //   invitations   PENDING ones from the producer            → DECLINED
 //   threads       every open thread between the two         → closed, ARCHIVED
 //
@@ -31,12 +30,12 @@ import { bookingsABlockCancels } from "./block-bookings";
 // the block under the same Application lock (booking-closed.ts).
 //
 // Each write is the one the ordinary path makes (BookingRepository
-// .declineInTransaction, ApplicationRepository.transition, TapeService
-// .decline, InvitationRepository.decline, MessagingRepository.closeThread),
+// .declineInTransaction, ApplicationRepository.transition,
+// InvitationRepository.decline, MessagingRepository.closeThread),
 // including the side effect on related rows: a declined offer bumps its
 // application's declinedBookingCount. Their events are NOT emitted: no
-// APPLICATION_WITHDRAWN / BOOKING_DECLINED / BOOKING_CANCELLED / tape or
-// invite notice, no thread SYSTEM line. The caller sends, after commit, one
+// APPLICATION_WITHDRAWN / BOOKING_DECLINED / BOOKING_CANCELLED / invite
+// notice, no thread SYSTEM line. The caller sends, after commit, one
 // neutral PRODUCER_BOOKING_CANCELLED per cancelled booking and one neutral
 // TALENT_UNAVAILABLE per other affected project instead.
 //
@@ -51,10 +50,10 @@ import { bookingsABlockCancels } from "./block-bookings";
 // UPDATE in id order — the lock BookingRepository and ApplicationRepository
 // take first on every offer issue, accept, decline and status change — so
 // those queue behind the block, or the block behind them, on the same row.
-// Bookings, tape requests, invitations and threads are then written one row
-// at a time, each guarded on the status it moves from; only rows that moved
-// are counted. Writers that do not lock the Application first (tape and
-// invitation answers, thread writes) are single statements. This narrows
+// Bookings, invitations and threads are then written one row at a time,
+// each guarded on the status it moves from; only rows that moved are
+// counted. Writers that do not lock the Application first (invitation
+// answers, thread writes) are single statements. This narrows
 // the chance of a deadlock but does not prove there is none. If Postgres
 // still aborts the block as a deadlock victim, the whole block rolls back
 // and TalentBlockService runs it once more.
@@ -95,10 +94,9 @@ export interface BlockCascadeResult {
   readonly declinedBookings: number;
   readonly cancelledBookings: readonly CancelledBooking[];
   readonly declinedInvitations: number;
-  readonly declinedTapeRequests: number;
   readonly closedThreads: number;
   /**
-   * Projects where an offer, application, tape request or invitation moved,
+   * Projects where an offer, application or invitation moved,
    * in first-seen order. A thread close alone does not count: an ACCEPTED
    * booking stays in force, and "no longer available" would be untrue.
    */
@@ -128,7 +126,6 @@ export async function runBlockCascade(
   const offers = await declineIssuedOffers(tx, args);
   const cancelled = await cancelUpcomingBookings(tx, args);
   const applications = await withdrawOpenApplications(tx, args);
-  const tapes = await declineRequestedTapes(tx, args);
   const invitations = await declinePendingInvitations(tx, args);
   const closedThreads = await closeOpenThreadsBetween(
     tx,
@@ -144,12 +141,10 @@ export async function runBlockCascade(
     declinedBookings: offers.length,
     cancelledBookings: cancelled,
     declinedInvitations: invitations.length,
-    declinedTapeRequests: tapes.length,
     closedThreads,
     affectedProjects: distinctProjects([
       ...offers,
       ...applications,
-      ...tapes,
       ...invitations,
     ]),
   };
@@ -274,28 +269,6 @@ async function withdrawOpenApplications(
     tx.application.updateMany({
       where: { id, status: { in: [...OPEN_APPLICATION_STATUSES] } },
       data: { status: "WITHDRAWN" },
-    }),
-  );
-}
-
-/**
- * Every REQUESTED tape request between the pair — the withdrawn
- * applications' ones, and any left on an application that was already out
- * of the running, so no open ask survives the block.
- */
-async function declineRequestedTapes(
-  tx: Prisma.TransactionClient,
-  { talentId, producerId, now }: PairArgs,
-): Promise<WithProject[]> {
-  const requested = await tx.tapeRequest.findMany({
-    where: { talentId, producerId, status: "REQUESTED" },
-    select: { id: true, application: { select: PROJECT_OF_ROLE } },
-  });
-  const rows = requested.map((t) => ({ id: t.id, role: t.application.role }));
-  return moveEach(rows, (id) =>
-    tx.tapeRequest.updateMany({
-      where: { id, status: "REQUESTED" },
-      data: { status: "DECLINED", declinedAt: now, declineReason: null },
     }),
   );
 }

@@ -37,7 +37,8 @@ export function toClientLinkView(
     status: linkStatus(row, now),
     expiresAt: row.expiresAt.toISOString(),
     includePhotos: row.includePhotos,
-    includeTapes: row.includeTapes,
+    // Self-tape removed: a constant for builds that still read it.
+    includeTapes: false,
     includeNotes: row.includeNotes,
     pin: row.pin,
     entryCount: row._count.entries,

@@ -20,11 +20,9 @@ import type { Prisma } from "@prisma/client";
 // notification and narration paths:
 //
 //   producer → PUBLISHED / PENDING_REVIEW projects CLOSED (roles closed),
-//              ISSUED offers CANCELLED (talent notified), outstanding tape
-//              requests CANCELLED.
+//              ISSUED offers CANCELLED (talent notified).
 //   talent   → ISSUED offers CANCELLED, SUBMITTED / SHORTLISTED applications
-//              WITHDRAWN (producer notified), outstanding tape requests
-//              CANCELLED.
+//              WITHDRAWN (producer notified).
 //   both     → ACCEPTED bookings queued for an admin (BookingAttention), not
 //              cancelled; every open thread closed.
 //
@@ -98,12 +96,6 @@ export async function closeAccountActivity(
       skipDuplicates: true,
     });
   }
-
-  // --- Self-tape asks nobody will answer -----------------------------------
-  await tx.tapeRequest.updateMany({
-    where: { status: "REQUESTED", OR: party as Prisma.TapeRequestWhereInput[] },
-    data: { status: "CANCELLED", cancelledAt: now },
-  });
 
   // --- Conversations -------------------------------------------------------
   await tx.thread.updateMany({

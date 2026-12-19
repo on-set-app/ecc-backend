@@ -18,9 +18,7 @@ import {
 //   producer        → the thread's producer company name
 //   talent          → the thread's talent display name
 //   reason          → booking.declined / booking.cancelled: the referenced
-//                     booking's decline / cancellation reason;
-//                     tape_request.declined: the decline reason when the
-//                     application has exactly one declined tape request
+//                     booking's decline / cancellation reason
 //
 // Values are today's (a title edited since reads as edited). A row whose
 // event has no template is stamped with SYSTEM_PARAMS_NEUTRAL instead, so it
@@ -50,10 +48,6 @@ const MESSAGE_CONTEXT = {
           role: {
             select: { title: true, project: { select: { title: true } } },
           },
-          tapeRequests: {
-            where: { status: "DECLINED" as const },
-            select: { declineReason: true },
-          },
         },
       },
     },
@@ -81,10 +75,6 @@ function reasonFor(event: string, row: LegacyRow): string | null {
   if (event === "booking.declined") return row.booking?.declineReason ?? null;
   if (event === "booking.cancelled") {
     return row.booking?.cancellationReason ?? null;
-  }
-  if (event === "tape_request.declined") {
-    const declined = row.thread.application.tapeRequests;
-    return declined.length === 1 ? (declined[0].declineReason ?? null) : null;
   }
   return null;
 }

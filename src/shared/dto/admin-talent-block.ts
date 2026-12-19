@@ -42,8 +42,7 @@ export type AdminTalentBlockListQuery = z.infer<
  * What the block did: the counts BlockProducerResult gives the talent,
  * totalled over every block request on the pair since this block was made (a
  * repeat block adds its own, usually all 0; an unblock ends the block, and a
- * later one starts again from 0). Tape requests the cascade declines are not
- * counted here, as in BlockProducerResult.
+ * later one starts again from 0).
  *
  * Round 4 simplification 02 (additive): `cancelledBookings`, the ACCEPTED
  * bookings the block cancelled because their shoot had not ended. 0 on a

@@ -161,8 +161,8 @@ export class TalentBlockRepository {
 
 /**
  * Serialises one talent's blocks and unblocks. FOR NO KEY UPDATE, not FOR
- * UPDATE: the foreign-key checks on Booking, TapeRequest, Invitation and
- * Thread take FOR KEY SHARE on the talent row, which FOR UPDATE would block.
+ * UPDATE: the foreign-key checks on Booking, Invitation and Thread take
+ * FOR KEY SHARE on the talent row, which FOR UPDATE would block.
  * A producer issuing an offer (Application lock, then the booking insert's
  * check on talentId) would then wait on the block while the block waits on
  * that Application: a deadlock. NO KEY UPDATE still excludes another

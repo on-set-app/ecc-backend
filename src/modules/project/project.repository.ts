@@ -4,7 +4,6 @@ import type { Prisma, Project, ProjectStatus } from "@prisma/client";
 import {
   ApplicationStatuses,
   LIVE_APPLICATION_STATUSES,
-  TapeRequestStatuses,
   type ApplicationStatus,
   type BookingStatus,
   type ProjectStats,
@@ -26,19 +25,6 @@ export interface LiveBookingBlocker {
   talent: { id: string; displayName: string };
 }
 
-/** A self-tape request the close cancelled, with the context its notification needs. */
-export interface CancelledTapeRequest {
-  id: string;
-  applicationId: string;
-  talentId: string;
-  producerId: string;
-  talent: { displayName: string; userId: string };
-  producer: { companyName: string };
-  application: {
-    role: { id: string; title: string; project: { title: string } };
-  };
-}
-
 /**
  * The aggregate's row shape. Identical to the wire DTO — there is nothing to
  * map, because these are counts, and inventing a separate internal type here
@@ -52,7 +38,6 @@ export type CloseProjectResult =
       raced: false;
       project: ProjectWithRoles;
       rolesClosed: number;
-      cancelledTapeRequests: CancelledTapeRequest[];
     };
 
 @Injectable()
@@ -209,8 +194,8 @@ export class ProjectRepository {
    * a second run in the same hour matches nothing.
    *
    * Bounded by `limit`. An unbounded UPDATE would hold row locks across an
-   * arbitrarily large set — the same reason the tape and verification
-   * sweeps are batched.
+   * arbitrarily large set — the same reason the verification sweep is
+   * batched.
    */
   async closeRolesPastDeadline(now: Date, limit: number): Promise<number> {
     const due = await this.prisma.role.findMany({
@@ -297,10 +282,9 @@ export class ProjectRepository {
   }
 
   /**
-   * Wrap a project: CLOSED + closedAt, every still-open role closed, every
-   * outstanding self-tape request cancelled.
+   * Wrap a project: CLOSED + closedAt, every still-open role closed.
    *
-   * One transaction because the three writes are one decision. A crash that
+   * One transaction because the writes are one decision. A crash that
    * left the project CLOSED while its roles stayed open would keep the
    * casting call collecting applications for a project the producer has
    * already filed away.
@@ -333,44 +317,6 @@ export class ProjectRepository {
         data: { closedAt },
       });
 
-      // Every outstanding request, with the relations the notification
-      // payload needs — read BEFORE the update, because after it the status
-      // predicate matches nothing.
-      const tapeRequests = await tx.tapeRequest.findMany({
-        where: {
-          status: TapeRequestStatuses.Requested,
-          application: { role: { projectId } },
-        },
-        select: {
-          id: true,
-          applicationId: true,
-          talentId: true,
-          producerId: true,
-          talent: { select: { displayName: true, userId: true } },
-          producer: { select: { companyName: true } },
-          application: {
-            select: {
-              role: {
-                select: {
-                  id: true,
-                  title: true,
-                  project: { select: { title: true } },
-                },
-              },
-            },
-          },
-        },
-      });
-      if (tapeRequests.length > 0) {
-        await tx.tapeRequest.updateMany({
-          where: { id: { in: tapeRequests.map((r) => r.id) } },
-          data: {
-            status: TapeRequestStatuses.Cancelled,
-            cancelledAt: closedAt,
-          },
-        });
-      }
-
       const project = await tx.project.update({
         where: { id: projectId, deletedAt: null },
         data: { status: "CLOSED", closedAt },
@@ -381,7 +327,6 @@ export class ProjectRepository {
         raced: false,
         project,
         rolesClosed: rolesClosed.count,
-        cancelledTapeRequests: tapeRequests,
       } as const;
     });
   }
@@ -392,7 +337,7 @@ export class ProjectRepository {
 
   /**
    * Every number the producer dashboard shows, for one project or for all of
-   * them, in four bounded queries.
+   * them, in three bounded queries.
    *
    * One aggregate rather than per-project calls: the projects tab badges
    * every card and the dashboard tiles the same figures, and two code paths
@@ -423,7 +368,7 @@ export class ProjectRepository {
     const roleIds = roles.map((r) => r.id);
     const live = [...liveStatuses];
 
-    const [byStatus, unseen, withTape] = await Promise.all([
+    const [byStatus, unseen] = await Promise.all([
       this.prisma.application.groupBy({
         by: ["roleId", "status"],
         where: {
@@ -447,11 +392,6 @@ export class ProjectRepository {
         },
         _count: { _all: true },
       }),
-      this.prisma.application.groupBy({
-        by: ["roleId"],
-        where: { roleId: { in: roleIds }, hasTape: true, status: { in: live } },
-        _count: { _all: true },
-      }),
     ]);
 
     const statusCount = new Map<string, number>();
@@ -459,7 +399,6 @@ export class ProjectRepository {
       statusCount.set(`${row.roleId}:${row.status}`, row._count._all);
     }
     const unseenCount = new Map(unseen.map((r) => [r.roleId, r._count._all]));
-    const tapeCount = new Map(withTape.map((r) => [r.roleId, r._count._all]));
     const at = (roleId: string, status: ApplicationStatus): number =>
       statusCount.get(`${roleId}:${status}`) ?? 0;
 
@@ -503,7 +442,8 @@ export class ProjectRepository {
         booked,
         rejected,
         newCount,
-        withTape: tapeCount.get(role.id) ?? 0,
+        // Self-tape removed: a constant for builds that still read it.
+        withTape: 0,
       });
     }
     return [...byProject.values()];

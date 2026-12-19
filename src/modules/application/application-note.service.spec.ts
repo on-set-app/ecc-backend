@@ -23,7 +23,7 @@ function note(over: Partial<ApplicationNote> = {}): ApplicationNote {
     id: "n1",
     applicationId: "a1",
     authorUserId: "u-prod",
-    body: "Great timing in the tape",
+    body: "Great timing in the audition",
     createdAt: new Date("2026-11-10T10:00:00.000Z"),
     updatedAt: new Date("2026-11-10T10:00:00.000Z"),
     ...over,
@@ -65,7 +65,7 @@ describe("ApplicationNoteService.list", () => {
       {
         id: "n1",
         applicationId: "a1",
-        body: "Great timing in the tape",
+        body: "Great timing in the audition",
         createdAt: "2026-11-10T10:00:00.000Z",
         updatedAt: "2026-11-10T10:00:00.000Z",
       },

@@ -48,8 +48,8 @@ describe("CronDispatcher", () => {
       runExclusive: jest.fn().mockResolvedValue({ ran: false }),
     } as unknown as CronLockService;
     const dispatcher = new CronDispatcher(busy, [sourceFor(all)]);
-    await expect(dispatcher.run("tape-retention")).resolves.toEqual({
-      job: "tape-retention",
+    await expect(dispatcher.run("booking-auto-complete")).resolves.toEqual({
+      job: "booking-auto-complete",
       ran: false,
     });
   });

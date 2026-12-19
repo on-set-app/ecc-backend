@@ -1,7 +1,7 @@
 /**
  * The interaction graph on top of the seeded people: projects and roles,
- * applications, bookings, ratings, conversations, self-tapes, invitations,
- * reports, verifications and notifications.
+ * applications, bookings, ratings, conversations, invitations, reports,
+ * verifications and notifications.
  *
  * Without this the back-office queues are empty and a person page shows six
  * zeroes — you cannot tell a working screen from a broken one. Every row here
@@ -24,8 +24,6 @@ import {
   REJECTION_REASONS,
   REPORT_NOTES,
   SKILLS,
-  TAPE_INSTRUCTIONS,
-  TAPE_SIDES,
   VERIFICATION_KINDS,
 } from "./pools";
 import { seedId, type SeededProducer, type SeededTalent } from "./people";
@@ -259,7 +257,6 @@ export async function seedEngagement(
             status,
             cancelledBookingCount: rng.int(0, 1),
             declinedBookingCount: rng.int(0, 2),
-            hasTape: rng.bool(0.35),
             requiredSkillHits: rng.int(0, 3),
             preferredSkillHits: rng.int(0, 3),
             producerSeenAt: seen ? rng.pastDate(now, 0, 30) : null,
@@ -289,14 +286,6 @@ export async function seedEngagement(
           if (booking) {
             await seedRatings(prisma, rng, now, booking, ratingTally);
           }
-        }
-
-        if (rng.bool(0.25)) {
-          await seedTapeRequest(prisma, rng, now, {
-            applicationId: application.id,
-            talentProfileId: talent.talentProfileId,
-            producerProfileId: producer.producerProfileId,
-          });
         }
       }
 
@@ -575,78 +564,6 @@ async function applyRatingAggregates(
       });
     }
   }
-}
-
-interface TapeContext {
-  applicationId: string;
-  talentProfileId: string;
-  producerProfileId: string;
-}
-
-async function seedTapeRequest(
-  prisma: PrismaClient,
-  rng: Rng,
-  now: Date,
-  ctx: TapeContext,
-): Promise<void> {
-  const status = rng.pick([
-    "REQUESTED",
-    "SUBMITTED",
-    "SUBMITTED",
-    "DECLINED",
-    "CANCELLED",
-  ] as const);
-  const createdAt = rng.pastDate(now, 2, 40);
-  const submitted = status === "SUBMITTED";
-
-  await prisma.tapeRequest.create({
-    data: {
-      applicationId: ctx.applicationId,
-      talentId: ctx.talentProfileId,
-      producerId: ctx.producerProfileId,
-      instructions: rng.pick(TAPE_INSTRUCTIONS),
-      sides: rng.pick(TAPE_SIDES),
-      dueAt: rng.futureDate(now, 2, 20),
-      status,
-      tapeLimitSec: rng.pick([45, 60, 90]),
-      slateSnapshot: {
-        name: "اسم المتقدم",
-        heightCm: rng.int(155, 190),
-        age: rng.int(19, 45),
-        city: rng.pick(PLACES).city,
-        verifiedCount: rng.int(0, 5),
-        credits: rng.int(0, 12),
-      },
-      // Tapes are streamed through signed URLs minted per read, so only the
-      // KEY is stored — never a durable URL.
-      videoKey: submitted
-        ? `talent/${ctx.talentProfileId}/tape/${ctx.applicationId}.mp4`
-        : null,
-      thumbKey: submitted
-        ? `talent/${ctx.talentProfileId}/thumb/tape-${ctx.applicationId}.jpg`
-        : null,
-      durationMs: submitted ? rng.int(20, 60) * 1000 : null,
-      declineReason:
-        status === "DECLINED" ? "مرتبط بتصوير في نفس التوقيت." : null,
-      createdAt,
-      submittedAt: submitted
-        ? new Date(createdAt.getTime() + 86_400_000)
-        : null,
-      declinedAt:
-        status === "DECLINED"
-          ? new Date(createdAt.getTime() + 43_200_000)
-          : null,
-      cancelledAt:
-        status === "CANCELLED"
-          ? new Date(createdAt.getTime() + 172_800_000)
-          : null,
-      expiredAt: null,
-      watchedAt:
-        submitted && rng.bool(0.5)
-          ? new Date(createdAt.getTime() + 172_800_000)
-          : null,
-    },
-  });
 }
 
 // =============================================================================
@@ -940,11 +857,6 @@ export async function seedNotifications(
       type: "MESSAGE_RECEIVED",
       title: "رسالة جديدة",
       body: "عندك رسالة جديدة من المنتج.",
-    },
-    {
-      type: "TAPE_REQUESTED",
-      title: "مطلوب سيلف تيب",
-      body: "المنتج طلب منك تيب للدور.",
     },
     {
       type: "VERIFICATION_APPROVED",

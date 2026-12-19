@@ -665,14 +665,6 @@ export const NotificationTypeValues = [
   "ROLE_MATCHED",
   // Decision G: a live project's shoot dates moved.
   "PROJECT_DATES_CHANGED",
-  // Sprint 11: producer requested a self-tape from an applicant.
-  "TAPE_REQUESTED",
-  // Sprint 11: talent submitted the requested self-tape.
-  "TAPE_SUBMITTED",
-  // Sprint 11: talent declined the self-tape request.
-  "TAPE_DECLINED",
-  // Sprint 11: producer cancelled a pending self-tape request.
-  "TAPE_CANCELLED",
   // ON-SET Phase 6: a human reviewer decided an identity/licence check.
   "VERIFICATION_APPROVED",
   "VERIFICATION_REJECTED",
@@ -732,10 +724,6 @@ export const NotificationTypes = {
   InviteReceived: "INVITE_RECEIVED",
   RoleMatched: "ROLE_MATCHED",
   ProjectDatesChanged: "PROJECT_DATES_CHANGED",
-  TapeRequested: "TAPE_REQUESTED",
-  TapeSubmitted: "TAPE_SUBMITTED",
-  TapeDeclined: "TAPE_DECLINED",
-  TapeCancelled: "TAPE_CANCELLED",
   VerificationApproved: "VERIFICATION_APPROVED",
   VerificationRejected: "VERIFICATION_REJECTED",
   SavedRoleDeadline: "SAVED_ROLE_DEADLINE",
@@ -923,27 +911,6 @@ export const InvitationStatuses = {
   Accepted: "ACCEPTED",
   Declined: "DECLINED",
 } as const satisfies Record<string, InvitationStatus>;
-
-// --- Sprint 11: Self-tape requests --------------------------------------------
-// Mirror Prisma's TapeRequestStatus enum exactly. State machine:
-//   REQUESTED ──submit──▶ SUBMITTED   (talent uploaded + submitted the tape)
-//   REQUESTED ──decline─▶ DECLINED    (talent opted out, optional reason)
-//   REQUESTED ──cancel──▶ CANCELLED   (producer withdrew the request)
-// SUBMITTED / DECLINED / CANCELLED are terminal.
-export const TapeRequestStatusValues = [
-  "REQUESTED",
-  "SUBMITTED",
-  "DECLINED",
-  "CANCELLED",
-] as const;
-export type TapeRequestStatus = (typeof TapeRequestStatusValues)[number];
-
-export const TapeRequestStatuses = {
-  Requested: "REQUESTED",
-  Submitted: "SUBMITTED",
-  Declined: "DECLINED",
-  Cancelled: "CANCELLED",
-} as const satisfies Record<string, TapeRequestStatus>;
 
 // --- ON-SET Phase 2: conversation status ---------------------------------------
 // Denormalized inbox state stored on Thread and maintained exclusively by

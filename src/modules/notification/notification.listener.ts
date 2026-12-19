@@ -16,7 +16,6 @@ import type {
   SavedRoleDeadlinePayload,
   ShootEventPayload,
   TalentUnavailablePayload,
-  TapeRequestEventPayload,
   VerificationDecidedPayload,
 } from "@shared";
 import {
@@ -211,37 +210,6 @@ export class NotificationListener {
       // implicitly accepts the invitation.
       actionRoute: `/roles/${payload.roleId}`,
     });
-  }
-
-  // ---------------------------------------------------------------------------
-  // Self-tape request events (Sprint 11)
-  // ---------------------------------------------------------------------------
-  // All four land on the application detail screen — it exists on both
-  // sides and embeds the tape-request state, so one consistent deep link
-  // beats per-side routes.
-
-  @OnEvent(Events.TapeRequestCreated)
-  async onTapeRequestCreated(payload: TapeRequestEventPayload): Promise<void> {
-    await this.materializeTapeRequest(NotificationTypes.TapeRequested, payload);
-  }
-
-  @OnEvent(Events.TapeRequestSubmitted)
-  async onTapeRequestSubmitted(
-    payload: TapeRequestEventPayload,
-  ): Promise<void> {
-    await this.materializeTapeRequest(NotificationTypes.TapeSubmitted, payload);
-  }
-
-  @OnEvent(Events.TapeRequestDeclined)
-  async onTapeRequestDeclined(payload: TapeRequestEventPayload): Promise<void> {
-    await this.materializeTapeRequest(NotificationTypes.TapeDeclined, payload);
-  }
-
-  @OnEvent(Events.TapeRequestCancelled)
-  async onTapeRequestCancelled(
-    payload: TapeRequestEventPayload,
-  ): Promise<void> {
-    await this.materializeTapeRequest(NotificationTypes.TapeCancelled, payload);
   }
 
   // ---------------------------------------------------------------------------
@@ -522,26 +490,6 @@ export class NotificationListener {
       // lands on a list and asks the user to find the right row is a nudge
       // that gets dismissed.
       actionRoute: `/bookings/${payload.bookingId}`,
-    });
-  }
-
-  private async materializeTapeRequest(
-    type: NotificationType,
-    payload: TapeRequestEventPayload,
-  ): Promise<void> {
-    await this.materialize({
-      type,
-      recipientUserId: payload.recipientUserId,
-      tokens: {
-        role: payload.roleTitle,
-        project: payload.projectTitle,
-        producer: payload.producerCompanyName,
-        talent: payload.talentDisplayName,
-        reason: payload.reason,
-      },
-      subjectType: NotificationSubjectTypes.Application,
-      subjectId: payload.applicationId,
-      actionRoute: `/applications/${payload.applicationId}`,
     });
   }
 

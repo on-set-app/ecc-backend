@@ -53,10 +53,6 @@ const PRIORITY_BY_TYPE: Record<NotificationType, NotificationPriority> = {
   MESSAGE_RECEIVED: NotificationPriorities.Standard,
   REVIEW_RECEIVED: NotificationPriorities.Standard,
   INVITE_RECEIVED: NotificationPriorities.Standard,
-  TAPE_REQUESTED: NotificationPriorities.Standard,
-  TAPE_SUBMITTED: NotificationPriorities.Standard,
-  TAPE_DECLINED: NotificationPriorities.Standard,
-  TAPE_CANCELLED: NotificationPriorities.Standard,
   SAVED_ROLE_DEADLINE: NotificationPriorities.Standard,
   SHOOT_REMINDER: NotificationPriorities.Standard,
 

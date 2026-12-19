@@ -5,7 +5,7 @@
 // have picked its location yet (the wizard asks for it on step 2). Every
 // reader OUTSIDE the owner/admin ProjectView only ever sees a project that
 // passed submit — discovery, applications, bookings, the hub, schedules,
-// credits, tape slates, notifications — and:
+// credits, notifications — and:
 //
 //   - submit refuses a project missing either (PROJECT_LOCATION_REQUIRED);
 //   - UpdateProjectInput cannot set either back to null;

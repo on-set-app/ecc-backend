@@ -75,18 +75,6 @@ describe("recordBlockOutcome", () => {
     });
     expect(statement().text).not.toContain("updatedAt");
   });
-
-  it("writes only the five wire counts, not the tape requests", async () => {
-    const { client, statement } = makeTx();
-    await recordBlockOutcome(client, {
-      talentId: "t1",
-      producerId: "p1",
-      cascade: { ...COUNTS, declinedTapeRequests: 9 } as typeof COUNTS,
-      reportId: null,
-    });
-    expect(statement().text).not.toContain("Tape");
-    expect(statement().values).not.toContain(9);
-  });
 });
 
 describe("blockOutcomeCounts", () => {
@@ -97,7 +85,6 @@ describe("blockOutcomeCounts", () => {
       declinedBookings: 1,
       declinedInvitations: 3,
       closedThreads: 4,
-      declinedTapeRequests: 9,
       cancelledBookings: [
         { ...cancelled, bookingId: "b1", projectTitle: "One" },
         { ...cancelled, bookingId: "b2", projectTitle: "Two" },

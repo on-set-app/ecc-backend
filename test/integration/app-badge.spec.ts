@@ -25,8 +25,8 @@ import { createTestApp, type TestApp } from "../helpers/test-app";
 //   - A chat message writes a MESSAGE_RECEIVED bell row AND makes the thread
 //     unread; the badge counts it once (by thread), and reading the thread
 //     lowers it.
-//   - One event counts once. Shortlist, booking and tape events write a bell
-//     row AND a SYSTEM line in the thread; the badge counts the bell row
+//   - One event counts once. Shortlist and booking events write a bell row
+//     AND a SYSTEM line in the thread; the badge counts the bell row
 //     only (owner decision, round 4). The Messages tab still shows the
 //     SYSTEM line as unread — its counts are unchanged.
 //   - Every push carries its recipient's badge, counted after the row the

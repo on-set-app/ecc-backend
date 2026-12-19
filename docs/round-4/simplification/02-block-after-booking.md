@@ -207,7 +207,7 @@ but can't change them. Every answer is neutral.
 | `GET /v1/applications/:applicationId/notes` | works (unchanged) |
 | `POST /v1/applications/:applicationId/notes` | `403 APPLICATION_CLOSED` |
 | `DELETE /v1/applications/:applicationId/notes/:noteId` | works: the producer's own private notes |
-| `POST /v1/applications/:id/tape-requests`, `GET …/tape-requests` | unchanged; self-tape is being removed in a separate change |
+| `POST /v1/applications/:id/tape-requests`, `GET …/tape-requests` | `404`: self-tape was removed (simplification 03) |
 | `POST /v1/projects/:id/applications/seen` | unchanged: it only clears the producer's own "N new" |
 | `POST /v1/projects/:id/reopen-applications` | unchanged: it acts on the role, not on one talent |
 | `POST /v1/invitations` | `404 NOT_FOUND` "Talent not found" (unchanged) |

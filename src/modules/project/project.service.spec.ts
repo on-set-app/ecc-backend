@@ -2865,7 +2865,6 @@ describe("ProjectService.close", () => {
       raced: false,
       project: closed,
       rolesClosed: 2,
-      cancelledTapeRequests: [],
     });
 
     const view = await svc.close("u1", "pr1");
@@ -2968,54 +2967,6 @@ describe("ProjectService.close", () => {
     });
   });
 
-  it("notifies each talent whose self-tape request the close cancelled", async () => {
-    const { svc, repo } = makeService();
-    repo.findById.mockResolvedValue(
-      withRoles(makeProjectRow({ status: "PUBLISHED" })),
-    );
-    repo.findLiveBookings.mockResolvedValue([]);
-    repo.closeProject.mockResolvedValue({
-      raced: false,
-      project: withRoles(
-        makeProjectRow({ status: "CLOSED", closedAt: new Date() }),
-      ),
-      rolesClosed: 1,
-      cancelledTapeRequests: [
-        {
-          id: "tr1",
-          applicationId: "a1",
-          talentId: "t1",
-          producerId: "p1",
-          talent: { displayName: "Nour", userId: "u-talent" },
-          producer: { companyName: "Studio" },
-          application: {
-            role: {
-              id: "r1",
-              title: "بطل أول",
-              project: { title: "تجربة أداء" },
-            },
-          },
-        },
-      ],
-    });
-
-    await svc.close("u1", "pr1");
-
-    // The ordinary cancellation event, not a bespoke one — the talent gets
-    // the same notification they would if the producer had cancelled by hand.
-    expect(
-      (svc as unknown as { events: { emitAsync: jest.Mock } }).events.emitAsync,
-    ).toHaveBeenCalledWith(
-      "tape_request.cancelled",
-      expect.objectContaining({
-        tapeRequestId: "tr1",
-        recipientUserId: "u-talent",
-        roleTitle: "بطل أول",
-        projectTitle: "تجربة أداء",
-      }),
-    );
-  });
-
   it.each(["DRAFT", "PENDING_REVIEW", "CLOSED", "REJECTED"] as const)(
     "refuses to close a %s project",
     async (status) => {
@@ -3062,7 +3013,7 @@ describe("ProjectService.statsForProject", () => {
         booked: 1,
         rejected: 5,
         newCount: 3,
-        withTape: 2,
+        withTape: 0 as const,
       },
     ],
   };
