@@ -571,7 +571,7 @@ export class TalentService {
         viewer.userId,
         lookup,
       );
-      return toTalentPublicView(talent, {
+      const view = toTalentPublicView(talent, {
         audience: "CASTING",
         // Contact stays hidden until a booking is confirmed (product rule).
         revealContact: producer.booked,
@@ -581,6 +581,10 @@ export class TalentService {
         // whose 12-month approval lapsed keeps casting its live projects.
         revealWeight: producer.verified,
       });
+      // B5: the viewing producer's own bookmark. Producer views only; every
+      // other audience leaves the key out.
+      const saved = await this.repo.isSavedByProducer(talent.id, producer.id);
+      return { ...view, saved };
     }
     this.assertReadableByViewer(talent);
     if (viewer?.role === "ADMIN") {

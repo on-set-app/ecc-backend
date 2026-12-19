@@ -157,6 +157,9 @@ export const ErrorCodes = {
   // ON-SET 2 (T-05): the talent already keeps SAVED_SEARCHES_MAX_PER_TALENT
   // saved searches. Delete one to save another.
   SAVED_SEARCH_LIMIT: "SAVED_SEARCH_LIMIT",
+  // Talent profile phase (B5): the producer already keeps SAVED_TALENT_MAX
+  // saved talent (409, params.max). Unsave one to save another.
+  SAVED_TALENT_LIMIT: "SAVED_TALENT_LIMIT",
   // ON-SET 2 (R-18): the project already has CLIENT_LINKS_MAX_ACTIVE_PER_PROJECT
   // active client links. Turn one off to create (or turn on) another.
   CLIENT_LINK_LIMIT: "CLIENT_LINK_LIMIT",
