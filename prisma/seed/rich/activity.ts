@@ -437,6 +437,8 @@ async function seedBooking(
       note: "التصوير في الموقع المتفق عليه، الحضور قبل الميعاد بنص ساعة.",
       cancellationReason:
         status === "CANCELLED" ? "تأجيل التصوير لأسباب إنتاجية." : null,
+      // The producer's own cancel (with a reason), as the API records it.
+      cancelReasonCode: status === "CANCELLED" ? "PRODUCER" : null,
       declineReason:
         status === "DECLINED" ? "ارتباط بتصوير آخر في نفس التواريخ." : null,
       issuedAt,

@@ -32,9 +32,10 @@ function shootRow(id: string, addressLine: string | null = null) {
   };
 }
 
-function ratingRow(id: string) {
+function ratingRow(id: string, blockedProducers: string[] = []) {
   return {
     id,
+    producerId: "p1",
     role: {
       title: "Lead",
       project: {
@@ -42,7 +43,7 @@ function ratingRow(id: string) {
         producer: { companyName: "Mizan Studios" },
       },
     },
-    talent: { userId: `user-${id}` },
+    talent: { userId: `user-${id}`, blockedProducers },
   };
 }
 
@@ -251,6 +252,29 @@ describe("sweepRatingReminders", () => {
     await service.sweepRatingReminders(NOW, 500);
 
     expect(order).toEqual(["stamp", "emit"]);
+  });
+
+  // Round 4 simplification 02: the pair cannot rate while the talent has
+  // the producer blocked, so the nudge would lead to BOOKING_CLOSED.
+  it("stamps but does not nudge a talent who has blocked the producer", async () => {
+    const repo = makeRepo();
+    repo.findBookingsDueForRatingNudge.mockResolvedValue([
+      ratingRow("b1", ["p1"]),
+      ratingRow("b2"),
+    ]);
+    const { service, events } = makeService(repo);
+
+    await service.sweepRatingReminders(NOW, 500);
+
+    expect(repo.markRatingRemindersSent).toHaveBeenCalledWith(
+      ["b1", "b2"],
+      NOW,
+    );
+    expect(events.emitAsync).toHaveBeenCalledTimes(1);
+    expect(events.emitAsync).toHaveBeenCalledWith(
+      "rating.reminder",
+      expect.objectContaining({ bookingId: "b2" }),
+    );
   });
 
   it("does nothing when nothing is due", async () => {

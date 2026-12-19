@@ -93,6 +93,10 @@ const PRIORITY_BY_TYPE: Record<NotificationType, NotificationPriority> = {
   // Round 4 set 3: a talent left one of the producer's projects (a block,
   // never named). Worth knowing to re-cast; not an interruption.
   TALENT_UNAVAILABLE: NotificationPriorities.Standard,
+  // Round 4 simplification 02: a booking the producer counted on is off (a
+  // block, never named). Same tier as BOOKING_CANCELLED: re-casting before
+  // the shoot is the whole point of hearing it.
+  PRODUCER_BOOKING_CANCELLED: NotificationPriorities.Instant,
 };
 
 /**

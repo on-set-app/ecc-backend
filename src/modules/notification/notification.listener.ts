@@ -218,11 +218,27 @@ export class NotificationListener {
   // A talent's block withdrew or declined something on the producer's
   // projects: one neutral row per project, sent as one batch. The per-item
   // notices those changes would normally send are never emitted.
+  // Simplification 02: in the same batch, one neutral
+  // PRODUCER_BOOKING_CANCELLED per booking the block cancelled (its project
+  // is not in `projects`, so no project gets both).
 
   @OnEvent(Events.TalentUnavailable)
   async onTalentUnavailable(payload: TalentUnavailablePayload): Promise<void> {
-    await this.sender.sendMany(
-      payload.projects.map((project) => ({
+    await this.sender.sendMany([
+      ...payload.cancelledBookings.map((booking) => ({
+        type: NotificationTypes.ProducerBookingCancelled,
+        recipientUserId: payload.recipientUserId,
+        tokens: {
+          talent: payload.talentDisplayName,
+          role: booking.roleTitle,
+          project: booking.projectTitle,
+        },
+        subjectType: NotificationSubjectTypes.Booking,
+        subjectId: booking.bookingId,
+        // The producer-side booking route (as BOOKING_ACCEPTED / DECLINED).
+        actionRoute: `/applications/${booking.applicationId}`,
+      })),
+      ...payload.projects.map((project) => ({
         type: NotificationTypes.TalentUnavailable,
         recipientUserId: payload.recipientUserId,
         tokens: {
@@ -233,7 +249,7 @@ export class NotificationListener {
         subjectId: project.projectId,
         actionRoute: `/projects/${project.projectId}`,
       })),
-    );
+    ]);
   }
 
   // ---------------------------------------------------------------------------

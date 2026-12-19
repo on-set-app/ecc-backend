@@ -154,6 +154,23 @@ enum BookingStatus {
   COMPLETED
 }
 
+// Who or what cancelled a CANCELLED booking (round 4 simplification 02).
+// Mirrored in src/shared/enums.
+//   PRODUCER  the producer: their cancel, or a reject / un-shortlist that
+//             took the offer's application off the shortlist
+//   TALENT    the talent withdrew the application the offer came from
+//   BLOCKED   the talent blocked the producer before the shoot ended
+//   SYSTEM    the platform: an account closure, the minor-roles cleanup
+// BookingView reads it as `cancelledByViewer` (both sides) and, for the
+// talent only, `cancelReasonCode` BLOCKED. Null on a booking that is not
+// cancelled, and on an old cancelled row the backfill could not attribute.
+enum BookingCancelReason {
+  PRODUCER
+  TALENT
+  BLOCKED
+  SYSTEM
+}
+
 enum NotificationType {
   APPLICATION_SHORTLISTED
   APPLICATION_REJECTED
@@ -206,6 +223,9 @@ enum NotificationType {
   // Round 4 set 3: neutral notice to a producer when a talent's block
   // withdrew or declined something on one of their projects.
   TALENT_UNAVAILABLE
+  // Round 4 simplification 02: to the producer, one per booking a talent's
+  // block cancelled. Neutral: it says the booking was cancelled, nothing more.
+  PRODUCER_BOOKING_CANCELLED
 }
 
 // ON-SET Phase 8: how urgently a notification reaches the phone. Decided at
@@ -1404,6 +1424,8 @@ model Booking {
   agreedPayAmountEgp Int?
   note               String?
   cancellationReason String?
+  // Who or what cancelled it (BookingCancelReason); set on every cancel.
+  cancelReasonCode   BookingCancelReason?
   declineReason      String?
   // Lifecycle timestamps — one column per terminal state for clean indexing
   // and analytics. issuedAt is the canonical "when did this offer happen"
@@ -1682,13 +1704,16 @@ model TalentProducerBlock {
   note                  String?
   // Set 3 follow-up: what the block did, for moderation (block-outcome.ts).
   // The cascade counts, totalled over every block request on the pair while
-  // this row lives: 0 on create, each run adds its own. All four null on a
-  // row from before that change; a CHECK in migration
-  // 20261216150000_r4s3_talent_block_outcome keeps them all null or all >= 0.
+  // this row lives: 0 on create, each run adds its own. All null on a row
+  // from before that change; a CHECK (TalentProducerBlock_cascade_counts,
+  // last rewritten in migration 20261218130000_booking_block_rules) keeps
+  // them all null or all >= 0.
   withdrawnApplications Int?
   declinedBookings      Int?
   declinedInvitations   Int?
   closedThreads         Int?
+  // Round 4 simplification 02: ACCEPTED bookings the block cancelled.
+  cancelledBookings     Int?
   // The report the latest alsoReport run filed or matched; a run without
   // alsoReport keeps it.
   reportId              String?

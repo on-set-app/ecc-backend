@@ -26,6 +26,7 @@ const NONE = {
   declinedBookings: 0,
   declinedInvitations: 0,
   closedThreads: 0,
+  cancelledBookings: 0,
 };
 
 interface AdminRow {
@@ -92,6 +93,7 @@ describe("integration — talent block admin row: cascade and report (round 4 se
       declinedBookings: 1,
       declinedInvitations: 1,
       closedThreads: 2,
+      cancelledBookings: 0,
     });
     expect(row.reportId).toBeNull();
   });
@@ -134,6 +136,7 @@ describe("integration — talent block admin row: cascade and report (round 4 se
       declinedBookings: 1,
       declinedInvitations: 2,
       closedThreads: 2,
+      cancelledBookings: 0,
     });
     // A run without alsoReport keeps the link.
     expect(after.reportId).toBe(reported.body.reportId);
@@ -189,7 +192,8 @@ describe("integration — talent block admin row: cascade and report (round 4 se
     await prisma.$executeRaw`
       UPDATE "TalentProducerBlock"
       SET "withdrawnApplications" = NULL, "declinedBookings" = NULL,
-          "declinedInvitations" = NULL, "closedThreads" = NULL
+          "declinedInvitations" = NULL, "closedThreads" = NULL,
+          "cancelledBookings" = NULL
       WHERE "talentId" = ${w.talent.profileId} AND "producerId" = ${P}`;
     expect(await adminRow(w.talent, P)).toMatchObject({
       cascade: null,
@@ -236,11 +240,15 @@ describe("integration — talent block admin row: cascade and report (round 4 se
       .set("Authorization", `Bearer ${w.talent.token}`)
       .expect(204);
 
-    // The unblock reopened the booked thread; blocking again closes it.
+    // The unblock reopened nothing (round 4 simplification 02), so blocking
+    // again has nothing left to do, and the row starts from zero.
     const again = await seed.block(w.talent, { producerId: P }).expect(200);
-    expect(again.body).toEqual({ ...NONE, closedThreads: 1, reportId: null });
+    expect(again.body).toEqual({
+      ...NONE,
+      reportId: null,
+    });
     expect(await adminRow(w.talent, P)).toMatchObject({
-      cascade: { ...NONE, closedThreads: 1 },
+      cascade: NONE,
       reportId: null,
     });
   });
@@ -265,6 +273,19 @@ describe("integration — talent block admin row: cascade and report (round 4 se
       prisma.talentProducerBlock.update({
         where,
         data: { declinedBookings: -1 },
+      }),
+    ).rejects.toThrow(/TalentProducerBlock_cascade_counts/);
+    // Round 4 simplification 02: the fifth count is held to the same rule.
+    await expect(
+      prisma.talentProducerBlock.update({
+        where,
+        data: { cancelledBookings: null },
+      }),
+    ).rejects.toThrow(/TalentProducerBlock_cascade_counts/);
+    await expect(
+      prisma.talentProducerBlock.update({
+        where,
+        data: { cancelledBookings: -1 },
       }),
     ).rejects.toThrow(/TalentProducerBlock_cascade_counts/);
   });

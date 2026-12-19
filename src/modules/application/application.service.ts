@@ -2,6 +2,7 @@ import { Injectable, Logger } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import type {
   ApplicationStatus,
+  BookingCancelReason,
   MediaAsset,
   ProducerProfile,
 } from "@prisma/client";
@@ -31,6 +32,7 @@ import {
   ValidationError,
 } from "../../common/errors/app-error";
 import {
+  ApplicationClosedError,
   ApplicationExistsError,
   ApplicationInvalidTransitionError,
   ApplicationNotAllowedError,
@@ -58,7 +60,9 @@ import { emitSettled } from "../../common/events/emit-settled";
 // Every state transition (apply / shortlist / reject / withdraw) flows
 // through this service. Each transition:
 //   1. Loads the application + role + project + talent (one query)
-//   2. Asserts the actor is allowed (talent owns own; producer owns project)
+//   2. Asserts the actor is allowed (talent owns own; producer owns project;
+//      a producer the talent has blocked gets 403 APPLICATION_CLOSED, round
+//      4 simplification 02)
 //   3. Asserts the source status allows the transition
 //   4. Writes + returns the projected view
 //
@@ -84,12 +88,22 @@ import { emitSettled } from "../../common/events/emit-settled";
 const LEAVABLE: readonly ApplicationStatus[] = ["SUBMITTED", "SHORTLISTED"];
 
 // Moving to one of these takes the application off the shortlist, so any
-// ISSUED offer made from it is cancelled in the same transaction.
-const OFFER_CANCELLING_TARGETS: readonly ApplicationStatus[] = [
-  "WITHDRAWN",
-  "REJECTED",
-  "SUBMITTED",
-];
+// ISSUED offer made from it is cancelled in the same transaction, recorded
+// as cancelled by whoever made the move (Booking.cancelReasonCode): the
+// talent withdraws, the producer rejects or un-shortlists.
+const OFFER_CANCELLED_BY: Partial<
+  Record<ApplicationStatus, BookingCancelReason>
+> = {
+  WITHDRAWN: "TALENT",
+  REJECTED: "PRODUCER",
+  SUBMITTED: "PRODUCER",
+};
+
+/**
+ * Round 4 simplification 02: params.reason on the 403 APPLICATION_NOT_ALLOWED
+ * a talent gets for applying to a role of a producer they have blocked.
+ */
+export const APPLY_REFUSED_PRODUCER_BLOCKED = "PRODUCER_BLOCKED";
 
 // The talent-facing message per not-open reason. A deleted, suspended or
 // hidden producer gets the generic one: their account state is not the
@@ -188,6 +202,24 @@ export class ApplicationService {
     // 4. Project state check via a side query. Cheap because we already
     // need the role for the Prisma create's `connect` call.
     const role = await this.findOpenRole(roleId);
+
+    // Round 4 simplification 02: no applying to a producer the talent has
+    // blocked. Only the talent sees this answer, so it can name the block;
+    // params.reason lets the app offer the unblock. A block that lands
+    // while this apply is in flight is not re-checked: the application then
+    // waits in To review, where every producer change answers
+    // APPLICATION_CLOSED.
+    const blocked = talent.blockedProducers ?? [];
+    if (blocked.length > 0) {
+      const producerId = await this.repo.findRoleProducerId(role.id);
+      if (producerId !== null && blocked.includes(producerId)) {
+        throw new ApplicationNotAllowedError(
+          "You blocked this producer",
+          "Unblock them to apply to their roles.",
+          { reason: APPLY_REFUSED_PRODUCER_BLOCKED },
+        );
+      }
+    }
 
     // Decision F (2026-09-15, QA F-13/T-20/P-27): gender and age stay soft —
     // the producer sees the mismatch — but a minor is hard-blocked. Since
@@ -340,6 +372,9 @@ export class ApplicationService {
       cursorId,
       limit: query.limit,
       sort: query.sort,
+      // Round 4 simplification 02: the Booked folder matches the booked
+      // count, which leaves out talents who have blocked this producer.
+      ...(query.folder === "booked" ? { excludeBlockedBy: producer.id } : {}),
     });
     const hasMore = rows.length > query.limit;
     const page = hasMore ? rows.slice(0, query.limit) : rows;
@@ -397,6 +432,21 @@ export class ApplicationService {
     await this.expectProducerOwnership(userId, applicationId);
   }
 
+  /**
+   * `assertProducerOwnsApplication`, and then 403 APPLICATION_CLOSED while
+   * the application's talent has blocked the producer (round 4
+   * simplification 02). For the producer's writes outside this service
+   * (a new private note).
+   */
+  async assertProducerMayChangeApplication(
+    userId: string,
+    applicationId: string,
+  ): Promise<void> {
+    assertOpenToProducer(
+      await this.expectProducerOwnership(userId, applicationId),
+    );
+  }
+
   private async stampSeen(
     app: ApplicationWithEmbeds,
   ): Promise<ApplicationWithEmbeds> {
@@ -411,6 +461,7 @@ export class ApplicationService {
     applicationId: string,
   ): Promise<ApplicationView> {
     const app = await this.expectProducerOwnership(userId, applicationId);
+    assertOpenToProducer(app);
     // QA 2026-11-02: shortlisting opens a thread with the talent, so a
     // closed or unpublished call must not start new conversations.
     assertProjectOpen(app.role.project);
@@ -434,6 +485,7 @@ export class ApplicationService {
     applicationId: string,
   ): Promise<ApplicationView> {
     const app = await this.expectProducerOwnership(userId, applicationId);
+    assertOpenToProducer(app);
     const updated = await this.transition(app, LEAVABLE, "REJECTED", "reject");
     await this.emitRejected(updated);
     return toApplicationView(updated, "producer");
@@ -474,13 +526,17 @@ export class ApplicationService {
     );
     if (!owned) throw new NotFoundError("Application not found");
 
-    const rejectable = ids.filter((id) =>
-      LEAVABLE.includes((byId.get(id) as ApplicationWithEmbeds).status),
-    );
+    // An application whose talent has blocked this producer is closed to
+    // them: SKIPPED, like one already out of the running, never a failed
+    // batch (round 4 simplification 02).
+    const rejectable = ids.filter((id) => {
+      const app = byId.get(id) as ApplicationWithEmbeds;
+      return LEAVABLE.includes(app.status) && !isClosedToProducer(app);
+    });
     const moved =
       rejectable.length > 0
         ? await this.repo.transitionMany(rejectable, LEAVABLE, "REJECTED", {
-            cancelIssuedOffers: true,
+            offersCancelledBy: "PRODUCER",
           })
         : [];
     const movedById = new Map(
@@ -560,6 +616,7 @@ export class ApplicationService {
     applicationId: string,
   ): Promise<ApplicationView> {
     const app = await this.expectProducerOwnership(userId, applicationId);
+    assertOpenToProducer(app);
     const { application: updated, cancelledBookingIds } =
       await this.transitionCancellingOffers(
         app,
@@ -660,7 +717,7 @@ export class ApplicationService {
   }> {
     const updated = from.includes(app.status)
       ? await this.repo.transition(app.id, from, to, {
-          cancelIssuedOffers: OFFER_CANCELLING_TARGETS.includes(to),
+          offersCancelledBy: OFFER_CANCELLED_BY[to] ?? null,
         })
       : null;
     if (!updated) {
@@ -790,4 +847,19 @@ export class ApplicationService {
       await emitSettled(this.events, Events.BookingCancelled, payload);
     }
   }
+}
+
+/**
+ * Round 4 simplification 02: has the application's talent blocked the
+ * producer who owns it? The producer can still read it; every change they
+ * try answers 403 APPLICATION_CLOSED. The block's own cascade withdrew what
+ * was open (SUBMITTED / SHORTLISTED), so this is for what it left (BOOKED,
+ * REJECTED, WITHDRAWN) and anything the talent sends the producer after.
+ */
+function isClosedToProducer(app: ApplicationWithEmbeds): boolean {
+  return app.talent.blockedProducers.includes(app.role.project.producerId);
+}
+
+function assertOpenToProducer(app: ApplicationWithEmbeds): void {
+  if (isClosedToProducer(app)) throw new ApplicationClosedError();
 }

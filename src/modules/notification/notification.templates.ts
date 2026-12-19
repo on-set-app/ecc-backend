@@ -241,6 +241,12 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
       title: "Availability update",
       body: "{talent} is no longer available for {project}.",
     },
+    // Round 4 simplification 02: a talent's block cancelled the booking.
+    // Neutral like TALENT_UNAVAILABLE: says it was cancelled, never why.
+    PRODUCER_BOOKING_CANCELLED: {
+      title: "Booking cancelled",
+      body: "Your booking of {talent} for {role} on {project} was cancelled.",
+    },
   },
   // Arabic copy is gender-neutral: an actor's name never drives a gendered
   // verb ("قبل/قبلت" read as a form, not a sentence), and the reader is
@@ -400,6 +406,11 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
     TALENT_UNAVAILABLE: {
       title: "تحديث بخصوص مشروعك",
       body: "{talent} مبقاش متاح لـ{project}.",
+    },
+    // Same neutrality: cancelled, no reason. Passive, so no gendered verb.
+    PRODUCER_BOOKING_CANCELLED: {
+      title: "الحجز اتلغى",
+      body: "حجز {talent} لدور {role} في {project} اتلغى.",
     },
   },
 };

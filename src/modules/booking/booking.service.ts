@@ -25,6 +25,7 @@ import {
   BookingApplicationNotBookableError,
   BookingAttestationExistsError,
   BookingAttestationNotAllowedError,
+  BookingClosedError,
   BookingInvalidTransitionError,
   BookingRoleFullError,
   RoleNotOpenError,
@@ -34,6 +35,7 @@ import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import { ProducerRepository } from "../producer/producer.repository";
 import { TalentRepository } from "../talent/talent.repository";
 
+import { isBookingClosed, type BookingPair } from "./booking-closed";
 import { toBookingView, type BookingWithEmbeds } from "./booking.mapper";
 import { BookingRepository } from "./booking.repository";
 import { emitSettled } from "../../common/events/emit-settled";
@@ -73,6 +75,11 @@ import { emitSettled } from "../../common/events/emit-settled";
 //
 // All transitions are atomic via BookingRepository's $transaction wrappers
 // so the Booking + Application pair stays consistent.
+//
+// Round 4 simplification 02: while the talent has blocked the producer every
+// action here (issue, accept, decline, cancel, complete, attestPayment)
+// answers 403 BOOKING_CLOSED, checked before the state checks and again
+// under the transaction's first lock (booking-closed.ts). Reads still work.
 // =============================================================================
 
 const FOLDER_TO_STATUSES: Record<
@@ -125,6 +132,10 @@ export class BookingService {
       // 404 not 403 — don't leak existence of someone else's application
       throw new NotFoundError("Application not found");
     }
+    // The talent blocked this producer: no new offer, whatever the state.
+    if (app.talent.blockedProducers.includes(producer.id)) {
+      throw new BookingClosedError();
+    }
 
     // Source application must be SHORTLISTED. SUBMITTED → must shortlist
     // first (forces deliberate review). REJECTED/WITHDRAWN/BOOKED are
@@ -162,16 +173,20 @@ export class BookingService {
     // here as P2002.
     let created: BookingWithEmbeds | null;
     try {
-      created = await this.repo.issueInTransaction(applicationId, {
-        role: { connect: { id: app.roleId } },
-        talent: { connect: { id: app.talentId } },
-        producer: { connect: { id: producer.id } },
-        status: "ISSUED",
-        agreedPayStatus: app.role.payStatus,
-        agreedPayAmountEgp: app.role.payAmountEgp,
-        // Q1.3: one contact-leak policy — offer notes are redacted like chat.
-        note: redactContactDetails(input.note) ?? null,
-      });
+      created = await this.repo.issueInTransaction(
+        applicationId,
+        {
+          role: { connect: { id: app.roleId } },
+          talent: { connect: { id: app.talentId } },
+          producer: { connect: { id: producer.id } },
+          status: "ISSUED",
+          agreedPayStatus: app.role.payStatus,
+          agreedPayAmountEgp: app.role.payAmountEgp,
+          // Q1.3: one contact-leak policy — offer notes are redacted like chat.
+          note: redactContactDetails(input.note) ?? null,
+        },
+        { talentId: app.talentId, producerId: producer.id },
+      );
     } catch (err) {
       if (isUniqueViolation(err)) {
         throw new BookingActiveConflictError(
@@ -203,6 +218,7 @@ export class BookingService {
     input: CancelBookingInput,
   ): Promise<BookingView> {
     const booking = await this.expectProducerOwnership(userId, bookingId);
+    this.assertOpen(booking);
     if (booking.status !== "ISSUED" && booking.status !== "ACCEPTED") {
       throw new BookingInvalidTransitionError(
         `Cannot cancel booking in ${booking.status.toLowerCase()} state`,
@@ -215,6 +231,7 @@ export class BookingService {
       booking.applicationId,
       booking.status,
       redactContactDetails(input.reason) ?? null,
+      pairOf(booking),
     );
     if (!updated) {
       throw this.staleTransition("cancel");
@@ -238,6 +255,7 @@ export class BookingService {
     _input: CompleteBookingInput,
   ): Promise<BookingView> {
     const booking = await this.expectProducerOwnership(userId, bookingId);
+    this.assertOpen(booking);
     if (booking.status !== "ACCEPTED") {
       throw new BookingInvalidTransitionError(
         `Can only complete ACCEPTED bookings (current: ${booking.status.toLowerCase()})`,
@@ -257,7 +275,11 @@ export class BookingService {
         { shootEnd: shootEnd.toISOString() },
       );
     }
-    const updated = await this.repo.completeInTransaction(booking.id);
+    const updated = await this.repo.completeInTransaction(
+      booking.id,
+      booking.applicationId,
+      pairOf(booking),
+    );
     if (!updated) {
       throw this.staleTransition("complete");
     }
@@ -279,6 +301,9 @@ export class BookingService {
    * Returns the count of bookings transitioned. Logged by the cron caller.
    * Intentionally does not throw on per-booking failures — one bad row
    * shouldn't stall the entire daily sweep.
+   *
+   * A booking whose talent has blocked its producer is closed: it stays
+   * ACCEPTED, skipped (not failed) until an unblock.
    */
   async autoCompleteEligibleBookings(
     graceWindowDays: number,
@@ -288,15 +313,22 @@ export class BookingService {
     let count = 0;
     let failed = 0;
     for (const booking of eligible) {
+      if (isBookingClosed(booking)) continue;
       try {
-        const updated = await this.repo.completeInTransaction(booking.id);
+        const updated = await this.repo.completeInTransaction(
+          booking.id,
+          booking.applicationId,
+          pairOf(booking),
+        );
         // Completed by hand (or cancelled) since the sweep read it.
         if (!updated) continue;
         await this.emitBookingEvent(Events.BookingCompleted, updated, {
           recipientUserId: await this.lookupTalentUserId(updated.talentId),
         });
         count += 1;
-      } catch {
+      } catch (err) {
+        // Blocked since the sweep read it: closed, not failed.
+        if (err instanceof BookingClosedError) continue;
         // Per-booking failure isolates so the sweep continues. Operator
         // alerted via the cron summary log.
         failed += 1;
@@ -342,6 +374,7 @@ export class BookingService {
   /** Talent accepts a booking offer. ISSUED → ACCEPTED. */
   async accept(userId: string, bookingId: string): Promise<BookingView> {
     const booking = await this.expectTalentOwnership(userId, bookingId);
+    this.assertOpen(booking);
     if (booking.status !== "ISSUED") {
       throw new BookingInvalidTransitionError(
         `Can only accept ISSUED bookings (current: ${booking.status.toLowerCase()})`,
@@ -355,6 +388,7 @@ export class BookingService {
       booking.id,
       booking.applicationId,
       booking.roleId,
+      pairOf(booking),
     );
     switch (outcome.kind) {
       case "ROLE_FULL":
@@ -384,6 +418,7 @@ export class BookingService {
     input: DeclineBookingInput,
   ): Promise<BookingView> {
     const booking = await this.expectTalentOwnership(userId, bookingId);
+    this.assertOpen(booking);
     if (booking.status !== "ISSUED") {
       throw new BookingInvalidTransitionError(
         `Can only decline ISSUED bookings (current: ${booking.status.toLowerCase()})`,
@@ -393,6 +428,7 @@ export class BookingService {
       booking.id,
       booking.applicationId,
       redactContactDetails(input.reason) ?? null,
+      pairOf(booking),
     );
     if (!updated) {
       throw this.staleTransition("decline");
@@ -425,6 +461,7 @@ export class BookingService {
     input: CreatePaidAttestationInput,
   ): Promise<BookingView> {
     const booking = await this.expectTalentOwnership(userId, bookingId);
+    this.assertOpen(booking);
 
     if (booking.status !== "COMPLETED" || booking.agreedPayStatus !== "PAID") {
       throw new BookingAttestationNotAllowedError(
@@ -439,7 +476,8 @@ export class BookingService {
 
     const updated = await this.repo.attestPaymentInTransaction(
       booking.id,
-      booking.producerId,
+      booking.applicationId,
+      pairOf(booking),
       input.paidOnTime,
     );
 
@@ -483,6 +521,7 @@ export class BookingService {
    */
   async findLatestViewForApplication(
     applicationId: string,
+    side: "talent" | "producer" | "unknown" = "unknown",
   ): Promise<BookingView | null> {
     const row = await this.repo.findLatestForApplication(applicationId);
     // 'role' embed: the thread card needs role/pay/note only — the
@@ -491,12 +530,19 @@ export class BookingService {
     // Viewer deliberately left 'unknown': this card renders inside a thread
     // that BOTH parties read, so there is no single audience to reveal the
     // shoot address to. The talent sees it on their booking detail instead.
-    return row ? toBookingView(row, "role") : null;
+    // `side` only says who cancelled it from the reader's side (round 4
+    // simplification 02: cancelledByViewer, the talent's cancelReasonCode).
+    return row ? toBookingView(row, "role", { side }) : null;
   }
 
   // ===========================================================================
   // Helpers
   // ===========================================================================
+
+  /** 403 BOOKING_CLOSED while the talent has blocked the producer. */
+  private assertOpen(booking: BookingWithEmbeds): void {
+    if (isBookingClosed(booking)) throw new BookingClosedError();
+  }
 
   /** The booking moved between the read and the guarded write. */
   private staleTransition(verb: string): BookingInvalidTransitionError {
@@ -611,4 +657,8 @@ export class BookingService {
     };
     await emitSettled(this.events, event, payload);
   }
+}
+
+function pairOf(booking: BookingWithEmbeds): BookingPair {
+  return { talentId: booking.talentId, producerId: booking.producerId };
 }

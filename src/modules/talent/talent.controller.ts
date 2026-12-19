@@ -8,14 +8,18 @@ import {
   Param,
   Patch,
   Post,
+  Query,
 } from "@nestjs/common";
 
 import {
+  BlockPreviewQuery as BlockPreviewQuerySchema,
   BlockProducerInput as BlockProducerInputSchema,
   CreateTalentProfileInput as CreateTalentProfileInputSchema,
   ExternalCreditInput as ExternalCreditInputSchema,
   UpdateTalentPrivacyInput as UpdateTalentPrivacyInputSchema,
   UpdateTalentProfileInput as UpdateTalentProfileInputSchema,
+  type BlockPreviewQuery,
+  type BlockPreviewResult,
   type BlockProducerInput,
   type BlockProducerResult,
   type BlockedProducerList,
@@ -130,6 +134,21 @@ export class TalentController {
     body: BlockProducerInput,
   ): Promise<BlockProducerResult> {
     return this.blocks.block(user.userId, body);
+  }
+
+  /**
+   * Round 4 simplification 02: the ACCEPTED bookings with this producer that
+   * a block would cancel now (shoot not ended). The block sheet warns when
+   * the list is not empty. An unknown producer is an empty list.
+   */
+  @Get("me/block-preview")
+  @Roles("TALENT")
+  blockPreview(
+    @CurrentUser() user: AuthUser,
+    @Query(new ZodValidationPipe(BlockPreviewQuerySchema))
+    query: BlockPreviewQuery,
+  ): Promise<BlockPreviewResult> {
+    return this.blocks.preview(user.userId, query.producerId);
   }
 
   /** N-07 Blocked accounts: the caller's own blocks, newest first. */

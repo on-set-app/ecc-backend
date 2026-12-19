@@ -43,10 +43,7 @@ import {
   type ThreadWithApplicationStatus,
   type ThreadWithEmbeds,
 } from "./messaging.mapper";
-import {
-  deriveConversation,
-  deriveConversationAfterUnblock,
-} from "./messaging.conversation";
+import { deriveConversation } from "./messaging.conversation";
 import { coerceLocale } from "./messaging.system-templates";
 import { MessagingRepository } from "./messaging.repository";
 import { emitSettled } from "../../common/events/emit-settled";
@@ -138,6 +135,7 @@ export class MessagingService {
     const { thread, side } = await this.expectViewerSide(userId, threadId);
     const booking = await this.bookingService.findLatestViewForApplication(
       thread.applicationId,
+      side === "TALENT" ? "talent" : "producer",
     );
     return {
       ...(await this.threadViewFor(userId, thread, side)),
@@ -183,8 +181,15 @@ export class MessagingService {
   ): Promise<SendMessageResult> {
     const { thread, side } = await this.expectViewerSide(userId, threadId);
     // A block silences the thread in both directions. Checked before the
-    // closed guard so the client learns WHY it cannot write.
+    // closed guard so the talent learns WHY they cannot write. The producer
+    // gets the answer any closed thread gives (round 4 simplification 02:
+    // the block is never revealed to them).
     if (isBlocked(thread)) {
+      if (side === "PRODUCER") {
+        throw new ThreadClosedError(
+          "This thread is closed — no new messages can be sent.",
+        );
+      }
       throw new ThreadBlockedError(
         "Messaging is not available between these accounts.",
       );
@@ -399,29 +404,6 @@ export class MessagingService {
     const closed = await this.repo.closeOpenBetween(talentId, producerId);
     if (closed + closedByBlock > 0)
       await this.invalidateOpenStateChange(talentId, producerId);
-  }
-
-  /**
-   * Unblock (QA 2026-11-02, N-3): reopen the threads the block closed, where
-   * the application and booking state would have them open. Each thread is
-   * re-derived under its row lock through the same path booking events use,
-   * so a thread that should stay archived (withdrawn, completed, cancelled
-   * after acceptance) stays archived.
-   */
-  async reopenThreadsBetween(
-    talentId: string,
-    producerId: string,
-  ): Promise<void> {
-    const closed = await this.repo.findClosedBetween(talentId, producerId);
-    let reopened = false;
-    for (const thread of closed) {
-      const result = await this.repo.syncConversation(
-        thread.applicationId,
-        deriveConversationAfterUnblock,
-      );
-      if (result && result.after.open && !result.before.open) reopened = true;
-    }
-    if (reopened) await this.invalidateOpenStateChange(talentId, producerId);
   }
 
   /**

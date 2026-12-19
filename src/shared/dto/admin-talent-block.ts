@@ -43,12 +43,18 @@ export type AdminTalentBlockListQuery = z.infer<
  * totalled over every block request on the pair since this block was made (a
  * repeat block adds its own, usually all 0; an unblock ends the block, and a
  * later one starts again from 0).
+ *
+ * Round 4 simplification 02 (additive): `cancelledBookings`, the ACCEPTED
+ * bookings the block cancelled because their shoot had not ended. 0 on a
+ * block made before that change that already had counts (no block cancelled
+ * a booking then).
  */
 export const AdminTalentBlockCascade = BlockProducerResult.pick({
   withdrawnApplications: true,
   declinedBookings: true,
   declinedInvitations: true,
   closedThreads: true,
+  cancelledBookings: true,
 });
 export type AdminTalentBlockCascade = z.infer<typeof AdminTalentBlockCascade>;
 

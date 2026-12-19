@@ -1,6 +1,9 @@
 import { Prisma, type ApplicationStatus } from "@prisma/client";
 
+import { cancelBookingInTx } from "../../booking/booking-cancel";
 import { closeOpenThreadsBetween } from "../../messaging/thread-closure";
+
+import { bookingsABlockCancels } from "./block-bookings";
 
 // =============================================================================
 // Block cascade (round 4 set 3, decision 7; SET3-CONTRACT §4.2).
@@ -9,22 +12,32 @@ import { closeOpenThreadsBetween } from "../../messaging/thread-closure";
 // reason, first or repeat), so it lands with the block row or not at all:
 //
 //   offers        ISSUED bookings from the producer        → DECLINED
+//   bookings      ACCEPTED ones whose shoot has not ended   → CANCELLED,
+//                 cancelReasonCode BLOCKED (block-bookings.ts)
 //   applications  SUBMITTED / SHORTLISTED on the producer's
 //                 projects (Project.producerId)             → WITHDRAWN
 //   invitations   PENDING ones from the producer            → DECLINED
 //   threads       every open thread between the two         → closed, ARCHIVED
 //
-// ACCEPTED bookings are not touched (contract open question 1); their thread
-// still closes.
+// Round 4 simplification 02 (contract open question 1, answered): an ACCEPTED
+// booking whose shoot has not ended is cancelled; one whose shoot ended, and
+// every COMPLETED one, stays as it is (read only while the block lasts, see
+// booking/booking-closed.ts). Their threads close either way. A cancel takes
+// its application BOOKED → SHORTLISTED through the producer cancel's own
+// write (booking/booking-cancel.ts), so the withdrawal step below then
+// withdraws it with the other open applications; it is counted as a
+// cancelled booking, not as a withdrawn application. Booking actions check
+// the block under the same Application lock (booking-closed.ts).
 //
 // Each write is the one the ordinary path makes (BookingRepository
 // .declineInTransaction, ApplicationRepository.transition,
 // InvitationRepository.decline, MessagingRepository.closeThread),
 // including the side effect on related rows: a declined offer bumps its
 // application's declinedBookingCount. Their events are NOT emitted: no
-// APPLICATION_WITHDRAWN / BOOKING_DECLINED / invite notice, no
-// thread SYSTEM line. The caller sends one neutral TALENT_UNAVAILABLE per
-// affected project after commit instead.
+// APPLICATION_WITHDRAWN / BOOKING_DECLINED / BOOKING_CANCELLED / invite
+// notice, no thread SYSTEM line. The caller sends, after commit, one
+// neutral PRODUCER_BOOKING_CANCELLED per cancelled booking and one neutral
+// TALENT_UNAVAILABLE per other affected project instead.
 //
 // Offers go first: a withdrawal cancels its application's ISSUED offer
 // (ApplicationRepository.transition), and a block declines it instead, as
@@ -44,6 +57,16 @@ import { closeOpenThreadsBetween } from "../../messaging/thread-closure";
 // the chance of a deadlock but does not prove there is none. If Postgres
 // still aborts the block as a deadlock victim, the whole block rolls back
 // and TalentBlockService runs it once more.
+//
+// Round 4 simplification 02: before the Application rows, their Role rows,
+// FOR KEY SHARE in id order. An accept takes Role FOR UPDATE and then the
+// Application; the cascade writes one Application row more than once (an
+// offer declined or a booking cancelled, then the withdrawal), and Postgres
+// re-checks the roleId foreign key on the second write, which needs the
+// Role row. Taking the Role first puts the block and the accept in the same
+// order (Role, then Application), so one waits for the other instead of the
+// two deadlocking: the accept lands and the block then cancels the booking,
+// or the block lands and the accept answers BOOKING_CLOSED.
 // =============================================================================
 
 /** Statuses a withdrawal leaves from (ApplicationService LEAVABLE). */
@@ -57,9 +80,19 @@ export interface AffectedProject {
   readonly projectTitle: string;
 }
 
+/** An ACCEPTED booking the block cancelled (its shoot had not ended). */
+export interface CancelledBooking {
+  readonly bookingId: string;
+  readonly applicationId: string;
+  readonly roleTitle: string;
+  readonly projectId: string;
+  readonly projectTitle: string;
+}
+
 export interface BlockCascadeResult {
   readonly withdrawnApplications: number;
   readonly declinedBookings: number;
+  readonly cancelledBookings: readonly CancelledBooking[];
   readonly declinedInvitations: number;
   readonly closedThreads: number;
   /**
@@ -91,6 +124,7 @@ export async function runBlockCascade(
 ): Promise<BlockCascadeResult> {
   await lockPairApplications(tx, args);
   const offers = await declineIssuedOffers(tx, args);
+  const cancelled = await cancelUpcomingBookings(tx, args);
   const applications = await withdrawOpenApplications(tx, args);
   const invitations = await declinePendingInvitations(tx, args);
   const closedThreads = await closeOpenThreadsBetween(
@@ -99,9 +133,13 @@ export async function runBlockCascade(
     args.producerId,
     args.now,
   );
+  // A cancelled booking's application was BOOKED, not open, before the block.
+  const cancelledApps = new Set(cancelled.map((c) => c.applicationId));
   return {
-    withdrawnApplications: applications.length,
+    withdrawnApplications: applications.filter((a) => !cancelledApps.has(a.id))
+      .length,
     declinedBookings: offers.length,
+    cancelledBookings: cancelled,
     declinedInvitations: invitations.length,
     closedThreads,
     affectedProjects: distinctProjects([
@@ -112,11 +150,21 @@ export async function runBlockCascade(
   };
 }
 
-/** Every application between the pair, locked in id order. */
+/** Every application between the pair, locked in id order, roles first. */
 async function lockPairApplications(
   tx: Prisma.TransactionClient,
   { talentId, producerId }: PairArgs,
 ): Promise<void> {
+  await tx.$queryRaw(Prisma.sql`
+    SELECT r."id" FROM "Role" r
+    JOIN "Project" p ON p."id" = r."projectId"
+    WHERE p."producerId" = ${producerId}
+      AND EXISTS (
+        SELECT 1 FROM "Application" a
+        WHERE a."roleId" = r."id" AND a."talentId" = ${talentId}
+      )
+    ORDER BY r."id"
+    FOR KEY SHARE OF r`);
   await tx.$queryRaw(Prisma.sql`
     SELECT a."id" FROM "Application" a
     JOIN "Role" r ON r."id" = a."roleId"
@@ -161,6 +209,48 @@ async function declineIssuedOffers(
     });
   }
   return declined;
+}
+
+/**
+ * ACCEPTED bookings of the pair whose shoot has not ended → CANCELLED, with
+ * the reason as data (BLOCKED) and no free-text reason, through the write a
+ * producer's cancel makes (cancelBookingInTx).
+ */
+async function cancelUpcomingBookings(
+  tx: Prisma.TransactionClient,
+  { talentId, producerId, now }: PairArgs,
+): Promise<CancelledBooking[]> {
+  const upcoming = await tx.booking.findMany({
+    where: bookingsABlockCancels(talentId, producerId, now),
+    select: {
+      id: true,
+      applicationId: true,
+      role: {
+        select: { title: true, project: { select: { id: true, title: true } } },
+      },
+    },
+    orderBy: { id: "asc" },
+  });
+  const cancelled: CancelledBooking[] = [];
+  for (const booking of upcoming) {
+    const moved = await cancelBookingInTx(tx, {
+      bookingId: booking.id,
+      applicationId: booking.applicationId,
+      expectedStatus: "ACCEPTED",
+      cancellationReason: null,
+      cancelReasonCode: "BLOCKED",
+      now,
+    });
+    if (!moved) continue;
+    cancelled.push({
+      bookingId: booking.id,
+      applicationId: booking.applicationId,
+      roleTitle: booking.role.title,
+      projectId: booking.role.project.id,
+      projectTitle: booking.role.project.title,
+    });
+  }
+  return cancelled;
 }
 
 async function withdrawOpenApplications(

@@ -22,6 +22,12 @@ type ApplicationSeedStatus = "SUBMITTED" | "SHORTLISTED" | "BOOKED";
 
 const PAY_EGP = 5000;
 
+/** A shoot long over: a block leaves its ACCEPTED booking alone. */
+export const ENDED_SHOOT = {
+  start: new Date("2025-03-01T00:00:00.000Z"),
+  end: new Date("2025-03-03T00:00:00.000Z"),
+};
+
 export class TalentBlockFixtures {
   private seq = 0;
   private readonly prisma: PrismaService;
@@ -101,8 +107,12 @@ export class TalentBlockFixtures {
     return { ...user, profileId: profile.id };
   }
 
-  /** A published project with one role. */
-  async project(producerId: string, title: string) {
+  /** A published project with one role, and shoot dates when given. */
+  async project(
+    producerId: string,
+    title: string,
+    shoot?: { start: Date; end: Date | null },
+  ) {
     const project = await this.prisma.project.create({
       data: {
         producerId,
@@ -112,6 +122,7 @@ export class TalentBlockFixtures {
         city: "Cairo",
         governorate: "Cairo",
         status: "PUBLISHED",
+        ...(shoot && { shootStart: shoot.start, shootEnd: shoot.end }),
       },
     });
     return this.role(project.id);
@@ -184,7 +195,9 @@ export class TalentBlockFixtures {
    * Everything a block on `producer` touches, plus what it must not:
    *   Cairo Nights — a1 SUBMITTED, a2 SHORTLISTED
    *                  (+ ISSUED offer, open thread t2)
-   *   Nile Ad      — a3 BOOKED (+ ACCEPTED booking, CONFIRMED thread t3)
+   *   Nile Ad      — a3 BOOKED (+ ACCEPTED booking, CONFIRMED thread t3);
+   *                  its shoot has ended, so a block leaves the booking as it
+   *                  is (round 4 simplification 02)
    *   Red Sea      — a PENDING and an ACCEPTED invitation
    *   other        — a SUBMITTED application and a PENDING invitation
    */
@@ -197,7 +210,7 @@ export class TalentBlockFixtures {
 
     const nights = await this.project(P, "Cairo Nights");
     const nights2 = await this.role(nights.projectId);
-    const nile = await this.project(P, "Nile Ad");
+    const nile = await this.project(P, "Nile Ad", ENDED_SHOOT);
     const redSea = await this.project(P, "Red Sea");
     const redSea2 = await this.role(redSea.projectId);
     const elsewhere = await this.project(other.profileId, "Elsewhere");

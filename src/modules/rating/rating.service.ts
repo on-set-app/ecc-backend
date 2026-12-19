@@ -11,10 +11,12 @@ import { Events, RatingDirections } from "@shared";
 
 import { NotFoundError } from "../../common/errors/app-error";
 import {
+  BookingClosedError,
   ReviewAlreadyExistsError,
   ReviewNotEligibleError,
 } from "../../common/errors/domain-errors";
 import { sanitizeMessageBody } from "../../common/anti-leakage/anti-leakage";
+import { isBookingClosed } from "../booking/booking-closed";
 
 import { toRatingView } from "./rating.mapper";
 import { RatingRepository, type BookingForRating } from "./rating.repository";
@@ -34,6 +36,9 @@ import { emitSettled } from "../../common/events/emit-settled";
 //   - Comments run through the same anti-leakage sanitizer as chat.
 //   - Reads are double-blind: the counterparty's rating stays hidden
 //     until the caller has submitted their own.
+//   - Round 4 simplification 02: no rating, from either side, while the
+//     talent has blocked the producer (403 BOOKING_CLOSED, checked first and
+//     again in the write's transaction). Reads still work.
 // =============================================================================
 
 type ParticipantSide = "TALENT" | "PRODUCER";
@@ -52,6 +57,7 @@ export class RatingService {
   ): Promise<RatingView> {
     const { booking, side } = await this.expectParticipant(userId, bookingId);
 
+    if (isBookingClosed(booking)) throw new BookingClosedError();
     if (booking.status !== "COMPLETED") {
       throw new ReviewNotEligibleError(
         "Ratings can only be submitted after the booking is completed.",

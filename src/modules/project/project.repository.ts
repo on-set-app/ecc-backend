@@ -371,7 +371,16 @@ export class ProjectRepository {
     const [byStatus, unseen] = await Promise.all([
       this.prisma.application.groupBy({
         by: ["roleId", "status"],
-        where: { roleId: { in: roleIds } },
+        where: {
+          roleId: { in: roleIds },
+          // Round 4 simplification 02: a booking with a talent who has
+          // blocked the producer does not count as booked while the block
+          // lasts (the application itself stays BOOKED and readable).
+          NOT: {
+            status: ApplicationStatuses.BOOKED,
+            talent: { blockedProducers: { has: producerId } },
+          },
+        },
         _count: { _all: true },
       }),
       this.prisma.application.groupBy({

@@ -14,13 +14,14 @@ import {
   BookingAttestationNotAllowedError,
   BookingInvalidTransitionError,
   BookingApplicationNotBookableError,
+  BookingClosedError,
   BookingRoleFullError,
   RoleNotOpenError,
 } from "../../common/errors/domain-errors";
 import type { ProducerRepository } from "../producer/producer.repository";
 import type { TalentRepository } from "../talent/talent.repository";
 
-import type { BookingWithEmbeds } from "./booking.mapper";
+import { toBookingView, type BookingWithEmbeds } from "./booking.mapper";
 import type { BookingRepository } from "./booking.repository";
 import { BookingService } from "./booking.service";
 
@@ -276,7 +277,12 @@ function makeProducer(
   };
 }
 
-function makeBookingRow(overrides: Partial<Booking> = {}): BookingWithEmbeds {
+/** The talent/producer pair of makeBookingRow(), as the repository gets it. */
+const PAIR = { talentId: "t1", producerId: "p1" };
+
+function makeBookingRow(
+  overrides: Partial<BookingWithEmbeds> = {},
+): BookingWithEmbeds {
   return {
     id: "b1",
     applicationId: "a1",
@@ -288,6 +294,7 @@ function makeBookingRow(overrides: Partial<Booking> = {}): BookingWithEmbeds {
     agreedPayAmountEgp: 50000,
     note: null,
     cancellationReason: null,
+    cancelReasonCode: null,
     declineReason: null,
     issuedAt: new Date("2026-01-01"),
     acceptedAt: null,
@@ -349,6 +356,7 @@ describe("BookingService.issue", () => {
       status: "SHORTLISTED",
       roleId: "r1",
       talentId: "t1",
+      talent: { blockedProducers: [] as string[] },
       role: {
         id: "r1",
         closedAt: null,
@@ -483,6 +491,7 @@ describe("BookingService.issue", () => {
         agreedPayAmountEgp: 75000,
         note: "shoot 5/4",
       }),
+      PAIR,
     );
   });
 
@@ -500,6 +509,7 @@ describe("BookingService.issue", () => {
       expect.objectContaining({
         note: "4 shoot days in Aswan from 18 Nov. Call me on [hidden].",
       }),
+      PAIR,
     );
   });
 
@@ -570,7 +580,12 @@ describe("BookingService.accept", () => {
     const { service } = makeService({ bookings, events, producers });
     const result = await service.accept("u-talent", "b1");
     expect(result.status).toBe("ACCEPTED");
-    expect(bookings.acceptInTransaction).toHaveBeenCalledWith("b1", "a1", "r1");
+    expect(bookings.acceptInTransaction).toHaveBeenCalledWith(
+      "b1",
+      "a1",
+      "r1",
+      PAIR,
+    );
     expect(events.emitAsync).toHaveBeenCalledWith(
       "booking.accepted",
       expect.objectContaining({ recipientUserId: "u-prod" }),
@@ -616,6 +631,7 @@ describe("BookingService.decline", () => {
       "b1",
       "a1",
       "schedule conflict",
+      PAIR,
     );
     expect(events.emitAsync).toHaveBeenCalledWith(
       "booking.declined",
@@ -655,6 +671,7 @@ describe("BookingService.cancel", () => {
       "a1",
       "ISSUED", // the app is still SHORTLISTED; nothing to revert
       "budget",
+      PAIR,
     );
   });
 
@@ -673,6 +690,7 @@ describe("BookingService.cancel", () => {
       "a1",
       "ACCEPTED", // revert — app was BOOKED, must drop back to SHORTLISTED
       "gig pulled",
+      PAIR,
     );
   });
 
@@ -1023,7 +1041,8 @@ describe("BookingService.attestPayment", () => {
     expect(view.paidOnTime).toBe(true);
     expect(bookings.attestPaymentInTransaction).toHaveBeenCalledWith(
       "b1",
-      "p1",
+      "a1",
+      PAIR,
       true,
     );
   });
@@ -1224,6 +1243,7 @@ describe("BookingService — guarded transitions (QA 2026-11-02)", () => {
       status: "SHORTLISTED",
       roleId: "r1",
       talentId: "t1",
+      talent: { blockedProducers: [] as string[] },
       role: {
         id: "r1",
         closedAt: null,
@@ -1308,5 +1328,256 @@ describe("BookingService — guarded transitions (QA 2026-11-02)", () => {
     await expect(service.complete("u-prod", "b1", {})).rejects.toThrow(
       BookingInvalidTransitionError,
     );
+  });
+});
+
+// =============================================================================
+// Round 4 simplification 02 — a booking is closed while its talent has blocked
+// its producer: every action answers 403 BOOKING_CLOSED, for either side,
+// whatever state the booking is in; reads still work.
+// =============================================================================
+
+describe("BookingService — closed by a block", () => {
+  const blockedTalent = makeTalent({ blockedProducers: ["p1"] });
+
+  function closedRow(overrides: Partial<BookingWithEmbeds> = {}) {
+    return makeBookingRow({ talent: blockedTalent, ...overrides });
+  }
+
+  it.each([
+    ["ISSUED", "accept", (s: BookingService) => s.accept("u-talent", "b1")],
+    [
+      "ISSUED",
+      "decline",
+      (s: BookingService) => s.decline("u-talent", "b1", {}),
+    ],
+    ["ACCEPTED", "cancel", (s: BookingService) => s.cancel("u-prod", "b1", {})],
+    [
+      "ACCEPTED",
+      "complete",
+      (s: BookingService) => s.complete("u-prod", "b1", {}),
+    ],
+    [
+      "COMPLETED",
+      "attestPayment",
+      (s: BookingService) =>
+        s.attestPayment("u-talent", "b1", { paidOnTime: true }),
+    ],
+    // A state the action would refuse anyway still answers BOOKING_CLOSED.
+    [
+      "CANCELLED",
+      "cancel (terminal)",
+      (s: BookingService) => s.cancel("u-prod", "b1", {}),
+    ],
+  ] as const)(
+    "%s booking: %s → BOOKING_CLOSED, nothing written",
+    async (status, _action, run) => {
+      const bookings = makeBookingRepo();
+      bookings.findById.mockResolvedValue(closedRow({ status }));
+      const events = { emitAsync: jest.fn() };
+      const { service } = makeService({ bookings, events });
+
+      const err = await run(service).catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(BookingClosedError);
+      expect(err).toMatchObject({ code: "BOOKING_CLOSED", status: 403 });
+      // Neutral copy: never names the block.
+      expect(JSON.stringify(err)).not.toMatch(/block/i);
+      for (const write of [
+        bookings.acceptInTransaction,
+        bookings.declineInTransaction,
+        bookings.cancelInTransaction,
+        bookings.completeInTransaction,
+        bookings.attestPaymentInTransaction,
+      ]) {
+        expect(write).not.toHaveBeenCalled();
+      }
+      expect(events.emitAsync).not.toHaveBeenCalled();
+    },
+  );
+
+  it("refuses a new offer to a talent who blocked the producer", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findApplicationForIssue.mockResolvedValueOnce({
+      id: "a1",
+      status: "SHORTLISTED",
+      roleId: "r1",
+      talentId: "t1",
+      talent: { blockedProducers: ["p1"] },
+      role: {
+        id: "r1",
+        closedAt: null,
+        payStatus: "PAID",
+        payAmountEgp: 50000,
+        project: { id: "proj1", status: "PUBLISHED", producerId: "p1" },
+      },
+    });
+    const { service } = makeService({ bookings });
+    await expect(service.issue("u-prod", "a1", {})).rejects.toThrow(
+      BookingClosedError,
+    );
+    expect(bookings.issueInTransaction).not.toHaveBeenCalled();
+  });
+
+  it("answers BOOKING_CLOSED when the block lands between the read and the transaction", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValueOnce(
+      makeBookingRow({ status: "ISSUED" }),
+    );
+    bookings.acceptInTransaction.mockRejectedValueOnce(
+      new BookingClosedError(),
+    );
+    const events = { emitAsync: jest.fn() };
+    const { service } = makeService({ bookings, events });
+    await expect(service.accept("u-talent", "b1")).rejects.toThrow(
+      BookingClosedError,
+    );
+    expect(events.emitAsync).not.toHaveBeenCalled();
+  });
+
+  it("still serves the booking to both sides, marked closed", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValue(closedRow({ status: "COMPLETED" }));
+    const { service } = makeService({ bookings });
+    const forTalent = await service.getOneForTalent("u-talent", "b1");
+    const forProducer = await service.getOneForProducer("u-prod", "b1");
+    expect(forTalent.closed).toBe(true);
+    expect(forProducer.closed).toBe(true);
+  });
+
+  it("auto-complete skips a closed booking (not a failure) and completes the rest", async () => {
+    const bookings = makeBookingRepo();
+    const open = makeBookingRow({ id: "b1", status: "ACCEPTED" });
+    const closed = closedRow({ id: "b2", status: "ACCEPTED" });
+    const raced = makeBookingRow({ id: "b3", status: "ACCEPTED" });
+    bookings.findEligibleForAutoComplete.mockResolvedValue([
+      open,
+      closed,
+      raced,
+    ]);
+    bookings.completeInTransaction
+      .mockResolvedValueOnce({ ...open, status: "COMPLETED" })
+      // Blocked after the sweep read it: the in-transaction check refuses.
+      .mockRejectedValueOnce(new BookingClosedError());
+    const { service } = makeService({ bookings });
+
+    const result = await service.autoCompleteEligibleBookings(7);
+
+    expect(result).toEqual({ count: 1, failed: 0 });
+    expect(bookings.completeInTransaction).toHaveBeenCalledTimes(2);
+    expect(bookings.completeInTransaction).not.toHaveBeenCalledWith(
+      "b2",
+      expect.anything(),
+      expect.anything(),
+    );
+  });
+});
+
+describe("toBookingView — the same block-cancelled booking, both sides", () => {
+  const row = makeBookingRow({
+    status: "CANCELLED",
+    cancelledAt: new Date("2026-12-16T10:00:00.000Z"),
+    cancellationReason: null,
+    cancelReasonCode: "BLOCKED",
+    talent: makeTalent({ blockedProducers: ["p1"] }),
+  });
+
+  it("tells the talent why (BLOCKED) and marks it closed", () => {
+    const view = toBookingView(row, "full", { viewer: "talent" });
+    expect(view.status).toBe("CANCELLED");
+    expect(view.cancelReasonCode).toBe("BLOCKED");
+    expect(view.cancellationReason).toBeNull();
+    expect(view.closed).toBe(true);
+  });
+
+  it("shows the producer a plain cancelled booking: no reason, no hint of a block", () => {
+    const view = toBookingView(row, "full", { viewer: "producer" });
+    expect(view.status).toBe("CANCELLED");
+    expect(view.cancelReasonCode).toBeNull();
+    expect(view.cancellationReason).toBeNull();
+    expect(view.closed).toBe(true);
+    expect(JSON.stringify(view)).not.toMatch(/block/i);
+  });
+
+  it("carries no reason code when the reader is not known", () => {
+    expect(toBookingView(row, "role").cancelReasonCode).toBeNull();
+    expect(toBookingView(row, "role").cancelledByViewer).toBe(false);
+  });
+
+  it("thread offer card: the reading side gets its own answer, still no address", () => {
+    const forTalent = toBookingView(row, "role", { side: "talent" });
+    const forProducer = toBookingView(row, "role", { side: "producer" });
+    expect(forTalent.cancelReasonCode).toBe("BLOCKED");
+    expect(forProducer.cancelReasonCode).toBeNull();
+    expect(forTalent.cancelledByViewer).toBe(false);
+    expect(forProducer.cancelledByViewer).toBe(false);
+    // `side` never reveals the address: only `viewer` does.
+    const accepted = addressedBooking("ACCEPTED");
+    expect(
+      toBookingView(accepted, "role", { side: "talent" }).role?.addressLine,
+    ).toBeNull();
+    expect(
+      toBookingView(accepted, "role", { viewer: "talent" }).role?.addressLine,
+    ).toBe(ADDRESSED_PROJECT.addressLine);
+  });
+
+  it("is open again once the producer is off the block list", () => {
+    const unblocked = makeBookingRow({ status: "COMPLETED" });
+    expect(toBookingView(unblocked, "full", { viewer: "talent" }).closed).toBe(
+      false,
+    );
+    expect(
+      toBookingView(unblocked, "full", { viewer: "producer" }).closed,
+    ).toBe(false);
+  });
+});
+
+describe("toBookingView — cancelledByViewer: who cancelled, from each side", () => {
+  const cancelled = (cancelReasonCode: Booking["cancelReasonCode"]) =>
+    makeBookingRow({
+      status: "CANCELLED",
+      cancelledAt: new Date("2026-12-16T10:00:00.000Z"),
+      cancelReasonCode,
+    });
+
+  it.each([
+    // code        producer  talent
+    ["PRODUCER", true, false], // cancel, reject or un-shortlist
+    ["TALENT", false, true], // a withdrawal cancelled the offer
+    ["BLOCKED", false, false], // the talent blocked; nobody cancelled
+    ["SYSTEM", false, false], // account closure, minor-roles cleanup
+    [null, false, false], // an old row the backfill could not attribute
+  ] as const)("%s → producer %s, talent %s", (code, producer, talent) => {
+    const row = cancelled(code);
+    expect(
+      toBookingView(row, "full", { viewer: "producer" }).cancelledByViewer,
+    ).toBe(producer);
+    expect(
+      toBookingView(row, "full", { viewer: "talent" }).cancelledByViewer,
+    ).toBe(talent);
+    expect(toBookingView(row, "full").cancelledByViewer).toBe(false);
+  });
+
+  it("is false on a booking that is not cancelled, whatever the column says", () => {
+    const row = makeBookingRow({
+      status: "ACCEPTED",
+      cancelReasonCode: "PRODUCER",
+    });
+    expect(
+      toBookingView(row, "full", { viewer: "producer" }).cancelledByViewer,
+    ).toBe(false);
+  });
+
+  it("records the producer's own cancel as PRODUCER", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValueOnce(
+      makeBookingRow({ status: "ACCEPTED", acceptedAt: new Date() }),
+    );
+    bookings.cancelInTransaction.mockResolvedValueOnce(
+      makeBookingRow({ status: "CANCELLED", cancelReasonCode: "PRODUCER" }),
+    );
+    const { service } = makeService({ bookings });
+    const view = await service.cancel("u-prod", "b1", {});
+    expect(view.cancelledByViewer).toBe(true);
   });
 });

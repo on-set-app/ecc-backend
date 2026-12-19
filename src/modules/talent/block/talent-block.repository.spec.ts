@@ -25,6 +25,7 @@ jest.mock("./block-outcome", () => ({
 const CASCADE: BlockCascadeResult = {
   withdrawnApplications: 2,
   declinedBookings: 1,
+  cancelledBookings: [],
   declinedInvitations: 1,
   closedThreads: 2,
   affectedProjects: [{ projectId: "pr1", projectTitle: "Cairo Nights" }],
@@ -95,10 +96,17 @@ describe("TalentBlockRepository.block — what the row keeps", () => {
     const outcome = await repo.block(ARGS);
     expect(reportMock).not.toHaveBeenCalled();
     expect(recordMock).toHaveBeenCalledTimes(1);
+    // The row keeps counts: the cancelled bookings as a number.
     expect(recordMock).toHaveBeenCalledWith(expect.anything(), {
       talentId: "t1",
       producerId: "p1",
-      cascade: CASCADE,
+      cascade: {
+        withdrawnApplications: CASCADE.withdrawnApplications,
+        declinedBookings: CASCADE.declinedBookings,
+        declinedInvitations: CASCADE.declinedInvitations,
+        closedThreads: CASCADE.closedThreads,
+        cancelledBookings: CASCADE.cancelledBookings.length,
+      },
       reportId: null,
     });
     expect(outcome).toEqual({

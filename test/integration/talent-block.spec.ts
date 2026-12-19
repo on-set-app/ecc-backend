@@ -66,6 +66,7 @@ describe("integration — talent block cascade (round 4 set 3)", () => {
     expect(res.body).toEqual({
       withdrawnApplications: 2,
       declinedBookings: 1,
+      cancelledBookings: 0,
       declinedInvitations: 1,
       closedThreads: 2,
       reportId: null,
@@ -88,7 +89,8 @@ describe("integration — talent block cascade (round 4 set 3)", () => {
     expect(await statusOf("application", w.a3.id)).toBe("BOOKED");
     expect(await statusOf("application", w.otherApp.id)).toBe("SUBMITTED");
 
-    // Offers: ISSUED declined (with the decline counter), ACCEPTED in force.
+    // Offers: ISSUED declined (with the decline counter), ACCEPTED in force
+    // (its shoot has ended; see block-after-booking.spec for an upcoming one).
     const issued = await prisma.booking.findUniqueOrThrow({
       where: { id: w.issued.id },
     });
@@ -105,7 +107,8 @@ describe("integration — talent block cascade (round 4 set 3)", () => {
     expect(await statusOf("invitation", w.acceptedInvite.id)).toBe("ACCEPTED");
     expect(await statusOf("invitation", w.otherInvite.id)).toBe("PENDING");
 
-    // Threads: both closed and archived, and posting answers THREAD_BLOCKED.
+    // Threads: both closed and archived. Posting answers the producer as any
+    // closed thread does (round 4 simplification 02: never THREAD_BLOCKED).
     const threads = await prisma.thread.findMany({
       where: { id: { in: [w.t2.id, w.t3.id] } },
     });
@@ -118,8 +121,8 @@ describe("integration — talent block cascade (round 4 set 3)", () => {
       .post(`/v1/threads/${w.t3.id}/messages`)
       .set("Authorization", `Bearer ${w.producer.token}`)
       .send({ body: "hello" })
-      .expect(403);
-    expect(post.body.code).toBe("THREAD_BLOCKED");
+      .expect(409);
+    expect(post.body.code).toBe("THREAD_CLOSED");
   });
 
   it("sends one neutral notice per affected project and none of the per-item notices", async () => {
@@ -187,6 +190,7 @@ describe("integration — talent block cascade (round 4 set 3)", () => {
     expect(again.body).toEqual({
       withdrawnApplications: 0,
       declinedBookings: 0,
+      cancelledBookings: 0,
       declinedInvitations: 0,
       closedThreads: 0,
       reportId: null,
@@ -279,7 +283,9 @@ describe("integration — talent block cascade (round 4 set 3)", () => {
     ).toBe(0);
   });
 
-  it("unblock drops the row, reopens the booked thread, and leaves withdrawn items withdrawn", async () => {
+  // Round 4 simplification 02: closed threads stay closed after an unblock
+  // (QA 2026-11-02 N-3 used to reopen the booked one).
+  it("unblock drops the row and leaves every closed thread and withdrawn item as it is", async () => {
     const w = await seed.world();
     await seed
       .block(w.talent, {
@@ -305,8 +311,8 @@ describe("integration — talent block cascade (round 4 set 3)", () => {
     const booked = await prisma.thread.findUniqueOrThrow({
       where: { id: w.t3.id },
     });
-    expect(booked.closedAt).toBeNull();
-    expect(booked.conversationStatus).toBe("CONFIRMED");
+    expect(booked.closedAt).not.toBeNull();
+    expect(booked.conversationStatus).toBe("ARCHIVED");
     const withdrawn = await prisma.thread.findUniqueOrThrow({
       where: { id: w.t2.id },
     });

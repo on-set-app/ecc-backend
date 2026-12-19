@@ -172,6 +172,29 @@ export const BookingView = z.object({
   // Reasons surfaced when the booking ends in a non-happy terminal state
   declineReason: z.string().nullable(),
   cancellationReason: z.string().nullable(),
+  /**
+   * Round 4 simplification 02 — "BLOCKED" when the talent's block cancelled
+   * the booking (its shoot had not ended). Talent's reads only: the
+   * producer's always read null, and a block cancel leaves
+   * `cancellationReason` null for both.
+   */
+  cancelReasonCode: z.literal("BLOCKED").nullable(),
+  /**
+   * Round 4 simplification 02 — true only when the reader's own action
+   * cancelled the booking: the producer's cancel (or a reject /
+   * un-shortlist that cancelled the offer) for the producer, a withdrawal
+   * for the talent. False for the other side, for a block cancel (both
+   * sides), for a platform cancel and on any booking not CANCELLED. The app
+   * says "You cancelled this booking." only when it is true.
+   */
+  cancelledByViewer: z.boolean(),
+  /**
+   * Round 4 simplification 02 — true while the booking's talent has blocked
+   * its producer: every action on it answers 403 BOOKING_CLOSED, so the app
+   * hides them. Same value for both sides and it says nothing about why.
+   * False again after an unblock.
+   */
+  closed: z.boolean(),
   // Lifecycle timestamps — only the relevant ones are populated based on
   // status; the rest are null. Mobile uses these to render the timeline.
   issuedAt: z.string().datetime(),
