@@ -4,11 +4,15 @@ import {
   normalizeTalentCategories,
   type InvitationStatus,
   type InvitationView,
+  type InviteRoleItem,
   type PayStatus,
   type SentInvitationItem,
 } from "@shared";
 
-import type { InvitationWithEmbeds } from "./invitation.repository";
+import type {
+  InvitationWithEmbeds,
+  RoleForInvite,
+} from "./invitation.repository";
 
 export function toInvitationView(
   inv: InvitationWithEmbeds | Invitation,
@@ -57,4 +61,35 @@ export function toSentInvitationItem(inv: Invitation): SentInvitationItem {
     status: inv.status as InvitationStatus,
     createdAt: inv.createdAt.toISOString(),
   };
+}
+
+/**
+ * One invite-sheet row. APPLIED wins over INVITED (an application, in any
+ * status, makes an invite meaningless); each carries only its own field.
+ */
+export function toInviteRoleItem(
+  role: RoleForInvite,
+  applicationId: string | null,
+  invitedAt: Date | null,
+): InviteRoleItem {
+  const base = {
+    roleId: role.id,
+    roleTitle: role.title,
+    projectId: role.projectId,
+    projectTitle: role.project.title,
+    // Defensive canonical mapping (legacy PG values → ON-SET six).
+    category: normalizeTalentCategories([role.category])[0] ?? "ACTOR",
+  };
+  if (applicationId !== null) {
+    return { ...base, relation: "APPLIED", applicationId, invitedAt: null };
+  }
+  if (invitedAt !== null) {
+    return {
+      ...base,
+      relation: "INVITED",
+      applicationId: null,
+      invitedAt: invitedAt.toISOString(),
+    };
+  }
+  return { ...base, relation: "NONE", applicationId: null, invitedAt: null };
 }

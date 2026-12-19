@@ -22,9 +22,6 @@ import {
   type ApplicationView,
   type CreateApplicationInput,
   type ListProjectApplicationsQuery,
-  hasApplyDeadlinePassed,
-  hasShootEnded,
-  isAdultAgeRangeValid,
 } from "@shared";
 
 import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
@@ -52,6 +49,7 @@ import {
 import { ApplicationNoteRepository } from "./application-note.repository";
 import { ApplicationRepository } from "./application.repository";
 import { assertProjectOpen } from "./project-open";
+import { roleNotOpenReason, type RoleNotOpenReason } from "./role-open";
 import { emitSettled } from "../../common/events/emit-settled";
 
 // =============================================================================
@@ -92,6 +90,18 @@ const OFFER_CANCELLING_TARGETS: readonly ApplicationStatus[] = [
   "REJECTED",
   "SUBMITTED",
 ];
+
+// The talent-facing message per not-open reason. A deleted, suspended or
+// hidden producer gets the generic one: their account state is not the
+// talent's to learn.
+const ROLE_NOT_OPEN_MESSAGES: Record<RoleNotOpenReason, string> = {
+  PROJECT_NOT_LIVE: "This role is not currently accepting applications",
+  ROLE_CLOSED: "This role is closed",
+  DEADLINE_PASSED: "The deadline for this role has passed",
+  SHOOT_ENDED: "This role's shoot has already ended",
+  OWNER_UNAVAILABLE: "This role is not currently accepting applications",
+  AGE_RANGE_NOT_ADULT: "This role is not currently accepting applications",
+};
 
 const FOLDER_TO_STATUSES: Record<
   NonNullable<ListProjectApplicationsQuery["folder"]>,
@@ -595,10 +605,10 @@ export class ApplicationService {
   // ===========================================================================
 
   /**
-   * Load + verify the role is open for applications: parent project must
-   * be PUBLISHED and the role must not be closed. The repository's
-   * `findRoleForApply` returns the minimum projection needed (id +
-   * closedAt + project.status) — no full role/project hydration.
+   * Load + verify the role is open for applications (roleNotOpenReason in
+   * role-open.ts, the rule invitations share). The repository's
+   * `findRoleForApply` returns the minimum projection needed — no full
+   * role/project hydration.
    */
   private async findOpenRole(
     roleId: string,
@@ -607,55 +617,9 @@ export class ApplicationService {
     if (!role) {
       throw new NotFoundError("Role not found");
     }
-    const { project } = role;
-    // A project hidden by moderation reads as not open, like the feed.
-    if (
-      project.status !== "PUBLISHED" ||
-      project.deletedAt !== null ||
-      project.hiddenAt !== null
-    ) {
-      throw new RoleNotOpenError(
-        "This role is not currently accepting applications",
-      );
-    }
-    if (role.closedAt !== null) {
-      throw new RoleNotOpenError("This role is closed");
-    }
-    const now = new Date();
-    // QA 2026-11-02: the deadline sweep is hourly, so between sweeps a
-    // lapsed deadline still read as open. Checked at apply time instead.
-    // Round 4 (G): lapsed = its Cairo day is over, the sweep's own rule.
-    if (
-      project.applyDeadline &&
-      hasApplyDeadlinePassed(project.applyDeadline, now)
-    ) {
-      throw new RoleNotOpenError("The deadline for this role has passed");
-    }
-    // Q1.5 (QA T-18): between sweeps an ended shoot is still closedAt=null.
-    if (project.shootEnd && hasShootEnded(project.shootEnd, now)) {
-      throw new RoleNotOpenError("This role's shoot has already ended");
-    }
-    // A deleted, suspended or hidden producer stops accepting applications.
-    // The message does not say which: their account state is not the
-    // talent's to learn.
-    const owner = project.producer;
-    if (
-      owner.deletedAt !== null ||
-      owner.hiddenAt !== null ||
-      owner.user.deletedAt !== null ||
-      owner.user.suspendedAt !== null
-    ) {
-      throw new RoleNotOpenError(
-        "This role is not currently accepting applications",
-      );
-    }
-    // Decision 2026-11-02: no minor roles. A legacy role whose range goes
-    // below 18 stays closed to applications until the close-minor-roles
-    // script (or the owner) closes it.
-    if (!isAdultAgeRangeValid({ ageMin: role.ageMin, ageMax: role.ageMax })) {
-      throw new RoleNotOpenError(
-        "This role is not currently accepting applications",
-      );
+    const reason = roleNotOpenReason(role, new Date());
+    if (reason !== null) {
+      throw new RoleNotOpenError(ROLE_NOT_OPEN_MESSAGES[reason]);
     }
     return { id: role.id, ageGroup: role.ageGroup };
   }

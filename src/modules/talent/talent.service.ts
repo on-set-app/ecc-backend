@@ -533,6 +533,21 @@ export class TalentService {
   }
 
   /**
+   * The gate a producer meets on GET /v1/talents/:id (same errors, same
+   * order), without building the view. Returns the profile row for features
+   * that act on a profile the producer has open, like the invite sheet.
+   */
+  async assertProducerMayViewById(
+    id: string,
+    producerUserId: string,
+  ): Promise<TalentProfile> {
+    const talent = (await this.repo.findById(id)) as TalentWithMedia | null;
+    if (!talent) throw new NotFoundError("Talent profile not found");
+    await this.assertProducerMayView(talent, producerUserId, "ID");
+    return talent;
+  }
+
+  /**
    * Q1.7 (QA F-21 / P-14). The visibility predicates above are about the
    * talent; assertProducerMayView adds the ones about the producer looking:
    *   - a producer the talent has blocked cannot read it, exactly as search
