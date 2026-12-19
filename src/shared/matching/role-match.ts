@@ -80,6 +80,13 @@ export interface TalentMatchInput {
   readonly dialects: readonly Dialect[];
   readonly governorate: string;
   readonly age: number | null;
+  /**
+   * Talent profile phase (B3): the ages the talent can play, both or
+   * neither. When set, the age facet compares this range with the role's and
+   * `age` is not read. Optional so older callers keep compiling.
+   */
+  readonly playingAgeMin?: number | null;
+  readonly playingAgeMax?: number | null;
   /** Null when the talent never gave one — the facet then says nothing. */
   readonly heightCm: number | null;
   readonly weightKg: number | null;
@@ -122,13 +129,39 @@ function scoreGender(
 }
 
 function scoreAge(role: RoleMatchInput, talent: TalentMatchInput): FacetScore {
+  const fits = roleAgeFits(role, talent);
+  if (fits === null) return null;
+  return fits ? 1 : 0;
+}
+
+/**
+ * Does the talent fit the role's age range? Null when there is nothing to
+ * compare: the role sets no age, or the talent has neither a playing age nor
+ * a usable age.
+ *
+ * B3: a talent with a playing age fits when the two ranges overlap, bounds
+ * inclusive, an open role end unbounded. Without one, the real age must sit
+ * inside the role's range, as before.
+ */
+export function roleAgeFits(
+  role: Pick<RoleMatchInput, "ageMin" | "ageMax">,
+  talent: Pick<TalentMatchInput, "age" | "playingAgeMin" | "playingAgeMax">,
+): boolean | null {
   if (role.ageMin === null && role.ageMax === null) return null;
+  const playMin = talent.playingAgeMin ?? null;
+  const playMax = talent.playingAgeMax ?? null;
+  // Both or neither (a CHECK in the schema); half a range is treated as none.
+  if (playMin !== null && playMax !== null) {
+    const reachesMin = role.ageMin === null || playMax >= role.ageMin;
+    const reachesMax = role.ageMax === null || playMin <= role.ageMax;
+    return reachesMin && reachesMax;
+  }
   // A talent with no usable date of birth is not penalised for the gap —
   // the facet simply has nothing to say about them.
   if (talent.age === null) return null;
   const aboveMin = role.ageMin === null || talent.age >= role.ageMin;
   const belowMax = role.ageMax === null || talent.age <= role.ageMax;
-  return aboveMin && belowMax ? 1 : 0;
+  return aboveMin && belowMax;
 }
 
 /**

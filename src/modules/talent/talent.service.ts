@@ -759,6 +759,9 @@ export class TalentService {
       governorate: query.governorate,
       dobMin,
       dobMax,
+      // B3: talents with a playing age are matched on it instead of dob.
+      ageMin: query.ageMin,
+      ageMax: query.ageMax,
       openToTravel: query.openToTravel,
       nameQuery: query.q,
       cursorId: cursorPayload?.id,

@@ -358,6 +358,63 @@ describe("DiscoveryService — sort=MATCH", () => {
     expect(await ranked({ heightCm: 180, weightKg: 80 })).toMatchObject(range);
   });
 
+  // Talent profile phase (B3): the talent's playing age replaces their real
+  // age in the age facet when set. The role asks for 25–40.
+  describe("playing age", () => {
+    const ranked = async (profile: Record<string, unknown>) => {
+      const { svc, repo } = makeService(makeProfile(profile));
+      repo.listOpenCandidates.mockResolvedValue([makeRow({ id: "r1" })]);
+      const r = await svc.listOpenRoles("u1", { limit: 20, sort: "MATCH" });
+      return r.items[0];
+    };
+    // Specified: category .28 + gender .15 + age .15 + location .10 = .68;
+    // missing age alone → .53 / .68 → 78%.
+    const AGE_MISS = 78;
+    const fifty = new Date("1976-01-01T00:00:00Z");
+
+    it("scores a talent by playing age when their real age is outside", async () => {
+      expect((await ranked({ dob: fifty })).matchPct).toBe(AGE_MISS);
+      expect(
+        (await ranked({ dob: fifty, playingAgeMin: 35, playingAgeMax: 45 }))
+          .matchPct,
+      ).toBe(100);
+    });
+
+    it("misses a talent whose playing age is outside although their real age fits", async () => {
+      // makeProfile's dob makes them 30, inside 25–40.
+      expect((await ranked({})).matchPct).toBe(100);
+      expect(
+        (await ranked({ playingAgeMin: 45, playingAgeMax: 55 })).matchPct,
+      ).toBe(AGE_MISS);
+    });
+
+    it("scores a talent without a playing age on dob, as before", async () => {
+      expect(
+        (await ranked({ playingAgeMin: null, playingAgeMax: null })).matchPct,
+      ).toBe(100);
+      expect(
+        (await ranked({ dob: fifty, playingAgeMin: null, playingAgeMax: null }))
+          .matchPct,
+      ).toBe(AGE_MISS);
+    });
+
+    it("scores a hidden-age talent's own feed the same way, without exposing an age", async () => {
+      // hideAge hides the age from other people; this score is the talent's own.
+      const hidden = await ranked({ dob: fifty, hideAge: true });
+      expect(hidden.matchPct).toBe(AGE_MISS);
+      const hiddenPlaying = await ranked({
+        dob: fifty,
+        hideAge: true,
+        playingAgeMin: 30,
+        playingAgeMax: 40,
+      });
+      expect(hiddenPlaying.matchPct).toBe(100);
+      for (const key of ["age", "ageYears", "dob", "playingAgeMin"]) {
+        expect(hiddenPlaying).not.toHaveProperty(key);
+      }
+    });
+  });
+
   it("does not reorder for pay — the two roles score identically", async () => {
     // The anti-pay-to-win rule at the service boundary. Both roles are the
     // same fit; only the money differs. Order must fall through to the

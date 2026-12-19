@@ -51,6 +51,10 @@ export interface TalentSearchFilter {
   // Inclusive age range. Service converts to dob bounds before passing in.
   readonly dobMin?: Date;
   readonly dobMax?: Date;
+  // B3: the same range in years, compared with the playing age of talents
+  // who set one (dobMin/dobMax then apply only to talents without one).
+  readonly ageMin?: number;
+  readonly ageMax?: number;
   readonly openToTravel?: boolean;
   // Case-insensitive substring of the display name or stage name.
   readonly nameQuery?: string;
@@ -59,6 +63,51 @@ export interface TalentSearchFilter {
   // Producer issuing the search. Used to honor talent's blocked-producer
   // list — talent who has blocked this producer is excluded.
   readonly requestingProducerId: string;
+}
+
+/**
+ * The search's age range (B3), as at most one condition. A talent with a
+ * playing age matches when it overlaps the range (bounds inclusive, an open
+ * end dropped); a talent without one is matched on dob exactly as before.
+ * The schema keeps the playing age both-or-neither, so testing
+ * playingAgeMin alone says whether it is set.
+ *
+ * Age maps to dob: youngest allowed = (now - ageMin years), oldest
+ * allowed = (now - ageMax years). dobMax is the YOUNGER bound and
+ * dobMin is the OLDER bound — naming follows date semantics, not
+ * age semantics, to keep the query readable.
+ */
+function ageRangeWhere(
+  filter: TalentSearchFilter,
+): Prisma.TalentProfileWhereInput[] {
+  const { ageMin, ageMax, dobMin, dobMax } = filter;
+  if (ageMin === undefined && ageMax === undefined && !dobMin && !dobMax) {
+    return [];
+  }
+  return [
+    {
+      OR: [
+        {
+          playingAgeMin: {
+            not: null,
+            ...(ageMax !== undefined ? { lte: ageMax } : {}),
+          },
+          ...(ageMin !== undefined ? { playingAgeMax: { gte: ageMin } } : {}),
+        },
+        {
+          playingAgeMin: null,
+          ...(dobMin || dobMax
+            ? {
+                dob: {
+                  ...(dobMin ? { gte: dobMin } : {}),
+                  ...(dobMax ? { lte: dobMax } : {}),
+                },
+              }
+            : {}),
+        },
+      ],
+    },
+  ];
 }
 
 @Injectable()
@@ -267,11 +316,11 @@ export class TalentRepository {
         { isMinor: false },
         { AND: [{ isMinor: true }, { guardianConsentStatus: "APPROVED" }] },
       ],
-      // Name search sits under AND so its OR never collides with the
-      // minor-consent OR above.
-      ...(filter.nameQuery
-        ? {
-            AND: [
+      // Name search and the age range sit under AND so their ORs never
+      // collide with the minor-consent OR above.
+      AND: [
+        ...(filter.nameQuery
+          ? [
               {
                 OR: [
                   {
@@ -288,9 +337,10 @@ export class TalentRepository {
                   },
                 ],
               },
-            ],
-          }
-        : {}),
+            ]
+          : []),
+        ...ageRangeWhere(filter),
+      ],
       // Round 4 set 3 (§1.2): MODEL finds every modeling kind, and a kind
       // also finds talents still on MODEL.
       ...(filter.category
@@ -300,18 +350,6 @@ export class TalentRepository {
       ...(filter.governorate ? { governorate: filter.governorate } : {}),
       ...(filter.openToTravel !== undefined
         ? { openToTravel: filter.openToTravel }
-        : {}),
-      // Age maps to dob: youngest allowed = (now - ageMin years), oldest
-      // allowed = (now - ageMax years). dobMax is the YOUNGER bound and
-      // dobMin is the OLDER bound — naming follows date semantics, not
-      // age semantics, to keep the query readable.
-      ...(filter.dobMin || filter.dobMax
-        ? {
-            dob: {
-              ...(filter.dobMin ? { gte: filter.dobMin } : {}),
-              ...(filter.dobMax ? { lte: filter.dobMax } : {}),
-            },
-          }
         : {}),
     };
     return this.prisma.talentProfile.findMany({
