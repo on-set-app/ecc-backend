@@ -21,6 +21,7 @@ function image(overrides: Partial<MediaAsset> = {}): MediaAsset {
     mimeType: "image/jpeg",
     isPrimary: true,
     isShowreel: false,
+    isIntro: false,
     dialect: null,
     position: 0,
     shotType: null,
@@ -46,6 +47,7 @@ function audio(
     mimeType: "audio/mpeg",
     isPrimary: false,
     isShowreel: false,
+    isIntro: false,
     dialect,
     position: 0,
     shotType: null,
@@ -584,6 +586,17 @@ describe("toTalentPublicView — non-owner allow-list", () => {
     "educationLevel",
     "allergies",
     "scars",
+    // Talent profile phase (B1).
+    "playingAgeMin",
+    "playingAgeMax",
+    "training",
+    "recentBrands",
+    "notOpenTo",
+    "chestCm",
+    "waistCm",
+    "hipsCm",
+    "availabilityStatus",
+    "busyUntil",
   ].sort();
 
   function full(): TalentWithMedia {

@@ -199,6 +199,35 @@ export class MediaShowreelInvalidKindError extends AppError {
   readonly status = 422;
 }
 
+// Talent profile phase (B1): the intro is a video.
+export class MediaIntroInvalidKindError extends AppError {
+  readonly code = ErrorCodes.MEDIA_INTRO_INVALID_KIND;
+  readonly status = 400;
+}
+
+// Talent profile phase (B1): only a photo carries a shot type (PATCH
+// /media/:id on a VIDEO).
+export class MediaShotTypeInvalidKindError extends AppError {
+  readonly code = ErrorCodes.MEDIA_SHOT_TYPE_INVALID_KIND;
+  readonly status = 400;
+}
+
+// Talent profile phase (B1): the slot already holds its limit of photos
+// (SHOT_TYPE_LIMITS, or 1 for a one-per-slot type on a relabel). params
+// carry { shotType, max }; nothing is replaced.
+export class MediaSlotFullError extends AppError {
+  readonly code = ErrorCodes.MEDIA_SLOT_FULL;
+  readonly status = 409;
+
+  constructor(shotType: string, max: number) {
+    super(
+      "Photo slot full",
+      `You already have ${max} ${shotType} photo${max === 1 ? "" : "s"}.`,
+      { shotType, max },
+    );
+  }
+}
+
 // External-credit cap reached (EXTERNAL_CREDITS_MAX). Client shows the
 // limit toast; talent deletes an entry to add another.
 export class TalentExternalCreditLimitError extends AppError {

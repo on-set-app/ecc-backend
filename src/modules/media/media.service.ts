@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import type { MediaAsset } from "@prisma/client";
 import { ulid } from "ulid";
 
 import {
@@ -9,14 +10,17 @@ import {
   MEDIA_MAX_THUMB_BYTES,
   MEDIA_MAX_VIDEO_BYTES,
   MEDIA_THUMB_KEY_SEGMENT,
+  SHOT_TYPE_LIMITS,
   isTypedShotType,
   type CreateUploadUrlInput,
   type CreateUploadUrlResponse,
+  type LimitedShotType,
   type MediaAssetView,
   type MediaKind,
   type RegisterMediaInput,
   type ReorderMediaInput,
   type ShotType,
+  type UpdateMediaInput,
 } from "@shared";
 
 import { NotFoundError } from "../../common/errors/app-error";
@@ -24,11 +28,14 @@ import {
   MediaAlreadyRegisteredError,
   MediaCapturedAtInvalidError,
   MediaContentTypeUnsupportedError,
+  MediaIntroInvalidKindError,
   MediaLimitReachedError,
   MediaNotOwnedError,
   MediaOrderInvalidError,
   MediaPrimaryInvalidKindError,
+  MediaShotTypeInvalidKindError,
   MediaShowreelInvalidKindError,
+  MediaSlotFullError,
   MediaTooLargeError,
   MediaUploadMismatchError,
   MediaUploadMissingError,
@@ -88,6 +95,9 @@ export class MediaService {
     } else {
       this.assertSize(input.kind, input.sizeBytes);
       await this.assertGalleryCapacity(talent, input.kind, input.shotType);
+      // B1: refuse an upload for a full counted slot before it is made;
+      // register re-checks under the talent lock.
+      await this.assertSlotRoom(talent, input.kind, input.shotType);
     }
 
     const ext = EXTENSIONS[input.contentType] ?? "bin";
@@ -170,12 +180,7 @@ export class MediaService {
 
     // capturedAt is self-declared (month precision in the UI) but a photo
     // cannot have been taken in the future.
-    if (input.capturedAt && new Date(input.capturedAt).getTime() > Date.now()) {
-      throw new MediaCapturedAtInvalidError(
-        "Invalid capture date",
-        "capturedAt cannot be in the future.",
-      );
-    }
+    if (input.capturedAt) this.assertCapturedAt(input.capturedAt);
 
     const url = this.r2.publicUrlFor(input.key);
 
@@ -199,6 +204,8 @@ export class MediaService {
       mimeType: input.mimeType ?? head.contentType ?? undefined,
       shotType: input.shotType ?? null,
       capturedAt: input.capturedAt ? new Date(input.capturedAt) : null,
+      // B1: the DTO already refuses isIntro on anything but a VIDEO.
+      isIntro: input.kind === "VIDEO" && input.isIntro === true,
     });
 
     // Profile completeness depends on mediaCount + primaryPhotoPresent.
@@ -315,6 +322,76 @@ export class MediaService {
     await this.talentService.recomputeCompletenessForTalent(talentId);
   }
 
+  /**
+   * Talent profile phase (B1): make a VIDEO the profile intro. The previous
+   * intro is cleared; if this video was the showreel, that flag is cleared
+   * too and no other video is promoted.
+   */
+  async setIntro(userId: string, id: string): Promise<MediaAssetView> {
+    const talentId = await this.loadTalentId(userId);
+    const asset = await this.loadOwnedAsset(talentId, id);
+    if (asset.kind !== "VIDEO") {
+      throw new MediaIntroInvalidKindError(
+        "Intro must be a video",
+        "Only VIDEO assets can be set as the profile intro.",
+      );
+    }
+    const updated = await this.repo.setIntro(talentId, id);
+    if (!updated || updated.deletedAt) {
+      throw new NotFoundError("Media asset not found");
+    }
+    // Taking the showreel flag off changes the showreel item.
+    await this.talentService.recomputeCompletenessForTalent(talentId);
+    return toMediaAssetView(updated);
+  }
+
+  /** Talent profile phase (B1): clear the intro flag (idempotent). */
+  async clearIntro(userId: string, id: string): Promise<MediaAssetView> {
+    const talentId = await this.loadTalentId(userId);
+    await this.loadOwnedAsset(talentId, id);
+    const updated = await this.repo.clearIntro(talentId, id);
+    if (!updated || updated.deletedAt) {
+      throw new NotFoundError("Media asset not found");
+    }
+    return toMediaAssetView(updated);
+  }
+
+  /**
+   * Talent profile phase (B1): relabel a photo's shot type or capture date.
+   * IMAGE only. Never deletes: a move into a full slot is 409
+   * MEDIA_SLOT_FULL (the repository checks under the talent lock).
+   */
+  async update(
+    userId: string,
+    id: string,
+    input: UpdateMediaInput,
+  ): Promise<MediaAssetView> {
+    const talentId = await this.loadTalentId(userId);
+    const asset = await this.loadOwnedAsset(talentId, id);
+    if (asset.kind !== "IMAGE") {
+      throw new MediaShotTypeInvalidKindError(
+        "Only photos have a shot type",
+        "Shot type and capture date apply to IMAGE assets only.",
+      );
+    }
+    if (input.capturedAt) this.assertCapturedAt(input.capturedAt);
+    const updated = await this.repo.relabel(talentId, id, {
+      shotType: input.shotType,
+      capturedAt:
+        input.capturedAt === undefined
+          ? undefined
+          : input.capturedAt === null
+            ? null
+            : new Date(input.capturedAt),
+    });
+    if (!updated) throw new NotFoundError("Media asset not found");
+    // The typed-slot items feed the completeness score.
+    if (input.shotType !== undefined) {
+      await this.talentService.recomputeCompletenessForTalent(talentId);
+    }
+    return toMediaAssetView(updated);
+  }
+
   async list(userId: string): Promise<MediaAssetView[]> {
     const talent = await this.loadTalentId(userId);
     const assets = await this.repo.listActiveGalleryByTalent(talent);
@@ -325,6 +402,46 @@ export class MediaService {
     const profile = await this.talent.findByUserId(userId);
     if (!profile) throw new NotFoundError("Talent profile not found");
     return profile.id;
+  }
+
+  /** 404 for a missing or deleted asset, 403 MEDIA_NOT_OWNED for another talent's. */
+  private async loadOwnedAsset(
+    talentId: string,
+    id: string,
+  ): Promise<MediaAsset> {
+    const asset = await this.repo.findById(id);
+    if (!asset || asset.deletedAt) {
+      throw new NotFoundError("Media asset not found");
+    }
+    if (asset.talentId !== talentId) {
+      throw new MediaNotOwnedError("You do not own this media asset");
+    }
+    return asset;
+  }
+
+  private assertCapturedAt(iso: string): void {
+    if (new Date(iso).getTime() > Date.now()) {
+      throw new MediaCapturedAtInvalidError(
+        "Invalid capture date",
+        "capturedAt cannot be in the future.",
+      );
+    }
+  }
+
+  /** B1: a counted slot (SHOT_TYPE_LIMITS) that is full refuses one more photo. */
+  private async assertSlotRoom(
+    talentId: string,
+    kind: MediaKind,
+    shotType?: ShotType,
+  ): Promise<void> {
+    if (kind !== "IMAGE" || !shotType) return;
+    if (!Object.prototype.hasOwnProperty.call(SHOT_TYPE_LIMITS, shotType)) {
+      return;
+    }
+    const max = SHOT_TYPE_LIMITS[shotType as LimitedShotType];
+    if ((await this.repo.countActiveBySlot(talentId, shotType)) >= max) {
+      throw new MediaSlotFullError(shotType, max);
+    }
   }
 
   /** The gallery cap counts the talent's active IMAGE + VIDEO assets. */

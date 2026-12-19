@@ -13,6 +13,7 @@ export function toMediaAssetView(asset: MediaAsset): MediaAssetView {
     mimeType: asset.mimeType ?? null,
     isPrimary: asset.isPrimary,
     isShowreel: asset.isShowreel,
+    isIntro: asset.isIntro,
     shotType: (asset.shotType as ShotType | null) ?? null,
     capturedAt: asset.capturedAt?.toISOString() ?? null,
     createdAt: asset.createdAt.toISOString(),

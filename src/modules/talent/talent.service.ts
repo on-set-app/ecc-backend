@@ -39,6 +39,7 @@ import { SkillPickValidator } from "../skill-taxonomy/skill-picks";
 import { computeCompleteness } from "./helpers/completeness";
 import { isMinor } from "./helpers/age";
 import { answeredTalentPrompts } from "./helpers/pending-prompts";
+import { assertProfileDates, profileDataColumns } from "./helpers/profile-data";
 import { slugBaseFromDisplayName } from "./helpers/slug";
 import {
   toBlockedProducerView,
@@ -81,6 +82,10 @@ export class TalentService {
         "Talent profile already exists for this user",
       );
     }
+
+    // Talent profile phase (B1): the exact Cairo-day re-check of the day and
+    // month rules the shared schema reads leniently.
+    assertProfileDates(input);
 
     // Validated against the live taxonomy; what gets stored (round 4 set 3:
     // never a null level).
@@ -186,6 +191,8 @@ export class TalentService {
         }),
         ...(input.allergies !== undefined && { allergies: input.allergies }),
         ...(input.scars !== undefined && { scars: input.scars }),
+        // Talent profile phase (B1): explicit columns (helpers/profile-data).
+        ...profileDataColumns(input),
         isMinor: minor,
         completeness,
       },
@@ -199,6 +206,9 @@ export class TalentService {
   ): Promise<TalentProfile> {
     const current = await this.repo.findByUserId(userId);
     if (!current) throw new NotFoundError("Talent profile not found");
+
+    // Talent profile phase (B1): same exact re-check as createForUser.
+    assertProfileDates(input);
 
     // Held picks stay valid; an omitted BACKGROUND / LICENCE level is kept.
     const skillsDetailed =
@@ -348,6 +358,9 @@ export class TalentService {
       }),
       ...(input.allergies !== undefined && { allergies: input.allergies }),
       ...(input.scars !== undefined && { scars: input.scars }),
+      // Talent profile phase (B1): explicit columns (helpers/profile-data).
+      // availabilityStatus writes busyUntil with it (null unless BUSY).
+      ...profileDataColumns(input),
       // travelReadiness last so its derived openToTravel wins over any
       // stale legacy boolean the same PATCH may carry.
       ...(input.travelReadiness !== undefined && {

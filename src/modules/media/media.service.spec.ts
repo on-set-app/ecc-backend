@@ -84,6 +84,7 @@ function asset(overrides: Partial<MediaAsset> = {}): MediaAsset {
     mimeType: "image/jpeg",
     isPrimary: true,
     isShowreel: false,
+    isIntro: false,
     dialect: null,
     position: 0,
     shotType: null,

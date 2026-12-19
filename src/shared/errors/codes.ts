@@ -149,6 +149,16 @@ export const ErrorCodes = {
   MEDIA_PRIMARY_INVALID_KIND: "MEDIA_PRIMARY_INVALID_KIND",
   MEDIA_CAPTURED_AT_INVALID: "MEDIA_CAPTURED_AT_INVALID",
   MEDIA_SHOWREEL_INVALID_KIND: "MEDIA_SHOWREEL_INVALID_KIND",
+  // Talent profile phase (B1).
+  //   MEDIA_INTRO_INVALID_KIND      400 POST /media/:id/intro on an IMAGE.
+  //   MEDIA_SHOT_TYPE_INVALID_KIND  400 PATCH /media/:id on a VIDEO.
+  //   MEDIA_SLOT_FULL               409 a photo past its slot's limit
+  //                                 (SHOT_TYPE_LIMITS, or an occupied
+  //                                 one-per-slot type on a relabel);
+  //                                 params.shotType, params.max.
+  MEDIA_INTRO_INVALID_KIND: "MEDIA_INTRO_INVALID_KIND",
+  MEDIA_SHOT_TYPE_INVALID_KIND: "MEDIA_SHOT_TYPE_INVALID_KIND",
+  MEDIA_SLOT_FULL: "MEDIA_SLOT_FULL",
 
   // Talent comp-card (ON-SET Phase 4)
   TALENT_EXTERNAL_CREDIT_LIMIT: "TALENT_EXTERNAL_CREDIT_LIMIT",

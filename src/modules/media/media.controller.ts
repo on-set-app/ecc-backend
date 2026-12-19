@@ -13,11 +13,13 @@ import {
   CreateUploadUrlInput as CreateUploadUrlInputSchema,
   RegisterMediaInput as RegisterMediaInputSchema,
   ReorderMediaInput as ReorderMediaInputSchema,
+  UpdateMediaInput as UpdateMediaInputSchema,
   type CreateUploadUrlInput,
   type CreateUploadUrlResponse,
   type MediaAssetView,
   type RegisterMediaInput,
   type ReorderMediaInput,
+  type UpdateMediaInput,
 } from "@shared";
 
 import {
@@ -84,6 +86,37 @@ export class MediaController {
     @Param("id") id: string,
   ): Promise<void> {
     await this.media.setShowreel(user.userId, id);
+  }
+
+  // Talent profile phase (B1): the intro video. Both answer the asset.
+  @Post(":id/intro")
+  @HttpCode(200)
+  setIntro(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+  ): Promise<MediaAssetView> {
+    return this.media.setIntro(user.userId, id);
+  }
+
+  @Delete(":id/intro")
+  @HttpCode(200)
+  clearIntro(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+  ): Promise<MediaAssetView> {
+    return this.media.clearIntro(user.userId, id);
+  }
+
+  // Talent profile phase (B1): relabel a photo. Declared after
+  // PATCH /media/order so that route keeps matching first.
+  @Patch(":id")
+  update(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+    @Body(new ZodValidationPipe(UpdateMediaInputSchema))
+    body: UpdateMediaInput,
+  ): Promise<MediaAssetView> {
+    return this.media.update(user.userId, id, body);
   }
 
   @Delete(":id")

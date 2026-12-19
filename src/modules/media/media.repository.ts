@@ -1,8 +1,16 @@
 import { Injectable } from "@nestjs/common";
-import type { MediaAsset, Prisma } from "@prisma/client";
+import { Prisma, type MediaAsset } from "@prisma/client";
 
-import { isTypedShotType, type ShotType } from "@shared";
+import {
+  isTypedShotType,
+  SHOT_TYPE_LIMITS,
+  shotTypeLimit,
+  type LimitedShotType,
+  type ShotType,
+} from "@shared";
 
+import { MediaSlotFullError } from "../../common/errors/domain-errors";
+import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
 // The gallery is IMAGE + VIDEO — the only kinds a talent can upload. The
@@ -12,6 +20,44 @@ const GALLERY_KINDS = ["IMAGE", "VIDEO"] as const;
 
 // Typed comp-card slot list is shared (shared/dto/media.ts) — the service
 // needs the same set to exempt slot replacement from the gallery cap.
+
+/**
+ * Talent profile phase (B1): serialises one talent's gallery writes that
+ * count or move a flag (register, intro, showreel, relabel), so a slot limit
+ * or the one-intro rule is checked against settled rows. FOR NO KEY UPDATE,
+ * like the block list's lock (talent-block.repository.ts): the MediaAsset
+ * insert's foreign-key check takes FOR KEY SHARE on the same row, which this
+ * does not block.
+ */
+async function lockTalent(
+  tx: Prisma.TransactionClient,
+  talentId: string,
+): Promise<void> {
+  await tx.$queryRaw(
+    Prisma.sql`SELECT "id" FROM "TalentProfile" WHERE "id" = ${talentId} FOR NO KEY UPDATE`,
+  );
+}
+
+/**
+ * The partial unique indexes (one live showreel, one live intro) are the
+ * backstop for any writer that skips lockTalent. A loser of that race runs
+ * once more and then sees the winner's committed row.
+ */
+async function retryOnUniqueViolation<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (err) {
+    if (!isUniqueViolation(err)) throw err;
+    return run();
+  }
+}
+
+function isLimitedShotType(value: unknown): value is LimitedShotType {
+  return (
+    typeof value === "string" &&
+    Object.prototype.hasOwnProperty.call(SHOT_TYPE_LIMITS, value)
+  );
+}
 
 @Injectable()
 export class MediaRepository {
@@ -59,71 +105,107 @@ export class MediaRepository {
     talentId: string,
     data: Omit<Prisma.MediaAssetUncheckedCreateInput, "talentId">,
   ): Promise<MediaAsset> {
-    return this.prisma.$transaction(async (tx) => {
-      if (data.isPrimary) {
-        await tx.mediaAsset.updateMany({
-          where: { talentId, isPrimary: true, deletedAt: null },
-          data: { isPrimary: false },
-        });
-      }
-      // One IMAGE per typed comp-card slot — a new upload supersedes
-      // (soft-deletes) the asset already in it. OTHER (portfolio) and
-      // untyped legacy images are exempt and only bounded by the gallery cap.
-      let inheritPrimary = false;
-      if (data.kind === "IMAGE" && isTypedShotType(data.shotType)) {
-        const superseded = await tx.mediaAsset.findMany({
-          where: {
-            talentId,
-            kind: "IMAGE",
-            shotType: data.shotType,
-            deletedAt: null,
-          },
-          select: { isPrimary: true },
-        });
-        // Replacing the slot that happened to be the cover photo must not
-        // leave the profile with no cover at all — the flag rides across to
-        // the replacement. Without this, refreshing your headshot silently
-        // blanked primaryPhotoUrl everywhere (review finding).
-        inheritPrimary = superseded.some((asset) => asset.isPrimary);
-        await tx.mediaAsset.updateMany({
-          where: {
-            talentId,
-            kind: "IMAGE",
-            shotType: data.shotType,
-            deletedAt: null,
-          },
-          data: { deletedAt: new Date() },
-        });
-      }
-      // Auto-designate the showreel: the talent's first active VIDEO
-      // becomes the showreel without an extra tap. Later videos leave the
-      // flag alone (POST /media/:id/showreel reassigns it explicitly).
-      let isShowreel = data.isShowreel === true;
-      if (data.kind === "VIDEO" && !isShowreel) {
-        const activeShowreels = await tx.mediaAsset.count({
-          where: { talentId, isShowreel: true, deletedAt: null },
-        });
-        isShowreel = activeShowreels === 0;
-      }
-      // New gallery assets append at the end of the talent's order.
-      const max = await tx.mediaAsset.aggregate({
+    return retryOnUniqueViolation(() =>
+      this.prisma.$transaction((tx) => this.createInTx(tx, talentId, data)),
+    );
+  }
+
+  private async createInTx(
+    tx: Prisma.TransactionClient,
+    talentId: string,
+    data: Omit<Prisma.MediaAssetUncheckedCreateInput, "talentId">,
+  ): Promise<MediaAsset> {
+    await lockTalent(tx, talentId);
+    // Talent profile phase (B1): a counted slot (SHOT_TYPE_LIMITS) adds,
+    // never replaces, and refuses the photo past its limit. Counted under
+    // the talent lock, so two concurrent uploads cannot both take the
+    // last place.
+    if (data.kind === "IMAGE" && isLimitedShotType(data.shotType)) {
+      const max = SHOT_TYPE_LIMITS[data.shotType];
+      const held = await tx.mediaAsset.count({
         where: {
           talentId,
+          kind: "IMAGE",
+          shotType: data.shotType,
           deletedAt: null,
-          kind: { in: [...GALLERY_KINDS] },
         },
-        _max: { position: true },
       });
-      const position = (max._max.position ?? -1) + 1;
-      return tx.mediaAsset.create({
-        data: {
-          ...data,
+      if (held >= max) throw new MediaSlotFullError(data.shotType, max);
+    }
+    if (data.isPrimary) {
+      await tx.mediaAsset.updateMany({
+        where: { talentId, isPrimary: true, deletedAt: null },
+        data: { isPrimary: false },
+      });
+    }
+    // One IMAGE per typed comp-card slot — a new upload supersedes
+    // (soft-deletes) the asset already in it. OTHER (portfolio) and
+    // untyped legacy images are exempt and only bounded by the gallery cap.
+    let inheritPrimary = false;
+    if (data.kind === "IMAGE" && isTypedShotType(data.shotType)) {
+      const superseded = await tx.mediaAsset.findMany({
+        where: {
           talentId,
-          position,
-          isShowreel,
-          isPrimary: data.isPrimary === true || inheritPrimary,
+          kind: "IMAGE",
+          shotType: data.shotType,
+          deletedAt: null,
         },
+        select: { isPrimary: true },
       });
+      // Replacing the slot that happened to be the cover photo must not
+      // leave the profile with no cover at all — the flag rides across to
+      // the replacement. Without this, refreshing your headshot silently
+      // blanked primaryPhotoUrl everywhere (review finding).
+      inheritPrimary = superseded.some((asset) => asset.isPrimary);
+      await tx.mediaAsset.updateMany({
+        where: {
+          talentId,
+          kind: "IMAGE",
+          shotType: data.shotType,
+          deletedAt: null,
+        },
+        data: { deletedAt: new Date() },
+      });
+    }
+    // Talent profile phase (B1): a video registered as the intro takes the
+    // flag from the previous intro.
+    const isIntro = data.kind === "VIDEO" && data.isIntro === true;
+    if (isIntro) {
+      await tx.mediaAsset.updateMany({
+        where: { talentId, isIntro: true, deletedAt: null },
+        data: { isIntro: false },
+      });
+    }
+    // Auto-designate the showreel: the talent's first active VIDEO
+    // becomes the showreel without an extra tap. Later videos leave the
+    // flag alone (POST /media/:id/showreel reassigns it explicitly). An
+    // intro is never the showreel.
+    let isShowreel = data.isShowreel === true && !isIntro;
+    if (data.kind === "VIDEO" && !isShowreel && !isIntro) {
+      const activeShowreels = await tx.mediaAsset.count({
+        where: { talentId, isShowreel: true, deletedAt: null },
+      });
+      isShowreel = activeShowreels === 0;
+    }
+    // New gallery assets append at the end of the talent's order.
+    const max = await tx.mediaAsset.aggregate({
+      where: {
+        talentId,
+        deletedAt: null,
+        kind: { in: [...GALLERY_KINDS] },
+      },
+      _max: { position: true },
+    });
+    const position = (max._max.position ?? -1) + 1;
+    return tx.mediaAsset.create({
+      data: {
+        ...data,
+        talentId,
+        position,
+        isShowreel,
+        isIntro,
+        isPrimary: data.isPrimary === true || inheritPrimary,
+      },
     });
   }
 
@@ -158,34 +240,118 @@ export class MediaRepository {
     ]);
   }
 
-  /** Demote any current showreel and promote `id`, atomically. */
+  /**
+   * Demote any current showreel and promote `id`, atomically. A video is the
+   * intro or the showreel, never both: promoting the intro clears its intro
+   * flag (talent profile phase, B1).
+   */
   async setShowreel(talentId: string, id: string): Promise<void> {
-    await this.prisma.$transaction([
-      this.prisma.mediaAsset.updateMany({
-        where: { talentId, isShowreel: true, deletedAt: null, NOT: { id } },
-        data: { isShowreel: false },
+    await retryOnUniqueViolation(() =>
+      this.prisma.$transaction(async (tx) => {
+        await lockTalent(tx, talentId);
+        await tx.mediaAsset.updateMany({
+          where: { talentId, isShowreel: true, deletedAt: null, NOT: { id } },
+          data: { isShowreel: false },
+        });
+        await tx.mediaAsset.updateMany({
+          where: { id, talentId, deletedAt: null },
+          data: { isShowreel: true, isIntro: false },
+        });
       }),
-      this.prisma.mediaAsset.updateMany({
+    );
+  }
+
+  /**
+   * Talent profile phase (B1): make `id` the intro, atomically. The previous
+   * intro is cleared, and so is `id`'s showreel flag (no other video is
+   * promoted). Under the talent lock plus the partial unique index, two
+   * concurrent designations end with exactly one intro: the later one.
+   */
+  async setIntro(talentId: string, id: string): Promise<MediaAsset | null> {
+    return retryOnUniqueViolation(() =>
+      this.prisma.$transaction(async (tx) => {
+        await lockTalent(tx, talentId);
+        await tx.mediaAsset.updateMany({
+          where: { talentId, isIntro: true, deletedAt: null, NOT: { id } },
+          data: { isIntro: false },
+        });
+        await tx.mediaAsset.updateMany({
+          where: { id, talentId, deletedAt: null },
+          data: { isIntro: true, isShowreel: false },
+        });
+        return tx.mediaAsset.findUnique({ where: { id } });
+      }),
+    );
+  }
+
+  /** Talent profile phase (B1): clear `id`'s intro flag (idempotent). */
+  async clearIntro(talentId: string, id: string): Promise<MediaAsset | null> {
+    await this.prisma.mediaAsset.updateMany({
+      where: { id, talentId, isIntro: true },
+      data: { isIntro: false },
+    });
+    return this.prisma.mediaAsset.findUnique({ where: { id } });
+  }
+
+  /**
+   * Talent profile phase (B1): relabel a photo (PATCH /media/:id). Never
+   * deletes: moving into a slot that already holds its limit (1 for a
+   * one-per-slot type) throws MediaSlotFullError. Keeping the same shot type
+   * is not a move and is never refused.
+   */
+  async relabel(
+    talentId: string,
+    id: string,
+    data: { shotType?: ShotType | null; capturedAt?: Date | null },
+  ): Promise<MediaAsset | null> {
+    return this.prisma.$transaction(async (tx) => {
+      await lockTalent(tx, talentId);
+      const current = await tx.mediaAsset.findFirst({
         where: { id, talentId, deletedAt: null },
-        data: { isShowreel: true },
-      }),
-    ]);
+      });
+      if (!current) return null;
+      const target = data.shotType;
+      if (target && target !== current.shotType) {
+        const max = shotTypeLimit(target);
+        if (max !== null) {
+          const held = await tx.mediaAsset.count({
+            where: {
+              talentId,
+              kind: "IMAGE",
+              shotType: target,
+              deletedAt: null,
+              NOT: { id },
+            },
+          });
+          if (held >= max) throw new MediaSlotFullError(target, max);
+        }
+      }
+      return tx.mediaAsset.update({
+        where: { id },
+        data: {
+          ...(data.shotType !== undefined && { shotType: data.shotType }),
+          ...(data.capturedAt !== undefined && { capturedAt: data.capturedAt }),
+        },
+      });
+    });
   }
 
   /**
    * Self-heal after a showreel video is removed: if no active showreel is
    * left, promote the talent's oldest remaining active VIDEO (mirrors the
    * migration's auto-designation of the oldest video). No-op when a
-   * showreel still exists or the talent has no videos left.
+   * showreel still exists or the talent has no videos left. The intro is
+   * never promoted (talent profile phase, B1).
    */
   async promoteOldestVideoToShowreel(talentId: string): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
+      await lockTalent(tx, talentId);
       const activeShowreels = await tx.mediaAsset.count({
         where: { talentId, isShowreel: true, deletedAt: null },
       });
       if (activeShowreels > 0) return;
       const oldest = await tx.mediaAsset.findFirst({
-        where: { talentId, kind: "VIDEO", deletedAt: null },
+        where: { talentId, kind: "VIDEO", isIntro: false, deletedAt: null },
         orderBy: { createdAt: "asc" },
       });
       if (!oldest) return;
