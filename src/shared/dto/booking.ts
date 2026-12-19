@@ -209,6 +209,15 @@ export const BookingView = z.object({
   role: BookingRolePreview.nullable(),
   talent: BookingTalentPreview.nullable(),
   producer: BookingProducerPreview.nullable(),
+  /**
+   * Profile phase B2 — the talent's allergies, so the producer running the
+   * shoot can keep them safe. Only on GET /v1/bookings/:id, read by that
+   * booking's producer while it is ACCEPTED (and the talent has not blocked
+   * them); null when the talent listed none. The key is ABSENT everywhere
+   * else: other statuses, the talent's own reads, lists, write responses and
+   * the thread offer card.
+   */
+  talentAllergies: z.string().nullable().optional(),
   // ON-SET Phase 6 — paid-on-time attestation. Null means "not answered";
   // it does NOT mean "not paid". Only the talent on a COMPLETED, PAID
   // booking can write it, and only once.

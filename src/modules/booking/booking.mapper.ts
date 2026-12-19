@@ -72,6 +72,29 @@ function canRevealAddress(
   return status === "ACCEPTED" || status === "COMPLETED";
 }
 
+/**
+ * Profile phase B2 — may this read carry the talent's allergies?
+ *
+ * Only the producer's single-booking read asks (`opts.talentAllergies`), and
+ * only an ACCEPTED booking answers: the producer needs it to keep the talent
+ * safe on a shoot the talent agreed to, not before (ISSUED) and not after
+ * (DECLINED, CANCELLED, COMPLETED). A talent who has blocked the producer has
+ * withdrawn from them, so a closed booking does not answer either. Every
+ * other read leaves the key out, whatever its status.
+ */
+function canRevealTalentAllergies(
+  booking: Pick<BookingWithEmbeds, "status" | "producerId" | "talent">,
+  viewer: BookingViewer,
+  requested: boolean,
+): boolean {
+  return (
+    requested &&
+    viewer === "producer" &&
+    booking.status === "ACCEPTED" &&
+    !isBookingClosed(booking)
+  );
+}
+
 export function toBookingRolePreview(
   role: Role & { project: Project },
   revealAddress = false,
@@ -155,11 +178,18 @@ function cancelledByViewer(
  * `opts.side` names the reading side where the address must still stay
  * hidden (the thread offer card): it drives `cancelReasonCode` and
  * `cancelledByViewer` only. It defaults to `opts.viewer`.
+ *
+ * `opts.talentAllergies` is set by GET /v1/bookings/:id alone; see
+ * canRevealTalentAllergies.
  */
 export function toBookingView(
   booking: BookingWithEmbeds,
   embed: "none" | "talent" | "producer" | "full" | "role" = "full",
-  opts: { viewer?: BookingViewer; side?: BookingViewer } = {},
+  opts: {
+    viewer?: BookingViewer;
+    side?: BookingViewer;
+    talentAllergies?: boolean;
+  } = {},
 ): BookingView {
   const embedRole = embed !== "none";
   const embedTalent = embed === "producer" || embed === "full";
@@ -201,6 +231,14 @@ export function toBookingView(
     role: embedRole ? toBookingRolePreview(booking.role, revealAddress) : null,
     talent: embedTalent ? toBookingTalentPreview(booking.talent) : null,
     producer: embedProducer ? toBookingProducerPreview(booking.producer) : null,
+    // Profile phase B2: the key exists only when revealed, never as null.
+    ...(canRevealTalentAllergies(
+      booking,
+      opts.viewer ?? "unknown",
+      opts.talentAllergies === true,
+    )
+      ? { talentAllergies: booking.talent.allergies ?? null }
+      : {}),
     // ON-SET Phase 6. `null` means unanswered — it is NOT a claim that the
     // talent went unpaid, and no read path may render it as one.
     paidOnTime: booking.paidOnTime ?? null,

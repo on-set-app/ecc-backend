@@ -626,10 +626,12 @@ export const TalentPublicView = z.object({
   travelReadiness: z.enum(TravelReadinessValues).nullable(),
   fears: z.array(z.string()),
   lookChanges: z.array(z.string()),
-  bloodType: z.enum(BloodTypeValues).nullable(),
-  maritalStatus: z.enum(MaritalStatusValues).nullable(),
-  educationLevel: z.enum(EducationLevelValues).nullable(),
-  allergies: z.string().nullable(),
+  // Owner view only (profile phase B2): the keys are ABSENT for every other
+  // audience, producers and admins included (they were null before).
+  bloodType: z.enum(BloodTypeValues).nullable().optional(),
+  maritalStatus: z.enum(MaritalStatusValues).nullable().optional(),
+  educationLevel: z.enum(EducationLevelValues).nullable().optional(),
+  allergies: z.string().nullable().optional(),
   scars: z.string().nullable(),
   // QA 2026-11-02: an admin hid this profile (reversible). Owner view only;
   // the keys are ABSENT for everyone else (N-6 allow-list), who cannot open
