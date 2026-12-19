@@ -17,6 +17,7 @@ import { SAVED_TALENT_MAX } from "@shared";
 import { PrismaService } from "../../src/infra/prisma/prisma.service";
 import { RedisService } from "../../src/infra/redis/redis.service";
 import { TokenService } from "../../src/modules/auth/tokens/token.service";
+import { TalentRepository } from "../../src/modules/talent/talent.repository";
 import { createTestApp, type TestApp } from "../helpers/test-app";
 
 interface Party {
@@ -171,9 +172,14 @@ describe("integration — saved talent (B5)", () => {
     });
   }
 
-  async function acceptedBooking(talentId: string, producer: Producer) {
+  async function booking(
+    talentId: string,
+    producer: Producer,
+    status: "ISSUED" | "ACCEPTED" | "DECLINED" | "CANCELLED" = "ACCEPTED",
+    applicationStatus: "BOOKED" | "WITHDRAWN" = "BOOKED",
+  ) {
     const roleId = await makeRole(producer.producerId);
-    const application = await apply(talentId, roleId, "BOOKED");
+    const application = await apply(talentId, roleId, applicationStatus);
     await prisma.booking.create({
       data: {
         applicationId: application.id,
@@ -181,10 +187,13 @@ describe("integration — saved talent (B5)", () => {
         talentId,
         producerId: producer.producerId,
         agreedPayStatus: "PAID",
-        status: "ACCEPTED",
+        status,
       },
     });
   }
+
+  const acceptedBooking = (talentId: string, producer: Producer) =>
+    booking(talentId, producer);
 
   function updateTalent(
     talentId: string,
@@ -273,18 +282,41 @@ describe("integration — saved talent (B5)", () => {
       await save(talent.talentId, talent.token).expect(403);
     });
 
-    it("answers 404 NOT_FOUND to a producer without a producer profile", async () => {
-      const talent = await makeTalent();
+    it("answers a producer without a producer profile as the profile read does on save, 200 on unsave, 404 on the list", async () => {
       const producerUser = await makeUser("PRODUCER");
-      // Built one at a time: supertest starts the server per request.
-      for (const call of [
-        () => save(talent.talentId, producerUser.token),
-        () => unsave(talent.talentId, producerUser.token),
-        () => list(producerUser.token),
-      ]) {
-        const res = await call().expect(404);
-        expect(res.body.code).toBe("NOT_FOUND");
+      const cases = [
+        [await makeTalent(), 403, "PRODUCER_NOT_APPROVED_FOR_SEARCH"],
+        [
+          await makeTalent({ visibility: "HIDDEN" }),
+          404,
+          "TALENT_PROFILE_UNAVAILABLE",
+        ],
+        [await makeTalent({ deletedAt: new Date() }), 404, "NOT_FOUND"],
+      ] as const;
+      for (const [talent, status, code] of cases) {
+        const read = await readProfile(talent.talentId, producerUser.token);
+        const res = await save(talent.talentId, producerUser.token);
+        expect({ status: res.status, code: res.body.code }).toEqual({
+          status,
+          code,
+        });
+        expect({ status: read.status, code: read.body.code }).toEqual({
+          status,
+          code,
+        });
+        await unsave(talent.talentId, producerUser.token)
+          .expect(200)
+          .expect({ saved: false });
       }
+      const missing = await save("no-such-talent", producerUser.token);
+      expect({ status: missing.status, code: missing.body.code }).toEqual({
+        status: 404,
+        code: "NOT_FOUND",
+      });
+
+      const listed = await list(producerUser.token).expect(404);
+      expect(listed.body.code).toBe("NOT_FOUND");
+      expect(await prisma.savedTalent.count()).toBe(0);
     });
 
     it("lists only the caller's own saves", async () => {
@@ -759,8 +791,27 @@ describe("integration — saved talent (B5)", () => {
         expect(res.body.code).toBe("VALIDATION_FAILED");
       }
       await list(producer.token, { limit: 50 }).expect(200);
-      const bad = await list(producer.token, { cursor: "garbage" }).expect(400);
-      expect(bad.body.code).toBe("VALIDATION_FAILED");
+
+      const cursorOf = (sortValue: unknown) =>
+        Buffer.from(JSON.stringify({ id: "x", sortValue })).toString(
+          "base64url",
+        );
+      for (const cursor of [
+        "garbage",
+        cursorOf(undefined),
+        cursorOf(12),
+        cursorOf("yesterday"),
+        cursorOf("2026-02-31T00:00:00.000Z"),
+        // Dates `new Date` takes but Postgres cannot compare against.
+        cursorOf("+200000-01-01T00:00:00.000Z"),
+        cursorOf("-010000-01-01T00:00:00.000Z"),
+        cursorOf("+275760-09-13T00:00:00.000Z"),
+      ]) {
+        const bad = await list(producer.token, { cursor }).expect(400);
+        expect(bad.body.code).toBe("VALIDATION_FAILED");
+      }
+      // The cursor the list hands out still works.
+      await list(producer.token, { cursor: page.body.nextCursor }).expect(200);
     });
   });
 
@@ -884,9 +935,11 @@ describe("integration — saved talent (B5)", () => {
     it("agrees with the profile read for every saved talent, search lock included", async () => {
       const producer = await makeProducer();
       const locked = await makeProducer({ canSearchTalent: false });
+      const bystander = await makeProducer();
       const lockedRole = await makeRole(locked.producerId);
       const producerRole = await makeRole(producer.producerId);
       const seed = new Date(Date.UTC(2026, 11, 1, 12));
+      const STALE_BOOKINGS = ["ISSUED", "DECLINED", "CANCELLED"] as const;
 
       const cases: Array<{
         label: string;
@@ -939,6 +992,43 @@ describe("integration — saved talent (B5)", () => {
               blockedProducers: [producer.producerId, locked.producerId],
             }),
         },
+        // Booking status: only an accepted (or completed) booking counts. A
+        // withdrawn application with it, so no other relation shows the row.
+        ...(["HIDDEN", "APPLICATIONS_ONLY"] as const).flatMap((visibility) =>
+          STALE_BOOKINGS.map((status) => ({
+            label: `${visibility}, only a ${status} booking with both`,
+            visibility,
+            setup: async (talent: Talent) => {
+              await booking(talent.talentId, producer, status, "WITHDRAWN");
+              await booking(talent.talentId, locked, status, "WITHDRAWN");
+            },
+          })),
+        ),
+        // Producer scoping: a relation with the other producer does not count.
+        {
+          label: "applications only, applied to the locked producer only",
+          visibility: "APPLICATIONS_ONLY",
+          setup: (talent) => apply(talent.talentId, lockedRole),
+        },
+        {
+          label: "public, applied to the unlocked producer only",
+          setup: (talent) => apply(talent.talentId, producerRole),
+        },
+        {
+          label: "hidden, booked by the locked producer only",
+          visibility: "HIDDEN",
+          setup: (talent) => acceptedBooking(talent.talentId, locked),
+        },
+        // Block scoping: blocking someone else hides nothing from these two.
+        {
+          label: "blocked a different producer only",
+          setup: async (talent) => {
+            await apply(talent.talentId, lockedRole);
+            await updateTalent(talent.talentId, {
+              blockedProducers: [bystander.producerId],
+            });
+          },
+        },
       ];
 
       const checked: Array<{ label: string; talentId: string }> = [];
@@ -955,18 +1045,28 @@ describe("integration — saved talent (B5)", () => {
         checked.push({ label: c.label, talentId: talent.talentId });
       }
 
-      for (const viewer of [producer, locked]) {
+      const mismatches: string[] = [];
+      const listedBy = new Map<string, Set<string>>();
+      for (const [name, viewer] of [
+        ["unlocked", producer],
+        ["locked", locked],
+      ] as const) {
         const listed = new Set(await listIds(viewer.token));
-        const mismatches: string[] = [];
+        listedBy.set(name, listed);
         for (const { label, talentId } of checked) {
           const read = await readProfile(talentId, viewer.token);
           if ((read.status === 200) !== listed.has(talentId)) {
-            mismatches.push(`${label}: read ${read.status}`);
+            mismatches.push(`${name} / ${label}: read ${read.status}`);
           }
         }
-        expect(mismatches).toEqual([]);
-        expect(listed.size).toBeGreaterThan(0);
       }
+      expect(mismatches).toEqual([]);
+      // A block of someone else leaves the row listed for both.
+      const blockedOther = checked.find(
+        (c) => c.label === "blocked a different producer only",
+      )!.talentId;
+      expect(listedBy.get("unlocked")!.has(blockedOther)).toBe(true);
+      expect(listedBy.get("locked")!.has(blockedOther)).toBe(true);
     });
   });
 
@@ -1008,25 +1108,65 @@ describe("integration — saved talent (B5)", () => {
 
     it("leaves the key out for the owner, other talents, admins and anonymous readers", async () => {
       const producer = await makeProducer();
-      const talent = await makeTalent();
+      const talent = await makeTalent({ slug: "talent-no-saved-key" });
       const otherTalent = await makeTalent();
       const admin = await makeUser("ADMIN");
       await save(talent.talentId, producer.token).expect(200);
 
-      for (const token of [
-        talent.token,
-        otherTalent.token,
-        admin.token,
-        undefined,
+      for (const path of [
+        `/v1/public/talents/${talent.talentId}`,
+        "/v1/public/talents/by-slug/talent-no-saved-key",
+        `/v1/talents/${talent.talentId}`,
       ]) {
-        const res = await readProfile(talent.talentId, token).expect(200);
-        expect(res.body).not.toHaveProperty("saved");
+        for (const [who, token] of [
+          ["owner", talent.token],
+          ["other talent", otherTalent.token],
+          ["admin", admin.token],
+          ["anonymous", undefined],
+        ] as const) {
+          const res = await auth(request(server).get(path), token);
+          expect({ path, who, status: res.status }).toEqual({
+            path,
+            who,
+            status: 200,
+          });
+          expect(res.body).not.toHaveProperty("saved");
+        }
       }
       const own = await request(server)
         .get("/v1/talents/me")
         .set("Authorization", `Bearer ${talent.token}`)
         .expect(200);
       expect(own.body).not.toHaveProperty("saved");
+    });
+
+    it("skips the saved lookup on the credits drilldown, which gates access as before", async () => {
+      const producer = await makeProducer();
+      const talent = await makeTalent();
+      const blocker = await makeTalent({
+        blockedProducers: [producer.producerId],
+      });
+      const credits = (talentId: string) =>
+        auth(
+          request(server).get(`/v1/public/talents/${talentId}/credits`),
+          producer.token,
+        );
+      const lookups = jest.spyOn(
+        ctx.app.get(TalentRepository),
+        "isSavedByProducer",
+      );
+
+      await credits(talent.talentId).expect(200);
+      const refused = await credits(blocker.talentId).expect(404);
+      expect(refused.body.code).toBe("TALENT_PROFILE_UNAVAILABLE");
+      expect(lookups).not.toHaveBeenCalled();
+
+      // The profile itself still answers `saved`, with one lookup.
+      const profile = await readProfile(talent.talentId, producer.token).expect(
+        200,
+      );
+      expect(profile.body.saved).toBe(false);
+      expect(lookups).toHaveBeenCalledTimes(1);
     });
 
     it("tells the talent nothing: no notification is written", async () => {

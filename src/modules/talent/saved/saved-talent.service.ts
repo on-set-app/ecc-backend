@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import type { ProducerProfile } from "@prisma/client";
+import { z } from "zod";
 
 import {
   SAVED_TALENT_MAX,
@@ -29,12 +30,14 @@ import {
 // B5). Scoped to the calling producer throughout.
 // -----------------------------------------------------------------------------
 //   - save: only a profile the producer could open right now, with the exact
-//     error GET /v1/public/talents/:id would give them; idempotent; capped at
-//     SAVED_TALENT_MAX rows (every row counts, shown or not).
+//     error GET /v1/public/talents/:id would give them (a producer without a
+//     producer profile included); idempotent; capped at SAVED_TALENT_MAX rows
+//     (every row counts, shown or not).
 //   - unsave: always succeeds, even for a talent who has since blocked the
-//     producer, been hidden or been deleted.
+//     producer, been hidden or been deleted, and without a producer profile.
 //   - list: the same "could open it" rule, in SQL. A row left out stays saved
-//     and comes back when the producer can open the profile again.
+//     and comes back when the producer can open the profile again. 404
+//     without a producer profile, like the other /producers/me routes.
 // The talent is never told: nothing here emits an event or a notification.
 // =============================================================================
 
@@ -47,9 +50,11 @@ export class SavedTalentService {
   ) {}
 
   async save(userId: string, talentId: string): Promise<SaveTalentResult> {
-    const producer = await this.producerOf(userId);
-    // The profile read's own gate: same checks, same order, same errors.
+    // The profile read's own gate first: same checks, same order, same
+    // errors, also for a producer who has no producer profile yet (the gate
+    // refuses them, so the lookup below finds one once it passes).
     await this.talents.assertProducerMayViewById(talentId, userId);
+    const producer = await this.producerOf(userId);
     const row = await this.repo.saveCapped(
       producer.id,
       talentId,
@@ -66,8 +71,9 @@ export class SavedTalentService {
   }
 
   async unsave(userId: string, talentId: string): Promise<UnsaveTalentResult> {
-    const producer = await this.producerOf(userId);
-    await this.repo.unsave(producer.id, talentId);
+    // Without a producer profile nothing can be saved, so nothing to remove.
+    const producer = await this.producers.findByUserId(userId);
+    if (producer) await this.repo.unsave(producer.id, talentId);
     return { saved: false };
   }
 
@@ -95,7 +101,7 @@ export class SavedTalentService {
     };
   }
 
-  /** The producer endpoints' usual 404 before the profile exists. */
+  /** The /producers/me routes' usual 404 before the profile exists. */
   private async producerOf(userId: string): Promise<ProducerProfile> {
     const producer = await this.producers.findByUserId(userId);
     if (!producer) throw new NotFoundError("Producer profile not found");
@@ -103,12 +109,19 @@ export class SavedTalentService {
   }
 }
 
+/**
+ * The cursor's sortValue as this list writes it: an ISO UTC datetime with a
+ * four-digit year. Strict, because `new Date` also takes extended years
+ * ("+200000-01-01…") that Postgres cannot compare against, which was a 500.
+ */
+const CursorTime = z.string().datetime();
+
 /** The list cursor carries the last row's (createdAt, id). */
 function keyOf(cursor: string | undefined): SavedTalentKey | undefined {
   const decoded = decodeCursor(cursor);
   if (!decoded) return undefined;
-  const createdAt =
-    typeof decoded.sortValue === "string" ? new Date(decoded.sortValue) : null;
+  const parsed = CursorTime.safeParse(decoded.sortValue);
+  const createdAt = parsed.success ? new Date(parsed.data) : null;
   if (!createdAt || Number.isNaN(createdAt.getTime())) {
     throw new ValidationError("Invalid pagination cursor");
   }

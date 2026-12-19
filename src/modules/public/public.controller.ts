@@ -72,7 +72,8 @@ export class PublicController {
     // Re-use getPublicView so visibility rules (HIDDEN profiles) still gate
     // access to the talent's work history. If the bare view is forbidden,
     // the credits drilldown is too — without us re-implementing the check.
-    await this.talent.getPublicView(id, viewer);
+    // Only the gate is used here, so the producer's `saved` lookup is skipped.
+    await this.talent.getPublicView(id, viewer, { withSaved: false });
     return this.credits.listCreditsForTalent(id, query);
   }
 

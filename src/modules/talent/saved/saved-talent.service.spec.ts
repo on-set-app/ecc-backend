@@ -97,12 +97,22 @@ describe("SavedTalentService.save", () => {
     expect(res.savedAt).toBe(original.toISOString());
   });
 
-  it("404s NOT_FOUND without a producer profile, before the profile gate", async () => {
-    const { svc, repo, talents } = makeDeps(null);
+  it("answers what the profile read answers a producer without a producer profile", async () => {
+    const { svc, repo, talents, producers } = makeDeps(null);
+    const gateError = new ProducerNotApprovedForSearchError(
+      "Publish your first project to view talent profiles",
+    );
+    talents.assertProducerMayViewById.mockRejectedValue(gateError);
+    await expect(svc.save("u-prod", "t1")).rejects.toBe(gateError);
+    expect(producers.findByUserId).not.toHaveBeenCalled();
+    expect(repo.saveCapped).not.toHaveBeenCalled();
+  });
+
+  it("404s NOT_FOUND if the producer profile is gone once the gate passed", async () => {
+    const { svc, repo } = makeDeps(null);
     const err = await svc.save("u-prod", "t1").catch((e: unknown) => e);
     expect(err).toBeInstanceOf(NotFoundError);
     expect(err).toMatchObject({ status: 404, code: ErrorCodes.NOT_FOUND });
-    expect(talents.assertProducerMayViewById).not.toHaveBeenCalled();
     expect(repo.saveCapped).not.toHaveBeenCalled();
   });
 
@@ -149,11 +159,11 @@ describe("SavedTalentService.unsave", () => {
     expect(talents.assertProducerMayViewById).not.toHaveBeenCalled();
   });
 
-  it("404s NOT_FOUND without a producer profile", async () => {
+  it("answers saved: false without a producer profile, writing nothing", async () => {
     const { svc, repo } = makeDeps(null);
-    await expect(svc.unsave("u-prod", "t1")).rejects.toBeInstanceOf(
-      NotFoundError,
-    );
+    await expect(svc.unsave("u-prod", "t1")).resolves.toEqual({
+      saved: false,
+    });
     expect(repo.unsave).not.toHaveBeenCalled();
   });
 });
@@ -245,6 +255,22 @@ describe("SavedTalentService.list", () => {
     ["no sortValue", encodeCursor({ id: "s2" })],
     ["a numeric sortValue", encodeCursor({ id: "s2", sortValue: 3 })],
     ["a bad date", encodeCursor({ id: "s2", sortValue: "yesterday" })],
+    [
+      "an impossible day",
+      encodeCursor({ id: "s2", sortValue: "2026-02-31T00:00:00.000Z" }),
+    ],
+    [
+      "a date with an offset",
+      encodeCursor({ id: "s2", sortValue: "2026-12-18T10:00:00+02:00" }),
+    ],
+    ...[
+      "+200000-01-01T00:00:00.000Z",
+      "-010000-01-01T00:00:00.000Z",
+      "+275760-09-13T00:00:00.000Z",
+    ].map((sortValue) => [
+      `an extended year (${sortValue})`,
+      encodeCursor({ id: "s2", sortValue }),
+    ]),
   ])("400s on a cursor with %s", async (_label, cursor) => {
     const { svc, repo } = makeDeps();
     await expect(

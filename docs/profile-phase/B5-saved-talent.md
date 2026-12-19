@@ -42,7 +42,7 @@ search):
 |---|---|
 | no token | 401 `UNAUTHORIZED` |
 | a TALENT or ADMIN token | 403 `FORBIDDEN` |
-| a producer without a producer profile | 404 `NOT_FOUND` ("Producer profile not found", as on `/v1/producers/me`) |
+| a producer without a producer profile | save: what `GET /v1/public/talents/:id` answers them (403 `PRODUCER_NOT_APPROVED_FOR_SEARCH` on a PUBLIC profile, 404 `TALENT_PROFILE_UNAVAILABLE` on any other, 404 `NOT_FOUND` for a missing or deleted one); unsave: 200 `{ "saved": false }`; list: 404 `NOT_FOUND` ("Producer profile not found", as on `/v1/producers/me`) |
 | a suspended producer | the usual 403 `ACCOUNT_SUSPENDED` on POST and DELETE (the list still reads) |
 
 ## `POST /v1/talents/:id/save`
@@ -62,8 +62,9 @@ search):
     application or accepted booking): 404 `TALENT_PROFILE_UNAVAILABLE`;
   - the search lock (no published project and no application from this talent): 403
     `PRODUCER_NOT_APPROVED_FOR_SEARCH`, or `PRODUCER_NOT_VERIFIED` for an unverified producer.
-  The check runs on every save, so a repeat save of a talent who since blocked the producer is
-  refused too.
+  The gate runs first, before the producer profile lookup, so a producer with no producer profile
+  gets the read's answer too. It runs on every save, so a repeat save of a talent who since blocked
+  the producer is refused too.
 - **Idempotent.** Saving a talent already saved returns 200 with the original `savedAt`.
 - **Races.** Saves run in one transaction behind a `FOR NO KEY UPDATE` lock on the producer row, so
   one producer's saves are serialised. The unique pair is the backstop: a save that loses to it
@@ -74,8 +75,9 @@ search):
 
 ## `DELETE /v1/talents/:id/save`
 
-Answers 200 `{ "saved": false }`, always: also when nothing was saved, for an unknown id, and for a
-talent who has since blocked the producer, been hidden or been deleted. No profile check runs.
+Answers 200 `{ "saved": false }`, always: also when nothing was saved, for an unknown id, for a
+talent who has since blocked the producer, been hidden or been deleted, and for a producer without a
+producer profile (nothing is written). No profile check runs.
 
 ## `GET /v1/producers/me/saved-talent?cursor&limit`
 
@@ -100,7 +102,9 @@ talent who has since blocked the producer, been hidden or been deleted. No profi
 
 - **Order:** newest save first, `id` desc as the tie-break. The cursor is a keyset on the last row's
   `(createdAt, id)` (base64url JSON `{id, sortValue}`, the referral back office's shape), so a row
-  unsaved or hidden between pages does not break paging. A malformed cursor is 400.
+  unsaved or hidden between pages does not break paging. A malformed cursor is 400
+  `VALIDATION_FAILED`, including a `sortValue` that is not an ISO UTC datetime with a four-digit year
+  (`new Date` takes extended years such as `+200000-01-01…`, which Postgres cannot compare).
 - **Left out** (rows stay saved): every talent this producer could not open right now, by the same
   rule as the profile read, applied in SQL (`openableByProducer` in `talent.repository.ts`, step for
   step with `assertProducerMayView`):
@@ -119,9 +123,13 @@ talent who has since blocked the producer, been hidden or been deleted. No profi
 
 ## `saved` on a profile
 
-`TalentPublicView.saved?: boolean` (optional in the shared schema). Set in `TalentService.viewFor`
-for a producer viewer, after the producer gate passes, with one lookup on the unique pair. So it is on
-`GET /v1/public/talents/:id`, `GET /v1/public/talents/by-slug/:slug` and `GET /v1/talents/:id`:
+`TalentPublicView.saved?: boolean` (optional in the shared schema). Set for a producer viewer with
+one lookup on the unique pair. The lookup starts inside the producer gate (`assertProducerMayView`)
+once the producer and block checks pass, runs alongside the gate's remaining lookups (booking,
+application, search lock), and is awaited only when the gate lets the producer in; a refusal answers
+the gate's error. It is on `GET /v1/public/talents/:id`, `GET /v1/public/talents/by-slug/:slug` and
+`GET /v1/talents/:id`. `GET /v1/public/talents/:id/credits` uses the profile read only as a gate, so
+it calls `getPublicView(id, viewer, { withSaved: false })`: same access decision, no lookup.
 
 | viewer | `saved` |
 |---|---|
@@ -130,9 +138,10 @@ for a producer viewer, after the producer gate passes, with one lookup on the un
 
 ## Decisions
 
-1. **No producer profile is 404 `NOT_FOUND`**, the "Producer profile not found" answer of the
-   `/v1/producers/me*` routes, checked before the profile gate. (Talent search answers 403
-   `PRODUCER_PROFILE_REQUIRED` instead; the task named the `/producers/me` behaviour.)
+1. **A producer without a producer profile**, as the contract reads: the save answers exactly what
+   the profile read answers that user (the gate runs before the producer lookup); the unsave answers
+   200 `{ "saved": false }` ("unsaving always succeeds"); the list, one of the `/v1/producers/me*`
+   routes, answers their 404 `NOT_FOUND` "Producer profile not found".
 2. **Every row counts toward the cap**, shown or not. The cap bounds the table; counting only openable
    rows would make the count as costly as the list and let the table grow past 500. The cost: a
    producer at the cap with some rows left out sees fewer than 500 in the list and must unsave a
@@ -155,16 +164,22 @@ for a producer viewer, after the producer gate passes, with one lookup on the un
 
 ## Tests
 
-- Unit: `src/modules/talent/saved/saved-talent.service.spec.ts` (gate pass-through, 404 without a
-  profile, idempotent savedAt, cap error and params, unsave never gated, paging and cursor errors),
+- Unit: `src/modules/talent/saved/saved-talent.service.spec.ts` (gate first and passed through, also
+  without a producer profile; idempotent savedAt; cap error and params; unsave never gated and 200
+  without a profile; paging; cursor errors including extended years),
   `saved-talent.repository.spec.ts` (lock, existing row at the cap, cap, unique-violation backstop,
-  keyset clause, search-lock clause), and the `saved` flag per audience in `talent.service.spec.ts`.
+  keyset clause, search-lock clause), and in `talent.service.spec.ts` the `saved` flag per audience,
+  the lookup running alongside the gate, a gate refusal winning over a failed lookup, and
+  `withSaved: false`.
 - Integration: `test/integration/saved-talent.spec.ts`: auth (401, 403 for talent and admin tokens,
-  404 without a producer profile, own saves only), idempotent save and unsave, a six-way concurrent
+  a producer without a producer profile on all three routes, own saves only), idempotent save and unsave, a six-way concurrent
   save, the cap at 500 (last slot, 409, idempotent at the cap, unsave frees a slot, two concurrent
   saves at 499, hidden rows count), every refusal matching the profile read's status and code, order
   and keyset paging (equal timestamps, a cursor row unsaved between pages, limit validation),
   exclusions after the save (block through the real endpoint, moderation hide, delete, visibility,
   withdrawn application, minor consent) and their return with the original `savedAt`, no short
   pages, a parity check of list membership against the profile read for two producers (one behind
-  the search lock), the `saved` flag per route and per audience, and no notification.
+  the search lock) whose rows also cover booking statuses that do not count, relations with the other
+  producer only, and a block of a third producer (each row was checked to fail with its clause
+  removed), the `saved` flag per route and per audience (absent on all three profile routes for
+  every non-producer viewer), no lookup on the credits drilldown, and no notification.
