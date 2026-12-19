@@ -6,7 +6,7 @@
  *   1. Rich fixtures (prisma/seed/rich/) — 10 production companies and 50
  *      talents on `+20101…`, with complete profiles, real gallery files and
  *      the whole interaction graph (projects, applications, bookings,
- *      ratings, conversations, tapes, verifications, reports).
+ *      ratings, conversations, verifications, reports).
  *   2. E2E test accounts — named producers, talents, one admin, and
  *      pre-built sample projects in every ProjectStatus the UI renders.
  *      Sign-in emails documented in E2E_EMAILS below; the code is `000000`

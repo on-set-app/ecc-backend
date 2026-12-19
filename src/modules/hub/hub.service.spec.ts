@@ -22,7 +22,6 @@ function makeRepo() {
     countPendingInvitations: jest.fn().mockResolvedValue(0),
     countPendingApplications: jest.fn().mockResolvedValue(0),
     countSavedDrafts: jest.fn().mockResolvedValue(0),
-    countTapesRequested: jest.fn().mockResolvedValue(0),
     countCompletedSince: jest.fn().mockResolvedValue(0),
   };
 }
@@ -110,7 +109,6 @@ describe("HubService.load", () => {
     expect(repo.countPendingInvitations).toHaveBeenCalledTimes(1);
     expect(repo.countPendingApplications).toHaveBeenCalledTimes(1);
     expect(repo.countSavedDrafts).toHaveBeenCalledTimes(1);
-    expect(repo.countTapesRequested).toHaveBeenCalledTimes(1);
     expect(repo.countCompletedSince).toHaveBeenCalledTimes(1);
   });
 
@@ -315,12 +313,11 @@ describe("HubService.load", () => {
     expect(hub.counters.pendingInvitations).toBe(12);
   });
 
-  it("passes the counters through unchanged", async () => {
+  it("passes the counters through unchanged; tapesRequested is always 0", async () => {
     const repo = makeRepo();
     repo.countPendingInvitations.mockResolvedValue(7);
     repo.countPendingApplications.mockResolvedValue(4);
     repo.countSavedDrafts.mockResolvedValue(9);
-    repo.countTapesRequested.mockResolvedValue(1);
     repo.countCompletedSince.mockResolvedValue(2);
     const { service } = makeService(repo);
 
@@ -328,7 +325,8 @@ describe("HubService.load", () => {
       pendingInvitations: 7,
       pendingApplications: 4,
       savedDrafts: 9,
-      tapesRequested: 1,
+      // Self-tape removed: the deprecated constant old builds still read.
+      tapesRequested: 0,
       completedThisMonth: 2,
     });
   });

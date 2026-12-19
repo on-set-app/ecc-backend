@@ -97,7 +97,6 @@ export class ClientLinkService {
         ownerUserId: userId,
         name: input.name,
         includePhotos: input.includePhotos,
-        includeTapes: input.includeTapes,
         includeNotes: input.includeNotes,
         pin: input.requirePin ? generatePin() : null,
         expiresAt: new Date(now.getTime() + input.expiresInDays * DAY_MS),

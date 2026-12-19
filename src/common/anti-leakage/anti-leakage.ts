@@ -8,8 +8,8 @@ import type { LeakageKind } from "@shared";
 // same redaction runs on every text the other party sees before that point —
 // chat (until the thread is CONFIRMED), application notes, booking-offer
 // notes, project + role titles and descriptions, talent bios, rating
-// comments, tape-request decline reasons. `redactContactDetails()` is the
-// one-liner for fields; `sanitizeMessageBody()` is the full report chat uses.
+// comments. `redactContactDetails()` is the one-liner for fields;
+// `sanitizeMessageBody()` is the full report chat uses.
 //
 // Detects + redacts off-platform contact info in user-typed text.
 // Strategy: be permissive enough to catch the obvious (Egyptian phone

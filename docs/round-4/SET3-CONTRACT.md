@@ -401,14 +401,15 @@ Errors:
 ### 4.2 The cascade: one transaction, run on every block
 It runs whether or not a reason was sent, and set-2 builds get it too. On commit:
 - **Applications.** The talent's `SUBMITTED` and `SHORTLISTED` applications on that producer's
-  projects → `WITHDRAWN`. Their pending tape requests (`REQUESTED`) → `DECLINED`.
+  projects → `WITHDRAWN`. (Their pending tape requests were declined too, until self-tape was
+  removed; see SIMPLIFICATION.md.)
 - **Bookings.** `ISSUED` bookings from that producer → `DECLINED`. `ACCEPTED` bookings are **not**
   touched (see open questions); the confirmation sheet tells the talent they stay.
 - **Invitations.** `PENDING` invitations from that producer → `DECLINED`.
 - **Threads.** Every thread between the two → `CLOSED` / `ARCHIVED`. Posting then answers the
   existing `THREAD_BLOCKED`. Unblocking does not reopen anything.
-- **Notices.** No per-item notices (`APPLICATION_WITHDRAWN`, `BOOKING_DECLINED`, tape or invite
-  notices) and no thread system messages that mention a block.
+- **Notices.** No per-item notices (`APPLICATION_WITHDRAWN`, `BOOKING_DECLINED`, invite notices)
+  and no thread system messages that mention a block.
 - **Repeat block.** Blocking an already-blocked producer: `200`, the cascade re-runs (counts are
   usually 0), and the reason and note are updated when sent.
 - **Rollback.** If any step fails, nothing changes (no block row, no report, no notices).

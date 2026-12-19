@@ -18,8 +18,8 @@ import { ProjectService } from "./project.service";
  * producer who set one. An hour is the coarsest granularity where the
  * promise still reads as true.
  *
- * Offset to :35 so it does not contend with the other sweeps (tape
- * retention, verification retention, booking auto-complete) on the hour.
+ * Offset to :35 so it does not contend with the other sweeps (verification
+ * retention, booking auto-complete) on the hour.
  */
 export const PROJECT_DEADLINE_CRON = "35 * * * *";
 

@@ -1,13 +1,10 @@
-import { TAPE_SLATE_COMPLETENESS_MIN, TRUST_LADDER_MAX } from "@shared";
+import { TRUST_COMPLETENESS_MIN, TRUST_LADDER_MAX } from "@shared";
 
 // =============================================================================
 // The trust ladder (ON-SET Phase 6).
 // -----------------------------------------------------------------------------
-// "Verified 3/4" appears in two places that must never disagree about the
-// same talent: the badge on a profile, and the slate card frozen above a
-// self-tape. Before Phase 6 this table lived in the tape module because the
-// slate was its only consumer. It now lives here, next to the talent, and
-// the slate imports it — same direction as the existing `ageFromDob` import.
+// "Verified 3/4" is the badge on a talent's profile. This is the one table
+// behind it, so every surface that shows the number agrees.
 //
 // Rendering an unearned slot is worse than rendering none: the number is a
 // claim the platform is making on the talent's behalf.
@@ -40,7 +37,7 @@ export function buildVerifiedCount(talent: LadderTalent): number {
   count += 1;
 
   // 2. Profile completeness above the bar.
-  if (talent.completeness >= TAPE_SLATE_COMPLETENESS_MIN) count += 1;
+  if (talent.completeness >= TRUST_COMPLETENESS_MIN) count += 1;
 
   // 3. Guardian consent. Minors must have an APPROVED consent on file to be
   //    visible at all; adults have nothing to prove, so the slot is theirs.

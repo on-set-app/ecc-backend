@@ -529,7 +529,7 @@ async function applyCohort(
       data: {
         roleId,
         talentId: talent.id,
-        note: "Available for the full shoot window and happy to send a self-tape.",
+        note: "Available for the full shoot window and happy to come in for a read.",
         selectedMediaIds: talent.mediaAssets.slice(0, 2).map((m) => m.id),
         status: "SUBMITTED",
         requiredSkillHits: i % 3,
@@ -553,7 +553,7 @@ async function seedThread(
 ): Promise<void> {
   const messages = [
     { fromProducer: true, body: "Hi James — loved your reel. You're on our shortlist for Daniel." },
-    { fromProducer: false, body: "Thank you! Happy to do a self-tape or come in, whatever works best." },
+    { fromProducer: false, body: "Thank you! Happy to come in, whatever works best." },
     { fromProducer: true, body: "Great. We'll send sides this week — are you free for a chemistry read next Tuesday?" },
   ];
   const start = daysFromNow(-1);

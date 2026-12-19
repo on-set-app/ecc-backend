@@ -31,7 +31,6 @@ function entry(overrides: Partial<PublicEntry> = {}): PublicEntry {
     location: "Cairo",
     heightCm: 168,
     photoUrls: ["https://media.example/p1.jpg?X-Amz-Signature=abc&x=1"],
-    tapes: [{ videoUrl: "https://media.example/t1.mp4", posterUrl: null }],
     notes: [],
     favourite: false,
     comment: "",
@@ -45,7 +44,6 @@ function model(overrides: Partial<SharePageModel> = {}): SharePageModel {
     project: "Crossroads",
     role: "Lead",
     expiresAt: new Date("2026-11-17T10:00:00.000Z"),
-    includeTapes: true,
     entries: [entry()],
     reviewerName: "",
     sent: false,
@@ -115,9 +113,9 @@ describe("renderSharePage — XSS", () => {
           entry({
             photoUrls: [
               "javascript:alert(1)",
+              "data:text/html,x",
               'https://media.example/a.jpg?"onerror=alert(1)',
             ],
-            tapes: [{ videoUrl: "data:text/html,x", posterUrl: null }],
           }),
         ],
       }),
@@ -129,7 +127,7 @@ describe("renderSharePage — XSS", () => {
 });
 
 describe("renderSharePage — content", () => {
-  it("shows name, age in years, city, height, photos, tapes and the picks form", () => {
+  it("shows name, age in years, city, height, photos and the picks form", () => {
     const html = renderSharePage(ctx(), model());
     expect(html).toContain("Sara Mansour");
     expect(html).toContain("29 years");
@@ -138,7 +136,8 @@ describe("renderSharePage — content", () => {
     expect(html).toContain(
       'src="https://media.example/p1.jpg?X-Amz-Signature=abc&amp;x=1"',
     );
-    expect(html).toContain('<video controls playsinline preload="none"');
+    // Self-tapes were removed: the page carries no video at all.
+    expect(html).not.toContain("<video");
     expect(html).toContain('name="fav-clxentry0000000000000001"');
     expect(html).toContain('name="comment-clxentry0000000000000001"');
     expect(html).toContain(
@@ -148,14 +147,13 @@ describe("renderSharePage — content", () => {
     expect(html).toContain(`<style nonce="${NONCE}">`);
   });
 
-  it("leaves age and height out when absent, and says when there is no tape", () => {
+  it("leaves age and height out when absent", () => {
     const html = renderSharePage(
       ctx(),
-      model({ entries: [entry({ age: null, heightCm: null, tapes: [] })] }),
+      model({ entries: [entry({ age: null, heightCm: null })] }),
     );
     expect(html).not.toContain("years");
     expect(html).not.toContain(" cm");
-    expect(html).toContain("No tape yet.");
   });
 
   it("prefills a previous submission and shows the sent banner", () => {

@@ -18,7 +18,6 @@ const NOTHING: BlockCascadeResult = {
   withdrawnApplications: 0,
   declinedBookings: 0,
   declinedInvitations: 0,
-  declinedTapeRequests: 0,
   closedThreads: 0,
   affectedProjects: [],
 };
@@ -127,7 +126,6 @@ describe("TalentBlockService.block", () => {
           withdrawnApplications: 2,
           declinedBookings: 1,
           declinedInvitations: 3,
-          declinedTapeRequests: 1,
           closedThreads: 2,
         },
         "r1",
@@ -185,13 +183,12 @@ describe("TalentBlockService.block", () => {
     expect(emitted(events)).toEqual(["talent.blocked_producer"]);
   });
 
-  it("never emits a per-item event (withdrawn, declined, tape)", async () => {
+  it("never emits a per-item event (withdrawn, declined)", async () => {
     const { svc, blocks, events } = setup();
     blocks.block.mockResolvedValue(
       outcome({
         withdrawnApplications: 1,
         declinedBookings: 1,
-        declinedTapeRequests: 1,
         declinedInvitations: 1,
         affectedProjects: [{ projectId: "pr1", projectTitle: "Cairo Nights" }],
       }),

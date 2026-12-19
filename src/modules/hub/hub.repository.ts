@@ -13,12 +13,12 @@ import { PrismaService } from "../../infra/prisma/prisma.service";
 // =============================================================================
 // Hub persistence — ON-SET Phase 8.
 // -----------------------------------------------------------------------------
-// The hub reads across five aggregates (bookings, saved roles, applications,
-// tape requests, invitations) to paint one screen. It talks to Prisma
-// directly rather than importing five modules: each read is a single scoped
-// query, and routing them through five services would mean five modules'
-// worth of pagination, mapping and permission logic for data that is only
-// ever counted or shown as one card.
+// The hub reads across four aggregates (bookings, saved roles, applications,
+// invitations) to paint one screen. It talks to Prisma directly rather than
+// importing four modules: each read is a single scoped query, and routing
+// them through four services would mean four modules' worth of pagination,
+// mapping and permission logic for data that is only ever counted or shown
+// as one card.
 //
 // Every method here is one query. The service issues them together — see the
 // Promise.all in HubService.load.
@@ -224,13 +224,6 @@ export class HubRepository {
   countSavedDrafts(talentId: string): Promise<number> {
     return this.prisma.savedRole.count({
       where: { talentId, role: { project: { deletedAt: null } } },
-    });
-  }
-
-  /** Self-tapes the talent has been asked for and not yet answered. */
-  countTapesRequested(talentId: string): Promise<number> {
-    return this.prisma.tapeRequest.count({
-      where: { talentId, status: "REQUESTED" },
     });
   }
 

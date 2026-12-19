@@ -141,7 +141,7 @@ export function isUnderage(
 
 /**
  * A storage key inside this talent's own media prefix (`talent/<id>/…`, the
- * shape MediaService and TapeService mint), with no empty, `.` or `..`
+ * shape MediaService mints), with no empty, `.` or `..`
  * segment. Anything else is never signed onto the page.
  */
 export function isTalentMediaKey(key: string, talentId: string): boolean {
@@ -205,7 +205,7 @@ export function isSafeMediaUrl(url: string): boolean {
   }
 }
 
-/** Distinct origins of the given URLs, for the page's img-src / media-src. */
+/** Distinct origins of the given URLs, for the page's img-src. */
 export function originsOf(urls: readonly string[]): string[] {
   const origins = new Set<string>();
   for (const url of urls) {

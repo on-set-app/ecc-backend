@@ -33,15 +33,15 @@ export type ApplicantSort = (typeof ApplicantSortValues)[number];
 export const ListProjectApplicationsQuery = z.object({
   folder: z.enum(["to_review", "shortlist", "booked", "no"]).optional(),
   // ON-SET Phase 9 — narrow to one role. The dashboard's per-role rows
-  // ("3 new · 2 with tapes") land here, and a row that opened the whole
-  // project's applicants would make its own numbers unfindable.
+  // ("3 new") land here, and a row that opened the whole project's
+  // applicants would make its own numbers unfindable.
   roleId: z.string().trim().min(1).optional(),
   // ON-SET Phase 6 — anti-pay-to-win ordering.
   //
-  // TRUST (the default) ranks by identity verification, then whether a
-  // self-tape was submitted, then oldest-first so a patient applicant is
-  // rewarded rather than buried. NEWEST preserves the pre-Phase-6 recency
-  // order for producers mid-casting who rely on it.
+  // TRUST (the default) ranks by identity verification, then skill overlap,
+  // then oldest-first so a patient applicant is rewarded rather than buried.
+  // NEWEST preserves the pre-Phase-6 recency order for producers
+  // mid-casting who rely on it.
   //
   // Defaulting to TRUST is the product decision: the fair order is what a
   // producer sees unless they deliberately choose otherwise.
@@ -144,10 +144,11 @@ export const ApplicationView = z.object({
   // booking" to view the contract paper trail. CANCELLED also stays
   // visible until a new booking is issued.
   activeBookingId: z.string().nullable(),
-  // ON-SET Phase 6: denormalised "has this applicant submitted a self-tape".
-  // Denormalised rather than derived because it is a sort key — ordering
-  // through a relation subquery is not indexable. Written by tape submit.
-  hasTape: z.boolean(),
+  /**
+   * @deprecated Self-tape removed (simplification); always false; field
+   * removed next release. Builds already on phones still read it.
+   */
+  hasTape: z.literal(false),
   // ON-SET Phase 9 — null on the talent's own view and on the bare write
   // response; see ApplicationSkillMatch for why.
   skillMatch: ApplicationSkillMatch.nullable(),

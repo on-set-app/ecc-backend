@@ -33,7 +33,7 @@ import {
 // five reads because a home screen that paints in five stages reads as a
 // broken app, not a fast one.
 //
-// Every read fires together in one Promise.all — eight queries, no waterfall
+// Every read fires together in one Promise.all — seven queries, no waterfall
 // and no N+1. Each query is covered by an index named in the Phase 8
 // migration.
 // =============================================================================
@@ -58,7 +58,6 @@ export class HubService {
       pendingInvitations,
       pendingApplications,
       savedDrafts,
-      tapesRequested,
       completedThisMonth,
     ] = await Promise.all([
       this.repo.findUpcomingShoots(talent.id, now),
@@ -67,7 +66,6 @@ export class HubService {
       this.repo.countPendingInvitations(talent.id),
       this.repo.countPendingApplications(talent.id),
       this.repo.countSavedDrafts(talent.id),
-      this.repo.countTapesRequested(talent.id),
       this.repo.countCompletedSince(talent.id, monthStart),
     ]);
 
@@ -79,7 +77,8 @@ export class HubService {
         pendingInvitations,
         pendingApplications,
         savedDrafts,
-        tapesRequested,
+        // Self-tape removed: a constant for builds that still read it.
+        tapesRequested: 0,
         completedThisMonth,
       },
     };

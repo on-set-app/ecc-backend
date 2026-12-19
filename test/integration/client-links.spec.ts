@@ -63,7 +63,6 @@ describe("integration — client links (R-18/R-19)", () => {
     await prisma.applicationNote.deleteMany();
     await prisma.message.deleteMany();
     await prisma.thread.deleteMany();
-    await prisma.tapeRequest.deleteMany();
     await prisma.booking.deleteMany();
     await prisma.notification.deleteMany();
     await prisma.application.deleteMany();
@@ -235,21 +234,6 @@ describe("integration — client links (R-18/R-19)", () => {
     return { token, talentId: talent.id, applicationId: res.body.id as string };
   }
 
-  async function submittedTape(p: Producer, t: Talent): Promise<void> {
-    await prisma.tapeRequest.create({
-      data: {
-        applicationId: t.applicationId,
-        talentId: t.talentId,
-        producerId: p.producerId,
-        instructions: "Scene 12",
-        status: "SUBMITTED",
-        submittedAt: new Date(),
-        videoKey: `talent/${t.talentId}/tape/take.mp4`,
-        thumbKey: `talent/${t.talentId}/thumb/take.jpg`,
-      },
-    });
-  }
-
   async function createLink(
     p: Producer,
     applicationIds: string[],
@@ -271,6 +255,7 @@ describe("integration — client links (R-18/R-19)", () => {
       pin: string | null;
       status: string;
       entryCount: number;
+      includeTapes: boolean;
     };
   }
 
@@ -295,10 +280,18 @@ describe("integration — client links (R-18/R-19)", () => {
     const p = await producer("Nile Pictures", await admin());
     const sara = await applicant("Sara Mansour", p.roleId);
     const nour = await applicant("Nour Hassan", p.roleId);
-    await submittedTape(p, sara);
 
-    const link = await createLink(p, [nour.applicationId, sara.applicationId]);
-    expect(link).toMatchObject({ status: "ACTIVE", pin: null, entryCount: 2 });
+    // Self-tape removed: a build that still sends includeTapes is not
+    // refused, and reads the constant false back.
+    const link = await createLink(p, [nour.applicationId, sara.applicationId], {
+      includeTapes: true,
+    });
+    expect(link).toMatchObject({
+      status: "ACTIVE",
+      pin: null,
+      entryCount: 2,
+      includeTapes: false,
+    });
     expect(link.url).toMatch(
       /^http:\/\/localhost:\d+\/p\/[a-z0-9]+\.[A-Za-z0-9_-]{22}$/,
     );
@@ -324,9 +317,7 @@ describe("integration — client links (R-18/R-19)", () => {
     expect(html).toContain("Crossroads");
     expect(html).toContain("Zamalek");
     expect(html).toContain("168 cm");
-    expect(html).toMatch(
-      /<video [^>]*src="https:\/\/[^"]*take\.mp4[^"]*X-Amz-Signature/,
-    );
+    expect(html).not.toContain("<video");
     expect(html).toMatch(
       /<img src="https:\/\/[^"]*headshot\.jpg[^"]*X-Amz-Signature/,
     );
@@ -336,6 +327,7 @@ describe("integration — client links (R-18/R-19)", () => {
       /<img src="([^"]+)"/.exec(html)![1].replace(/&amp;/g, "&"),
     ).origin;
     expect(csp).toContain(`img-src ${imgOrigin}`);
+    expect(csp).toContain("media-src 'none'");
     const nonce = /script-src 'nonce-([^']+)'/.exec(csp)![1];
     expect(html).toContain(`<script nonce="${nonce}">`);
 

@@ -192,11 +192,6 @@ export class MediaAlreadyRegisteredError extends AppError {
   readonly status = 409;
 }
 
-export class TapeTooLongError extends AppError {
-  readonly code = ErrorCodes.TAPE_TOO_LONG;
-  readonly status = 400;
-}
-
 // Set-as-showreel only applies to VIDEO assets — the profile showreel row
 // plays a video inline.
 export class MediaShowreelInvalidKindError extends AppError {
@@ -727,40 +722,6 @@ export class InvitationNotAllowedError extends AppError {
 /** Decline attempted on an invitation that already left PENDING. */
 export class InvitationNotPendingError extends AppError {
   readonly code = ErrorCodes.INVITATION_NOT_PENDING;
-  readonly status = 409;
-}
-
-// =============================================================================
-// Self-tape request errors (Sprint 11)
-// =============================================================================
-
-/**
- * Tape request blocked by a recoverable precondition: application not in
- * SUBMITTED/SHORTLISTED. 403 keeps it actionable — the producer can see
- * the application, the state just doesn't allow a tape right now.
- */
-export class TapeRequestNotAllowedError extends AppError {
-  readonly code = ErrorCodes.TAPE_REQUEST_NOT_ALLOWED;
-  readonly status = 403;
-}
-
-/**
- * A REQUESTED tape request already exists for this application — the
- * producer must cancel it before asking again. 409 because the conflict
- * is on resource state, not the input.
- */
-export class TapeRequestExistsError extends AppError {
-  readonly code = ErrorCodes.TAPE_REQUEST_EXISTS;
-  readonly status = 409;
-}
-
-/**
- * State-machine violation: submit/decline/cancel attempted on a tape
- * request that already left REQUESTED. Mirrors
- * BookingInvalidTransitionError.
- */
-export class TapeRequestInvalidTransitionError extends AppError {
-  readonly code = ErrorCodes.TAPE_REQUEST_INVALID_TRANSITION;
   readonly status = 409;
 }
 

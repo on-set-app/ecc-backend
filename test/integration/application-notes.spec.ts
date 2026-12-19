@@ -28,7 +28,7 @@ import { TokenService } from "../../src/modules/auth/tokens/token.service";
 import { createTestApp, type TestApp } from "../helpers/test-app";
 
 /** A string no other field of any payload could contain by accident. */
-const SECRET = "PRIVATE-NOTE-7f3a: great tape, cast as the brother";
+const SECRET = "PRIVATE-NOTE-7f3a: great read, cast as the brother";
 
 describe("integration — producer private notes (R-16)", () => {
   let ctx: TestApp;
@@ -52,7 +52,6 @@ describe("integration — producer private notes (R-16)", () => {
     await prisma.applicationNote.deleteMany();
     await prisma.message.deleteMany();
     await prisma.thread.deleteMany();
-    await prisma.tapeRequest.deleteMany();
     await prisma.booking.deleteMany();
     await prisma.notification.deleteMany();
     await prisma.application.deleteMany();
@@ -363,17 +362,11 @@ describe("integration — producer private notes (R-16)", () => {
     await addNote(producer.token, appId, SECRET);
 
     // Walk the application through every state that adds a talent-facing
-    // surface: shortlist (thread + notification), a self-tape request, an
-    // offer (booking). The note must ride along with none of them.
+    // surface: shortlist (thread + notification), an offer (booking). The note must ride along with none of them.
     await http()
       .post(`/v1/applications/${appId}/shortlist`)
       .set("Authorization", bearer(producer.token))
       .expect(200);
-    await http()
-      .post(`/v1/applications/${appId}/tape-requests`)
-      .set("Authorization", bearer(producer.token))
-      .send({ instructions: "Read the attached side." })
-      .expect(201);
     const offer = await http()
       .post(`/v1/applications/${appId}/book`)
       .set("Authorization", bearer(producer.token))
@@ -394,8 +387,6 @@ describe("integration — producer private notes (R-16)", () => {
       `/v1/threads/${threadId}/messages`,
       "/v1/bookings/me",
       `/v1/bookings/me/${bookingId}`,
-      `/v1/applications/${appId}/tape-requests`,
-      "/v1/tape-requests/me",
       "/v1/talents/me/hub",
       "/v1/notifications/me",
       "/v1/talents/me",

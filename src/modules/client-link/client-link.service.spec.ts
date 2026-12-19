@@ -70,7 +70,6 @@ function viewRow(
     ownerUserId: "u1",
     name: "Director cut",
     includePhotos: true,
-    includeTapes: true,
     includeNotes: false,
     pin: null,
     pinAttempts: 0,
@@ -131,11 +130,10 @@ afterEach(() => {
 });
 
 describe("CreateClientLinkInput", () => {
-  it("defaults photos/tapes on, notes and PIN off, 7 days", () => {
+  it("defaults photos on, notes and PIN off, 7 days", () => {
     const parsed = input();
     expect(parsed).toMatchObject({
       includePhotos: true,
-      includeTapes: true,
       includeNotes: false,
       requirePin: false,
       expiresInDays: 7,
@@ -145,6 +143,11 @@ describe("CreateClientLinkInput", () => {
   it("accepts only 1/3/7/14 days", () => {
     expect(() => input({ expiresInDays: 5 })).toThrow();
     expect(input({ expiresInDays: 14 }).expiresInDays).toBe(14);
+  });
+
+  it("still accepts includeTapes from builds that send it (self-tape removed)", () => {
+    expect(() => input({ includeTapes: true })).not.toThrow();
+    expect(() => input({ includeTapes: false })).not.toThrow();
   });
 });
 
@@ -165,6 +168,18 @@ describe("ClientLinkService.create", () => {
     // Two entries, one withdrawn: the page would show one.
     expect(view.entryCount).toBe(2);
     expect(view.visibleEntryCount).toBe(1);
+  });
+
+  it("ignores includeTapes and answers it as the constant false", async () => {
+    const { service, repo } = setup();
+    const view = await service.create(
+      "u1",
+      "p1",
+      input({ includeTapes: true }),
+    );
+    const [data] = repo.createCapped.mock.calls[0];
+    expect(data).not.toHaveProperty("includeTapes");
+    expect(view.includeTapes).toBe(false);
   });
 
   it("404s a project the caller does not own", async () => {

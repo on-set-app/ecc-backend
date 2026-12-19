@@ -33,9 +33,10 @@ export function newNonce(): string {
 }
 
 /**
- * The page CSP. Images and video may come only from the origins of the
- * presigned URLs this response actually contains; with none, they inherit
- * default-src 'none'. Style and script only by nonce; fetch only to self.
+ * The page CSP. Images may come only from the origins of the presigned URLs
+ * this response actually contains; with none, 'none'. The page plays no
+ * video or audio, so media-src is 'none'. Style and script only by nonce;
+ * fetch only to self.
  */
 export function buildPageCsp(
   nonce: string,
@@ -45,7 +46,7 @@ export function buildPageCsp(
   return [
     "default-src 'none'",
     `img-src ${media}`,
-    `media-src ${media}`,
+    "media-src 'none'",
     `style-src 'nonce-${nonce}'`,
     `script-src 'nonce-${nonce}'`,
     "connect-src 'self'",
