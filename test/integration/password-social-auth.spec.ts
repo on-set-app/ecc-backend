@@ -1857,6 +1857,40 @@ describe("integration — email + password, Apple and Google sign-in (round 4)",
         6_000,
       );
     });
+
+    it("UX phase B1 security review: a refused reset code takes the same time whoever the address is", async () => {
+      const timed = async (address: string, code: string) => {
+        const started = Date.now();
+        const res = await reset(code, "brand new password 1", ip, address);
+        expect(res.status).toBe(400);
+        expect(res.body.code).toBe("RESET_CODE_INVALID");
+        return Date.now() - started;
+      };
+      // An account with a live code, given a wrong one.
+      await signup().expect(200);
+      await forgot().expect(204);
+      const live = resetCodeOf();
+      const liveMs = await timed(
+        email,
+        live === "000000" ? "111111" : "000000",
+      );
+      // An account with no live code.
+      const noCode = fx.email();
+      await signup({ email: noCode }).expect(200);
+      const noCodeMs = await timed(noCode, "123456");
+      // An admin (never sent a code) and an address with no account.
+      email = fx.email();
+      await adminAccount();
+      const adminMs = await timed(email, "123456");
+      const unknownMs = await timed(
+        `${PREFIX}nobody-${++subSeq}@example.test`,
+        "123456",
+      );
+
+      const all = [liveMs, noCodeMs, adminMs, unknownMs];
+      for (const ms of all) expect(ms).toBeGreaterThanOrEqual(450);
+      expect(Math.max(...all) - Math.min(...all)).toBeLessThan(300);
+    });
   });
 
   describe("email-code door", () => {

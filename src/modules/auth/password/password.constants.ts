@@ -31,6 +31,13 @@ export const SOCIAL_PER_IP_PER_HOUR = 60;
 export const FORGOT_ANSWER_AFTER_MS = 1_000;
 
 /**
+ * UX phase B1: a password reset with a code that fails (RESET_CODE_INVALID)
+ * answers this long after its check starts, never sooner, whatever the
+ * address (an account with or without a live code, an admin, none).
+ */
+export const RESET_CODE_REFUSAL_AFTER_MS = 500;
+
+/**
  * A reset token row (a link emailed before UX phase B1 replaced links with
  * codes) is kept this long after it expires, so a late click still answers
  * RESET_TOKEN_EXPIRED (then RESET_TOKEN_INVALID once gone). The hourly auth

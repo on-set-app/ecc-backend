@@ -273,8 +273,13 @@ export class AuthController {
   async verifyEmail(
     @CurrentUser() user: AuthUser,
     @Body(new ZodValidationPipe(EmailVerifyInputSchema)) body: EmailVerifyInput,
+    @Req() req: Request,
     @Ip() ip: string,
   ): Promise<EmailVerifyResult> {
-    return this.emailVerification.check(user.userId, body.code, { ip });
+    return this.emailVerification.check(
+      user.userId,
+      body.code,
+      contextOf(req, ip),
+    );
   }
 }

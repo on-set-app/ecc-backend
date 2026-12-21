@@ -14,9 +14,14 @@ import { PrismaService } from "../../src/infra/prisma/prisma.service";
 import {
   VERIFY_CHECK_PER_IP_PER_HOUR,
   VERIFY_SEND_PER_IP_PER_HOUR,
+  VERIFY_SEND_PER_USER_PER_DAY,
   VERIFY_SEND_PER_USER_PER_HOUR,
 } from "../../src/modules/auth/account-code/account-code.constants";
-import { RATE_LIMIT_SCOPES } from "../../src/modules/auth/otp/otp.constants";
+import {
+  CODE_GUESS_FAILURES_PER_DAY,
+  CODE_GUESS_FAILURES_PER_HOUR,
+  RATE_LIMIT_SCOPES,
+} from "../../src/modules/auth/otp/otp.constants";
 import { ReferralFixtures } from "../helpers/referral";
 import { createTestApp, type TestApp } from "../helpers/test-app";
 
@@ -33,7 +38,9 @@ const PREFIX = `uxsi-${process.pid}-`;
 const PROXY_SECRET = "ux-signin-proxy-secret-0123456789abcdef";
 const IP_PREFIX = "198.18.0.";
 const PASSWORD = "correct horse battery";
+const NEW_PASSWORD = "another good password";
 const COOLDOWN_SECONDS = 30;
+const HOUR_MS = 3_600_000;
 const CONSENT = {
   termsVersion: LEGAL_DOC_VERSIONS.TERMS,
   privacyVersion: LEGAL_DOC_VERSIONS.PRIVACY,
@@ -156,6 +163,38 @@ describe("integration — UX phase B1 sign-in", () => {
       create: { key, count, windowStart: new Date() },
       update: { count, windowStart: new Date() },
     });
+  }
+
+  /** Move a limit's window back, as time passing would. */
+  async function ageBucket(key: string, ms: number): Promise<void> {
+    await prisma.authRateLimit.update({
+      where: { key },
+      data: { windowStart: new Date(Date.now() - ms) },
+    });
+  }
+
+  async function bucketCount(key: string): Promise<number> {
+    return (
+      (await prisma.authRateLimit.findUnique({ where: { key } }))?.count ?? 0
+    );
+  }
+
+  const resetWith = (code: string, address = email) =>
+    post("/v1/auth/password/reset", {
+      email: address,
+      code,
+      newPassword: NEW_PASSWORD,
+    });
+  const requestLoginCode = () =>
+    post("/v1/auth/otp/request", { email }).expect(204);
+  const loginWith = (code: string) =>
+    post("/v1/auth/otp/verify", { email, code });
+
+  /** The payload of a JWT, unverified. */
+  function claimsOf(jwt: string): Record<string, unknown> {
+    return JSON.parse(
+      Buffer.from(jwt.split(".")[1]!, "base64url").toString("utf8"),
+    ) as Record<string, unknown>;
   }
 
   function expectTooMany(res: request.Response): void {
@@ -315,6 +354,79 @@ describe("integration — UX phase B1 sign-in", () => {
       });
       expect(row.attempts).toBe(0);
       await verify(accessToken, verifyCode(), `${IP_PREFIX}251`).expect(200);
+    });
+
+    it("security review: caps sends per account per day as well", async () => {
+      const { id, accessToken } = await signUp();
+      const dayKey = `${RATE_LIMIT_SCOPES.VERIFY_SEND_USER_DAY}:${id}`;
+      await fillBucket(dayKey, VERIFY_SEND_PER_USER_PER_DAY);
+      const res = await sendCode(accessToken);
+      expectTooMany(res);
+      // The day's window, not the hour's.
+      expect(res.body.params.retryAfterSeconds).toBeGreaterThan(3600);
+      expect(await prisma.accountCode.count({ where: { userId: id } })).toBe(0);
+      await prisma.authRateLimit.delete({ where: { key: dayKey } });
+      await sendCode(accessToken).expect(204);
+    });
+
+    it("security review: a proof that unlinks an identity the provider did not vouch for ends every session; the password stays", async () => {
+      const first = await signUp();
+      const second = (
+        await post("/v1/auth/password/login", {
+          email,
+          password: PASSWORD,
+        }).expect(200)
+      ).body as { accessToken: string; refreshToken: string };
+      await prisma.authIdentity.createMany({
+        data: [
+          {
+            userId: first.id,
+            provider: "APPLE",
+            subject: `${PREFIX}apple-${first.id}`,
+            email,
+            emailVerified: false,
+          },
+          {
+            userId: first.id,
+            provider: "GOOGLE",
+            subject: `${PREFIX}google-${first.id}`,
+            email,
+            emailVerified: true,
+          },
+        ],
+      });
+
+      await sendCode(first.accessToken).expect(204);
+      const res = await verify(first.accessToken, verifyCode()).expect(200);
+      expect(res.body).toEqual({
+        emailVerified: true,
+        session: expect.objectContaining({
+          accessToken: expect.any(String),
+          refreshToken: expect.any(String),
+        }),
+      });
+
+      // Only the unvouched identity goes.
+      const left = await prisma.authIdentity.findMany({
+        where: { userId: first.id },
+      });
+      expect(left.map((i) => i.provider)).toEqual(["GOOGLE"]);
+      // Every session made before the proof is over, the caller's included.
+      for (const old of [first, second]) {
+        await post("/v1/auth/refresh", {
+          refreshToken: old.refreshToken,
+        }).expect(401);
+        await me(old.accessToken).expect(401);
+      }
+      // The new one works, and so does the password.
+      const fresh = res.body.session as { accessToken: string };
+      expect((await me(fresh.accessToken).expect(200)).body.emailVerified).toBe(
+        true,
+      );
+      await post("/v1/auth/password/login", {
+        email,
+        password: PASSWORD,
+      }).expect(200);
     });
 
     it("needs a session (401) and refuses a suspended account (403)", async () => {
@@ -550,6 +662,245 @@ describe("integration — UX phase B1 sign-in", () => {
       expect(
         await prisma.referralRedemption.count({ where: { userId: id } }),
       ).toBe(0);
+    });
+  });
+  // ---------------------------------------------------------------------------
+  // security review: one wrong-code budget per address, and purposes apart
+  // ---------------------------------------------------------------------------
+
+  describe("the wrong-code budget of an address", () => {
+    const hourKey = () => `${RATE_LIMIT_SCOPES.CODE_GUESS_HOUR}:${email}`;
+    const dayKey = () => `${RATE_LIMIT_SCOPES.CODE_GUESS_DAY}:${email}`;
+
+    /** Five wrong guesses: the live verification code is closed. */
+    async function spendCode(bearer: string): Promise<void> {
+      const code = verifyCode();
+      for (let i = 0; i < 5; i += 1) {
+        const res = await verify(bearer, wrong(code)).expect(400);
+        expect(res.body.code).toBe("OTP_INVALID");
+      }
+    }
+
+    it("counts wrong codes across re-sends and purposes; once spent, even the right code answers as a wrong one", async () => {
+      const { id, accessToken } = await signUp();
+      // Two codes, five wrong guesses each: a new code restarts its own
+      // attempts, never the address's budget.
+      await sendCode(accessToken).expect(204);
+      await spendCode(accessToken);
+      await pastCooldown(id, "EMAIL_VERIFICATION");
+      await sendCode(accessToken).expect(204);
+      await spendCode(accessToken);
+      expect(await bucketCount(hourKey())).toBe(CODE_GUESS_FAILURES_PER_HOUR);
+
+      // A third code, all attempts left: refused unchecked, as a wrong code.
+      await pastCooldown(id, "EMAIL_VERIFICATION");
+      await sendCode(accessToken).expect(204);
+      const third = verifyCode();
+      expect((await verify(accessToken, third).expect(400)).body.code).toBe(
+        "OTP_INVALID",
+      );
+      // The same budget covers the reset code and the login code.
+      await post("/v1/auth/password/forgot", { email }).expect(204);
+      const resetCode = ctx.email.lastAccountCodeFor(email, "PASSWORD_RESET");
+      expect((await resetWith(resetCode).expect(400)).body.code).toBe(
+        "RESET_CODE_INVALID",
+      );
+      await requestLoginCode();
+      expect(
+        (await loginWith(ctx.email.lastCodeFor(email)).expect(400)).body.code,
+      ).toBe("OTP_INVALID");
+
+      // Nothing was compared: no attempt spent, nothing proven, and the
+      // refusals themselves are not counted.
+      const codes = await prisma.accountCode.findMany({
+        where: { userId: id },
+      });
+      expect(codes.map((c) => c.attempts)).toEqual([0, 0]);
+      expect(
+        (await prisma.emailOtp.findUniqueOrThrow({ where: { email } }))
+          .attempts,
+      ).toBe(0);
+      expect(
+        (await prisma.user.findUniqueOrThrow({ where: { id } }))
+          .emailVerifiedAt,
+      ).toBeNull();
+      expect(await bucketCount(hourKey())).toBe(CODE_GUESS_FAILURES_PER_HOUR);
+      expect(await bucketCount(dayKey())).toBe(CODE_GUESS_FAILURES_PER_HOUR);
+
+      // The hour passes. The day still holds ten, so ten more wrong codes
+      // spend it, and a new hour does not help.
+      await ageBucket(hourKey(), HOUR_MS + 60_000);
+      await spendCode(accessToken);
+      await pastCooldown(id, "EMAIL_VERIFICATION");
+      await sendCode(accessToken).expect(204);
+      await spendCode(accessToken);
+      expect(await bucketCount(dayKey())).toBe(CODE_GUESS_FAILURES_PER_DAY);
+      await ageBucket(hourKey(), HOUR_MS + 60_000);
+      await pastCooldown(id, "EMAIL_VERIFICATION");
+      await sendCode(accessToken).expect(204);
+      const fifth = verifyCode();
+      expect((await verify(accessToken, fifth).expect(400)).body.code).toBe(
+        "OTP_INVALID",
+      );
+
+      // Once the day has passed too, the right code counts again.
+      await ageBucket(dayKey(), 24 * HOUR_MS + 60_000);
+      await verify(accessToken, fifth).expect(200);
+      expect(
+        (await prisma.user.findUniqueOrThrow({ where: { id } }))
+          .emailVerifiedAt,
+      ).not.toBeNull();
+    });
+
+    it("never counts a right code or a check with no live code", async () => {
+      const { accessToken } = await signUp();
+      // No code sent yet: nothing to guess, nothing counted.
+      await verify(accessToken, "123456").expect(400);
+      await resetWith("123456").expect(400);
+      // An address with no account, at the reset door.
+      const nobody = fx.email();
+      await resetWith("123456", nobody).expect(400);
+      await sendCode(accessToken).expect(204);
+      await verify(accessToken, verifyCode()).expect(200);
+
+      expect(await bucketCount(hourKey())).toBe(0);
+      expect(await bucketCount(dayKey())).toBe(0);
+      expect(
+        await bucketCount(`${RATE_LIMIT_SCOPES.CODE_GUESS_HOUR}:${nobody}`),
+      ).toBe(0);
+    });
+  });
+
+  describe("each code answers for its own purpose only", () => {
+    it("refuses a reset code at verify, and a verification or login code at reset", async () => {
+      const { id, accessToken } = await signUp();
+      await sendCode(accessToken).expect(204);
+      const verification = verifyCode();
+      await post("/v1/auth/password/forgot", { email }).expect(204);
+      const resetCode = ctx.email.lastAccountCodeFor(email, "PASSWORD_RESET");
+      await requestLoginCode();
+      const login = ctx.email.lastCodeFor(email);
+
+      // Six-digit codes can coincide by chance; only distinct ones tell.
+      if (resetCode !== verification) {
+        expect(
+          (await verify(accessToken, resetCode).expect(400)).body.code,
+        ).toBe("OTP_INVALID");
+        expect((await resetWith(verification).expect(400)).body.code).toBe(
+          "RESET_CODE_INVALID",
+        );
+        expect((await loginWith(verification).expect(400)).body.code).toBe(
+          "OTP_INVALID",
+        );
+      }
+      if (login !== resetCode) {
+        expect((await resetWith(login).expect(400)).body.code).toBe(
+          "RESET_CODE_INVALID",
+        );
+      }
+      if (login !== verification) {
+        expect((await verify(accessToken, login).expect(400)).body.code).toBe(
+          "OTP_INVALID",
+        );
+      }
+      expect(
+        (await prisma.user.findUniqueOrThrow({ where: { id } }))
+          .emailVerifiedAt,
+      ).toBeNull();
+
+      // Each still works for its own purpose.
+      await verify(accessToken, verification).expect(200);
+      await resetWith(resetCode).expect(200);
+      await post("/v1/auth/password/login", {
+        email,
+        password: NEW_PASSWORD,
+      }).expect(200);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // old builds, and the refresh rotation
+  // ---------------------------------------------------------------------------
+
+  describe("an app built before this phase", () => {
+    it("signs up without a type, sets it with POST /v1/auth/role, and uses talent routes with the pair it returns", async () => {
+      const { accessToken } = await signUp();
+      expect(claimsOf(accessToken)).toMatchObject({ tp: true });
+
+      const res = await post(
+        "/v1/auth/role",
+        { role: "TALENT" },
+        accessToken,
+      ).expect(200);
+      expect(res.body.user).toMatchObject({
+        role: "TALENT",
+        roleConfirmed: true,
+      });
+      expect(claimsOf(res.body.accessToken)).not.toHaveProperty("tp");
+      const talentRoute = await request(baseUrl)
+        .get("/v1/talents/me")
+        .set("Authorization", `Bearer ${res.body.accessToken}`);
+      expect(talentRoute.body.code).not.toBe("ACCOUNT_TYPE_REQUIRED");
+      expect((await me(res.body.accessToken).expect(200)).body).toMatchObject({
+        role: "TALENT",
+        roleConfirmed: true,
+      });
+    });
+
+    it("can still switch the type with POST /v1/auth/role while no profile exists; account-type stays set-once", async () => {
+      const { id, accessToken } = await signUp();
+      const typed = await chooseType(accessToken, { type: "TALENT" }).expect(
+        200,
+      );
+      // The old endpoint keeps its rule: a switch is refused only once a
+      // live profile of the type being left exists.
+      const switched = await post(
+        "/v1/auth/role",
+        { role: "PRODUCER" },
+        typed.body.accessToken,
+      ).expect(200);
+      expect(switched.body.user.role).toBe("PRODUCER");
+
+      const bearer = switched.body.accessToken;
+      const back = await chooseType(bearer, { type: "TALENT" }).expect(409);
+      expect(back.body.code).toBe("ACCOUNT_TYPE_ALREADY_SET");
+      expect(back.body.params).toEqual({ type: "PRODUCER" });
+      await chooseType(bearer, { type: "PRODUCER" }).expect(200);
+      expect(
+        (await prisma.user.findUniqueOrThrow({ where: { id } })).role,
+      ).toBe("PRODUCER");
+    });
+  });
+
+  describe("POST /v1/auth/refresh", () => {
+    it("rotates a typeless account's refresh token to a pair marked tp", async () => {
+      // A refresh token never carries tp, before this phase or after: the
+      // rotation reads the account.
+      const { refreshToken } = await signUp();
+      expect(claimsOf(refreshToken)).not.toHaveProperty("tp");
+
+      const res = await post("/v1/auth/refresh", { refreshToken }).expect(200);
+      expect(claimsOf(res.body.accessToken)).toMatchObject({
+        role: "TALENT",
+        tp: true,
+      });
+      expect(res.body.user.roleConfirmed).toBe(false);
+    });
+
+    it("mints the role the account has now, not the one in the refresh token", async () => {
+      const { id, refreshToken } = await signUp();
+      expect(claimsOf(refreshToken)).toMatchObject({ role: "TALENT" });
+      // As a role change racing this refresh would leave it.
+      await prisma.user.update({ where: { id }, data: { role: "PRODUCER" } });
+
+      const res = await post("/v1/auth/refresh", { refreshToken }).expect(200);
+      expect(res.body.user.role).toBe("PRODUCER");
+      expect(claimsOf(res.body.accessToken)).toMatchObject({
+        role: "PRODUCER",
+      });
+      expect(claimsOf(res.body.refreshToken)).toMatchObject({
+        role: "PRODUCER",
+      });
     });
   });
 });

@@ -12,9 +12,13 @@ import {
 import type { PasswordHasher } from "./password-hasher";
 import { PasswordAuthService } from "./password-auth.service";
 
-/** forgot() answers after 50 ms here instead of a second. */
+/**
+ * forgot() answers after 50 ms here instead of a second, and a refused reset
+ * by code after 10 ms instead of half a second.
+ */
 class QuickPasswordAuthService extends PasswordAuthService {
   protected override readonly forgotAnswerAfterMs = 50;
+  protected override readonly resetRefusalAfterMs = 10;
 }
 
 const PAIR = { accessToken: "a", refreshToken: "r" };
@@ -370,7 +374,12 @@ describe("PasswordAuthService.reset — UX phase B1, by code", () => {
       await expect(service.reset(INPUT)).rejects.toMatchObject(
         RESET_CODE_INVALID,
       );
-      expect(codes.check).toHaveBeenCalledWith("", "PASSWORD_RESET", "123456");
+      // The wrong-code budget is keyed by the address typed.
+      expect(codes.check).toHaveBeenCalledWith(
+        { userId: "", address: "mona@example.com" },
+        "PASSWORD_RESET",
+        "123456",
+      );
       expect(hasher.hash).not.toHaveBeenCalled();
     },
   );
@@ -388,6 +397,23 @@ describe("PasswordAuthService.reset — UX phase B1, by code", () => {
       expect(auth.issueSession).not.toHaveBeenCalled();
     },
   );
+
+  it("refuses no sooner than the refusal pad, whatever the address", async () => {
+    const { service, prisma, codes } = makeDeps();
+    prisma.user.findUnique.mockResolvedValue(makeUser());
+    codes.check.mockResolvedValue({ ok: false, reason: "INVALID" });
+
+    const started = Date.now();
+    await expect(service.reset(INPUT)).rejects.toMatchObject(
+      RESET_CODE_INVALID,
+    );
+    expect(Date.now() - started).toBeGreaterThanOrEqual(9);
+    expect(codes.check).toHaveBeenCalledWith(
+      { userId: "user-1", address: "mona@example.com" },
+      "PASSWORD_RESET",
+      "123456",
+    );
+  });
 
   it("uses up a correct code on a deleted account and names the lock", async () => {
     const { service, prisma, codes, hasher } = makeDeps();

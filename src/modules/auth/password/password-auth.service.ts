@@ -51,6 +51,7 @@ import {
   FORGOT_PER_IP_PER_HOUR,
   LOGIN_FAILURES_PER_EMAIL_PER_HOUR,
   LOGIN_PER_IP_PER_HOUR,
+  RESET_CODE_REFUSAL_AFTER_MS,
   RESET_PER_IP_PER_HOUR,
   SIGNUP_PER_IP_PER_HOUR,
 } from "./password.constants";
@@ -99,6 +100,7 @@ export class PasswordAuthService {
   private readonly logger = new Logger(PasswordAuthService.name);
   /** Seam for tests: how long forgot() takes to answer. */
   protected readonly forgotAnswerAfterMs: number = FORGOT_ANSWER_AFTER_MS;
+  protected readonly resetRefusalAfterMs: number = RESET_CODE_REFUSAL_AFTER_MS;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -316,26 +318,35 @@ export class PasswordAuthService {
    * a finer answer would tell who has an account. The password policy is
    * checked first, so a weak password spends no attempt; a correct code on
    * a deleted account is used up and the lock named, as the link did.
+   * UX phase B1 security review: that answer comes RESET_CODE_REFUSAL_AFTER_MS
+   * after the check starts, never sooner, so a wrong code at an address with
+   * a live code, an address without one, an admin's and an unknown one take
+   * the same time (as forgot pads its answer).
    */
   private async resetWithCode(
     input: PasswordResetWithCodeInput,
     ctx: AuthContext,
   ): Promise<TokenPair> {
     assertStrongPassword(input.newPassword);
+    const refuseAt = sleep(this.resetRefusalAfterMs);
+    const refuse = async () => {
+      await refuseAt;
+      return resetCodeInvalid();
+    };
 
     const found = await this.prisma.user.findUnique({
       where: { email: input.email },
     });
     // Admins never get a code; one that somehow exists is not a code. An
-    // unknown address still runs the attempt statement, on no row, so it
-    // costs what a wrong code costs.
+    // unknown address still runs the budget and attempt statements (on no
+    // code row), keyed by the address typed.
     const user = found && found.role !== "ADMIN" ? found : null;
     const checked = await this.codes.check(
-      user?.id ?? "",
+      { userId: user?.id ?? "", address: input.email },
       "PASSWORD_RESET",
       input.code,
     );
-    if (!user || !checked.ok) throw resetCodeInvalid();
+    if (!user || !checked.ok) throw await refuse();
     const { codeHash } = checked;
 
     if (user.deletedAt) {
@@ -372,7 +383,7 @@ export class PasswordAuthService {
       });
       return this.setPasswordInTx(tx, user, passwordHash, now);
     });
-    if (!updated) throw resetCodeInvalid();
+    if (!updated) throw await refuse();
 
     await this.tokens.revokeAllSessionsForUser(updated.id);
     return this.auth.issueSession(updated, ctx, false);

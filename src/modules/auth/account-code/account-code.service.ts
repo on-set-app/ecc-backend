@@ -8,6 +8,7 @@ import type { LoginLocale } from "@shared";
 import { AppConfigService } from "../../../config/config.service";
 import { PrismaService } from "../../../infra/prisma/prisma.service";
 import { utc } from "../auth-rate-limit";
+import { takeCodeGuess } from "../code-guess-budget";
 import { redactEmail } from "../email/redact-email";
 import { MAX_CODE_ATTEMPTS } from "../otp/otp.constants";
 import { EMAIL_PORT, type EmailPort } from "../ports/email.port";
@@ -30,6 +31,8 @@ import { ACCOUNT_CODE_TTL_MINUTES } from "./account-code.constants";
 //   * single use    — `DELETE … WHERE codeHash = … `: of parallel uses of one
 //                     code exactly one deletes the row;
 //   * expiry        — ACCOUNT_CODE_TTL_MINUTES, on every statement.
+//   * wrong-code budget — per address across sends and purposes, shared with
+//                     the login code (code-guess-budget.ts).
 //
 // Only HMAC-SHA256(OTP_HMAC_SECRET, purpose:userId:code) is stored, so a hash
 // is worthless for another account or purpose. check() and consume() are
@@ -54,7 +57,10 @@ export type AccountCodeCheck =
   | { readonly ok: true; readonly codeHash: string }
   | {
       readonly ok: false;
-      /** INVALID spent an attempt; the other two mean ask for a new code. */
+      /**
+       * INVALID: a wrong guess (an attempt spent), or the address's
+       * wrong-code budget is spent. The other two mean ask for a new code.
+       */
       readonly reason: "INVALID" | "EXPIRED" | "TOO_MANY_ATTEMPTS";
     };
 
@@ -132,13 +138,19 @@ export class AccountCodeService {
   /**
    * Spend one attempt and compare. On a match the code stays live until
    * consume(). A code that is past its expiry or out of attempts is deleted.
+   * `address` keys the wrong-code budget: the address the code went to, or
+   * the one typed when there is no account (`userId` "" then matches
+   * nothing). With the budget spent the answer is INVALID, unchecked.
    */
   async check(
-    userId: string,
+    owner: { readonly userId: string; readonly address: string },
     purpose: AccountCodePurpose,
     code: string,
   ): Promise<AccountCodeCheck> {
     const now = this.now();
+    const { userId } = owner;
+    const guess = await takeCodeGuess(this.prisma, owner.address, now);
+    if (!guess.allowed) return { ok: false, reason: "INVALID" };
     const slots = await this.prisma.$queryRaw<Array<{ codeHash: string }>>`
       UPDATE "AccountCode"
       SET "attempts" = "attempts" + 1
@@ -149,11 +161,13 @@ export class AccountCodeService {
       RETURNING "codeHash"`;
     const slot = slots[0];
     if (!slot) {
+      await guess.giveBack();
       return { ok: false, reason: await this.dropDead(userId, purpose, now) };
     }
     if (!sameHash(slot.codeHash, this.hash(userId, purpose, code))) {
       return { ok: false, reason: "INVALID" };
     }
+    await guess.giveBack();
     return { ok: true, codeHash: slot.codeHash };
   }
 

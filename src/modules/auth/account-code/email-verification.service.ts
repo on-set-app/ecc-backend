@@ -11,14 +11,19 @@ import {
 } from "../../../common/errors/domain-errors";
 import { rateLimitIpKey } from "../../../common/net/rate-limit-ip-key";
 import { PrismaService } from "../../../infra/prisma/prisma.service";
-import { consumeAuthRateLimit } from "../auth-rate-limit";
-import { toLoginLocale, type AuthContext } from "../auth.service";
+import {
+  AUTH_RATE_LIMIT_DAY_WINDOW_SECONDS,
+  consumeAuthRateLimit,
+} from "../auth-rate-limit";
+import { AuthService, toLoginLocale, type AuthContext } from "../auth.service";
 import { RATE_LIMIT_SCOPES } from "../otp/otp.constants";
 import { isEmailVerified } from "../session-user";
+import { TokenService } from "../tokens/token.service";
 
 import {
   VERIFY_CHECK_PER_IP_PER_HOUR,
   VERIFY_SEND_PER_IP_PER_HOUR,
+  VERIFY_SEND_PER_USER_PER_DAY,
   VERIFY_SEND_PER_USER_PER_HOUR,
 } from "./account-code.constants";
 import { AccountCodeService } from "./account-code.service";
@@ -37,10 +42,12 @@ const TOO_MANY_CHECKS = "Too many verification attempts; try again later";
 //           does (OTP_INVALID, OTP_EXPIRED, OTP_TOO_MANY_ATTEMPTS); an
 //           account that is already verified answers success without
 //           looking at the code.
-// The proof keeps the password and the sessions (the person signed in with
-// them has just proved the inbox) and, as every first proof, unlinks an
-// Apple/Google identity the provider did not vouch for. Nothing else on the
-// server waits for it (docs/ux-phase/B1-sign-in.md).
+// The proof keeps the password (the person signed in with it has just proved
+// the inbox) and, as every first proof, unlinks an Apple/Google identity the
+// provider did not vouch for. When it does unlink one, it also ends every
+// session, as proveAddressInTx does (whoever holds that identity may be
+// signed in), and the answer carries a new session for the caller. Nothing
+// else on the server waits for the proof (docs/ux-phase/B1-sign-in.md).
 // =============================================================================
 
 @Injectable()
@@ -48,6 +55,8 @@ export class EmailVerificationService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly codes: AccountCodeService,
+    private readonly auth: AuthService,
+    private readonly tokens: TokenService,
   ) {}
 
   async send(userId: string, ctx: AuthContext = {}): Promise<void> {
@@ -81,6 +90,14 @@ export class EmailVerificationService {
       now,
       TOO_MANY_SENDS,
     );
+    await consumeAuthRateLimit(
+      this.prisma,
+      `${RATE_LIMIT_SCOPES.VERIFY_SEND_USER_DAY}:${userId}`,
+      VERIFY_SEND_PER_USER_PER_DAY,
+      now,
+      TOO_MANY_SENDS,
+      AUTH_RATE_LIMIT_DAY_WINDOW_SECONDS,
+    );
 
     const sent = await this.codes.send(
       { id: userId, email: user.email, locale: toLoginLocale(user.locale) },
@@ -106,9 +123,13 @@ export class EmailVerificationService {
     const user = await this.prisma.user.findUniqueOrThrow({
       where: { id: userId },
     });
-    if (isEmailVerified(user)) return { emailVerified: true };
+    if (isEmailVerified(user) || !user.email) return { emailVerified: true };
 
-    const checked = await this.codes.check(userId, "EMAIL_VERIFICATION", code);
+    const checked = await this.codes.check(
+      { userId, address: user.email },
+      "EMAIL_VERIFICATION",
+      code,
+    );
     if (!checked.ok) {
       if (checked.reason === "INVALID") {
         throw new OtpInvalidError("Incorrect verification code");
@@ -122,28 +143,45 @@ export class EmailVerificationService {
       throw codeExpired();
     }
 
-    const consumed = await this.prisma.$transaction(async (tx) => {
+    const proof = await this.prisma.$transaction(async (tx) => {
       const used = await this.codes.consume(
         tx,
         userId,
         "EMAIL_VERIFICATION",
         checked.codeHash,
       );
-      if (!used) return false;
+      if (!used) return null;
       // The pre-account-takeover guard of every first proof
       // (AUTH-CONTRACT.md §3.4): an Apple/Google identity the provider did
       // not vouch for may be someone else's. The password stays: whoever
-      // holds this session set it and has now proved the inbox.
-      await tx.authIdentity.deleteMany({
+      // holds this session set it and has now proved the inbox. Unlinking
+      // one moves the session version in the same write, so no session
+      // minted before it (a refresh in flight included) lives on.
+      const unlinked = await tx.authIdentity.deleteMany({
         where: { userId, emailVerified: false },
       });
       await tx.user.updateMany({
         where: { id: userId, emailVerifiedAt: null },
         data: { emailVerifiedAt: new Date() },
       });
-      return true;
+      const endsSessions = unlinked.count > 0;
+      if (endsSessions) {
+        await tx.user.update({
+          where: { id: userId },
+          data: { sessionVersion: { increment: 1 } },
+        });
+      }
+      return { endsSessions };
     });
-    if (consumed) return { emailVerified: true };
+    if (proof?.endsSessions) {
+      await this.tokens.revokeAllSessionsForUser(userId);
+      const fresh = await this.prisma.user.findUniqueOrThrow({
+        where: { id: userId },
+      });
+      const session = await this.auth.issueSession(fresh, ctx, false);
+      return { emailVerified: true, session };
+    }
+    if (proof) return { emailVerified: true };
 
     // The code went between the check and its use: a parallel check with
     // the same code won (the address is verified), or a resend replaced it.

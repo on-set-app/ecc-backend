@@ -346,7 +346,9 @@ In Postgres (`AuthRateLimit`, the machinery of `otp/request`), one-hour windows,
 | `apple`, `google` | — | 60 / h (together) |
 
 UX phase B1 adds the email-verification limits (5 sends per account, 30 sends and 30 checks per IP,
-per hour) and a resend cooldown on reset and verification codes (B1 §1, §3).
+per hour; 10 sends per account per 24 hours), a resend cooldown on reset and verification codes,
+and a wrong-code budget per address shared by the login, reset and verification codes (10 per hour,
+20 per 24 hours; B1 §1, §3).
 
 Each route also has the API's `@Throttle` backstop (60 / h per IP, production only). The client IP
 is the trusted `x-onset-client-ip` header when it comes with the right `x-onset-proxy-secret`
@@ -525,8 +527,9 @@ signing keys); check this if egress is ever restricted. `RESEND_API_KEY` and the
 
 ### 7.4 Universal link / App Link for `https://on-set.app/reset-password`
 
-**Retired by UX phase B1**: the page is static (reset in the app by code) and the path is no
-longer in `apple-app-site-association` (`docs/referral/LINKS.md`). Kept for the record:
+**UX phase B1**: no new links are emailed. The page and its app links stay as below until the last
+link emailed before B1 has expired (60 minutes after B1's API is live); a separate Worker change
+then retires them (a static page, the path out of `apple-app-site-association`).
 
 - Served by the invite-links Worker (built on its own branch): the `/reset-password` page and the
   path in `apple-app-site-association` (`LY8LHRDJ97.app.on-set`) and `assetlinks.json`. Deploy that

@@ -31,6 +31,27 @@ One mechanism serves both the password reset and the email verification (`Accoun
 - If the email provider refuses, the code is deleted, so nothing blocks an immediate retry.
 - The email is in the account's saved language (Egyptian Arabic or English).
 
+### Wrong-code budget per address
+
+The 5 attempts belong to one code, and every send makes a new code. So that re-sending does not
+buy more guesses, each **address** also has a wrong-code budget, shared by every code sent to it:
+the login code (`otp/verify`), the reset code and the verification code.
+
+- **10 wrong codes per hour and 20 per 24 hours** (`CODE_GUESS_FAILURES_PER_HOUR` / `_PER_DAY`,
+  `AuthRateLimit` keys `code-guess:email:<address>` and `code-guess:email-day:<address>`, fixed
+  windows). A send never touches it.
+- Only a compared wrong code counts. A right code, a check with no live code and a check refused by
+  the budget give their slot back.
+- Once either window is full, every check at that address answers as a wrong code (`OTP_INVALID`
+  at `otp/verify` and `email/verify`, `RESET_CODE_INVALID` at `password/reset`) **without the code
+  being compared**, until the window has passed. The budget is never named, so the answer says
+  nothing new about the address.
+- The address is the one the code was sent to (lower-cased); at `password/reset` it is the one
+  typed.
+- Trade-off: anyone who knows an address can spend its budget with wrong codes and so hold off
+  code sign-in, reset and verification for that address for up to a day. Password and Apple/Google
+  sign-in are not affected.
+
 ## 2. Password reset by code
 
 ### `POST /v1/auth/password/forgot` (public, request unchanged)
@@ -49,8 +70,10 @@ Arabic-Indic digits and surrounding spaces, as `otp/verify` does. Checks, in ord
 1. 30 per IP per hour → 429 limit.
 2. `newPassword` policy → `400 WEAK_PASSWORD` (AUTH-CONTRACT §3.1). No attempt is spent.
 3. The code → **`400 RESET_CODE_INVALID`** for every failure: wrong, expired, used, replaced or
-   never sent, out of attempts, unknown address, admin, Apple/Google-only account. One answer on
-   purpose, so the endpoint tells nothing about who has an account.
+   never sent, out of attempts, the address's wrong-code budget spent (§1), unknown address,
+   admin, Apple/Google-only account. One answer on purpose, so the endpoint tells nothing about who
+   has an account; and it comes **no sooner than 500 ms** after the check started
+   (`RESET_CODE_REFUSAL_AFTER_MS`), so its timing does not tell either.
 4. The account was deleted after the code was sent → `403 ACCOUNT_LOCKED` (the code is used up).
 5. `503 AUTH_BUSY` → the attempt is given back.
 
@@ -65,9 +88,11 @@ as AUTH-CONTRACT §2.4 until the link expires (60 minutes after it was sent). No
 issued, `PASSWORD_RESET_URL_BASE` is no longer read, and `PasswordResetToken` rows are swept as
 before. A body that is neither shape is `400 VALIDATION_FAILED`.
 
-**The `on-set.app/reset-password` page** (invite-links Worker) is a static page pointing to the
-reset in the app, with no form and no API call; the path is no longer in
-`apple-app-site-association` (`docs/referral/LINKS.md`).
+**The `on-set.app/reset-password` page** (invite-links Worker) and its path in
+`apple-app-site-association` are **unchanged by this release**: links emailed before it must keep
+working until they expire. Retiring them (a static page, the path out of the app links) is a
+separate Worker change that goes live only after this API is live and the last link has expired
+(60 minutes later).
 
 ## 3. Email verification by code
 
@@ -89,25 +114,33 @@ No body → **204**: a code was emailed to the account's address. Errors:
 |---|---|---|
 | 409 | `EMAIL_ALREADY_VERIFIED` | `emailVerified` is already true; nothing sent |
 | 429 | `OTP_RESEND_COOLDOWN` (`retryAfterSeconds`) | inside the resend cooldown; spends no hourly budget |
-| 429 | limit | 5 sends per account and 30 per IP per hour |
+| 429 | limit | 5 sends per account and 30 per IP per hour; 10 sends per account per 24 hours |
 | 401 / 403 | — / `ACCOUNT_SUSPENDED` | no session; a suspended account (a write) |
 | 5xx | — | the email provider refused (nothing kept; retry at once) |
 
 ### `POST /v1/auth/email/verify` (signed in)
 
-`{ code }` → **200 `{ "emailVerified": true }`**. An account that already counts as verified gets
-the same answer without the code being looked at. Errors:
+`{ code }` → **200 `{ "emailVerified": true, "session"? }`**. An account that already counts as
+verified gets `{ "emailVerified": true }` without the code being looked at. Errors:
 
 | Status | Code | When |
 |---|---|---|
-| 400 | `OTP_INVALID` | wrong code (an attempt is spent) |
+| 400 | `OTP_INVALID` | wrong code (an attempt is spent), or the address's wrong-code budget is spent (§1) |
 | 400 | `OTP_EXPIRED` | no live code: expired, used, replaced or never sent |
 | 429 | `OTP_TOO_MANY_ATTEMPTS` (no `retryAfterSeconds`) | the code's 5 attempts are spent; it is deleted |
 | 429 | limit | 30 checks per IP per hour |
 | 400 / 401 / 403 | `VALIDATION_FAILED` / — / `ACCOUNT_SUSPENDED` | |
 
-Success sets `emailVerifiedAt`, keeps the password and the sessions, and unlinks any Apple/Google
-identity whose email the provider did not vouch for (the first-proof rule of AUTH-CONTRACT §3.4).
+Success sets `emailVerifiedAt` and keeps the password (whoever holds this session set it and has
+now proved the inbox). It also unlinks any Apple/Google identity whose email the provider did not
+vouch for (the first-proof rule of AUTH-CONTRACT §3.4). Then:
+
+- **Nothing unlinked** (the usual case): every session stays; no `session` key.
+- **An identity unlinked**: whoever holds it may be signed in, so, as every other first proof does,
+  the session version moves in the same write and **every session of the account ends**, the
+  caller's included. The answer carries `session`, a new `TokenPair` (no `isNewAccount`) for the
+  caller: the app replaces its stored tokens with it. A build that ignores the key is signed out at
+  its next request or refresh (401) and signs in again.
 
 ## 4. Account type after sign-up
 
@@ -124,7 +157,8 @@ identity whose email the provider did not vouch for (the first-proof rule of AUT
   `roleConfirmed` is true for every other account (including an old one that has a profile but no
   recorded confirmation).
 - Its access tokens carry the claim `tp: true` (recomputed from the database at every issue and
-  refresh). With it, **every route scoped TALENT or PRODUCER, and every route whose `@Roles`
+  refresh; a refresh also takes the role from the account as it is then, never from the refresh
+  token, so a refresh racing a type change cannot mint the old role). With it, **every route scoped TALENT or PRODUCER, and every route whose `@Roles`
   names TALENT or PRODUCER, answers `403 ACCOUNT_TYPE_REQUIRED`**. `AUTH`-scoped routes without
   such a `@Roles` stay open (`/v1/auth/*`, `/v1/me` and its sub-routes, devices, notifications), and
   on public routes the account counts as signed out.
@@ -147,7 +181,10 @@ identity whose email the provider did not vouch for (the first-proof rule of AUT
 - `400 VALIDATION_FAILED`, 401, `403 ACCOUNT_SUSPENDED`.
 - Route backstop (`@Throttle`, production only): 20 per IP per hour.
 
-`POST /v1/auth/role` is unchanged and also works on an account with no type.
+`POST /v1/auth/role` is unchanged for builds already in use and also works on an account with no
+type. It keeps its own rule: it may switch TALENT ↔ PRODUCER as long as no live profile of the
+type being left exists, **even after the type was set** (by either endpoint). `account-type` itself
+never changes a set type: after such a switch it answers 409 with the new type.
 
 ## 5. Sign-up ticks
 
@@ -182,5 +219,10 @@ Migration `20261221100000_ux_b1_signin` (additive; its header says how to revers
   `lastSentAt`, `createdAt`; primary key `(userId, purpose)`; index `expiresAt`);
 - `User.emailVerificationRequired BOOLEAN NOT NULL DEFAULT false` (no backfill);
 - `ConsentDoc` gains `SIGNUP_AGE_CONFIRMATION`.
+
+New `AuthRateLimit` key scopes (no schema change): `email-verify-send:user|ip`,
+`email-verify-check:ip` (one-hour windows), and `email-verify-send:user-day`, `code-guess:email`
+(one hour) and `code-guess:email-day`. The two 24-hour scopes are kept by the hourly sweep until
+their window ended an hour ago; every other row goes as before.
 
 `PasswordResetToken` stays until the links it holds have expired; a later cleanup can drop it.

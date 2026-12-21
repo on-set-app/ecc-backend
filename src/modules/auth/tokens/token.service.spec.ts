@@ -112,15 +112,18 @@ function makePrismaShim() {
   };
 
   // User.sessionVersion (0 unless a test moves it), read FOR SHARE with
-  // whether the account has no type yet (UX phase B1; typed unless listed).
+  // the role and whether the account has no type yet (UX phase B1; typed
+  // unless listed; "adm" is the admin, everyone else TALENT unless set).
   const versions = new Map<string, number>();
   const typeless = new Set<string>();
+  const roles = new Map<string, string>([["adm", "ADMIN"]]);
   const $queryRaw = jest.fn(
     async (_sql: TemplateStringsArray, ...values: unknown[]) => {
       const userId = values.find((v): v is string => typeof v === "string")!;
       return [
         {
           sessionVersion: versions.get(userId) ?? 0,
+          role: roles.get(userId) ?? "TALENT",
           typePending: typeless.has(userId),
         },
       ];
@@ -141,7 +144,7 @@ function makePrismaShim() {
       }
     }),
   };
-  return { api, rows, deletedUsers, versions, typeless, writtenInTx };
+  return { api, rows, deletedUsers, versions, typeless, roles, writtenInTx };
 }
 
 function makeConfig(): AppConfigService {
@@ -195,7 +198,7 @@ describe("TokenService", () => {
   function makeService() {
     const config = makeConfig();
     const jwt = new JwtService({});
-    const { api, rows, deletedUsers, versions, typeless, writtenInTx } =
+    const { api, rows, deletedUsers, versions, typeless, roles, writtenInTx } =
       makePrismaShim();
     const principals = {
       markFamilyRevoked: jest.fn().mockResolvedValue(undefined),
@@ -217,6 +220,7 @@ describe("TokenService", () => {
       principals,
       versions,
       typeless,
+      roles,
       writtenInTx,
     };
   }
@@ -343,6 +347,38 @@ describe("TokenService", () => {
       expect(rotated.typePending).toBe(false);
       expect(jwt.decode(rotated.accessToken)).not.toHaveProperty("tp");
     });
+
+    it("a rotation mints the role the account has now, not the one in the refresh token", async () => {
+      const { service, jwt, roles } = makeService();
+      const first = await service.issuePair({ userId: "u1", role: "TALENT" });
+      roles.set("u1", "PRODUCER");
+
+      const rotated = await service.rotate(first.refreshToken);
+
+      expect(rotated.role).toBe("PRODUCER");
+      expect(jwt.decode(rotated.accessToken)).toMatchObject({
+        role: "PRODUCER",
+      });
+      expect(jwt.decode(rotated.refreshToken)).toMatchObject({
+        role: "PRODUCER",
+      });
+    });
+
+    it("refuses, without consuming it, a token whose account now has a role outside allowRoles", async () => {
+      const { service, rows, roles } = makeService();
+      const first = await service.issuePair({ userId: "u1", role: "TALENT" });
+      roles.set("u1", "ADMIN");
+
+      await expect(
+        service.rotate(
+          first.refreshToken,
+          {},
+          { allowRoles: ["TALENT", "PRODUCER"] },
+        ),
+      ).rejects.toBeInstanceOf(RefreshTokenInvalidError);
+      const [row] = [...rows.values()];
+      expect(row.revokedAt).toBeNull();
+    });
   });
 
   describe("review 4: the session version", () => {
@@ -450,7 +486,7 @@ describe("TokenService", () => {
       );
     });
 
-    it("admin rotation keeps the shorter TTLs (role is carried in the refresh claims)", async () => {
+    it("admin rotation keeps the shorter TTLs", async () => {
       const { service } = makeService();
       const first = await service.issuePair({ userId: "adm", role: "ADMIN" });
 

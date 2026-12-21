@@ -358,6 +358,11 @@ export type EmailVerifyInput = z.infer<typeof EmailVerifyInput>;
 
 export const EmailVerifyResult = z.object({
   emailVerified: z.boolean(),
+  // Present only when the proof unlinked an Apple/Google identity the
+  // provider had not vouched for: every session of the account then ended
+  // (the caller's too), and this is the caller's new one. Replace the
+  // stored tokens with it.
+  session: TokenPair.optional(),
 });
 export type EmailVerifyResult = z.infer<typeof EmailVerifyResult>;
 
