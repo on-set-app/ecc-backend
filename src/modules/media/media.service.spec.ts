@@ -34,8 +34,7 @@ function makeRepo() {
     reorder: jest.fn().mockResolvedValue(undefined),
     setPrimary: jest.fn().mockResolvedValue(undefined),
     setShowreel: jest.fn().mockResolvedValue(undefined),
-    promoteOldestVideoToShowreel: jest.fn().mockResolvedValue(undefined),
-    softDelete: jest.fn(),
+    remove: jest.fn(),
   };
 }
 
@@ -624,12 +623,30 @@ describe("MediaService", () => {
 
   describe("remove", () => {
     it("soft-deletes an owned asset", async () => {
-      const { svc, repo, r2 } = make();
+      const { svc, repo, r2, talentService } = make();
       repo.findById.mockResolvedValue(asset());
-      repo.softDelete.mockResolvedValue(asset({ deletedAt: new Date() }));
+      repo.remove.mockResolvedValue(asset({ deletedAt: new Date() }));
       await svc.remove("u1", "m1");
-      expect(repo.softDelete).toHaveBeenCalledWith("m1");
+      // The repository deletes and self-heals the showreel in one locked
+      // transaction (B1).
+      expect(repo.remove).toHaveBeenCalledWith("t1", "m1");
       expect(r2.deleteObject).toHaveBeenCalledWith("talent/t1/image/01.jpg");
+      expect(talentService.recomputeCompletenessForTalent).toHaveBeenCalledWith(
+        "t1",
+      );
+    });
+
+    it("answers 404 and cleans up nothing when a concurrent delete won (B1)", async () => {
+      const { svc, repo, r2, talentService } = make();
+      repo.findById.mockResolvedValue(asset());
+      repo.remove.mockResolvedValue(null);
+      await expect(svc.remove("u1", "m1")).rejects.toBeInstanceOf(
+        NotFoundError,
+      );
+      expect(r2.deleteObject).not.toHaveBeenCalled();
+      expect(
+        talentService.recomputeCompletenessForTalent,
+      ).not.toHaveBeenCalled();
     });
 
     it("rejects deletion of another talent's asset", async () => {
@@ -646,24 +663,7 @@ describe("MediaService", () => {
       await expect(svc.remove("u1", "m1")).rejects.toBeInstanceOf(
         NotFoundError,
       );
-    });
-
-    it("promotes the oldest remaining VIDEO when the deleted asset was the showreel", async () => {
-      const { svc, repo } = make();
-      repo.findById.mockResolvedValue(
-        asset({ kind: "VIDEO", isShowreel: true, isPrimary: false }),
-      );
-      repo.softDelete.mockResolvedValue(asset({ deletedAt: new Date() }));
-      await svc.remove("u1", "m1");
-      expect(repo.promoteOldestVideoToShowreel).toHaveBeenCalledWith("t1");
-    });
-
-    it("does not touch the showreel flag when deleting a non-showreel asset", async () => {
-      const { svc, repo } = make();
-      repo.findById.mockResolvedValue(asset());
-      repo.softDelete.mockResolvedValue(asset({ deletedAt: new Date() }));
-      await svc.remove("u1", "m1");
-      expect(repo.promoteOldestVideoToShowreel).not.toHaveBeenCalled();
+      expect(repo.remove).not.toHaveBeenCalled();
     });
 
     it("also deletes the poster thumbnail object when present", async () => {
@@ -675,7 +675,7 @@ describe("MediaService", () => {
           thumbUrl: "https://media.dev.example.com/talent/t1/thumb/01.jpg",
         }),
       );
-      repo.softDelete.mockResolvedValue(asset({ deletedAt: new Date() }));
+      repo.remove.mockResolvedValue(asset({ deletedAt: new Date() }));
       await svc.remove("u1", "m1");
       expect(r2.deleteObject).toHaveBeenCalledWith("talent/t1/video/01.mp4");
       expect(r2.deleteObject).toHaveBeenCalledWith("talent/t1/thumb/01.jpg");

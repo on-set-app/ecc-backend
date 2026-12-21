@@ -8,8 +8,11 @@
 //     register, also under concurrency); DIGITALS without addToSlot (every
 //     build before B1) replaces the first digital and keeps the cap
 //     exemption;
-//   - a target deleted before the flag transaction leaves the old intro /
-//     showreel in place;
+//   - a target deleted before the flag transaction, or after its re-read,
+//     leaves the old intro / showreel in place; a delete takes the talent
+//     lock, so it queues behind a flag move and self-heals the showreel from
+//     the row as read under that lock; of two concurrent deletes one wins and
+//     the other is 404;
 //   - PATCH /v1/media/:id relabels a photo (shotType / capturedAt), never
 //     deletes anything, refuses a full slot and a VIDEO;
 //   - auth: unauthenticated 401, producers 403, another talent's asset 403
@@ -392,6 +395,194 @@ describe("integration — talent profile media (B1)", () => {
 
       await setShowreel(t.token, target.id).expect(404);
       expect((await flags(t.talentId)).showreel).toEqual([reel.id]);
+    });
+  });
+
+  // ===========================================================================
+  // Races with a delete. Each test forces one interleaving deterministically:
+  // a spy on the repository's re-read injects a write right after it, an
+  // outside transaction holding the talent lock orders the requests that
+  // queue behind it, or a barrier on findById lets two requests pass the
+  // ownership check before either deletes.
+  // ===========================================================================
+  describe("races with a delete", () => {
+    type ReRead = (...args: unknown[]) => Promise<void>;
+    const repoProto = MediaRepository.prototype as unknown as {
+      assertLiveVideo: ReRead;
+    };
+
+    /** Run `between` right after setIntro / setShowreel re-read the target. */
+    function afterReRead(between: () => Promise<unknown>): void {
+      const original = repoProto.assertLiveVideo;
+      jest
+        .spyOn(repoProto, "assertLiveVideo")
+        .mockImplementation(async function (this: unknown, ...args) {
+          await original.apply(this, args);
+          await between();
+        });
+    }
+
+    /** Soft-delete straight in the database: a writer that takes no lock. */
+    const deleteUnlocked = (id: string) =>
+      prisma.mediaAsset.update({
+        where: { id },
+        data: { deletedAt: new Date() },
+      });
+
+    /** Backends of this database waiting on a lock, polled up to a limit. */
+    async function waitForLockWaiters(
+      n: number,
+      timeoutMs = 3_000,
+    ): Promise<boolean> {
+      const until = Date.now() + timeoutMs;
+      while (Date.now() < until) {
+        const [{ waiting }] = await prisma.$queryRaw<{ waiting: number }[]>`
+          SELECT count(*)::int AS waiting FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+        if (waiting >= n) return true;
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      return false;
+    }
+
+    /** Hold the talent row lock in an outside transaction until released. */
+    async function holdTalentLock(talentId: string) {
+      let release!: () => void;
+      const released = new Promise<void>((r) => (release = r));
+      let locked!: () => void;
+      const isLocked = new Promise<void>((r) => (locked = r));
+      const done = prisma.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`SELECT "id" FROM "TalentProfile" WHERE "id" = ${talentId} FOR NO KEY UPDATE`;
+          locked();
+          await released;
+        },
+        { timeout: 30_000, maxWait: 10_000 },
+      );
+      await isLocked;
+      return async () => {
+        release();
+        await done;
+      };
+    }
+
+    const start = (test: request.Test) =>
+      test.then((res) => res as request.Response);
+    const deleteReq = (token: string, id: string) =>
+      request(server).delete(`/v1/media/${id}`).set(auth(token));
+
+    async function liveShowreels(talentId: string): Promise<string[]> {
+      return (await flags(talentId)).showreel;
+    }
+
+    it("rolls setIntro back when a delete lands after the re-read, so the old intro stays", async () => {
+      const t = await makeTalent();
+      const intro = await register(t, { kind: "VIDEO", isIntro: true });
+      const target = await register(t, { kind: "VIDEO" });
+      afterReRead(() => deleteUnlocked(target.id));
+
+      await setIntro(t.token, target.id).expect(404);
+      expect((await flags(t.talentId)).intro).toEqual([intro.id]);
+    });
+
+    it("rolls setShowreel back when a delete lands after the re-read, so the old showreel stays", async () => {
+      const t = await makeTalent();
+      const reel = await register(t, { kind: "VIDEO" });
+      const target = await register(t, { kind: "VIDEO" });
+      expect(await liveShowreels(t.talentId)).toEqual([reel.id]);
+      afterReRead(() => deleteUnlocked(target.id));
+
+      await setShowreel(t.token, target.id).expect(404);
+      expect(await liveShowreels(t.talentId)).toEqual([reel.id]);
+    });
+
+    it("makes a DELETE of the target wait for an in-flight setShowreel, then self-heals", async () => {
+      const t = await makeTalent();
+      const reel = await register(t, { kind: "VIDEO" });
+      const target = await register(t, { kind: "VIDEO" });
+      let deleting: Promise<request.Response> | undefined;
+      afterReRead(async () => {
+        deleting = start(deleteReq(t.token, target.id));
+        // The delete queues behind setShowreel's talent lock.
+        await waitForLockWaiters(1);
+      });
+
+      await setShowreel(t.token, target.id).expect(204);
+      expect((await deleting!).status).toBe(204);
+      // The target became the showreel, then went: the old reel is promoted
+      // back from the row as read under the lock. Exactly one showreel.
+      expect(await liveShowreels(t.talentId)).toEqual([reel.id]);
+    });
+
+    it.each([
+      ["the delete first", "delete"],
+      ["setShowreel first", "showreel"],
+    ] as const)(
+      "deleting the showreel while setShowreel on another video waits leaves exactly one showreel (%s)",
+      async (_, first) => {
+        const t = await makeTalent();
+        const reel = await register(t, { kind: "VIDEO" });
+        // The oldest video after the reel: what a delete would promote.
+        await register(t, { kind: "VIDEO" });
+        const third = await register(t, { kind: "VIDEO" });
+        expect(await liveShowreels(t.talentId)).toEqual([reel.id]);
+
+        const release = await holdTalentLock(t.talentId);
+        const fire = {
+          delete: () => start(deleteReq(t.token, reel.id)),
+          showreel: () => start(setShowreel(t.token, third.id)),
+        };
+        const second = first === "delete" ? "showreel" : "delete";
+        const a = fire[first]();
+        expect(await waitForLockWaiters(1)).toBe(true);
+        const b = fire[second]();
+        expect(await waitForLockWaiters(2)).toBe(true);
+        await release();
+
+        const [ra, rb] = await Promise.all([a, b]);
+        expect([ra.status, rb.status]).toEqual([204, 204]);
+        expect(await liveShowreels(t.talentId)).toEqual([third.id]);
+        const gone = await prisma.mediaAsset.findUniqueOrThrow({
+          where: { id: reel.id },
+        });
+        expect(gone.deletedAt).not.toBeNull();
+      },
+    );
+
+    it("lets one of two concurrent deletes win; the other gets 404, never a 500", async () => {
+      const t = await makeTalent();
+      const reel = await register(t, { kind: "VIDEO" });
+      const other = await register(t, { kind: "VIDEO" });
+      // Both requests pass the ownership check before either deletes.
+      const original = MediaRepository.prototype.findById;
+      let reads = 0;
+      let bothRead!: () => void;
+      const barrier = new Promise<void>((r) => (bothRead = r));
+      jest
+        .spyOn(MediaRepository.prototype, "findById")
+        .mockImplementation(async function (this: MediaRepository, id) {
+          const row = await original.call(this, id);
+          if (id === reel.id) {
+            reads += 1;
+            if (reads === 2) bothRead();
+            await Promise.race([
+              barrier,
+              new Promise((r) => setTimeout(r, 3_000)),
+            ]);
+          }
+          return row;
+        });
+
+      const results = await Promise.all([
+        start(deleteReq(t.token, reel.id)),
+        start(deleteReq(t.token, reel.id)),
+      ]);
+      expect(reads).toBe(2);
+      expect(results.map((r) => r.status).sort()).toEqual([204, 404]);
+      const loser = results.find((r) => r.status === 404)!;
+      expect(loser.body.code).toBe("NOT_FOUND");
+      // The showreel self-healed exactly once.
+      expect(await liveShowreels(t.talentId)).toEqual([other.id]);
     });
   });
 

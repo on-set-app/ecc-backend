@@ -24,8 +24,9 @@ const GALLERY_KINDS = ["IMAGE", "VIDEO"] as const;
 
 /**
  * Talent profile phase (B1): serialises one talent's gallery writes that
- * count or move a flag (register, intro, showreel, relabel), so a slot limit
- * or the one-intro rule is checked against settled rows. FOR NO KEY UPDATE,
+ * count, move a flag or delete (register, intro, showreel, relabel, remove),
+ * so a slot limit, the one-intro rule or the showreel self-heal is decided
+ * against settled rows. FOR NO KEY UPDATE,
  * like the block list's lock (talent-block.repository.ts): the MediaAsset
  * insert's foreign-key check takes FOR KEY SHARE on the same row, which this
  * does not block.
@@ -284,10 +285,11 @@ export class MediaRepository {
   }
 
   /**
-   * Talent profile phase (B1): re-read the target under the talent lock. The
-   * service checked it before the transaction; a delete that landed in
-   * between must roll the whole flag move back, not clear the old flag and
-   * commit with nothing set.
+   * Talent profile phase (B1): re-read the target under the talent lock, so
+   * a target deleted since the service's ownership check answers 404 before
+   * anything is written. Every media delete takes the same lock, so none can
+   * land after this read; the count check in setFlagOnTarget still rolls the
+   * whole flag move back if a writer that skips the lock does.
    */
   private async assertLiveVideo(
     tx: Prisma.TransactionClient,
@@ -304,7 +306,9 @@ export class MediaRepository {
   /**
    * Demote any current showreel and promote `id`, atomically. A video is the
    * intro or the showreel, never both: promoting the intro clears its intro
-   * flag (talent profile phase, B1).
+   * flag (talent profile phase, B1). If `id` is no longer a live video of the
+   * talent when its flag is set, the whole transaction rolls back (404) and
+   * the current showreel stays.
    */
   async setShowreel(talentId: string, id: string): Promise<void> {
     await retryOnUniqueViolation(() =>
@@ -315,9 +319,9 @@ export class MediaRepository {
           where: { talentId, isShowreel: true, deletedAt: null, NOT: { id } },
           data: { isShowreel: false },
         });
-        await tx.mediaAsset.updateMany({
-          where: { id, talentId, deletedAt: null },
-          data: { isShowreel: true, isIntro: false },
+        await setFlagOnTarget(tx, talentId, id, {
+          isShowreel: true,
+          isIntro: false,
         });
       }),
     );
@@ -327,7 +331,9 @@ export class MediaRepository {
    * Talent profile phase (B1): make `id` the intro, atomically. The previous
    * intro is cleared, and so is `id`'s showreel flag (no other video is
    * promoted). Under the talent lock plus the partial unique index, two
-   * concurrent designations end with exactly one intro: the later one.
+   * concurrent designations end with exactly one intro: the later one. If
+   * `id` is no longer a live video of the talent when its flag is set, the
+   * whole transaction rolls back (404) and the previous intro stays.
    */
   async setIntro(talentId: string, id: string): Promise<MediaAsset | null> {
     return retryOnUniqueViolation(() =>
@@ -338,9 +344,9 @@ export class MediaRepository {
           where: { talentId, isIntro: true, deletedAt: null, NOT: { id } },
           data: { isIntro: false },
         });
-        await tx.mediaAsset.updateMany({
-          where: { id, talentId, deletedAt: null },
-          data: { isIntro: true, isShowreel: false },
+        await setFlagOnTarget(tx, talentId, id, {
+          isIntro: true,
+          isShowreel: false,
         });
         return tx.mediaAsset.findUnique({ where: { id } });
       }),
@@ -400,35 +406,73 @@ export class MediaRepository {
   }
 
   /**
-   * Self-heal after a showreel video is removed: if no active showreel is
-   * left, promote the talent's oldest remaining active VIDEO (mirrors the
-   * migration's auto-designation of the oldest video). No-op when a
-   * showreel still exists or the talent has no videos left. The intro is
-   * never promoted (talent profile phase, B1).
+   * Soft-delete a live asset of the talent, in one transaction with what
+   * depends on it: removing the showreel promotes the oldest remaining
+   * VIDEO (promoteOldestVideoInTx). The talent lock serialises it with the
+   * other media writes, and the decision to promote is taken from the row as
+   * read under that lock. Null when the asset was already gone (a concurrent
+   * delete won).
    */
-  async promoteOldestVideoToShowreel(talentId: string): Promise<void> {
-    await this.prisma.$transaction(async (tx) => {
+  async remove(talentId: string, id: string): Promise<MediaAsset | null> {
+    return this.prisma.$transaction(async (tx) => {
       await lockTalent(tx, talentId);
-      const activeShowreels = await tx.mediaAsset.count({
-        where: { talentId, isShowreel: true, deletedAt: null },
+      const current = await tx.mediaAsset.findFirst({
+        where: { id, talentId, deletedAt: null },
       });
-      if (activeShowreels > 0) return;
-      const oldest = await tx.mediaAsset.findFirst({
-        where: { talentId, kind: "VIDEO", isIntro: false, deletedAt: null },
-        orderBy: { createdAt: "asc" },
+      if (!current) return null;
+      const deletedAt = new Date();
+      const removed = await tx.mediaAsset.updateMany({
+        where: { id, talentId, deletedAt: null },
+        data: { deletedAt },
       });
-      if (!oldest) return;
-      await tx.mediaAsset.update({
-        where: { id: oldest.id },
-        data: { isShowreel: true },
-      });
+      if (removed.count !== 1) return null;
+      if (current.isShowreel) await promoteOldestVideoInTx(tx, talentId);
+      return { ...current, deletedAt };
     });
   }
+}
 
-  softDelete(id: string): Promise<MediaAsset> {
-    return this.prisma.mediaAsset.update({
-      where: { id },
-      data: { deletedAt: new Date() },
-    });
-  }
+/**
+ * Talent profile phase (B1): set a flag on the target, guarded so it only
+ * lands on a live VIDEO of the talent. Anything else (a writer that skipped
+ * the talent lock deleted it after assertLiveVideo) throws 404, which rolls
+ * the whole transaction back, the clearing of the previous flag included.
+ */
+async function setFlagOnTarget(
+  tx: Prisma.TransactionClient,
+  talentId: string,
+  id: string,
+  data: Prisma.MediaAssetUpdateManyMutationInput,
+): Promise<void> {
+  const set = await tx.mediaAsset.updateMany({
+    where: { id, talentId, deletedAt: null, kind: "VIDEO" },
+    data,
+  });
+  if (set.count !== 1) throw new NotFoundError("Media asset not found");
+}
+
+/**
+ * Self-heal after a showreel video is removed: if no active showreel is
+ * left, promote the talent's oldest remaining active VIDEO (mirrors the
+ * migration's auto-designation of the oldest video). No-op when a showreel
+ * still exists or the talent has no videos left. The intro is never
+ * promoted (talent profile phase, B1). The caller holds the talent lock.
+ */
+async function promoteOldestVideoInTx(
+  tx: Prisma.TransactionClient,
+  talentId: string,
+): Promise<void> {
+  const activeShowreels = await tx.mediaAsset.count({
+    where: { talentId, isShowreel: true, deletedAt: null },
+  });
+  if (activeShowreels > 0) return;
+  const oldest = await tx.mediaAsset.findFirst({
+    where: { talentId, kind: "VIDEO", isIntro: false, deletedAt: null },
+    orderBy: { createdAt: "asc" },
+  });
+  if (!oldest) return;
+  await tx.mediaAsset.update({
+    where: { id: oldest.id },
+    data: { isShowreel: true },
+  });
 }
