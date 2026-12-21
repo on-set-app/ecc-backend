@@ -296,6 +296,43 @@ describe("ON-SET 2 security config (client links)", () => {
     ).toThrow(/CLIENT_LINK_BASE_URL/);
   });
 
+  describe("talent profile phase (B4): READINESS_MATCH_CAP", () => {
+    it("is off by default, and when empty", () => {
+      expect(AppConfigService.fromProcessEnv(validEnv()).readiness).toEqual({
+        matchCap: false,
+      });
+      expect(
+        AppConfigService.fromProcessEnv({
+          ...validEnv(),
+          READINESS_MATCH_CAP: "",
+        }).readiness.matchCap,
+      ).toBe(false);
+    });
+
+    it("reads on and off", () => {
+      for (const [raw, matchCap] of [
+        ["on", true],
+        ["off", false],
+      ] as const) {
+        expect(
+          AppConfigService.fromProcessEnv({
+            ...validEnv(),
+            READINESS_MATCH_CAP: raw,
+          }).readiness.matchCap,
+        ).toBe(matchCap);
+      }
+    });
+
+    it("refuses anything else, naming the variable", () => {
+      expect(() =>
+        AppConfigService.fromProcessEnv({
+          ...validEnv(),
+          READINESS_MATCH_CAP: "true",
+        }),
+      ).toThrow(/READINESS_MATCH_CAP/);
+    });
+  });
+
   describe("round 4: Apple/Google client ids and the reset link base", () => {
     it("defaults to no client ids and the on-set.app reset page", () => {
       const svc = AppConfigService.fromProcessEnv(validEnv());

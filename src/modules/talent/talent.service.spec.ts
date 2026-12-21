@@ -37,6 +37,7 @@ type RepoMock = {
   hasApplicationToProducer: jest.Mock;
   hasLiveApplicationToProducer: jest.Mock;
   hasAcceptedBookingWithProducer: jest.Mock;
+  countReadinessCredits: jest.Mock;
 };
 
 // Sprint 3: TalentService now requires ProducerRepository for the
@@ -95,6 +96,7 @@ function makeRepo(): RepoMock {
     hasAcceptedBookingWithProducer: jest.fn().mockResolvedValue(false),
     findBlockedProducerIds: jest.fn(),
     findBlockedProducers: jest.fn().mockResolvedValue([]),
+    countReadinessCredits: jest.fn().mockResolvedValue(0),
   };
 }
 
@@ -120,6 +122,8 @@ function baseProfile(overrides: Partial<TalentProfile> = {}): TalentProfile {
     hipsCm: null,
     availabilityStatus: "OPEN",
     busyUntil: null,
+    sectionsSavedAt: {},
+    readyTabs: [],
     voiceActingBackFlaggedAt: null,
     gender: "FEMALE",
     dob: new Date("2000-04-18"),
@@ -481,6 +485,7 @@ describe("TalentService", () => {
       expect.objectContaining({
         bio: "Actor since 2015. Call [hidden] or [hidden]",
       }),
+      expect.anything(),
     );
   });
 
@@ -1165,7 +1170,9 @@ describe("TalentService.search", () => {
     expect(result.nextCursor).toBeNull();
   });
 
-  it("converts ageMin/ageMax to dob bounds and passes them to the repo", async () => {
+  // B3: the repository turns the range into dob bounds (talent.repository
+  // .spec.ts covers the conversion); the service hands it over in years.
+  it("passes the age range to the repo in years, either end open", async () => {
     const repo = makeRepo();
     repo.search.mockResolvedValue([]);
     const producers = makeProducerStub(true);
@@ -1182,20 +1189,22 @@ describe("TalentService.search", () => {
       seedSkillPicks(),
     );
 
-    await svc.search("u1", {
-      ageMin: 25,
-      ageMax: 35,
-      limit: 20,
-    } as never);
+    await svc.search("u1", { ageMin: 25, ageMax: 35, limit: 20 } as never);
+    await svc.search("u1", { ageMin: 30, limit: 20 } as never);
+    await svc.search("u1", { ageMax: 40, limit: 20 } as never);
+    await svc.search("u1", { limit: 20 } as never);
 
-    const callArg = repo.search.mock.calls[0][0];
-    expect(callArg.dobMin).toBeInstanceOf(Date);
-    expect(callArg.dobMax).toBeInstanceOf(Date);
-    // Older bound (dobMin) is dob ≥ 36 years ago; younger bound (dobMax)
-    // is dob ≤ 25 years ago. Verify the order: dobMin < dobMax.
-    expect(callArg.dobMin.getTime()).toBeLessThan(callArg.dobMax.getTime());
-    const now = new Date();
-    expect(callArg.dobMax.getFullYear()).toBe(now.getFullYear() - 25);
+    const ranges = repo.search.mock.calls.map(([arg]) => arg.ageRange);
+    expect(ranges).toEqual([
+      { min: 25, max: 35 },
+      { min: 30, max: undefined },
+      { min: undefined, max: 40 },
+      { min: undefined, max: undefined },
+    ]);
+    for (const [arg] of repo.search.mock.calls) {
+      expect(arg).not.toHaveProperty("dobMin");
+      expect(arg).not.toHaveProperty("dobMax");
+    }
   });
 
   it("passes openToTravel through to the repo when set", async () => {

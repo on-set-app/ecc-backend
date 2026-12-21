@@ -301,6 +301,14 @@ enum AvailabilityStatus {
   NOT_LOOKING
 }
 
+// Talent profile phase (B4): the profile tabs (picker and tab order), stored
+// in TalentProfile.readyTabs. Mirrored in src/shared/enums ProfileTabValues.
+enum ProfileTab {
+  ACTING
+  COMMERCIAL
+  MODELING
+}
+
 enum TravelReadiness {
   OWN_GOVERNORATE
   ALL_EGYPT
@@ -718,6 +726,16 @@ model TalentProfile {
   // The last busy calendar day (Cairo); null unless availabilityStatus = BUSY.
   busyUntil          DateTime?          @db.Date
 
+  // --- Talent profile phase (B4): readiness per tab
+  // (docs/profile-phase/B4-readiness.md). sectionsSavedAt holds ISO stamps
+  // {lookChanges?, recentBrands?, notOpenTo?}: the profile write stamps a
+  // section whenever it carries that key, even [] ("none").
+  sectionsSavedAt    Json               @default("{}")
+  // The tabs the talent is ready for (shared computeReadiness), a ranking
+  // input for match scores and producer search. Recomputed in the same
+  // transaction as every input write (helpers/readiness.ts syncReadyTabs).
+  readyTabs          ProfileTab[]       @default([])
+
   mediaAssets  MediaAsset[]
   completeness Int          @default(0)
   lastActiveAt DateTime     @default(now())
@@ -797,6 +815,8 @@ model TalentProfile {
   // Producer search filters `categories: { has: ... }` — array containment
   // needs GIN; the existing B-tree indexes cannot serve it.
   @@index([categories], type: Gin)
+  // B4: the ready-first search splits on `readyTabs @> ARRAY[tab]`.
+  @@index([readyTabs], type: Gin)
 }
 
 // --- Producer ------------------------------------------------------------

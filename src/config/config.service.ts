@@ -12,6 +12,7 @@ import {
   PASSWORD_RESET_URL_BASE_DEFAULT,
   type PasswordResetConfig,
   type ProxyConfig,
+  type ReadinessConfig,
   r2EndpointFor,
   type SocialAuthConfig,
 } from "./env.schema";
@@ -100,6 +101,11 @@ export class AppConfigService {
     return (
       this.config.passwordReset ?? { urlBase: PASSWORD_RESET_URL_BASE_DEFAULT }
     );
+  }
+
+  /** B4: READINESS_MATCH_CAP; off unless set to "on". */
+  get readiness(): ReadinessConfig {
+    return this.config.readiness ?? { matchCap: false };
   }
 
   get auth(): AppConfig["auth"] {

@@ -29,21 +29,26 @@ function makePrisma() {
   };
   // B1: gallery writes lock the talent row first (FOR NO KEY UPDATE).
   const $queryRaw = jest.fn().mockResolvedValue([]);
+  // B4: the readiness re-sync reads the talent row (absent here: a no-op).
+  const talentProfile = {
+    findUnique: jest.fn().mockResolvedValue(null),
+    update: jest.fn(),
+  };
+  const tx = { mediaAsset, $queryRaw, talentProfile };
   const prisma = {
-    mediaAsset,
-    $queryRaw,
+    ...tx,
     $transaction: jest.fn().mockImplementation(async (arg: unknown) => {
-      if (typeof arg === "function") return arg({ mediaAsset, $queryRaw });
+      if (typeof arg === "function") return arg(tx);
       return Promise.all(arg as Promise<unknown>[]);
     }),
   };
-  return { prisma, mediaAsset, $queryRaw };
+  return { prisma, mediaAsset, $queryRaw, talentProfile };
 }
 
 function makeRepo() {
-  const { prisma, mediaAsset, $queryRaw } = makePrisma();
+  const { prisma, mediaAsset, $queryRaw, talentProfile } = makePrisma();
   const repo = new MediaRepository(prisma as unknown as PrismaService);
-  return { repo, mediaAsset, $queryRaw, prisma };
+  return { repo, mediaAsset, $queryRaw, talentProfile, prisma };
 }
 
 /** The SQL text of the n-th $queryRaw call (a Prisma.sql template). */
@@ -282,6 +287,44 @@ describe("MediaRepository.remove (B1: one transaction under the talent lock)", (
     mediaAsset.count.mockResolvedValue(0);
     await repo.remove("t1", "m1");
     expect(mediaAsset.update).not.toHaveBeenCalled();
+  });
+
+  // B4: readiness is recomputed in the same transaction, after the showreel
+  // promotion, so a promoted video counts as the showreel.
+  it("re-reads the ready tabs after the promotion (B4)", async () => {
+    const { repo, mediaAsset, talentProfile } = makeRepo();
+    mediaAsset.findFirst
+      .mockResolvedValueOnce(live({ isShowreel: true }))
+      .mockResolvedValueOnce({ id: "oldest-video" });
+    mediaAsset.updateMany.mockResolvedValueOnce({ count: 1 });
+    mediaAsset.count.mockResolvedValue(0);
+    await repo.remove("t1", "m1");
+    expect(mediaAsset.update).toHaveBeenCalledTimes(1);
+    expect(talentProfile.findUnique).toHaveBeenCalledTimes(1);
+    expect(
+      talentProfile.findUnique.mock.invocationCallOrder[0],
+    ).toBeGreaterThan(mediaAsset.update.mock.invocationCallOrder[0]!);
+  });
+
+  it("re-reads the ready tabs after any delete that lands, and only then (B4)", async () => {
+    const { repo, mediaAsset, talentProfile } = makeRepo();
+    mediaAsset.findFirst.mockResolvedValueOnce(live({ kind: "IMAGE" }));
+    mediaAsset.updateMany.mockResolvedValueOnce({ count: 1 });
+    await repo.remove("t1", "m1");
+    expect(talentProfile.findUnique).toHaveBeenCalledTimes(1);
+    expect(
+      talentProfile.findUnique.mock.invocationCallOrder[0],
+    ).toBeGreaterThan(mediaAsset.updateMany.mock.invocationCallOrder[0]!);
+
+    // A delete that lost the race writes nothing, readiness included.
+    const lost = makeRepo();
+    lost.mediaAsset.findFirst.mockResolvedValueOnce(live());
+    lost.mediaAsset.updateMany.mockResolvedValueOnce({ count: 0 });
+    await expect(lost.repo.remove("t1", "m1")).resolves.toBeNull();
+    expect(lost.talentProfile.findUnique).not.toHaveBeenCalled();
+    const gone = makeRepo();
+    await expect(gone.repo.remove("t1", "m1")).resolves.toBeNull();
+    expect(gone.talentProfile.findUnique).not.toHaveBeenCalled();
   });
 });
 
@@ -650,5 +693,72 @@ describe("MediaRepository.relabel (B1)", () => {
       where: { id: "m1" },
       data: { capturedAt },
     });
+  });
+});
+
+describe("MediaRepository — readiness sync in the same transaction (B4)", () => {
+  /** True when the readiness read ran after `writer`'s last call. */
+  const syncedAfter = (writer: jest.Mock, sync: jest.Mock): boolean => {
+    const wrote = writer.mock.invocationCallOrder.at(-1);
+    const synced = sync.mock.invocationCallOrder.at(-1);
+    return wrote !== undefined && synced !== undefined && synced > wrote;
+  };
+
+  it.each([
+    ["a DIGITALS replace (older builds)", "DIGITALS", undefined],
+    ["a DIGITALS add", "DIGITALS", true],
+    ["a NATURAL add", "NATURAL", undefined],
+  ] as const)("re-syncs after %s", async (_label, shotType, addToSlot) => {
+    const { repo, mediaAsset, talentProfile } = makeRepo();
+    mediaAsset.findFirst.mockResolvedValue({
+      id: "d1",
+      isPrimary: false,
+      position: 0,
+    });
+    await repo.createAndEnforcePrimary(
+      "t1",
+      { ...baseCreate, shotType },
+      { addToSlot },
+    );
+    expect(syncedAfter(mediaAsset.create, talentProfile.findUnique)).toBe(true);
+  });
+
+  it("never syncs when setShowreel or setIntro rolls back on a gone target", async () => {
+    const { repo, mediaAsset, talentProfile } = makeRepo();
+    mediaAsset.findFirst.mockResolvedValue(null);
+    await expect(repo.setShowreel("t1", "v1")).rejects.toMatchObject({
+      status: 404,
+    });
+    await expect(repo.setIntro("t1", "v1")).rejects.toMatchObject({
+      status: 404,
+    });
+    expect(talentProfile.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("never syncs when the guarded flag write misses the target (B1's 404)", async () => {
+    const { repo, mediaAsset, talentProfile } = makeRepo();
+    mediaAsset.findFirst.mockResolvedValue({ id: "v1" });
+    mediaAsset.updateMany
+      .mockResolvedValueOnce({ count: 1 }) // the old showreel cleared
+      .mockResolvedValueOnce({ count: 0 }); // the target is gone
+    await expect(repo.setShowreel("t1", "v1")).rejects.toMatchObject({
+      status: 404,
+    });
+    expect(talentProfile.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("re-syncs after setShowreel and setIntro move the flags", async () => {
+    const { repo, mediaAsset, talentProfile } = makeRepo();
+    mediaAsset.findFirst.mockResolvedValue({ id: "v1" });
+    // B1's guarded flag write lands on the target.
+    mediaAsset.updateMany.mockResolvedValue({ count: 1 });
+    await repo.setShowreel("t1", "v1");
+    expect(syncedAfter(mediaAsset.updateMany, talentProfile.findUnique)).toBe(
+      true,
+    );
+    await repo.setIntro("t1", "v1");
+    expect(syncedAfter(mediaAsset.updateMany, talentProfile.findUnique)).toBe(
+      true,
+    );
   });
 });

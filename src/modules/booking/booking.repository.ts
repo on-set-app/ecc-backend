@@ -10,6 +10,7 @@ import type {
 import { shootEndCutoff } from "@shared";
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
+import { lockTalentRow, syncReadyTabs } from "../talent/helpers/readiness";
 
 import { cancelBookingInTx } from "./booking-cancel";
 import { assertBookingOpen, type BookingPair } from "./booking-closed";
@@ -434,6 +435,12 @@ export class BookingRepository {
    * stays BOOKED (it is the source-of-truth for the talent's "I worked this"
    * paper trail; future ratings hang off it). Throws BOOKING_CLOSED while the
    * pair is blocked (the auto-complete sweep skips those).
+   *
+   * Talent profile phase (B4): the completed booking is an On-Set credit, a
+   * readiness input, so the talent's ready tabs are recomputed here. That
+   * writes the talent row, so its lock comes FIRST — the order a block takes
+   * (talent row, then the pair's Application rows) — never after the
+   * Application lock, which could deadlock against a block of the pair.
    */
   async completeInTransaction(
     bookingId: string,
@@ -441,6 +448,7 @@ export class BookingRepository {
     pair: BookingPair,
   ): Promise<BookingWithEmbeds | null> {
     return this.prisma.$transaction(async (tx) => {
+      await lockTalentRow(tx, pair.talentId);
       await this.lockApplication(tx, applicationId);
       await assertBookingOpen(tx, pair);
       const moved = await tx.booking.updateMany({
@@ -448,6 +456,7 @@ export class BookingRepository {
         data: { status: "COMPLETED", completedAt: new Date() },
       });
       if (moved.count === 0) return null;
+      await syncReadyTabs(tx, pair.talentId);
       return tx.booking.findUniqueOrThrow({
         where: { id: bookingId },
         include: this.fullInclude,

@@ -199,6 +199,16 @@ const EnvObject = z.object({
       .optional(),
   ),
 
+  // Talent profile phase (B4): the readiness cap on role match scores (one
+  // point under Strong for a talent ready for none of the role's tabs).
+  // "off" (default) until the app build with the readiness checklist is out:
+  // at deploy nobody is ready, and older builds cannot enter the new inputs.
+  // Ready-first search and tabReady do not depend on it.
+  READINESS_MATCH_CAP: z.preprocess(
+    (v) => (v === "" ? undefined : v),
+    z.enum(["on", "off"]).default("off"),
+  ),
+
   CORS_ALLOWED_ORIGINS: z
     .string()
     .default("")
@@ -350,6 +360,12 @@ export interface PasswordResetConfig {
   readonly urlBase: string;
 }
 
+/** Talent profile phase (B4): READINESS_MATCH_CAP. */
+export interface ReadinessConfig {
+  /** Cap match scores for talent not ready for the role's tab. */
+  readonly matchCap: boolean;
+}
+
 export interface DiditConfig {
   readonly environment: "disabled" | "sandbox" | "live";
   readonly apiKey?: string;
@@ -381,6 +397,7 @@ export interface AppConfig {
   readonly clientLinks?: ClientLinkConfig;
   readonly socialAuth?: SocialAuthConfig;
   readonly passwordReset?: PasswordResetConfig;
+  readonly readiness?: ReadinessConfig;
   readonly auth: {
     readonly accessSecret: string;
     readonly refreshSecret: string;
@@ -467,6 +484,7 @@ export function buildAppConfig(env: Env): AppConfig {
       googleClientIds: Object.freeze([...env.GOOGLE_CLIENT_IDS]),
     },
     passwordReset: { urlBase: env.PASSWORD_RESET_URL_BASE },
+    readiness: { matchCap: env.READINESS_MATCH_CAP === "on" },
     auth: {
       accessSecret: env.JWT_ACCESS_SECRET,
       refreshSecret: env.JWT_REFRESH_SECRET,

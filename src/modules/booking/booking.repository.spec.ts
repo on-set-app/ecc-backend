@@ -28,3 +28,57 @@ describe("BookingRepository.findEligibleForAutoComplete", () => {
     });
   });
 });
+
+// =============================================================================
+// Talent profile phase (B4): completion recomputes readiness, which writes the
+// talent row, so it locks the talent row BEFORE the Application, the order a
+// block takes. The other order deadlocks against a block of the same pair.
+// =============================================================================
+
+describe("BookingRepository.completeInTransaction — lock order (B4)", () => {
+  /** The table a raw row lock names (tagged template or Prisma.sql). */
+  function lockedTable(sql: unknown): string {
+    const parts = (sql as { strings?: readonly string[] }).strings ?? sql;
+    const text = Array.isArray(parts) ? parts.join("?") : String(parts);
+    return /FROM "(\w+)"/.exec(text)?.[1] ?? text;
+  }
+
+  it("locks the talent row, then the Application, then moves the booking", async () => {
+    const order: string[] = [];
+    const $queryRaw = jest.fn(async (sql: unknown) => {
+      order.push(`lock:${lockedTable(sql)}`);
+      return [{ status: "BOOKED" }];
+    });
+    const tx = {
+      $queryRaw,
+      talentProfile: {
+        count: jest.fn().mockResolvedValue(0),
+        findUnique: jest.fn().mockResolvedValue(null),
+        update: jest.fn(),
+      },
+      booking: {
+        updateMany: jest.fn(async () => {
+          order.push("move");
+          return { count: 1 };
+        }),
+        findUniqueOrThrow: jest.fn().mockResolvedValue({ id: "b1" }),
+      },
+    };
+    const prisma = {
+      $transaction: jest.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)),
+    };
+    const repo = new BookingRepository(prisma as unknown as PrismaService);
+
+    await repo.completeInTransaction("b1", "a1", {
+      talentId: "t1",
+      producerId: "p1",
+    });
+
+    // The readiness sync re-locks the talent row (re-entrant) after the move.
+    expect(order.slice(0, 3)).toEqual([
+      "lock:TalentProfile",
+      "lock:Application",
+      "move",
+    ]);
+  });
+});
