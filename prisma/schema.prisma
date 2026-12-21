@@ -2343,3 +2343,22 @@ model ProjectTypeTaxonomyMeta {
   revision  Int      @default(1)
   updatedAt DateTime @updatedAt
 }
+
+// UX phase B3a (value mapping, migration 20261221122000): one row per column
+// value a stored-value mapping changed, so each change can be undone
+// (scripts/ux-b3a-value-mapping-undo.sql). Written by migrations only.
+model ValueMappingBackup {
+  id        Int      @id @default(autoincrement())
+  // Which mapping wrote it ("ux_b3a").
+  mapping   String
+  tableName String
+  rowId     String
+  // The column, or a JSON path inside one ("filters.gender").
+  column    String
+  oldValue  String?
+  // What the mapping wrote; an undo restores only rows still holding it.
+  newValue  String?
+  mappedAt  DateTime @default(now())
+
+  @@index([mapping, tableName, rowId])
+}

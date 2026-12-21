@@ -30,9 +30,9 @@ the new lists is a separate migration that ships later (see "Old → new mapping
 
 ## Old → new mapping
 
-This table is how every rule reads an old value now. The stored rewrite is applied by the follow-up
-value-mapping migration, which ships only once a build that knows the new values is the minimum
-version; until then stored values stay as sent.
+This table is how every rule reads an old value. Migration `20261221122000_ux_b3a_value_lists_mapping`
+applies it to the stored rows (see "The value mapping migration"); it ships only once a build that
+knows the new values is the minimum version, and until then stored values stay as sent.
 
 | List | Old value (stored, or sent by an old build) | New value | Exact? | Why |
 |---|---|---|---|---|
@@ -103,8 +103,8 @@ queueing queries behind it.
 2. `20261221121000_ux_b3a_value_lists_columns`: type `BodyBuild`; columns and CHECKs; one bump of the
    skill taxonomy revision (the level scales changed).
 
-No stored value is rewritten, so a row this release writes from an old build's request holds only
-values the previous API revision knows.
+No stored value is rewritten by these two, so a row written from an old build's request holds only
+values the previous API revision knows. The third migration, the value mapping, is described below.
 
 | Table | Column | Type | Default |
 |---|---|---|---|
@@ -267,6 +267,30 @@ other producers, search and client links still leave the talent out.
   can appear in `travelReadiness` (`SELECTED_GOVERNORATES`), owner `visibility`
   (`VERIFIED_PRODUCERS`), `eyeColor`, `hairColor` and `availabilityStatus`; the build shows them and
   does not refuse a save over them.
+
+## The value mapping migration
+
+`20261221122000_ux_b3a_value_lists_mapping` moves every stored old value to its new value, as the
+mapping table says: talent gender, role gender, the `gender` of a saved search's filters, visibility,
+availability (with `busyUntil` and `availableFrom`) and travel. Skill levels, colours and sizes are
+not touched.
+
+- It merges only after the mapping is approved and a mobile build that knows the new values is the
+  minimum version: a shipped build would otherwise read a mapped value it does not know, or write the
+  old one back.
+- `lock_timeout = '5s'`; it locks `TalentProfile`, `Role` and `SavedSearch` against writes (reads go
+  on) while it copies and updates.
+- Before changing a row it copies every column value that changes into `ValueMappingBackup`
+  (`mapping` = `ux_b3a`, `tableName`, `rowId`, `column` — `filters.gender` for a saved search —,
+  `oldValue`, `newValue`, `mappedAt`). An availability change records all three columns of the row.
+- Idempotent: a second run finds no old value, copies nothing and changes nothing. The same file can be
+  run again by hand to map rows written later with old values.
+- Undo: `scripts/ux-b3a-value-mapping-undo.sql` (run with `psql -1`) puts every backed-up value back
+  where the row still holds what the mapping wrote, keeps a value changed since, and removes the
+  backup rows it applied. It is safe only while the API still accepts the old values.
+- Once it has run and the minimum mobile version knows the new values, the old-value compatibility
+  described above (old values accepted on input, old values read as new ones in rules and filters)
+  can be removed in a later step. This migration removes none of it.
 
 ## Rollout
 
