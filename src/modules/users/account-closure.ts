@@ -124,6 +124,16 @@ export async function closeAccountActivity(
         data: { closedAt: now },
       });
     }
+
+    // UX phase B6: leave every team, close this producer's own teams and
+    // take back the invites still waiting on them.
+    await tx.projectMember.deleteMany({
+      where: { OR: [{ userId: args.userId }, { project: { producerId } }] },
+    });
+    await tx.projectInvite.updateMany({
+      where: { project: { producerId }, status: "PENDING" },
+      data: { status: "REVOKED", respondedAt: now },
+    });
   }
 
   // --- Talent: withdraw what is still in play ------------------------------

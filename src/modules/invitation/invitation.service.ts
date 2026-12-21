@@ -14,7 +14,12 @@ import type {
   ListSentInvitationsQuery,
   SentInvitationListResult,
 } from "@shared";
-import { Events, INVITE_ROLES_MAX, SENT_INVITATIONS_MAX } from "@shared";
+import {
+  Events,
+  INVITE_ROLES_MAX,
+  ProjectActions,
+  SENT_INVITATIONS_MAX,
+} from "@shared";
 
 import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
 import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
@@ -27,6 +32,7 @@ import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import { ApplicationRepository } from "../application/application.repository";
 import { roleNotOpenReason } from "../application/role-open";
 import { ProducerRepository } from "../producer/producer.repository";
+import { ProjectAccessService } from "../project-team/project-access.service";
 import { TalentRepository } from "../talent/talent.repository";
 import { TalentService } from "../talent/talent.service";
 
@@ -45,9 +51,13 @@ import { emitSettled } from "../../common/events/emit-settled";
 // InvitationService — Sprint 10 invite-to-apply.
 // -----------------------------------------------------------------------------
 // Rules:
-//   - Producers invite only to their OWN roles (else 404, ownership leak
-//     guard) that are open: a talent could apply right now
+//   - Producers invite only to their OWN roles, or (UX phase B6) the roles
+//     of a project whose team they are on with TALENT_INVITE (else 404,
+//     ownership leak guard), that are open: a talent could apply right now
 //     (roleNotOpenReason) — else 403 INVITATION_NOT_ALLOWED ROLE_NOT_OPEN.
+//     A team member's invitation is the project's (its producerId), and
+//     the talent rule below holds for the project's producer and the
+//     member's own.
 //   - Talent must be visible to this producer under the same rules as
 //     search (PUBLIC, not blocked, minor-consent approved) — otherwise
 //     404 so hidden profiles can't be probed via invites.
@@ -108,6 +118,8 @@ export class InvitationService {
     private readonly events: EventEmitter2,
     // The producer's GET /v1/talents/:id gate, for the invite sheet.
     private readonly talentViews: TalentService,
+    // UX phase B6: the owner or a team member whose permission allows it.
+    private readonly access: ProjectAccessService,
   ) {}
 
   async invite(
@@ -118,9 +130,15 @@ export class InvitationService {
     if (!producer) throw new ForbiddenError("Producer profile required");
 
     const role = await this.repo.findRoleForInvite(input.roleId);
-    if (!role || role.project.producerId !== producer.id) {
-      throw new NotFoundError("Role not found");
-    }
+    if (!role) throw new NotFoundError("Role not found");
+    await this.access.check(
+      userId,
+      producer.id,
+      { id: role.projectId, producerId: role.project.producerId },
+      ProjectActions.TALENT_INVITE,
+      "Role not found",
+    );
+    const projectProducerId = role.project.producerId;
     // A role a talent could not apply to is not invitable either.
     if (roleNotOpenReason(role, new Date()) !== null) {
       throw refuse(
@@ -130,7 +148,11 @@ export class InvitationService {
     }
 
     const talent = await this.talents.findById(input.talentId);
-    if (!talent || !invitableBy(talent, producer.id)) {
+    if (
+      !talent ||
+      !invitableBy(talent, projectProducerId) ||
+      !invitableBy(talent, producer.id)
+    ) {
       throw new NotFoundError("Talent not found");
     }
 
@@ -156,7 +178,7 @@ export class InvitationService {
       created = await this.repo.create({
         roleId: input.roleId,
         talentId: input.talentId,
-        producerId: producer.id,
+        producerId: projectProducerId,
         // Same contact-leak policy as chat and application notes: a note is
         // read before any booking, so contact details stay hidden.
         note: redactContactDetails(input.note) ?? null,
@@ -173,7 +195,7 @@ export class InvitationService {
       roleId: input.roleId,
       talentId: input.talentId,
       recipientUserId: talent.userId,
-      producerCompanyName: producer.companyName,
+      producerCompanyName: role.project.producer.companyName,
       roleTitle: role.title,
       projectTitle: role.project.title,
     };
@@ -207,7 +229,8 @@ export class InvitationService {
   /**
    * Producer-side: the invitations the caller has sent one talent, any
    * status, so the invite sheet can show "Invited" after a restart. Scoped
-   * to the caller's producer id — a talentId of someone they never invited
+   * to the caller's producer id and (UX phase B6) the projects they may
+   * invite to as a team member — a talentId of someone never invited there
    * simply returns no items (no visibility oracle).
    */
   async listSent(
@@ -216,8 +239,19 @@ export class InvitationService {
   ): Promise<SentInvitationListResult> {
     const producer = await this.producers.findByUserId(userId);
     if (!producer) throw new ForbiddenError("Producer profile required");
+    const memberProjects = this.access.memberProjectsWhere(
+      userId,
+      ProjectActions.TALENT_INVITE,
+    );
     const rows = await this.repo.listSentByProducer({
-      producerId: producer.id,
+      scope: memberProjects
+        ? {
+            OR: [
+              { producerId: producer.id },
+              { role: { project: memberProjects } },
+            ],
+          }
+        : { producerId: producer.id },
       talentId: query.talentId,
       roleId: query.roleId,
       limit: SENT_INVITATIONS_MAX,
@@ -231,7 +265,9 @@ export class InvitationService {
    * application status) over INVITED (any invitation status) over NONE.
    * Gated exactly like GET /v1/talents/:id for this producer. canInvite is
    * POST /v1/invitations' talent rule: the gate also lets a producer open a
-   * non-PUBLIC applicant, who still cannot be invited.
+   * non-PUBLIC applicant, who still cannot be invited. UX phase B6: the
+   * roles of projects the caller may invite to as a team member too, less
+   * those whose producer the talent blocked (an invite there answers 404).
    */
   async listInviteRoles(
     userId: string,
@@ -245,12 +281,21 @@ export class InvitationService {
     );
 
     const now = new Date();
+    const memberProjects = this.access.memberProjectsWhere(
+      userId,
+      ProjectActions.TALENT_INVITE,
+    );
     const candidates = await this.repo.listOpenRoleCandidates(
-      producer.id,
+      memberProjects
+        ? { OR: [{ producerId: producer.id }, memberProjects] }
+        : { producerId: producer.id },
       INVITE_ROLES_MAX,
     );
     const roles = candidates.filter(
-      (role) => roleNotOpenReason(role, now) === null,
+      (role) =>
+        roleNotOpenReason(role, now) === null &&
+        (role.project.producerId === producer.id ||
+          !talent.blockedProducers.includes(role.project.producerId)),
     );
     const roleIds = roles.map((role) => role.id);
     const [applications, invitations] =

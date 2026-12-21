@@ -1,5 +1,10 @@
 import { Injectable } from "@nestjs/common";
-import type { Prisma, Project, ProjectStatus } from "@prisma/client";
+import type {
+  Prisma,
+  Project,
+  ProjectMemberPermission,
+  ProjectStatus,
+} from "@prisma/client";
 
 import {
   ApplicationStatuses,
@@ -32,6 +37,12 @@ export interface LiveBookingBlocker {
  */
 export type ProjectStatsRow = ProjectStats;
 
+/** UX phase B6: a dashboard list row (see listForUser). */
+export type ProjectListRow = ProjectWithRoles & {
+  producer: { userId: string; companyName: string };
+  members: { permission: ProjectMemberPermission }[];
+};
+
 export type CloseProjectResult =
   | { raced: true; liveBookingCount: number }
   | {
@@ -52,19 +63,46 @@ export class ProjectRepository {
     });
   }
 
-  /** Producer dashboard list. Newest first; optional status filter. */
-  listForProducer(
-    producerId: string,
+  /**
+   * Producer dashboard list. Newest first; optional status filter. UX phase
+   * B6: `scope` is ProjectAccessService.projectsWhere (owned and member
+   * projects); each row carries its owner and the reader's membership.
+   */
+  listForUser(
+    userId: string,
+    scope: Prisma.ProjectWhereInput,
     filter: { status?: ProjectStatus } = {},
-  ): Promise<ProjectWithRoles[]> {
+  ): Promise<ProjectListRow[]> {
     return this.prisma.project.findMany({
       where: {
-        producerId,
-        deletedAt: null,
-        ...(filter.status ? { status: filter.status } : {}),
+        AND: [
+          scope,
+          {
+            deletedAt: null,
+            ...(filter.status ? { status: filter.status } : {}),
+          },
+        ],
       },
       orderBy: { createdAt: "desc" },
-      include: { roles: { orderBy: { createdAt: "asc" } } },
+      include: {
+        roles: { orderBy: { createdAt: "asc" } },
+        producer: { select: { userId: true, companyName: true } },
+        members: { where: { userId }, select: { permission: true } },
+      },
+    });
+  }
+
+  /**
+   * UX phase B6: the projects (not deleted) on which `userId` is a team
+   * member, with their owner's producer profile. Dashboard stats group them by
+   * owner, as the booked count reads the owner's blocks.
+   */
+  listMemberProjectRefs(
+    userId: string,
+  ): Promise<{ id: string; producerId: string }[]> {
+    return this.prisma.project.findMany({
+      where: { deletedAt: null, members: { some: { userId } } },
+      select: { id: true, producerId: true },
     });
   }
 
@@ -351,14 +389,16 @@ export class ProjectRepository {
   async statsForProducer(
     producerId: string,
     liveStatuses: readonly ApplicationStatus[],
-    projectId?: string,
+    // UX phase B6: some of the producer's projects (a team member's view of
+    // them) instead of all of them.
+    projectIds?: readonly string[],
   ): Promise<ProjectStatsRow[]> {
     const roles = await this.prisma.role.findMany({
       where: {
         project: {
           producerId,
           deletedAt: null,
-          ...(projectId ? { id: projectId } : {}),
+          ...(projectIds ? { id: { in: [...projectIds] } } : {}),
         },
       },
       select: { id: true, title: true, projectId: true },
@@ -474,13 +514,5 @@ export class ProjectRepository {
       data: { producerSeenAt: seenAt },
     });
     return result.count;
-  }
-
-  /** Does this producer own this project? Used before any projectId-keyed read. */
-  async ownsProject(producerId: string, projectId: string): Promise<boolean> {
-    const count = await this.prisma.project.count({
-      where: { id: projectId, producerId, deletedAt: null },
-    });
-    return count > 0;
   }
 }

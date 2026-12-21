@@ -223,7 +223,12 @@ describe("integration — producer private notes (R-16)", () => {
       "  First  ",
     );
     expect(first.body).toBe("First");
-    expect(first).not.toHaveProperty("authorUserId");
+    // UX phase B6: notes are the team's, so each one names its author.
+    expect(first).toMatchObject({
+      authorUserId: producer.userId,
+      authorName: "Studio 0000",
+      mine: true,
+    });
     await new Promise((resolve) => setTimeout(resolve, 5));
     const second = await addNote(
       producer.token,

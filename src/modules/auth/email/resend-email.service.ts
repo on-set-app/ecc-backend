@@ -5,6 +5,7 @@ import type {
   EmailPort,
   LoginCodeEmail,
   PasswordResetEmail,
+  ProjectInviteEmail,
 } from "../ports/email.port";
 
 import {
@@ -12,6 +13,7 @@ import {
   type RenderedEmail,
 } from "./login-code.template";
 import { renderPasswordResetEmail } from "./password-reset.template";
+import { renderProjectInviteEmail } from "./project-invite.template";
 import { redactEmail } from "./redact-email";
 
 // =============================================================================
@@ -44,6 +46,14 @@ export class ResendEmailService implements EmailPort {
       message.to,
       renderPasswordResetEmail(message),
       "password reset email",
+    );
+  }
+
+  async sendProjectInvite(message: ProjectInviteEmail): Promise<void> {
+    await this.send(
+      message.to,
+      renderProjectInviteEmail(message),
+      "project team invite",
     );
   }
 

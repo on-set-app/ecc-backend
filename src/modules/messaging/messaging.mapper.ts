@@ -9,11 +9,12 @@ import type {
   User,
 } from "@prisma/client";
 
-import type {
-  MessageView,
-  ThreadContextPreview,
-  ThreadParticipantPreview,
-  ThreadView,
+import {
+  MessageKinds,
+  type MessageView,
+  type ThreadContextPreview,
+  type ThreadParticipantPreview,
+  type ThreadView,
 } from "@shared";
 
 import {
@@ -100,6 +101,18 @@ function senderDisplayName(from: MessageWithFromUser["from"]): string | null {
   if (from.role === "PRODUCER" && from.producerProfile) {
     return from.producerProfile.companyName;
   }
+  return null;
+}
+
+/**
+ * UX phase B6: the side of the thread a USER message came from, by its
+ * sender's role (a project's team members are producers, on its PRODUCER
+ * side). Null for SYSTEM lines and a sender who is gone.
+ */
+function senderSide(message: MessageWithFromUser): MessageView["fromSide"] {
+  if (message.kind !== MessageKinds.User || !message.from) return null;
+  if (message.from.role === "TALENT") return "TALENT";
+  if (message.from.role === "PRODUCER") return "PRODUCER";
   return null;
 }
 
@@ -255,6 +268,7 @@ export function toMessageView(
     body: messageBodyFor(message, viewer),
     fromId: message.fromId ?? null,
     fromDisplayName: senderDisplayName(message.from),
+    fromSide: senderSide(message),
     flagged: message.flagged,
     systemEventType: message.systemEventType ?? null,
     bookingId: message.bookingId ?? null,

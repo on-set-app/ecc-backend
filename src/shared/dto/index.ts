@@ -30,5 +30,7 @@ export * from "./media";
 export * from "./name";
 export * from "./verification";
 export * from "./project";
+// UX phase B6: project team.
+export * from "./project-team";
 export * from "./common";
 export * from "./admin-metrics";

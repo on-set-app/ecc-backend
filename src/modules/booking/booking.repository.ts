@@ -178,16 +178,24 @@ export class BookingRepository {
   }
 
   listForProducer(
-    producerId: string,
+    // UX phase B6: the producer's own bookings, or those and the bookings of
+    // the projects they are a team member of.
+    scope: Prisma.BookingWhereInput,
     filter: ListForActorFilter,
   ): Promise<BookingWithEmbeds[]> {
     return this.prisma.booking.findMany({
       where: {
-        producerId,
-        ...(filter.statuses.length > 0
-          ? { status: { in: [...filter.statuses] } }
-          : {}),
-        ...(filter.projectId ? { role: { projectId: filter.projectId } } : {}),
+        AND: [
+          scope,
+          {
+            ...(filter.statuses.length > 0
+              ? { status: { in: [...filter.statuses] } }
+              : {}),
+            ...(filter.projectId
+              ? { role: { projectId: filter.projectId } }
+              : {}),
+          },
+        ],
       },
       take: filter.limit + 1,
       ...(filter.cursorId ? { cursor: { id: filter.cursorId }, skip: 1 } : {}),

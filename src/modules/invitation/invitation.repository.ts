@@ -64,6 +64,8 @@ const ROLE_FOR_INVITE_SELECT = {
           deletedAt: true,
           hiddenAt: true,
           user: { select: { deletedAt: true, suspendedAt: true } },
+          // UX phase B6: a team member's invite is sent in the project's name.
+          companyName: true,
         },
       },
     },
@@ -102,22 +104,24 @@ export class InvitationRepository {
   }
 
   /**
-   * Invite sheet: the producer's roles that might be open (PUBLISHED, not
-   * deleted or hidden, role not closed), newest project first, then role
-   * creation order. The caller applies roleNotOpenReason to the rest.
+   * Invite sheet: the roles that might be open (PUBLISHED, not deleted or
+   * hidden, role not closed) of the projects in `projects` (the producer's
+   * own and, UX phase B6, those they may invite to as a team member), newest
+   * project first, then role creation order. The caller applies
+   * roleNotOpenReason to the rest.
    */
   listOpenRoleCandidates(
-    producerId: string,
+    projects: Prisma.ProjectWhereInput,
     limit: number,
   ): Promise<RoleForInvite[]> {
     return this.prisma.role.findMany({
       where: {
         closedAt: null,
         project: {
-          producerId,
-          status: "PUBLISHED",
-          deletedAt: null,
-          hiddenAt: null,
+          AND: [
+            projects,
+            { status: "PUBLISHED", deletedAt: null, hiddenAt: null },
+          ],
         },
       },
       orderBy: [
@@ -187,16 +191,22 @@ export class InvitationRepository {
 
   /** Producer-side: what this producer sent one talent, newest first. */
   listSentByProducer(filter: {
-    producerId: string;
+    // The producer's own invitations or (UX phase B6) those and the ones on
+    // projects they may invite to as a team member.
+    scope: Prisma.InvitationWhereInput;
     talentId: string;
     roleId?: string;
     limit: number;
   }): Promise<Invitation[]> {
     return this.prisma.invitation.findMany({
       where: {
-        producerId: filter.producerId,
-        talentId: filter.talentId,
-        ...(filter.roleId ? { roleId: filter.roleId } : {}),
+        AND: [
+          filter.scope,
+          {
+            talentId: filter.talentId,
+            ...(filter.roleId ? { roleId: filter.roleId } : {}),
+          },
+        ],
       },
       take: filter.limit,
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],

@@ -9,6 +9,7 @@ import {
   InvitationNotPendingError,
   TalentProfileUnavailableError,
 } from "../../common/errors/domain-errors";
+import { fakeProjectAccess } from "../../../test/helpers/project-access";
 import type { ApplicationRepository } from "../application/application.repository";
 import type { ProducerRepository } from "../producer/producer.repository";
 import type { TalentRepository } from "../talent/talent.repository";
@@ -61,6 +62,7 @@ const OPEN_ROLE = {
         deletedAt: null as Date | null,
         suspendedAt: null as Date | null,
       },
+      companyName: "Mizan Studios",
     },
   },
 };
@@ -95,6 +97,8 @@ function makeService(
   overrides: {
     role?: typeof OPEN_ROLE | null;
     talent?: typeof TALENT | null;
+    // UX phase B6: `${projectId}:${userId}` → permission.
+    members?: Record<string, "EDITOR" | "REVIEWER" | "VIEWER">;
   } = {},
 ) {
   const repo = {
@@ -141,6 +145,7 @@ function makeService(
     applications as unknown as ApplicationRepository,
     events as unknown as EventEmitter2,
     talentViews as unknown as TalentService,
+    fakeProjectAccess({ members: overrides.members }).access,
   );
   return {
     service,
@@ -323,6 +328,14 @@ describe("invitation conflict field (deprecated)", () => {
   });
 });
 
+/** UX phase B6: the projects u-prod may invite to as a team member. */
+const MEMBER_PROJECTS = {
+  members: { some: { userId: "u-prod", permission: { in: ["EDITOR"] } } },
+};
+const SENT_SCOPE = {
+  OR: [{ producerId: "p1" }, { role: { project: MEMBER_PROJECTS } }],
+};
+
 describe("InvitationService.listSent", () => {
   it("returns the caller's sent invitations for one talent, slim shape", async () => {
     const { service, repo } = makeService();
@@ -333,7 +346,7 @@ describe("InvitationService.listSent", () => {
     const result = await service.listSent("u-prod", { talentId: "t1" });
 
     expect(repo.listSentByProducer).toHaveBeenCalledWith(
-      expect.objectContaining({ producerId: "p1", talentId: "t1" }),
+      expect.objectContaining({ scope: SENT_SCOPE, talentId: "t1" }),
     );
     expect(result).toEqual({
       items: [
@@ -353,7 +366,7 @@ describe("InvitationService.listSent", () => {
     await service.listSent("u-prod", { talentId: "t1", roleId: "r9" });
     expect(repo.listSentByProducer).toHaveBeenCalledWith(
       expect.objectContaining({
-        producerId: "p1",
+        scope: SENT_SCOPE,
         talentId: "t1",
         roleId: "r9",
       }),
@@ -539,7 +552,10 @@ describe("InvitationService.listInviteRoles", () => {
         },
       ],
     });
-    expect(repo.listOpenRoleCandidates).toHaveBeenCalledWith("p1", 200);
+    expect(repo.listOpenRoleCandidates).toHaveBeenCalledWith(
+      { OR: [{ producerId: "p1" }, MEMBER_PROJECTS] },
+      200,
+    );
     expect(repo.findApplicationsForTalent).toHaveBeenCalledWith("t1", [
       "r1",
       "r2",
@@ -641,5 +657,85 @@ describe("InvitationService.listInviteRoles", () => {
       ForbiddenError,
     );
     expect(talentViews.assertProducerMayViewById).not.toHaveBeenCalled();
+  });
+});
+
+// =============================================================================
+// UX phase B6 — a project's team members invite through the permission
+// matrix; the invitation is the project's.
+// =============================================================================
+describe("InvitationService — project team (UX phase B6)", () => {
+  const TEAM_ROLE = {
+    ...OPEN_ROLE,
+    project: {
+      ...OPEN_ROLE.project,
+      producerId: "p-owner",
+      producer: { ...OPEN_ROLE.project.producer, companyName: "Owner Co" },
+    },
+  };
+
+  it("lets an editor invite in the project's name", async () => {
+    const { service, repo, events } = makeService({
+      role: TEAM_ROLE,
+      members: { "proj1:u-prod": "EDITOR" },
+    });
+
+    await service.invite("u-prod", INPUT);
+
+    expect(repo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ producerId: "p-owner" }),
+    );
+    expect(events.emitAsync).toHaveBeenCalledWith(
+      Events.InvitationCreated,
+      expect.objectContaining({ producerCompanyName: "Owner Co" }),
+    );
+  });
+
+  it.each(["REVIEWER", "VIEWER"] as const)(
+    "refuses a %s with 403 PROJECT_PERMISSION_DENIED",
+    async (permission) => {
+      const { service, repo } = makeService({
+        role: TEAM_ROLE,
+        members: { "proj1:u-prod": permission },
+      });
+      await expect(service.invite("u-prod", INPUT)).rejects.toMatchObject({
+        code: "PROJECT_PERMISSION_DENIED",
+        params: { action: "TALENT_INVITE" },
+      });
+      expect(repo.create).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([["p-owner"], ["p1"]])(
+    "404s the talent when they blocked %s (the project's or the editor's own)",
+    async (blocked) => {
+      const { service, repo } = makeService({
+        role: TEAM_ROLE,
+        talent: { ...TALENT, blockedProducers: [blocked] },
+        members: { "proj1:u-prod": "EDITOR" },
+      });
+      await expect(service.invite("u-prod", INPUT)).rejects.toBeInstanceOf(
+        NotFoundError,
+      );
+      expect(repo.create).not.toHaveBeenCalled();
+    },
+  );
+
+  it("leaves out a team project's roles whose producer the talent blocked", async () => {
+    const { service, repo, talentViews } = makeService({
+      members: { "proj2:u-prod": "EDITOR" },
+    });
+    talentViews.assertProducerMayViewById.mockResolvedValue({
+      ...TALENT,
+      blockedProducers: ["p-owner"],
+    });
+    repo.listOpenRoleCandidates.mockResolvedValue([
+      roleRow("r1"),
+      roleRow("r2", { projectId: "proj2", project: TEAM_ROLE.project }),
+    ]);
+
+    const result = await service.listInviteRoles("u-prod", { talentId: "t1" });
+
+    expect(result.items.map((item) => item.roleId)).toEqual(["r1"]);
   });
 });

@@ -1,0 +1,287 @@
+# UX phase B6: project team
+
+A project's owner can bring other producer accounts onto the project as **editors**, **reviewers** or
+**viewers**. This page lists the endpoints, the permission matrix and the rules behind them. Errors use
+the usual problem+json envelope (`code`, `status`, `title`, `detail`, `params`). Shared types live in
+`src/shared/dto/project-team.ts`, enums in `src/shared/enums/index.ts` and the matrix in
+`src/shared/constants/project-team.ts` (all exported from `@shared`, so the app can call
+`projectPermissionAllows(permission, action)` to hide what a member cannot do).
+
+## 1. Model
+
+- **Owner** (implicit, no row): the user behind the project's `ProducerProfile` (`Project.producerId`).
+  Always `OWNER`; cannot be removed, invited, demoted or transferred.
+- **Member** (`ProjectMember` row): `projectId`, `userId`, `permission` (`EDITOR | REVIEWER | VIEWER`),
+  `invitedByUserId`, timestamps. One row per (project, user). Members are producer accounts with a
+  producer profile (checked when they accept).
+- **Invite** (`ProjectInvite` row): by email (trimmed, lower-cased). `permission`, `status`, `expiresAt`,
+  `sendCount`, `lastSentAt`, `respondedAt`, `acceptedUserId`. At most one `PENDING` invite per
+  (project, email) (partial unique index).
+- Members act **on behalf of the project**: an offer, an invite-to-apply or a thread they touch stays the
+  project's (`producerId` = the owner's producer profile), so the talent always sees the project's
+  company. The acting user is recorded where a row has an author (`Message.fromId`, note author,
+  client link `ownerUserId`, invite `invitedByUserId`).
+- Access is read from the database on every request (no cache): removing a member or lowering a
+  permission takes effect on their next request.
+
+## 2. Enums (new)
+
+| enum | values | where |
+|---|---|---|
+| `ProjectPermission` | `OWNER`, `EDITOR`, `REVIEWER`, `VIEWER` | wire only (`OWNER` is never stored) |
+| `ProjectMemberPermission` | `EDITOR`, `REVIEWER`, `VIEWER` | invite input, member rows (Postgres enum) |
+| `ProjectInviteStatus` | `PENDING`, `ACCEPTED`, `DECLINED`, `REVOKED`, `EXPIRED` | Postgres enum; `EXPIRED` is also reported for a `PENDING` row past `expiresAt` |
+| `ProjectAction` | see the matrix | shared constant, used by the server and the app |
+| `NotificationType` (+2) | `PROJECT_TEAM_INVITE`, `PROJECT_TEAM_JOINED` | `ALTER TYPE ... ADD VALUE` |
+
+Constants: `PROJECT_TEAM_MAX = 20` (members + `PENDING` invites per project; an expired invite still counts
+until it is revoked or replaced, so a resend never changes the count),
+`PROJECT_INVITE_TTL_DAYS = 14` (from the last send), `PROJECT_INVITE_RESEND_COOLDOWN_SECONDS = 600`,
+`PROJECT_INVITE_MAX_SENDS = 5` (per invite), `PROJECT_INVITES_PER_DAY = 30` (new invites per inviter,
+rolling 24 hours).
+
+## 3. Permission matrix
+
+Y = allowed. A **member** without the permission gets **403 `PROJECT_PERMISSION_DENIED`**
+(`params: { permission, action }`). A producer with **no access** to the project (not owner, not
+member, or removed) gets the same **404** a stranger gets today (`NOT_FOUND`, "Project / Role /
+Application / Booking / Client link / Thread not found"). A talent or admin token on a PRODUCER route
+gets **403 `FORBIDDEN`** (role guard, unchanged); no token **401 `UNAUTHORIZED`**.
+
+| action (`ProjectAction`) | endpoints | OWNER | EDITOR | REVIEWER | VIEWER |
+|---|---|:-:|:-:|:-:|:-:|
+| `PROJECT_VIEW` | `GET /v1/projects/me`, `GET /v1/projects/me/stats` (rows for every project I can open), `GET /v1/projects/:id`, `GET /v1/projects/:id/stats` | Y | Y | Y | Y |
+| `APPLICATIONS_MARK_SEEN` | `POST /v1/projects/:id/applications/seen`; opening `GET /v1/applications/:id` stamps "seen" too | Y | Y | Y | Y |
+| `PROJECT_EDIT` | `PATCH /v1/projects/:id`, `POST /v1/projects/:id/cover-url`, `POST /v1/projects/:id/reopen-applications` | Y | Y | – | – |
+| `PROJECT_SUBMIT` | `POST /v1/projects/:id/submit` | Y | Y | – | – |
+| `PROJECT_CLOSE` | `POST /v1/projects/:id/close` | Y | – | – | – |
+| `PROJECT_DELETE` | `DELETE /v1/projects/:id` | Y | – | – | – |
+| `ROLE_EDIT` | `POST /v1/projects/:id/roles`, `PATCH /v1/roles/:id`, `DELETE /v1/roles/:id`, `POST /v1/roles/:id/close`, `POST /v1/roles/:id/reopen` | Y | Y | – | – |
+| `APPLICANT_VIEW` | `GET /v1/projects/:id/applications`, `GET /v1/applications/:id` | Y | Y | Y | Y |
+| `APPLICANT_SHORTLIST` | `POST /v1/applications/:id/shortlist` | Y | Y | Y | – |
+| `APPLICANT_DECIDE` | `POST /v1/applications/:id/unshortlist`, `POST /v1/applications/:id/reject`, `POST /v1/applications/reject` (bulk) | Y | Y | – | – |
+| `NOTE_VIEW` | `GET /v1/applications/:id/notes` (team notes) | Y | Y | Y | Y |
+| `NOTE_WRITE` | `POST /v1/applications/:id/notes`, `DELETE .../notes/:noteId` on **own** notes | Y | Y | Y | – |
+| `NOTE_DELETE_ANY` | `DELETE .../notes/:noteId` on **anyone's** note | Y | – | – | – |
+| `BOOKING_VIEW` | `GET /v1/bookings` (rows of every project I can open), `GET /v1/bookings/:id` | Y | Y | Y | Y |
+| `OFFER_SEND` | `POST /v1/applications/:id/book` | Y | Y | – | – |
+| `BOOKING_MANAGE` | `POST /v1/bookings/:id/cancel`, `POST /v1/bookings/:id/complete`; the talent's allergies on `GET /v1/bookings/:id` (ACCEPTED only, as today, and not when the talent blocked the reader's own producer profile) | Y | Y | – | – |
+| `TALENT_INVITE` | `POST /v1/invitations` (a role of this project), `GET /v1/invitations/sent`, `GET /v1/invitations/roles` (roles of projects where I may invite) | Y | Y | – | – |
+| `CLIENT_LINK_MANAGE` | `GET` / `POST /v1/projects/:id/client-links`, `GET` / `PATCH /v1/client-links/:id` | Y | Y | – | – |
+| `MESSAGE` | `GET /v1/threads/:id`, `GET /v1/threads/:id/messages`, `POST /v1/threads/:id/messages`, `POST /v1/threads/:id/read` on the project's threads | Y | Y | – | – |
+| `TEAM_VIEW` | `GET /v1/projects/:id/team` | Y | Y | Y | Y |
+| `TEAM_MANAGE` | invite, resend, revoke, change a permission, remove a member | Y | – | – | – |
+| `TEAM_LEAVE` | `DELETE /v1/projects/:id/team/members/me` | – | Y | Y | Y |
+
+Owner only and unchanged (no member path at all, 404 for members as for strangers): rating a talent
+(`/v1/bookings/:id/rating(s)`: booking participants only), plan / billing, account and producer
+profile, project transfer (not offered).
+
+Not project actions, so not widened: talent search, saved talent and `GET /v1/talents/:id` keep the
+member's **own** account rules (search lock, visibility, blocks). The applicant screen's data
+(`ApplicationView`: talent preview, attached media, notes) is project-scoped and works for every member.
+
+Blocks: a talent's block of the **project's** producer applies as today. A block of the **member's
+own** producer profile makes that talent's application, booking and thread read-only for that member
+exactly as a block does for the owner: changes answer `403 APPLICATION_CLOSED` / `403 BOOKING_CLOSED`,
+a message answers `409 THREAD_CLOSED`, an invite-to-apply answers `404 NOT_FOUND` ("Talent not found").
+
+## 4. New endpoints
+
+All PRODUCER scope (`@RoleScope("PRODUCER")`, `@Roles("PRODUCER")`). Suspended accounts: the usual
+403 `ACCOUNT_SUSPENDED` on writes.
+
+### `GET /v1/projects/:projectId/team` (TEAM_VIEW)
+
+```jsonc
+{
+  "projectId": "ck_project",
+  "myPermission": "OWNER",                  // ProjectPermission of the caller
+  "maxTeamSize": 20,
+  "owner": { "userId": "ck_u1", "name": "Studio One", "logoUrl": null, "permission": "OWNER" },
+  "members": [
+    {
+      "userId": "ck_u2", "name": "Studio Two", "logoUrl": "https://…", "permission": "EDITOR",
+      "joinedAt": "2026-12-21T10:00:00.000Z",
+      "email": "member@example.com"      // OWNER's view only; key absent for members
+    }
+  ],
+  "invites": [ ProjectInviteView ]       // OWNER's view only; null for members
+}
+```
+
+`name` is the member's producer company name (public on their producer page), never their contact
+name or legal name. Members are ordered by `joinedAt`. `invites` lists `PENDING` (live or `EXPIRED`)
+and `DECLINED` invites, newest first, at most 50.
+
+`ProjectInviteView`:
+
+```jsonc
+{
+  "id": "ck_invite", "projectId": "ck_project", "email": "new@example.com",
+  "permission": "REVIEWER",
+  "status": "PENDING",                     // PENDING | ACCEPTED | DECLINED | REVOKED | EXPIRED
+  "expiresAt": "2027-01-04T10:00:00.000Z",
+  "lastSentAt": "2026-12-21T10:00:00.000Z",
+  "sendCount": 1,
+  "respondedAt": null,
+  "createdAt": "2026-12-21T10:00:00.000Z"
+}
+```
+
+### `POST /v1/projects/:projectId/team/invites` (TEAM_MANAGE) → 201 `ProjectInviteView`
+
+Body `{ "email": "new@example.com", "permission": "EDITOR" | "REVIEWER" | "VIEWER" }` (email trimmed
+and lower-cased, max 254).
+
+- The answer is the same whether or not the address has an ON-SET account (no enumeration). An email is
+  always sent to the address (no link, nothing to sign in with; in the account's language when the address
+  has an open account, else the owner's). A bell notification `PROJECT_TEAM_INVITE` is added only when the
+  address belongs to a producer account with a verified email. Email delivery is best effort: a provider
+  failure is logged and the invite stands (the owner can resend).
+- `409 PROJECT_MEMBER_EXISTS` (`params.permission`) when the email is the owner's own or a current
+  member's (the owner already sees both).
+- `409 PROJECT_INVITE_EXISTS` (`params.inviteId`) when a live `PENDING` invite exists for the email
+  (resend it instead). An expired `PENDING` invite is marked `EXPIRED` and a new one is created.
+- `409 PROJECT_TEAM_FULL` (`params.max`) when members + pending invites would pass 20.
+- `429 PROJECT_INVITE_SEND_LIMIT` (`params: { reason: "DAILY", max: 30 }`) past 30 new invites by this
+  owner in 24 hours (on any of their projects; revoked ones count).
+- 400 `VALIDATION_FAILED` for a bad email or permission.
+- Concurrency: the owner's account row is locked for the checks and the insert (only the owner invites),
+  so two invites cannot both pass the cap or the daily count; two invites to one email leave one `PENDING`
+  row (the loser answers `PROJECT_INVITE_EXISTS`; a partial unique index backs this up, and in that rare
+  case `params` has no `inviteId`).
+
+### `POST /v1/projects/:projectId/team/invites/:inviteId/resend` (TEAM_MANAGE) → 200 `ProjectInviteView`
+
+A `PENDING` invite (live or expired): new `expiresAt` (14 days from now), `sendCount + 1`, email (and
+bell row) sent again.
+- `409 PROJECT_INVITE_NOT_PENDING` (`params.status`) for ACCEPTED, DECLINED or REVOKED.
+- `429 PROJECT_INVITE_SEND_LIMIT` `{ reason: "COOLDOWN", retryAfterSeconds }` within 10 minutes of the
+  last send; `{ reason: "MAX_SENDS", max: 5 }` once it was sent 5 times.
+- 404 for an invite id of another project.
+
+### `DELETE /v1/projects/:projectId/team/invites/:inviteId` (TEAM_MANAGE) → 204
+
+Revokes a `PENDING` invite (live or expired); repeat on a REVOKED one is 204. `409
+PROJECT_INVITE_NOT_PENDING` for ACCEPTED or DECLINED. The invite row is locked, so revoke and accept
+cannot both win.
+
+### `PATCH /v1/projects/:projectId/team/members/:userId` (TEAM_MANAGE) → 200 `ProjectTeamMemberView`
+
+Body `{ "permission": "EDITOR" | "REVIEWER" | "VIEWER" }`. 404 when the user is not a member. Takes
+effect on the member's next request.
+
+### `DELETE /v1/projects/:projectId/team/members/:userId` → 204
+
+The owner removes any member (TEAM_MANAGE); a member removes themselves with `:userId` = `me` or their
+own id (TEAM_LEAVE). 404 when the target is not a member, or the caller has no access. The owner calling it
+with `me` or their own id gets 403 `PROJECT_PERMISSION_DENIED` (`action: "TEAM_LEAVE"`: an owner cannot
+leave). A member removing someone else gets 403 `PROJECT_PERMISSION_DENIED` (`action: "TEAM_MANAGE"`).
+Their notes, messages and client links stay.
+
+### `GET /v1/project-invites/me` → 200
+
+Pending, unexpired invites to the caller's email, newest first:
+
+```jsonc
+{
+  "emailVerified": true,   // false: items is [] until the address is verified
+  "items": [
+    {
+      "id": "ck_invite", "projectId": "ck_project", "projectTitle": "Summer campaign",
+      "ownerName": "Studio One", "ownerLogoUrl": null,
+      "permission": "EDITOR",
+      "invitedAt": "2026-12-21T10:00:00.000Z", "expiresAt": "2027-01-04T10:00:00.000Z"
+    }
+  ]
+}
+```
+
+A person invited before they had an account sees the invite here after signing up as a producer and
+proving the email (login code, reset, Apple / Google); accepting also needs the producer profile.
+`invitedAt` is when the invite was created (a resend moves `expiresAt` only).
+
+### `POST /v1/project-invites/:inviteId/accept` → 200 `ProjectView` (with `myPermission`)
+
+- 404 `NOT_FOUND` ("Invite not found") unless the invite's email is the caller's verified email (a
+  wrong account, an unverified address, an unknown id all answer the same).
+- 403 `PRODUCER_PROFILE_REQUIRED` without a producer profile.
+- `409 PROJECT_INVITE_NOT_PENDING` (`params.status`: ACCEPTED, DECLINED, REVOKED or EXPIRED).
+- `409 PROJECT_MEMBER_EXISTS` when the caller already has access (owner or member); the invite stays
+  pending.
+- The owner gets a `PROJECT_TEAM_JOINED` bell row.
+- Concurrency: the invite row is locked (`FOR UPDATE`): two accepts give one member and one 409;
+  accept racing revoke gives exactly one winner.
+
+### `POST /v1/project-invites/:inviteId/decline` → 204
+
+Same matching and 404 as accept. `409 PROJECT_INVITE_NOT_PENDING` when not pending (or expired). No
+notification.
+
+## 5. Changed responses (all new keys optional in the shared schemas)
+
+- `ProjectView` gains `myPermission?: ProjectPermission` and `ownerName?: string` (the project's
+  company name) on `GET /v1/projects/me`, `GET /v1/projects/:id` and the invite accept answer. Other
+  project responses (writes, admin reads) leave both out, as today.
+- `GET /v1/projects/me` lists owned **and** member projects (newest first, same `?status=`), each with
+  `myPermission`. `GET /v1/projects/me/stats` covers the same set.
+- `GET /v1/bookings` lists bookings of every project the caller can open (owned or member). `?projectId=`
+  unchanged.
+- `ApplicationNoteView` gains `authorUserId?: string`, `authorName?: string | null` (the author's company
+  name), `mine?: boolean`. `GET .../notes` returns the **team's** notes on the applicant (every author),
+  newest first. The per-author cap (100 per applicant) is unchanged.
+- `ApplicationView.noteCount` (producer reads only) now counts the team's notes on the applicant.
+- `MessageView` gains `fromSide?: "TALENT" | "PRODUCER" | null` (null on SYSTEM lines). Place a bubble on
+  the team's side when `fromSide` is the viewer's side, even when `fromId` is a teammate's.
+- Notifications: `PROJECT_TEAM_INVITE` (to the invitee; `subjectType: "project"`, `subjectId`: project id,
+  `actionRoute: "/project-invites"`, params `producer` = the project's company, `project`, STANDARD) and
+  `PROJECT_TEAM_JOINED` (to the owner; same subject, `actionRoute: "/projects/<projectId>/team"`, params
+  `producer` = the new member's company, `project`, STANDARD). Titles and bodies exist in `en` and `ar`.
+
+## 6. Messages
+
+- Members with `MESSAGE` (owner, editor) read and write in the project's threads. They reach a thread
+  from `ApplicationView.threadId` or the booking; their own inbox (`GET /v1/threads/me`) and badges stay
+  their own (the project's threads stay in the owner's inbox only).
+- A member's message is stored with `fromId` = the member; the talent's push / bell names the project's
+  company (as for the owner); the bubble's `fromDisplayName` is the sender's company name.
+- Read state stays the owner's: a member's `POST /threads/:id/read` writes nothing, and the member's
+  thread view reports `unreadCount: 0`.
+- Redaction, blocks and closed threads apply to members exactly as to the owner. Reviewers and viewers
+  get 403 `PROJECT_PERMISSION_DENIED` on the thread routes.
+- Talent-facing views do not change.
+
+## 7. Team notes
+
+- Shared within the project only: owner and members read every note on an applicant of that project;
+  never in a talent payload, event, notification or audit row (unchanged rule).
+- A client link with `includeNotes` still shows only the link creator's own notes.
+- Notes written before this step were the owner's private notes; they become visible to members the
+  owner adds.
+
+## 8. Errors (new codes)
+
+| code | status | params | when |
+|---|---|---|---|
+| `PROJECT_PERMISSION_DENIED` | 403 | `permission`, `action` | a member's permission does not allow the action |
+| `PROJECT_TEAM_FULL` | 409 | `max` | members + pending invites would pass 20 |
+| `PROJECT_INVITE_EXISTS` | 409 | `inviteId` (absent only in a lost insert race) | a live pending invite already exists for the email |
+| `PROJECT_MEMBER_EXISTS` | 409 | `permission` | the email / caller already has access |
+| `PROJECT_INVITE_NOT_PENDING` | 409 | `status` | resend / revoke / accept / decline on a non-pending (or expired, for accept/decline) invite |
+| `PROJECT_INVITE_SEND_LIMIT` | 429 | `reason` (`DAILY`, `COOLDOWN`, `MAX_SENDS`), `max?`, `retryAfterSeconds?` | invite email volume caps |
+
+## 9. What the old app build sees
+
+- Nothing changes for a producer with no team: same lists, same errors.
+- Old builds have no team screens, so nobody becomes a member through them. A member who opens an old
+  build sees member projects in its lists; actions they may not take answer 403
+  `PROJECT_PERMISSION_DENIED` (shown as a generic error).
+- An owner on an old build sees teammates' notes in the notes list (and may delete them) and teammates'
+  messages on the counterparty side of the thread (old builds do not read `fromSide`).
+- New notification types render from the stored title and body like any other row.
+
+## 10. Account closure
+
+Closing an account (`DELETE /v1/me`) removes its memberships, the memberships of its projects, and
+revokes the pending invites of its projects, in the same transaction as the rest of the closure.

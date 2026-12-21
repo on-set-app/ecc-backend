@@ -4,6 +4,7 @@ import type {
   EmailPort,
   LoginCodeEmail,
   PasswordResetEmail,
+  ProjectInviteEmail,
 } from "../ports/email.port";
 
 import { redactEmail } from "./redact-email";
@@ -26,6 +27,12 @@ export class LogEmailService implements EmailPort {
   async sendPasswordReset(message: PasswordResetEmail): Promise<void> {
     this.logger.log(
       `[log-email] password reset link for ${redactEmail(message.to)} (${message.locale}); link withheld from the log`,
+    );
+  }
+
+  async sendProjectInvite(message: ProjectInviteEmail): Promise<void> {
+    this.logger.log(
+      `[log-email] project team invite (${message.permission}) for ${redactEmail(message.to)} (${message.locale})`,
     );
   }
 }

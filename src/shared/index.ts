@@ -5,6 +5,8 @@ export * from "./constants/completeness";
 export * from "./constants/discovery";
 export * from "./constants/legal";
 export * from "./constants/notifications";
+// UX phase B6: the project team's permission matrix.
+export * from "./constants/project-team";
 export * from "./constants/referral";
 export * from "./constants/disposable-email-domains";
 export * from "./constants/schedule";

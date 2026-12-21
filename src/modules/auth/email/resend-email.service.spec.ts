@@ -156,3 +156,45 @@ describe("ResendEmailService.sendPasswordReset", () => {
     expect((err as Error).message).not.toContain("AbC_-123");
   });
 });
+
+describe("ResendEmailService.sendProjectInvite (UX phase B6)", () => {
+  it("POSTs the invite email in the requested locale", async () => {
+    const fetchMock = mockFetch();
+    const service = new ResendEmailService(makeConfig());
+
+    await service.sendProjectInvite({
+      to: "new@example.com",
+      companyName: "Studio One",
+      projectTitle: "Summer campaign",
+      permission: "EDITOR",
+      locale: "en",
+      expiresInDays: 14,
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(`${RESEND_API_BASE}/emails`);
+    const body = JSON.parse(init.body as string) as Record<string, unknown>;
+    expect(body.to).toEqual(["new@example.com"]);
+    expect(body.subject).toBe(
+      "Studio One invited you to a project team on ON-SET",
+    );
+    expect(body.html).toContain('lang="en"');
+  });
+
+  it("throws when Resend refuses", async () => {
+    mockFetch(500, '{"message":"down"}');
+    const service = new ResendEmailService(makeConfig());
+
+    await expect(
+      service.sendProjectInvite({
+        to: "a@b.co",
+        companyName: "Studio One",
+        projectTitle: "Summer campaign",
+        permission: "VIEWER",
+        locale: "ar",
+        expiresInDays: 14,
+      }),
+    ).rejects.toThrow(/500/);
+  });
+});

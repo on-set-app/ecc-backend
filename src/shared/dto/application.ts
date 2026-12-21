@@ -169,6 +169,8 @@ export const ApplicationView = z.object({
   // this applicant. Present ONLY on the owning producer's list and detail
   // reads; the key is absent (not null) from every talent-facing view and
   // from write responses, so a talent payload never even names it.
+  // UX phase B6: the project team's notes (every author), on the reads of
+  // the owner and of every team member.
   noteCount: z.number().int().nonnegative().optional(),
 });
 export type ApplicationView = z.infer<typeof ApplicationView>;

@@ -7,6 +7,7 @@ import {
   DialectValues,
   GenderValues,
   PayStatusValues,
+  ProjectPermissionValues,
   ProjectStatusValues,
   ProjectTypeValues,
   RoleAgeGroupValues,
@@ -782,6 +783,11 @@ export const ProjectView = z.object({
   roles: z.array(RoleView),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
+  // UX phase B6: on the producer's list, single read and invite accept, what
+  // the reader holds on this project (OWNER, or their team permission) and
+  // the project's company name. Absent on every other project response.
+  myPermission: z.enum(ProjectPermissionValues).optional(),
+  ownerName: z.string().optional(),
 });
 export type ProjectView = z.infer<typeof ProjectView>;
 

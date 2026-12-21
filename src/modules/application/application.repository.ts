@@ -535,24 +535,6 @@ export class ApplicationRepository {
   }
 
   /**
-   * Does this producer own this project?
-   *
-   * `listForProducer` used to infer ownership from the rows it returned,
-   * which cannot work when there are none — a producer could pass any
-   * projectId and get an empty 200 instead of a 404. Cheap enough to run
-   * unconditionally rather than only on the empty branch.
-   */
-  async producerOwnsProject(
-    producerId: string,
-    projectId: string,
-  ): Promise<boolean> {
-    const count = await this.prisma.project.count({
-      where: { id: projectId, producerId, deletedAt: null },
-    });
-    return count > 0;
-  }
-
-  /**
    * Producer-side: applications across a project's roles, or one role of it,
    * filtered by status (folder). The status filter is `in` so one folder can
    * map to several statuses ("No" = REJECTED + WITHDRAWN).

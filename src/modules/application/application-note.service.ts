@@ -1,17 +1,22 @@
 import { Injectable } from "@nestjs/common";
-import type { ApplicationNote } from "@prisma/client";
 
 import {
   APPLICATION_NOTES_MAX_PER_APPLICATION,
   ErrorCodes,
+  ProjectActions,
+  projectPermissionAllows,
   type ApplicationNoteListResult,
   type ApplicationNoteView,
   type CreateApplicationNoteInput,
 } from "@shared";
 
 import { AppError, NotFoundError } from "../../common/errors/app-error";
+import { ProjectPermissionDeniedError } from "../project-team/project-team.errors";
 
-import { ApplicationNoteRepository } from "./application-note.repository";
+import {
+  ApplicationNoteRepository,
+  type ApplicationNoteWithAuthor,
+} from "./application-note.repository";
 import { ApplicationService } from "./application.service";
 
 /** 409: this producer already keeps the maximum notes on this applicant. */
@@ -21,7 +26,8 @@ export class ApplicationNoteLimitError extends AppError {
 }
 
 export function toApplicationNoteView(
-  note: ApplicationNote,
+  note: ApplicationNoteWithAuthor,
+  readerUserId: string,
 ): ApplicationNoteView {
   return {
     id: note.id,
@@ -29,21 +35,27 @@ export function toApplicationNoteView(
     body: note.body,
     createdAt: note.createdAt.toISOString(),
     updatedAt: note.updatedAt.toISOString(),
+    authorUserId: note.authorUserId,
+    authorName: note.author.producerProfile?.companyName ?? null,
+    mine: note.authorUserId === readerUserId,
   };
 }
 
 // =============================================================================
-// ApplicationNoteService — R-16, the producer's private notes on an applicant.
+// ApplicationNoteService — R-16, the producer's notes on an applicant; since
+// UX phase B6 the project team's (every member reads every author's notes).
 // -----------------------------------------------------------------------------
-// Private writing, so deliberately quiet:
+// Private to the team, so deliberately quiet:
 //   - no domain event, no notification, no push: the talent is never told;
 //   - no audit-log row and no log line carrying the body.
-// Ownership is the producer application endpoints' own check (404 for an
-// application on someone else's project), then every query is also scoped
-// to the author. While the applicant has blocked the producer, a new note is
-// refused like every other change to the application (403
-// APPLICATION_CLOSED, round 4 simplification 02); reading and deleting the
-// producer's own notes still work, as they touch nothing of the talent's.
+// Access is the producer application endpoints' own check (404 for an
+// application on a project the caller cannot open), then the team
+// permission: NOTE_VIEW to read, NOTE_WRITE to add or delete one's own,
+// NOTE_DELETE_ANY for a teammate's. While the applicant has blocked the
+// project's producer or the writer's own, a new note is refused like every
+// other change to the application (403 APPLICATION_CLOSED, round 4
+// simplification 02); reading and deleting still work, as they touch nothing
+// of the talent's.
 // =============================================================================
 @Injectable()
 export class ApplicationNoteService {
@@ -56,12 +68,13 @@ export class ApplicationNoteService {
     userId: string,
     applicationId: string,
   ): Promise<ApplicationNoteListResult> {
-    await this.applications.assertProducerOwnsApplication(
+    await this.applications.assertProducerMay(
       userId,
       applicationId,
+      ProjectActions.NOTE_VIEW,
     );
-    const rows = await this.notes.listForAuthor(applicationId, userId);
-    return { items: rows.map(toApplicationNoteView) };
+    const rows = await this.notes.listForApplication(applicationId);
+    return { items: rows.map((row) => toApplicationNoteView(row, userId)) };
   }
 
   async create(
@@ -72,6 +85,7 @@ export class ApplicationNoteService {
     await this.applications.assertProducerMayChangeApplication(
       userId,
       applicationId,
+      ProjectActions.NOTE_WRITE,
     );
     const result = await this.notes.createCapped(
       applicationId,
@@ -86,7 +100,7 @@ export class ApplicationNoteService {
         { max: APPLICATION_NOTES_MAX_PER_APPLICATION },
       );
     }
-    return toApplicationNoteView(result.note);
+    return toApplicationNoteView(result.note, userId);
   }
 
   async remove(
@@ -94,15 +108,23 @@ export class ApplicationNoteService {
     applicationId: string,
     noteId: string,
   ): Promise<void> {
-    await this.applications.assertProducerOwnsApplication(
+    const permission = await this.applications.assertProducerMay(
       userId,
       applicationId,
+      ProjectActions.NOTE_WRITE,
     );
-    const deleted = await this.notes.deleteForAuthor(
-      noteId,
-      applicationId,
-      userId,
-    );
+    const note = await this.notes.findOne(noteId, applicationId);
+    if (!note) throw new NotFoundError("Note not found");
+    if (
+      note.authorUserId !== userId &&
+      !projectPermissionAllows(permission, ProjectActions.NOTE_DELETE_ANY)
+    ) {
+      throw new ProjectPermissionDeniedError(
+        permission,
+        ProjectActions.NOTE_DELETE_ANY,
+      );
+    }
+    const deleted = await this.notes.delete(noteId, applicationId);
     if (!deleted) throw new NotFoundError("Note not found");
   }
 }

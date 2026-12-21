@@ -1,11 +1,13 @@
-import type { ApplicationNote } from "@prisma/client";
-
 import { APPLICATION_NOTES_MAX_PER_APPLICATION, ErrorCodes } from "@shared";
 
 import { NotFoundError } from "../../common/errors/app-error";
 import { ApplicationClosedError } from "../../common/errors/domain-errors";
+import { ProjectPermissionDeniedError } from "../project-team/project-team.errors";
 
-import type { ApplicationNoteRepository } from "./application-note.repository";
+import type {
+  ApplicationNoteRepository,
+  ApplicationNoteWithAuthor,
+} from "./application-note.repository";
 import {
   ApplicationNoteLimitError,
   ApplicationNoteService,
@@ -13,12 +15,14 @@ import {
 import type { ApplicationService } from "./application.service";
 
 // =============================================================================
-// ApplicationNoteService (R-16) — ownership first, author-scoped queries,
-// the per-application cap, and 404 for a note that is not on this
-// application.
+// ApplicationNoteService (R-16, team notes since UX phase B6) — access first,
+// the team permission per action, the per-author cap, and 404 for a note that
+// is not on this application.
 // =============================================================================
 
-function note(over: Partial<ApplicationNote> = {}): ApplicationNote {
+function note(
+  over: Partial<ApplicationNoteWithAuthor> = {},
+): ApplicationNoteWithAuthor {
   return {
     id: "n1",
     applicationId: "a1",
@@ -26,20 +30,23 @@ function note(over: Partial<ApplicationNote> = {}): ApplicationNote {
     body: "Great timing in the audition",
     createdAt: new Date("2026-11-10T10:00:00.000Z"),
     updatedAt: new Date("2026-11-10T10:00:00.000Z"),
+    author: { producerProfile: { companyName: "Studio One" } },
     ...over,
   };
 }
 
-function makeService() {
+function makeService(permission = "OWNER") {
   const repo = {
-    listForAuthor: jest.fn().mockResolvedValue([]),
+    listForApplication: jest.fn().mockResolvedValue([]),
+    findOne: jest.fn().mockResolvedValue(note()),
     createCapped: jest.fn(),
-    deleteForAuthor: jest.fn().mockResolvedValue(true),
+    delete: jest.fn().mockResolvedValue(true),
     countByApplication: jest.fn(),
   };
   const applications = {
-    assertProducerOwnsApplication: jest.fn().mockResolvedValue(undefined),
-    // Ownership, then 403 APPLICATION_CLOSED under a block (simplification 02).
+    // Access (404 for a stranger) and the team permission; returns it.
+    assertProducerMay: jest.fn().mockResolvedValue(permission),
+    // The same, then 403 APPLICATION_CLOSED under a block (simplification 02).
     assertProducerMayChangeApplication: jest.fn().mockResolvedValue(undefined),
   };
   const svc = new ApplicationNoteService(
@@ -50,17 +57,25 @@ function makeService() {
 }
 
 describe("ApplicationNoteService.list", () => {
-  it("checks ownership, then returns the author's notes as views", async () => {
+  it("checks access, then returns every author's notes with who wrote them", async () => {
     const { svc, repo, applications } = makeService();
-    repo.listForAuthor.mockResolvedValue([note()]);
+    repo.listForApplication.mockResolvedValue([
+      note(),
+      note({
+        id: "n2",
+        authorUserId: "u-teammate",
+        author: { producerProfile: null },
+      }),
+    ]);
 
     const result = await svc.list("u-prod", "a1");
 
-    expect(applications.assertProducerOwnsApplication).toHaveBeenCalledWith(
+    expect(applications.assertProducerMay).toHaveBeenCalledWith(
       "u-prod",
       "a1",
+      "NOTE_VIEW",
     );
-    expect(repo.listForAuthor).toHaveBeenCalledWith("a1", "u-prod");
+    expect(repo.listForApplication).toHaveBeenCalledWith("a1");
     expect(result.items).toEqual([
       {
         id: "n1",
@@ -68,39 +83,49 @@ describe("ApplicationNoteService.list", () => {
         body: "Great timing in the audition",
         createdAt: "2026-11-10T10:00:00.000Z",
         updatedAt: "2026-11-10T10:00:00.000Z",
+        authorUserId: "u-prod",
+        authorName: "Studio One",
+        mine: true,
       },
+      expect.objectContaining({
+        id: "n2",
+        authorUserId: "u-teammate",
+        authorName: null,
+        mine: false,
+      }),
     ]);
-    // The author id is the producer's own; it never travels on the wire.
-    expect(result.items[0]).not.toHaveProperty("authorUserId");
   });
 
-  it("propagates the ownership 404 without reading notes", async () => {
+  it("propagates the access 404 without reading notes", async () => {
     const { svc, repo, applications } = makeService();
-    applications.assertProducerOwnsApplication.mockRejectedValue(
+    applications.assertProducerMay.mockRejectedValue(
       new NotFoundError("Application not found"),
     );
 
     await expect(svc.list("u-other", "a1")).rejects.toBeInstanceOf(
       NotFoundError,
     );
-    expect(repo.listForAuthor).not.toHaveBeenCalled();
+    expect(repo.listForApplication).not.toHaveBeenCalled();
   });
 });
 
 describe("ApplicationNoteService.create", () => {
   it("inserts under the cap and returns the view", async () => {
-    const { svc, repo } = makeService();
+    const { svc, repo, applications } = makeService();
     repo.createCapped.mockResolvedValue({ kind: "created", note: note() });
 
     const view = await svc.create("u-prod", "a1", { body: "Great timing" });
 
+    expect(
+      applications.assertProducerMayChangeApplication,
+    ).toHaveBeenCalledWith("u-prod", "a1", "NOTE_WRITE");
     expect(repo.createCapped).toHaveBeenCalledWith(
       "a1",
       "u-prod",
       "Great timing",
       APPLICATION_NOTES_MAX_PER_APPLICATION,
     );
-    expect(view.id).toBe("n1");
+    expect(view).toMatchObject({ id: "n1", mine: true });
   });
 
   it("throws 409 APPLICATION_NOTE_LIMIT at the cap", async () => {
@@ -143,33 +168,76 @@ describe("ApplicationNoteService — the applicant blocked the producer", () => 
     expect(repo.createCapped).not.toHaveBeenCalled();
   });
 
-  it("still lists and deletes the producer's own notes (ownership check only)", async () => {
+  it("still lists and deletes notes (access check only, no block check)", async () => {
     const { svc, repo, applications } = makeService();
     await svc.list("u-prod", "a1");
     await svc.remove("u-prod", "a1", "n1");
     expect(
       applications.assertProducerMayChangeApplication,
     ).not.toHaveBeenCalled();
-    expect(applications.assertProducerOwnsApplication).toHaveBeenCalledTimes(2);
-    expect(repo.deleteForAuthor).toHaveBeenCalledWith("n1", "a1", "u-prod");
+    expect(applications.assertProducerMay).toHaveBeenCalledTimes(2);
+    expect(repo.delete).toHaveBeenCalledWith("n1", "a1");
   });
 });
 
 describe("ApplicationNoteService.remove", () => {
-  it("deletes the author's note on this application", async () => {
-    const { svc, repo } = makeService();
+  it("deletes the caller's own note on this application", async () => {
+    const { svc, repo, applications } = makeService("REVIEWER");
 
     await svc.remove("u-prod", "a1", "n1");
 
-    expect(repo.deleteForAuthor).toHaveBeenCalledWith("n1", "a1", "u-prod");
+    expect(applications.assertProducerMay).toHaveBeenCalledWith(
+      "u-prod",
+      "a1",
+      "NOTE_WRITE",
+    );
+    expect(repo.findOne).toHaveBeenCalledWith("n1", "a1");
+    expect(repo.delete).toHaveBeenCalledWith("n1", "a1");
   });
 
   it("404s when the note is not this application's", async () => {
     const { svc, repo } = makeService();
-    repo.deleteForAuthor.mockResolvedValue(false);
+    repo.findOne.mockResolvedValue(null);
 
     await expect(
       svc.remove("u-prod", "a1", "n-elsewhere"),
     ).rejects.toBeInstanceOf(NotFoundError);
+    expect(repo.delete).not.toHaveBeenCalled();
   });
+
+  it("404s when the note went between the read and the delete", async () => {
+    const { svc, repo } = makeService();
+    repo.delete.mockResolvedValue(false);
+
+    await expect(svc.remove("u-prod", "a1", "n1")).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+  });
+
+  it("lets the owner delete a teammate's note (UX phase B6)", async () => {
+    const { svc, repo } = makeService("OWNER");
+    repo.findOne.mockResolvedValue(note({ authorUserId: "u-teammate" }));
+
+    await svc.remove("u-prod", "a1", "n1");
+
+    expect(repo.delete).toHaveBeenCalledWith("n1", "a1");
+  });
+
+  it.each(["EDITOR", "REVIEWER"])(
+    "refuses an %s deleting a teammate's note with 403",
+    async (permission) => {
+      const { svc, repo } = makeService(permission);
+      repo.findOne.mockResolvedValue(note({ authorUserId: "u-teammate" }));
+
+      const err = await svc
+        .remove("u-prod", "a1", "n1")
+        .catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(ProjectPermissionDeniedError);
+      expect(err).toMatchObject({
+        params: { permission, action: "NOTE_DELETE_ANY" },
+      });
+      expect(repo.delete).not.toHaveBeenCalled();
+    },
+  );
 });

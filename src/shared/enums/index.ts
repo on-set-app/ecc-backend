@@ -707,6 +707,13 @@ export const NotificationTypeValues = [
   // producer. Neutral: says the booking was cancelled, never why. params:
   // talent, role, project. Routes to /applications/<applicationId>.
   "PRODUCER_BOOKING_CANCELLED",
+  // UX phase B6: project team. INVITE to the invitee (a producer account
+  // with a verified email; params: producer = the project's company,
+  // project; routes to /project-invites). JOINED to the owner when an
+  // invite is accepted (params: producer = the new member's company,
+  // project; routes to /projects/<projectId>/team).
+  "PROJECT_TEAM_INVITE",
+  "PROJECT_TEAM_JOINED",
 ] as const;
 export type NotificationType = (typeof NotificationTypeValues)[number];
 
@@ -743,6 +750,9 @@ export const NotificationTypes = {
   ReferralSeatEarned: "REFERRAL_SEAT_EARNED",
   TalentUnavailable: "TALENT_UNAVAILABLE",
   ProducerBookingCancelled: "PRODUCER_BOOKING_CANCELLED",
+  // UX phase B6: project team.
+  ProjectTeamInvite: "PROJECT_TEAM_INVITE",
+  ProjectTeamJoined: "PROJECT_TEAM_JOINED",
 } as const satisfies Record<string, NotificationType>;
 
 // --- ON-SET Phase 8: notification priority -----------------------------------
@@ -911,6 +921,52 @@ export const InvitationStatuses = {
   Accepted: "ACCEPTED",
   Declined: "DECLINED",
 } as const satisfies Record<string, InvitationStatus>;
+
+// --- UX phase B6: project team -----------------------------------------------
+// Mirrors the Postgres enums ProjectMemberPermission and ProjectInviteStatus.
+// The owner is implicit (the user behind Project.producerId), so OWNER is a
+// wire value only: ProjectPermission is what a reader holds on a project,
+// ProjectMemberPermission what an invite or a member row can carry.
+export const ProjectPermissionValues = [
+  "OWNER",
+  "EDITOR",
+  "REVIEWER",
+  "VIEWER",
+] as const;
+export type ProjectPermission = (typeof ProjectPermissionValues)[number];
+
+export const ProjectMemberPermissionValues = [
+  "EDITOR",
+  "REVIEWER",
+  "VIEWER",
+] as const;
+export type ProjectMemberPermission =
+  (typeof ProjectMemberPermissionValues)[number];
+
+export const ProjectPermissions = {
+  Owner: "OWNER",
+  Editor: "EDITOR",
+  Reviewer: "REVIEWER",
+  Viewer: "VIEWER",
+} as const satisfies Record<string, ProjectPermission>;
+
+// EXPIRED is also what a PENDING row past its expiresAt reads as.
+export const ProjectInviteStatusValues = [
+  "PENDING",
+  "ACCEPTED",
+  "DECLINED",
+  "REVOKED",
+  "EXPIRED",
+] as const;
+export type ProjectInviteStatus = (typeof ProjectInviteStatusValues)[number];
+
+export const ProjectInviteStatuses = {
+  Pending: "PENDING",
+  Accepted: "ACCEPTED",
+  Declined: "DECLINED",
+  Revoked: "REVOKED",
+  Expired: "EXPIRED",
+} as const satisfies Record<string, ProjectInviteStatus>;
 
 // --- ON-SET Phase 2: conversation status ---------------------------------------
 // Denormalized inbox state stored on Thread and maintained exclusively by

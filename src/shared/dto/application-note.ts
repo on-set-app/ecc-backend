@@ -32,12 +32,19 @@ export const ApplicationNoteView = z.object({
   body: z.string(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
+  // UX phase B6: team notes. Who wrote it (their producer company name; null
+  // once that profile is gone) and whether it is the reader's own. Set on
+  // every producer read; absent on nothing else, as notes have no other read.
+  authorUserId: z.string().optional(),
+  authorName: z.string().nullable().optional(),
+  mine: z.boolean().optional(),
 });
 export type ApplicationNoteView = z.infer<typeof ApplicationNoteView>;
 
 export const ApplicationNoteListResult = z.object({
-  // Newest first. Bounded by APPLICATION_NOTES_MAX_PER_APPLICATION, so the
-  // list is returned whole rather than paginated.
+  // Newest first. Since UX phase B6 the team's notes (every author on the
+  // project); each author is capped at APPLICATION_NOTES_MAX_PER_APPLICATION
+  // and a team at PROJECT_TEAM_MAX + 1 people, so the list is returned whole.
   items: z.array(ApplicationNoteView),
 });
 export type ApplicationNoteListResult = z.infer<

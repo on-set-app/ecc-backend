@@ -59,6 +59,12 @@ import { TokenService } from "./tokens/token.service";
       ) => (config.email.provider === "resend" ? resend : log),
     },
   ],
-  exports: [AuthService, TokenService, AuthRateLimitSweepCron],
+  exports: [
+    AuthService,
+    TokenService,
+    AuthRateLimitSweepCron,
+    // UX phase B6: the project team invite email (ProjectTeamModule).
+    EMAIL_PORT,
+  ],
 })
 export class AuthModule {}

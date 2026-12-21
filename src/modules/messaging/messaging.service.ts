@@ -5,6 +5,7 @@ import {
   ConversationStatuses,
   Events,
   MessageKinds,
+  ProjectActions,
   type ConversationStatus,
   type ListMessagesQuery,
   type ListThreadsQuery,
@@ -32,6 +33,7 @@ import {
 import { CacheService } from "../../infra/cache/cache.service";
 import { BookingService } from "../booking/booking.service";
 import { ProducerRepository } from "../producer/producer.repository";
+import { ProjectAccessService } from "../project-team/project-access.service";
 import { TalentRepository } from "../talent/talent.repository";
 
 import { sanitizeMessageBody } from "../../common/anti-leakage/anti-leakage";
@@ -65,7 +67,11 @@ import { emitSettled } from "../../common/events/emit-settled";
 // Ownership rule: a thread is visible to exactly two users — the
 // application's talent and the application's project's producer. Every
 // public method goes through `expectViewerSide()` which resolves the
-// caller to TALENT|PRODUCER and rejects on mismatch.
+// caller to TALENT|PRODUCER and rejects on mismatch. UX phase B6: the
+// project's team members with MESSAGE read and write on the PRODUCER side
+// too, under their own fromId; the read state, inbox and badges stay the
+// project producer's (a member's mark-read writes nothing and their view
+// of a thread reports no unread).
 //
 // Closed threads remain readable but reject USER message appends.
 // SYSTEM messages can still land (the listener uses a separate write
@@ -87,6 +93,8 @@ export class MessagingService {
     private readonly events: EventEmitter2,
     private readonly bookingService: BookingService,
     private readonly cache: CacheService,
+    // UX phase B6: team members on a project's threads.
+    private readonly access: ProjectAccessService,
   ) {}
 
   // ===========================================================================
@@ -132,13 +140,16 @@ export class MessagingService {
    * list path deliberately does NOT carry this.
    */
   async getThread(userId: string, threadId: string): Promise<ThreadDetailView> {
-    const { thread, side } = await this.expectViewerSide(userId, threadId);
+    const { thread, side, member } = await this.expectViewerSide(
+      userId,
+      threadId,
+    );
     const booking = await this.bookingService.findLatestViewForApplication(
       thread.applicationId,
       side === "TALENT" ? "talent" : "producer",
     );
     return {
-      ...(await this.threadViewFor(userId, thread, side)),
+      ...(await this.threadViewFor(userId, thread, side, member)),
       applicationStatus: thread.application.status,
       booking,
     };
@@ -179,12 +190,16 @@ export class MessagingService {
     threadId: string,
     input: SendMessageInput,
   ): Promise<SendMessageResult> {
-    const { thread, side } = await this.expectViewerSide(userId, threadId);
+    const { thread, side, member } = await this.expectViewerSide(
+      userId,
+      threadId,
+    );
     // A block silences the thread in both directions. Checked before the
     // closed guard so the talent learns WHY they cannot write. The producer
     // gets the answer any closed thread gives (round 4 simplification 02:
-    // the block is never revealed to them).
-    if (isBlocked(thread)) {
+    // the block is never revealed to them). UX phase B6: so does a team
+    // member whose own producer profile the talent blocked.
+    if (isBlocked(thread) || member?.blocked) {
       if (side === "PRODUCER") {
         throw new ThreadClosedError(
           "This thread is closed — no new messages can be sent.",
@@ -234,7 +249,8 @@ export class MessagingService {
     const body = sanitization ? sanitization.body : input.body;
     const flagged = sanitization ? sanitization.detected.length > 0 : false;
 
-    // Resolve the recipient userId: the OTHER side of the thread.
+    // Resolve the recipient userId: the OTHER side of the thread. A team
+    // member writes on the PRODUCER side, so the talent receives it.
     const fromId = userId;
     const toId =
       side === "TALENT" ? thread.producer.user.id : thread.talent.user.id;
@@ -287,9 +303,17 @@ export class MessagingService {
     };
   }
 
-  /** Mark caller's side as read up to NOW. Idempotent. */
+  /**
+   * Mark caller's side as read up to NOW. Idempotent. UX phase B6: a team
+   * member's read writes nothing (the PRODUCER side's read state is the
+   * project producer's, which drives their inbox and badges).
+   */
   async markRead(userId: string, threadId: string): Promise<ThreadView> {
-    const { thread, side } = await this.expectViewerSide(userId, threadId);
+    const { thread, side, member } = await this.expectViewerSide(
+      userId,
+      threadId,
+    );
+    if (member) return this.threadViewFor(userId, thread, side, member);
     await this.repo.markRead(threadId, side);
     const readerProfileId =
       side === "TALENT" ? thread.talentId : thread.producerId;
@@ -537,8 +561,12 @@ export class MessagingService {
     userId: string,
     thread: ThreadWithEmbeds,
     side: ViewerSide,
+    member: TeamMemberOnThread | null = null,
   ): Promise<ThreadView> {
     const viewer = await this.viewerFor(userId, side);
+    // UX phase B6: the unread count is the project producer's; a team
+    // member is never shown it.
+    if (member) return toThreadView(thread, viewer, 0);
     const unread = await this.unreadByThread(side, [thread]);
     return toThreadView(thread, viewer, unread.get(thread.id) ?? 0);
   }
@@ -624,9 +652,11 @@ export class MessagingService {
   }
 
   /**
-   * Load thread + verify the actor is one of its two participants.
+   * Load thread + verify the actor is one of its two participants or (UX
+   * phase B6) a team member of its project with MESSAGE (`member` set).
    * Returns 404 (not 403) on mismatch so we don't leak the existence
-   * of someone else's thread id.
+   * of someone else's thread id; 403 PROJECT_PERMISSION_DENIED for a team
+   * member whose permission does not allow messaging.
    */
   private async expectViewerSide(
     userId: string,
@@ -634,22 +664,46 @@ export class MessagingService {
   ): Promise<{
     thread: ThreadWithApplicationStatus;
     side: ViewerSide;
+    member: TeamMemberOnThread | null;
   }> {
     const { side, profileId } = await this.resolveSide(userId);
     const thread = await this.repo.findById(threadId);
     if (!thread) throw new NotFoundError("Thread not found");
-    const ownsThread =
-      side === "TALENT"
-        ? thread.talentId === profileId
-        : thread.producerId === profileId;
-    if (!ownsThread) throw new NotFoundError("Thread not found");
+    if (side === "PRODUCER" && thread.producerId !== profileId) {
+      await this.access.check(
+        userId,
+        profileId,
+        thread.application.role.project,
+        ProjectActions.MESSAGE,
+        "Thread not found",
+      );
+      return {
+        thread,
+        side,
+        member: {
+          blocked: thread.talent.blockedProducers?.includes(profileId) ?? false,
+        },
+      };
+    }
+    if (side === "TALENT" && thread.talentId !== profileId) {
+      throw new NotFoundError("Thread not found");
+    }
     // Q1.7 (QA F-09): a rejected talent is off the thread entirely — 404,
     // not a read-only archive they can keep opening by id.
     if (side === "TALENT" && thread.application.status === "REJECTED") {
       throw new NotFoundError("Thread not found");
     }
-    return { thread, side };
+    return { thread, side, member: null };
   }
+}
+
+/**
+ * UX phase B6: the caller is on the thread as a team member of its project,
+ * not as its producer. `blocked`: the talent blocked the member's own
+ * producer profile (their messages are refused like a closed thread's).
+ */
+interface TeamMemberOnThread {
+  readonly blocked: boolean;
 }
 
 // ---------------------------------------------------------------------------

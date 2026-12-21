@@ -201,12 +201,11 @@ export class ClientLinkRepository {
 
   // --- Producer side --------------------------------------------------------
 
-  findOwnedProject(
-    projectId: string,
-    userId: string,
-  ): Promise<OwnedProject | null> {
+  // UX phase B6: access (owner or team member) is ProjectAccessService's,
+  // checked by the service before or after these reads.
+  findProject(projectId: string): Promise<OwnedProject | null> {
     return this.prisma.project.findFirst({
-      where: { id: projectId, deletedAt: null, producer: { userId } },
+      where: { id: projectId, deletedAt: null },
       select: {
         id: true,
         producerId: true,
@@ -278,28 +277,18 @@ export class ClientLinkRepository {
     });
   }
 
-  findOwned(
+  findLink(
     linkId: string,
-    userId: string,
   ): Promise<(ClientLinkViewRow & { projectId: string }) | null> {
     return this.prisma.clientLink.findFirst({
-      where: {
-        id: linkId,
-        project: { deletedAt: null, producer: { userId } },
-      },
+      where: { id: linkId, project: { deletedAt: null } },
       include: VIEW_INCLUDE,
     });
   }
 
-  findOwnedDetail(
-    linkId: string,
-    userId: string,
-  ): Promise<ClientLinkDetailRow | null> {
+  findDetail(linkId: string): Promise<ClientLinkDetailRow | null> {
     return this.prisma.clientLink.findFirst({
-      where: {
-        id: linkId,
-        project: { deletedAt: null, producer: { userId } },
-      },
+      where: { id: linkId, project: { deletedAt: null } },
       include: DETAIL_INCLUDE,
     });
   }

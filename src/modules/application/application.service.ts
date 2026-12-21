@@ -23,6 +23,9 @@ import {
   type ApplicationView,
   type CreateApplicationInput,
   type ListProjectApplicationsQuery,
+  ProjectActions,
+  type ProjectAction,
+  type ProjectPermission,
 } from "@shared";
 
 import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
@@ -41,6 +44,7 @@ import {
 import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import { ProducerRepository } from "../producer/producer.repository";
+import { ProjectAccessService } from "../project-team/project-access.service";
 import { TalentRepository } from "../talent/talent.repository";
 
 import {
@@ -140,6 +144,8 @@ export class ApplicationService {
     private readonly producers: ProducerRepository,
     private readonly events: EventEmitter2,
     private readonly notes: ApplicationNoteRepository,
+    // UX phase B6: the owner or a team member whose permission allows it.
+    private readonly access: ProjectAccessService,
   ) {}
 
   // ===========================================================================
@@ -332,7 +338,7 @@ export class ApplicationService {
   // Producer surface
   // ===========================================================================
 
-  /** Producer: list applications for one of their projects, by folder. */
+  /** Producer: list applications for a project they can open, by folder. */
   async listForProducer(
     userId: string,
     projectId: string,
@@ -350,11 +356,13 @@ export class ApplicationService {
     // probe which project ids exist. The old code knew, and said so in a
     // comment that ended "for now, skip the bulletproof check".
     //
-    // 404 rather than 403, so a non-owner cannot tell an existing project
-    // from a made-up one.
-    if (!(await this.repo.producerOwnsProject(producer.id, projectId))) {
-      throw new NotFoundError("Project not found");
-    }
+    // 404 rather than 403, so a stranger cannot tell an existing project
+    // from a made-up one. UX phase B6: the owner or any team member.
+    const access = await this.access.checkById(
+      userId,
+      projectId,
+      ProjectActions.APPLICANT_VIEW,
+    );
     // Q1.7 (QA F-11): a cursor minted under one sort replayed under another
     // resumes from an arbitrary position — skipped or repeated applicants.
     // Cursors carry their sort; pre-Q1.7 cursors (no sortValue) are TRUST.
@@ -373,15 +381,17 @@ export class ApplicationService {
       limit: query.limit,
       sort: query.sort,
       // Round 4 simplification 02: the Booked folder matches the booked
-      // count, which leaves out talents who have blocked this producer.
-      ...(query.folder === "booked" ? { excludeBlockedBy: producer.id } : {}),
+      // count, which leaves out talents who have blocked the project's
+      // producer.
+      ...(query.folder === "booked"
+        ? { excludeBlockedBy: access.ownerProducerId }
+        : {}),
     });
     const hasMore = rows.length > query.limit;
     const page = hasMore ? rows.slice(0, query.limit) : rows;
-    // R-16: the caller's own private-note count per row, one grouped query.
+    // R-16 / UX phase B6: the team's note count per row, one grouped query.
     const noteCounts = await this.notes.countByApplication(
       page.map((r) => r.id),
-      userId,
     );
     const items = page.map((r) =>
       toApplicationView(r, "producer", {
@@ -403,16 +413,21 @@ export class ApplicationService {
     userId: string,
     applicationId: string,
   ): Promise<ApplicationView> {
-    const found = await this.expectProducerOwnership(userId, applicationId);
+    const { app: found } = await this.expectProducerAccess(
+      userId,
+      applicationId,
+      ProjectActions.APPLICANT_VIEW,
+    );
     // Opening the applicant counts as seeing it, the same as the applicant
     // list does (ProjectService.markApplicationsSeen). The talent reads
-    // this as "Seen".
+    // this as "Seen". UX phase B6: any team member's open counts (the stamp
+    // is the project's, and every member may mark applicants seen).
     const app = found.producerSeenAt ? found : await this.stampSeen(found);
     // QA 2026-11-02: the producer could not see what the talent attached.
     // Only the detail read resolves the media; list rows stay lean.
     const [media, noteCounts] = await Promise.all([
       this.repo.findSelectedMedia(app.talentId, app.selectedMediaIds),
-      this.notes.countByApplication([app.id], userId),
+      this.notes.countByApplication([app.id]),
     ]);
     return toApplicationView(app, "producer", {
       selectedMedia: media,
@@ -421,30 +436,42 @@ export class ApplicationService {
   }
 
   /**
-   * R-16: 404 unless `userId` is the producer who owns the project this
-   * application's role belongs to. The same check (and the same 404 for a
-   * stranger's id) as every producer application endpoint.
+   * R-16: 404 unless `userId` may open the project this application's role
+   * belongs to (its owner or, UX phase B6, a team member). The same check
+   * (and the same 404 for a stranger's id) as every producer application
+   * endpoint; 403 PROJECT_PERMISSION_DENIED when the member's permission
+   * does not allow `action`. Returns the caller's permission.
    */
-  async assertProducerOwnsApplication(
+  async assertProducerMay(
     userId: string,
     applicationId: string,
-  ): Promise<void> {
-    await this.expectProducerOwnership(userId, applicationId);
+    action: ProjectAction,
+  ): Promise<ProjectPermission> {
+    const { permission } = await this.expectProducerAccess(
+      userId,
+      applicationId,
+      action,
+    );
+    return permission;
   }
 
   /**
-   * `assertProducerOwnsApplication`, and then 403 APPLICATION_CLOSED while
-   * the application's talent has blocked the producer (round 4
-   * simplification 02). For the producer's writes outside this service
-   * (a new private note).
+   * `assertProducerMay`, and then 403 APPLICATION_CLOSED while the
+   * application's talent has blocked the project's producer or the caller's
+   * own (round 4 simplification 02). For the producer's writes outside this
+   * service (a new note).
    */
   async assertProducerMayChangeApplication(
     userId: string,
     applicationId: string,
+    action: ProjectAction,
   ): Promise<void> {
-    assertOpenToProducer(
-      await this.expectProducerOwnership(userId, applicationId),
+    const { app, producer } = await this.expectProducerAccess(
+      userId,
+      applicationId,
+      action,
     );
+    assertOpenToProducer(app, producer.id);
   }
 
   private async stampSeen(
@@ -460,8 +487,12 @@ export class ApplicationService {
     userId: string,
     applicationId: string,
   ): Promise<ApplicationView> {
-    const app = await this.expectProducerOwnership(userId, applicationId);
-    assertOpenToProducer(app);
+    const { app, producer } = await this.expectProducerAccess(
+      userId,
+      applicationId,
+      ProjectActions.APPLICANT_SHORTLIST,
+    );
+    assertOpenToProducer(app, producer.id);
     // QA 2026-11-02: shortlisting opens a thread with the talent, so a
     // closed or unpublished call must not start new conversations.
     assertProjectOpen(app.role.project);
@@ -484,8 +515,12 @@ export class ApplicationService {
     userId: string,
     applicationId: string,
   ): Promise<ApplicationView> {
-    const app = await this.expectProducerOwnership(userId, applicationId);
-    assertOpenToProducer(app);
+    const { app, producer } = await this.expectProducerAccess(
+      userId,
+      applicationId,
+      ProjectActions.APPLICANT_DECIDE,
+    );
+    assertOpenToProducer(app, producer.id);
     const updated = await this.transition(app, LEAVABLE, "REJECTED", "reject");
     await this.emitRejected(updated);
     return toApplicationView(updated, "producer");
@@ -495,11 +530,14 @@ export class ApplicationService {
    * ON-SET 2 (R-17) — bulk "Not this time" from the applicant list's Select
    * mode.
    *
-   * All or nothing on ownership: if any id is unknown or belongs to another
-   * producer's role, the request fails with the same 404 a single reject
-   * gives and nothing is written (no partial batch, no leak of which id was
-   * the foreign one). Ids already out of the running are SKIPPED rather
-   * than failing the batch, so a retry after a dropped response is safe.
+   * All or nothing on access: if any id is unknown or belongs to a project
+   * the caller cannot open, the request fails with the same 404 a single
+   * reject gives and nothing is written (no partial batch, no leak of which
+   * id was the foreign one); a team member whose permission does not allow
+   * deciding on one of the projects gets 403 PROJECT_PERMISSION_DENIED, also
+   * before anything is written (UX phase B6). Ids already out of the
+   * running are SKIPPED rather than failing the batch, so a retry after a
+   * dropped response is safe.
    * The rest move in one transaction; each then fires the same event a
    * single reject fires, so the talent gets the same kind, final message.
    */
@@ -521,17 +559,36 @@ export class ApplicationService {
     }
     const found = await this.repo.findManyByIds(ids);
     const byId = new Map(found.map((app) => [app.id, app]));
-    const owned = ids.every(
-      (id) => byId.get(id)?.role.project.producerId === producer.id,
+    if (!ids.every((id) => byId.has(id))) {
+      throw new NotFoundError("Application not found");
+    }
+    // One access check per project in the batch: every 404 before any 403,
+    // so a refusal never says which id was the foreign one.
+    const projects = new Map(found.map((app) => [app.role.project.id, app]));
+    const permissions = await Promise.all(
+      [...projects.values()].map((app) =>
+        this.access.permissionOn(userId, producer.id, app.role.project),
+      ),
     );
-    if (!owned) throw new NotFoundError("Application not found");
+    if (permissions.includes(null)) {
+      throw new NotFoundError("Application not found");
+    }
+    for (const permission of permissions) {
+      this.access.require(
+        permission,
+        ProjectActions.APPLICANT_DECIDE,
+        "Application not found",
+      );
+    }
 
-    // An application whose talent has blocked this producer is closed to
-    // them: SKIPPED, like one already out of the running, never a failed
-    // batch (round 4 simplification 02).
+    // An application whose talent has blocked the project's producer or the
+    // caller's own is closed to them: SKIPPED, like one already out of the
+    // running, never a failed batch (round 4 simplification 02).
     const rejectable = ids.filter((id) => {
       const app = byId.get(id) as ApplicationWithEmbeds;
-      return LEAVABLE.includes(app.status) && !isClosedToProducer(app);
+      return (
+        LEAVABLE.includes(app.status) && !isClosedToProducer(app, producer.id)
+      );
     });
     const moved =
       rejectable.length > 0
@@ -545,17 +602,27 @@ export class ApplicationService {
     // Events after the commit, never inside it (see emitSettled), and in
     // request order so notifications arrive in the order the producer chose.
     // The writes are committed: one bad emit must neither turn this into a
-    // 500 nor cost the people after it their message. Every row is the
-    // caller's own (checked above), so the producer is the one looked up.
+    // 500 nor cost the people after it their message. The talent hears from
+    // each project's producer (UX phase B6: a team member's batch can span
+    // several owners), each looked up once.
+    const owners = new Map<string, Promise<ProducerProfile | null>>([
+      [producer.id, Promise.resolve(producer)],
+    ]);
     for (const id of ids) {
       const updated = movedById.get(id);
       if (!updated) continue;
       try {
+        const ownerId = updated.role.project.producerId;
+        if (!owners.has(ownerId)) {
+          owners.set(ownerId, this.producers.findById(ownerId));
+        }
+        const owner = await owners.get(ownerId);
+        if (!owner) continue;
         await this.emitStatusEventFor(
           Events.ApplicationRejected,
           updated,
           "talent",
-          producer,
+          owner,
         );
       } catch (err) {
         this.logger.error(
@@ -615,8 +682,12 @@ export class ApplicationService {
     userId: string,
     applicationId: string,
   ): Promise<ApplicationView> {
-    const app = await this.expectProducerOwnership(userId, applicationId);
-    assertOpenToProducer(app);
+    const { app, producer } = await this.expectProducerAccess(
+      userId,
+      applicationId,
+      ProjectActions.APPLICANT_DECIDE,
+    );
+    assertOpenToProducer(app, producer.id);
     const { application: updated, cancelledBookingIds } =
       await this.transitionCancellingOffers(
         app,
@@ -749,21 +820,36 @@ export class ApplicationService {
     return app;
   }
 
-  /** Producer ownership check — application's project.producerId === actor's producer.id. */
-  private async expectProducerOwnership(
+  /**
+   * Producer access check: the actor owns the application's project or
+   * (UX phase B6) is on its team with a permission that allows `action`.
+   * 404 without access, 403 PROJECT_PERMISSION_DENIED for a member the
+   * matrix refuses. Returns the actor's own producer profile too, for the
+   * block check.
+   */
+  private async expectProducerAccess(
     userId: string,
     applicationId: string,
-  ): Promise<ApplicationWithEmbeds> {
+    action: ProjectAction,
+  ): Promise<{
+    app: ApplicationWithEmbeds;
+    producer: ProducerProfile;
+    permission: ProjectPermission;
+  }> {
     const producer = await this.producers.findByUserId(userId);
     if (!producer) {
       throw new ForbiddenError("Producer profile required");
     }
     const app = await this.repo.findById(applicationId);
     if (!app) throw new NotFoundError("Application not found");
-    if (app.role.project.producerId !== producer.id) {
-      throw new NotFoundError("Application not found");
-    }
-    return app;
+    const permission = await this.access.check(
+      userId,
+      producer.id,
+      app.role.project,
+      action,
+      "Application not found",
+    );
+    return { app, producer, permission };
   }
 
   // ---------------------------------------------------------------------------
@@ -855,11 +941,25 @@ export class ApplicationService {
  * try answers 403 APPLICATION_CLOSED. The block's own cascade withdrew what
  * was open (SUBMITTED / SHORTLISTED), so this is for what it left (BOOKED,
  * REJECTED, WITHDRAWN) and anything the talent sends the producer after.
+ * UX phase B6: a block of the acting team member's own producer profile
+ * closes it to that member the same way.
  */
-function isClosedToProducer(app: ApplicationWithEmbeds): boolean {
-  return app.talent.blockedProducers.includes(app.role.project.producerId);
+function isClosedToProducer(
+  app: ApplicationWithEmbeds,
+  actorProducerId: string,
+): boolean {
+  const blocked = app.talent.blockedProducers;
+  return (
+    blocked.includes(app.role.project.producerId) ||
+    blocked.includes(actorProducerId)
+  );
 }
 
-function assertOpenToProducer(app: ApplicationWithEmbeds): void {
-  if (isClosedToProducer(app)) throw new ApplicationClosedError();
+function assertOpenToProducer(
+  app: ApplicationWithEmbeds,
+  actorProducerId: string,
+): void {
+  if (isClosedToProducer(app, actorProducerId)) {
+    throw new ApplicationClosedError();
+  }
 }

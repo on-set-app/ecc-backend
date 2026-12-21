@@ -1,4 +1,8 @@
-import { messageBodyFor } from "./messaging.mapper";
+import {
+  messageBodyFor,
+  toMessageView,
+  type MessageWithFromUser,
+} from "./messaging.mapper";
 import { SYSTEM_PARAMS_NEUTRAL } from "./messaging.system-templates";
 
 // =============================================================================
@@ -68,5 +72,45 @@ describe("messageBodyFor", () => {
       systemParams: null,
     };
     expect(messageBodyFor(msg, TALENT_EN)).toBe("hello");
+  });
+});
+
+// UX phase B6: a teammate's message sits on the team's side of the thread.
+describe("toMessageView fromSide", () => {
+  function message(
+    kind: "USER" | "SYSTEM",
+    role: "TALENT" | "PRODUCER" | null,
+  ): MessageWithFromUser {
+    return {
+      id: "m1",
+      threadId: "t1",
+      kind,
+      body: "Hello",
+      fromId: role ? "u1" : null,
+      flagged: false,
+      systemEventType: kind === "SYSTEM" ? "booking.cancelled" : null,
+      systemParams: null,
+      bookingId: null,
+      createdAt: new Date("2026-12-21T10:00:00.000Z"),
+      from: role
+        ? ({
+            role,
+            talentProfile: null,
+            producerProfile: { companyName: "Team Co" },
+          } as unknown as MessageWithFromUser["from"])
+        : null,
+    } as unknown as MessageWithFromUser;
+  }
+
+  it("is the sender's side for a USER message", () => {
+    expect(toMessageView(message("USER", "PRODUCER")).fromSide).toBe(
+      "PRODUCER",
+    );
+    expect(toMessageView(message("USER", "TALENT")).fromSide).toBe("TALENT");
+  });
+
+  it("is null for SYSTEM lines and a sender who is gone", () => {
+    expect(toMessageView(message("SYSTEM", null)).fromSide).toBeNull();
+    expect(toMessageView(message("USER", null)).fromSide).toBeNull();
   });
 });

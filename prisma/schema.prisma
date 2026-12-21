@@ -226,6 +226,11 @@ enum NotificationType {
   // Round 4 simplification 02: to the producer, one per booking a talent's
   // block cancelled. Neutral: it says the booking was cancelled, nothing more.
   PRODUCER_BOOKING_CANCELLED
+  // UX phase B6: project team. PROJECT_TEAM_INVITE to the invitee (a
+  // producer account with a verified email), PROJECT_TEAM_JOINED to the
+  // owner when an invite is accepted.
+  PROJECT_TEAM_INVITE
+  PROJECT_TEAM_JOINED
 }
 
 // ON-SET Phase 8: how urgently a notification reaches the phone. Decided at
@@ -488,6 +493,8 @@ model User {
   clientLinks          ClientLink[]
   authIdentities       AuthIdentity[]
   passwordResetTokens  PasswordResetToken[]
+  // UX phase B6: the projects this user is a team member of.
+  projectMemberships   ProjectMember[]
 
   @@index([role, createdAt])
   @@index([deletedAt])
@@ -1052,6 +1059,9 @@ model Project {
 
   roles       Role[]
   clientLinks ClientLink[]
+  // UX phase B6: the project team. The owner is implicit (producer.userId).
+  members     ProjectMember[]
+  invites     ProjectInvite[]
 
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
@@ -1072,6 +1082,80 @@ model Project {
   @@index([status, submittedAt])
   // Round 4 set 3: discovery's projectTypeKey filter and the admin usage count.
   @@index([typeKey])
+}
+
+// --- UX phase B6: project team ------------------------------------------
+// The owner of a project is implicit: the user behind Project.producerId. It
+// is never a row, so it cannot be removed, demoted or duplicated. Members
+// act on behalf of the project: offers, invites-to-apply and threads they
+// touch stay the project's (producerId = the owner's producer profile).
+// Access is read on every request (ProjectAccessService), never cached, so
+// a removal or a lower permission takes effect at once. Mirrored in
+// src/shared/enums (ProjectMemberPermissionValues, ProjectInviteStatusValues).
+
+enum ProjectMemberPermission {
+  EDITOR
+  REVIEWER
+  VIEWER
+}
+
+// EXPIRED is stored when a new invite replaces an expired PENDING row; a
+// PENDING row past expiresAt reads as EXPIRED before that.
+enum ProjectInviteStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  REVOKED
+  EXPIRED
+}
+
+model ProjectMember {
+  id              String                  @id @default(cuid())
+  projectId       String
+  project         Project                 @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  userId          String
+  user            User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  permission      ProjectMemberPermission
+  // The owner who sent the accepted invite (audit context, no FK).
+  invitedByUserId String?
+  createdAt       DateTime                @default(now())
+  updatedAt       DateTime                @updatedAt
+
+  @@unique([projectId, userId])
+  // "My projects": the member's side of the list.
+  @@index([userId])
+}
+
+// An invite by email, so an address without an account can be invited and
+// join after sign-up. Matched to an account by its verified email when the
+// invitee lists, accepts or declines. A partial unique index
+// `ProjectInvite_projectId_email_pending_key` (one PENDING invite per
+// project and email) lives in migration 20261221160000_project_team; Prisma
+// cannot express it, so it is intentionally absent here.
+model ProjectInvite {
+  id              String                  @id @default(cuid())
+  projectId       String
+  project         Project                 @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  // Trimmed and lower-cased, like User.email.
+  email           String
+  permission      ProjectMemberPermission
+  status          ProjectInviteStatus     @default(PENDING)
+  invitedByUserId String
+  // 14 days after the last send; a resend moves it.
+  expiresAt       DateTime
+  sendCount       Int                     @default(1)
+  lastSentAt      DateTime                @default(now())
+  respondedAt     DateTime?
+  acceptedUserId  String?
+  createdAt       DateTime                @default(now())
+  updatedAt       DateTime                @updatedAt
+
+  // The owner's team screen.
+  @@index([projectId, status])
+  // The invitee's pending list.
+  @@index([email, status])
+  // The per-inviter daily cap.
+  @@index([invitedByUserId, createdAt])
 }
 
 model Role {

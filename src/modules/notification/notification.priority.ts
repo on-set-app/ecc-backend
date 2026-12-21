@@ -97,6 +97,10 @@ const PRIORITY_BY_TYPE: Record<NotificationType, NotificationPriority> = {
   // block, never named). Same tier as BOOKING_CANCELLED: re-casting before
   // the shoot is the whole point of hearing it.
   PRODUCER_BOOKING_CANCELLED: NotificationPriorities.Instant,
+  // UX phase B6: an invite to a project's team, and a teammate joining it.
+  // Worth a push; nobody is waiting on either minute by minute.
+  PROJECT_TEAM_INVITE: NotificationPriorities.Standard,
+  PROJECT_TEAM_JOINED: NotificationPriorities.Standard,
 };
 
 /**

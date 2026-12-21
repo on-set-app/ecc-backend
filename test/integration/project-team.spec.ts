@@ -1,0 +1,1609 @@
+// =============================================================================
+// UX phase B6 — project team: members, invites, permission checks.
+// -----------------------------------------------------------------------------
+//   1. Invite lifecycle: create, list (owner and invitee), accept, decline,
+//      revoke, resend (cooldown, send cap), expiry, the daily and team caps,
+//      duplicates, an existing member or the owner, the wrong account.
+//   2. No enumeration: the same answer for any address; a bell row only for a
+//      producer who has proven it.
+//   3. The permission matrix on every guarded route for owner, editor,
+//      reviewer, viewer, a producer with no access, a talent and an admin.
+//   4. A removal or a lower permission applies on the member's next request.
+//   5. Lists (projects, stats, bookings, invite roles), team notes, messages.
+//   6. Races: two accepts, accept vs revoke, invites at the cap, two invites
+//      to one address.
+//   7. Account closure ends the teams.
+// =============================================================================
+import request from "supertest";
+import {
+  ErrorCodes,
+  PROJECT_INVITES_PER_DAY,
+  PROJECT_TEAM_MAX,
+  projectPermissionAllows,
+  type ProjectAction,
+  type ProjectMemberPermission,
+  type ProjectPermission,
+} from "@shared";
+
+import { PrismaService } from "../../src/infra/prisma/prisma.service";
+import { RedisService } from "../../src/infra/redis/redis.service";
+import { TokenService } from "../../src/modules/auth/tokens/token.service";
+import { createTestApp, type TestApp } from "../helpers/test-app";
+
+interface Person {
+  token: string;
+  userId: string;
+  email: string;
+}
+
+interface Producer extends Person {
+  companyName: string;
+}
+
+interface World {
+  adminToken: string;
+  owner: Producer;
+  editor: Producer;
+  reviewer: Producer;
+  viewer: Producer;
+  stranger: Producer;
+  /** A talent who did not apply. */
+  talent: Person & { talentId: string };
+  applicant: Person & { talentId: string };
+  projectId: string;
+  roleId: string;
+  applicationId: string;
+  threadId: string;
+}
+
+const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
+
+describe("integration — project team (UX phase B6)", () => {
+  let ctx: TestApp;
+  let prisma: PrismaService;
+  let redis: RedisService;
+  let tokens: TokenService;
+  let phoneSeq = 0;
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+    prisma = ctx.app.get(PrismaService);
+    redis = ctx.app.get(RedisService);
+    tokens = ctx.app.get(TokenService);
+  });
+
+  afterAll(async () => {
+    await ctx.close();
+  });
+
+  beforeEach(async () => {
+    await redis.getClient().flushdb();
+    ctx.email.clear();
+    await prisma.clientLinkPick.deleteMany();
+    await prisma.clientLinkSubmission.deleteMany();
+    await prisma.clientLinkEntry.deleteMany();
+    await prisma.clientLink.deleteMany();
+    await prisma.applicationNote.deleteMany();
+    await prisma.message.deleteMany();
+    await prisma.thread.deleteMany();
+    await prisma.booking.deleteMany();
+    await prisma.notification.deleteMany();
+    await prisma.invitation.deleteMany();
+    await prisma.application.deleteMany();
+    await prisma.projectInvite.deleteMany();
+    await prisma.projectMember.deleteMany();
+    await prisma.role.deleteMany();
+    await prisma.project.deleteMany();
+    await prisma.producerProfile.deleteMany();
+    await prisma.talentProfile.deleteMany();
+    await prisma.refreshToken.deleteMany();
+    await prisma.auditLog.deleteMany();
+    await prisma.user.deleteMany();
+  });
+
+  const http = () => request(ctx.app.getHttpServer());
+  const bearer = (token: string) => `Bearer ${token}`;
+  const nextPhone = () => `+2010${String(30_000_000 + ++phoneSeq)}`;
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
+
+  async function admin(): Promise<string> {
+    const user = await prisma.user.create({
+      data: {
+        phone: nextPhone(),
+        role: "ADMIN",
+        roleConfirmedAt: new Date(),
+        locale: "en",
+      },
+    });
+    return (await tokens.issuePair({ userId: user.id, role: "ADMIN" }))
+      .accessToken;
+  }
+
+  /** A producer account; `verified` proves the email, `profile` finishes it. */
+  async function producer(
+    label: string,
+    opts: { verified?: boolean; profile?: boolean; locale?: string } = {},
+  ): Promise<Producer> {
+    const email = `${label}@example.com`;
+    const companyName = `${label} studio`;
+    const user = await prisma.user.create({
+      data: {
+        phone: nextPhone(),
+        email,
+        emailVerifiedAt: opts.verified === false ? null : new Date(),
+        role: "PRODUCER",
+        roleConfirmedAt: new Date(),
+        locale: opts.locale ?? "en",
+      },
+    });
+    if (opts.profile !== false) {
+      await prisma.producerProfile.create({
+        data: {
+          userId: user.id,
+          companyName,
+          companyType: "PRODUCTION_HOUSE",
+          city: "Cairo",
+          governorate: "Cairo",
+          verified: true,
+        },
+      });
+    }
+    const token = (
+      await tokens.issuePair({ userId: user.id, role: "PRODUCER" })
+    ).accessToken;
+    return { token, userId: user.id, email, companyName };
+  }
+
+  async function talent(label: string): Promise<Person & { talentId: string }> {
+    const email = `${label}@example.com`;
+    const user = await prisma.user.create({
+      data: {
+        phone: nextPhone(),
+        email,
+        emailVerifiedAt: new Date(),
+        role: "TALENT",
+        roleConfirmedAt: new Date(),
+        locale: "en",
+      },
+    });
+    const profile = await prisma.talentProfile.create({
+      data: {
+        userId: user.id,
+        displayName: `Talent ${label}`,
+        dob: new Date("1995-06-15T00:00:00.000Z"),
+        gender: "MALE",
+        city: "Cairo",
+        governorate: "Cairo",
+        categories: ["ACTOR"],
+        languages: ["ARABIC"],
+        skills: [],
+        dialects: [],
+        openToTravel: false,
+      },
+    });
+    const token = (await tokens.issuePair({ userId: user.id, role: "TALENT" }))
+      .accessToken;
+    return { token, userId: user.id, email, talentId: profile.id };
+  }
+
+  const ROLE_BODY = {
+    title: "Lead role",
+    headcount: 1,
+    gender: "MALE",
+    ageMin: 25,
+    ageMax: 40,
+    category: "ACTOR",
+    requiredSkills: [],
+    dialects: [],
+    payStatus: "PAID",
+    payAmountEgp: 50000,
+    description: "A meaty lead role with several primary scenes.",
+  };
+
+  /** A published project with one role, owned by `owner`. */
+  async function liveProject(
+    owner: Producer,
+    adminToken: string,
+    title = "Team Project",
+  ): Promise<{ projectId: string; roleId: string }> {
+    const project = await http()
+      .post("/v1/projects")
+      .set("Authorization", bearer(owner.token))
+      .send({
+        title,
+        type: "FILM",
+        description: "A long enough description to satisfy the schema.",
+        city: "Cairo",
+        governorate: "Cairo",
+        shootStart: "2027-04-15T00:00:00.000Z",
+        shootEnd: "2027-04-30T00:00:00.000Z",
+        applyDeadline: "2027-04-10T00:00:00.000Z",
+      })
+      .expect(201);
+    const role = await http()
+      .post(`/v1/projects/${project.body.id}/roles`)
+      .set("Authorization", bearer(owner.token))
+      .send(ROLE_BODY)
+      .expect(201);
+    await http()
+      .post(`/v1/projects/${project.body.id}/submit`)
+      .set("Authorization", bearer(owner.token))
+      .expect(201);
+    await http()
+      .post(`/v1/admin/projects/${project.body.id}/approve`)
+      .set("Authorization", bearer(adminToken))
+      .expect(200);
+    return {
+      projectId: project.body.id as string,
+      roleId: role.body.id as string,
+    };
+  }
+
+  async function apply(applicant: Person, roleId: string): Promise<string> {
+    const res = await http()
+      .post(`/v1/roles/${roleId}/applications`)
+      .set("Authorization", bearer(applicant.token))
+      .send({ selectedMediaIds: [], note: "Talent cover note" })
+      .expect(201);
+    return res.body.id as string;
+  }
+
+  async function addMember(
+    projectId: string,
+    member: Person,
+    permission: ProjectMemberPermission,
+  ): Promise<void> {
+    await prisma.projectMember.create({
+      data: { projectId, userId: member.userId, permission },
+    });
+  }
+
+  /** Owner, three members, a stranger, a talent; one shortlisted applicant. */
+  async function world(): Promise<World> {
+    const adminToken = await admin();
+    const owner = await producer("owner");
+    const { projectId, roleId } = await liveProject(owner, adminToken);
+    const [editor, reviewer, viewer, stranger] = await Promise.all([
+      producer("editor"),
+      producer("reviewer"),
+      producer("viewer"),
+      producer("stranger"),
+    ]);
+    await addMember(projectId, editor, "EDITOR");
+    await addMember(projectId, reviewer, "REVIEWER");
+    await addMember(projectId, viewer, "VIEWER");
+    const applicant = await talent("applicant");
+    const other = await talent("talent");
+    const applicationId = await apply(applicant, roleId);
+    await http()
+      .post(`/v1/applications/${applicationId}/shortlist`)
+      .set("Authorization", bearer(owner.token))
+      .expect(200);
+    await settle();
+    const thread = await prisma.thread.findUniqueOrThrow({
+      where: { applicationId },
+    });
+    return {
+      adminToken,
+      owner,
+      editor,
+      reviewer,
+      viewer,
+      stranger,
+      talent: other,
+      applicant,
+      projectId,
+      roleId,
+      applicationId,
+      threadId: thread.id,
+    };
+  }
+
+  function invite(
+    owner: Person,
+    projectId: string,
+    email: string,
+    permission: ProjectMemberPermission = "EDITOR",
+  ) {
+    return http()
+      .post(`/v1/projects/${projectId}/team/invites`)
+      .set("Authorization", bearer(owner.token))
+      .send({ email, permission });
+  }
+
+  const accept = (who: Person, inviteId: string) =>
+    http()
+      .post(`/v1/project-invites/${inviteId}/accept`)
+      .set("Authorization", bearer(who.token));
+  const decline = (who: Person, inviteId: string) =>
+    http()
+      .post(`/v1/project-invites/${inviteId}/decline`)
+      .set("Authorization", bearer(who.token));
+  const revoke = (owner: Person, projectId: string, inviteId: string) =>
+    http()
+      .delete(`/v1/projects/${projectId}/team/invites/${inviteId}`)
+      .set("Authorization", bearer(owner.token));
+  const resend = (owner: Person, projectId: string, inviteId: string) =>
+    http()
+      .post(`/v1/projects/${projectId}/team/invites/${inviteId}/resend`)
+      .set("Authorization", bearer(owner.token));
+  const team = (who: Person, projectId: string) =>
+    http()
+      .get(`/v1/projects/${projectId}/team`)
+      .set("Authorization", bearer(who.token));
+  const myInvites = (who: Person) =>
+    http()
+      .get("/v1/project-invites/me")
+      .set("Authorization", bearer(who.token));
+
+  /** Seed PENDING invites straight into the table (not by this owner). */
+  async function seedPendingInvites(projectId: string, n: number) {
+    await prisma.projectInvite.createMany({
+      data: Array.from({ length: n }, (_, i) => ({
+        projectId,
+        email: `seeded-${i}@example.com`,
+        permission: "VIEWER" as const,
+        invitedByUserId: "seed",
+        expiresAt: new Date(Date.now() + DAY),
+      })),
+    });
+  }
+
+  // ===========================================================================
+  // 1. Invite lifecycle
+  // ===========================================================================
+
+  describe("invites", () => {
+    it("invite, see it, accept it: the project joins the member's lists", async () => {
+      const adminToken = await admin();
+      const owner = await producer("owner");
+      const { projectId } = await liveProject(owner, adminToken);
+      const newcomer = await producer("newcomer", { locale: "ar" });
+
+      const created = await invite(
+        owner,
+        projectId,
+        "  NEWCOMER@Example.com ",
+        "EDITOR",
+      ).expect(201);
+      expect(created.body).toMatchObject({
+        projectId,
+        email: "newcomer@example.com",
+        permission: "EDITOR",
+        status: "PENDING",
+        sendCount: 1,
+        respondedAt: null,
+      });
+      const inviteId = created.body.id as string;
+
+      // Email in the invitee's language, bell row to their account.
+      const emails = ctx.email.projectInvitesFor("newcomer@example.com");
+      expect(emails).toEqual([
+        {
+          to: "newcomer@example.com",
+          companyName: owner.companyName,
+          projectTitle: "Team Project",
+          permission: "EDITOR",
+          locale: "ar",
+          expiresInDays: 14,
+        },
+      ]);
+      const bell = await prisma.notification.findMany({
+        where: { userId: newcomer.userId },
+      });
+      expect(bell.map((n) => n.type)).toEqual(["PROJECT_TEAM_INVITE"]);
+      expect(bell[0]).toMatchObject({
+        subjectType: "project",
+        subjectId: projectId,
+        actionRoute: "/project-invites",
+      });
+
+      const mine = await myInvites(newcomer).expect(200);
+      expect(mine.body).toEqual({
+        emailVerified: true,
+        items: [
+          {
+            id: inviteId,
+            projectId,
+            projectTitle: "Team Project",
+            ownerName: owner.companyName,
+            ownerLogoUrl: null,
+            permission: "EDITOR",
+            invitedAt: created.body.createdAt,
+            expiresAt: created.body.expiresAt,
+          },
+        ],
+      });
+
+      const before = await team(owner, projectId).expect(200);
+      expect(before.body.invites).toHaveLength(1);
+      expect(before.body.members).toEqual([]);
+
+      const joined = await accept(newcomer, inviteId).expect(200);
+      expect(joined.body).toMatchObject({
+        id: projectId,
+        myPermission: "EDITOR",
+        ownerName: owner.companyName,
+      });
+      await settle();
+      const joinedBell = await prisma.notification.findMany({
+        where: { userId: owner.userId, type: "PROJECT_TEAM_JOINED" },
+      });
+      expect(joinedBell).toHaveLength(1);
+      expect(joinedBell[0]?.actionRoute).toBe(`/projects/${projectId}/team`);
+
+      const ownerView = await team(owner, projectId).expect(200);
+      expect(ownerView.body).toMatchObject({
+        projectId,
+        myPermission: "OWNER",
+        maxTeamSize: PROJECT_TEAM_MAX,
+        owner: {
+          userId: owner.userId,
+          name: owner.companyName,
+          permission: "OWNER",
+        },
+        invites: [],
+      });
+      expect(ownerView.body.members).toEqual([
+        expect.objectContaining({
+          userId: newcomer.userId,
+          name: newcomer.companyName,
+          permission: "EDITOR",
+          email: "newcomer@example.com",
+        }),
+      ]);
+
+      const memberView = await team(newcomer, projectId).expect(200);
+      expect(memberView.body.myPermission).toBe("EDITOR");
+      expect(memberView.body.invites).toBeNull();
+      expect(memberView.body.members[0]).not.toHaveProperty("email");
+
+      const listed = await http()
+        .get("/v1/projects/me")
+        .set("Authorization", bearer(newcomer.token))
+        .expect(200);
+      expect(listed.body).toEqual([
+        expect.objectContaining({
+          id: projectId,
+          myPermission: "EDITOR",
+          ownerName: owner.companyName,
+        }),
+      ]);
+      const ownerList = await http()
+        .get("/v1/projects/me")
+        .set("Authorization", bearer(owner.token))
+        .expect(200);
+      expect(ownerList.body[0]).toMatchObject({ myPermission: "OWNER" });
+
+      expect((await myInvites(newcomer).expect(200)).body.items).toEqual([]);
+      const again = await accept(newcomer, inviteId).expect(409);
+      expect(again.body.code).toBe(ErrorCodes.PROJECT_INVITE_NOT_PENDING);
+      expect(again.body.params).toEqual({ status: "ACCEPTED" });
+    });
+
+    it("answers the same for any address; a bell row only for a proven producer", async () => {
+      const adminToken = await admin();
+      const owner = await producer("owner");
+      const { projectId } = await liveProject(owner, adminToken);
+      const unproven = await producer("unproven", { verified: false });
+      const actor = await talent("actor");
+
+      const answers = await Promise.all(
+        ["nobody@example.com", "actor@example.com", "unproven@example.com"].map(
+          (email) => invite(owner, projectId, email, "VIEWER"),
+        ),
+      );
+      for (const res of answers) {
+        expect(res.status).toBe(201);
+        expect(Object.keys(res.body).sort()).toEqual(
+          [
+            "createdAt",
+            "email",
+            "expiresAt",
+            "id",
+            "lastSentAt",
+            "permission",
+            "projectId",
+            "respondedAt",
+            "sendCount",
+            "status",
+          ].sort(),
+        );
+      }
+      for (const email of [
+        "nobody@example.com",
+        "actor@example.com",
+        "unproven@example.com",
+      ]) {
+        expect(ctx.email.projectInvitesFor(email)).toHaveLength(1);
+      }
+      // No account: the owner's language.
+      expect(ctx.email.projectInvitesFor("nobody@example.com")[0]?.locale).toBe(
+        "en",
+      );
+      await settle();
+      expect(
+        await prisma.notification.count({
+          where: { userId: { in: [unproven.userId, actor.userId] } },
+        }),
+      ).toBe(0);
+
+      // An unproven address sees nothing and cannot answer.
+      expect((await myInvites(unproven).expect(200)).body).toEqual({
+        emailVerified: false,
+        items: [],
+      });
+      const unprovenInvite = answers[2]?.body.id as string;
+      expect(
+        (await accept(unproven, unprovenInvite).expect(404)).body.code,
+      ).toBe(ErrorCodes.NOT_FOUND);
+      await decline(unproven, unprovenInvite).expect(404);
+      // A talent cannot reach the routes at all.
+      await accept(actor, answers[1]?.body.id as string).expect(403);
+      await myInvites(actor).expect(403);
+    });
+
+    it("refuses a duplicate, a current member, the owner and bad input", async () => {
+      const adminToken = await admin();
+      const owner = await producer("owner");
+      const { projectId } = await liveProject(owner, adminToken);
+      const member = await producer("member");
+      await addMember(projectId, member, "REVIEWER");
+
+      const first = await invite(owner, projectId, "dup@example.com").expect(
+        201,
+      );
+      const dup = await invite(owner, projectId, "DUP@example.com").expect(409);
+      expect(dup.body.code).toBe(ErrorCodes.PROJECT_INVITE_EXISTS);
+      expect(dup.body.params).toEqual({ inviteId: first.body.id });
+
+      const existing = await invite(
+        owner,
+        projectId,
+        "member@example.com",
+      ).expect(409);
+      expect(existing.body.code).toBe(ErrorCodes.PROJECT_MEMBER_EXISTS);
+      expect(existing.body.params).toEqual({ permission: "REVIEWER" });
+
+      const self = await invite(owner, projectId, "owner@example.com").expect(
+        409,
+      );
+      expect(self.body.code).toBe(ErrorCodes.PROJECT_MEMBER_EXISTS);
+      expect(self.body.params).toEqual({ permission: "OWNER" });
+
+      await invite(owner, projectId, "not-an-email").expect(400);
+      await http()
+        .post(`/v1/projects/${projectId}/team/invites`)
+        .set("Authorization", bearer(owner.token))
+        .send({ email: "ok@example.com", permission: "OWNER" })
+        .expect(400);
+      expect(await prisma.projectInvite.count({ where: { projectId } })).toBe(
+        1,
+      );
+    });
+
+    it("the wrong account gets 404; no producer profile gets 403", async () => {
+      const adminToken = await admin();
+      const owner = await producer("owner");
+      const { projectId } = await liveProject(owner, adminToken);
+      const other = await producer("other");
+      const created = await invite(owner, projectId, "target@example.com");
+      const inviteId = created.body.id as string;
+
+      const wrong = await accept(other, inviteId).expect(404);
+      expect(wrong.body.code).toBe(ErrorCodes.NOT_FOUND);
+      await decline(other, inviteId).expect(404);
+      expect((await myInvites(other).expect(200)).body.items).toEqual([]);
+      await accept(other, "no-such-invite").expect(404);
+
+      const unfinished = await producer("target", { profile: false });
+      const noProfile = await accept(unfinished, inviteId).expect(403);
+      expect(noProfile.body.code).toBe(ErrorCodes.PRODUCER_PROFILE_REQUIRED);
+      // ... but it can see the invite, finish the profile, then accept.
+      expect((await myInvites(unfinished).expect(200)).body.items).toHaveLength(
+        1,
+      );
+      const row = await prisma.projectInvite.findUniqueOrThrow({
+        where: { id: inviteId },
+      });
+      expect(row.status).toBe("PENDING");
+    });
+
+    it("decline, revoke and expiry close an invite", async () => {
+      const adminToken = await admin();
+      const owner = await producer("owner");
+      const { projectId } = await liveProject(owner, adminToken);
+      const invitee = await producer("invitee");
+
+      // Declined: listed for the owner, final for everyone.
+      const declined = await invite(owner, projectId, "invitee@example.com");
+      await decline(invitee, declined.body.id as string).expect(204);
+      const afterDecline = await team(owner, projectId).expect(200);
+      expect(afterDecline.body.invites[0]).toMatchObject({
+        id: declined.body.id,
+        status: "DECLINED",
+      });
+      expect(
+        (await accept(invitee, declined.body.id as string).expect(409)).body
+          .params,
+      ).toEqual({ status: "DECLINED" });
+      expect(
+        (await revoke(owner, projectId, declined.body.id as string).expect(409))
+          .body.code,
+      ).toBe(ErrorCodes.PROJECT_INVITE_NOT_PENDING);
+
+      // Revoked: repeat is a no-op, the invitee can no longer answer.
+      const revoked = await invite(owner, projectId, "invitee@example.com");
+      await revoke(owner, projectId, revoked.body.id as string).expect(204);
+      await revoke(owner, projectId, revoked.body.id as string).expect(204);
+      expect(
+        (await accept(invitee, revoked.body.id as string).expect(409)).body
+          .params,
+      ).toEqual({ status: "REVOKED" });
+      expect(
+        (await resend(owner, projectId, revoked.body.id as string).expect(409))
+          .body.params,
+      ).toEqual({ status: "REVOKED" });
+
+      // Expired: reads EXPIRED, hidden from the invitee, cannot be accepted,
+      // and a new invite to the address replaces it.
+      const expiring = await invite(owner, projectId, "invitee@example.com");
+      await prisma.projectInvite.update({
+        where: { id: expiring.body.id as string },
+        data: { expiresAt: new Date(Date.now() - MINUTE) },
+      });
+      const listed = await team(owner, projectId).expect(200);
+      expect(
+        listed.body.invites.find(
+          (i: { id: string }) => i.id === expiring.body.id,
+        ),
+      ).toMatchObject({ status: "EXPIRED" });
+      expect((await myInvites(invitee).expect(200)).body.items).toEqual([]);
+      expect(
+        (await accept(invitee, expiring.body.id as string).expect(409)).body
+          .params,
+      ).toEqual({ status: "EXPIRED" });
+      const replacement = await invite(
+        owner,
+        projectId,
+        "invitee@example.com",
+      ).expect(201);
+      const old = await prisma.projectInvite.findUniqueOrThrow({
+        where: { id: expiring.body.id as string },
+      });
+      expect(old.status).toBe("EXPIRED");
+      await accept(invitee, replacement.body.id as string).expect(200);
+    });
+
+    it("resend: a cooldown, a send cap, and an expired invite comes back", async () => {
+      const adminToken = await admin();
+      const owner = await producer("owner");
+      const { projectId } = await liveProject(owner, adminToken);
+      const created = await invite(owner, projectId, "later@example.com");
+      const inviteId = created.body.id as string;
+
+      const soon = await resend(owner, projectId, inviteId).expect(429);
+      expect(soon.body.code).toBe(ErrorCodes.PROJECT_INVITE_SEND_LIMIT);
+      expect(soon.body.params.reason).toBe("COOLDOWN");
+      expect(soon.body.params.retryAfterSeconds).toBeGreaterThan(0);
+
+      // Expired and out of the cooldown: a resend reopens it for 14 days.
+      await prisma.projectInvite.update({
+        where: { id: inviteId },
+        data: {
+          lastSentAt: new Date(Date.now() - 11 * MINUTE),
+          expiresAt: new Date(Date.now() - MINUTE),
+        },
+      });
+      const again = await resend(owner, projectId, inviteId).expect(200);
+      expect(again.body).toMatchObject({ status: "PENDING", sendCount: 2 });
+      expect(
+        new Date(again.body.expiresAt as string).getTime(),
+      ).toBeGreaterThan(Date.now() + 13 * DAY);
+      expect(ctx.email.projectInvitesFor("later@example.com")).toHaveLength(2);
+
+      await prisma.projectInvite.update({
+        where: { id: inviteId },
+        data: { sendCount: 5, lastSentAt: new Date(Date.now() - 11 * MINUTE) },
+      });
+      const capped = await resend(owner, projectId, inviteId).expect(429);
+      expect(capped.body.params).toEqual({ reason: "MAX_SENDS", max: 5 });
+
+      // Another project's invite id: 404.
+      const second = await liveProject(owner, adminToken, "Second Project");
+      await resend(owner, second.projectId, inviteId).expect(404);
+      await revoke(owner, second.projectId, inviteId).expect(404);
+    });
+
+    it("caps new invites per owner per day and members + pending invites per project", async () => {
+      const adminToken = await admin();
+      const owner = await producer("owner");
+      const { projectId } = await liveProject(owner, adminToken);
+
+      // Team cap: members and pending invites (expired ones too) count.
+      const member = await producer("member");
+      await addMember(projectId, member, "VIEWER");
+      await seedPendingInvites(projectId, PROJECT_TEAM_MAX - 2);
+      await prisma.projectInvite.updateMany({
+        where: { projectId, email: "seeded-0@example.com" },
+        data: { expiresAt: new Date(Date.now() - MINUTE) },
+      });
+      await invite(owner, projectId, "last@example.com").expect(201);
+      const full = await invite(owner, projectId, "over@example.com").expect(
+        409,
+      );
+      expect(full.body.code).toBe(ErrorCodes.PROJECT_TEAM_FULL);
+      expect(full.body.params).toEqual({ max: PROJECT_TEAM_MAX });
+      const seeded = await prisma.projectInvite.findFirstOrThrow({
+        where: { projectId, email: "seeded-1@example.com" },
+      });
+      await revoke(owner, projectId, seeded.id).expect(204);
+      await invite(owner, projectId, "over@example.com").expect(201);
+
+      // Daily cap: every invite this owner made in 24 hours counts, revoked
+      // ones included.
+      const other = await liveProject(owner, adminToken, "Other Project");
+      await prisma.projectInvite.createMany({
+        data: Array.from({ length: PROJECT_INVITES_PER_DAY - 2 }, (_, i) => ({
+          projectId: other.projectId,
+          email: `daily-${i}@example.com`,
+          permission: "VIEWER" as const,
+          status: "REVOKED" as const,
+          invitedByUserId: owner.userId,
+          expiresAt: new Date(Date.now() + DAY),
+        })),
+      });
+      const daily = await invite(
+        owner,
+        other.projectId,
+        "daily@example.com",
+      ).expect(429);
+      expect(daily.body.params).toEqual({
+        reason: "DAILY",
+        max: PROJECT_INVITES_PER_DAY,
+      });
+    });
+
+    it("a permission change or a removal applies on the member's next request", async () => {
+      const w = await world();
+      const links = (who: Person) =>
+        http()
+          .get(`/v1/projects/${w.projectId}/client-links`)
+          .set("Authorization", bearer(who.token));
+
+      await links(w.editor).expect(200);
+      const changed = await http()
+        .patch(`/v1/projects/${w.projectId}/team/members/${w.editor.userId}`)
+        .set("Authorization", bearer(w.owner.token))
+        .send({ permission: "VIEWER" })
+        .expect(200);
+      expect(changed.body).toMatchObject({
+        userId: w.editor.userId,
+        permission: "VIEWER",
+        email: "editor@example.com",
+      });
+      const denied = await links(w.editor).expect(403);
+      expect(denied.body.code).toBe(ErrorCodes.PROJECT_PERMISSION_DENIED);
+      expect(denied.body.params).toEqual({
+        permission: "VIEWER",
+        action: "CLIENT_LINK_MANAGE",
+      });
+
+      await http()
+        .delete(`/v1/projects/${w.projectId}/team/members/${w.editor.userId}`)
+        .set("Authorization", bearer(w.owner.token))
+        .expect(204);
+      await http()
+        .get(`/v1/projects/${w.projectId}`)
+        .set("Authorization", bearer(w.editor.token))
+        .expect(404);
+      await http()
+        .get(`/v1/applications/${w.applicationId}`)
+        .set("Authorization", bearer(w.editor.token))
+        .expect(404);
+      await team(w.editor, w.projectId).expect(404);
+      const list = await http()
+        .get("/v1/projects/me")
+        .set("Authorization", bearer(w.editor.token))
+        .expect(200);
+      expect(list.body).toEqual([]);
+
+      // Not a member any more: 404 for both changes.
+      await http()
+        .patch(`/v1/projects/${w.projectId}/team/members/${w.editor.userId}`)
+        .set("Authorization", bearer(w.owner.token))
+        .send({ permission: "EDITOR" })
+        .expect(404);
+      await http()
+        .delete(`/v1/projects/${w.projectId}/team/members/${w.editor.userId}`)
+        .set("Authorization", bearer(w.owner.token))
+        .expect(404);
+    });
+
+    it("a member leaves with `me`; nobody else may remove or leave", async () => {
+      const w = await world();
+      const remove = (who: Person, target: string) =>
+        http()
+          .delete(`/v1/projects/${w.projectId}/team/members/${target}`)
+          .set("Authorization", bearer(who.token));
+
+      const notTheirs = await remove(w.editor, w.viewer.userId).expect(403);
+      expect(notTheirs.body.params).toEqual({
+        permission: "EDITOR",
+        action: "TEAM_MANAGE",
+      });
+      const ownerLeaves = await remove(w.owner, "me").expect(403);
+      expect(ownerLeaves.body.params).toEqual({
+        permission: "OWNER",
+        action: "TEAM_LEAVE",
+      });
+      await remove(w.stranger, "me").expect(404);
+
+      await remove(w.viewer, "me").expect(204);
+      await remove(w.reviewer, w.reviewer.userId).expect(204);
+      const left = await team(w.owner, w.projectId).expect(200);
+      expect(
+        left.body.members.map((m: { userId: string }) => m.userId),
+      ).toEqual([w.editor.userId]);
+    });
+  });
+
+  // ===========================================================================
+  // 2. The permission matrix
+  // ===========================================================================
+
+  describe("permission matrix", () => {
+    type Persona =
+      | "owner"
+      | "editor"
+      | "reviewer"
+      | "viewer"
+      | "stranger"
+      | "talent"
+      | "admin";
+    const PERMISSION: Partial<Record<Persona, ProjectPermission>> = {
+      owner: "OWNER",
+      editor: "EDITOR",
+      reviewer: "REVIEWER",
+      viewer: "VIEWER",
+    };
+
+    /** The world plus an offer and a fourth member nobody else is. */
+    type MatrixWorld = World & { bookingId: string; bystanderId: string };
+
+    interface Route {
+      readonly name: string;
+      readonly action: ProjectAction;
+      readonly method: "get" | "post" | "patch" | "delete";
+      readonly path: (w: MatrixWorld) => string;
+      readonly body?: (w: World) => object;
+      /** Thread routes are open to talents too: a non-participant gets 404. */
+      readonly anyRole?: boolean;
+    }
+
+    const ROUTES: readonly Route[] = [
+      // Reads.
+      {
+        name: "project",
+        action: "PROJECT_VIEW",
+        method: "get",
+        path: (w) => `/v1/projects/${w.projectId}`,
+      },
+      {
+        name: "project stats",
+        action: "PROJECT_VIEW",
+        method: "get",
+        path: (w) => `/v1/projects/${w.projectId}/stats`,
+      },
+      {
+        name: "mark seen",
+        action: "APPLICATIONS_MARK_SEEN",
+        method: "post",
+        path: (w) => `/v1/projects/${w.projectId}/applications/seen`,
+        body: () => ({}),
+      },
+      {
+        name: "applicants",
+        action: "APPLICANT_VIEW",
+        method: "get",
+        path: (w) => `/v1/projects/${w.projectId}/applications`,
+      },
+      {
+        name: "applicant",
+        action: "APPLICANT_VIEW",
+        method: "get",
+        path: (w) => `/v1/applications/${w.applicationId}`,
+      },
+      {
+        name: "notes",
+        action: "NOTE_VIEW",
+        method: "get",
+        path: (w) => `/v1/applications/${w.applicationId}/notes`,
+      },
+      {
+        name: "booking",
+        action: "BOOKING_VIEW",
+        method: "get",
+        path: (w) => `/v1/bookings/${w.bookingId}`,
+      },
+      {
+        name: "team",
+        action: "TEAM_VIEW",
+        method: "get",
+        path: (w) => `/v1/projects/${w.projectId}/team`,
+      },
+      {
+        name: "client links",
+        action: "CLIENT_LINK_MANAGE",
+        method: "get",
+        path: (w) => `/v1/projects/${w.projectId}/client-links`,
+      },
+      {
+        name: "thread",
+        action: "MESSAGE",
+        method: "get",
+        path: (w) => `/v1/threads/${w.threadId}`,
+        anyRole: true,
+      },
+      {
+        name: "thread messages",
+        action: "MESSAGE",
+        method: "get",
+        path: (w) => `/v1/threads/${w.threadId}/messages`,
+        anyRole: true,
+      },
+      // Writes (only denials are sent here; allowed writes run below).
+      {
+        name: "edit project",
+        action: "PROJECT_EDIT",
+        method: "patch",
+        path: (w) => `/v1/projects/${w.projectId}`,
+        body: () => ({ title: "A renamed project" }),
+      },
+      {
+        name: "cover upload",
+        action: "PROJECT_EDIT",
+        method: "post",
+        path: (w) => `/v1/projects/${w.projectId}/cover-url`,
+        body: () => ({ contentType: "image/jpeg", sizeBytes: 1000 }),
+      },
+      {
+        name: "reopen applications",
+        action: "PROJECT_EDIT",
+        method: "post",
+        path: (w) => `/v1/projects/${w.projectId}/reopen-applications`,
+        body: () => ({ applyDeadline: "2027-04-12T00:00:00.000Z" }),
+      },
+      {
+        name: "submit",
+        action: "PROJECT_SUBMIT",
+        method: "post",
+        path: (w) => `/v1/projects/${w.projectId}/submit`,
+        body: () => ({}),
+      },
+      {
+        name: "close project",
+        action: "PROJECT_CLOSE",
+        method: "post",
+        path: (w) => `/v1/projects/${w.projectId}/close`,
+        body: () => ({}),
+      },
+      {
+        name: "delete project",
+        action: "PROJECT_DELETE",
+        method: "delete",
+        path: (w) => `/v1/projects/${w.projectId}`,
+      },
+      {
+        name: "add role",
+        action: "ROLE_EDIT",
+        method: "post",
+        path: (w) => `/v1/projects/${w.projectId}/roles`,
+        body: () => ROLE_BODY,
+      },
+      {
+        name: "edit role",
+        action: "ROLE_EDIT",
+        method: "patch",
+        path: (w) => `/v1/roles/${w.roleId}`,
+        body: () => ({ title: "A renamed role" }),
+      },
+      {
+        name: "close role",
+        action: "ROLE_EDIT",
+        method: "post",
+        path: (w) => `/v1/roles/${w.roleId}/close`,
+        body: () => ({}),
+      },
+      {
+        name: "shortlist",
+        action: "APPLICANT_SHORTLIST",
+        method: "post",
+        path: (w) => `/v1/applications/${w.applicationId}/shortlist`,
+        body: () => ({}),
+      },
+      {
+        name: "unshortlist",
+        action: "APPLICANT_DECIDE",
+        method: "post",
+        path: (w) => `/v1/applications/${w.applicationId}/unshortlist`,
+        body: () => ({}),
+      },
+      {
+        name: "reject",
+        action: "APPLICANT_DECIDE",
+        method: "post",
+        path: (w) => `/v1/applications/${w.applicationId}/reject`,
+        body: () => ({}),
+      },
+      {
+        name: "bulk reject",
+        action: "APPLICANT_DECIDE",
+        method: "post",
+        path: () => "/v1/applications/reject",
+        body: (w) => ({ applicationIds: [w.applicationId] }),
+      },
+      {
+        name: "add note",
+        action: "NOTE_WRITE",
+        method: "post",
+        path: (w) => `/v1/applications/${w.applicationId}/notes`,
+        body: () => ({ body: "Strong read" }),
+      },
+      {
+        name: "offer",
+        action: "OFFER_SEND",
+        method: "post",
+        path: (w) => `/v1/applications/${w.applicationId}/book`,
+        body: () => ({}),
+      },
+      {
+        name: "cancel booking",
+        action: "BOOKING_MANAGE",
+        method: "post",
+        path: (w) => `/v1/bookings/${w.bookingId}/cancel`,
+        body: () => ({}),
+      },
+      {
+        name: "complete booking",
+        action: "BOOKING_MANAGE",
+        method: "post",
+        path: (w) => `/v1/bookings/${w.bookingId}/complete`,
+        body: () => ({}),
+      },
+      {
+        name: "invite talent",
+        action: "TALENT_INVITE",
+        method: "post",
+        path: () => "/v1/invitations",
+        body: (w) => ({ roleId: w.roleId, talentId: w.talent.talentId }),
+      },
+      {
+        name: "create client link",
+        action: "CLIENT_LINK_MANAGE",
+        method: "post",
+        path: (w) => `/v1/projects/${w.projectId}/client-links`,
+        body: (w) => ({
+          name: "For the director",
+          roleId: w.roleId,
+          applicationIds: [w.applicationId],
+        }),
+      },
+      {
+        name: "send message",
+        action: "MESSAGE",
+        method: "post",
+        path: (w) => `/v1/threads/${w.threadId}/messages`,
+        body: () => ({ body: "Hello from the team" }),
+        anyRole: true,
+      },
+      {
+        name: "mark thread read",
+        action: "MESSAGE",
+        method: "post",
+        path: (w) => `/v1/threads/${w.threadId}/read`,
+        body: () => ({}),
+        anyRole: true,
+      },
+      {
+        name: "team invite",
+        action: "TEAM_MANAGE",
+        method: "post",
+        path: (w) => `/v1/projects/${w.projectId}/team/invites`,
+        body: () => ({ email: "new@example.com", permission: "VIEWER" }),
+      },
+      {
+        name: "change permission",
+        action: "TEAM_MANAGE",
+        method: "patch",
+        path: (w) =>
+          `/v1/projects/${w.projectId}/team/members/${w.bystanderId}`,
+        body: () => ({ permission: "EDITOR" }),
+      },
+      {
+        name: "remove member",
+        action: "TEAM_MANAGE",
+        method: "delete",
+        path: (w) =>
+          `/v1/projects/${w.projectId}/team/members/${w.bystanderId}`,
+      },
+    ];
+
+    const READ_ACTIONS = new Set<ProjectAction>([
+      "PROJECT_VIEW",
+      "APPLICATIONS_MARK_SEEN",
+      "APPLICANT_VIEW",
+      "NOTE_VIEW",
+      "BOOKING_VIEW",
+      "TEAM_VIEW",
+    ]);
+
+    function send(route: Route, w: MatrixWorld, token: string) {
+      const req = http()
+        [route.method](route.path(w))
+        .set("Authorization", bearer(token));
+      return route.body ? req.send(route.body(w)) : req;
+    }
+
+    async function matrixWorld(): Promise<MatrixWorld> {
+      const w = await world();
+      const bystander = await producer("bystander");
+      await addMember(w.projectId, bystander, "VIEWER");
+      const offer = await http()
+        .post(`/v1/applications/${w.applicationId}/book`)
+        .set("Authorization", bearer(w.owner.token))
+        .send({})
+        .expect(201);
+      await settle();
+      return {
+        ...w,
+        bookingId: offer.body.id as string,
+        bystanderId: bystander.userId,
+      };
+    }
+
+    it("every route answers each caller as the matrix says (denials change nothing)", async () => {
+      const w = await matrixWorld();
+      const tokenOf: Record<Persona, string> = {
+        owner: w.owner.token,
+        editor: w.editor.token,
+        reviewer: w.reviewer.token,
+        viewer: w.viewer.token,
+        stranger: w.stranger.token,
+        talent: w.talent.token,
+        admin: w.adminToken,
+      };
+      const failures: string[] = [];
+
+      for (const route of ROUTES) {
+        const reads = READ_ACTIONS.has(route.action) || route.method === "get";
+        for (const persona of Object.keys(tokenOf) as Persona[]) {
+          const permission = PERMISSION[persona];
+          const allowed =
+            permission !== undefined &&
+            projectPermissionAllows(permission, route.action);
+          // Allowed writes are exercised one by one below.
+          if (allowed && !reads) continue;
+          const res = await send(route, w, tokenOf[persona]);
+          const label = `${route.name} as ${persona}: ${res.status} ${
+            (res.body as { code?: string }).code ?? ""
+          }`;
+          let ok: boolean;
+          if (allowed) {
+            ok = res.status < 300;
+          } else if (permission !== undefined) {
+            ok =
+              res.status === 403 &&
+              res.body.code === ErrorCodes.PROJECT_PERMISSION_DENIED &&
+              res.body.params?.action === route.action &&
+              res.body.params?.permission === permission;
+          } else if (persona === "stranger") {
+            ok = res.status === 404 && res.body.code === ErrorCodes.NOT_FOUND;
+          } else if (route.anyRole) {
+            ok = res.status === 404 || res.status === 403;
+          } else {
+            ok = res.status === 403 && res.body.code === ErrorCodes.FORBIDDEN;
+          }
+          if (!ok) failures.push(label);
+        }
+      }
+      expect(failures).toEqual([]);
+
+      // Nothing a refused call could have written did land.
+      const project = await prisma.project.findUniqueOrThrow({
+        where: { id: w.projectId },
+        include: { roles: true },
+      });
+      expect(project.title).toBe("Team Project");
+      expect(project.status).toBe("PUBLISHED");
+      expect(project.deletedAt).toBeNull();
+      expect(project.roles).toHaveLength(1);
+      expect(project.roles[0]?.closedAt).toBeNull();
+      const app = await prisma.application.findUniqueOrThrow({
+        where: { id: w.applicationId },
+      });
+      expect(app.status).toBe("SHORTLISTED");
+      const booking = await prisma.booking.findUniqueOrThrow({
+        where: { id: w.bookingId },
+      });
+      expect(booking.status).toBe("ISSUED");
+      expect(await prisma.applicationNote.count()).toBe(0);
+      expect(await prisma.clientLink.count()).toBe(0);
+      expect(await prisma.invitation.count()).toBe(0);
+      expect(await prisma.projectInvite.count()).toBe(0);
+      expect(await prisma.message.count({ where: { kind: "USER" } })).toBe(0);
+      expect(
+        await prisma.projectMember.findUniqueOrThrow({
+          where: {
+            projectId_userId: {
+              projectId: w.projectId,
+              userId: w.bystanderId,
+            },
+          },
+        }),
+      ).toMatchObject({ permission: "VIEWER" });
+    });
+
+    it("an editor runs the casting on the project's behalf", async () => {
+      const w = await world();
+      const as = (path: string, body: object = {}) =>
+        http()
+          .post(path)
+          .set("Authorization", bearer(w.editor.token))
+          .send(body);
+
+      await as(`/v1/applications/${w.applicationId}/notes`, {
+        body: "Editor note",
+      }).expect(201);
+      const link = await as(`/v1/projects/${w.projectId}/client-links`, {
+        name: "For the director",
+        roleId: w.roleId,
+        applicationIds: [w.applicationId],
+      });
+      expect(link.status).toBe(201);
+      const message = await as(`/v1/threads/${w.threadId}/messages`, {
+        body: "Hello from the casting team",
+      });
+      expect(message.status).toBe(201);
+      expect(message.body.message).toMatchObject({
+        fromId: w.editor.userId,
+        fromSide: "PRODUCER",
+      });
+      // The member's read writes nothing: the owner's unread state stays.
+      const before = await prisma.thread.findUniqueOrThrow({
+        where: { id: w.threadId },
+      });
+      const read = await as(`/v1/threads/${w.threadId}/read`).expect(200);
+      expect(read.body.unreadCount).toBe(0);
+      const after = await prisma.thread.findUniqueOrThrow({
+        where: { id: w.threadId },
+      });
+      expect(after.producerLastReadAt).toEqual(before.producerLastReadAt);
+
+      // The talent sees the project's side of the thread.
+      const talentView = await http()
+        .get(`/v1/threads/${w.threadId}/messages`)
+        .set("Authorization", bearer(w.applicant.token))
+        .expect(200);
+      expect(
+        talentView.body.items.find(
+          (m: { fromId: string | null }) => m.fromId === w.editor.userId,
+        ),
+      ).toMatchObject({ fromSide: "PRODUCER" });
+
+      // The offer is the project's: the owner's producer profile.
+      const offer = await as(`/v1/applications/${w.applicationId}/book`);
+      expect(offer.status).toBe(201);
+      const booking = await prisma.booking.findUniqueOrThrow({
+        where: { id: offer.body.id as string },
+        include: { producer: true },
+      });
+      expect(booking.producer.userId).toBe(w.owner.userId);
+      await as(`/v1/bookings/${booking.id}/cancel`, {}).expect(200);
+
+      // Bookings and invite roles of the project are in the editor's lists.
+      // (Viewing a talent stays each account's own rule: the search lock.)
+      await prisma.producerProfile.updateMany({
+        where: { userId: { in: [w.editor.userId, w.reviewer.userId] } },
+        data: { canSearchTalent: true },
+      });
+      const bookings = await http()
+        .get("/v1/bookings")
+        .set("Authorization", bearer(w.editor.token))
+        .expect(200);
+      expect(bookings.body.items.map((b: { id: string }) => b.id)).toEqual([
+        booking.id,
+      ]);
+      const roles = await http()
+        .get(`/v1/invitations/roles?talentId=${w.talent.talentId}`)
+        .set("Authorization", bearer(w.editor.token))
+        .expect(200);
+      expect(roles.body.items.map((r: { roleId: string }) => r.roleId)).toEqual(
+        [w.roleId],
+      );
+      // A reviewer may not invite talent, so the list is empty for them.
+      const reviewerRoles = await http()
+        .get(`/v1/invitations/roles?talentId=${w.talent.talentId}`)
+        .set("Authorization", bearer(w.reviewer.token))
+        .expect(200);
+      expect(reviewerRoles.body.items).toEqual([]);
+
+      // Roles are the editor's to manage too (a closed role, no review).
+      const closedRole = await as(`/v1/roles/${w.roleId}/close`);
+      expect(closedRole.status).toBeLessThan(300);
+
+      // But only the owner closes the project.
+      await as(`/v1/projects/${w.projectId}/close`).expect(403);
+      await http()
+        .post(`/v1/projects/${w.projectId}/close`)
+        .set("Authorization", bearer(w.owner.token))
+        .send({})
+        .expect(200);
+    });
+
+    it("a reviewer shortlists and writes notes; every member reads the lists", async () => {
+      const w = await world();
+      const second = await talent("second");
+      const secondApp = await apply(second, w.roleId);
+
+      await http()
+        .post(`/v1/applications/${secondApp}/shortlist`)
+        .set("Authorization", bearer(w.reviewer.token))
+        .expect(200);
+      await http()
+        .post(`/v1/applications/${secondApp}/unshortlist`)
+        .set("Authorization", bearer(w.reviewer.token))
+        .expect(403);
+
+      for (const member of [w.editor, w.reviewer, w.viewer]) {
+        const listed = await http()
+          .get("/v1/projects/me")
+          .set("Authorization", bearer(member.token))
+          .expect(200);
+        expect(listed.body.map((p: { id: string }) => p.id)).toEqual([
+          w.projectId,
+        ]);
+        const stats = await http()
+          .get("/v1/projects/me/stats")
+          .set("Authorization", bearer(member.token))
+          .expect(200);
+        expect(
+          stats.body.map((s: { projectId: string }) => s.projectId),
+        ).toEqual([w.projectId]);
+        const applicants = await http()
+          .get(`/v1/projects/${w.projectId}/applications`)
+          .set("Authorization", bearer(member.token))
+          .expect(200);
+        expect(applicants.body.items).toHaveLength(2);
+      }
+      const strangerList = await http()
+        .get("/v1/projects/me")
+        .set("Authorization", bearer(w.stranger.token))
+        .expect(200);
+      expect(strangerList.body).toEqual([]);
+    });
+  });
+
+  // ===========================================================================
+  // 3. Team notes
+  // ===========================================================================
+
+  it("notes are shared within the team; only the owner deletes a teammate's", async () => {
+    const w = await world();
+    const add = (who: Person, body: string) =>
+      http()
+        .post(`/v1/applications/${w.applicationId}/notes`)
+        .set("Authorization", bearer(who.token))
+        .send({ body })
+        .expect(201);
+    const ownerNote = await add(w.owner, "Owner note");
+    const editorNote = await add(w.editor, "Editor note");
+    const reviewerNote = await add(w.reviewer, "Reviewer note");
+
+    const seen = await http()
+      .get(`/v1/applications/${w.applicationId}/notes`)
+      .set("Authorization", bearer(w.viewer.token))
+      .expect(200);
+    expect(
+      seen.body.items.map(
+        (n: { id: string; authorName: string; mine: boolean }) => [
+          n.id,
+          n.authorName,
+          n.mine,
+        ],
+      ),
+    ).toEqual([
+      [reviewerNote.body.id, w.reviewer.companyName, false],
+      [editorNote.body.id, w.editor.companyName, false],
+      [ownerNote.body.id, w.owner.companyName, false],
+    ]);
+    const applicant = await http()
+      .get(`/v1/applications/${w.applicationId}`)
+      .set("Authorization", bearer(w.viewer.token))
+      .expect(200);
+    expect(applicant.body.noteCount).toBe(3);
+
+    await http()
+      .post(`/v1/applications/${w.applicationId}/notes`)
+      .set("Authorization", bearer(w.viewer.token))
+      .send({ body: "Viewer note" })
+      .expect(403);
+    const notMine = await http()
+      .delete(`/v1/applications/${w.applicationId}/notes/${ownerNote.body.id}`)
+      .set("Authorization", bearer(w.reviewer.token))
+      .expect(403);
+    expect(notMine.body.params).toEqual({
+      permission: "REVIEWER",
+      action: "NOTE_DELETE_ANY",
+    });
+    await http()
+      .delete(
+        `/v1/applications/${w.applicationId}/notes/${reviewerNote.body.id}`,
+      )
+      .set("Authorization", bearer(w.reviewer.token))
+      .expect(204);
+    await http()
+      .delete(`/v1/applications/${w.applicationId}/notes/${editorNote.body.id}`)
+      .set("Authorization", bearer(w.owner.token))
+      .expect(204);
+    await http()
+      .get(`/v1/applications/${w.applicationId}/notes`)
+      .set("Authorization", bearer(w.stranger.token))
+      .expect(404);
+
+    // The talent never sees a note.
+    const mine = await http()
+      .get("/v1/applications/me")
+      .set("Authorization", bearer(w.applicant.token))
+      .expect(200);
+    expect(JSON.stringify(mine.body)).not.toContain("Owner note");
+  });
+
+  // ===========================================================================
+  // 4. Races
+  // ===========================================================================
+
+  describe("races", () => {
+    it("two accepts of one invite: one member, one 409", async () => {
+      const adminToken = await admin();
+      const owner = await producer("owner");
+      const { projectId } = await liveProject(owner, adminToken);
+      const invitee = await producer("invitee");
+      const created = await invite(owner, projectId, "invitee@example.com");
+      const inviteId = created.body.id as string;
+
+      const results = await Promise.all([
+        accept(invitee, inviteId),
+        accept(invitee, inviteId),
+      ]);
+      expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+      expect(await prisma.projectMember.count({ where: { projectId } })).toBe(
+        1,
+      );
+      const row = await prisma.projectInvite.findUniqueOrThrow({
+        where: { id: inviteId },
+      });
+      expect(row).toMatchObject({
+        status: "ACCEPTED",
+        acceptedUserId: invitee.userId,
+      });
+    });
+
+    it("accept racing revoke: exactly one wins, and the rows agree", async () => {
+      const adminToken = await admin();
+      const owner = await producer("owner");
+      const { projectId } = await liveProject(owner, adminToken);
+      const invitee = await producer("invitee");
+
+      for (let round = 0; round < 3; round += 1) {
+        await prisma.projectMember.deleteMany({ where: { projectId } });
+        await prisma.projectInvite.deleteMany({ where: { projectId } });
+        const created = await invite(owner, projectId, "invitee@example.com");
+        const inviteId = created.body.id as string;
+
+        const [accepted, revoked] = await Promise.all([
+          accept(invitee, inviteId),
+          revoke(owner, projectId, inviteId),
+        ]);
+        const row = await prisma.projectInvite.findUniqueOrThrow({
+          where: { id: inviteId },
+        });
+        const members = await prisma.projectMember.count({
+          where: { projectId },
+        });
+        if (accepted.status === 200) {
+          expect(revoked.status).toBe(409);
+          expect(revoked.body.params).toEqual({ status: "ACCEPTED" });
+          expect(row.status).toBe("ACCEPTED");
+          expect(members).toBe(1);
+        } else {
+          expect(accepted.status).toBe(409);
+          expect(accepted.body.params).toEqual({ status: "REVOKED" });
+          expect(revoked.status).toBe(204);
+          expect(row.status).toBe("REVOKED");
+          expect(members).toBe(0);
+        }
+      }
+    });
+
+    it("invites racing for the last place: one gets it", async () => {
+      const adminToken = await admin();
+      const owner = await producer("owner");
+      const { projectId } = await liveProject(owner, adminToken);
+      await seedPendingInvites(projectId, PROJECT_TEAM_MAX - 1);
+
+      const results = await Promise.all(
+        ["a", "b", "c"].map((x) =>
+          invite(owner, projectId, `race-${x}@example.com`),
+        ),
+      );
+      expect(results.map((r) => r.status).sort()).toEqual([201, 409, 409]);
+      for (const res of results.filter((r) => r.status === 409)) {
+        expect(res.body.code).toBe(ErrorCodes.PROJECT_TEAM_FULL);
+      }
+      expect(
+        await prisma.projectInvite.count({
+          where: { projectId, status: "PENDING" },
+        }),
+      ).toBe(PROJECT_TEAM_MAX);
+    });
+
+    it("two invites to one address at once: one pending row", async () => {
+      const adminToken = await admin();
+      const owner = await producer("owner");
+      const { projectId } = await liveProject(owner, adminToken);
+
+      const results = await Promise.all([
+        invite(owner, projectId, "same@example.com"),
+        invite(owner, projectId, "same@example.com"),
+      ]);
+      expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+      expect(
+        await prisma.projectInvite.count({
+          where: { projectId, email: "same@example.com", status: "PENDING" },
+        }),
+      ).toBe(1);
+    });
+  });
+
+  // ===========================================================================
+  // 5. Account closure
+  // ===========================================================================
+
+  it("closing an account ends its memberships, its teams and its pending invites", async () => {
+    const w = await world();
+    await invite(w.owner, w.projectId, "pending@example.com").expect(201);
+    const second = await liveProject(w.editor, w.adminToken, "Editor Project");
+    await addMember(second.projectId, w.reviewer, "VIEWER");
+
+    // A member closes their account: their membership goes.
+    await http()
+      .delete("/v1/me")
+      .set("Authorization", bearer(w.viewer.token))
+      .expect(204);
+    expect(
+      await prisma.projectMember.count({ where: { userId: w.viewer.userId } }),
+    ).toBe(0);
+
+    // An owner closes theirs: the team and the pending invites go.
+    await http()
+      .delete("/v1/me")
+      .set("Authorization", bearer(w.owner.token))
+      .expect(204);
+    expect(
+      await prisma.projectMember.count({ where: { projectId: w.projectId } }),
+    ).toBe(0);
+    expect(
+      await prisma.projectInvite.findFirstOrThrow({
+        where: { projectId: w.projectId },
+      }),
+    ).toMatchObject({ status: "REVOKED" });
+    // Other teams are untouched.
+    expect(
+      await prisma.projectMember.count({
+        where: { projectId: second.projectId },
+      }),
+    ).toBe(1);
+  });
+});
