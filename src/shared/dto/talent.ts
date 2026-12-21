@@ -662,6 +662,10 @@ export const TalentPublicView = z.object({
   // if a later write brings MODEL back or drops VOICE_OVER. ABSENT for every
   // other audience; a missing key also means a pre-set-3 server.
   pendingPrompts: z.array(z.enum(TalentPromptValues)).optional(),
+  // Talent profile phase (B5): has the viewing producer saved this talent?
+  // Present (true or false) only when the viewer is a producer; ABSENT for
+  // the owner, anonymous readers, other talents and admins.
+  saved: z.boolean().optional(),
 });
 export type TalentPublicView = z.infer<typeof TalentPublicView>;
 

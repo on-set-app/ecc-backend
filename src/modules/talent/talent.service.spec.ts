@@ -37,6 +37,7 @@ type RepoMock = {
   hasApplicationToProducer: jest.Mock;
   hasLiveApplicationToProducer: jest.Mock;
   hasAcceptedBookingWithProducer: jest.Mock;
+  isSavedByProducer: jest.Mock;
 };
 
 // Sprint 3: TalentService now requires ProducerRepository for the
@@ -93,6 +94,7 @@ function makeRepo(): RepoMock {
     hasApplicationToProducer: jest.fn().mockResolvedValue(false),
     hasLiveApplicationToProducer: jest.fn().mockResolvedValue(false),
     hasAcceptedBookingWithProducer: jest.fn().mockResolvedValue(false),
+    isSavedByProducer: jest.fn().mockResolvedValue(false),
     findBlockedProducerIds: jest.fn(),
     findBlockedProducers: jest.fn().mockResolvedValue([]),
   };
@@ -1724,6 +1726,134 @@ describe("TalentService.getPublicView — audiences (QA 2026-11-02)", () => {
     });
     expect(view.weightKg).toBe(60);
     expect(view.socialLinks).toEqual(LINKS);
+  });
+});
+
+// Talent profile phase (B5): `saved` is the viewing producer's own bookmark.
+// The key is present (true or false) on a producer's view and absent from
+// every other audience's.
+describe("TalentService.getPublicView — saved flag (B5)", () => {
+  const PRODUCER = { id: "p9", userId: "u-prod", canSearchTalent: true };
+  function makeSvc(repo: RepoMock) {
+    return new TalentService(
+      repo as unknown as TalentRepository,
+      {
+        findByUserId: jest
+          .fn()
+          .mockImplementation((userId: string) =>
+            Promise.resolve(userId === PRODUCER.userId ? PRODUCER : null),
+          ),
+      } as unknown as ProducerRepository,
+      makeEventsStub(),
+      seedSkillPicks(),
+    );
+  }
+
+  it.each([true, false])(
+    "tells a producer whether they saved the talent (%s)",
+    async (saved) => {
+      const repo = makeRepo();
+      repo.findById.mockResolvedValue(baseProfile());
+      repo.isSavedByProducer.mockResolvedValue(saved);
+      const view = await makeSvc(repo).getPublicView("t1", {
+        userId: "u-prod",
+        role: "PRODUCER",
+      });
+      expect(view).toHaveProperty("saved", saved);
+      expect(repo.isSavedByProducer).toHaveBeenCalledWith("t1", "p9");
+    },
+  );
+
+  it("sets it on the share-slug read too", async () => {
+    const repo = makeRepo();
+    repo.findBySlug.mockResolvedValue(baseProfile());
+    repo.isSavedByProducer.mockResolvedValue(true);
+    const view = await makeSvc(repo).getPublicViewBySlug("layla-abc123", {
+      userId: "u-prod",
+      role: "PRODUCER",
+    });
+    expect(view.saved).toBe(true);
+  });
+
+  it.each([
+    ["the owner", { userId: "u1", role: "TALENT" as const }],
+    ["another talent", { userId: "u-other", role: "TALENT" as const }],
+    ["an admin", { userId: "u-admin", role: "ADMIN" as const }],
+    ["an anonymous reader", undefined],
+  ])("leaves the key out for %s", async (_label, viewer) => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(baseProfile());
+    repo.isSavedByProducer.mockResolvedValue(true);
+    const view = await makeSvc(repo).getPublicView("t1", viewer);
+    expect("saved" in view).toBe(false);
+    expect(repo.isSavedByProducer).not.toHaveBeenCalled();
+  });
+
+  it("does not look it up for a producer the talent blocked", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(baseProfile({ blockedProducers: ["p9"] }));
+    await expect(
+      makeSvc(repo).getPublicView("t1", { userId: "u-prod", role: "PRODUCER" }),
+    ).rejects.toBeInstanceOf(TalentProfileUnavailableError);
+    expect(repo.isSavedByProducer).not.toHaveBeenCalled();
+  });
+
+  it("looks it up alongside the gate's own lookups, not after them", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(baseProfile());
+    let releaseBooking: (booked: boolean) => void = () => undefined;
+    repo.hasAcceptedBookingWithProducer.mockReturnValue(
+      new Promise<boolean>((resolve) => {
+        releaseBooking = resolve;
+      }),
+    );
+    repo.isSavedByProducer.mockResolvedValue(true);
+    const pending = makeSvc(repo).getPublicView("t1", {
+      userId: "u-prod",
+      role: "PRODUCER",
+    });
+    await new Promise((r) => setImmediate(r));
+    // The booking lookup has not answered yet, and the saved one has started.
+    expect(repo.hasAcceptedBookingWithProducer).toHaveBeenCalled();
+    expect(repo.isSavedByProducer).toHaveBeenCalledWith("t1", "p9");
+    releaseBooking(false);
+    await expect(pending).resolves.toHaveProperty("saved", true);
+  });
+
+  it("answers the gate's refusal, not the saved lookup's failure, when both go wrong", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(
+      baseProfile({ visibility: "APPLICATIONS_ONLY" }),
+    );
+    repo.isSavedByProducer.mockRejectedValue(new Error("connection lost"));
+    await expect(
+      makeSvc(repo).getPublicView("t1", { userId: "u-prod", role: "PRODUCER" }),
+    ).rejects.toBeInstanceOf(TalentProfileUnavailableError);
+  });
+
+  it("surfaces a failed saved lookup once the gate passes", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(baseProfile());
+    const boom = new Error("connection lost");
+    repo.isSavedByProducer.mockRejectedValue(boom);
+    await expect(
+      makeSvc(repo).getPublicView("t1", { userId: "u-prod", role: "PRODUCER" }),
+    ).rejects.toBe(boom);
+  });
+
+  it("skips it with withSaved: false (the credits drilldown's gate) and decides access the same", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(baseProfile());
+    const svc = makeSvc(repo);
+    const producer = { userId: "u-prod", role: "PRODUCER" as const };
+    const view = await svc.getPublicView("t1", producer, { withSaved: false });
+    expect(view).not.toHaveProperty("saved");
+    expect(repo.isSavedByProducer).not.toHaveBeenCalled();
+
+    repo.findById.mockResolvedValue(baseProfile({ blockedProducers: ["p9"] }));
+    await expect(
+      svc.getPublicView("t1", producer, { withSaved: false }),
+    ).rejects.toBeInstanceOf(TalentProfileUnavailableError);
   });
 });
 

@@ -22,6 +22,7 @@ export * from "./invitation";
 export * from "./rating";
 export * from "./referral";
 export * from "./saved-search";
+export * from "./saved-talent";
 export * from "./report";
 export * from "./talent";
 export * from "./producer";

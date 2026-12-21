@@ -35,6 +35,26 @@ const PROFILE_INCLUDE = {
   externalCredits: { orderBy: { createdAt: "desc" } },
 } as const satisfies Prisma.TalentProfileInclude;
 
+/**
+ * What a talent search row maps (toTalentSearchRow): the primary headshot and
+ * the showreel's length, never the full gallery — loading every image and
+ * video row per result was the most expensive part of the search at scale.
+ * At most two rows per talent: one primary image, and one live showreel (a
+ * partial unique index). Saved-talent rows use the same include.
+ */
+export const TALENT_SEARCH_ROW_INCLUDE = {
+  mediaAssets: {
+    where: {
+      deletedAt: null,
+      OR: [
+        { isPrimary: true, kind: "IMAGE" },
+        { isShowreel: true, kind: "VIDEO" },
+      ],
+    },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  },
+} as const satisfies Prisma.TalentProfileInclude;
+
 // N-07 Blocked accounts: recognisable, never contactable.
 const BLOCKED_PRODUCER_SELECT = {
   id: true,
@@ -61,9 +81,82 @@ export interface TalentSearchFilter {
   readonly requestingProducerId: string;
 }
 
+/** The producer a saved-talent list is read for. */
+export interface OpeningProducer {
+  readonly id: string;
+  readonly canSearchTalent: boolean;
+}
+
+/**
+ * B5: the profiles this producer could open right now, as one where clause —
+ * TalentService.assertProducerMayView in SQL, step for step, so the saved
+ * list never shows a row whose profile read would refuse. Keep the two in
+ * step (test/integration/saved-talent.spec.ts checks them against each
+ * other):
+ *   1. not soft-deleted;
+ *   2. no moderation hide, no minor without approved guardian consent, no
+ *      block of this producer;
+ *   3. PUBLIC, or an accepted (or completed) booking with this producer, or
+ *      an application to one of its roles the talent has not withdrawn
+ *      (hasAcceptedBookingWithProducer, hasLiveApplicationToProducer);
+ *   4. the search lock: a producer who has not unlocked talent search sees
+ *      only talent who applied to them (hasApplicationToProducer).
+ */
+export function openableByProducer(
+  producer: OpeningProducer,
+): Prisma.TalentProfileWhereInput {
+  const appliedToProducer: Prisma.ApplicationWhereInput = {
+    role: { project: { producerId: producer.id } },
+  };
+  return {
+    deletedAt: null,
+    hiddenAt: null,
+    NOT: { blockedProducers: { has: producer.id } },
+    AND: [
+      { OR: [{ isMinor: false }, { guardianConsentStatus: "APPROVED" }] },
+      {
+        OR: [
+          { visibility: "PUBLIC" },
+          {
+            bookings: {
+              some: {
+                producerId: producer.id,
+                status: { in: [...CONTACT_REVEAL_BOOKING_STATUSES] },
+              },
+            },
+          },
+          {
+            applications: {
+              some: {
+                ...appliedToProducer,
+                status: { not: ApplicationStatuses.WITHDRAWN },
+              },
+            },
+          },
+        ],
+      },
+      ...(producer.canSearchTalent
+        ? []
+        : [{ applications: { some: appliedToProducer } }]),
+    ],
+  };
+}
+
 @Injectable()
 export class TalentRepository {
   constructor(private readonly prisma: PrismaService) {}
+
+  /** B5: has this producer saved this talent? One unique-index lookup. */
+  async isSavedByProducer(
+    talentId: string,
+    producerId: string,
+  ): Promise<boolean> {
+    const row = await this.prisma.savedTalent.findUnique({
+      where: { producerId_talentId: { producerId, talentId } },
+      select: { id: true },
+    });
+    return row !== null;
+  }
 
   /**
    * Q1.7: has this talent applied to any of the producer's projects? Lets a
@@ -322,23 +415,7 @@ export class TalentRepository {
       // profiles waste producer time. id DESC tie-break keeps cursor
       // pagination stable when many talents share the same lastActiveAt.
       orderBy: [{ lastActiveAt: "desc" }, { id: "desc" }],
-      // The search row only projects the primary headshot and the showreel's
-      // length — loading the full gallery (every image and video row) per
-      // result was the most expensive part of this query at scale. At most
-      // two rows per talent: one primary image, and one live showreel (a
-      // partial unique index).
-      include: {
-        mediaAssets: {
-          where: {
-            deletedAt: null,
-            OR: [
-              { isPrimary: true, kind: "IMAGE" },
-              { isShowreel: true, kind: "VIDEO" },
-            ],
-          },
-          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-        },
-      },
+      include: TALENT_SEARCH_ROW_INCLUDE,
     });
   }
 
