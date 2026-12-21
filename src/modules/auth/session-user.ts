@@ -65,7 +65,8 @@ export function isEmailVerified(
  * on the next refresh. `email` is the address as stored (trimmed,
  * lower-cased), null for a phone-only account. `roleConfirmed` is false
  * exactly when the account has no type yet (`typePending`, read with the
- * row: the token service returns it with every pair).
+ * row: the token service returns it with every pair). UX phase B4: `plan`
+ * and `planChangedAt` (null until the first change).
  */
 export function toTokenUser(user: User, typePending: boolean): SessionUser {
   return {
@@ -76,5 +77,8 @@ export function toTokenUser(user: User, typePending: boolean): SessionUser {
     fullName: user.fullName,
     email: user.email,
     emailVerified: isEmailVerified(user),
+    // UX phase B4: the plan and when it last changed (null until then).
+    plan: user.plan,
+    planChangedAt: user.planChangedAt?.toISOString() ?? null,
   };
 }

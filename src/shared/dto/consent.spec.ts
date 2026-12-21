@@ -63,8 +63,8 @@ describe("tick registry (constants/consents)", () => {
       }
     }
     for (const [, actions] of owners) expect(actions).toHaveLength(1);
-    // The plan confirmation is stored by the plan step, not by these four.
-    expect(owners.has("PLAN_CONFIRMATION")).toBe(false);
+    // UX phase B4: the plan confirmation belongs to the plan change.
+    expect(owners.get("PLAN_CONFIRMATION")).toEqual(["PLAN_CHANGE"]);
   });
 
   it("does not know a version a kind never had", () => {
