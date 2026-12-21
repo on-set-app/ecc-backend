@@ -173,48 +173,81 @@ describe("integration — hidden age in producer talent search", () => {
   });
 
   // With B4, a category that opens a profile tab (ACTOR → ACTING) lists the
-  // ready group first, read in its own query. The age rule must hold in
-  // both groups.
-  it("applies the same rule on the ready-first order", async () => {
+  // ready group first, read in its own query and resumed by its own cursor.
+  // The age rule must hold on every branch: the first page, a resume inside
+  // the ready group, the fill from the not-ready group, and a resume inside
+  // the not-ready group. Paging one row at a time walks all four.
+  it("applies the same rule on every page of the ready-first order", async () => {
     const token = await producerToken();
-    const ready = async (spec: TalentSpec): Promise<string> => {
+    const base = Date.now();
+    const talent = async (
+      spec: TalentSpec,
+      minutesAgo: number,
+      ready: boolean,
+    ): Promise<string> => {
       const id = await makeTalent(spec);
       await prisma.talentProfile.update({
         where: { id },
-        data: { readyTabs: ["ACTING"] },
+        data: {
+          readyTabs: ready ? ["ACTING"] : [],
+          lastActiveAt: new Date(base - minutesAgo * 60_000),
+        },
       });
       return id;
     };
-    const hidden = await makeTalent({ age: 40, hideAge: true });
-    const readyHidden = await ready({ age: 40, hideAge: true });
-    const shown = await makeTalent({ age: 40 });
-    const readyShown = await ready({ age: 40 });
-    const readyPlaying = await ready({
-      age: 55,
-      hideAge: true,
-      playing: [35, 45],
-    });
+    // Not ready, and more recently active than every ready talent: the plain
+    // order would list them first, the ready-first order after the ready group.
+    // Each hidden-age adult sits where one branch would return it if that
+    // branch dropped the age filter: hiddenTop is the first row the fill from
+    // the not-ready group reads, readyHidden and hidden sit between two
+    // matches, so a resume in either group reaches them.
+    const hiddenTop = await talent({ age: 40, hideAge: true }, 0, false);
+    const shown = await talent({ age: 40 }, 0.5, false);
+    const readyShown = await talent({ age: 40 }, 1, true);
+    const readyHidden = await talent({ age: 40, hideAge: true }, 2, true);
+    const readyPlaying = await talent(
+      { age: 55, hideAge: true, playing: [35, 45] },
+      3,
+      true,
+    );
+    const hidden = await talent({ age: 40, hideAge: true }, 4, false);
+    const shownOlder = await talent({ age: 40 }, 5, false);
+
+    const pageThrough = async (
+      params: Record<string, string | number>,
+    ): Promise<string[]> => {
+      const ids: string[] = [];
+      let cursor: string | null = null;
+      for (let page = 0; page < 10; page++) {
+        const res = await request(server)
+          .get("/v1/talents")
+          .query({ ...params, category: "ACTOR", limit: 1 })
+          .query(cursor ? { cursor } : {})
+          .set("Authorization", `Bearer ${token}`)
+          .expect(200);
+        ids.push(...(res.body.items as Array<{ id: string }>).map((i) => i.id));
+        cursor = res.body.nextCursor as string | null;
+        if (!cursor) break;
+      }
+      return ids;
+    };
 
     for (const filter of AGE_FILTERS_COVERING_40) {
-      const res = await request(server)
-        .get("/v1/talents")
-        .query({ ...filter, category: "ACTOR", limit: 50 })
-        .set("Authorization", `Bearer ${token}`)
-        .expect(200);
-      const ids = (res.body.items as Array<{ id: string }>).map((i) => i.id);
-      expect({ filter, ids: [...ids].sort() }).toEqual({
+      expect({ filter, ids: await pageThrough(filter) }).toEqual({
         filter,
-        ids: [shown, readyShown, readyPlaying].sort(),
+        ids: [readyShown, readyPlaying, shown, shownOlder],
       });
-      // Ready first: the not-ready talent comes last.
-      expect(ids[ids.length - 1]).toBe(shown);
-      expect(ids).not.toContain(hidden);
-      expect(ids).not.toContain(readyHidden);
     }
-    // Without an age filter, both hidden-age talents are listed.
-    expect(await foundIds(token, { category: "ACTOR" })).toEqual(
-      [hidden, readyHidden, shown, readyShown, readyPlaying].sort(),
-    );
+    // Without an age filter, both hidden-age talents are listed, in place.
+    expect(await pageThrough({})).toEqual([
+      readyShown,
+      readyHidden,
+      readyPlaying,
+      hiddenTop,
+      shown,
+      hidden,
+      shownOlder,
+    ]);
   });
 
   it("still lists them in every search without an age filter", async () => {

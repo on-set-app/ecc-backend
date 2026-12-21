@@ -172,7 +172,8 @@ then the rest. Each part keeps the usual order (`lastActiveAt` desc, `id` desc).
   page is filled from the top of the not-ready group (`TalentService.searchReadyFirst`). The group split is
   an AND-wrapped extra filter on the existing `where`, so the other filters are unchanged. That includes the
   age range (B3, and #49's rule that an adult who hides their age and has no playing age is left out of
-  age searches); `test/integration/hidden-age-search.spec.ts` checks it on this order too.
+  age searches); `test/integration/hidden-age-search.spec.ts` pages through this order one row at a time and
+  checks it on every branch: the first page, a resume in each group, and the fill from the not-ready group.
 - A page that starts in the ready group can span both groups, so its two reads run in one read-only
   `REPEATABLE READ` transaction (`TalentRepository.searchSnapshot`, with the block and bulk-transition
   limits: 5 s to get a connection, 15 s to run). The two group filters are the same `where` with
