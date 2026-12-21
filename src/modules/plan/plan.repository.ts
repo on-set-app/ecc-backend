@@ -29,6 +29,8 @@ export class PlanRepository {
    * names the plan it really left. Asking for the current plan writes
    * nothing (no history, no tick). A change writes the plan, its time, a
    * PlanChange row and the confirmation tick (B5) with that row as context.
+   * The time is the database clock read after the lock, so one account's
+   * change times never run backwards, whichever server instance made them.
    * Null when the user row is gone.
    */
   change(
@@ -44,7 +46,8 @@ export class PlanRepository {
       if (!current) return null;
       if (current.plan === plan) return current;
 
-      const now = new Date();
+      const [{ now }] = await tx.$queryRaw<[{ now: Date }]>`
+        SELECT clock_timestamp() AS "now"`;
       const updated = await tx.user.update({
         where: { id: userId },
         data: { plan, planChangedAt: now },

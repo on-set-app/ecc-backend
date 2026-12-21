@@ -14,6 +14,12 @@
 -- Reverse: DROP TABLE "PlanChange"; ALTER TABLE "User" DROP COLUMN "plan",
 -- DROP COLUMN "planChangedAt"; DROP TYPE "AccountPlan". Postgres cannot drop
 -- an enum value; an unused PLAN_CHANGE is harmless.
+--
+-- The lock timeout makes a busy "User" (the new column and the foreign key
+-- briefly lock it) fail the deploy fast instead of queueing every query
+-- behind it.
+
+SET lock_timeout = '5s';
 
 -- CreateEnum
 CREATE TYPE "AccountPlan" AS ENUM ('FREE', 'PRO');

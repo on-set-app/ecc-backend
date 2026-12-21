@@ -73,7 +73,8 @@ Answers 200 with the plan after the call, the GET's shape.
 - **FREE → PRO and PRO → FREE** are both allowed, any number of times.
 - **Idempotent**: asking for the current plan writes nothing (no history row, no tick) and
   answers the current state with its `planChangedAt` unchanged.
-- **A change**, in one transaction: `User.plan` and `planChangedAt` (server time), a `PlanChange`
+- **A change**, in one transaction: `User.plan` and `planChangedAt` (the database clock, read
+  after the row lock below, so one account's change times never run backwards), a `PlanChange`
   row, and the tick if sent (`UserConsent` with context `PLAN_CHANGE` = that row's id). If the tick
   cannot be stored the change rolls back.
 - **Races**: the transaction first takes a row lock on the user (`SELECT … FOR NO KEY UPDATE`), so

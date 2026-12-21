@@ -8,6 +8,7 @@ import request from "supertest";
 import type { Server } from "node:http";
 
 import type { Prisma } from "@prisma/client";
+import { LEGAL_DOC_VERSIONS } from "@shared";
 
 import { PrismaService } from "../../src/infra/prisma/prisma.service";
 import { RedisService } from "../../src/infra/redis/redis.service";
@@ -362,6 +363,95 @@ describe("integration — plans (UX B4)", () => {
       expect(second.body.user).toMatchObject({
         plan: "PRO",
         planChangedAt: changed.body.planChangedAt,
+      });
+    });
+
+    // A PRO account signing in again: the password and email-code doors
+    // answer the same TokenPair, built by the same mapper.
+    describe("signing in to a PRO account", () => {
+      const PASSWORD = "correct horse battery";
+      const EMAIL_PREFIX = `ux-b4-plan-${process.pid}-`;
+      let emailSeq = 0;
+
+      afterAll(async () => {
+        await prisma.emailOtp.deleteMany({
+          where: { email: { startsWith: EMAIL_PREFIX } },
+        });
+        await prisma.authRateLimit.deleteMany({
+          where: { key: { contains: EMAIL_PREFIX } },
+        });
+      });
+
+      async function proAccount(): Promise<{
+        email: string;
+        changedAt: string;
+      }> {
+        const email = `${EMAIL_PREFIX}${++emailSeq}@example.test`;
+        const signup = await request(server)
+          .post("/v1/auth/password/signup")
+          .send({
+            email,
+            password: PASSWORD,
+            role: "PRODUCER",
+            consent: {
+              termsVersion: LEGAL_DOC_VERSIONS.TERMS,
+              privacyVersion: LEGAL_DOC_VERSIONS.PRIVACY,
+              locale: "en",
+            },
+          })
+          .expect(200);
+        expect(signup.body.user).toMatchObject({
+          plan: "FREE",
+          planChangedAt: null,
+        });
+        // A finished account: the email-code door asks a profile-less one
+        // to sign up instead of signing it in.
+        await prisma.producerProfile.create({
+          data: {
+            userId: signup.body.user.id as string,
+            companyName: "Nile Studio",
+            companyType: "PRODUCTION_HOUSE",
+            city: "Cairo",
+            governorate: "Cairo",
+          },
+        });
+        const changed = await putPlan(signup.body.accessToken as string, {
+          plan: "PRO",
+          consents: CONFIRM,
+        }).expect(200);
+        return { email, changedAt: changed.body.planChangedAt as string };
+      }
+
+      it("password sign-in answers the plan", async () => {
+        const { email, changedAt } = await proAccount();
+        const res = await request(server)
+          .post("/v1/auth/password/login")
+          .send({ email, password: PASSWORD })
+          .expect(200);
+        expect(res.body.isNewAccount).toBe(false);
+        expect(res.body.user).toMatchObject({
+          role: "PRODUCER",
+          plan: "PRO",
+          planChangedAt: changedAt,
+        });
+      });
+
+      it("email-code sign-in answers the plan", async () => {
+        const { email, changedAt } = await proAccount();
+        await request(server)
+          .post("/v1/auth/otp/request")
+          .send({ email })
+          .expect(204);
+        const res = await request(server)
+          .post("/v1/auth/otp/verify")
+          .send({ email, code: ctx.email.lastCodeFor(email) })
+          .expect(200);
+        expect(res.body.isNewAccount).toBe(false);
+        expect(res.body.user).toMatchObject({
+          role: "PRODUCER",
+          plan: "PRO",
+          planChangedAt: changedAt,
+        });
       });
     });
   });
