@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   Param,
@@ -11,12 +12,17 @@ import {
 import {
   ListMessagesQuery as ListMessagesQuerySchema,
   ListThreadsQuery as ListThreadsQuerySchema,
+  MarkAllThreadsReadInput as MarkAllThreadsReadInputSchema,
   MarkThreadReadInput as MarkThreadReadInputSchema,
+  PinThreadInput as PinThreadInputSchema,
   SendMessageInput as SendMessageInputSchema,
   type ListMessagesQuery,
   type ListThreadsQuery,
+  type MarkAllThreadsReadInput,
+  type MarkAllThreadsReadResult,
   type MarkThreadReadInput,
   type MessageListResult,
+  type PinThreadInput,
   type SendMessageInput,
   type SendMessageResult,
   type ThreadDetailView,
@@ -43,12 +49,17 @@ import { MessagingService } from "./messaging.service";
 // passes the userId through.
 //
 // Routes:
-//   GET   /v1/threads/me                 — inbox (paginated, ?state=)
-//   GET   /v1/threads/me/unread-count    — badge fast-path
-//   GET   /v1/threads/:id                — single thread (header view)
-//   GET   /v1/threads/:id/messages       — paginated messages
-//   POST  /v1/threads/:id/messages       — append a USER message
-//   POST  /v1/threads/:id/read           — mark caller's side read
+//   GET    /v1/threads/me                — inbox (paginated, ?state=
+//                                           &status= &unread= &pinned= &q=)
+//   GET    /v1/threads/me/unread-count   — badge fast-path
+//   POST   /v1/threads/mark-all-read     — mark all caller's threads read
+//   GET    /v1/threads/:id               — single thread (header view)
+//   GET    /v1/threads/:id/messages      — paginated messages
+//   POST   /v1/threads/:id/messages      — append a USER message (or reply)
+//   POST   /v1/threads/:id/read          — mark caller's side read
+//   POST   /v1/threads/:id/pin           — pin for the caller's side
+//   DELETE /v1/threads/:id/pin           — unpin for the caller's side
+// (UX phase B2 added mark-all-read, pin/unpin, the inbox filters, reply.)
 // =============================================================================
 
 @RoleScope("AUTH")
@@ -70,6 +81,16 @@ export class MessagingController {
     @CurrentUser() user: AuthUser,
   ): Promise<ThreadUnreadCountResult> {
     return this.messaging.unreadCount(user.userId);
+  }
+
+  @Post("threads/mark-all-read")
+  @HttpCode(200)
+  async markAllRead(
+    @CurrentUser() user: AuthUser,
+    @Body(new ZodValidationPipe(MarkAllThreadsReadInputSchema))
+    _body: MarkAllThreadsReadInput,
+  ): Promise<MarkAllThreadsReadResult> {
+    return this.messaging.markAllRead(user.userId);
   }
 
   @Get("threads/:id")
@@ -109,5 +130,24 @@ export class MessagingController {
     _body: MarkThreadReadInput,
   ): Promise<ThreadView> {
     return this.messaging.markRead(user.userId, id);
+  }
+
+  @Post("threads/:id/pin")
+  @HttpCode(200)
+  async pin(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+    @Body(new ZodValidationPipe(PinThreadInputSchema))
+    _body: PinThreadInput,
+  ): Promise<ThreadView> {
+    return this.messaging.pin(user.userId, id);
+  }
+
+  @Delete("threads/:id/pin")
+  async unpin(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+  ): Promise<ThreadView> {
+    return this.messaging.unpin(user.userId, id);
   }
 }
