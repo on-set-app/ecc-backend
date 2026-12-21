@@ -204,6 +204,13 @@ searches keep the filter they hold.
 - `RoleView`, `DiscoverRoleView`: `gender` on the `gender` list; new optional keys for the ten
   criteria (null = any).
 - Admin user view: `visibility` as stored.
+- New optional key `shareable` on `TalentPublicView` for producer and admin reads (app step 4b,
+  Share): true exactly when the anonymous read (`GET /v1/public/talents/:id`, the share link) would
+  open the profile now, that is `PUBLIC` and not deleted, hidden by moderation, or a minor without
+  approved guardian consent (`readableByAnyone`, the rule `assertReadableByViewer` enforces). It never
+  says which reason applies and never carries `visibility`. Absent for the owner, anonymous readers
+  and other talents. A producer may open a `VERIFIED_PRODUCERS`, `APPLICATIONS_ONLY` or `HIDDEN`
+  profile through a listing, a booking or an application and then reads `shareable: false`.
 - `GET /v1/taxonomy/skills`: `levelScales` gains `STUNT` and `ACCENT`, the new rungs and labels, the
   legacy levels inside `levels`, and the optional `legacyLevels`. The ETag is
   `"skills-r<revision>-l<tag>"`, where the tag is a short hash of the served level scales, so a copy

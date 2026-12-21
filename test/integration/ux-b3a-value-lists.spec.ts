@@ -855,6 +855,78 @@ describe("integration — value lists (UX phase B3a)", () => {
   });
 
   // ===========================================================================
+  // shareable (app step 4b): Share only when the anonymous read opens
+  // ===========================================================================
+
+  describe("shareable on producer and admin reads", () => {
+    it.each([
+      "PUBLIC",
+      "VERIFIED_PRODUCERS",
+      "HIDDEN",
+      "APPLICATIONS_ONLY",
+    ] as const)(
+      "%s: a producer's shareable matches what the anonymous read does, on every path",
+      async (visibility) => {
+        const t = await makeTalent({ visibility });
+        const producer = await makeProducer("live");
+        await apply(t.talentId, await makeRole(producer.producerId));
+        const anonymous = await request(server).get(
+          `/v1/public/talents/${t.talentId}`,
+        );
+        const expected = anonymous.status === 200;
+        expect(expected).toBe(visibility === "PUBLIC");
+        for (const path of [
+          `/v1/talents/${t.talentId}`,
+          `/v1/public/talents/${t.talentId}`,
+          `/v1/public/talents/by-slug/${t.slug}`,
+        ]) {
+          const res = await as(producer).get(path).expect(200);
+          expect(res.body.shareable).toBe(expected);
+          expect(res.body).not.toHaveProperty("visibility");
+        }
+      },
+    );
+
+    it("follows the talent's setting as it changes", async () => {
+      const t = await makeTalent({ visibility: "PUBLIC" });
+      const producer = await makeProducer("live");
+      const read = async () =>
+        (await as(producer).get(`/v1/talents/${t.talentId}`).expect(200)).body
+          .shareable as boolean;
+      expect(await read()).toBe(true);
+      await as(t)
+        .patch("/v1/talents/me/privacy", { visibility: "VERIFIED_PRODUCERS" })
+        .expect(200);
+      expect(await read()).toBe(false);
+      await request(server).get(`/v1/public/talents/${t.talentId}`).expect(404);
+      await as(t)
+        .patch("/v1/talents/me/privacy", { visibility: "PUBLIC" })
+        .expect(200);
+      expect(await read()).toBe(true);
+    });
+
+    it("is true for an admin, and absent for the owner, other talents and anonymous readers", async () => {
+      const t = await makeTalent({ visibility: "PUBLIC" });
+      const admin = await makeUser("ADMIN");
+      const asAdmin = await as(admin)
+        .get(`/v1/public/talents/${t.talentId}`)
+        .expect(200);
+      expect(asAdmin.body.shareable).toBe(true);
+
+      const other = await makeTalent();
+      const reads = [
+        await as(t).get("/v1/talents/me").expect(200),
+        await as(t).get(`/v1/talents/${t.talentId}`).expect(200),
+        await as(other).get(`/v1/public/talents/${t.talentId}`).expect(200),
+        await request(server)
+          .get(`/v1/public/talents/${t.talentId}`)
+          .expect(200),
+      ];
+      for (const res of reads) expect(res.body).not.toHaveProperty("shareable");
+    });
+  });
+
+  // ===========================================================================
   // Client links show what the producer's own listing shows
   // ===========================================================================
 

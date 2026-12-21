@@ -596,9 +596,18 @@ export class TalentService {
    * assertProducerMayView instead.
    */
   private assertReadableByViewer(talent: TalentWithMedia): void {
-    if (this.withheldFromEveryone(talent) || talent.visibility !== "PUBLIC") {
+    if (!this.readableByAnyone(talent)) {
       throw new NotFoundError("Talent profile not found");
     }
+  }
+
+  /**
+   * Would the anonymous read (GET /v1/public/talents/:id, the share link)
+   * open this profile right now? The rule assertReadableByViewer enforces,
+   * so `shareable` on producer and admin views can never disagree with it.
+   */
+  private readableByAnyone(talent: TalentWithMedia): boolean {
+    return !this.withheldFromEveryone(talent) && talent.visibility === "PUBLIC";
   }
 
   /**
@@ -669,16 +678,21 @@ export class TalentService {
         lookup,
         withSaved,
       );
-      const view = toTalentPublicView(talent, {
-        audience: "CASTING",
-        // Contact stays hidden until a booking is confirmed (product rule).
-        revealContact: producer.booked,
-        // Wardrobe and casting need weight; an unverified producer only
-        // reaches a profile through their own applicants (N-6). Round 4
-        // set 2: "verified" here means verified at some point — a producer
-        // whose 12-month approval lapsed keeps casting its live projects.
-        revealWeight: producer.verified,
-      });
+      const view = {
+        ...toTalentPublicView(talent, {
+          audience: "CASTING",
+          // Contact stays hidden until a booking is confirmed (product rule).
+          revealContact: producer.booked,
+          // Wardrobe and casting need weight; an unverified producer only
+          // reaches a profile through their own applicants (N-6). Round 4
+          // set 2: "verified" here means verified at some point — a producer
+          // whose 12-month approval lapsed keeps casting its live projects.
+          revealWeight: producer.verified,
+        }),
+        // UX phase B3a (app step 4b): may the app offer Share? The answer
+        // only, never the visibility behind it.
+        shareable: this.readableByAnyone(talent),
+      };
       // B5: the viewing producer's own bookmark. Producer views only; every
       // other audience leaves the key out.
       return producer.saved === undefined
@@ -687,11 +701,16 @@ export class TalentService {
     }
     this.assertReadableByViewer(talent);
     if (viewer?.role === "ADMIN") {
-      return toTalentPublicView(talent, {
-        audience: "CASTING",
-        revealContact: true,
-        revealWeight: true,
-      });
+      return {
+        ...toTalentPublicView(talent, {
+          audience: "CASTING",
+          revealContact: true,
+          revealWeight: true,
+        }),
+        // Admins reach this read only past assertReadableByViewer, so the
+        // anonymous read opens too.
+        shareable: true,
+      };
     }
     // QA 2026-11-02: anonymous (share links — and any producer who drops
     // their token to dodge a block or the search lock) and other talents get

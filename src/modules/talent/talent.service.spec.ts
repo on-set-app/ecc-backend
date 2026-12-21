@@ -1639,6 +1639,66 @@ describe("TalentService.getPublicView — producer gating", () => {
     await svc.getPublicView("t1", undefined);
     expect(producer.findByUserId).not.toHaveBeenCalled();
   });
+
+  // UX phase B3a (app step 4b): Share is offered when the anonymous read
+  // would open the profile, without giving the producer the visibility.
+  describe("shareable", () => {
+    const SEARCHING = { id: "p9", userId: "u-prod", canSearchTalent: true };
+
+    it("is true for a PUBLIC profile a producer opens, and carries no visibility", async () => {
+      const repo = makeRepo();
+      repo.findById.mockResolvedValue(baseProfile({ visibility: "PUBLIC" }));
+      const view = await makeSvc(repo, producerStub(SEARCHING)).getPublicView(
+        "t1",
+        PRODUCER_VIEWER,
+      );
+      expect(view.shareable).toBe(true);
+      expect(view).not.toHaveProperty("visibility");
+    });
+
+    it.each(["VERIFIED_PRODUCERS", "APPLICATIONS_ONLY", "HIDDEN"] as const)(
+      "is false for a %s profile a producer may open",
+      async (visibility) => {
+        const repo = makeRepo();
+        repo.findById.mockResolvedValue(baseProfile({ visibility }));
+        repo.hasLiveApplicationToProducer.mockResolvedValue(true);
+        const view = await makeSvc(repo, producerStub(SEARCHING)).getPublicView(
+          "t1",
+          PRODUCER_VIEWER,
+        );
+        expect(view.shareable).toBe(false);
+        expect(view).not.toHaveProperty("visibility");
+      },
+    );
+
+    it("is true on the admin read (it only opens what the public read opens)", async () => {
+      const repo = makeRepo();
+      repo.findById.mockResolvedValue(baseProfile());
+      const view = await makeSvc(repo, producerStub(null)).getPublicView("t1", {
+        userId: "u-admin",
+        role: "ADMIN",
+      });
+      expect(view.shareable).toBe(true);
+    });
+
+    it("is absent for the owner, other talents and anonymous readers", async () => {
+      const repo = makeRepo();
+      repo.findById.mockResolvedValue(baseProfile());
+      const svc = makeSvc(repo, producerStub(null));
+      const owner = await svc.getPublicView("t1", {
+        userId: "u1",
+        role: "TALENT",
+      });
+      const other = await svc.getPublicView("t1", {
+        userId: "u-other",
+        role: "TALENT",
+      });
+      const anonymous = await svc.getPublicView("t1", undefined);
+      for (const view of [owner, other, anonymous]) {
+        expect(view).not.toHaveProperty("shareable");
+      }
+    });
+  });
 });
 
 // QA 2026-11-02: `/public/talents/:id` and `/talents/:id` without a token

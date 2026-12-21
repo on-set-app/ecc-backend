@@ -1236,6 +1236,13 @@ export const TalentPublicView = z.object({
   // Present (true or false) only when the viewer is a producer; ABSENT for
   // the owner, anonymous readers, other talents and admins.
   saved: z.boolean().optional(),
+  // UX phase B3a (app step 4b): would the anonymous read of this profile
+  // (GET /v1/public/talents/:id, the share link) open right now? True only
+  // for a PUBLIC profile that is not deleted, hidden by moderation, or a
+  // minor without approved guardian consent. Present on producer and admin
+  // reads, so the app can offer Share; ABSENT for the owner (who has
+  // `visibility`), anonymous readers and other talents. Never says why not.
+  shareable: z.boolean().optional(),
 });
 export type TalentPublicView = z.infer<typeof TalentPublicView>;
 
