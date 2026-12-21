@@ -14,6 +14,10 @@ import {
 import { NotFoundError } from "../../common/errors/app-error";
 import { ProjectNotEditableError } from "../../common/errors/domain-errors";
 import { PrismaService } from "../../infra/prisma/prisma.service";
+import {
+  recordActionConsents,
+  type ConsentWrite,
+} from "../consent/consent-write";
 
 import type { ProjectWithRoles } from "./project.mapper";
 
@@ -125,6 +129,35 @@ export class ProjectRepository {
       where: { id, deletedAt: null },
       data,
       include: { roles: { orderBy: { createdAt: "asc" } } },
+    });
+  }
+
+  /**
+   * Submit (DRAFT → PENDING_REVIEW) and, in the same transaction, the publish
+   * screen's tick (UX phase B5). Guarded on DRAFT: of two concurrent submits
+   * exactly one moves the project and stores its tick; the other gets null
+   * (the service's usual 409). A project deleted since the service read it
+   * is a 404 (NotFoundError), as it was before the guard.
+   */
+  async submit(
+    id: string,
+    data: Prisma.ProjectUncheckedUpdateManyInput,
+    consents: ConsentWrite,
+  ): Promise<ProjectWithRoles | null> {
+    return this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.project.updateMany({
+        where: { id, deletedAt: null, status: "DRAFT" },
+        data,
+      });
+      const fresh = await tx.project.findFirst({
+        where: { id, deletedAt: null },
+        include: { roles: { orderBy: { createdAt: "asc" } } },
+      });
+      // Deleted since the service read it: 404, as before this step.
+      if (!fresh) throw new NotFoundError("Project not found");
+      if (count === 0) return null;
+      await recordActionConsents(tx, consents, { type: "PROJECT", id });
+      return fresh;
     });
   }
 

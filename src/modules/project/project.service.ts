@@ -22,6 +22,7 @@ import {
   RoleView,
   UpdateProjectInput,
   UpdateRoleInput,
+  type SubmitProjectInput,
   type RoleSkillsUpdatedPayload,
   type ProjectDatesChangedPayload,
   ShootModes,
@@ -62,6 +63,7 @@ import {
   RoleNotReopenableError,
 } from "../../common/errors/domain-errors";
 import { R2Service } from "../../infra/media/r2.service";
+import { consentWrite } from "../consent/consent-write";
 import { ProducerRepository } from "../producer/producer.repository";
 import { ProjectTypeInvalidError } from "../project-type-taxonomy/project-type.errors";
 import { ProjectTypeTaxonomyService } from "../project-type-taxonomy/project-type-taxonomy.service";
@@ -611,7 +613,11 @@ export class ProjectService {
    * a 409, which is the correct semantic — re-submitting the same body
    * should not silently duplicate the queue entry.
    */
-  async submit(userId: string, projectId: string): Promise<ProjectView> {
+  async submit(
+    userId: string,
+    projectId: string,
+    input: SubmitProjectInput,
+  ): Promise<ProjectView> {
     const project = await this.expectOwnership(userId, projectId);
     const producer = await this.producers.findByUserId(userId);
     if (!producer) {
@@ -667,11 +673,20 @@ export class ProjectService {
       { applyDeadline: project.applyDeadline, shootStart: project.shootStart },
       new Date(),
     );
-    const updated = await this.repo.update(project.id, {
-      status: "PENDING_REVIEW",
-      submittedAt: new Date(),
-      rolesFrozen: true,
-    });
+    const updated = await this.repo.submit(
+      project.id,
+      {
+        status: "PENDING_REVIEW",
+        submittedAt: new Date(),
+        rolesFrozen: true,
+      },
+      consentWrite(userId, input.consents),
+    );
+    if (!updated) {
+      throw new ProjectInvalidTransitionError(
+        "Cannot submit project: it changed state while submitting",
+      );
+    }
     return toProjectView(updated);
   }
 

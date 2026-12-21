@@ -10,6 +10,9 @@
 // interstitial for existing users.
 // =============================================================================
 
+import { ConsentTickKindValues, type ConsentTickKind } from "../enums";
+import { CONSENT_TICK_VERSIONS, isKnownConsentVersion } from "./consents";
+
 export const LEGAL_DOC_VERSIONS = {
   TERMS: "2026-07-27-placeholder",
   PRIVACY: "2026-07-27-placeholder",
@@ -31,13 +34,18 @@ export function isKnownLegalVersion(version: string): boolean {
 // PRIVACY. Versions name the wording the app shows; an unknown one is
 // refused with CONSENT_VERSION_UNKNOWN.
 export const SIGNUP_AGE_CONFIRMATION_DOC = "SIGNUP_AGE_CONFIRMATION" as const;
-export const SIGNUP_AGE_CONFIRMATION_VERSIONS: readonly string[] = [
-  "2026-12-21",
-];
+export const SIGNUP_AGE_CONFIRMATION_VERSIONS: readonly string[] =
+  CONSENT_TICK_VERSIONS[SIGNUP_AGE_CONFIRMATION_DOC];
 
-/** A known version for this consent row's kind (legal documents or the tick). */
-export function isKnownConsentVersion(doc: string, version: string): boolean {
-  return doc === SIGNUP_AGE_CONFIRMATION_DOC
-    ? SIGNUP_AGE_CONFIRMATION_VERSIONS.includes(version)
+/**
+ * A known version for this consent row's kind: a tick kind (UX phase B5's
+ * CONSENT_TICK_VERSIONS, the sign-up tick included) or a legal document.
+ */
+export function isKnownConsentDocVersion(
+  doc: string,
+  version: string,
+): boolean {
+  return (ConsentTickKindValues as readonly string[]).includes(doc)
+    ? isKnownConsentVersion(doc as ConsentTickKind, version)
     : isKnownLegalVersion(version);
 }
