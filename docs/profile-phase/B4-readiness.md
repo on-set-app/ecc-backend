@@ -2,8 +2,8 @@
 
 Step B4 of the talent profile phase. Each profile tab a talent's categories open (Acting, Commercial,
 Modeling) is "ready" once its checklist is done. Readiness shows on the owner's view as a checklist, on
-producer-facing payloads as `tabReady`, caps the role match score, and lists ready talent first in producer
-search. It never blocks applying or inviting. The contract is the "Shared vocabulary" and "B4" sections of
+producer-facing payloads as `tabReady`, caps the role match score (behind the `READINESS_MATCH_CAP` flag),
+and lists ready talent first in producer search. It never blocks applying or inviting. The contract is the "Shared vocabulary" and "B4" sections of
 the phase contract. This page records what was built and the choices made where the contract left room.
 
 ## The rule (shared)
@@ -45,16 +45,18 @@ Additive only.
 
 Backfill:
 
-- `readyTabs` stays `{}`, and that is exact. Every tab needs at least one input that is new in this phase and
-  has no value on any row yet. Acting needs a playing age and a training entry, and Modeling needs chest,
-  waist and hips. These are B1 columns (`20261219150000_profile_talent_data`, the same release), and they
-  are null or empty on every row. Commercial needs sections saved, and only writes from now on stamp them.
-  **This holds only while B1 and B4 ship together.** If B1 goes live first, talents can fill those fields
-  before B4 runs, and the stored value must then be recomputed once. One option is a one-off that calls
-  `syncReadyTabs` for each talent. That one-off is not built.
-- `sectionsSavedAt.lookChanges` is stamped with `updatedAt` where `lookChanges` is already non-empty, since
-  those talents answered the section. An empty list may never have been asked, so it stays unstamped.
-  `recentBrands` and `notOpenTo` are new fields, so they are never stamped by the backfill.
+- `sectionsSavedAt` is stamped with `updatedAt` for each of `lookChanges`, `recentBrands` and `notOpenTo`
+  that is already non-empty, since those talents answered the section. An empty list may never have been
+  asked, so it stays unstamped. (`recentBrands` and `notOpenTo` are B1 columns; they can hold entries only
+  if B1 went live first.)
+- `readyTabs` stays `{}`. That is exact only while B1 and B4 ship together: every tab needs at least one B1
+  input (Acting a playing age and a training entry, Modeling chest, waist and hips, Commercial a saved
+  section), and those are empty on every row until B1 is live. **If B1 is deployed before B4, run
+  `pnpm data:resync-ready-tabs` once after B4's migration** (see [Resync](#resync-pnpm-dataresync-ready-tabs)).
+- Order: the backfill `UPDATE` runs before `CREATE INDEX`, so the GIN index is built once over the final
+  rows. The repository has no `CREATE INDEX CONCURRENTLY` migration to follow (Prisma runs each migration
+  in a transaction, where `CONCURRENTLY` is refused), so the index stays in this migration. Its build
+  locks `TalentProfile` against writes for its duration.
 
 `prisma migrate diff` against the schema shows no drift.
 
@@ -98,6 +100,22 @@ consequences:
 Set intro and set showreel re-read the target under the talent lock (B1). If the target is gone, they
 throw 404 before the sync runs, and the whole transaction rolls back.
 
+### Resync (`pnpm data:resync-ready-tabs`)
+
+`scripts/resync-ready-tabs.ts` recomputes every talent's `readyTabs` from its inputs
+(`src/modules/talent/readiness-resync.ts`). It reads talents in id batches of 200 (as the referral backfill
+does) and runs `syncReadyTabs` for each in its own small transaction under the talent lock, so it is safe
+alongside live traffic. It is idempotent: a second run changes nothing. `--dry-run` writes nothing and
+reports how many talents' readiness would change.
+
+```
+pnpm data:resync-ready-tabs --dry-run   # talents scanned, readiness that would change
+pnpm data:resync-ready-tabs             # talents scanned, readiness changed
+```
+
+Run it once after B4's migration if B1 was deployed before B4, and in any case before turning
+`READINESS_MATCH_CAP` on.
+
 ## Views
 
 | Key | Owner (`GET /v1/talents/me`, owner reads of `/v1/talents/:id`, `/v1/public/talents/...`) | Producer / admin (CASTING) | Public / other talent | Search rows, saved-talent rows |
@@ -130,7 +148,13 @@ under Strong. It is the same as the gender cap, and the two do not stack. These 
 
 `TalentMatchInput.readyTabs` is optional, and `undefined` means "unknown, never cap". That way, fixtures
 from the parallel playing-age work still compile. The one place that builds match inputs, the discovery
-service's `toMatchInput`, fills it from the stored column.
+service's `toMatchInput`, fills it from the stored column, and only while the cap is switched on.
+
+**Rollout flag `READINESS_MATCH_CAP`** (`on` / `off`, default `off`, in `.env.example`). Off, `toMatchInput`
+leaves `readyTabs` undefined, so no match is ever capped. On, it passes the stored `readyTabs` and the cap
+above applies. Turn it on once the app build that shows the readiness checklist is out, so a capped talent
+can see what to fill in, and run the resync first. Only the cap is behind the flag: the ready-first search
+order and `tabReady` are on from B4's deploy.
 
 A MODEL-only talent can never be Modeling-ready, so a modeling role caps them until they pick a kind. This
 is intended: the "which kind?" prompt asks them to.
@@ -143,8 +167,16 @@ then the rest. Each part keeps the usual order (`lastActiveAt` desc, `id` desc).
 - Two group reads, one page: the ready group is keyset-resumed. If it runs out before the page is full, the
   page is filled from the top of the not-ready group (`TalentService.searchReadyFirst`). The group split is
   an AND-wrapped extra filter on the existing `where`, so the other filters are unchanged.
+- Both reads run in one read-only `REPEATABLE READ` transaction (`TalentRepository.searchSnapshot`), so a
+  readiness write landing between them cannot put one talent in both groups. The page is also deduped by
+  id.
 - The cursor in this order is `{id, sortValue: lastActiveAt ISO, readyTab, ready}`, so a page resumes in the
-  right group at the right place even if that row's readiness changed in the meantime.
+  right group at the right place even if that row's readiness changed in the meantime. Nothing is skipped.
+  A talent served in one group whose readiness then flips can come back once more in the other group on a
+  later page. **Clients dedupe rows by id** (noted on the shared `TalentSearchResult`).
+- A cursor is client input. Its `id` must have the cuid shape and its `sortValue` must be an exact ISO
+  datetime that round-trips through `toISOString` (years 0001 to 9999), or it is 400 `VALIDATION_FAILED`
+  before any query runs. The id check applies to the plain `{id}` cursor too.
 - **Cursor policy:** a cursor of the other order answers 400 `VALIDATION_FAILED` and is never
   reinterpreted. That covers a pre-B4 `{id}` cursor under a tab category, a ready-first cursor without one,
   and another tab's cursor. This is the discovery feed's rule for a cursor of another sort. A client that
@@ -178,11 +210,24 @@ Completeness is unchanged. Applying and inviting do not read readiness.
   (stamping, owner credit count, two-phase search), `src/modules/talent/talent.mapper.readiness.spec.ts`
   (views per audience), `src/modules/discovery/discovery.service.spec.ts` (the cap through the feed), and
   the media repository / service specs (one-transaction delete).
-- Integration: `test/integration/profile-readiness.spec.ts`. It covers stamping on POST and PATCH, and
-  checks that the stored readiness equals the live readiness after every write path (create, update,
-  categories change, media register / delete / relabel / intro / showreel, credit add / delete, booking
-  completion). With B1's rules it checks that 3 digitals plus an `addToSlot` add
+- Unit, for the rollout flag: `src/config/config.service.spec.ts` (default off, on / off, bad values) and
+  the discovery spec (capped with the flag on, never capped with it off). The booking repository spec pins
+  completion's lock order (talent row, then Application, then the status update).
+- Integration: `test/integration/profile-readiness.spec.ts`. It covers stamping on POST and PATCH (two
+  racing PATCHes of different sections keep both stamps), and checks that the stored readiness equals the
+  live readiness after every write path (create, update, categories change, media register / delete /
+  relabel / intro / showreel, credit add / delete, booking completion), and after deleting the showreel
+  while another video takes over. With B1's rules it checks that 3 digitals plus an `addToSlot` add
   completes the digitals item, that an old-style DIGITALS register at 4 leaves Modeling as it was, and that
-  a `null` or all-out-of-window write stamps its section. It also covers the views per audience, including the public routes, search ordering and
-  paging across the ready / not-ready boundary (at a page edge and inside a page), the 400 for a cursor of
-  the other order, the discover cap, apply and invite for a not-ready talent, and the migration backfill.
+  a `null` or all-out-of-window write stamps its section. It also covers the views per audience, including
+  the public routes, search ordering and paging across the ready / not-ready boundary (at a page edge,
+  inside a page, and with ties on `lastActiveAt` at every page size from 1 to 9), a row repeated on a later
+  page when its readiness flips mid-paging, the 400 for a cursor of the other order and for forged cursors,
+  no cap with the flag off, apply and invite for a not-ready talent, the migration backfill of all three
+  sections, and the resync (dry run, apply, second run changes nothing).
+- `test/integration/profile-readiness-cap.spec.ts` runs the app with `READINESS_MATCH_CAP=on`: a
+  multi-category role, a MODEL role against a FASHION_MODEL talent, a stored legacy category (DANCER read as
+  COMMERCIAL_TALENT by readiness and the match alike), and a role that opens no tab.
+- `test/integration/profile-readiness-races.spec.ts` forces a booking completion and a block of the same pair
+  to overlap, both ways round: no deadlock, no 500, and the completion that loses answers 403
+  `BOOKING_CLOSED`.

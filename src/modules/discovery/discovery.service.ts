@@ -16,6 +16,7 @@ import {
 } from "@shared";
 
 import { NotFoundError, ValidationError } from "../../common/errors/app-error";
+import { AppConfigService } from "../../config/config.service";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import {
   publishedGovernorate,
@@ -79,6 +80,7 @@ export class DiscoveryService {
     private readonly repo: DiscoveryRepository,
     private readonly talents: TalentRepository,
     private readonly events: EventEmitter2,
+    private readonly config: AppConfigService,
   ) {}
 
   async listOpenRoles(
@@ -339,7 +341,7 @@ export class DiscoveryService {
     if (!talent) return { talentId: null, match: null, blockedProducerIds: [] };
     return {
       talentId: talent.id,
-      match: toMatchInput(talent),
+      match: toMatchInput(talent, this.config.readiness.matchCap),
       blockedProducerIds: talent.blockedProducers ?? [],
     };
   }
@@ -478,7 +480,15 @@ function decodeMatchOffset(cursor: string | undefined): number {
   return sortValue;
 }
 
-function toMatchInput(talent: TalentProfile): TalentMatchInput {
+/**
+ * `readinessCap` (READINESS_MATCH_CAP, talent profile phase B4): pass the
+ * stored ready tabs so the scorer caps a talent ready for none of the role's
+ * tabs. Off, readyTabs stays undefined: unknown, never capped.
+ */
+function toMatchInput(
+  talent: TalentProfile,
+  readinessCap: boolean,
+): TalentMatchInput {
   return {
     categories: normalizeTalentCategories(talent.categories),
     skills: talent.skills,
@@ -493,7 +503,7 @@ function toMatchInput(talent: TalentProfile): TalentMatchInput {
     weightKg: talent.weightKg ?? null,
     // Talent profile phase (B4): the stored ready tabs, for the not-ready
     // cap (a talent's own tabs; kept in step by every input write).
-    readyTabs: talent.readyTabs ?? [],
+    ...(readinessCap && { readyTabs: talent.readyTabs ?? [] }),
   };
 }
 

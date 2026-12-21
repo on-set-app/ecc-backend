@@ -21,6 +21,8 @@ import {
 // (minted before B4, or under another filter) is 400 VALIDATION_FAILED, never
 // reinterpreted: resuming a plain cursor in the ready-first order would skip
 // or repeat rows (the discovery feed's rule for a cursor of another sort).
+// A cursor is client input: its id must have the cuid shape and its time
+// must be an exact ISO datetime, or it is 400 too, before any query runs.
 // =============================================================================
 
 /** Where a search page starts. */
@@ -43,6 +45,27 @@ interface ReadyFirstCursor extends CursorPayload {
 }
 
 const MISMATCH = "Cursor does not match the requested sort";
+const INVALID = "Invalid pagination cursor";
+
+/** cuid ids are lowercase alphanumerics (as client-link.signer checks). */
+const TALENT_ID_RE = /^[a-z0-9]{20,40}$/;
+
+/** toISOString's own shape for years 0000–9999 (no ± extended years). */
+const ISO_UTC_RE = /^(\d{4})-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
+/**
+ * The time an exact ISO datetime names, or undefined: toISOString's shape,
+ * year 0001–9999 (Postgres refuses year 0 and Prisma cannot send beyond
+ * 9999), and a real calendar time (it round-trips, so no 02-30).
+ */
+function exactIsoTime(value: unknown): Date | undefined {
+  if (typeof value !== "string") return undefined;
+  const match = ISO_UTC_RE.exec(value);
+  if (!match || match[1] === "0000") return undefined;
+  const time = new Date(value);
+  if (Number.isNaN(time.getTime())) return undefined;
+  return time.toISOString() === value ? time : undefined;
+}
 
 /** `tab`: the profile tab the search's category opens, if any. */
 export function decodeTalentSearchCursor(
@@ -50,6 +73,9 @@ export function decodeTalentSearchCursor(
   tab: ProfileTab | undefined,
 ): TalentSearchPosition {
   const decoded = decodeCursor(cursor) as ReadyFirstCursor | undefined;
+  if (decoded && !TALENT_ID_RE.test(decoded.id)) {
+    throw new ValidationError(INVALID);
+  }
   if (tab === undefined) {
     if (decoded && ("ready" in decoded || "readyTab" in decoded)) {
       throw new ValidationError(MISMATCH);
@@ -57,15 +83,11 @@ export function decodeTalentSearchCursor(
     return { kind: "PLAIN", cursorId: decoded?.id };
   }
   if (!decoded) return { kind: "READY_FIRST", tab, ready: true };
-  const lastActiveAt =
-    typeof decoded.sortValue === "string"
-      ? new Date(decoded.sortValue)
-      : undefined;
+  const lastActiveAt = exactIsoTime(decoded.sortValue);
   if (
     decoded.readyTab !== tab ||
     typeof decoded.ready !== "boolean" ||
-    lastActiveAt === undefined ||
-    Number.isNaN(lastActiveAt.getTime())
+    lastActiveAt === undefined
   ) {
     throw new ValidationError(MISMATCH);
   }

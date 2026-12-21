@@ -835,23 +835,29 @@ export class TalentService {
    * B4: up to `limit + 1` rows of the ready-first order from `position`. A
    * page that starts in the ready group and runs out of it is filled from
    * the top of the not-ready group, so pages stay full across the boundary.
+   * Both reads run on one snapshot, and a row is never served twice in a
+   * page. Across pages a talent whose readiness changed mid-scroll can come
+   * back (it moved to the other group): clients dedupe rows by id.
    */
-  private async searchReadyFirst(
+  private searchReadyFirst(
     filter: TalentSearchFilter,
     position: ReadyFirstPosition,
   ): Promise<TalentProfile[]> {
     const { tab, ready, after } = position;
-    const rows = await this.repo.search({
-      ...filter,
-      readiness: { tab, ready, after },
+    return this.repo.searchSnapshot(async (search) => {
+      const rows = await search({
+        ...filter,
+        readiness: { tab, ready, after },
+      });
+      if (!ready || rows.length > filter.limit) return rows;
+      const rest = await search({
+        ...filter,
+        // take = limit + 1: exactly the rows this page still needs.
+        limit: filter.limit - rows.length,
+        readiness: { tab, ready: false },
+      });
+      const served = new Set(rows.map((row) => row.id));
+      return [...rows, ...rest.filter((row) => !served.has(row.id))];
     });
-    if (!ready || rows.length > filter.limit) return rows;
-    const rest = await this.repo.search({
-      ...filter,
-      // take = limit + 1: exactly the rows this page still needs.
-      limit: filter.limit - rows.length,
-      readiness: { tab, ready: false },
-    });
-    return [...rows, ...rest];
   }
 }

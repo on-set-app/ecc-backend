@@ -136,14 +136,20 @@ function makeRow(
 
 function makeService(
   talentProfile: { id: string; userId: string } | null = null,
+  // B4: READINESS_MATCH_CAP, off by default as in production.
+  opts: { readinessMatchCap?: boolean } = {},
 ) {
   const repo = makeRepo();
   const talents = makeTalents(talentProfile);
   const events = makeEvents();
+  const config = {
+    readiness: { matchCap: opts.readinessMatchCap === true },
+  };
   const svc = new DiscoveryService(
     repo as unknown as DiscoveryRepository,
     talents as unknown as ConstructorParameters<typeof DiscoveryService>[1],
     events as unknown as ConstructorParameters<typeof DiscoveryService>[2],
+    config as unknown as ConstructorParameters<typeof DiscoveryService>[3],
   );
   return { svc, repo, talents, events };
 }
@@ -363,18 +369,30 @@ describe("DiscoveryService — sort=MATCH", () => {
     expect(await ranked({ heightCm: 180, weightKg: 80 })).toMatchObject(range);
   });
 
-  // Talent profile phase (B4): the stored ready tabs reach the scorer.
-  it("caps a role one point under Strong for a talent not ready for its tab", async () => {
-    const scored = async (readyTabs: string[]) => {
-      const { svc, repo } = makeService(makeProfile({ readyTabs }));
+  // Talent profile phase (B4): the stored ready tabs reach the scorer, but
+  // only with READINESS_MATCH_CAP on.
+  describe("readiness cap (READINESS_MATCH_CAP)", () => {
+    const scored = async (readyTabs: string[], readinessMatchCap: boolean) => {
+      const { svc, repo } = makeService(makeProfile({ readyTabs }), {
+        readinessMatchCap,
+      });
       repo.listOpenCandidates.mockResolvedValue([makeRow({ id: "fit" })]);
       const r = await svc.listOpenRoles("u1", { limit: 20, sort: "MATCH" });
       return r.items[0].matchPct;
     };
-    expect(await scored(["ACTING"])).toBe(100);
-    expect(await scored([])).toBe(MATCH_TIER_STRONG - 1);
-    // Ready for another tab only: still not ready for this role's.
-    expect(await scored(["MODELING"])).toBe(MATCH_TIER_STRONG - 1);
+
+    it("on: caps a role one point under Strong for a talent not ready for its tab", async () => {
+      expect(await scored(["ACTING"], true)).toBe(100);
+      expect(await scored([], true)).toBe(MATCH_TIER_STRONG - 1);
+      // Ready for another tab only: still not ready for this role's.
+      expect(await scored(["MODELING"], true)).toBe(MATCH_TIER_STRONG - 1);
+    });
+
+    it("off: never caps, whatever is stored", async () => {
+      expect(await scored(["ACTING"], false)).toBe(100);
+      expect(await scored([], false)).toBe(100);
+      expect(await scored(["MODELING"], false)).toBe(100);
+    });
   });
 
   it("does not reorder for pay — the two roles score identically", async () => {

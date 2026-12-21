@@ -156,8 +156,36 @@ export async function syncReadyTabs(
   tx: Prisma.TransactionClient,
   talentId: string,
 ): Promise<ProfileTab[] | null> {
+  return (await resyncReadyTabs(tx, talentId))?.readyTabs ?? null;
+}
+
+/** syncReadyTabs, also saying whether the stored value changed. */
+export async function resyncReadyTabs(
+  tx: Prisma.TransactionClient,
+  talentId: string,
+): Promise<{ readyTabs: ProfileTab[]; changed: boolean } | null> {
   await lockTalentRow(tx, talentId);
-  const row = await tx.talentProfile.findUnique({
+  const read = await readReadyTabs(tx, talentId);
+  if (!read) return null;
+  const changed = !sameTabs(read.stored, read.next);
+  if (changed) {
+    await tx.talentProfile.update({
+      where: { id: talentId },
+      data: { readyTabs: read.next },
+    });
+  }
+  return { readyTabs: read.next, changed };
+}
+
+/**
+ * The stored ready tabs and the ones the inputs now give, without locking
+ * or writing (the resync script's dry run). Null when there is no talent.
+ */
+export async function readReadyTabs(
+  db: Pick<Prisma.TransactionClient, "talentProfile">,
+  talentId: string,
+): Promise<{ stored: ProfileTab[]; next: ProfileTab[] } | null> {
+  const row = await db.talentProfile.findUnique({
     where: { id: talentId },
     select: {
       categories: true,
@@ -191,7 +219,7 @@ export async function syncReadyTabs(
     },
   });
   if (!row) return null;
-  const readyTabs = readyTabsOf(
+  const next = readyTabsOf(
     computeReadiness(
       readinessInputOf(
         row,
@@ -200,16 +228,11 @@ export async function syncReadyTabs(
       ),
     ),
   );
-  if (!sameTabs(row.readyTabs ?? [], readyTabs)) {
-    await tx.talentProfile.update({
-      where: { id: talentId },
-      data: { readyTabs },
-    });
-  }
-  return readyTabs;
+  return { stored: row.readyTabs ?? [], next };
 }
 
-function sameTabs(
+/** Same tabs, in any order. */
+export function sameTabs(
   stored: readonly ProfileTab[],
   next: readonly ProfileTab[],
 ): boolean {

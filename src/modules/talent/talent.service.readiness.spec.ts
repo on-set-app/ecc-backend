@@ -54,6 +54,8 @@ function make(current: Record<string, unknown> | null = { id: "t1" }) {
       ) => ({ id: "t1", ...data }),
     ),
     search: jest.fn(),
+    // B4: the ready-first reads run on one snapshot; here, the same mock.
+    searchSnapshot: jest.fn(),
     countReadinessCredits: jest.fn().mockResolvedValue(2),
   };
   const producers = {
@@ -61,6 +63,10 @@ function make(current: Record<string, unknown> | null = { id: "t1" }) {
       .fn()
       .mockResolvedValue({ id: "p1", userId: "u1", canSearchTalent: true }),
   };
+  repo.searchSnapshot.mockImplementation(
+    (read: (search: typeof repo.search) => Promise<unknown>) =>
+      read(repo.search),
+  );
   const svc = new TalentService(
     repo as unknown as TalentRepository,
     producers as unknown as ProducerRepository,
@@ -213,6 +219,15 @@ describe("TalentService.ownerView (B4)", () => {
 });
 
 describe("TalentService.search — ready first (B4)", () => {
+  /** cuid-shaped ids: a cursor's id must look like one. */
+  const cid = (name: string) => name.padEnd(24, "0");
+  const ID = {
+    r1: cid("r1"),
+    r2: cid("r2"),
+    r3: cid("r3"),
+    n1: cid("n1"),
+    n2: cid("n2"),
+  };
   const row = (id: string, readyTabs: string[], minutesAgo: number) => ({
     id,
     userId: `u-${id}`,
@@ -270,8 +285,8 @@ describe("TalentService.search — ready first (B4)", () => {
   it("reads the ready group, then fills the page from the not-ready group", async () => {
     const { svc, repo } = make();
     repo.search
-      .mockResolvedValueOnce([row("r1", ["ACTING"], 5)])
-      .mockResolvedValueOnce([row("n1", [], 1), row("n2", [], 2)]);
+      .mockResolvedValueOnce([row(ID.r1, ["ACTING"], 5)])
+      .mockResolvedValueOnce([row(ID.n1, [], 1), row(ID.n2, [], 2)]);
     const page = await svc.search("u1", query({ category: "ACTOR" }));
     expect(repo.search.mock.calls[0][0]).toMatchObject({
       limit: 2,
@@ -282,7 +297,7 @@ describe("TalentService.search — ready first (B4)", () => {
       limit: 1,
       readiness: { tab: "ACTING", ready: false },
     });
-    expect(page.items.map((i) => i.id)).toEqual(["r1", "n1"]);
+    expect(page.items.map((i) => i.id)).toEqual([ID.r1, ID.n1]);
     expect(page.items.map((i) => i.tabReady)).toEqual([
       { ACTING: true },
       { ACTING: false },
@@ -291,31 +306,42 @@ describe("TalentService.search — ready first (B4)", () => {
       Buffer.from(page.nextCursor ?? "", "base64url").toString("utf8"),
     );
     expect(next).toEqual({
-      id: "n1",
+      id: ID.n1,
       sortValue: new Date(NOW.getTime() - 60_000).toISOString(),
       readyTab: "ACTING",
       ready: false,
     });
   });
 
+  it("reads both groups on one snapshot and never serves a row twice in a page", async () => {
+    const { svc, repo } = make();
+    // A talent whose readiness flipped between the reads shows up in both.
+    repo.search
+      .mockResolvedValueOnce([row(ID.r1, ["ACTING"], 5)])
+      .mockResolvedValueOnce([row(ID.r1, [], 5), row(ID.n1, [], 6)]);
+    const page = await svc.search("u1", query({ category: "ACTOR" }));
+    expect(repo.searchSnapshot).toHaveBeenCalledTimes(1);
+    expect(page.items.map((i) => i.id)).toEqual([ID.r1, ID.n1]);
+  });
+
   it("does not read the not-ready group while the ready group fills the page", async () => {
     const { svc, repo } = make();
     repo.search.mockResolvedValueOnce([
-      row("r1", ["ACTING"], 1),
-      row("r2", ["ACTING"], 2),
-      row("r3", ["ACTING"], 3),
+      row(ID.r1, ["ACTING"], 1),
+      row(ID.r2, ["ACTING"], 2),
+      row(ID.r3, ["ACTING"], 3),
     ]);
     const page = await svc.search("u1", query({ category: "ACTOR" }));
     expect(repo.search).toHaveBeenCalledTimes(1);
-    expect(page.items.map((i) => i.id)).toEqual(["r1", "r2"]);
+    expect(page.items.map((i) => i.id)).toEqual([ID.r1, ID.r2]);
   });
 
   it("resumes inside the not-ready group from its cursor", async () => {
     const { svc, repo } = make();
-    repo.search.mockResolvedValueOnce([row("n2", [], 2)]);
+    repo.search.mockResolvedValueOnce([row(ID.n2, [], 2)]);
     const at = new Date(NOW.getTime() - 60_000);
     const cursor = encodeCursor({
-      id: "n1",
+      id: ID.n1,
       sortValue: at.toISOString(),
       readyTab: "ACTING",
       ready: false,
@@ -327,7 +353,7 @@ describe("TalentService.search — ready first (B4)", () => {
       readiness: {
         tab: "ACTING",
         ready: false,
-        after: { lastActiveAt: at, id: "n1" },
+        after: { lastActiveAt: at, id: ID.n1 },
       },
     });
     expect(page.nextCursor).toBeNull();
@@ -338,7 +364,7 @@ describe("TalentService.search — ready first (B4)", () => {
     await expect(
       svc.search(
         "u1",
-        query({ category: "ACTOR", cursor: encodeCursor({ id: "t1" }) }),
+        query({ category: "ACTOR", cursor: encodeCursor({ id: ID.n1 }) }),
       ),
     ).rejects.toBeInstanceOf(ValidationError);
     expect(repo.search).not.toHaveBeenCalled();

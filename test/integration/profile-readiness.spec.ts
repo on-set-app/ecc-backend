@@ -9,12 +9,16 @@
 //   - the owner view carries `readiness` and `sectionsSavedAt`; producers and
 //     admins get `tabReady` (talent's tabs only), PUBLIC gets none of them;
 //     search rows carry `tabReady`;
+//   - two PATCHes of different sections at once keep both stamps;
 //   - producer search with a tab category lists ready talent first, pages
-//     cleanly across the boundary, and answers 400 to a cursor of the other
-//     order; other searches are unchanged;
-//   - a not-ready talent's discover match is capped under Strong, and they
-//     can still apply and be invited;
-//   - the migration's lookChanges backfill.
+//     cleanly across the boundary (ties on lastActiveAt included, at every
+//     page size), never serves a row twice in a page, and answers 400 to a
+//     cursor of the other order or a forged one; other searches are
+//     unchanged;
+//   - with READINESS_MATCH_CAP off (the default) the discover match is not
+//     capped (on: profile-readiness-cap.spec); a not-ready talent can still
+//     apply and be invited;
+//   - the migration's section backfill, and the readyTabs resync script.
 // R2 is replaced by spies on R2Service (headObject / deleteObject).
 // =============================================================================
 import { readFileSync } from "node:fs";
@@ -30,6 +34,8 @@ import { PrismaService } from "../../src/infra/prisma/prisma.service";
 import { R2Service } from "../../src/infra/media/r2.service";
 import { RedisService } from "../../src/infra/redis/redis.service";
 import { TokenService } from "../../src/modules/auth/tokens/token.service";
+import { encodeCursor } from "../../src/common/pagination/cursor";
+import { resyncAllReadyTabs } from "../../src/modules/talent/readiness-resync";
 import { createTestApp, type TestApp } from "../helpers/test-app";
 
 const MIGRATION_SQL = readFileSync(
@@ -333,6 +339,20 @@ describe("integration — profile readiness (B4)", () => {
       expect(res.body.sectionsSavedAt).toEqual(stamps);
     });
 
+    it("keeps both stamps when PATCHes of different sections race", async () => {
+      for (let round = 0; round < 5; round += 1) {
+        const t = await makeTalent({ categories: ["COMMERCIAL_TALENT"] });
+        await Promise.all([
+          patchMe(t, { lookChanges: [] }).expect(200),
+          patchMe(t, { notOpenTo: [] }).expect(200),
+        ]);
+        expect(Object.keys(await sectionsSavedAt(t.talentId)).sort()).toEqual([
+          "lookChanges",
+          "notOpenTo",
+        ]);
+      }
+    });
+
     it("is never shown to producers or the public", async () => {
       const t = await makeTalent({
         sectionsSavedAt: { lookChanges: "2026-01-01T00:00:00.000Z" },
@@ -506,6 +526,42 @@ describe("integration — profile readiness (B4)", () => {
       // Categories change: dropping a type drops its tab.
       await patchMe(t, { categories: ["ACTOR", "FASHION_MODEL"] }).expect(200);
       expect(await expectInStep(t)).toEqual(["ACTING", "MODELING"]);
+    });
+
+    it("keeps Acting ready when the showreel is deleted and another video takes over", async () => {
+      const t = await makeTalent({
+        playingAgeMin: 22,
+        playingAgeMax: 30,
+        training: [{ title: "Acting workshop", place: "Cairo", year: 2023 }],
+      });
+      await request(server)
+        .post("/v1/talents/me/external-credits")
+        .set(auth(t.token))
+        .send({ title: "Nile Bank ad" })
+        .expect(201);
+      const reel = await register(t, "VIDEO");
+      const second = await register(t, "VIDEO");
+      expect([reel.isShowreel, second.isShowreel]).toEqual([true, false]);
+      expect(await expectInStep(t)).toEqual(["ACTING"]);
+
+      // The delete promotes the other video; readiness is read after that.
+      await request(server)
+        .delete(`/v1/media/${reel.id}`)
+        .set(auth(t.token))
+        .expect(204);
+      const promoted = await prisma.mediaAsset.findUniqueOrThrow({
+        where: { id: second.id },
+        select: { isShowreel: true },
+      });
+      expect(promoted.isShowreel).toBe(true);
+      expect(await expectInStep(t)).toEqual(["ACTING"]);
+
+      // No video left: no showreel.
+      await request(server)
+        .delete(`/v1/media/${second.id}`)
+        .set(auth(t.token))
+        .expect(204);
+      expect(await expectInStep(t)).toEqual([]);
     });
   });
 
@@ -838,29 +894,142 @@ describe("integration — profile readiness (B4)", () => {
         .expect(400);
       expect(tabUnderPlain.body.code).toBe("VALIDATION_FAILED");
     });
+
+    it("answers 400 to a forged cursor before any query runs, never 500", async () => {
+      const producer = await makeProducer();
+      const [id] = Object.keys(await fiveActors());
+      const position = {
+        id,
+        sortValue: "2026-01-01T00:00:00.000Z",
+        readyTab: "ACTING",
+        ready: true,
+      };
+      const forged = [
+        { ...position, sortValue: "+010000-01-01T00:00:00.000Z" },
+        { ...position, sortValue: "-000001-01-01T00:00:00.000Z" },
+        { ...position, sortValue: "0000-01-01T00:00:00.000Z" },
+        { ...position, sortValue: "99999" },
+        { ...position, sortValue: "2026-02-30T00:00:00.000Z" },
+        { ...position, id: "a\u0000b" },
+      ];
+      for (const payload of forged) {
+        const res = await request(server)
+          .get(`/v1/talents?category=ACTOR&cursor=${encodeCursor(payload)}`)
+          .set(auth(producer.token));
+        expect({ payload, status: res.status, code: res.body.code }).toEqual({
+          payload,
+          status: 400,
+          code: "VALIDATION_FAILED",
+        });
+      }
+      const plainNul = await request(server)
+        .get(`/v1/talents?cursor=${encodeCursor({ id: "a\u0000b" })}`)
+        .set(auth(producer.token))
+        .expect(400);
+      expect(plainNul.body.code).toBe("VALIDATION_FAILED");
+
+      // The last year toISOString writes in four digits still pages.
+      await request(server)
+        .get(
+          `/v1/talents?category=ACTOR&cursor=${encodeCursor({
+            ...position,
+            sortValue: "9999-12-31T23:59:59.999Z",
+          })}`,
+        )
+        .set(auth(producer.token))
+        .expect(200);
+    });
+
+    it("pages ties on lastActiveAt in and across groups at every page size", async () => {
+      const producer = await makeProducer();
+      const base = Date.now();
+      const times = [1, 1, 1, 2, 2, 3, 3, 3].map((s) => base - s * 1000);
+      const ready = [true, false, true, false, true, true, false, false];
+      for (const [i, at] of times.entries()) {
+        await makeTalent({
+          lastActiveAt: new Date(at),
+          readyTabs: ready[i] ? ["ACTING"] : [],
+        });
+      }
+      // The database's own order (its id collation), ready group first.
+      const rows = await prisma.talentProfile.findMany({
+        orderBy: [{ lastActiveAt: "desc" }, { id: "desc" }],
+        select: { id: true, readyTabs: true },
+      });
+      const expected = [
+        ...rows.filter((r) => r.readyTabs.includes("ACTING")),
+        ...rows.filter((r) => !r.readyTabs.includes("ACTING")),
+      ].map((r) => r.id);
+      const names = Object.fromEntries(expected.map((id) => [id, id]));
+
+      for (let limit = 1; limit <= 9; limit += 1) {
+        const served = (
+          await pages(producer.token, `category=ACTOR&limit=${limit}`, names)
+        ).flat();
+        expect({ limit, served }).toEqual({ limit, served: expected });
+      }
+    });
+
+    it("can repeat a row on a later page when its readiness changes mid-paging", async () => {
+      const producer = await makeProducer();
+      const base = Date.now();
+      const ids: Record<string, string> = {};
+      const named: Record<string, string> = {};
+      for (const [i, name] of ["A", "B", "C", "D"].entries()) {
+        const t = await makeTalent({
+          lastActiveAt: new Date(base - (i + 1) * 1000),
+          readyTabs: name === "B" || name === "D" ? ["ACTING"] : [],
+        });
+        ids[t.talentId] = name;
+        named[name] = t.talentId;
+      }
+      const first = await request(server)
+        .get("/v1/talents?category=ACTOR&limit=1")
+        .set(auth(producer.token))
+        .expect(200);
+      const served = [
+        (first.body.items as SearchRowBody[]).map((row) => ids[row.id]),
+      ];
+
+      // B, served as ready, stops being ready before the next page.
+      await prisma.talentProfile.update({
+        where: { id: named.B },
+        data: { readyTabs: [] },
+      });
+      let cursor = first.body.nextCursor as string | null;
+      while (cursor && served.length < 10) {
+        const res = await request(server)
+          .get(
+            `/v1/talents?category=ACTOR&limit=1&cursor=${encodeURIComponent(cursor)}`,
+          )
+          .set(auth(producer.token))
+          .expect(200);
+        served.push(
+          (res.body.items as SearchRowBody[]).map((row) => ids[row.id]),
+        );
+        cursor = res.body.nextCursor as string | null;
+      }
+      // Nothing skipped; B comes again in the not-ready group (clients
+      // dedupe rows by id).
+      expect(served).toEqual([["B"], ["D"], ["A"], ["B"], ["C"]]);
+    });
   });
 
   // ===========================================================================
   describe("effects", () => {
-    it("caps a not-ready talent's discover match under Strong", async () => {
+    it("leaves a not-ready talent's discover match uncapped while READINESS_MATCH_CAP is off", async () => {
       const producer = await makeProducer();
       const roleId = await makeRole(producer.producerId);
       const t = await makeTalent();
+      expect(await storedTabs(t.talentId)).toEqual([]);
 
-      const matchPct = async (): Promise<number> => {
-        const res = await request(server)
-          .get(`/v1/discover/roles/${roleId}`)
-          .set(auth(t.token))
-          .expect(200);
-        return res.body.matchPct as number;
-      };
-      expect(await matchPct()).toBe(MATCH_TIER_STRONG - 1);
-      await prisma.talentProfile.update({
-        where: { id: t.talentId },
-        data: { readyTabs: ["ACTING"] },
-      });
-      await ctx.app.get(RedisService).getClient().flushdb();
-      expect(await matchPct()).toBeGreaterThanOrEqual(MATCH_TIER_STRONG);
+      const res = await request(server)
+        .get(`/v1/discover/roles/${roleId}`)
+        .set(auth(t.token))
+        .expect(200);
+      expect(res.body.matchPct as number).toBeGreaterThanOrEqual(
+        MATCH_TIER_STRONG,
+      );
     });
 
     it("never blocks applying or inviting a not-ready talent", async () => {
@@ -886,10 +1055,23 @@ describe("integration — profile readiness (B4)", () => {
 
   // ===========================================================================
   describe("migration backfill", () => {
-    it("stamps lookChanges with updatedAt where the list is non-empty, and nothing else", async () => {
+    it("stamps each non-empty section with updatedAt, and nothing else", async () => {
       const updatedAt = new Date("2026-10-05T08:30:15.123Z");
       const withLooks = await makeTalent({ lookChanges: ["شعر قصير"] });
-      const without = await makeTalent();
+      const withBrands = await makeTalent({
+        recentBrands: [
+          { category: "TELECOM", month: "2026-09", brand: "Nile" },
+        ],
+      });
+      const withNotOpen = await makeTalent({ notOpenTo: ["مايوه"] });
+      const withAll = await makeTalent({
+        lookChanges: ["شعر قصير"],
+        recentBrands: [
+          { category: "TELECOM", month: "2026-09", brand: "Nile" },
+        ],
+        notOpenTo: ["مايوه"],
+      });
+      const without = await makeTalent({ recentBrands: [] });
       await prisma.$executeRaw`UPDATE "TalentProfile" SET "sectionsSavedAt" = '{}'::jsonb, "updatedAt" = ${updatedAt}`;
 
       const backfill = MIGRATION_SQL.split(";")
@@ -906,10 +1088,78 @@ describe("integration — profile readiness (B4)", () => {
       expect(backfill).toBeDefined();
       await prisma.$executeRawUnsafe(backfill as string);
 
+      const at = updatedAt.toISOString();
       expect(await sectionsSavedAt(withLooks.talentId)).toEqual({
-        lookChanges: updatedAt.toISOString(),
+        lookChanges: at,
+      });
+      expect(await sectionsSavedAt(withBrands.talentId)).toEqual({
+        recentBrands: at,
+      });
+      expect(await sectionsSavedAt(withNotOpen.talentId)).toEqual({
+        notOpenTo: at,
+      });
+      expect(await sectionsSavedAt(withAll.talentId)).toEqual({
+        lookChanges: at,
+        recentBrands: at,
+        notOpenTo: at,
       });
       expect(await sectionsSavedAt(without.talentId)).toEqual({});
+    });
+  });
+
+  // ===========================================================================
+  describe("readyTabs resync (pnpm data:resync-ready-tabs)", () => {
+    it("brings every talent's readyTabs in step with its inputs, once", async () => {
+      // B1 data entered before B4: inputs complete, readyTabs never computed.
+      const saved = "2026-11-01T00:00:00.000Z";
+      const commercial = await makeTalent({
+        categories: ["COMMERCIAL_TALENT", "ACTOR"],
+        sectionsSavedAt: {
+          lookChanges: saved,
+          recentBrands: saved,
+          notOpenTo: saved,
+        },
+      });
+      for (let i = 0; i < 3; i += 1) {
+        await register(commercial, "IMAGE", "NATURAL");
+      }
+      const model = await makeTalent({
+        categories: ["FASHION_MODEL"],
+        clothingSize: "M",
+        shoeSizeEu: 39,
+        chestCm: 88,
+        waistCm: 66,
+        hipsCm: 94,
+      });
+      for (let i = 0; i < 4; i += 1) {
+        await register(model, "IMAGE", "DIGITALS", true);
+      }
+      const stale = await makeTalent();
+      const unready = await makeTalent();
+      await prisma.$executeRaw`UPDATE "TalentProfile" SET "readyTabs" = '{}'`;
+      await prisma.talentProfile.update({
+        where: { id: stale.talentId },
+        data: { readyTabs: ["ACTING"] },
+      });
+
+      const dry = await resyncAllReadyTabs(prisma, {
+        dryRun: true,
+        batchSize: 2,
+      });
+      expect(dry).toEqual({ scanned: 4, changed: 3 });
+      expect(await storedTabs(commercial.talentId)).toEqual([]);
+
+      const run = await resyncAllReadyTabs(prisma, { batchSize: 2 });
+      expect(run).toEqual({ scanned: 4, changed: 3 });
+      expect(await expectInStep(commercial)).toEqual(["COMMERCIAL"]);
+      expect(await expectInStep(model)).toEqual(["MODELING"]);
+      expect(await expectInStep(stale)).toEqual([]);
+      expect(await expectInStep(unready)).toEqual([]);
+
+      expect(await resyncAllReadyTabs(prisma, { batchSize: 2 })).toEqual({
+        scanned: 4,
+        changed: 0,
+      });
     });
   });
 });

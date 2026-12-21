@@ -1,9 +1,9 @@
 import { Injectable } from "@nestjs/common";
-import type {
-  ExternalCredit,
-  Gender,
+import {
   Prisma,
-  TalentProfile,
+  type ExternalCredit,
+  type Gender,
+  type TalentProfile,
 } from "@prisma/client";
 
 import {
@@ -251,6 +251,25 @@ export class TalentRepository {
     });
   }
 
+  /**
+   * B4: run `read` on one snapshot (REPEATABLE READ, read only), so the
+   * ready-first search's two group reads see the same readiness and a talent
+   * whose readiness flips in between is neither served twice nor missed.
+   */
+  searchSnapshot<T>(
+    read: (
+      search: (filter: TalentSearchFilter) => Promise<TalentProfile[]>,
+    ) => Promise<T>,
+  ): Promise<T> {
+    return this.prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+        return read((filter) => this.search(filter, tx));
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
+  }
+
   /** B4: external plus On-Set credits, for the owner's live readiness. */
   async countReadinessCredits(talentId: string): Promise<number> {
     return (await countReadinessCredits(this.prisma, talentId)) ?? 0;
@@ -315,7 +334,10 @@ export class TalentRepository {
    * Returns one extra row beyond `limit` so the caller can derive a stable
    * `nextCursor` without a count query.
    */
-  search(filter: TalentSearchFilter): Promise<TalentProfile[]> {
+  search(
+    filter: TalentSearchFilter,
+    db: Prisma.TransactionClient = this.prisma,
+  ): Promise<TalentProfile[]> {
     const where: Prisma.TalentProfileWhereInput = {
       deletedAt: null,
       // QA 2026-11-02: a profile hidden by moderation is out of the directory.
@@ -383,7 +405,7 @@ export class TalentRepository {
     // group at a time (TalentService.search), keyset-resumed in the usual
     // order. ANDed on, so the facets above stay exactly as they are.
     const group = readinessGroupWhere(filter.readiness);
-    return this.prisma.talentProfile.findMany({
+    return db.talentProfile.findMany({
       where: group ? { AND: [where, group] } : where,
       take: filter.limit + 1, // +1 to detect "has more"
       ...(filter.cursorId ? { cursor: { id: filter.cursorId }, skip: 1 } : {}),
