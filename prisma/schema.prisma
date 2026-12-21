@@ -1393,9 +1393,10 @@ model Message {
   // UX phase B2: the FK's ON DELETE SET NULL lookup (a thread cascade
   // deletes many messages at once).
   @@index([replyToId])
-  // UX phase B2: inbox ?q= over message text, ILIKE '%term%' (pg_trgm,
-  // created by migration 20261221110000_ux_b2_messages).
-  @@index([body(ops: raw("gin_trgm_ops"))], type: Gin)
+  // UX phase B2: inbox ?q= over message text uses a trigram GIN index on
+  // the Arabic-folded body, an expression index Prisma cannot declare:
+  // "Message_body_fold_trgm_idx", migration
+  // 20261221110200_ux_b2_message_body_trgm.
 }
 
 // --- Verification --------------------------------------------------------

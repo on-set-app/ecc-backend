@@ -92,10 +92,12 @@ export const ListThreadsQuery = z.object({
   status: z.enum(ConversationStatusValues).optional(),
   // UX phase B2 inbox modes and search, combinable with the filters above:
   //   unread=true  threads whose unreadCount for the caller is > 0
-  //   pinned=true  threads the caller pinned
+  //   pinned=true  threads the caller pinned; with no state or status it
+  //                lists them in every state (closed ones included)
   //   q            case-insensitive substring of the other person's name,
   //                the project title, the role title or a USER message's
-  //                text; blank = no search
+  //                text, Arabic letter forms folded (أ إ آ ٱ = ا, ى = ي,
+  //                ة = ه); blank = no search
   // The list order is pinned first (newest pin first), then lastMessageAt.
   unread: z.enum(ThreadListFlagValues).optional(),
   pinned: z.enum(ThreadListFlagValues).optional(),

@@ -45,9 +45,12 @@ model Message {
   // ...
   replyToId String?   // → Message.id, ON DELETE SET NULL; the API calls it replyToMessageId
   @@index([replyToId])
-  @@index([body(ops: raw("gin_trgm_ops"))], type: Gin)   // pg_trgm
 }
 ```
+
+Plus one index Prisma's schema cannot declare (Prisma leaves it alone, and `prisma migrate diff` stays
+clean): `Message_body_fold_trgm_idx`, a pg_trgm GIN index on the Arabic-folded text of USER messages,
+`translate("body", 'أإآٱىة', 'اااايه') ... WHERE "kind" = 'USER'` (see Search).
 
 Existing threads read as unpinned on both sides, existing messages as non-replies. Prisma runs each
 migration file as one transaction, holding its locks to the end, so the change is split in three files,
@@ -58,8 +61,9 @@ each with `lock_timeout = '5s'`:
    only, plus the two small `Thread` index builds.
 2. `20261221110100_ux_b2_message_reply_validate`: `VALIDATE CONSTRAINT` (reads and writes go on
    during it) and the `Message.replyToId` index (writes to `Message` wait for one pass over it).
-3. `20261221110200_ux_b2_message_body_trgm`: the trigram index on `Message.body`. Reads go on; writes
-   to `Message` wait while it builds, about 20 s per million messages on a local Postgres 16.
+3. `20261221110200_ux_b2_message_body_trgm`: the folded trigram index. Reads go on; writes to
+   `Message` wait while it builds, about 23 s per million USER messages on a local Postgres 16
+   (SYSTEM lines are only read past, so a table with 30% SYSTEM lines took 15 s per million rows).
 
 When pg_trgm already lives in another schema (a Supabase project that enabled it from the dashboard
 has it in `extensions`, which is not on Prisma's search path), the index names the operator class
@@ -75,8 +79,8 @@ through that schema.
 - Pin is idempotent and keeps the first pin time: the write is conditional on "not pinned yet", so a
   repeat or a parallel pin stores one time and every answer carries it. Unpin is idempotent too.
 - Any thread the caller can open can be pinned: open, closed, archived or blocked. A pin stays when a
-  thread closes. A closed thread shows in the list only with `state=all` (or `status=ARCHIVED`), as
-  before, so a closed pinned thread is in `pinned=true&state=all`, not in plain `pinned=true`.
+  thread closes. `pinned=true` on its own lists pinned threads in every state, closed ones included;
+  the default list (no `pinned=true`) stays open-only.
 
 ## Inbox: `GET /v1/threads/me`
 
@@ -85,12 +89,16 @@ New query parameters, combinable with each other and with `state`, `status`, `cu
 - `unread=true`: threads whose `unreadCount` for the caller is above 0. The filter uses the same rule
   as the count (a USER message from the other side, or a SYSTEM line addressed to the caller, newer
   than the caller's read mark), so the two never disagree.
-- `pinned=true`: threads the caller pinned.
+- `pinned=true`: threads the caller pinned. With no `state` and no `status` in the request it lists
+  them in every state (open and closed); an explicit `state` or `status` narrows as for any list
+  (`pinned=true&state=open` is the open pins only).
 - `q`: trimmed, at most 100 characters; blank means no search. A case-insensitive substring of the
   other person's display name (the producer's company name for a talent, the talent's display name
   for a producer), the project title, the role title, or the text of a USER message in the thread.
-  `%` and `_` match literally. SYSTEM lines are not searched (their stored text is rendered per reader
-  and language, so it is not what the reader sees), and the caller's own name is not searched.
+  `%`, `_` and backslash match literally. Arabic spelling variants match each other in every field,
+  in both directions: the alef forms أ إ آ ٱ and bare ا, ى and ي, ة and ه ("مدرسه" finds "مدرسة",
+  "على" finds "علي", and the reverse). SYSTEM lines are not searched (their stored text is rendered per
+  reader and language, so it is not what the reader sees), and the caller's own name is not searched.
 
 For both flags only `true` filters; `false` is the same as leaving it out, and any other value is 400.
 
@@ -136,16 +144,22 @@ extension, so the migration role may create it. The two options:
 - **Substring match (`ILIKE '%term%'`) with a trigram GIN index**: matches anywhere inside a word in
   both scripts, which is what an inbox search box is expected to do. Chosen.
 
+Arabic letter forms: the term and every searched column are folded the same way before the match,
+alef forms أ إ آ ٱ → ا, ى → ي, ة → ه (`src/modules/messaging/arabic-fold.ts`: the term in TS, the
+columns with SQL `translate()` from the same two strings). The message-text index is built on that
+exact folded expression, for USER messages only, so the search query uses it.
+
 Limits of the choice:
-- No Arabic normalisation: alef forms (أ إ آ ا), ى/ي, ة/ه, diacritics and tatweel are matched as
-  typed, so "احمد" does not find "أحمد".
+- Only those letter forms are folded: diacritics (tashkeel) and tatweel are matched as typed, so
+  "مُدرسة" does not find "مدرسة".
 - Case folding follows the database locale (Latin is case-insensitive; Arabic has no case).
 - No stemming or ranking: results come in inbox order.
 - A term shorter than 3 characters yields no trigrams, so the index cannot serve it; the match is
   still correct, scanned within the caller's own threads.
 - Names and titles are matched through the thread's own profile, application, role and project rows
   (primary-key lookups per thread); they need no index because the scan is already limited to the
-  caller's threads. Only message text grows without bound, so only `Message.body` is indexed.
+  caller's threads. Only message text grows without bound, so only the (folded) message text is
+  indexed.
 
 ## Reply
 

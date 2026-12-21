@@ -1,8 +1,14 @@
+import { Prisma } from "@prisma/client";
 import request from "supertest";
 
 import { PrincipalStatusService } from "../../src/infra/principal/principal-status.service";
 import { PrismaService } from "../../src/infra/prisma/prisma.service";
 import { encodeCursor } from "../../src/common/pagination/cursor";
+import {
+  ARABIC_FOLD_FROM,
+  ARABIC_FOLD_TO,
+  foldArabicSql,
+} from "../../src/modules/messaging/arabic-fold";
 import { MessagingRepository } from "../../src/modules/messaging/messaging.repository";
 import { CONTACT_REDACTION_MARKER } from "../../src/modules/moderation/moderation.constants";
 import {
@@ -550,10 +556,42 @@ describe("integration — messages inbox (UX phase B2)", () => {
       await pin(w.producer, w.tOmar).expect(200);
       const res = await pin(w.omar, w.tOmar).expect(200);
       expect(res.body).toMatchObject({ state: "CLOSED", pinned: true });
-      expect(await inboxIds(w.producer, { pinned: "true" })).toEqual([]);
       expect(
         await inboxIds(w.producer, { pinned: "true", state: "all" }),
       ).toEqual([w.tOmar]);
+    });
+
+    it("lists pins in every state for pinned=true alone; an explicit state or status narrows", async () => {
+      const w = await world();
+      await pin(w.producer, w.tOmar).expect(200);
+      await new Promise((r) => setTimeout(r, 5)); // distinct pin times
+      await pin(w.producer, w.tSara).expect(200);
+      await prisma.thread.update({
+        where: { id: w.tOmar },
+        data: { closedAt: new Date(), conversationStatus: "ARCHIVED" },
+      });
+
+      // Open and closed pins, newest pin first; the unpinned tLaila is not.
+      expect(await inboxIds(w.producer, { pinned: "true" })).toEqual([
+        w.tSara,
+        w.tOmar,
+      ]);
+      const paged = await allPages(w.producer, { pinned: "true", limit: "1" });
+      expect(paged).toEqual([[w.tSara], [w.tOmar]]);
+      expect(
+        await inboxIds(w.producer, { pinned: "true", state: "open" }),
+      ).toEqual([w.tSara]);
+      expect(
+        await inboxIds(w.producer, { pinned: "true", status: "PENDING" }),
+      ).toEqual([w.tSara]);
+      expect(
+        await inboxIds(w.producer, { pinned: "true", status: "ARCHIVED" }),
+      ).toEqual([w.tOmar]);
+      // Without pinned=true the default list stays open-only.
+      expect(await inboxIds(w.producer)).not.toContain(w.tOmar);
+      expect(
+        await inboxIds(w.producer, { pinned: "false", unread: "false" }),
+      ).not.toContain(w.tOmar);
     });
   });
 
@@ -945,6 +983,122 @@ describe("integration — messages inbox (UX phase B2)", () => {
         expect(await inboxIds(w.producer, { q: "zebra" })).toEqual([]);
       });
 
+      describe("Arabic letter forms", () => {
+        // Each pair in both spellings: alef with hamza above / below, with
+        // madda, wasla (all = bare alef), alef maksura = yeh, teh marbuta =
+        // heh. One thread holds the first spellings, one the second, one
+        // neither; every spelling must find exactly the first two.
+        const FIRST = "أمل إطار آخر ٱسم على مدرسة";
+        const SECOND = "امل اطار اخر اسم علي مدرسه";
+        const TERMS = [
+          ["أمل", "امل"],
+          ["إطار", "اطار"],
+          ["آخر", "اخر"],
+          ["ٱسم", "اسم"],
+          ["على", "علي"],
+          ["مدرسة", "مدرسه"],
+        ];
+
+        async function expectFolded(
+          viewer: { token: string },
+          first: string,
+          second: string,
+        ) {
+          for (const pair of TERMS) {
+            for (const q of pair) {
+              const ids = await inboxIds(viewer, { q });
+              expect({ q, ids: [...ids].sort() }).toEqual({
+                q,
+                ids: [first, second].sort(),
+              });
+            }
+          }
+        }
+
+        /** Three threads of one talent with one producer, by role. */
+        async function threeRoles(projectTitle: string, roles: string[]) {
+          const producer = await seed.producer("Mizan Studios");
+          const talent = await seed.talent("Sara Test");
+          const projectId = await project(producer.profileId, projectTitle);
+          const ids: string[] = [];
+          for (const title of roles) {
+            ids.push(
+              await thread(talent, producer, await role(projectId, title)),
+            );
+          }
+          return { producer, talent, ids };
+        }
+
+        it("in the talent's name (the producer searching)", async () => {
+          const producer = await seed.producer("Mizan Studios");
+          const projectId = await project(producer.profileId, "Cairo Nights");
+          const ids: string[] = [];
+          for (const name of [FIRST, SECOND, "Omar Test"]) {
+            const talent = await seed.talent(name);
+            ids.push(
+              await thread(talent, producer, await role(projectId, "Lead")),
+            );
+          }
+          await expectFolded(producer, ids[0], ids[1]);
+        });
+
+        it("in the producer's name (the talent searching)", async () => {
+          const talent = await seed.talent("Sara Test");
+          const ids: string[] = [];
+          for (const name of [FIRST, SECOND, "Other House"]) {
+            const producer = await seed.producer(name);
+            const projectId = await project(producer.profileId, "Cairo Nights");
+            ids.push(
+              await thread(talent, producer, await role(projectId, "Lead")),
+            );
+          }
+          await expectFolded(talent, ids[0], ids[1]);
+        });
+
+        it("in the project title", async () => {
+          const producer = await seed.producer("Mizan Studios");
+          const talent = await seed.talent("Sara Test");
+          const ids: string[] = [];
+          for (const title of [FIRST, SECOND, "Cairo Nights"]) {
+            const projectId = await project(producer.profileId, title);
+            ids.push(
+              await thread(talent, producer, await role(projectId, "Lead")),
+            );
+          }
+          await expectFolded(producer, ids[0], ids[1]);
+          // A non-Arabic term is matched as before, case-insensitively.
+          expect(await inboxIds(producer, { q: "cAIRO" })).toEqual([ids[2]]);
+        });
+
+        it("in the role title", async () => {
+          const { producer, ids } = await threeRoles("Cairo Nights", [
+            FIRST,
+            SECOND,
+            "Lead dancer",
+          ]);
+          await expectFolded(producer, ids[0], ids[1]);
+          expect(await inboxIds(producer, { q: "DANCER" })).toEqual([ids[2]]);
+        });
+
+        it("in USER message text, with LIKE metacharacters still literal", async () => {
+          const { producer, talent, ids } = await threeRoles("Cairo Nights", [
+            "R1",
+            "R2",
+            "R3",
+          ]);
+          await sent(talent, ids[0], FIRST);
+          await sent(talent, ids[1], SECOND);
+          await sent(talent, ids[2], "See you at the rehearsal \\ 100%");
+          await expectFolded(producer, ids[0], ids[1]);
+          expect(await inboxIds(producer, { q: "REHEARSAL" })).toEqual([
+            ids[2],
+          ]);
+          expect(await inboxIds(producer, { q: "مدرس_" })).toEqual([]);
+          expect(await inboxIds(producer, { q: "مدرس%" })).toEqual([]);
+          expect(await inboxIds(producer, { q: "\\ 100%" })).toEqual([ids[2]]);
+        });
+      });
+
       it("matches % and _ literally", async () => {
         const w = await world();
         await sent(w.omar, w.tOmar, "Fee is 100% agreed");
@@ -1087,6 +1241,7 @@ describe("integration — messages inbox (UX phase B2)", () => {
         {},
         { state: "all" },
         { status: "ARCHIVED" },
+        { pinned: "true" },
         { pinned: "true", state: "all" },
         { unread: "true", state: "all" },
         { q: "rejected-term", state: "all" },
@@ -1301,35 +1456,44 @@ describe("integration — messages inbox (UX phase B2)", () => {
       expect(rows).toEqual([{ convalidated: true }]);
     });
 
-    it("creates the pin indexes and a trigram index the planner can use for ILIKE", async () => {
+    it("creates the pin indexes and a folded trigram index the search query can use", async () => {
       const indexes = await prisma.$queryRaw<
         Array<{ indexname: string; indexdef: string }>
       >`SELECT indexname, indexdef FROM pg_indexes
         WHERE indexname IN (
-          'Message_body_idx',
+          'Message_body_fold_trgm_idx',
           'Message_replyToId_idx',
           'Thread_talentId_talentPinnedAt_idx',
           'Thread_producerId_producerPinnedAt_idx'
         )`;
       expect(indexes.map((i) => i.indexname).sort()).toEqual([
-        "Message_body_idx",
+        "Message_body_fold_trgm_idx",
         "Message_replyToId_idx",
         "Thread_producerId_producerPinnedAt_idx",
         "Thread_talentId_talentPinnedAt_idx",
       ]);
-      const trigram = indexes.find((i) => i.indexname === "Message_body_idx");
+      // Built on the same fold as the query (arabic-fold.ts).
+      const trigram = indexes.find(
+        (i) => i.indexname === "Message_body_fold_trgm_idx",
+      );
+      expect(trigram?.indexdef).toContain(
+        `USING gin (translate(body, '${ARABIC_FOLD_FROM}'::text, '${ARABIC_FOLD_TO}'::text)`,
+      );
+      // USER messages only: the search never matches SYSTEM lines.
       expect(trigram?.indexdef).toMatch(
-        /USING gin \(body (\w+\.)?gin_trgm_ops\)/,
+        / (\w+\.)?gin_trgm_ops\) WHERE \(kind = 'USER'::"MessageKind"\)$/,
       );
 
+      // The exact expression the inbox search writes uses it.
       const plan = await prisma.$transaction(async (tx) => {
         await tx.$executeRawUnsafe("SET LOCAL enable_seqscan = off");
-        return tx.$queryRawUnsafe<Array<{ "QUERY PLAN": string }>>(
-          `EXPLAIN SELECT id FROM "Message" WHERE body ILIKE '%rehearsal%'`,
-        );
+        return tx.$queryRaw<Array<{ "QUERY PLAN": string }>>(Prisma.sql`
+          EXPLAIN SELECT m."id" FROM "Message" m
+          WHERE m."kind" = 'USER'
+            AND ${foldArabicSql(Prisma.sql`m."body"`)} ILIKE ${"%مدرسه%"}`);
       });
       expect(plan.map((r) => r["QUERY PLAN"]).join("\n")).toContain(
-        "Message_body_idx",
+        "Message_body_fold_trgm_idx",
       );
     });
   });

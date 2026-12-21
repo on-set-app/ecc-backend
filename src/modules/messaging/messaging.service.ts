@@ -118,13 +118,19 @@ export class MessagingService {
     const { side, profileId } = await this.resolveSide(userId);
     const after = await this.listPosition(side, profileId, query.cursor);
     const viewer = await this.viewerFor(userId, side);
+    const pinned = query.pinned === "true";
     const listed = await this.repo.listForUser({
       side,
       profileId,
-      state: query.state,
+      // UX phase B2 (owner decision): pinned=true on its own lists the pins
+      // in every state, closed ones included; an explicit state or status
+      // still narrows as for any list.
+      state:
+        query.state ??
+        (pinned && query.status === undefined ? "all" : undefined),
       status: query.status,
       unread: query.unread === "true",
-      pinned: query.pinned === "true",
+      pinned,
       // Blank (after trimming) = no search.
       q: query.q || undefined,
       after,

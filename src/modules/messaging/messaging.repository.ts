@@ -20,6 +20,7 @@ import type {
   ThreadWithApplicationStatus,
   ThreadWithEmbeds,
 } from "./messaging.mapper";
+import { foldArabic, foldArabicSql } from "./arabic-fold";
 import { closeOpenThreadsBetween } from "./thread-closure";
 import type { ThreadListPosition } from "./thread-list-cursor";
 
@@ -195,7 +196,8 @@ export class MessagingRepository {
    * Indexes: (talentId|producerId, lastMessageAt) and the status
    * composites scope the scan to the viewer's threads; (…, *PinnedAt)
    * serves pinned=true; Message(threadId, createdAt) serves unread;
-   * Message_body_idx (trigram GIN) can serve the message-text part of q.
+   * Message_body_fold_trgm_idx (trigram GIN on the Arabic-folded body of
+   * USER messages) can serve the message-text part of q.
    * The pinned-first order is a top-N sort over the viewer's own threads.
    */
   async listForUser(filter: ListThreadsForUserFilter): Promise<ListedThread[]> {
@@ -886,22 +888,29 @@ function hasUnreadMessage(side: Side, readAtColumn: Prisma.Sql): Prisma.Sql {
 
 /**
  * Inbox search: a case-insensitive substring (LIKE metacharacters escaped,
- * so "%" and "_" are literal) of the OTHER person's display name, the
- * project title, the role title, or a USER message's text. SYSTEM lines are
- * left out: they are rendered per reader and language, so their stored text
- * is not what the reader sees.
+ * so "%", "_" and a backslash are literal) of the OTHER person's display
+ * name, the project title, the role title, or a USER message's text.
+ * Arabic spelling variants match each other: the term and every column are
+ * folded the same way (arabic-fold.ts); the message-text match is served by
+ * the trigram index on the folded body. SYSTEM lines are left out: they are
+ * rendered per reader and language, so their stored text is not what the
+ * reader sees.
  */
 function matchesSearch(side: Side, q: string): Prisma.Sql {
-  const pattern = `%${escapeLikePattern(q)}%`;
+  const pattern = `%${escapeLikePattern(foldArabic(q))}%`;
+  const matches = (column: Prisma.Sql) =>
+    Prisma.sql`${foldArabicSql(column)} ILIKE ${pattern}`;
   const otherPersonName =
     side === "TALENT"
       ? Prisma.sql`EXISTS (
           SELECT 1 FROM "ProducerProfile" pp
-          WHERE pp."id" = th."producerId" AND pp."companyName" ILIKE ${pattern}
+          WHERE pp."id" = th."producerId"
+            AND ${matches(Prisma.sql`pp."companyName"`)}
         )`
       : Prisma.sql`EXISTS (
           SELECT 1 FROM "TalentProfile" tp
-          WHERE tp."id" = th."talentId" AND tp."displayName" ILIKE ${pattern}
+          WHERE tp."id" = th."talentId"
+            AND ${matches(Prisma.sql`tp."displayName"`)}
         )`;
   return Prisma.sql`(
     ${otherPersonName}
@@ -911,13 +920,16 @@ function matchesSearch(side: Side, q: string): Prisma.Sql {
       JOIN "Role" r ON r."id" = a."roleId"
       JOIN "Project" p ON p."id" = r."projectId"
       WHERE a."id" = th."applicationId"
-        AND (r."title" ILIKE ${pattern} OR p."title" ILIKE ${pattern})
+        AND (
+          ${matches(Prisma.sql`r."title"`)}
+          OR ${matches(Prisma.sql`p."title"`)}
+        )
     )
     OR EXISTS (
       SELECT 1 FROM "Message" m
       WHERE m."threadId" = th."id"
         AND m."kind" = 'USER'
-        AND m."body" ILIKE ${pattern}
+        AND ${matches(Prisma.sql`m."body"`)}
     )
   )`;
 }

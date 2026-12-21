@@ -8,6 +8,8 @@ import type {
   Thread,
 } from "@prisma/client";
 
+import type { ListThreadsQuery } from "@shared";
+
 import {
   ForbiddenError,
   NotFoundError,
@@ -1244,6 +1246,25 @@ describe("MessagingService.listThreads (UX phase B2)", () => {
         after: undefined,
       }),
     );
+  });
+
+  it("lists pins in every state when pinned=true comes without state or status", async () => {
+    const repo = makeRepo();
+    repo.listForUser.mockResolvedValue([]);
+    const { service } = makeService({ repo });
+    const cases: Array<[ListThreadsQuery, "open" | "all" | undefined]> = [
+      [{ limit: 20, pinned: "true" }, "all"],
+      [{ limit: 20, pinned: "true", state: "open" }, "open"],
+      [{ limit: 20, pinned: "true", status: "PENDING" }, undefined],
+      [{ limit: 20, pinned: "false" }, undefined],
+      [{ limit: 20 }, undefined],
+    ];
+    for (const [query, state] of cases) {
+      await service.listThreads("u-prod", query);
+      expect(repo.listForUser).toHaveBeenLastCalledWith(
+        expect.objectContaining({ state, status: query.status }),
+      );
+    }
   });
 
   it("treats a blank search as no search", async () => {
