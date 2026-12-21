@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
-import type { TalentProfile } from "@prisma/client";
+import type { Prisma, TalentProfile } from "@prisma/client";
 
 import type {
   BlockedProducerList,
@@ -15,9 +15,12 @@ import type {
 } from "@shared";
 import {
   BLOCKED_PRODUCERS_LIST_MAX,
+  CATEGORY_TAB,
   EXTERNAL_CREDITS_MAX,
   Events,
+  READINESS_SECTION_KEYS,
   type ProfileUpdatedPayload,
+  type ReadinessSectionKey,
 } from "@shared";
 
 import type { AuthUser } from "../../common/decorators/current-user.decorator";
@@ -32,13 +35,19 @@ import {
   TalentProfileExistsError,
   TalentProfileUnavailableError,
 } from "../../common/errors/domain-errors";
-import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import { ProducerRepository } from "../producer/producer.repository";
 import { SkillPickValidator } from "../skill-taxonomy/skill-picks";
 
 import { computeCompleteness } from "./helpers/completeness";
 import { isMinor } from "./helpers/age";
 import { answeredTalentPrompts } from "./helpers/pending-prompts";
+import { assertProfileDates, profileDataColumns } from "./helpers/profile-data";
+import { sectionStamps } from "./helpers/readiness";
+import {
+  decodeTalentSearchCursor,
+  encodeTalentSearchCursor,
+  type ReadyFirstPosition,
+} from "./helpers/search-cursor";
 import { slugBaseFromDisplayName } from "./helpers/slug";
 import {
   toBlockedProducerView,
@@ -47,13 +56,24 @@ import {
   toTalentSearchRow,
   type TalentWithMedia,
 } from "./talent.mapper";
-import { TalentRepository } from "./talent.repository";
+import { TalentRepository, type TalentSearchFilter } from "./talent.repository";
 import { emitSettled } from "../../common/events/emit-settled";
 
 // Comp-card write of travelReadiness also derives the legacy boolean so
 // old clients filtering on openToTravel keep working (schema comment
 // mandates Phase 4 wires this).
 const TRAVEL_READINESS_HOME_ONLY = "OWN_GOVERNORATE";
+
+/**
+ * Talent profile phase (B4): the "can be none" sections a profile write
+ * carries. Carrying the key is the answer, so [] (none), null (erase, stored
+ * as []) and an unchanged list all count.
+ */
+function sectionsCarried(
+  input: Partial<Record<ReadinessSectionKey, unknown>>,
+): ReadinessSectionKey[] {
+  return READINESS_SECTION_KEYS.filter((key) => input[key] !== undefined);
+}
 
 /** How a single profile was looked up: by its cuid, or by the share slug. */
 type TalentLookup = "ID" | "SLUG";
@@ -81,6 +101,10 @@ export class TalentService {
         "Talent profile already exists for this user",
       );
     }
+
+    // Talent profile phase (B1): the exact Cairo-day re-check of the day and
+    // month rules the shared schema reads leniently.
+    assertProfileDates(input);
 
     // Validated against the live taxonomy; what gets stored (round 4 set 3:
     // never a null level).
@@ -114,6 +138,9 @@ export class TalentService {
       input.travelReadiness !== undefined
         ? input.travelReadiness !== TRAVEL_READINESS_HOME_ONLY
         : input.openToTravel;
+
+    // B4: the sections this write answers (see sectionsCarried).
+    const stamped = sectionsCarried(input);
 
     return this.repo.create(
       {
@@ -186,6 +213,11 @@ export class TalentService {
         }),
         ...(input.allergies !== undefined && { allergies: input.allergies }),
         ...(input.scars !== undefined && { scars: input.scars }),
+        // Talent profile phase (B1): explicit columns (helpers/profile-data).
+        ...profileDataColumns(input),
+        ...(stamped.length > 0 && {
+          sectionsSavedAt: sectionStamps(stamped, new Date()),
+        }),
         isMinor: minor,
         completeness,
       },
@@ -199,6 +231,9 @@ export class TalentService {
   ): Promise<TalentProfile> {
     const current = await this.repo.findByUserId(userId);
     if (!current) throw new NotFoundError("Talent profile not found");
+
+    // Talent profile phase (B1): same exact re-check as createForUser.
+    assertProfileDates(input);
 
     // Held picks stay valid; an omitted BACKGROUND / LICENCE level is kept.
     const skillsDetailed =
@@ -278,7 +313,7 @@ export class TalentService {
         ? answeredTalentPrompts(current, input.categories)
         : [];
 
-    const updated = await this.repo.update(current.id, {
+    const data: Prisma.TalentProfileUpdateInput = {
       ...(input.displayName !== undefined && {
         displayName: redactContactDetails(input.displayName),
       }),
@@ -348,6 +383,9 @@ export class TalentService {
       }),
       ...(input.allergies !== undefined && { allergies: input.allergies }),
       ...(input.scars !== undefined && { scars: input.scars }),
+      // Talent profile phase (B1): explicit columns (helpers/profile-data).
+      // availabilityStatus writes busyUntil with it (null unless BUSY).
+      ...profileDataColumns(input),
       // travelReadiness last so its derived openToTravel wins over any
       // stale legacy boolean the same PATCH may carry.
       ...(input.travelReadiness !== undefined && {
@@ -355,6 +393,11 @@ export class TalentService {
         openToTravel: input.travelReadiness !== TRAVEL_READINESS_HOME_ONLY,
       }),
       completeness,
+    };
+    // B4: the section stamps go in the same transaction, which also
+    // recomputes the ready tabs from the written row.
+    const updated = await this.repo.update(current.id, data, {
+      stampSections: sectionsCarried(input),
     });
 
     // ON-SET Phase 9: a skill change invalidates the denormalised ranking
@@ -428,6 +471,20 @@ export class TalentService {
     const profile = await this.repo.findByUserId(userId);
     if (!profile) throw new NotFoundError("Talent profile not found");
     return profile;
+  }
+
+  /**
+   * The talent's own view of a profile row read with its media and external
+   * credits. Talent profile phase (B4): carries the live `readiness`, which
+   * needs the credit count (On-Set credits are COMPLETED bookings, not on
+   * the row).
+   */
+  async ownerView(profile: TalentProfile): Promise<TalentPublicView> {
+    const creditCount = await this.repo.countReadinessCredits(profile.id);
+    return toTalentPublicView(profile as TalentWithMedia, {
+      audience: "OWNER",
+      creditCount,
+    });
   }
 
   /**
@@ -569,7 +626,7 @@ export class TalentService {
     withSaved: boolean,
   ): Promise<TalentPublicView> {
     const isOwner = viewer?.userId === talent.userId;
-    if (isOwner) return toTalentPublicView(talent, { audience: "OWNER" });
+    if (isOwner) return this.ownerView(talent);
     if (viewer?.role === "PRODUCER") {
       // Visibility for a producer depends on the two of them (the matrix in
       // docs/mvp-plan.md), so it is decided in assertProducerMayView.
@@ -747,51 +804,75 @@ export class TalentService {
         "Publish your first project to unlock talent search",
       );
     }
-    const cursorPayload = decodeCursor(query.cursor);
-    // Age → dob bounds (year resolution is fine here; off-by-a-day on the
-    // boundary is an accepted UX trade for not introducing a clock-skew
-    // surface). dobMin = oldest allowed dob (= now - ageMax years), dobMax
-    // = youngest allowed dob (= now - ageMin years).
-    const now = new Date();
-    const dobMin =
-      query.ageMax !== undefined
-        ? new Date(
-            now.getFullYear() - query.ageMax - 1,
-            now.getMonth(),
-            now.getDate(),
-          )
-        : undefined;
-    const dobMax =
-      query.ageMin !== undefined
-        ? new Date(
-            now.getFullYear() - query.ageMin,
-            now.getMonth(),
-            now.getDate(),
-          )
-        : undefined;
-    const rows = await this.repo.search({
+    // Talent profile phase (B4): a category that opens a profile tab lists
+    // talent ready for that tab first, then the rest, each part in the usual
+    // order. Any other search keeps the usual order and cursor.
+    const readyTab = query.category ? CATEGORY_TAB[query.category] : undefined;
+    const position = decodeTalentSearchCursor(query.cursor, readyTab);
+    const filter: TalentSearchFilter = {
       category: query.category,
       gender: query.gender,
       governorate: query.governorate,
-      dobMin,
-      dobMax,
+      // B3: the repository matches it on dob, or on an adult's playing age.
+      ageRange: { min: query.ageMin, max: query.ageMax },
       openToTravel: query.openToTravel,
       nameQuery: query.q,
-      cursorId: cursorPayload?.id,
+      cursorId: position.kind === "PLAIN" ? position.cursorId : undefined,
       limit: query.limit,
       requestingProducerId: producer.id,
-    });
+    };
+    const rows =
+      position.kind === "PLAIN"
+        ? await this.repo.search(filter)
+        : await this.searchReadyFirst(filter, position);
     const hasMore = rows.length > query.limit;
     const items = (
       hasMore ? rows.slice(0, query.limit) : rows
     ) as TalentWithMedia[];
     const nextCursor =
       hasMore && items.length > 0
-        ? encodeCursor({ id: items[items.length - 1].id })
+        ? encodeTalentSearchCursor(items[items.length - 1], readyTab)
         : null;
     return {
       items: items.map((t) => toTalentSearchRow(t)),
       nextCursor,
     };
+  }
+
+  /**
+   * B4: up to `limit + 1` rows of the ready-first order from `position`. A
+   * page that starts in the ready group and runs out of it is filled from
+   * the top of the not-ready group, so pages stay full across the boundary.
+   * Such a page reads both groups on one snapshot; the two group filters are
+   * complements, so no row is in both. A page that starts in the not-ready
+   * group is one read, already one snapshot. Across pages a talent whose
+   * readiness changes mid-scroll can repeat or be missed, like any keyset
+   * feed whose sort key changes: clients dedupe rows by id.
+   */
+  private searchReadyFirst(
+    filter: TalentSearchFilter,
+    position: ReadyFirstPosition,
+  ): Promise<TalentProfile[]> {
+    const { tab, ready, after } = position;
+    if (!ready) {
+      return this.repo.search({
+        ...filter,
+        readiness: { tab, ready: false, after },
+      });
+    }
+    return this.repo.searchSnapshot(async (search) => {
+      const rows = await search({
+        ...filter,
+        readiness: { tab, ready: true, after },
+      });
+      if (rows.length > filter.limit) return rows;
+      const rest = await search({
+        ...filter,
+        // take = limit + 1: exactly the rows this page still needs.
+        limit: filter.limit - rows.length,
+        readiness: { tab, ready: false },
+      });
+      return [...rows, ...rest];
+    });
   }
 }

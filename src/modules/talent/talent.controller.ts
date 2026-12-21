@@ -43,7 +43,6 @@ import { ReferralCodesService } from "../referral/referral-codes.service";
 import { ReferralRedemptionService } from "../referral/referral-redemption.service";
 
 import { TalentBlockService } from "./block/talent-block.service";
-import { toTalentPublicView, type TalentWithMedia } from "./talent.mapper";
 import { TalentService } from "./talent.service";
 
 @RoleScope("TALENT")
@@ -81,18 +80,14 @@ export class TalentController {
           }`,
         ),
       );
-    return toTalentPublicView(profile as TalentWithMedia, {
-      viewerIsOwner: true,
-    });
+    return this.talent.ownerView(profile);
   }
 
   @Get("me")
   @Roles("TALENT")
   async getOwn(@CurrentUser() user: AuthUser): Promise<TalentPublicView> {
     const profile = await this.talent.getOwn(user.userId);
-    return toTalentPublicView(profile as TalentWithMedia, {
-      viewerIsOwner: true,
-    });
+    return this.talent.ownerView(profile);
   }
 
   @Patch("me")
@@ -103,9 +98,7 @@ export class TalentController {
     body: UpdateTalentProfileInput,
   ): Promise<TalentPublicView> {
     const profile = await this.talent.updateOwn(user.userId, body);
-    return toTalentPublicView(profile as TalentWithMedia, {
-      viewerIsOwner: true,
-    });
+    return this.talent.ownerView(profile);
   }
 
   @Patch("me/privacy")
@@ -116,9 +109,7 @@ export class TalentController {
     body: UpdateTalentPrivacyInput,
   ): Promise<TalentPublicView> {
     const profile = await this.talent.updatePrivacy(user.userId, body);
-    return toTalentPublicView(profile as TalentWithMedia, {
-      viewerIsOwner: true,
-    });
+    return this.talent.ownerView(profile);
   }
 
   /**

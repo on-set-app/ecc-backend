@@ -1,23 +1,36 @@
 import type { ExternalCredit, MediaAsset, TalentProfile } from "@prisma/client";
 
 import type {
+  AvailabilityStatus,
   BlockedProducerView,
   Dialect,
   ExternalCreditView,
   Gender,
   MediaAssetView,
-  MediaKind,
-  ShotType,
+  RecentBrandView,
   TalentPublicView,
   TalentSearchReel,
   TalentSearchRow,
 } from "@shared";
-import { normalizeTalentCategories, SkillPick, SocialLink } from "@shared";
+import {
+  computeReadiness,
+  isRecentBrandMonth,
+  normalizeTalentCategories,
+  RecentBrandEntry,
+  SkillPick,
+  SocialLink,
+  tabReadyOf,
+  toPlatformDay,
+  TrainingEntry,
+} from "@shared";
+
+import { toMediaAssetView } from "../media/media.mapper";
 
 import { ageBucketOf, ageFromDob } from "./helpers/age";
 import { computeCompleteness } from "./helpers/completeness";
 import { lastActiveBucket } from "./helpers/last-active";
 import { pendingTalentPrompts } from "./helpers/pending-prompts";
+import { parseSectionsSavedAt, readinessInputOf } from "./helpers/readiness";
 import { buildVerifiedCount } from "./helpers/verified-count";
 
 export type TalentWithMedia = TalentProfile & {
@@ -105,6 +118,15 @@ const SHARED_KEYS = [
   "hasPassport",
   "travelReadiness",
   "lookChanges",
+  // Talent profile phase (B1). recentBrands is not here: everyone but the
+  // owner gets the filtered list (recentBrandsForOthers); chest / waist /
+  // hips follow weightKg.
+  "playingAgeMin",
+  "playingAgeMax",
+  "training",
+  "notOpenTo",
+  "availabilityStatus",
+  "busyUntil",
 ] as const satisfies readonly (keyof TalentPublicView)[];
 
 /**
@@ -141,6 +163,57 @@ function ownerOnlyEmpty(): Pick<TalentPublicView, OwnerOnlyEmptyKey> {
   };
 }
 
+/**
+ * Talent profile phase (B1): the recent brands every view shows, the stored
+ * entries from the last RECENT_BRANDS_WINDOW_MONTHS months (Cairo calendar).
+ * Older entries are hidden from the owner too, so a list the app reads and
+ * sends back never carries them (a write drops them anyway).
+ */
+function recentBrandsInWindow(
+  entries: readonly RecentBrandEntry[],
+  now: Date,
+): RecentBrandEntry[] {
+  const currentMonth = toPlatformDay(now).slice(0, 7);
+  return entries.filter((entry) =>
+    isRecentBrandMonth(entry.month, currentMonth),
+  );
+}
+
+/**
+ * Talent profile phase (B1): the owner's in-window list as everyone else
+ * sees it: the brand only where the talent chose to show it, and no
+ * showBrand key.
+ */
+function recentBrandsForOthers(
+  entries: readonly RecentBrandView[],
+): RecentBrandView[] {
+  return entries.map((entry) => ({
+    category: entry.category,
+    month: entry.month,
+    brand: entry.showBrand === true ? entry.brand : null,
+  }));
+}
+
+/**
+ * Talent profile phase (B1): the availability as of `now`. A BUSY whose last
+ * day (a Cairo calendar day) has passed reads OPEN, and busyUntil is set only
+ * while BUSY.
+ */
+function effectiveAvailability(
+  status: AvailabilityStatus | null | undefined,
+  busyUntil: Date | null | undefined,
+  now: Date,
+): { availabilityStatus: AvailabilityStatus; busyUntil: string | null } {
+  if (status === "BUSY") {
+    const day = busyUntil ? busyUntil.toISOString().slice(0, 10) : null;
+    if (day !== null && day >= toPlatformDay(now)) {
+      return { availabilityStatus: "BUSY", busyUntil: day };
+    }
+    return { availabilityStatus: "OPEN", busyUntil: null };
+  }
+  return { availabilityStatus: status ?? "OPEN", busyUntil: null };
+}
+
 function pickShared(
   view: TalentPublicView,
 ): Pick<TalentPublicView, (typeof SHARED_KEYS)[number]> {
@@ -159,21 +232,51 @@ export function toTalentPublicView(
     viewerIsOwner?: boolean;
     audience?: TalentViewAudience;
     revealContact?: boolean;
-    /** CASTING only: verified producers and admins see weight. */
+    /**
+     * CASTING only: verified producers and admins see weight, and (B1)
+     * chest / waist / hips.
+     */
     revealWeight?: boolean;
+    /** The clock for availability and the recent-brands window (tests). */
+    now?: Date;
+    /**
+     * OWNER only (B4): the talent's external plus On-Set credits. With it
+     * the owner view carries the live `readiness`; the row alone cannot
+     * count COMPLETED bookings (TalentService.ownerView supplies it).
+     */
+    creditCount?: number;
   } = {},
 ): TalentPublicView {
   const audience: TalentViewAudience = opts.viewerIsOwner
     ? "OWNER"
     : (opts.audience ?? "CASTING");
-  const owner = toOwnerView(talent, opts.verified ?? false);
-  if (audience === "OWNER") return owner;
+  const now = opts.now ?? new Date();
+  const owner = toOwnerView(talent, opts.verified ?? false, now);
+  if (audience === "OWNER") {
+    if (opts.creditCount === undefined) return owner;
+    return {
+      ...owner,
+      readiness: computeReadiness(
+        readinessInputOf(talent, talent.mediaAssets ?? [], opts.creditCount),
+      ),
+    };
+  }
   const casting = audience === "CASTING";
+  const revealBody = casting && opts.revealWeight === true;
   return {
     ...ownerOnlyEmpty(),
     socialLinks:
       casting && opts.revealContact === true ? owner.socialLinks : [],
-    weightKg: casting && opts.revealWeight === true ? owner.weightKg : null,
+    weightKg: revealBody ? owner.weightKg : null,
+    chestCm: revealBody ? (owner.chestCm ?? null) : null,
+    waistCm: revealBody ? (owner.waistCm ?? null) : null,
+    hipsCm: revealBody ? (owner.hipsCm ?? null) : null,
+    recentBrands: recentBrandsForOthers(owner.recentBrands ?? []),
+    // B4: producers and admins see ready-per-tab from the stored readiness
+    // (a ranking signal, so not on the PUBLIC view).
+    ...(casting && {
+      tabReady: tabReadyOf(owner.categories, talent.readyTabs),
+    }),
     ...pickShared(owner),
   };
 }
@@ -182,6 +285,7 @@ export function toTalentPublicView(
 function toOwnerView(
   talent: TalentWithMedia,
   verified: boolean,
+  now: Date,
 ): TalentPublicView {
   const hideAge = talent.hideAge || talent.isMinor;
   const age = hideAge ? null : ageFromDob(talent.dob);
@@ -201,20 +305,7 @@ function toOwnerView(
         a.position - b.position ||
         a.createdAt.getTime() - b.createdAt.getTime(),
     )
-    .map((m) => ({
-      id: m.id,
-      kind: m.kind as MediaKind,
-      url: m.url,
-      thumbUrl: m.thumbUrl ?? null,
-      durationMs: m.durationMs ?? null,
-      sizeBytes: m.sizeBytes ?? null,
-      mimeType: m.mimeType ?? null,
-      isPrimary: m.isPrimary,
-      isShowreel: m.isShowreel,
-      shotType: (m.shotType as ShotType | null) ?? null,
-      capturedAt: m.capturedAt?.toISOString() ?? null,
-      createdAt: m.createdAt.toISOString(),
-    }));
+    .map(toMediaAssetView);
 
   // socialLinks is a jsonb column — validate on read so a malformed
   // historical row degrades to an empty icon row instead of a 500.
@@ -223,6 +314,10 @@ function toOwnerView(
   // skillsDetailed is a jsonb column — same degrade-to-empty policy as
   // socialLinks (bad historical rows must never 500 a profile read).
   const skillsDetailed = SkillPick.array().safeParse(talent.skillsDetailed);
+
+  // B1: training and recentBrands are jsonb too — same policy.
+  const training = TrainingEntry.array().safeParse(talent.training);
+  const recentBrands = RecentBrandEntry.array().safeParse(talent.recentBrands);
 
   // missingItems is computed fresh at read time from the same talent +
   // assets this mapper already received (the stored `completeness` score
@@ -308,6 +403,21 @@ function toOwnerView(
     maritalStatus: talent.maritalStatus ?? null,
     educationLevel: talent.educationLevel ?? null,
     fears: talent.fears,
+    // Talent profile phase (B1).
+    playingAgeMin: talent.playingAgeMin ?? null,
+    playingAgeMax: talent.playingAgeMax ?? null,
+    training: training.success ? training.data : [],
+    // The in-window entries, with showBrand: the owner's own list.
+    recentBrands: recentBrands.success
+      ? recentBrandsInWindow(recentBrands.data, now)
+      : [],
+    notOpenTo: [...(talent.notOpenTo ?? [])],
+    chestCm: talent.chestCm ?? null,
+    waistCm: talent.waistCm ?? null,
+    hipsCm: talent.hipsCm ?? null,
+    ...effectiveAvailability(talent.availabilityStatus, talent.busyUntil, now),
+    // Talent profile phase (B4): owner only (not in SHARED_KEYS).
+    sectionsSavedAt: parseSectionsSavedAt(talent.sectionsSavedAt),
     hiddenAt: talent.hiddenAt?.toISOString() ?? null,
     hiddenReason: talent.hiddenReason ?? null,
     blockedProducerIds: [...talent.blockedProducers],
@@ -359,14 +469,15 @@ export function toTalentSearchRow(
   const assets = (talent.mediaAssets ?? []).filter((m) => m.deletedAt === null);
   const primary = assets.find((m) => m.isPrimary && m.kind === "IMAGE");
   const city = talent.locationPrecision === "GOVERNORATE" ? null : talent.city;
+  // Defensive canonical mapping (legacy PG values → ON-SET six).
+  const categories = normalizeTalentCategories(talent.categories);
   return {
     id: talent.id,
     displayName: talent.displayName,
     // Grid tiles render small — serve the thumbnail when one exists and
     // keep the full-size URL as fallback for legacy rows without thumbs.
     primaryPhotoUrl: primary?.thumbUrl ?? primary?.url ?? null,
-    // Defensive canonical mapping (legacy PG values → ON-SET six).
-    categories: normalizeTalentCategories(talent.categories),
+    categories,
     ageBucket,
     governorate: talent.governorate,
     city,
@@ -376,6 +487,8 @@ export function toTalentSearchRow(
     ratingAvg: talent.ratingCount > 0 ? talent.ratingAvg : null,
     ratingCount: talent.ratingCount,
     reel: toSearchReel(assets),
+    // Talent profile phase (B4): from the stored readiness.
+    tabReady: tabReadyOf(categories, talent.readyTabs),
   };
 }
 

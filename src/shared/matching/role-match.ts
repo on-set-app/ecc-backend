@@ -1,8 +1,9 @@
 import { MATCH_TIER_GOOD, MATCH_TIER_STRONG } from "../constants/discovery";
 
-import type { Dialect, Gender, TalentCategory } from "../enums";
+import type { Dialect, Gender, ProfileTab, TalentCategory } from "../enums";
 
 import { categoriesMatch } from "./categories-match";
+import { notReadyForRole } from "./readiness";
 
 // =============================================================================
 // Role-fit scoring (ON-SET Phase 7) — "how well does this role fit me?"
@@ -80,9 +81,23 @@ export interface TalentMatchInput {
   readonly dialects: readonly Dialect[];
   readonly governorate: string;
   readonly age: number | null;
+  /**
+   * Talent profile phase (B3): the ages the talent can play, both or
+   * neither. When set, the age facet compares this range with the role's and
+   * `age` is not read. Left null for a minor, whose playing age is never
+   * honoured. Optional so older callers keep compiling.
+   */
+  readonly playingAgeMin?: number | null;
+  readonly playingAgeMax?: number | null;
   /** Null when the talent never gave one — the facet then says nothing. */
   readonly heightCm: number | null;
   readonly weightKg: number | null;
+  /**
+   * Talent profile phase (B4): the tabs the talent is ready for (the stored
+   * TalentProfile.readyTabs), for the not-ready cap. Undefined means unknown
+   * and never caps.
+   */
+  readonly readyTabs?: readonly ProfileTab[];
 }
 
 /**
@@ -122,13 +137,40 @@ function scoreGender(
 }
 
 function scoreAge(role: RoleMatchInput, talent: TalentMatchInput): FacetScore {
+  const fits = roleAgeFits(role, talent);
+  if (fits === null) return null;
+  return fits ? 1 : 0;
+}
+
+/**
+ * Does the talent fit the role's age range? Null when there is nothing to
+ * compare: the role sets no age, or the talent has neither a playing age nor
+ * a usable age.
+ *
+ * B3: a talent with a playing age fits when the two ranges overlap, bounds
+ * inclusive, an open role end unbounded. Without one, the real age must sit
+ * inside the role's range, as before. Callers pass no playing age for a
+ * minor.
+ */
+export function roleAgeFits(
+  role: Pick<RoleMatchInput, "ageMin" | "ageMax">,
+  talent: Pick<TalentMatchInput, "age" | "playingAgeMin" | "playingAgeMax">,
+): boolean | null {
   if (role.ageMin === null && role.ageMax === null) return null;
+  const playMin = talent.playingAgeMin ?? null;
+  const playMax = talent.playingAgeMax ?? null;
+  // Both or neither (a CHECK in the schema); half a range is treated as none.
+  if (playMin !== null && playMax !== null) {
+    const reachesMin = role.ageMin === null || playMax >= role.ageMin;
+    const reachesMax = role.ageMax === null || playMin <= role.ageMax;
+    return reachesMin && reachesMax;
+  }
   // A talent with no usable date of birth is not penalised for the gap —
   // the facet simply has nothing to say about them.
   if (talent.age === null) return null;
   const aboveMin = role.ageMin === null || talent.age >= role.ageMin;
   const belowMax = role.ageMax === null || talent.age <= role.ageMax;
-  return aboveMin && belowMax ? 1 : 0;
+  return aboveMin && belowMax;
 }
 
 /**
@@ -232,11 +274,20 @@ export function scoreRoleForTalent(
   if (scoreGender(role, talent) === 0) {
     return Math.min(pct, GENDER_MISMATCH_MAX_PCT);
   }
+  // Talent profile phase (B4): the same cap for a talent who holds the
+  // role's tab(s) but is ready for none of them. Advisory like gender: it
+  // ranks, it never blocks applying.
+  if (notReadyForRole(role.categories, talent.categories, talent.readyTabs)) {
+    return Math.min(pct, NOT_READY_MAX_PCT);
+  }
   return pct;
 }
 
 /** The best a gender-mismatched role can score: one point under Strong. */
 export const GENDER_MISMATCH_MAX_PCT = MATCH_TIER_STRONG - 1;
+
+/** B4: the best a role scores for a talent not ready for its tab. */
+export const NOT_READY_MAX_PCT = MATCH_TIER_STRONG - 1;
 
 export type MatchTier = "STRONG" | "GOOD" | "NONE";
 

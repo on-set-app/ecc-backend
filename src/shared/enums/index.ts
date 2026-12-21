@@ -953,7 +953,9 @@ export const AccountTypes = {
 
 // --- ON-SET Phase 2: typed gallery shots ---------------------------------------
 // Industry comp-card slot types. Existing assets backfill to OTHER; the
-// typed-slot upload UX arrives in Phase 4.
+// typed-slot upload UX arrives in Phase 4. Talent profile phase (B1): NATURAL
+// (everyday, unstyled photos for the Commercial tab) is appended; the PG enum
+// only grows by ADD VALUE.
 export const ShotTypeValues = [
   "HEADSHOT",
   "FULL_BODY",
@@ -961,8 +963,38 @@ export const ShotTypeValues = [
   "THREE_QUARTER",
   "DIGITALS",
   "OTHER",
+  "NATURAL",
 ] as const;
 export type ShotType = (typeof ShotTypeValues)[number];
+
+// --- Talent profile phase (B1): profile tabs, availability, brands ----------
+// The profile tabs a talent's categories open, in picker and tab order
+// (taxonomy/profile.ts maps categories to tabs).
+export const ProfileTabValues = ["ACTING", "COMMERCIAL", "MODELING"] as const;
+export type ProfileTab = (typeof ProfileTabValues)[number];
+
+// TalentProfile.availabilityStatus. BUSY carries busyUntil (a calendar day);
+// a BUSY whose day has passed reads OPEN.
+export const AvailabilityStatusValues = [
+  "OPEN",
+  "BUSY",
+  "NOT_LOOKING",
+] as const;
+export type AvailabilityStatus = (typeof AvailabilityStatusValues)[number];
+
+// Category of a recent commercial (TalentProfile.recentBrands). Labels live
+// in taxonomy/profile.ts BRAND_CATEGORY_LABELS.
+export const BrandCategoryValues = [
+  "FOOD_DRINKS",
+  "TELECOM",
+  "BANKING",
+  "CARS",
+  "BEAUTY",
+  "FASHION",
+  "TECH",
+  "OTHER",
+] as const;
+export type BrandCategory = (typeof BrandCategoryValues)[number];
 
 // --- ON-SET Phase 2: comp-card attribute enums ---------------------------------
 // Wire identifiers for the ~20 structured profile attributes from the

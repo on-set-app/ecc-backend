@@ -8,6 +8,7 @@ import {
   scoreRoleForTalent,
   DISCOVER_MATCH_CANDIDATE_LIMIT,
   Events,
+  TALENT_MIN_AGE_YEARS,
   type DiscoverRoleView,
   type DiscoverRolesQuery,
   type DiscoverRolesResult,
@@ -16,6 +17,7 @@ import {
 } from "@shared";
 
 import { NotFoundError, ValidationError } from "../../common/errors/app-error";
+import { AppConfigService } from "../../config/config.service";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import {
   publishedGovernorate,
@@ -79,6 +81,7 @@ export class DiscoveryService {
     private readonly repo: DiscoveryRepository,
     private readonly talents: TalentRepository,
     private readonly events: EventEmitter2,
+    private readonly config: AppConfigService,
   ) {}
 
   async listOpenRoles(
@@ -339,7 +342,9 @@ export class DiscoveryService {
     if (!talent) return { talentId: null, match: null, blockedProducerIds: [] };
     return {
       talentId: talent.id,
-      match: toMatchInput(talent),
+      match: toMatchInput(talent, {
+        readinessCap: this.config.readiness.matchCap,
+      }),
       blockedProducerIds: talent.blockedProducers ?? [],
     };
   }
@@ -478,19 +483,40 @@ function decodeMatchOffset(cursor: string | undefined): number {
   return sortValue;
 }
 
-function toMatchInput(talent: TalentProfile): TalentMatchInput {
+/**
+ * `readinessCap` (READINESS_MATCH_CAP, talent profile phase B4): pass the
+ * stored ready tabs so the scorer caps a talent ready for none of the role's
+ * tabs. Off, readyTabs stays undefined: unknown, never capped.
+ */
+export function toMatchInput(
+  talent: TalentProfile,
+  {
+    readinessCap = false,
+    now = new Date(),
+  }: { readinessCap?: boolean; now?: Date } = {},
+): TalentMatchInput {
+  const age = ageFromDob(talent.dob, now);
+  // B3: an adult's playing age replaces the real age in the age facet. A
+  // minor's is never honoured, so a minor is scored on dob as before. Minor
+  // by the flag or by the dob (either is enough), the apply guard's rule.
+  const minor = talent.isMinor || (age !== null && age < TALENT_MIN_AGE_YEARS);
   return {
     categories: normalizeTalentCategories(talent.categories),
     skills: talent.skills,
     gender: talent.gender,
     dialects: talent.dialects,
     governorate: talent.governorate,
-    age: ageFromDob(talent.dob, new Date()),
+    age,
+    playingAgeMin: minor ? null : (talent.playingAgeMin ?? null),
+    playingAgeMax: minor ? null : (talent.playingAgeMax ?? null),
     // Decision 14. The talent's own values, scoring their own feed — weight
     // is private to other audiences but this score is only ever shown to
     // the talent it describes.
     heightCm: talent.heightCm ?? null,
     weightKg: talent.weightKg ?? null,
+    // Talent profile phase (B4): the stored ready tabs, for the not-ready
+    // cap (a talent's own tabs; kept in step by every input write).
+    ...(readinessCap && { readyTabs: talent.readyTabs ?? [] }),
   };
 }
 

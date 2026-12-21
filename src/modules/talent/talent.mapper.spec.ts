@@ -21,6 +21,7 @@ function image(overrides: Partial<MediaAsset> = {}): MediaAsset {
     mimeType: "image/jpeg",
     isPrimary: true,
     isShowreel: false,
+    isIntro: false,
     dialect: null,
     position: 0,
     shotType: null,
@@ -46,6 +47,7 @@ function audio(
     mimeType: "audio/mpeg",
     isPrimary: false,
     isShowreel: false,
+    isIntro: false,
     dialect,
     position: 0,
     shotType: null,
@@ -580,6 +582,17 @@ describe("toTalentPublicView — non-owner allow-list", () => {
     "fears",
     "lookChanges",
     "scars",
+    // Talent profile phase (B1).
+    "playingAgeMin",
+    "playingAgeMax",
+    "training",
+    "recentBrands",
+    "notOpenTo",
+    "chestCm",
+    "waistCm",
+    "hipsCm",
+    "availabilityStatus",
+    "busyUntil",
   ].sort();
 
   function full(): TalentWithMedia {
@@ -595,17 +608,18 @@ describe("toTalentPublicView — non-owner allow-list", () => {
     } as unknown as TalentWithMedia;
   }
 
-  it.each(["CASTING", "PUBLIC"] as const)(
-    "gives %s exactly the allow-listed keys",
-    (audience) => {
-      const view = toTalentPublicView(full(), {
-        audience,
-        revealContact: true,
-        revealWeight: true,
-      });
-      expect(Object.keys(view).sort()).toEqual(NON_OWNER_KEYS);
-    },
-  );
+  it.each([
+    // B4: tabReady is CASTING only (a ranking signal, not for PUBLIC).
+    ["CASTING", [...NON_OWNER_KEYS, "tabReady"].sort()],
+    ["PUBLIC", NON_OWNER_KEYS],
+  ] as const)("gives %s exactly the allow-listed keys", (audience, keys) => {
+    const view = toTalentPublicView(full(), {
+      audience,
+      revealContact: true,
+      revealWeight: true,
+    });
+    expect(Object.keys(view).sort()).toEqual(keys);
+  });
 
   it.each(["CASTING", "PUBLIC"] as const)(
     "keeps owner-only fields away from %s",

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MediaKindValues, ShotTypeValues } from "../enums";
+import { MediaKindValues, ShotTypeValues, type ShotType } from "../enums";
 
 // Gallery cap counts every active asset: IMAGE + VIDEO are the only kinds a
 // talent can upload (AUDIO voice samples were retired in production round 3).
@@ -28,13 +28,14 @@ export const MEDIA_MAX_THUMB_BYTES = 1 * 1024 * 1024; // 1 MB
 // Typed comp-card slots are one-per-slot: registering a new IMAGE with one
 // of these shotTypes supersedes (soft-deletes) the previous active asset of
 // the same slot, so a replacement is net-zero against the gallery cap.
-// OTHER (portfolio) stays unlimited within the cap.
+// OTHER (portfolio) stays unlimited within the cap. Talent profile phase
+// (B1): DIGITALS left this list. It is counted (SHOT_TYPE_LIMITS) when the
+// client adds to it, and otherwise replaces one photo (shotSlotEntry).
 export const TYPED_SHOT_TYPES = [
   "HEADSHOT",
   "FULL_BODY",
   "PROFILE",
   "THREE_QUARTER",
-  "DIGITALS",
 ] as const;
 export type TypedShotType = (typeof TYPED_SHOT_TYPES)[number];
 
@@ -43,6 +44,58 @@ export function isTypedShotType(value: unknown): value is TypedShotType {
     typeof value === "string" &&
     (TYPED_SHOT_TYPES as readonly string[]).includes(value)
   );
+}
+
+// Talent profile phase (B1): counted slots. A talent keeps up to this many
+// active photos of the type (a Modeling tab needs 4 digitals, Commercial 3
+// natural photos); one more added is refused with 409 MEDIA_SLOT_FULL
+// {shotType, max}. Within the gallery cap. DIGITALS adds only when the
+// client says so (addToSlot); see shotSlotEntry.
+export const SHOT_TYPE_LIMITS = {
+  DIGITALS: 4,
+  NATURAL: 6,
+} as const satisfies Partial<Record<ShotType, number>>;
+export type LimitedShotType = keyof typeof SHOT_TYPE_LIMITS;
+
+/** The most active photos of `shotType` a talent may hold, or null (no cap). */
+export function shotTypeLimit(
+  shotType: ShotType | null | undefined,
+): number | null {
+  if (!shotType) return null;
+  if (isTypedShotType(shotType)) return 1;
+  return Object.prototype.hasOwnProperty.call(SHOT_TYPE_LIMITS, shotType)
+    ? SHOT_TYPE_LIMITS[shotType as LimitedShotType]
+    : null;
+}
+
+/**
+ * How a new photo enters its shot slot (talent profile phase, B1):
+ *   - REPLACE: a typed slot (TYPED_SHOT_TYPES). It supersedes every active
+ *     photo of the type.
+ *   - REPLACE_FIRST: DIGITALS without addToSlot, which is what every build
+ *     before B1 sends (they show one digital). It supersedes the digital
+ *     such a build shows, the first active one by position then createdAt,
+ *     and takes its place in the order. Never refused as full.
+ *   - ADD: a counted slot, refused past SHOT_TYPE_LIMITS: NATURAL always
+ *     (no older build sends it), DIGITALS with addToSlot.
+ *   - FREE: OTHER or no shot type; only the gallery cap applies.
+ * addToSlot only matters for DIGITALS and is ignored for every other type.
+ * Applies to IMAGE only.
+ */
+export type ShotSlotEntry = "REPLACE" | "REPLACE_FIRST" | "ADD" | "FREE";
+
+export function shotSlotEntry(
+  shotType: ShotType | null | undefined,
+  addToSlot?: boolean,
+): ShotSlotEntry {
+  if (!shotType) return "FREE";
+  if (isTypedShotType(shotType)) return "REPLACE";
+  if (shotType === "DIGITALS") {
+    return addToSlot === true ? "ADD" : "REPLACE_FIRST";
+  }
+  return Object.prototype.hasOwnProperty.call(SHOT_TYPE_LIMITS, shotType)
+    ? "ADD"
+    : "FREE";
 }
 
 // Self-tape removed (simplification): "TAPE" is no longer a purpose, so a
@@ -61,6 +114,9 @@ export const CreateUploadUrlInput = z
     // replacing an occupied slot supersedes the old asset, so it is
     // net-zero and must not be refused at the cap (review finding).
     shotType: z.enum(ShotTypeValues).optional(),
+    // Talent profile phase (B1): see RegisterMediaInput.addToSlot. Only an
+    // add is checked against a full slot here.
+    addToSlot: z.boolean().optional(),
   })
   .superRefine((data, ctx) => {
     if (data.purpose !== "THUMBNAIL") return;
@@ -115,8 +171,24 @@ export const RegisterMediaInput = z
     // Phase 4's typed-gallery pass adds slot semantics + backfill.
     shotType: z.enum(ShotTypeValues).optional(),
     capturedAt: z.string().datetime().optional(),
+    // Talent profile phase (B1): register this video as the intro (the
+    // previous intro is cleared). VIDEO only; an intro is never
+    // auto-designated as the showreel.
+    isIntro: z.boolean().optional(),
+    // Talent profile phase (B1): true adds a DIGITALS photo (up to
+    // SHOT_TYPE_LIMITS.DIGITALS, then 409 MEDIA_SLOT_FULL). Absent or false
+    // replaces the first digital, as builds before B1 expect. Ignored for
+    // every other shot type (see shotSlotEntry).
+    addToSlot: z.boolean().optional(),
   })
   .superRefine((data, ctx) => {
+    if (data.kind !== "VIDEO" && data.isIntro) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["isIntro"],
+        message: "isIntro only applies to VIDEO assets",
+      });
+    }
     if (data.kind !== "IMAGE" && data.shotType) {
       ctx.addIssue({
         code: "custom",
@@ -133,6 +205,15 @@ export const RegisterMediaInput = z
     }
   });
 export type RegisterMediaInput = z.infer<typeof RegisterMediaInput>;
+
+// Talent profile phase (B1): PATCH /v1/media/:id relabels a photo (IMAGE
+// only, owner only). Absent leaves a value, null clears it. Moving into a
+// full slot is 409 MEDIA_SLOT_FULL; a relabel never deletes a photo.
+export const UpdateMediaInput = z.object({
+  shotType: z.enum(ShotTypeValues).nullable().optional(),
+  capturedAt: z.string().datetime().nullable().optional(),
+});
+export type UpdateMediaInput = z.infer<typeof UpdateMediaInput>;
 
 // Full-array replace of the caller's gallery order. `ids` must be exactly
 // the set of the talent's active asset ids — index in the array becomes the
@@ -157,6 +238,10 @@ export const MediaAssetView = z.object({
   // ON-SET Phase 4: the profile's designated showreel (VIDEO only, at most
   // one active per talent — first registered video auto-designates).
   isShowreel: z.boolean(),
+  // Talent profile phase (B1): the intro video (VIDEO only, at most one
+  // active per talent, never also the showreel). Optional on the wire so a
+  // client parsing an older server still works.
+  isIntro: z.boolean().optional(),
   shotType: z.enum(ShotTypeValues).nullable(),
   capturedAt: z.string().datetime().nullable(),
   createdAt: z.string().datetime(),

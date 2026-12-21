@@ -288,6 +288,25 @@ enum ShotType {
   THREE_QUARTER
   DIGITALS
   OTHER
+  // Talent profile phase (B1): everyday, unstyled photos (Commercial tab).
+  NATURAL
+}
+
+// Talent profile phase (B1): TalentProfile.availabilityStatus. busyUntil is
+// set only while BUSY (a CHECK in migration 20261219150000); a BUSY whose day
+// has passed reads OPEN. Mirrored in src/shared/enums AvailabilityStatusValues.
+enum AvailabilityStatus {
+  OPEN
+  BUSY
+  NOT_LOOKING
+}
+
+// Talent profile phase (B4): the profile tabs (picker and tab order), stored
+// in TalentProfile.readyTabs. Mirrored in src/shared/enums ProfileTabValues.
+enum ProfileTab {
+  ACTING
+  COMMERCIAL
+  MODELING
 }
 
 enum TravelReadiness {
@@ -685,6 +704,38 @@ model TalentProfile {
   // but nothing collects it.
   skinTone        SkinTone?
 
+  // --- Talent profile phase (B1). Rules live in src/shared/dto/talent.ts;
+  // CHECKs in migration 20261219150000_profile_talent_data keep the playing
+  // age both-or-neither with min <= max, and busyUntil set only while BUSY.
+  playingAgeMin      Int?
+  playingAgeMax      Int?
+  // [{title, place, year}] (TrainingEntry); safeParse'd on read like
+  // socialLinks (bad historical rows degrade to []).
+  training           Json               @default("[]")
+  // [{category, month "YYYY-MM", brand, showBrand}] (RecentBrandEntry);
+  // safeParse'd on read. Producers see the last 12 months only, and the
+  // brand only where showBrand is set.
+  recentBrands       Json               @default("[]")
+  // Canonical Arabic chip values (shared NOT_OPEN_TO_CHIPS).
+  notOpenTo          String[]           @default([])
+  // Measurements: same audience rule as weightKg.
+  chestCm            Int?
+  waistCm            Int?
+  hipsCm             Int?
+  availabilityStatus AvailabilityStatus @default(OPEN)
+  // The last busy calendar day (Cairo); null unless availabilityStatus = BUSY.
+  busyUntil          DateTime?          @db.Date
+
+  // --- Talent profile phase (B4): readiness per tab
+  // (docs/profile-phase/B4-readiness.md). sectionsSavedAt holds ISO stamps
+  // {lookChanges?, recentBrands?, notOpenTo?}: the profile write stamps a
+  // section whenever it carries that key, even [] ("none").
+  sectionsSavedAt    Json               @default("{}")
+  // The tabs the talent is ready for (shared computeReadiness), a ranking
+  // input for match scores and producer search. Recomputed in the same
+  // transaction as every input write (helpers/readiness.ts syncReadyTabs).
+  readyTabs          ProfileTab[]       @default([])
+
   mediaAssets  MediaAsset[]
   completeness Int          @default(0)
   lastActiveAt DateTime     @default(now())
@@ -766,6 +817,8 @@ model TalentProfile {
   // Producer search filters `categories: { has: ... }` — array containment
   // needs GIN; the existing B-tree indexes cannot serve it.
   @@index([categories], type: Gin)
+  // B4: the ready-first search splits on `readyTabs @> ARRAY[tab]`.
+  @@index([readyTabs], type: Gin)
 }
 
 // --- Producer ------------------------------------------------------------
@@ -1183,6 +1236,10 @@ model MediaAsset {
   // active per talent). First registered video auto-designates; the
   // showreel endpoint moves it explicitly.
   isShowreel Boolean       @default(false)
+  // Talent profile phase (B1): the intro video (VIDEO only, at most one
+  // active per talent, never also the showreel). Set by POST
+  // /media/:id/intro or a register with isIntro; never auto-designated.
+  isIntro    Boolean       @default(false)
   // Talent-controlled gallery order (IMAGE/VIDEO only; AUDIO stays 0 —
   // voice samples are keyed by dialect, never by position). Assigned
   // max+1 on register, rewritten wholesale by the reorder endpoint.
@@ -1204,6 +1261,10 @@ model MediaAsset {
   // migration 20260806090000_media_showreel_unique — Prisma's schema language
   // cannot express `WHERE "isShowreel" AND "deletedAt" IS NULL`, so it is
   // intentionally absent here and must not be "cleaned up" by a db pull.
+  // The same goes for the one-active-intro index
+  // (`WHERE "isIntro" AND "deletedAt" IS NULL`) and the two isIntro CHECKs
+  // (VIDEO only; never with isShowreel) in migration
+  // 20261219150000_profile_talent_data.
 
   @@index([talentId, isPrimary])
   @@index([talentId, kind, dialect])
