@@ -1,3 +1,7 @@
+import type { Prisma } from "@prisma/client";
+
+import { adultCutoff, minorTalentWhere } from "../project/minor-roles-cleanup";
+
 import { ageRangeWhere } from "./talent.repository";
 
 // =============================================================================
@@ -8,6 +12,7 @@ import { ageRangeWhere } from "./talent.repository";
 // =============================================================================
 
 const NOW = new Date(2026, 11, 19, 15, 30);
+const CUTOFF = adultCutoff(NOW);
 
 /** The pre-B3 service formula, kept here as the reference. */
 function dobBound(years: number): Date {
@@ -27,6 +32,7 @@ describe("ageRangeWhere", () => {
         OR: [
           {
             isMinor: false,
+            dob: { lte: CUTOFF },
             playingAgeMin: { not: null, lte: 35 },
             playingAgeMax: { not: null, gte: 25 },
           },
@@ -35,6 +41,7 @@ describe("ageRangeWhere", () => {
               { playingAgeMin: null },
               { playingAgeMax: null },
               { isMinor: true },
+              { dob: { gt: CUTOFF } },
             ],
             dob: { gte: dobBound(36), lte: dobBound(25) },
           },
@@ -48,6 +55,7 @@ describe("ageRangeWhere", () => {
     expect(where.OR).toEqual([
       {
         isMinor: false,
+        dob: { lte: CUTOFF },
         playingAgeMin: { not: null },
         playingAgeMax: { not: null, gte: 30 },
       },
@@ -56,6 +64,7 @@ describe("ageRangeWhere", () => {
           { playingAgeMin: null },
           { playingAgeMax: null },
           { isMinor: true },
+          { dob: { gt: CUTOFF } },
         ],
         dob: { lte: dobBound(30) },
       },
@@ -67,6 +76,7 @@ describe("ageRangeWhere", () => {
     expect(where.OR).toEqual([
       {
         isMinor: false,
+        dob: { lte: CUTOFF },
         playingAgeMin: { not: null, lte: 40 },
         playingAgeMax: { not: null },
       },
@@ -75,18 +85,41 @@ describe("ageRangeWhere", () => {
           { playingAgeMin: null },
           { playingAgeMax: null },
           { isMinor: true },
+          { dob: { gt: CUTOFF } },
         ],
         dob: { gte: dobBound(41) },
       },
     ]);
   });
 
+  it("counts a minor by the flag or the dob, the shape minorTalentWhere uses", () => {
+    const [where] = ageRangeWhere({ min: 18 }, NOW);
+    const [adultBranch, dobBranch] = where.OR as Array<
+      Record<string, unknown> & { OR?: unknown[] }
+    >;
+    // The dob branch takes every minor by minorTalentWhere's own test...
+    expect(dobBranch.OR).toEqual(
+      expect.arrayContaining(
+        minorTalentWhere(NOW).OR as Prisma.TalentProfileWhereInput[],
+      ),
+    );
+    // ...and the playing-age branch is its complement: flag false, dob on or
+    // before the same cutoff (dob is NOT NULL).
+    expect(adultBranch).toMatchObject({
+      isMinor: false,
+      dob: { lte: CUTOFF },
+    });
+  });
+
   it("reads the clock itself when no date is passed", () => {
     jest.useFakeTimers({ now: NOW });
     try {
       const [where] = ageRangeWhere({ min: 25, max: 35 });
-      const dobBranch = (where.OR ?? [])[1] as { dob: unknown };
+      const [adultBranch, dobBranch] = (where.OR ?? []) as Array<{
+        dob: unknown;
+      }>;
       expect(dobBranch.dob).toEqual({ gte: dobBound(36), lte: dobBound(25) });
+      expect(adultBranch.dob).toEqual({ lte: CUTOFF });
     } finally {
       jest.useRealTimers();
     }

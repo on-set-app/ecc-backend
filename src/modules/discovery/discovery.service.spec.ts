@@ -1,6 +1,6 @@
 import type { Project, Role } from "@prisma/client";
 
-import { DiscoveryService } from "./discovery.service";
+import { DiscoveryService, toMatchInput } from "./discovery.service";
 import type {
   DiscoverableRoleRow,
   DiscoveryRepository,
@@ -417,6 +417,23 @@ describe("DiscoveryService — sort=MATCH", () => {
         (await ranked({ dob: fifty, playingAgeMin: 25, playingAgeMax: 35 }))
           .matchPct,
       ).toBe(100);
+    });
+
+    // The flag and the dob can disagree (a legacy row); a dob under 18 makes
+    // a minor, as in the apply guard. Not reachable through the API (dob is
+    // fixed at signup, which requires 18+), but this is about minors.
+    it("treats a dob under 18 as a minor even when the flag says adult", async () => {
+      const sixteen = new Date();
+      sixteen.setUTCFullYear(sixteen.getUTCFullYear() - 16);
+      sixteen.setUTCMonth(sixteen.getUTCMonth() - 6);
+      const row = {
+        dob: sixteen,
+        isMinor: false,
+        playingAgeMin: 20,
+        playingAgeMax: 25,
+      };
+      // 20–25 touches the role's 25–40, so honouring it would score 100.
+      expect((await ranked(row)).matchPct).toBe(AGE_MISS);
     });
 
     it("scores a hidden-age talent's own feed the same way, without exposing an age", async () => {
@@ -840,5 +857,59 @@ describe("DiscoveryService — saved-search alert reads", () => {
 
     await expect(svc.anyRoleWentLive(window)).resolves.toBe(false);
     expect(anyWentLive).toHaveBeenCalledWith(window);
+  });
+});
+
+// B3: toMatchInput hands the scorer a playing age only for an adult, by the
+// flag and by the dob.
+describe("toMatchInput — playing age", () => {
+  const now = new Date("2026-12-21T12:00:00Z");
+  const profile = (overrides: Record<string, unknown>) =>
+    makeProfile({
+      isMinor: false,
+      playingAgeMin: 20,
+      playingAgeMax: 25,
+      ...overrides,
+    }) as unknown as Parameters<typeof toMatchInput>[0];
+
+  it("passes an adult's playing age", () => {
+    const input = toMatchInput(
+      profile({ dob: new Date("1990-03-01T00:00:00Z") }),
+      now,
+    );
+    expect(input).toMatchObject({
+      age: 36,
+      playingAgeMin: 20,
+      playingAgeMax: 25,
+    });
+  });
+
+  it("drops it when the flag says minor", () => {
+    const input = toMatchInput(
+      profile({ isMinor: true, dob: new Date("1990-03-01T00:00:00Z") }),
+      now,
+    );
+    expect(input).toMatchObject({ playingAgeMin: null, playingAgeMax: null });
+  });
+
+  it("drops it when the dob says under 18 and the flag disagrees", () => {
+    const input = toMatchInput(
+      profile({ dob: new Date("2010-06-15T00:00:00Z") }),
+      now,
+    );
+    expect(input).toMatchObject({
+      age: 16,
+      playingAgeMin: null,
+      playingAgeMax: null,
+    });
+  });
+
+  it("counts the 18th birthday itself as adult, a day before as minor", () => {
+    expect(
+      toMatchInput(profile({ dob: new Date("2008-12-21T00:00:00Z") }), now),
+    ).toMatchObject({ age: 18, playingAgeMin: 20 });
+    expect(
+      toMatchInput(profile({ dob: new Date("2008-12-22T00:00:00Z") }), now),
+    ).toMatchObject({ age: 17, playingAgeMin: null });
   });
 });

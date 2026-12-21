@@ -4,8 +4,9 @@
 //   - producer talent search (GET /v1/talents ageMin/ageMax) matches a talent
 //     with a playing age when the two ranges overlap, and a talent without
 //     one on dob exactly as before; one open end alone works both ways;
-//   - a minor's playing age is never honoured: a consented minor is matched
-//     on dob, in search and in the feed;
+//   - a minor's playing age is never honoured: a consented minor, or a row
+//     whose dob says under 18 while the flag says adult, is matched on dob,
+//     in search and in the feed;
 //   - the name search and the minor-consent rule still apply next to it, a
 //     hidden age stays hidden on the search row, and a hidden-age talent with
 //     a playing age can't be found by searching their real age;
@@ -280,6 +281,25 @@ describe("integration — playing-age matching (B3)", () => {
       expect(await foundIds(token, { ageMax: 17 })).toEqual([minor.talentId]);
     });
 
+    // The flag and the dob disagree (a legacy row): a dob under 18 is enough.
+    it("treats a dob under 18 as a minor even when the flag says adult", async () => {
+      const { token } = await makeProducer();
+      const legacy = await makeTalent({
+        age: 16,
+        isMinor: false,
+        playing: [20, 25],
+      });
+      const adult = await makeTalent({ age: 50, playing: [20, 25] });
+
+      expect(await foundIds(token, { ageMin: 18 })).toEqual([adult.talentId]);
+      expect(await foundIds(token, { ageMin: 20, ageMax: 30 })).toEqual([
+        adult.talentId,
+      ]);
+      expect(await foundIds(token, { ageMin: 15, ageMax: 17 })).toEqual([
+        legacy.talentId,
+      ]);
+    });
+
     it("does not find a hidden-age talent with a playing age by their real age", async () => {
       const { token } = await makeProducer();
       const hidden = await makeTalent({
@@ -395,6 +415,17 @@ describe("integration — playing-age matching (B3)", () => {
 
       expect(await matchPct(minor.token, roleId)).toBe(AGE_MISS);
       expect(await matchPct(adult.token, roleId)).toBe(100);
+    });
+
+    it("scores a row whose dob says under 18 on dob, whatever the flag says", async () => {
+      const roleId = await openRole({ ageMin: 25, ageMax: 35 });
+      const legacy = await makeTalent({
+        age: 16,
+        isMinor: false,
+        playing: [25, 30],
+      });
+
+      expect(await matchPct(legacy.token, roleId)).toBe(AGE_MISS);
     });
 
     it("treats an open role end as unbounded", async () => {

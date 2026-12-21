@@ -17,6 +17,7 @@ import {
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
 import { talentHasNotBlocked } from "../booking/booking-closed";
+import { adultCutoff } from "../project/minor-roles-cleanup";
 
 import type { BlockedProducerRow } from "./talent.mapper";
 
@@ -74,6 +75,10 @@ export interface TalentSearchFilter {
  * The schema keeps the playing age both-or-neither; both columns are tested
  * anyway, so a half-set row takes the dob branch, as in roleAgeFits.
  *
+ * "Adult" holds by the flag AND the dob: a minor is `isMinor` or a dob after
+ * adultCutoff, the shape minorTalentWhere uses, so either one saying minor
+ * is enough. The two branches are exact complements.
+ *
  * Age → dob bounds (year resolution is fine here; off-by-a-day on the
  * boundary is an accepted UX trade for not introducing a clock-skew
  * surface). dobMin = oldest allowed dob (= now - ageMax years), dobMax
@@ -95,11 +100,13 @@ export function ageRangeWhere(
     min !== undefined
       ? new Date(now.getFullYear() - min, now.getMonth(), now.getDate())
       : undefined;
+  const cutoff = adultCutoff(now);
   return [
     {
       OR: [
         {
           isMinor: false,
+          dob: { lte: cutoff },
           playingAgeMin: {
             not: null,
             ...(max !== undefined ? { lte: max } : {}),
@@ -114,6 +121,7 @@ export function ageRangeWhere(
             { playingAgeMin: null },
             { playingAgeMax: null },
             { isMinor: true },
+            { dob: { gt: cutoff } },
           ],
           dob: {
             ...(dobMin ? { gte: dobMin } : {}),

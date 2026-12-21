@@ -10,12 +10,20 @@ No migration, no new endpoint, no API shape change.
 
 Wherever a role's age range is compared with a talent's age:
 
-- **An adult with a playing age** (`isMinor = false`): the role fits when the two ranges overlap. Bounds
-  are inclusive, so touching edges count (a talent who plays 35–40 fits a 25–35 role). An open role end
-  (or an open end of a search range) is unbounded. The talent's real age is not read.
+- **An adult with a playing age:** the role fits when the two ranges overlap. Bounds are inclusive, so
+  touching edges count (a talent who plays 35–40 fits a 25–35 role). An open role end (or an open end of
+  a search range) is unbounded. The talent's real age is not read.
 - **Everyone else** (no playing age, or a minor): the real age from `dob` is used exactly as before. That
   includes today's handling of a missing dob, hideAge and minors. A minor's playing age is stored and
   shown on their profile, but never used for matching: a 16-year-old who plays 18–25 is matched as 16.
+
+**A playing age counts only for an adult by both the flag and the dob:** `isMinor` is false and the dob
+says 18 or over. Either one saying minor is enough to use the dob. The two can disagree on a legacy
+row (an `isMinor = false` row whose dob makes them 16). The dob is fixed at signup, and signup requires
+18+, so the API can't produce such a row. Elsewhere the code already treats the dob as the truth when
+they disagree (`client-link.eligibility.ts` `isUnderage`, the apply guard, `minorTalentWhere`), and B3
+follows it. A stale flag on someone who has since turned 18 is left as it is: they are still treated
+as a minor, as everywhere else.
 
 The real age stays hidden wherever it was hidden before. B3 changes which talents match, never what a
 payload shows: a search row still carries `ageBucket` from the real age, and still null for hideAge and
@@ -34,8 +42,8 @@ minors.
   weights, the denominator rule and the gender cap in `scoreRoleForTalent` are unchanged.
 
 `src/modules/discovery/discovery.service.ts` `toMatchInput` passes the profile's playing age, or null for
-a minor (`isMinor`), so a minor is scored on dob as before. Every feed
-read goes through it: `GET /v1/discover/roles` in both sorts (including `?projectId=`), the role detail,
+a minor: `isMinor`, or `ageFromDob(dob, now) < TALENT_MIN_AGE_YEARS` (the apply guard's shape, with the
+feed's own age helper). A minor is scored on dob as before. Every feed read goes through it: `GET /v1/discover/roles` in both sorts (including `?projectId=`), the role detail,
 and the saved roles list, so `matchPct` (and the tier the app derives from it) follows the rule
 everywhere. The score is shown only to the talent it describes, so it still uses their real age when
 they hide it from others (as before).
@@ -53,15 +61,18 @@ It builds one condition, placed under the top-level `AND` next to the name searc
 with the minor-consent OR). The SQL Prisma emits for `ageMin=25&ageMax=35`:
 
 ```sql
-AND (("isMinor" = false
+AND (("isMinor" = false AND "dob" <= $adultCutoff
       AND "playingAgeMin" IS NOT NULL AND "playingAgeMin" <= 35
       AND "playingAgeMax" IS NOT NULL AND "playingAgeMax" >= 25)
-  OR (("playingAgeMin" IS NULL OR "playingAgeMax" IS NULL OR "isMinor" = true)
+  OR (("playingAgeMin" IS NULL OR "playingAgeMax" IS NULL
+       OR "isMinor" = true OR "dob" > $adultCutoff)
       AND "dob" >= $older AND "dob" <= $younger))
 ```
 
-Both playing-age columns are tested on both branches, so a half-set row (which the CHECK prevents) takes
-the dob branch, the same as `roleAgeFits`. One side alone drops the open end on both branches:
+`$adultCutoff` is `adultCutoff(now)` from `project/minor-roles-cleanup.ts`, the cutoff and shape
+`minorTalentWhere` uses (`isMinor OR dob > cutoff`). The two branches are exact complements (`dob` and
+`isMinor` are NOT NULL). Both playing-age columns are tested on both branches, so a half-set row (which
+the CHECK prevents) takes the dob branch, the same as `roleAgeFits`. One side alone drops the open end on both branches:
 
 | Query | Adult with a playing age | Everyone else (as before) |
 |---|---|---|
@@ -76,7 +87,7 @@ filter in the same place. `EXPLAIN` of the old and new conditions gives the same
 an age range is unchanged (an empty `AND` adds nothing to the SQL).
 
 Visibility rules are untouched: PUBLIC only, blocks, moderation, and minors only with approved guardian
-consent. A consented minor stays on the dob branch, so an age search reaches them only through their real
+consent. A consented minor (by flag or by dob) stays on the dob branch, so an age search reaches them only through their real
 age, exactly as before B3: any range starting at 18 or above still leaves every minor out, whatever
 playing age they set.
 
@@ -109,18 +120,23 @@ matched on dob, as before.
   age, neither. `scoreRoleForTalent` with a playing age moves the score and tier; without one it scores
   exactly as before.
 - `src/modules/discovery/discovery.service.spec.ts`: the feed reads the profile's playing age, both ways;
-  no playing age scores on dob; a minor's playing age is ignored; a hidden-age talent's own feed scores the
-  same, and no age key appears.
-- `src/modules/talent/talent.repository.spec.ts`: `ageRangeWhere`'s shape (minor rule, both columns, open
-  ends) and its dob bounds against the pre-B3 formula, including the default clock.
+  no playing age scores on dob; a minor's playing age is ignored, by the flag and by a dob under 18 with
+  the flag false; a hidden-age talent's own feed scores the same, and no age key appears. `toMatchInput`
+  directly: an adult keeps the playing age; the flag or a dob under 18 drops it; the 18th birthday
+  itself counts as adult.
+- `src/modules/talent/talent.repository.spec.ts`: `ageRangeWhere`'s shape (minor rule by flag and dob,
+  matching `minorTalentWhere`, both columns, open ends) and its dob bounds against the pre-B3 formula,
+  including the default clock.
 - `src/modules/talent/talent.service.spec.ts`: the service passes the range in years and no dob bounds.
 - `test/integration/playing-age-matching.spec.ts` (real Postgres): search finds a talent by playing age
   whom the real age would exclude and the reverse; partial overlaps and touching edges; `ageMin` only and
   `ageMax` only; name search and the minor-consent rule next to the range; a consented minor with an
-  adult playing age is not returned by an adult range but is by their real age; a hidden-age talent with a
+  adult playing age is not returned by an adult range but is by their real age; the same for an
+  `isMinor = false` row with a 16-year-old dob (out of `ageMin=18` and `20–30`, in `15–17`); a hidden-age
+  talent with a
   playing age is not found by their real age; a hidden age stays null on a row found by playing age; no
   age filter returns everyone; the feed's `matchPct` follows the playing age (open role end included),
-  stays on dob without one, and scores a minor on dob.
+  stays on dob without one, and scores a minor (by flag or by dob) on dob.
 
 ## Decisions
 
@@ -130,7 +146,7 @@ matched on dob, as before.
   the same rule instead of restating it.
 - **The playing age is honoured for adults only** (review decision). Without this, a consented minor who
   set an adult playing age would be returned by adult age searches with no minor flag and a null
-  `ageBucket`. The test is the `isMinor` flag, the one every other minor rule in search uses.
+  `ageBucket`. A second review made it hold by the dob as well (see the rule above).
 - **One source for the search range.** The repository takes the range in years and derives the dob bounds
   itself, so the two branches can't drift apart.
 - **Real-age behaviour of hidden-age talents is unchanged.** A hideAge talent without a playing age is
