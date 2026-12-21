@@ -170,7 +170,8 @@ export const ApplicationView = z.object({
   // reads; the key is absent (not null) from every talent-facing view and
   // from write responses, so a talent payload never even names it.
   // UX phase B6: the project team's notes (every author), on the reads of
-  // the owner and of every team member.
+  // the owner and of every team member; a note written before teams existed
+  // counts for its author only.
   noteCount: z.number().int().nonnegative().optional(),
 });
 export type ApplicationView = z.infer<typeof ApplicationView>;

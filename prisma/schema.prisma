@@ -1308,6 +1308,9 @@ model ApplicationNote {
   authorUserId  String
   author        User        @relation(fields: [authorUserId], references: [id], onDelete: Cascade)
   body          String
+  // UX phase B6: false for notes written before project teams existed, which
+  // stay private to their author; every newer note is the team's.
+  teamVisible   Boolean     @default(true)
   createdAt     DateTime    @default(now())
   updatedAt     DateTime    @updatedAt
 

@@ -796,7 +796,7 @@ describe("ApplicationView.skillMatch", () => {
 });
 
 describe("ApplicationService noteCount (R-16)", () => {
-  it("carries the team's note count on the producer list", async () => {
+  it("carries the count of notes the reader may see on the producer list", async () => {
     const { svc, repo, notes } = makeService();
     const row = makeEmbed();
     repo.listForProducer.mockResolvedValue([row]);
@@ -808,7 +808,7 @@ describe("ApplicationService noteCount (R-16)", () => {
     });
 
     expect(result.items[0].noteCount).toBe(2);
-    expect(notes.countByApplication).toHaveBeenCalledWith([row.id]);
+    expect(notes.countByApplication).toHaveBeenCalledWith([row.id], "u-prod");
   });
 
   it("reports 0 for an applicant without notes", async () => {

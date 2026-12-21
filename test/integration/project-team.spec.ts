@@ -9,7 +9,8 @@
 //   3. The permission matrix on every guarded route for owner, editor,
 //      reviewer, viewer, a producer with no access, a talent and an admin.
 //   4. A removal or a lower permission applies on the member's next request.
-//   5. Lists (projects, stats, bookings, invite roles), team notes, messages.
+//   5. Lists (projects, stats, bookings, invite roles), team notes (a note
+//      from before teams stays its author's), messages.
 //   6. An unavailable owner (members read only), a deleted owner (no
 //      access); a talent's block of a member's own producer (404 for that
 //      member); the badge after a teammate's message; a member's client
@@ -1645,6 +1646,87 @@ describe("integration — project team (UX phase B6)", () => {
       .set("Authorization", bearer(w.applicant.token))
       .expect(200);
     expect(JSON.stringify(mine.body)).not.toContain("Owner note");
+  });
+
+  it("a note written before teams stays its author's: members neither see, count nor delete it", async () => {
+    const w = await world();
+    // What the migration leaves on a note that existed before teams.
+    const before = await prisma.applicationNote.create({
+      data: {
+        applicationId: w.applicationId,
+        authorUserId: w.owner.userId,
+        body: "Written before teams",
+        teamVisible: false,
+      },
+    });
+    const add = (who: Person, body: string) =>
+      http()
+        .post(`/v1/applications/${w.applicationId}/notes`)
+        .set("Authorization", bearer(who.token))
+        .send({ body })
+        .expect(201);
+    const ownerNote = await add(w.owner, "Owner note");
+    const editorNote = await add(w.editor, "Editor note");
+    expect(ownerNote.body.teamVisible).toBe(true);
+    expect(editorNote.body.teamVisible).toBe(true);
+
+    const notesOf = async (who: Person) =>
+      (
+        await http()
+          .get(`/v1/applications/${w.applicationId}/notes`)
+          .set("Authorization", bearer(who.token))
+          .expect(200)
+      ).body.items.map((n: { id: string; teamVisible: boolean }) => [
+        n.id,
+        n.teamVisible,
+      ]);
+    const countsOf = async (who: Person) => {
+      const one = await http()
+        .get(`/v1/applications/${w.applicationId}`)
+        .set("Authorization", bearer(who.token))
+        .expect(200);
+      const list = await http()
+        .get(`/v1/projects/${w.projectId}/applications`)
+        .set("Authorization", bearer(who.token))
+        .expect(200);
+      const row = list.body.items.find(
+        (a: { id: string }) => a.id === w.applicationId,
+      );
+      return [one.body.noteCount, row.noteCount];
+    };
+
+    // Every member: the two team notes only.
+    for (const member of [w.editor, w.reviewer, w.viewer]) {
+      expect(await notesOf(member)).toEqual([
+        [editorNote.body.id, true],
+        [ownerNote.body.id, true],
+      ]);
+      expect(await countsOf(member)).toEqual([2, 2]);
+    }
+    // The owner, who wrote it: all three.
+    expect(await notesOf(w.owner)).toEqual([
+      [editorNote.body.id, true],
+      [ownerNote.body.id, true],
+      [before.id, false],
+    ]);
+    expect(await countsOf(w.owner)).toEqual([3, 3]);
+
+    // A member reaching for it gets the missing note's 404, even one who
+    // may delete their own notes; the note stays.
+    for (const member of [w.editor, w.reviewer]) {
+      const res = await http()
+        .delete(`/v1/applications/${w.applicationId}/notes/${before.id}`)
+        .set("Authorization", bearer(member.token))
+        .expect(404);
+      expect(res.body.code).toBe(ErrorCodes.NOT_FOUND);
+    }
+    expect(
+      await prisma.applicationNote.count({ where: { id: before.id } }),
+    ).toBe(1);
+    await http()
+      .delete(`/v1/applications/${w.applicationId}/notes/${before.id}`)
+      .set("Authorization", bearer(w.owner.token))
+      .expect(204);
   });
 
   // ===========================================================================

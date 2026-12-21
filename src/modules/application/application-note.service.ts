@@ -38,12 +38,15 @@ export function toApplicationNoteView(
     authorUserId: note.authorUserId,
     authorName: note.author.producerProfile?.companyName ?? null,
     mine: note.authorUserId === readerUserId,
+    teamVisible: note.teamVisible,
   };
 }
 
 // =============================================================================
 // ApplicationNoteService — R-16, the producer's notes on an applicant; since
 // UX phase B6 the project team's (every member reads every author's notes).
+// Notes written before teams existed stay private to their author: nobody
+// else lists, counts or deletes them (404, as for a missing note).
 // -----------------------------------------------------------------------------
 // Private to the team, so deliberately quiet:
 //   - no domain event, no notification, no push: the talent is never told;
@@ -74,7 +77,7 @@ export class ApplicationNoteService {
       applicationId,
       ProjectActions.NOTE_VIEW,
     );
-    const rows = await this.notes.listForApplication(applicationId);
+    const rows = await this.notes.listForApplication(applicationId, userId);
     return { items: rows.map((row) => toApplicationNoteView(row, userId)) };
   }
 
@@ -114,7 +117,7 @@ export class ApplicationNoteService {
       applicationId,
       ProjectActions.NOTE_WRITE,
     );
-    const note = await this.notes.findOne(noteId, applicationId);
+    const note = await this.notes.findOne(noteId, applicationId, userId);
     if (!note) throw new NotFoundError("Note not found");
     if (
       note.authorUserId !== userId &&

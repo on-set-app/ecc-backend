@@ -38,6 +38,9 @@ export const ApplicationNoteView = z.object({
   authorUserId: z.string().optional(),
   authorName: z.string().nullable().optional(),
   mine: z.boolean().optional(),
+  // UX phase B6: false on a note written before teams existed, which only
+  // its author sees (so only ever with `mine` true); true on team notes.
+  teamVisible: z.boolean().optional(),
 });
 export type ApplicationNoteView = z.infer<typeof ApplicationNoteView>;
 

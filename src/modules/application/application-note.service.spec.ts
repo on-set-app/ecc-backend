@@ -17,7 +17,7 @@ import type { ApplicationService } from "./application.service";
 // =============================================================================
 // ApplicationNoteService (R-16, team notes since UX phase B6) — access first,
 // the team permission per action, the per-author cap, and 404 for a note that
-// is not on this application.
+// is not on this application or not visible to the caller.
 // =============================================================================
 
 function note(
@@ -28,6 +28,7 @@ function note(
     applicationId: "a1",
     authorUserId: "u-prod",
     body: "Great timing in the audition",
+    teamVisible: true,
     createdAt: new Date("2026-11-10T10:00:00.000Z"),
     updatedAt: new Date("2026-11-10T10:00:00.000Z"),
     author: { producerProfile: { companyName: "Studio One" } },
@@ -57,7 +58,7 @@ function makeService(permission = "OWNER") {
 }
 
 describe("ApplicationNoteService.list", () => {
-  it("checks access, then returns every author's notes with who wrote them", async () => {
+  it("checks access, then returns the notes the reader may see with who wrote them", async () => {
     const { svc, repo, applications } = makeService();
     repo.listForApplication.mockResolvedValue([
       note(),
@@ -66,6 +67,7 @@ describe("ApplicationNoteService.list", () => {
         authorUserId: "u-teammate",
         author: { producerProfile: null },
       }),
+      note({ id: "n0", teamVisible: false }),
     ]);
 
     const result = await svc.list("u-prod", "a1");
@@ -75,7 +77,8 @@ describe("ApplicationNoteService.list", () => {
       "a1",
       "NOTE_VIEW",
     );
-    expect(repo.listForApplication).toHaveBeenCalledWith("a1");
+    // The repository scopes the read to the reader (private notes).
+    expect(repo.listForApplication).toHaveBeenCalledWith("a1", "u-prod");
     expect(result.items).toEqual([
       {
         id: "n1",
@@ -86,6 +89,7 @@ describe("ApplicationNoteService.list", () => {
         authorUserId: "u-prod",
         authorName: "Studio One",
         mine: true,
+        teamVisible: true,
       },
       expect.objectContaining({
         id: "n2",
@@ -93,6 +97,7 @@ describe("ApplicationNoteService.list", () => {
         authorName: null,
         mine: false,
       }),
+      expect.objectContaining({ id: "n0", mine: true, teamVisible: false }),
     ]);
   });
 
@@ -191,8 +196,22 @@ describe("ApplicationNoteService.remove", () => {
       "a1",
       "NOTE_WRITE",
     );
-    expect(repo.findOne).toHaveBeenCalledWith("n1", "a1");
+    expect(repo.findOne).toHaveBeenCalledWith("n1", "a1", "u-prod");
     expect(repo.delete).toHaveBeenCalledWith("n1", "a1");
+  });
+
+  it("404s a note the caller may not see (a teammate's pre-team note)", async () => {
+    const { svc, repo } = makeService("EDITOR");
+    // findOne is scoped to the reader, so a hidden note reads as missing.
+    repo.findOne.mockResolvedValue(null);
+
+    const err = await svc
+      .remove("u-editor", "a1", "n-private")
+      .catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(NotFoundError);
+    expect(repo.findOne).toHaveBeenCalledWith("n-private", "a1", "u-editor");
+    expect(repo.delete).not.toHaveBeenCalled();
   });
 
   it("404s when the note is not this application's", async () => {

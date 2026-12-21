@@ -49,6 +49,9 @@ New table `ProjectInviteEmailQuota` (`emailHash` = SHA-256 of the lower-cased ad
 `windowStart`): the per-address email counter. It holds no address; rows older than a day are
 swept on the next send.
 
+New column `ApplicationNote.teamVisible` (boolean): the migration sets it to false on every note that
+exists when it runs, and new notes default to true (section 7).
+
 ## 3. Permission matrix
 
 Y = allowed. A **member** without the permission gets **403 `PROJECT_PERMISSION_DENIED`**
@@ -79,9 +82,9 @@ the stranger's 404 and the project leaves their lists.
 | `APPLICANT_VIEW` | `GET /v1/projects/:id/applications`, `GET /v1/applications/:id` | Y | Y | Y | Y |
 | `APPLICANT_SHORTLIST` | `POST /v1/applications/:id/shortlist` | Y | Y | Y | – |
 | `APPLICANT_DECIDE` | `POST /v1/applications/:id/unshortlist`, `POST /v1/applications/:id/reject`, `POST /v1/applications/reject` (bulk) | Y | Y | – | – |
-| `NOTE_VIEW` | `GET /v1/applications/:id/notes` (team notes) | Y | Y | Y | Y |
+| `NOTE_VIEW` | `GET /v1/applications/:id/notes` (team notes, plus the reader's own notes from before teams) | Y | Y | Y | Y |
 | `NOTE_WRITE` | `POST /v1/applications/:id/notes`, `DELETE .../notes/:noteId` on **own** notes | Y | Y | Y | – |
-| `NOTE_DELETE_ANY` | `DELETE .../notes/:noteId` on **anyone's** note | Y | – | – | – |
+| `NOTE_DELETE_ANY` | `DELETE .../notes/:noteId` on **anyone's** note the owner can see | Y | – | – | – |
 | `BOOKING_VIEW` | `GET /v1/bookings` (rows of every project I can open), `GET /v1/bookings/:id` | Y | Y | Y | Y |
 | `OFFER_SEND` | `POST /v1/applications/:id/book` | Y | Y | – | – |
 | `BOOKING_MANAGE` | `POST /v1/bookings/:id/cancel`, `POST /v1/bookings/:id/complete`; the talent's allergies on `GET /v1/bookings/:id` (ACCEPTED only, as today, and not when the talent blocked the reader's own producer profile) | Y | Y | – | – |
@@ -271,9 +274,12 @@ notification.
 - `GET /v1/bookings` lists bookings of every project the caller can open (owned or member). `?projectId=`
   unchanged.
 - `ApplicationNoteView` gains `authorUserId?: string`, `authorName?: string | null` (the author's company
-  name), `mine?: boolean`. `GET .../notes` returns the **team's** notes on the applicant (every author),
-  newest first. The per-author cap (100 per applicant) is unchanged.
-- `ApplicationView.noteCount` (producer reads only) now counts the team's notes on the applicant.
+  name), `mine?: boolean` and `teamVisible?: boolean` (false on a note from before teams, which only its
+  author sees). `GET .../notes` returns the **team's** notes on the applicant (every author) and the
+  reader's own notes from before teams, newest first. The per-author cap (100 per applicant) is unchanged
+  and counts every note of the author.
+- `ApplicationView.noteCount` (producer reads only) counts the notes that reader can see: the team's notes
+  on the applicant plus their own notes from before teams.
 - `MessageView` gains `fromSide?: "TALENT" | "PRODUCER" | null` (null on SYSTEM lines). Place a bubble on
   the team's side when `fromSide` is the viewer's side, even when `fromId` is a teammate's.
 - `MessageView` gains `fromProducerId?: string | null`: on a person's message written from the producer
@@ -302,13 +308,17 @@ notification.
 
 ## 7. Team notes
 
-- Shared within the project only: owner and members read every note on an applicant of that project;
-  never in a talent payload, event, notification or audit row (unchanged rule).
+- Shared within the project only: owner and members read every team note on an applicant of that
+  project; never in a talent payload, event, notification or audit row (unchanged rule).
+- Notes written before this release stay private to their author (`teamVisible: false`). Back then only
+  a project's owner could write notes, so in practice these are the owner's own: the owner sees them as
+  before, and members never see them, never count them in `noteCount`, and get `404 NOT_FOUND` ("Note not
+  found") when they try to delete one, as for a missing note. The owner may still delete them.
+- Every note written from this release on is a team note (`teamVisible: true`), whoever writes it.
+  There is no way to make a note private, or to share a private one.
 - A client link with `includeNotes` still shows only the link creator's own notes.
 - A client's picks on a link notify the link's creator only while they may still manage the project's
   client links (owner, or a current editor whose owner is in good standing).
-- Notes written before this step were the owner's private notes; they become visible to members the
-  owner adds.
 
 ## 8. Errors (new codes)
 
@@ -330,7 +340,8 @@ notification.
   build sees member projects in its lists; actions they may not take answer 403
   `PROJECT_PERMISSION_DENIED` (shown as a generic error).
 - An owner on an old build sees teammates' notes in the notes list (and may delete them) and teammates'
-  messages on the counterparty side of the thread (old builds do not read `fromSide`).
+  messages on the counterparty side of the thread (old builds do not read `fromSide`). Their own notes
+  from before teams look as they always did; old builds cannot tell that teammates do not see them.
 - New notification types render from the stored title and body like any other row.
 
 ## 10. Account closure

@@ -400,6 +400,7 @@ export class ApplicationService {
     // R-16 / UX phase B6: the team's note count per row, one grouped query.
     const noteCounts = await this.notes.countByApplication(
       page.map((r) => r.id),
+      userId,
     );
     const items = page.map((r) =>
       toApplicationView(r, "producer", {
@@ -435,7 +436,7 @@ export class ApplicationService {
     // Only the detail read resolves the media; list rows stay lean.
     const [media, noteCounts] = await Promise.all([
       this.repo.findSelectedMedia(app.talentId, app.selectedMediaIds),
-      this.notes.countByApplication([app.id]),
+      this.notes.countByApplication([app.id], userId),
     ]);
     return toApplicationView(app, "producer", {
       selectedMedia: media,

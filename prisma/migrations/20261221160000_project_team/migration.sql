@@ -8,16 +8,22 @@
 --   * ProjectInviteEmailQuota: invite emails per address per day, from all
 --     inviters together (keyed by a hash of the address).
 --   * NotificationType gains PROJECT_TEAM_INVITE and PROJECT_TEAM_JOINED.
--- Additive only: two enums, three tables, cascading foreign keys, two appended
--- notification types. No existing row changes, so there is nothing to map or
--- backfill. Rollback: drop the three tables and the two new enum types (the
--- appended NotificationType values stay, unused, as Postgres cannot drop an
--- enum value without rebuilding the type).
--- DDL generated with `prisma migrate diff`; the partial unique index at the
--- end is hand-written (Prisma cannot express it; schema.prisma says so).
--- The foreign keys and the enum change take short locks on Project, User and
--- NotificationType: give up after 5s rather than queue behind a long
--- transaction and stall every request waiting on those locks.
+--   * ApplicationNote gains teamVisible: every note that exists now was
+--     written before teams and stays private to its author (false); notes
+--     written from here on are the team's (default true).
+-- Additive only: two enums, three tables, one column, cascading foreign keys,
+-- two appended notification types. No existing row is rewritten: the column
+-- is added with a constant default (a catalog change), then its default is
+-- switched for new rows. Rollback: drop the three tables, the column and the
+-- two new enum types (the appended NotificationType values stay, unused, as
+-- Postgres cannot drop an enum value without rebuilding the type).
+-- DDL generated with `prisma migrate diff`; the two-step column default and
+-- the partial unique index at the end are hand-written (Prisma cannot
+-- express either; schema.prisma says so for the index).
+-- The foreign keys, the column and the enum change take short locks on
+-- Project, User, ApplicationNote and NotificationType: give up after 5s
+-- rather than queue behind a long transaction and stall every request
+-- waiting on those locks.
 -- =============================================================================
 
 SET lock_timeout = '5s';
@@ -31,6 +37,10 @@ CREATE TYPE "ProjectInviteStatus" AS ENUM ('PENDING', 'ACCEPTED', 'DECLINED', 'R
 -- AlterEnum (appended; neither value is used inside this migration)
 ALTER TYPE "NotificationType" ADD VALUE 'PROJECT_TEAM_INVITE';
 ALTER TYPE "NotificationType" ADD VALUE 'PROJECT_TEAM_JOINED';
+
+-- Existing notes: private to their author. New notes: the team's.
+ALTER TABLE "ApplicationNote" ADD COLUMN "teamVisible" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "ApplicationNote" ALTER COLUMN "teamVisible" SET DEFAULT true;
 
 -- CreateTable
 CREATE TABLE "ProjectMember" (
