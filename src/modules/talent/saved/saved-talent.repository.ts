@@ -46,20 +46,24 @@ export class SavedTalentRepository {
    * Idempotent save under the cap. An existing save comes back unchanged
    * (its createdAt is the savedAt), whatever the count. Otherwise the count
    * and the insert run in one transaction behind the producer lock; null
-   * means the cap was hit.
+   * means the cap was hit. The count uses the list's filter, so saves the
+   * list leaves out do not count.
    */
   async saveCapped(
-    producerId: string,
+    producer: OpeningProducer,
     talentId: string,
     max: number,
   ): Promise<SavedTalent | null> {
+    const producerId = producer.id;
     const pair = { producerId_talentId: { producerId, talentId } };
     try {
       return await this.prisma.$transaction(async (tx) => {
         await lockProducer(tx, producerId);
         const existing = await tx.savedTalent.findUnique({ where: pair });
         if (existing) return existing;
-        const count = await tx.savedTalent.count({ where: { producerId } });
+        const count = await tx.savedTalent.count({
+          where: { producerId, talent: openableByProducer(producer) },
+        });
         if (count >= max) return null;
         return tx.savedTalent.create({ data: { producerId, talentId } });
       });

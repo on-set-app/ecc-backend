@@ -14,7 +14,7 @@ import { TalentSearchRow } from "./talent";
 // never told: no notification, no count, nothing on the talent's side.
 // =============================================================================
 
-/** Saves one producer may keep (409 SAVED_TALENT_LIMIT past it). */
+/** Listable saves one producer may keep (409 SAVED_TALENT_LIMIT at it). */
 export const SAVED_TALENT_MAX = 500;
 
 /** POST /v1/talents/:id/save. A repeat save returns the original savedAt. */

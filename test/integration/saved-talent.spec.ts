@@ -566,21 +566,46 @@ describe("integration — saved talent (B5)", () => {
   // ---------------------------------------------------------------------------
 
   describe(`the cap (${SAVED_TALENT_MAX})`, () => {
-    /** `n` talents saved by the producer, put in with three statements. */
-    async function seedSaves(producer: Producer, n: number): Promise<string[]> {
-      const runId = `${Date.now().toString(36)}${phoneSeq}`;
+    type Hide = Partial<Prisma.TalentProfileCreateManyInput>;
+    let seedRun = 0;
+
+    /** Every way a saved row drops out of the producer's list. */
+    const hideWays = (producer: Producer): Hide[] => [
+      { hiddenAt: new Date() },
+      { blockedProducers: [producer.producerId] },
+      { visibility: "HIDDEN" },
+      { deletedAt: new Date() },
+      { isMinor: true, guardianConsentStatus: "PENDING" },
+    ];
+
+    /** `count` hidden states, cycling through `ways`. */
+    const hides = (ways: Hide[], count: number): Hide[] =>
+      Array.from({ length: count }, (_, i) => ways[i % ways.length]);
+
+    /**
+     * `n` talents saved by the producer, put in with three statements. The
+     * first `hidden.length` talents get those states (so the list leaves them
+     * out); the rest are plain public profiles.
+     */
+    async function seedSaves(
+      producer: Producer,
+      n: number,
+      hidden: Hide[] = [],
+    ): Promise<string[]> {
+      const runId = `${Date.now().toString(36)}${++seedRun}`;
+      const phoneRun = String(seedRun % 10000).padStart(4, "0");
       const ids = Array.from({ length: n }, (_, i) => `cap-${runId}-${i}`);
       await prisma.user.createMany({
         data: ids.map((id, i) => ({
           id: `u-${id}`,
-          phone: `+2016${runId.slice(-4)}${String(i).padStart(5, "0")}`,
+          phone: `+2016${phoneRun}${String(i).padStart(5, "0")}`,
           role: "TALENT" as const,
           roleConfirmedAt: new Date(),
           locale: "en",
         })),
       });
       await prisma.talentProfile.createMany({
-        data: ids.map((id) => ({
+        data: ids.map((id, i) => ({
           id,
           userId: `u-${id}`,
           displayName: id,
@@ -592,6 +617,7 @@ describe("integration — saved talent (B5)", () => {
           languages: [],
           skills: [],
           dialects: [],
+          ...hidden[i],
         })),
       });
       await prisma.savedTalent.createMany({
@@ -600,6 +626,13 @@ describe("integration — saved talent (B5)", () => {
           talentId,
         })),
       });
+      return ids;
+    }
+
+    /** Every id the list shows, all pages; fails on a repeat. */
+    async function listedIds(token: string): Promise<string[]> {
+      const ids = (await allPages(token, 50)).flat();
+      expect(new Set(ids).size).toBe(ids.length);
       return ids;
     }
 
@@ -625,27 +658,148 @@ describe("integration — saved talent (B5)", () => {
       expect(await savedRowCount(producer.producerId)).toBe(SAVED_TALENT_MAX);
     });
 
-    it("lets only one of two concurrent saves take the last slot", async () => {
+    it("counts only the saves the list shows", async () => {
       const producer = await makeProducer();
-      await seedSaves(producer, SAVED_TALENT_MAX - 1);
+      const hidden = 10;
+      await seedSaves(
+        producer,
+        SAVED_TALENT_MAX,
+        hides(hideWays(producer), hidden),
+      );
+      expect(await listedIds(producer.token)).toHaveLength(
+        SAVED_TALENT_MAX - hidden,
+      );
+
+      // Saves go through until the list holds the cap.
+      for (let i = 0; i < hidden; i++) {
+        const next = await makeTalent();
+        await save(next.talentId, producer.token).expect(200);
+      }
+      const over = await makeTalent();
+      const refused = await save(over.talentId, producer.token).expect(409);
+      expect(refused.body.code).toBe("SAVED_TALENT_LIMIT");
+
+      expect(await listedIds(producer.token)).toHaveLength(SAVED_TALENT_MAX);
+      expect(await savedRowCount(producer.producerId)).toBe(
+        SAVED_TALENT_MAX + hidden,
+      );
+    });
+
+    it("refuses a new save at the cap with hidden saves on top, and repeats an existing one", async () => {
+      const producer = await makeProducer();
+      const hidden = 5;
+      const ids = await seedSaves(
+        producer,
+        SAVED_TALENT_MAX + hidden,
+        hides(hideWays(producer), hidden),
+      );
+      expect(await listedIds(producer.token)).toHaveLength(SAVED_TALENT_MAX);
+
+      const next = await makeTalent();
+      const refused = await save(next.talentId, producer.token).expect(409);
+      expect(refused.body.code).toBe("SAVED_TALENT_LIMIT");
+
+      const shown = ids[hidden];
+      const before = await prisma.savedTalent.findUniqueOrThrow({
+        where: {
+          producerId_talentId: {
+            producerId: producer.producerId,
+            talentId: shown,
+          },
+        },
+      });
+      const repeat = await save(shown, producer.token).expect(200);
+      expect(repeat.body).toEqual({
+        saved: true,
+        savedAt: before.createdAt.toISOString(),
+      });
+      expect(await savedRowCount(producer.producerId)).toBe(
+        SAVED_TALENT_MAX + hidden,
+      );
+    });
+
+    it("lists every save that comes back past the cap, and refuses saves until the list is under it", async () => {
+      const producer = await makeProducer();
+      const hidden = 10;
+      // Ways the talent can undo: unhide and unblock.
+      const ids = await seedSaves(
+        producer,
+        SAVED_TALENT_MAX + hidden,
+        hides(hideWays(producer).slice(0, 2), hidden),
+      );
+      expect(await listedIds(producer.token)).toHaveLength(SAVED_TALENT_MAX);
+
+      await prisma.talentProfile.updateMany({
+        where: { id: { in: ids.slice(0, hidden) } },
+        data: { hiddenAt: null, blockedProducers: [] },
+      });
+      const listed = await listedIds(producer.token);
+      expect(listed).toHaveLength(SAVED_TALENT_MAX + hidden);
+      expect(new Set(listed)).toEqual(new Set(ids));
+
+      const next = await makeTalent();
+      await save(next.talentId, producer.token).expect(409);
+
+      // Still refused at exactly the cap; one under it frees a slot.
+      for (const id of ids.slice(0, hidden)) {
+        await unsave(id, producer.token).expect(200);
+      }
+      await save(next.talentId, producer.token).expect(409);
+      await unsave(ids[hidden], producer.token).expect(200);
+      await save(next.talentId, producer.token).expect(200);
+      expect(await listedIds(producer.token)).toHaveLength(SAVED_TALENT_MAX);
+    });
+
+    it("lets only one of two concurrent saves take the last listable slot", async () => {
+      const producer = await makeProducer();
+      const hidden = 5;
+      await seedSaves(
+        producer,
+        SAVED_TALENT_MAX - 1 + hidden,
+        hides(hideWays(producer), hidden),
+      );
       const a = await makeTalent();
       const b = await makeTalent();
 
-      const results = await Promise.all([
+      // Hold the producer row so both saves are in flight before either
+      // commits. With the save's lock they queue on it; without it both
+      // would count 499 and then wait on the insert's key check.
+      let release!: () => void;
+      const released = new Promise<void>((r) => (release = r));
+      let held!: () => void;
+      const holding = new Promise<void>((r) => (held = r));
+      const holder = prisma.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`SELECT "id" FROM "ProducerProfile" WHERE "id" = ${producer.producerId} FOR UPDATE`;
+          held();
+          await released;
+        },
+        { timeout: 20_000 },
+      );
+      await holding;
+
+      const racing = Promise.all([
         save(a.talentId, producer.token),
         save(b.talentId, producer.token),
       ]);
-      expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
-      expect(await savedRowCount(producer.producerId)).toBe(SAVED_TALENT_MAX);
-    });
+      let waiting = 0;
+      for (let i = 0; i < 200 && waiting < 2; i++) {
+        await new Promise((r) => setTimeout(r, 25));
+        const [row] = await prisma.$queryRaw<{ n: number }[]>`
+          SELECT count(*)::int AS n FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+        waiting = row.n;
+      }
+      release();
+      await holder;
+      const results = await racing;
 
-    it("counts saves the list leaves out", async () => {
-      const producer = await makeProducer();
-      const ids = await seedSaves(producer, SAVED_TALENT_MAX);
-      await updateTalent(ids[0], { hiddenAt: new Date() });
-      const next = await makeTalent();
-      const res = await save(next.talentId, producer.token).expect(409);
-      expect(res.body.code).toBe("SAVED_TALENT_LIMIT");
+      expect(waiting).toBe(2);
+      expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+      expect(await savedRowCount(producer.producerId)).toBe(
+        SAVED_TALENT_MAX + hidden,
+      );
+      expect(await listedIds(producer.token)).toHaveLength(SAVED_TALENT_MAX);
     });
   });
 

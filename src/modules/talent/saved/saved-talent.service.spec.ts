@@ -86,7 +86,21 @@ describe("SavedTalentService.save", () => {
       "t1",
       "u-prod",
     );
-    expect(repo.saveCapped).toHaveBeenCalledWith("p1", "t1", SAVED_TALENT_MAX);
+    expect(repo.saveCapped).toHaveBeenCalledWith(
+      { id: "p1", canSearchTalent: true },
+      "t1",
+      SAVED_TALENT_MAX,
+    );
+  });
+
+  it("caps a producer behind the search lock by what their list shows", async () => {
+    const { svc, repo } = makeDeps({ ...PRODUCER, canSearchTalent: false });
+    await svc.save("u-prod", "t1");
+    expect(repo.saveCapped).toHaveBeenCalledWith(
+      { id: "p1", canSearchTalent: false },
+      "t1",
+      SAVED_TALENT_MAX,
+    );
   });
 
   it("answers the original savedAt on a repeat save (the repository returns the existing row)", async () => {

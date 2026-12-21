@@ -31,8 +31,9 @@ import {
 // -----------------------------------------------------------------------------
 //   - save: only a profile the producer could open right now, with the exact
 //     error GET /v1/public/talents/:id would give them (a producer without a
-//     producer profile included); idempotent; capped at SAVED_TALENT_MAX rows
-//     (every row counts, shown or not).
+//     producer profile included); idempotent, even at the cap; capped at
+//     SAVED_TALENT_MAX saves the list would show (rows it leaves out do not
+//     count).
 //   - unsave: always succeeds, even for a talent who has since blocked the
 //     producer, been hidden or been deleted, and without a producer profile.
 //   - list: the same "could open it" rule, in SQL. A row left out stays saved
@@ -56,7 +57,7 @@ export class SavedTalentService {
     await this.talents.assertProducerMayViewById(talentId, userId);
     const producer = await this.producerOf(userId);
     const row = await this.repo.saveCapped(
-      producer.id,
+      { id: producer.id, canSearchTalent: producer.canSearchTalent },
       talentId,
       SAVED_TALENT_MAX,
     );

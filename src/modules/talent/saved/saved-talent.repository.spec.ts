@@ -10,6 +10,8 @@ import { SavedTalentRepository } from "./saved-talent.repository";
 // transaction, lock and unique pair run in test/integration/saved-talent.spec.
 // =============================================================================
 
+const PRODUCER = { id: "p1", canSearchTalent: true };
+
 const ROW = {
   id: "s1",
   producerId: "p1",
@@ -48,18 +50,30 @@ function setup() {
 }
 
 describe("SavedTalentRepository.saveCapped", () => {
-  it("locks the producer row, counts, then inserts", async () => {
+  it("locks the producer row, counts what the list shows, then inserts", async () => {
     const { repo, tx } = setup();
-    await expect(repo.saveCapped("p1", "t1", 500)).resolves.toBe(ROW);
+    await expect(repo.saveCapped(PRODUCER, "t1", 500)).resolves.toBe(ROW);
     const lock = tx.$queryRaw.mock.calls[0][0] as Prisma.Sql;
     expect(lock.sql).toContain('FROM "ProducerProfile"');
     expect(lock.sql).toContain("FOR NO KEY UPDATE");
     expect(lock.values).toEqual(["p1"]);
     expect(tx.savedTalent.count).toHaveBeenCalledWith({
-      where: { producerId: "p1" },
+      where: { producerId: "p1", talent: openableByProducer(PRODUCER) },
     });
+    expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      tx.savedTalent.count.mock.invocationCallOrder[0],
+    );
     expect(tx.savedTalent.create).toHaveBeenCalledWith({
       data: { producerId: "p1", talentId: "t1" },
+    });
+  });
+
+  it("counts with the search lock for a producer who cannot search", async () => {
+    const { repo, tx } = setup();
+    const locked = { id: "p1", canSearchTalent: false };
+    await repo.saveCapped(locked, "t1", 500);
+    expect(tx.savedTalent.count).toHaveBeenCalledWith({
+      where: { producerId: "p1", talent: openableByProducer(locked) },
     });
   });
 
@@ -67,7 +81,7 @@ describe("SavedTalentRepository.saveCapped", () => {
     const { repo, tx } = setup();
     tx.savedTalent.findUnique.mockResolvedValue(ROW);
     tx.savedTalent.count.mockResolvedValue(500);
-    await expect(repo.saveCapped("p1", "t1", 500)).resolves.toBe(ROW);
+    await expect(repo.saveCapped(PRODUCER, "t1", 500)).resolves.toBe(ROW);
     expect(tx.savedTalent.count).not.toHaveBeenCalled();
     expect(tx.savedTalent.create).not.toHaveBeenCalled();
   });
@@ -75,21 +89,21 @@ describe("SavedTalentRepository.saveCapped", () => {
   it("returns null at the cap without inserting", async () => {
     const { repo, tx } = setup();
     tx.savedTalent.count.mockResolvedValue(500);
-    await expect(repo.saveCapped("p1", "t1", 500)).resolves.toBeNull();
+    await expect(repo.saveCapped(PRODUCER, "t1", 500)).resolves.toBeNull();
     expect(tx.savedTalent.create).not.toHaveBeenCalled();
   });
 
   it("allows the last slot under the cap", async () => {
     const { repo, tx } = setup();
     tx.savedTalent.count.mockResolvedValue(499);
-    await expect(repo.saveCapped("p1", "t1", 500)).resolves.toBe(ROW);
+    await expect(repo.saveCapped(PRODUCER, "t1", 500)).resolves.toBe(ROW);
   });
 
   it("answers the winner's row when a racing save takes the unique pair", async () => {
     const { repo, tx, prisma } = setup();
     tx.savedTalent.create.mockRejectedValue(uniqueViolation());
     prisma.savedTalent.findUnique.mockResolvedValue(ROW);
-    await expect(repo.saveCapped("p1", "t1", 500)).resolves.toBe(ROW);
+    await expect(repo.saveCapped(PRODUCER, "t1", 500)).resolves.toBe(ROW);
     expect(prisma.savedTalent.findUnique).toHaveBeenCalledWith({
       where: { producerId_talentId: { producerId: "p1", talentId: "t1" } },
     });
@@ -99,7 +113,7 @@ describe("SavedTalentRepository.saveCapped", () => {
     const { repo, tx, prisma } = setup();
     const boom = new Error("connection lost");
     tx.savedTalent.create.mockRejectedValue(boom);
-    await expect(repo.saveCapped("p1", "t1", 500)).rejects.toBe(boom);
+    await expect(repo.saveCapped(PRODUCER, "t1", 500)).rejects.toBe(boom);
     expect(prisma.savedTalent.findUnique).not.toHaveBeenCalled();
   });
 });
@@ -115,8 +129,6 @@ describe("SavedTalentRepository.unsave", () => {
 });
 
 describe("SavedTalentRepository.listOpenable", () => {
-  const PRODUCER = { id: "p1", canSearchTalent: true };
-
   it("reads the producer's openable rows newest first, one row over the limit", async () => {
     const { repo, prisma } = setup();
     await repo.listOpenable(PRODUCER, 20);
