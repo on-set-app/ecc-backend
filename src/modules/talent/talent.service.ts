@@ -780,33 +780,12 @@ export class TalentService {
     // order. Any other search keeps the usual order and cursor.
     const readyTab = query.category ? CATEGORY_TAB[query.category] : undefined;
     const position = decodeTalentSearchCursor(query.cursor, readyTab);
-    // Age → dob bounds (year resolution is fine here; off-by-a-day on the
-    // boundary is an accepted UX trade for not introducing a clock-skew
-    // surface). dobMin = oldest allowed dob (= now - ageMax years), dobMax
-    // = youngest allowed dob (= now - ageMin years).
-    const now = new Date();
-    const dobMin =
-      query.ageMax !== undefined
-        ? new Date(
-            now.getFullYear() - query.ageMax - 1,
-            now.getMonth(),
-            now.getDate(),
-          )
-        : undefined;
-    const dobMax =
-      query.ageMin !== undefined
-        ? new Date(
-            now.getFullYear() - query.ageMin,
-            now.getMonth(),
-            now.getDate(),
-          )
-        : undefined;
     const filter: TalentSearchFilter = {
       category: query.category,
       gender: query.gender,
       governorate: query.governorate,
-      dobMin,
-      dobMax,
+      // B3: the repository matches it on dob, or on an adult's playing age.
+      ageRange: { min: query.ageMin, max: query.ageMax },
       openToTravel: query.openToTravel,
       nameQuery: query.q,
       cursorId: position.kind === "PLAIN" ? position.cursorId : undefined,

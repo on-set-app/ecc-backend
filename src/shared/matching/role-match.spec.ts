@@ -3,6 +3,7 @@ import type { TalentCategory } from "../enums";
 import {
   ageFromDob,
   matchTier,
+  roleAgeFits,
   RoleMatchWeights,
   scoreRoleForTalent,
   type RoleMatchInput,
@@ -290,6 +291,140 @@ describe("scoreRoleForTalent — height and weight", () => {
     expect(matchTier(scoreRoleForTalent(brief, offLook))).toBe("STRONG");
     // Height alone: 1 - 0.04 → 96%.
     expect(scoreRoleForTalent(brief, { ...fits, heightCm: 160 })).toBe(96);
+  });
+});
+
+// Talent profile phase (B3): a talent's playing age, when set, is what the
+// age facet compares — two ranges that fit when they overlap.
+describe("roleAgeFits — playing age", () => {
+  const role = { ageMin: 25, ageMax: 35 };
+  const playing = (min: number, max: number) => ({
+    age: 30,
+    playingAgeMin: min,
+    playingAgeMax: max,
+  });
+
+  it("fits a playing age inside the role's range, or covering it", () => {
+    expect(roleAgeFits(role, playing(27, 30))).toBe(true);
+    expect(roleAgeFits(role, playing(25, 35))).toBe(true);
+    expect(roleAgeFits(role, playing(20, 40))).toBe(true);
+  });
+
+  it("fits a partial overlap at either end", () => {
+    expect(roleAgeFits(role, playing(20, 28))).toBe(true);
+    expect(roleAgeFits(role, playing(32, 45))).toBe(true);
+  });
+
+  it("counts touching edges as an overlap (bounds inclusive)", () => {
+    expect(roleAgeFits(role, playing(18, 25))).toBe(true);
+    expect(roleAgeFits(role, playing(35, 50))).toBe(true);
+    expect(roleAgeFits({ ageMin: 30, ageMax: 30 }, playing(30, 30))).toBe(true);
+  });
+
+  it("does not fit a disjoint range on either side", () => {
+    expect(roleAgeFits(role, playing(18, 24))).toBe(false);
+    expect(roleAgeFits(role, playing(36, 50))).toBe(false);
+  });
+
+  it("treats an open role end as unbounded", () => {
+    const from30 = { ageMin: 30, ageMax: null };
+    expect(roleAgeFits(from30, playing(60, 70))).toBe(true);
+    expect(roleAgeFits(from30, playing(20, 30))).toBe(true);
+    expect(roleAgeFits(from30, playing(20, 29))).toBe(false);
+    const upTo30 = { ageMin: null, ageMax: 30 };
+    expect(roleAgeFits(upTo30, playing(13, 18))).toBe(true);
+    expect(roleAgeFits(upTo30, playing(30, 40))).toBe(true);
+    expect(roleAgeFits(upTo30, playing(31, 40))).toBe(false);
+  });
+
+  it("says nothing for a role with no age range", () => {
+    expect(
+      roleAgeFits({ ageMin: null, ageMax: null }, playing(20, 30)),
+    ).toBeNull();
+    expect(roleAgeFits({ ageMin: null, ageMax: null }, { age: 30 })).toBeNull();
+  });
+
+  it("uses the playing age instead of the real age, both ways", () => {
+    // Real age 50 is outside 25–35, but they play 28–34.
+    expect(roleAgeFits(role, { ...playing(28, 34), age: 50 })).toBe(true);
+    // Real age 30 is inside, but they play 45–55.
+    expect(roleAgeFits(role, { ...playing(45, 55), age: 30 })).toBe(false);
+  });
+
+  it("uses the playing age for a talent with no usable date of birth", () => {
+    expect(roleAgeFits(role, { ...playing(28, 34), age: null })).toBe(true);
+    expect(roleAgeFits(role, { ...playing(40, 45), age: null })).toBe(false);
+  });
+
+  it("falls back to the real age, as before, without a playing age", () => {
+    for (const none of [
+      {},
+      { playingAgeMin: null, playingAgeMax: null },
+      // Half a range never reaches here (a schema CHECK); it counts as none.
+      { playingAgeMin: 40, playingAgeMax: null },
+      { playingAgeMin: null, playingAgeMax: 20 },
+    ]) {
+      expect(roleAgeFits(role, { ...none, age: 25 })).toBe(true);
+      expect(roleAgeFits(role, { ...none, age: 35 })).toBe(true);
+      expect(roleAgeFits(role, { ...none, age: 24 })).toBe(false);
+      expect(roleAgeFits(role, { ...none, age: 36 })).toBe(false);
+      expect(
+        roleAgeFits({ ageMin: 30, ageMax: null }, { ...none, age: 70 }),
+      ).toBe(true);
+      expect(
+        roleAgeFits({ ageMin: null, ageMax: 30 }, { ...none, age: 31 }),
+      ).toBe(false);
+    }
+  });
+
+  it("says nothing for a talent with neither a playing age nor a dob", () => {
+    expect(roleAgeFits(role, { age: null })).toBeNull();
+    expect(
+      roleAgeFits(role, {
+        age: null,
+        playingAgeMin: null,
+        playingAgeMax: null,
+      }),
+    ).toBeNull();
+  });
+});
+
+describe("scoreRoleForTalent — playing age (B3)", () => {
+  // Category .28 + location .10 + age .15 specified: a miss on age alone is
+  // .38 / .53 → 72%, the Good tier instead of Strong.
+  const role = makeRole({ ageMin: 25, ageMax: 35 });
+
+  it("scores the age facet on the playing age when the talent set one", () => {
+    const old = makeTalent({ age: 50 });
+    expect(scoreRoleForTalent(role, old)).toBe(72);
+    const playsYounger = makeTalent({
+      age: 50,
+      playingAgeMin: 30,
+      playingAgeMax: 40,
+    });
+    expect(scoreRoleForTalent(role, playsYounger)).toBe(100);
+    expect(matchTier(scoreRoleForTalent(role, playsYounger))).toBe("STRONG");
+
+    const playsOlder = makeTalent({
+      age: 30,
+      playingAgeMin: 40,
+      playingAgeMax: 50,
+    });
+    expect(scoreRoleForTalent(role, playsOlder)).toBe(72);
+    expect(matchTier(scoreRoleForTalent(role, playsOlder))).toBe("GOOD");
+  });
+
+  it("scores a talent without a playing age exactly as before", () => {
+    expect(scoreRoleForTalent(role, makeTalent({ age: 30 }))).toBe(100);
+    expect(scoreRoleForTalent(role, makeTalent({ age: 50 }))).toBe(72);
+    expect(
+      scoreRoleForTalent(
+        role,
+        makeTalent({ age: 50, playingAgeMin: null, playingAgeMax: null }),
+      ),
+    ).toBe(72);
+    // No dob and no playing age: the facet is dropped, not failed.
+    expect(scoreRoleForTalent(role, makeTalent({ age: null }))).toBe(100);
   });
 });
 

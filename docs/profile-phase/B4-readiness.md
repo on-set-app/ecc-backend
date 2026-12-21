@@ -151,7 +151,8 @@ under Strong. It is the same as the gender cap, and the two do not stack. These 
 
 `TalentMatchInput.readyTabs` is optional, and `undefined` means "unknown, never cap". That way, fixtures
 from the parallel playing-age work still compile. The one place that builds match inputs, the discovery
-service's `toMatchInput`, fills it from the stored column, and only while the cap is switched on.
+service's `toMatchInput(talent, { readinessCap, now })`, fills it from the stored column, and only while the
+cap is switched on. The B3 playing-age rule in the same function is unchanged by the switch (unit-tested).
 
 **Rollout flag `READINESS_MATCH_CAP`** (`on` / `off`, default `off`, in `.env.example`). Off, `toMatchInput`
 leaves `readyTabs` undefined, so no match is ever capped. On, it passes the stored `readyTabs` and the cap
@@ -169,7 +170,9 @@ then the rest. Each part keeps the usual order (`lastActiveAt` desc, `id` desc).
 
 - Two group reads, one page: the ready group is keyset-resumed. If it runs out before the page is full, the
   page is filled from the top of the not-ready group (`TalentService.searchReadyFirst`). The group split is
-  an AND-wrapped extra filter on the existing `where`, so the other filters are unchanged.
+  an AND-wrapped extra filter on the existing `where`, so the other filters are unchanged. That includes the
+  age range (B3, and #49's rule that an adult who hides their age and has no playing age is left out of
+  age searches); `test/integration/hidden-age-search.spec.ts` checks it on this order too.
 - A page that starts in the ready group can span both groups, so its two reads run in one read-only
   `REPEATABLE READ` transaction (`TalentRepository.searchSnapshot`, with the block and bulk-transition
   limits: 5 s to get a connection, 15 s to run). The two group filters are the same `where` with

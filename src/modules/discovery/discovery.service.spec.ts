@@ -2,7 +2,7 @@ import type { Project, Role } from "@prisma/client";
 
 import { MATCH_TIER_STRONG } from "@shared";
 
-import { DiscoveryService } from "./discovery.service";
+import { DiscoveryService, toMatchInput } from "./discovery.service";
 import type {
   DiscoverableRoleRow,
   DiscoveryRepository,
@@ -392,6 +392,101 @@ describe("DiscoveryService — sort=MATCH", () => {
       expect(await scored(["ACTING"], false)).toBe(100);
       expect(await scored([], false)).toBe(100);
       expect(await scored(["MODELING"], false)).toBe(100);
+    });
+  });
+
+  // Talent profile phase (B3): the talent's playing age replaces their real
+  // age in the age facet when set. The role asks for 25–40.
+  describe("playing age", () => {
+    const ranked = async (profile: Record<string, unknown>) => {
+      const { svc, repo } = makeService(makeProfile(profile));
+      repo.listOpenCandidates.mockResolvedValue([makeRow({ id: "r1" })]);
+      const r = await svc.listOpenRoles("u1", { limit: 20, sort: "MATCH" });
+      return r.items[0];
+    };
+    // Specified: category .28 + gender .15 + age .15 + location .10 = .68;
+    // missing age alone → .53 / .68 → 78%.
+    const AGE_MISS = 78;
+    const fifty = new Date("1976-01-01T00:00:00Z");
+
+    it("scores a talent by playing age when their real age is outside", async () => {
+      expect((await ranked({ dob: fifty })).matchPct).toBe(AGE_MISS);
+      expect(
+        (await ranked({ dob: fifty, playingAgeMin: 35, playingAgeMax: 45 }))
+          .matchPct,
+      ).toBe(100);
+    });
+
+    it("misses a talent whose playing age is outside although their real age fits", async () => {
+      // makeProfile's dob makes them 30, inside 25–40.
+      expect((await ranked({})).matchPct).toBe(100);
+      expect(
+        (await ranked({ playingAgeMin: 45, playingAgeMax: 55 })).matchPct,
+      ).toBe(AGE_MISS);
+    });
+
+    it("scores a talent without a playing age on dob, as before", async () => {
+      expect(
+        (await ranked({ playingAgeMin: null, playingAgeMax: null })).matchPct,
+      ).toBe(100);
+      expect(
+        (await ranked({ dob: fifty, playingAgeMin: null, playingAgeMax: null }))
+          .matchPct,
+      ).toBe(AGE_MISS);
+    });
+
+    it("never honours a minor's playing age: a minor is scored on dob", async () => {
+      const sixteen = new Date();
+      sixteen.setUTCFullYear(sixteen.getUTCFullYear() - 16);
+      sixteen.setUTCMonth(sixteen.getUTCMonth() - 6);
+      const minor = {
+        dob: sixteen,
+        isMinor: true,
+        guardianConsentStatus: "APPROVED",
+      };
+      expect(
+        (await ranked({ ...minor, playingAgeMin: 25, playingAgeMax: 35 }))
+          .matchPct,
+      ).toBe(AGE_MISS);
+      expect((await ranked(minor)).matchPct).toBe(AGE_MISS);
+      // An adult with the same playing age is scored on it.
+      expect(
+        (await ranked({ dob: fifty, playingAgeMin: 25, playingAgeMax: 35 }))
+          .matchPct,
+      ).toBe(100);
+    });
+
+    // The flag and the dob can disagree (a legacy row); a dob under 18 makes
+    // a minor, as in the apply guard. Not reachable through the API (dob is
+    // fixed at signup, which requires 18+), but this is about minors.
+    it("treats a dob under 18 as a minor even when the flag says adult", async () => {
+      const sixteen = new Date();
+      sixteen.setUTCFullYear(sixteen.getUTCFullYear() - 16);
+      sixteen.setUTCMonth(sixteen.getUTCMonth() - 6);
+      const row = {
+        dob: sixteen,
+        isMinor: false,
+        playingAgeMin: 20,
+        playingAgeMax: 25,
+      };
+      // 20–25 touches the role's 25–40, so honouring it would score 100.
+      expect((await ranked(row)).matchPct).toBe(AGE_MISS);
+    });
+
+    it("scores a hidden-age talent's own feed the same way, without exposing an age", async () => {
+      // hideAge hides the age from other people; this score is the talent's own.
+      const hidden = await ranked({ dob: fifty, hideAge: true });
+      expect(hidden.matchPct).toBe(AGE_MISS);
+      const hiddenPlaying = await ranked({
+        dob: fifty,
+        hideAge: true,
+        playingAgeMin: 30,
+        playingAgeMax: 40,
+      });
+      expect(hiddenPlaying.matchPct).toBe(100);
+      for (const key of ["age", "ageYears", "dob", "playingAgeMin"]) {
+        expect(hiddenPlaying).not.toHaveProperty(key);
+      }
     });
   });
 
@@ -799,5 +894,78 @@ describe("DiscoveryService — saved-search alert reads", () => {
 
     await expect(svc.anyRoleWentLive(window)).resolves.toBe(false);
     expect(anyWentLive).toHaveBeenCalledWith(window);
+  });
+});
+
+// B3: toMatchInput hands the scorer a playing age only for an adult, by the
+// flag and by the dob.
+describe("toMatchInput — playing age", () => {
+  const now = new Date("2026-12-21T12:00:00Z");
+  const profile = (overrides: Record<string, unknown>) =>
+    makeProfile({
+      isMinor: false,
+      playingAgeMin: 20,
+      playingAgeMax: 25,
+      ...overrides,
+    }) as unknown as Parameters<typeof toMatchInput>[0];
+
+  it("passes an adult's playing age", () => {
+    const input = toMatchInput(
+      profile({ dob: new Date("1990-03-01T00:00:00Z") }),
+      { now },
+    );
+    expect(input).toMatchObject({
+      age: 36,
+      playingAgeMin: 20,
+      playingAgeMax: 25,
+    });
+  });
+
+  it("drops it when the flag says minor", () => {
+    const input = toMatchInput(
+      profile({ isMinor: true, dob: new Date("1990-03-01T00:00:00Z") }),
+      { now },
+    );
+    expect(input).toMatchObject({ playingAgeMin: null, playingAgeMax: null });
+  });
+
+  it("drops it when the dob says under 18 and the flag disagrees", () => {
+    const input = toMatchInput(
+      profile({ dob: new Date("2010-06-15T00:00:00Z") }),
+      { now },
+    );
+    expect(input).toMatchObject({
+      age: 16,
+      playingAgeMin: null,
+      playingAgeMax: null,
+    });
+  });
+
+  it("counts the 18th birthday itself as adult, a day before as minor", () => {
+    expect(
+      toMatchInput(profile({ dob: new Date("2008-12-21T00:00:00Z") }), {
+        now,
+      }),
+    ).toMatchObject({ age: 18, playingAgeMin: 20 });
+    expect(
+      toMatchInput(profile({ dob: new Date("2008-12-22T00:00:00Z") }), {
+        now,
+      }),
+    ).toMatchObject({ age: 17, playingAgeMin: null });
+  });
+
+  // B3 and B4 together: the readiness switch only adds readyTabs, and never
+  // changes the age facet.
+  it("adds readyTabs only with the readiness cap on, ages unchanged", () => {
+    const row = profile({
+      dob: new Date("1990-03-01T00:00:00Z"),
+      readyTabs: ["ACTING"],
+    });
+    const off = toMatchInput(row, { now });
+    const on = toMatchInput(row, { now, readinessCap: true });
+    expect(off).not.toHaveProperty("readyTabs");
+    expect(on).toMatchObject({ readyTabs: ["ACTING"] });
+    const { readyTabs: _unused, ...rest } = on;
+    expect(rest).toEqual(off);
   });
 });
