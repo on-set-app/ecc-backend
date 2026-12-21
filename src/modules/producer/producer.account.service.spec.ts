@@ -581,6 +581,13 @@ describe("ProducerService — country, portfolio links, phone (UX phase B3b)", (
     }
   });
 
+  it("reads a soft-deleted producer as missing on GET /v1/producers/:id", async () => {
+    const { service } = setup(profile({ deletedAt: new Date() }));
+    await expect(service.getPublicView("p1")).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+  });
+
   it("answers a null phone when the account has none", async () => {
     const { service, repo } = setup();
     repo.findAccountPhone.mockResolvedValue(null);

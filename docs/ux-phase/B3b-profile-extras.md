@@ -22,11 +22,17 @@ Constraints Prisma does not model (comments in `schema.prisma` point here), each
 validated:
 
 - `ProducerProfile_country_format`: two upper-case letters (the list itself is checked by the API).
-- `Project_archived_is_draft`: `archivedAt` is null unless the status is `DRAFT`.
 - `MediaAsset_talentId_voice_key`: a partial unique index, at most one live (`deletedAt` null) `AUDIO`
-  row per talent. No live `AUDIO` row is expected (an earlier migration soft-deleted every one, and no
-  write path took `AUDIO` since); the migration does not clean any up, so two live rows of one talent
-  would stop the deploy at the index build.
+  row with no `dialect` per talent. Rows of the retired per-dialect voice-over always carry a dialect
+  and may still be live; the index leaves them out, the migration leaves them as they are, and the API
+  never serves one (see Voice sample).
+
+`archivedAt` has no constraint: it is read only while the status is `DRAFT`, and every write that moves
+a project out of `DRAFT` (submit, close, account closure) clears it.
+
+If the deploy stops on the lock timeout, Postgres rolls the whole file back (nothing is applied), but
+Prisma records the migration as failed and refuses later deploys until it is marked rolled back:
+`prisma migrate resolve --rolled-back 20261221150000_ux_b3b_profile_extras`, then deploy again.
 
 ## Talent measurements
 
@@ -47,7 +53,9 @@ verified producers get the stored value; unverified producers, other talents and
 
 ## Voice sample (`MediaKind` `AUDIO`)
 
-`MediaKindValues` is `IMAGE`, `VIDEO`, `AUDIO`. A talent has at most one live voice sample.
+`MediaKindValues` is `IMAGE`, `VIDEO`, `AUDIO`. A talent has at most one live voice sample: a live
+`AUDIO` row with no `dialect`. A live row of the retired per-dialect voice-over (it has a dialect) is
+never served as the voice sample, never listed in the gallery, and is replaced by the next register.
 
 - `POST /v1/media/upload-url` with `kind: "AUDIO"`: `contentType` one of `MEDIA_ALLOWED_AUDIO_TYPES`
   (`audio/mp4`, `audio/x-m4a`, `audio/mpeg`, `audio/aac`), else `415 MEDIA_CONTENT_TYPE_UNSUPPORTED`;
@@ -56,17 +64,24 @@ verified producers get the stored value; unverified producers, other talents and
 - `POST /v1/media` with `kind: "AUDIO"` (201 `MediaAssetView`): `durationMs` up to 60 000. `isPrimary: true`,
   `thumbKey`, `shotType`, `capturedAt` or `isIntro` are `400 VALIDATION_FAILED`. Key, object and content
   type checks are the same as for other kinds. The new sample replaces the live one (soft delete, in the
-  same transaction under the talent lock). Never refused for the gallery cap.
+  same transaction under the talent lock); after commit the replaced object is deleted from storage,
+  best-effort as on `DELETE`. Never refused for the gallery cap.
 - `DELETE /v1/media/:id`: as for any asset (owner only, `403 MEDIA_NOT_OWNED` otherwise).
 - Gallery endpoints refuse it: `POST /v1/media/:id/primary` `422 MEDIA_PRIMARY_INVALID_KIND`,
   `POST /v1/media/:id/showreel` `422 MEDIA_SHOWREEL_INVALID_KIND`, `POST /v1/media/:id/intro`
   `400 MEDIA_INTRO_INVALID_KIND`, `PATCH /v1/media/:id` `400 MEDIA_SHOT_TYPE_INVALID_KIND`,
   `PATCH /v1/media/order` `409 MEDIA_ORDER_INVALID`. `GET /v1/media` never lists it.
-- `TalentPublicView.voiceSample` (`MediaAssetView` or `null`) goes to every audience that gets `media`;
-  `media` never contains an `AUDIO` asset.
+- `TalentPublicView.voiceSample` (`MediaAssetView` or `null`) goes to every audience that gets `media`,
+  so it is withheld with the profile (blocked producer, hidden or moderated profile); `media` never
+  contains an `AUDIO` asset.
 - Applying with the voice sample's id in `selectedMediaIds` is `403 APPLICATION_NOT_ALLOWED`; applicant
   media lists never contain `AUDIO`.
 - `GET /v1/admin/users/:id` `media` lists every live asset, the voice sample included.
+
+`POST /v1/media` key rules, every kind: `key` is one flat name under the talent's segment for its kind
+(`talent/{talentId}/{image|video|audio}/{name}`), else `409 MEDIA_UPLOAD_MISMATCH`; the same holds for
+`thumbKey` under `talent/{talentId}/thumb/`. A `thumbKey` whose object was never uploaded is left out
+(`thumbUrl` null) rather than refused.
 
 ## Producer fields
 
@@ -84,7 +99,8 @@ written by `PUT /v1/me/phone`.
 
 Older app builds send the stored `website` back with every profile save. A website stored before the https
 rule (any URL was taken then) is therefore accepted unchanged on `PATCH`, and not upgraded; only a changed
-value is held to the rule.
+value is held to the rule. On every read, a stored website that is not an `http` or `https` URL is given
+as `null` (it stays stored).
 
 Existing fields cover the rest of the producer profile: `contactName` and `jobTitle` (organisations),
 `about`, `socialLinks`, and `logoUrl` (the one producer picture, set through
@@ -97,6 +113,12 @@ What each audience reads:
 | `phone` | yes (read-only) | never | on the user summary (unchanged) |
 | `contactName`, `jobTitle` | yes | never | yes |
 | `country`, `portfolioLinks` | yes | yes | yes, on the producer block |
+
+`GET /v1/producers/:id` answers `404 NOT_FOUND` for a soft-deleted producer, as for a hidden one.
+
+`projectsCount` (`GET /v1/producers/:id`, `GET /v1/public/producers/:id`) and `projectsPublished`
+(`GET /v1/producers/me/stats`) count the producer's projects that were ever published (`firstPublishedAt`
+set) and are not deleted, so archiving, a live edit in review or a rejected live edit does not lower them.
 
 ## Archive and finish a project
 
@@ -115,14 +137,17 @@ An archived project is off every talent surface (they read `PUBLISHED` only): ap
 invite is `403 INVITATION_NOT_ALLOWED`, shortlisting and new offers wait. Roles keep their open or closed
 state and are editable again; they cannot be deleted, nor can the project (it was published).
 Applications, invitations and threads keep their state. `POST /v1/projects/:id/submit` sends it back to
-review and clears `archivedAt`; approval publishes it again. No notification is sent.
+review and clears `archivedAt`; approval publishes it again. Archiving sends no notification; moving the
+shoot dates of an archived draft notifies its applicants as on a live project.
 
 `ProjectView.archivedAt` (string or null, optional key) is non-null only on an archived draft.
 
 ### `POST /v1/projects/:id/close` (finish) — changes
 
-- An archived draft closes like a published project (open roles closed, refused over a live booking),
-  and `archivedAt` is cleared.
+- A project that was ever published (`firstPublishedAt` set) and is now `DRAFT` (archived, or a rejected
+  live edit edited back) or `REJECTED` closes like a published project (open roles closed, refused over a
+  live booking), and `archivedAt` is cleared. A `DRAFT` or `REJECTED` project never published is still
+  `409 PROJECT_INVALID_TRANSITION`.
 - A `CLOSED` project answers 200 unchanged (it was `409 PROJECT_INVALID_TRANSITION`).
 - The final write is guarded: a close that lost a race to a live edit or a submit answers `409`, and one
   that lost to another close answers 200.

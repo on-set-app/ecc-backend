@@ -32,15 +32,12 @@ function image(overrides: Partial<MediaAsset> = {}): MediaAsset {
   };
 }
 
-function audio(
-  dialect: string,
-  overrides: Partial<MediaAsset> = {},
-): MediaAsset {
+function audio(name: string, overrides: Partial<MediaAsset> = {}): MediaAsset {
   return {
-    id: `audio-${dialect}`,
+    id: `audio-${name}`,
     talentId: "t1",
     kind: "AUDIO",
-    url: `https://media/voice-${dialect.toLowerCase()}.mp3`,
+    url: `https://media/voice-${name.toLowerCase()}.mp3`,
     thumbUrl: null,
     durationMs: 12000,
     sizeBytes: 200_000,
@@ -48,7 +45,8 @@ function audio(
     isPrimary: false,
     isShowreel: false,
     isIntro: false,
-    dialect,
+    // UX phase B3b: a voice sample has none; a retired sample had one.
+    dialect: null,
     position: 0,
     shotType: null,
     capturedAt: null,
@@ -121,6 +119,19 @@ describe("toTalentPublicView — voice sample (UX phase B3b)", () => {
         talent([image(), audio("EGYPTIAN", { deletedAt: new Date() })]),
       ).voiceSample,
     ).toBeNull();
+  });
+
+  it("never gives a retired dialect sample as the voice sample", () => {
+    const legacy = audio("LEGACY", {
+      dialect: "EGYPTIAN",
+      createdAt: new Date("2026-04-25T00:00:00Z"),
+    });
+    expect(
+      toTalentPublicView(talent([image(), legacy])).voiceSample,
+    ).toBeNull();
+    const view = toTalentPublicView(talent([image(), audio("VOICE"), legacy]));
+    expect(view.voiceSample?.id).toBe("audio-VOICE");
+    expect(view.media.map((m) => m.kind)).toEqual(["IMAGE"]);
   });
 
   it.each(["OWNER", "CASTING", "PUBLIC"] as const)(

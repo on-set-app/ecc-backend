@@ -42,7 +42,7 @@ import {
   MediaUploadMismatchError,
   MediaUploadMissingError,
 } from "../../common/errors/domain-errors";
-import { R2Service } from "../../infra/media/r2.service";
+import { R2Service, type ObjectHead } from "../../infra/media/r2.service";
 import { TalentRepository } from "../talent/talent.repository";
 import { TalentService } from "../talent/talent.service";
 
@@ -73,6 +73,20 @@ const EXTENSIONS: Record<string, string> = {
   "audio/mpeg": "mp3",
   "audio/aac": "aac",
 };
+
+/**
+ * UX phase B3b: `key` is `prefix` plus one flat name, as the presign makes
+ * it (the project cover and producer logo keys' rule).
+ */
+function isFlatKey(key: string, prefix: string): boolean {
+  const rest = key.startsWith(prefix) ? key.slice(prefix.length) : null;
+  return (
+    rest !== null &&
+    rest.length > 0 &&
+    !rest.includes("/") &&
+    !rest.startsWith(".")
+  );
+}
 
 @Injectable()
 export class MediaService {
@@ -162,6 +176,14 @@ export class MediaService {
         `Key was presigned for ${segment ?? "an unknown kind"}, not ${input.kind}.`,
       );
     }
+    // UX phase B3b: one flat name under that segment, as the presign makes
+    // it (the cover and logo keys' rule): no deeper path, no "..".
+    if (!isFlatKey(input.key, `talent/${talent}/${segment}/`)) {
+      throw new MediaUploadMismatchError(
+        "Upload key mismatch",
+        "Registered key is not one this API presigned.",
+      );
+    }
 
     if (input.mimeType) {
       this.assertContentType(input.kind, input.mimeType);
@@ -191,16 +213,23 @@ export class MediaService {
     );
 
     // Poster thumbnails are uploaded under the talent's thumb/ segment;
-    // the same prefix-ownership rule as the main key applies.
+    // the same prefix-ownership rule as the main key applies (UX phase B3b:
+    // and the same flat-name rule).
     if (
       input.thumbKey &&
-      !input.thumbKey.startsWith(`talent/${talent}/${MEDIA_THUMB_KEY_SEGMENT}/`)
+      !isFlatKey(input.thumbKey, `talent/${talent}/${MEDIA_THUMB_KEY_SEGMENT}/`)
     ) {
       throw new MediaUploadMismatchError(
         "Upload key mismatch",
         "Thumbnail key does not belong to this talent.",
       );
     }
+    // UX phase B3b: a poster is optional, so one that was never uploaded is
+    // left out rather than refusing the asset (builds upload it first).
+    const thumbUrl =
+      input.thumbKey && (await this.r2.headObject(input.thumbKey)).exists
+        ? this.r2.publicUrlFor(input.thumbKey)
+        : null;
 
     // capturedAt is self-declared (month precision in the UI) but a photo
     // cannot have been taken in the future.
@@ -218,12 +247,16 @@ export class MediaService {
       );
     }
 
+    if (input.kind === "AUDIO") {
+      return this.registerVoiceSample(talent, input, url, head);
+    }
+
     const asset = await this.repo.createAndEnforcePrimary(
       talent,
       {
         kind: input.kind,
         url,
-        thumbUrl: input.thumbKey ? this.r2.publicUrlFor(input.thumbKey) : null,
+        thumbUrl,
         isPrimary: input.isPrimary,
         durationMs: input.durationMs,
         sizeBytes: input.sizeBytes ?? head.contentLength ?? undefined,
@@ -244,6 +277,38 @@ export class MediaService {
     // unrelated PATCH from the client.
     await this.talentService.recomputeCompletenessForTalent(talent);
 
+    return toMediaAssetView(asset);
+  }
+
+  /**
+   * UX phase B3b: the voice sample replaces the live one. The superseded
+   * objects are dropped after commit, best-effort as in remove(): a replaced
+   * sample must not stay reachable at its public URL.
+   */
+  private async registerVoiceSample(
+    talentId: string,
+    input: RegisterMediaInput,
+    url: string,
+    head: ObjectHead,
+  ): Promise<MediaAssetView> {
+    const { asset, supersededUrls } = await this.repo.createVoiceSample(
+      talentId,
+      {
+        kind: "AUDIO",
+        url,
+        durationMs: input.durationMs,
+        sizeBytes: input.sizeBytes ?? head.contentLength ?? undefined,
+        mimeType: input.mimeType ?? head.contentType ?? undefined,
+      },
+    );
+    for (const superseded of supersededUrls) {
+      // Two registers of one key can race past findActiveByUrl: never drop
+      // the object the new row points at.
+      if (superseded === asset.url) continue;
+      await this.r2
+        .deleteObject(this.keyFromUrl(superseded))
+        .catch(() => undefined);
+    }
     return toMediaAssetView(asset);
   }
 

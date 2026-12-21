@@ -7,8 +7,12 @@
 //   - effects: off discovery, apply and invite refused; roles stay open,
 //     editable again but not deletable; applications, invitations and
 //     threads keep their state; submit and approval bring it back live;
-//   - POST /v1/projects/:id/close (Finish): an archived draft closes too
-//     (archivedAt cleared, open roles closed), and a repeat answers 200;
+//   - an archived draft's applicants hear about a moved shoot, and the
+//     producer's project counts do not drop;
+//   - POST /v1/projects/:id/close (Finish): a project that was live once
+//     closes from DRAFT (archived, or a rejected live edit edited back) or
+//     REJECTED too (archivedAt cleared, open roles closed), and a repeat
+//     answers 200;
 //   - races: archive vs a live edit, archive vs close, archive vs archive,
 //     close vs close, submit vs close, archive vs apply: never a 500, never
 //     a project brought back from CLOSED;
@@ -344,6 +348,48 @@ describe("integration — archive and finish a project (UX phase B3b)", () => {
       expect((await projectRow(projectId)).status).toBe("PUBLISHED");
     });
 
+    it("tells applicants when an archived draft's shoot moves", async () => {
+      const { producer, projectId, roleId } = await liveProject();
+      const talent = await makeTalent();
+      await apply(talent.token, roleId).expect(201);
+      await archive(producer.token, projectId).expect(200);
+
+      await http()
+        .patch(`/v1/projects/${projectId}`)
+        .set(auth(producer.token))
+        .send({
+          shootStart: "2027-05-15T00:00:00.000Z",
+          shootEnd: "2027-05-30T00:00:00.000Z",
+        })
+        .expect(200);
+      const rows = await prisma.notification.findMany({
+        where: { userId: talent.userId, type: "PROJECT_DATES_CHANGED" },
+      });
+      expect(rows).toHaveLength(1);
+      expect((await projectRow(projectId)).status).toBe("DRAFT");
+    });
+
+    it("keeps the producer's project counts", async () => {
+      const { producer, projectId } = await liveProject();
+      const counts = async () => [
+        (
+          await http()
+            .get(`/v1/producers/${producer.producerId}`)
+            .set(auth(producer.token))
+            .expect(200)
+        ).body.projectsCount,
+        (
+          await http()
+            .get("/v1/producers/me/stats")
+            .set(auth(producer.token))
+            .expect(200)
+        ).body.projectsPublished,
+      ];
+      expect(await counts()).toEqual([1, 1]);
+      await archive(producer.token, projectId).expect(200);
+      expect(await counts()).toEqual([1, 1]);
+    });
+
     it("takes an older build's whole-project save, still archived, as a DRAFT it knows", async () => {
       const { producer, projectId } = await liveProject();
       const archivedAt = (await archive(producer.token, projectId).expect(200))
@@ -468,7 +514,7 @@ describe("integration — archive and finish a project (UX phase B3b)", () => {
       expect(second.body.status).toBe("CLOSED");
     });
 
-    it("still refuses a draft that was never archived", async () => {
+    it("still refuses a draft that was never published", async () => {
       const producer = await makeProducer();
       const draft = await http()
         .post("/v1/projects")
@@ -477,6 +523,43 @@ describe("integration — archive and finish a project (UX phase B3b)", () => {
         .expect(201);
       const res = await close(producer.token, draft.body.id).expect(409);
       expect(res.body.code).toBe("PROJECT_INVALID_TRANSITION");
+    });
+
+    it("closes a live edit that review rejected, and the draft it is edited back to", async () => {
+      for (const editBack of [false, true]) {
+        const { producer, admin, projectId, roleId } = await liveProject();
+        // A text edit sends the live call back to review; review rejects it.
+        await http()
+          .patch(`/v1/projects/${projectId}`)
+          .set(auth(producer.token))
+          .send({ title: "Archive Project, recut" })
+          .expect(200);
+        await http()
+          .post(`/v1/admin/projects/${projectId}/reject`)
+          .set(auth(admin.token))
+          .send({ reason: "The new title breaks the listing rules." })
+          .expect(200);
+        if (editBack) {
+          const edited = await http()
+            .patch(`/v1/projects/${projectId}`)
+            .set(auth(producer.token))
+            .send({ title: "Archive Project, third cut" })
+            .expect(200);
+          expect(edited.body.status).toBe("DRAFT");
+        }
+        // Neither archive nor delete takes it; Finish does.
+        await archive(producer.token, projectId).expect(409);
+        await http()
+          .delete(`/v1/projects/${projectId}`)
+          .set(auth(producer.token))
+          .expect(409);
+        const res = await close(producer.token, projectId).expect(200);
+        expect(res.body).toMatchObject({ status: "CLOSED", archivedAt: null });
+        const role = await prisma.role.findUniqueOrThrow({
+          where: { id: roleId },
+        });
+        expect(role.closedAt).not.toBeNull();
+      }
     });
   });
 

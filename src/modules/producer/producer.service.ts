@@ -344,7 +344,8 @@ export class ProducerService {
   async getPublicView(id: string): Promise<ProducerPublicView> {
     const profile = await this.repo.findById(id);
     // QA 2026-11-02: a profile hidden by moderation reads as missing.
-    if (!profile || profile.hiddenAt)
+    // UX phase B3b: so does a soft-deleted one, as on the public profile.
+    if (!profile || profile.deletedAt || profile.hiddenAt)
       throw new NotFoundError("Producer profile not found");
     const trust = await this.repo.findTrustFacts(profile);
     return toProducerPublicView(profile, trust);

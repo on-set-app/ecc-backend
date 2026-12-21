@@ -375,6 +375,11 @@ export class ProjectService {
       }
       datesMoved = this.shootDatesMoved(project, input);
     }
+    // UX phase B3b: an archived draft still has its applicants; a moved
+    // shoot reaches them as it would on the live call.
+    if (isArchivedDraft(project)) {
+      datesMoved = this.shootDatesMoved(project, input);
+    }
     // Guarded on the status every decision above was made from: a close or
     // reject landing since the read turns into a 409, not a stale write.
     const updated = await this.repo.update(project.id, patch, {
@@ -748,15 +753,18 @@ export class ProjectService {
    * three screens read; a SUBMITTED application on a closed role behaves the
    * same as one on a deadline-swept role, which is already the case today.
    *
-   * UX phase B3b (Finish): an archived draft closes too, and a CLOSED project
-   * answers 200 unchanged, so a repeated tap or a retry is not an error.
+   * UX phase B3b (Finish): a DRAFT or REJECTED project that was live once
+   * (archived, or a live edit review rejected) closes too, and a CLOSED
+   * project answers 200 unchanged, so a repeated tap or a retry is not an
+   * error.
    */
   async close(userId: string, projectId: string): Promise<ProjectView> {
     const project = await this.expectLifecycleAccess(userId, projectId);
     if (project.status === "CLOSED") return toProjectView(project);
     if (!isClosable(project)) {
-      // DRAFT and REJECTED projects are deleted, not closed; PENDING_REVIEW
-      // belongs to the moderation queue until it leaves it.
+      // A never-published DRAFT or REJECTED project is deleted, not closed;
+      // PENDING_REVIEW belongs to the moderation queue until it leaves it.
+      // UX phase B3b: one that was live once is closed (isClosable).
       throw new ProjectInvalidTransitionError(
         `Only a published project can be closed (this one is ${project.status.toLowerCase()})`,
       );

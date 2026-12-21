@@ -31,6 +31,7 @@ function makeRepo() {
     findById: jest.fn(),
     findActiveByUrl: jest.fn().mockResolvedValue(null),
     createAndEnforcePrimary: jest.fn(),
+    createVoiceSample: jest.fn(),
     reorder: jest.fn().mockResolvedValue(undefined),
     setPrimary: jest.fn().mockResolvedValue(undefined),
     setShowreel: jest.fn().mockResolvedValue(undefined),
@@ -493,6 +494,61 @@ describe("MediaService", () => {
       ).rejects.toBeInstanceOf(MediaUploadMismatchError);
     });
 
+    // UX phase B3b: the cover and logo keys' flat-name rule.
+    it.each([
+      "talent/t1/image/../../t2/image/x.jpg",
+      "talent/t1/image/sub/x.jpg",
+      "talent/t1/image/.hidden",
+      "talent/t1/image/",
+    ])("rejects the key %j", async (key) => {
+      const { svc, r2, repo } = make();
+      await expect(
+        svc.register("u1", { key, kind: "IMAGE", isPrimary: false }),
+      ).rejects.toBeInstanceOf(MediaUploadMismatchError);
+      expect(r2.headObject).not.toHaveBeenCalled();
+      expect(repo.createAndEnforcePrimary).not.toHaveBeenCalled();
+    });
+
+    it("rejects a thumbKey that is not one flat name under thumb/", async () => {
+      const { svc, repo } = make();
+      repo.countActiveGalleryByTalent.mockResolvedValue(1);
+      await expect(
+        svc.register("u1", {
+          key: "talent/t1/video/xyz.mp4",
+          kind: "VIDEO",
+          isPrimary: false,
+          thumbKey: "talent/t1/thumb/../image/xyz.jpg",
+        }),
+      ).rejects.toBeInstanceOf(MediaUploadMismatchError);
+      expect(repo.createAndEnforcePrimary).not.toHaveBeenCalled();
+    });
+
+    it("leaves out a poster that was never uploaded, keeping the asset", async () => {
+      const { svc, repo, r2 } = make();
+      repo.countActiveGalleryByTalent.mockResolvedValue(1);
+      r2.headObject.mockImplementation(async (key: string) => ({
+        exists: !key.includes("/thumb/"),
+        contentLength: 1234,
+        contentType: null,
+      }));
+      repo.createAndEnforcePrimary.mockResolvedValue(
+        asset({ kind: "VIDEO", isPrimary: false }),
+      );
+      await svc.register("u1", {
+        key: "talent/t1/video/xyz.mp4",
+        kind: "VIDEO",
+        isPrimary: false,
+        durationMs: 30_000,
+        thumbKey: "talent/t1/thumb/xyz.jpg",
+      });
+      expect(r2.headObject).toHaveBeenCalledWith("talent/t1/thumb/xyz.jpg");
+      expect(repo.createAndEnforcePrimary).toHaveBeenCalledWith(
+        "t1",
+        expect.objectContaining({ thumbUrl: null }),
+        { addToSlot: false },
+      );
+    });
+
     it("persists thumbUrl when a valid thumbKey is provided for VIDEO", async () => {
       const { svc, repo } = make();
       repo.countActiveGalleryByTalent.mockResolvedValue(1);
@@ -529,23 +585,30 @@ describe("MediaService", () => {
     });
 
     // UX phase B3b: the voice sample.
-    it("registers a voice sample past a full gallery, never as the cover", async () => {
-      const { svc, repo, r2, talentService } = make();
+    it("registers a voice sample past a full gallery and drops the replaced objects", async () => {
+      const { svc, repo, r2 } = make();
       repo.countActiveGalleryByTalent.mockResolvedValue(15); // full gallery
       r2.headObject.mockResolvedValue({
         exists: true,
         contentLength: 5_000,
         contentType: "audio/mp4",
       });
-      repo.createAndEnforcePrimary.mockResolvedValue(
-        asset({
+      const url = "https://media.dev.example.com/talent/t1/audio/v.m4a";
+      repo.createVoiceSample.mockResolvedValue({
+        asset: asset({
           kind: "AUDIO",
-          url: "https://media.dev.example.com/talent/t1/audio/v.m4a",
+          url,
           isPrimary: false,
           durationMs: 30_000,
           mimeType: "audio/mp4",
         }),
-      );
+        supersededUrls: [
+          "https://media.dev.example.com/talent/t1/audio/old.m4a",
+          // A racing register of the same key: never dropped.
+          url,
+        ],
+      });
+      r2.deleteObject.mockRejectedValueOnce(new Error("R2 down"));
       const view = await svc.register(
         "u1",
         RegisterMediaInput.parse({
@@ -555,26 +618,17 @@ describe("MediaService", () => {
         }),
       );
       expect(repo.countActiveGalleryByTalent).not.toHaveBeenCalled();
-      expect(repo.createAndEnforcePrimary).toHaveBeenCalledWith(
-        "t1",
-        expect.objectContaining({
-          kind: "AUDIO",
-          url: "https://media.dev.example.com/talent/t1/audio/v.m4a",
-          thumbUrl: null,
-          isPrimary: false,
-          isIntro: false,
-          shotType: null,
-          capturedAt: null,
-          durationMs: 30_000,
-          mimeType: "audio/mp4",
-          sizeBytes: 5_000,
-        }),
-        { addToSlot: false },
-      );
+      expect(repo.createAndEnforcePrimary).not.toHaveBeenCalled();
+      expect(repo.createVoiceSample).toHaveBeenCalledWith("t1", {
+        kind: "AUDIO",
+        url,
+        durationMs: 30_000,
+        mimeType: "audio/mp4",
+        sizeBytes: 5_000,
+      });
+      // Best-effort: a failed delete does not fail the register.
+      expect(r2.deleteObject.mock.calls).toEqual([["talent/t1/audio/old.m4a"]]);
       expect(view).toMatchObject({ kind: "AUDIO", isPrimary: false });
-      expect(talentService.recomputeCompletenessForTalent).toHaveBeenCalledWith(
-        "t1",
-      );
     });
 
     it("refuses a voice sample whose stored object is not audio", async () => {

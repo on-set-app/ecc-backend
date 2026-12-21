@@ -7,22 +7,34 @@ import type { Prisma, Project } from "@prisma/client";
 // -----------------------------------------------------------------------------
 //   ARCHIVE  PUBLISHED → DRAFT with archivedAt set: off discovery, back on the
 //            producer's drafts, re-published through the normal submit.
-//   FINISH   PUBLISHED, or an archived draft → CLOSED.
+//   FINISH   → CLOSED from PUBLISHED, or from a DRAFT or REJECTED project
+//            that was live once (firstPublishedAt): an archived draft, or a
+//            live edit that review rejected. Neither can be archived or
+//            deleted, and their applications are still open.
 // =============================================================================
 
-type LifecycleFacts = Pick<Project, "status" | "archivedAt">;
-
 /** A published project its producer archived back to drafts. */
-export function isArchivedDraft(project: LifecycleFacts): boolean {
+export function isArchivedDraft(
+  project: Pick<Project, "status" | "archivedAt">,
+): boolean {
   return project.status === "DRAFT" && project.archivedAt !== null;
 }
 
 /** May the project be finished (closed) now? */
-export function isClosable(project: LifecycleFacts): boolean {
-  return project.status === "PUBLISHED" || isArchivedDraft(project);
+export function isClosable(
+  project: Pick<Project, "status" | "firstPublishedAt">,
+): boolean {
+  if (project.status === "PUBLISHED") return true;
+  return (
+    (project.status === "DRAFT" || project.status === "REJECTED") &&
+    project.firstPublishedAt !== null
+  );
 }
 
 /** isClosable, as the guard on the close write. */
 export const CLOSABLE_PROJECT_WHERE = {
-  OR: [{ status: "PUBLISHED" }, { status: "DRAFT", archivedAt: { not: null } }],
+  OR: [
+    { status: "PUBLISHED" },
+    { status: { in: ["DRAFT", "REJECTED"] }, firstPublishedAt: { not: null } },
+  ],
 } satisfies Prisma.ProjectWhereInput;

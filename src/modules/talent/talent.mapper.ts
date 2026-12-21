@@ -314,9 +314,11 @@ function toOwnerView(
     .map(toMediaAssetView);
 
   // UX phase B3b: the voice sample, never part of the gallery above. A
-  // partial unique index keeps one live AUDIO row; the newest wins anyway.
+  // partial unique index keeps one live one; the newest wins anyway. A live
+  // AUDIO row with a dialect is a retired sample (production round 3), never
+  // the voice sample.
   const voice = assets
-    .filter((m) => m.kind === "AUDIO")
+    .filter((m) => m.kind === "AUDIO" && m.dialect === null)
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
 
   // socialLinks is a jsonb column — validate on read so a malformed

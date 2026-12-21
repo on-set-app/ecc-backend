@@ -5,7 +5,8 @@
 //     https only (http upgraded); a bad value is 400 VALIDATION_FAILED at its
 //     path and writes nothing;
 //   - an older build's whole-profile save sends the stored website back: it
-//     is kept as it is even when it predates the https rule;
+//     is kept as it is even when it predates the https rule; a stored
+//     website is served only as an http(s) link (otherwise null);
 //   - what each audience sees: the owner (GET /v1/producers/me) gets the
 //     account phone read-only, talents and the public (GET /v1/producers/:id,
 //     GET /v1/public/producers/:id) get country and links and never the
@@ -189,13 +190,22 @@ describe("integration — producer profile extras (UX phase B3b)", () => {
     );
 
     it.each([
-      ["an http link", "http://nileads.example/old"],
-      ["another scheme", "ftp://files.nileads.example"],
-      ["a link over the limit", `https://nileads.example/${"a".repeat(320)}`],
+      ["an http link", "http://nileads.example/old", true],
+      [
+        "a link over the limit",
+        `https://nileads.example/${"a".repeat(320)}`,
+        true,
+      ],
+      ["another scheme", "ftp://files.nileads.example", false],
+      ["a script link", "javascript:alert(1)", false],
     ])(
       "takes an older build's whole-profile save with %s stored as the website",
-      async (_label, stored) => {
-        const { auth, userId } = await createProducer({
+      async (_label, stored, served) => {
+        const {
+          auth,
+          userId,
+          res: created,
+        } = await createProducer({
           ...BODY,
           country: "AE",
           portfolioLinks: ["https://vimeo.com/a"],
@@ -205,13 +215,22 @@ describe("integration — producer profile extras (UX phase B3b)", () => {
           where: { userId },
           data: { website: stored },
         });
+        // Served only as an http(s) link; anything else reads as null.
+        const shown = served ? stored : null;
         const own = (await getMe(auth)).body;
-        // The edit screen's body: every field it knows, read back as it is.
+        expect(own.website).toBe(shown);
+        const pub = await http()
+          .get(`/v1/public/producers/${created.body.id}`)
+          .expect(200);
+        expect(pub.body.website).toBe(shown);
+
+        // The edit screen's body: every field it knows, read back as it is
+        // (the website only when it is not empty).
         const res = await patchMe(auth, {
           companyName: own.companyName,
           governorate: own.governorate,
           city: own.city,
-          website: own.website,
+          ...(own.website ? { website: own.website } : {}),
           foundedYear: null,
           accountGroup: own.accountGroup,
           contactName: own.contactName,
@@ -220,11 +239,19 @@ describe("integration — producer profile extras (UX phase B3b)", () => {
           socialLinks: own.socialLinks,
         }).expect(200);
         expect(ProducerOwnView.parse(res.body)).toMatchObject({
-          website: stored,
+          website: shown,
           country: "AE",
           portfolioLinks: ["https://vimeo.com/a"],
           about: "Edited on an older build.",
         });
+        // Kept as stored either way.
+        expect(
+          (
+            await prisma.producerProfile.findUniqueOrThrow({
+              where: { userId },
+            })
+          ).website,
+        ).toBe(stored);
 
         // A new value is held to the https rule.
         await patchMe(auth, { website: "http://nileads.example/new" }).expect(

@@ -124,6 +124,39 @@ export class MediaRepository {
     );
   }
 
+  /**
+   * UX phase B3b: register the talent's one voice sample. Under the talent
+   * lock it supersedes (soft-deletes) every live AUDIO row: the voice
+   * sample, and any retired dialect sample the round-3 sweep missed. Their
+   * URLs come back so the caller can drop the objects once this commits.
+   * Outside the gallery: no position, no flags, no ready-tab change. The
+   * partial unique index MediaAsset_talentId_voice_key is the backstop.
+   */
+  async createVoiceSample(
+    talentId: string,
+    data: Omit<Prisma.MediaAssetUncheckedCreateInput, "talentId">,
+  ): Promise<{ asset: MediaAsset; supersededUrls: string[] }> {
+    return retryOnUniqueViolation(() =>
+      this.prisma.$transaction(async (tx) => {
+        await lockTalent(tx, talentId);
+        const live = await tx.mediaAsset.findMany({
+          where: { talentId, kind: "AUDIO", deletedAt: null },
+          select: { id: true, url: true },
+        });
+        if (live.length > 0) {
+          await tx.mediaAsset.updateMany({
+            where: { id: { in: live.map((m) => m.id) } },
+            data: { deletedAt: new Date() },
+          });
+        }
+        const asset = await tx.mediaAsset.create({
+          data: { ...data, talentId },
+        });
+        return { asset, supersededUrls: live.map((m) => m.url) };
+      }),
+    );
+  }
+
   private async createInTx(
     tx: Prisma.TransactionClient,
     talentId: string,
@@ -208,15 +241,6 @@ export class MediaRepository {
         });
       }
     }
-    // UX phase B3b: one voice sample per talent. A new one supersedes the
-    // live one (soft delete, under the talent lock; the partial unique index
-    // MediaAsset_talentId_voice_key is the backstop).
-    if (data.kind === "AUDIO") {
-      await tx.mediaAsset.updateMany({
-        where: { talentId, kind: "AUDIO", deletedAt: null },
-        data: { deletedAt: new Date() },
-      });
-    }
     // Talent profile phase (B1): a video registered as the intro takes the
     // flag from the previous intro.
     const isIntro = data.kind === "VIDEO" && data.isIntro === true;
@@ -238,12 +262,8 @@ export class MediaRepository {
       isShowreel = activeShowreels === 0;
     }
     // New gallery assets append at the end of the talent's order (a
-    // replaced digital's successor takes its place instead). The voice
-    // sample is not in the gallery order: it stays at 0.
-    const position =
-      data.kind === "AUDIO"
-        ? 0
-        : (inheritPosition ?? (await this.nextPosition(tx, talentId)));
+    // replaced digital's successor takes its place instead).
+    const position = inheritPosition ?? (await this.nextPosition(tx, talentId));
     const created = await tx.mediaAsset.create({
       data: {
         ...data,

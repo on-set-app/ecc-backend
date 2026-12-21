@@ -558,6 +558,36 @@ describe("ProjectService — shoot days + pin (production round 1)", () => {
       expect.anything(),
     );
   });
+
+  // UX phase B3b: an archived draft keeps its applicants.
+  it.each([
+    ["tells the applicants of an archived draft", new Date(), true],
+    ["stays silent for a draft that was never live", null, false],
+  ] as const)("%s when the shoot moves", async (_, archivedAt, told) => {
+    const { svc, repo } = makeService();
+    const draft = makeProjectRow({
+      status: "DRAFT",
+      archivedAt,
+      shootStart: new Date(Date.now() + 30 * DAY_MS),
+      shootEnd: new Date(Date.now() + 32 * DAY_MS),
+    });
+    repo.findById.mockResolvedValue(withRoles(draft));
+    repo.update.mockResolvedValue(withRoles(draft));
+    repo.findLiveApplicants.mockResolvedValue([
+      { userId: "u-t1", applicationId: "a1" },
+    ]);
+    await svc.update("u1", "pr1", {
+      shootStart: new Date(Date.now() + 40 * DAY_MS).toISOString(),
+      shootEnd: new Date(Date.now() + 42 * DAY_MS).toISOString(),
+    });
+    const emit = (svc as unknown as { events: { emitAsync: jest.Mock } }).events
+      .emitAsync;
+    const datesChanged = emit.mock.calls.filter(
+      ([event]) => event === "project.dates_changed",
+    );
+    expect(datesChanged).toHaveLength(told ? 1 : 0);
+    expect(repo.update.mock.calls[0][1].status).toBeUndefined();
+  });
 });
 
 describe("ProjectService.update", () => {
@@ -699,8 +729,8 @@ describe("ProjectService.update", () => {
     const DAY = 24 * 60 * 60 * 1000;
     const live = makeProjectRow({
       status: "PUBLISHED",
-      shootStart: new Date(Date.now() + 30 * DAY),
-      shootEnd: new Date(Date.now() + 32 * DAY),
+      shootStart: new Date(Date.now() + 30 * DAY_MS),
+      shootEnd: new Date(Date.now() + 32 * DAY_MS),
     });
     repo.findById.mockResolvedValue(withRoles(live));
     const moved = {
@@ -3025,28 +3055,50 @@ describe("ProjectService.close", () => {
     expect(repo.closeProject).not.toHaveBeenCalled();
   });
 
-  it("closes an archived draft like a published project", async () => {
-    const { svc, repo } = makeService();
-    repo.findById.mockResolvedValue(
-      withRoles(
-        makeProjectRow({
-          status: "DRAFT",
-          archivedAt: new Date("2026-08-01T10:00:00Z"),
-        }),
-      ),
-    );
-    repo.findLiveBookings.mockResolvedValue([]);
-    repo.closeProject.mockResolvedValue({
-      raced: false,
-      project: withRoles(makeProjectRow({ status: "CLOSED" })),
-      rolesClosed: 1,
-    });
+  it.each([
+    ["an archived draft", "DRAFT", new Date("2026-08-01T10:00:00Z")],
+    ["a draft once live (a rejected live edit, edited)", "DRAFT", null],
+    ["a rejected live edit", "REJECTED", null],
+  ] as const)(
+    "closes %s like a published project",
+    async (_, status, archivedAt) => {
+      const { svc, repo } = makeService();
+      repo.findById.mockResolvedValue(
+        withRoles(
+          makeProjectRow({
+            status,
+            archivedAt,
+            firstPublishedAt: new Date("2026-07-01T10:00:00Z"),
+          }),
+        ),
+      );
+      repo.findLiveBookings.mockResolvedValue([]);
+      repo.closeProject.mockResolvedValue({
+        raced: false,
+        project: withRoles(makeProjectRow({ status: "CLOSED" })),
+        rolesClosed: 1,
+      });
 
-    const view = await svc.close("u1", "pr1");
+      const view = await svc.close("u1", "pr1");
 
-    expect(view).toMatchObject({ status: "CLOSED", archivedAt: null });
-    expect(repo.closeProject).toHaveBeenCalled();
-  });
+      expect(view).toMatchObject({ status: "CLOSED", archivedAt: null });
+      expect(repo.closeProject).toHaveBeenCalled();
+    },
+  );
+
+  it.each(["DRAFT", "REJECTED"] as const)(
+    "still refuses a %s project that was never live",
+    async (status) => {
+      const { svc, repo } = makeService();
+      repo.findById.mockResolvedValue(
+        withRoles(makeProjectRow({ status, firstPublishedAt: null })),
+      );
+      await expect(svc.close("u1", "pr1")).rejects.toMatchObject({
+        code: "PROJECT_INVALID_TRANSITION",
+      });
+      expect(repo.closeProject).not.toHaveBeenCalled();
+    },
+  );
 
   it("answers 200 when a concurrent close got there first", async () => {
     const { svc, repo } = makeService();

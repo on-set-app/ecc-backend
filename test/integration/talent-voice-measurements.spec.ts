@@ -6,10 +6,15 @@
 //   - the public profile reads gives them like chest / waist / hips: the
 //     owner, verified producers and admins see them, everyone else null;
 //   - the voice sample (media kind AUDIO): presign, register, replace (one
-//     live row, also under concurrency), delete; it never enters the gallery
-//     (GET /v1/media, the profile's `media`, reorder, the gallery cap), it
-//     is refused by the gallery endpoints, it rides on `voiceSample` for
-//     every audience that gets `media`, and apply refuses its id;
+//     live row, also under concurrency, and the replaced object is removed
+//     from storage), delete; it never enters the gallery (GET /v1/media, the
+//     profile's `media`, reorder, the gallery cap), it is refused by the
+//     gallery endpoints, it rides on `voiceSample` for every audience that
+//     gets `media`, and apply refuses its id;
+//   - a live sample from the retired per-dialect voice-over is never served
+//     as the voice sample, and the next register supersedes it;
+//   - the sample is withheld with the profile from a blocked producer, and
+//     while the profile is hidden by its owner or by moderation;
 //   - auth: no token 401, a producer 403, another talent's sample 403.
 // R2 is replaced by spies on R2Service (headObject / deleteObject).
 // =============================================================================
@@ -210,6 +215,9 @@ describe("integration — talent measurements and voice sample (UX phase B3b)", 
     return res.body.id as string;
   }
 
+  /** The storage key behind a public media URL (what deleteObject gets). */
+  const keyOf = (url: string) => url.slice(url.indexOf("talent/"));
+
   const liveVoiceIds = async (talentId: string) =>
     (
       await prisma.mediaAsset.findMany({
@@ -377,8 +385,14 @@ describe("integration — talent measurements and voice sample (UX phase B3b)", 
       });
       expect(await liveVoiceIds(t.talentId)).toEqual([first.body.id]);
 
+      const deleteObject = jest.mocked(R2Service.prototype.deleteObject);
+      deleteObject.mockClear();
       const second = await registerVoice(t, { durationMs: 30_000 }).expect(201);
       expect(await liveVoiceIds(t.talentId)).toEqual([second.body.id]);
+      // The replaced object goes too (best-effort, after commit).
+      expect(deleteObject.mock.calls).toEqual([
+        [keyOf(first.body.url as string)],
+      ]);
       const me = await getMe(t.token);
       expect(me.body.voiceSample).toMatchObject({
         id: second.body.id,
@@ -395,6 +409,35 @@ describe("integration — talent measurements and voice sample (UX phase B3b)", 
         .expect(204);
       expect(await liveVoiceIds(t.talentId)).toEqual([]);
       expect((await getMe(t.token)).body.voiceSample).toBeNull();
+    });
+
+    it("never shows a live retired dialect sample, and supersedes it with the next one", async () => {
+      const t = await makeTalent();
+      // What the revision before round 3's retirement could still write.
+      const legacy = await prisma.mediaAsset.create({
+        data: {
+          talentId: t.talentId,
+          kind: "AUDIO",
+          url: ctx.app
+            .get(R2Service, { strict: false })
+            .publicUrlFor(`talent/${t.talentId}/audio/legacy-egyptian.m4a`),
+          dialect: "EGYPTIAN",
+        },
+      });
+      for (const res of [
+        await getMe(t.token),
+        await request(server).get(`/v1/public/talents/${t.talentId}`),
+      ]) {
+        expect(res.body.voiceSample).toBeNull();
+        expect(JSON.stringify(res.body)).not.toContain(legacy.url);
+      }
+
+      const deleteObject = jest.mocked(R2Service.prototype.deleteObject);
+      deleteObject.mockClear();
+      const voice = await registerVoice(t).expect(201);
+      expect(await liveVoiceIds(t.talentId)).toEqual([voice.body.id]);
+      expect(deleteObject.mock.calls).toEqual([[keyOf(legacy.url)]]);
+      expect((await getMe(t.token)).body.voiceSample.id).toBe(voice.body.id);
     });
 
     it("keeps one live sample when two registers race", async () => {
@@ -593,6 +636,53 @@ describe("integration — talent measurements and voice sample (UX phase B3b)", 
       expect(
         (res.body.media as { kind: string }[]).every((m) => m.kind !== "AUDIO"),
       ).toBe(true);
+    });
+
+    it.each([
+      ["a producer the talent blocked", "blocked"],
+      ["a HIDDEN profile", "hidden"],
+      ["a moderation hide", "moderated"],
+    ] as const)("is withheld with the profile from %s", async (_, withheld) => {
+      const t = await makeTalent();
+      await registerPhoto(t);
+      const voice = await registerVoice(t).expect(201);
+      const producer = await makeProducer(true);
+      const { id: producerId } =
+        await prisma.producerProfile.findFirstOrThrow();
+      await prisma.talentProfile.update({
+        where: { id: t.talentId },
+        data:
+          withheld === "blocked"
+            ? { blockedProducers: [producerId] }
+            : withheld === "hidden"
+              ? { visibility: "HIDDEN" }
+              : { hiddenAt: new Date() },
+      });
+
+      // Built one at a time (see "stays out of the gallery endpoints").
+      const reads: (() => request.Test)[] = [
+        () =>
+          request(server).get(`/v1/talents/${t.talentId}`).set(auth(producer)),
+        () =>
+          request(server)
+            .get(`/v1/public/talents/by-slug/${t.slug}`)
+            .set(auth(producer)),
+      ];
+      if (withheld !== "blocked") {
+        // Nobody but the owner reads a hidden profile.
+        reads.push(
+          () => request(server).get(`/v1/public/talents/${t.talentId}`),
+          () => request(server).get(`/v1/public/talents/by-slug/${t.slug}`),
+        );
+      }
+      for (const read of reads) {
+        const res = await read();
+        expect(res.status).toBe(404);
+        expect(res.body).not.toHaveProperty("voiceSample");
+        expect(JSON.stringify(res.body)).not.toContain(voice.body.url);
+      }
+      // The owner still has it.
+      expect((await getMe(t.token)).body.voiceSample.id).toBe(voice.body.id);
     });
 
     it("is listed on the admin user detail with the rest of the media", async () => {

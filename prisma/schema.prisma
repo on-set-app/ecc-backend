@@ -140,7 +140,7 @@ enum LocationPrecision {
 // AUDIO row was soft-deleted by 20261124150000_retire_voice_over.
 // UX phase B3b: AUDIO is back as the talent's one voice sample (no dialect).
 // A partial unique index (migration 20261221150000_ux_b3b_profile_extras)
-// keeps one live AUDIO per talent.
+// keeps one live dialect-less AUDIO per talent.
 enum MediaKind {
   IMAGE
   VIDEO
@@ -1041,8 +1041,8 @@ model Project {
   // predate this column read as NULL rather than as "closed at the epoch".
   closedAt         DateTime?
   // UX phase B3b: when the producer archived this project (took it off
-  // discovery, back to the drafts). Set only while status = DRAFT (a CHECK in
-  // migration 20261221150000_ux_b3b_profile_extras); submit and close clear it.
+  // discovery, back to the drafts). Read only while status = DRAFT; submit,
+  // close and account closure clear it.
   archivedAt       DateTime?
   // QA 2026-11-02 (P0): when this project first went live. Set once by the
   // first approval and never cleared, so a project that was published,
@@ -1261,6 +1261,9 @@ model MediaAsset {
   // Retired with AUDIO voice samples (production round 3): it named the
   // dialect a sample demonstrated. Only the soft-deleted AUDIO rows carry a
   // value; nothing reads or writes it any more.
+  // UX phase B3b: a voice sample never carries one. A live AUDIO row that
+  // does is a retired sample the round-3 sweep missed: never read as the
+  // voice sample, outside its unique index, superseded by the next one.
   dialect    String?
   // ON-SET Phase 2: comp-card slot type (IMAGE only; Phase 4 backfills
   // existing photos to OTHER and ships the typed-slot upload UX).

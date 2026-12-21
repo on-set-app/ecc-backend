@@ -6,15 +6,18 @@ import type { PrismaClient } from "@prisma/client";
 import {
   disconnectTestPrisma,
   getTestPrisma,
+  withRollback,
 } from "../helpers/database-test-helper";
 
 // =============================================================================
 // UX phase B3b — migration 20261221150000_ux_b3b_profile_extras.
 // -----------------------------------------------------------------------------
 // Global setup deployed it. This spec checks what the database itself holds
-// to: the defaults an existing row reads, the country and archived-draft
-// CHECKs and the one-live-voice-sample partial unique index; and, from the
-// file, that it sets the lock timeout first and rewrites no stored value.
+// to: the defaults an existing row reads, the country CHECK, no CHECK on
+// archivedAt, and the one-live-voice-sample partial unique index, which live
+// retired dialect samples never meet (also replayed from the file over them,
+// in a transaction rolled back so the index is never left dropped); and, from
+// the file, that it sets the lock timeout first and rewrites no stored value.
 // =============================================================================
 
 const MIGRATION_SQL = readFileSync(
@@ -32,6 +35,11 @@ const STATEMENTS = MIGRATION_SQL.split("\n")
   .split(";")
   .map((s) => s.trim())
   .filter((s) => s.length > 0);
+
+/** The voice-sample index, as the file builds it. */
+const VOICE_INDEX = STATEMENTS.find((s) =>
+  s.includes('"MediaAsset_talentId_voice_key"'),
+);
 
 const PHONE_PREFIX = "+2010772150";
 
@@ -116,16 +124,25 @@ describe("integration — profile extras migration (UX phase B3b)", () => {
     kind: "AUDIO" | "IMAGE",
     createdAt: string,
     deletedAt: string | null = null,
+    opts: { client?: PrismaClient; dialect?: string } = {},
   ) =>
-    prisma.mediaAsset.create({
+    (opts.client ?? prisma).mediaAsset.create({
       data: {
         talentId,
         kind,
         url: `https://example.test/media/${talentId}/${kind}/${createdAt}`,
         createdAt: new Date(createdAt),
         deletedAt: deletedAt ? new Date(deletedAt) : null,
+        dialect: opts.dialect ?? null,
       },
     });
+  /** A live per-dialect sample of the retired kind, as the old revision wrote. */
+  const insertLegacy = (
+    talentId: string,
+    dialect: string,
+    createdAt: string,
+    client?: PrismaClient,
+  ) => insertMedia(talentId, "AUDIO", createdAt, null, { client, dialect });
 
   beforeAll(async () => {
     prisma = getTestPrisma();
@@ -176,7 +193,7 @@ describe("integration — profile extras migration (UX phase B3b)", () => {
     expect(await set("")).toBe("23514");
   });
 
-  it("keeps archivedAt null unless the project is a draft", async () => {
+  it("puts no CHECK on archivedAt: a revision that predates it can still move the row", async () => {
     const id = await makeProject("PUBLISHED");
     const set = (status: string, archivedAt: string | null) =>
       sqlState(
@@ -185,11 +202,10 @@ describe("integration — profile extras migration (UX phase B3b)", () => {
         archivedAt,
         id,
       );
-    expect(await set("PUBLISHED", "2026-12-21T10:00:00Z")).toBe("23514");
     expect(await set("DRAFT", "2026-12-21T10:00:00Z")).toBeNull();
-    expect(await set("PENDING_REVIEW", "2026-12-21T10:00:00Z")).toBe("23514");
-    expect(await set("CLOSED", "2026-12-21T10:00:00Z")).toBe("23514");
-    expect(await set("PENDING_REVIEW", null)).toBeNull();
+    // The previous revision's submit leaves archivedAt behind.
+    expect(await set("PENDING_REVIEW", "2026-12-21T10:00:00Z")).toBeNull();
+    expect(await set("CLOSED", "2026-12-21T10:00:00Z")).toBeNull();
   });
 
   it("allows one live voice sample per talent, any number of deleted ones", async () => {
@@ -217,6 +233,41 @@ describe("integration — profile extras migration (UX phase B3b)", () => {
     // Another talent has their own.
     const other = await makeTalent();
     await insertMedia(other, "AUDIO", "2026-01-09T00:00:00Z");
+
+    // Live retired dialect samples are outside the index, however many.
+    await insertLegacy(talentId, "EGYPTIAN", "2026-01-10T00:00:00Z");
+    await insertLegacy(talentId, "GULF", "2026-01-11T00:00:00Z");
+  });
+
+  it("builds the index over live retired dialect samples (two for one talent, one for another)", async () => {
+    expect(VOICE_INDEX).toContain('"dialect" IS NULL');
+    // Outside the transaction: it holds the table lock DROP INDEX takes.
+    const two = await makeTalent();
+    const one = await makeTalent();
+    const built = await withRollback(async (tx) => {
+      await tx.$executeRawUnsafe(
+        'DROP INDEX IF EXISTS "MediaAsset_talentId_voice_key"',
+      );
+      await insertLegacy(two, "EGYPTIAN", "2026-01-01T00:00:00Z", tx);
+      await insertLegacy(two, "LEVANTINE", "2026-01-02T00:00:00Z", tx);
+      await insertLegacy(one, "GULF", "2026-01-03T00:00:00Z", tx);
+      await tx.$executeRawUnsafe(VOICE_INDEX as string);
+      const index = await tx.$queryRawUnsafe<unknown[]>(
+        `SELECT 1 FROM pg_indexes WHERE indexname = 'MediaAsset_talentId_voice_key'`,
+      );
+      const live = await tx.mediaAsset.count({
+        where: { talentId: { in: [two, one] }, deletedAt: null },
+      });
+      return { index: index.length, live };
+    });
+    // Built, and nothing soft-deleted to build it.
+    expect(built).toEqual({ index: 1, live: 3 });
+
+    // The rollback left the deployed index in place.
+    const still = await prisma.$queryRawUnsafe<unknown[]>(
+      `SELECT 1 FROM pg_indexes WHERE indexname = 'MediaAsset_talentId_voice_key'`,
+    );
+    expect(still).toHaveLength(1);
   });
 
   it("sets the lock timeout first and rewrites no stored value", () => {
