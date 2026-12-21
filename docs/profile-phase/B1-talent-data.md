@@ -167,11 +167,13 @@ What holds, and why:
   - register (the slot count, the supersede, the intro hand-over and the showreel auto-designation);
   - set intro and set showreel;
   - relabel;
-  - delete.
+  - delete;
+  - reorder and set primary (they write several rows of the talent; the lock keeps them from deadlocking
+    against a delete that promotes a showreel).
 
   Two of these for the same talent run one after the other. So a counted slot cannot be overfilled, and a
   delete cannot land in the middle of a flag move: it waits for the lock. Clearing the intro (one guarded
-  update of one flag) and reordering (positions only) take no lock and need none.
+  update of one flag) takes no lock and needs none.
 - **Set intro / set showreel.** Under the lock, the transaction:
   1. re-reads the target (a live VIDEO of the talent; otherwise 404 before anything is written);
   2. clears the previous flag;

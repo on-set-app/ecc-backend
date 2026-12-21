@@ -245,28 +245,34 @@ export class MediaRepository {
    * depth against races with concurrent deletes.
    */
   async reorder(talentId: string, ids: readonly string[]): Promise<void> {
-    await this.prisma.$transaction(
-      ids.map((id, index) =>
-        this.prisma.mediaAsset.updateMany({
+    // Talent lock first, like every other multi-row media write, so a
+    // reorder can't deadlock against a delete that promotes a showreel
+    // (both touch two rows of the same talent).
+    await this.prisma.$transaction(async (tx) => {
+      await lockTalent(tx, talentId);
+      for (const [index, id] of ids.entries()) {
+        await tx.mediaAsset.updateMany({
           where: { id, talentId, deletedAt: null },
           data: { position: index },
-        }),
-      ),
-    );
+        });
+      }
+    });
   }
 
   /** Demote any current primary and promote `id`, atomically. */
   async setPrimary(talentId: string, id: string): Promise<void> {
-    await this.prisma.$transaction([
-      this.prisma.mediaAsset.updateMany({
+    // Talent lock first, for the same reason as reorder.
+    await this.prisma.$transaction(async (tx) => {
+      await lockTalent(tx, talentId);
+      await tx.mediaAsset.updateMany({
         where: { talentId, isPrimary: true, deletedAt: null, NOT: { id } },
         data: { isPrimary: false },
-      }),
-      this.prisma.mediaAsset.updateMany({
+      });
+      await tx.mediaAsset.updateMany({
         where: { id, talentId, deletedAt: null },
         data: { isPrimary: true },
-      }),
-    ]);
+      });
+    });
   }
 
   private async nextPosition(

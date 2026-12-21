@@ -11,8 +11,8 @@
 //   - a target deleted before the flag transaction, or after its re-read,
 //     leaves the old intro / showreel in place; a delete takes the talent
 //     lock, so it queues behind a flag move and self-heals the showreel from
-//     the row as read under that lock; of two concurrent deletes one wins and
-//     the other is 404;
+//     the row as read under that lock; of two concurrent deletes one wins,
+//     both answer 204, and only the winner removes the R2 objects;
 //   - PATCH /v1/media/:id relabels a photo (shotType / capturedAt), never
 //     deletes anything, refuses a full slot and a VIDEO;
 //   - auth: unauthenticated 401, producers 403, another talent's asset 403
@@ -504,7 +504,7 @@ describe("integration — talent profile media (B1)", () => {
       afterReRead(async () => {
         deleting = start(deleteReq(t.token, target.id));
         // The delete queues behind setShowreel's talent lock.
-        await waitForLockWaiters(1);
+        expect(await waitForLockWaiters(1)).toBe(true);
       });
 
       await setShowreel(t.token, target.id).expect(204);
@@ -573,6 +573,8 @@ describe("integration — talent profile media (B1)", () => {
           return row;
         });
 
+      const deleteObject = jest.mocked(R2Service.prototype.deleteObject);
+      deleteObject.mockClear();
       const results = await Promise.all([
         start(deleteReq(t.token, reel.id)),
         start(deleteReq(t.token, reel.id)),
@@ -583,10 +585,13 @@ describe("integration — talent profile media (B1)", () => {
       expect(results.map((r) => r.status)).toEqual([204, 204]);
       const rows = await prisma.mediaAsset.findMany({
         where: { id: reel.id },
-        select: { deletedAt: true },
+        select: { deletedAt: true, thumbUrl: true },
       });
       expect(rows).toHaveLength(1);
       expect(rows[0].deletedAt).not.toBeNull();
+      // Only the winner removes the R2 objects: the file, and its poster
+      // when it has one.
+      expect(deleteObject).toHaveBeenCalledTimes(rows[0].thumbUrl ? 2 : 1);
       // The showreel self-healed exactly once.
       expect(await liveShowreels(t.talentId)).toEqual([other.id]);
     });
@@ -916,6 +921,61 @@ describe("integration — talent profile media (B1)", () => {
         shotType: "CANDID",
       }).expect(400);
       expect(unknown.body.code).toBe("VALIDATION_FAILED");
+    });
+  });
+
+  // ===========================================================================
+  describe("order and primary under the talent lock", () => {
+    it("PATCH /v1/media/order reorders, and POST /:id/primary leaves exactly one primary", async () => {
+      const t = await makeTalent();
+      const a = await register(t);
+      const b = await register(t);
+      const c = await register(t);
+
+      const res = await request(server)
+        .patch("/v1/media/order")
+        .set(auth(t.token))
+        .send({ ids: [c.id, a.id, b.id] })
+        .expect(200);
+      expect((res.body as { id: string }[]).map((m) => m.id)).toEqual([
+        c.id,
+        a.id,
+        b.id,
+      ]);
+
+      await request(server)
+        .post(`/v1/media/${b.id}/primary`)
+        .set(auth(t.token))
+        .expect(204);
+      const primaries = await prisma.mediaAsset.findMany({
+        where: { talentId: t.talentId, deletedAt: null, isPrimary: true },
+        select: { id: true },
+      });
+      expect(primaries).toEqual([{ id: b.id }]);
+    });
+
+    it("a reorder racing a showreel delete never fails, and one showreel remains", async () => {
+      const t = await makeTalent();
+      const reel = await register(t, { kind: "VIDEO" });
+      const other = await register(t, { kind: "VIDEO" });
+      const photo = await register(t);
+
+      const [ordered, deleted] = await Promise.all([
+        request(server)
+          .patch("/v1/media/order")
+          .set(auth(t.token))
+          .send({ ids: [other.id, photo.id, reel.id] })
+          .then((r) => r),
+        request(server)
+          .delete(`/v1/media/${reel.id}`)
+          .set(auth(t.token))
+          .then((r) => r),
+      ]);
+      // The reorder runs first (200) or after the delete, when its id set
+      // is stale (409 MEDIA_ORDER_INVALID); never a 500 from a deadlock.
+      expect([200, 409]).toContain(ordered.status);
+      expect(deleted.status).toBe(204);
+      expect((await flags(t.talentId)).showreel).toEqual([other.id]);
     });
   });
 
