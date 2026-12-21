@@ -5,10 +5,11 @@ import { adultCutoff, minorTalentWhere } from "../project/minor-roles-cleanup";
 import { ageRangeWhere } from "./talent.repository";
 
 // =============================================================================
-// Producer talent search — the age-range condition (B3). The SQL itself runs
-// in test/integration/playing-age-matching.spec.ts; this pins the shape and
-// the dob conversion, which is the one the service used before B3 (local
-// calendar date of `new Date()`, `ageMax + 1` years for the older bound).
+// Producer talent search — the age-range condition (B3, and the hidden-age
+// privacy fix). The SQL itself runs in test/integration/playing-age-matching
+// .spec.ts and hidden-age-search.spec.ts; this pins the shape and the dob
+// conversion, which is the one the service used before B3 (local calendar
+// date of `new Date()`, `ageMax + 1` years for the older bound).
 // =============================================================================
 
 const NOW = new Date(2026, 11, 19, 15, 30);
@@ -26,7 +27,7 @@ describe("ageRangeWhere", () => {
     expect(ageRangeWhere({ min: undefined, max: undefined }, NOW)).toEqual([]);
   });
 
-  it("matches an adult's playing age by overlap, everyone else on dob", () => {
+  it("matches an adult's playing age by overlap, minors and adults who show their age on dob", () => {
     expect(ageRangeWhere({ min: 25, max: 35 }, NOW)).toEqual([
       {
         OR: [
@@ -38,10 +39,12 @@ describe("ageRangeWhere", () => {
           },
           {
             OR: [
-              { playingAgeMin: null },
-              { playingAgeMax: null },
               { isMinor: true },
               { dob: { gt: CUTOFF } },
+              {
+                hideAge: false,
+                OR: [{ playingAgeMin: null }, { playingAgeMax: null }],
+              },
             ],
             dob: { gte: dobBound(36), lte: dobBound(25) },
           },
@@ -61,10 +64,12 @@ describe("ageRangeWhere", () => {
       },
       {
         OR: [
-          { playingAgeMin: null },
-          { playingAgeMax: null },
           { isMinor: true },
           { dob: { gt: CUTOFF } },
+          {
+            hideAge: false,
+            OR: [{ playingAgeMin: null }, { playingAgeMax: null }],
+          },
         ],
         dob: { lte: dobBound(30) },
       },
@@ -82,10 +87,12 @@ describe("ageRangeWhere", () => {
       },
       {
         OR: [
-          { playingAgeMin: null },
-          { playingAgeMax: null },
           { isMinor: true },
           { dob: { gt: CUTOFF } },
+          {
+            hideAge: false,
+            OR: [{ playingAgeMin: null }, { playingAgeMax: null }],
+          },
         ],
         dob: { gte: dobBound(41) },
       },
@@ -108,6 +115,54 @@ describe("ageRangeWhere", () => {
     expect(adultBranch).toMatchObject({
       isMinor: false,
       dob: { lte: CUTOFF },
+    });
+  });
+
+  // The four groups an age search sorts talents into (see ageRangeWhere).
+  describe("hidden age", () => {
+    type Branch = Record<string, unknown> & {
+      OR?: Array<Record<string, unknown>>;
+    };
+    const branches = () => {
+      const [where] = ageRangeWhere({ min: 30, max: 40 }, NOW);
+      const [playing, byDob] = where.OR as Branch[];
+      return { playing, byDob };
+    };
+
+    it("group 1: matches an adult's playing age whatever hideAge says", () => {
+      const { playing } = branches();
+      expect(playing).not.toHaveProperty("hideAge");
+      expect(playing).toMatchObject({ isMinor: false, dob: { lte: CUTOFF } });
+    });
+
+    it("group 2: matches a minor, by flag or dob, on dob whatever hideAge says", () => {
+      const { byDob } = branches();
+      // Standalone alternatives, so hideAge never narrows them.
+      expect(byDob.OR).toEqual(
+        expect.arrayContaining(
+          minorTalentWhere(NOW).OR as Prisma.TalentProfileWhereInput[],
+        ),
+      );
+      expect(byDob.dob).toEqual({ gte: dobBound(41), lte: dobBound(30) });
+    });
+
+    it("groups 3 and 4: an adult with no playing age is matched on dob only while they show their age", () => {
+      const { byDob } = branches();
+      const adultsOnDob = (byDob.OR ?? []).filter(
+        (alt) => !("isMinor" in alt) && !("dob" in alt),
+      );
+      // The only other way into the dob branch: no playing age AND hideAge
+      // off. A hidden-age adult without one matches neither branch.
+      expect(adultsOnDob).toEqual([
+        {
+          hideAge: false,
+          OR: [{ playingAgeMin: null }, { playingAgeMax: null }],
+        },
+      ]);
+    });
+
+    it("applies only with an age range: no range, no condition", () => {
+      expect(ageRangeWhere(undefined, NOW)).toEqual([]);
     });
   });
 

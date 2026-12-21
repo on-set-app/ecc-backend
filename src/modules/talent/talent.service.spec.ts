@@ -37,6 +37,7 @@ type RepoMock = {
   hasApplicationToProducer: jest.Mock;
   hasLiveApplicationToProducer: jest.Mock;
   hasAcceptedBookingWithProducer: jest.Mock;
+  countReadinessCredits: jest.Mock;
 };
 
 // Sprint 3: TalentService now requires ProducerRepository for the
@@ -95,6 +96,7 @@ function makeRepo(): RepoMock {
     hasAcceptedBookingWithProducer: jest.fn().mockResolvedValue(false),
     findBlockedProducerIds: jest.fn(),
     findBlockedProducers: jest.fn().mockResolvedValue([]),
+    countReadinessCredits: jest.fn().mockResolvedValue(0),
   };
 }
 
@@ -120,6 +122,8 @@ function baseProfile(overrides: Partial<TalentProfile> = {}): TalentProfile {
     hipsCm: null,
     availabilityStatus: "OPEN",
     busyUntil: null,
+    sectionsSavedAt: {},
+    readyTabs: [],
     voiceActingBackFlaggedAt: null,
     gender: "FEMALE",
     dob: new Date("2000-04-18"),
@@ -481,6 +485,7 @@ describe("TalentService", () => {
       expect.objectContaining({
         bio: "Actor since 2015. Call [hidden] or [hidden]",
       }),
+      expect.anything(),
     );
   });
 

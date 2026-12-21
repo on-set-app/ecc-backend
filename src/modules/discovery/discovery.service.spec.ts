@@ -1,5 +1,7 @@
 import type { Project, Role } from "@prisma/client";
 
+import { MATCH_TIER_STRONG } from "@shared";
+
 import { DiscoveryService, toMatchInput } from "./discovery.service";
 import type {
   DiscoverableRoleRow,
@@ -49,6 +51,9 @@ function makeProfile(overrides: Record<string, unknown> = {}) {
     dialects: ["EGYPTIAN"],
     governorate: "Cairo",
     dob: new Date("1996-01-01T00:00:00Z"),
+    // B4: ready for the Acting tab, so the not-ready cap stays out of the
+    // way of the facet tests; the cap has its own test below.
+    readyTabs: ["ACTING"],
     ...overrides,
   };
 }
@@ -131,14 +136,20 @@ function makeRow(
 
 function makeService(
   talentProfile: { id: string; userId: string } | null = null,
+  // B4: READINESS_MATCH_CAP, off by default as in production.
+  opts: { readinessMatchCap?: boolean } = {},
 ) {
   const repo = makeRepo();
   const talents = makeTalents(talentProfile);
   const events = makeEvents();
+  const config = {
+    readiness: { matchCap: opts.readinessMatchCap === true },
+  };
   const svc = new DiscoveryService(
     repo as unknown as DiscoveryRepository,
     talents as unknown as ConstructorParameters<typeof DiscoveryService>[1],
     events as unknown as ConstructorParameters<typeof DiscoveryService>[2],
+    config as unknown as ConstructorParameters<typeof DiscoveryService>[3],
   );
   return { svc, repo, talents, events };
 }
@@ -356,6 +367,32 @@ describe("DiscoveryService — sort=MATCH", () => {
       100,
     );
     expect(await ranked({ heightCm: 180, weightKg: 80 })).toMatchObject(range);
+  });
+
+  // Talent profile phase (B4): the stored ready tabs reach the scorer, but
+  // only with READINESS_MATCH_CAP on.
+  describe("readiness cap (READINESS_MATCH_CAP)", () => {
+    const scored = async (readyTabs: string[], readinessMatchCap: boolean) => {
+      const { svc, repo } = makeService(makeProfile({ readyTabs }), {
+        readinessMatchCap,
+      });
+      repo.listOpenCandidates.mockResolvedValue([makeRow({ id: "fit" })]);
+      const r = await svc.listOpenRoles("u1", { limit: 20, sort: "MATCH" });
+      return r.items[0].matchPct;
+    };
+
+    it("on: caps a role one point under Strong for a talent not ready for its tab", async () => {
+      expect(await scored(["ACTING"], true)).toBe(100);
+      expect(await scored([], true)).toBe(MATCH_TIER_STRONG - 1);
+      // Ready for another tab only: still not ready for this role's.
+      expect(await scored(["MODELING"], true)).toBe(MATCH_TIER_STRONG - 1);
+    });
+
+    it("off: never caps, whatever is stored", async () => {
+      expect(await scored(["ACTING"], false)).toBe(100);
+      expect(await scored([], false)).toBe(100);
+      expect(await scored(["MODELING"], false)).toBe(100);
+    });
   });
 
   // Talent profile phase (B3): the talent's playing age replaces their real
@@ -875,7 +912,7 @@ describe("toMatchInput — playing age", () => {
   it("passes an adult's playing age", () => {
     const input = toMatchInput(
       profile({ dob: new Date("1990-03-01T00:00:00Z") }),
-      now,
+      { now },
     );
     expect(input).toMatchObject({
       age: 36,
@@ -887,7 +924,7 @@ describe("toMatchInput — playing age", () => {
   it("drops it when the flag says minor", () => {
     const input = toMatchInput(
       profile({ isMinor: true, dob: new Date("1990-03-01T00:00:00Z") }),
-      now,
+      { now },
     );
     expect(input).toMatchObject({ playingAgeMin: null, playingAgeMax: null });
   });
@@ -895,7 +932,7 @@ describe("toMatchInput — playing age", () => {
   it("drops it when the dob says under 18 and the flag disagrees", () => {
     const input = toMatchInput(
       profile({ dob: new Date("2010-06-15T00:00:00Z") }),
-      now,
+      { now },
     );
     expect(input).toMatchObject({
       age: 16,
@@ -906,10 +943,29 @@ describe("toMatchInput — playing age", () => {
 
   it("counts the 18th birthday itself as adult, a day before as minor", () => {
     expect(
-      toMatchInput(profile({ dob: new Date("2008-12-21T00:00:00Z") }), now),
+      toMatchInput(profile({ dob: new Date("2008-12-21T00:00:00Z") }), {
+        now,
+      }),
     ).toMatchObject({ age: 18, playingAgeMin: 20 });
     expect(
-      toMatchInput(profile({ dob: new Date("2008-12-22T00:00:00Z") }), now),
+      toMatchInput(profile({ dob: new Date("2008-12-22T00:00:00Z") }), {
+        now,
+      }),
     ).toMatchObject({ age: 17, playingAgeMin: null });
+  });
+
+  // B3 and B4 together: the readiness switch only adds readyTabs, and never
+  // changes the age facet.
+  it("adds readyTabs only with the readiness cap on, ages unchanged", () => {
+    const row = profile({
+      dob: new Date("1990-03-01T00:00:00Z"),
+      readyTabs: ["ACTING"],
+    });
+    const off = toMatchInput(row, { now });
+    const on = toMatchInput(row, { now, readinessCap: true });
+    expect(off).not.toHaveProperty("readyTabs");
+    expect(on).toMatchObject({ readyTabs: ["ACTING"] });
+    const { readyTabs: _unused, ...rest } = on;
+    expect(rest).toEqual(off);
   });
 });

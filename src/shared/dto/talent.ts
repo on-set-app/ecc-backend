@@ -16,6 +16,7 @@ import {
   LocationPrecisionValues,
   MaritalStatusValues,
   normalizeTalentCategories,
+  ProfileTabValues,
   ProfileVisibilityValues,
   SkinToneValues,
   SocialPlatformValues,
@@ -386,6 +387,52 @@ export const RecentBrandView = z.object({
   showBrand: z.boolean().optional(),
 });
 export type RecentBrandView = z.infer<typeof RecentBrandView>;
+
+// =============================================================================
+// Talent profile phase (B4) — readiness per profile tab (shared
+// computeReadiness, matching/readiness.ts). Response-only, every key optional
+// on the views so a client parsing an older server still works.
+// =============================================================================
+
+/** One checklist item; `key` is a READINESS_ITEMS key (unknown keys: tolerate). */
+export const ProfileTabReadinessItem = z.object({
+  key: z.string(),
+  done: z.boolean(),
+});
+export type ProfileTabReadinessItem = z.infer<typeof ProfileTabReadinessItem>;
+
+/** TalentPublicView.readiness (owner only): one entry per tab, in tab order. */
+export const ProfileTabReadiness = z.object({
+  tab: z.enum(ProfileTabValues),
+  ready: z.boolean(),
+  done: z.number().int().min(0),
+  total: z.number().int().min(0),
+  items: z.array(ProfileTabReadinessItem),
+});
+export type ProfileTabReadiness = z.infer<typeof ProfileTabReadiness>;
+
+/**
+ * TalentPublicView.sectionsSavedAt (owner only): when each "can be none"
+ * section was last saved. A missing key was never saved.
+ */
+export const SectionsSavedAtView = z.object({
+  lookChanges: z.string().datetime().optional(),
+  recentBrands: z.string().datetime().optional(),
+  notOpenTo: z.string().datetime().optional(),
+});
+export type SectionsSavedAtView = z.infer<typeof SectionsSavedAtView>;
+
+/**
+ * tabReady on producer-facing payloads (CASTING view, talent search rows,
+ * saved-talent rows): a key per tab the talent's categories open, and only
+ * those; `{}` for a talent with no tab.
+ */
+export const TabReadyView = z.object({
+  ACTING: z.boolean().optional(),
+  COMMERCIAL: z.boolean().optional(),
+  MODELING: z.boolean().optional(),
+});
+export type TabReadyView = z.infer<typeof TabReadyView>;
 
 const MeasurementCm = z
   .number()
@@ -838,9 +885,15 @@ export const TalentSearchRow = z.object({
   // durationSec is null when the upload never reported a duration. Optional
   // on the wire so a client parsing rows from an older server still works.
   reel: TalentSearchReel.nullable().optional(),
+  // Talent profile phase (B4): ready per tab, from the stored readiness.
+  tabReady: TabReadyView.optional(),
 });
 export type TalentSearchRow = z.infer<typeof TalentSearchRow>;
 
+// Talent profile phase (B4): with a category that opens a profile tab, ready
+// talent come first. A talent whose readiness changes mid-scroll can repeat
+// or be missed, like any keyset feed whose sort key changes; clients dedupe
+// rows by id.
 export const TalentSearchResult = z.object({
   items: z.array(z.lazy(() => TalentSearchRow)),
   nextCursor: z.string().nullable(),
@@ -972,6 +1025,13 @@ export const TalentPublicView = z.object({
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .nullable()
     .optional(),
+  // Talent profile phase (B4). Owner only: `readiness` (live computed, the
+  // talent's tabs in tab order) and `sectionsSavedAt`. CASTING (producers and
+  // admins) only: `tabReady`, from the stored readiness. ABSENT for every
+  // other audience; PUBLIC never gets tabReady (a ranking signal).
+  readiness: z.array(ProfileTabReadiness).optional(),
+  sectionsSavedAt: SectionsSavedAtView.optional(),
+  tabReady: TabReadyView.optional(),
   // Owner view only (round 4 set 3, decision 5): the one-time prompts to
   // show, at most one per session, the app's choice. MODELING_KIND while the
   // categories hold MODEL; VOICE_ACTING_BACK for talents flagged at the

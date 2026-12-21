@@ -64,17 +64,21 @@ with the minor-consent OR). The SQL Prisma emits for `ageMin=25&ageMax=35`:
 AND (("isMinor" = false AND "dob" <= $adultCutoff
       AND "playingAgeMin" IS NOT NULL AND "playingAgeMin" <= 35
       AND "playingAgeMax" IS NOT NULL AND "playingAgeMax" >= 25)
-  OR (("playingAgeMin" IS NULL OR "playingAgeMax" IS NULL
-       OR "isMinor" = true OR "dob" > $adultCutoff)
+  OR (("isMinor" = true OR "dob" > $adultCutoff
+       OR ("hideAge" = false
+           AND ("playingAgeMin" IS NULL OR "playingAgeMax" IS NULL)))
       AND "dob" >= $older AND "dob" <= $younger))
 ```
 
 `$adultCutoff` is `adultCutoff(now)` from `project/minor-roles-cleanup.ts`, the cutoff and shape
-`minorTalentWhere` uses (`isMinor OR dob > cutoff`). The two branches are exact complements (`dob` and
-`isMinor` are NOT NULL). Both playing-age columns are tested on both branches, so a half-set row (which
+`minorTalentWhere` uses (`isMinor OR dob > cutoff`). The two branches never overlap (`dob` and `isMinor`
+are NOT NULL). The `hideAge` term is the hidden-age privacy fix
+([docs/privacy/hidden-age-search.md](../privacy/hidden-age-search.md)): an adult who hides their age and
+gave no playing age matches neither branch, so any search with an age range leaves them out. Before that
+fix the dob branch took every adult without a playing age, and the two branches were exact complements. Both playing-age columns are tested on both branches, so a half-set row (which
 the CHECK prevents) takes the dob branch, the same as `roleAgeFits`. One side alone drops the open end on both branches:
 
-| Query | Adult with a playing age | Everyone else (as before) |
+| Query | Adult with a playing age | Minors, and adults with no playing age who show their age (as before) |
 |---|---|---|
 | `ageMin` and `ageMax` | `playingAgeMin <= ageMax AND playingAgeMax >= ageMin` | `dob` between both bounds |
 | `ageMin` only | `playingAgeMax >= ageMin` | `dob <= now − ageMin years` |
@@ -92,8 +96,8 @@ age, exactly as before B3: any range starting at 18 or above still leaves every 
 playing age they set.
 
 A hidden-age talent with a playing age is matched on the playing age only, so searching their real age
-(`ageMin = ageMax = <real age>`) no longer finds them. A hidden-age talent without a playing age is still
-matched on dob, as before.
+(`ageMin = ageMax = <real age>`) no longer finds them. A hidden-age adult without a playing age is left out
+of every search with an age range (the privacy fix above); a hidden-age minor is still matched on dob.
 
 ## Age comparisons found and left alone
 
@@ -149,5 +153,5 @@ matched on dob, as before.
   `ageBucket`. A second review made it hold by the dob as well (see the rule above).
 - **One source for the search range.** The repository takes the range in years and derives the dob bounds
   itself, so the two branches can't drift apart.
-- **Real-age behaviour of hidden-age talents is unchanged.** A hideAge talent without a playing age is
-  still filtered by dob in producer search, as before.
+- **Hidden-age adults without a playing age** were still filtered by dob in B3. The privacy fix that
+  followed leaves them out of age searches instead; see docs/privacy/hidden-age-search.md.

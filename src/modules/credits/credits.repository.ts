@@ -3,6 +3,8 @@ import type { Booking, ProducerProfile, Project, Role } from "@prisma/client";
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
+import { ON_SET_CREDIT_WHERE } from "./on-set-credit";
+
 // =============================================================================
 // CreditsRepository — Prisma reads only.
 // -----------------------------------------------------------------------------
@@ -62,12 +64,7 @@ export class CreditsRepository {
 
   listCreditsForTalent(filter: CreditsListFilter): Promise<CreditRow[]> {
     return this.prisma.booking.findMany({
-      where: {
-        talentId: filter.talentId,
-        status: "COMPLETED",
-        completedAt: { not: null },
-        role: { project: { deletedAt: null } },
-      },
+      where: { talentId: filter.talentId, ...ON_SET_CREDIT_WHERE },
       include: {
         role: { include: { project: true } },
         producer: true,
@@ -80,12 +77,7 @@ export class CreditsRepository {
 
   countCreditsForTalent(talentId: string): Promise<number> {
     return this.prisma.booking.count({
-      where: {
-        talentId,
-        status: "COMPLETED",
-        completedAt: { not: null },
-        role: { project: { deletedAt: null } },
-      },
+      where: { talentId, ...ON_SET_CREDIT_WHERE },
     });
   }
 
