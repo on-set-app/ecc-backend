@@ -13,11 +13,13 @@ import type {
   TalentSearchRow,
 } from "@shared";
 import {
+  computeReadiness,
   isRecentBrandMonth,
   normalizeTalentCategories,
   RecentBrandEntry,
   SkillPick,
   SocialLink,
+  tabReadyOf,
   toPlatformDay,
   TrainingEntry,
 } from "@shared";
@@ -28,6 +30,7 @@ import { ageBucketOf, ageFromDob } from "./helpers/age";
 import { computeCompleteness } from "./helpers/completeness";
 import { lastActiveBucket } from "./helpers/last-active";
 import { pendingTalentPrompts } from "./helpers/pending-prompts";
+import { parseSectionsSavedAt, readinessInputOf } from "./helpers/readiness";
 import { buildVerifiedCount } from "./helpers/verified-count";
 
 export type TalentWithMedia = TalentProfile & {
@@ -237,6 +240,12 @@ export function toTalentPublicView(
     revealWeight?: boolean;
     /** The clock for availability and the recent-brands window (tests). */
     now?: Date;
+    /**
+     * OWNER only (B4): the talent's external plus On-Set credits. With it
+     * the owner view carries the live `readiness`; the row alone cannot
+     * count COMPLETED bookings (TalentService.ownerView supplies it).
+     */
+    creditCount?: number;
   } = {},
 ): TalentPublicView {
   const audience: TalentViewAudience = opts.viewerIsOwner
@@ -244,7 +253,15 @@ export function toTalentPublicView(
     : (opts.audience ?? "CASTING");
   const now = opts.now ?? new Date();
   const owner = toOwnerView(talent, opts.verified ?? false, now);
-  if (audience === "OWNER") return owner;
+  if (audience === "OWNER") {
+    if (opts.creditCount === undefined) return owner;
+    return {
+      ...owner,
+      readiness: computeReadiness(
+        readinessInputOf(talent, talent.mediaAssets ?? [], opts.creditCount),
+      ),
+    };
+  }
   const casting = audience === "CASTING";
   const revealBody = casting && opts.revealWeight === true;
   return {
@@ -256,6 +273,11 @@ export function toTalentPublicView(
     waistCm: revealBody ? (owner.waistCm ?? null) : null,
     hipsCm: revealBody ? (owner.hipsCm ?? null) : null,
     recentBrands: recentBrandsForOthers(owner.recentBrands ?? []),
+    // B4: producers and admins see ready-per-tab from the stored readiness
+    // (a ranking signal, so not on the PUBLIC view).
+    ...(casting && {
+      tabReady: tabReadyOf(owner.categories, talent.readyTabs),
+    }),
     ...pickShared(owner),
   };
 }
@@ -395,6 +417,8 @@ function toOwnerView(
     waistCm: talent.waistCm ?? null,
     hipsCm: talent.hipsCm ?? null,
     ...effectiveAvailability(talent.availabilityStatus, talent.busyUntil, now),
+    // Talent profile phase (B4): owner only (not in SHARED_KEYS).
+    sectionsSavedAt: parseSectionsSavedAt(talent.sectionsSavedAt),
     hiddenAt: talent.hiddenAt?.toISOString() ?? null,
     hiddenReason: talent.hiddenReason ?? null,
     blockedProducerIds: [...talent.blockedProducers],
@@ -446,14 +470,15 @@ export function toTalentSearchRow(
   const assets = (talent.mediaAssets ?? []).filter((m) => m.deletedAt === null);
   const primary = assets.find((m) => m.isPrimary && m.kind === "IMAGE");
   const city = talent.locationPrecision === "GOVERNORATE" ? null : talent.city;
+  // Defensive canonical mapping (legacy PG values → ON-SET six).
+  const categories = normalizeTalentCategories(talent.categories);
   return {
     id: talent.id,
     displayName: talent.displayName,
     // Grid tiles render small — serve the thumbnail when one exists and
     // keep the full-size URL as fallback for legacy rows without thumbs.
     primaryPhotoUrl: primary?.thumbUrl ?? primary?.url ?? null,
-    // Defensive canonical mapping (legacy PG values → ON-SET six).
-    categories: normalizeTalentCategories(talent.categories),
+    categories,
     ageBucket,
     governorate: talent.governorate,
     city,
@@ -463,6 +488,8 @@ export function toTalentSearchRow(
     ratingAvg: talent.ratingCount > 0 ? talent.ratingAvg : null,
     ratingCount: talent.ratingCount,
     reel: toSearchReel(assets),
+    // Talent profile phase (B4): from the stored readiness.
+    tabReady: tabReadyOf(categories, talent.readyTabs),
   };
 }
 

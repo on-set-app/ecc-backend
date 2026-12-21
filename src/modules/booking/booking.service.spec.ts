@@ -180,6 +180,8 @@ function makeTalent(overrides: Partial<TalentProfile> = {}): TalentProfile & {
     hipsCm: null,
     availabilityStatus: "OPEN",
     busyUntil: null,
+    sectionsSavedAt: {},
+    readyTabs: [],
     voiceActingBackFlaggedAt: null,
     gender: "MALE",
     dob: new Date("1995-01-01"),

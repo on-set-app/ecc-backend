@@ -20,8 +20,10 @@ import { BookingClosedError } from "../../common/errors/domain-errors";
 //   - inside its transaction, right after its first row lock
 //     (`assertBookingOpen`). The block takes the talent row and then the
 //     pair's Application rows; booking actions take the Application row (a
-//     rating takes the talent row). Whichever gets there first, the other
-//     waits for it to commit and then reads what it did.
+//     rating takes the talent row; a completion takes the talent row and
+//     then the Application row, talent profile phase B4). Whichever gets
+//     there first, the other waits for it to commit and then reads what it
+//     did.
 // =============================================================================
 
 /** The pair a booking (or an offer about to be one) belongs to. */
