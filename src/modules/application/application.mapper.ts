@@ -8,6 +8,8 @@ import type {
 } from "@prisma/client";
 
 import {
+  genderIdentityOf,
+  genderOf,
   TALENT_MIN_AGE_YEARS,
   type ApplicationRolePreview,
   type ApplicationSkillMatch,
@@ -85,7 +87,9 @@ export function toTalentPreview(
     city: talent.city,
     governorate: talent.governorate,
     ageYears: applicantAge(talent),
-    gender: talent.gender ?? null,
+    // UX phase B3a: the list shipped builds know, and the new list.
+    gender: genderOf(talent.gender),
+    genderIdentity: genderIdentityOf(talent.gender),
     categories: [...talent.categories],
     // Highlight = first 3 skills. Sprint 4 schema uses bare strings; once
     // SkillProficiencyChip ships with levels (Sprint 5), pick top by level.
