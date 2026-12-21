@@ -125,6 +125,10 @@ export const ErrorCodes = {
   // is the problem), and a block between the two parties (403).
   MESSAGE_ONLY_CONTACT: "MESSAGE_ONLY_CONTACT",
   THREAD_BLOCKED: "THREAD_BLOCKED",
+  // UX phase B2: 400 on a send whose replyToMessageId cannot be replied to;
+  // params.reason NOT_IN_THREAD (unknown id or another thread's message, one
+  // answer for both) | SYSTEM_MESSAGE (ReplyTargetRefusalReasonValues).
+  REPLY_TARGET_INVALID: "REPLY_TARGET_INVALID",
 
   // Reviews (Sprint 8)
   REVIEW_NOT_ELIGIBLE: "REVIEW_NOT_ELIGIBLE",

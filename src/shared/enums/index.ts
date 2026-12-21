@@ -853,6 +853,16 @@ export const MessageKinds = {
 export const ThreadStateValues = ["OPEN", "CLOSED"] as const;
 export type ThreadState = (typeof ThreadStateValues)[number];
 
+// UX phase B2: why a reply target was refused (REPLY_TARGET_INVALID's
+// params.reason). NOT_IN_THREAD covers an unknown id and a message of
+// another thread alike, so other threads' ids are never confirmed.
+export const ReplyTargetRefusalReasonValues = [
+  "NOT_IN_THREAD",
+  "SYSTEM_MESSAGE",
+] as const;
+export type ReplyTargetRefusalReason =
+  (typeof ReplyTargetRefusalReasonValues)[number];
+
 // Anti-leakage classifier — what kind of disallowed content was detected
 // in a USER message body. Drives the sanitization label shown to the
 // sender ("we removed a phone number / email / external link").
