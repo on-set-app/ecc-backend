@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { MediaKindValues, ShotTypeValues, type ShotType } from "../enums";
 
-// Gallery cap counts every active asset: IMAGE + VIDEO are the only kinds a
-// talent can upload (AUDIO voice samples were retired in production round 3).
+// Gallery cap counts the active IMAGE + VIDEO assets. The AUDIO voice sample
+// (UX phase B3b) is not in the gallery and not counted: one per talent.
 export const MEDIA_MAX_GALLERY_ASSETS_PER_TALENT = 15;
 export const MEDIA_MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10 MB
 export const MEDIA_MAX_VIDEO_BYTES = 100 * 1024 * 1024; // 100 MB
@@ -16,6 +16,18 @@ export const MEDIA_ALLOWED_IMAGE_TYPES = [
 export const MEDIA_ALLOWED_VIDEO_TYPES = [
   "video/mp4",
   "video/quicktime",
+] as const;
+
+// UX phase B3b: the voice sample. One live AUDIO asset per talent; a new one
+// replaces it. Its length is bounded like a video's (RegisterMediaInput
+// durationMs, MEDIA_MAX_VIDEO_DURATION_MS). audio/x-m4a is what iOS file
+// pickers report for an .m4a file.
+export const MEDIA_MAX_AUDIO_BYTES = 10 * 1024 * 1024; // 10 MB
+export const MEDIA_ALLOWED_AUDIO_TYPES = [
+  "audio/mp4",
+  "audio/x-m4a",
+  "audio/mpeg",
+  "audio/aac",
 ] as const;
 
 // Video poster thumbnails: client-generated JPEG uploaded alongside the
@@ -182,6 +194,21 @@ export const RegisterMediaInput = z
     addToSlot: z.boolean().optional(),
   })
   .superRefine((data, ctx) => {
+    // UX phase B3b: a voice sample is never the cover and has no poster.
+    if (data.kind === "AUDIO" && data.isPrimary) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["isPrimary"],
+        message: "isPrimary does not apply to AUDIO assets",
+      });
+    }
+    if (data.kind === "AUDIO" && data.thumbKey) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["thumbKey"],
+        message: "thumbKey only applies to IMAGE and VIDEO assets",
+      });
+    }
     if (data.kind !== "VIDEO" && data.isIntro) {
       ctx.addIssue({
         code: "custom",

@@ -568,10 +568,12 @@ export type ProfileVisibility = (typeof ProfileVisibilityValues)[number];
 export const LocationPrecisionValues = ["CITY", "GOVERNORATE"] as const;
 export type LocationPrecision = (typeof LocationPrecisionValues)[number];
 
-// Production round 3: AUDIO (dialect voice samples) is retired. It stays in
-// the PG MediaKind enum for the soft-deleted rows; the API neither accepts
-// nor emits it.
-export const MediaKindValues = ["IMAGE", "VIDEO"] as const;
+// Production round 3 retired AUDIO (dialect voice samples). UX phase B3b:
+// AUDIO is back as the talent's one voice sample. It never enters the
+// gallery (GET /v1/media, TalentPublicView.media): it is read from
+// TalentPublicView.voiceSample, so builds that know only IMAGE and VIDEO
+// never meet it.
+export const MediaKindValues = ["IMAGE", "VIDEO", "AUDIO"] as const;
 export type MediaKind = (typeof MediaKindValues)[number];
 
 // Social platforms a talent may link on their public profile. Rendered as

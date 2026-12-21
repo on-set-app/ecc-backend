@@ -15,9 +15,9 @@ import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { PrismaService } from "../../infra/prisma/prisma.service";
 import { syncReadyTabs } from "../talent/helpers/readiness";
 
-// The gallery is IMAGE + VIDEO — the only kinds a talent can upload. The
-// filter keeps any leftover row of the retired AUDIO kind (production round
-// 3) out of every list, count and ordering.
+// The gallery is IMAGE + VIDEO. The filter keeps the AUDIO voice sample (UX
+// phase B3b; one per talent, outside the gallery) out of every gallery list,
+// count and ordering.
 const GALLERY_KINDS = ["IMAGE", "VIDEO"] as const;
 
 // Typed comp-card slot list is shared (shared/dto/media.ts) — the service
@@ -208,6 +208,15 @@ export class MediaRepository {
         });
       }
     }
+    // UX phase B3b: one voice sample per talent. A new one supersedes the
+    // live one (soft delete, under the talent lock; the partial unique index
+    // MediaAsset_talentId_voice_key is the backstop).
+    if (data.kind === "AUDIO") {
+      await tx.mediaAsset.updateMany({
+        where: { talentId, kind: "AUDIO", deletedAt: null },
+        data: { deletedAt: new Date() },
+      });
+    }
     // Talent profile phase (B1): a video registered as the intro takes the
     // flag from the previous intro.
     const isIntro = data.kind === "VIDEO" && data.isIntro === true;
@@ -229,8 +238,12 @@ export class MediaRepository {
       isShowreel = activeShowreels === 0;
     }
     // New gallery assets append at the end of the talent's order (a
-    // replaced digital's successor takes its place instead).
-    const position = inheritPosition ?? (await this.nextPosition(tx, talentId));
+    // replaced digital's successor takes its place instead). The voice
+    // sample is not in the gallery order: it stays at 0.
+    const position =
+      data.kind === "AUDIO"
+        ? 0
+        : (inheritPosition ?? (await this.nextPosition(tx, talentId)));
     const created = await tx.mediaAsset.create({
       data: {
         ...data,

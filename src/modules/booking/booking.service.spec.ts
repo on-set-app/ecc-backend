@@ -119,6 +119,7 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     rejectionReason: null,
     rolesFrozen: false,
     closedAt: null,
+    archivedAt: null,
     applyDeadline: null,
     coverUrl: null,
     addressLine: null,
@@ -180,6 +181,9 @@ function makeTalent(overrides: Partial<TalentProfile> = {}): TalentProfile & {
     chestCm: null,
     waistCm: null,
     hipsCm: null,
+    inseamCm: null,
+    shouldersCm: null,
+    topSize: null,
     availabilityStatus: "OPEN",
     busyUntil: null,
     sectionsSavedAt: {},
@@ -287,6 +291,8 @@ function makeProducer(
     jobTitle: null,
     about: null,
     socialLinks: [],
+    country: "EG",
+    portfolioLinks: [],
     ...overrides,
   };
 }

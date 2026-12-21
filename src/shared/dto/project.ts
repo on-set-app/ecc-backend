@@ -779,6 +779,10 @@ export const ProjectView = z.object({
   // see it; the owner sees it marked hidden, with the reason.
   hiddenAt: z.string().datetime().nullable(),
   hiddenReason: z.string().nullable(),
+  // UX phase B3b: when the producer archived this published project back to
+  // drafts (POST /projects/:id/archive). Non-null only while it is an
+  // archived DRAFT; submit and close clear it.
+  archivedAt: z.string().datetime().nullable().optional(),
   roles: z.array(RoleView),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),

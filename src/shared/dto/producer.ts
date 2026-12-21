@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { ProducerAccountGroupValues, ProducerEntityTypeValues } from "../enums";
+import { isCountryCode } from "../taxonomy/countries";
 import { EgyptGovernorates } from "../taxonomy/egypt";
 import { PRODUCER_ACCOUNT_TYPE_KEY_MAX_LENGTH } from "../taxonomy/producer-account-types";
 import { MEDIA_ALLOWED_IMAGE_TYPES, MEDIA_MAX_IMAGE_BYTES } from "./media";
@@ -81,6 +82,50 @@ const AccountTypeKey = z
   .min(1)
   .max(PRODUCER_ACCOUNT_TYPE_KEY_MAX_LENGTH);
 
+// --- UX phase B3b: links and country ----------------------------------------
+export const PRODUCER_LINK_MAX_LENGTH = 300;
+export const PRODUCER_PORTFOLIO_LINKS_MAX = 5;
+
+/** An absolute https URL with a host, as typed (no normalisation). */
+function isHttpsLink(value: string): boolean {
+  if (!/^https:\/\/[^/?#\s]/i.test(value)) return false;
+  try {
+    return new URL(value).protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * An https link (website, portfolio). Trimmed, at most 300 characters.
+ * `http://` is upgraded to `https://` rather than refused: older builds send
+ * whatever the producer typed. Any other scheme, or no URL, is refused.
+ * Exported for the PATCH website check (see UpdateProducerProfileInput).
+ */
+export const ProducerHttpsLink = z
+  .string()
+  .trim()
+  .transform((value) => value.replace(/^http:\/\//i, "https://"))
+  .pipe(
+    z
+      .string()
+      .max(PRODUCER_LINK_MAX_LENGTH)
+      .refine(isHttpsLink, { message: "must be an https link" }),
+  );
+
+/** Up to five portfolio links, deduplicated (first one kept). */
+const PortfolioLinks = z
+  .array(ProducerHttpsLink)
+  .max(PRODUCER_PORTFOLIO_LINKS_MAX)
+  .transform((links) => Array.from(new Set(links)));
+
+/** ISO 3166-1 alpha-2 (shared COUNTRY_CODES), any case in, upper case out. */
+const Country = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .refine(isCountryCode, { message: "must be an ISO 3166-1 alpha-2 code" });
+
 /**
  * Talent's social-link rules (host allowlist, one link per platform, https,
  * full-array replace), minus WEBSITE: a producer has `website` for that.
@@ -113,7 +158,8 @@ const ProducerProfileFields = z.object({
   city: z.string().trim().min(1),
   // Q2.9: taxonomy key, localised client-side.
   governorate: z.enum(EgyptGovernorates),
-  website: z.string().url().optional(),
+  // UX phase B3b: https only (http upgraded), at most 300 characters.
+  website: ProducerHttpsLink.optional(),
   foundedYear: FoundedYear.optional(),
   /**
    * Round 4 set 2 — company or individual; decides which documents the
@@ -149,6 +195,10 @@ const ProducerProfileFields = z.object({
   /** Public. Contact details in it are redacted, as in a talent bio. */
   about: About.optional(),
   socialLinks: ProducerSocialLinksInput.optional(),
+  // UX phase B3b. Public. country defaults to EG; portfolioLinks replaces
+  // the stored list.
+  country: Country.optional(),
+  portfolioLinks: PortfolioLinks.optional(),
 });
 
 export const CreateProducerProfileInput = ProducerProfileFields.superRefine(
@@ -169,6 +219,10 @@ export type CreateProducerProfileInput = z.infer<
 export const UpdateProducerProfileInput =
   ProducerProfileFields.partial().extend({
     // Null clears each of these. `logoKey` is the key from the logo presign.
+    // UX phase B3b: `website` keeps the old rule (any URL) here. Older builds
+    // send the stored website back on every save, and it may predate the
+    // https rule: ProducerService keeps a value equal to the stored one as it
+    // is and holds any other to ProducerHttpsLink.
     website: z.string().url().nullable().optional(),
     foundedYear: FoundedYear.nullable().optional(),
     logoKey: z.string().trim().min(1).max(300).nullable().optional(),
@@ -176,6 +230,8 @@ export const UpdateProducerProfileInput =
     contactName: ContactField.nullable().optional(),
     jobTitle: ContactField.nullable().optional(),
     about: About.nullable().optional(),
+    // UX phase B3b: null stores [].
+    portfolioLinks: PortfolioLinks.nullable().optional(),
   });
 export type UpdateProducerProfileInput = z.infer<
   typeof UpdateProducerProfileInput
@@ -219,6 +275,11 @@ export const ProducerPublicView = z.object({
   accountTypeKey: z.string(),
   about: z.string().nullable(),
   socialLinks: z.array(SocialLink),
+
+  // --- UX phase B3b (optional on the wire) -------------------------------
+  // ISO 3166-1 alpha-2; portfolio links in the producer's order.
+  country: z.string().optional(),
+  portfolioLinks: z.array(z.string()).optional(),
 });
 export type ProducerPublicView = z.infer<typeof ProducerPublicView>;
 
@@ -259,6 +320,9 @@ export const ProducerOwnView = ProducerPublicView.extend({
   // public view.
   contactName: z.string().nullable(),
   jobTitle: z.string().nullable(),
+  // UX phase B3b: the account's phone (written by PUT /v1/me/phone), so the
+  // edit form opens filled. The owner's eyes only: never on the public view.
+  phone: z.string().nullable().optional(),
 });
 export type ProducerOwnView = z.infer<typeof ProducerOwnView>;
 

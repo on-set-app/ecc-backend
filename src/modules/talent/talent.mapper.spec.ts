@@ -88,15 +88,50 @@ function talent(mediaAssets: MediaAsset[]): TalentWithMedia {
   } as unknown as TalentWithMedia;
 }
 
-describe("toTalentPublicView — retired voice samples", () => {
-  it("never exposes AUDIO assets, as voiceSamples or in the gallery", () => {
+describe("toTalentPublicView — voice sample (UX phase B3b)", () => {
+  it("keeps AUDIO out of the gallery and gives the newest live one as voiceSample", () => {
     const view = toTalentPublicView(
-      talent([image(), audio("EGYPTIAN"), audio("LEVANTINE")]),
+      talent([
+        image(),
+        audio("EGYPTIAN"),
+        audio("LEVANTINE", { createdAt: new Date("2026-04-20T00:00:00Z") }),
+        audio("GULF", {
+          createdAt: new Date("2026-04-21T00:00:00Z"),
+          deletedAt: new Date("2026-04-22T00:00:00Z"),
+        }),
+      ]),
     );
     expect(view).not.toHaveProperty("voiceSamples");
     expect(view.media.map((m) => m.kind)).toEqual(["IMAGE"]);
     expect(view.primaryPhotoUrl).toBe("https://media/headshot.jpg");
+    expect(view.voiceSample).toMatchObject({
+      id: "audio-LEVANTINE",
+      kind: "AUDIO",
+      url: "https://media/voice-levantine.mp3",
+      durationMs: 12000,
+      isPrimary: false,
+    });
+    expect(view.voiceSample).not.toHaveProperty("dialect");
   });
+
+  it("is null without a live voice sample", () => {
+    expect(toTalentPublicView(talent([image()])).voiceSample).toBeNull();
+    expect(
+      toTalentPublicView(
+        talent([image(), audio("EGYPTIAN", { deletedAt: new Date() })]),
+      ).voiceSample,
+    ).toBeNull();
+  });
+
+  it.each(["OWNER", "CASTING", "PUBLIC"] as const)(
+    "goes to %s, like the gallery",
+    (audience) => {
+      const view = toTalentPublicView(talent([image(), audio("EGYPTIAN")]), {
+        audience,
+      });
+      expect(view.voiceSample?.id).toBe("audio-EGYPTIAN");
+    },
+  );
 
   it("never carries a dialect on a gallery asset", () => {
     const view = toTalentPublicView(talent([image()]));
@@ -593,6 +628,11 @@ describe("toTalentPublicView — non-owner allow-list", () => {
     "hipsCm",
     "availabilityStatus",
     "busyUntil",
+    // UX phase B3b.
+    "inseamCm",
+    "shouldersCm",
+    "topSize",
+    "voiceSample",
   ].sort();
 
   function full(): TalentWithMedia {
@@ -652,6 +692,27 @@ describe("toTalentPublicView — non-owner allow-list", () => {
       toTalentPublicView(full(), { audience: "PUBLIC", revealWeight: true })
         .weightKg,
     ).toBeNull();
+  });
+
+  it("gives inseam, shoulders and top size like chest / waist / hips (UX phase B3b)", () => {
+    const measured = {
+      ...full(),
+      chestCm: 90,
+      inseamCm: 80,
+      shouldersCm: 45,
+      topSize: "M",
+    } as unknown as TalentWithMedia;
+    const body = (opts: Parameters<typeof toTalentPublicView>[1]) => {
+      const v = toTalentPublicView(measured, opts);
+      return [v.chestCm, v.inseamCm, v.shouldersCm, v.topSize];
+    };
+    const shown = [90, 80, 45, "M"];
+    const hidden = [null, null, null, null];
+    expect(body({ audience: "OWNER" })).toEqual(shown);
+    expect(body({ audience: "CASTING", revealWeight: true })).toEqual(shown);
+    expect(body({ audience: "CASTING" })).toEqual(hidden);
+    expect(body({ audience: "PUBLIC", revealWeight: true })).toEqual(hidden);
+    expect(body({ audience: "PUBLIC" })).toEqual(hidden);
   });
 
   it("still gives the owner the owner-only fields", () => {

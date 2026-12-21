@@ -511,7 +511,14 @@ export class ApplicationRepository {
   ): Promise<MediaAsset[]> {
     if (mediaIds.length === 0) return Promise.resolve([]);
     return this.prisma.mediaAsset.findMany({
-      where: { id: { in: [...mediaIds] }, talentId, deletedAt: null },
+      // UX phase B3b: gallery kinds only, so no applicant view (read by
+      // builds that know only IMAGE and VIDEO) lists the AUDIO voice sample.
+      where: {
+        id: { in: [...mediaIds] },
+        talentId,
+        deletedAt: null,
+        kind: { in: ["IMAGE", "VIDEO"] },
+      },
     });
   }
 

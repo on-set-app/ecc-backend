@@ -243,13 +243,55 @@ describe("MediaService", () => {
       ).rejects.toBeInstanceOf(NotFoundError);
     });
 
-    it("refuses AUDIO presigns at the DTO boundary (voice samples retired)", () => {
-      const parsed = CreateUploadUrlInput.safeParse({
-        kind: "AUDIO",
-        contentType: "audio/mpeg",
-        sizeBytes: 100_000,
-      });
-      expect(parsed.success).toBe(false);
+    // UX phase B3b: the voice sample.
+    it.each([
+      ["audio/mp4", "m4a"],
+      ["audio/x-m4a", "m4a"],
+      ["audio/mpeg", "mp3"],
+      ["audio/aac", "aac"],
+    ])(
+      "presigns a voice sample (%s) under audio/ as .%s, outside the gallery cap",
+      async (contentType, ext) => {
+        const { svc, repo, r2 } = make();
+        repo.countActiveGalleryByTalent.mockResolvedValue(15); // full gallery
+        await svc.createUploadUrl(
+          "u1",
+          CreateUploadUrlInput.parse({
+            kind: "AUDIO",
+            contentType,
+            sizeBytes: 100_000,
+          }),
+        );
+        expect(repo.countActiveGalleryByTalent).not.toHaveBeenCalled();
+        expect(r2.createPresignedPut).toHaveBeenCalledWith({
+          key: expect.stringMatching(
+            new RegExp(`^talent/t1/audio/[0-9A-HJKMNP-TV-Z]{26}\\.${ext}$`),
+          ),
+          contentType,
+          contentLength: 100_000,
+        });
+      },
+    );
+
+    it("refuses a voice sample that is not audio, or over 10 MB", async () => {
+      const { svc, r2 } = make();
+      await expect(
+        svc.createUploadUrl("u1", {
+          kind: "AUDIO",
+          contentType: "video/mp4",
+          sizeBytes: 100_000,
+          purpose: "ASSET" as const,
+        }),
+      ).rejects.toBeInstanceOf(MediaContentTypeUnsupportedError);
+      await expect(
+        svc.createUploadUrl("u1", {
+          kind: "AUDIO",
+          contentType: "audio/mp4",
+          sizeBytes: 10 * 1024 * 1024 + 1,
+          purpose: "ASSET" as const,
+        }),
+      ).rejects.toBeInstanceOf(MediaTooLargeError);
+      expect(r2.createPresignedPut).not.toHaveBeenCalled();
     });
 
     it("refuses audio content types for the remaining kinds", async () => {
@@ -486,13 +528,89 @@ describe("MediaService", () => {
       ).rejects.toBeInstanceOf(MediaUploadMismatchError);
     });
 
-    it("refuses AUDIO registers at the DTO boundary (voice samples retired)", () => {
-      const parsed = RegisterMediaInput.safeParse({
-        key: "talent/t1/audio/xyz.mp3",
-        kind: "AUDIO",
-        dialect: "EGYPTIAN",
+    // UX phase B3b: the voice sample.
+    it("registers a voice sample past a full gallery, never as the cover", async () => {
+      const { svc, repo, r2, talentService } = make();
+      repo.countActiveGalleryByTalent.mockResolvedValue(15); // full gallery
+      r2.headObject.mockResolvedValue({
+        exists: true,
+        contentLength: 5_000,
+        contentType: "audio/mp4",
       });
-      expect(parsed.success).toBe(false);
+      repo.createAndEnforcePrimary.mockResolvedValue(
+        asset({
+          kind: "AUDIO",
+          url: "https://media.dev.example.com/talent/t1/audio/v.m4a",
+          isPrimary: false,
+          durationMs: 30_000,
+          mimeType: "audio/mp4",
+        }),
+      );
+      const view = await svc.register(
+        "u1",
+        RegisterMediaInput.parse({
+          key: "talent/t1/audio/v.m4a",
+          kind: "AUDIO",
+          durationMs: 30_000,
+        }),
+      );
+      expect(repo.countActiveGalleryByTalent).not.toHaveBeenCalled();
+      expect(repo.createAndEnforcePrimary).toHaveBeenCalledWith(
+        "t1",
+        expect.objectContaining({
+          kind: "AUDIO",
+          url: "https://media.dev.example.com/talent/t1/audio/v.m4a",
+          thumbUrl: null,
+          isPrimary: false,
+          isIntro: false,
+          shotType: null,
+          capturedAt: null,
+          durationMs: 30_000,
+          mimeType: "audio/mp4",
+          sizeBytes: 5_000,
+        }),
+        { addToSlot: false },
+      );
+      expect(view).toMatchObject({ kind: "AUDIO", isPrimary: false });
+      expect(talentService.recomputeCompletenessForTalent).toHaveBeenCalledWith(
+        "t1",
+      );
+    });
+
+    it("refuses a voice sample whose stored object is not audio", async () => {
+      const { svc, repo, r2 } = make();
+      r2.headObject.mockResolvedValue({
+        exists: true,
+        contentLength: 5_000,
+        contentType: "image/jpeg",
+      });
+      await expect(
+        svc.register("u1", {
+          key: "talent/t1/audio/v.m4a",
+          kind: "AUDIO",
+          isPrimary: false,
+        }),
+      ).rejects.toBeInstanceOf(MediaContentTypeUnsupportedError);
+      expect(repo.createAndEnforcePrimary).not.toHaveBeenCalled();
+    });
+
+    it("refuses AUDIO on a key presigned for another kind, and the reverse", async () => {
+      const { svc, repo } = make();
+      await expect(
+        svc.register("u1", {
+          key: "talent/t1/image/v.jpg",
+          kind: "AUDIO",
+          isPrimary: false,
+        }),
+      ).rejects.toBeInstanceOf(MediaUploadMismatchError);
+      await expect(
+        svc.register("u1", {
+          key: "talent/t1/audio/v.m4a",
+          kind: "VIDEO",
+          isPrimary: false,
+        }),
+      ).rejects.toBeInstanceOf(MediaUploadMismatchError);
+      expect(repo.createAndEnforcePrimary).not.toHaveBeenCalled();
     });
 
     it("never writes a dialect, even when an old client sends one", async () => {

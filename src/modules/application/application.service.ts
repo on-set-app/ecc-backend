@@ -177,9 +177,11 @@ export class ApplicationService {
     // 2. Verify selected media ownership — talent can only attach assets
     // they own. We check against the populated mediaAssets[] from the same
     // findByUserId query (no extra round trip).
+    // UX phase B3b: gallery media only; the AUDIO voice sample lives on the
+    // profile and is refused here like a foreign id.
     const ownedMediaIds = new Set(
       (talentWithMedia.mediaAssets ?? [])
-        .filter((m) => m.deletedAt === null)
+        .filter((m) => m.deletedAt === null && m.kind !== "AUDIO")
         .map((m) => m.id),
     );
     for (const mediaId of input.selectedMediaIds) {

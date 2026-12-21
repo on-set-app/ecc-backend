@@ -106,6 +106,8 @@ export function toProjectView(
     rejectionReason: project.rejectionReason ?? null,
     hiddenAt: project.hiddenAt?.toISOString() ?? null,
     hiddenReason: project.hiddenReason ?? null,
+    // UX phase B3b.
+    archivedAt: project.archivedAt?.toISOString() ?? null,
     roles: project.roles.map(toRoleView),
     createdAt: project.createdAt.toISOString(),
     updatedAt: project.updatedAt.toISOString(),

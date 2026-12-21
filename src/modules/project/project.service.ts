@@ -72,6 +72,7 @@ import {
   assertDeadlineForSubmit,
   assertDeadlineIfSet,
 } from "./apply-deadline.rules";
+import { isArchivedDraft, isClosable } from "./project-lifecycle.rules";
 import {
   toProjectView,
   toRoleView,
@@ -667,11 +668,19 @@ export class ProjectService {
       { applyDeadline: project.applyDeadline, shootStart: project.shootStart },
       new Date(),
     );
-    const updated = await this.repo.update(project.id, {
-      status: "PENDING_REVIEW",
-      submittedAt: new Date(),
-      rolesFrozen: true,
-    });
+    // UX phase B3b: a re-publish of an archived project clears its flag, and
+    // the write is guarded on DRAFT: a finish (close) of the archived draft
+    // landing first must not be turned back into a review request.
+    const updated = await this.repo.update(
+      project.id,
+      {
+        status: "PENDING_REVIEW",
+        submittedAt: new Date(),
+        rolesFrozen: true,
+        archivedAt: null,
+      },
+      { expectStatus: project.status },
+    );
     return toProjectView(updated);
   }
 
@@ -738,10 +747,14 @@ export class ProjectService {
    * application state, and inventing one mid-phase would fork a vocabulary
    * three screens read; a SUBMITTED application on a closed role behaves the
    * same as one on a deadline-swept role, which is already the case today.
+   *
+   * UX phase B3b (Finish): an archived draft closes too, and a CLOSED project
+   * answers 200 unchanged, so a repeated tap or a retry is not an error.
    */
   async close(userId: string, projectId: string): Promise<ProjectView> {
-    const project = await this.expectOwnership(userId, projectId);
-    if (project.status !== "PUBLISHED") {
+    const project = await this.expectLifecycleAccess(userId, projectId);
+    if (project.status === "CLOSED") return toProjectView(project);
+    if (!isClosable(project)) {
       // DRAFT and REJECTED projects are deleted, not closed; PENDING_REVIEW
       // belongs to the moderation queue until it leaves it.
       throw new ProjectInvalidTransitionError(
@@ -772,7 +785,70 @@ export class ProjectService {
       );
       throw this.liveBookingsError(raced);
     }
+    if (result.stale) {
+      // UX phase B3b: something else moved the project first. Closed by a
+      // concurrent close → the same 200; anything else → 409.
+      const fresh = await this.repo.findById(project.id);
+      if (!fresh) throw new NotFoundError("Project not found");
+      if (fresh.status === "CLOSED") return toProjectView(fresh);
+      throw new ProjectInvalidTransitionError(
+        `Project changed state while closing (it is ${fresh.status.toLowerCase()})`,
+      );
+    }
 
+    return toProjectView(result.project);
+  }
+
+  /**
+   * UX phase B3b: archive a live project back to the producer's drafts.
+   *
+   * PUBLISHED → DRAFT, `archivedAt` set, roles unfrozen. It leaves every
+   * talent-facing surface at once (they read PUBLISHED only), and it comes
+   * back through the normal submit and review. Like close, it refuses while
+   * a booking is ISSUED or ACCEPTED: an offer or a confirmed day on a call
+   * that is no longer live would leave the talent holding a date nobody is
+   * shooting. Roles, applications, invitations and threads keep their state.
+   *
+   * Archiving an archived draft answers 200 unchanged; any other state 409.
+   */
+  async archive(userId: string, projectId: string): Promise<ProjectView> {
+    const project = await this.expectLifecycleAccess(userId, projectId);
+    if (isArchivedDraft(project)) return toProjectView(project);
+    if (project.status !== "PUBLISHED") {
+      throw new ProjectInvalidTransitionError(
+        `Only a published project can be archived (this one is ${project.status.toLowerCase()})`,
+      );
+    }
+
+    const blockers = await this.repo.findLiveBookings(
+      project.id,
+      LIVE_BOOKING_STATUSES,
+    );
+    if (blockers.length > 0) {
+      throw this.liveBookingsError(blockers, "archiving");
+    }
+
+    const result = await this.repo.archiveProject(
+      project.id,
+      new Date(),
+      LIVE_BOOKING_STATUSES,
+    );
+    if (result.outcome === "LIVE_BOOKINGS") {
+      const raced = await this.repo.findLiveBookings(
+        project.id,
+        LIVE_BOOKING_STATUSES,
+      );
+      throw this.liveBookingsError(raced, "archiving");
+    }
+    if (result.outcome === "STALE") {
+      // A concurrent archive → the same 200; a close or a live edit → 409.
+      const fresh = await this.repo.findById(project.id);
+      if (!fresh) throw new NotFoundError("Project not found");
+      if (isArchivedDraft(fresh)) return toProjectView(fresh);
+      throw new ProjectInvalidTransitionError(
+        `Project changed state while archiving (it is ${fresh.status.toLowerCase()})`,
+      );
+    }
     return toProjectView(result.project);
   }
 
@@ -785,10 +861,11 @@ export class ProjectService {
    */
   private liveBookingsError(
     blockers: LiveBookingBlocker[],
+    action: "closing" | "archiving" = "closing",
   ): ProjectHasLiveBookingsError {
     return new ProjectHasLiveBookingsError(
       "Project has live bookings",
-      `Cancel or complete ${blockers.length} booking(s) before closing this project`,
+      `Cancel or complete ${blockers.length} booking(s) before ${action} this project`,
       {
         liveBookingCount: blockers.length,
         blockers: blockers.slice(0, CLOSE_BLOCKERS_NAMED_MAX).map((b) => ({
@@ -917,6 +994,18 @@ export class ProjectService {
       throw new NotFoundError("Project not found");
     }
     return project;
+  }
+
+  /**
+   * UX phase B3b: who may finish or archive a project. The project's owner
+   * today (404 for anyone else, as expectOwnership); the one place to widen
+   * when project team members get these rights.
+   */
+  private expectLifecycleAccess(
+    userId: string,
+    projectId: string,
+  ): Promise<ProjectWithRoles> {
+    return this.expectOwnership(userId, projectId);
   }
 
   private toPatchData(

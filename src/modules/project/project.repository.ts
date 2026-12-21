@@ -15,6 +15,7 @@ import { NotFoundError } from "../../common/errors/app-error";
 import { ProjectNotEditableError } from "../../common/errors/domain-errors";
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
+import { CLOSABLE_PROJECT_WHERE } from "./project-lifecycle.rules";
 import type { ProjectWithRoles } from "./project.mapper";
 
 /** One booking standing between a project and being closed. */
@@ -34,11 +35,26 @@ export type ProjectStatsRow = ProjectStats;
 
 export type CloseProjectResult =
   | { raced: true; liveBookingCount: number }
+  // UX phase B3b: the project left the closable states since the caller read
+  // it (a live edit, a close or a submit got there first). Nothing written.
+  | { raced: false; stale: true }
   | {
       raced: false;
+      stale?: false;
       project: ProjectWithRoles;
       rolesClosed: number;
     };
+
+/** UX phase B3b: what archiveProject did. */
+export type ArchiveProjectResult =
+  | { outcome: "ARCHIVED"; project: ProjectWithRoles }
+  // An ISSUED or ACCEPTED booking landed after the caller's check.
+  | { outcome: "LIVE_BOOKINGS" }
+  // No longer PUBLISHED (archived, closed or sent to review meanwhile).
+  | { outcome: "STALE" };
+
+/** Thrown inside closeProject's transaction to roll the role writes back. */
+class ProjectLeftClosableStates extends Error {}
 
 @Injectable()
 export class ProjectRepository {
@@ -298,36 +314,84 @@ export class ProjectRepository {
    * predicate inside the transaction so a booking issued between the check
    * and the write cannot slip through. It returns the count so the caller
    * can abort rather than reporting a close that did not happen.
+   *
+   * UX phase B3b: the project write is guarded on CLOSABLE_PROJECT_WHERE.
+   * Roles are still written first (the Role → Project order every role edit
+   * takes), so a lost race throws to roll them back and answers `stale`.
    */
   async closeProject(
     projectId: string,
     closedAt: Date,
     liveStatuses: readonly BookingStatus[],
   ): Promise<CloseProjectResult> {
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const liveBookingCount = await tx.booking.count({
+          where: { role: { projectId }, status: { in: [...liveStatuses] } },
+        });
+        if (liveBookingCount > 0) {
+          return { raced: true, liveBookingCount } as const;
+        }
+
+        const rolesClosed = await tx.role.updateMany({
+          where: { projectId, closedAt: null },
+          data: { closedAt },
+        });
+
+        const closed = await tx.project.updateMany({
+          where: { id: projectId, deletedAt: null, ...CLOSABLE_PROJECT_WHERE },
+          data: { status: "CLOSED", closedAt, archivedAt: null },
+        });
+        if (closed.count === 0) throw new ProjectLeftClosableStates();
+
+        const project = await tx.project.findUniqueOrThrow({
+          where: { id: projectId },
+          include: { roles: { orderBy: { createdAt: "asc" } } },
+        });
+        return {
+          raced: false,
+          project,
+          rolesClosed: rolesClosed.count,
+        } as const;
+      });
+    } catch (err) {
+      if (err instanceof ProjectLeftClosableStates) {
+        return { raced: false, stale: true };
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * UX phase B3b: take a live project off the air, back to the producer's
+   * drafts. PUBLISHED → DRAFT with `archivedAt`, roles unfrozen (editable
+   * again) and otherwise untouched: an open role is open again on
+   * re-publish. Refused in the transaction while a booking binds someone,
+   * like closeProject, and guarded on PUBLISHED so a live edit, close or
+   * second archive landing first is reported, not overwritten.
+   */
+  async archiveProject(
+    projectId: string,
+    archivedAt: Date,
+    liveStatuses: readonly BookingStatus[],
+  ): Promise<ArchiveProjectResult> {
     return this.prisma.$transaction(async (tx) => {
       const liveBookingCount = await tx.booking.count({
         where: { role: { projectId }, status: { in: [...liveStatuses] } },
       });
-      if (liveBookingCount > 0) {
-        return { raced: true, liveBookingCount } as const;
-      }
+      if (liveBookingCount > 0) return { outcome: "LIVE_BOOKINGS" } as const;
 
-      const rolesClosed = await tx.role.updateMany({
-        where: { projectId, closedAt: null },
-        data: { closedAt },
+      const archived = await tx.project.updateMany({
+        where: { id: projectId, deletedAt: null, status: "PUBLISHED" },
+        data: { status: "DRAFT", rolesFrozen: false, archivedAt },
       });
+      if (archived.count === 0) return { outcome: "STALE" } as const;
 
-      const project = await tx.project.update({
-        where: { id: projectId, deletedAt: null },
-        data: { status: "CLOSED", closedAt },
+      const project = await tx.project.findUniqueOrThrow({
+        where: { id: projectId },
         include: { roles: { orderBy: { createdAt: "asc" } } },
       });
-
-      return {
-        raced: false,
-        project,
-        rolesClosed: rolesClosed.count,
-      } as const;
+      return { outcome: "ARCHIVED", project } as const;
     });
   }
 

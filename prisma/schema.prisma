@@ -137,9 +137,10 @@ enum LocationPrecision {
 }
 
 // AUDIO (dialect voice samples) was retired in production round 3: every
-// AUDIO row was soft-deleted by 20261124150000_retire_voice_over and the
-// shared MediaKindValues union no longer carries it, so nothing creates one.
-// It stays in the PG type because dropping an enum value needs a rebuild.
+// AUDIO row was soft-deleted by 20261124150000_retire_voice_over.
+// UX phase B3b: AUDIO is back as the talent's one voice sample (no dialect).
+// A partial unique index (migration 20261221150000_ux_b3b_profile_extras)
+// keeps one live AUDIO per talent.
 enum MediaKind {
   IMAGE
   VIDEO
@@ -722,6 +723,11 @@ model TalentProfile {
   chestCm            Int?
   waistCm            Int?
   hipsCm             Int?
+  // UX phase B3b: more measurements, the same audience rule as chest /
+  // waist / hips. topSize uses the clothing size list.
+  inseamCm           Int?
+  shouldersCm        Int?
+  topSize            ClothingSize?
   availabilityStatus AvailabilityStatus @default(OPEN)
   // The last busy calendar day (Cairo); null unless availabilityStatus = BUSY.
   busyUntil          DateTime?          @db.Date
@@ -891,6 +897,10 @@ model ProducerProfile {
   // safeParse'd on read like TalentProfile.socialLinks.
   about          String?
   socialLinks    Json                  @default("[]")
+  // UX phase B3b: ISO 3166-1 alpha-2 (shared COUNTRY_CODES), and up to five
+  // https portfolio links. Public, like about and socialLinks.
+  country        String                @default("EG")
+  portfolioLinks String[]              @default([])
 
   projects     Project[]
   bookings     Booking[]
@@ -1030,6 +1040,10 @@ model Project {
   // work ended, not by when the project was drafted — and CLOSED rows that
   // predate this column read as NULL rather than as "closed at the epoch".
   closedAt         DateTime?
+  // UX phase B3b: when the producer archived this project (took it off
+  // discovery, back to the drafts). Set only while status = DRAFT (a CHECK in
+  // migration 20261221150000_ux_b3b_profile_extras); submit and close clear it.
+  archivedAt       DateTime?
   // QA 2026-11-02 (P0): when this project first went live. Set once by the
   // first approval and never cleared, so a project that was published,
   // edited back into review, rejected and bumped to DRAFT still remembers

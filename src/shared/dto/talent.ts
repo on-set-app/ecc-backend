@@ -540,6 +540,29 @@ export function refineTalentProfileData(
 }
 
 // =============================================================================
+// UX phase B3b — more measurements. Optional on every write: absent leaves the
+// stored value, null erases it (as chest / waist / hips). topSize takes the
+// clothing size list. The read side follows chest / waist / hips: the owner,
+// admins and verified producers see them, everyone else gets null.
+// =============================================================================
+
+export const INSEAM_CM_MIN = 30;
+export const INSEAM_CM_MAX = 130;
+export const SHOULDERS_CM_MIN = 20;
+export const SHOULDERS_CM_MAX = 80;
+
+const TalentMeasurementFields = {
+  inseamCm: z.number().int().min(INSEAM_CM_MIN).max(INSEAM_CM_MAX).nullish(),
+  shouldersCm: z
+    .number()
+    .int()
+    .min(SHOULDERS_CM_MIN)
+    .max(SHOULDERS_CM_MAX)
+    .nullish(),
+  topSize: z.enum(ClothingSizeValues).nullish(),
+} as const;
+
+// =============================================================================
 // External work (ON-SET Phase 4) — self-added credits, disclaimered on the
 // profile as "links you add yourself" vs the platform-verified Work
 // history. Wire-up of the Phase 2 ExternalCredit model.
@@ -656,6 +679,8 @@ export const TalentProfileFields = z.object({
   ...CompCardAttributeFields,
   // Talent profile phase (B1).
   ...TalentProfileDataFields,
+  // UX phase B3b.
+  ...TalentMeasurementFields,
 });
 
 export const CreateTalentProfileInput = TalentProfileFields.superRefine(
@@ -1027,6 +1052,14 @@ export const TalentPublicView = z.object({
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .nullable()
     .optional(),
+  // UX phase B3b: inseam, shoulders and top size follow chest / waist / hips
+  // (owner, admins and verified producers; null otherwise). voiceSample is
+  // the live AUDIO asset or null, for every audience that gets `media` (it
+  // is never in `media`).
+  inseamCm: z.number().int().nullable().optional(),
+  shouldersCm: z.number().int().nullable().optional(),
+  topSize: z.enum(ClothingSizeValues).nullable().optional(),
+  voiceSample: MediaAssetView.nullable().optional(),
   // Talent profile phase (B4). Owner only: `readiness` (live computed, the
   // talent's tabs in tab order) and `sectionsSavedAt`. CASTING (producers and
   // admins) only: `tabReady`, from the stored readiness. ABSENT for every

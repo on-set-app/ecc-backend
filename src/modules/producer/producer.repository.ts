@@ -18,6 +18,15 @@ export class ProducerRepository {
     return this.prisma.producerProfile.findUnique({ where: { id } });
   }
 
+  /** UX phase B3b: the account phone, for the owner's view only. */
+  async findAccountPhone(userId: string): Promise<string | null> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { phone: true },
+    });
+    return user?.phone ?? null;
+  }
+
   create(data: Prisma.ProducerProfileCreateInput): Promise<ProducerProfile> {
     return this.prisma.producerProfile.create({ data });
   }

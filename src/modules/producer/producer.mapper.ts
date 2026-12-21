@@ -137,5 +137,8 @@ export function toProducerPublicView(
     paidOnTimePct: paidOnTimePctOf(p),
     // --- Round 4 set 3 ----------------------------------------------------
     ...toProducerProfileFacts(p),
+    // --- UX phase B3b -----------------------------------------------------
+    country: p.country,
+    portfolioLinks: p.portfolioLinks,
   };
 }

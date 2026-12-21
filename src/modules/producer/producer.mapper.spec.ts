@@ -41,6 +41,8 @@ function makeProfile(
     jobTitle: null,
     about: null,
     socialLinks: [],
+    country: "EG",
+    portfolioLinks: [],
     createdAt: now,
     updatedAt: now,
     deletedAt: null,
