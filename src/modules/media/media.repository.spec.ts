@@ -161,6 +161,7 @@ describe("MediaRepository.setShowreel", () => {
   it("demotes other showreels and promotes the target atomically", async () => {
     const { repo, mediaAsset, $queryRaw } = makeRepo();
     mediaAsset.findFirst.mockResolvedValue({ id: "m2" });
+    mediaAsset.updateMany.mockResolvedValue({ count: 1 });
     await repo.setShowreel("t1", "m2");
     expect(mediaAsset.updateMany).toHaveBeenCalledWith({
       where: {
@@ -172,10 +173,22 @@ describe("MediaRepository.setShowreel", () => {
       data: { isShowreel: false },
     });
     expect(mediaAsset.updateMany).toHaveBeenCalledWith({
-      where: { id: "m2", talentId: "t1", deletedAt: null },
+      where: { id: "m2", talentId: "t1", deletedAt: null, kind: "VIDEO" },
       data: { isShowreel: true, isIntro: false },
     });
     expect(lockSql($queryRaw)).toContain("FOR NO KEY UPDATE");
+  });
+
+  it("rolls back when the target is gone by the time its flag is set (B1)", async () => {
+    const { repo, mediaAsset } = makeRepo();
+    // The re-read saw it; a writer that skipped the lock deleted it since.
+    mediaAsset.findFirst.mockResolvedValue({ id: "m2" });
+    mediaAsset.updateMany
+      .mockResolvedValueOnce({ count: 1 }) // the old showreel demoted
+      .mockResolvedValueOnce({ count: 0 }); // the target matched nothing
+    await expect(repo.setShowreel("t1", "m2")).rejects.toMatchObject({
+      status: 404,
+    });
   });
 
   it("rolls back when the target was deleted before the transaction (B1)", async () => {
@@ -193,30 +206,60 @@ describe("MediaRepository.setShowreel", () => {
   });
 });
 
-describe("MediaRepository.remove — showreel self-heal (one transaction, B4)", () => {
-  const live = (over: object = {}) => ({
+describe("MediaRepository.remove (B1: one transaction under the talent lock)", () => {
+  const live = (overrides: object = {}) => ({
     id: "m1",
     talentId: "t1",
     kind: "VIDEO",
-    isShowreel: true,
+    isShowreel: false,
     deletedAt: null,
-    ...over,
+    ...overrides,
   });
 
-  it("soft-deletes and promotes the oldest active VIDEO when no showreel remains", async () => {
-    const { repo, mediaAsset, $queryRaw, talentProfile } = makeRepo();
-    mediaAsset.findFirst
-      .mockResolvedValueOnce(live())
-      .mockResolvedValueOnce({ id: "oldest-video" });
-    mediaAsset.count.mockResolvedValue(0);
-    await repo.remove("t1", "m1");
+  it("locks the talent, reads the row, then soft-deletes it with a live guard", async () => {
+    const { repo, mediaAsset, $queryRaw } = makeRepo();
+    mediaAsset.findFirst.mockResolvedValueOnce(live());
+    mediaAsset.updateMany.mockResolvedValueOnce({ count: 1 });
+    const out = await repo.remove("t1", "m1");
     expect(lockSql($queryRaw)).toContain("FOR NO KEY UPDATE");
-    expect(mediaAsset.update).toHaveBeenCalledWith({
-      where: { id: "m1" },
+    expect(mediaAsset.findFirst).toHaveBeenNthCalledWith(1, {
+      where: { id: "m1", talentId: "t1", deletedAt: null },
+    });
+    expect(mediaAsset.updateMany).toHaveBeenCalledWith({
+      where: { id: "m1", talentId: "t1", deletedAt: null },
       data: { deletedAt: expect.any(Date) },
     });
+    expect(out).toMatchObject({ id: "m1", deletedAt: expect.any(Date) });
+    // Not the showreel: nothing promoted.
+    expect(mediaAsset.count).not.toHaveBeenCalled();
+    expect(mediaAsset.update).not.toHaveBeenCalled();
+  });
+
+  it("returns null when the asset is already gone, and deletes nothing", async () => {
+    const { repo, mediaAsset } = makeRepo();
+    mediaAsset.findFirst.mockResolvedValueOnce(null);
+    await expect(repo.remove("t1", "m1")).resolves.toBeNull();
+    expect(mediaAsset.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("returns null when the guarded delete matches nothing", async () => {
+    const { repo, mediaAsset } = makeRepo();
+    mediaAsset.findFirst.mockResolvedValueOnce(live({ isShowreel: true }));
+    mediaAsset.updateMany.mockResolvedValueOnce({ count: 0 });
+    await expect(repo.remove("t1", "m1")).resolves.toBeNull();
+    expect(mediaAsset.count).not.toHaveBeenCalled();
+  });
+
+  it("promotes the oldest non-intro VIDEO when the showreel goes", async () => {
+    const { repo, mediaAsset } = makeRepo();
+    mediaAsset.findFirst
+      .mockResolvedValueOnce(live({ isShowreel: true }))
+      .mockResolvedValueOnce({ id: "oldest-video" });
+    mediaAsset.updateMany.mockResolvedValueOnce({ count: 1 });
+    mediaAsset.count.mockResolvedValue(0);
+    await repo.remove("t1", "m1");
     // B1: the intro is never promoted to showreel.
-    expect(mediaAsset.findFirst).toHaveBeenLastCalledWith({
+    expect(mediaAsset.findFirst).toHaveBeenNthCalledWith(2, {
       where: { talentId: "t1", kind: "VIDEO", isIntro: false, deletedAt: null },
       orderBy: { createdAt: "asc" },
     });
@@ -224,45 +267,64 @@ describe("MediaRepository.remove — showreel self-heal (one transaction, B4)", 
       where: { id: "oldest-video" },
       data: { isShowreel: true },
     });
-    // B4: the ready tabs are re-read in the same transaction.
-    expect(talentProfile.findUnique).toHaveBeenCalled();
   });
 
-  it("promotes nothing when an active showreel still exists", async () => {
+  it("promotes nothing when another showreel already exists", async () => {
     const { repo, mediaAsset } = makeRepo();
-    mediaAsset.findFirst.mockResolvedValueOnce(live());
+    mediaAsset.findFirst.mockResolvedValueOnce(live({ isShowreel: true }));
+    mediaAsset.updateMany.mockResolvedValueOnce({ count: 1 });
     mediaAsset.count.mockResolvedValue(1);
     await repo.remove("t1", "m1");
-    expect(mediaAsset.findFirst).toHaveBeenCalledTimes(1);
-    expect(mediaAsset.update).toHaveBeenCalledTimes(1);
+    expect(mediaAsset.update).not.toHaveBeenCalled();
   });
 
-  it("promotes nothing when the talent has no remaining videos", async () => {
+  it("promotes nothing when no video is left", async () => {
     const { repo, mediaAsset } = makeRepo();
     mediaAsset.findFirst
-      .mockResolvedValueOnce(live())
+      .mockResolvedValueOnce(live({ isShowreel: true }))
       .mockResolvedValueOnce(null);
+    mediaAsset.updateMany.mockResolvedValueOnce({ count: 1 });
+    mediaAsset.count.mockResolvedValue(0);
+    await repo.remove("t1", "m1");
+    expect(mediaAsset.update).not.toHaveBeenCalled();
+  });
+
+  // B4: readiness is recomputed in the same transaction, after the showreel
+  // promotion, so a promoted video counts as the showreel.
+  it("re-reads the ready tabs after the promotion (B4)", async () => {
+    const { repo, mediaAsset, talentProfile } = makeRepo();
+    mediaAsset.findFirst
+      .mockResolvedValueOnce(live({ isShowreel: true }))
+      .mockResolvedValueOnce({ id: "oldest-video" });
+    mediaAsset.updateMany.mockResolvedValueOnce({ count: 1 });
     mediaAsset.count.mockResolvedValue(0);
     await repo.remove("t1", "m1");
     expect(mediaAsset.update).toHaveBeenCalledTimes(1);
+    expect(talentProfile.findUnique).toHaveBeenCalledTimes(1);
+    expect(
+      talentProfile.findUnique.mock.invocationCallOrder[0],
+    ).toBeGreaterThan(mediaAsset.update.mock.invocationCallOrder[0]!);
   });
 
-  it("never looks for a showreel when the deleted asset was not one", async () => {
-    const { repo, mediaAsset } = makeRepo();
-    mediaAsset.findFirst.mockResolvedValueOnce(
-      live({ kind: "IMAGE", isShowreel: false }),
-    );
-    await repo.remove("t1", "m1");
-    expect(mediaAsset.count).not.toHaveBeenCalled();
-    expect(mediaAsset.update).toHaveBeenCalledTimes(1);
-  });
-
-  it("returns null and writes nothing when the asset is already gone", async () => {
+  it("re-reads the ready tabs after any delete that lands, and only then (B4)", async () => {
     const { repo, mediaAsset, talentProfile } = makeRepo();
-    mediaAsset.findFirst.mockResolvedValueOnce(null);
-    await expect(repo.remove("t1", "m1")).resolves.toBeNull();
-    expect(mediaAsset.update).not.toHaveBeenCalled();
-    expect(talentProfile.findUnique).not.toHaveBeenCalled();
+    mediaAsset.findFirst.mockResolvedValueOnce(live({ kind: "IMAGE" }));
+    mediaAsset.updateMany.mockResolvedValueOnce({ count: 1 });
+    await repo.remove("t1", "m1");
+    expect(talentProfile.findUnique).toHaveBeenCalledTimes(1);
+    expect(
+      talentProfile.findUnique.mock.invocationCallOrder[0],
+    ).toBeGreaterThan(mediaAsset.updateMany.mock.invocationCallOrder[0]!);
+
+    // A delete that lost the race writes nothing, readiness included.
+    const lost = makeRepo();
+    lost.mediaAsset.findFirst.mockResolvedValueOnce(live());
+    lost.mediaAsset.updateMany.mockResolvedValueOnce({ count: 0 });
+    await expect(lost.repo.remove("t1", "m1")).resolves.toBeNull();
+    expect(lost.talentProfile.findUnique).not.toHaveBeenCalled();
+    const gone = makeRepo();
+    await expect(gone.repo.remove("t1", "m1")).resolves.toBeNull();
+    expect(gone.talentProfile.findUnique).not.toHaveBeenCalled();
   });
 });
 
@@ -474,6 +536,7 @@ describe("MediaRepository.setIntro / clearIntro (B1)", () => {
   it("clears the other intro, then flags the target and drops its showreel flag", async () => {
     const { repo, mediaAsset, $queryRaw } = makeRepo();
     mediaAsset.findFirst.mockResolvedValue({ id: "m2" });
+    mediaAsset.updateMany.mockResolvedValue({ count: 1 });
     mediaAsset.findUnique.mockResolvedValue({ id: "m2", isIntro: true });
     const out = await repo.setIntro("t1", "m2");
     expect(lockSql($queryRaw)).toContain("FOR NO KEY UPDATE");
@@ -487,10 +550,23 @@ describe("MediaRepository.setIntro / clearIntro (B1)", () => {
       data: { isIntro: false },
     });
     expect(mediaAsset.updateMany).toHaveBeenNthCalledWith(2, {
-      where: { id: "m2", talentId: "t1", deletedAt: null },
+      where: { id: "m2", talentId: "t1", deletedAt: null, kind: "VIDEO" },
       data: { isIntro: true, isShowreel: false },
     });
     expect(out).toEqual({ id: "m2", isIntro: true });
+  });
+
+  it("rolls back when the target is gone by the time its flag is set", async () => {
+    const { repo, mediaAsset } = makeRepo();
+    // The re-read saw it; a writer that skipped the lock deleted it since.
+    mediaAsset.findFirst.mockResolvedValue({ id: "m2" });
+    mediaAsset.updateMany
+      .mockResolvedValueOnce({ count: 1 }) // the old intro cleared
+      .mockResolvedValueOnce({ count: 0 }); // the target matched nothing
+    await expect(repo.setIntro("t1", "m2")).rejects.toMatchObject({
+      status: 404,
+    });
+    expect(mediaAsset.findUnique).not.toHaveBeenCalled();
   });
 
   it("rolls back when the target was deleted before the transaction", async () => {
@@ -510,12 +586,14 @@ describe("MediaRepository.setIntro / clearIntro (B1)", () => {
   it("retries once on a unique violation", async () => {
     const { repo, prisma, mediaAsset } = makeRepo();
     mediaAsset.findFirst.mockResolvedValue({ id: "m2" });
-    mediaAsset.updateMany.mockRejectedValueOnce(
-      new Prisma.PrismaClientKnownRequestError("unique", {
-        code: "P2002",
-        clientVersion: "5",
-      }),
-    );
+    mediaAsset.updateMany
+      .mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError("unique", {
+          code: "P2002",
+          clientVersion: "5",
+        }),
+      )
+      .mockResolvedValue({ count: 1 });
     await repo.setIntro("t1", "m2");
     expect(prisma.$transaction).toHaveBeenCalledTimes(2);
   });
@@ -657,9 +735,23 @@ describe("MediaRepository — readiness sync in the same transaction (B4)", () =
     expect(talentProfile.findUnique).not.toHaveBeenCalled();
   });
 
+  it("never syncs when the guarded flag write misses the target (B1's 404)", async () => {
+    const { repo, mediaAsset, talentProfile } = makeRepo();
+    mediaAsset.findFirst.mockResolvedValue({ id: "v1" });
+    mediaAsset.updateMany
+      .mockResolvedValueOnce({ count: 1 }) // the old showreel cleared
+      .mockResolvedValueOnce({ count: 0 }); // the target is gone
+    await expect(repo.setShowreel("t1", "v1")).rejects.toMatchObject({
+      status: 404,
+    });
+    expect(talentProfile.findUnique).not.toHaveBeenCalled();
+  });
+
   it("re-syncs after setShowreel and setIntro move the flags", async () => {
     const { repo, mediaAsset, talentProfile } = makeRepo();
     mediaAsset.findFirst.mockResolvedValue({ id: "v1" });
+    // B1's guarded flag write lands on the target.
+    mediaAsset.updateMany.mockResolvedValue({ count: 1 });
     await repo.setShowreel("t1", "v1");
     expect(syncedAfter(mediaAsset.updateMany, talentProfile.findUnique)).toBe(
       true,

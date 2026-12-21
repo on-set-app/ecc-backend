@@ -36,6 +36,7 @@ import { RedisService } from "../../src/infra/redis/redis.service";
 import { TokenService } from "../../src/modules/auth/tokens/token.service";
 import { encodeCursor } from "../../src/common/pagination/cursor";
 import { resyncAllReadyTabs } from "../../src/modules/talent/readiness-resync";
+import { TalentService } from "../../src/modules/talent/talent.service";
 import { createTestApp, type TestApp } from "../helpers/test-app";
 
 const MIGRATION_SQL = readFileSync(
@@ -544,7 +545,12 @@ describe("integration — profile readiness (B4)", () => {
       expect([reel.isShowreel, second.isShowreel]).toEqual([true, false]);
       expect(await expectInStep(t)).toEqual(["ACTING"]);
 
-      // The delete promotes the other video; readiness is read after that.
+      // The delete promotes the other video and reads readiness after that,
+      // in its own transaction. The completeness recompute that follows the
+      // commit re-syncs too, so it is held off here to see the delete's own.
+      const recompute = jest
+        .spyOn(ctx.app.get(TalentService), "recomputeCompletenessForTalent")
+        .mockResolvedValue(undefined as never);
       await request(server)
         .delete(`/v1/media/${reel.id}`)
         .set(auth(t.token))
@@ -554,6 +560,7 @@ describe("integration — profile readiness (B4)", () => {
         select: { isShowreel: true },
       });
       expect(promoted.isShowreel).toBe(true);
+      expect(recompute).toHaveBeenCalledTimes(1);
       expect(await expectInStep(t)).toEqual(["ACTING"]);
 
       // No video left: no showreel.

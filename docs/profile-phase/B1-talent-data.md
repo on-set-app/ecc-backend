@@ -160,15 +160,40 @@ A future `capturedAt` is `400 MEDIA_CAPTURED_AT_INVALID`, as on register.
 
 ### Concurrency
 
-Every media write that sets a flag or counts a slot (register, intro, showreel, relabel, showreel
-promotion) runs in a transaction that first locks the talent row (`SELECT ... FOR NO KEY UPDATE`, the same
-pattern as talent blocks). Racing requests for one talent run one after another, so the slot count cannot
-be exceeded and only one intro survives. The partial unique index is the backstop: a unique violation is
-retried once and never reaches the client as a raw 409 / 500.
+What holds, and why:
 
-Setting the intro or the showreel re-reads the target under the lock (live, owned, VIDEO). If it was
-deleted after the service's ownership check, the transaction throws 404 and rolls back, so the previous
-intro or showreel stays.
+- **Locked writes.** These run in one transaction that first locks the talent row
+  (`SELECT ... FOR NO KEY UPDATE`, the same pattern as talent blocks):
+  - register (the slot count, the supersede, the intro hand-over and the showreel auto-designation);
+  - set intro and set showreel;
+  - relabel;
+  - delete;
+  - reorder and set primary (they write several rows of the talent; the lock keeps them from deadlocking
+    against a delete that promotes a showreel).
+
+  Two of these for the same talent run one after the other. So a counted slot cannot be overfilled, and a
+  delete cannot land in the middle of a flag move: it waits for the lock. Clearing the intro (one guarded
+  update of one flag) takes no lock and needs none.
+- **Set intro / set showreel.** Under the lock, the transaction:
+  1. re-reads the target (a live VIDEO of the talent; otherwise 404 before anything is written);
+  2. clears the previous flag;
+  3. sets the flag on the target with an update guarded by `{id, talentId, deletedAt: null, kind: VIDEO}`.
+
+  If that update matches no row, it throws 404 and the whole transaction rolls back, the clearing of the
+  previous flag included. This holds for every interleaving, even against a writer that skips the lock, so
+  the previous intro or showreel always survives a failed move.
+- **Delete** (`MediaRepository.remove`, one transaction). Under the lock it:
+  1. reads the row;
+  2. soft-deletes it with a `deletedAt: null` guard;
+  3. if the row as read under the lock was the showreel and no other showreel is left, promotes the oldest
+     remaining live VIDEO that is not the intro.
+
+  If a concurrent delete of the same asset won, the loser finds nothing to delete and answers 204, as it did
+  before B1: the asset is gone, which is what it asked for, and a double tap must not show an error. It is
+  never a 500. Only the winner cleans up R2 and recomputes completeness. A delete of an asset that was
+  already deleted before the request started is still 404.
+- **Backstop.** The partial unique indexes (one live intro, one live showreel) catch any writer that skips
+  the lock. A unique violation is retried once and never reaches the client as a raw 409 or 500.
 
 ### Completeness
 

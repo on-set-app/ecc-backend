@@ -92,13 +92,16 @@ consequences:
 
 - **Booking completion now locks the talent row first, then the Application.** A block takes the talent row
   and then the Application. Taking them in the opposite order here could deadlock.
-- **Media delete is one transaction.** It locks the talent row, soft-deletes the asset, promotes the oldest
-  video when the deleted one was the showreel, and syncs readiness. `MediaRepository.softDelete` and
-  `promoteOldestVideoToShowreel` were removed and replaced by `MediaRepository.remove`. The R2 clean-up and
-  the completeness recompute still run after the commit, and only for the delete that won.
+- **Media delete is one transaction** (B1's `MediaRepository.remove`). Under the talent lock it reads the
+  row, soft-deletes it with a guard, promotes the oldest video when the deleted one was the showreel, and
+  then (B4) syncs readiness, after the promotion so a promoted video counts as the showreel. A delete that
+  lost a race returns null before any write, the sync included, and answers 204. The R2 clean-up and the
+  completeness recompute still run after the commit, and only for the delete that won.
 
-Set intro and set showreel re-read the target under the talent lock (B1). If the target is gone, they
-throw 404 before the sync runs, and the whole transaction rolls back.
+Set intro and set showreel (B1) re-read the target under the talent lock and set its flag with a guarded
+update. The sync runs after the flag moves. If the target is gone, either step throws 404 before the sync,
+and the whole transaction rolls back. Reorder and set primary also take the talent lock (B1) but change no
+readiness input, so they do not sync.
 
 ### Resync (`pnpm data:resync-ready-tabs`)
 

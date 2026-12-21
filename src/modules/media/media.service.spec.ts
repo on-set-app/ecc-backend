@@ -623,20 +623,28 @@ describe("MediaService", () => {
 
   describe("remove", () => {
     it("soft-deletes an owned asset", async () => {
-      const { svc, repo, r2 } = make();
+      const { svc, repo, r2, talentService } = make();
       repo.findById.mockResolvedValue(asset());
       repo.remove.mockResolvedValue(asset({ deletedAt: new Date() }));
       await svc.remove("u1", "m1");
+      // The repository deletes and self-heals the showreel in one locked
+      // transaction (B1).
       expect(repo.remove).toHaveBeenCalledWith("t1", "m1");
       expect(r2.deleteObject).toHaveBeenCalledWith("talent/t1/image/01.jpg");
+      expect(talentService.recomputeCompletenessForTalent).toHaveBeenCalledWith(
+        "t1",
+      );
     });
 
-    it("leaves the clean-up to a concurrent delete that won (B4)", async () => {
-      const { svc, repo, r2 } = make();
+    it("succeeds quietly and cleans up nothing when a concurrent delete won (B1)", async () => {
+      const { svc, repo, r2, talentService } = make();
       repo.findById.mockResolvedValue(asset());
       repo.remove.mockResolvedValue(null);
       await expect(svc.remove("u1", "m1")).resolves.toBeUndefined();
       expect(r2.deleteObject).not.toHaveBeenCalled();
+      expect(
+        talentService.recomputeCompletenessForTalent,
+      ).not.toHaveBeenCalled();
     });
 
     it("rejects deletion of another talent's asset", async () => {
@@ -653,6 +661,7 @@ describe("MediaService", () => {
       await expect(svc.remove("u1", "m1")).rejects.toBeInstanceOf(
         NotFoundError,
       );
+      expect(repo.remove).not.toHaveBeenCalled();
     });
 
     it("also deletes the poster thumbnail object when present", async () => {
