@@ -15,6 +15,7 @@ import {
 
 import { canAddRoles } from "./add-role.rules";
 import { roleCriteriaView } from "./role-criteria";
+import { isArchivedDraft } from "./project-lifecycle.rules";
 
 // Every query that returns this type eagerly includes roles (DRAFT projects
 // just have an empty array). Making the field non-optional surfaces any
@@ -111,6 +112,10 @@ export function toProjectView(
     rejectionReason: project.rejectionReason ?? null,
     hiddenAt: project.hiddenAt?.toISOString() ?? null,
     hiddenReason: project.hiddenReason ?? null,
+    // UX phase B3b: read only on a draft (see isArchivedDraft).
+    archivedAt: isArchivedDraft(project)
+      ? (project.archivedAt?.toISOString() ?? null)
+      : null,
     roles: project.roles.map(toRoleView),
     createdAt: project.createdAt.toISOString(),
     updatedAt: project.updatedAt.toISOString(),

@@ -45,6 +45,9 @@ export function toAdminProducerProfileView(
     ratingCount: profile.ratingCount,
     entityType: profile.entityType,
     verificationSummary,
+    // UX phase B3b.
+    country: profile.country,
+    portfolioLinks: profile.portfolioLinks,
     ...hiddenStateOf(profile),
     ...toProducerAdminAccountFields(profile),
   };

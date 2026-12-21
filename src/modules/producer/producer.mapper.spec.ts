@@ -41,6 +41,8 @@ function makeProfile(
     jobTitle: null,
     about: null,
     socialLinks: [],
+    country: "EG",
+    portfolioLinks: [],
     createdAt: now,
     updatedAt: now,
     deletedAt: null,
@@ -121,5 +123,21 @@ describe("toProducerPublicView trust surfaces", () => {
       makeProfile({ paidOnTimeCount: 1, paidAttestationCount: 1 }),
     );
     expect(view.paidOnTimePct).toBeNull();
+  });
+});
+
+// UX phase B3b: a website stored before the https rule is served only as an
+// http(s) link; anything else stays stored and reads as null.
+describe("toProducerPublicView website", () => {
+  it.each([
+    ["https://nile.example/about", "https://nile.example/about"],
+    ["http://nile.example", "http://nile.example"],
+    ["javascript:alert(1)", null],
+    ["data:text/html,hello", null],
+    ["ftp://files.nile.example", null],
+    ["not a url", null],
+    [null, null],
+  ])("serves %j as %j", (website, served) => {
+    expect(toProducerPublicView(makeProfile({ website })).website).toBe(served);
   });
 });

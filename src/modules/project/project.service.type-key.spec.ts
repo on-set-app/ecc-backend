@@ -120,6 +120,7 @@ function project(overrides: Partial<Project> = {}): ProjectWithRoles {
     rejectionReason: null,
     rolesFrozen: false,
     closedAt: null,
+    archivedAt: null,
     firstPublishedAt: null,
     submittedAt: null,
     hiddenAt: null,

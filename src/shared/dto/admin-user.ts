@@ -141,6 +141,9 @@ export const AdminProducerProfileView = z
     // case (the shape the admin verification rows carry).
     entityType: z.enum(ProducerEntityTypeValues),
     verificationSummary: ProducerVerificationSummary,
+    // UX phase B3b (optional on the wire): as on ProducerPublicView.
+    country: z.string().optional(),
+    portfolioLinks: z.array(z.string()).optional(),
   })
   .merge(HiddenState)
   // Round 4 set 3: account group and type, contact person, about, links.

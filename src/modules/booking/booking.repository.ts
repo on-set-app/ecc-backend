@@ -159,6 +159,21 @@ export class BookingRepository {
     });
   }
 
+  /**
+   * UX phase B3b: the account phone behind each producer profile, for the
+   * talent's reads of their ACCEPTED bookings (canRevealProducerPhone).
+   */
+  async findProducerPhones(
+    producerIds: readonly string[],
+  ): Promise<Map<string, string | null>> {
+    if (producerIds.length === 0) return new Map();
+    const rows = await this.prisma.producerProfile.findMany({
+      where: { id: { in: [...new Set(producerIds)] } },
+      select: { id: true, user: { select: { phone: true } } },
+    });
+    return new Map(rows.map((row) => [row.id, row.user.phone]));
+  }
+
   // ---------------------------------------------------------------------------
   // Lists
   // ---------------------------------------------------------------------------

@@ -214,6 +214,21 @@ export class ProjectController {
   }
 
   /**
+   * UX phase B3b — archive a live project back to drafts (off discovery,
+   * re-published through submit). 200 with the project; an archived draft
+   * answers 200 unchanged. 409 PROJECT_HAS_LIVE_BOOKINGS as for close, 409
+   * PROJECT_INVALID_TRANSITION from any other state.
+   */
+  @Post(":id/archive")
+  @HttpCode(200)
+  async archive(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+  ): Promise<ProjectView> {
+    return this.projects.archive(user.userId, id);
+  }
+
+  /**
    * ON-SET Phase 9 — one-shot upload URL for this project's cover.
    *
    * The response deliberately carries no public URL: the client uploads to

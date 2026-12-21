@@ -1,4 +1,8 @@
-import { redactContactDetails, sanitizeMessageBody } from "./anti-leakage";
+import {
+  linkRevealsPhone,
+  redactContactDetails,
+  sanitizeMessageBody,
+} from "./anti-leakage";
 
 // =============================================================================
 // Anti-leakage filter — unit tests covering:
@@ -8,6 +12,7 @@ import { redactContactDetails, sanitizeMessageBody } from "./anti-leakage";
 //   - URLs: explicit, bare domains, redirectors (wa.me, t.me)
 //   - mixed content with multiple leakage kinds
 //   - no false positives on common chat phrases
+//   - UX phase B3b: links that give out a phone number (linkRevealsPhone)
 // =============================================================================
 
 describe("sanitizeMessageBody — clean messages", () => {
@@ -365,5 +370,58 @@ describe("sanitizeMessageBody — digit-by-digit separators", () => {
     const r = sanitizeMessageBody(input);
     expect(r.detected).toEqual([]);
     expect(r.body).toBe(input);
+  });
+});
+
+// UX phase B3b: producer portfolio links and website.
+describe("linkRevealsPhone", () => {
+  it.each([
+    ["a WhatsApp chat link", "https://wa.me/201012345678"],
+    ["a WhatsApp link with no number", "https://wa.me/message/ABCDEF"],
+    [
+      "a WhatsApp subdomain",
+      "https://api.whatsapp.com/send?phone=201012345678",
+    ],
+    ["a WhatsApp group link", "https://chat.whatsapp.com/AbCdEf123"],
+    ["whatsapp.com itself", "https://whatsapp.com/channel/abc"],
+    ["a Telegram number link", "https://t.me/+201012345678"],
+    ["a telegram.me number link", "https://telegram.me/+201012345678"],
+    ["a Viber invite", "https://invite.viber.com/?g2=AQBxyz"],
+    ["a Viber number link", "https://viber.click/201012345678"],
+    ["a local number in the path", "https://example.com/call/01012345678"],
+    [
+      "an international number in the query",
+      "https://example.com/?phone=+201012345678",
+    ],
+    [
+      "a percent-encoded number in the query",
+      "https://example.com/?phone=%2B201012345678",
+    ],
+    ["a foreign number", "https://example.com/?tel=%2B447911123456"],
+    ["a spaced number", "https://example.com/010-1234-5678"],
+    [
+      "an Arabic-Indic number",
+      "https://example.com/\u0660\u0661\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668",
+    ],
+  ])("is true for %s", (_, link) => {
+    expect(linkRevealsPhone(link)).toBe(true);
+  });
+
+  it.each([
+    ["a Vimeo link", "https://vimeo.com/76979871"],
+    ["a ten-digit Vimeo id", "https://vimeo.com/1012345678"],
+    ["a YouTube link", "https://www.youtube.com/watch?v=dQw4w9WgXcQ"],
+    ["a Behance project", "https://www.behance.net/gallery/123456789/Title"],
+    [
+      "a long video id",
+      "https://www.tiktok.com/@studio/video/7312345678901234567",
+    ],
+    ["a long query id", "https://www.facebook.com/watch/?v=1012345678901234"],
+    ["a Telegram channel", "https://t.me/studiochannel"],
+    ["a Telegram invite", "https://t.me/+AbCdEf123"],
+    ["a dated path", "https://example.com/2024/05/12/showreel"],
+    ["a plain site", "https://nileads.example/work"],
+  ])("is false for %s", (_, link) => {
+    expect(linkRevealsPhone(link)).toBe(false);
   });
 });

@@ -137,6 +137,10 @@ const SHARED_KEYS = [
   "busyUntil",
   // UX phase B3a: with availabilityStatus.
   "availableFrom",
+  // UX phase B3b: the voice sample goes wherever the gallery goes; the top
+  // size goes wherever clothingSize goes.
+  "voiceSample",
+  "topSize",
 ] as const satisfies readonly (keyof TalentPublicView)[];
 
 /**
@@ -274,7 +278,7 @@ export function toTalentPublicView(
     revealContact?: boolean;
     /**
      * CASTING only: verified producers and admins see weight, and (B1)
-     * chest / waist / hips.
+     * chest / waist / hips, and (UX phase B3b) inseam and shoulders.
      */
     revealWeight?: boolean;
     /** The clock for availability and the recent-brands window (tests). */
@@ -311,6 +315,9 @@ export function toTalentPublicView(
     chestCm: revealBody ? (owner.chestCm ?? null) : null,
     waistCm: revealBody ? (owner.waistCm ?? null) : null,
     hipsCm: revealBody ? (owner.hipsCm ?? null) : null,
+    // UX phase B3b: the chest / waist / hips rule.
+    inseamCm: revealBody ? (owner.inseamCm ?? null) : null,
+    shouldersCm: revealBody ? (owner.shouldersCm ?? null) : null,
     recentBrands: recentBrandsForOthers(owner.recentBrands ?? []),
     // B4: producers and admins see ready-per-tab from the stored readiness
     // (a ranking signal, so not on the PUBLIC view).
@@ -335,9 +342,9 @@ function toOwnerView(
   const city = talent.locationPrecision === "GOVERNORATE" ? null : talent.city;
 
   // Public gallery: IMAGE + VIDEO in talent-controlled order. Explicit
-  // field mapping (never spread the Prisma row). The kind filter keeps any
-  // row of the retired AUDIO kind out even if one escaped the round-3
-  // soft-delete.
+  // field mapping (never spread the Prisma row). The kind filter keeps the
+  // AUDIO voice sample (UX phase B3b) out: builds that know only IMAGE and
+  // VIDEO read this list.
   const media: MediaAssetView[] = assets
     .filter((m) => m.kind === "IMAGE" || m.kind === "VIDEO")
     .sort(
@@ -346,6 +353,14 @@ function toOwnerView(
         a.createdAt.getTime() - b.createdAt.getTime(),
     )
     .map(toMediaAssetView);
+
+  // UX phase B3b: the voice sample, never part of the gallery above. A
+  // partial unique index keeps one live one; the newest wins anyway. A live
+  // AUDIO row with a dialect is a retired sample (production round 3), never
+  // the voice sample.
+  const voice = assets
+    .filter((m) => m.kind === "AUDIO" && m.dialect === null)
+    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
 
   // socialLinks is a jsonb column — validate on read so a malformed
   // historical row degrades to an empty icon row instead of a 500.
@@ -462,6 +477,11 @@ function toOwnerView(
     chestCm: talent.chestCm ?? null,
     waistCm: talent.waistCm ?? null,
     hipsCm: talent.hipsCm ?? null,
+    // UX phase B3b.
+    inseamCm: talent.inseamCm ?? null,
+    shouldersCm: talent.shouldersCm ?? null,
+    topSize: talent.topSize ?? null,
+    voiceSample: voice ? toMediaAssetView(voice) : null,
     ...effectiveAvailability(
       talent.availabilityStatus,
       talent.busyUntil,

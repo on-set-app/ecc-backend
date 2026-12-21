@@ -146,9 +146,10 @@ enum LocationPrecision {
 }
 
 // AUDIO (dialect voice samples) was retired in production round 3: every
-// AUDIO row was soft-deleted by 20261124150000_retire_voice_over and the
-// shared MediaKindValues union no longer carries it, so nothing creates one.
-// It stays in the PG type because dropping an enum value needs a rebuild.
+// AUDIO row was soft-deleted by 20261124150000_retire_voice_over.
+// UX phase B3b: AUDIO is back as the talent's one voice sample (no dialect).
+// A partial unique index (migration 20261221150000_ux_b3b_profile_extras)
+// keeps one live dialect-less AUDIO per talent.
 enum MediaKind {
   IMAGE
   VIDEO
@@ -818,6 +819,11 @@ model TalentProfile {
   chestCm            Int?
   waistCm            Int?
   hipsCm             Int?
+  // UX phase B3b: more measurements, the same audience rule as chest /
+  // waist / hips. topSize uses the clothing size list.
+  inseamCm           Int?
+  shouldersCm        Int?
+  topSize            ClothingSize?
   availabilityStatus AvailabilityStatus @default(OPEN)
   // The last busy calendar day (Cairo); null unless availabilityStatus = BUSY.
   // UX phase B3a: only with the legacy BUSY (still accepted and stored);
@@ -998,6 +1004,10 @@ model ProducerProfile {
   // safeParse'd on read like TalentProfile.socialLinks.
   about          String?
   socialLinks    Json                  @default("[]")
+  // UX phase B3b: ISO 3166-1 alpha-2 (shared COUNTRY_CODES), and up to five
+  // https portfolio links. Public, like about and socialLinks.
+  country        String                @default("EG")
+  portfolioLinks String[]              @default([])
 
   projects     Project[]
   bookings     Booking[]
@@ -1137,6 +1147,10 @@ model Project {
   // work ended, not by when the project was drafted — and CLOSED rows that
   // predate this column read as NULL rather than as "closed at the epoch".
   closedAt         DateTime?
+  // UX phase B3b: when the producer archived this project (took it off
+  // discovery, back to the drafts). Read only while status = DRAFT; submit,
+  // close and account closure clear it.
+  archivedAt       DateTime?
   // QA 2026-11-02 (P0): when this project first went live. Set once by the
   // first approval and never cleared, so a project that was published,
   // edited back into review, rejected and bumped to DRAFT still remembers
@@ -1366,6 +1380,9 @@ model MediaAsset {
   // Retired with AUDIO voice samples (production round 3): it named the
   // dialect a sample demonstrated. Only the soft-deleted AUDIO rows carry a
   // value; nothing reads or writes it any more.
+  // UX phase B3b: a voice sample never carries one. A live AUDIO row that
+  // does is a retired sample the round-3 sweep missed: never read as the
+  // voice sample, outside its unique index, superseded by the next one.
   dialect    String?
   // ON-SET Phase 2: comp-card slot type (IMAGE only; Phase 4 backfills
   // existing photos to OTHER and ships the typed-slot upload UX).
