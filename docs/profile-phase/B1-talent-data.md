@@ -45,21 +45,24 @@ validated:
   at most one live intro per talent (the same pattern as the showreel).
 
 `prisma migrate diff` against the schema shows no drift, because CHECKs and partial indexes are not part of
-the Prisma model.
+the Prisma model. Inside this one migration, `NOT VALID` + `VALIDATE` saves no lock time: the `ADD COLUMN`s
+already hold ACCESS EXCLUSIVE on both tables until the migration commits. It only follows the repo's pattern
+for CHECKs.
 
 ## Profile write: POST / PATCH /v1/talents/me
 
-All new keys are optional. Absent leaves the value as it is. `null` erases a number. `[]` clears a list.
+All new keys are optional. Absent leaves the value as it is. `null` erases, the same as the comp-card fields:
+a number stores null, a list stores `[]`, and `availabilityStatus` stores OPEN. `[]` also clears a list.
 
 | Key | Rule |
 |---|---|
 | `playingAgeMin`, `playingAgeMax` | int 13–99, min ≤ max. Both in one write (two numbers or two nulls). One alone, or a number with a null, is 400. |
-| `training` | up to 10 `{title, place?, year?}`; title and place 1–80 (trimmed); year 1950–2100. Replaces the list. |
-| `recentBrands` | up to 10 `{category, month, brand?, showBrand?}`; `month` is `YYYY-MM`, from 12 months before the current month up to the current month; brand 1–60; `showBrand` defaults to false. Replaces the list. |
-| `notOpenTo` | values from `NOT_OPEN_TO_CHIPS`, deduped. |
+| `training` | up to 10 `{title, place?, year?}`; title and place 1–80 (trimmed); year 1950–2100. Replaces the list; null stores `[]`. |
+| `recentBrands` | up to 10 `{category, month, brand?, showBrand?}`; `month` is `YYYY-MM` and not after the current month; brand 1–60; `showBrand` defaults to false. Replaces the list; null stores `[]`. Entries more than 12 months before the current month are dropped on write, not refused (see below). |
+| `notOpenTo` | values from `NOT_OPEN_TO_CHIPS`, deduped. null stores `[]`. |
 | `chestCm`, `waistCm`, `hipsCm` | int 40–200, or null. |
-| `availabilityStatus` | OPEN, BUSY or NOT_LOOKING. Not nullable. |
-| `busyUntil` | `YYYY-MM-DD`. Required with BUSY (today up to 365 days ahead). With OPEN or NOT_LOOKING only `null` is accepted, and writing those statuses always clears it. Any `busyUntil` without `availabilityStatus` is 400. |
+| `availabilityStatus` | OPEN, BUSY or NOT_LOOKING. null stores OPEN and clears `busyUntil`. |
+| `busyUntil` | `YYYY-MM-DD`. Required with BUSY (today up to 365 days ahead). With OPEN, NOT_LOOKING or a null status only `null` is accepted, and writing any of those always clears it. Any `busyUntil` without `availabilityStatus` is 400. |
 
 Errors are `400 VALIDATION_FAILED` with `params.issues[].path` naming the field (`playingAgeMin`,
 `busyUntil`, `recentBrands.0.month`, ...).
@@ -87,6 +90,16 @@ contact-detail redaction, like the other free-text profile fields. Brands are st
 `{category, month, brand | null, showBrand}`. Writing any `availabilityStatus` also writes `busyUntil`
 (the day for BUSY, otherwise null).
 
+### The recent-brands window
+
+Recent brands are the last 12 months (Cairo month, 0–12 months back). The same window applies everywhere:
+
+- Every view, the owner's included, shows only in-window entries. The owner still gets `showBrand`.
+- A write drops entries older than the window instead of refusing them. A client that read the list before a
+  month boundary and sends it back after it gets 200, not 400. A future month is still 400.
+- The list sent is capped at 10 and the stored list replaces the old one, so dropping can only shrink what is
+  stored: it never holds more than 10.
+
 ## Profile read: TalentPublicView
 
 All new keys are `.optional()` in the shared schema.
@@ -94,7 +107,7 @@ All new keys are `.optional()` in the shared schema.
 | Key | Owner | Others (producer, admin, public, another talent) |
 |---|---|---|
 | `playingAgeMin`, `playingAgeMax`, `training`, `notOpenTo` | yes | yes (added to `SHARED_KEYS`) |
-| `recentBrands` | every stored entry, with `showBrand` | entries from the last 12 months (Cairo month), as `{category, month, brand}`; `brand` is null unless `showBrand` |
+| `recentBrands` | entries from the last 12 months (Cairo month), with `showBrand` | the same entries as `{category, month, brand}`; `brand` is null unless `showBrand` |
 | `chestCm`, `waistCm`, `hipsCm` | yes | the same rule as `weightKg`: verified producers and admins see them; null for everyone else |
 | `availabilityStatus`, `busyUntil` | effective value | effective value |
 
@@ -103,9 +116,6 @@ has passed (or that has no day) reads OPEN with `busyUntil: null`. OPEN and NOT_
 `busyUntil: null`.
 
 Stored JSON that does not parse (`training`, `recentBrands`) reads as `[]` instead of failing the request.
-
-The 12-month window is the same for the write rule and the read filter, so an entry ages out of other
-people's view at the same point it stops being writable.
 
 ## Media
 
@@ -120,14 +130,25 @@ people's view at the same point it stops being writable.
   A video registered as the intro is never auto-designated as the showreel. Deleting the showreel never
   promotes the intro.
 
-### Counted slots
+### Counted slots and addToSlot
 
-- `SHOT_TYPE_LIMITS = {DIGITALS: 4, NATURAL: 6}` in `src/shared/dto/media.ts`, plus `shotTypeLimit()`.
+- `SHOT_TYPE_LIMITS = {DIGITALS: 4, NATURAL: 6}` in `src/shared/dto/media.ts`, plus `shotTypeLimit()` and
+  `shotSlotEntry(shotType, addToSlot)`, which says how a photo enters its slot.
+- `RegisterMediaInput` and `CreateUploadUrlInput` take `addToSlot?: boolean`.
 - HEADSHOT, FULL_BODY, PROFILE and THREE_QUARTER stay one per slot (a new upload replaces the old one).
-  DIGITALS no longer replaces; it counts.
-- A register into a full counted slot is `409 MEDIA_SLOT_FULL` with `params: {shotType, max}`. The presign
-  (`POST /v1/media/upload-url` with a `shotType`) refuses a full slot the same way, so the app learns before
-  it uploads.
+- **DIGITALS without `addToSlot`** (absent or false; every build before B1 sends this) replaces, as
+  before. It supersedes the digital such a build shows: the first active one in gallery order (position,
+  then createdAt, the order of `GET /v1/media` that the app's `assets.find` walks). The new photo takes that
+  photo's place in the order, so the old build's cell shows it, and inherits its cover flag. The other
+  digitals stay. A replace is exempt from the gallery cap when a digital exists, and never answers
+  `MEDIA_SLOT_FULL`.
+- **DIGITALS with `addToSlot: true`** adds, up to 4.
+- **NATURAL** always adds, up to 6. No older build sends it, so `addToSlot` changes nothing there.
+- `addToSlot` is ignored for every other shot type (and for videos). Ignoring it is more forgiving than a 400
+  for a client that sends it on every counted upload, and the typed and free slots have no add mode.
+- An add into a full counted slot is `409 MEDIA_SLOT_FULL` with `params: {shotType, max}`. The presign
+  (`POST /v1/media/upload-url` with a `shotType`) refuses a full slot the same way for adds only, so the app
+  learns before it uploads.
 
 ### PATCH /v1/media/:id
 
@@ -144,6 +165,10 @@ promotion) runs in a transaction that first locks the talent row (`SELECT ... FO
 pattern as talent blocks). Racing requests for one talent run one after another, so the slot count cannot
 be exceeded and only one intro survives. The partial unique index is the backstop: a unique violation is
 retried once and never reaches the client as a raw 409 / 500.
+
+Setting the intro or the showreel re-reads the target under the lock (live, owned, VIDEO). If it was
+deleted after the service's ownership check, the transaction throws 404 and rolls back, so the previous
+intro or showreel stays.
 
 ### Completeness
 
@@ -162,7 +187,7 @@ The media controller is TALENT only: no token is 401, a producer is 403. Another
 |---|---|---|
 | `MEDIA_INTRO_INVALID_KIND` | 400 | `POST /v1/media/:id/intro` on a non-VIDEO |
 | `MEDIA_SHOT_TYPE_INVALID_KIND` | 400 | `PATCH /v1/media/:id` on a non-IMAGE |
-| `MEDIA_SLOT_FULL` | 409 | a counted or occupied slot is full; `params: {shotType, max}` |
+| `MEDIA_SLOT_FULL` | 409 | an add to a full counted slot, or a relabel into a full or occupied slot; `params: {shotType, max}` |
 
 ## Tests
 
@@ -171,5 +196,6 @@ The media controller is TALENT only: no token is 401, a producer is 403. Another
   `src/modules/talent/helpers/profile-data.spec.ts`, `src/modules/talent/talent.service.profile-data.spec.ts`,
   `src/modules/media/media.service.profile-data.spec.ts`, plus additions to `media.repository.spec.ts`.
 - Integration: `test/integration/profile-talent-data-migration.spec.ts` (defaults, CHECKs, index),
-  `test/integration/profile-talent-data.spec.ts` (write round-trips, 400s, audience filtering),
-  `test/integration/profile-media.spec.ts` (intro, slots, relabel, races, auth).
+  `test/integration/profile-talent-data.spec.ts` (write round-trips, null erase, 400s, the brands window
+  moving, audience filtering), `test/integration/profile-media.spec.ts` (intro, slots, addToSlot and the
+  older-build DIGITALS replace, relabel, races, auth).

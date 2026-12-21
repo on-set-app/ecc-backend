@@ -29,7 +29,8 @@ export const MEDIA_MAX_THUMB_BYTES = 1 * 1024 * 1024; // 1 MB
 // of these shotTypes supersedes (soft-deletes) the previous active asset of
 // the same slot, so a replacement is net-zero against the gallery cap.
 // OTHER (portfolio) stays unlimited within the cap. Talent profile phase
-// (B1): DIGITALS left this list and is counted instead (SHOT_TYPE_LIMITS).
+// (B1): DIGITALS left this list. It is counted (SHOT_TYPE_LIMITS) when the
+// client adds to it, and otherwise replaces one photo (shotSlotEntry).
 export const TYPED_SHOT_TYPES = [
   "HEADSHOT",
   "FULL_BODY",
@@ -47,8 +48,9 @@ export function isTypedShotType(value: unknown): value is TypedShotType {
 
 // Talent profile phase (B1): counted slots. A talent keeps up to this many
 // active photos of the type (a Modeling tab needs 4 digitals, Commercial 3
-// natural photos); one more is refused with 409 MEDIA_SLOT_FULL
-// {shotType, max}, never by replacing one. Within the gallery cap.
+// natural photos); one more added is refused with 409 MEDIA_SLOT_FULL
+// {shotType, max}. Within the gallery cap. DIGITALS adds only when the
+// client says so (addToSlot); see shotSlotEntry.
 export const SHOT_TYPE_LIMITS = {
   DIGITALS: 4,
   NATURAL: 6,
@@ -64,6 +66,36 @@ export function shotTypeLimit(
   return Object.prototype.hasOwnProperty.call(SHOT_TYPE_LIMITS, shotType)
     ? SHOT_TYPE_LIMITS[shotType as LimitedShotType]
     : null;
+}
+
+/**
+ * How a new photo enters its shot slot (talent profile phase, B1):
+ *   - REPLACE: a typed slot (TYPED_SHOT_TYPES). It supersedes every active
+ *     photo of the type.
+ *   - REPLACE_FIRST: DIGITALS without addToSlot, which is what every build
+ *     before B1 sends (they show one digital). It supersedes the digital
+ *     such a build shows, the first active one by position then createdAt,
+ *     and takes its place in the order. Never refused as full.
+ *   - ADD: a counted slot, refused past SHOT_TYPE_LIMITS: NATURAL always
+ *     (no older build sends it), DIGITALS with addToSlot.
+ *   - FREE: OTHER or no shot type; only the gallery cap applies.
+ * addToSlot only matters for DIGITALS and is ignored for every other type.
+ * Applies to IMAGE only.
+ */
+export type ShotSlotEntry = "REPLACE" | "REPLACE_FIRST" | "ADD" | "FREE";
+
+export function shotSlotEntry(
+  shotType: ShotType | null | undefined,
+  addToSlot?: boolean,
+): ShotSlotEntry {
+  if (!shotType) return "FREE";
+  if (isTypedShotType(shotType)) return "REPLACE";
+  if (shotType === "DIGITALS") {
+    return addToSlot === true ? "ADD" : "REPLACE_FIRST";
+  }
+  return Object.prototype.hasOwnProperty.call(SHOT_TYPE_LIMITS, shotType)
+    ? "ADD"
+    : "FREE";
 }
 
 // Self-tape removed (simplification): "TAPE" is no longer a purpose, so a
@@ -82,6 +114,9 @@ export const CreateUploadUrlInput = z
     // replacing an occupied slot supersedes the old asset, so it is
     // net-zero and must not be refused at the cap (review finding).
     shotType: z.enum(ShotTypeValues).optional(),
+    // Talent profile phase (B1): see RegisterMediaInput.addToSlot. Only an
+    // add is checked against a full slot here.
+    addToSlot: z.boolean().optional(),
   })
   .superRefine((data, ctx) => {
     if (data.purpose !== "THUMBNAIL") return;
@@ -140,6 +175,11 @@ export const RegisterMediaInput = z
     // previous intro is cleared). VIDEO only; an intro is never
     // auto-designated as the showreel.
     isIntro: z.boolean().optional(),
+    // Talent profile phase (B1): true adds a DIGITALS photo (up to
+    // SHOT_TYPE_LIMITS.DIGITALS, then 409 MEDIA_SLOT_FULL). Absent or false
+    // replaces the first digital, as builds before B1 expect. Ignored for
+    // every other shot type (see shotSlotEntry).
+    addToSlot: z.boolean().optional(),
   })
   .superRefine((data, ctx) => {
     if (data.kind !== "VIDEO" && data.isIntro) {

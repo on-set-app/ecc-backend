@@ -11,7 +11,7 @@ import {
   MEDIA_MAX_VIDEO_BYTES,
   MEDIA_THUMB_KEY_SEGMENT,
   SHOT_TYPE_LIMITS,
-  isTypedShotType,
+  shotSlotEntry,
   type CreateUploadUrlInput,
   type CreateUploadUrlResponse,
   type LimitedShotType,
@@ -94,10 +94,20 @@ export class MediaService {
       }
     } else {
       this.assertSize(input.kind, input.sizeBytes);
-      await this.assertGalleryCapacity(talent, input.kind, input.shotType);
-      // B1: refuse an upload for a full counted slot before it is made;
+      await this.assertGalleryCapacity(
+        talent,
+        input.kind,
+        input.shotType,
+        input.addToSlot,
+      );
+      // B1: refuse an add to a full counted slot before the upload is made;
       // register re-checks under the talent lock.
-      await this.assertSlotRoom(talent, input.kind, input.shotType);
+      await this.assertSlotRoom(
+        talent,
+        input.kind,
+        input.shotType,
+        input.addToSlot,
+      );
     }
 
     const ext = EXTENSIONS[input.contentType] ?? "bin";
@@ -164,7 +174,12 @@ export class MediaService {
       this.assertContentType(input.kind, head.contentType);
     }
 
-    await this.assertGalleryCapacity(talent, input.kind, input.shotType);
+    await this.assertGalleryCapacity(
+      talent,
+      input.kind,
+      input.shotType,
+      input.addToSlot,
+    );
 
     // Poster thumbnails are uploaded under the talent's thumb/ segment;
     // the same prefix-ownership rule as the main key applies.
@@ -194,19 +209,25 @@ export class MediaService {
       );
     }
 
-    const asset = await this.repo.createAndEnforcePrimary(talent, {
-      kind: input.kind,
-      url,
-      thumbUrl: input.thumbKey ? this.r2.publicUrlFor(input.thumbKey) : null,
-      isPrimary: input.isPrimary,
-      durationMs: input.durationMs,
-      sizeBytes: input.sizeBytes ?? head.contentLength ?? undefined,
-      mimeType: input.mimeType ?? head.contentType ?? undefined,
-      shotType: input.shotType ?? null,
-      capturedAt: input.capturedAt ? new Date(input.capturedAt) : null,
-      // B1: the DTO already refuses isIntro on anything but a VIDEO.
-      isIntro: input.kind === "VIDEO" && input.isIntro === true,
-    });
+    const asset = await this.repo.createAndEnforcePrimary(
+      talent,
+      {
+        kind: input.kind,
+        url,
+        thumbUrl: input.thumbKey ? this.r2.publicUrlFor(input.thumbKey) : null,
+        isPrimary: input.isPrimary,
+        durationMs: input.durationMs,
+        sizeBytes: input.sizeBytes ?? head.contentLength ?? undefined,
+        mimeType: input.mimeType ?? head.contentType ?? undefined,
+        shotType: input.shotType ?? null,
+        capturedAt: input.capturedAt ? new Date(input.capturedAt) : null,
+        // B1: the DTO already refuses isIntro on anything but a VIDEO.
+        isIntro: input.kind === "VIDEO" && input.isIntro === true,
+      },
+      // B1: DIGITALS adds only when asked; otherwise it replaces the first
+      // digital, as builds before B1 expect.
+      { addToSlot: input.addToSlot === true },
+    );
 
     // Profile completeness depends on mediaCount + primaryPhotoPresent.
     // Recompute now so /talents/me reflects the new state immediately —
@@ -428,16 +449,18 @@ export class MediaService {
     }
   }
 
-  /** B1: a counted slot (SHOT_TYPE_LIMITS) that is full refuses one more photo. */
+  /**
+   * B1: a full counted slot (SHOT_TYPE_LIMITS) refuses one more photo. Only
+   * an add is checked; a DIGITALS replace (no addToSlot) is net-zero.
+   */
   private async assertSlotRoom(
     talentId: string,
     kind: MediaKind,
     shotType?: ShotType,
+    addToSlot?: boolean,
   ): Promise<void> {
     if (kind !== "IMAGE" || !shotType) return;
-    if (!Object.prototype.hasOwnProperty.call(SHOT_TYPE_LIMITS, shotType)) {
-      return;
-    }
+    if (shotSlotEntry(shotType, addToSlot) !== "ADD") return;
     const max = SHOT_TYPE_LIMITS[shotType as LimitedShotType];
     if ((await this.repo.countActiveBySlot(talentId, shotType)) >= max) {
       throw new MediaSlotFullError(shotType, max);
@@ -449,14 +472,18 @@ export class MediaService {
     talentId: string,
     kind: MediaKind,
     shotType?: ShotType,
+    addToSlot?: boolean,
   ): Promise<void> {
     // Refreshing an occupied typed slot supersedes the asset already in it,
     // so the active count is unchanged — a talent sitting at the cap must
     // still be able to update their headshot instead of being told to
-    // delete an unrelated portfolio photo first (review finding).
+    // delete an unrelated portfolio photo first (review finding). B1: the
+    // same holds for a DIGITALS replace (no addToSlot).
+    const entry = shotSlotEntry(shotType, addToSlot);
     if (
-      isTypedShotType(shotType) &&
+      shotType &&
       kind === "IMAGE" &&
+      (entry === "REPLACE" || entry === "REPLACE_FIRST") &&
       (await this.repo.countActiveBySlot(talentId, shotType)) > 0
     ) {
       return;

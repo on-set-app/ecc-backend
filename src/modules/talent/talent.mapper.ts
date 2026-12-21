@@ -162,22 +162,34 @@ function ownerOnlyEmpty(): Pick<TalentPublicView, OwnerOnlyKey> {
 }
 
 /**
- * Talent profile phase (B1): the recent brands everyone but the owner sees.
- * Entries from the last RECENT_BRANDS_WINDOW_MONTHS months (Cairo calendar),
- * the brand only where the talent chose to show it, and no showBrand key.
+ * Talent profile phase (B1): the recent brands every view shows, the stored
+ * entries from the last RECENT_BRANDS_WINDOW_MONTHS months (Cairo calendar).
+ * Older entries are hidden from the owner too, so a list the app reads and
+ * sends back never carries them (a write drops them anyway).
+ */
+function recentBrandsInWindow(
+  entries: readonly RecentBrandEntry[],
+  now: Date,
+): RecentBrandEntry[] {
+  const currentMonth = toPlatformDay(now).slice(0, 7);
+  return entries.filter((entry) =>
+    isRecentBrandMonth(entry.month, currentMonth),
+  );
+}
+
+/**
+ * Talent profile phase (B1): the owner's in-window list as everyone else
+ * sees it: the brand only where the talent chose to show it, and no
+ * showBrand key.
  */
 function recentBrandsForOthers(
   entries: readonly RecentBrandView[],
-  now: Date,
 ): RecentBrandView[] {
-  const currentMonth = toPlatformDay(now).slice(0, 7);
-  return entries
-    .filter((entry) => isRecentBrandMonth(entry.month, currentMonth))
-    .map((entry) => ({
-      category: entry.category,
-      month: entry.month,
-      brand: entry.showBrand === true ? entry.brand : null,
-    }));
+  return entries.map((entry) => ({
+    category: entry.category,
+    month: entry.month,
+    brand: entry.showBrand === true ? entry.brand : null,
+  }));
 }
 
 /**
@@ -243,7 +255,7 @@ export function toTalentPublicView(
     chestCm: revealBody ? (owner.chestCm ?? null) : null,
     waistCm: revealBody ? (owner.waistCm ?? null) : null,
     hipsCm: revealBody ? (owner.hipsCm ?? null) : null,
-    recentBrands: recentBrandsForOthers(owner.recentBrands ?? [], now),
+    recentBrands: recentBrandsForOthers(owner.recentBrands ?? []),
     ...pickShared(owner),
   };
 }
@@ -374,8 +386,10 @@ function toOwnerView(
     playingAgeMin: talent.playingAgeMin ?? null,
     playingAgeMax: talent.playingAgeMax ?? null,
     training: training.success ? training.data : [],
-    // Every stored entry, with showBrand: the owner's own list.
-    recentBrands: recentBrands.success ? recentBrands.data : [],
+    // The in-window entries, with showBrand: the owner's own list.
+    recentBrands: recentBrands.success
+      ? recentBrandsInWindow(recentBrands.data, now)
+      : [],
     notOpenTo: [...(talent.notOpenTo ?? [])],
     chestCm: talent.chestCm ?? null,
     waistCm: talent.waistCm ?? null,

@@ -17,8 +17,9 @@
 --     shape as 20260806090000_media_showreel_unique), so two concurrent
 --     designations cannot both win.
 -- Every existing row satisfies the CHECKs (the new columns are null / OPEN /
--- false), so validation cannot fail; NOT VALID + VALIDATE keeps the strong
--- lock to the instant it takes to add each definition.
+-- false), so validation cannot fail. NOT VALID + VALIDATE saves no lock time
+-- here: the ADD COLUMNs above already hold ACCESS EXCLUSIVE on both tables
+-- until this migration commits. It only follows the repo's pattern for CHECKs.
 
 -- CreateEnum
 CREATE TYPE "AvailabilityStatus" AS ENUM ('OPEN', 'BUSY', 'NOT_LOOKING');

@@ -214,11 +214,12 @@ export const CompCardAttributeFields = {
 
 // =============================================================================
 // Talent profile phase (B1) — new talent data. Optional on every write:
-// absent leaves the stored value, null erases a number (like the comp-card
-// fields), and a list replaces the stored list ([] clears it, and for
-// recentBrands / notOpenTo means "none"). Cross-field rules (playing age
-// both-or-neither, busyUntil with availabilityStatus) are in
-// refineTalentProfileData, applied to the create AND the update schema.
+// absent leaves the stored value and null erases it, like the comp-card
+// fields (a list stores [], availabilityStatus stores OPEN). A list
+// replaces the stored list ([] clears it, and for recentBrands / notOpenTo
+// means "none"). Cross-field rules (playing age both-or-neither, busyUntil
+// with availabilityStatus) are in refineTalentProfileData, applied to the
+// create AND the update schema.
 //
 // Day and month rules: a platform day is a Cairo calendar day (UTC+2/+3).
 // These schemas are shared with the apps and avoid time-zone data, so they
@@ -287,8 +288,9 @@ export function monthsBetween(from: string, to: string): number {
 
 /**
  * True when `month` is not after `currentMonth` and at most
- * RECENT_BRANDS_WINDOW_MONTHS before it. The write rule and the window
- * producers see.
+ * RECENT_BRANDS_WINDOW_MONTHS before it: the recent brands every view shows
+ * (the owner's too). A write drops older entries instead of refusing them,
+ * so a list read before a month boundary can be sent back after it.
  */
 export function isRecentBrandMonth(
   month: string,
@@ -297,6 +299,11 @@ export function isRecentBrandMonth(
   if (!isCalendarMonth(month)) return false;
   const age = monthsBetween(month, currentMonth);
   return age >= 0 && age <= RECENT_BRANDS_WINDOW_MONTHS;
+}
+
+/** True when `month` is after `currentMonth` (both `YYYY-MM`). */
+export function isFutureMonth(month: string, currentMonth: string): boolean {
+  return isCalendarMonth(month) && monthsBetween(month, currentMonth) < 0;
 }
 
 /** True when `day` is from `today` up to BUSY_UNTIL_MAX_DAYS_AHEAD days later. */
@@ -342,14 +349,15 @@ export const RecentBrandInput = z.object({
   month: z
     .string()
     .refine(isCalendarMonth, { message: "month must be YYYY-MM" })
+    // Only a future month is refused. An entry older than the window is
+    // dropped on write (talent service), never refused: a client may send
+    // back a list it read before a month boundary.
     .refine(
       (month) =>
-        lenientPlatformDays(new Date()).some((day) =>
-          isRecentBrandMonth(month, day.slice(0, 7)),
+        lenientPlatformDays(new Date()).some(
+          (day) => !isFutureMonth(month, day.slice(0, 7)),
         ),
-      {
-        message: `month must be within the last ${RECENT_BRANDS_WINDOW_MONTHS} months`,
-      },
+      { message: "month cannot be after the current month" },
     ),
   brand: z.string().trim().min(1).max(RECENT_BRAND_NAME_MAX).nullish(),
   showBrand: z.boolean().default(false),
@@ -366,9 +374,10 @@ export const RecentBrandEntry = z.object({
 export type RecentBrandEntry = z.infer<typeof RecentBrandEntry>;
 
 /**
- * TalentPublicView.recentBrands. The owner sees every stored entry with
- * showBrand. Everyone else sees the last RECENT_BRANDS_WINDOW_MONTHS months,
- * the brand only where the talent chose to show it, and no showBrand key.
+ * TalentPublicView.recentBrands: entries from the last
+ * RECENT_BRANDS_WINDOW_MONTHS months for everyone. The owner gets showBrand;
+ * everyone else gets the brand only where the talent chose to show it, and
+ * no showBrand key.
  */
 export const RecentBrandView = z.object({
   category: z.enum(BrandCategoryValues),
@@ -394,17 +403,20 @@ const PlayingAge = z
 export const TalentProfileDataFields = {
   playingAgeMin: PlayingAge,
   playingAgeMax: PlayingAge,
-  training: z.array(TrainingEntryInput).max(TRAINING_MAX).optional(),
-  recentBrands: z.array(RecentBrandInput).max(RECENT_BRANDS_MAX).optional(),
+  // null erases (stores []), like fears / lookChanges.
+  training: z.array(TrainingEntryInput).max(TRAINING_MAX).nullish(),
+  // At most RECENT_BRANDS_MAX sent; dropping aged-out entries only shrinks it.
+  recentBrands: z.array(RecentBrandInput).max(RECENT_BRANDS_MAX).nullish(),
   notOpenTo: z
     .array(z.enum(NOT_OPEN_TO_CHIPS))
     .max(NOT_OPEN_TO_CHIPS.length)
     .transform(dedupe)
-    .optional(),
+    .nullish(),
   chestCm: MeasurementCm,
   waistCm: MeasurementCm,
   hipsCm: MeasurementCm,
-  availabilityStatus: z.enum(AvailabilityStatusValues).optional(),
+  // null erases: stores OPEN and clears busyUntil.
+  availabilityStatus: z.enum(AvailabilityStatusValues).nullish(),
   busyUntil: z
     .string()
     .refine(isCalendarDay, { message: "busyUntil must be YYYY-MM-DD" })
@@ -414,7 +426,7 @@ export const TalentProfileDataFields = {
 interface TalentProfileDataWrite {
   playingAgeMin?: number | null;
   playingAgeMax?: number | null;
-  availabilityStatus?: (typeof AvailabilityStatusValues)[number];
+  availabilityStatus?: (typeof AvailabilityStatusValues)[number] | null;
   busyUntil?: string | null;
 }
 
@@ -423,8 +435,8 @@ interface TalentProfileDataWrite {
  *   - playingAgeMin and playingAgeMax come together, both numbers (min ≤ max)
  *     or both null;
  *   - busyUntil comes only with availabilityStatus: required (today up to
- *     BUSY_UNTIL_MAX_DAYS_AHEAD days ahead) with BUSY, refused with OPEN or
- *     NOT_LOOKING (which clear it; null is accepted there).
+ *     BUSY_UNTIL_MAX_DAYS_AHEAD days ahead) with BUSY, refused with OPEN,
+ *     NOT_LOOKING or null (which clear it; null is accepted there).
  */
 export function refineTalentProfileData(
   data: TalentProfileDataWrite,
@@ -475,7 +487,7 @@ export function refineTalentProfileData(
   } else if (typeof busyUntil === "string") {
     issue(
       "busyUntil",
-      `busyUntil is not allowed when availabilityStatus is ${status}`,
+      `busyUntil is not allowed when availabilityStatus is ${status ?? "null"}`,
     );
   }
 }
