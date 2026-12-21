@@ -328,6 +328,7 @@ describe("MediaService", () => {
           kind: "IMAGE",
           url: expect.stringContaining("talent/t1/image/xyz.jpg"),
         }),
+        { addToSlot: false },
       );
     });
 
@@ -415,6 +416,7 @@ describe("MediaService", () => {
           shotType: "HEADSHOT",
           capturedAt: new Date("2026-03-01T00:00:00.000Z"),
         }),
+        { addToSlot: false },
       );
       expect(view.shotType).toBe("HEADSHOT");
       expect(view.capturedAt).toBe("2026-03-01T00:00:00.000Z");
@@ -467,6 +469,7 @@ describe("MediaService", () => {
         expect.objectContaining({
           thumbUrl: "https://media.dev.example.com/talent/t1/thumb/xyz.jpg",
         }),
+        { addToSlot: false },
       );
     });
 
@@ -506,6 +509,7 @@ describe("MediaService", () => {
       expect(repo.createAndEnforcePrimary).toHaveBeenCalledWith(
         "t1",
         expect.not.objectContaining({ dialect: expect.anything() }),
+        { addToSlot: false },
       );
       expect(view).not.toHaveProperty("dialect");
     });

@@ -209,10 +209,12 @@ describe("integration — profile readiness (B4)", () => {
     return role.id;
   }
 
+  /** `addToSlot`: B1's flag; without it a DIGITALS replaces the first one. */
   function register(
     t: TalentActor,
     kind: "IMAGE" | "VIDEO",
     shotType?: string,
+    addToSlot?: boolean,
   ): Promise<{ id: string; isShowreel: boolean }> {
     keySeq += 1;
     const ext = kind === "VIDEO" ? "mp4" : "jpg";
@@ -223,6 +225,7 @@ describe("integration — profile readiness (B4)", () => {
         key: `talent/${t.talentId}/${kind.toLowerCase()}/b4-${keySeq}.${ext}`,
         kind,
         ...(shotType !== undefined && { shotType }),
+        ...(addToSlot !== undefined && { addToSlot }),
       })
       .expect(201)
       .then((res) => res.body as { id: string; isShowreel: boolean });
@@ -486,9 +489,11 @@ describe("integration — profile readiness (B4)", () => {
         hipsCm: 94,
       }).expect(200);
       expect(await expectInStep(t)).toEqual(["ACTING", "COMMERCIAL"]);
-      for (let i = 0; i < 3; i += 1) await register(t, "IMAGE", "DIGITALS");
+      for (let i = 0; i < 3; i += 1) {
+        await register(t, "IMAGE", "DIGITALS", true);
+      }
       expect(await expectInStep(t)).toEqual(["ACTING", "COMMERCIAL"]);
-      await register(t, "IMAGE", "DIGITALS");
+      await register(t, "IMAGE", "DIGITALS", true);
       expect(await expectInStep(t)).toEqual([
         "ACTING",
         "COMMERCIAL",
@@ -501,6 +506,106 @@ describe("integration — profile readiness (B4)", () => {
       // Categories change: dropping a type drops its tab.
       await patchMe(t, { categories: ["ACTOR", "FASHION_MODEL"] }).expect(200);
       expect(await expectInStep(t)).toEqual(["ACTING", "MODELING"]);
+    });
+  });
+
+  // ===========================================================================
+  describe("with B1's slot and null rules", () => {
+    const digitalsItem = async (t: TalentActor): Promise<boolean> => {
+      const modeling = (await ownerReadiness(t)).find(
+        (tab) => tab.tab === "MODELING",
+      );
+      return (
+        modeling?.items.find((item) => item.key === "digitals")?.done ?? false
+      );
+    };
+
+    const modelReadyBesidesDigitals = () =>
+      makeTalent({
+        categories: ["FASHION_MODEL"],
+        clothingSize: "M",
+        shoeSizeEu: 39,
+        chestCm: 88,
+        waistCm: 66,
+        hipsCm: 94,
+      });
+
+    it("3 digitals plus an addToSlot add makes the digitals item done", async () => {
+      const t = await modelReadyBesidesDigitals();
+      for (let i = 0; i < 3; i += 1) {
+        await register(t, "IMAGE", "DIGITALS", true);
+      }
+      expect(await digitalsItem(t)).toBe(false);
+      expect(await expectInStep(t)).toEqual([]);
+
+      // An old-style register at 3 replaces the first: still 3.
+      await register(t, "IMAGE", "DIGITALS");
+      expect(await digitalsItem(t)).toBe(false);
+      expect(await expectInStep(t)).toEqual([]);
+
+      await register(t, "IMAGE", "DIGITALS", true);
+      expect(await digitalsItem(t)).toBe(true);
+      expect(await expectInStep(t)).toEqual(["MODELING"]);
+    });
+
+    it("an old-style DIGITALS register with 4 digitals leaves Modeling as it was", async () => {
+      const t = await modelReadyBesidesDigitals();
+      for (let i = 0; i < 4; i += 1) {
+        await register(t, "IMAGE", "DIGITALS", true);
+      }
+      expect(await expectInStep(t)).toEqual(["MODELING"]);
+      const before = await ownerReadiness(t);
+
+      await register(t, "IMAGE", "DIGITALS");
+      expect(
+        await prisma.mediaAsset.count({
+          where: {
+            talentId: t.talentId,
+            shotType: "DIGITALS",
+            deletedAt: null,
+          },
+        }),
+      ).toBe(4);
+      expect(await ownerReadiness(t)).toEqual(before);
+      expect(await expectInStep(t)).toEqual(["MODELING"]);
+    });
+
+    it("a null write to recentBrands / notOpenTo stamps the sections and counts as saved", async () => {
+      const t = await makeTalent({ categories: ["COMMERCIAL_TALENT"] });
+      const res = await patchMe(t, {
+        recentBrands: null,
+        notOpenTo: null,
+      }).expect(200);
+      expect(Object.keys(res.body.sectionsSavedAt).sort()).toEqual([
+        "notOpenTo",
+        "recentBrands",
+      ]);
+      expect(res.body.recentBrands).toEqual([]);
+      expect(res.body.notOpenTo).toEqual([]);
+      const items = (res.body.readiness as TabReadinessBody[])[0].items;
+      expect(items).toContainEqual({ key: "recent_brands", done: true });
+      expect(items).toContainEqual({ key: "not_open_to", done: true });
+    });
+
+    it("stamps recentBrands when every entry sent is out of the window and dropped", async () => {
+      const t = await makeTalent({ categories: ["COMMERCIAL_TALENT"] });
+      const old = new Date();
+      old.setUTCDate(1);
+      old.setUTCMonth(old.getUTCMonth() - 15);
+      const month = old.toISOString().slice(0, 7);
+
+      const res = await patchMe(t, {
+        recentBrands: [{ category: "TELECOM", month, brand: "Nile" }],
+      }).expect(200);
+      const row = await prisma.talentProfile.findUniqueOrThrow({
+        where: { id: t.talentId },
+        select: { recentBrands: true },
+      });
+      expect(row.recentBrands).toEqual([]);
+      expect(Object.keys(res.body.sectionsSavedAt)).toEqual(["recentBrands"]);
+      // Readiness reads the stamp, never the list: saved with no entries.
+      const items = (res.body.readiness as TabReadinessBody[])[0].items;
+      expect(items).toContainEqual({ key: "recent_brands", done: true });
     });
   });
 

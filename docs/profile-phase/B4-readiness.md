@@ -20,7 +20,7 @@ the phase contract. This page records what was built and the choices made where 
 | | `look_changes`, `recent_brands`, `not_open_to` | the section was saved at least once (`sectionsSavedAt`); `[]` counts as "none" |
 | MODELING | `model_kind` | a specific kind: FASHION_MODEL, BEAUTY_MODEL, FITNESS_MODEL or PARTS_MODEL. MODEL alone does not count |
 | | `sizes` | `clothingSize` and `shoeSizeEu` are set |
-| | `digitals` | 4 live DIGITALS photos (`READINESS_DIGITALS_MIN`, every slot) |
+| | `digitals` | 4 live DIGITALS photos (`READINESS_DIGITALS_MIN`, every slot). An old-style register replaces the first digital, so the count stays the same; reaching 4 takes `addToSlot: true` adds |
 | | `measurements` | `chestCm`, `waistCm` and `hipsCm` are set |
 
 - `computeReadiness(input)` gives `[{tab, ready, done, total, items: [{key, done}]}]` for
@@ -60,11 +60,13 @@ Backfill:
 
 ## sectionsSavedAt
 
-`POST` and `PATCH /v1/talents/me` stamp a section whenever the body carries its key: `[]`, an unchanged
-value and (after B1's fixes) `null` all count. One write gives all of its stamps the same time. A PATCH
-merges its stamps into the stored object with jsonb `||` in the same transaction as the update, so two
-concurrent PATCHes that stamp different sections never lose a stamp. A stored value that is not an ISO
-datetime reads as "never saved". It is not an error.
+`POST` and `PATCH /v1/talents/me` stamp a section whenever the body carries its key. `[]`, an unchanged
+value and `null` (which B1 stores as `[]`) all count. So does a `recentBrands` list whose entries are all
+older than the window: B1 drops them on write and stores `[]`, but the section was still answered. The
+three items read only the stamp, never the list, so "saved" never means "has entries". One write gives
+all of its stamps the same time. A PATCH merges its stamps into the stored object with jsonb `||` in the
+same transaction as the update, so two concurrent PATCHes that stamp different sections never lose a
+stamp. A stored value that is not an ISO datetime reads as "never saved". It is not an error.
 
 ## Stored readiness (`readyTabs`)
 
@@ -74,7 +76,7 @@ the transaction of every write to an input. It writes only when the value change
 | Write | Where |
 |---|---|
 | profile create / update (categories included; also privacy and completeness updates, which are harmless) | `TalentRepository.create` / `update` |
-| media register (including slot supersede), delete, relabel (shotType), set intro, set showreel | `MediaRepository` |
+| media register (a one-per-slot supersede, B1's DIGITALS replace without `addToSlot`, an `addToSlot` add), delete, relabel (shotType), set intro, set showreel | `MediaRepository` |
 | external credit add / delete | `TalentRepository.createExternalCredit` / `deleteExternalCredit` |
 | a booking reaching COMPLETED | `BookingRepository.completeInTransaction` |
 
@@ -92,6 +94,9 @@ consequences:
   video when the deleted one was the showreel, and syncs readiness. `MediaRepository.softDelete` and
   `promoteOldestVideoToShowreel` were removed and replaced by `MediaRepository.remove`. The R2 clean-up and
   the completeness recompute still run after the commit, and only for the delete that won.
+
+Set intro and set showreel re-read the target under the talent lock (B1). If the target is gone, they
+throw 404 before the sync runs, and the whole transaction rolls back.
 
 ## Views
 
@@ -176,6 +181,8 @@ Completeness is unchanged. Applying and inviting do not read readiness.
 - Integration: `test/integration/profile-readiness.spec.ts`. It covers stamping on POST and PATCH, and
   checks that the stored readiness equals the live readiness after every write path (create, update,
   categories change, media register / delete / relabel / intro / showreel, credit add / delete, booking
-  completion). It also covers the views per audience, including the public routes, search ordering and
+  completion). With B1's rules it checks that 3 digitals plus an `addToSlot` add
+  completes the digitals item, that an old-style DIGITALS register at 4 leaves Modeling as it was, and that
+  a `null` or all-out-of-window write stamps its section. It also covers the views per audience, including the public routes, search ordering and
   paging across the ready / not-ready boundary (at a page edge and inside a page), the 400 for a cursor of
   the other order, the discover cap, apply and invite for a not-ready talent, and the migration backfill.

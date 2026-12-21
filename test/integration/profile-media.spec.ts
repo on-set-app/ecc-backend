@@ -3,9 +3,13 @@
 //   - POST / DELETE /v1/media/:id/intro: set, clear, move; a video is the
 //     intro or the showreel, never both; register with isIntro never makes
 //     the intro the showreel; concurrent designations leave one intro;
-//   - counted slots: DIGITALS holds 4, NATURAL holds 6, the next one is
-//     409 MEDIA_SLOT_FULL {shotType, max} (presign and register, also under
-//     concurrency);
+//   - counted slots: DIGITALS (with addToSlot) holds 4, NATURAL holds 6,
+//     the next add is 409 MEDIA_SLOT_FULL {shotType, max} (presign and
+//     register, also under concurrency); DIGITALS without addToSlot (every
+//     build before B1) replaces the first digital and keeps the cap
+//     exemption;
+//   - a target deleted before the flag transaction leaves the old intro /
+//     showreel in place;
 //   - PATCH /v1/media/:id relabels a photo (shotType / capturedAt), never
 //     deletes anything, refuses a full slot and a VIDEO;
 //   - auth: unauthenticated 401, producers 403, another talent's asset 403
@@ -17,6 +21,7 @@ import type { Server } from "node:http";
 
 import { PrismaService } from "../../src/infra/prisma/prisma.service";
 import { R2Service } from "../../src/infra/media/r2.service";
+import { MediaRepository } from "../../src/modules/media/media.repository";
 import { RedisService } from "../../src/infra/redis/redis.service";
 import { TokenService } from "../../src/modules/auth/tokens/token.service";
 import { createTestApp, type TestApp } from "../helpers/test-app";
@@ -30,6 +35,7 @@ interface RegisterOptions {
   readonly kind?: "IMAGE" | "VIDEO";
   readonly shotType?: string;
   readonly isIntro?: boolean;
+  readonly addToSlot?: boolean;
 }
 
 describe("integration — talent profile media (B1)", () => {
@@ -144,6 +150,7 @@ describe("integration — talent profile media (B1)", () => {
     };
     if (opts.shotType !== undefined) body.shotType = opts.shotType;
     if (opts.isIntro !== undefined) body.isIntro = opts.isIntro;
+    if (opts.addToSlot !== undefined) body.addToSlot = opts.addToSlot;
     return request(server)
       .post("/v1/media")
       .set("Authorization", `Bearer ${t.token}`)
@@ -345,23 +352,66 @@ describe("integration — talent profile media (B1)", () => {
       expect(results.map((r) => r.status)).toEqual([201, 201, 201]);
       expect((await flags(t.talentId)).intro).toHaveLength(1);
     });
+
+    /**
+     * Soft-delete `id` right after the service's ownership check reads it,
+     * so the delete lands between that check and the flag transaction.
+     */
+    function deleteAfterOwnershipCheck(id: string): void {
+      const original = MediaRepository.prototype.findById;
+      jest
+        .spyOn(MediaRepository.prototype, "findById")
+        .mockImplementation(async function (this: MediaRepository, assetId) {
+          const row = await original.call(this, assetId);
+          if (assetId === id) {
+            await prisma.mediaAsset.update({
+              where: { id },
+              data: { deletedAt: new Date() },
+            });
+          }
+          return row;
+        });
+    }
+
+    it("leaves the old intro when the target is deleted before the transaction", async () => {
+      const t = await makeTalent();
+      const intro = await register(t, { kind: "VIDEO", isIntro: true });
+      const target = await register(t, { kind: "VIDEO" });
+      deleteAfterOwnershipCheck(target.id);
+
+      await setIntro(t.token, target.id).expect(404);
+      expect((await flags(t.talentId)).intro).toEqual([intro.id]);
+    });
+
+    it("leaves the old showreel when the target is deleted before the transaction", async () => {
+      const t = await makeTalent();
+      const reel = await register(t, { kind: "VIDEO" });
+      const target = await register(t, { kind: "VIDEO" });
+      expect((await flags(t.talentId)).showreel).toEqual([reel.id]);
+      deleteAfterOwnershipCheck(target.id);
+
+      await setShowreel(t.token, target.id).expect(404);
+      expect((await flags(t.talentId)).showreel).toEqual([reel.id]);
+    });
   });
 
   // ===========================================================================
   describe("counted slots", () => {
     it.each([
-      ["DIGITALS", 4],
-      ["NATURAL", 6],
-    ])(
-      "%s holds %i photos and refuses the next with 409",
-      async (shotType, max) => {
+      ["DIGITALS", 4, true],
+      ["NATURAL", 6, undefined],
+    ] as const)(
+      "%s holds %i photos and refuses the next add with 409 (addToSlot %s)",
+      async (shotType, max, addToSlot) => {
         const t = await makeTalent();
         for (let i = 0; i < max; i += 1) {
-          await register(t, { shotType });
+          await register(t, { shotType, addToSlot });
         }
         expect(await activeCount(t.talentId, shotType)).toBe(max);
 
-        const refused = await registerReq(t, { shotType }).expect(409);
+        const refused = await registerReq(t, { shotType, addToSlot }).expect(
+          409,
+        );
         expect(refused.body.code).toBe("MEDIA_SLOT_FULL");
         expect(refused.body.params).toEqual({ shotType, max });
 
@@ -373,6 +423,7 @@ describe("integration — talent profile media (B1)", () => {
             contentType: "image/jpeg",
             sizeBytes: 1024,
             shotType,
+            ...(addToSlot !== undefined && { addToSlot }),
           })
           .expect(409);
         expect(presign.body.code).toBe("MEDIA_SLOT_FULL");
@@ -387,13 +438,17 @@ describe("integration — talent profile media (B1)", () => {
       const t = await makeTalent();
       const ids = [];
       for (let i = 0; i < 4; i += 1) {
-        ids.push((await register(t, { shotType: "DIGITALS" })).id);
+        ids.push(
+          (await register(t, { shotType: "DIGITALS", addToSlot: true })).id,
+        );
       }
       await request(server)
         .delete(`/v1/media/${ids[0]}`)
         .set(auth(t.token))
         .expect(204);
-      await registerReq(t, { shotType: "DIGITALS" }).expect(201);
+      await registerReq(t, { shotType: "DIGITALS", addToSlot: true }).expect(
+        201,
+      );
       expect(await activeCount(t.talentId, "DIGITALS")).toBe(4);
     });
 
@@ -407,14 +462,152 @@ describe("integration — talent profile media (B1)", () => {
     it("never lets racing registers overfill DIGITALS", async () => {
       const t = await makeTalent();
       for (let i = 0; i < 3; i += 1) {
-        await register(t, { shotType: "DIGITALS" });
+        await register(t, { shotType: "DIGITALS", addToSlot: true });
       }
       const results = await Promise.all(
-        [0, 1, 2].map(() => registerReq(t, { shotType: "DIGITALS" })),
+        [0, 1, 2].map(() =>
+          registerReq(t, { shotType: "DIGITALS", addToSlot: true }),
+        ),
       );
       const statuses = results.map((r) => r.status).sort();
       expect(statuses).toEqual([201, 409, 409]);
       expect(await activeCount(t.talentId, "DIGITALS")).toBe(4);
+    });
+
+    it("ignores addToSlot on every other shot type", async () => {
+      const t = await makeTalent();
+      await register(t, { shotType: "HEADSHOT", addToSlot: true });
+      await register(t, { shotType: "HEADSHOT", addToSlot: true });
+      expect(await activeCount(t.talentId, "HEADSHOT")).toBe(1);
+      for (let i = 0; i < 6; i += 1) {
+        await register(t, { shotType: "NATURAL", addToSlot: false });
+      }
+      await registerReq(t, { shotType: "NATURAL", addToSlot: false }).expect(
+        409,
+      );
+      expect(await activeCount(t.talentId, "NATURAL")).toBe(6);
+    });
+  });
+
+  // ===========================================================================
+  describe("DIGITALS from builds that show one digital (no addToSlot)", () => {
+    const digitalsOrder = async (talentId: string) =>
+      (
+        await prisma.mediaAsset.findMany({
+          where: { talentId, deletedAt: null, shotType: "DIGITALS" },
+          orderBy: [{ position: "asc" }, { createdAt: "asc" }],
+          select: { id: true },
+        })
+      ).map((r) => r.id);
+
+    it("replaces the digital, as before", async () => {
+      const t = await makeTalent();
+      const first = await register(t, { shotType: "DIGITALS" });
+      const second = await register(t, { shotType: "DIGITALS" });
+      expect(await digitalsOrder(t.talentId)).toEqual([second.id]);
+      const old = await prisma.mediaAsset.findUniqueOrThrow({
+        where: { id: first.id },
+      });
+      expect(old.deletedAt).not.toBeNull();
+
+      // addToSlot false is the same as absent.
+      const third = await register(t, {
+        shotType: "DIGITALS",
+        addToSlot: false,
+      });
+      expect(await digitalsOrder(t.talentId)).toEqual([third.id]);
+    });
+
+    it("supersedes exactly the first digital in gallery order and takes its place", async () => {
+      const t = await makeTalent();
+      const a = await register(t, { shotType: "DIGITALS", addToSlot: true });
+      const b = await register(t, { shotType: "DIGITALS", addToSlot: true });
+      const c = await register(t, { shotType: "DIGITALS", addToSlot: true });
+      // The talent moves c to the front: an older build shows c.
+      await request(server)
+        .patch("/v1/media/order")
+        .set(auth(t.token))
+        .send({ ids: [c.id, a.id, b.id] })
+        .expect(200);
+
+      const replacement = await register(t, { shotType: "DIGITALS" });
+      expect(await digitalsOrder(t.talentId)).toEqual([
+        replacement.id,
+        a.id,
+        b.id,
+      ]);
+      const gone = await prisma.mediaAsset.findUniqueOrThrow({
+        where: { id: c.id },
+      });
+      expect(gone.deletedAt).not.toBeNull();
+      // The gallery an older build reads shows the new photo in the cell.
+      const list = await request(server)
+        .get("/v1/media")
+        .set(auth(t.token))
+        .expect(200);
+      const shown = (list.body as { id: string; shotType: string }[]).find(
+        (m) => m.shotType === "DIGITALS",
+      );
+      expect(shown?.id).toBe(replacement.id);
+    });
+
+    it("never answers MEDIA_SLOT_FULL, even with 4 digitals", async () => {
+      const t = await makeTalent();
+      for (let i = 0; i < 4; i += 1) {
+        await register(t, { shotType: "DIGITALS", addToSlot: true });
+      }
+      await request(server)
+        .post("/v1/media/upload-url")
+        .set(auth(t.token))
+        .send({
+          kind: "IMAGE",
+          contentType: "image/jpeg",
+          sizeBytes: 1024,
+          shotType: "DIGITALS",
+        })
+        .expect(201);
+      await registerReq(t, { shotType: "DIGITALS" }).expect(201);
+      expect(await activeCount(t.talentId, "DIGITALS")).toBe(4);
+    });
+
+    it("keeps the gallery-cap exemption on a replace, not on an add", async () => {
+      const t = await makeTalent();
+      await register(t, { shotType: "DIGITALS" });
+      // Fill the gallery to the cap (15) with portfolio photos.
+      await prisma.mediaAsset.createMany({
+        data: Array.from({ length: 14 }, (_, i) => ({
+          talentId: t.talentId,
+          kind: "IMAGE" as const,
+          url: `https://media.example/talent/${t.talentId}/image/fill-${i}.jpg`,
+          shotType: "OTHER" as const,
+          position: i + 1,
+        })),
+      });
+      expect(await activeCount(t.talentId)).toBe(15);
+
+      const presign = (addToSlot?: boolean) =>
+        request(server)
+          .post("/v1/media/upload-url")
+          .set(auth(t.token))
+          .send({
+            kind: "IMAGE",
+            contentType: "image/jpeg",
+            sizeBytes: 1024,
+            shotType: "DIGITALS",
+            ...(addToSlot !== undefined && { addToSlot }),
+          });
+      await presign().expect(201);
+      await registerReq(t, { shotType: "DIGITALS" }).expect(201);
+      expect(await activeCount(t.talentId)).toBe(15);
+
+      const refused = await presign(true).expect(409);
+      expect(refused.body.code).toBe("MEDIA_LIMIT_REACHED");
+      const refusedRegister = await registerReq(t, {
+        shotType: "DIGITALS",
+        addToSlot: true,
+      }).expect(409);
+      expect(refusedRegister.body.code).toBe("MEDIA_LIMIT_REACHED");
+      expect(await activeCount(t.talentId)).toBe(15);
     });
   });
 
@@ -460,7 +653,7 @@ describe("integration — talent profile media (B1)", () => {
     it("refuses a move into a full counted slot with 409 and deletes nothing", async () => {
       const t = await makeTalent();
       for (let i = 0; i < 4; i += 1) {
-        await register(t, { shotType: "DIGITALS" });
+        await register(t, { shotType: "DIGITALS", addToSlot: true });
       }
       const photo = await register(t, { shotType: "NATURAL" });
       const res = await relabel(t.token, photo.id, {
@@ -499,7 +692,9 @@ describe("integration — talent profile media (B1)", () => {
       const t = await makeTalent();
       const ids = [];
       for (let i = 0; i < 4; i += 1) {
-        ids.push((await register(t, { shotType: "DIGITALS" })).id);
+        ids.push(
+          (await register(t, { shotType: "DIGITALS", addToSlot: true })).id,
+        );
       }
       await relabel(t.token, ids[0], { shotType: "DIGITALS" }).expect(200);
     });

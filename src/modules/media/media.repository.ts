@@ -2,13 +2,14 @@ import { Injectable } from "@nestjs/common";
 import { Prisma, type MediaAsset } from "@prisma/client";
 
 import {
-  isTypedShotType,
   SHOT_TYPE_LIMITS,
+  shotSlotEntry,
   shotTypeLimit,
   type LimitedShotType,
   type ShotType,
 } from "@shared";
 
+import { NotFoundError } from "../../common/errors/app-error";
 import { MediaSlotFullError } from "../../common/errors/domain-errors";
 import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { PrismaService } from "../../infra/prisma/prisma.service";
@@ -106,12 +107,19 @@ export class MediaRepository {
     });
   }
 
+  /**
+   * `opts.addToSlot` (talent profile phase, B1) picks how a DIGITALS photo
+   * enters its slot; see shotSlotEntry in shared/dto/media.ts.
+   */
   async createAndEnforcePrimary(
     talentId: string,
     data: Omit<Prisma.MediaAssetUncheckedCreateInput, "talentId">,
+    opts: { addToSlot?: boolean } = {},
   ): Promise<MediaAsset> {
     return retryOnUniqueViolation(() =>
-      this.prisma.$transaction((tx) => this.createInTx(tx, talentId, data)),
+      this.prisma.$transaction((tx) =>
+        this.createInTx(tx, talentId, data, opts.addToSlot === true),
+      ),
     );
   }
 
@@ -119,13 +127,15 @@ export class MediaRepository {
     tx: Prisma.TransactionClient,
     talentId: string,
     data: Omit<Prisma.MediaAssetUncheckedCreateInput, "talentId">,
+    addToSlot: boolean,
   ): Promise<MediaAsset> {
     await lockTalent(tx, talentId);
-    // Talent profile phase (B1): a counted slot (SHOT_TYPE_LIMITS) adds,
-    // never replaces, and refuses the photo past its limit. Counted under
-    // the talent lock, so two concurrent uploads cannot both take the
-    // last place.
-    if (data.kind === "IMAGE" && isLimitedShotType(data.shotType)) {
+    const entry =
+      data.kind === "IMAGE" ? shotSlotEntry(data.shotType, addToSlot) : "FREE";
+    // Talent profile phase (B1): an add to a counted slot (SHOT_TYPE_LIMITS)
+    // refuses the photo past its limit. Counted under the talent lock, so
+    // two concurrent uploads cannot both take the last place.
+    if (entry === "ADD" && isLimitedShotType(data.shotType)) {
       const max = SHOT_TYPE_LIMITS[data.shotType];
       const held = await tx.mediaAsset.count({
         where: {
@@ -147,7 +157,8 @@ export class MediaRepository {
     // (soft-deletes) the asset already in it. OTHER (portfolio) and
     // untyped legacy images are exempt and only bounded by the gallery cap.
     let inheritPrimary = false;
-    if (data.kind === "IMAGE" && isTypedShotType(data.shotType)) {
+    let inheritPosition: number | null = null;
+    if (entry === "REPLACE") {
       const superseded = await tx.mediaAsset.findMany({
         where: {
           talentId,
@@ -171,6 +182,30 @@ export class MediaRepository {
         },
         data: { deletedAt: new Date() },
       });
+    } else if (entry === "REPLACE_FIRST") {
+      // Talent profile phase (B1): a DIGITALS upload from a build that shows
+      // one digital replaces the one it shows, the first active digital in
+      // gallery order (as listActiveGalleryByTalent sorts), and takes its
+      // place, so that build's cell shows the new photo. The other digitals
+      // stay. Net-zero, so never refused as full.
+      const shown = await tx.mediaAsset.findFirst({
+        where: {
+          talentId,
+          kind: "IMAGE",
+          shotType: data.shotType,
+          deletedAt: null,
+        },
+        orderBy: [{ position: "asc" }, { createdAt: "asc" }],
+        select: { id: true, isPrimary: true, position: true },
+      });
+      if (shown) {
+        inheritPrimary = shown.isPrimary;
+        inheritPosition = shown.position;
+        await tx.mediaAsset.update({
+          where: { id: shown.id },
+          data: { deletedAt: new Date() },
+        });
+      }
     }
     // Talent profile phase (B1): a video registered as the intro takes the
     // flag from the previous intro.
@@ -192,16 +227,9 @@ export class MediaRepository {
       });
       isShowreel = activeShowreels === 0;
     }
-    // New gallery assets append at the end of the talent's order.
-    const max = await tx.mediaAsset.aggregate({
-      where: {
-        talentId,
-        deletedAt: null,
-        kind: { in: [...GALLERY_KINDS] },
-      },
-      _max: { position: true },
-    });
-    const position = (max._max.position ?? -1) + 1;
+    // New gallery assets append at the end of the talent's order (a
+    // replaced digital's successor takes its place instead).
+    const position = inheritPosition ?? (await this.nextPosition(tx, talentId));
     const created = await tx.mediaAsset.create({
       data: {
         ...data,
@@ -247,6 +275,39 @@ export class MediaRepository {
     ]);
   }
 
+  private async nextPosition(
+    tx: Prisma.TransactionClient,
+    talentId: string,
+  ): Promise<number> {
+    const max = await tx.mediaAsset.aggregate({
+      where: {
+        talentId,
+        deletedAt: null,
+        kind: { in: [...GALLERY_KINDS] },
+      },
+      _max: { position: true },
+    });
+    return (max._max.position ?? -1) + 1;
+  }
+
+  /**
+   * Talent profile phase (B1): re-read the target under the talent lock. The
+   * service checked it before the transaction; a delete that landed in
+   * between must roll the whole flag move back, not clear the old flag and
+   * commit with nothing set.
+   */
+  private async assertLiveVideo(
+    tx: Prisma.TransactionClient,
+    talentId: string,
+    id: string,
+  ): Promise<void> {
+    const target = await tx.mediaAsset.findFirst({
+      where: { id, talentId, deletedAt: null, kind: "VIDEO" },
+      select: { id: true },
+    });
+    if (!target) throw new NotFoundError("Media asset not found");
+  }
+
   /**
    * Demote any current showreel and promote `id`, atomically. A video is the
    * intro or the showreel, never both: promoting the intro clears its intro
@@ -256,6 +317,7 @@ export class MediaRepository {
     await retryOnUniqueViolation(() =>
       this.prisma.$transaction(async (tx) => {
         await lockTalent(tx, talentId);
+        await this.assertLiveVideo(tx, talentId, id);
         await tx.mediaAsset.updateMany({
           where: { talentId, isShowreel: true, deletedAt: null, NOT: { id } },
           data: { isShowreel: false },
@@ -279,6 +341,7 @@ export class MediaRepository {
     return retryOnUniqueViolation(() =>
       this.prisma.$transaction(async (tx) => {
         await lockTalent(tx, talentId);
+        await this.assertLiveVideo(tx, talentId, id);
         await tx.mediaAsset.updateMany({
           where: { talentId, isIntro: true, deletedAt: null, NOT: { id } },
           data: { isIntro: false },

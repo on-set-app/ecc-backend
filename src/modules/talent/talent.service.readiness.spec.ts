@@ -127,6 +127,35 @@ describe("TalentService — sectionsSavedAt stamps (B4)", () => {
     });
   });
 
+  it("stamps a null write: null erases to [] and still answers the section", async () => {
+    const { svc, repo } = make({ id: "t1", recentBrands: [], notOpenTo: [] });
+    await svc.updateOwn(
+      "u1",
+      UpdateTalentProfileInput.parse({ recentBrands: null, notOpenTo: null }),
+    );
+    expect(repo.update.mock.calls[0][1]).toMatchObject({
+      recentBrands: [],
+      notOpenTo: [],
+    });
+    expect(repo.update.mock.calls[0][2]).toEqual({
+      stampSections: ["recentBrands", "notOpenTo"],
+    });
+  });
+
+  it("stamps recentBrands when every entry is out of the window and dropped", async () => {
+    const { svc, repo } = make({ id: "t1", recentBrands: [] });
+    await svc.updateOwn(
+      "u1",
+      UpdateTalentProfileInput.parse({
+        recentBrands: [{ category: "TELECOM", month: "2025-01" }],
+      }),
+    );
+    expect(repo.update.mock.calls[0][1]).toMatchObject({ recentBrands: [] });
+    expect(repo.update.mock.calls[0][2]).toEqual({
+      stampSections: ["recentBrands"],
+    });
+  });
+
   it("stamps nothing on an update without the keys", async () => {
     const { svc, repo } = make();
     await svc.updateOwn("u1", UpdateTalentProfileInput.parse({ bio: "Hi" }));

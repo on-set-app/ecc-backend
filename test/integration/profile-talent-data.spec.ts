@@ -1,9 +1,12 @@
 // =============================================================================
 // Talent profile phase (B1) — the new talent data end to end:
 //   - POST / PATCH /v1/talents/me write each new key, GET /v1/talents/me reads
-//     it back, null erases, [] clears, and the cross-field rules answer 400
-//     VALIDATION_FAILED (on PATCH too);
-//   - BUSY carries a day, OPEN / NOT_LOOKING clear it;
+//     it back, null erases (lists read [], availability OPEN), [] clears,
+//     and the cross-field rules answer 400 VALIDATION_FAILED (on PATCH too);
+//   - BUSY carries a day, OPEN / NOT_LOOKING / null clear it;
+//   - recent brands older than 12 months are dropped on write and hidden on
+//     read (the owner too), so a list read before the window moved can be
+//     sent back after it;
 //   - GET /v1/public/talents/:id (and by-slug) filters per audience: recent
 //     brands for non-owners, chest / waist / hips like weightKg, and the
 //     effective availability (an expired BUSY reads OPEN).
@@ -164,6 +167,7 @@ describe("integration — talent profile data (B1)", () => {
       { playingAgeMin: 22, playingAgeMax: 30 },
       { playingAgeMin: 22, playingAgeMax: 30 },
       { playingAgeMin: null, playingAgeMax: null },
+      { playingAgeMin: null, playingAgeMax: null },
     ],
     [
       "training",
@@ -179,6 +183,7 @@ describe("integration — talent profile data (B1)", () => {
           { title: "Voice class", place: null, year: null },
         ],
       },
+      { training: null },
       { training: [] },
     ],
     [
@@ -210,32 +215,98 @@ describe("integration — talent profile data (B1)", () => {
           },
         ],
       },
+      { recentBrands: null },
       { recentBrands: [] },
     ],
     [
       "notOpenTo",
       { notOpenTo: ["مايوه", "محتوى سياسي", "مايوه"] },
       { notOpenTo: ["مايوه", "محتوى سياسي"] },
+      { notOpenTo: null },
       { notOpenTo: [] },
     ],
-    ["chestCm", { chestCm: 90 }, { chestCm: 90 }, { chestCm: null }],
-    ["waistCm", { waistCm: 70 }, { waistCm: 70 }, { waistCm: null }],
-    ["hipsCm", { hipsCm: 96 }, { hipsCm: 96 }, { hipsCm: null }],
+    [
+      "chestCm",
+      { chestCm: 90 },
+      { chestCm: 90 },
+      { chestCm: null },
+      { chestCm: null },
+    ],
+    [
+      "waistCm",
+      { waistCm: 70 },
+      { waistCm: 70 },
+      { waistCm: null },
+      { waistCm: null },
+    ],
+    [
+      "hipsCm",
+      { hipsCm: 96 },
+      { hipsCm: 96 },
+      { hipsCm: null },
+      { hipsCm: null },
+    ],
     [
       "availability",
       { availabilityStatus: "BUSY", busyUntil: daysAhead(10) },
       { availabilityStatus: "BUSY", busyUntil: daysAhead(10) },
+      { availabilityStatus: null },
       { availabilityStatus: "OPEN", busyUntil: null },
     ],
-  ])("PATCH round-trips %s and erases it", async (_, body, stored, erase) => {
-    const t = await makeTalent();
-    const written = await patch(t.token, body).expect(200);
-    expect(written.body).toMatchObject(stored);
-    expect((await getMe(t.token)).body).toMatchObject(stored);
+  ])(
+    "PATCH round-trips %s and erases it with null",
+    async (_, body, stored, erase, erased) => {
+      const t = await makeTalent();
+      const written = await patch(t.token, body).expect(200);
+      expect(written.body).toMatchObject(stored);
+      expect((await getMe(t.token)).body).toMatchObject(stored);
 
-    const erased = await patch(t.token, erase).expect(200);
-    expect(erased.body).toMatchObject(erase);
-    expect((await getMe(t.token)).body).toMatchObject(erase);
+      const res = await patch(t.token, erase).expect(200);
+      expect(res.body).toMatchObject(erased);
+      expect((await getMe(t.token)).body).toMatchObject(erased);
+    },
+  );
+
+  it("clears a list with [] as well as null", async () => {
+    const t = await makeTalent();
+    await patch(t.token, {
+      training: [{ title: "Workshop" }],
+      recentBrands: [{ category: "TECH", month: monthsAgo(0) }],
+      notOpenTo: ["مايوه"],
+    }).expect(200);
+    const res = await patch(t.token, {
+      training: [],
+      recentBrands: [],
+      notOpenTo: [],
+    }).expect(200);
+    expect(res.body).toMatchObject({
+      training: [],
+      recentBrands: [],
+      notOpenTo: [],
+    });
+    const row = await prisma.talentProfile.findUniqueOrThrow({
+      where: { id: t.talentId },
+    });
+    expect(row).toMatchObject({
+      training: [],
+      recentBrands: [],
+      notOpenTo: [],
+    });
+  });
+
+  it("stores OPEN and clears busyUntil when availabilityStatus is erased with null", async () => {
+    const t = await makeTalent();
+    await patch(t.token, {
+      availabilityStatus: "BUSY",
+      busyUntil: daysAhead(10),
+    }).expect(200);
+    await patch(t.token, { availabilityStatus: null, busyUntil: null }).expect(
+      200,
+    );
+    const row = await prisma.talentProfile.findUniqueOrThrow({
+      where: { id: t.talentId },
+    });
+    expect(row).toMatchObject({ availabilityStatus: "OPEN", busyUntil: null });
   });
 
   it("leaves the other B1 keys alone on a PATCH that does not carry them", async () => {
@@ -302,9 +373,19 @@ describe("integration — talent profile data (B1)", () => {
       "busyUntil",
     ],
     [
-      "a brand month 13 months back",
-      { recentBrands: [{ category: "CARS", month: monthsAgo(13) }] },
-      "recentBrands.0.month",
+      "a day with a null status",
+      { availabilityStatus: null, busyUntil: daysAhead(5) },
+      "busyUntil",
+    ],
+    [
+      "11 recent brands",
+      {
+        recentBrands: Array.from({ length: 11 }, () => ({
+          category: "OTHER",
+          month: monthsAgo(0),
+        })),
+      },
+      "recentBrands",
     ],
     [
       "a future brand month",
@@ -335,6 +416,124 @@ describe("integration — talent profile data (B1)", () => {
       availabilityStatus: "OPEN",
       busyUntil: null,
       chestCm: null,
+    });
+  });
+
+  it("drops a brand older than the window instead of refusing it", async () => {
+    const t = await makeTalent();
+    const res = await patch(t.token, {
+      recentBrands: [
+        { category: "CARS", month: monthsAgo(13), brand: "Old Motors" },
+        { category: "TECH", month: monthsAgo(1), brand: "Nile" },
+      ],
+    }).expect(200);
+    expect(res.body.recentBrands).toEqual([
+      {
+        category: "TECH",
+        month: monthsAgo(1),
+        brand: "Nile",
+        showBrand: false,
+      },
+    ]);
+    const row = await prisma.talentProfile.findUniqueOrThrow({
+      where: { id: t.talentId },
+    });
+    expect(row.recentBrands).toEqual([
+      {
+        category: "TECH",
+        month: monthsAgo(1),
+        brand: "Nile",
+        showBrand: false,
+      },
+    ]);
+  });
+
+  describe("after the recent-brands window moves", () => {
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    /** Move only Date: timers, ticks and I/O keep running for real. */
+    function moveClock(to: Date): void {
+      jest.useFakeTimers({
+        now: to,
+        doNotFake: [
+          "hrtime",
+          "nextTick",
+          "performance",
+          "queueMicrotask",
+          "requestAnimationFrame",
+          "cancelAnimationFrame",
+          "requestIdleCallback",
+          "cancelIdleCallback",
+          "setImmediate",
+          "clearImmediate",
+          "setInterval",
+          "clearInterval",
+          "setTimeout",
+          "clearTimeout",
+        ],
+      });
+    }
+
+    it("accepts the list the app read before it, dropping the aged-out entry", async () => {
+      const t = await makeTalent();
+      const saved = {
+        category: "BANKING",
+        month: monthsAgo(0),
+        brand: "Cairo Bank",
+        showBrand: true,
+      };
+      await patch(t.token, { recentBrands: [saved] }).expect(200);
+      // The app reads the list and keeps it.
+      const held = (await getMe(t.token)).body.recentBrands as object[];
+      expect(held).toEqual([saved]);
+
+      // About 13 months later the saved month has left the window.
+      moveClock(new Date(Date.now() + 400 * 24 * 60 * 60 * 1000));
+      const token = (
+        await tokens.issuePair({ userId: t.userId, role: "TALENT" })
+      ).accessToken;
+
+      // The owner no longer sees it either.
+      expect((await getMe(token)).body.recentBrands).toEqual([]);
+
+      // The app adds a brand to the list it still holds and sends it back.
+      const added = { category: "TECH", month: monthsAgo(0), brand: "Nile" };
+      const res = await patch(token, {
+        recentBrands: [...held, added],
+      }).expect(200);
+      const fresh = { ...added, showBrand: false };
+      expect(res.body.recentBrands).toEqual([fresh]);
+      const row = await prisma.talentProfile.findUniqueOrThrow({
+        where: { id: t.talentId },
+      });
+      expect(row.recentBrands).toEqual([fresh]);
+    });
+
+    it("never stores more than the 10 the app may send", async () => {
+      const t = await makeTalent();
+      const ten = Array.from({ length: 10 }, (_, i) => ({
+        category: "OTHER",
+        month: monthsAgo(i === 0 ? 12 : 0),
+      }));
+      await patch(t.token, { recentBrands: ten }).expect(200);
+
+      // A month later the oldest entry has aged out; the app still holds 10.
+      moveClock(new Date(Date.now() + 35 * 24 * 60 * 60 * 1000));
+      const token = (
+        await tokens.issuePair({ userId: t.userId, role: "TALENT" })
+      ).accessToken;
+      const res = await patch(token, { recentBrands: ten }).expect(200);
+      expect(res.body.recentBrands).toHaveLength(9);
+      // An 11th entry is refused whatever has aged out.
+      await patch(token, {
+        recentBrands: [...ten, { category: "TECH", month: monthsAgo(0) }],
+      }).expect(400);
+      const row = await prisma.talentProfile.findUniqueOrThrow({
+        where: { id: t.talentId },
+      });
+      expect(row.recentBrands).toHaveLength(9);
     });
   });
 
@@ -438,7 +637,7 @@ describe("integration — talent profile data (B1)", () => {
     { category: "BANKING", month: monthsAgo(12), brand: null },
   ];
 
-  it("gives the owner everything", async () => {
+  it("gives the owner everything in the window", async () => {
     const t = await fullTalent();
     const me = await getMe(t.token);
     expect(me.body).toMatchObject({
@@ -449,13 +648,22 @@ describe("integration — talent profile data (B1)", () => {
       availabilityStatus: "BUSY",
       busyUntil: daysAhead(7),
     });
-    expect(me.body.recentBrands).toHaveLength(3);
-    expect(me.body.recentBrands[2]).toEqual({
-      category: "CARS",
-      month: monthsAgo(13),
-      brand: "Old Motors",
-      showBrand: true,
-    });
+    // The last 12 months, with showBrand. The 13-month-old entry is hidden
+    // from the owner too.
+    expect(me.body.recentBrands).toEqual([
+      {
+        category: "TELECOM",
+        month: monthsAgo(0),
+        brand: "Nile Mobile",
+        showBrand: true,
+      },
+      {
+        category: "BANKING",
+        month: monthsAgo(12),
+        brand: "Cairo Bank",
+        showBrand: false,
+      },
+    ]);
   });
 
   it.each([

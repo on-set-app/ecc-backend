@@ -6,6 +6,7 @@ import {
   isBusyUntilInRange,
   isCalendarDay,
   isCalendarMonth,
+  isFutureMonth,
   isRecentBrandMonth,
   lenientPlatformDays,
   monthsBetween,
@@ -76,6 +77,13 @@ describe("date helpers", () => {
     expect(isRecentBrandMonth("2025-11", "2026-12")).toBe(false);
     expect(isRecentBrandMonth("2027-01", "2026-12")).toBe(false);
     expect(isRecentBrandMonth("nope", "2026-12")).toBe(false);
+  });
+
+  it("knows a future month", () => {
+    expect(isFutureMonth("2027-01", "2026-12")).toBe(true);
+    expect(isFutureMonth("2026-12", "2026-12")).toBe(false);
+    expect(isFutureMonth("2001-01", "2026-12")).toBe(false);
+    expect(isFutureMonth("nope", "2026-12")).toBe(false);
   });
 
   it("keeps busyUntil from today up to 365 days ahead", () => {
@@ -206,8 +214,11 @@ describe("training", () => {
     );
   });
 
-  it.each(BOTH)("%s: refuses null for the list", (_, parse) => {
-    expect(parse({ training: null }).success).toBe(false);
+  it.each(BOTH)("%s: accepts null (erase, stored as [])", (_, parse) => {
+    const r = parse({ training: null });
+    expect(r.success).toBe(true);
+    if (r.success)
+      expect((r.data as { training: unknown }).training).toBeNull();
   });
 });
 
@@ -240,7 +251,7 @@ describe("recentBrands", () => {
   });
 
   it.each(BOTH)(
-    "%s: refuses a future month or one more than 12 back",
+    "%s: refuses a future month, and lets an aged-out one through (the API drops it)",
     (_, parse) => {
       expect(
         issuePaths(
@@ -248,12 +259,19 @@ describe("recentBrands", () => {
         ),
       ).toEqual(["recentBrands.0.month"]);
       expect(
-        issuePaths(
-          parse({ recentBrands: [{ category: "CARS", month: "2025-11" }] }),
-        ),
-      ).toEqual(["recentBrands.0.month"]);
+        parse({ recentBrands: [{ category: "CARS", month: "2025-11" }] })
+          .success,
+      ).toBe(true);
+      expect(
+        parse({ recentBrands: [{ category: "CARS", month: "2001-01" }] })
+          .success,
+      ).toBe(true);
     },
   );
+
+  it.each(BOTH)("%s: accepts null (erase, stored as [])", (_, parse) => {
+    expect(parse({ recentBrands: null }).success).toBe(true);
+  });
 
   it.each(BOTH)(
     "%s: refuses a malformed month, unknown category, long brand",
@@ -319,10 +337,10 @@ describe("notOpenTo", () => {
   });
 
   it.each(BOTH)(
-    "%s: refuses values outside the chips, and null",
+    "%s: refuses values outside the chips, and accepts null (erase)",
     (_, parse) => {
       expect(parse({ notOpenTo: ["Swimwear"] }).success).toBe(false);
-      expect(parse({ notOpenTo: null }).success).toBe(false);
+      expect(parse({ notOpenTo: null }).success).toBe(true);
     },
   );
 });
@@ -341,6 +359,21 @@ describe("chestCm / waistCm / hipsCm", () => {
 });
 
 describe("availabilityStatus / busyUntil", () => {
+  it.each(BOTH)(
+    "%s: null status erases (stored as OPEN) and takes no day",
+    (_, parse) => {
+      expect(parse({ availabilityStatus: null }).success).toBe(true);
+      expect(parse({ availabilityStatus: null, busyUntil: null }).success).toBe(
+        true,
+      );
+      expect(
+        issuePaths(
+          parse({ availabilityStatus: null, busyUntil: "2026-12-25" }),
+        ),
+      ).toEqual(["busyUntil"]);
+    },
+  );
+
   it.each(BOTH)("%s: OPEN and NOT_LOOKING need no day", (_, parse) => {
     expect(parse({ availabilityStatus: "OPEN" }).success).toBe(true);
     expect(parse({ availabilityStatus: "NOT_LOOKING" }).success).toBe(true);
@@ -387,22 +420,18 @@ describe("availabilityStatus / busyUntil", () => {
     },
   );
 
-  it.each(BOTH)(
-    "%s: refuses an unknown status, null status and a bad day",
-    (_, parse) => {
-      expect(parse({ availabilityStatus: "AWAY" }).success).toBe(false);
-      expect(parse({ availabilityStatus: null }).success).toBe(false);
-      for (const busyUntil of [
-        "2027-02-30",
-        "27-01-10",
-        "2027-01-10T00:00:00Z",
-      ]) {
-        expect(parse({ availabilityStatus: "BUSY", busyUntil }).success).toBe(
-          false,
-        );
-      }
-    },
-  );
+  it.each(BOTH)("%s: refuses an unknown status and a bad day", (_, parse) => {
+    expect(parse({ availabilityStatus: "AWAY" }).success).toBe(false);
+    for (const busyUntil of [
+      "2027-02-30",
+      "27-01-10",
+      "2027-01-10T00:00:00Z",
+    ]) {
+      expect(parse({ availabilityStatus: "BUSY", busyUntil }).success).toBe(
+        false,
+      );
+    }
+  });
 
   it("takes an injected clock", () => {
     const issues: z.IssueData[] = [];
