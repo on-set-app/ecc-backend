@@ -648,12 +648,13 @@ describe("TalentService", () => {
       userId: "otherUser",
       role: "TALENT",
     });
-    expect(stranger.bloodType).toBeNull();
-    expect(stranger.allergies).toBeNull();
+    // Profile phase B2: absent, not null.
+    expect(stranger).not.toHaveProperty("bloodType");
+    expect(stranger).not.toHaveProperty("allergies");
     expect(stranger.scars).toBeNull();
     expect(stranger.tattooLocation).toBeNull();
-    expect(stranger.maritalStatus).toBeNull();
-    expect(stranger.educationLevel).toBeNull();
+    expect(stranger).not.toHaveProperty("maritalStatus");
+    expect(stranger).not.toHaveProperty("educationLevel");
     expect(stranger.fears).toEqual([]);
     // Casting-relevant attributes stay public.
     expect(stranger.hasTattoo).toBe(true);
@@ -1647,7 +1648,7 @@ describe("TalentService.getPublicView — audiences (QA 2026-11-02)", () => {
     const view = await makeSvc(repo, null).getPublicView("t1", viewer);
     expect(view.weightKg).toBeNull();
     expect(view.socialLinks).toEqual([]);
-    expect(view.bloodType).toBeNull();
+    expect(view).not.toHaveProperty("bloodType");
     // Casting basics stay.
     expect(view.heightCm).toBe(170);
   });

@@ -471,12 +471,13 @@ describe("integration — QA 2026-11-02 projects slice", () => {
         const res = await http().get(path).expect(200);
         expect(res.body).toMatchObject({
           weightKg: null,
-          allergies: null,
-          bloodType: null,
-          maritalStatus: null,
           fears: [],
           socialLinks: [],
         });
+        // Profile phase B2: absent, not null.
+        expect(res.body).not.toHaveProperty("allergies");
+        expect(res.body).not.toHaveProperty("bloodType");
+        expect(res.body).not.toHaveProperty("maritalStatus");
       }
     });
 
