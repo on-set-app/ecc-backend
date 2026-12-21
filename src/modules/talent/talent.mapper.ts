@@ -62,6 +62,8 @@ export function toExternalCreditView(
  *   - PUBLIC  — anonymous share links and other talents. A producer who
  *               drops their token to get round a block or the search lock
  *               lands here.
+ * Neither non-owner view carries bloodType, allergies, maritalStatus or
+ * educationLevel at all (profile phase B2): see ownerOnlyEmpty.
  */
 export type TalentViewAudience = "OWNER" | "CASTING" | "PUBLIC";
 
@@ -129,34 +131,31 @@ const SHARED_KEYS = [
 
 /**
  * Keys the mobile schema requires on every view but only the owner sees
- * filled: emitted empty so every audience parses one schema. Health data
- * (bloodType, allergies) is special-category under Egypt's PDPL 151/2020;
- * scars + tattooLocation are body-identifying marks; fears, maritalStatus
- * and educationLevel are personal circumstances casting does not need;
- * missingItems is the owner's own to-do list. Owner-only keys the mobile
- * schema does not require (hiddenAt, hiddenReason, blockedProducerIds,
- * pendingPrompts, …) are left out altogether.
+ * filled: emitted empty so every audience parses one schema. scars +
+ * tattooLocation are body-identifying marks; fears are personal
+ * circumstances casting does not need; missingItems is the owner's own
+ * to-do list; weightKg and socialLinks are filled in toTalentPublicView
+ * for the casting viewers who may see them.
+ *
+ * Owner-only keys the schema marks optional are left out altogether, so a
+ * producer's payload never even names them: health data (bloodType,
+ * allergies — special-category under Egypt's PDPL 151/2020), maritalStatus
+ * and educationLevel (personal circumstances casting does not need; profile
+ * phase B2 stopped sending them as null), and hiddenAt, hiddenReason,
+ * blockedProducerIds, pendingPrompts, ….
  */
-type OwnerOnlyKey =
-  | "bloodType"
-  | "allergies"
+type OwnerOnlyEmptyKey =
   | "scars"
   | "tattooLocation"
-  | "maritalStatus"
-  | "educationLevel"
   | "fears"
   | "missingItems"
   | "weightKg"
   | "socialLinks";
 
-function ownerOnlyEmpty(): Pick<TalentPublicView, OwnerOnlyKey> {
+function ownerOnlyEmpty(): Pick<TalentPublicView, OwnerOnlyEmptyKey> {
   return {
-    bloodType: null,
-    allergies: null,
     scars: null,
     tattooLocation: null,
-    maritalStatus: null,
-    educationLevel: null,
     fears: [],
     missingItems: [],
     weightKg: null,

@@ -7,6 +7,8 @@ import type {
   TalentProfile,
 } from "@prisma/client";
 
+import { BookingView as BookingViewSchema } from "@shared";
+
 import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
 import {
   BookingActiveConflictError,
@@ -1591,5 +1593,161 @@ describe("toBookingView — cancelledByViewer: who cancelled, from each side", (
     const { service } = makeService({ bookings });
     const view = await service.cancel("u-prod", "b1", {});
     expect(view.cancelledByViewer).toBe(true);
+  });
+});
+
+// =============================================================================
+// Profile phase B2 — talentAllergies. Health data, so the tests that matter
+// assert the key stays ABSENT: only the producer's single read of an
+// ACCEPTED booking carries it.
+// =============================================================================
+describe("talentAllergies (profile phase B2)", () => {
+  const ALLERGIES = "peanuts, penicillin";
+
+  function row(
+    status: Booking["status"],
+    talent: Partial<TalentProfile> = { allergies: ALLERGIES },
+  ): BookingWithEmbeds {
+    return makeBookingRow({ status, talent: makeTalent(talent) });
+  }
+
+  async function producerRead(booking: BookingWithEmbeds) {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValue(booking);
+    const { service } = makeService({ bookings });
+    return service.getOneForProducer("u-prod", "b1");
+  }
+
+  it("gives the booking's producer the allergies on an ACCEPTED booking", async () => {
+    const view = await producerRead(row("ACCEPTED"));
+    expect(view).toHaveProperty("talentAllergies", ALLERGIES);
+  });
+
+  it("sends null (key present) when the talent listed none", async () => {
+    const view = await producerRead(row("ACCEPTED", { allergies: null }));
+    expect("talentAllergies" in view).toBe(true);
+    expect(view.talentAllergies).toBeNull();
+  });
+
+  it.each(["ISSUED", "DECLINED", "CANCELLED", "COMPLETED"] as const)(
+    "leaves the key out on a %s booking",
+    async (status) => {
+      const view = await producerRead(row(status));
+      expect("talentAllergies" in view).toBe(false);
+      expect(JSON.stringify(view)).not.toContain("peanuts");
+    },
+  );
+
+  it("leaves the key out once the talent has blocked the producer (closed)", async () => {
+    const view = await producerRead(
+      row("ACCEPTED", { allergies: ALLERGIES, blockedProducers: ["p1"] }),
+    );
+    expect(view.closed).toBe(true);
+    expect("talentAllergies" in view).toBe(false);
+  });
+
+  it("does not let another producer read the booking (404, as before)", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValue(row("ACCEPTED"));
+    const producers = makeProducerRepo({
+      id: "p-other",
+      userId: "u-other",
+    } as ProducerProfile);
+    const { service } = makeService({ bookings, producers });
+    await expect(
+      service.getOneForProducer("u-other", "b1"),
+    ).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("leaves the key out of the talent's own read of an ACCEPTED booking", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValue(row("ACCEPTED"));
+    const { service } = makeService({ bookings });
+    const view = await service.getOneForTalent("u-talent", "b1");
+    expect("talentAllergies" in view).toBe(false);
+  });
+
+  it("leaves the key out of both lists", async () => {
+    const bookings = makeBookingRepo();
+    bookings.listForProducer.mockResolvedValue([row("ACCEPTED")]);
+    bookings.listForTalent.mockResolvedValue([row("ACCEPTED")]);
+    const { service } = makeService({ bookings });
+    const forProducer = await service.listForProducer("u-prod", { limit: 20 });
+    const forTalent = await service.listForTalent("u-talent", { limit: 20 });
+    expect("talentAllergies" in forProducer.items[0]).toBe(false);
+    expect("talentAllergies" in forTalent.items[0]).toBe(false);
+  });
+
+  it.each(["producer", "talent", "unknown"] as const)(
+    "leaves the key out of the thread offer card (side %s)",
+    async (side) => {
+      const bookings = makeBookingRepo();
+      bookings.findLatestForApplication.mockResolvedValue(row("ACCEPTED"));
+      const { service } = makeService({ bookings });
+      const view = await service.findLatestViewForApplication("a1", side);
+      expect(view).not.toBeNull();
+      expect("talentAllergies" in view!).toBe(false);
+    },
+  );
+
+  it("leaves the key out of the talent's accept response (ACCEPTED)", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValueOnce(row("ISSUED"));
+    bookings.acceptInTransaction.mockResolvedValueOnce({
+      kind: "OK",
+      booking: makeBookingRow({
+        status: "ACCEPTED",
+        acceptedAt: new Date(),
+        talent: makeTalent({ allergies: ALLERGIES }),
+      }),
+    });
+    const { service } = makeService({ bookings });
+    const view = await service.accept("u-talent", "b1");
+    expect(view.status).toBe("ACCEPTED");
+    expect("talentAllergies" in view).toBe(false);
+  });
+
+  it("is opt-in on the mapper: viewer and status alone never reveal it", () => {
+    const accepted = row("ACCEPTED");
+    expect(
+      "talentAllergies" in
+        toBookingView(accepted, "full", { viewer: "producer" }),
+    ).toBe(false);
+    for (const viewer of ["talent", "unknown"] as const) {
+      expect(
+        "talentAllergies" in
+          toBookingView(accepted, "full", { viewer, talentAllergies: true }),
+      ).toBe(false);
+    }
+    expect(
+      "talentAllergies" in
+        toBookingView(accepted, "full", {
+          side: "producer",
+          talentAllergies: true,
+        }),
+    ).toBe(false);
+    expect(
+      toBookingView(accepted, "full", {
+        viewer: "producer",
+        talentAllergies: true,
+      }).talentAllergies,
+    ).toBe(ALLERGIES);
+  });
+
+  it("parses against the shared schema with and without the key", () => {
+    const withKey = toBookingView(row("ACCEPTED"), "full", {
+      viewer: "producer",
+      talentAllergies: true,
+    });
+    const withoutKey = toBookingView(row("ISSUED"), "full", {
+      viewer: "producer",
+      talentAllergies: true,
+    });
+    expect(BookingViewSchema.safeParse(withKey).success).toBe(true);
+    expect(BookingViewSchema.safeParse(withoutKey).success).toBe(true);
+    expect(
+      BookingViewSchema.safeParse({ ...withKey, talentAllergies: null })
+        .success,
+    ).toBe(true);
   });
 });

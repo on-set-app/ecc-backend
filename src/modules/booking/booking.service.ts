@@ -337,13 +337,21 @@ export class BookingService {
     return { count, failed };
   }
 
-  /** Producer-side single read (booking detail screen). */
+  /**
+   * Producer-side single read (booking detail screen). The only read that
+   * asks for the talent's allergies (profile phase B2): the mapper adds them
+   * on an ACCEPTED booking, from the talent row this read already loads, so
+   * the reveal costs no extra query.
+   */
   async getOneForProducer(
     userId: string,
     bookingId: string,
   ): Promise<BookingView> {
     const booking = await this.expectProducerOwnership(userId, bookingId);
-    return toBookingView(booking, "full", { viewer: "producer" });
+    return toBookingView(booking, "full", {
+      viewer: "producer",
+      talentAllergies: true,
+    });
   }
 
   /** Producer-side list with folder filter and optional projectId scope. */

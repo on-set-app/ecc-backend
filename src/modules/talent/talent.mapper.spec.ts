@@ -1,6 +1,6 @@
 import type { MediaAsset } from "@prisma/client";
 
-import { TalentSearchRow } from "@shared";
+import { TalentPublicView, TalentSearchRow } from "@shared";
 
 import {
   toBlockedProducerView,
@@ -581,10 +581,6 @@ describe("toTalentPublicView — non-owner allow-list", () => {
     "travelReadiness",
     "fears",
     "lookChanges",
-    "bloodType",
-    "maritalStatus",
-    "educationLevel",
-    "allergies",
     "scars",
     // Talent profile phase (B1).
     "playingAgeMin",
@@ -638,8 +634,8 @@ describe("toTalentPublicView — non-owner allow-list", () => {
       expect(view).not.toHaveProperty("hiddenReason");
       expect(view).not.toHaveProperty("blockedProducerIds");
       expect(view).not.toHaveProperty("pendingPrompts");
-      expect(view.bloodType).toBeNull();
-      expect(view.allergies).toBeNull();
+      expect(view).not.toHaveProperty("bloodType");
+      expect(view).not.toHaveProperty("allergies");
       expect(view.fears).toEqual([]);
     },
   );
@@ -664,6 +660,116 @@ describe("toTalentPublicView — non-owner allow-list", () => {
     expect(view.hiddenReason).toBe("review");
     expect(view.weightKg).toBe(70);
     expect(view.allergies).toBe("nuts");
+  });
+});
+
+// Profile phase B2: producers (and everyone else but the owner) stop
+// receiving these four keys at all — absent, not null.
+describe("toTalentPublicView — producer privacy (B2)", () => {
+  const WITHHELD = [
+    "bloodType",
+    "maritalStatus",
+    "educationLevel",
+    "allergies",
+  ] as const;
+
+  function filled(): TalentWithMedia {
+    return {
+      ...talent([image()]),
+      // Columns the bare fixture leaves out, so the view parses.
+      ratingCount: 0,
+      fears: [],
+      lookChanges: [],
+      bloodType: "AB_NEG",
+      maritalStatus: "MARRIED",
+      educationLevel: "POSTGRADUATE",
+      allergies: "peanuts and shellfish",
+    } as unknown as TalentWithMedia;
+  }
+
+  const NON_OWNER_OPTS = [
+    ["CASTING", {}],
+    ["CASTING + revealWeight", { revealWeight: true }],
+    ["CASTING + revealContact", { revealContact: true }],
+    [
+      "CASTING + revealWeight + revealContact",
+      { revealWeight: true, revealContact: true },
+    ],
+    ["PUBLIC", { audience: "PUBLIC" as const }],
+    [
+      "PUBLIC + reveal flags",
+      { audience: "PUBLIC" as const, revealWeight: true, revealContact: true },
+    ],
+  ] as const;
+
+  it.each(NON_OWNER_OPTS)("leaves the four keys out for %s", (_label, opts) => {
+    const view = toTalentPublicView(filled(), {
+      audience: "CASTING",
+      ...opts,
+    });
+    for (const key of WITHHELD) {
+      expect(key in view).toBe(false);
+      expect(view).not.toHaveProperty(key);
+    }
+    // Absent, so a JSON body never names them either.
+    const json = JSON.stringify(view);
+    for (const key of WITHHELD) expect(json).not.toContain(`"${key}"`);
+    expect(json).not.toContain("peanuts");
+  });
+
+  it("leaves them out when the stored values are null too", () => {
+    const view = toTalentPublicView(talent([image()]), { audience: "PUBLIC" });
+    for (const key of WITHHELD) expect(key in view).toBe(false);
+  });
+
+  it("leaves them out on the default audience (CASTING)", () => {
+    const view = toTalentPublicView(filled());
+    for (const key of WITHHELD) expect(key in view).toBe(false);
+  });
+
+  it("keeps the other owner-only keys as they were (emitted empty)", () => {
+    const view = toTalentPublicView(
+      {
+        ...filled(),
+        scars: "left forearm",
+        hasTattoo: true,
+        tattooLocation: "inner wrist",
+        fears: ["heights"],
+        weightKg: 70,
+      } as unknown as TalentWithMedia,
+      { audience: "CASTING" },
+    );
+    expect(view).toHaveProperty("scars", null);
+    expect(view).toHaveProperty("tattooLocation", null);
+    expect(view).toHaveProperty("fears", []);
+    expect(view).toHaveProperty("missingItems", []);
+    expect(view).toHaveProperty("weightKg", null);
+    expect(view).toHaveProperty("socialLinks", []);
+  });
+
+  it.each([
+    ["audience: OWNER", { audience: "OWNER" as const }],
+    ["viewerIsOwner", { viewerIsOwner: true }],
+  ])("gives the owner all four, filled (%s)", (_label, opts) => {
+    const view = toTalentPublicView(filled(), opts);
+    expect(view).toHaveProperty("bloodType", "AB_NEG");
+    expect(view).toHaveProperty("maritalStatus", "MARRIED");
+    expect(view).toHaveProperty("educationLevel", "POSTGRADUATE");
+    expect(view).toHaveProperty("allergies", "peanuts and shellfish");
+  });
+
+  it("gives the owner all four as null when unset", () => {
+    const view = toTalentPublicView(talent([image()]), { audience: "OWNER" });
+    for (const key of WITHHELD) expect(view).toHaveProperty(key, null);
+  });
+
+  it("still parses against the shared schema on every audience", () => {
+    for (const audience of ["OWNER", "CASTING", "PUBLIC"] as const) {
+      const parsed = TalentPublicView.safeParse(
+        toTalentPublicView(filled(), { audience, revealWeight: true }),
+      );
+      expect(parsed.success ? [] : parsed.error.issues).toEqual([]);
+    }
   });
 });
 

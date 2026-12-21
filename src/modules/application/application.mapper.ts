@@ -7,11 +7,12 @@ import type {
   TalentProfile,
 } from "@prisma/client";
 
-import type {
-  ApplicationRolePreview,
-  ApplicationSkillMatch,
-  ApplicationTalentPreview,
-  ApplicationView,
+import {
+  TALENT_MIN_AGE_YEARS,
+  type ApplicationRolePreview,
+  type ApplicationSkillMatch,
+  type ApplicationTalentPreview,
+  type ApplicationView,
 } from "@shared";
 
 import { toMediaAssetView } from "../media/media.mapper";
@@ -52,6 +53,19 @@ export function ageFrom(dob: Date | null): number | null {
   return age;
 }
 
+/**
+ * The applicant's age as the producer sees it: null when the talent hides it
+ * or is a minor, by the flag or by a date of birth under 18 (the apply guard's
+ * test). Everyone else keeps the exact age. docs/privacy/applicant-hidden-age.md
+ */
+export function applicantAge(
+  talent: Pick<TalentProfile, "dob" | "hideAge" | "isMinor">,
+): number | null {
+  if (talent.hideAge || talent.isMinor) return null;
+  const age = ageFrom(talent.dob);
+  return age !== null && age < TALENT_MIN_AGE_YEARS ? null : age;
+}
+
 function pickPrimaryPhoto(media: MediaAsset[]): string | null {
   const primary = media.find(
     (m) => m.isPrimary && m.kind === "IMAGE" && m.deletedAt === null,
@@ -70,7 +84,7 @@ export function toTalentPreview(
     primaryPhotoUrl: pickPrimaryPhoto(talent.mediaAssets ?? []),
     city: talent.city,
     governorate: talent.governorate,
-    ageYears: ageFrom(talent.dob),
+    ageYears: applicantAge(talent),
     gender: talent.gender ?? null,
     categories: [...talent.categories],
     // Highlight = first 3 skills. Sprint 4 schema uses bare strings; once

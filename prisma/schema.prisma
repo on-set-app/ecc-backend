@@ -777,6 +777,8 @@ model TalentProfile {
   externalCredits ExternalCredit[]
   roleMatchAlerts RoleMatchAlert[]
   savedSearches   SavedSearch[]
+  // B5: producers who saved this talent. Never read on the talent's side.
+  savedBy         SavedTalent[]
 
   // Sprint 8: cached reputation. Recomputed in the same transaction as
   // every Rating insert/delete so high-fan-out reads (discovery feed,
@@ -897,6 +899,8 @@ model ProducerProfile {
   invitations  Invitation[]
   // Round 4 set 3: talents' blocks of this producer (admin only).
   talentBlocks TalentProducerBlock[]
+  // B5: the producer's saved talent.
+  savedTalent  SavedTalent[]
 
   // Sprint 8: cached reputation (see TalentProfile.ratingAvg above for
   // the same caching rationale + refresh strategy).
@@ -1928,6 +1932,25 @@ model SavedSearch {
   @@index([frequency, lastAlertedAt])
   // T-04 Searches: one talent's searches, newest first.
   @@index([talentId, createdAt])
+}
+
+// --- Talent profile phase (B5): saved talent -------------------------------
+// A producer's private bookmarks of talent profiles. The talent is never told
+// (no notification, no count). A row stays while the talent is hidden from
+// the producer (block, moderation hide, visibility, soft delete): the list
+// leaves it out and shows it again once the producer can open the profile.
+model SavedTalent {
+  id         String          @id @default(cuid())
+  producerId String
+  producer   ProducerProfile @relation(fields: [producerId], references: [id], onDelete: Cascade)
+  talentId   String
+  talent     TalentProfile   @relation(fields: [talentId], references: [id], onDelete: Cascade)
+  createdAt  DateTime        @default(now())
+
+  @@unique([producerId, talentId])
+  // The producer's list: newest save first, id as the keyset tie-break.
+  @@index([producerId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([talentId])
 }
 
 // --- ON-SET 2 (R-18/R-19): client links -----------------------------------

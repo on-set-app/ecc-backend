@@ -580,13 +580,19 @@ export class TalentService {
     );
   }
 
+  /**
+   * `withSaved: false` skips the producer's `saved` lookup (the key is then
+   * absent), for callers that use the read only as a gate, like the credits
+   * drilldown. Access is decided the same either way.
+   */
   async getPublicView(
     id: string,
     viewer?: AuthUser,
+    opts: { withSaved?: boolean } = {},
   ): Promise<TalentPublicView> {
     const talent = (await this.repo.findById(id)) as TalentWithMedia | null;
     if (!talent) throw new NotFoundError("Talent profile not found");
-    return this.viewFor(talent, viewer, "ID");
+    return this.viewFor(talent, viewer, "ID", opts.withSaved ?? true);
   }
 
   /**
@@ -617,6 +623,7 @@ export class TalentService {
     talent: TalentWithMedia,
     viewer: AuthUser | undefined,
     lookup: TalentLookup,
+    withSaved: boolean,
   ): Promise<TalentPublicView> {
     const isOwner = viewer?.userId === talent.userId;
     if (isOwner) return this.ownerView(talent);
@@ -627,8 +634,9 @@ export class TalentService {
         talent,
         viewer.userId,
         lookup,
+        withSaved,
       );
-      return toTalentPublicView(talent, {
+      const view = toTalentPublicView(talent, {
         audience: "CASTING",
         // Contact stays hidden until a booking is confirmed (product rule).
         revealContact: producer.booked,
@@ -638,6 +646,11 @@ export class TalentService {
         // whose 12-month approval lapsed keeps casting its live projects.
         revealWeight: producer.verified,
       });
+      // B5: the viewing producer's own bookmark. Producer views only; every
+      // other audience leaves the key out.
+      return producer.saved === undefined
+        ? view
+        : { ...view, saved: producer.saved };
     }
     this.assertReadableByViewer(talent);
     if (viewer?.role === "ADMIN") {
@@ -664,6 +677,8 @@ export class TalentService {
    *      applying; hiding later does not take back an application it left
    *      in place, 2026-12-17) or an accepted booking. Otherwise unavailable;
    *   4. the search lock (403), unless the talent applied to them.
+   * With `withSaved` it also answers whether this producer saved the talent
+   * (B5), looked up alongside steps 3 and 4.
    * Unavailable is 404 TALENT_PROFILE_UNAVAILABLE on a read by id, so the app
    * can say "no longer available" rather than "doesn't exist", and never
    * says why. On a share-slug read it is a plain 404 NOT_FOUND: an id is an
@@ -674,7 +689,13 @@ export class TalentService {
     talent: TalentWithMedia,
     producerUserId: string,
     lookup: TalentLookup,
-  ): Promise<{ id: string; verified: boolean; booked: boolean }> {
+    withSaved = false,
+  ): Promise<{
+    id: string;
+    verified: boolean;
+    booked: boolean;
+    saved?: boolean;
+  }> {
     if (talent.deletedAt !== null) {
       throw new NotFoundError("Talent profile not found");
     }
@@ -692,6 +713,13 @@ export class TalentService {
       );
     }
     if (talent.blockedProducers.includes(producer.id)) throw unavailable();
+    // Started now, awaited once every check has passed, so it runs alongside
+    // the lookups below. The no-op catch keeps a refusal from leaving its
+    // rejection unhandled; awaiting it still throws.
+    const savedLookup = withSaved
+      ? this.repo.isSavedByProducer(talent.id, producer.id)
+      : undefined;
+    savedLookup?.catch(() => undefined);
     const booked = await this.repo.hasAcceptedBookingWithProducer(
       talent.id,
       producer.id,
@@ -699,31 +727,32 @@ export class TalentService {
     if (!(await this.visibleToProducer(talent, producer.id, booked))) {
       throw unavailable();
     }
-    const viewing = {
+    if (!producer.canSearchTalent) {
+      const applied = await this.repo.hasApplicationToProducer(
+        talent.id,
+        producer.id,
+      );
+      if (!applied) {
+        // Same gate, more specific code: an unverified producer cannot
+        // publish (round 4 set 2: it may submit, but a first approval
+        // requires the business verification), so "publish first" is a dead
+        // end for them — verifying is the step that unlocks this.
+        if (!producer.verified) {
+          throw new ProducerNotVerifiedError(
+            "Verify your account to view talent profiles",
+          );
+        }
+        throw new ProducerNotApprovedForSearchError(
+          "Publish your first project to view talent profiles",
+        );
+      }
+    }
+    return {
       id: producer.id,
       verified: producer.verified === true || Boolean(producer.verifiedAt),
       booked,
+      ...(savedLookup && { saved: await savedLookup }),
     };
-    if (producer.canSearchTalent) return viewing;
-    const applied = await this.repo.hasApplicationToProducer(
-      talent.id,
-      producer.id,
-    );
-    if (!applied) {
-      // Same gate, more specific code: an unverified producer cannot publish
-      // (round 4 set 2: it may submit, but a first approval requires the
-      // business verification), so "publish first" is a dead end for them —
-      // verifying is the step that unlocks this.
-      if (!producer.verified) {
-        throw new ProducerNotVerifiedError(
-          "Verify your account to view talent profiles",
-        );
-      }
-      throw new ProducerNotApprovedForSearchError(
-        "Publish your first project to view talent profiles",
-      );
-    }
-    return viewing;
   }
 
   /** Step 3 of assertProducerMayView: may this producer see the profile at all? */
@@ -747,7 +776,7 @@ export class TalentService {
   ): Promise<TalentPublicView> {
     const talent = (await this.repo.findBySlug(slug)) as TalentWithMedia | null;
     if (!talent) throw new NotFoundError("Talent profile not found");
-    return this.viewFor(talent, viewer, "SLUG");
+    return this.viewFor(talent, viewer, "SLUG", true);
   }
 
   /**

@@ -980,10 +980,12 @@ export const TalentPublicView = z.object({
   travelReadiness: z.enum(TravelReadinessValues).nullable(),
   fears: z.array(z.string()),
   lookChanges: z.array(z.string()),
-  bloodType: z.enum(BloodTypeValues).nullable(),
-  maritalStatus: z.enum(MaritalStatusValues).nullable(),
-  educationLevel: z.enum(EducationLevelValues).nullable(),
-  allergies: z.string().nullable(),
+  // Owner view only (profile phase B2): the keys are ABSENT for every other
+  // audience, producers and admins included (they were null before).
+  bloodType: z.enum(BloodTypeValues).nullable().optional(),
+  maritalStatus: z.enum(MaritalStatusValues).nullable().optional(),
+  educationLevel: z.enum(EducationLevelValues).nullable().optional(),
+  allergies: z.string().nullable().optional(),
   scars: z.string().nullable(),
   // QA 2026-11-02: an admin hid this profile (reversible). Owner view only;
   // the keys are ABSENT for everyone else (N-6 allow-list), who cannot open
@@ -1041,6 +1043,10 @@ export const TalentPublicView = z.object({
   // if a later write brings MODEL back or drops VOICE_OVER. ABSENT for every
   // other audience; a missing key also means a pre-set-3 server.
   pendingPrompts: z.array(z.enum(TalentPromptValues)).optional(),
+  // Talent profile phase (B5): has the viewing producer saved this talent?
+  // Present (true or false) only when the viewer is a producer; ABSENT for
+  // the owner, anonymous readers, other talents and admins.
+  saved: z.boolean().optional(),
 });
 export type TalentPublicView = z.infer<typeof TalentPublicView>;
 
