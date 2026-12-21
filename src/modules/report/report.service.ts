@@ -20,6 +20,7 @@ import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import { sanitizeMessageBody } from "../../common/anti-leakage/anti-leakage";
 import { isUniqueViolation } from "../../common/errors/prisma-errors";
 
+import { consentWrite } from "../consent/consent-write";
 import { ContentVisibilityService } from "../moderation/content-visibility.service";
 import { ModerationNotifier } from "../moderation/moderation-notifier.service";
 
@@ -102,23 +103,26 @@ export class ReportService {
       input.reason,
       existingOpenCount,
     );
-    if (bumpSubject) {
-      await this.repo.bumpPriorityForSubject(
-        input.subjectType,
-        input.subjectId,
-      );
-    }
 
     try {
-      const created = await this.repo.create({
-        reporterId,
-        subjectType: input.subjectType,
-        subjectId: input.subjectId,
-        reason: input.reason,
-        notes: sanitized.body,
-        flagged,
-        priority,
-      });
+      // UX phase B5: a new report stores the tick with it, and the bump of
+      // the subject's other open reports moved into the same write (one
+      // transaction when there is a tick). The idempotent answers (the
+      // existing open report, above and below) store none: the tick was
+      // stored with that report.
+      const created = await this.repo.create(
+        {
+          reporterId,
+          subjectType: input.subjectType,
+          subjectId: input.subjectId,
+          reason: input.reason,
+          notes: sanitized.body,
+          flagged,
+          priority,
+        },
+        consentWrite(reporterId, input.consents),
+        bumpSubject,
+      );
       return toReportView(created);
     } catch (err) {
       // QA 2026-11-02: parallel submits all passed the dedup read above. The

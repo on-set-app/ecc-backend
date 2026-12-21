@@ -3,7 +3,7 @@ import { Injectable } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import type { ConsentDoc } from "@prisma/client";
 
-import { Events, isKnownConsentVersion, type SessionUser } from "@shared";
+import { Events, isKnownConsentDocVersion, type SessionUser } from "@shared";
 
 import { NotFoundError } from "../../common/errors/app-error";
 import {
@@ -43,7 +43,7 @@ export class UsersService {
     locale: "en" | "ar",
   ): Promise<void> {
     for (const { doc, version } of docs) {
-      if (!isKnownConsentVersion(doc, version)) {
+      if (!isKnownConsentDocVersion(doc, version)) {
         throw new ConsentVersionUnknownError(
           "Unknown legal document version",
           `Version ${version} is not an accepted ${doc} version.`,

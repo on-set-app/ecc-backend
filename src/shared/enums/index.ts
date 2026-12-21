@@ -1271,3 +1271,34 @@ export const RoleAgeGroups = {
 // re-accepting a new version appends, never updates.
 export const ConsentDocValues = ["TERMS", "PRIVACY"] as const;
 export type ConsentDoc = (typeof ConsentDocValues)[number];
+
+// UX phase B5: stored tick boxes. Each kind is one statement the app shows
+// next to an action; its known versions live in constants/consents.ts. Stored
+// in UserConsent.doc next to the legal documents above.
+export const ConsentTickKindValues = [
+  // UX phase B1: the sign-up tick (an adult), recorded by sign-up itself.
+  "SIGNUP_AGE_CONFIRMATION",
+  "APPLY_AVAILABLE_FOR_DATES",
+  "APPLY_SHARE_PROFILE",
+  "PROJECT_LEGITIMATE_CASTING",
+  "OFFER_NO_PAYMENTS_OR_CONTRACTS",
+  "REPORT_GOOD_FAITH",
+  "PLAN_CONFIRMATION",
+] as const;
+export type ConsentTickKind = (typeof ConsentTickKindValues)[number];
+
+// Every kind a UserConsent row can hold (Prisma enum ConsentDoc).
+export const ConsentKindValues = [
+  ...ConsentDocValues,
+  ...ConsentTickKindValues,
+] as const;
+export type ConsentKind = (typeof ConsentKindValues)[number];
+
+// What a stored tick was given for (Prisma enum ConsentContextType).
+export const ConsentContextTypeValues = [
+  "APPLICATION",
+  "PROJECT",
+  "BOOKING",
+  "REPORT",
+] as const;
+export type ConsentContextType = (typeof ConsentContextTypeValues)[number];

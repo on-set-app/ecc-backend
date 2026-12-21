@@ -39,6 +39,8 @@ function makeRepo() {
     listForProducer: jest.fn(),
     create: jest.fn(),
     update: jest.fn(),
+    // UX phase B5: the submit write (guarded on DRAFT, with the tick).
+    submit: jest.fn(),
     // ON-SET Phase 7 — apply-deadline sweep + reopen.
     closeRolesPastDeadline: jest.fn(),
     softDelete: jest.fn(),
@@ -1925,11 +1927,11 @@ describe("ProjectService.submit with a legacy minor role", () => {
         [makeRoleRow({ ageMin: 8, ageMax: 12 })],
       ),
     );
-    await expect(svc.submit("u1", "pr1")).rejects.toMatchObject({
+    await expect(svc.submit("u1", "pr1", {})).rejects.toMatchObject({
       code: "ROLE_AGE_BELOW_ADULT",
       status: 400,
     });
-    expect(repo.update).not.toHaveBeenCalled();
+    expect(repo.submit).not.toHaveBeenCalled();
   });
 });
 
@@ -1956,23 +1958,85 @@ describe("ProjectService.submit", () => {
         [makeRoleRow()],
       ),
     );
-    repo.update.mockImplementation(async (_id, data) =>
+    repo.submit.mockImplementation(async (_id, data) =>
       withRoles(makeProjectRow({ status: "DRAFT", ...data }), [makeRoleRow()]),
     );
 
-    const result = await svc.submit("u1", "pr1");
+    const result = await svc.submit("u1", "pr1", {});
 
-    expect(repo.update).toHaveBeenCalledWith("pr1", {
-      status: "PENDING_REVIEW",
-      // Control Room: the review queue waits from the submit.
-      submittedAt: expect.any(Date),
-      rolesFrozen: true,
-    });
+    expect(repo.submit).toHaveBeenCalledWith(
+      "pr1",
+      {
+        status: "PENDING_REVIEW",
+        // Control Room: the review queue waits from the submit.
+        submittedAt: expect.any(Date),
+        rolesFrozen: true,
+      },
+      // UX phase B5: no ticks sent, none stored.
+      { userId: "u1", items: [] },
+    );
     expect(result.status).toBe("PENDING_REVIEW");
   });
 
   // Round 4 set 2 (owner Q4): an unverified producer may submit; the first
   // admin approval is what waits for the business verification.
+  // UX phase B5: the publish tick rides the guarded submit write.
+  it("hands the publish tick to the submit write", async () => {
+    const { svc, repo } = makeService({
+      id: "p1",
+      userId: "u1",
+      verified: true,
+    });
+    repo.findById.mockResolvedValue(
+      withRoles(
+        makeProjectRow({
+          status: "DRAFT",
+          shootStart: new Date("2030-06-01T08:00:00Z"),
+          applyDeadline: FUTURE_DEADLINE,
+        }),
+        [makeRoleRow()],
+      ),
+    );
+    repo.submit.mockResolvedValue(
+      withRoles(makeProjectRow({ status: "PENDING_REVIEW" }), [makeRoleRow()]),
+    );
+    const consents = [
+      { kind: "PROJECT_LEGITIMATE_CASTING", version: "2026-12-21" },
+    ] as const;
+
+    await svc.submit("u1", "pr1", { consents: [...consents] });
+
+    expect(repo.submit).toHaveBeenCalledWith("pr1", expect.anything(), {
+      userId: "u1",
+      items: consents,
+    });
+  });
+
+  // UX phase B5: the write is guarded on DRAFT, so the loser of two
+  // concurrent submits gets the usual 409 instead of a second submit.
+  it("answers PROJECT_INVALID_TRANSITION when the guarded write matched nothing", async () => {
+    const { svc, repo } = makeService({
+      id: "p1",
+      userId: "u1",
+      verified: true,
+    });
+    repo.findById.mockResolvedValue(
+      withRoles(
+        makeProjectRow({
+          status: "DRAFT",
+          shootStart: new Date("2030-06-01T08:00:00Z"),
+          applyDeadline: FUTURE_DEADLINE,
+        }),
+        [makeRoleRow()],
+      ),
+    );
+    repo.submit.mockResolvedValue(null);
+
+    await expect(svc.submit("u1", "pr1", {})).rejects.toBeInstanceOf(
+      ProjectInvalidTransitionError,
+    );
+  });
+
   it("lets an unverified producer submit for review", async () => {
     const { svc, repo } = makeService({
       id: "p1",
@@ -1989,14 +2053,14 @@ describe("ProjectService.submit", () => {
         [makeRoleRow()],
       ),
     );
-    repo.update.mockImplementation(async (_id, data) =>
+    repo.submit.mockImplementation(async (_id, data) =>
       withRoles(makeProjectRow({ status: "DRAFT", ...data }), [makeRoleRow()]),
     );
 
-    const result = await svc.submit("u1", "pr1");
+    const result = await svc.submit("u1", "pr1", {});
 
     expect(result.status).toBe("PENDING_REVIEW");
-    expect(repo.update).toHaveBeenCalledTimes(1);
+    expect(repo.submit).toHaveBeenCalledTimes(1);
   });
 
   it("throws ProjectRequiresRoleError when project has zero roles", async () => {
@@ -2009,10 +2073,10 @@ describe("ProjectService.submit", () => {
       withRoles(makeProjectRow({ status: "DRAFT" }), []),
     );
 
-    await expect(svc.submit("u1", "pr1")).rejects.toBeInstanceOf(
+    await expect(svc.submit("u1", "pr1", {})).rejects.toBeInstanceOf(
       ProjectRequiresRoleError,
     );
-    expect(repo.update).not.toHaveBeenCalled();
+    expect(repo.submit).not.toHaveBeenCalled();
   });
 
   it("throws ProjectInvalidTransitionError when status is not DRAFT", async () => {
@@ -2025,10 +2089,10 @@ describe("ProjectService.submit", () => {
       withRoles(makeProjectRow({ status: "PENDING_REVIEW" }), [makeRoleRow()]),
     );
 
-    await expect(svc.submit("u1", "pr1")).rejects.toBeInstanceOf(
+    await expect(svc.submit("u1", "pr1", {})).rejects.toBeInstanceOf(
       ProjectInvalidTransitionError,
     );
-    expect(repo.update).not.toHaveBeenCalled();
+    expect(repo.submit).not.toHaveBeenCalled();
   });
 
   it("throws NotFoundError when project belongs to a different producer (no leak)", async () => {
@@ -2041,8 +2105,10 @@ describe("ProjectService.submit", () => {
       withRoles(makeProjectRow({ producerId: "p-other" }), [makeRoleRow()]),
     );
 
-    await expect(svc.submit("u1", "pr1")).rejects.toBeInstanceOf(NotFoundError);
-    expect(repo.update).not.toHaveBeenCalled();
+    await expect(svc.submit("u1", "pr1", {})).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    expect(repo.submit).not.toHaveBeenCalled();
   });
 
   it("throws ProducerProfileRequiredError when actor has no producer profile", async () => {
@@ -2052,7 +2118,7 @@ describe("ProjectService.submit", () => {
       withRoles(makeProjectRow({ status: "DRAFT" })),
     );
 
-    await expect(svc.submit("u1", "pr1")).rejects.toBeInstanceOf(
+    await expect(svc.submit("u1", "pr1", {})).rejects.toBeInstanceOf(
       ForbiddenError,
     );
   });
@@ -2084,11 +2150,11 @@ describe("ProjectService — apply deadline at submit", () => {
       ),
     );
 
-    await expect(svc.submit("u1", "pr1")).rejects.toMatchObject({
+    await expect(svc.submit("u1", "pr1", {})).rejects.toMatchObject({
       code: "PROJECT_APPLY_DEADLINE_PAST",
       status: 409,
     });
-    expect(repo.update).not.toHaveBeenCalled();
+    expect(repo.submit).not.toHaveBeenCalled();
   });
 
   it("accepts a submit whose deadline is still ahead", async () => {
@@ -2100,13 +2166,13 @@ describe("ProjectService — apply deadline at submit", () => {
         [makeRoleRow()],
       ),
     );
-    repo.update.mockResolvedValue(
+    repo.submit.mockResolvedValue(
       withRoles(makeProjectRow({ status: "PENDING_REVIEW" })),
     );
 
-    await svc.submit("u1", "pr1");
+    await svc.submit("u1", "pr1", {});
 
-    expect(repo.update).toHaveBeenCalled();
+    expect(repo.submit).toHaveBeenCalled();
   });
 
   it("refuses a submit with no deadline at all (round 4, G)", async () => {
@@ -2118,11 +2184,11 @@ describe("ProjectService — apply deadline at submit", () => {
       ),
     );
 
-    await expect(svc.submit("u1", "pr1")).rejects.toMatchObject({
+    await expect(svc.submit("u1", "pr1", {})).rejects.toMatchObject({
       code: "PROJECT_APPLY_DEADLINE_REQUIRED",
       status: 409,
     });
-    expect(repo.update).not.toHaveBeenCalled();
+    expect(repo.submit).not.toHaveBeenCalled();
   });
 });
 
@@ -2328,11 +2394,11 @@ describe("ProjectService — apply deadline rules (round 4, G)", () => {
       const { svc, repo } = makeService(verified);
       repo.findById.mockResolvedValue(submittable({ applyDeadline }));
 
-      await expect(svc.submit("u1", "pr1")).rejects.toMatchObject({
+      await expect(svc.submit("u1", "pr1", {})).rejects.toMatchObject({
         code,
         status: 409,
       });
-      expect(repo.update).not.toHaveBeenCalled();
+      expect(repo.submit).not.toHaveBeenCalled();
     });
 
     it.each([
@@ -2344,15 +2410,16 @@ describe("ProjectService — apply deadline rules (round 4, G)", () => {
     ])("accepts a deadline %s", async (_label, applyDeadline) => {
       const { svc, repo } = makeService(verified);
       repo.findById.mockResolvedValue(submittable({ applyDeadline }));
-      repo.update.mockResolvedValue(
+      repo.submit.mockResolvedValue(
         withRoles(makeProjectRow({ status: "PENDING_REVIEW" })),
       );
 
-      await svc.submit("u1", "pr1");
+      await svc.submit("u1", "pr1", {});
 
-      expect(repo.update).toHaveBeenCalledWith(
+      expect(repo.submit).toHaveBeenCalledWith(
         "pr1",
         expect.objectContaining({ status: "PENDING_REVIEW" }),
+        { userId: "u1", items: [] },
       );
     });
   });
@@ -2572,10 +2639,10 @@ describe("ProjectService — shoot dates at submit", () => {
       withRoles(makeProjectRow({ shootStart: null }), [makeRoleRow()]),
     );
 
-    await expect(svc.submit("u1", "pr1")).rejects.toMatchObject({
+    await expect(svc.submit("u1", "pr1", {})).rejects.toMatchObject({
       code: "PROJECT_SHOOT_DATES_REQUIRED",
     });
-    expect(repo.update).not.toHaveBeenCalled();
+    expect(repo.submit).not.toHaveBeenCalled();
   });
 
   it("accepts a submit with a start but no end — a one-day shoot", async () => {
@@ -2590,13 +2657,13 @@ describe("ProjectService — shoot dates at submit", () => {
         [makeRoleRow()],
       ),
     );
-    repo.update.mockResolvedValue(
+    repo.submit.mockResolvedValue(
       withRoles(makeProjectRow({ status: "PENDING_REVIEW" })),
     );
 
-    await svc.submit("u1", "pr1");
+    await svc.submit("u1", "pr1", {});
 
-    expect(repo.update).toHaveBeenCalled();
+    expect(repo.submit).toHaveBeenCalled();
   });
 
   it("still lets a DRAFT be created and patched without dates", async () => {
@@ -2632,7 +2699,7 @@ describe("ProjectService — shoot dates at submit", () => {
       ),
     );
 
-    await expect(svc.submit("u1", "pr1")).rejects.toMatchObject({
+    await expect(svc.submit("u1", "pr1", {})).rejects.toMatchObject({
       code: "PROJECT_SHOOT_DATES_REQUIRED",
     });
   });
@@ -2751,11 +2818,11 @@ describe("ProjectService — location at submit", () => {
       ]),
     );
 
-    await expect(svc.submit("u1", "pr1")).rejects.toMatchObject({
+    await expect(svc.submit("u1", "pr1", {})).rejects.toMatchObject({
       code: "PROJECT_LOCATION_REQUIRED",
       status: 409,
     });
-    expect(repo.update).not.toHaveBeenCalled();
+    expect(repo.submit).not.toHaveBeenCalled();
   });
 
   it("submits once both are set", async () => {
@@ -2769,15 +2836,16 @@ describe("ProjectService — location at submit", () => {
         [makeRoleRow()],
       ),
     );
-    repo.update.mockResolvedValue(
+    repo.submit.mockResolvedValue(
       withRoles(makeProjectRow({ status: "PENDING_REVIEW" })),
     );
 
-    await svc.submit("u1", "pr1");
+    await svc.submit("u1", "pr1", {});
 
-    expect(repo.update).toHaveBeenCalledWith(
+    expect(repo.submit).toHaveBeenCalledWith(
       "pr1",
       expect.objectContaining({ status: "PENDING_REVIEW" }),
+      { userId: "u1", items: [] },
     );
   });
 

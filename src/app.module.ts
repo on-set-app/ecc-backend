@@ -38,6 +38,8 @@ import { ApplicationModule } from "./modules/application/application.module";
 import { AuthModule } from "./modules/auth/auth.module";
 import { BookingModule } from "./modules/booking/booking.module";
 import { ClientLinkModule } from "./modules/client-link/client-link.module";
+// UX phase B5: stored tick boxes (the owner's read).
+import { ConsentModule } from "./modules/consent/consent.module";
 import { CronModule } from "./modules/cron/cron.module";
 import { HubModule } from "./modules/hub/hub.module";
 import { ScheduleModule as OnsetScheduleModule } from "./modules/schedule/schedule.module";
@@ -116,6 +118,8 @@ import { VerificationModule } from "./modules/verification/verification.module";
     NotificationModule,
     ModerationModule,
     UsersModule,
+    // UX phase B5: GET /v1/me/consents.
+    ConsentModule,
     HealthModule,
     CronModule,
   ],

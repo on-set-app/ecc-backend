@@ -435,77 +435,93 @@ enum ConsentDoc {
   PRIVACY
   // UX phase B1: the sign-up tick confirming the person is an adult.
   SIGNUP_AGE_CONFIRMATION
+  // UX phase B5: stored tick boxes, one kind per statement the app shows
+  // (versions per kind in src/shared/constants/consents.ts).
+  APPLY_AVAILABLE_FOR_DATES
+  APPLY_SHARE_PROFILE
+  PROJECT_LEGITIMATE_CASTING
+  OFFER_NO_PAYMENTS_OR_CONTRACTS
+  REPORT_GOOD_FAITH
+  PLAN_CONFIRMATION
+}
+
+// UX phase B5: what a stored tick was given for (UserConsent.contextType).
+enum ConsentContextType {
+  APPLICATION
+  PROJECT
+  BOOKING
+  REPORT
 }
 
 // --- User & Auth ---------------------------------------------------------
 
 model User {
-  id               String        @id @default(cuid())
+  id                        String        @id @default(cuid())
   // Contact number. Since the email-login switch (2026-11-02) it is typed in
   // onboarding and NOT verified by SMS, so phoneVerifiedAt stays NULL for
   // those rows; it is never shown to the other side before a booking is
   // ACCEPTED. Kept unique: admin tooling and the seeds key on it.
-  phone            String?       @unique
-  phoneVerifiedAt  DateTime?
+  phone                     String?       @unique
+  phoneVerifiedAt           DateTime?
   // Sign-in identity for talents and producers (email + one-time code) and
   // for admins (email + password). Always stored trimmed and lower-cased;
   // a hand-written unique index on lower("email") (migration
   // 20261102130000_email_auth) makes the uniqueness case-insensitive even
   // for a row written around the DTO edge.
-  email            String?       @unique
+  email                     String?       @unique
   // Set the first time the owner proves the address: a login code, a
   // password reset link, or an Apple/Google sign-in whose provider vouches
   // for it. NULL for a password sign-up that has not proved it yet.
-  emailVerifiedAt  DateTime?
+  emailVerifiedAt           DateTime?
   // UX phase B1: true only for a password sign-up made since the 6-digit
   // verification code exists. The account counts as verified when
   // emailVerifiedAt is set OR this is false, so accounts created before
   // (and by email code, Apple or Google) need no invented timestamp.
-  emailVerificationRequired Boolean @default(false)
+  emailVerificationRequired Boolean       @default(false)
   // Password sign-in (scrypt, self-describing format; src/common/crypto/
   // password.ts): the admin back-office, and since round 4 talents and
   // producers who sign up or reset with a password
   // (docs/round-4/AUTH-CONTRACT.md). NULL for an account that signs in by
   // email code or Apple/Google only.
-  passwordHash     String?
+  passwordHash              String?
   // Round 4: moves whenever every session of the account must end (a
   // password reset, the first proof of the address). Every refresh and
   // access token carries the version it was minted at (claim `sv`, 0 when
   // absent) and is refused once it is behind, so no session minted from
   // credentials or a refresh token older than the change survives it
   // (src/modules/auth/tokens/token.service.ts).
-  sessionVersion   Int           @default(0)
+  sessionVersion            Int           @default(0)
   // Admin suspension (back-office M7). A suspended account can sign in and
   // read; every write is refused with ACCOUNT_SUSPENDED. Reason is shown to
   // the user; suspendedBy is the admin's user id for the audit trail.
-  suspendedAt      DateTime?
-  suspendedBy      String?
-  suspensionReason String?
-  role             UserRole
-  roleConfirmedAt  DateTime?
+  suspendedAt               DateTime?
+  suspendedBy               String?
+  suspensionReason          String?
+  role                      UserRole
+  roleConfirmedAt           DateTime?
   // ON-SET Phase 2: finer-grained account identity than UserRole. NULL for
   // ADMIN and for rows created before the backfill ran (defensive reads).
-  accountType      AccountType?
+  accountType               AccountType?
   // ON-SET Phase 2: legal/full name captured at signup (Phase 3 funnel).
   // Distinct from TalentProfile.displayName / stageName.
-  fullName         String?
+  fullName                  String?
   // ON-SET is Arabic-first: fresh accounts default to 'ar'. User-set
   // language preference syncs back via PATCH /me/locale on session
   // hydrate or on a manual locale toggle. (Pre-Phase-2 rows keep whatever
   // they had — the default flip is not backfilled.)
-  locale           String        @default("ar")
+  locale                    String        @default("ar")
   // Talent referral program (docs/referral/CONTRACT.md). Set together with
   // the ReferralRedemption row when a talent signs up with a code:
   // referredByUserId only for a PERSONAL code (its owner), referralCodeId for
   // either kind. Cleared when the seat is released.
-  referredByUserId String?
-  referredBy       User?         @relation("UserReferredBy", fields: [referredByUserId], references: [id], onDelete: SetNull)
-  referrals        User[]        @relation("UserReferredBy")
-  referralCodeId   String?
-  referralCode     ReferralCode? @relation("UserReferralCode", fields: [referralCodeId], references: [id], onDelete: SetNull)
-  createdAt        DateTime      @default(now())
-  updatedAt        DateTime      @updatedAt
-  deletedAt        DateTime?
+  referredByUserId          String?
+  referredBy                User?         @relation("UserReferredBy", fields: [referredByUserId], references: [id], onDelete: SetNull)
+  referrals                 User[]        @relation("UserReferredBy")
+  referralCodeId            String?
+  referralCode              ReferralCode? @relation("UserReferralCode", fields: [referralCodeId], references: [id], onDelete: SetNull)
+  createdAt                 DateTime      @default(now())
+  updatedAt                 DateTime      @updatedAt
+  deletedAt                 DateTime?
 
   // The talent's PERSONAL referral code (at most one: ownerUserId is unique).
   personalReferralCode ReferralCode?        @relation("ReferralCodeOwner")
@@ -797,20 +813,20 @@ model TalentProfile {
   // 20261221121000: availableFrom only with LIMITED / NOT_AVAILABLE, and
   // travelGovernorates non-empty exactly when SELECTED_GOVERNORATES.
   // The day (Cairo) the talent is open again.
-  availableFrom      DateTime?          @db.Date
+  availableFrom      DateTime?  @db.Date
   // EgyptGovernorates keys.
-  travelGovernorates String[]           @default([])
+  travelGovernorates String[]   @default([])
   build              BodyBuild?
 
   // --- Talent profile phase (B4): readiness per tab
   // (docs/profile-phase/B4-readiness.md). sectionsSavedAt holds ISO stamps
   // {lookChanges?, recentBrands?, notOpenTo?}: the profile write stamps a
   // section whenever it carries that key, even [] ("none").
-  sectionsSavedAt    Json               @default("{}")
+  sectionsSavedAt Json         @default("{}")
   // The tabs the talent is ready for (shared computeReadiness), a ranking
   // input for match scores and producer search. Recomputed in the same
   // transaction as every input write (helpers/readiness.ts syncReadyTabs).
-  readyTabs          ProfileTab[]       @default([])
+  readyTabs       ProfileTab[] @default([])
 
   mediaAssets  MediaAsset[]
   completeness Int          @default(0)
@@ -1151,23 +1167,23 @@ model Project {
 }
 
 model Role {
-  id              String           @id @default(cuid())
-  projectId       String
-  project         Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  title           String
-  headcount       Int              @default(1)
-  gender          Gender?
-  ageMin          Int?
-  ageMax          Int?
+  id                String           @id @default(cuid())
+  projectId         String
+  project           Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  title             String
+  headcount         Int              @default(1)
+  gender            Gender?
+  ageMin            Int?
+  ageMax            Int?
   // Production round 2 (decision 14): optional look ranges, each side open.
   // Same bounds as TalentProfile.heightCm / weightKg (100–230 cm, 30–200 kg)
   // and min <= max when both are set — enforced by the role DTOs and, across
   // patches, by ProjectService.assertMergedRoleInvariants. Scored by
   // role-match.ts; a talent with no value is never penalised.
-  heightMinCm     Int?
-  heightMaxCm     Int?
-  weightMinKg     Int?
-  weightMaxKg     Int?
+  heightMinCm       Int?
+  heightMaxCm       Int?
+  weightMinKg       Int?
+  weightMaxKg       Int?
   // UX phase B3a: look and level criteria, NULL = any. A level is a current
   // rung of its scale (SKILL_LEVEL_CRITERIA in src/shared/dto), "at least".
   eyeColor          EyeColor?
@@ -1182,9 +1198,9 @@ model Role {
   accentLevel       String?
   // Deprecated scalar — kept in lockstep with categories[0] for shipped
   // clients. New reads/filters use categories[].
-  category        TalentCategory
+  category          TalentCategory
   // ON-SET Phase 2: multi-category targeting. Backfilled = ARRAY[category].
-  categories      TalentCategory[] @default([])
+  categories        TalentCategory[] @default([])
   // Skills the producer asked for. Canonical Arabic chip values; anything
   // outside the taxonomy is the legacy free-text bucket and stays valid.
   //
@@ -1192,23 +1208,23 @@ model Role {
   // skill lists are noisy, and a talent who can do the thing but never
   // ticked the box would be shut out of work without ever finding out why.
   // Both rank instead — see Application.requiredSkillHits.
-  requiredSkills  String[]
+  requiredSkills    String[]
   // ON-SET Phase 9: the softer half of the ask. Ranks below requiredSkills
   // and above nothing else.
-  preferredSkills String[]         @default([])
+  preferredSkills   String[]         @default([])
   // Adult vs kid casting (KID gated until Phase 10). NULL = unspecified
   // (pre-Phase-2 roles).
-  ageGroup        RoleAgeGroup?
-  dialects        Dialect[]
-  payStatus       PayStatus
-  payAmountEgp    Int?
-  description     String
-  closedAt        DateTime?
+  ageGroup          RoleAgeGroup?
+  dialects          Dialect[]
+  payStatus         PayStatus
+  payAmountEgp      Int?
+  description       String
+  closedAt          DateTime?
   // ON-SET Phase 7: set by the apply-deadline cron alongside closedAt, and
   // by nothing else. It is the marker that makes reopen safe — a role the
   // producer closes deliberately (Phase 9) gets closedAt with this left
   // NULL, so reopening a lapsed deadline can never resurrect it.
-  autoClosedAt    DateTime?
+  autoClosedAt      DateTime?
 
   applications Application[]
   bookings     Booking[]
@@ -1475,16 +1491,16 @@ model Message {
   replyTo         Message?    @relation("replyTo", fields: [replyToId], references: [id], onDelete: SetNull)
   replies         Message[]   @relation("replyTo")
   createdAt       DateTime    @default(now())
+  // UX phase B2: inbox ?q= over message text uses a trigram GIN index on
+  // the Arabic-folded body, an expression index Prisma cannot declare:
+  // "Message_body_fold_trgm_idx", migration
+  // 20261221110200_ux_b2_message_body_trgm.
 
   @@index([threadId, createdAt])
   @@index([toId, createdAt])
   // UX phase B2: the FK's ON DELETE SET NULL lookup (a thread cascade
   // deletes many messages at once).
   @@index([replyToId])
-  // UX phase B2: inbox ?q= over message text uses a trigram GIN index on
-  // the Arabic-folded body, an expression index Prisma cannot declare:
-  // "Message_body_fold_trgm_idx", migration
-  // 20261221110200_ux_b2_message_body_trgm.
 }
 
 // --- Verification --------------------------------------------------------
@@ -1580,16 +1596,16 @@ model Verification {
 // Application.status = SHORTLISTED, which is the single source of truth.
 
 model Booking {
-  id                 String          @id @default(cuid())
+  id                 String               @id @default(cuid())
   applicationId      String
-  application        Application     @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  application        Application          @relation(fields: [applicationId], references: [id], onDelete: Cascade)
   roleId             String
-  role               Role            @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  role               Role                 @relation(fields: [roleId], references: [id], onDelete: Cascade)
   talentId           String
-  talent             TalentProfile   @relation(fields: [talentId], references: [id], onDelete: Cascade)
+  talent             TalentProfile        @relation(fields: [talentId], references: [id], onDelete: Cascade)
   producerId         String
-  producer           ProducerProfile @relation(fields: [producerId], references: [id], onDelete: Cascade)
-  status             BookingStatus   @default(ISSUED)
+  producer           ProducerProfile      @relation(fields: [producerId], references: [id], onDelete: Cascade)
+  status             BookingStatus        @default(ISSUED)
   // Contract snapshot — frozen at issuance. PayStatus is reused from the
   // Role enum since the booking inherits the role's pay nature; PAID
   // bookings carry agreedPayAmountEgp, UNPAID/DEFERRED carry NULL.
@@ -1603,7 +1619,7 @@ model Booking {
   // Lifecycle timestamps — one column per terminal state for clean indexing
   // and analytics. issuedAt is the canonical "when did this offer happen"
   // timestamp; the others are NULL until that transition fires.
-  issuedAt           DateTime        @default(now())
+  issuedAt           DateTime             @default(now())
   acceptedAt         DateTime?
   declinedAt         DateTime?
   cancelledAt        DateTime?
@@ -1958,15 +1974,24 @@ model Invitation {
 // paper trail survives (PDPL). `version` is the doc's semantic version
 // string, `locale` the language the user read it in.
 model UserConsent {
-  id         String     @id @default(cuid())
-  userId     String
-  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  doc        ConsentDoc
-  version    String
-  locale     String
-  acceptedAt DateTime   @default(now())
+  id          String              @id @default(cuid())
+  userId      String
+  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  doc         ConsentDoc
+  version     String
+  locale      String
+  acceptedAt  DateTime            @default(now())
+  // UX phase B5: the entity a tick was given for (the application, project,
+  // booking or report written in the same transaction). Both NULL for the
+  // Terms / Privacy rows; a CHECK in the migration keeps them set together.
+  // No foreign key: the id points at a different table per type, and the
+  // record must outlive the entity.
+  contextType ConsentContextType?
+  contextId   String?
 
   @@index([userId, doc, acceptedAt])
+  // UX phase B5: GET /v1/me/consents, newest first.
+  @@index([userId, acceptedAt(sort: Desc), id(sort: Desc)])
 }
 
 // Bookmarked roles ("Saved drafts", Phase 7 Discover). Unique pair makes
