@@ -549,7 +549,7 @@ describe("integration — talent profile media (B1)", () => {
       },
     );
 
-    it("lets one of two concurrent deletes win; the other gets 404, never a 500", async () => {
+    it("answers 204 to both of two concurrent deletes and self-heals once, never a 500", async () => {
       const t = await makeTalent();
       const reel = await register(t, { kind: "VIDEO" });
       const other = await register(t, { kind: "VIDEO" });
@@ -578,9 +578,15 @@ describe("integration — talent profile media (B1)", () => {
         start(deleteReq(t.token, reel.id)),
       ]);
       expect(reads).toBe(2);
-      expect(results.map((r) => r.status).sort()).toEqual([204, 404]);
-      const loser = results.find((r) => r.status === 404)!;
-      expect(loser.body.code).toBe("NOT_FOUND");
+      // The loser found nothing to delete under the lock: the asset is gone,
+      // which is what it asked for, so it answers 204 too (as before B1).
+      expect(results.map((r) => r.status)).toEqual([204, 204]);
+      const rows = await prisma.mediaAsset.findMany({
+        where: { id: reel.id },
+        select: { deletedAt: true },
+      });
+      expect(rows).toHaveLength(1);
+      expect(rows[0].deletedAt).not.toBeNull();
       // The showreel self-healed exactly once.
       expect(await liveShowreels(t.talentId)).toEqual([other.id]);
     });

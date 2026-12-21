@@ -250,10 +250,12 @@ export class MediaService {
     // showreel self-heal (deleting the showreel must not leave the profile
     // reel-less while other videos exist, so the oldest remaining active
     // VIDEO is promoted, decided from the row as read under the lock).
-    // Null: a concurrent delete won, so this answers as for an asset that
-    // was already deleted (404) and leaves the cleanup to the winner.
+    // Null: a concurrent delete of the same asset won. The asset is gone,
+    // which is what this caller asked for, so it answers 204 as before B1
+    // (a double tap must not show an error) and leaves the R2 cleanup and
+    // the completeness recompute to the winner.
     const removed = await this.repo.remove(talentId, id);
-    if (!removed) throw new NotFoundError("Media asset not found");
+    if (!removed) return;
     await this.r2.deleteObject(this.keyFromUrl(asset.url)).catch(() => {
       // Best-effort; soft-delete in DB is authoritative. Orphaned R2 objects
       // are swept by a scheduled reaper (see next-steps.md Phase 5).

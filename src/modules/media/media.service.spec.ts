@@ -636,13 +636,11 @@ describe("MediaService", () => {
       );
     });
 
-    it("answers 404 and cleans up nothing when a concurrent delete won (B1)", async () => {
+    it("succeeds quietly and cleans up nothing when a concurrent delete won (B1)", async () => {
       const { svc, repo, r2, talentService } = make();
       repo.findById.mockResolvedValue(asset());
       repo.remove.mockResolvedValue(null);
-      await expect(svc.remove("u1", "m1")).rejects.toBeInstanceOf(
-        NotFoundError,
-      );
+      await expect(svc.remove("u1", "m1")).resolves.toBeUndefined();
       expect(r2.deleteObject).not.toHaveBeenCalled();
       expect(
         talentService.recomputeCompletenessForTalent,

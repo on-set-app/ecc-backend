@@ -186,9 +186,10 @@ What holds, and why:
   3. if the row as read under the lock was the showreel and no other showreel is left, promotes the oldest
      remaining live VIDEO that is not the intro.
 
-  If a concurrent delete of the same asset won, the loser finds nothing and answers 404, the same as for an
-  asset that was already deleted; it is never a 500. Only the winner cleans up R2 and recomputes
-  completeness.
+  If a concurrent delete of the same asset won, the loser finds nothing to delete and answers 204, as it did
+  before B1: the asset is gone, which is what it asked for, and a double tap must not show an error. It is
+  never a 500. Only the winner cleans up R2 and recomputes completeness. A delete of an asset that was
+  already deleted before the request started is still 404.
 - **Backstop.** The partial unique indexes (one live intro, one live showreel) catch any writer that skips
   the lock. A unique violation is retried once and never reaches the client as a raw 409 or 500.
 
