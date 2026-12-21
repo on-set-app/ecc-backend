@@ -21,6 +21,8 @@ import {
   RoleNotDeletableError,
   RoleNotEditableError,
 } from "../../common/errors/domain-errors";
+import { fakeProjectAccess } from "../../../test/helpers/project-access";
+import { ProjectPermissionDeniedError } from "../project-team/project-team.errors";
 import type { ProducerRepository } from "../producer/producer.repository";
 
 import { ProjectService } from "./project.service";
@@ -36,7 +38,7 @@ import type { RoleRepository } from "./role.repository";
 function makeRepo() {
   return {
     findById: jest.fn(),
-    listForProducer: jest.fn(),
+    listForUser: jest.fn(),
     create: jest.fn(),
     update: jest.fn(),
     // UX phase B5: the submit write (guarded on DRAFT, with the tick).
@@ -54,7 +56,6 @@ function makeRepo() {
     // ON-SET Phase 9 — dashboard stats.
     statsForProducer: jest.fn().mockResolvedValue([]),
     markApplicationsSeen: jest.fn().mockResolvedValue(0),
-    ownsProject: jest.fn().mockResolvedValue(true),
   };
 }
 
@@ -170,6 +171,10 @@ function makeService(
     entry: jest.fn(async (key: string) => seedTypes.get(key)),
     settable: jest.fn(async (key: string) => seedTypes.get(key)),
   };
+  // UX phase B6: pr1 is u1's (producer p1); no members until a test adds one.
+  const { access, team } = fakeProjectAccess({
+    projects: { pr1: { producerId: "p1", userId: "u1" } },
+  });
   const svc = new ProjectService(
     repo as unknown as ProjectRepository,
     roleRepo as unknown as RoleRepository,
@@ -177,8 +182,9 @@ function makeService(
     events as unknown as ConstructorParameters<typeof ProjectService>[3],
     r2 as unknown as ConstructorParameters<typeof ProjectService>[4],
     projectTypes as unknown as ConstructorParameters<typeof ProjectService>[5],
+    access,
   );
-  return { svc, repo, roleRepo, producers, r2 };
+  return { svc, repo, roleRepo, producers, r2, team };
 }
 
 // ProjectService.update always guards its write on the status it read.
@@ -929,26 +935,58 @@ describe("ProjectService.deleteDraft (Q2.7, QA P-24)", () => {
 });
 
 describe("ProjectService.listMine", () => {
-  it("returns the producer-scoped list, optionally filtered by status", async () => {
-    const { svc, repo } = makeService();
-    repo.listForProducer.mockResolvedValue([
-      withRoles(makeProjectRow({ id: "pr1" })),
-      withRoles(makeProjectRow({ id: "pr2", status: "PUBLISHED" })),
+  const listRow = (
+    overrides: Partial<Project>,
+    owner: { userId: string; companyName: string },
+    members: { permission: "EDITOR" | "REVIEWER" | "VIEWER" }[] = [],
+  ) => ({
+    ...withRoles(makeProjectRow(overrides)),
+    producer: owner,
+    members,
+  });
+
+  it("returns owned and member projects, each with the caller's permission", async () => {
+    const { svc, repo, team } = makeService();
+    team.projects.pr2 = { producerId: "p2", userId: "u2" };
+    team.members["pr2:u1"] = "REVIEWER";
+    repo.listForUser.mockResolvedValue([
+      listRow({ id: "pr1" }, { userId: "u1", companyName: "Mine" }),
+      listRow(
+        { id: "pr2", status: "PUBLISHED", producerId: "p2" },
+        { userId: "u2", companyName: "Theirs" },
+        [{ permission: "REVIEWER" }],
+      ),
     ]);
 
     const list = await svc.listMine("u1", { status: undefined });
 
-    expect(list).toHaveLength(2);
-    expect(repo.listForProducer).toHaveBeenCalledWith("p1", {
-      status: undefined,
-    });
+    expect(list.map((p) => [p.id, p.myPermission, p.ownerName])).toEqual([
+      ["pr1", "OWNER", "Mine"],
+      ["pr2", "REVIEWER", "Theirs"],
+    ]);
+    expect(repo.listForUser).toHaveBeenCalledWith(
+      "u1",
+      { OR: [{ producerId: "p1" }, { id: { in: ["pr2"] } }] },
+      { status: undefined },
+    );
+  });
+
+  it("UX phase B6: a producer with no team pays no member clause", async () => {
+    const { svc, repo } = makeService();
+    repo.listForUser.mockResolvedValue([]);
+    await svc.listMine("u1", { status: undefined });
+    expect(repo.listForUser).toHaveBeenCalledWith(
+      "u1",
+      { producerId: "p1" },
+      { status: undefined },
+    );
   });
 
   it("passes the status filter through", async () => {
     const { svc, repo } = makeService();
-    repo.listForProducer.mockResolvedValue([]);
+    repo.listForUser.mockResolvedValue([]);
     await svc.listMine("u1", { status: "PUBLISHED" });
-    expect(repo.listForProducer).toHaveBeenCalledWith("p1", {
+    expect(repo.listForUser).toHaveBeenCalledWith("u1", expect.anything(), {
       status: "PUBLISHED",
     });
   });
@@ -1003,6 +1041,134 @@ describe("ProjectService.getOne", () => {
     const { svc, repo } = makeService();
     repo.findById.mockResolvedValue(null);
     await expect(svc.getOne("u1", "pr1")).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("tells the owner they own it, under their company name (UX phase B6)", async () => {
+    const { svc, repo, producers } = makeService({
+      id: "p1",
+      userId: "u1",
+      companyName: "Mine",
+    });
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
+    const view = await svc.getOne("u1", "pr1");
+    expect(view).toMatchObject({ myPermission: "OWNER", ownerName: "Mine" });
+    expect(producers.findById).not.toHaveBeenCalled();
+  });
+
+  it("opens a member's project with their permission and the owner's name (UX phase B6)", async () => {
+    const { svc, repo, producers, team } = makeService();
+    repo.findById.mockResolvedValue(
+      withRoles(makeProjectRow({ producerId: "p2" })),
+    );
+    producers.findById.mockResolvedValue({ id: "p2", companyName: "Theirs" });
+    team.members["pr1:u1"] = "VIEWER";
+
+    const view = await svc.getOne("u1", "pr1");
+
+    expect(view).toMatchObject({ myPermission: "VIEWER", ownerName: "Theirs" });
+    expect(producers.findById).toHaveBeenCalledWith("p2");
+  });
+});
+
+// =============================================================================
+// UX phase B6 — team members go through the permission matrix
+// =============================================================================
+
+describe("ProjectService — team permissions (UX phase B6)", () => {
+  function asMember(permission: "EDITOR" | "REVIEWER" | "VIEWER") {
+    const made = makeService();
+    made.team.members["pr1:u1"] = permission;
+    made.repo.findById.mockResolvedValue(
+      withRoles(makeProjectRow({ producerId: "p2", status: "PUBLISHED" }), [
+        makeRoleRow(),
+      ]),
+    );
+    made.roleRepo.findByIdWithProject.mockResolvedValue({
+      ...makeRoleRow(),
+      project: makeProjectRow({ producerId: "p2", status: "PUBLISHED" }),
+    });
+    return made;
+  }
+
+  it.each(["REVIEWER", "VIEWER"] as const)(
+    "refuses a %s's project edit with 403 PROJECT_PERMISSION_DENIED",
+    async (permission) => {
+      const { svc, repo } = asMember(permission);
+      const err = await svc
+        .update("u1", "pr1", { title: "New title" })
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ProjectPermissionDeniedError);
+      expect(err).toMatchObject({
+        status: 403,
+        code: "PROJECT_PERMISSION_DENIED",
+        params: { permission, action: "PROJECT_EDIT" },
+      });
+      expect(repo.update).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["REVIEWER", "VIEWER"] as const)(
+    "refuses a %s's role change",
+    async (permission) => {
+      const { svc, roleRepo } = asMember(permission);
+      await expect(svc.closeRole("u1", "r1")).rejects.toBeInstanceOf(
+        ProjectPermissionDeniedError,
+      );
+      expect(roleRepo.close).not.toHaveBeenCalled();
+    },
+  );
+
+  it("lets an editor close a role, but keeps closing and deleting the project the owner's", async () => {
+    const { svc, roleRepo, repo } = asMember("EDITOR");
+    roleRepo.close.mockResolvedValue(makeRoleRow({ closedAt: new Date() }));
+    await svc.closeRole("u1", "r1");
+    expect(roleRepo.close).toHaveBeenCalled();
+
+    await expect(svc.close("u1", "pr1")).rejects.toMatchObject({
+      code: "PROJECT_PERMISSION_DENIED",
+      params: { action: "PROJECT_CLOSE" },
+    });
+    await expect(svc.deleteDraft("u1", "pr1")).rejects.toMatchObject({
+      code: "PROJECT_PERMISSION_DENIED",
+      params: { action: "PROJECT_DELETE" },
+    });
+    expect(repo.closeProject).not.toHaveBeenCalled();
+    expect(repo.softDeleteDraft).not.toHaveBeenCalled();
+  });
+
+  it("tells applicants about moved dates under the project's company, not the editor's", async () => {
+    const { svc, repo, producers } = asMember("EDITOR");
+    const events = (svc as unknown as { events: { emitAsync: jest.Mock } })
+      .events;
+    const live = withRoles(
+      makeProjectRow({
+        producerId: "p2",
+        status: "PUBLISHED",
+        shootStart: new Date("2027-03-01T00:00:00Z"),
+        shootEnd: new Date("2027-03-02T00:00:00Z"),
+      }),
+    );
+    repo.findById.mockResolvedValue(live);
+    repo.update.mockResolvedValue({
+      ...live,
+      shootStart: new Date("2027-03-05T00:00:00Z"),
+      shootEnd: new Date("2027-03-06T00:00:00Z"),
+    });
+    repo.findLiveApplicants.mockResolvedValue([
+      { userId: "t-user", applicationId: "a1", roleTitle: "Lead" },
+    ]);
+    producers.findById.mockResolvedValue({ id: "p2", companyName: "Theirs" });
+
+    await svc.update("u1", "pr1", {
+      shootStart: "2027-03-05T00:00:00.000Z",
+      shootEnd: "2027-03-06T00:00:00.000Z",
+    });
+
+    expect(producers.findById).toHaveBeenCalledWith("p2");
+    expect(events.emitAsync).toHaveBeenCalledWith(
+      "project.dates_changed",
+      expect.objectContaining({ producerCompanyName: "Theirs" }),
+    );
   });
 });
 
@@ -3365,18 +3531,32 @@ describe("ProjectService.statsForProject", () => {
     expect(repo.statsForProducer).toHaveBeenCalledWith(
       "p1",
       ["SUBMITTED", "SHORTLISTED"],
-      "pr1",
+      ["pr1"],
     );
   });
 
   it("404s on a project the caller does not own, without running the aggregate", async () => {
-    const { svc, repo } = makeService();
-    repo.ownsProject.mockResolvedValue(false);
+    const { svc, repo, team } = makeService();
+    team.projects.pr1 = { producerId: "p2", userId: "u2" };
 
     await expect(svc.statsForProject("u1", "pr1")).rejects.toBeInstanceOf(
       NotFoundError,
     );
     expect(repo.statsForProducer).not.toHaveBeenCalled();
+  });
+
+  it("counts a member's project under its owner (UX phase B6)", async () => {
+    const { svc, repo, team } = makeService();
+    team.projects.pr1 = { producerId: "p2", userId: "u2" };
+    team.members["pr1:u1"] = "VIEWER";
+    repo.statsForProducer.mockResolvedValue([stats]);
+
+    await expect(svc.statsForProject("u1", "pr1")).resolves.toEqual(stats);
+    expect(repo.statsForProducer).toHaveBeenCalledWith(
+      "p2",
+      ["SUBMITTED", "SHORTLISTED"],
+      ["pr1"],
+    );
   });
 
   it("returns zeroes for a project with no roles yet", async () => {
@@ -3415,6 +3595,34 @@ describe("ProjectService.statsForOwnProjects", () => {
       "SUBMITTED",
       "SHORTLISTED",
     ]);
+  });
+
+  it("adds member projects, one aggregate per owner (UX phase B6)", async () => {
+    const { svc, repo, team } = makeService();
+    team.projects.pa = { producerId: "p2", userId: "u2" };
+    team.projects.pb = { producerId: "p3", userId: "u3" };
+    team.projects.pc = { producerId: "p2", userId: "u2" };
+    team.members["pa:u1"] = "VIEWER";
+    team.members["pb:u1"] = "EDITOR";
+    team.members["pc:u1"] = "REVIEWER";
+    repo.statsForProducer.mockImplementation(
+      async (producerId: string, _live: unknown, ids?: string[]) =>
+        (ids ?? ["own"]).map((projectId) => ({ projectId, producerId })),
+    );
+
+    const rows = await svc.statsForOwnProjects("u1");
+
+    expect(rows.map((r) => r.projectId)).toEqual(["own", "pa", "pc", "pb"]);
+    expect(repo.statsForProducer).toHaveBeenCalledWith(
+      "p2",
+      ["SUBMITTED", "SHORTLISTED"],
+      ["pa", "pc"],
+    );
+    expect(repo.statsForProducer).toHaveBeenCalledWith(
+      "p3",
+      ["SUBMITTED", "SHORTLISTED"],
+      ["pb"],
+    );
   });
 });
 
@@ -3460,13 +3668,28 @@ describe("ProjectService.markApplicationsSeen", () => {
   it("404s on a project the caller does not own, without writing", async () => {
     // A bulk write keyed on a client-supplied id — the one place an
     // ownership slip would let a producer stamp someone else's inbox read.
-    const { svc, repo } = makeService();
-    repo.ownsProject.mockResolvedValue(false);
+    const { svc, repo, team } = makeService();
+    team.projects.pr1 = { producerId: "p2", userId: "u2" };
 
     await expect(
       svc.markApplicationsSeen("u1", "pr1", {}),
     ).rejects.toBeInstanceOf(NotFoundError);
     expect(repo.markApplicationsSeen).not.toHaveBeenCalled();
+  });
+
+  it("lets any team member stamp the shared seen flag, under the owner (UX phase B6)", async () => {
+    const { svc, repo, team } = makeService();
+    team.projects.pr1 = { producerId: "p2", userId: "u2" };
+    team.members["pr1:u1"] = "VIEWER";
+
+    await svc.markApplicationsSeen("u1", "pr1", {});
+
+    expect(repo.markApplicationsSeen).toHaveBeenCalledWith(
+      "p2",
+      "pr1",
+      expect.any(Date),
+      undefined,
+    );
   });
 });
 

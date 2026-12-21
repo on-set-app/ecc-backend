@@ -4,6 +4,7 @@ import {
   isLinkOpen,
   isSafeMediaUrl,
   isTalentMediaKey,
+  linkProducerIds,
   linkStatus,
   mediaKeyFromPublicUrl,
   originsOf,
@@ -21,9 +22,10 @@ import type { PolicyProfile } from "../verification/producer-verification.policy
 
 const NOW = new Date("2026-11-10T12:00:00.000Z");
 const PRODUCER = "prod1";
-// UX phase B3a: whose link it is, and whether that producer is verified now.
-const UNVERIFIED = { producerId: PRODUCER, producerVerified: false };
-const VERIFIED = { producerId: PRODUCER, producerVerified: true };
+// UX phase B3a: whose link it is, and whether that producer is verified now
+// (UX phase B6: the link's producers, see entryAudience).
+const UNVERIFIED = { producerIds: [PRODUCER], producerVerified: false };
+const VERIFIED = { producerIds: [PRODUCER], producerVerified: true };
 
 function talent(overrides: Partial<EntryTalentRow> = {}): EntryTalentRow {
   return {
@@ -112,6 +114,40 @@ describe("isEntryVisible", () => {
       isEntryVisible(app({}, { blockedProducers: ["other"] }), UNVERIFIED),
     ).toBe(true);
   });
+
+  it("UX phase B6: drops out when the talent blocked any of the link's producers", () => {
+    const row = app({}, { blockedProducers: ["pr-member"] });
+    expect(
+      isEntryVisible(row, {
+        producerIds: [PRODUCER, "pr-member"],
+        producerVerified: true,
+      }),
+    ).toBe(false);
+    expect(isEntryVisible(row, VERIFIED)).toBe(true);
+  });
+});
+
+describe("linkProducerIds (UX phase B6)", () => {
+  it("is the project's producer, plus the creator's own when they are a team member", () => {
+    expect(
+      linkProducerIds({
+        project: { producerId: PRODUCER },
+        owner: { producerProfile: { id: PRODUCER } },
+      }),
+    ).toEqual([PRODUCER]);
+    expect(
+      linkProducerIds({
+        project: { producerId: PRODUCER },
+        owner: { producerProfile: { id: "pr-member" } },
+      }),
+    ).toEqual([PRODUCER, "pr-member"]);
+    expect(
+      linkProducerIds({
+        project: { producerId: PRODUCER },
+        owner: { producerProfile: null },
+      }),
+    ).toEqual([PRODUCER]);
+  });
 });
 
 describe("entryAudience", () => {
@@ -123,10 +159,19 @@ describe("entryAudience", () => {
     verifiedEntityType: "INDIVIDUAL",
   };
 
+  const link = (
+    projectProducer: PolicyProfile,
+    creator: (PolicyProfile & { id: string }) | null = null,
+  ) => ({
+    project: { producerId: PRODUCER, producer: projectProducer },
+    owner: { producerProfile: creator },
+  });
+
   it("is verified while the producer's approval is live", () => {
-    expect(entryAudience({ producerId: PRODUCER, producer }, NOW)).toEqual(
-      VERIFIED,
-    );
+    expect(entryAudience(link(producer), NOW)).toEqual(VERIFIED);
+    expect(
+      entryAudience(link(producer, { ...producer, id: PRODUCER }), NOW),
+    ).toEqual(VERIFIED);
   });
 
   it.each<[string, Partial<PolicyProfile>]>([
@@ -136,12 +181,25 @@ describe("entryAudience", () => {
       { verificationExpiresAt: new Date("2026-11-01T00:00:00.000Z") },
     ],
   ])("is unverified when %s", (_label, change) => {
+    expect(entryAudience(link({ ...producer, ...change }), NOW)).toEqual(
+      UNVERIFIED,
+    );
+  });
+
+  it("UX phase B6: a team member's link needs both producers verified, and lists both", () => {
+    const unverified = { ...producer, verified: false, verifiedAt: null };
     expect(
-      entryAudience(
-        { producerId: PRODUCER, producer: { ...producer, ...change } },
-        NOW,
-      ),
-    ).toEqual(UNVERIFIED);
+      entryAudience(link(producer, { ...producer, id: "pr-member" }), NOW),
+    ).toEqual({ producerIds: [PRODUCER, "pr-member"], producerVerified: true });
+    expect(
+      entryAudience(link(producer, { ...unverified, id: "pr-member" }), NOW),
+    ).toEqual({
+      producerIds: [PRODUCER, "pr-member"],
+      producerVerified: false,
+    });
+    expect(
+      entryAudience(link(unverified, { ...producer, id: "pr-member" }), NOW),
+    ).toMatchObject({ producerVerified: false });
   });
 });
 

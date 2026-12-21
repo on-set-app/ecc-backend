@@ -1,6 +1,6 @@
 import type { AccountCodePurpose } from "@prisma/client";
 
-import type { LoginLocale } from "@shared";
+import type { LoginLocale, ProjectMemberPermission } from "@shared";
 
 export const EMAIL_PORT = Symbol("EmailPort");
 
@@ -36,9 +36,27 @@ export interface AccountCodeEmail {
   readonly expiresInMinutes: number;
 }
 
+/**
+ * UX phase B6: an invite to a project's team. Sent to whatever address the
+ * project owner typed, account or not, so it carries no link or credential.
+ */
+export interface ProjectInviteEmail {
+  readonly to: string;
+  /** The project's company and title, as the producer wrote them. */
+  readonly companyName: string;
+  /** Null until moderation has passed the title; the email then omits it. */
+  readonly projectTitle: string | null;
+  readonly permission: ProjectMemberPermission;
+  /** The address's account locale when there is one, else the owner's. */
+  readonly locale: LoginLocale;
+  readonly expiresInDays: number;
+}
+
 export interface EmailPort {
   /** Deliver a login code. Throws when delivery is refused. */
   sendLoginCode(message: LoginCodeEmail): Promise<void>;
   /** Deliver an account code (reset or verification). Throws when refused. */
   sendAccountCode(message: AccountCodeEmail): Promise<void>;
+  /** Deliver a project team invite. Throws when delivery is refused. */
+  sendProjectInvite(message: ProjectInviteEmail): Promise<void>;
 }

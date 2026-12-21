@@ -265,6 +265,15 @@ export const MessageView = z.object({
   // Recipient does not see the flag (it'd just call attention to the
   // missing content). SYSTEM messages are never flagged.
   flagged: z.boolean(),
+  // UX phase B6: which side of the thread wrote a USER message (a project's
+  // team members write on the PRODUCER side under their own fromId, so
+  // comparing fromId alone puts a teammate's bubble on the wrong side).
+  // NULL for SYSTEM messages and for a sender whose account is gone.
+  fromSide: z.enum(["TALENT", "PRODUCER"]).nullable().optional(),
+  // UX phase B6: on a producer's USER message, the sender's own producer
+  // profile id (a team member's, not always the thread's producerId), so the
+  // talent can block whoever wrote. NULL otherwise.
+  fromProducerId: z.string().nullable().optional(),
   // For SYSTEM messages: the upstream domain event name, e.g.
   // 'booking.issued'. Mobile uses this to pick a SYSTEM bubble icon.
   systemEventType: z.string().nullable(),

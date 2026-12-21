@@ -6,6 +6,7 @@ import {
 
 import { PrismaModule } from "../../infra/prisma/prisma.module";
 import { NotificationModule } from "../notification/notification.module";
+import { ProjectAccessModule } from "../project-team/project-access.module";
 
 import { ClientLinkPublicController } from "./client-link-public.controller";
 import { ClientLinkPublicService } from "./client-link-public.service";
@@ -26,7 +27,12 @@ import { ClientLinkSigner } from "./client-link.signer";
 // NotificationModule provides NotificationSender for the picks notification.
 // =============================================================================
 @Module({
-  imports: [PrismaModule, NotificationModule],
+  imports: [
+    PrismaModule,
+    NotificationModule,
+    // UX phase B6: the team permission check.
+    ProjectAccessModule,
+  ],
   controllers: [ClientLinkController, ClientLinkPublicController],
   providers: [
     ClientLinkSigner,

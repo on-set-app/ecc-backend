@@ -55,6 +55,11 @@ export interface ListForProducerFilter {
    * count counts (a blocked pair's bookings do not count as booked).
    */
   readonly excludeBlockedBy?: string;
+  /**
+   * UX phase B6: a team member's own producer profile. Talents who blocked
+   * it are out of that member's sight, so every folder leaves them out.
+   */
+  readonly hiddenFromMember?: string;
 }
 
 // =============================================================================
@@ -566,24 +571,6 @@ export class ApplicationRepository {
   }
 
   /**
-   * Does this producer own this project?
-   *
-   * `listForProducer` used to infer ownership from the rows it returned,
-   * which cannot work when there are none — a producer could pass any
-   * projectId and get an empty 200 instead of a 404. Cheap enough to run
-   * unconditionally rather than only on the empty branch.
-   */
-  async producerOwnsProject(
-    producerId: string,
-    projectId: string,
-  ): Promise<boolean> {
-    const count = await this.prisma.project.count({
-      where: { id: projectId, producerId, deletedAt: null },
-    });
-    return count > 0;
-  }
-
-  /**
    * Producer-side: applications across a project's roles, or one role of it,
    * filtered by status (folder). The status filter is `in` so one folder can
    * map to several statuses ("No" = REJECTED + WITHDRAWN).
@@ -591,6 +578,9 @@ export class ApplicationRepository {
   async listForProducer(
     filter: ListForProducerFilter,
   ): Promise<ApplicationWithEmbeds[]> {
+    const blockedBy = [filter.excludeBlockedBy, filter.hiddenFromMember].filter(
+      (id): id is string => id !== undefined,
+    );
     const where: Prisma.ApplicationWhereInput = {
       // projectId stays in the predicate even when roleId narrows it — a
       // roleId from another project must match nothing, not silently
@@ -602,8 +592,8 @@ export class ApplicationRepository {
         : {}),
       // In AND, not under `talent`: the TRUST groups below spread their own
       // `talent` filter over this object.
-      ...(filter.excludeBlockedBy
-        ? { AND: [{ talent: talentHasNotBlocked(filter.excludeBlockedBy) }] }
+      ...(blockedBy.length > 0
+        ? { AND: blockedBy.map((id) => ({ talent: talentHasNotBlocked(id) })) }
         : {}),
     };
     const take = filter.limit + 1;
