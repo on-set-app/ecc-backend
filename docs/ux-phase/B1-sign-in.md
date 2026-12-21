@@ -166,18 +166,33 @@ vouch for (the first-proof rule of AUTH-CONTRACT §3.4). Then:
 ### `POST /v1/auth/account-type` (signed in)
 
 `{ type: "TALENT" | "PRODUCER" | "GUARDIAN", referralCode?, deviceId? }` → **200 `TokenPair`**
-(no `isNewAccount`) with a fresh session; every other refresh token of the account is revoked, as on
-`POST /v1/auth/role`. The old access token still carries `tp` until it expires.
+(no `isNewAccount`) with a fresh session. When the call **writes** something (the type, an older
+row's missing confirmation or account type, or a referral seat), every other refresh token of the
+account is revoked, as on `POST /v1/auth/role`. A call that writes nothing (the same type again,
+nothing to fill, no seat taken) only issues the new pair: other devices stay signed in, and the
+caller's previous refresh token stays valid until it expires (the app replaces it with the new one).
+The old access token still carries `tp` until it expires.
 
 - Sets the type once, with the same write as `POST /v1/auth/role`: role confirmed, `accountType`
   `ADULT_TALENT` / `AGENT_CLIENT`, and for TALENT the referral check and seat (same rules, codes and
   per-IP bucket; PRODUCER ignores a code). Profiles are created later by the profile endpoints.
 - The same type again → 200, nothing written twice (no second referral seat).
+- **The same type, TALENT, with a `referralCode`, on an account with no referral redemption and no
+  live talent profile** (for example a type confirmed earlier through `POST /v1/auth/role` without a
+  code, so `POST /v1/talents/me` answers `REFERRAL_CODE_REQUIRED`): runs the referral check a
+  first-time choice runs and takes the seat, with the same refusals (below), under the role-write
+  lock, so parallel calls take one seat at most. This is how the new app gets past
+  `REFERRAL_CODE_REQUIRED`; it never calls `POST /v1/auth/role`. Without a code, with a redemption
+  already, or once the talent has a profile, the call is the plain same-type answer and no seat is
+  taken (as `POST /v1/auth/role`). With the referral switch off, or for a talent confirmed before the
+  switch started, a code is taken when it is good and ignored when it is not (as `POST
+  /v1/auth/role`).
 - `409 ACCOUNT_TYPE_ALREADY_SET`, `params.type` = the account's current type, for a different type.
   Of two parallel calls with different types exactly one wins and the other gets this.
 - `403 ACCOUNT_TYPE_UNAVAILABLE`, `params.type: "GUARDIAN"`: not offered yet; nothing changes.
 - TALENT: `400 REFERRAL_CODE_REQUIRED`, `400 REFERRAL_CODE_INVALID`, `400 EMAIL_NOT_ALLOWED`,
-  429 limit, exactly as `POST /v1/auth/role`; a refusal writes nothing.
+  429 limit, exactly as `POST /v1/auth/role`, on a first choice and on a same-type call that takes a
+  seat; a refusal writes nothing and signs no one out.
 - `400 VALIDATION_FAILED`, 401, `403 ACCOUNT_SUSPENDED`.
 - Route backstop (`@Throttle`, production only): 20 per IP per hour.
 

@@ -335,10 +335,12 @@ export class AuthService {
    * without one chooses, once. TALENT and PRODUCER make the role write of
    * POST /auth/role (confirmed role, account type, referral seat for a
    * talent; no profile, as there); GUARDIAN is refused until that flow
-   * opens. Choosing the type the account already has is a no-op answered
-   * like the first time; a different one is refused. The state is read
-   * again under the role-write lock, so of two parallel calls exactly one
-   * writes and the other sees its result (no second referral seat).
+   * opens. Choosing the type the account already has is answered like the
+   * first time (see keepAccountType: it can still take a talent's referral
+   * seat); a different one is refused. The state is read again under the
+   * role-write lock, so of two parallel calls exactly one writes and the
+   * other sees its result (no second referral seat). Other devices are
+   * signed out only when this call writes something.
    */
   async setAccountType(
     userId: string,
@@ -383,38 +385,80 @@ export class AuthService {
     // A parallel call (or POST /auth/role) typed the account meanwhile.
     const fresh = await this.prisma.user.findUniqueOrThrow({
       where: { id: userId },
+      include: { referralRedemption: { select: { id: true } } },
     });
     return this.keepAccountType(fresh, choice, ctx);
   }
 
   /**
    * An account that already has a type: the same one answers as the first
-   * time (filling a confirmation or account type an older row lacks);
-   * another is ACCOUNT_TYPE_ALREADY_SET with the current one.
+   * time; another is ACCOUNT_TYPE_ALREADY_SET with the current one.
+   *
+   * The same type may still write two things, under the role-write lock:
+   * - an older row's missing confirmation or account type is filled in;
+   * - a TALENT with no live talent profile and no redemption that sends a
+   *   referral code takes its seat (a type confirmed earlier through
+   *   POST /auth/role, with no code then). The check is the one a first-time
+   *   choice runs (prepareRedemption, before the transaction, every refusal
+   *   there), and one seat at most: the redemption is read again under the
+   *   lock. Without a code, with a redemption already, or once the talent
+   *   has a profile, nothing is redeemed (as POST /auth/role).
+   * Other devices are signed out only when something is written; a repeat
+   * that writes nothing issues a new pair and leaves other sessions alone.
    */
   private async keepAccountType(
-    user: User,
+    user: User & { referralRedemption: { id: string } | null },
     choice: RoleChoice,
     ctx: AuthContext,
   ): Promise<TokenPair> {
-    if (user.role !== choice.role) {
-      throw new AccountTypeAlreadySetError(
-        "Account type already set",
-        "This account already has a different type.",
-        { type: user.role },
-      );
+    if (user.role !== choice.role) throw accountTypeAlreadySet(user.role);
+    const plan =
+      choice.role === "TALENT" &&
+      user.referralRedemption === null &&
+      Boolean(choice.referralCode?.trim()) &&
+      !(await this.hasLiveTalentProfile(user.id))
+        ? await this.prepareRedemption(user, choice, ctx)
+        : null;
+    if (!plan && user.roleConfirmedAt !== null && user.accountType !== null) {
+      return this.issueFor(user, ctx);
     }
-    if (user.roleConfirmedAt !== null && user.accountType !== null) {
-      return this.reissueFor(user, ctx);
-    }
-    const filled = await this.prisma.user.update({
-      where: { id: user.id },
-      data: {
-        roleConfirmedAt: user.roleConfirmedAt ?? new Date(),
-        accountType: user.accountType ?? choice.accountType,
-      },
+    const { updated, wrote } = await this.prisma.$transaction(async (tx) => {
+      await lockUserForRoleWrite(tx, user.id);
+      const fresh = await tx.user.findUniqueOrThrow({
+        where: { id: user.id },
+        include: {
+          referralRedemption: { select: { id: true } },
+          talentProfile: { select: { deletedAt: true } },
+        },
+      });
+      if (fresh.role !== choice.role) throw accountTypeAlreadySet(fresh.role);
+      const redeemed =
+        plan !== null &&
+        fresh.referralRedemption === null &&
+        (fresh.talentProfile === null ||
+          fresh.talentProfile.deletedAt !== null) &&
+        (await this.referrals.redeemInTx(tx, user.id, plan));
+      if (fresh.roleConfirmedAt !== null && fresh.accountType !== null) {
+        return { updated: fresh, wrote: redeemed };
+      }
+      const filled = await tx.user.update({
+        where: { id: user.id },
+        data: {
+          roleConfirmedAt: fresh.roleConfirmedAt ?? new Date(),
+          accountType: fresh.accountType ?? choice.accountType,
+        },
+      });
+      return { updated: filled, wrote: true };
     });
-    return this.reissueFor(filled, ctx);
+    return wrote ? this.reissueFor(updated, ctx) : this.issueFor(updated, ctx);
+  }
+
+  private async hasLiveTalentProfile(userId: string): Promise<boolean> {
+    const profile = await this.prisma.talentProfile.findUnique({
+      where: { userId },
+      select: { deletedAt: true },
+    });
+    return profile !== null && profile.deletedAt === null;
   }
 
   /** The referral check of a role write (contract §4); refuses before any write. */
@@ -639,8 +683,14 @@ export class AuthService {
     }
   }
 
+  /** A role or account write: other refresh tokens end, then a new pair. */
   private async reissueFor(user: User, ctx: AuthContext): Promise<TokenPair> {
     await this.tokens.revokeAllForUser(user.id);
+    return this.issueFor(user, ctx);
+  }
+
+  /** A new pair for the account as it is; other sessions are left alone. */
+  private async issueFor(user: User, ctx: AuthContext): Promise<TokenPair> {
     const pair = await this.tokens.issuePair({
       userId: user.id,
       role: user.role,
@@ -754,6 +804,15 @@ export function toLoginLocale(locale: string | undefined): LoginLocale {
 }
 
 /** A mobile token answer: the pair and its user (session-user.ts). */
+/** POST /auth/account-type on an account typed differently. */
+function accountTypeAlreadySet(current: UserRole): AccountTypeAlreadySetError {
+  return new AccountTypeAlreadySetError(
+    "Account type already set",
+    "This account already has a different type.",
+    { type: current },
+  );
+}
+
 function tokenPair(pair: IssuedPair, user: User): TokenPair {
   return {
     accessToken: pair.accessToken,
