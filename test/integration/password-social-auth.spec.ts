@@ -324,6 +324,9 @@ describe("integration — email + password, Apple and Google sign-in (round 4)",
         locale: "en",
         fullName: null,
         email,
+        // UX phase B4: every new account starts on FREE.
+        plan: "FREE",
+        planChangedAt: null,
       });
       const user = await userOf();
       expect(user.emailVerifiedAt).toBeNull();
@@ -860,6 +863,9 @@ describe("integration — email + password, Apple and Google sign-in (round 4)",
         locale: "en",
         fullName: "Mona Zaki",
         email,
+        // UX phase B4: every new account starts on FREE.
+        plan: "FREE",
+        planChangedAt: null,
       });
       const user = await userOf();
       expect(user.emailVerifiedAt).not.toBeNull();

@@ -40,6 +40,8 @@ import { BookingModule } from "./modules/booking/booking.module";
 import { ClientLinkModule } from "./modules/client-link/client-link.module";
 // UX phase B5: stored tick boxes (the owner's read).
 import { ConsentModule } from "./modules/consent/consent.module";
+// UX phase B4: plans (FREE / PRO), no payment.
+import { PlanModule } from "./modules/plan/plan.module";
 import { CronModule } from "./modules/cron/cron.module";
 import { HubModule } from "./modules/hub/hub.module";
 import { ScheduleModule as OnsetScheduleModule } from "./modules/schedule/schedule.module";
@@ -120,6 +122,8 @@ import { VerificationModule } from "./modules/verification/verification.module";
     UsersModule,
     // UX phase B5: GET /v1/me/consents.
     ConsentModule,
+    // UX phase B4: GET and PUT /v1/me/plan.
+    PlanModule,
     HealthModule,
     CronModule,
   ],

@@ -709,7 +709,8 @@ export function toLoginLocale(locale: string | undefined): LoginLocale {
  * built), always from the user row as read from the database: refresh and
  * /auth/role read it afresh, so a PATCH /v1/me name shows on the next
  * refresh. `email` is the address as stored (trimmed, lower-cased), null for
- * a phone-only account.
+ * a phone-only account. UX phase B4: `plan` and `planChangedAt` (null until
+ * the first change); this builder only serves talent and producer accounts.
  */
 export function toTokenUser(user: User): TokenPair["user"] {
   return {
@@ -719,5 +720,7 @@ export function toTokenUser(user: User): TokenPair["user"] {
     locale: user.locale,
     fullName: user.fullName,
     email: user.email,
+    plan: user.plan,
+    planChangedAt: user.planChangedAt?.toISOString() ?? null,
   };
 }

@@ -49,6 +49,8 @@ export const ConsentActionValues = [
   "PROJECT_SUBMIT",
   "BOOKING_ISSUE",
   "REPORT",
+  // UX phase B4: PUT /v1/me/plan.
+  "PLAN_CHANGE",
 ] as const;
 export type ConsentAction = (typeof ConsentActionValues)[number];
 
@@ -64,6 +66,7 @@ export const CONSENT_KINDS_BY_ACTION: Readonly<
   PROJECT_SUBMIT: ["PROJECT_LEGITIMATE_CASTING"],
   BOOKING_ISSUE: ["OFFER_NO_PAYMENTS_OR_CONTRACTS"],
   REPORT: ["REPORT_GOOD_FAITH"],
+  PLAN_CHANGE: ["PLAN_CONFIRMATION"],
 };
 
 /** Upper bound on one request's `consents` list (shape check only). */

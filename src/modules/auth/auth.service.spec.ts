@@ -43,6 +43,9 @@ function makeUser(overrides: Record<string, unknown> = {}) {
     accountType: null,
     fullName: null,
     locale: "ar",
+    // UX phase B4: every row has a plan; FREE and never changed by default.
+    plan: "FREE",
+    planChangedAt: null,
     deletedAt: null,
     talentProfile: { deletedAt: null },
     producerProfile: null,
@@ -433,6 +436,8 @@ describe("AuthService.verifyOtp — existing account", () => {
       locale: "ar",
       fullName: null,
       email: EMAIL,
+      plan: "FREE",
+      planChangedAt: null,
     });
     expect(pair.isNewAccount).toBe(false);
   });
@@ -670,6 +675,8 @@ describe("AuthService.verifyOtp — signup on an existing account (A1)", () => {
       locale: "ar",
       fullName: "Original Name",
       email: EMAIL,
+      plan: "FREE",
+      planChangedAt: null,
     });
     expect(pair.isNewAccount).toBe(false);
   });
@@ -1170,6 +1177,8 @@ describe("toTokenUser — TokenPair.user on every mobile token answer", () => {
       roleConfirmedAt: new Date("2026-12-01T00:00:00Z"),
       locale: "en",
       fullName: "Mona Zaki",
+      plan: "FREE",
+      planChangedAt: null,
     };
     expect(
       toTokenUser({ ...base, email: "mona@example.com" } as never),
@@ -1180,6 +1189,8 @@ describe("toTokenUser — TokenPair.user on every mobile token answer", () => {
       locale: "en",
       fullName: "Mona Zaki",
       email: "mona@example.com",
+      plan: "FREE",
+      planChangedAt: null,
     });
     expect(
       toTokenUser({
@@ -1196,6 +1207,27 @@ describe("toTokenUser — TokenPair.user on every mobile token answer", () => {
       locale: "en",
       fullName: null,
       email: null,
+      plan: "FREE",
+      planChangedAt: null,
+    });
+  });
+
+  // UX phase B4: the plan rides every mobile token answer.
+  it("carries the plan and when it last changed", () => {
+    expect(
+      toTokenUser({
+        id: "user-1",
+        role: "PRODUCER",
+        roleConfirmedAt: new Date("2026-12-01T00:00:00Z"),
+        locale: "ar",
+        fullName: "Mona Zaki",
+        email: null,
+        plan: "PRO",
+        planChangedAt: new Date("2026-12-21T10:00:00.000Z"),
+      } as never),
+    ).toMatchObject({
+      plan: "PRO",
+      planChangedAt: "2026-12-21T10:00:00.000Z",
     });
   });
 

@@ -418,6 +418,15 @@ enum ConsentContextType {
   PROJECT
   BOOKING
   REPORT
+  // UX phase B4: a plan change (the PlanChange row).
+  PLAN_CHANGE
+}
+
+// UX phase B4: the account's plan. Set from the app with no payment; no
+// feature depends on it yet.
+enum AccountPlan {
+  FREE
+  PRO
 }
 
 // --- User & Auth ---------------------------------------------------------
@@ -481,6 +490,10 @@ model User {
   referrals        User[]        @relation("UserReferredBy")
   referralCodeId   String?
   referralCode     ReferralCode? @relation("UserReferralCode", fields: [referralCodeId], references: [id], onDelete: SetNull)
+  // UX phase B4: FREE or PRO (talent and producer accounts; an admin's is
+  // never read). planChangedAt is NULL until the first change.
+  plan             AccountPlan   @default(FREE)
+  planChangedAt    DateTime?
   createdAt        DateTime      @default(now())
   updatedAt        DateTime      @updatedAt
   deletedAt        DateTime?
@@ -504,6 +517,8 @@ model User {
   clientLinks          ClientLink[]
   authIdentities       AuthIdentity[]
   passwordResetTokens  PasswordResetToken[]
+  // UX phase B4: every plan change, oldest first.
+  planChanges          PlanChange[]
 
   @@index([role, createdAt])
   @@index([deletedAt])
@@ -1884,6 +1899,19 @@ model UserConsent {
   @@index([userId, doc, acceptedAt])
   // UX phase B5: GET /v1/me/consents, newest first.
   @@index([userId, acceptedAt(sort: Desc), id(sort: Desc)])
+}
+
+// UX phase B4: one row per plan change (append-only), for audit. The plan
+// confirmation tick (UserConsent, context PLAN_CHANGE) points at it.
+model PlanChange {
+  id        String      @id @default(cuid())
+  userId    String
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fromPlan  AccountPlan
+  toPlan    AccountPlan
+  createdAt DateTime    @default(now())
+
+  @@index([userId, createdAt])
 }
 
 // Bookmarked roles ("Saved drafts", Phase 7 Discover). Unique pair makes

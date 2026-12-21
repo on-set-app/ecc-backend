@@ -3,7 +3,7 @@ import {
   REFERRAL_CODE_INPUT_MAX_LENGTH,
   REFERRAL_DEVICE_ID_MAX_LENGTH,
 } from "../constants/referral";
-import { UserRoleValues } from "../enums";
+import { AccountPlanValues, UserRoleValues } from "../enums";
 import { SafeNameField } from "./name";
 import { EgyptPhone, toAsciiDigits } from "./phone";
 
@@ -132,6 +132,11 @@ export const TokenPair = z.object({
     // Round 4: the account's sign-in email as stored (trimmed, lower-cased);
     // null for a phone-only account. On every token response.
     email: z.string().nullable(),
+    // UX phase B4: the account's plan and when it last changed (null until
+    // the first change). On every mobile token response; optional so older
+    // readers and admin token answers (which have none) still parse.
+    plan: z.enum(AccountPlanValues).optional(),
+    planChangedAt: z.string().nullable().optional(),
   }),
   // True only when this call created the account; false otherwise (a
   // sign-in, a sign-up that became a sign-in, an Apple/Google link, a
