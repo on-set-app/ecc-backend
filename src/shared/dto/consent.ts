@@ -69,11 +69,13 @@ export function actionConsentsInput(action: ConsentAction) {
           return;
         }
         if (seen.has(item.kind)) {
-          ctx.addIssue({
-            code: z.ZodIssueCode.custom,
-            path: [i, "kind"],
-            message: `${item.kind} is listed twice`,
-          });
+          // Coded so the 400 names the field (consents.<i>.kind).
+          addCodedIssue(
+            ctx,
+            [i, "kind"],
+            ErrorCodes.VALIDATION_FAILED,
+            `${item.kind} is listed twice`,
+          );
         }
         seen.add(item.kind);
       });

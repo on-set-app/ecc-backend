@@ -376,11 +376,20 @@ export class ApplicationRepository {
     });
   }
 
-  /** UX phase B5: the apply screen's ticks are stored in the same transaction. */
+  /**
+   * UX phase B5: the apply screen's ticks are stored in the same transaction.
+   * Without ticks (old builds) it is the plain create it always was.
+   */
   create(
     data: Prisma.ApplicationCreateInput,
     consents: ConsentWrite,
   ): Promise<ApplicationWithEmbeds> {
+    if (consents.items.length === 0) {
+      return this.prisma.application.create({
+        data,
+        include: APPLICATION_EMBEDS,
+      });
+    }
     return this.prisma.$transaction(async (tx) => {
       const created = await tx.application.create({
         data,

@@ -136,8 +136,8 @@ export class ProjectRepository {
    * Submit (DRAFT → PENDING_REVIEW) and, in the same transaction, the publish
    * screen's tick (UX phase B5). Guarded on DRAFT: of two concurrent submits
    * exactly one moves the project and stores its tick; the other gets null
-   * (the service's usual 409). Null too when the project was deleted since
-   * the service read it.
+   * (the service's usual 409). A project deleted since the service read it
+   * is a 404 (NotFoundError), as it was before the guard.
    */
   async submit(
     id: string,
@@ -149,12 +149,15 @@ export class ProjectRepository {
         where: { id, deletedAt: null, status: "DRAFT" },
         data,
       });
-      if (count === 0) return null;
-      await recordActionConsents(tx, consents, { type: "PROJECT", id });
-      return tx.project.findFirst({
-        where: { id },
+      const fresh = await tx.project.findFirst({
+        where: { id, deletedAt: null },
         include: { roles: { orderBy: { createdAt: "asc" } } },
       });
+      // Deleted since the service read it: 404, as before this step.
+      if (!fresh) throw new NotFoundError("Project not found");
+      if (count === 0) return null;
+      await recordActionConsents(tx, consents, { type: "PROJECT", id });
+      return fresh;
     });
   }
 

@@ -114,12 +114,13 @@ describe("actionConsentsInput", () => {
     expect(issue.path).toEqual([0, "version"]);
   });
 
-  it("refuses the same kind twice as a plain validation error", () => {
+  it("refuses the same kind twice as VALIDATION_FAILED on the repeat's kind", () => {
     const issue = firstIssue(apply, [
       { kind: "APPLY_SHARE_PROFILE", version: V },
       { kind: "APPLY_SHARE_PROFILE", version: V },
     ]);
-    expect(issue.params?.appCode).toBeUndefined();
+    // Coded, so the 400 carries params.field = consents.1.kind.
+    expect(issue.params?.appCode).toBe("VALIDATION_FAILED");
     expect(issue.path).toEqual([1, "kind"]);
   });
 

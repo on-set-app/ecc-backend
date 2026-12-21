@@ -15,6 +15,12 @@
 -- "UserConsent" DROP CONSTRAINT "UserConsent_context_pair_check", DROP COLUMN
 -- "contextType", DROP COLUMN "contextId"; DROP TYPE "ConsentContextType".
 -- Postgres cannot drop an enum value; unused values are harmless.
+--
+-- The lock timeout makes a busy "UserConsent" (written on every sign-up; the
+-- CHECK and the index briefly lock it) fail the deploy fast instead of
+-- queueing every query behind it.
+
+SET lock_timeout = '5s';
 
 -- CreateEnum
 CREATE TYPE "ConsentContextType" AS ENUM ('APPLICATION', 'PROJECT', 'BOOKING', 'REPORT');

@@ -14,9 +14,11 @@ import type { Server } from "node:http";
 
 import type { Prisma } from "@prisma/client";
 
+import { NotFoundError } from "../../src/common/errors/app-error";
 import { PrismaService } from "../../src/infra/prisma/prisma.service";
 import { RedisService } from "../../src/infra/redis/redis.service";
 import { TokenService } from "../../src/modules/auth/tokens/token.service";
+import { ProjectRepository } from "../../src/modules/project/project.repository";
 import { createTestApp, type TestApp } from "../helpers/test-app";
 
 interface Party {
@@ -200,7 +202,11 @@ describe("integration — stored tick boxes (UX B5)", () => {
 
   async function setup(action: Action): Promise<{
     caller: Party;
-    send: (body: Record<string, unknown> | undefined) => request.Test;
+    // `as` sends with another account's token (default: the caller's).
+    send: (
+      body: Record<string, unknown> | undefined,
+      as?: Party,
+    ) => request.Test;
     entityCount: () => Promise<number>;
   }> {
     const producer = await makeProducer();
@@ -210,10 +216,10 @@ describe("integration — stored tick boxes (UX B5)", () => {
         const { roleId } = await makeProject(producer.producerId, "PUBLISHED");
         return {
           caller: talent,
-          send: (body) =>
+          send: (body, as = talent) =>
             request(server)
               .post(`/v1/roles/${roleId}/applications`)
-              .set(auth(talent.token))
+              .set(auth(as.token))
               .send(body ?? {}),
           entityCount: () => prisma.application.count({ where: { roleId } }),
         };
@@ -222,10 +228,10 @@ describe("integration — stored tick boxes (UX B5)", () => {
         const { projectId } = await makeProject(producer.producerId, "DRAFT");
         return {
           caller: producer,
-          send: (body) => {
+          send: (body, as = producer) => {
             const req = request(server)
               .post(`/v1/projects/${projectId}/submit`)
-              .set(auth(producer.token));
+              .set(auth(as.token));
             return body === undefined ? req : req.send(body);
           },
           entityCount: () =>
@@ -239,10 +245,10 @@ describe("integration — stored tick boxes (UX B5)", () => {
         const applicationId = await shortlisted(producer, talent);
         return {
           caller: producer,
-          send: (body) =>
+          send: (body, as = producer) =>
             request(server)
               .post(`/v1/applications/${applicationId}/book`)
-              .set(auth(producer.token))
+              .set(auth(as.token))
               .send(body ?? {}),
           entityCount: () => prisma.booking.count({ where: { applicationId } }),
         };
@@ -255,10 +261,10 @@ describe("integration — stored tick boxes (UX B5)", () => {
         );
         return {
           caller: talent,
-          send: (body) =>
+          send: (body, as = talent) =>
             request(server)
               .post("/v1/reports")
-              .set(auth(talent.token))
+              .set(auth(as.token))
               .send({
                 subjectType: "PROJECT",
                 subjectId: projectId,
@@ -266,9 +272,28 @@ describe("integration — stored tick boxes (UX B5)", () => {
                 ...body,
               }),
           entityCount: () =>
-            prisma.report.count({ where: { reporterId: talent.userId } }),
+            prisma.report.count({ where: { subjectId: projectId } }),
         };
       }
+    }
+  }
+
+  // Make every UserConsent insert fail while `run` runs (a test trigger).
+  async function withConsentWritesRefused(run: () => Promise<void>) {
+    await prisma.$executeRawUnsafe(`
+      CREATE OR REPLACE FUNCTION ux_b5_refuse_consent() RETURNS trigger
+      LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'consent write refused (test)'; END $$`);
+    await prisma.$executeRawUnsafe(`
+      CREATE TRIGGER ux_b5_refuse_consent BEFORE INSERT ON "UserConsent"
+      FOR EACH ROW EXECUTE FUNCTION ux_b5_refuse_consent()`);
+    try {
+      await run();
+    } finally {
+      await prisma.$executeRawUnsafe(
+        'DROP TRIGGER ux_b5_refuse_consent ON "UserConsent"',
+      );
+      await prisma.$executeRawUnsafe("DROP FUNCTION ux_b5_refuse_consent()");
     }
   }
 
@@ -368,6 +393,7 @@ describe("integration — stored tick boxes (UX B5)", () => {
       const res = await send({ consents: [tick(kind), tick(kind)] });
       expect(res.status).toBe(400);
       expect(res.body.code).toBe("VALIDATION_FAILED");
+      expect(res.body.params.field).toBe("consents.1.kind");
       expect(await entityCount()).toBe(0);
       expect(await consentRows(caller.userId)).toHaveLength(0);
     });
@@ -382,24 +408,12 @@ describe("integration — stored tick boxes (UX B5)", () => {
 
     it("rolls the action back when the tick cannot be stored", async () => {
       const { caller, send, entityCount } = await setup(action);
-      await prisma.$executeRawUnsafe(`
-        CREATE OR REPLACE FUNCTION ux_b5_refuse_consent() RETURNS trigger
-        LANGUAGE plpgsql AS $$
-        BEGIN RAISE EXCEPTION 'consent write refused (test)'; END $$`);
-      await prisma.$executeRawUnsafe(`
-        CREATE TRIGGER ux_b5_refuse_consent BEFORE INSERT ON "UserConsent"
-        FOR EACH ROW EXECUTE FUNCTION ux_b5_refuse_consent()`);
-      try {
+      await withConsentWritesRefused(async () => {
         const res = await send({
           consents: OWN_TICKS[action].map((k) => tick(k)),
         });
         expect(res.status).toBe(500);
-      } finally {
-        await prisma.$executeRawUnsafe(
-          'DROP TRIGGER ux_b5_refuse_consent ON "UserConsent"',
-        );
-        await prisma.$executeRawUnsafe("DROP FUNCTION ux_b5_refuse_consent()");
-      }
+      });
       expect(await entityCount()).toBe(0);
       expect(await consentRows(caller.userId)).toHaveLength(0);
     });
@@ -417,6 +431,26 @@ describe("integration — stored tick boxes (UX B5)", () => {
       expect(res.body.code).toBe("ACCOUNT_SUSPENDED");
       expect(await entityCount()).toBe(0);
       expect(await consentRows(caller.userId)).toHaveLength(0);
+    });
+
+    it("refuses the other mobile role and an admin (403) and stores nothing", async () => {
+      const { send, entityCount } = await setup(action);
+      const others: Party[] = [await makeUser("ADMIN")];
+      // Report is open to both mobile roles; the other three take one.
+      if (action === "apply") others.push(await makeProducer());
+      if (action === "submit" || action === "book") {
+        others.push(await makeTalent());
+      }
+      for (const other of others) {
+        const res = await send(
+          { consents: OWN_TICKS[action].map((k) => tick(k)) },
+          other,
+        );
+        expect(res.status).toBe(403);
+        expect(res.body.code).toBe("FORBIDDEN");
+      }
+      expect(await entityCount()).toBe(0);
+      expect(await prisma.userConsent.count()).toBe(0);
     });
   });
 
@@ -458,6 +492,44 @@ describe("integration — stored tick boxes (UX B5)", () => {
       expect(await consentRows(producer.userId)).toHaveLength(0);
     });
 
+    it("submit of another producer's draft: 404, nothing moves or is stored", async () => {
+      const { send, entityCount } = await setup("submit");
+      const stranger = await makeProducer();
+      const res = await send(
+        { consents: [tick("PROJECT_LEGITIMATE_CASTING")] },
+        stranger,
+      );
+      expect(res.status).toBe(404);
+      expect(res.body.code).toBe("NOT_FOUND");
+      expect(await entityCount()).toBe(0);
+      expect(await prisma.userConsent.count()).toBe(0);
+    });
+
+    it("submit of a project deleted after the service read it: 404, no tick", async () => {
+      const producer = await makeProducer();
+      const { projectId } = await makeProject(producer.producerId, "DRAFT");
+      await prisma.project.update({
+        where: { id: projectId },
+        data: { deletedAt: new Date() },
+      });
+      // The repository write the service calls after its own read.
+      await expect(
+        ctx.app.get(ProjectRepository).submit(
+          projectId,
+          { status: "PENDING_REVIEW", submittedAt: new Date() },
+          {
+            userId: producer.userId,
+            items: [{ kind: "PROJECT_LEGITIMATE_CASTING", version: V }],
+          },
+        ),
+      ).rejects.toBeInstanceOf(NotFoundError);
+      expect(
+        (await prisma.project.findUniqueOrThrow({ where: { id: projectId } }))
+          .status,
+      ).toBe("DRAFT");
+      expect(await prisma.userConsent.count()).toBe(0);
+    });
+
     it("a second submit of a project already in review", async () => {
       const { caller, send } = await setup("submit");
       const body = { consents: [tick("PROJECT_LEGITIMATE_CASTING")] };
@@ -479,6 +551,68 @@ describe("integration — stored tick boxes (UX B5)", () => {
       const rows = await consentRows(caller.userId);
       expect(rows).toHaveLength(1);
       expect(rows[0].contextId).toBe(first.body.id);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Report: the priority bump goes with the report and its tick
+  // ---------------------------------------------------------------------------
+
+  describe("report priority bump", () => {
+    // Two open reports from other accounts: the third raises the subject.
+    async function subjectWithTwoReports(): Promise<{
+      send: (body: Record<string, unknown>) => request.Test;
+      priorities: () => Promise<string[]>;
+    }> {
+      const { send } = await setup("report");
+      const projectId = (
+        await prisma.project.findFirstOrThrow({ select: { id: true } })
+      ).id;
+      for (let i = 0; i < 2; i += 1) {
+        const reporter = await makeTalent();
+        await prisma.report.create({
+          data: {
+            reporterId: reporter.userId,
+            subjectType: "PROJECT",
+            subjectId: projectId,
+            reason: "SPAM",
+          },
+        });
+      }
+      return {
+        send,
+        priorities: async () =>
+          (
+            await prisma.report.findMany({
+              where: { subjectId: projectId },
+              orderBy: { createdAt: "asc" },
+            })
+          ).map((r) => r.priority),
+      };
+    }
+
+    it("raises the subject's open reports with the ticked report", async () => {
+      const { send, priorities } = await subjectWithTwoReports();
+      const res = await send({ consents: [tick("REPORT_GOOD_FAITH")] });
+      expect(res.status).toBe(201);
+      expect(await priorities()).toEqual(["HIGH", "HIGH", "HIGH"]);
+      expect(await prisma.userConsent.count()).toBe(1);
+    });
+
+    it("still raises them for an old build (no tick)", async () => {
+      const { send, priorities } = await subjectWithTwoReports();
+      expect((await send({})).status).toBe(201);
+      expect(await priorities()).toEqual(["HIGH", "HIGH", "HIGH"]);
+    });
+
+    it("undoes the raise when the tick cannot be stored", async () => {
+      const { send, priorities } = await subjectWithTwoReports();
+      await withConsentWritesRefused(async () => {
+        const res = await send({ consents: [tick("REPORT_GOOD_FAITH")] });
+        expect(res.status).toBe(500);
+      });
+      expect(await priorities()).toEqual(["NORMAL", "NORMAL"]);
+      expect(await prisma.userConsent.count()).toBe(0);
     });
   });
 
