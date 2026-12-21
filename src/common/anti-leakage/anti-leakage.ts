@@ -497,3 +497,79 @@ function mergeOverlaps(
   }
   return merged;
 }
+
+// =============================================================================
+// UX phase B3b — does a link a producer publishes give out a phone number?
+// -----------------------------------------------------------------------------
+// For portfolio links and the website (a link, not prose). It does when it is
+//   - a messaging link that opens a chat with a number: WhatsApp (wa.me,
+//     whatsapp.com and their subdomains), Viber (viber.com, viber.click and
+//     their subdomains), or a Telegram number link (t.me/+<digits>);
+//   - any other link whose text (as typed, and percent-decoded) holds a
+//     phone number as the chat filter reads one (the phone rules above). In
+//     a link, a match counts only as a whole run of digits (a longer number
+//     is an id), and not in the bare ten-digit local form, 1XXXXXXXXX with
+//     neither the 0 nor a country code: that is also the shape of a video
+//     id (vimeo.com/1012345678).
+// sanitizeMessageBody cannot answer this: it folds a number inside a URL
+// into the URL's range and reports a URL.
+// =============================================================================
+
+const PHONE_CHAT_DOMAINS = [
+  "wa.me",
+  "whatsapp.com",
+  "viber.com",
+  "viber.click",
+] as const;
+const TELEGRAM_DOMAINS = ["t.me", "telegram.me"] as const;
+
+function isDomainOrSubdomain(host: string, domain: string): boolean {
+  return host === domain || host.endsWith(`.${domain}`);
+}
+
+/** A phone match that, inside a link, reads as a phone (see above). */
+function isPhoneInLink(shadow: string, range: LeakRange): boolean {
+  const before = shadow[range.start - 1] ?? "";
+  const after = shadow[range.end] ?? "";
+  if (/\d/.test(before) || /\d/.test(after)) return false;
+  return shadow[range.start] !== "1";
+}
+
+function holdsPhoneNumber(text: string): boolean {
+  const shadow = normalizeDigits(text);
+  const ranges: LeakRange[] = [];
+  collectPhones(shadow, ranges);
+  collectRanges(shadow, FOREIGN_PHONE_REGEX, "PHONE", ranges);
+  collectSpelledDigits(shadow, ranges);
+  return ranges.some((range) => isPhoneInLink(shadow, range));
+}
+
+function decodeOrSelf(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
+export function linkRevealsPhone(link: string): boolean {
+  const decoded = decodeOrSelf(link);
+  const texts = decoded === link ? [link] : [link, decoded];
+  let url: URL | null = null;
+  try {
+    url = new URL(link);
+  } catch {
+    // Not a URL: the text alone decides.
+  }
+  if (url) {
+    const host = url.hostname.toLowerCase();
+    if (PHONE_CHAT_DOMAINS.some((d) => isDomainOrSubdomain(host, d))) {
+      return true;
+    }
+    const telegram = TELEGRAM_DOMAINS.some((d) => isDomainOrSubdomain(host, d));
+    if (telegram && /^\/\+\d+\/?$/.test(decodeOrSelf(url.pathname))) {
+      return true;
+    }
+  }
+  return texts.some(holdsPhoneNumber);
+}

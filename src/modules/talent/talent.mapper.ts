@@ -127,8 +127,10 @@ const SHARED_KEYS = [
   "notOpenTo",
   "availabilityStatus",
   "busyUntil",
-  // UX phase B3b: the voice sample goes wherever the gallery goes.
+  // UX phase B3b: the voice sample goes wherever the gallery goes; the top
+  // size goes wherever clothingSize goes.
   "voiceSample",
+  "topSize",
 ] as const satisfies readonly (keyof TalentPublicView)[];
 
 /**
@@ -236,7 +238,7 @@ export function toTalentPublicView(
     revealContact?: boolean;
     /**
      * CASTING only: verified producers and admins see weight, and (B1)
-     * chest / waist / hips, and (UX phase B3b) inseam, shoulders, top size.
+     * chest / waist / hips, and (UX phase B3b) inseam and shoulders.
      */
     revealWeight?: boolean;
     /** The clock for availability and the recent-brands window (tests). */
@@ -276,7 +278,6 @@ export function toTalentPublicView(
     // UX phase B3b: the chest / waist / hips rule.
     inseamCm: revealBody ? (owner.inseamCm ?? null) : null,
     shouldersCm: revealBody ? (owner.shouldersCm ?? null) : null,
-    topSize: revealBody ? (owner.topSize ?? null) : null,
     recentBrands: recentBrandsForOthers(owner.recentBrands ?? []),
     // B4: producers and admins see ready-per-tab from the stored readiness
     // (a ranking signal, so not on the PUBLIC view).

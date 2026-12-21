@@ -2,7 +2,6 @@ import { z } from "zod";
 
 import { ProducerAccountGroupValues, ProducerEntityTypeValues } from "../enums";
 import { isCountryCode } from "../taxonomy/countries";
-import { EgyptGovernorates } from "../taxonomy/egypt";
 import { PRODUCER_ACCOUNT_TYPE_KEY_MAX_LENGTH } from "../taxonomy/producer-account-types";
 import { MEDIA_ALLOWED_IMAGE_TYPES, MEDIA_MAX_IMAGE_BYTES } from "./media";
 import { SafeDisplayNameField } from "./name";
@@ -85,6 +84,12 @@ const AccountTypeKey = z
 // --- UX phase B3b: links and country ----------------------------------------
 export const PRODUCER_LINK_MAX_LENGTH = 300;
 export const PRODUCER_PORTFOLIO_LINKS_MAX = 5;
+/**
+ * Outside Egypt the governorate and city are free text, at most this long
+ * once control, bidi and invisible characters are stripped (the server
+ * checks it, with the country: see `governorate` below).
+ */
+export const PRODUCER_PLACE_MAX_LENGTH = 80;
 
 /** An absolute https URL with a host, as typed (no normalisation). */
 function isHttpsLink(value: string): boolean {
@@ -157,7 +162,12 @@ const ProducerProfileFields = z.object({
   companyType: z.enum(ProducerCompanyTypeValues).optional(),
   city: z.string().trim().min(1),
   // Q2.9: taxonomy key, localised client-side.
-  governorate: z.enum(EgyptGovernorates),
+  // UX phase B3b: an EgyptGovernorates key while the country (sent, else
+  // stored, else EG) is EG; otherwise free text, and so is city (stripped,
+  // trimmed, 1..PRODUCER_PLACE_MAX_LENGTH, contact details redacted). The
+  // country is only known with the stored row, so the server checks it; a
+  // stored value sent back unchanged is always taken.
+  governorate: z.string().min(1),
   // UX phase B3b: https only (http upgraded), at most 300 characters.
   website: ProducerHttpsLink.optional(),
   foundedYear: FoundedYear.optional(),

@@ -705,25 +705,29 @@ describe("toTalentPublicView — non-owner allow-list", () => {
     ).toBeNull();
   });
 
-  it("gives inseam, shoulders and top size like chest / waist / hips (UX phase B3b)", () => {
+  it("gives inseam and shoulders like chest / waist / hips, and top size like clothing size (UX phase B3b)", () => {
     const measured = {
       ...full(),
       chestCm: 90,
       inseamCm: 80,
       shouldersCm: 45,
+      clothingSize: "L",
       topSize: "M",
     } as unknown as TalentWithMedia;
-    const body = (opts: Parameters<typeof toTalentPublicView>[1]) => {
+    const read = (opts: Parameters<typeof toTalentPublicView>[1]) => {
       const v = toTalentPublicView(measured, opts);
-      return [v.chestCm, v.inseamCm, v.shouldersCm, v.topSize];
+      return {
+        body: [v.chestCm, v.inseamCm, v.shouldersCm],
+        sizes: [v.clothingSize, v.topSize],
+      };
     };
-    const shown = [90, 80, 45, "M"];
-    const hidden = [null, null, null, null];
-    expect(body({ audience: "OWNER" })).toEqual(shown);
-    expect(body({ audience: "CASTING", revealWeight: true })).toEqual(shown);
-    expect(body({ audience: "CASTING" })).toEqual(hidden);
-    expect(body({ audience: "PUBLIC", revealWeight: true })).toEqual(hidden);
-    expect(body({ audience: "PUBLIC" })).toEqual(hidden);
+    const shown = { body: [90, 80, 45], sizes: ["L", "M"] };
+    const hidden = { body: [null, null, null], sizes: ["L", "M"] };
+    expect(read({ audience: "OWNER" })).toEqual(shown);
+    expect(read({ audience: "CASTING", revealWeight: true })).toEqual(shown);
+    expect(read({ audience: "CASTING" })).toEqual(hidden);
+    expect(read({ audience: "PUBLIC", revealWeight: true })).toEqual(hidden);
+    expect(read({ audience: "PUBLIC" })).toEqual(hidden);
   });
 
   it("still gives the owner the owner-only fields", () => {

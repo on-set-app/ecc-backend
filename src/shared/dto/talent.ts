@@ -542,8 +542,9 @@ export function refineTalentProfileData(
 // =============================================================================
 // UX phase B3b — more measurements. Optional on every write: absent leaves the
 // stored value, null erases it (as chest / waist / hips). topSize takes the
-// clothing size list. The read side follows chest / waist / hips: the owner,
-// admins and verified producers see them, everyone else gets null.
+// clothing size list. On read, inseam and shoulders follow chest / waist /
+// hips (the owner, admins and verified producers; everyone else gets null),
+// and topSize follows clothingSize (every audience).
 // =============================================================================
 
 export const INSEAM_CM_MIN = 30;
@@ -1052,10 +1053,10 @@ export const TalentPublicView = z.object({
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .nullable()
     .optional(),
-  // UX phase B3b: inseam, shoulders and top size follow chest / waist / hips
-  // (owner, admins and verified producers; null otherwise). voiceSample is
-  // the live AUDIO asset or null, for every audience that gets `media` (it
-  // is never in `media`).
+  // UX phase B3b: inseam and shoulders follow chest / waist / hips (owner,
+  // admins and verified producers; null otherwise); topSize follows
+  // clothingSize (every audience). voiceSample is the live voice sample or
+  // null, for every audience that gets `media` (it is never in `media`).
   inseamCm: z.number().int().nullable().optional(),
   shouldersCm: z.number().int().nullable().optional(),
   topSize: z.enum(ClothingSizeValues).nullable().optional(),

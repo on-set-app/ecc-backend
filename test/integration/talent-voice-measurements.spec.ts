@@ -3,8 +3,9 @@
 //   - POST / PATCH /v1/talents/me take inseamCm, shouldersCm and topSize
 //     (absent leaves, null erases, out of range is 400 VALIDATION_FAILED at
 //     the key's path);
-//   - the public profile reads gives them like chest / waist / hips: the
-//     owner, verified producers and admins see them, everyone else null;
+//   - the public profile reads give inseam and shoulders like chest / waist
+//     / hips (the owner, verified producers and admins see them, everyone
+//     else null), and topSize like clothingSize (every audience);
 //   - the voice sample (media kind AUDIO): presign, register, replace (one
 //     live row, also under concurrency, and the replaced object is removed
 //     from storage), delete; it never enters the gallery (GET /v1/media, the
@@ -305,36 +306,43 @@ describe("integration — talent measurements and voice sample (UX phase B3b)", 
       ["an admin", "admin", true],
       ["the public", "anonymous", false],
       ["another talent", "talent", false],
-    ])("reads them like chest / waist / hips for %s", async (_, who, sees) => {
-      const t = await makeTalent();
-      await prisma.talentProfile.update({
-        where: { id: t.talentId },
-        data: { chestCm: 88, inseamCm: 80, shouldersCm: 40, topSize: "L" },
-      });
-      let token: string | null = null;
-      if (who === "verified") token = await makeProducer(true);
-      if (who === "unverified") token = await makeProducer(false);
-      if (who === "admin") token = (await makeUser("ADMIN")).token;
-      if (who === "talent") token = (await makeTalent()).token;
+    ])(
+      "reads inseam and shoulders like chest / waist / hips, and top size like clothing size, for %s",
+      async (_, who, sees) => {
+        const t = await makeTalent();
+        await prisma.talentProfile.update({
+          where: { id: t.talentId },
+          data: {
+            chestCm: 88,
+            inseamCm: 80,
+            shouldersCm: 40,
+            clothingSize: "M",
+            topSize: "L",
+          },
+        });
+        let token: string | null = null;
+        if (who === "verified") token = await makeProducer(true);
+        if (who === "unverified") token = await makeProducer(false);
+        if (who === "admin") token = (await makeUser("ADMIN")).token;
+        if (who === "talent") token = (await makeTalent()).token;
 
-      for (const path of [
-        `/v1/public/talents/${t.talentId}`,
-        `/v1/public/talents/by-slug/${t.slug}`,
-      ]) {
-        const req = request(server).get(path);
-        if (token) req.set(auth(token));
-        const res = await req.expect(200);
-        const body = [
-          res.body.chestCm,
-          res.body.inseamCm,
-          res.body.shouldersCm,
-          res.body.topSize,
-        ];
-        expect(body).toEqual(
-          sees ? [88, 80, 40, "L"] : [null, null, null, null],
-        );
-      }
-    });
+        for (const path of [
+          `/v1/public/talents/${t.talentId}`,
+          `/v1/public/talents/by-slug/${t.slug}`,
+        ]) {
+          const req = request(server).get(path);
+          if (token) req.set(auth(token));
+          const res = await req.expect(200);
+          expect([
+            res.body.chestCm,
+            res.body.inseamCm,
+            res.body.shouldersCm,
+          ]).toEqual(sees ? [88, 80, 40] : [null, null, null]);
+          // Every audience, as clothingSize.
+          expect([res.body.clothingSize, res.body.topSize]).toEqual(["M", "L"]);
+        }
+      },
+    );
   });
 
   // ===========================================================================

@@ -36,6 +36,11 @@ import {
   accountTypeKeyOf,
   planProducerAccount,
 } from "./producer-account.rules";
+import {
+  assertLinkKeepsPhoneHidden,
+  assertPortfolioKeepsPhoneHidden,
+  producerPlaceFields,
+} from "./producer-profile.rules";
 import { toProducerPublicView } from "./producer.mapper";
 import { ProducerRepository } from "./producer.repository";
 
@@ -86,7 +91,8 @@ function contactFields(
  * UX phase B3b: the website a PATCH writes. A value equal to the stored one
  * is left as it is: older builds send the stored website back on every save,
  * and it may predate the https rule (or its length limit). Any other value
- * is held to ProducerHttpsLink, a 400 at `website` as the pipe would give.
+ * is held to ProducerHttpsLink, a 400 at `website` as the pipe would give,
+ * and must not give out a phone number (producer-profile.rules).
  */
 function websiteField(
   website: string | null | undefined,
@@ -96,7 +102,10 @@ function websiteField(
   if (website === null) return { website: null };
   if (website.trim() === current?.trim()) return {};
   const parsed = ProducerHttpsLink.safeParse(website);
-  if (parsed.success) return { website: parsed.data };
+  if (parsed.success) {
+    assertLinkKeepsPhoneHidden(parsed.data, ["website"]);
+    return { website: parsed.data };
+  }
   const issues = parsed.error.issues.map((issue) => ({
     ...issue,
     path: ["website", ...issue.path],
@@ -128,6 +137,13 @@ export class ProducerService {
     userId: string,
     input: CreateProducerProfileInput,
   ): Promise<ProducerProfile> {
+    // UX phase B3b: the rules the pipe cannot check (producer-profile.rules),
+    // first, as the pipe's would be.
+    const place = producerPlaceFields(input, null);
+    if (input.website !== undefined) {
+      assertLinkKeepsPhoneHidden(input.website, ["website"]);
+    }
+    assertPortfolioKeepsPhoneHidden(input.portfolioLinks);
     const existing = await this.repo.findByUserId(userId);
     if (existing) {
       throw new ProducerProfileExistsError(
@@ -147,8 +163,8 @@ export class ProducerService {
       user: { connect: { id: userId } },
       companyName: redactContactDetails(input.companyName),
       companyType: producerAccountGroupMeta(account.group).value,
-      city: input.city,
-      governorate: input.governorate,
+      city: place.city ?? input.city,
+      governorate: place.governorate ?? input.governorate,
       website: input.website,
       foundedYear: input.foundedYear ?? null,
       entityType: account.entityType,
@@ -189,6 +205,9 @@ export class ProducerService {
       : current.entityType;
     const entityTypeChanged = entityType !== current.entityType;
     const website = websiteField(input.website, current.website);
+    // UX phase B3b.
+    const place = producerPlaceFields(input, current);
+    assertPortfolioKeepsPhoneHidden(input.portfolioLinks);
     const updated = await this.repo.update(current.id, {
       ...(entityTypeChanged && { entityType }),
       // An approval the previous build granted carries no type yet: it was
@@ -212,10 +231,8 @@ export class ProducerService {
         input.accountGroup !== undefined) && {
         companyType: producerAccountGroupMeta(account.group).value,
       }),
-      ...(input.city !== undefined && { city: input.city }),
-      ...(input.governorate !== undefined && {
-        governorate: input.governorate,
-      }),
+      // UX phase B3b: as the country has them (producerPlaceFields).
+      ...place,
       ...website,
       ...(input.foundedYear !== undefined && {
         foundedYear: input.foundedYear,

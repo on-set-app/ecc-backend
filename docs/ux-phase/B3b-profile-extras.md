@@ -1,8 +1,8 @@
 # UX phase — B3b: measurements, voice sample, producer fields, archive
 
 Step B3b of the UX phase. It adds three talent measurements, brings the voice sample back as a media kind,
-adds the producer's country and portfolio links (and shows the owner their phone), and lets a producer
-archive a live project back to drafts. Every new response key is optional in the shared schemas; no
+adds the producer's country and portfolio links (and shows the owner their phone), gives the booked talent
+the producer's phone on an accepted booking, and lets a producer archive a live project back to drafts. Every new response key is optional in the shared schemas; no
 response key is removed or renamed; no new error code is introduced.
 
 ## Database (migration `20261221150000_ux_b3b_profile_extras`)
@@ -47,9 +47,11 @@ Prisma records the migration as failed and refuses later deploys until it is mar
 Absent leaves the stored value, `null` erases it. Anything else is `400 VALIDATION_FAILED` with the key as
 the issue path.
 
-`TalentPublicView` carries the three keys with the chest / waist / hips rule: the owner, admins and
-verified producers get the stored value; unverified producers, other talents and anonymous readers get
-`null`. They are not role criteria or search filters, and they do not change readiness or completeness.
+`TalentPublicView` carries `inseamCm` and `shouldersCm` with the chest / waist / hips rule: the owner,
+admins and verified producers get the stored value; unverified producers, other talents and anonymous
+readers get `null`. `topSize` follows `clothingSize`: every audience that reads the profile gets the stored
+value. None of the three is a role criterion or a search filter, and they do not change readiness or
+completeness.
 
 ## Voice sample (`MediaKind` `AUDIO`)
 
@@ -92,15 +94,27 @@ never served as the voice sample, never listed in the gallery, and is replaced b
 | `website` | trimmed, at most 300 characters, an https URL with a host; `http://` is stored as `https://`; `null` clears (update only). On `PATCH`, a value equal to the stored one is kept as it is, even if it predates this rule |
 | `portfolioLinks` | up to 5 links (`PRODUCER_PORTFOLIO_LINKS_MAX`), each with the website rule; repeats dropped; replaces the stored list; `null` stores `[]` (update only) |
 | `country` | ISO 3166-1 alpha-2 from `COUNTRY_CODES`, any case in, upper case stored; not nullable; `EG` when never sent |
+| `governorate`, `city` | by the country: the one sent, else the stored one (`EG` on create). In `EG`, `governorate` is an `EgyptGovernorates` key and `city` keeps its rule. Anywhere else both are free text: control, bidi and invisible characters stripped, trimmed, 1–80 characters (`PRODUCER_PLACE_MAX_LENGTH`), contact details redacted as in `about`; a value equal to the stored one is kept as it is |
 
-A bad value is `400 VALIDATION_FAILED` (path `website`, `country`, `portfolioLinks` or
-`portfolioLinks.<index>`). `governorate` and `city` keep their rules. The phone is not taken here: it is
-written by `PUT /v1/me/phone`.
+A bad value is `400 VALIDATION_FAILED` (path `website`, `country`, `governorate`, `city`, `portfolioLinks`
+or `portfolioLinks.<index>`). The phone is not taken here: it is written by `PUT /v1/me/phone`.
+
+A move to `EG` (`country: "EG"` on a profile stored with another country) needs an `EgyptGovernorates`
+governorate, sent with it or already stored; otherwise it is `400` at `governorate`. A move away from `EG`
+keeps the stored governorate and city.
+
+Links that give out a phone number are refused (`400` at `portfolioLinks.<index>`, or at `website` for a
+website that changes): WhatsApp (`wa.me`, `whatsapp.com` and their subdomains), Viber (`viber.com`,
+`viber.click` and their subdomains), Telegram number links (`t.me/+<digits>`), and any link holding a phone
+number as the chat contact filter reads one. In a link, a number counts only as a whole run of digits, and
+not in the bare ten-digit local form (`1XXXXXXXXX`, no `0` and no country code), which is also the shape of
+a video id. A stored website sent back unchanged is not checked again.
 
 Older app builds send the stored `website` back with every profile save. A website stored before the https
 rule (any URL was taken then) is therefore accepted unchanged on `PATCH`, and not upgraded; only a changed
 value is held to the rule. On every read, a stored website that is not an `http` or `https` URL is given
-as `null` (it stays stored).
+as `null` (it stays stored). The same builds know no `country`: they send the stored `governorate` and
+`city` back, which are kept as they are.
 
 Existing fields cover the rest of the producer profile: `contactName` and `jobTitle` (organisations),
 `about`, `socialLinks`, and `logoUrl` (the one producer picture, set through
@@ -113,12 +127,25 @@ What each audience reads:
 | `phone` | yes (read-only) | never | on the user summary (unchanged) |
 | `contactName`, `jobTitle` | yes | never | yes |
 | `country`, `portfolioLinks` | yes | yes | yes, on the producer block |
+| `governorate` (and `city` where the view has it) | as stored | as stored | as stored |
 
 `GET /v1/producers/:id` answers `404 NOT_FOUND` for a soft-deleted producer, as for a hidden one.
 
 `projectsCount` (`GET /v1/producers/:id`, `GET /v1/public/producers/:id`) and `projectsPublished`
 (`GET /v1/producers/me/stats`) count the producer's projects that were ever published (`firstPublishedAt`
 set) and are not deleted, so archiving, a live edit in review or a rejected live edit does not lower them.
+
+## The producer's phone on the talent's booking
+
+`BookingView.producerPhone` (string or null, optional key): the account phone of the project's owner.
+
+| Read | Value |
+|---|---|
+| The booked talent: `GET /v1/bookings/me/:id`, the rows of `GET /v1/bookings/me` | the phone while the booking is `ACCEPTED` and the talent has not blocked the producer; `null` otherwise (and when the account has no phone) |
+| Everything else: the producer's `GET /v1/bookings/:id` and `GET /v1/bookings`, write responses, the thread offer card | key absent |
+
+It is the talent's side of `talentAllergies` (same status, same block). Another talent's read of the
+booking stays `404`. No other payload carries the producer's phone.
 
 ## Archive and finish a project
 

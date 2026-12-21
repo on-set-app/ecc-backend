@@ -10,7 +10,7 @@ import {
 
 // =============================================================================
 // UX phase B3b — producer website and portfolio links (https only, bounded),
-// and the country (ISO 3166-1 alpha-2).
+// the country (ISO 3166-1 alpha-2), and the governorate's wire rule.
 // =============================================================================
 
 const BASE = {
@@ -187,6 +187,34 @@ describe("country", () => {
     const r = UpdateProducerProfileInput.safeParse({ phone: "+201000000000" });
     expect(r.success).toBe(true);
     if (r.success) expect(r.data).not.toHaveProperty("phone");
+  });
+});
+
+describe("governorate", () => {
+  // The country is only known with the stored row: the server holds the
+  // value to the list in Egypt and to the free-text rules elsewhere.
+  it("takes any non-empty text, on create and update", () => {
+    expect(
+      CreateProducerProfileInput.safeParse({
+        ...BASE,
+        country: "AE",
+        governorate: "Dubai",
+      }).success,
+    ).toBe(true);
+    expect(
+      UpdateProducerProfileInput.safeParse({ governorate: "Riyadh Province" })
+        .success,
+    ).toBe(true);
+  });
+
+  it("is still required on create and not empty", () => {
+    const { governorate: _governorate, ...rest } = BASE;
+    expect(issuePaths(CreateProducerProfileInput.safeParse(rest))).toEqual([
+      "governorate",
+    ]);
+    expect(
+      issuePaths(UpdateProducerProfileInput.safeParse({ governorate: "" })),
+    ).toEqual(["governorate"]);
   });
 });
 
