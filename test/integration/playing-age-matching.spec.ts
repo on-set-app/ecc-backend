@@ -4,8 +4,11 @@
 //   - producer talent search (GET /v1/talents ageMin/ageMax) matches a talent
 //     with a playing age when the two ranges overlap, and a talent without
 //     one on dob exactly as before; one open end alone works both ways;
-//   - the name search and the minor-consent rule still apply next to it, and
-//     a hidden age stays hidden on the search row;
+//   - a minor's playing age is never honoured: a consented minor is matched
+//     on dob, in search and in the feed;
+//   - the name search and the minor-consent rule still apply next to it, a
+//     hidden age stays hidden on the search row, and a hidden-age talent with
+//     a playing age can't be found by searching their real age;
 //   - the discover feed's match score reads the playing age from the profile.
 // =============================================================================
 import request from "supertest";
@@ -28,6 +31,8 @@ interface TalentSpec {
   readonly playing?: readonly [number, number];
   readonly hideAge?: boolean;
   readonly isMinor?: boolean;
+  /** Guardian consent APPROVED (a minor is searchable only with it). */
+  readonly consent?: boolean;
 }
 
 /** A dob that makes someone `age` today, far from any birthday boundary. */
@@ -102,6 +107,7 @@ describe("integration — playing-age matching (B3)", () => {
         openToTravel: false,
         hideAge: spec.hideAge ?? false,
         isMinor: spec.isMinor ?? false,
+        guardianConsentStatus: spec.consent ? "APPROVED" : null,
         playingAgeMin: spec.playing?.[0] ?? null,
         playingAgeMax: spec.playing?.[1] ?? null,
       },
@@ -251,6 +257,43 @@ describe("integration — playing-age matching (B3)", () => {
       expect(await foundIds(token, { ageMin: 25, ageMax: 35 })).toHaveLength(2);
     });
 
+    it("never honours a consented minor's playing age: they are matched on dob", async () => {
+      const { token } = await makeProducer();
+      // 16, guardian consent on file (searchable), plays 18–25.
+      const minor = await makeTalent({
+        age: 16,
+        isMinor: true,
+        consent: true,
+        playing: [18, 25],
+      });
+      const adult = await makeTalent({ age: 50, playing: [18, 25] });
+
+      // An adult range: the playing age would overlap, the real age doesn't.
+      expect(await foundIds(token, { ageMin: 20, ageMax: 30 })).toEqual([
+        adult.talentId,
+      ]);
+      expect(await foundIds(token, { ageMin: 18 })).toEqual([adult.talentId]);
+      // On real age the consented minor is found, as before B3.
+      expect(await foundIds(token, { ageMin: 15, ageMax: 17 })).toEqual([
+        minor.talentId,
+      ]);
+      expect(await foundIds(token, { ageMax: 17 })).toEqual([minor.talentId]);
+    });
+
+    it("does not find a hidden-age talent with a playing age by their real age", async () => {
+      const { token } = await makeProducer();
+      const hidden = await makeTalent({
+        age: 50,
+        playing: [28, 34],
+        hideAge: true,
+      });
+
+      expect(await foundIds(token, { ageMin: 50, ageMax: 50 })).toEqual([]);
+      expect(await foundIds(token, { ageMin: 28, ageMax: 28 })).toEqual([
+        hidden.talentId,
+      ]);
+    });
+
     it("keeps a hidden real age hidden on a row found by playing age", async () => {
       const { token } = await makeProducer();
       const hidden = await makeTalent({
@@ -338,6 +381,20 @@ describe("integration — playing-age matching (B3)", () => {
 
       expect(await matchPct(thirty.token, roleId)).toBe(100);
       expect(await matchPct(fifty.token, roleId)).toBe(AGE_MISS);
+    });
+
+    it("scores a minor on dob, never on their playing age", async () => {
+      const roleId = await openRole({ ageMin: 25, ageMax: 35 });
+      const minor = await makeTalent({
+        age: 16,
+        isMinor: true,
+        consent: true,
+        playing: [25, 30],
+      });
+      const adult = await makeTalent({ age: 50, playing: [25, 30] });
+
+      expect(await matchPct(minor.token, roleId)).toBe(AGE_MISS);
+      expect(await matchPct(adult.token, roleId)).toBe(100);
     });
 
     it("treats an open role end as unbounded", async () => {

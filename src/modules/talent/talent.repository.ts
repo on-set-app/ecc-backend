@@ -44,17 +44,17 @@ const BLOCKED_PRODUCER_SELECT = {
   verified: true,
 } as const satisfies Prisma.ProducerProfileSelect;
 
+export interface TalentSearchAgeRange {
+  readonly min?: number;
+  readonly max?: number;
+}
+
 export interface TalentSearchFilter {
   readonly category?: TalentCategory;
   readonly gender?: Gender;
   readonly governorate?: string;
-  // Inclusive age range. Service converts to dob bounds before passing in.
-  readonly dobMin?: Date;
-  readonly dobMax?: Date;
-  // B3: the same range in years, compared with the playing age of talents
-  // who set one (dobMin/dobMax then apply only to talents without one).
-  readonly ageMin?: number;
-  readonly ageMax?: number;
+  // Inclusive age range in years, either end open. See ageRangeWhere.
+  readonly ageRange?: TalentSearchAgeRange;
   readonly openToTravel?: boolean;
   // Case-insensitive substring of the display name or stage name.
   readonly nameQuery?: string;
@@ -66,44 +66,59 @@ export interface TalentSearchFilter {
 }
 
 /**
- * The search's age range (B3), as at most one condition. A talent with a
- * playing age matches when it overlaps the range (bounds inclusive, an open
- * end dropped); a talent without one is matched on dob exactly as before.
- * The schema keeps the playing age both-or-neither, so testing
- * playingAgeMin alone says whether it is set.
+ * The search's age range (B3), as at most one condition.
  *
- * Age maps to dob: youngest allowed = (now - ageMin years), oldest
- * allowed = (now - ageMax years). dobMax is the YOUNGER bound and
- * dobMin is the OLDER bound — naming follows date semantics, not
- * age semantics, to keep the query readable.
+ * An adult with a playing age matches when it overlaps the range (bounds
+ * inclusive, an open end dropped). Everyone else (no playing age, or a minor,
+ * whose playing age is never honoured) is matched on dob exactly as before.
+ * The schema keeps the playing age both-or-neither; both columns are tested
+ * anyway, so a half-set row takes the dob branch, as in roleAgeFits.
+ *
+ * Age → dob bounds (year resolution is fine here; off-by-a-day on the
+ * boundary is an accepted UX trade for not introducing a clock-skew
+ * surface). dobMin = oldest allowed dob (= now - ageMax years), dobMax
+ * = youngest allowed dob (= now - ageMin years). Naming follows date
+ * semantics, not age semantics, to keep the query readable.
  */
-function ageRangeWhere(
-  filter: TalentSearchFilter,
+export function ageRangeWhere(
+  range: TalentSearchAgeRange | undefined,
+  now: Date = new Date(),
 ): Prisma.TalentProfileWhereInput[] {
-  const { ageMin, ageMax, dobMin, dobMax } = filter;
-  if (ageMin === undefined && ageMax === undefined && !dobMin && !dobMax) {
-    return [];
-  }
+  const min = range?.min;
+  const max = range?.max;
+  if (min === undefined && max === undefined) return [];
+  const dobMin =
+    max !== undefined
+      ? new Date(now.getFullYear() - max - 1, now.getMonth(), now.getDate())
+      : undefined;
+  const dobMax =
+    min !== undefined
+      ? new Date(now.getFullYear() - min, now.getMonth(), now.getDate())
+      : undefined;
   return [
     {
       OR: [
         {
+          isMinor: false,
           playingAgeMin: {
             not: null,
-            ...(ageMax !== undefined ? { lte: ageMax } : {}),
+            ...(max !== undefined ? { lte: max } : {}),
           },
-          ...(ageMin !== undefined ? { playingAgeMax: { gte: ageMin } } : {}),
+          playingAgeMax: {
+            not: null,
+            ...(min !== undefined ? { gte: min } : {}),
+          },
         },
         {
-          playingAgeMin: null,
-          ...(dobMin || dobMax
-            ? {
-                dob: {
-                  ...(dobMin ? { gte: dobMin } : {}),
-                  ...(dobMax ? { lte: dobMax } : {}),
-                },
-              }
-            : {}),
+          OR: [
+            { playingAgeMin: null },
+            { playingAgeMax: null },
+            { isMinor: true },
+          ],
+          dob: {
+            ...(dobMin ? { gte: dobMin } : {}),
+            ...(dobMax ? { lte: dobMax } : {}),
+          },
         },
       ],
     },
@@ -339,7 +354,7 @@ export class TalentRepository {
               },
             ]
           : []),
-        ...ageRangeWhere(filter),
+        ...ageRangeWhere(filter.ageRange),
       ],
       // Round 4 set 3 (§1.2): MODEL finds every modeling kind, and a kind
       // also finds talents still on MODEL.

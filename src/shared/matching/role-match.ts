@@ -83,7 +83,8 @@ export interface TalentMatchInput {
   /**
    * Talent profile phase (B3): the ages the talent can play, both or
    * neither. When set, the age facet compares this range with the role's and
-   * `age` is not read. Optional so older callers keep compiling.
+   * `age` is not read. Left null for a minor, whose playing age is never
+   * honoured. Optional so older callers keep compiling.
    */
   readonly playingAgeMin?: number | null;
   readonly playingAgeMax?: number | null;
@@ -141,7 +142,8 @@ function scoreAge(role: RoleMatchInput, talent: TalentMatchInput): FacetScore {
  *
  * B3: a talent with a playing age fits when the two ranges overlap, bounds
  * inclusive, an open role end unbounded. Without one, the real age must sit
- * inside the role's range, as before.
+ * inside the role's range, as before. Callers pass no playing age for a
+ * minor.
  */
 export function roleAgeFits(
   role: Pick<RoleMatchInput, "ageMin" | "ageMax">,

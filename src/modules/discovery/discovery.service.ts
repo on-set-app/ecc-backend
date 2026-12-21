@@ -486,9 +486,10 @@ function toMatchInput(talent: TalentProfile): TalentMatchInput {
     dialects: talent.dialects,
     governorate: talent.governorate,
     age: ageFromDob(talent.dob, new Date()),
-    // B3: the playing age replaces the real age in the age facet when set.
-    playingAgeMin: talent.playingAgeMin ?? null,
-    playingAgeMax: talent.playingAgeMax ?? null,
+    // B3: an adult's playing age replaces the real age in the age facet. A
+    // minor's is never honoured, so a minor is scored on dob as before.
+    playingAgeMin: talent.isMinor ? null : (talent.playingAgeMin ?? null),
+    playingAgeMax: talent.isMinor ? null : (talent.playingAgeMax ?? null),
     // Decision 14. The talent's own values, scoring their own feed — weight
     // is private to other audiences but this score is only ever shown to
     // the talent it describes.

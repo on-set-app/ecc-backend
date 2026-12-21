@@ -732,36 +732,12 @@ export class TalentService {
       );
     }
     const cursorPayload = decodeCursor(query.cursor);
-    // Age → dob bounds (year resolution is fine here; off-by-a-day on the
-    // boundary is an accepted UX trade for not introducing a clock-skew
-    // surface). dobMin = oldest allowed dob (= now - ageMax years), dobMax
-    // = youngest allowed dob (= now - ageMin years).
-    const now = new Date();
-    const dobMin =
-      query.ageMax !== undefined
-        ? new Date(
-            now.getFullYear() - query.ageMax - 1,
-            now.getMonth(),
-            now.getDate(),
-          )
-        : undefined;
-    const dobMax =
-      query.ageMin !== undefined
-        ? new Date(
-            now.getFullYear() - query.ageMin,
-            now.getMonth(),
-            now.getDate(),
-          )
-        : undefined;
     const rows = await this.repo.search({
       category: query.category,
       gender: query.gender,
       governorate: query.governorate,
-      dobMin,
-      dobMax,
-      // B3: talents with a playing age are matched on it instead of dob.
-      ageMin: query.ageMin,
-      ageMax: query.ageMax,
+      // B3: the repository matches it on dob, or on an adult's playing age.
+      ageRange: { min: query.ageMin, max: query.ageMax },
       openToTravel: query.openToTravel,
       nameQuery: query.q,
       cursorId: cursorPayload?.id,

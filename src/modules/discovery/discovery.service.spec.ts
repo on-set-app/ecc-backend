@@ -398,6 +398,27 @@ describe("DiscoveryService — sort=MATCH", () => {
       ).toBe(AGE_MISS);
     });
 
+    it("never honours a minor's playing age: a minor is scored on dob", async () => {
+      const sixteen = new Date();
+      sixteen.setUTCFullYear(sixteen.getUTCFullYear() - 16);
+      sixteen.setUTCMonth(sixteen.getUTCMonth() - 6);
+      const minor = {
+        dob: sixteen,
+        isMinor: true,
+        guardianConsentStatus: "APPROVED",
+      };
+      expect(
+        (await ranked({ ...minor, playingAgeMin: 25, playingAgeMax: 35 }))
+          .matchPct,
+      ).toBe(AGE_MISS);
+      expect((await ranked(minor)).matchPct).toBe(AGE_MISS);
+      // An adult with the same playing age is scored on it.
+      expect(
+        (await ranked({ dob: fifty, playingAgeMin: 25, playingAgeMax: 35 }))
+          .matchPct,
+      ).toBe(100);
+    });
+
     it("scores a hidden-age talent's own feed the same way, without exposing an age", async () => {
       // hideAge hides the age from other people; this score is the talent's own.
       const hidden = await ranked({ dob: fifty, hideAge: true });
