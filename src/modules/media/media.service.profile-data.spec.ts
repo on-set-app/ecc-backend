@@ -262,6 +262,7 @@ describe("MediaService.register — isIntro (B1)", () => {
     expect(repo.createAndEnforcePrimary).toHaveBeenCalledWith(
       "t1",
       expect.objectContaining({ isIntro: true }),
+      { addToSlot: false },
     );
   });
 
@@ -271,49 +272,118 @@ describe("MediaService.register — isIntro (B1)", () => {
     expect(repo.createAndEnforcePrimary).toHaveBeenCalledWith(
       "t1",
       expect.objectContaining({ isIntro: false }),
+      { addToSlot: false },
     );
   });
 });
 
 describe("MediaService.createUploadUrl — counted slots (B1)", () => {
-  const presign = (shotType: "DIGITALS" | "NATURAL" | "OTHER") => ({
+  const presign = (
+    shotType: "DIGITALS" | "NATURAL" | "OTHER",
+    addToSlot?: boolean,
+  ) => ({
     kind: "IMAGE" as const,
     contentType: "image/jpeg",
     sizeBytes: 1_000,
     purpose: "ASSET" as const,
     shotType,
+    ...(addToSlot !== undefined && { addToSlot }),
   });
 
   it.each([
-    ["DIGITALS", 4],
-    ["NATURAL", 6],
-  ] as const)("refuses a full %s slot (max %i)", async (shotType, max) => {
-    const { svc, repo, r2 } = make();
-    repo.countActiveBySlot.mockResolvedValue(max);
-    await expect(
-      svc.createUploadUrl("u1", presign(shotType)),
-    ).rejects.toMatchObject({
-      code: "MEDIA_SLOT_FULL",
-      params: { shotType, max },
-    });
-    expect(r2.createPresignedPut).not.toHaveBeenCalled();
-  });
+    ["DIGITALS", true, 4],
+    ["NATURAL", undefined, 6],
+    ["NATURAL", false, 6],
+  ] as const)(
+    "refuses an add to a full %s slot (addToSlot %s, max %i)",
+    async (shotType, addToSlot, max) => {
+      const { svc, repo, r2 } = make();
+      repo.countActiveBySlot.mockResolvedValue(max);
+      await expect(
+        svc.createUploadUrl("u1", presign(shotType, addToSlot)),
+      ).rejects.toMatchObject({
+        code: "MEDIA_SLOT_FULL",
+        params: { shotType, max },
+      });
+      expect(r2.createPresignedPut).not.toHaveBeenCalled();
+    },
+  );
 
-  it("presigns while the slot has room, and never counts OTHER", async () => {
+  it.each([undefined, false])(
+    "presigns a DIGITALS replace (addToSlot %s) into a full slot",
+    async (addToSlot) => {
+      const { svc, repo, r2 } = make();
+      repo.countActiveBySlot.mockResolvedValue(4);
+      await svc.createUploadUrl("u1", presign("DIGITALS", addToSlot));
+      expect(r2.createPresignedPut).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("presigns an add while the slot has room, and never counts OTHER", async () => {
     const { svc, repo, r2 } = make();
     repo.countActiveBySlot.mockResolvedValue(3);
-    await svc.createUploadUrl("u1", presign("DIGITALS"));
-    await svc.createUploadUrl("u1", presign("OTHER"));
+    await svc.createUploadUrl("u1", presign("DIGITALS", true));
+    await svc.createUploadUrl("u1", presign("OTHER", true));
     expect(repo.countActiveBySlot).toHaveBeenCalledTimes(1);
     expect(r2.createPresignedPut).toHaveBeenCalledTimes(2);
   });
 
-  it("no longer exempts DIGITALS from the gallery cap", async () => {
-    const { svc, repo } = make();
+  it("exempts a DIGITALS replace into an occupied slot from the gallery cap", async () => {
+    const { svc, repo, r2 } = make();
     repo.countActiveBySlot.mockResolvedValue(1);
     repo.countActiveGalleryByTalent.mockResolvedValue(15);
+    await svc.createUploadUrl("u1", presign("DIGITALS"));
+    expect(r2.createPresignedPut).toHaveBeenCalledTimes(1);
+  });
+
+  it("applies the gallery cap to a DIGITALS add and to a replace into an empty slot", async () => {
+    const { svc, repo } = make();
+    repo.countActiveGalleryByTalent.mockResolvedValue(15);
+    repo.countActiveBySlot.mockResolvedValue(1);
+    await expect(
+      svc.createUploadUrl("u1", presign("DIGITALS", true)),
+    ).rejects.toMatchObject({ code: "MEDIA_LIMIT_REACHED" });
+    repo.countActiveBySlot.mockResolvedValue(0);
     await expect(
       svc.createUploadUrl("u1", presign("DIGITALS")),
     ).rejects.toMatchObject({ code: "MEDIA_LIMIT_REACHED" });
+  });
+});
+
+describe("MediaService.register — addToSlot (B1)", () => {
+  const body = (addToSlot?: boolean) => ({
+    key: "talent/t1/image/01.jpg",
+    kind: "IMAGE" as const,
+    isPrimary: false,
+    shotType: "DIGITALS" as const,
+    ...(addToSlot !== undefined && { addToSlot }),
+  });
+
+  it.each([
+    [undefined, false],
+    [false, false],
+    [true, true],
+  ])(
+    "passes addToSlot %s to the repository as %s",
+    async (addToSlot, passed) => {
+      const { svc, repo } = make();
+      await svc.register("u1", body(addToSlot));
+      expect(repo.createAndEnforcePrimary).toHaveBeenCalledWith(
+        "t1",
+        expect.objectContaining({ shotType: "DIGITALS" }),
+        { addToSlot: passed },
+      );
+    },
+  );
+
+  it("lets a DIGITALS replace through at the gallery cap when the slot is occupied", async () => {
+    const { svc, repo } = make();
+    repo.countActiveBySlot.mockResolvedValue(4);
+    repo.countActiveGalleryByTalent.mockResolvedValue(15);
+    await svc.register("u1", body());
+    expect(repo.createAndEnforcePrimary).toHaveBeenCalled();
+    await expect(svc.register("u1", body(true))).rejects.toMatchObject({
+      code: "MEDIA_LIMIT_REACHED",
+    });
   });
 });

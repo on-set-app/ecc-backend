@@ -180,7 +180,9 @@ describe("toTalentPublicView — B1 keys every audience sees", () => {
 });
 
 describe("toTalentPublicView — recentBrands per audience", () => {
-  it("gives the owner every stored entry, with showBrand", () => {
+  it("gives the owner the last 12 months too, with showBrand", () => {
+    // 2025-11 has aged out: the owner no longer sees it either, so the list
+    // the app sends back never carries it.
     expect(view(talent(), { audience: "OWNER" }).recentBrands).toEqual([
       {
         category: "TELECOM",
@@ -193,12 +195,6 @@ describe("toTalentPublicView — recentBrands per audience", () => {
         month: "2025-12",
         brand: "Cairo Bank",
         showBrand: false,
-      },
-      {
-        category: "CARS",
-        month: "2025-11",
-        brand: "Old Motors",
-        showBrand: true,
       },
       {
         category: "FOOD_DRINKS",

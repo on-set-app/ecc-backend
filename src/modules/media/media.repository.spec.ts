@@ -89,14 +89,28 @@ describe("MediaRepository.createAndEnforcePrimary — typed-slot supersede", () 
     expect(mediaAsset.updateMany).not.toHaveBeenCalled();
   });
 
-  // B1: DIGITALS is a counted slot now (SHOT_TYPE_LIMITS), like NATURAL.
-  it.each(["DIGITALS", "NATURAL"] as const)(
-    "never supersedes a %s photo",
-    async (shotType) => {
+  // B1: an add to a counted slot (SHOT_TYPE_LIMITS) supersedes nothing.
+  // DIGITALS without addToSlot replaces one photo (see the B1 describe).
+  it.each([
+    ["DIGITALS", true],
+    ["NATURAL", undefined],
+  ] as const)(
+    "never supersedes on an add to %s (addToSlot %s)",
+    async (shotType, addToSlot) => {
       const { repo, mediaAsset } = makeRepo();
       mediaAsset.count.mockResolvedValue(1);
-      await repo.createAndEnforcePrimary("t1", { ...baseCreate, shotType });
+      mediaAsset.findFirst.mockResolvedValue({
+        id: "d1",
+        isPrimary: false,
+        position: 0,
+      });
+      await repo.createAndEnforcePrimary(
+        "t1",
+        { ...baseCreate, shotType },
+        { addToSlot },
+      );
       expect(mediaAsset.updateMany).not.toHaveBeenCalled();
+      expect(mediaAsset.update).not.toHaveBeenCalled();
       expect(mediaAsset.create).toHaveBeenCalledTimes(1);
     },
   );
@@ -141,6 +155,7 @@ describe("MediaRepository.createAndEnforcePrimary — showreel auto-designation"
 describe("MediaRepository.setShowreel", () => {
   it("demotes other showreels and promotes the target atomically", async () => {
     const { repo, mediaAsset, $queryRaw } = makeRepo();
+    mediaAsset.findFirst.mockResolvedValue({ id: "m2" });
     await repo.setShowreel("t1", "m2");
     expect(mediaAsset.updateMany).toHaveBeenCalledWith({
       where: {
@@ -156,6 +171,20 @@ describe("MediaRepository.setShowreel", () => {
       data: { isShowreel: true, isIntro: false },
     });
     expect(lockSql($queryRaw)).toContain("FOR NO KEY UPDATE");
+  });
+
+  it("rolls back when the target was deleted before the transaction (B1)", async () => {
+    const { repo, mediaAsset } = makeRepo();
+    mediaAsset.findFirst.mockResolvedValue(null);
+    await expect(repo.setShowreel("t1", "m2")).rejects.toMatchObject({
+      status: 404,
+    });
+    expect(mediaAsset.findFirst).toHaveBeenCalledWith({
+      where: { id: "m2", talentId: "t1", deletedAt: null, kind: "VIDEO" },
+      select: { id: true },
+    });
+    // Nothing demoted: the current showreel stays.
+    expect(mediaAsset.updateMany).not.toHaveBeenCalled();
   });
 });
 
@@ -232,15 +261,20 @@ describe("MediaRepository.createAndEnforcePrimary — cover photo across a slot 
 
 describe("MediaRepository.createAndEnforcePrimary — counted slots (B1)", () => {
   it.each([
-    ["DIGITALS", 4],
-    ["NATURAL", 6],
+    ["DIGITALS", true, 4],
+    ["NATURAL", undefined, 6],
+    ["NATURAL", false, 6],
   ] as const)(
-    "refuses a %s photo past its limit of %i, under the talent lock",
-    async (shotType, max) => {
+    "refuses an add to %s (addToSlot %s) past its limit of %i, under the talent lock",
+    async (shotType, addToSlot, max) => {
       const { repo, mediaAsset, $queryRaw } = makeRepo();
       mediaAsset.count.mockResolvedValue(max);
       await expect(
-        repo.createAndEnforcePrimary("t1", { ...baseCreate, shotType }),
+        repo.createAndEnforcePrimary(
+          "t1",
+          { ...baseCreate, shotType },
+          { addToSlot },
+        ),
       ).rejects.toMatchObject({
         code: "MEDIA_SLOT_FULL",
         status: 409,
@@ -254,23 +288,82 @@ describe("MediaRepository.createAndEnforcePrimary — counted slots (B1)", () =>
     },
   );
 
-  it("adds the photo while the slot has room", async () => {
+  it("adds the photo while the slot has room, replacing nothing", async () => {
     const { repo, mediaAsset } = makeRepo();
     mediaAsset.count.mockResolvedValue(3);
-    await repo.createAndEnforcePrimary("t1", {
-      ...baseCreate,
-      shotType: "DIGITALS",
-    });
+    await repo.createAndEnforcePrimary(
+      "t1",
+      { ...baseCreate, shotType: "DIGITALS" },
+      { addToSlot: true },
+    );
     expect(mediaAsset.create).toHaveBeenCalledTimes(1);
+    expect(mediaAsset.update).not.toHaveBeenCalled();
+    expect(mediaAsset.updateMany).not.toHaveBeenCalled();
   });
 
-  it("does not count OTHER or one-per-slot types", async () => {
+  it("does not count OTHER or one-per-slot types, with or without addToSlot", async () => {
     const { repo, mediaAsset } = makeRepo();
-    await repo.createAndEnforcePrimary("t1", {
-      ...baseCreate,
-      shotType: "OTHER",
-    });
+    await repo.createAndEnforcePrimary(
+      "t1",
+      { ...baseCreate, shotType: "OTHER" },
+      { addToSlot: true },
+    );
+    await repo.createAndEnforcePrimary(
+      "t1",
+      { ...baseCreate, shotType: "HEADSHOT" },
+      { addToSlot: true },
+    );
     expect(mediaAsset.count).not.toHaveBeenCalled();
+  });
+});
+
+describe("MediaRepository.createAndEnforcePrimary — DIGITALS replace (B1, older builds)", () => {
+  it.each([undefined, false])(
+    "with addToSlot %s, supersedes the first digital in gallery order and takes its place",
+    async (addToSlot) => {
+      const { repo, mediaAsset } = makeRepo();
+      mediaAsset.findFirst.mockResolvedValue({
+        id: "d1",
+        isPrimary: true,
+        position: 2,
+      });
+      const created = (await repo.createAndEnforcePrimary(
+        "t1",
+        { ...baseCreate, shotType: "DIGITALS" },
+        { addToSlot },
+      )) as { position: number; isPrimary: boolean };
+      expect(mediaAsset.findFirst).toHaveBeenCalledWith({
+        where: {
+          talentId: "t1",
+          kind: "IMAGE",
+          shotType: "DIGITALS",
+          deletedAt: null,
+        },
+        orderBy: [{ position: "asc" }, { createdAt: "asc" }],
+        select: { id: true, isPrimary: true, position: true },
+      });
+      // Exactly that one photo goes; the slot is never counted as full.
+      expect(mediaAsset.update).toHaveBeenCalledTimes(1);
+      expect(mediaAsset.update).toHaveBeenCalledWith({
+        where: { id: "d1" },
+        data: { deletedAt: expect.any(Date) },
+      });
+      expect(mediaAsset.updateMany).not.toHaveBeenCalled();
+      expect(mediaAsset.count).not.toHaveBeenCalled();
+      expect(mediaAsset.aggregate).not.toHaveBeenCalled();
+      expect(created).toMatchObject({ position: 2, isPrimary: true });
+    },
+  );
+
+  it("adds at the end when the talent has no digital yet", async () => {
+    const { repo, mediaAsset } = makeRepo();
+    mediaAsset.aggregate.mockResolvedValue({ _max: { position: 4 } });
+    const created = (await repo.createAndEnforcePrimary("t1", {
+      ...baseCreate,
+      shotType: "DIGITALS",
+    })) as { position: number; isPrimary: boolean };
+    expect(mediaAsset.update).not.toHaveBeenCalled();
+    expect(created).toMatchObject({ position: 5, isPrimary: false });
   });
 });
 
@@ -336,6 +429,7 @@ describe("MediaRepository.createAndEnforcePrimary — intro (B1)", () => {
 describe("MediaRepository.setIntro / clearIntro (B1)", () => {
   it("clears the other intro, then flags the target and drops its showreel flag", async () => {
     const { repo, mediaAsset, $queryRaw } = makeRepo();
+    mediaAsset.findFirst.mockResolvedValue({ id: "m2" });
     mediaAsset.findUnique.mockResolvedValue({ id: "m2", isIntro: true });
     const out = await repo.setIntro("t1", "m2");
     expect(lockSql($queryRaw)).toContain("FOR NO KEY UPDATE");
@@ -355,8 +449,23 @@ describe("MediaRepository.setIntro / clearIntro (B1)", () => {
     expect(out).toEqual({ id: "m2", isIntro: true });
   });
 
+  it("rolls back when the target was deleted before the transaction", async () => {
+    const { repo, mediaAsset } = makeRepo();
+    mediaAsset.findFirst.mockResolvedValue(null);
+    await expect(repo.setIntro("t1", "m2")).rejects.toMatchObject({
+      status: 404,
+    });
+    expect(mediaAsset.findFirst).toHaveBeenCalledWith({
+      where: { id: "m2", talentId: "t1", deletedAt: null, kind: "VIDEO" },
+      select: { id: true },
+    });
+    // The old intro is never cleared.
+    expect(mediaAsset.updateMany).not.toHaveBeenCalled();
+  });
+
   it("retries once on a unique violation", async () => {
     const { repo, prisma, mediaAsset } = makeRepo();
+    mediaAsset.findFirst.mockResolvedValue({ id: "m2" });
     mediaAsset.updateMany.mockRejectedValueOnce(
       new Prisma.PrismaClientKnownRequestError("unique", {
         code: "P2002",

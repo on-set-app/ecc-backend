@@ -13,7 +13,7 @@ describe("findProfileDateIssues — exact Cairo calendar", () => {
   // 2026-12-31 22:30 UTC is 2027-01-01 00:30 in Cairo.
   const NEW_YEAR_IN_CAIRO = new Date("2026-12-31T22:30:00.000Z");
 
-  it("accepts the Cairo month and refuses the one the UTC clock still shows 13 months back", () => {
+  it("accepts the Cairo month, refuses only a later one, and never an aged-out one", () => {
     expect(
       findProfileDateIssues(
         {
@@ -36,7 +36,7 @@ describe("findProfileDateIssues — exact Cairo calendar", () => {
         },
         NEW_YEAR_IN_CAIRO,
       ).map((i) => i.path.join(".")),
-    ).toEqual(["recentBrands.1.month", "recentBrands.2.month"]);
+    ).toEqual(["recentBrands.2.month"]);
   });
 
   it("measures busyUntil from the Cairo day", () => {
@@ -94,6 +94,9 @@ describe("assertProfileDates", () => {
 });
 
 describe("profileDataColumns", () => {
+  // A fixed clock: the recent-brands window is measured from it.
+  const NOW = new Date("2026-12-19T10:00:00.000Z");
+
   it("writes nothing for a body without B1 keys", () => {
     expect(profileDataColumns({})).toEqual({});
   });
@@ -120,21 +123,24 @@ describe("profileDataColumns", () => {
 
   it("normalises training and brands to the stored shape", () => {
     expect(
-      profileDataColumns({
-        training: [
-          { title: "Workshop" },
-          { title: "Class", place: "AUC", year: 2020 },
-        ],
-        recentBrands: [
-          { category: "CARS", month: "2026-10", showBrand: false },
-          {
-            category: "TECH",
-            month: "2026-11",
-            brand: "Nile",
-            showBrand: true,
-          },
-        ],
-      }),
+      profileDataColumns(
+        {
+          training: [
+            { title: "Workshop" },
+            { title: "Class", place: "AUC", year: 2020 },
+          ],
+          recentBrands: [
+            { category: "CARS", month: "2026-10", showBrand: false },
+            {
+              category: "TECH",
+              month: "2026-11",
+              brand: "Nile",
+              showBrand: true,
+            },
+          ],
+        },
+        NOW,
+      ),
     ).toEqual({
       training: [
         { title: "Workshop", place: null, year: null },
@@ -148,17 +154,20 @@ describe("profileDataColumns", () => {
   });
 
   it("redacts contact details in public text", () => {
-    const out = profileDataColumns({
-      training: [{ title: "Call 01012345678", place: "mail me@x.com" }],
-      recentBrands: [
-        {
-          category: "TECH",
-          month: "2026-11",
-          brand: "01012345678",
-          showBrand: true,
-        },
-      ],
-    });
+    const out = profileDataColumns(
+      {
+        training: [{ title: "Call 01012345678", place: "mail me@x.com" }],
+        recentBrands: [
+          {
+            category: "TECH",
+            month: "2026-11",
+            brand: "01012345678",
+            showBrand: true,
+          },
+        ],
+      },
+      NOW,
+    );
     expect(JSON.stringify(out)).not.toContain("01012345678");
     expect(JSON.stringify(out)).not.toContain("me@x.com");
   });
@@ -179,5 +188,67 @@ describe("profileDataColumns", () => {
         busyUntil: null,
       });
     }
+  });
+
+  it("erases with null: lists store [], availabilityStatus stores OPEN", () => {
+    expect(
+      profileDataColumns({
+        training: null,
+        recentBrands: null,
+        notOpenTo: null,
+        availabilityStatus: null,
+        busyUntil: null,
+      }),
+    ).toEqual({
+      training: [],
+      recentBrands: [],
+      notOpenTo: [],
+      availabilityStatus: "OPEN",
+      busyUntil: null,
+    });
+  });
+
+  it("drops recent brands older than the window instead of refusing them", () => {
+    const sent = [
+      { category: "CARS" as const, month: "2025-11", showBrand: true },
+      { category: "TECH" as const, month: "2025-12", showBrand: false },
+      { category: "BANKING" as const, month: "2026-12", showBrand: false },
+    ];
+    expect(profileDataColumns({ recentBrands: sent }, NOW)).toEqual({
+      recentBrands: [
+        { category: "TECH", month: "2025-12", brand: null, showBrand: false },
+        {
+          category: "BANKING",
+          month: "2026-12",
+          brand: null,
+          showBrand: false,
+        },
+      ],
+    });
+  });
+
+  it("never stores more brands than were sent (at most 10)", () => {
+    const sent = Array.from({ length: 10 }, (_, i) => ({
+      category: "OTHER" as const,
+      month: i === 0 ? "2024-01" : "2026-12",
+      showBrand: false,
+    }));
+    const out = profileDataColumns({ recentBrands: sent }, NOW);
+    expect(out.recentBrands).toHaveLength(9);
+  });
+
+  it("measures the window from the Cairo month", () => {
+    // 2026-12-31 22:30 UTC is already January 2027 in Cairo, so 2026-01
+    // is still in the window and 2025-12 has aged out.
+    const out = profileDataColumns(
+      {
+        recentBrands: [
+          { category: "TECH", month: "2026-01", showBrand: false },
+          { category: "TECH", month: "2025-12", showBrand: false },
+        ],
+      },
+      new Date("2026-12-31T22:30:00.000Z"),
+    );
+    expect(out.recentBrands?.map((b) => b.month)).toEqual(["2026-01"]);
   });
 });
