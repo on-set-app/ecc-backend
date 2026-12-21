@@ -12,13 +12,15 @@ import type { RenderedEmail } from "./login-code.template";
 // the app. The company name and the project title are the only interpolated
 // text and both come from a producer, so each is passed through the contact
 // redaction (no phone numbers, addresses or links ride along to a stranger's
-// inbox) and HTML-escaped. Same layout and voice as the other auth emails;
-// Arabic copy is gender-neutral.
+// inbox), stripped of invisible and direction-changing characters (which
+// could reorder or hide words) and HTML-escaped. The title is left out until
+// moderation has passed it (projectTitle null). Same layout and voice as the
+// other auth emails; Arabic copy is gender-neutral.
 // =============================================================================
 
 export interface ProjectInviteTemplateInput {
   readonly companyName: string;
-  readonly projectTitle: string;
+  readonly projectTitle: string | null;
   readonly permission: ProjectMemberPermission;
   readonly locale: LoginLocale;
   readonly expiresInDays: number;
@@ -60,14 +62,17 @@ function arabicDays(n: number): string {
 function copyFor(
   input: ProjectInviteTemplateInput,
   company: string,
-  project: string,
+  project: string | null,
 ): Copy {
   const permission = PERMISSION_COPY[input.locale][input.permission];
   const days = input.expiresInDays;
   if (input.locale === "ar") {
     return {
       subject: `دعوة من ${company} لفريق مشروع على ON-SET`,
-      intro: `دعوة من ${company} للانضمام لفريق مشروع «${project}» على ON-SET ${permission}.`,
+      intro:
+        project === null
+          ? `دعوة من ${company} للانضمام لفريق مشروع على ON-SET ${permission}.`
+          : `دعوة من ${company} للانضمام لفريق مشروع «${project}» على ON-SET ${permission}.`,
       how: "قبول الدعوة أو رفضها بيكون من تطبيق ON-SET، بتسجيل الدخول بالإيميل ده في حساب شركة إنتاج.",
       expiry: `الدعوة صالحة لمدة ${arabicDays(days)}.`,
       ignore:
@@ -77,7 +82,10 @@ function copyFor(
   }
   return {
     subject: `${company} invited you to a project team on ON-SET`,
-    intro: `${company} invited you to join the team of “${project}” on ON-SET ${permission}.`,
+    intro:
+      project === null
+        ? `${company} invited you to join a project team on ON-SET ${permission}.`
+        : `${company} invited you to join the team of “${project}” on ON-SET ${permission}.`,
     how: "To accept or decline, open the ON-SET app and sign in with this email address on a production company account.",
     expiry: `The invite stays open for ${days} ${days === 1 ? "day" : "days"}.`,
     ignore:
@@ -96,18 +104,37 @@ function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
-/** One line of producer text: contact details hidden, whitespace folded. */
+/**
+ * Invisible and direction-changing characters: C0/C1 controls (whitespace is
+ * folded separately), the soft hyphen, the Arabic letter mark, zero-width
+ * characters, bidi marks, embeddings, overrides and isolates, word joiners
+ * and the byte order mark.
+ */
+const INVISIBLE =
+  /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g;
+
+/**
+ * One line of producer text: invisible characters dropped, contact details
+ * hidden, whitespace folded.
+ */
 function clean(value: string): string {
-  return redactContactDetails(value).replace(/\s+/g, " ").trim();
+  return redactContactDetails(value.replace(INVISIBLE, ""))
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 export function renderProjectInviteEmail(
   input: ProjectInviteTemplateInput,
 ): RenderedEmail {
   const company = clean(input.companyName);
-  const project = clean(input.projectTitle);
+  const project =
+    input.projectTitle === null ? null : clean(input.projectTitle);
   const copy = copyFor(input, company, project);
-  const html = copyFor(input, escapeHtml(company), escapeHtml(project));
+  const html = copyFor(
+    input,
+    escapeHtml(company),
+    project === null ? null : escapeHtml(project),
+  );
   const dir = input.locale === "ar" ? "rtl" : "ltr";
 
   const text = [

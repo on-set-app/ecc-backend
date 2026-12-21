@@ -41,7 +41,8 @@ export interface ProjectInviteEmail {
   readonly to: string;
   /** The project's company and title, as the producer wrote them. */
   readonly companyName: string;
-  readonly projectTitle: string;
+  /** Null until moderation has passed the title; the email then omits it. */
+  readonly projectTitle: string | null;
   readonly permission: ProjectMemberPermission;
   /** The address's account locale when there is one, else the owner's. */
   readonly locale: LoginLocale;

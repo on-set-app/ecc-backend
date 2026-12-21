@@ -13,7 +13,10 @@ import type { EmailPort } from "../auth/ports/email.port";
 import type { NotificationSender } from "../notification/notification.sender";
 import type { ProjectService } from "../project/project.service";
 
-import { ProjectPermissionDeniedError } from "./project-team.errors";
+import {
+  ProjectInviteEmailUnverifiedError,
+  ProjectPermissionDeniedError,
+} from "./project-team.errors";
 import type {
   ProjectMemberRow,
   ProjectTeamRepository,
@@ -72,12 +75,15 @@ const TEAM: ProjectTeamRow = {
 const SENT = {
   invite: invite(),
   projectTitle: "Summer campaign",
+  titleReviewed: true,
   companyName: "Owner Co",
 };
 
-function makeService() {
+function makeService(
+  owner: { suspended?: boolean; hidden?: boolean; deleted?: boolean } = {},
+) {
   const { access } = fakeProjectAccess({
-    projects: { p1: { producerId: "pr-owner", userId: "u-owner" } },
+    projects: { p1: { producerId: "pr-owner", userId: "u-owner", ...owner } },
     members: { "p1:u-editor": "EDITOR", "p1:u-viewer": "VIEWER" },
   });
   const repo = {
@@ -102,6 +108,7 @@ function makeService() {
     declineInvite: jest.fn().mockResolvedValue(undefined),
     updateMemberPermission: jest.fn().mockResolvedValue(member()),
     removeMember: jest.fn().mockResolvedValue(true),
+    takeInviteEmailSlot: jest.fn().mockResolvedValue(true),
   };
   const projects = {
     getOne: jest.fn().mockResolvedValue({ id: "p1", myPermission: "EDITOR" }),
@@ -263,6 +270,77 @@ describe("ProjectTeamService.createInvite", () => {
       svc.createInvite("u-owner", "p1", input),
     ).resolves.toMatchObject({ id: "inv1" });
   });
+
+  it("leaves the title out of the email until moderation has passed it", async () => {
+    const { svc, repo, email, notifications } = makeService();
+    repo.createInvite.mockResolvedValue({ ...SENT, titleReviewed: false });
+    repo.findAccountByEmail.mockResolvedValue({
+      id: "u-new",
+      role: "PRODUCER",
+      emailVerifiedAt: NOW,
+      locale: "en",
+    });
+    await svc.createInvite("u-owner", "p1", input);
+    expect(email.sendProjectInvite).toHaveBeenCalledWith(
+      expect.objectContaining({ projectTitle: null }),
+    );
+    // In the app, to a proven producer, the title stays.
+    expect(notifications.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tokens: { producer: "Owner Co", project: "Summer campaign" },
+      }),
+    );
+  });
+
+  it("skips the email once the address had its share today, answering the same", async () => {
+    const { svc, repo, email } = makeService();
+    repo.takeInviteEmailSlot.mockResolvedValue(false);
+    await expect(
+      svc.createInvite("u-owner", "p1", input),
+    ).resolves.toMatchObject({ id: "inv1", status: "PENDING" });
+    expect(repo.takeInviteEmailSlot).toHaveBeenCalledWith(
+      "new@example.com",
+      NOW,
+    );
+    expect(email.sendProjectInvite).not.toHaveBeenCalled();
+  });
+
+  it("does not wait for the bell row", async () => {
+    const { svc, repo, notifications } = makeService();
+    repo.findAccountByEmail.mockResolvedValue({
+      id: "u-new",
+      role: "PRODUCER",
+      emailVerifiedAt: NOW,
+      locale: "en",
+    });
+    notifications.send.mockReturnValue(new Promise(() => undefined));
+    await expect(
+      svc.createInvite("u-owner", "p1", input),
+    ).resolves.toMatchObject({ id: "inv1" });
+    expect(notifications.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("403 PROJECT_INVITE_EMAIL_UNVERIFIED until the owner has proven their own email", async () => {
+    const { svc, repo, email } = makeService();
+    repo.findUser.mockResolvedValue({
+      email: "owner@example.com",
+      emailVerifiedAt: null,
+      locale: "en",
+      producerProfile: { companyName: "Owner Co" },
+    });
+    await expect(
+      svc.createInvite("u-owner", "p1", input),
+    ).rejects.toBeInstanceOf(ProjectInviteEmailUnverifiedError);
+    await expect(
+      svc.resendInvite("u-owner", "p1", "inv1"),
+    ).rejects.toMatchObject({
+      code: ErrorCodes.PROJECT_INVITE_EMAIL_UNVERIFIED,
+      status: 403,
+    });
+    expect(repo.createInvite).not.toHaveBeenCalled();
+    expect(repo.resendInvite).not.toHaveBeenCalled();
+    expect(email.sendProjectInvite).not.toHaveBeenCalled();
+  });
 });
 
 describe("ProjectTeamService.resendInvite / revokeInvite", () => {
@@ -316,8 +394,8 @@ describe("ProjectTeamService.updateMember / removeMember", () => {
     const { svc, repo } = makeService();
     await svc.removeMember("u-viewer", "p1", "me");
     await svc.removeMember("u-editor", "p1", "u-editor");
-    expect(repo.removeMember).toHaveBeenNthCalledWith(1, "p1", "u-viewer");
-    expect(repo.removeMember).toHaveBeenNthCalledWith(2, "p1", "u-editor");
+    expect(repo.removeMember).toHaveBeenNthCalledWith(1, "p1", "u-viewer", NOW);
+    expect(repo.removeMember).toHaveBeenNthCalledWith(2, "p1", "u-editor", NOW);
   });
 
   it("refuses a member removing someone else, and the owner leaving", async () => {
@@ -346,6 +424,30 @@ describe("ProjectTeamService.updateMember / removeMember", () => {
     await expect(
       svc.removeMember("u-owner", "p1", "u-editor"),
     ).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+describe("ProjectTeamService: the owner's standing", () => {
+  it.each([
+    ["suspended", { suspended: true }],
+    ["hidden by moderation", { hidden: true }],
+  ])(
+    "owner %s: a member still sees the team and may leave",
+    async (_label, standing) => {
+      const { svc, repo } = makeService(standing);
+      await expect(svc.getTeam("u-viewer", "p1")).resolves.toMatchObject({
+        myPermission: "VIEWER",
+      });
+      await svc.removeMember("u-viewer", "p1", "me");
+      expect(repo.removeMember).toHaveBeenCalledWith("p1", "u-viewer", NOW);
+    },
+  );
+
+  it("owner deleted: the team is gone for its members (404)", async () => {
+    const { svc } = makeService({ deleted: true });
+    await expect(svc.getTeam("u-viewer", "p1")).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
   });
 });
 

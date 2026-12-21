@@ -5,15 +5,22 @@
 --     behind Project.producerId) and never a row.
 --   * ProjectInvite: an invite by email, so an address without an account can
 --     be invited and join after sign-up.
+--   * ProjectInviteEmailQuota: invite emails per address per day, from all
+--     inviters together (keyed by a hash of the address).
 --   * NotificationType gains PROJECT_TEAM_INVITE and PROJECT_TEAM_JOINED.
--- Additive only: two enums, two tables, cascading foreign keys, two appended
+-- Additive only: two enums, three tables, cascading foreign keys, two appended
 -- notification types. No existing row changes, so there is nothing to map or
--- backfill. Rollback: drop the two tables and the two new enum types (the
+-- backfill. Rollback: drop the three tables and the two new enum types (the
 -- appended NotificationType values stay, unused, as Postgres cannot drop an
 -- enum value without rebuilding the type).
 -- DDL generated with `prisma migrate diff`; the partial unique index at the
 -- end is hand-written (Prisma cannot express it; schema.prisma says so).
+-- The foreign keys and the enum change take short locks on Project, User and
+-- NotificationType: give up after 5s rather than queue behind a long
+-- transaction and stall every request waiting on those locks.
 -- =============================================================================
+
+SET lock_timeout = '5s';
 
 -- CreateEnum
 CREATE TYPE "ProjectMemberPermission" AS ENUM ('EDITOR', 'REVIEWER', 'VIEWER');
@@ -57,6 +64,15 @@ CREATE TABLE "ProjectInvite" (
     CONSTRAINT "ProjectInvite_pkey" PRIMARY KEY ("id")
 );
 
+-- CreateTable
+CREATE TABLE "ProjectInviteEmailQuota" (
+    "emailHash" TEXT NOT NULL,
+    "count" INTEGER NOT NULL,
+    "windowStart" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "ProjectInviteEmailQuota_pkey" PRIMARY KEY ("emailHash")
+);
+
 -- CreateIndex
 CREATE INDEX "ProjectMember_userId_idx" ON "ProjectMember"("userId");
 
@@ -71,6 +87,9 @@ CREATE INDEX "ProjectInvite_email_status_idx" ON "ProjectInvite"("email", "statu
 
 -- CreateIndex
 CREATE INDEX "ProjectInvite_invitedByUserId_createdAt_idx" ON "ProjectInvite"("invitedByUserId", "createdAt");
+
+-- CreateIndex
+CREATE INDEX "ProjectInviteEmailQuota_windowStart_idx" ON "ProjectInviteEmailQuota"("windowStart");
 
 -- AddForeignKey
 ALTER TABLE "ProjectMember" ADD CONSTRAINT "ProjectMember_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "Project"("id") ON DELETE CASCADE ON UPDATE CASCADE;

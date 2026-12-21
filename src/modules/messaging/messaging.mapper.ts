@@ -68,7 +68,7 @@ export type MessageWithFromUser = Message & {
   from:
     | (User & {
         talentProfile: { displayName: string } | null;
-        producerProfile: { companyName: string } | null;
+        producerProfile: { id: string; companyName: string } | null;
       })
     | null;
 };
@@ -114,6 +114,16 @@ function senderSide(message: MessageWithFromUser): MessageView["fromSide"] {
   if (message.from.role === "TALENT") return "TALENT";
   if (message.from.role === "PRODUCER") return "PRODUCER";
   return null;
+}
+
+/**
+ * UX phase B6: the producer profile behind a producer's USER message, so a
+ * talent can block the team member who wrote it, not only the project's
+ * producer. Null for SYSTEM lines and talent messages.
+ */
+function senderProducerId(message: MessageWithFromUser): string | null {
+  if (message.kind !== MessageKinds.User) return null;
+  return message.from?.producerProfile?.id ?? null;
 }
 
 // ---------------------------------------------------------------------------
@@ -269,6 +279,7 @@ export function toMessageView(
     fromId: message.fromId ?? null,
     fromDisplayName: senderDisplayName(message.from),
     fromSide: senderSide(message),
+    fromProducerId: senderProducerId(message),
     flagged: message.flagged,
     systemEventType: message.systemEventType ?? null,
     bookingId: message.bookingId ?? null,

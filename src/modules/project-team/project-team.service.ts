@@ -35,6 +35,12 @@ import {
   type ProjectMemberRow,
   type SentInvite,
 } from "./project-team.repository";
+import { ProjectInviteEmailUnverifiedError } from "./project-team.errors";
+
+/** The owner as `ProjectTeamRepository.findUser` reads them. */
+type OwnerRow = NonNullable<
+  Awaited<ReturnType<ProjectTeamRepository["findUser"]>>
+>;
 
 /** `DELETE .../team/members/me`: the caller leaves the team. */
 const SELF = "me";
@@ -104,6 +110,7 @@ export class ProjectTeamService {
       projectId,
       ProjectActions.TEAM_MANAGE,
     );
+    const owner = await this.expectProvenOwner(ownerUserId);
     const now = new Date();
     const sent = await this.repo.createInvite({
       projectId,
@@ -112,7 +119,7 @@ export class ProjectTeamService {
       permission: input.permission,
       now,
     });
-    await this.deliver(sent, ownerUserId);
+    await this.deliver(sent, owner, now);
     return toInviteView(sent.invite, now);
   }
 
@@ -126,9 +133,10 @@ export class ProjectTeamService {
       projectId,
       ProjectActions.TEAM_MANAGE,
     );
+    const owner = await this.expectProvenOwner(ownerUserId);
     const now = new Date();
     const sent = await this.repo.resendInvite(projectId, inviteId, now);
-    await this.deliver(sent, ownerUserId);
+    await this.deliver(sent, owner, now);
     return toInviteView(sent.invite, now);
   }
 
@@ -157,7 +165,10 @@ export class ProjectTeamService {
     return toMemberView(member, true);
   }
 
-  /** The owner removes a member, or a member (`me`) leaves. */
+  /**
+   * The owner removes a member, or a member (`me`) leaves. The client links
+   * they made on the project are turned off with it.
+   */
   async removeMember(
     userId: string,
     projectId: string,
@@ -172,6 +183,7 @@ export class ProjectTeamService {
     const removed = await this.repo.removeMember(
       projectId,
       leaving ? userId : memberUserId,
+      new Date(),
     );
     if (!removed) throw new NotFoundError("Member not found");
   }
@@ -223,34 +235,63 @@ export class ProjectTeamService {
   }
 
   /**
-   * The invite email (always), then a bell row when the address is a
-   * producer account that has proven it. Best effort: the invite stands
-   * and the owner can resend when the email provider refuses.
+   * The owner, who must have proven their own sign-in email before their
+   * name goes out to other people's inboxes (403 otherwise).
    */
-  private async deliver(sent: SentInvite, ownerUserId: string): Promise<void> {
-    const { invite } = sent;
-    const [account, owner] = await Promise.all([
-      this.repo.findAccountByEmail(invite.email),
-      this.repo.findUser(ownerUserId),
-    ]);
-    try {
-      await this.email.sendProjectInvite({
-        to: invite.email,
-        companyName: sent.companyName,
-        projectTitle: sent.projectTitle,
-        permission: invite.permission,
-        locale: toLoginLocale(account?.locale ?? owner?.locale),
-        expiresInDays: PROJECT_INVITE_TTL_DAYS,
-      });
-    } catch (err) {
-      this.logger.warn(
-        `Project invite email to ${redactEmail(invite.email)} failed: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
+  private async expectProvenOwner(ownerUserId: string): Promise<OwnerRow> {
+    const owner = await this.repo.findUser(ownerUserId);
+    if (!owner || provenEmailOf(owner) === null) {
+      throw new ProjectInviteEmailUnverifiedError(
+        "Confirm your email first",
+        "Confirm your email address before inviting people to a team. Signing in once with a code sent to it does that.",
       );
     }
+    return owner;
+  }
+
+  /**
+   * The invite email, then a bell row when the address is a producer account
+   * that has proven it. Best effort: the invite stands and the owner can
+   * resend when the email provider refuses. The answer is the same whatever
+   * happens here (no enumeration): the email is skipped silently once the
+   * address had its daily share from every inviter together, and the bell
+   * row is not waited for.
+   */
+  private async deliver(
+    sent: SentInvite,
+    owner: OwnerRow,
+    now: Date,
+  ): Promise<void> {
+    const { invite } = sent;
+    const [account, slot] = await Promise.all([
+      this.repo.findAccountByEmail(invite.email),
+      this.repo.takeInviteEmailSlot(invite.email, now),
+    ]);
+    if (!slot) {
+      this.logger.log(
+        `Project invite email to ${redactEmail(invite.email)} skipped: daily cap for the address`,
+      );
+    } else {
+      try {
+        await this.email.sendProjectInvite({
+          to: invite.email,
+          companyName: sent.companyName,
+          projectTitle: sent.titleReviewed ? sent.projectTitle : null,
+          permission: invite.permission,
+          locale: toLoginLocale(account?.locale ?? owner.locale),
+          expiresInDays: PROJECT_INVITE_TTL_DAYS,
+        });
+      } catch (err) {
+        this.logger.warn(
+          `Project invite email to ${redactEmail(invite.email)} failed: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
+    }
     if (account?.role === Roles.PRODUCER && account.emailVerifiedAt) {
-      await this.notifications.send({
+      // NotificationSender never throws.
+      void this.notifications.send({
         type: NotificationTypes.ProjectTeamInvite,
         recipientUserId: account.id,
         tokens: { producer: sent.companyName, project: sent.projectTitle },

@@ -4,6 +4,7 @@ import {
   ClientPicksInput,
   NotificationSubjectTypes,
   NotificationTypes,
+  ProjectActions,
   clientLinkActionRoute,
 } from "@shared";
 
@@ -11,6 +12,7 @@ import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
 import { ValidationError } from "../../common/errors/app-error";
 import { R2Service } from "../../infra/media/r2.service";
 import { NotificationSender } from "../notification/notification.sender";
+import { ProjectAccessService } from "../project-team/project-access.service";
 
 import {
   CLIENT_LINK_MAX_SUBMISSIONS,
@@ -27,6 +29,7 @@ import {
 } from "./client-link.constants";
 import {
   isEntryVisible,
+  linkProducerIds,
   isLinkOpen,
   isSafeMediaUrl,
   isTalentMediaKey,
@@ -148,6 +151,8 @@ export class ClientLinkPublicService {
     private readonly signer: ClientLinkSigner,
     private readonly r2: R2Service,
     private readonly notifications: NotificationSender,
+    // UX phase B6: whether the link's creator still manages its links.
+    private readonly access: ProjectAccessService,
   ) {}
 
   async page(
@@ -272,9 +277,9 @@ export class ClientLinkPublicService {
     const { link } = gate;
     if (!this.pinProven(link, readCookie)) return { kind: "needsPin" };
 
-    const producerId = link.project.producerId;
+    const producerIds = linkProducerIds(link);
     const visible = link.entries.filter((e) =>
-      isEntryVisible(e.application, producerId),
+      isEntryVisible(e.application, producerIds),
     );
     const raw =
       isJson || typeof body !== "object" || body === null
@@ -340,8 +345,17 @@ export class ClientLinkPublicService {
       `Client picks on link ${link.id}: ${picks.length} people, ${favourites} favourites`,
     );
     // Inside the notify window the picks land silently: the producer reads
-    // the latest on the link. NotificationSender never throws.
-    if (!result.value.notify) {
+    // the latest on the link. NotificationSender never throws. UX phase B6:
+    // only a creator who may still manage the project's links hears of it
+    // (a removed or lowered team member does not).
+    if (
+      !result.value.notify ||
+      !(await this.access.mayAct(
+        link.ownerUserId,
+        link.project.id,
+        ProjectActions.CLIENT_LINK_MANAGE,
+      ))
+    ) {
       return { kind: "sent", submittedAt: result.value.createdAt };
     }
     await this.notifications.send({
@@ -392,8 +406,9 @@ export class ClientLinkPublicService {
     link: ClientLinkPageRow,
     latest: LatestSubmission,
   ): Promise<PublicEntry[]> {
+    const producerIds = linkProducerIds(link);
     const visible = link.entries.filter((e) =>
-      isEntryVisible(e.application, link.project.producerId),
+      isEntryVisible(e.application, producerIds),
     );
     const applicationIds = visible.map((e) => e.application.id);
     const [photos, notes] = await Promise.all([

@@ -606,7 +606,7 @@ export class MessagingRepository {
     from: {
       include: {
         talentProfile: { select: { displayName: true } },
-        producerProfile: { select: { companyName: true } },
+        producerProfile: { select: { id: true, companyName: true } },
       },
     },
   } as const;

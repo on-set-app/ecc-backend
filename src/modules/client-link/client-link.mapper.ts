@@ -7,6 +7,7 @@ import type {
 
 import {
   isEntryVisible,
+  linkProducerIds,
   linkStatus,
   publicTalentName,
 } from "./client-link.eligibility";
@@ -43,7 +44,7 @@ export function toClientLinkView(
     pin: row.pin,
     entryCount: row._count.entries,
     visibleEntryCount: row.entries.filter((e) =>
-      isEntryVisible(e.application, row.project.producerId),
+      isEntryVisible(e.application, linkProducerIds(row)),
     ).length,
     viewCount: row.viewCount,
     lastViewedAt: iso(row.lastViewedAt),
@@ -56,7 +57,7 @@ type DetailEntry = ClientLinkDetailRow["entries"][number];
 
 function toEntryView(
   entry: DetailEntry,
-  producerId: string,
+  producerIds: readonly string[],
 ): ClientLinkEntryView {
   const { talent } = entry.application;
   const photo = talent.mediaAssets[0];
@@ -65,7 +66,7 @@ function toEntryView(
     position: entry.position,
     talentName: publicTalentName(talent),
     photoUrl: photo ? (photo.thumbUrl ?? photo.url) : null,
-    visibleToClient: isEntryVisible(entry.application, producerId),
+    visibleToClient: isEntryVisible(entry.application, producerIds),
   };
 }
 
@@ -100,9 +101,10 @@ export function toClientLinkDetail(
   url: string,
   now: Date = new Date(),
 ): ClientLinkDetail {
+  const producerIds = linkProducerIds(row);
   return {
     ...toClientLinkView(row, url, now),
-    entries: row.entries.map((e) => toEntryView(e, row.project.producerId)),
+    entries: row.entries.map((e) => toEntryView(e, producerIds)),
     latestSubmission: toSubmissionView(row),
   };
 }

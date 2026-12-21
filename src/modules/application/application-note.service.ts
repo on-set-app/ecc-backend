@@ -52,10 +52,11 @@ export function toApplicationNoteView(
 // application on a project the caller cannot open), then the team
 // permission: NOTE_VIEW to read, NOTE_WRITE to add or delete one's own,
 // NOTE_DELETE_ANY for a teammate's. While the applicant has blocked the
-// project's producer or the writer's own, a new note is refused like every
-// other change to the application (403 APPLICATION_CLOSED, round 4
-// simplification 02); reading and deleting still work, as they touch nothing
-// of the talent's.
+// project's producer, a new note is refused like every other change to the
+// application (403 APPLICATION_CLOSED, round 4 simplification 02); reading
+// and deleting still work, as they touch nothing of the talent's. A member
+// whose own producer profile the applicant blocked gets the 404 of an
+// application they cannot open.
 // =============================================================================
 @Injectable()
 export class ApplicationNoteService {

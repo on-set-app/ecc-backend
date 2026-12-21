@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { Injectable } from "@nestjs/common";
 import {
   Prisma,
@@ -7,6 +9,7 @@ import {
 } from "@prisma/client";
 
 import {
+  PROJECT_INVITE_EMAILS_PER_ADDRESS_PER_DAY,
   PROJECT_INVITE_MAX_SENDS,
   PROJECT_INVITE_RESEND_COOLDOWN_SECONDS,
   PROJECT_INVITE_TTL_DAYS,
@@ -83,6 +86,12 @@ export interface AcceptedInvite {
 export interface SentInvite {
   readonly invite: ProjectInvite;
   readonly projectTitle: string;
+  /**
+   * Whether moderation has passed the title: the project was published at
+   * least once and is not taken down. Only then may an email to the
+   * address name it.
+   */
+  readonly titleReviewed: boolean;
   readonly companyName: string;
 }
 
@@ -184,7 +193,7 @@ export class ProjectTeamRepository {
         const project = await tx.project.findFirst({
           where: { id: projectId, deletedAt: null },
           select: {
-            title: true,
+            ...TITLE_REVIEW_SELECT,
             producer: {
               select: { companyName: true, user: { select: { email: true } } },
             },
@@ -267,6 +276,7 @@ export class ProjectTeamRepository {
         return {
           invite,
           projectTitle: project.title,
+          titleReviewed: titleReviewed(project),
           companyName: project.producer.companyName,
         };
       })
@@ -323,7 +333,7 @@ export class ProjectTeamRepository {
         include: {
           project: {
             select: {
-              title: true,
+              ...TITLE_REVIEW_SELECT,
               producer: { select: { companyName: true } },
             },
           },
@@ -333,6 +343,7 @@ export class ProjectTeamRepository {
       return {
         invite: row,
         projectTitle: project.title,
+        titleReviewed: titleReviewed(project),
         companyName: project.producer.companyName,
       };
     });
@@ -426,16 +437,36 @@ export class ProjectTeamRepository {
           ownerUserId: project.producer.userId,
         };
       })
-      .catch((err: unknown) => {
-        // The same person accepting two invites to one project at once.
+      .catch(async (err: unknown) => {
+        // The same person accepting two invites to one project at once: the
+        // other accept made them a member; answer with what it gave them.
         if (isUniqueViolation(err)) {
-          throw new ProjectMemberExistsError(
-            "Already on the team",
-            "You are already on this project's team.",
-          );
+          throw memberExists(await this.permissionVia(inviteId, userId));
         }
         throw err;
       });
+  }
+
+  /**
+   * The permission `userId` holds on the project of invite `inviteId`, for
+   * the PROJECT_MEMBER_EXISTS race answer; the invite's own when the winning
+   * membership is already gone again.
+   */
+  private async permissionVia(
+    inviteId: string,
+    userId: string,
+  ): Promise<ProjectMemberPermission> {
+    const invite = await this.prisma.projectInvite.findUniqueOrThrow({
+      where: { id: inviteId },
+      select: { projectId: true, permission: true },
+    });
+    const member = await this.prisma.projectMember.findUnique({
+      where: {
+        projectId_userId: { projectId: invite.projectId, userId },
+      },
+      select: { permission: true },
+    });
+    return member?.permission ?? invite.permission;
   }
 
   /** Decline an invite to `email`. Same matching and refusals as accept. */
@@ -470,12 +501,48 @@ export class ProjectTeamRepository {
     });
   }
 
-  /** Remove a member. False when they were not one. */
-  async removeMember(projectId: string, userId: string): Promise<boolean> {
-    const removed = await this.prisma.projectMember.deleteMany({
-      where: { projectId, userId },
+  /**
+   * Remove a member, and turn off the client links they made on the project
+   * in the same transaction (a link outlives no one's access). False when
+   * they were not a member.
+   */
+  removeMember(projectId: string, userId: string, now: Date): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      const removed = await tx.projectMember.deleteMany({
+        where: { projectId, userId },
+      });
+      if (removed.count === 0) return false;
+      await tx.clientLink.updateMany({
+        where: { projectId, ownerUserId: userId, disabledAt: null },
+        data: { disabledAt: now },
+      });
+      return true;
     });
-    return removed.count > 0;
+  }
+
+  /**
+   * Take one of the address's invite emails for its current 24-hour window,
+   * all inviters together: false once PROJECT_INVITE_EMAILS_PER_ADDRESS_PER_DAY
+   * went out. ONE statement counts it, so parallel invites cannot share a
+   * slot. Rows whose window has ended are deleted on the way (they read as
+   * no row), so the table holds only the last day's hashes.
+   */
+  async takeInviteEmailSlot(email: string, now: Date): Promise<boolean> {
+    const emailHash = createHash("sha256").update(email).digest("hex");
+    const cutoff = new Date(now.getTime() - DAY_MS);
+    await this.prisma.projectInviteEmailQuota.deleteMany({
+      where: { windowStart: { lte: cutoff } },
+    });
+    const rows = await this.prisma.$queryRaw<Array<{ count: number }>>`
+      INSERT INTO "ProjectInviteEmailQuota" ("emailHash", "count", "windowStart")
+      VALUES (${emailHash}, 1, ${utc(now)})
+      ON CONFLICT ("emailHash") DO UPDATE
+      SET "count" = CASE WHEN "ProjectInviteEmailQuota"."windowStart" <= ${utc(cutoff)}
+                         THEN 1 ELSE "ProjectInviteEmailQuota"."count" + 1 END,
+          "windowStart" = CASE WHEN "ProjectInviteEmailQuota"."windowStart" <= ${utc(cutoff)}
+                               THEN ${utc(now)} ELSE "ProjectInviteEmailQuota"."windowStart" END
+      RETURNING "count"`;
+    return Number(rows[0]?.count) <= PROJECT_INVITE_EMAILS_PER_ADDRESS_PER_DAY;
   }
 
   /** The invite row locked, then 404 / 409 unless it is open to `email`. */
@@ -513,6 +580,25 @@ async function lockInvite(
     Prisma.sql`SELECT "id" FROM "ProjectInvite" WHERE "id" = ${inviteId} FOR UPDATE`,
   );
   return tx.projectInvite.findUnique({ where: { id: inviteId } });
+}
+
+/** The project columns that say whether moderation passed its title. */
+const TITLE_REVIEW_SELECT = {
+  title: true,
+  firstPublishedAt: true,
+  hiddenAt: true,
+} as const satisfies Prisma.ProjectSelect;
+
+function titleReviewed(project: {
+  firstPublishedAt: Date | null;
+  hiddenAt: Date | null;
+}): boolean {
+  return project.firstPublishedAt !== null && project.hiddenAt === null;
+}
+
+/** A JS Date as a UTC `timestamp` (the columns carry no zone). */
+function utc(date: Date): Prisma.Sql {
+  return Prisma.sql`(${date.toISOString()}::timestamptz AT TIME ZONE 'UTC')`;
 }
 
 function inviteExpiry(now: Date): Date {

@@ -51,6 +51,11 @@ export interface ListForProducerFilter {
    * count counts (a blocked pair's bookings do not count as booked).
    */
   readonly excludeBlockedBy?: string;
+  /**
+   * UX phase B6: a team member's own producer profile. Talents who blocked
+   * it are out of that member's sight, so every folder leaves them out.
+   */
+  readonly hiddenFromMember?: string;
 }
 
 // =============================================================================
@@ -542,6 +547,9 @@ export class ApplicationRepository {
   async listForProducer(
     filter: ListForProducerFilter,
   ): Promise<ApplicationWithEmbeds[]> {
+    const blockedBy = [filter.excludeBlockedBy, filter.hiddenFromMember].filter(
+      (id): id is string => id !== undefined,
+    );
     const where: Prisma.ApplicationWhereInput = {
       // projectId stays in the predicate even when roleId narrows it — a
       // roleId from another project must match nothing, not silently
@@ -553,8 +561,8 @@ export class ApplicationRepository {
         : {}),
       // In AND, not under `talent`: the TRUST groups below spread their own
       // `talent` filter over this object.
-      ...(filter.excludeBlockedBy
-        ? { AND: [{ talent: talentHasNotBlocked(filter.excludeBlockedBy) }] }
+      ...(blockedBy.length > 0
+        ? { AND: blockedBy.map((id) => ({ talent: talentHasNotBlocked(id) })) }
         : {}),
     };
     const take = filter.limit + 1;

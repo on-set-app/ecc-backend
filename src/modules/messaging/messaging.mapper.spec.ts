@@ -96,7 +96,10 @@ describe("toMessageView fromSide", () => {
         ? ({
             role,
             talentProfile: null,
-            producerProfile: { companyName: "Team Co" },
+            producerProfile:
+              role === "PRODUCER"
+                ? { id: "pr-team", companyName: "Team Co" }
+                : null,
           } as unknown as MessageWithFromUser["from"])
         : null,
     } as unknown as MessageWithFromUser;
@@ -112,5 +115,15 @@ describe("toMessageView fromSide", () => {
   it("is null for SYSTEM lines and a sender who is gone", () => {
     expect(toMessageView(message("SYSTEM", null)).fromSide).toBeNull();
     expect(toMessageView(message("USER", null)).fromSide).toBeNull();
+  });
+
+  it("names the producer profile behind a producer's message (fromProducerId), so the talent can block whoever wrote", () => {
+    expect(toMessageView(message("USER", "PRODUCER")).fromProducerId).toBe(
+      "pr-team",
+    );
+    expect(toMessageView(message("USER", "TALENT")).fromProducerId).toBeNull();
+    expect(
+      toMessageView(message("SYSTEM", "PRODUCER")).fromProducerId,
+    ).toBeNull();
   });
 });

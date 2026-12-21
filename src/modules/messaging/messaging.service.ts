@@ -33,7 +33,10 @@ import {
 import { CacheService } from "../../infra/cache/cache.service";
 import { BookingService } from "../booking/booking.service";
 import { ProducerRepository } from "../producer/producer.repository";
-import { ProjectAccessService } from "../project-team/project-access.service";
+import {
+  hiddenFromMember,
+  ProjectAccessService,
+} from "../project-team/project-access.service";
 import { TalentRepository } from "../talent/talent.repository";
 
 import { sanitizeMessageBody } from "../../common/anti-leakage/anti-leakage";
@@ -190,16 +193,12 @@ export class MessagingService {
     threadId: string,
     input: SendMessageInput,
   ): Promise<SendMessageResult> {
-    const { thread, side, member } = await this.expectViewerSide(
-      userId,
-      threadId,
-    );
+    const { thread, side } = await this.expectViewerSide(userId, threadId);
     // A block silences the thread in both directions. Checked before the
     // closed guard so the talent learns WHY they cannot write. The producer
     // gets the answer any closed thread gives (round 4 simplification 02:
-    // the block is never revealed to them). UX phase B6: so does a team
-    // member whose own producer profile the talent blocked.
-    if (isBlocked(thread) || member?.blocked) {
+    // the block is never revealed to them).
+    if (isBlocked(thread)) {
       if (side === "PRODUCER") {
         throw new ThreadClosedError(
           "This thread is closed — no new messages can be sent.",
@@ -561,7 +560,7 @@ export class MessagingService {
     userId: string,
     thread: ThreadWithEmbeds,
     side: ViewerSide,
-    member: TeamMemberOnThread | null = null,
+    member = false,
   ): Promise<ThreadView> {
     const viewer = await this.viewerFor(userId, side);
     // UX phase B6: the unread count is the project producer's; a team
@@ -653,9 +652,10 @@ export class MessagingService {
 
   /**
    * Load thread + verify the actor is one of its two participants or (UX
-   * phase B6) a team member of its project with MESSAGE (`member` set).
+   * phase B6) a team member of its project with MESSAGE (`member` true).
    * Returns 404 (not 403) on mismatch so we don't leak the existence
-   * of someone else's thread id; 403 PROJECT_PERMISSION_DENIED for a team
+   * of someone else's thread id, and for a team member whose own producer
+   * profile the talent blocked; 403 PROJECT_PERMISSION_DENIED for a team
    * member whose permission does not allow messaging.
    */
   private async expectViewerSide(
@@ -664,7 +664,7 @@ export class MessagingService {
   ): Promise<{
     thread: ThreadWithApplicationStatus;
     side: ViewerSide;
-    member: TeamMemberOnThread | null;
+    member: boolean;
   }> {
     const { side, profileId } = await this.resolveSide(userId);
     const thread = await this.repo.findById(threadId);
@@ -677,13 +677,16 @@ export class MessagingService {
         ProjectActions.MESSAGE,
         "Thread not found",
       );
-      return {
-        thread,
-        side,
-        member: {
-          blocked: thread.talent.blockedProducers?.includes(profileId) ?? false,
-        },
-      };
+      if (
+        hiddenFromMember(
+          thread.talent.blockedProducers ?? [],
+          profileId,
+          thread.producerId,
+        )
+      ) {
+        throw new NotFoundError("Thread not found");
+      }
+      return { thread, side, member: true };
     }
     if (side === "TALENT" && thread.talentId !== profileId) {
       throw new NotFoundError("Thread not found");
@@ -693,17 +696,8 @@ export class MessagingService {
     if (side === "TALENT" && thread.application.status === "REJECTED") {
       throw new NotFoundError("Thread not found");
     }
-    return { thread, side, member: null };
+    return { thread, side, member: false };
   }
-}
-
-/**
- * UX phase B6: the caller is on the thread as a team member of its project,
- * not as its producer. `blocked`: the talent blocked the member's own
- * producer profile (their messages are refused like a closed thread's).
- */
-interface TeamMemberOnThread {
-  readonly blocked: boolean;
 }
 
 // ---------------------------------------------------------------------------

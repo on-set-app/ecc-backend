@@ -925,6 +925,10 @@ describe("ApplicationService.listForProducer", () => {
     expect(repo.listForProducer.mock.calls[0][0]).not.toHaveProperty(
       "excludeBlockedBy",
     );
+    // The owner: no member filter either.
+    expect(repo.listForProducer.mock.calls[0][0]).not.toHaveProperty(
+      "hiddenFromMember",
+    );
   });
 
   it("maps no folder → empty status list (= no filter)", async () => {
@@ -1932,20 +1936,46 @@ describe("ApplicationService — project team (UX phase B6)", () => {
     },
   );
 
-  it("closes the application to a member the talent blocked, even on someone else's project", async () => {
+  it("hides the application (404) from a member whose own producer the talent blocked", async () => {
     const { svc, repo } = asMember("EDITOR");
     const app = makeEmbed({ status: "SUBMITTED" }, "PUBLISHED", "p2");
-    repo.findById.mockResolvedValue({
+    const blocked = {
       ...app,
       talent: { ...app.talent, blockedProducers: ["p1"] },
-    } as ApplicationWithEmbeds);
+    } as ApplicationWithEmbeds;
+    repo.findById.mockResolvedValue(blocked);
+    repo.findManyByIds.mockResolvedValue([blocked]);
+    await expect(svc.getOneForProducer("u-prod", "a1")).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
     await expect(svc.shortlist("u-prod", "a1")).rejects.toBeInstanceOf(
-      ApplicationClosedError,
+      NotFoundError,
+    );
+    await expect(
+      svc.assertProducerMay("u-prod", "a1", "NOTE_VIEW"),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    await expect(svc.rejectMany("u-prod", ["a1"])).rejects.toBeInstanceOf(
+      NotFoundError,
     );
     expect(repo.transition).not.toHaveBeenCalled();
+    expect(repo.transitionMany).not.toHaveBeenCalled();
   });
 
-  it("lists a viewer's project with the owner's blocks on the Booked folder", async () => {
+  it("keeps a talent who blocked the owner readable but closed to a member (the owner's rule)", async () => {
+    const { svc, repo } = asMember("EDITOR");
+    const app = makeEmbed({ status: "BOOKED" }, "PUBLISHED", "p2");
+    repo.findById.mockResolvedValue({
+      ...app,
+      producerSeenAt: new Date(),
+      talent: { ...app.talent, blockedProducers: ["p2"] },
+    } as ApplicationWithEmbeds);
+    await expect(svc.getOneForProducer("u-prod", "a1")).resolves.toBeDefined();
+    await expect(svc.reject("u-prod", "a1")).rejects.toBeInstanceOf(
+      ApplicationClosedError,
+    );
+  });
+
+  it("lists a viewer's project with the owner's blocks on the Booked folder, and their own on every folder", async () => {
     const { svc, repo } = asMember("VIEWER");
     repo.listForProducer.mockResolvedValue([]);
     await svc.listForProducer("u-prod", "pr1", {
@@ -1954,7 +1984,21 @@ describe("ApplicationService — project team (UX phase B6)", () => {
       folder: "booked",
     });
     expect(repo.listForProducer).toHaveBeenCalledWith(
-      expect.objectContaining({ excludeBlockedBy: "p2" }),
+      expect.objectContaining({
+        excludeBlockedBy: "p2",
+        hiddenFromMember: "p1",
+      }),
+    );
+    await svc.listForProducer("u-prod", "pr1", {
+      limit: 20,
+      sort: "TRUST",
+      folder: "shortlist",
+    });
+    expect(repo.listForProducer.mock.calls[1][0]).toMatchObject({
+      hiddenFromMember: "p1",
+    });
+    expect(repo.listForProducer.mock.calls[1][0]).not.toHaveProperty(
+      "excludeBlockedBy",
     );
   });
 

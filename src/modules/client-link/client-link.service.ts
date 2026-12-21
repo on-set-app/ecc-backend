@@ -92,7 +92,12 @@ export class ClientLinkService {
     }
     const role = await this.links.findRoleInProject(input.roleId, projectId);
     if (!role) throw new NotFoundError("Role not found");
-    await this.expectApplications(input.roleId, input.applicationIds);
+    await this.expectApplications(
+      userId,
+      project.producerId,
+      input.roleId,
+      input.applicationIds,
+    );
 
     const now = new Date();
     const result = await this.links.createCapped(
@@ -203,7 +208,15 @@ export class ClientLinkService {
     );
   }
 
+  /**
+   * Every id a live application on the role whose talent has not blocked
+   * the project's producer or (UX phase B6) the caller's own producer
+   * profile; a blocked one is refused like any other unusable id, so the
+   * block is not revealed.
+   */
   private async expectApplications(
+    userId: string,
+    projectProducerId: string,
     roleId: string,
     applicationIds: readonly string[],
   ): Promise<void> {
@@ -213,11 +226,18 @@ export class ClientLinkService {
         "Each person can appear on a link once.",
       );
     }
-    const found = await this.links.findApplicationsOnRole(
-      roleId,
-      applicationIds,
+    const [found, callerProducerId] = await Promise.all([
+      this.links.findApplicationsOnRole(roleId, applicationIds),
+      this.links.findProducerIdOf(userId),
+    ]);
+    const producerIds = [projectProducerId, callerProducerId].filter(
+      (id): id is string => id !== null,
     );
-    const usable = found.filter((a) => a.status !== "WITHDRAWN");
+    const usable = found.filter(
+      (a) =>
+        a.status !== "WITHDRAWN" &&
+        !producerIds.some((id) => a.talent.blockedProducers.includes(id)),
+    );
     if (usable.length !== applicationIds.length) {
       throw new ClientLinkApplicationsInvalidError(
         "Applications not on this role",

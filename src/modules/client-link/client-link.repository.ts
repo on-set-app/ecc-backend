@@ -57,9 +57,16 @@ const OWNER_STATE_SELECT = {
   },
 } satisfies Prisma.ProjectSelect;
 
+// UX phase B6: the link creator's own producer profile, whose blocks hide
+// talents from the link too (linkProducerIds).
+const CREATOR_SELECT = {
+  select: { producerProfile: { select: { id: true } } },
+} satisfies Prisma.UserDefaultArgs;
+
 const PAGE_SELECT = {
   id: true,
   ownerUserId: true,
+  owner: CREATOR_SELECT,
   includePhotos: true,
   includeNotes: true,
   pin: true,
@@ -91,6 +98,7 @@ const VIEW_INCLUDE = {
   role: { select: { title: true } },
   _count: { select: { entries: true } },
   project: { select: { producerId: true } },
+  owner: CREATOR_SELECT,
   entries: {
     orderBy: { position: "asc" },
     select: { application: { select: ENTRY_APPLICATION_SELECT } },
@@ -225,13 +233,28 @@ export class ClientLinkRepository {
     });
   }
 
+  /** UX phase B6: the caller's own producer profile id, if any. */
+  async findProducerIdOf(userId: string): Promise<string | null> {
+    const producer = await this.prisma.producerProfile.findUnique({
+      where: { userId },
+      select: { id: true },
+    });
+    return producer?.id ?? null;
+  }
+
   findApplicationsOnRole(
     roleId: string,
     applicationIds: readonly string[],
-  ): Promise<{ id: string; status: string }[]> {
+  ): Promise<
+    { id: string; status: string; talent: { blockedProducers: string[] } }[]
+  > {
     return this.prisma.application.findMany({
       where: { roleId, id: { in: [...applicationIds] } },
-      select: { id: true, status: true },
+      select: {
+        id: true,
+        status: true,
+        talent: { select: { blockedProducers: true } },
+      },
     });
   }
 

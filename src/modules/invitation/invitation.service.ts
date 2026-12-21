@@ -31,6 +31,7 @@ import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import { ApplicationRepository } from "../application/application.repository";
 import { roleNotOpenReason } from "../application/role-open";
+import { talentHasNotBlocked } from "../booking/booking-closed";
 import { ProducerRepository } from "../producer/producer.repository";
 import { ProjectAccessService } from "../project-team/project-access.service";
 import { TalentRepository } from "../talent/talent.repository";
@@ -239,19 +240,22 @@ export class InvitationService {
   ): Promise<SentInvitationListResult> {
     const producer = await this.producers.findByUserId(userId);
     if (!producer) throw new ForbiddenError("Producer profile required");
-    const memberProjects = this.access.memberProjectsWhere(
-      userId,
-      ProjectActions.TALENT_INVITE,
-    );
+    const memberIds = await this.memberProjectIds(userId);
     const rows = await this.repo.listSentByProducer({
-      scope: memberProjects
-        ? {
-            OR: [
-              { producerId: producer.id },
-              { role: { project: memberProjects } },
-            ],
-          }
-        : { producerId: producer.id },
+      scope:
+        memberIds.length > 0
+          ? {
+              OR: [
+                { producerId: producer.id },
+                // A talent who blocked the member's own producer profile
+                // is out of that member's sight.
+                {
+                  role: { projectId: { in: memberIds } },
+                  talent: talentHasNotBlocked(producer.id),
+                },
+              ],
+            }
+          : { producerId: producer.id },
       talentId: query.talentId,
       roleId: query.roleId,
       limit: SENT_INVITATIONS_MAX,
@@ -281,13 +285,10 @@ export class InvitationService {
     );
 
     const now = new Date();
-    const memberProjects = this.access.memberProjectsWhere(
-      userId,
-      ProjectActions.TALENT_INVITE,
-    );
+    const memberIds = await this.memberProjectIds(userId);
     const candidates = await this.repo.listOpenRoleCandidates(
-      memberProjects
-        ? { OR: [{ producerId: producer.id }, memberProjects] }
+      memberIds.length > 0
+        ? { OR: [{ producerId: producer.id }, { id: { in: memberIds } }] }
         : { producerId: producer.id },
       INVITE_ROLES_MAX,
     );
@@ -341,5 +342,14 @@ export class InvitationService {
     const refreshed = await this.repo.findById(invitationId);
     if (!refreshed) throw new NotFoundError("Invitation not found");
     return toInvitationView(refreshed);
+  }
+
+  /** UX phase B6: the projects the caller may invite to as a team member. */
+  private async memberProjectIds(userId: string): Promise<string[]> {
+    const projects = await this.access.memberProjects(
+      userId,
+      ProjectActions.TALENT_INVITE,
+    );
+    return projects.map((project) => project.id);
   }
 }

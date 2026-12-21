@@ -1261,12 +1261,32 @@ describe("MessagingService — project team (UX phase B6)", () => {
     expect(view.unreadCount).toBe(0);
   });
 
-  it("closes the thread to a member the talent blocked", async () => {
+  it("hides the thread (404) from a member whose own producer the talent blocked", async () => {
     const { service, repo } = asMember("EDITOR");
     const thread = makeThreadRow();
     repo.findById.mockResolvedValue({
       ...thread,
       talent: { ...thread.talent, blockedProducers: ["p-member"] },
+    });
+    await expect(
+      service.sendMessage("u-member", "th1", { body: "hi" }),
+    ).rejects.toThrow(NotFoundError);
+    await expect(service.getThread("u-member", "th1")).rejects.toThrow(
+      NotFoundError,
+    );
+    await expect(
+      service.listMessages("u-member", "th1", { limit: 20 }),
+    ).rejects.toThrow(NotFoundError);
+    expect(repo.appendUserMessageInTransaction).not.toHaveBeenCalled();
+  });
+
+  it("closes the thread to a member when the talent blocked the project's producer", async () => {
+    const { service, repo } = asMember("EDITOR");
+    const thread = makeThreadRow();
+    repo.findById.mockResolvedValue({
+      ...thread,
+      closedAt: new Date(),
+      talent: { ...thread.talent, blockedProducers: [thread.producerId] },
     });
     await expect(
       service.sendMessage("u-member", "th1", { body: "hi" }),

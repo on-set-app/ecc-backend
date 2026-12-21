@@ -1158,6 +1158,18 @@ model ProjectInvite {
   @@index([invitedByUserId, createdAt])
 }
 
+// Invite emails sent to one address in its current 24-hour window, from
+// every inviter together: the per-address cap. Keyed by a SHA-256 of the
+// trimmed, lower-cased address, never the address. A row whose window has
+// long ended is deleted by the next invite email (ProjectTeamRepository).
+model ProjectInviteEmailQuota {
+  emailHash   String   @id
+  count       Int
+  windowStart DateTime
+
+  @@index([windowStart])
+}
+
 model Role {
   id              String           @id @default(cuid())
   projectId       String

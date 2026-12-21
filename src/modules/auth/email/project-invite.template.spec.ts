@@ -78,4 +78,38 @@ describe("renderProjectInviteEmail (UX phase B6)", () => {
     expect(mail.text).not.toContain("example-casting.com");
     expect(mail.subject).not.toContain("01012345678");
   });
+
+  it("drops invisible and direction-changing characters from the producer's text", () => {
+    const mail = renderProjectInviteEmail({
+      companyName: "Nile\u202E oC\u202C\u200B Pictures\u0007",
+      projectTitle: "\u2067Spring\u2069 \uFEFFshoot\u061C",
+      permission: "VIEWER",
+      locale: "en",
+      expiresInDays: 14,
+    });
+    for (const out of [mail.subject, mail.text, mail.html]) {
+      expect(out).not.toMatch(
+        /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u061C\u180E\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/,
+      );
+    }
+    expect(mail.subject).toContain("Nile oC Pictures");
+    expect(mail.text).toContain("“Spring shoot”");
+  });
+
+  it.each(["en", "ar"] as const)(
+    "leaves the title out until moderation has passed it (%s)",
+    (locale) => {
+      const mail = renderProjectInviteEmail({
+        companyName: "Nile Pictures",
+        projectTitle: null,
+        permission: "EDITOR",
+        locale,
+        expiresInDays: 14,
+      });
+      expect(mail.text).toContain("Nile Pictures");
+      expect(mail.text).not.toMatch(/[“«]/);
+      expect(mail.html).not.toMatch(/[“«]/);
+      expect(mail.text).not.toContain("null");
+    },
+  );
 });

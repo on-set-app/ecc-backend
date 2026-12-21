@@ -23,6 +23,10 @@ the usual problem+json envelope (`code`, `status`, `title`, `detail`, `params`).
   client link `ownerUserId`, invite `invitedByUserId`).
 - Access is read from the database on every request (no cache): removing a member or lowering a
   permission takes effect on their next request.
+- The owner's standing carries over to the team. While the owner's account is suspended or their
+  company is hidden by moderation, members keep the reads the owner keeps and may leave; every other
+  action answers 403 `PROJECT_OWNER_UNAVAILABLE` (section 3). Once the owner's account or company is
+  deleted, members have no access at all.
 
 ## 2. Enums (new)
 
@@ -38,7 +42,12 @@ Constants: `PROJECT_TEAM_MAX = 20` (members + `PENDING` invites per project; an 
 until it is revoked or replaced, so a resend never changes the count),
 `PROJECT_INVITE_TTL_DAYS = 14` (from the last send), `PROJECT_INVITE_RESEND_COOLDOWN_SECONDS = 600`,
 `PROJECT_INVITE_MAX_SENDS = 5` (per invite), `PROJECT_INVITES_PER_DAY = 30` (new invites per inviter,
-rolling 24 hours).
+rolling 24 hours), `PROJECT_INVITE_EMAILS_PER_ADDRESS_PER_DAY = 3` (invite emails one address receives per
+24 hours, from every inviter together).
+
+New table `ProjectInviteEmailQuota` (`emailHash` = SHA-256 of the lower-cased address, `count`,
+`windowStart`): the per-address email counter. It holds no address; rows older than a day are
+swept on the next send.
 
 ## 3. Permission matrix
 
@@ -47,6 +56,16 @@ Y = allowed. A **member** without the permission gets **403 `PROJECT_PERMISSION_
 member, or removed) gets the same **404** a stranger gets today (`NOT_FOUND`, "Project / Role /
 Application / Booking / Client link / Thread not found"). A talent or admin token on a PRODUCER route
 gets **403 `FORBIDDEN`** (role guard, unchanged); no token **401 `UNAUTHORIZED`**.
+
+**The owner's standing.** While the project owner's account is suspended, or their company is hidden by
+moderation, a member keeps `PROJECT_VIEW`, `APPLICANT_VIEW`, `NOTE_VIEW`, `BOOKING_VIEW`, `TEAM_VIEW` and
+`TEAM_LEAVE`; any other action answers **403 `PROJECT_OWNER_UNAVAILABLE`** (`params: { action }`),
+including reading a thread (`MESSAGE`) and managing client links. The member's own permission is checked
+first, so an action their permission never allowed still answers `PROJECT_PERMISSION_DENIED`. Opening an
+applicant still stamps it seen, as the owner's own read does. The read lists (`GET /v1/projects/me`,
+`GET /v1/projects/me/stats`, `GET /v1/bookings`) keep such projects; `GET /v1/invitations/sent` and
+`GET /v1/invitations/roles` leave them out. Once the owner's account or company is deleted, members get
+the stranger's 404 and the project leaves their lists.
 
 | action (`ProjectAction`) | endpoints | OWNER | EDITOR | REVIEWER | VIEWER |
 |---|---|:-:|:-:|:-:|:-:|
@@ -81,10 +100,23 @@ Not project actions, so not widened: talent search, saved talent and `GET /v1/ta
 member's **own** account rules (search lock, visibility, blocks). The applicant screen's data
 (`ApplicationView`: talent preview, attached media, notes) is project-scoped and works for every member.
 
-Blocks: a talent's block of the **project's** producer applies as today. A block of the **member's
-own** producer profile makes that talent's application, booking and thread read-only for that member
-exactly as a block does for the owner: changes answer `403 APPLICATION_CLOSED` / `403 BOOKING_CLOSED`,
-a message answers `409 THREAD_CLOSED`, an invite-to-apply answers `404 NOT_FOUND` ("Talent not found").
+Blocks:
+- A talent's block of the **project's** producer applies as today, to the owner and every member alike:
+  the application, booking and thread stay readable and turn read-only (changes answer
+  `403 APPLICATION_CLOSED` / `403 BOOKING_CLOSED`, a message `409 THREAD_CLOSED`).
+- A talent's block of a **member's own** producer profile hides that talent from that member, as from a
+  stranger: their application, its notes, their booking and their thread answer `404 NOT_FOUND`
+  ("Application / Booking / Thread not found"); they are left out of the member's applicant list,
+  `GET /v1/bookings` and `GET /v1/invitations/sent`; a bulk reject that names one answers 404 for the
+  whole batch; an invite-to-apply answers `404 NOT_FOUND` ("Talent not found"). The owner and the other
+  members are not affected. The project's folder counts (`GET /v1/projects/:id/stats`,
+  `GET /v1/projects/me/stats`) are not filtered per member.
+- Client links: creating one refuses (400 `CLIENT_LINK_APPLICATIONS_INVALID`, the answer for any unusable
+  id) an applicant whose talent blocked the project's producer or the caller's own producer profile. The
+  public link page leaves out applicants whose talent blocked the project's producer or the producer
+  profile of the link's creator.
+- Producer-side `MessageView` carries `fromProducerId` on a person's message, so a talent can block the
+  teammate who wrote (section 5).
 
 ## 4. New endpoints
 
@@ -135,10 +167,18 @@ Body `{ "email": "new@example.com", "permission": "EDITOR" | "REVIEWER" | "VIEWE
 and lower-cased, max 254).
 
 - The answer is the same whether or not the address has an ON-SET account (no enumeration). An email is
-  always sent to the address (no link, nothing to sign in with; in the account's language when the address
+  sent to the address (no link, nothing to sign in with; in the account's language when the address
   has an open account, else the owner's). A bell notification `PROJECT_TEAM_INVITE` is added only when the
-  address belongs to a producer account with a verified email. Email delivery is best effort: a provider
-  failure is logged and the invite stands (the owner can resend).
+  address belongs to a producer account with a verified email; the answer does not wait for it. Email
+  delivery is best effort: a provider failure is logged and the invite stands (the owner can resend).
+- The email names the project only once the project has passed moderation (published at least once and
+  not hidden); before that it names the company alone. Control, bidi and invisible characters are removed
+  from the company name and the title before they go into the email.
+- One address receives at most 3 invite emails per 24 hours, from all inviters together. Past that the
+  invite is still created and the answer is the same 201; only the email is skipped (the bell row, when
+  due, is still added).
+- `403 PROJECT_INVITE_EMAIL_UNVERIFIED` until the owner has proven their own sign-in email (a sign-in code
+  sent to it, a reset, or Apple / Google). Checked after the access check and before the other refusals.
 - `409 PROJECT_MEMBER_EXISTS` (`params.permission`) when the email is the owner's own or a current
   member's (the owner already sees both).
 - `409 PROJECT_INVITE_EXISTS` (`params.inviteId`) when a live `PENDING` invite exists for the email
@@ -155,7 +195,8 @@ and lower-cased, max 254).
 ### `POST /v1/projects/:projectId/team/invites/:inviteId/resend` (TEAM_MANAGE) → 200 `ProjectInviteView`
 
 A `PENDING` invite (live or expired): new `expiresAt` (14 days from now), `sendCount + 1`, email (and
-bell row) sent again.
+bell row) sent again under the same rules as a new invite (title after moderation, the per-address cap,
+403 `PROJECT_INVITE_EMAIL_UNVERIFIED` for an unproven owner).
 - `409 PROJECT_INVITE_NOT_PENDING` (`params.status`) for ACCEPTED, DECLINED or REVOKED.
 - `429 PROJECT_INVITE_SEND_LIMIT` `{ reason: "COOLDOWN", retryAfterSeconds }` within 10 minutes of the
   last send; `{ reason: "MAX_SENDS", max: 5 }` once it was sent 5 times.
@@ -178,7 +219,8 @@ The owner removes any member (TEAM_MANAGE); a member removes themselves with `:u
 own id (TEAM_LEAVE). 404 when the target is not a member, or the caller has no access. The owner calling it
 with `me` or their own id gets 403 `PROJECT_PERMISSION_DENIED` (`action: "TEAM_LEAVE"`: an owner cannot
 leave). A member removing someone else gets 403 `PROJECT_PERMISSION_DENIED` (`action: "TEAM_MANAGE"`).
-Their notes, messages and client links stay.
+Their notes and messages stay. The client links they made on the project are turned off in the same
+transaction (the link page then answers 410, as for an expired link).
 
 ### `GET /v1/project-invites/me` → 200
 
@@ -208,8 +250,8 @@ proving the email (login code, reset, Apple / Google); accepting also needs the 
   wrong account, an unverified address, an unknown id all answer the same).
 - 403 `PRODUCER_PROFILE_REQUIRED` without a producer profile.
 - `409 PROJECT_INVITE_NOT_PENDING` (`params.status`: ACCEPTED, DECLINED, REVOKED or EXPIRED).
-- `409 PROJECT_MEMBER_EXISTS` when the caller already has access (owner or member); the invite stays
-  pending.
+- `409 PROJECT_MEMBER_EXISTS` (`params.permission`) when the caller already has access (owner or
+  member), also when the same person accepts two invites to one project at once; the invite stays pending.
 - The owner gets a `PROJECT_TEAM_JOINED` bell row.
 - Concurrency: the invite row is locked (`FOR UPDATE`): two accepts give one member and one 409;
   accept racing revoke gives exactly one winner.
@@ -234,6 +276,9 @@ notification.
 - `ApplicationView.noteCount` (producer reads only) now counts the team's notes on the applicant.
 - `MessageView` gains `fromSide?: "TALENT" | "PRODUCER" | null` (null on SYSTEM lines). Place a bubble on
   the team's side when `fromSide` is the viewer's side, even when `fromId` is a teammate's.
+- `MessageView` gains `fromProducerId?: string | null`: on a person's message written from the producer
+  side, the writer's own producer profile id (a teammate's, not always the project's); null otherwise. The
+  talent app can pass it to `POST /v1/talents/me/block`.
 - Notifications: `PROJECT_TEAM_INVITE` (to the invitee; `subjectType: "project"`, `subjectId`: project id,
   `actionRoute: "/project-invites"`, params `producer` = the project's company, `project`, STANDARD) and
   `PROJECT_TEAM_JOINED` (to the owner; same subject, `actionRoute: "/projects/<projectId>/team"`, params
@@ -248,6 +293,9 @@ notification.
   company (as for the owner); the bubble's `fromDisplayName` is the sender's company name.
 - Read state stays the owner's: a member's `POST /threads/:id/read` writes nothing, and the member's
   thread view reports `unreadCount: 0`.
+- Unread is decided by the writer's side, not by "not me": a teammate's message is never unread for the
+  owner. The app-icon badge (`GET /v1/notifications/me/unread-count`, push badges) and the Messages tab
+  (`GET /v1/threads/me` `totalUnreadCount`) use the same rule, so they agree.
 - Redaction, blocks and closed threads apply to members exactly as to the owner. Reviewers and viewers
   get 403 `PROJECT_PERMISSION_DENIED` on the thread routes.
 - Talent-facing views do not change.
@@ -257,6 +305,8 @@ notification.
 - Shared within the project only: owner and members read every note on an applicant of that project;
   never in a talent payload, event, notification or audit row (unchanged rule).
 - A client link with `includeNotes` still shows only the link creator's own notes.
+- A client's picks on a link notify the link's creator only while they may still manage the project's
+  client links (owner, or a current editor whose owner is in good standing).
 - Notes written before this step were the owner's private notes; they become visible to members the
   owner adds.
 
@@ -270,6 +320,8 @@ notification.
 | `PROJECT_MEMBER_EXISTS` | 409 | `permission` | the email / caller already has access |
 | `PROJECT_INVITE_NOT_PENDING` | 409 | `status` | resend / revoke / accept / decline on a non-pending (or expired, for accept/decline) invite |
 | `PROJECT_INVITE_SEND_LIMIT` | 429 | `reason` (`DAILY`, `COOLDOWN`, `MAX_SENDS`), `max?`, `retryAfterSeconds?` | invite email volume caps |
+| `PROJECT_OWNER_UNAVAILABLE` | 403 | `action` | the owner is suspended or hidden by moderation; members may only read and leave |
+| `PROJECT_INVITE_EMAIL_UNVERIFIED` | 403 | – | the owner has not proven their own sign-in email, so cannot invite or resend |
 
 ## 9. What the old app build sees
 
@@ -284,4 +336,5 @@ notification.
 ## 10. Account closure
 
 Closing an account (`DELETE /v1/me`) removes its memberships, the memberships of its projects, and
-revokes the pending invites of its projects, in the same transaction as the rest of the closure.
+revokes the pending invites of its projects, in the same transaction as the rest of the closure. The
+client links it made on other producers' projects are turned off in the same transaction.

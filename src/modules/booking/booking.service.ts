@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
-import type { BookingStatus, ProducerProfile } from "@prisma/client";
+import type { BookingStatus, Prisma } from "@prisma/client";
 
 import {
   Events,
@@ -37,10 +37,17 @@ import {
 import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import { ProducerRepository } from "../producer/producer.repository";
-import { ProjectAccessService } from "../project-team/project-access.service";
+import {
+  hiddenFromMember,
+  ProjectAccessService,
+} from "../project-team/project-access.service";
 import { TalentRepository } from "../talent/talent.repository";
 
-import { isBookingClosed, type BookingPair } from "./booking-closed";
+import {
+  isBookingClosed,
+  talentHasNotBlocked,
+  type BookingPair,
+} from "./booking-closed";
 import { toBookingView, type BookingWithEmbeds } from "./booking.mapper";
 import { BookingRepository } from "./booking.repository";
 import { emitSettled } from "../../common/events/emit-settled";
@@ -137,7 +144,8 @@ export class BookingService {
     }
 
     // Access: 404 not 403 for a stranger — don't leak existence of someone
-    // else's application.
+    // else's application. UX phase B6: a team member whose own producer the
+    // talent blocked does not see the application at all.
     await this.access.check(
       userId,
       producer.id,
@@ -146,12 +154,17 @@ export class BookingService {
       "Application not found",
     );
     const projectProducerId = app.role.project.producerId;
-    // The talent blocked the project's producer, or the acting team
-    // member's own: no new offer, whatever the state.
     if (
-      app.talent.blockedProducers.includes(projectProducerId) ||
-      app.talent.blockedProducers.includes(producer.id)
+      hiddenFromMember(
+        app.talent.blockedProducers,
+        producer.id,
+        projectProducerId,
+      )
     ) {
+      throw new NotFoundError("Application not found");
+    }
+    // The talent blocked this producer: no new offer, whatever the state.
+    if (app.talent.blockedProducers.includes(projectProducerId)) {
       throw new BookingClosedError();
     }
 
@@ -235,12 +248,12 @@ export class BookingService {
     bookingId: string,
     input: CancelBookingInput,
   ): Promise<BookingView> {
-    const { booking, producer } = await this.expectProducerAccess(
+    const { booking } = await this.expectProducerAccess(
       userId,
       bookingId,
       ProjectActions.BOOKING_MANAGE,
     );
-    this.assertOpen(booking, producer.id);
+    this.assertOpen(booking);
     if (booking.status !== "ISSUED" && booking.status !== "ACCEPTED") {
       throw new BookingInvalidTransitionError(
         `Cannot cancel booking in ${booking.status.toLowerCase()} state`,
@@ -276,12 +289,12 @@ export class BookingService {
     bookingId: string,
     _input: CompleteBookingInput,
   ): Promise<BookingView> {
-    const { booking, producer } = await this.expectProducerAccess(
+    const { booking } = await this.expectProducerAccess(
       userId,
       bookingId,
       ProjectActions.BOOKING_MANAGE,
     );
-    this.assertOpen(booking, producer.id);
+    this.assertOpen(booking);
     if (booking.status !== "ACCEPTED") {
       throw new BookingInvalidTransitionError(
         `Can only complete ACCEPTED bookings (current: ${booking.status.toLowerCase()})`,
@@ -369,23 +382,23 @@ export class BookingService {
    * on an ACCEPTED booking, from the talent row this read already loads, so
    * the reveal costs no extra query. UX phase B6: a team member reads the
    * booking; the allergies only with BOOKING_MANAGE (the people who run the
-   * shoot), never for a reviewer or a viewer, nor for a member whose own
-   * producer profile the talent blocked.
+   * shoot), never for a reviewer or a viewer.
    */
   async getOneForProducer(
     userId: string,
     bookingId: string,
   ): Promise<BookingView> {
-    const { booking, producer, permission } = await this.expectProducerAccess(
+    const { booking, permission } = await this.expectProducerAccess(
       userId,
       bookingId,
       ProjectActions.BOOKING_VIEW,
     );
     return toBookingView(booking, "full", {
       viewer: "producer",
-      talentAllergies:
-        projectPermissionAllows(permission, ProjectActions.BOOKING_MANAGE) &&
-        !booking.talent.blockedProducers.includes(producer.id),
+      talentAllergies: projectPermissionAllows(
+        permission,
+        ProjectActions.BOOKING_MANAGE,
+      ),
     });
   }
 
@@ -405,18 +418,22 @@ export class BookingService {
     const cursorId = decodeCursor(query.cursor)?.id;
     const statuses =
       query.folder === undefined ? [] : FOLDER_TO_STATUSES[query.folder];
-    const memberProjects = this.access.memberProjectsWhere(
-      userId,
-      ProjectActions.BOOKING_VIEW,
-    );
-    const scope = memberProjects
-      ? {
-          OR: [
-            { producerId: producer.id },
-            { role: { project: memberProjects } },
-          ],
-        }
-      : { producerId: producer.id };
+    const memberIds = (
+      await this.access.memberProjects(userId, ProjectActions.BOOKING_VIEW)
+    ).map((p) => p.id);
+    // A member's rows leave out talents who blocked their own producer.
+    const scope: Prisma.BookingWhereInput =
+      memberIds.length > 0
+        ? {
+            OR: [
+              { producerId: producer.id },
+              {
+                role: { projectId: { in: memberIds } },
+                talent: talentHasNotBlocked(producer.id),
+              },
+            ],
+          }
+        : { producerId: producer.id };
     const rows = await this.repo.listForProducer(scope, {
       statuses,
       cursorId,
@@ -598,22 +615,9 @@ export class BookingService {
   // Helpers
   // ===========================================================================
 
-  /**
-   * 403 BOOKING_CLOSED while the talent has blocked the producer, or (UX
-   * phase B6) the acting team member's own producer profile (producer-side
-   * actions pass it).
-   */
-  private assertOpen(
-    booking: BookingWithEmbeds,
-    actorProducerId?: string,
-  ): void {
-    if (
-      isBookingClosed(booking) ||
-      (actorProducerId !== undefined &&
-        booking.talent.blockedProducers.includes(actorProducerId))
-    ) {
-      throw new BookingClosedError();
-    }
+  /** 403 BOOKING_CLOSED while the talent has blocked the producer. */
+  private assertOpen(booking: BookingWithEmbeds): void {
+    if (isBookingClosed(booking)) throw new BookingClosedError();
   }
 
   /** The booking moved between the read and the guarded write. */
@@ -655,18 +659,15 @@ export class BookingService {
 
   /**
    * The booking's project is the actor's, or (UX phase B6) the actor is on
-   * its team with a permission that allows `action`. 404 without access,
-   * 403 PROJECT_PERMISSION_DENIED for a member the matrix refuses.
+   * its team with a permission that allows `action`. 404 without access (or
+   * for a member whose own producer the talent blocked), 403
+   * PROJECT_PERMISSION_DENIED for a member the matrix refuses.
    */
   private async expectProducerAccess(
     userId: string,
     bookingId: string,
     action: ProjectAction,
-  ): Promise<{
-    booking: BookingWithEmbeds;
-    producer: ProducerProfile;
-    permission: ProjectPermission;
-  }> {
+  ): Promise<{ booking: BookingWithEmbeds; permission: ProjectPermission }> {
     const producer = await this.producers.findByUserId(userId);
     if (!producer) {
       throw new ForbiddenError("Producer profile required");
@@ -680,7 +681,16 @@ export class BookingService {
       action,
       "Booking not found",
     );
-    return { booking, producer, permission };
+    if (
+      hiddenFromMember(
+        booking.talent.blockedProducers,
+        producer.id,
+        booking.producerId,
+      )
+    ) {
+      throw new NotFoundError("Booking not found");
+    }
+    return { booking, permission };
   }
 
   private async expectTalentOwnership(

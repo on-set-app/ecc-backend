@@ -125,5 +125,12 @@ export const PROJECT_INVITE_MAX_SENDS = 5;
 /** New invites one owner may send in a rolling 24 hours (429, reason DAILY). */
 export const PROJECT_INVITES_PER_DAY = 30;
 
+/**
+ * Invite emails one address may receive in a 24-hour window, from every
+ * inviter together. Past it the invite is still made or renewed and the
+ * answer is the same; only the email is skipped.
+ */
+export const PROJECT_INVITE_EMAILS_PER_ADDRESS_PER_DAY = 3;
+
 /** Invites (pending and declined) listed on the owner's team screen. */
 export const PROJECT_TEAM_INVITES_LISTED = 50;

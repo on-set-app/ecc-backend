@@ -130,6 +130,17 @@ export async function closeAccountActivity(
     await tx.projectMember.deleteMany({
       where: { OR: [{ userId: args.userId }, { project: { producerId } }] },
     });
+    // The client links they made on other producers' projects go off with
+    // their place on those teams (links on their own projects already read
+    // as expired once the account is closed).
+    await tx.clientLink.updateMany({
+      where: {
+        ownerUserId: args.userId,
+        disabledAt: null,
+        project: { producerId: { not: producerId } },
+      },
+      data: { disabledAt: now },
+    });
     await tx.projectInvite.updateMany({
       where: { project: { producerId }, status: "PENDING" },
       data: { status: "REVOKED", respondedAt: now },

@@ -44,7 +44,10 @@ import {
 import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import { ProducerRepository } from "../producer/producer.repository";
-import { ProjectAccessService } from "../project-team/project-access.service";
+import {
+  hiddenFromMember,
+  ProjectAccessService,
+} from "../project-team/project-access.service";
 import { TalentRepository } from "../talent/talent.repository";
 
 import {
@@ -386,6 +389,11 @@ export class ApplicationService {
       ...(query.folder === "booked"
         ? { excludeBlockedBy: access.ownerProducerId }
         : {}),
+      // UX phase B6: a member never sees talents who blocked their own
+      // producer profile.
+      ...(access.ownerProducerId !== producer.id
+        ? { hiddenFromMember: producer.id }
+        : {}),
     });
     const hasMore = rows.length > query.limit;
     const page = hasMore ? rows.slice(0, query.limit) : rows;
@@ -457,21 +465,21 @@ export class ApplicationService {
 
   /**
    * `assertProducerMay`, and then 403 APPLICATION_CLOSED while the
-   * application's talent has blocked the project's producer or the caller's
-   * own (round 4 simplification 02). For the producer's writes outside this
-   * service (a new note).
+   * application's talent has blocked the project's producer (round 4
+   * simplification 02). For the producer's writes outside this service (a
+   * new note).
    */
   async assertProducerMayChangeApplication(
     userId: string,
     applicationId: string,
     action: ProjectAction,
   ): Promise<void> {
-    const { app, producer } = await this.expectProducerAccess(
+    const { app } = await this.expectProducerAccess(
       userId,
       applicationId,
       action,
     );
-    assertOpenToProducer(app, producer.id);
+    assertOpenToProducer(app);
   }
 
   private async stampSeen(
@@ -487,12 +495,12 @@ export class ApplicationService {
     userId: string,
     applicationId: string,
   ): Promise<ApplicationView> {
-    const { app, producer } = await this.expectProducerAccess(
+    const { app } = await this.expectProducerAccess(
       userId,
       applicationId,
       ProjectActions.APPLICANT_SHORTLIST,
     );
-    assertOpenToProducer(app, producer.id);
+    assertOpenToProducer(app);
     // QA 2026-11-02: shortlisting opens a thread with the talent, so a
     // closed or unpublished call must not start new conversations.
     assertProjectOpen(app.role.project);
@@ -515,12 +523,12 @@ export class ApplicationService {
     userId: string,
     applicationId: string,
   ): Promise<ApplicationView> {
-    const { app, producer } = await this.expectProducerAccess(
+    const { app } = await this.expectProducerAccess(
       userId,
       applicationId,
       ProjectActions.APPLICANT_DECIDE,
     );
-    assertOpenToProducer(app, producer.id);
+    assertOpenToProducer(app);
     const updated = await this.transition(app, LEAVABLE, "REJECTED", "reject");
     await this.emitRejected(updated);
     return toApplicationView(updated, "producer");
@@ -570,7 +578,18 @@ export class ApplicationService {
         this.access.permissionOn(userId, producer.id, app.role.project),
       ),
     );
-    if (permissions.includes(null)) {
+    // UX phase B6: an application a member may not see (its talent blocked
+    // the member's own producer profile) is as unknown as a foreign one.
+    if (
+      permissions.includes(null) ||
+      found.some((app) =>
+        hiddenFromMember(
+          app.talent.blockedProducers,
+          producer.id,
+          app.role.project.producerId,
+        ),
+      )
+    ) {
       throw new NotFoundError("Application not found");
     }
     for (const permission of permissions) {
@@ -581,14 +600,12 @@ export class ApplicationService {
       );
     }
 
-    // An application whose talent has blocked the project's producer or the
-    // caller's own is closed to them: SKIPPED, like one already out of the
-    // running, never a failed batch (round 4 simplification 02).
+    // An application whose talent has blocked the project's producer is
+    // closed: SKIPPED, like one already out of the running, never a failed
+    // batch (round 4 simplification 02).
     const rejectable = ids.filter((id) => {
       const app = byId.get(id) as ApplicationWithEmbeds;
-      return (
-        LEAVABLE.includes(app.status) && !isClosedToProducer(app, producer.id)
-      );
+      return LEAVABLE.includes(app.status) && !isClosedToProducer(app);
     });
     const moved =
       rejectable.length > 0
@@ -682,12 +699,12 @@ export class ApplicationService {
     userId: string,
     applicationId: string,
   ): Promise<ApplicationView> {
-    const { app, producer } = await this.expectProducerAccess(
+    const { app } = await this.expectProducerAccess(
       userId,
       applicationId,
       ProjectActions.APPLICANT_DECIDE,
     );
-    assertOpenToProducer(app, producer.id);
+    assertOpenToProducer(app);
     const { application: updated, cancelledBookingIds } =
       await this.transitionCancellingOffers(
         app,
@@ -823,19 +840,15 @@ export class ApplicationService {
   /**
    * Producer access check: the actor owns the application's project or
    * (UX phase B6) is on its team with a permission that allows `action`.
-   * 404 without access, 403 PROJECT_PERMISSION_DENIED for a member the
-   * matrix refuses. Returns the actor's own producer profile too, for the
-   * block check.
+   * 404 without access, and for a member whose own producer profile the
+   * talent blocked; 403 PROJECT_PERMISSION_DENIED for a member the matrix
+   * refuses.
    */
   private async expectProducerAccess(
     userId: string,
     applicationId: string,
     action: ProjectAction,
-  ): Promise<{
-    app: ApplicationWithEmbeds;
-    producer: ProducerProfile;
-    permission: ProjectPermission;
-  }> {
+  ): Promise<{ app: ApplicationWithEmbeds; permission: ProjectPermission }> {
     const producer = await this.producers.findByUserId(userId);
     if (!producer) {
       throw new ForbiddenError("Producer profile required");
@@ -849,7 +862,16 @@ export class ApplicationService {
       action,
       "Application not found",
     );
-    return { app, producer, permission };
+    if (
+      hiddenFromMember(
+        app.talent.blockedProducers,
+        producer.id,
+        app.role.project.producerId,
+      )
+    ) {
+      throw new NotFoundError("Application not found");
+    }
+    return { app, permission };
   }
 
   // ---------------------------------------------------------------------------
@@ -941,25 +963,11 @@ export class ApplicationService {
  * try answers 403 APPLICATION_CLOSED. The block's own cascade withdrew what
  * was open (SUBMITTED / SHORTLISTED), so this is for what it left (BOOKED,
  * REJECTED, WITHDRAWN) and anything the talent sends the producer after.
- * UX phase B6: a block of the acting team member's own producer profile
- * closes it to that member the same way.
  */
-function isClosedToProducer(
-  app: ApplicationWithEmbeds,
-  actorProducerId: string,
-): boolean {
-  const blocked = app.talent.blockedProducers;
-  return (
-    blocked.includes(app.role.project.producerId) ||
-    blocked.includes(actorProducerId)
-  );
+function isClosedToProducer(app: ApplicationWithEmbeds): boolean {
+  return app.talent.blockedProducers.includes(app.role.project.producerId);
 }
 
-function assertOpenToProducer(
-  app: ApplicationWithEmbeds,
-  actorProducerId: string,
-): void {
-  if (isClosedToProducer(app, actorProducerId)) {
-    throw new ApplicationClosedError();
-  }
+function assertOpenToProducer(app: ApplicationWithEmbeds): void {
+  if (isClosedToProducer(app)) throw new ApplicationClosedError();
 }

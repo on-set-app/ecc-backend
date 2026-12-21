@@ -576,9 +576,14 @@ export class ProjectService {
     if (!producer) {
       throw new ProducerProfileRequiredError("Producer profile required");
     }
+    const memberIds = (
+      await this.access.memberProjects(userId, ProjectActions.PROJECT_VIEW)
+    ).map((p) => p.id);
     const rows = await this.repo.listForUser(
       userId,
-      this.access.projectsWhere(userId, ProjectActions.PROJECT_VIEW),
+      memberIds.length > 0
+        ? { OR: [{ producerId: producer.id }, { id: { in: memberIds } }] }
+        : { producerId: producer.id },
       { status: query.status },
     );
     return rows.flatMap((row) => {
@@ -887,7 +892,10 @@ export class ProjectService {
     // UX phase B6: the projects the caller is a team member of, counted per
     // owner (the booked figure reads the owner's blocks, as for the owner).
     const byOwner = new Map<string, string[]>();
-    for (const ref of await this.repo.listMemberProjectRefs(userId)) {
+    for (const ref of await this.access.memberProjects(
+      userId,
+      ProjectActions.PROJECT_VIEW,
+    )) {
       byOwner.set(ref.producerId, [
         ...(byOwner.get(ref.producerId) ?? []),
         ref.id,

@@ -2,6 +2,10 @@
 jest.mock("expo-server-sdk", () => ({ Expo: class {} }));
 
 import { ValidationError } from "../../common/errors/app-error";
+import {
+  fakeProjectAccess,
+  type FakeProjectTeam,
+} from "../../../test/helpers/project-access";
 
 import {
   ClientLinkPublicService,
@@ -64,6 +68,7 @@ function link(overrides: Partial<ClientLinkPageRow> = {}): ClientLinkPageRow {
   return {
     id: LINK_ID,
     ownerUserId: "owner1",
+    owner: { producerProfile: { id: "prod1" } },
     includePhotos: true,
     includeNotes: true,
     pin: null,
@@ -90,7 +95,27 @@ function link(overrides: Partial<ClientLinkPageRow> = {}): ClientLinkPageRow {
   } as ClientLinkPageRow;
 }
 
-function setup(row: ClientLinkPageRow | null = link()) {
+/**
+ * A link a team member made: `member1` (producer profile `prod-m`), an
+ * EDITOR on the project unless the test changes the team.
+ */
+function memberLink(entries: ReturnType<typeof entry>[]) {
+  return link({
+    ownerUserId: "member1",
+    owner: { producerProfile: { id: "prod-m" } },
+    entries,
+  } as Partial<ClientLinkPageRow>);
+}
+
+function setup(
+  row: ClientLinkPageRow | null = link(),
+  team: Partial<FakeProjectTeam> = {},
+) {
+  const { access, team: liveTeam } = fakeProjectAccess({
+    projects: { p1: { producerId: "prod1", userId: "owner1" } },
+    members: { "p1:member1": "EDITOR" },
+    ...team,
+  });
   const repo = {
     findForPage: jest.fn().mockResolvedValue(row),
     findPhotos: jest.fn().mockResolvedValue([
@@ -126,8 +151,9 @@ function setup(row: ClientLinkPageRow | null = link()) {
     signer,
     r2 as never,
     notifications as never,
+    access,
   );
-  return { service, repo, r2, notifications };
+  return { service, repo, r2, notifications, team: liveTeam };
 }
 
 const noCookie = () => undefined;
@@ -179,6 +205,20 @@ describe("page", () => {
     expect(out.mediaOrigins).toEqual(["https://r2.example"]);
     expect(repo.recordView).toHaveBeenCalledWith(LINK_ID, NOW, 30_000);
     expect(out.model.acceptsPicks).toBe(true);
+  });
+
+  it("UX phase B6: also drops talents who blocked the team member who made the link", async () => {
+    const { service } = setup(
+      memberLink([
+        entry("e1"),
+        entry("e2", { blockedProducers: ["prod1"] }),
+        // Blocked after the link was made: the page reads it live.
+        entry("e3", { blockedProducers: ["prod-m"] }),
+      ]),
+    );
+    const out = await service.page(TOKEN, noCookie, false);
+    if (out.kind !== "share") throw new Error(out.kind);
+    expect(out.model.entries.map((e) => e.entryId)).toEqual(["e1"]);
   });
 
   it("skips photos and notes the link does not include", async () => {
@@ -352,6 +392,44 @@ describe("submitPicks", () => {
     ).rejects.toBeInstanceOf(ClientLinkPicksLimitError);
     expect(notifications.send).not.toHaveBeenCalled();
   });
+});
+
+describe("submitPicks — UX phase B6: a link a team member made", () => {
+  const body = {
+    picks: [
+      { entryId: "e1", favourite: true },
+      { entryId: "e3", favourite: true },
+    ],
+  };
+  const entries = [entry("e1"), entry("e3", { blockedProducers: ["prod-m"] })];
+
+  it("drops a talent who blocked the member and notifies the member", async () => {
+    const { service, repo, notifications } = setup(memberLink(entries));
+    await service.submitPicks(TOKEN, noCookie, body, true);
+    expect(repo.createSubmissionCapped.mock.calls[0][2]).toEqual([
+      { entryId: "e1", favourite: true, comment: null },
+    ]);
+    expect(notifications.send).toHaveBeenCalledWith(
+      expect.objectContaining({ recipientUserId: "member1" }),
+    );
+  });
+
+  it.each([
+    ["removed from the team", {}],
+    ["lowered to a reviewer", { "p1:member1": "REVIEWER" as const }],
+  ])(
+    "stores the picks but tells nobody once the member was %s",
+    async (_label, members) => {
+      const { service, repo, notifications } = setup(memberLink(entries), {
+        members,
+      });
+      await expect(
+        service.submitPicks(TOKEN, noCookie, body, true),
+      ).resolves.toEqual({ kind: "sent", submittedAt: NOW });
+      expect(repo.createSubmissionCapped).toHaveBeenCalled();
+      expect(notifications.send).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("submitPicks — caps and notification window", () => {

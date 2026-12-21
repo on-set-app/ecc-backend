@@ -3,6 +3,7 @@ import {
   isLinkOpen,
   isSafeMediaUrl,
   isTalentMediaKey,
+  linkProducerIds,
   linkStatus,
   mediaKeyFromPublicUrl,
   originsOf,
@@ -56,8 +57,8 @@ function app(
 
 describe("isEntryVisible", () => {
   it("shows a live application by a standing talent", () => {
-    expect(isEntryVisible(app(), PRODUCER)).toBe(true);
-    expect(isEntryVisible(app({ status: "SUBMITTED" }), PRODUCER)).toBe(true);
+    expect(isEntryVisible(app(), [PRODUCER])).toBe(true);
+    expect(isEntryVisible(app({ status: "SUBMITTED" }), [PRODUCER])).toBe(true);
   });
 
   it.each<[string, EntryApplicationRow]>([
@@ -86,13 +87,42 @@ describe("isEntryVisible", () => {
     ],
     ["blocked this producer", app({}, { blockedProducers: ["x", PRODUCER] })],
   ])("drops out when %s", (_label, row) => {
-    expect(isEntryVisible(row, PRODUCER)).toBe(false);
+    expect(isEntryVisible(row, [PRODUCER])).toBe(false);
   });
 
   it("ignores blocks of other producers", () => {
     expect(
-      isEntryVisible(app({}, { blockedProducers: ["other"] }), PRODUCER),
+      isEntryVisible(app({}, { blockedProducers: ["other"] }), [PRODUCER]),
     ).toBe(true);
+  });
+
+  it("UX phase B6: drops out when the talent blocked any of the link's producers", () => {
+    const row = app({}, { blockedProducers: ["pr-member"] });
+    expect(isEntryVisible(row, [PRODUCER, "pr-member"])).toBe(false);
+    expect(isEntryVisible(row, [PRODUCER])).toBe(true);
+  });
+});
+
+describe("linkProducerIds (UX phase B6)", () => {
+  it("is the project's producer, plus the creator's own when they are a team member", () => {
+    expect(
+      linkProducerIds({
+        project: { producerId: PRODUCER },
+        owner: { producerProfile: { id: PRODUCER } },
+      }),
+    ).toEqual([PRODUCER]);
+    expect(
+      linkProducerIds({
+        project: { producerId: PRODUCER },
+        owner: { producerProfile: { id: "pr-member" } },
+      }),
+    ).toEqual([PRODUCER, "pr-member"]);
+    expect(
+      linkProducerIds({
+        project: { producerId: PRODUCER },
+        owner: { producerProfile: null },
+      }),
+    ).toEqual([PRODUCER]);
   });
 });
 

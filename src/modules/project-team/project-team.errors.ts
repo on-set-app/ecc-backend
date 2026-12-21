@@ -24,6 +24,29 @@ export class ProjectPermissionDeniedError extends AppError {
   }
 }
 
+/**
+ * 403: the project's owner is suspended or their company is hidden by
+ * moderation. Members keep the reads the owner keeps; nothing else.
+ */
+export class ProjectOwnerUnavailableError extends AppError {
+  readonly code = ErrorCodes.PROJECT_OWNER_UNAVAILABLE;
+  readonly status = 403;
+
+  constructor(action: ProjectAction) {
+    super(
+      "This project is on hold",
+      "The project's company account is not active right now, so its team can only view it.",
+      { action },
+    );
+  }
+}
+
+/** 403: the owner has not proven their own sign-in email yet. */
+export class ProjectInviteEmailUnverifiedError extends AppError {
+  readonly code = ErrorCodes.PROJECT_INVITE_EMAIL_UNVERIFIED;
+  readonly status = 403;
+}
+
 /** 409: members + pending invites would pass PROJECT_TEAM_MAX. */
 export class ProjectTeamFullError extends AppError {
   readonly code = ErrorCodes.PROJECT_TEAM_FULL;

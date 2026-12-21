@@ -65,8 +65,9 @@ export class ProjectRepository {
 
   /**
    * Producer dashboard list. Newest first; optional status filter. UX phase
-   * B6: `scope` is ProjectAccessService.projectsWhere (owned and member
-   * projects); each row carries its owner and the reader's membership.
+   * B6: `scope` is the caller's own projects, or those and their member
+   * projects (ProjectAccessService.memberProjects); each row carries its
+   * owner and the reader's membership.
    */
   listForUser(
     userId: string,
@@ -89,20 +90,6 @@ export class ProjectRepository {
         producer: { select: { userId: true, companyName: true } },
         members: { where: { userId }, select: { permission: true } },
       },
-    });
-  }
-
-  /**
-   * UX phase B6: the projects (not deleted) on which `userId` is a team
-   * member, with their owner's producer profile. Dashboard stats group them by
-   * owner, as the booked count reads the owner's blocks.
-   */
-  listMemberProjectRefs(
-    userId: string,
-  ): Promise<{ id: string; producerId: string }[]> {
-    return this.prisma.project.findMany({
-      where: { deletedAt: null, members: { some: { userId } } },
-      select: { id: true, producerId: true },
     });
   }
 

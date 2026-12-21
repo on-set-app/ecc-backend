@@ -86,9 +86,15 @@ function viewRow(
     role: { title: "Lead" },
     _count: { entries: 2 },
     project: { producerId: "prod1" },
+    owner: { producerProfile: { id: "prod1" } },
     entries: [visibleEntry(), visibleEntry({ status: "WITHDRAWN" })],
     ...overrides,
   };
+}
+
+/** A findApplicationsOnRole row. */
+function onRole(id: string, status: string, blockedProducers: string[] = []) {
+  return { id, status, talent: { blockedProducers } };
 }
 
 function setup() {
@@ -100,10 +106,15 @@ function setup() {
       hiddenAt: null,
     }),
     findRoleInProject: jest.fn().mockResolvedValue({ id: "r1" }),
-    findApplicationsOnRole: jest.fn().mockResolvedValue([
-      { id: "a1", status: "SHORTLISTED" },
-      { id: "a2", status: "SUBMITTED" },
-    ]),
+    findApplicationsOnRole: jest
+      .fn()
+      .mockResolvedValue([
+        onRole("a1", "SHORTLISTED"),
+        onRole("a2", "SUBMITTED"),
+      ]),
+    findProducerIdOf: jest.fn(async (userId: string) =>
+      userId === "u1" ? "prod1" : `prod-${userId}`,
+    ),
     createCapped: jest.fn().mockResolvedValue({ kind: "ok", value: viewRow() }),
     listForProject: jest.fn().mockResolvedValue([viewRow()]),
     findLink: jest.fn().mockResolvedValue(viewRow()),
@@ -254,14 +265,41 @@ describe("ClientLinkService.create", () => {
       service.create("u1", "p1", input({ applicationIds: ["a1", "a1"] })),
     ).rejects.toBeInstanceOf(ClientLinkApplicationsInvalidError);
     repo.findApplicationsOnRole.mockResolvedValue([
-      { id: "a1", status: "SHORTLISTED" },
+      onRole("a1", "SHORTLISTED"),
     ]);
     await expect(service.create("u1", "p1", input())).rejects.toBeInstanceOf(
       ClientLinkApplicationsInvalidError,
     );
     repo.findApplicationsOnRole.mockResolvedValue([
-      { id: "a1", status: "SHORTLISTED" },
-      { id: "a2", status: "WITHDRAWN" },
+      onRole("a1", "SHORTLISTED"),
+      onRole("a2", "WITHDRAWN"),
+    ]);
+    await expect(service.create("u1", "p1", input())).rejects.toBeInstanceOf(
+      ClientLinkApplicationsInvalidError,
+    );
+  });
+
+  it("UX phase B6: 400s a talent who blocked the caller's own producer, like any unusable id", async () => {
+    const { service, repo, team } = setup();
+    team.members["p1:u2"] = "EDITOR";
+    repo.findApplicationsOnRole.mockResolvedValue([
+      onRole("a1", "SHORTLISTED"),
+      onRole("a2", "SUBMITTED", ["prod-u2"]),
+    ]);
+    await expect(service.create("u2", "p1", input())).rejects.toMatchObject({
+      code: "CLIENT_LINK_APPLICATIONS_INVALID",
+      title: "Applications not on this role",
+    });
+    // The same talent did not block the owner: the owner may add them.
+    await service.create("u1", "p1", input());
+    expect(repo.createCapped).toHaveBeenCalledTimes(1);
+  });
+
+  it("400s a talent who blocked the project's producer", async () => {
+    const { service, repo } = setup();
+    repo.findApplicationsOnRole.mockResolvedValue([
+      onRole("a1", "SHORTLISTED"),
+      onRole("a2", "BOOKED", ["prod1"]),
     ]);
     await expect(service.create("u1", "p1", input())).rejects.toBeInstanceOf(
       ClientLinkApplicationsInvalidError,

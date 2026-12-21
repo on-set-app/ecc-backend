@@ -866,24 +866,8 @@ describe("BookingService.complete", () => {
 // list*()
 // =============================================================================
 
-/** UX phase B6: own bookings, or those of projects u-prod is a member of. */
-const PRODUCER_SCOPE = {
-  OR: [
-    { producerId: "p1" },
-    {
-      role: {
-        project: {
-          members: {
-            some: {
-              userId: "u-prod",
-              permission: { in: ["EDITOR", "REVIEWER", "VIEWER"] },
-            },
-          },
-        },
-      },
-    },
-  ],
-};
+/** A producer with no team: own bookings only (no member clause). */
+const PRODUCER_SCOPE = { producerId: "p1" };
 
 describe("BookingService.listForProducer", () => {
   it('maps "active" folder to ISSUED + ACCEPTED statuses', async () => {
@@ -922,6 +906,29 @@ describe("BookingService.listForProducer", () => {
     const result = await service.listForProducer("u-prod", { limit: 2 });
     expect(result.items).toHaveLength(2);
     expect(result.nextCursor).not.toBeNull();
+  });
+
+  it("UX phase B6: adds member projects by id, less talents who blocked the member", async () => {
+    const bookings = makeBookingRepo();
+    bookings.listForProducer.mockResolvedValueOnce([]);
+    const { access } = fakeProjectAccess({
+      projects: { proj9: { producerId: "p-owner", userId: "u-owner" } },
+      members: { "proj9:u-prod": "VIEWER" },
+    });
+    const { service } = makeService({ bookings, access });
+    await service.listForProducer("u-prod", { limit: 20 });
+    expect(bookings.listForProducer).toHaveBeenCalledWith(
+      {
+        OR: [
+          { producerId: "p1" },
+          {
+            role: { projectId: { in: ["proj9"] } },
+            talent: { NOT: { blockedProducers: { has: "p1" } } },
+          },
+        ],
+      },
+      expect.anything(),
+    );
   });
 });
 
@@ -1850,7 +1857,7 @@ describe("BookingService — project team (UX phase B6)", () => {
     },
   );
 
-  it("refuses an offer from a member the talent blocked (BOOKING_CLOSED)", async () => {
+  it("answers an offer from a member the talent blocked like an unknown application (404)", async () => {
     const bookings = makeBookingRepo();
     bookings.findApplicationForIssue.mockResolvedValueOnce(
       shortlistedOnProj1(["p-member"]),
@@ -1858,10 +1865,22 @@ describe("BookingService — project team (UX phase B6)", () => {
     const { service } = asMember("EDITOR", bookings);
     await expect(
       service.issue("u-member", "a1", { note: "ok" }),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    expect(bookings.issueInTransaction).not.toHaveBeenCalled();
+  });
+
+  it("refuses a member's offer when the talent blocked the project's producer (BOOKING_CLOSED)", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findApplicationForIssue.mockResolvedValueOnce(
+      shortlistedOnProj1(["p1"]),
+    );
+    const { service } = asMember("EDITOR", bookings);
+    await expect(
+      service.issue("u-member", "a1", { note: "ok" }),
     ).rejects.toBeInstanceOf(BookingClosedError);
   });
 
-  it("refuses a reviewer's cancel; closes the booking to a blocked editor", async () => {
+  it("refuses a reviewer's cancel; hides the booking from a blocked editor (404)", async () => {
     const bookings = makeBookingRepo();
     bookings.findById.mockResolvedValue(makeBookingRow({ status: "ISSUED" }));
     const reviewer = asMember("REVIEWER", bookings);
@@ -1878,11 +1897,14 @@ describe("BookingService — project team (UX phase B6)", () => {
     const editor = asMember("EDITOR", bookings);
     await expect(
       editor.service.cancel("u-member", "b1", {}),
-    ).rejects.toBeInstanceOf(BookingClosedError);
+    ).rejects.toBeInstanceOf(NotFoundError);
+    await expect(
+      editor.service.getOneForProducer("u-member", "b1"),
+    ).rejects.toBeInstanceOf(NotFoundError);
     expect(bookings.cancelInTransaction).not.toHaveBeenCalled();
   });
 
-  it("shows the allergies to an editor, never to a reviewer, a viewer or a blocked editor", async () => {
+  it("shows the allergies to an editor, never to a reviewer or a viewer", async () => {
     const read = async (
       permission: "EDITOR" | "REVIEWER" | "VIEWER",
       blockedProducers: string[] = [],
@@ -1903,7 +1925,8 @@ describe("BookingService — project team (UX phase B6)", () => {
     for (const view of [
       await read("REVIEWER"),
       await read("VIEWER"),
-      await read("EDITOR", ["p-member"]),
+      // The owner's rule: a talent who blocked the project's producer.
+      await read("EDITOR", ["p1"]),
     ]) {
       expect("talentAllergies" in view).toBe(false);
     }

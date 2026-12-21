@@ -39,7 +39,6 @@ function makeRepo() {
   return {
     findById: jest.fn(),
     listForUser: jest.fn(),
-    listMemberProjectRefs: jest.fn().mockResolvedValue([]),
     create: jest.fn(),
     update: jest.fn(),
     // ON-SET Phase 7 — apply-deadline sweep + reopen.
@@ -913,7 +912,9 @@ describe("ProjectService.listMine", () => {
   });
 
   it("returns owned and member projects, each with the caller's permission", async () => {
-    const { svc, repo } = makeService();
+    const { svc, repo, team } = makeService();
+    team.projects.pr2 = { producerId: "p2", userId: "u2" };
+    team.members["pr2:u1"] = "REVIEWER";
     repo.listForUser.mockResolvedValue([
       listRow({ id: "pr1" }, { userId: "u1", companyName: "Mine" }),
       listRow(
@@ -931,19 +932,18 @@ describe("ProjectService.listMine", () => {
     ]);
     expect(repo.listForUser).toHaveBeenCalledWith(
       "u1",
-      {
-        OR: [
-          { producer: { userId: "u1" } },
-          {
-            members: {
-              some: {
-                userId: "u1",
-                permission: { in: ["EDITOR", "REVIEWER", "VIEWER"] },
-              },
-            },
-          },
-        ],
-      },
+      { OR: [{ producerId: "p1" }, { id: { in: ["pr2"] } }] },
+      { status: undefined },
+    );
+  });
+
+  it("UX phase B6: a producer with no team pays no member clause", async () => {
+    const { svc, repo } = makeService();
+    repo.listForUser.mockResolvedValue([]);
+    await svc.listMine("u1", { status: undefined });
+    expect(repo.listForUser).toHaveBeenCalledWith(
+      "u1",
+      { producerId: "p1" },
       { status: undefined },
     );
   });
@@ -3259,12 +3259,13 @@ describe("ProjectService.statsForOwnProjects", () => {
   });
 
   it("adds member projects, one aggregate per owner (UX phase B6)", async () => {
-    const { svc, repo } = makeService();
-    repo.listMemberProjectRefs.mockResolvedValue([
-      { id: "pa", producerId: "p2" },
-      { id: "pb", producerId: "p3" },
-      { id: "pc", producerId: "p2" },
-    ]);
+    const { svc, repo, team } = makeService();
+    team.projects.pa = { producerId: "p2", userId: "u2" };
+    team.projects.pb = { producerId: "p3", userId: "u3" };
+    team.projects.pc = { producerId: "p2", userId: "u2" };
+    team.members["pa:u1"] = "VIEWER";
+    team.members["pb:u1"] = "EDITOR";
+    team.members["pc:u1"] = "REVIEWER";
     repo.statsForProducer.mockImplementation(
       async (producerId: string, _live: unknown, ids?: string[]) =>
         (ids ?? ["own"]).map((projectId) => ({ projectId, producerId })),
