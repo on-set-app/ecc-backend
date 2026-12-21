@@ -177,9 +177,10 @@ export class MessagingRepository {
   /**
    * Inbox query: one page (limit + 1 rows) of the viewer's own threads.
    * Talents read by their talentId, producers by their producerId; closed
-   * threads are filtered out unless state='all'. That scoping is the whole
-   * visibility rule, and every UX phase B2 filter narrows inside it, so
-   * `q` can never reach another person's thread.
+   * threads are filtered out unless state='all'; a talent never sees the
+   * thread of their rejected application (`visibleToSide`). That scoping
+   * is the whole visibility rule, and every UX phase B2 filter narrows
+   * inside it, so `q` can never reach another person's thread.
    *
    * Order (UX phase B2): the viewer's pinned threads first, newest pin
    * first, then the rest by lastMessageAt desc; ties by lastMessageAt
@@ -201,6 +202,7 @@ export class MessagingRepository {
     const cols = SIDE_COLUMNS[filter.side];
     const conditions: Prisma.Sql[] = [
       Prisma.sql`th.${cols.owner} = ${filter.profileId}`,
+      ...visibleToSide(filter.side),
     ];
     // ARCHIVED threads are, by invariant, always closed — applying the
     // default open-only filter alongside status=ARCHIVED would return an
@@ -297,9 +299,16 @@ export class MessagingRepository {
     side: "TALENT" | "PRODUCER",
     profileId: string,
   ): Promise<number> {
+    // UX phase B2: a talent's rejected-application thread never counts
+    // (Q1.7: it is 404 to them); it is normally closed already, but the
+    // close is written by a listener after the rejection.
     const where: Prisma.ThreadWhereInput =
       side === "TALENT"
-        ? { talentId: profileId, closedAt: null }
+        ? {
+            talentId: profileId,
+            closedAt: null,
+            application: { status: { not: HIDDEN_FROM_TALENT } },
+          }
         : { producerId: profileId, closedAt: null };
     const threads = await this.prisma.thread.findMany({
       where,
@@ -502,11 +511,13 @@ export class MessagingRepository {
   }
 
   /**
-   * UX phase B2: mark every one of the viewer's threads (open and closed)
+   * UX phase B2: mark every thread the viewer can list (open and closed)
    * read on their side, in ONE statement. Only threads with something
    * unread are written (same rule as countUnreadByThread), and their count
-   * is the answer. The other side's read mark is never touched. A
-   * concurrent call waits on the row locks and then finds nothing unread.
+   * is the answer. The other side's read mark is never touched, and a
+   * mark is never moved back (a later single mark-read may have landed
+   * first). A concurrent call waits on the row locks and then finds
+   * nothing unread.
    */
   markAllRead(
     side: Side,
@@ -517,9 +528,19 @@ export class MessagingRepository {
     const at = utcParam(now);
     return this.prisma.$executeRaw(Prisma.sql`
       UPDATE "Thread" th
-      SET ${cols.readAt} = ${at}, "updatedAt" = ${at}
-      WHERE th.${cols.owner} = ${profileId}
-        AND ${hasUnreadMessage(side, Prisma.sql`th.${cols.readAt}`)}
+      SET ${cols.readAt} = GREATEST(
+            COALESCE(th.${cols.readAt}, '-infinity'::timestamp),
+            ${at}
+          ),
+          "updatedAt" = ${at}
+      WHERE ${Prisma.join(
+        [
+          Prisma.sql`th.${cols.owner} = ${profileId}`,
+          ...visibleToSide(side),
+          hasUnreadMessage(side, Prisma.sql`th.${cols.readAt}`),
+        ],
+        " AND ",
+      )}
     `);
   }
 
@@ -810,6 +831,25 @@ const SIDE_COLUMNS: Record<
     pinnedAt: Prisma.raw(`"producerPinnedAt"`),
   },
 };
+
+/**
+ * Q1.7 (QA F-09): a talent whose application was rejected is off its
+ * thread (404 by id), so the thread is left out of everything that lists,
+ * searches, filters or counts the talent's threads. The producer keeps it.
+ */
+const HIDDEN_FROM_TALENT = "REJECTED" satisfies ApplicationStatus;
+
+/** Conditions on thread `th` for it to show on `side` (UX phase B2). */
+function visibleToSide(side: Side): Prisma.Sql[] {
+  if (side !== "TALENT") return [];
+  return [
+    Prisma.sql`NOT EXISTS (
+      SELECT 1 FROM "Application" a
+      WHERE a."id" = th."applicationId"
+        AND a."status" = ${HIDDEN_FROM_TALENT}::"ApplicationStatus"
+    )`,
+  ];
+}
 
 /**
  * A JS time as the UTC `timestamp` the columns hold, whatever the session's

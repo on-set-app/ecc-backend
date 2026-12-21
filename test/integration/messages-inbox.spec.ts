@@ -1,7 +1,9 @@
 import request from "supertest";
 
+import { PrincipalStatusService } from "../../src/infra/principal/principal-status.service";
 import { PrismaService } from "../../src/infra/prisma/prisma.service";
 import { encodeCursor } from "../../src/common/pagination/cursor";
+import { MessagingRepository } from "../../src/modules/messaging/messaging.repository";
 import { CONTACT_REDACTION_MARKER } from "../../src/modules/moderation/moderation.constants";
 import {
   type BlockParty,
@@ -207,6 +209,44 @@ describe("integration — messages inbox (UX phase B2)", () => {
     return request(server()).post("/v1/threads/mark-all-read").set(auth(party));
   }
 
+  /** The app-icon badge (bell rows + threads with an unread USER message). */
+  async function badge(party: { token: string }): Promise<number> {
+    const res = await request(server())
+      .get("/v1/notifications/me/unread-count")
+      .set(auth(party))
+      .expect(200);
+    return res.body.badge as number;
+  }
+
+  /** The messages-tab count (open threads). */
+  async function unreadTotal(party: { token: string }): Promise<number> {
+    const res = await request(server())
+      .get("/v1/threads/me/unread-count")
+      .set(auth(party))
+      .expect(200);
+    return res.body.totalUnreadCount as number;
+  }
+
+  /**
+   * The thread's application rejected. With `close`, also what the
+   * rejection listener writes afterwards (closed, ARCHIVED).
+   */
+  async function reject(threadId: string, close: boolean) {
+    const row = await prisma.thread.findUniqueOrThrow({
+      where: { id: threadId },
+    });
+    await prisma.application.update({
+      where: { id: row.applicationId },
+      data: { status: "REJECTED" },
+    });
+    if (close) {
+      await prisma.thread.update({
+        where: { id: threadId },
+        data: { closedAt: new Date(), conversationStatus: "ARCHIVED" },
+      });
+    }
+  }
+
   const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000);
 
   async function setLastMessageAt(threadId: string, at: Date) {
@@ -316,17 +356,70 @@ describe("integration — messages inbox (UX phase B2)", () => {
 
     it("answers 404 to a talent whose application was rejected (unchanged rule)", async () => {
       const w = await world();
-      const thread = await prisma.thread.findUniqueOrThrow({
-        where: { id: w.tSara },
-      });
-      await prisma.application.update({
-        where: { id: thread.applicationId },
-        data: { status: "REJECTED" },
-      });
+      await reject(w.tSara, false);
       await pin(w.sara, w.tSara).expect(404);
       await unpin(w.sara, w.tSara).expect(404);
       // The producer keeps the archive and can pin it.
       await pin(w.producer, w.tSara).expect(200);
+    });
+
+    it("answers 403 ACCOUNT_SUSPENDED to a suspended account on every new write", async () => {
+      const w = await world();
+      const saraMsg = await sent(w.sara, w.tSara, "Before the suspension");
+      await pin(w.sara, w.tOther).expect(200);
+      await pin(w.producer, w.tOmar).expect(200);
+      await prisma.user.updateMany({
+        where: { id: { in: [w.sara.userId, w.producer.userId] } },
+        data: { suspendedAt: new Date(), suspensionReason: "spam" },
+      });
+      // As the admin suspend does: drop the cached account status.
+      const principals = ctx.app.get(PrincipalStatusService);
+      await principals.invalidate(w.sara.userId);
+      await principals.invalidate(w.producer.userId);
+      for (const res of [
+        await pin(w.sara, w.tSara),
+        await unpin(w.sara, w.tOther),
+        await markAllRead(w.sara),
+        await send(w.sara, w.tSara, "hi", saraMsg),
+        await pin(w.producer, w.tSara),
+        await unpin(w.producer, w.tOmar),
+        await markAllRead(w.producer),
+        await send(w.producer, w.tSara, "hi", saraMsg),
+      ]) {
+        expect(res.status).toBe(403);
+        expect(res.body.code).toBe("ACCOUNT_SUSPENDED");
+      }
+      const rows = await prisma.thread.findMany({
+        where: { id: { in: [w.tSara, w.tOther, w.tOmar] } },
+      });
+      const byId = new Map(rows.map((r) => [r.id, r]));
+      expect(byId.get(w.tSara)).toMatchObject({
+        talentPinnedAt: null,
+        producerPinnedAt: null,
+        producerLastReadAt: null,
+      });
+      expect(byId.get(w.tOther)?.talentPinnedAt).not.toBeNull();
+      expect(byId.get(w.tOmar)?.producerPinnedAt).not.toBeNull();
+      expect(await prisma.message.count({ where: { threadId: w.tSara } })).toBe(
+        1,
+      );
+    });
+
+    it("answers 403 FORBIDDEN to a user with no talent or producer profile", async () => {
+      const w = await world();
+      for (const role of ["TALENT", "PRODUCER"] as const) {
+        const bare = await seed.user(role);
+        for (const res of [
+          await inbox(bare, { q: "x", unread: "true", pinned: "true" }),
+          await pin(bare, w.tSara),
+          await unpin(bare, w.tSara),
+          await markAllRead(bare),
+          await send(bare, w.tSara, "hi", "x"),
+        ]) {
+          expect(res.status).toBe(403);
+          expect(res.body.code).toBe("FORBIDDEN");
+        }
+      }
     });
 
     it("refuses a body on pin and mark-all-read", async () => {
@@ -422,6 +515,29 @@ describe("integration — messages inbox (UX phase B2)", () => {
         where: { id: w.tSara },
       });
       expect(row.producerPinnedAt?.toISOString()).toBe([...times][0]);
+    });
+
+    it("lets either side pin a thread the talent blocked", async () => {
+      const w = await world();
+      await seed
+        .block(w.sara, { producerId: w.producer.profileId })
+        .expect(200);
+      // The producer is not told about the block: a closed thread to them.
+      const byProducer = await pin(w.producer, w.tSara).expect(200);
+      expect(byProducer.body).toMatchObject({
+        id: w.tSara,
+        state: "CLOSED",
+        closedByBlock: false,
+        pinned: true,
+      });
+      const byTalent = await pin(w.sara, w.tSara).expect(200);
+      expect(byTalent.body).toMatchObject({
+        closedByBlock: true,
+        pinned: true,
+      });
+      expect(
+        await inboxIds(w.producer, { pinned: "true", state: "all" }),
+      ).toEqual([w.tSara]);
     });
 
     it("can pin a closed thread, and the pin survives the close", async () => {
@@ -647,6 +763,41 @@ describe("integration — messages inbox (UX phase B2)", () => {
       expect(res.body.code).toBe("THREAD_CLOSED");
     });
 
+    it("answers a blocked thread before the reply target, on both sides", async () => {
+      const w = await world();
+      const elsewhere = await sent(w.producer, w.tOmar, "In another thread");
+      await seed
+        .block(w.sara, { producerId: w.producer.profileId })
+        .expect(200);
+      for (const target of [elsewhere, "ckunknown000000000000000"]) {
+        const talent = await send(w.sara, w.tSara, "hi", target);
+        expect(talent.status).toBe(403);
+        expect(talent.body.code).toBe("THREAD_BLOCKED");
+        const producer = await send(w.producer, w.tSara, "hi", target);
+        expect(producer.status).toBe(409);
+        expect(producer.body.code).toBe("THREAD_CLOSED");
+      }
+      expect(await prisma.message.count({ where: { threadId: w.tSara } })).toBe(
+        0,
+      );
+    });
+
+    it("refuses a reply to the sender's own message in another of their threads", async () => {
+      const w = await world();
+      const own = await sent(w.producer, w.tOmar, "Mine, in Omar's thread");
+      const res = await send(w.producer, w.tSara, "hi", own);
+      expect(res.status).toBe(400);
+      expect(res.body).toMatchObject({
+        code: "REPLY_TARGET_INVALID",
+        params: { reason: "NOT_IN_THREAD" },
+      });
+      // Same in the other direction for a talent with two producers.
+      const saraOwn = await sent(w.sara, w.tOther, "Mine, to Other House");
+      const talentRes = await send(w.sara, w.tSara, "hi", saraOwn);
+      expect(talentRes.status).toBe(400);
+      expect(talentRes.body.params).toEqual({ reason: "NOT_IN_THREAD" });
+    });
+
     it("validates replyToMessageId and still takes null as not a reply", async () => {
       const w = await world();
       const blank = await send(w.sara, w.tSara, "hi", "");
@@ -801,6 +952,16 @@ describe("integration — messages inbox (UX phase B2)", () => {
         expect(await inboxIds(w.producer, { q: "_" })).toEqual([]);
       });
 
+      it("matches a backslash literally", async () => {
+        const w = await world();
+        await sent(w.omar, w.tOmar, "Saved it under scripts\\draft two");
+        await sent(w.laila, w.tLaila, "No slashes here, scripts draft");
+        expect(await inboxIds(w.producer, { q: "\\" })).toEqual([w.tOmar]);
+        expect(await inboxIds(w.producer, { q: "s\\d" })).toEqual([w.tOmar]);
+        // A backslash is not an escape: "\\%" is a backslash then a percent.
+        expect(await inboxIds(w.producer, { q: "\\%" })).toEqual([]);
+      });
+
       it("treats a blank q as no search", async () => {
         const w = await world();
         expect(await inboxIds(w.producer, { q: "   " })).toHaveLength(3);
@@ -912,26 +1073,74 @@ describe("integration — messages inbox (UX phase B2)", () => {
   });
 
   // ---------------------------------------------------------------------------
+  // A talent's rejected application (Q1.7: 404 by id, so hidden everywhere)
+  // ---------------------------------------------------------------------------
+
+  describe("a talent's rejected application", () => {
+    it("leaves the thread out of the talent's list in every state and filter", async () => {
+      const w = await world();
+      await pin(w.sara, w.tSara).expect(200); // pinned before the rejection
+      await sent(w.producer, w.tSara, "rejected-term from Mizan");
+      await reject(w.tSara, true);
+
+      const queries: Array<Record<string, string>> = [
+        {},
+        { state: "all" },
+        { status: "ARCHIVED" },
+        { pinned: "true", state: "all" },
+        { unread: "true", state: "all" },
+        { q: "rejected-term", state: "all" },
+        { q: "mizan", state: "all" },
+        { q: "Cairo Nights", state: "all" },
+      ];
+      for (const query of queries) {
+        expect(await inboxIds(w.sara, query)).not.toContain(w.tSara);
+      }
+      expect(await inboxIds(w.sara, { state: "all" })).toEqual([w.tOther]);
+      await unpin(w.sara, w.tSara).expect(404);
+
+      // The producer keeps the archive, searchable.
+      expect(
+        await inboxIds(w.producer, { q: "rejected-term", state: "all" }),
+      ).toEqual([w.tSara]);
+      expect(await inboxIds(w.producer, { status: "ARCHIVED" })).toEqual([
+        w.tSara,
+      ]);
+    });
+
+    it("leaves it out of mark-all-read", async () => {
+      const w = await world();
+      await sent(w.producer, w.tSara, "Unread, then rejected");
+      await sent(w.otherProducer, w.tOther, "Unread elsewhere");
+      await reject(w.tSara, true);
+
+      await markAllRead(w.sara).expect(200, { count: 1 });
+      const row = await prisma.thread.findUniqueOrThrow({
+        where: { id: w.tSara },
+      });
+      expect(row.talentLastReadAt).toBeNull();
+    });
+
+    it("leaves it out of the unread count and the badge, even before the close lands", async () => {
+      const w = await world();
+      await sent(w.producer, w.tSara, "Unread, then rejected");
+      await sent(w.otherProducer, w.tOther, "Unread elsewhere");
+      await reject(w.tSara, false); // the listener has not closed it yet
+
+      expect(await inboxIds(w.sara)).toEqual([w.tOther]);
+      expect(await inboxIds(w.sara, { unread: "true" })).toEqual([w.tOther]);
+      expect(await unreadTotal(w.sara)).toBe(1);
+      expect(await badge(w.sara)).toBe(1);
+      // The producer's side is unchanged.
+      expect(await inboxIds(w.producer)).toContain(w.tSara);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
   // Mark all read
   // ---------------------------------------------------------------------------
 
   describe("mark all read", () => {
-    async function badge(party: { token: string }): Promise<number> {
-      const res = await request(server())
-        .get("/v1/notifications/me/unread-count")
-        .set(auth(party))
-        .expect(200);
-      return res.body.badge as number;
-    }
-
-    async function unreadTotal(party: { token: string }): Promise<number> {
-      const res = await request(server())
-        .get("/v1/threads/me/unread-count")
-        .set(auth(party))
-        .expect(200);
-      return res.body.totalUnreadCount as number;
-    }
-
     it("marks every thread the caller can list as read, on their side only", async () => {
       const w = await world();
       await sent(w.producer, w.tSara, "To Sara"); // unread for Sara
@@ -994,6 +1203,70 @@ describe("integration — messages inbox (UX phase B2)", () => {
       expect(await unreadTotal(w.producer)).toBe(0);
     });
 
+    it("works for a talent, on the talent's side only", async () => {
+      const w = await world();
+      await sent(w.producer, w.tSara, "To Sara from Mizan");
+      await sent(w.otherProducer, w.tOther, "To Sara from Other House");
+      await sent(w.sara, w.tSara, "To Mizan from Sara");
+      await sent(w.producer, w.tOmar, "To Omar");
+      expect(await unreadTotal(w.sara)).toBe(2);
+
+      await markAllRead(w.sara).expect(200, { count: 2 });
+
+      expect(await unreadTotal(w.sara)).toBe(0);
+      expect(await badge(w.sara)).toBe(0);
+      expect(await inboxIds(w.sara, { unread: "true", state: "all" })).toEqual(
+        [],
+      );
+      // The producers' and the other talent's marks did not move.
+      expect(await inboxIds(w.producer, { unread: "true" })).toEqual([w.tSara]);
+      expect(await inboxIds(w.omar, { unread: "true" })).toEqual([w.tOmar]);
+    });
+
+    it("never counts a SYSTEM line addressed to the other side", async () => {
+      const w = await world();
+      // Narrates the producer's own action: addressed to the talent.
+      await systemLine(w.tSara, w.sara.userId, "Shortlisted (for Sara)");
+      // Narrates the talent's own action: addressed to the producer.
+      await systemLine(w.tOmar, w.producer.userId, "Accepted (for Mizan)");
+
+      expect(await inboxIds(w.sara, { unread: "true" })).toEqual([w.tSara]);
+      expect(await inboxIds(w.omar, { unread: "true" })).toEqual([]);
+      expect(await inboxIds(w.producer, { unread: "true" })).toEqual([w.tOmar]);
+
+      await markAllRead(w.omar).expect(200, { count: 0 });
+      await markAllRead(w.producer).expect(200, { count: 1 });
+      await markAllRead(w.sara).expect(200, { count: 1 });
+      const row = await prisma.thread.findUniqueOrThrow({
+        where: { id: w.tOmar },
+      });
+      expect(row.talentLastReadAt).toBeNull();
+    });
+
+    it("never moves a read mark back", async () => {
+      const w = await world();
+      const mark = minutesAgo(5);
+      await prisma.thread.update({
+        where: { id: w.tSara },
+        data: { producerLastReadAt: mark },
+      });
+      await sent(w.sara, w.tSara, "Newer than the mark");
+      // A call whose clock reads earlier than the stored mark (a single
+      // mark-read that landed first) keeps the later mark.
+      const repo = ctx.app.get(MessagingRepository);
+      expect(
+        await repo.markAllRead(
+          "PRODUCER",
+          w.producer.profileId,
+          minutesAgo(10),
+        ),
+      ).toBe(1);
+      const row = await prisma.thread.findUniqueOrThrow({
+        where: { id: w.tSara },
+      });
+      expect(row.producerLastReadAt?.toISOString()).toBe(mark.toISOString());
+    });
+
     it("answers 0 for a caller with no threads", async () => {
       const lonely = await seed.talent("No Threads");
       await markAllRead(lonely).expect(200, { count: 0 });
@@ -1001,7 +1274,7 @@ describe("integration — messages inbox (UX phase B2)", () => {
   });
 
   // ---------------------------------------------------------------------------
-  // Migration 20261221110000_ux_b2_messages
+  // Migrations 20261221110000 / 110100 / 110200 (ux_b2_*)
   // ---------------------------------------------------------------------------
 
   describe("migration", () => {
@@ -1019,6 +1292,13 @@ describe("integration — messages inbox (UX phase B2)", () => {
         where: { id: msg },
       });
       expect(message.replyToId).toBeNull();
+    });
+
+    it("leaves the reply foreign key validated", async () => {
+      const rows = await prisma.$queryRaw<Array<{ convalidated: boolean }>>`
+        SELECT convalidated FROM pg_constraint
+        WHERE conname = 'Message_replyToId_fkey'`;
+      expect(rows).toEqual([{ convalidated: true }]);
     });
 
     it("creates the pin indexes and a trigram index the planner can use for ILIKE", async () => {

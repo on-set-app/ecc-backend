@@ -1,11 +1,24 @@
--- UX phase B2: messages — per-side pin, reply link, inbox search index.
--- (docs/ux-phase/B2-messages.md)
+-- =============================================================================
+-- UX phase B2: messages (docs/ux-phase/B2-messages.md), step 1 of 3.
+--   * Thread.talentPinnedAt / producerPinnedAt: the per-side pin (null = not
+--     pinned), each with an index on (owner, pin time)
+--   * Message.replyToId: the message a reply answers (same thread, checked by
+--     the API), as a self foreign key ON DELETE SET NULL
+--   * the pg_trgm extension, for the trigram index of step 3
+-- Additive only, no value mapping: existing threads read as unpinned on both
+-- sides and existing messages as non-replies.
 --
--- Additive only: new nullable columns, indexes, a self foreign key and the
--- pg_trgm extension. No value mapping: existing threads read as unpinned on
--- both sides and existing messages as non-replies.
+-- Prisma runs each migration file as one transaction, so every lock taken
+-- here is held until the file ends. The work is therefore split in three:
+-- this step only changes the catalog and builds the two small "Thread"
+-- indexes; the foreign key is added NOT VALID (no scan of "Message") and is
+-- validated in step 2; the slow trigram build on "Message" is step 3 on its
+-- own. The lock timeout makes a busy table fail the deploy fast instead of
+-- queueing every query behind it.
+-- =============================================================================
 
--- 1. Per-side pin. Null = not pinned.
+SET lock_timeout = '5s';
+
 ALTER TABLE "Thread" ADD COLUMN "producerPinnedAt" TIMESTAMP(3),
 ADD COLUMN "talentPinnedAt" TIMESTAMP(3);
 
@@ -13,32 +26,11 @@ CREATE INDEX "Thread_talentId_talentPinnedAt_idx" ON "Thread"("talentId", "talen
 
 CREATE INDEX "Thread_producerId_producerPinnedAt_idx" ON "Thread"("producerId", "producerPinnedAt");
 
--- 2. Reply link to a message of the same thread (checked by the API).
 ALTER TABLE "Message" ADD COLUMN "replyToId" TEXT;
 
-CREATE INDEX "Message_replyToId_idx" ON "Message"("replyToId");
+ALTER TABLE "Message" ADD CONSTRAINT "Message_replyToId_fkey" FOREIGN KEY ("replyToId") REFERENCES "Message"("id") ON DELETE SET NULL ON UPDATE CASCADE NOT VALID;
 
-ALTER TABLE "Message" ADD CONSTRAINT "Message_replyToId_fkey" FOREIGN KEY ("replyToId") REFERENCES "Message"("id") ON DELETE SET NULL ON UPDATE CASCADE;
-
--- 3. Trigram index for the inbox's ?q= over message text (ILIKE '%term%').
 -- pg_trgm ships with Postgres (contrib) and is a trusted extension, so the
--- migration role can create it; Supabase allows it. Where it is already
--- installed in another schema (Supabase's dashboard puts extensions in
--- "extensions", which is not on Prisma's search_path), the operator class
--- is named through the schema the extension actually lives in.
+-- migration role can create it; Supabase allows it. A no-op where it is
+-- already installed (step 3 finds the schema it lives in).
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
-
-DO $$
-DECLARE
-  trgm_schema text;
-BEGIN
-  SELECT n.nspname INTO STRICT trgm_schema
-  FROM pg_extension e
-  JOIN pg_namespace n ON n.oid = e.extnamespace
-  WHERE e.extname = 'pg_trgm';
-  EXECUTE format(
-    'CREATE INDEX "Message_body_idx" ON "Message" USING GIN ("body" %I.gin_trgm_ops)',
-    trgm_schema
-  );
-END
-$$;

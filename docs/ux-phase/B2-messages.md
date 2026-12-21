@@ -12,7 +12,10 @@ What changes:
 - `POST /v1/threads/mark-all-read`.
 - `ThreadView` gains `pinned` and `pinnedAt`.
 - New error code `REPLY_TARGET_INVALID` (400) and enum `ReplyTargetRefusalReasonValues`.
-- Migration `20261221110000_ux_b2_messages` (additive).
+- A talent no longer sees the thread of their rejected application in any list, search, filter,
+  count or mark-all-read (they already got 404 opening it).
+- Migrations `20261221110000_ux_b2_messages`, `20261221110100_ux_b2_message_reply_validate` and
+  `20261221110200_ux_b2_message_body_trgm` (additive).
 
 ## Who can call
 
@@ -25,7 +28,7 @@ Every route is AUTH scope, as the rest of messaging:
 | a user with neither a talent nor a producer profile | 403 `FORBIDDEN` |
 | a suspended account, on POST / DELETE | 403 `ACCOUNT_SUSPENDED` |
 | not a participant of the thread (unknown id, another talent's or producer's thread) | 404 `NOT_FOUND` |
-| the talent of a REJECTED application (unchanged rule) | 404 `NOT_FOUND` |
+| the talent of a REJECTED application (unchanged rule; see "Talent of a rejected application") | 404 `NOT_FOUND` |
 
 ## Data
 
@@ -46,10 +49,21 @@ model Message {
 }
 ```
 
-Existing threads read as unpinned on both sides, existing messages as non-replies. The migration also
-runs `CREATE EXTENSION IF NOT EXISTS pg_trgm`. When the extension already lives in another schema (a
-Supabase project that enabled it from the dashboard has it in `extensions`, which is not on Prisma's
-search path), the index names the operator class through that schema.
+Existing threads read as unpinned on both sides, existing messages as non-replies. Prisma runs each
+migration file as one transaction, holding its locks to the end, so the change is split in three files,
+each with `lock_timeout = '5s'`:
+
+1. `20261221110000_ux_b2_messages`: the new columns, the two `Thread` pin indexes, the reply foreign
+   key added `NOT VALID` (no scan), and `CREATE EXTENSION IF NOT EXISTS pg_trgm`. Catalog changes
+   only, plus the two small `Thread` index builds.
+2. `20261221110100_ux_b2_message_reply_validate`: `VALIDATE CONSTRAINT` (reads and writes go on
+   during it) and the `Message.replyToId` index (writes to `Message` wait for one pass over it).
+3. `20261221110200_ux_b2_message_body_trgm`: the trigram index on `Message.body`. Reads go on; writes
+   to `Message` wait while it builds, about 20 s per million messages on a local Postgres 16.
+
+When pg_trgm already lives in another schema (a Supabase project that enabled it from the dashboard
+has it in `extensions`, which is not on Prisma's search path), the index names the operator class
+through that schema.
 
 ## Pin
 
@@ -80,13 +94,23 @@ New query parameters, combinable with each other and with `state`, `status`, `cu
 
 For both flags only `true` filters; `false` is the same as leaving it out, and any other value is 400.
 
-**Visibility does not change.** The query starts from the caller's own threads (their talent or
-producer profile id) and applies the existing open/closed rule; every new filter narrows inside that.
-`q` therefore cannot reach a thread of another person, and a closed or blocked thread shows up under
-`q` exactly when it shows up in the plain list.
+**Visibility.** The query starts from the caller's own threads (their talent or producer profile id),
+leaves out a talent's rejected-application thread (below), and applies the existing open/closed rule;
+every new filter narrows inside that. `q` therefore cannot reach a thread of another person, and a
+closed or blocked thread shows up under `q` exactly when it shows up in the plain list.
+
+**Talent of a rejected application.** Opening the thread by id is 404 to that talent (existing rule).
+Every list now agrees: for that talent the thread is left out of `GET /v1/threads/me` in every
+`state`, `status` and filter, out of `q`, out of mark-all-read, out of
+`GET /v1/threads/me/unread-count` and out of the app-icon badge (the last two also while it is still
+open, before the rejection listener closes it). A pin set before the rejection stays stored but is
+never shown. The producer keeps the thread as before. An `{id}` cursor naming such a thread still
+resumes from its position.
 
 **Order.** Pinned threads first, newest pin first; then the rest by `lastMessageAt`; ties by
-`lastMessageAt`, then `id`, all descending. With no pins this is the old order.
+`lastMessageAt`, then `id`, all descending. With no pins this is the old order. No index serves this
+order (Prisma cannot declare `NULLS LAST` index keys): it is a top-N sort over the caller's own
+threads, which is cheap at today's thread counts per person.
 
 **Cursor.** `nextCursor` is opaque base64url JSON `{ id, sortValue: lastMessageAt, pinnedAt }`, the
 last row's position in the order. The next page starts strictly after that position, so a thread that
@@ -164,7 +188,8 @@ messages, so the app needs no extra request.
 
 No body, or `{}`. One `UPDATE` sets the caller's read mark to now on every thread of theirs (open and
 closed: what `GET /v1/threads/me?state=all` lists) that has something unread for them, by the same
-rule as `unreadCount`. Answers 200 `{ "count": n }`, the number of threads it marked; 0 when nothing
+rule as `unreadCount`. A mark is never moved back: when a later mark is already stored (a single
+mark-read that landed first), it is kept. Answers 200 `{ "count": n }`, the number of threads it marked; 0 when nothing
 was unread.
 
 - The other side's read mark is never touched.

@@ -162,4 +162,24 @@ describe("quoteExcerpt", () => {
     // No lone surrogate halves.
     expect(out).toMatch(/^(?:😀)+…$/u);
   });
+
+  it("keeps or drops an emoji at the cut whole, never half of it", () => {
+    const loneSurrogate =
+      /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+    const max = MESSAGE_QUOTE_EXCERPT_MAX;
+    // Emoji as the last kept character (code point max - 1).
+    const kept = quoteExcerpt("a".repeat(max - 2) + "😀" + "tail");
+    expect(kept).toBe("a".repeat(max - 2) + "😀…");
+    // Emoji as code point max: the ellipsis takes its place. A cut by
+    // UTF-16 units would have kept its first half here.
+    const dropped = quoteExcerpt("a".repeat(max - 1) + "😀" + "tail");
+    expect(dropped).toBe("a".repeat(max - 1) + "…");
+    // Emoji exactly at the end of a text of max code points: no cut.
+    const whole = quoteExcerpt("a".repeat(max - 1) + "😀");
+    expect(whole).toBe("a".repeat(max - 1) + "😀");
+    for (const out of [kept, dropped, whole]) {
+      expect(out).not.toMatch(loneSurrogate);
+      expect(Array.from(out)).toHaveLength(max);
+    }
+  });
 });
