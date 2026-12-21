@@ -4,7 +4,7 @@ import {
   ApplicationStatusValues,
   BookingStatusValues,
   ProducerEntityTypeValues,
-  ProfileVisibilityValues,
+  ProfileVisibilityInputValues,
   UserRoleValues,
   VerificationStatusValues,
 } from "../enums";
@@ -121,7 +121,8 @@ export const AdminTalentProfileView = z
     categories: z.array(z.string()),
     dob: z.string().datetime(),
     /** Owner-set visibility (self-delete forces HIDDEN; restore resets it). */
-    visibility: z.enum(ProfileVisibilityValues),
+    // UX phase B3a: as stored, so the old APPLICATIONS_ONLY too.
+    visibility: z.enum(ProfileVisibilityInputValues),
   })
   .merge(HiddenState);
 export const AdminProducerProfileView = z

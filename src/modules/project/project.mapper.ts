@@ -1,7 +1,7 @@
 import type { Project, Role } from "@prisma/client";
 
 import {
-  coerceRoleGender,
+  genderOf,
   normalizeTalentCategories,
   type Dialect,
   type PayStatus,
@@ -34,8 +34,9 @@ export function toRoleView(role: Role): RoleView {
     projectId: role.projectId,
     title: role.title,
     headcount: role.headcount,
-    // UX phase B3a: a legacy value reads as the mapping migration maps it.
-    gender: role.gender ? coerceRoleGender(role.gender) : null,
+    // UX phase B3a: the list shipped builds know (a stored NON_BINARY, which
+    // only the value mapping writes, reads OTHER).
+    gender: role.gender ? genderOf(role.gender) : null,
     ageMin: role.ageMin ?? null,
     ageMax: role.ageMax ?? null,
     heightMinCm: role.heightMinCm ?? null,

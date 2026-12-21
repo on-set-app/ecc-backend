@@ -1,12 +1,15 @@
 import { z } from "zod";
 
 import {
-  coerceGender,
   coerceProfileVisibility,
-  coerceRoleGender,
   coerceTravelReadiness,
-  GenderValues,
+  genderIdentityOf,
+  genderOf,
   ProfileVisibilityValues,
+  roleGendersFound,
+  roleGenderTakes,
+  StoredGenderValues,
+  talentGendersFound,
   TravelReadinessValues,
 } from "../enums";
 
@@ -19,7 +22,6 @@ import {
 } from "./skill-level-criteria";
 import {
   AVAILABLE_FROM_MAX_DAYS_AHEAD,
-  coerceAvailabilityWrite,
   CreateTalentProfileInput,
   isAvailableFromInRange,
   TalentSearchQuery,
@@ -28,10 +30,10 @@ import {
 } from "./talent";
 
 // =============================================================================
-// UX phase B3a — the new value lists on the wire. An old app's values are
-// accepted and mapped at the input boundary (docs/ux-phase/B3a-value-lists.md
-// has the full table). Day rules read the clock, so every test runs at
-// 2026-12-19 10:00 UTC (12:00 in Cairo).
+// UX phase B3a — the new value lists on the wire. A shipped build's old
+// values are still accepted and kept as sent; the rules read them through
+// the mapping table (docs/ux-phase/B3a-value-lists.md). Day rules read the
+// clock, so every test runs at 2026-12-19 10:00 UTC (12:00 in Cairo).
 // =============================================================================
 
 const NOW = new Date("2026-12-19T10:00:00.000Z");
@@ -82,64 +84,67 @@ const CURRENT_RUNGS = {
   ACCENT: ["بتمرن", "جاهز للأداء"],
 } as const;
 
-describe("value list coercion", () => {
-  it("maps every old gender, and keeps the current ones", () => {
-    expect(coerceGender("OTHER")).toBe("PREFER_NOT_TO_SAY");
-    expect(coerceRoleGender("OTHER")).toBe("NON_BINARY");
-    for (const value of GenderValues) {
-      expect(coerceGender(value)).toBe(value);
-      expect(coerceRoleGender(value)).toBe(value);
-    }
+describe("value list readings", () => {
+  it("reads each stored gender on both lists", () => {
+    expect(StoredGenderValues.map((g) => [g, genderOf(g)])).toEqual([
+      ["MALE", "MALE"],
+      ["FEMALE", "FEMALE"],
+      ["OTHER", "OTHER"],
+      ["NON_BINARY", "OTHER"],
+      ["PREFER_NOT_TO_SAY", "OTHER"],
+    ]);
+    expect(StoredGenderValues.map((g) => [g, genderIdentityOf(g)])).toEqual([
+      ["MALE", "MALE"],
+      ["FEMALE", "FEMALE"],
+      ["OTHER", "PREFER_NOT_TO_SAY"],
+      ["NON_BINARY", "NON_BINARY"],
+      ["PREFER_NOT_TO_SAY", "PREFER_NOT_TO_SAY"],
+    ]);
   });
 
-  it("maps APPLICATIONS_ONLY to HIDDEN, the only value that does not widen", () => {
+  it("finds talents by gender on either list", () => {
+    expect(talentGendersFound("MALE")).toEqual(["MALE"]);
+    expect(talentGendersFound("OTHER")).toEqual([
+      "OTHER",
+      "NON_BINARY",
+      "PREFER_NOT_TO_SAY",
+    ]);
+    expect(talentGendersFound("NON_BINARY")).toEqual(["NON_BINARY"]);
+    expect(talentGendersFound("PREFER_NOT_TO_SAY")).toEqual([
+      "OTHER",
+      "PREFER_NOT_TO_SAY",
+    ]);
+  });
+
+  it("matches a role's gender on the list shipped builds know", () => {
+    expect(roleGenderTakes(null, "PREFER_NOT_TO_SAY")).toBe(true);
+    expect(roleGenderTakes("FEMALE", "FEMALE")).toBe(true);
+    expect(roleGenderTakes("FEMALE", "NON_BINARY")).toBe(false);
+    // A role and a talent both stored OTHER still meet.
+    expect(roleGenderTakes("OTHER", "OTHER")).toBe(true);
+    expect(roleGenderTakes("OTHER", "NON_BINARY")).toBe(true);
+    expect(roleGenderTakes("OTHER", "PREFER_NOT_TO_SAY")).toBe(true);
+    expect(roleGenderTakes("OTHER", "MALE")).toBe(false);
+    expect(roleGendersFound("OTHER")).toEqual([
+      "OTHER",
+      "NON_BINARY",
+      "PREFER_NOT_TO_SAY",
+    ]);
+    expect(roleGendersFound("FEMALE")).toEqual(["FEMALE"]);
+  });
+
+  it("reads APPLICATIONS_ONLY as HIDDEN, the only value that does not widen", () => {
     expect(coerceProfileVisibility("APPLICATIONS_ONLY")).toBe("HIDDEN");
     for (const value of ProfileVisibilityValues) {
       expect(coerceProfileVisibility(value)).toBe(value);
     }
   });
 
-  it("maps INTERNATIONAL to ALL_EGYPT", () => {
+  it("reads INTERNATIONAL as ALL_EGYPT", () => {
     expect(coerceTravelReadiness("INTERNATIONAL")).toBe("ALL_EGYPT");
     for (const value of TravelReadinessValues) {
       expect(coerceTravelReadiness(value)).toBe(value);
     }
-  });
-
-  it("maps an old availability write", () => {
-    expect(
-      coerceAvailabilityWrite({
-        availabilityStatus: "BUSY",
-        busyUntil: "2026-12-31",
-      }),
-    ).toEqual({
-      availabilityStatus: "NOT_AVAILABLE",
-      availableFrom: "2027-01-01",
-    });
-    expect(coerceAvailabilityWrite({ availabilityStatus: "BUSY" })).toEqual({
-      availabilityStatus: "NOT_AVAILABLE",
-      availableFrom: null,
-    });
-    expect(
-      coerceAvailabilityWrite({ availabilityStatus: "NOT_LOOKING" }),
-    ).toEqual({ availabilityStatus: "NOT_AVAILABLE", availableFrom: null });
-    expect(coerceAvailabilityWrite({ availabilityStatus: "OPEN" })).toEqual({
-      availabilityStatus: "OPEN",
-      availableFrom: null,
-    });
-    expect(
-      coerceAvailabilityWrite({
-        availabilityStatus: "LIMITED",
-        availableFrom: "2027-01-05",
-      }),
-    ).toEqual({ availabilityStatus: "LIMITED", availableFrom: "2027-01-05" });
-    expect(coerceAvailabilityWrite({ availabilityStatus: null })).toEqual({
-      availabilityStatus: null,
-      availableFrom: null,
-    });
-    expect(
-      coerceAvailabilityWrite({ availabilityStatus: undefined, chestCm: 90 }),
-    ).toEqual({ chestCm: 90 });
   });
 
   it("reads availableFrom as after today, up to the day limit", () => {
@@ -155,14 +160,38 @@ describe("value list coercion", () => {
 });
 
 describe.each(BOTH)("talent profile %s — gender", (_, parse) => {
-  it.each([
-    ["MALE", "MALE"],
-    ["FEMALE", "FEMALE"],
-    ["NON_BINARY", "NON_BINARY"],
-    ["PREFER_NOT_TO_SAY", "PREFER_NOT_TO_SAY"],
-    ["OTHER", "PREFER_NOT_TO_SAY"],
-  ])("takes %s and stores %s", (gender, stored) => {
-    expect(parsed(parse({ gender })).gender).toBe(stored);
+  it.each(["MALE", "FEMALE", "OTHER"])(
+    "takes the shipped builds' gender %s as sent",
+    (gender) => {
+      expect(parsed(parse({ gender })).gender).toBe(gender);
+    },
+  );
+
+  it("takes the new list as genderIdentity, with the gender it reads as", () => {
+    for (const [gender, genderIdentity] of [
+      ["MALE", "MALE"],
+      ["FEMALE", "FEMALE"],
+      ["OTHER", "NON_BINARY"],
+      ["OTHER", "PREFER_NOT_TO_SAY"],
+    ]) {
+      expect(parsed(parse({ gender, genderIdentity }))).toMatchObject({
+        gender,
+        genderIdentity,
+      });
+    }
+  });
+
+  it("refuses a new value under gender, and a genderIdentity that disagrees", () => {
+    expect(issuePaths(parse({ gender: "NON_BINARY" }))).toEqual(["gender"]);
+    expect(
+      issuePaths(parse({ gender: "MALE", genderIdentity: "NON_BINARY" })),
+    ).toEqual(["genderIdentity"]);
+    expect(
+      issuePaths(parse({ gender: "OTHER", genderIdentity: "FEMALE" })),
+    ).toEqual(["genderIdentity"]);
+    expect(issuePaths(parse({ genderIdentity: "OTHER" }))).toEqual([
+      "genderIdentity",
+    ]);
   });
 
   it("refuses an unknown gender", () => {
@@ -170,22 +199,33 @@ describe.each(BOTH)("talent profile %s — gender", (_, parse) => {
   });
 });
 
-describe.each(BOTH)("talent profile %s — availability", (_, parse) => {
-  it("maps an old app's BUSY + busyUntil to NOT_AVAILABLE from the next day", () => {
-    const data = parsed(
-      parse({ availabilityStatus: "BUSY", busyUntil: "2027-01-15" }),
-    );
-    expect(data).toMatchObject({
-      availabilityStatus: "NOT_AVAILABLE",
-      availableFrom: "2027-01-16",
-    });
-    expect(data).not.toHaveProperty("busyUntil");
+describe("talent profile create — gender is still required", () => {
+  it("refuses a create with genderIdentity alone", () => {
+    const { gender: _gender, ...rest } = BASE;
+    expect(
+      issuePaths(
+        CreateTalentProfileInput.safeParse({
+          ...rest,
+          genderIdentity: "NON_BINARY",
+        }),
+      ),
+    ).toEqual(["gender"]);
   });
 
-  it("maps NOT_LOOKING to NOT_AVAILABLE with no date", () => {
+  it("takes genderIdentity alone on update", () => {
+    expect(
+      parsed(UpdateTalentProfileInput.safeParse({ genderIdentity: "FEMALE" })),
+    ).toEqual({ genderIdentity: "FEMALE" });
+  });
+});
+
+describe.each(BOTH)("talent profile %s — availability", (_, parse) => {
+  it("keeps an old BUSY + busyUntil and NOT_LOOKING as sent", () => {
+    expect(
+      parsed(parse({ availabilityStatus: "BUSY", busyUntil: "2027-01-15" })),
+    ).toMatchObject({ availabilityStatus: "BUSY", busyUntil: "2027-01-15" });
     expect(parsed(parse({ availabilityStatus: "NOT_LOOKING" }))).toMatchObject({
-      availabilityStatus: "NOT_AVAILABLE",
-      availableFrom: null,
+      availabilityStatus: "NOT_LOOKING",
     });
   });
 
@@ -211,10 +251,9 @@ describe.each(BOTH)("talent profile %s — availability", (_, parse) => {
       expect(
         parsed(parse({ availabilityStatus, availableFrom: "2027-01-10" })),
       ).toMatchObject({ availabilityStatus, availableFrom: "2027-01-10" });
-      expect(parsed(parse({ availabilityStatus }))).toMatchObject({
-        availabilityStatus,
-        availableFrom: null,
-      });
+      const alone = parsed(parse({ availabilityStatus }));
+      expect(alone.availabilityStatus).toBe(availabilityStatus);
+      expect(alone.availableFrom).toBeUndefined();
       expect(
         parsed(parse({ availabilityStatus, availableFrom: null })),
       ).toMatchObject({ availabilityStatus, availableFrom: null });
@@ -265,10 +304,10 @@ describe.each(BOTH)("talent profile %s — availability", (_, parse) => {
 });
 
 describe.each(BOTH)("talent profile %s — travel", (_, parse) => {
-  it("maps an old app's INTERNATIONAL to ALL_EGYPT", () => {
+  it("keeps an old INTERNATIONAL as sent", () => {
     expect(
       parsed(parse({ travelReadiness: "INTERNATIONAL" })).travelReadiness,
-    ).toBe("ALL_EGYPT");
+    ).toBe("INTERNATIONAL");
   });
 
   it("takes SELECTED_GOVERNORATES with its list, de-duplicated", () => {
@@ -305,7 +344,12 @@ describe.each(BOTH)("talent profile %s — travel", (_, parse) => {
   });
 
   it("refuses a list with any other readiness, or without one", () => {
-    for (const travelReadiness of ["ALL_EGYPT", "OWN_GOVERNORATE", null]) {
+    for (const travelReadiness of [
+      "ALL_EGYPT",
+      "OWN_GOVERNORATE",
+      "INTERNATIONAL",
+      null,
+    ]) {
       expect(
         issuePaths(parse({ travelReadiness, travelGovernorates: ["Giza"] })),
       ).toEqual(["travelGovernorates"]);
@@ -355,10 +399,10 @@ describe.each(BOTH)("talent profile %s — look", (_, parse) => {
 });
 
 describe("PATCH /v1/talents/me/privacy", () => {
-  it("maps an old app's APPLICATIONS_ONLY to HIDDEN", () => {
+  it("keeps an old APPLICATIONS_ONLY as sent", () => {
     expect(
       UpdateTalentPrivacyInput.parse({ visibility: "APPLICATIONS_ONLY" }),
-    ).toEqual({ visibility: "HIDDEN" });
+    ).toEqual({ visibility: "APPLICATIONS_ONLY" });
   });
 
   it("takes VERIFIED_PRODUCERS", () => {
@@ -375,13 +419,10 @@ describe("PATCH /v1/talents/me/privacy", () => {
 });
 
 describe("GET /v1/talents — new filters", () => {
-  it("maps an old app's gender OTHER to PREFER_NOT_TO_SAY", () => {
-    expect(TalentSearchQuery.parse({ gender: "OTHER" }).gender).toBe(
-      "PREFER_NOT_TO_SAY",
-    );
-    expect(TalentSearchQuery.parse({ gender: "NON_BINARY" }).gender).toBe(
-      "NON_BINARY",
-    );
+  it("takes a gender from either list, as sent", () => {
+    for (const gender of StoredGenderValues) {
+      expect(TalentSearchQuery.parse({ gender }).gender).toBe(gender);
+    }
   });
 
   it("takes each look filter", () => {
@@ -506,15 +547,12 @@ describe("role criteria (POST /v1/projects/:projectId/roles, PATCH /v1/roles/:id
 });
 
 describe("role feed gender filter (GET /v1/discover/roles, saved searches)", () => {
-  it("maps an old app's OTHER to NON_BINARY, as the roles that held it were", () => {
-    expect(DiscoverRolesQuery.parse({ gender: "OTHER" }).gender).toBe(
-      "NON_BINARY",
-    );
+  it("takes a gender from either list, as sent (stored saved searches too)", () => {
+    for (const gender of StoredGenderValues) {
+      expect(DiscoverRolesQuery.parse({ gender }).gender).toBe(gender);
+    }
     expect(SavedSearchFilters.parse({ gender: "OTHER" })).toEqual({
-      gender: "NON_BINARY",
+      gender: "OTHER",
     });
-    expect(DiscoverRolesQuery.parse({ gender: "FEMALE" }).gender).toBe(
-      "FEMALE",
-    );
   });
 });

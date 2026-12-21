@@ -166,6 +166,8 @@ describe("TalentService.search — UX phase B3a filters", () => {
     },
   );
 
+  // UX phase B3a: the gender filter goes as sent; the repository widens it
+  // (talentGendersFound).
   it("passes the look filters and no level filter by default", async () => {
     const { svc, repo } = make("PUBLIC", LIVE);
     await svc.search(
@@ -184,7 +186,7 @@ describe("TalentService.search — UX phase B3a filters", () => {
         hairColor: "BALD",
         build: "SLIM",
         clothingSize: "S",
-        gender: "PREFER_NOT_TO_SAY",
+        gender: "OTHER",
         skillLevels: [],
       }),
     );

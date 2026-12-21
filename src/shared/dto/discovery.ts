@@ -11,14 +11,13 @@ import {
 } from "../constants/discovery";
 import {
   ApplicationStatusValues,
-  coerceRoleGender,
   DiscoverSortValues,
-  GenderInputValues,
   GenderValues,
   PayStatusValues,
   ProducerAccountGroupValues,
   ProjectTypeValues,
   ShootModeValues,
+  StoredGenderValues,
   TalentCategoryValues,
 } from "../enums";
 
@@ -43,9 +42,10 @@ import { SocialLink } from "./talent";
 export const DiscoverRolesQueryFields = z.object({
   // Accepts legacy values from shipped clients; normalized to canonical.
   category: TalentCategoryField.optional(),
-  // UX phase B3a: old values accepted. The filter matches Role.gender, so
-  // OTHER reads NON_BINARY, as the roles that held it were mapped.
-  gender: z.enum(GenderInputValues).transform(coerceRoleGender).optional(),
+  // UX phase B3a: either gender list. It matches Role.gender on the list
+  // shipped builds know (roleGendersFound): OTHER, NON_BINARY and
+  // PREFER_NOT_TO_SAY all find the roles asking for neither male nor female.
+  gender: z.enum(StoredGenderValues).optional(),
   governorate: z.enum(EgyptGovernorates).optional(),
   // --- ON-SET Phase 7 -------------------------------------------------
   // Free text across role title, role description and project title.

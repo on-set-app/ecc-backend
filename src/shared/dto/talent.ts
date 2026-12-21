@@ -11,11 +11,9 @@ import {
   EducationLevelValues,
   EyeColorValues,
   EyewearValues,
-  coerceGender,
-  coerceProfileVisibility,
-  coerceTravelReadiness,
-  GenderInputValues,
+  GenderIdentityValues,
   GenderValues,
+  genderOf,
   HairColorValues,
   HairLengthValues,
   HairTextureValues,
@@ -24,18 +22,19 @@ import {
   normalizeTalentCategories,
   ProfileTabValues,
   ProfileVisibilityInputValues,
-  ProfileVisibilityValues,
   SkinToneValues,
   SocialPlatformValues,
   TalentCategoryInputValues,
   TalentCategoryValues,
   TalentPromptValues,
+  StoredGenderValues,
   TravelReadinessInputValues,
-  TravelReadinessValues,
   type AvailabilityStatus,
   type AvailabilityStatusInput,
+  type Gender,
+  type GenderIdentity,
   type SocialPlatform,
-  type TravelReadiness,
+  type TravelReadinessInput,
 } from "../enums";
 import { TRUST_LADDER_MAX } from "../constants/trust";
 import { FEAR_CHIPS, LOOK_CHANGE_CHIPS } from "../taxonomy/attributes";
@@ -207,11 +206,9 @@ export const CompCardAttributeFields = {
   hasBraces: z.boolean().nullish(),
   isUnionMember: z.boolean().nullish(),
   hasPassport: z.boolean().nullish(),
-  // UX phase B3a: old values accepted (INTERNATIONAL reads ALL_EGYPT).
-  travelReadiness: z
-    .enum(TravelReadinessInputValues)
-    .transform(coerceTravelReadiness)
-    .nullish(),
+  // UX phase B3a: the new list, and the old INTERNATIONAL (stored as sent;
+  // every rule reads it as ALL_EGYPT).
+  travelReadiness: z.enum(TravelReadinessInputValues).nullish(),
   // UX phase B3a: the governorates of SELECTED_GOVERNORATES, written with
   // travelReadiness (refineTalentProfileData). Absent keeps the stored list.
   travelGovernorates: z
@@ -517,9 +514,8 @@ export const TalentProfileDataFields = {
   waistCm: MeasurementCm,
   hipsCm: MeasurementCm,
   // null erases: stores OPEN and clears busyUntil.
-  // UX phase B3a: old values accepted (BUSY, NOT_LOOKING), mapped by
-  // coerceAvailabilityWrite; busyUntil is the old app's field, read only
-  // with BUSY and never stored.
+  // UX phase B3a: the new list, and the old BUSY (with busyUntil) and
+  // NOT_LOOKING, stored as sent.
   availabilityStatus: z.enum(AvailabilityStatusInputValues).nullish(),
   busyUntil: z
     .string()
@@ -539,8 +535,10 @@ interface TalentProfileDataWrite {
   busyUntil?: string | null;
   // UX phase B3a.
   availableFrom?: string | null;
-  travelReadiness?: TravelReadiness | null;
+  travelReadiness?: TravelReadinessInput | null;
   travelGovernorates?: string[] | null;
+  gender?: Gender;
+  genderIdentity?: GenderIdentity;
 }
 
 /**
@@ -610,6 +608,16 @@ export function refineTalentProfileData(
     data.travelGovernorates,
     issue,
   );
+  if (
+    data.gender !== undefined &&
+    data.genderIdentity !== undefined &&
+    genderOf(data.genderIdentity) !== data.gender
+  ) {
+    issue(
+      "genderIdentity",
+      "genderIdentity must agree with gender (OTHER for NON_BINARY and PREFER_NOT_TO_SAY)",
+    );
+  }
 }
 
 /**
@@ -653,7 +661,7 @@ function refineAvailableFrom(
  * the API refuses it when there is none.
  */
 function refineTravelGovernorates(
-  readiness: TravelReadiness | null | undefined,
+  readiness: TravelReadinessInput | null | undefined,
   governorates: string[] | null | undefined,
   issue: (path: string, message: string) => void,
 ): void {
@@ -677,48 +685,6 @@ function refineTravelGovernorates(
       `travelGovernorates is not allowed when travelReadiness is ${readiness ?? "null"}`,
     );
   }
-}
-
-/** UX phase B3a: an availability write after coerceAvailabilityWrite. */
-export type CoercedAvailabilityWrite<T> = Omit<
-  T,
-  "availabilityStatus" | "busyUntil" | "availableFrom"
-> & {
-  availabilityStatus?: AvailabilityStatus | null;
-  availableFrom?: string | null;
-};
-
-/**
- * UX phase B3a: maps an old app's availability (run after the cross-field
- * rules passed). BUSY with busyUntil D reads NOT_AVAILABLE from D + 1 (busy
- * through D); NOT_LOOKING reads NOT_AVAILABLE with no date (the nearest
- * value; no date is invented). A status always writes availableFrom with it
- * (null = no date). busyUntil is never passed on.
- */
-export function coerceAvailabilityWrite<
-  T extends {
-    availabilityStatus?: AvailabilityStatusInput | null;
-    busyUntil?: string | null;
-    availableFrom?: string | null;
-  },
->(data: T): CoercedAvailabilityWrite<T> {
-  const { availabilityStatus, busyUntil, availableFrom, ...rest } = data;
-  if (availabilityStatus === undefined) return rest;
-  if (availabilityStatus === "BUSY" && typeof busyUntil === "string") {
-    return {
-      ...rest,
-      availabilityStatus: "NOT_AVAILABLE",
-      availableFrom: addCalendarDays(busyUntil, 1),
-    };
-  }
-  if (availabilityStatus === "BUSY" || availabilityStatus === "NOT_LOOKING") {
-    return {
-      ...rest,
-      availabilityStatus: "NOT_AVAILABLE",
-      availableFrom: null,
-    };
-  }
-  return { ...rest, availabilityStatus, availableFrom: availableFrom ?? null };
 }
 
 // =============================================================================
@@ -805,8 +771,11 @@ export const TalentProfileFields = z.object({
     .refine((iso) => isAdultDob(iso), {
       message: `Talent must be at least ${TALENT_MIN_AGE_YEARS} years old`,
     }),
-  // UX phase B3a: old values accepted (OTHER reads PREFER_NOT_TO_SAY).
-  gender: z.enum(GenderInputValues).transform(coerceGender),
+  // UX phase B3a: `gender` keeps the list shipped builds know; the new list
+  // is `genderIdentity`, which wins when both come (they must agree:
+  // refineTalentProfileData). A new build sends both.
+  gender: z.enum(GenderValues),
+  genderIdentity: z.enum(GenderIdentityValues).optional(),
   // Phase 3 wizard asks governorate only; city stays optional (stored as
   // '' when absent — the column is NOT NULL and views render it as-is).
   city: z.string().trim().min(1).optional(),
@@ -843,9 +812,7 @@ export const TalentProfileFields = z.object({
 
 export const CreateTalentProfileInput = TalentProfileFields.superRefine(
   (data, ctx) => refineTalentProfileData(data, ctx),
-)
-  // UX phase B3a: old availability values mapped.
-  .transform((data) => coerceAvailabilityWrite(data));
+);
 export type CreateTalentProfileInput = z.infer<typeof CreateTalentProfileInput>;
 
 // `.partial()` alone is NOT safe here: zod v4 keeps a field's `.default()`
@@ -868,17 +835,13 @@ export const UpdateTalentProfileInput = TalentProfileFields.partial()
     skills: SkillList.optional(),
     openToTravel: z.boolean().optional(),
   })
-  .superRefine((data, ctx) => refineTalentProfileData(data, ctx))
-  // UX phase B3a: old availability values mapped.
-  .transform((data) => coerceAvailabilityWrite(data));
+  .superRefine((data, ctx) => refineTalentProfileData(data, ctx));
 export type UpdateTalentProfileInput = z.infer<typeof UpdateTalentProfileInput>;
 
 export const UpdateTalentPrivacyInput = z.object({
-  // UX phase B3a: old values accepted (APPLICATIONS_ONLY reads HIDDEN).
-  visibility: z
-    .enum(ProfileVisibilityInputValues)
-    .transform(coerceProfileVisibility)
-    .optional(),
+  // UX phase B3a: the new list, and the old APPLICATIONS_ONLY (stored as
+  // sent; every rule treats it as HIDDEN).
+  visibility: z.enum(ProfileVisibilityInputValues).optional(),
   hideAge: z.boolean().optional(),
   locationPrecision: z.enum(LocationPrecisionValues).optional(),
 });
@@ -1014,8 +977,9 @@ export const TALENT_SEARCH_QUERY_MAX = 60;
 export const TalentSearchQuery = z
   .object({
     category: TalentCategoryField.optional(),
-    // UX phase B3a: old values accepted (OTHER reads PREFER_NOT_TO_SAY).
-    gender: z.enum(GenderInputValues).transform(coerceGender).optional(),
+    // UX phase B3a: either list (talentGendersFound: OTHER finds everyone
+    // the `gender` key shows as OTHER; PREFER_NOT_TO_SAY also finds OTHER).
+    gender: z.enum(StoredGenderValues).optional(),
     governorate: z.enum(EgyptGovernorates).optional(),
     // Inclusive age range (years). The repo converts these to dob bounds
     // server-side using the current date. Both optional; either / both /
@@ -1126,7 +1090,10 @@ export const TalentPublicView = z.object({
   heightCm: z.number().int().nullable(),
   // Every audience: a casting attribute, not a health field. The producer
   // invite sheet reads it to flag roles cast for another gender.
+  // UX phase B3a: the list shipped builds know (NON_BINARY and
+  // PREFER_NOT_TO_SAY read OTHER here); the new list is genderIdentity.
   gender: z.enum(GenderValues),
+  genderIdentity: z.enum(GenderIdentityValues).optional(),
   governorate: z.string(),
   city: z.string().nullable(),
   age: z.number().int().nullable(),
@@ -1182,7 +1149,9 @@ export const TalentPublicView = z.object({
   hasBraces: z.boolean().nullable(),
   isUnionMember: z.boolean().nullable(),
   hasPassport: z.boolean().nullable(),
-  travelReadiness: z.enum(TravelReadinessValues).nullable(),
+  // UX phase B3a: as stored, the old INTERNATIONAL included (reads
+  // ALL_EGYPT); a build without SELECTED_GOVERNORATES shows no choice.
+  travelReadiness: z.enum(TravelReadinessInputValues).nullable(),
   // UX phase B3a: optional so a client parsing an older server still works.
   // Shared like travelReadiness / clothingSize.
   travelGovernorates: z.array(z.string()).optional(),
@@ -1208,7 +1177,9 @@ export const TalentPublicView = z.object({
   blockedProducerIds: z.array(z.string()).optional(),
   // Owner view only (P-10 Share & visibility): who can see the profile, so
   // the screen opens on the current choice. ABSENT for every other audience.
-  visibility: z.enum(ProfileVisibilityValues).optional(),
+  // UX phase B3a: as stored; APPLICATIONS_ONLY (an old build's choice) reads
+  // HIDDEN.
+  visibility: z.enum(ProfileVisibilityInputValues).optional(),
   // Owner view only (P-10): the stored privacy settings, so the switches open
   // on the current state. `hideAge` is the talent's own choice; minors' age is
   // hidden whatever it says, which `ageAlwaysHidden` tells the screen so it

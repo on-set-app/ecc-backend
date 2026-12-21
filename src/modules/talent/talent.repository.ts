@@ -14,6 +14,7 @@ import {
   ApplicationStatuses,
   BookingStatuses,
   matchingCategories,
+  talentGendersFound,
   type BookingStatus,
   type ProfileTab,
   type ReadinessSectionKey,
@@ -611,7 +612,10 @@ export class TalentRepository {
       ...(filter.category
         ? { categories: { hasSome: matchingCategories([filter.category]) } }
         : {}),
-      ...(filter.gender ? { gender: filter.gender } : {}),
+      // UX phase B3a: either list (talentGendersFound).
+      ...(filter.gender
+        ? { gender: { in: talentGendersFound(filter.gender) } }
+        : {}),
       ...(filter.governorate ? { governorate: filter.governorate } : {}),
       ...(filter.openToTravel !== undefined
         ? { openToTravel: filter.openToTravel }

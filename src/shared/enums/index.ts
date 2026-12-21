@@ -6,42 +6,82 @@ export const Roles = {
   ADMIN: "ADMIN",
 } as const satisfies Record<string, UserRole>;
 
-// UX phase B3a: the gender list. OTHER is a legacy value: it stays in the PG
-// enum and is still accepted on input (old app builds), mapped by
-// coerceGender. It is never stored by this revision and never emitted.
-export const GenderValues = [
+export const GenderValues = ["MALE", "FEMALE", "OTHER"] as const;
+export type Gender = (typeof GenderValues)[number];
+
+// =============================================================================
+// UX phase B3a — the new gender list (docs/ux-phase/B3a-value-lists.md).
+// -----------------------------------------------------------------------------
+// The `gender` key keeps GenderValues: shipped app builds send it back on
+// every profile save and check it against that list, so it never carries a
+// value they do not know. The new list travels in its own key,
+// `genderIdentity` (GenderIdentityValues). The column holds either list
+// (StoredGenderValues): an old build's OTHER stays OTHER until the separate
+// value-mapping migration runs.
+// =============================================================================
+export const GenderIdentityValues = [
   "MALE",
   "FEMALE",
   "NON_BINARY",
   "PREFER_NOT_TO_SAY",
 ] as const;
-export type Gender = (typeof GenderValues)[number];
+export type GenderIdentity = (typeof GenderIdentityValues)[number];
 
-// UX phase B3a: legacy gender values and the coercion of a sent or stored one.
-export const LegacyGenderValues = ["OTHER"] as const;
-export type LegacyGender = (typeof LegacyGenderValues)[number];
-export const GenderInputValues = [
+/** Every value TalentProfile.gender and Role.gender can hold. */
+export const StoredGenderValues = [
   ...GenderValues,
-  ...LegacyGenderValues,
+  "NON_BINARY",
+  "PREFER_NOT_TO_SAY",
 ] as const;
-export type GenderInput = (typeof GenderInputValues)[number];
+export type StoredGender = (typeof StoredGenderValues)[number];
 
-/**
- * A talent's gender, legacy values mapped. OTHER never said which identity,
- * so it reads PREFER_NOT_TO_SAY: NON_BINARY would state a fact the talent
- * never gave.
- */
-export function coerceGender(value: GenderInput): Gender {
-  return value === "OTHER" ? "PREFER_NOT_TO_SAY" : value;
+/** The `gender` key: NON_BINARY and PREFER_NOT_TO_SAY read OTHER. */
+export function genderOf(stored: StoredGender): Gender {
+  return stored === "NON_BINARY" || stored === "PREFER_NOT_TO_SAY"
+    ? "OTHER"
+    : stored;
 }
 
 /**
- * A role's gender, legacy values mapped. Only rows from before production
- * round 1 can hold OTHER (no write sends it since); a role written for
- * "other" asks for someone neither male nor female, so it reads NON_BINARY.
+ * The `genderIdentity` key. OTHER never said which identity, so it reads
+ * PREFER_NOT_TO_SAY: NON_BINARY would state a fact the talent never gave.
  */
-export function coerceRoleGender(value: GenderInput): Gender {
-  return value === "OTHER" ? "NON_BINARY" : value;
+export function genderIdentityOf(stored: StoredGender): GenderIdentity {
+  return stored === "OTHER" ? "PREFER_NOT_TO_SAY" : stored;
+}
+
+/**
+ * The stored talent genders a search filter finds. OTHER (an old build's
+ * filter) finds everyone the `gender` key shows as OTHER; a value of the new
+ * list finds the talents whose `genderIdentity` reads it, so
+ * PREFER_NOT_TO_SAY also finds a stored OTHER.
+ */
+export function talentGendersFound(filter: StoredGender): StoredGender[] {
+  return StoredGenderValues.filter((stored) =>
+    filter === "OTHER"
+      ? genderOf(stored) === "OTHER"
+      : genderIdentityOf(stored) === filter,
+  );
+}
+
+/**
+ * Does a role's gender take this talent? Compared on the `gender` list, so
+ * every pairing keeps the answer it had before the new values: a role for
+ * OTHER (a row from before production round 1) takes a talent stored OTHER,
+ * and anyone neither male nor female. Null takes everyone.
+ */
+export function roleGenderTakes(
+  role: StoredGender | null,
+  talent: StoredGender,
+): boolean {
+  return role === null || genderOf(role) === genderOf(talent);
+}
+
+/** The stored role genders a role-feed gender filter finds (same rule). */
+export function roleGendersFound(filter: StoredGender): StoredGender[] {
+  return StoredGenderValues.filter(
+    (stored) => genderOf(stored) === genderOf(filter),
+  );
 }
 
 // Production round 1 (decision 4) — what a ROLE can ask for. A casting call
@@ -593,9 +633,11 @@ export type RolePayStatus = (typeof RolePayStatusValues)[number];
 export const DiscoverSortValues = ["MATCH", "NEWEST"] as const;
 export type DiscoverSort = (typeof DiscoverSortValues)[number];
 
-// UX phase B3a: VERIFIED_PRODUCERS is new; APPLICATIONS_ONLY is a legacy
-// value (still in the PG enum, still accepted on input) that reads HIDDEN:
-// the one value that does not widen who sees the talent.
+// UX phase B3a: the visibility list. VERIFIED_PRODUCERS is new;
+// APPLICATIONS_ONLY is a legacy value: still accepted, stored as sent and
+// carried by the `visibility` key (shipped builds know it), and every rule
+// treats it as HIDDEN (coerceProfileVisibility), the one value that does not
+// widen who sees the talent.
 export const ProfileVisibilityValues = [
   "PUBLIC",
   "VERIFIED_PRODUCERS",
@@ -603,7 +645,8 @@ export const ProfileVisibilityValues = [
 ] as const;
 export type ProfileVisibility = (typeof ProfileVisibilityValues)[number];
 
-// UX phase B3a: legacy visibility values and their coercion.
+// UX phase B3a: legacy visibility values; *InputValues is every value the
+// API accepts, stores and carries.
 export const LegacyProfileVisibilityValues = ["APPLICATIONS_ONLY"] as const;
 export type LegacyProfileVisibility =
   (typeof LegacyProfileVisibilityValues)[number];
@@ -1031,8 +1074,9 @@ export type ProfileTab = (typeof ProfileTabValues)[number];
 // TalentProfile.availabilityStatus. UX phase B3a: LIMITED and NOT_AVAILABLE
 // may carry availableFrom (a calendar day); once that day comes the status
 // reads OPEN. BUSY (with busyUntil) and NOT_LOOKING are legacy values: still
-// in the PG enum and accepted on input, mapped by normalizeAvailability
-// (shared/dto/talent.ts).
+// accepted and stored as sent; the `availabilityStatus` key (no shipped
+// build reads it) carries them as the new list (effectiveAvailability in
+// talent.mapper.ts).
 export const AvailabilityStatusValues = [
   "OPEN",
   "LIMITED",
@@ -1070,8 +1114,9 @@ export type BrandCategory = (typeof BrandCategoryValues)[number];
 // ON-SET prototype (dc-source.jsx OPTS). Display strings live in mobile
 // i18n — these values are stable API/DB identifiers, not copy.
 // UX phase B3a: SELECTED_GOVERNORATES (with TalentProfile.travelGovernorates)
-// is new; INTERNATIONAL is a legacy value (still in the PG enum, still
-// accepted on input) that reads ALL_EGYPT.
+// is new; INTERNATIONAL is a legacy value: still accepted, stored as sent and
+// carried by the `travelReadiness` key (shipped builds know it), read as
+// ALL_EGYPT by every rule (coerceTravelReadiness).
 export const TravelReadinessValues = [
   "OWN_GOVERNORATE",
   "ALL_EGYPT",
@@ -1079,7 +1124,7 @@ export const TravelReadinessValues = [
 ] as const;
 export type TravelReadiness = (typeof TravelReadinessValues)[number];
 
-// UX phase B3a: legacy travel values and their coercion. Abroad is not in the
+// UX phase B3a: legacy travel values and their reading. Abroad is not in the
 // list; everyone who would travel abroad also travels across Egypt.
 export const LegacyTravelReadinessValues = ["INTERNATIONAL"] as const;
 export type LegacyTravelReadiness =
@@ -1090,6 +1135,10 @@ export const TravelReadinessInputValues = [
 ] as const;
 export type TravelReadinessInput = (typeof TravelReadinessInputValues)[number];
 
+/**
+ * UX phase B3a: a stored travelReadiness on the new list, for clients that
+ * read the `travelReadiness` key (it carries the stored value).
+ */
 export function coerceTravelReadiness(
   value: TravelReadinessInput,
 ): TravelReadiness {

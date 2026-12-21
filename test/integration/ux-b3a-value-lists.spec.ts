@@ -1,15 +1,20 @@
 // =============================================================================
 // UX phase B3a — the new value lists end to end (docs/ux-phase/B3a-value-lists.md):
-//   - an old app's values (gender OTHER, availability BUSY + busyUntil and
-//     NOT_LOOKING, travel INTERNATIONAL, visibility APPLICATIONS_ONLY) are
-//     accepted and stored as their new values, and read back mapped;
+//   - shipped app builds keep working: their values (gender OTHER,
+//     availability BUSY + busyUntil and NOT_LOOKING, travel INTERNATIONAL,
+//     visibility APPLICATIONS_ONLY) are accepted and stored as sent, every
+//     key they read carries only values they know, their profile save keeps
+//     what a newer build stored (gender, legacy skill levels), and every rule
+//     treats an old value as its new reading (search, feed, visibility,
+//     client links);
 //   - the new values (LIMITED / NOT_AVAILABLE + availableFrom, selected
 //     governorates, build) round-trip with their rules;
 //   - VERIFIED_PRODUCERS: listed and opened for a producer whose
 //     verification is live, on every path a producer reaches a profile by
 //     (search, profile by id and slug, saved talent, invitations, role-match
 //     alerts), and through an application or a booking for anyone else;
-//   - a HIDDEN talent may apply;
+//   - a HIDDEN (or APPLICATIONS_ONLY) talent may apply, and is still not
+//     listed for another producer or shown on a client link;
 //   - the look and level filters on GET /v1/talents, alone and together,
 //     under the existing rules;
 //   - role criteria on POST /v1/projects/:projectId/roles and
@@ -25,6 +30,7 @@ import { PrismaService } from "../../src/infra/prisma/prisma.service";
 import { RedisService } from "../../src/infra/redis/redis.service";
 import { TokenService } from "../../src/modules/auth/tokens/token.service";
 import { DiscoveryRepository } from "../../src/modules/discovery/discovery.repository";
+import { RoleMatchListener } from "../../src/modules/discovery/role-match.listener";
 import { createTestApp, type TestApp } from "../helpers/test-app";
 
 type Verification = "live" | "lapsed" | "never";
@@ -197,6 +203,7 @@ describe("integration — value lists (UX phase B3a)", () => {
         city: "Cairo",
         governorate: "Cairo",
         status: "PUBLISHED",
+        firstPublishedAt: new Date(),
         rolesFrozen: true,
         applyDeadline: new Date(Date.now() + 14 * 86_400_000),
         moderatedBy: "admin-user-id",
@@ -266,8 +273,23 @@ describe("integration — value lists (UX phase B3a)", () => {
   // An old app's request shapes
   // ===========================================================================
 
-  describe("an old app's values", () => {
-    it("POST /v1/talents/me stores OTHER, BUSY + busyUntil and INTERNATIONAL as their new values", async () => {
+  describe("shipped app builds", () => {
+    // What the previous API revision's enums hold: a row this release writes
+    // from an old build's request must stay readable by it.
+    const PREVIOUS = {
+      gender: ["MALE", "FEMALE", "OTHER"],
+      visibility: ["PUBLIC", "APPLICATIONS_ONLY", "HIDDEN"],
+      availabilityStatus: ["OPEN", "BUSY", "NOT_LOOKING"],
+      travelReadiness: ["OWN_GOVERNORATE", "ALL_EGYPT", "INTERNATIONAL", null],
+    } as const;
+
+    function expectPreviousValues(stored: Record<string, unknown>): void {
+      for (const [column, values] of Object.entries(PREVIOUS)) {
+        expect(values).toContain(stored[column]);
+      }
+    }
+
+    it("POST /v1/talents/me stores OTHER, BUSY + busyUntil and INTERNATIONAL as sent", async () => {
       const user = await makeUser("TALENT");
       const res = await as(user)
         .post("/v1/talents/me", {
@@ -282,27 +304,28 @@ describe("integration — value lists (UX phase B3a)", () => {
         })
         .expect(201);
       expect(res.body).toMatchObject({
-        gender: "PREFER_NOT_TO_SAY",
+        gender: "OTHER",
+        genderIdentity: "PREFER_NOT_TO_SAY",
+        // No shipped build reads availability; it reads on the new list.
         availabilityStatus: "NOT_AVAILABLE",
         availableFrom: daysAhead(11),
         busyUntil: daysAhead(10),
-        travelReadiness: "ALL_EGYPT",
+        travelReadiness: "INTERNATIONAL",
         openToTravel: true,
         travelGovernorates: [],
       });
       const stored = await row(res.body.id as string);
       expect(stored).toMatchObject({
-        gender: "PREFER_NOT_TO_SAY",
-        availabilityStatus: "NOT_AVAILABLE",
-        busyUntil: null,
-        travelReadiness: "ALL_EGYPT",
+        gender: "OTHER",
+        availabilityStatus: "BUSY",
+        availableFrom: null,
+        travelReadiness: "INTERNATIONAL",
       });
-      expect(stored.availableFrom?.toISOString().slice(0, 10)).toBe(
-        daysAhead(11),
-      );
+      expect(stored.busyUntil?.toISOString().slice(0, 10)).toBe(daysAhead(10));
+      expectPreviousValues(stored);
     });
 
-    it("PATCH /v1/talents/me stores NOT_LOOKING as NOT_AVAILABLE with no date", async () => {
+    it("PATCH /v1/talents/me stores NOT_LOOKING as sent and reads it NOT_AVAILABLE", async () => {
       const t = await makeTalent();
       const res = await as(t)
         .patch("/v1/talents/me", { availabilityStatus: "NOT_LOOKING" })
@@ -312,19 +335,115 @@ describe("integration — value lists (UX phase B3a)", () => {
         availableFrom: null,
         busyUntil: null,
       });
-      expect((await row(t.talentId)).availabilityStatus).toBe("NOT_AVAILABLE");
+      const stored = await row(t.talentId);
+      expect(stored.availabilityStatus).toBe("NOT_LOOKING");
+      expectPreviousValues(stored);
     });
 
-    it("PATCH /v1/talents/me/privacy stores APPLICATIONS_ONLY as HIDDEN", async () => {
+    it("PATCH /v1/talents/me/privacy stores APPLICATIONS_ONLY as sent and gives it back", async () => {
       const t = await makeTalent();
       const res = await as(t)
         .patch("/v1/talents/me/privacy", { visibility: "APPLICATIONS_ONLY" })
         .expect(200);
-      expect(res.body.visibility).toBe("HIDDEN");
-      expect((await row(t.talentId)).visibility).toBe("HIDDEN");
+      expect(res.body.visibility).toBe("APPLICATIONS_ONLY");
+      const stored = await row(t.talentId);
+      expect(stored.visibility).toBe("APPLICATIONS_ONLY");
+      expectPreviousValues(stored);
+      // Listed for nobody, as HIDDEN.
+      expect(await searchIds(await makeProducer("live"))).toEqual([]);
     });
 
-    it("reads a row the previous revision wrote with old values as mapped", async () => {
+    it("gives a shipped build only gender values it knows; the new one in genderIdentity", async () => {
+      for (const [stored, gender, genderIdentity] of [
+        ["OTHER", "OTHER", "PREFER_NOT_TO_SAY"],
+        ["NON_BINARY", "OTHER", "NON_BINARY"],
+        ["PREFER_NOT_TO_SAY", "OTHER", "PREFER_NOT_TO_SAY"],
+        ["FEMALE", "FEMALE", "FEMALE"],
+      ] as const) {
+        const t = await makeTalent({ gender: stored });
+        const me = await as(t).get("/v1/talents/me").expect(200);
+        expect([me.body.gender, me.body.genderIdentity]).toEqual([
+          gender,
+          genderIdentity,
+        ]);
+        const pub = await request(server)
+          .get(`/v1/public/talents/${t.talentId}`)
+          .expect(200);
+        expect([pub.body.gender, pub.body.genderIdentity]).toEqual([
+          gender,
+          genderIdentity,
+        ]);
+      }
+    });
+
+    it("keeps a stored NON_BINARY and legacy skill levels through an old build's profile save", async () => {
+      const t = await makeTalent({
+        gender: "NON_BINARY",
+        skillsDetailed: [
+          { skill: "سباحة", level: "احترافي" },
+          { skill: "غطس", level: "هوبي" },
+        ],
+      });
+      const me = await as(t).get("/v1/talents/me").expect(200);
+      // A shipped build sends back the gender it read and every pick, each
+      // level normalised against the served ladder (still holding them).
+      const taxonomy = await request(server)
+        .get("/v1/taxonomy/skills")
+        .expect(200);
+      const ladder = (key: string): string[] =>
+        (
+          taxonomy.body.levelScales as {
+            key: string;
+            levels: { value: string }[];
+          }[]
+        )
+          .find((scale) => scale.key === key)!
+          .levels.map((level) => level.value);
+      expect(ladder("PRO")).toEqual(
+        expect.arrayContaining(["احترافي", "هوبي"]),
+      );
+      const saved = await as(t)
+        .patch("/v1/talents/me", {
+          gender: me.body.gender,
+          bio: "Saved by a shipped build.",
+          skillsDetailed: me.body.skillsDetailed,
+        })
+        .expect(200);
+      expect(saved.body).toMatchObject({
+        gender: "OTHER",
+        genderIdentity: "NON_BINARY",
+        skillsDetailed: [
+          { skill: "سباحة", level: "احترافي" },
+          { skill: "غطس", level: "هوبي" },
+        ],
+      });
+      const stored = await row(t.talentId);
+      expect(stored.gender).toBe("NON_BINARY");
+      expect(stored.skillsDetailed).toEqual([
+        { skill: "سباحة", level: "احترافي" },
+        { skill: "غطس", level: "هوبي" },
+      ]);
+    });
+
+    it("stores a real gender change from an old build, and genderIdentity from a new one", async () => {
+      const t = await makeTalent({ gender: "NON_BINARY" });
+      await as(t).patch("/v1/talents/me", { gender: "FEMALE" }).expect(200);
+      expect((await row(t.talentId)).gender).toBe("FEMALE");
+      const res = await as(t)
+        .patch("/v1/talents/me", { genderIdentity: "PREFER_NOT_TO_SAY" })
+        .expect(200);
+      expect(res.body).toMatchObject({
+        gender: "OTHER",
+        genderIdentity: "PREFER_NOT_TO_SAY",
+      });
+      expect((await row(t.talentId)).gender).toBe("PREFER_NOT_TO_SAY");
+      const refused = await as(t)
+        .patch("/v1/talents/me", { gender: "MALE", genderIdentity: "FEMALE" })
+        .expect(400);
+      expect(issuePaths(refused.body)).toContain("genderIdentity");
+    });
+
+    it("reads a row the previous revision wrote with old values, under the new rules", async () => {
       const t = await makeTalent({
         gender: "OTHER",
         visibility: "APPLICATIONS_ONLY",
@@ -335,44 +454,111 @@ describe("integration — value lists (UX phase B3a)", () => {
       });
       const me = await as(t).get("/v1/talents/me").expect(200);
       expect(me.body).toMatchObject({
-        gender: "PREFER_NOT_TO_SAY",
-        visibility: "HIDDEN",
+        gender: "OTHER",
+        genderIdentity: "PREFER_NOT_TO_SAY",
+        visibility: "APPLICATIONS_ONLY",
         availabilityStatus: "NOT_AVAILABLE",
         availableFrom: daysAhead(6),
         busyUntil: daysAhead(5),
-        travelReadiness: "ALL_EGYPT",
+        travelReadiness: "INTERNATIONAL",
       });
-      // Listed for nobody, as HIDDEN.
-      const producer = await makeProducer("live");
-      expect(await searchIds(producer)).toEqual([]);
     });
 
-    it("finds a PREFER_NOT_TO_SAY talent with an old app's gender=OTHER search", async () => {
-      const t = await makeTalent({ gender: "PREFER_NOT_TO_SAY" });
+    it("finds an unmapped OTHER talent with the gender filter, old or new", async () => {
+      const other = await makeTalent({ gender: "OTHER" });
+      const pnts = await makeTalent({ gender: "PREFER_NOT_TO_SAY" });
+      const nb = await makeTalent({ gender: "NON_BINARY" });
       await makeTalent({ gender: "FEMALE" });
       const producer = await makeProducer();
-      expect(await searchIds(producer, { gender: "OTHER" })).toEqual([
-        t.talentId,
-      ]);
+      expect(await searchIds(producer, { gender: "OTHER" })).toEqual(
+        [other.talentId, pnts.talentId, nb.talentId].sort(),
+      );
       expect(
         await searchIds(producer, { gender: "PREFER_NOT_TO_SAY" }),
-      ).toEqual([t.talentId]);
+      ).toEqual([other.talentId, pnts.talentId].sort());
+      expect(await searchIds(producer, { gender: "NON_BINARY" })).toEqual([
+        nb.talentId,
+      ]);
     });
 
-    it("finds a mapped role with an old app's role feed gender=OTHER", async () => {
+    it("finds an unmapped OTHER role with the role feed gender filter, and shows it OTHER", async () => {
       const producer = await makeProducer();
-      const legacy = await makeRole(producer.producerId, {
-        gender: "NON_BINARY",
-      });
+      const old = await makeRole(producer.producerId, { gender: "OTHER" });
       await makeRole(producer.producerId, { gender: "FEMALE" });
       const t = await makeTalent();
-      const res = await as(t)
-        .get("/v1/discover/roles?gender=OTHER&sort=NEWEST")
-        .expect(200);
-      expect((res.body.items as { id: string }[]).map((i) => i.id)).toEqual([
-        legacy,
+      for (const gender of ["OTHER", "NON_BINARY"]) {
+        const res = await as(t)
+          .get(`/v1/discover/roles?gender=${gender}&sort=NEWEST`)
+          .expect(200);
+        expect((res.body.items as { id: string }[]).map((i) => i.id)).toEqual([
+          old,
+        ]);
+        expect(res.body.items[0].gender).toBe("OTHER");
+      }
+    });
+
+    it("still alerts a former-OTHER talent to a former-OTHER role", async () => {
+      const producer = await makeProducer("live");
+      const roleId = await makeRole(producer.producerId, { gender: "OTHER" });
+      const other = await makeTalent({ gender: "OTHER" });
+      const pnts = await makeTalent({ gender: "PREFER_NOT_TO_SAY" });
+      await makeTalent({ gender: "MALE" });
+      const { projectId } = await prisma.role.findUniqueOrThrow({
+        where: { id: roleId },
+      });
+      await ctx.app
+        .get(RoleMatchListener)
+        .onProjectApproved({ projectId, producerId: producer.producerId });
+      const alerts = await prisma.roleMatchAlert.findMany({
+        where: { roleId },
+      });
+      expect(alerts.map((a) => a.talentId).sort()).toEqual(
+        [other.talentId, pnts.talentId].sort(),
+      );
+    });
+  });
+
+  describe("the database after migrations 1 and 2", () => {
+    it("keeps the old values valid under the new CHECKs, both validated", async () => {
+      const busy = await makeTalent({
+        availabilityStatus: "BUSY",
+        busyUntil: new Date(`${daysAhead(3)}T00:00:00.000Z`),
+        travelReadiness: "INTERNATIONAL",
+      });
+      const notLooking = await makeTalent({
+        availabilityStatus: "NOT_LOOKING",
+        visibility: "APPLICATIONS_ONLY",
+        gender: "OTHER",
+      });
+      for (const id of [busy.talentId, notLooking.talentId]) {
+        expect(await row(id)).toMatchObject({
+          availableFrom: null,
+          travelGovernorates: [],
+        });
+      }
+      const checks = await prisma.$queryRaw<
+        { conname: string; convalidated: boolean }[]
+      >`SELECT conname, convalidated FROM pg_constraint
+        WHERE conname IN ('TalentProfile_available_from_with_status',
+                          'TalentProfile_travel_governorates_with_selected')
+        ORDER BY conname`;
+      expect(checks).toEqual([
+        {
+          conname: "TalentProfile_available_from_with_status",
+          convalidated: true,
+        },
+        {
+          conname: "TalentProfile_travel_governorates_with_selected",
+          convalidated: true,
+        },
       ]);
-      expect(res.body.items[0].gender).toBe("NON_BINARY");
+      // An availableFrom on an old status breaks the CHECK.
+      await expect(
+        prisma.talentProfile.update({
+          where: { id: busy.talentId },
+          data: { availableFrom: new Date(`${daysAhead(9)}T00:00:00.000Z`) },
+        }),
+      ).rejects.toThrow();
     });
   });
 
@@ -647,15 +833,109 @@ describe("integration — value lists (UX phase B3a)", () => {
     });
   });
 
-  describe("a HIDDEN talent", () => {
-    it("may apply, and the producer then opens the profile", async () => {
-      const t = await makeTalent({ visibility: "HIDDEN" });
+  describe("a HIDDEN or APPLICATIONS_ONLY talent", () => {
+    it.each(["HIDDEN", "APPLICATIONS_ONLY"] as const)(
+      "%s: may apply; the producer then opens the profile, another producer still cannot",
+      async (visibility) => {
+        const t = await makeTalent({ visibility });
+        const producer = await makeProducer("live");
+        const second = await makeProducer("live");
+        const roleId = await makeRole(producer.producerId);
+        await as(producer).get(`/v1/talents/${t.talentId}`).expect(404);
+        await as(t).post(`/v1/roles/${roleId}/applications`, {}).expect(201);
+        await as(producer).get(`/v1/talents/${t.talentId}`).expect(200);
+        expect(await searchIds(producer)).toEqual([]);
+        const refused = await as(second)
+          .get(`/v1/talents/${t.talentId}`)
+          .expect(404);
+        expect(refused.body.code).toBe("TALENT_PROFILE_UNAVAILABLE");
+        expect(await searchIds(second)).toEqual([]);
+      },
+    );
+  });
+
+  // ===========================================================================
+  // Client links show what the producer's own listing shows
+  // ===========================================================================
+
+  describe("client links", () => {
+    it("leave out HIDDEN and APPLICATIONS_ONLY applicants, and show a VERIFIED_PRODUCERS one only while the producer is verified", async () => {
       const producer = await makeProducer("live");
       const roleId = await makeRole(producer.producerId);
-      await as(producer).get(`/v1/talents/${t.talentId}`).expect(404);
-      await as(t).post(`/v1/roles/${roleId}/applications`, {}).expect(201);
-      await as(producer).get(`/v1/talents/${t.talentId}`).expect(200);
-      expect(await searchIds(producer)).toEqual([]);
+      const { projectId } = await prisma.role.findUniqueOrThrow({
+        where: { id: roleId },
+      });
+      const names = {
+        PUBLIC: "Applicant Alpha",
+        VERIFIED_PRODUCERS: "Applicant Bravo",
+        HIDDEN: "Applicant Charlie",
+        APPLICATIONS_ONLY: "Applicant Delta",
+      } as const;
+      const applications: Record<string, string> = {};
+      for (const [visibility, stageName] of Object.entries(names)) {
+        const t = await makeTalent({
+          visibility: visibility as keyof typeof names,
+          stageName,
+        });
+        applications[visibility] = (await apply(t.talentId, roleId)).id;
+      }
+      const created = await as(producer)
+        .post(`/v1/projects/${projectId}/client-links`, {
+          name: "Director cut",
+          roleId,
+          applicationIds: Object.values(applications),
+        })
+        .expect(201);
+      expect(created.body).toMatchObject({
+        entryCount: 4,
+        visibleEntryCount: 2,
+      });
+      const page = async () =>
+        (
+          await request(server)
+            .get(new URL(created.body.url as string).pathname)
+            .expect(200)
+        ).text;
+      const shown = (html: string) =>
+        Object.entries(names)
+          .filter(([, name]) => html.includes(name))
+          .map(([visibility]) => visibility)
+          .sort();
+      expect(shown(await page())).toEqual(["PUBLIC", "VERIFIED_PRODUCERS"]);
+
+      const visibleToClient = async () => {
+        const detail = await as(producer)
+          .get(`/v1/client-links/${created.body.id}`)
+          .expect(200);
+        const byApplication = new Map(
+          (
+            detail.body.entries as {
+              applicationId: string;
+              visibleToClient: boolean;
+            }[]
+          ).map((e) => [e.applicationId, e.visibleToClient]),
+        );
+        return Object.fromEntries(
+          Object.entries(applications).map(([visibility, id]) => [
+            visibility,
+            byApplication.get(id),
+          ]),
+        );
+      };
+      expect(await visibleToClient()).toEqual({
+        PUBLIC: true,
+        VERIFIED_PRODUCERS: true,
+        HIDDEN: false,
+        APPLICATIONS_ONLY: false,
+      });
+
+      // The producer's verification lapses: the page shows PUBLIC only.
+      await prisma.producerProfile.update({
+        where: { id: producer.producerId },
+        data: { verificationExpiresAt: new Date(Date.now() - 1000) },
+      });
+      expect(shown(await page())).toEqual(["PUBLIC"]);
+      expect((await visibleToClient()).VERIFIED_PRODUCERS).toBe(false);
     });
   });
 

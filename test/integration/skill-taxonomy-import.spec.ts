@@ -16,6 +16,7 @@ import { importedSkillId } from "../../src/modules/skill-taxonomy/import/skill-t
 import {
   clearPeople,
   resetSkillTaxonomy,
+  skillsEtag,
   taxonomyActors,
   type TaxonomyActors,
 } from "../helpers/skill-taxonomy";
@@ -152,10 +153,10 @@ describe("integration — skills content import migration", () => {
 
     const res = await request(ctx.app.getHttpServer())
       .get("/v1/taxonomy/skills")
-      .set("If-None-Match", `"skills-r${base}"`)
+      .set("If-None-Match", skillsEtag(base))
       .expect(200);
 
-    expect(res.headers.etag).toBe(`"skills-r${base + 1}"`);
+    expect(res.headers.etag).toBe(skillsEtag(base + 1));
     const view = SkillTaxonomyView.parse(res.body);
     const scales = view.groups.flatMap((g) => g.sections.map((s) => s.levels));
     expect(scales).toEqual(expect.arrayContaining(["BACKGROUND", "LICENCE"]));

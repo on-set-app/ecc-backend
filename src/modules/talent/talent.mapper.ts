@@ -14,10 +14,9 @@ import type {
 } from "@shared";
 import {
   addCalendarDays,
-  coerceGender,
-  coerceProfileVisibility,
-  coerceTravelReadiness,
   computeReadiness,
+  genderIdentityOf,
+  genderOf,
   isRecentBrandMonth,
   normalizeTalentCategories,
   RecentBrandEntry,
@@ -90,6 +89,8 @@ const SHARED_KEYS = [
   "heightCm",
   // Every audience: a casting attribute, not a health field.
   "gender",
+  // UX phase B3a: the new gender list, with gender.
+  "genderIdentity",
   "governorate",
   "city",
   "age",
@@ -212,12 +213,12 @@ export interface EffectiveAvailability {
 }
 
 /**
- * The availability as of `now` (Cairo calendar days). UX phase B3a: a row
- * the previous API revision wrote with an old value reads as the mapping
- * migration maps it (BUSY through D: NOT_AVAILABLE from D + 1, or OPEN once
- * D has passed; NOT_LOOKING: NOT_AVAILABLE, no date). An availableFrom day
- * that has come reads OPEN with no date, as does a day next to any other
- * status.
+ * The availability as of `now` (Cairo calendar days), on the new list (no
+ * shipped build reads this key). UX phase B3a: a stored old value reads as
+ * the mapping table maps it (BUSY through D: NOT_AVAILABLE from D + 1, or
+ * OPEN once D has passed; NOT_LOOKING: NOT_AVAILABLE, no date). An
+ * availableFrom day that has come reads OPEN with no date, as does a day
+ * next to any other status.
  */
 export function effectiveAvailability(
   status: AvailabilityStatusInput | null | undefined,
@@ -388,8 +389,10 @@ function toOwnerView(
     languages: talent.languages,
     dialects: talent.dialects as Dialect[],
     heightCm: talent.heightCm ?? null,
-    // UX phase B3a: a legacy value reads as the mapping migration maps it.
-    gender: coerceGender(talent.gender),
+    // UX phase B3a: `gender` keeps the list shipped builds know (they send
+    // it back on save); the new list is genderIdentity.
+    gender: genderOf(talent.gender),
+    genderIdentity: genderIdentityOf(talent.gender),
     governorate: talent.governorate,
     city,
     age,
@@ -432,9 +435,8 @@ function toOwnerView(
     hasBraces: talent.hasBraces ?? null,
     isUnionMember: talent.isUnionMember ?? null,
     hasPassport: talent.hasPassport ?? null,
-    travelReadiness: talent.travelReadiness
-      ? coerceTravelReadiness(talent.travelReadiness)
-      : null,
+    // UX phase B3a: as stored (shipped builds know INTERNATIONAL).
+    travelReadiness: talent.travelReadiness ?? null,
     // UX phase B3a.
     travelGovernorates: [...(talent.travelGovernorates ?? [])],
     build: talent.build ?? null,
@@ -471,7 +473,8 @@ function toOwnerView(
     hiddenAt: talent.hiddenAt?.toISOString() ?? null,
     hiddenReason: talent.hiddenReason ?? null,
     blockedProducerIds: [...talent.blockedProducers],
-    visibility: coerceProfileVisibility(talent.visibility),
+    // UX phase B3a: as stored (shipped builds know APPLICATIONS_ONLY).
+    visibility: talent.visibility,
     hideAge: talent.hideAge,
     ageAlwaysHidden: talent.isMinor,
     locationPrecision: talent.locationPrecision,

@@ -5,15 +5,16 @@ import {
   SkillLevelCriterionValues,
   type SkillLevelCriteria,
 } from "../dto/skill-level-criteria";
-import type {
-  BodyBuild,
-  ClothingSize,
-  Dialect,
-  EyeColor,
-  Gender,
-  HairColor,
-  ProfileTab,
-  TalentCategory,
+import {
+  roleGenderTakes,
+  type BodyBuild,
+  type ClothingSize,
+  type Dialect,
+  type EyeColor,
+  type HairColor,
+  type ProfileTab,
+  type StoredGender,
+  type TalentCategory,
 } from "../enums";
 import { skillLevelRank } from "../taxonomy/skills";
 
@@ -85,7 +86,8 @@ export type RoleMatchFacet = keyof typeof RoleMatchWeights;
 export interface RoleMatchInput {
   readonly categories: readonly TalentCategory[];
   readonly requiredSkills: readonly string[];
-  readonly gender: Gender | null;
+  // UX phase B3a: as stored (either gender list).
+  readonly gender: StoredGender | null;
   readonly ageMin: number | null;
   readonly ageMax: number | null;
   readonly dialects: readonly Dialect[];
@@ -108,7 +110,8 @@ export interface RoleMatchInput {
 export interface TalentMatchInput {
   readonly categories: readonly TalentCategory[];
   readonly skills: readonly string[];
-  readonly gender: Gender;
+  // UX phase B3a: as stored (either gender list).
+  readonly gender: StoredGender;
   readonly dialects: readonly Dialect[];
   readonly governorate: string;
   readonly age: number | null;
@@ -171,7 +174,8 @@ function scoreGender(
   talent: TalentMatchInput,
 ): FacetScore {
   if (role.gender === null) return null;
-  return role.gender === talent.gender ? 1 : 0;
+  // UX phase B3a: compared on the list shipped builds know (roleGenderTakes).
+  return roleGenderTakes(role.gender, talent.gender) ? 1 : 0;
 }
 
 function scoreAge(role: RoleMatchInput, talent: TalentMatchInput): FacetScore {

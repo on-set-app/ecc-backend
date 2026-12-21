@@ -125,6 +125,28 @@ describe("RoleMatchListener", () => {
     expect(events.emitAsync).toHaveBeenCalledTimes(1);
   });
 
+  // UX phase B3a: genders are compared on the list shipped builds know, so
+  // a role and a talent both stored OTHER (rows from before the new values)
+  // still meet, and so does a talent who has since picked a new value.
+  it.each([
+    ["OTHER", true],
+    ["NON_BINARY", true],
+    ["PREFER_NOT_TO_SAY", true],
+    ["MALE", false],
+  ])(
+    "alerts a %s talent to a role stored OTHER: %s",
+    async (gender, alerted) => {
+      const { listener, events } = makeListener({
+        roles: [{ ...ROLES[0], gender: "OTHER" }],
+        matches: [
+          { userId: "u1", talentId: "t1", gender, categories: ["ACTOR"] },
+        ],
+      });
+      await listener.onProjectApproved(PAYLOAD);
+      expect(events.emitAsync).toHaveBeenCalledTimes(alerted ? 1 : 0);
+    },
+  );
+
   it("does not re-alert on re-approval, and records what it sent", async () => {
     const matches = [
       { userId: "u2", talentId: "t2", gender: "MALE", categories: ["ACTOR"] },

@@ -264,8 +264,8 @@ describe("toTalentPublicView — chest / waist / hips follow weightKg", () => {
   });
 });
 
-// UX phase B3a: a legacy row (written by the previous API revision during the
-// rollout) reads as the migration maps it; availableFrom reads OPEN once its
+// UX phase B3a: an old value (stored as an old build sent it) reads on the
+// new list as the mapping table maps it; availableFrom reads OPEN once its
 // day has come, and busyUntil is the day before it for old builds.
 describe("toTalentPublicView — effective availability", () => {
   const busy = (day: string): TalentWithMedia =>
@@ -366,24 +366,41 @@ describe("toTalentPublicView — effective availability", () => {
 
 // UX phase B3a: legacy values the previous API revision may still write
 // during the rollout read as the migration maps them.
-describe("toTalentPublicView — legacy values read mapped", () => {
-  it.each(AUDIENCES)("%s: gender OTHER reads PREFER_NOT_TO_SAY", (_, opts) => {
-    expect(view(talent({ gender: "OTHER" }), opts).gender).toBe(
-      "PREFER_NOT_TO_SAY",
-    );
-  });
+describe("toTalentPublicView — the value lists on the wire (UX phase B3a)", () => {
+  it.each(AUDIENCES)(
+    "%s: gender keeps the list shipped builds know; genderIdentity the new one",
+    (_, opts) => {
+      for (const [stored, gender, genderIdentity] of [
+        ["MALE", "MALE", "MALE"],
+        ["OTHER", "OTHER", "PREFER_NOT_TO_SAY"],
+        ["NON_BINARY", "OTHER", "NON_BINARY"],
+        ["PREFER_NOT_TO_SAY", "OTHER", "PREFER_NOT_TO_SAY"],
+      ] as const) {
+        const v = view(talent({ gender: stored }), opts);
+        expect([v.gender, v.genderIdentity]).toEqual([gender, genderIdentity]);
+      }
+    },
+  );
 
-  it.each(AUDIENCES)("%s: travel INTERNATIONAL reads ALL_EGYPT", (_, opts) => {
-    expect(
-      view(talent({ travelReadiness: "INTERNATIONAL" }), opts).travelReadiness,
-    ).toBe("ALL_EGYPT");
-  });
+  it.each(AUDIENCES)(
+    "%s: travel INTERNATIONAL stays as stored (shipped builds know it)",
+    (_, opts) => {
+      expect(
+        view(talent({ travelReadiness: "INTERNATIONAL" }), opts)
+          .travelReadiness,
+      ).toBe("INTERNATIONAL");
+    },
+  );
 
-  it("gives the owner visibility APPLICATIONS_ONLY as HIDDEN", () => {
-    expect(
-      view(talent({ visibility: "APPLICATIONS_ONLY" }), { audience: "OWNER" })
-        .visibility,
-    ).toBe("HIDDEN");
+  it("gives the owner visibility as stored, APPLICATIONS_ONLY included", () => {
+    for (const visibility of [
+      "APPLICATIONS_ONLY",
+      "VERIFIED_PRODUCERS",
+    ] as const) {
+      expect(
+        view(talent({ visibility }), { audience: "OWNER" }).visibility,
+      ).toBe(visibility);
+    }
   });
 
   it.each(AUDIENCES)(

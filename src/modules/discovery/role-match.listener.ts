@@ -7,6 +7,7 @@ import {
   Events,
   matchingCategories,
   normalizeTalentCategories,
+  roleGenderTakes,
 } from "@shared";
 
 import { DiscoveryRepository } from "./discovery.repository";
@@ -49,7 +50,9 @@ function roleFits(
   role: OpenRole,
   talent: { gender: Gender; categories: TalentCategory[] },
 ): boolean {
-  const genderOk = role.gender === null || role.gender === talent.gender;
+  // UX phase B3a: compared on the list shipped builds know, so a role and a
+  // talent both stored OTHER still meet (roleGenderTakes).
+  const genderOk = roleGenderTakes(role.gender, talent.gender);
   return (
     genderOk &&
     categoriesMatch(

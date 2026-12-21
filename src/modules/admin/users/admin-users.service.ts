@@ -3,7 +3,6 @@ import type { Prisma, User } from "@prisma/client";
 
 import {
   ADMIN_USER_RECENT_LIMIT,
-  coerceProfileVisibility,
   hiddenFilterValue,
   type AdminResolveSubjectQuery,
   type AdminUserApplicationRow,
@@ -270,8 +269,7 @@ export class AdminUsersService {
             governorate: user.talentProfile.governorate,
             categories: [...user.talentProfile.categories],
             dob: user.talentProfile.dob.toISOString(),
-            // UX phase B3a: a legacy value reads as the mapping migration maps it.
-            visibility: coerceProfileVisibility(user.talentProfile.visibility),
+            visibility: user.talentProfile.visibility,
             ...hiddenStateOf(user.talentProfile),
           }
         : null,

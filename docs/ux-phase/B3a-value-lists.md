@@ -1,30 +1,38 @@
-# UX phase B3a: value lists, old-value mapping, role criteria, search filters
+# UX phase B3a: value lists, role criteria, search filters
 
-Step B3a of the UX phase. It changes the value lists for gender, availability, travel and profile
+Step B3a of the UX phase. It adds the new values for gender, availability, travel and profile
 visibility, adds look and level lists (eyes, hair, build, wardrobe size, and six level lists on the
-skill level scales), maps every stored old value onto the new lists, lets a role ask for the new
-criteria, and lets a producer search by them. Out of scope here (other steps): new measurements, the
-voice sample, producer profile fields, finishing or archiving a project.
+skill level scales), lets a role ask for the new criteria, and lets a producer search by them. Out of
+scope here (other steps): new measurements, the voice sample, producer profile fields, finishing or
+archiving a project.
+
+Shipped app builds must keep working until a build that knows the new values is the minimum version.
+So this step stores every value as sent, old or new, and rewrites nothing. Moving stored old values to
+the new lists is a separate migration that ships later (see "Old → new mapping").
 
 ## Rules used for every list
 
 - New values are added to the existing Postgres enums with `ALTER TYPE ... ADD VALUE`. No enum value
-  is dropped: Postgres cannot drop one, and the previous API revision still knows the old ones during
-  the rollout.
-- The shared `*Values` lists in `src/shared/enums` hold only the current values. Old values are in
-  `Legacy*Values`, and the `*InputValues` lists accept both. Input schemas coerce an old value to its
-  new value (`coerceGender`, `coerceRoleGender`, `coerceProfileVisibility`, `coerceTravelReadiness`,
-  `coerceAvailabilityWrite`), so an old build can still send it. Nothing new is ever stored with an
-  old value.
-- Reads coerce too. A row the previous revision writes with an old value during the deploy window
-  reads as the mapping migration would map it, in every response, filter and score.
+  is dropped or rewritten: shipped builds still send and read the old ones.
+- Writes accept both lists and store the value as sent. `src/shared/enums` keeps the new list in
+  `*Values`, the old values in `Legacy*Values`, and every accepted value in `*InputValues`
+  (`StoredGenderValues` for gender).
+- Every rule reads an old value as its new value: listing and opening profiles, client links,
+  invitations, role-match alerts, search and feed filters, match scoring. The shared helpers are
+  `genderOf`, `genderIdentityOf`, `talentGendersFound`, `roleGenderTakes`, `roleGendersFound`,
+  `coerceProfileVisibility`, `coerceTravelReadiness` (`src/shared/enums`) and
+  `effectiveAvailability` (`talent.mapper.ts`).
+- A response key a shipped build reads carries only values that build knows, or a value it shows
+  without blocking a save. Where a shipped build would refuse a save over a value it does not know
+  (gender), the new value goes out under a new optional key.
 - Mapping rules: never widen who can see a person, never invent a fact about a person, otherwise the
   closest meaning. "Exact" below means the meaning is the same; "closest" means it is not quite.
-- Existing response keys keep their name and type (a string enum). New values can appear in them, as
-  new talent categories did in round 4: an old build shows an unknown value by its wire value or as
-  unknown, it does not drop the payload. New keys are optional in the shared schemas.
 
 ## Old → new mapping
+
+This table is how every rule reads an old value now. The stored rewrite is applied by the follow-up
+value-mapping migration, which ships only once a build that knows the new values is the minimum
+version; until then stored values stay as sent.
 
 | List | Old value (stored, or sent by an old build) | New value | Exact? | Why |
 |---|---|---|---|---|
@@ -33,8 +41,8 @@ voice sample, producer profile fields, finishing or archiving a project.
 | | — | `NON_BINARY` (new) | | |
 | Gender (role) | `MALE`, `FEMALE` | same | exact | Role writes still take only `MALE` / `FEMALE` (or null = any). |
 | | `OTHER` (old rows only) | `NON_BINARY` | closest | A role written for "other" asks for someone who is neither male nor female. |
-| Gender filter, talent search (`GET /v1/talents`) | `OTHER` | `PREFER_NOT_TO_SAY` | closest | Same rule as the profile, so an old filter finds the same people. |
-| Gender filter, role feed (`GET /v1/discover/roles`) and stored saved searches | `OTHER` | `NON_BINARY` | closest | It matches `Role.gender`, so it maps like the roles it finds. |
+| Gender filter, talent search (`GET /v1/talents`) | `OTHER` | everyone the `gender` key shows as `OTHER` (`OTHER`, `NON_BINARY`, `PREFER_NOT_TO_SAY`); `PREFER_NOT_TO_SAY` also finds a stored `OTHER` | exact | An old build's filter finds the people it shows as `OTHER`, before and after the stored rewrite. Not stored, so nothing to rewrite. |
+| Gender filter, role feed (`GET /v1/discover/roles`) and stored saved searches | `OTHER` | `NON_BINARY` | closest | It matches `Role.gender`, so it maps like the roles it finds; until the rewrite both find a role stored `OTHER` or `NON_BINARY`. |
 | Availability | `OPEN` | `OPEN` | exact | |
 | | `BUSY` with `busyUntil` = D, D today or later (Cairo) | `NOT_AVAILABLE`, `availableFrom` = D + 1 | exact | Busy through D is available from the next day. |
 | | `BUSY` with `busyUntil` before today | `OPEN`, no date | exact | It already read `OPEN` (the B1 effective value). |
@@ -56,12 +64,16 @@ voice sample, producer profile fields, finishing or archiving a project.
 ### Level lists on the skill level scales
 
 A level belongs to a skill pick in `skillsDetailed`, so the level lists are the skill level scales.
-A stored level value never changes (taxonomy rule), so the migration rewrites no level. A value that
+A stored level value never changes (taxonomy rule), so no migration rewrites a level. A value that
 left its ladder stays valid on its scale as a **legacy level**: accepted on input and kept as sent,
 read back as stored, and ranked as the rung named below by filters, role criteria and match scoring
-(`LEGACY_SKILL_LEVELS` in `src/shared/taxonomy/skills.ts`). `GET /v1/taxonomy/skills` lists them per
-scale in the optional `levelScales[].legacyLevels` (`value`, `label`, `rankAs`), so a picker offers
-only the current rungs.
+(`LEGACY_SKILL_LEVELS` in `src/shared/taxonomy/skills.ts`).
+
+`GET /v1/taxonomy/skills` keeps every legacy level inside `levelScales[].levels`, right after the rung
+it ranks as (the lowest entry is always a current rung). Shipped builds replace a pick's level that is
+missing from `levels` with the lowest one and send every pick on each profile save, so leaving a
+legacy level out would silently lower it. The optional `levelScales[].legacyLevels` (`value`,
+`label`, `rankAs`) names them, so a newer picker can offer only the current rungs.
 
 | API field | Scale | Rungs, lowest first (stored value, English label) | Old value → rung | Exact? |
 |---|---|---|---|---|
@@ -82,33 +94,35 @@ only the current rungs.
 
 ## Database
 
-Three migrations, each its own transaction (Postgres cannot use a new enum value in the transaction
-that adds it):
+Two migrations, each its own transaction (Postgres cannot use a new enum value in the transaction
+that adds it). Each sets `lock_timeout = '5s'`, so a busy table fails the deploy fast instead of
+queueing queries behind it.
 
 1. `20261221120000_ux_b3a_value_lists`: the new enum values (`Gender`, `ProfileVisibility`,
    `AvailabilityStatus`, `TravelReadiness`, `EyeColor`, `HairColor`, `SkillLevelScale`). Idempotent.
-2. `20261221121000_ux_b3a_value_lists_columns`: type `BodyBuild`; columns and CHECKs.
-3. `20261221122000_ux_b3a_value_lists_mapping`: the old-value mapping above, in one `DO` block that
-   works on the Cairo calendar day and logs a row count per rule. Idempotent: it can be re-run by hand
-   to map rows the previous revision wrote during the rollout.
+2. `20261221121000_ux_b3a_value_lists_columns`: type `BodyBuild`; columns and CHECKs; one bump of the
+   skill taxonomy revision (the level scales changed).
+
+No stored value is rewritten, so a row this release writes from an old build's request holds only
+values the previous API revision knows.
 
 | Table | Column | Type | Default |
 |---|---|---|---|
 | TalentProfile | `availableFrom` | date, nullable | null |
-| TalentProfile | `travelGovernorates` | text[] | `{}` |
+| TalentProfile | `travelGovernorates` | text[]; never null in the API (Prisma `String[]`); the column allows NULL, which the CHECK reads as empty | `{}` |
 | TalentProfile | `build` | `BodyBuild`, nullable | null |
 | Role | `eyeColor`, `hairColor`, `build`, `clothingSize` | enum, nullable | null (any) |
 | Role | `languageLevel`, `experienceLevel`, `professionalLevel`, `licenceLevel`, `stuntLevel`, `accentLevel` | text, nullable (a current rung of the scale) | null (any) |
 
-CHECKs (not in the Prisma model, so `prisma migrate diff` shows no drift), each added `NOT VALID`
-then validated:
+CHECKs (not in the Prisma model, so `prisma migrate diff` shows no drift), each added `NOT VALID` and
+validated in the same migration (the repo's pattern; it saves no lock time here, since the new columns
+already hold the table lock). Both hold for rows with old values:
 
 - `TalentProfile_available_from_with_status`: `availableFrom` only with `LIMITED` or `NOT_AVAILABLE`.
 - `TalentProfile_travel_governorates_with_selected`: `travelGovernorates` is non-empty exactly when
   `travelReadiness` is `SELECTED_GOVERNORATES`.
 
-`busyUntil` stays, deprecated: the new revision never writes BUSY or a `busyUntil`, and the previous
-revision still selects it. The B1 CHECK on it still holds.
+`busyUntil` stays: an old build's `BUSY` still stores it, and the B1 CHECK on it still holds.
 
 ## Endpoints
 
@@ -121,11 +135,12 @@ New or changed fields; on PATCH absent leaves the value, null erases it:
 
 | Field | Rule |
 |---|---|
-| `gender` | `MALE`, `FEMALE`, `NON_BINARY`, `PREFER_NOT_TO_SAY`; `OTHER` stores `PREFER_NOT_TO_SAY`. |
-| `availabilityStatus` | `OPEN`, `LIMITED`, `NOT_AVAILABLE`, or null (stores `OPEN`). `BUSY` and `NOT_LOOKING` are mapped as above. |
+| `gender` | `MALE`, `FEMALE`, `OTHER` (unchanged; still required on POST). On PATCH, a `gender` equal to what the key reads for the stored value changes nothing, so a shipped build re-sending `OTHER` keeps a stored `NON_BINARY` or `PREFER_NOT_TO_SAY`. Any other value is stored as sent. |
+| `genderIdentity` (new, optional) | `MALE`, `FEMALE`, `NON_BINARY`, `PREFER_NOT_TO_SAY`; stored as sent and wins over `gender`. With both in a body they must agree (`NON_BINARY` and `PREFER_NOT_TO_SAY` go with `OTHER`), else 400 on `genderIdentity`. |
+| `availabilityStatus` | `OPEN`, `LIMITED`, `NOT_AVAILABLE`, or null (stores `OPEN`); an old build's `BUSY` and `NOT_LOOKING` are stored as sent. |
 | `availableFrom` (new) | `YYYY-MM-DD` or null; only with `availabilityStatus` `LIMITED` or `NOT_AVAILABLE` in the same body; after today (Cairo) and at most 366 days ahead. Every `availabilityStatus` write sets it (no date when absent). |
-| `busyUntil` (old builds) | Only with `BUSY` (required there), from today up to 365 days ahead, never together with `availableFrom`. Stored as `availableFrom` = `busyUntil` + 1 day; `busyUntil` itself is never stored. |
-| `travelReadiness` | `OWN_GOVERNORATE`, `ALL_EGYPT`, `SELECTED_GOVERNORATES`, or null; `INTERNATIONAL` stores `ALL_EGYPT`. `openToTravel` is still derived (false only for `OWN_GOVERNORATE`). |
+| `busyUntil` (old builds) | Only with `BUSY` (required there), from today up to 365 days ahead, as before. |
+| `travelReadiness` | `OWN_GOVERNORATE`, `ALL_EGYPT`, `SELECTED_GOVERNORATES`, or null; an old build's `INTERNATIONAL` is stored as sent. `openToTravel` is still derived (false only for `OWN_GOVERNORATE`). |
 | `travelGovernorates` (new) | governorate keys (`EgyptGovernorates`), deduplicated; only in a body with `travelReadiness`. With `SELECTED_GOVERNORATES` it must be a non-empty list, or absent to keep the stored list (an old build re-sending the value it read); absent with no stored list is 400. With any other value it must be absent, null or `[]`, and the stored list is cleared. |
 | `eyeColor`, `hairColor` | the new values are accepted. |
 | `build` (new) | a `BodyBuild` value or null. |
@@ -133,14 +148,17 @@ New or changed fields; on PATCH absent leaves the value, null erases it:
 
 ### `PATCH /v1/talents/me/privacy` (TALENT)
 
-`visibility`: `PUBLIC`, `VERIFIED_PRODUCERS`, `HIDDEN`; `APPLICATIONS_ONLY` stores `HIDDEN`. Still
-409 `TALENT_PROFILE_HIDDEN_BY_MODERATION` while an admin hide holds.
+`visibility`: `PUBLIC`, `VERIFIED_PRODUCERS`, `HIDDEN`, or an old build's `APPLICATIONS_ONLY`, stored
+as sent (every rule treats it as `HIDDEN`). Still 409 `TALENT_PROFILE_HIDDEN_BY_MODERATION` while an
+admin hide holds; switching between `APPLICATIONS_ONLY` and `HIDDEN` is not a change for that check.
 
 ### `GET /v1/talents` (PRODUCER, search)
 
 New optional query parameters, combined with AND and with the existing ones:
 
-- `gender`: the new values; `OTHER` searches `PREFER_NOT_TO_SAY`.
+- `gender`: any stored value. `OTHER` (an old build's filter) finds everyone the `gender` key shows as
+  `OTHER` (`OTHER`, `NON_BINARY`, `PREFER_NOT_TO_SAY`); a new value finds the talents whose
+  `genderIdentity` reads it, so `PREFER_NOT_TO_SAY` also finds a stored `OTHER`.
 - `eyeColor`, `hairColor`, `build`, `clothingSize`: exact match; a talent with no value does not
   match.
 - `languageLevel`, `experienceLevel`, `professionalLevel`, `licenceLevel`, `stuntLevel`,
@@ -161,20 +179,36 @@ New optional fields; on PATCH absent leaves the value, null means any:
 Changing any of them on a live role is a change to the role's terms, with the same re-review rule as
 the other look criteria (height, weight).
 
+### `GET /v1/discover/roles` and saved searches
+
+The `gender` filter takes any stored value and compares on the `gender` list: `OTHER` and
+`NON_BINARY` both find a role stored `OTHER` (only rows from before production round 1). Saved
+searches keep the filter they hold.
+
 ### Views
 
-- `TalentPublicView`: `gender`, `travelReadiness`, `eyeColor`, `hairColor` and the owner's
-  `visibility` can carry the new values. `availabilityStatus` is the effective value (`OPEN`,
-  `LIMITED` or `NOT_AVAILABLE`; once `availableFrom` has come it reads `OPEN` with no date).
-  New optional keys `availableFrom`, `travelGovernorates`, `build`, shared with producers and admins
-  like `travelReadiness`. `busyUntil` stays for old builds: the day before `availableFrom`, or null.
-- `TalentSearchRow.gender`: the new values.
-- `RoleView`, `DiscoverRoleView`: `gender` reads `NON_BINARY` for an old `OTHER` row; new optional
-  keys for the ten criteria (null = any).
-- `GET /v1/discover/roles` `gender` filter and saved-search filters: the new values; `OTHER` reads
-  `NON_BINARY`.
-- `GET /v1/taxonomy/skills`: `levelScales` gains `STUNT` and `ACCENT`, the new rungs and labels, and
-  the optional `legacyLevels`.
+- `TalentPublicView` (every audience) and the applicant preview in application views: `gender` stays
+  `MALE`, `FEMALE` or `OTHER` (`NON_BINARY` and `PREFER_NOT_TO_SAY` read `OTHER`). New optional key
+  `genderIdentity`: `MALE`, `FEMALE`, `NON_BINARY` or `PREFER_NOT_TO_SAY` (a stored `OTHER` reads
+  `PREFER_NOT_TO_SAY`: it never said which identity).
+- `travelReadiness` and the owner's `visibility` carry the stored value, old values included (shipped
+  builds know them; they show `VERIFIED_PRODUCERS` and `SELECTED_GOVERNORATES` without refusing a
+  save). Newer builds read them with `coerceTravelReadiness` / `coerceProfileVisibility`.
+- `availabilityStatus` (no shipped build reads it) is on the new list: `OPEN`, `LIMITED` or
+  `NOT_AVAILABLE`. A `BUSY` through day D reads `NOT_AVAILABLE` with `availableFrom` D + 1 while D is
+  today or later, then `OPEN`; `NOT_LOOKING` reads `NOT_AVAILABLE` with no date; once `availableFrom`
+  has come it reads `OPEN` with no date. `busyUntil` is the day before `availableFrom`, or null.
+- New optional keys `availableFrom`, `travelGovernorates`, `build`, shared with producers and admins
+  like `travelReadiness`. `eyeColor` and `hairColor` can carry the new values (shipped builds show an
+  unknown colour and send it back only when changed).
+- `RoleView`, `DiscoverRoleView`: `gender` on the `gender` list; new optional keys for the ten
+  criteria (null = any).
+- Admin user view: `visibility` as stored.
+- `GET /v1/taxonomy/skills`: `levelScales` gains `STUNT` and `ACCENT`, the new rungs and labels, the
+  legacy levels inside `levels`, and the optional `legacyLevels`. The ETag is
+  `"skills-r<revision>-l<tag>"`, where the tag is a short hash of the served level scales, so a copy
+  validated by the revision alone (the previous API's ETag) is refreshed. Migration 2 also bumps the
+  revision.
 
 ## "Verified producers only"
 
@@ -186,7 +220,8 @@ approval does not count. This is stricter than the weight reveal, which keeps "e
 A `VERIFIED_PRODUCERS` talent is listed like `PUBLIC` for a verified producer and like `HIDDEN` for
 anyone else: an unverified producer opens the profile only through the talent's own live
 application or a booking with them. Anonymous callers and other talents see `PUBLIC` only. Admins see
-everyone. The helpers are in `src/modules/talent/helpers/visibility.ts`.
+everyone. `APPLICATIONS_ONLY` is listed for nobody, exactly like `HIDDEN`. The helpers are in
+`src/modules/talent/helpers/visibility.ts`.
 
 Every place a producer can list or open a talent profile:
 
@@ -198,7 +233,7 @@ Every place a producer can list or open a talent profile:
 | `GET /v1/invitations/roles?talentId=` | profile read gate; `canInvite` | inviting needs the talent listed for the producer |
 | `POST /v1/invitations` | `InvitationService` | the same |
 | Applicant lists and application views | the application | unchanged: the talent applied |
-| Client links | `client-link.eligibility` `isEntryVisible` | HIDDEN applicants are left out (an old `APPLICATIONS_ONLY` row reads HIDDEN); `VERIFIED_PRODUCERS` applicants show like `PUBLIC` ones, since they applied |
+| Client links (`/p/:token` and the link views) | `client-link.eligibility` `entryAudience`, `isEntryVisible` | an applicant shows only where listed for the link's producer: `PUBLIC`; `VERIFIED_PRODUCERS` only while that producer is verified now; never `HIDDEN` or `APPLICATIONS_ONLY` |
 | Role-match alerts to talent | `DiscoveryRepository.findMatchingTalentUsers` | a `VERIFIED_PRODUCERS` talent is alerted only for a verified producer's roles |
 | Anonymous and other-talent reads | `assertReadableByViewer` | `PUBLIC` only (unchanged) |
 | A producer without a producer profile | `assertProducerMayView` | `PUBLIC` only (unchanged) |
@@ -206,9 +241,9 @@ Every place a producer can list or open a talent profile:
 | Messaging, bookings, ratings | the relation | unchanged |
 | Admin reads | | everyone (unchanged) |
 
-Applying: `HIDDEN` no longer refuses `POST /v1/roles/:id/apply` (it was 403
-`APPLICATION_NOT_ALLOWED`). An application shows the talent to that one producer only, which is what
-`APPLICATIONS_ONLY`, now `HIDDEN`, allowed.
+Applying: `HIDDEN` (and `APPLICATIONS_ONLY`) no longer refuses `POST /v1/roles/:id/apply` (it was 403
+`APPLICATION_NOT_ALLOWED` for `HIDDEN`). An application shows the talent to that one producer only;
+other producers, search and client links still leave the talent out.
 
 ## Matching (the talent-side role score)
 
@@ -219,21 +254,23 @@ Applying: `HIDDEN` no longer refuses `POST /v1/roles/:id/apply` (it was 403
 - Weights: skills 0.18 → 0.14, skill level 0.04; height 0.04 → 0.03, weight 0.04 → 0.03, appearance
   0.02. The others are unchanged and they still sum to 1. Gender and age each still outweigh all the
   look facets together.
+- Gender is compared on the `gender` list (`roleGenderTakes`), in the score and in role-match alerts:
+  a role stored `OTHER` takes a talent stored `OTHER`, `NON_BINARY` or `PREFER_NOT_TO_SAY`, as before.
 - Kept: playing age and hidden age, the gender-mismatch cap, the not-ready cap, minors.
-- A talent who prefers not to say their gender does not match a gendered role, as `OTHER` did not.
 
-## What an old build sees
+## What a shipped build sees
 
-- Sending: every old value is still accepted, and `busyUntil` with `BUSY` still works.
-- Reading: keys keep their names and types. New values can appear in `gender`,
-  `availabilityStatus`, `travelReadiness`, `visibility` (owner), `eyeColor`, `hairColor`, and role
-  `gender` (old rows only). `busyUntil` carries the day before `availableFrom`. Legacy levels read
-  back as stored.
-- An old build that re-saves a profile may send back a value it does not know (accepted) or drop it.
+- Sending: every old value is still accepted and stored as sent; `busyUntil` with `BUSY` still works.
+  A profile save that re-sends `gender: OTHER` keeps a stored new gender; legacy skill levels survive
+  because they stay in the served ladders.
+- Reading: keys keep their names, types and lists where the build checks them (`gender`). New values
+  can appear in `travelReadiness` (`SELECTED_GOVERNORATES`), owner `visibility`
+  (`VERIFIED_PRODUCERS`), `eyeColor`, `hairColor` and `availabilityStatus`; the build shows them and
+  does not refuse a save over them.
 
 ## Rollout
 
-Between the migrations and the new revision serving, the previous revision can meet new enum values
-in rows (its Prisma client does not know them), as with the round-2 dialect migrations, and can still
-write old values. The new revision reads old values mapped, and the mapping migration's SQL can be
-re-run by hand to map rows written in that window.
+The previous API revision keeps running during the deploy. Migrations 1 and 2 store no new enum value
+and rewrite no row, so every row it reads is one it knows, and rows it writes are valid for this
+release. The old-value compatibility here stays until the follow-up value-mapping migration has run
+and a build that knows the new values is the minimum version.

@@ -47,6 +47,7 @@ import { isMinor } from "./helpers/age";
 import { answeredTalentPrompts } from "./helpers/pending-prompts";
 import {
   assertProfileDates,
+  genderColumn,
   profileDataColumns,
   travelGovernoratesColumn,
 } from "./helpers/profile-data";
@@ -157,7 +158,8 @@ export class TalentService {
         // QA 2026-11-02: names are public text — same redaction as the bio.
         displayName: redactContactDetails(input.displayName),
         dob,
-        gender: input.gender,
+        // UX phase B3a: genderIdentity (the new list) wins; the two agree.
+        gender: input.genderIdentity ?? input.gender,
         // Phase 3 wizard asks governorate only; the column stays NOT NULL,
         // so an omitted city is stored as '' (views render it as-is and
         // clients hide empty cities).
@@ -357,7 +359,8 @@ export class TalentService {
       ...(input.governorate !== undefined && {
         governorate: input.governorate,
       }),
-      ...(input.gender !== undefined && { gender: input.gender }),
+      // UX phase B3a: an old build's OTHER keeps a stored new value.
+      ...genderColumn(input, current.gender),
       ...(input.openToTravel !== undefined && {
         openToTravel: input.openToTravel,
       }),
@@ -408,8 +411,8 @@ export class TalentService {
       ...(input.allergies !== undefined && { allergies: input.allergies }),
       ...(input.scars !== undefined && { scars: input.scars }),
       // Talent profile phase (B1): explicit columns (helpers/profile-data).
-      // availabilityStatus writes availableFrom with it and clears the
-      // deprecated busyUntil (UX phase B3a).
+      // availabilityStatus writes busyUntil (BUSY) and availableFrom (UX
+      // phase B3a: LIMITED / NOT_AVAILABLE) with it.
       ...profileDataColumns(input),
       // travelReadiness last so its derived openToTravel wins over any
       // stale legacy boolean the same PATCH may carry.
@@ -455,8 +458,10 @@ export class TalentService {
     if (
       current.hiddenAt !== null &&
       input.visibility !== undefined &&
-      // UX phase B3a: compared with the stored value as it reads.
-      input.visibility !== coerceProfileVisibility(current.visibility)
+      // UX phase B3a: compared as the rules read them (APPLICATIONS_ONLY is
+      // HIDDEN).
+      coerceProfileVisibility(input.visibility) !==
+        coerceProfileVisibility(current.visibility)
     ) {
       throw new ContentHiddenByModerationError(
         "An admin hid this profile; contact support to restore it",

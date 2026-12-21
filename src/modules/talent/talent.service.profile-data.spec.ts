@@ -14,9 +14,8 @@ import type { TalentRepository } from "./talent.repository";
 // columns (explicitly, never a spread of the body), clear busyUntil with OPEN
 // / NOT_LOOKING, and re-check the day rules against the Cairo calendar.
 // Bodies go through the shared schemas first, as the controller's pipe does.
-// UX phase B3a: an old app's BUSY + busyUntil stores NOT_AVAILABLE from the
-// next day, NOT_LOOKING stores NOT_AVAILABLE, and busyUntil is always
-// cleared.
+// UX phase B3a: an old app's BUSY + busyUntil and NOT_LOOKING are stored as
+// sent; the new list's LIMITED / NOT_AVAILABLE carry availableFrom.
 // =============================================================================
 
 const NOW = new Date("2026-12-19T10:00:00.000Z");
@@ -91,9 +90,10 @@ const B1_COLUMNS = {
   chestCm: 90,
   waistCm: 70,
   hipsCm: 95,
-  availabilityStatus: "NOT_AVAILABLE",
-  busyUntil: null,
-  availableFrom: new Date("2027-01-16T00:00:00.000Z"),
+  availabilityStatus: "BUSY",
+  busyUntil: new Date("2027-01-15T00:00:00.000Z"),
+  // UX phase B3a.
+  availableFrom: null,
 };
 
 describe("TalentService.createForUser — B1 columns", () => {
@@ -134,13 +134,9 @@ describe("TalentService.updateOwn — B1 columns", () => {
     }
   });
 
-  it.each([
-    ["OPEN", "OPEN"],
-    ["NOT_LOOKING", "NOT_AVAILABLE"],
-    ["NOT_AVAILABLE", "NOT_AVAILABLE"],
-  ])(
+  it.each(["OPEN", "NOT_LOOKING", "NOT_AVAILABLE"])(
     "clears busyUntil and availableFrom when the status becomes %s",
-    async (availabilityStatus, stored) => {
+    async (availabilityStatus) => {
       const { svc, repo } = make({
         availabilityStatus: "BUSY",
         busyUntil: new Date("2027-01-15T00:00:00.000Z"),
@@ -150,7 +146,7 @@ describe("TalentService.updateOwn — B1 columns", () => {
         UpdateTalentProfileInput.parse({ availabilityStatus }),
       );
       expect(repo.update.mock.calls[0][1]).toMatchObject({
-        availabilityStatus: stored,
+        availabilityStatus,
         busyUntil: null,
         availableFrom: null,
       });
@@ -245,14 +241,68 @@ describe("TalentService.updateOwn — B1 columns", () => {
         busyUntil: "2026-12-18",
       });
       const { svc, repo } = make(null);
-      // UX phase B3a: the day is checked as the availableFrom it became.
       await expect(svc.createForUser("u1", body)).rejects.toMatchObject({
         code: "VALIDATION_FAILED",
-        params: { field: "availableFrom" },
+        params: { field: "busyUntil" },
       });
       expect(repo.create).not.toHaveBeenCalled();
     } finally {
       jest.setSystemTime(NOW);
     }
+  });
+});
+
+// UX phase B3a: `gender` keeps the list shipped builds know; genderIdentity
+// carries the new one. A shipped build re-sends the OTHER it reads, which
+// must not overwrite what a newer build stored.
+describe("TalentService — gender on both lists (UX phase B3a)", () => {
+  it.each(["NON_BINARY", "PREFER_NOT_TO_SAY"])(
+    "keeps a stored %s when an old build saves gender OTHER",
+    async (stored) => {
+      const { svc, repo } = make({ id: "t1", gender: stored });
+      await svc.updateOwn(
+        "u1",
+        UpdateTalentProfileInput.parse({ gender: "OTHER", bio: "x" }),
+      );
+      expect(repo.update.mock.calls[0][1]).not.toHaveProperty("gender");
+    },
+  );
+
+  it.each([
+    [{ gender: "MALE" }, "NON_BINARY", "MALE"],
+    [{ gender: "OTHER" }, "FEMALE", "OTHER"],
+    [{ genderIdentity: "PREFER_NOT_TO_SAY" }, "OTHER", "PREFER_NOT_TO_SAY"],
+    [
+      { gender: "OTHER", genderIdentity: "NON_BINARY" },
+      "PREFER_NOT_TO_SAY",
+      "NON_BINARY",
+    ],
+  ])("stores a real change: %j over %s → %s", async (body, stored, written) => {
+    const { svc, repo } = make({ id: "t1", gender: stored });
+    await svc.updateOwn("u1", UpdateTalentProfileInput.parse(body));
+    expect(repo.update.mock.calls[0][1]).toMatchObject({ gender: written });
+  });
+
+  it("creates with genderIdentity when sent, else with gender", async () => {
+    const first = make(null);
+    await first.svc.createForUser(
+      "u1",
+      CreateTalentProfileInput.parse({
+        ...CREATE_BASE,
+        gender: "OTHER",
+        genderIdentity: "NON_BINARY",
+      }),
+    );
+    expect(first.repo.create.mock.calls[0][0]).toMatchObject({
+      gender: "NON_BINARY",
+    });
+    const second = make(null);
+    await second.svc.createForUser(
+      "u1",
+      CreateTalentProfileInput.parse({ ...CREATE_BASE, gender: "OTHER" }),
+    );
+    expect(second.repo.create.mock.calls[0][0]).toMatchObject({
+      gender: "OTHER",
+    });
   });
 });

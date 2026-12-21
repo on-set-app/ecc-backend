@@ -4,8 +4,7 @@ import type { ApplicationStatus, TalentProfile } from "@prisma/client";
 
 import {
   ageFromDob,
-  coerceGender,
-  coerceRoleGender,
+  genderOf,
   normalizeTalentCategories,
   scoreRoleForTalent,
   SkillPick,
@@ -361,7 +360,7 @@ export class DiscoveryService {
           row.categories?.length ? row.categories : [row.category],
         ),
         requiredSkills: row.requiredSkills,
-        gender: row.gender ? coerceRoleGender(row.gender) : null,
+        gender: row.gender ?? null,
         ageMin: row.ageMin ?? null,
         ageMax: row.ageMax ?? null,
         dialects: row.dialects,
@@ -520,8 +519,7 @@ export function toMatchInput(
   return {
     categories: normalizeTalentCategories(talent.categories),
     skills: talent.skills,
-    // UX phase B3a: a legacy value reads as the mapping migration maps it.
-    gender: coerceGender(talent.gender),
+    gender: talent.gender,
     dialects: talent.dialects,
     governorate: talent.governorate,
     age,
@@ -572,8 +570,8 @@ function toDiscoverRoleView(
     title: row.title,
     category: categories[0],
     categories,
-    // UX phase B3a: a legacy value reads as the mapping migration maps it.
-    gender: row.gender ? coerceRoleGender(row.gender) : null,
+    // UX phase B3a: the list shipped builds know (see toRoleView).
+    gender: row.gender ? genderOf(row.gender) : null,
     ageMin: row.ageMin ?? null,
     ageMax: row.ageMax ?? null,
     heightMinCm: row.heightMinCm ?? null,

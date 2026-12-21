@@ -10,10 +10,10 @@
 //   - GET /v1/public/talents/:id (and by-slug) filters per audience: recent
 //     brands for non-owners, chest / waist / hips like weightKg, and the
 //     effective availability (an expired BUSY reads OPEN).
-// UX phase B3a: BUSY and NOT_LOOKING are an old app's values now. BUSY with a
-// day stores NOT_AVAILABLE from the next day and reads back that day as
-// busyUntil; NOT_LOOKING stores NOT_AVAILABLE (ux-b3a-value-lists.spec.ts
-// covers the new values).
+// UX phase B3a: BUSY and NOT_LOOKING are an old app's values now, stored as
+// sent. availabilityStatus reads on the new list: BUSY with a day reads
+// NOT_AVAILABLE from the next day (busyUntil still that day), NOT_LOOKING
+// reads NOT_AVAILABLE (ux-b3a-value-lists.spec.ts covers the new values).
 // =============================================================================
 import request from "supertest";
 import type { Server } from "node:http";
@@ -344,7 +344,7 @@ describe("integration — talent profile data (B1)", () => {
     ["NOT_LOOKING", "NOT_AVAILABLE"],
   ])(
     "clears busyUntil when the status becomes %s",
-    async (availabilityStatus, stored) => {
+    async (availabilityStatus, read) => {
       const t = await makeTalent();
       await patch(t.token, {
         availabilityStatus: "BUSY",
@@ -352,7 +352,7 @@ describe("integration — talent profile data (B1)", () => {
       }).expect(200);
       const res = await patch(t.token, { availabilityStatus }).expect(200);
       expect(res.body).toMatchObject({
-        availabilityStatus: stored,
+        availabilityStatus: read,
         availableFrom: null,
         busyUntil: null,
       });
@@ -360,7 +360,7 @@ describe("integration — talent profile data (B1)", () => {
         where: { id: t.talentId },
       });
       expect(row).toMatchObject({
-        availabilityStatus: stored,
+        availabilityStatus,
         availableFrom: null,
         busyUntil: null,
       });
@@ -640,8 +640,8 @@ describe("integration — talent profile data (B1)", () => {
         chestCm: 88,
         waistCm: 66,
         hipsCm: 92,
-        // UX phase B3a: as the previous API revision stores it; it reads
-        // NOT_AVAILABLE from the next day.
+        // UX phase B3a: an old app's value; it reads NOT_AVAILABLE from the
+        // next day.
         availabilityStatus: "BUSY",
         busyUntil: new Date(`${daysAhead(7)}T00:00:00.000Z`),
       },

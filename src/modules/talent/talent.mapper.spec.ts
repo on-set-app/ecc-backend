@@ -597,6 +597,7 @@ describe("toTalentPublicView — non-owner allow-list", () => {
     "availableFrom",
     "travelGovernorates",
     "build",
+    "genderIdentity",
   ].sort();
 
   function full(): TalentWithMedia {

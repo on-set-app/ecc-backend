@@ -3245,13 +3245,18 @@ describe("ProjectService — role criteria (UX phase B3a)", () => {
     expect(repo.update).not.toHaveBeenCalled();
   });
 
-  it("reads a legacy role gender OTHER as NON_BINARY", async () => {
+  // Shipped builds know MALE/FEMALE/OTHER on a role.
+  it.each([
+    ["OTHER", "OTHER"],
+    ["NON_BINARY", "OTHER"],
+    ["FEMALE", "FEMALE"],
+  ])("gives a stored role gender %s as %s", async (stored, shown) => {
     const { svc, repo, roleRepo } = makeService();
     repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
     roleRepo.create.mockResolvedValue(
-      makeRoleRow({ gender: "OTHER" as Role["gender"] }),
+      makeRoleRow({ gender: stored as Role["gender"] }),
     );
     const view = await svc.addRole("u1", "pr1", validAddRoleInput);
-    expect(view.gender).toBe("NON_BINARY");
+    expect(view.gender).toBe(shown);
   });
 });

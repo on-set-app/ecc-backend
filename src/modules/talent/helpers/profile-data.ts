@@ -1,6 +1,9 @@
 import type {
-  AvailabilityStatus,
-  TravelReadiness,
+  AvailabilityStatusInput,
+  Gender,
+  GenderIdentity,
+  StoredGender,
+  TravelReadinessInput,
   RecentBrandEntry,
   RecentBrandInput,
   TrainingEntry,
@@ -8,9 +11,13 @@ import type {
 } from "@shared";
 import {
   AVAILABLE_FROM_MAX_DAYS_AHEAD,
+  BUSY_UNTIL_MAX_DAYS_AHEAD,
+  genderOf,
   isAvailableFromInRange,
+  isBusyUntilInRange,
   isFutureMonth,
   isRecentBrandMonth,
+  takesAvailableFrom,
   toPlatformDay,
 } from "@shared";
 
@@ -38,9 +45,9 @@ export interface TalentProfileDataInput {
   chestCm?: number | null;
   waistCm?: number | null;
   hipsCm?: number | null;
-  // UX phase B3a: after coerceAvailabilityWrite (an old app's BUSY +
-  // busyUntil arrives as NOT_AVAILABLE + availableFrom).
-  availabilityStatus?: AvailabilityStatus | null;
+  // UX phase B3a: either list, stored as sent.
+  availabilityStatus?: AvailabilityStatusInput | null;
+  busyUntil?: string | null;
   availableFrom?: string | null;
 }
 
@@ -54,7 +61,7 @@ export interface TalentProfileDataColumns {
   chestCm?: number | null;
   waistCm?: number | null;
   hipsCm?: number | null;
-  availabilityStatus?: AvailabilityStatus;
+  availabilityStatus?: AvailabilityStatusInput;
   busyUntil?: Date | null;
   // UX phase B3a.
   availableFrom?: Date | null;
@@ -68,10 +75,10 @@ interface DateIssue {
 
 /**
  * Every day or month rule the body breaks against the Cairo calendar at
- * `now`: a recent brand's month after the current month, and (UX phase B3a)
- * an availableFrom not after today or more than AVAILABLE_FROM_MAX_DAYS_AHEAD
- * days ahead (an old app's busyUntil is checked as the availableFrom it
- * became).
+ * `now`: a recent brand's month after the current month, a BUSY busyUntil
+ * before today or more than BUSY_UNTIL_MAX_DAYS_AHEAD days ahead, and (UX
+ * phase B3a) an availableFrom not after today or more than
+ * AVAILABLE_FROM_MAX_DAYS_AHEAD days ahead.
  * A month older than the window is not an issue: profileDataColumns drops it.
  */
 export function findProfileDateIssues(
@@ -90,6 +97,17 @@ export function findProfileDateIssues(
       });
     }
   });
+  if (
+    input.availabilityStatus === "BUSY" &&
+    typeof input.busyUntil === "string" &&
+    !isBusyUntilInRange(input.busyUntil, today)
+  ) {
+    issues.push({
+      code: "custom",
+      path: ["busyUntil"],
+      message: `busyUntil must be from today up to ${BUSY_UNTIL_MAX_DAYS_AHEAD} days ahead`,
+    });
+  }
   if (
     typeof input.availableFrom === "string" &&
     !isAvailableFromInRange(input.availableFrom, today)
@@ -124,8 +142,9 @@ export function assertProfileDates(
  * text, so they get the bio's contact redaction. Recent brands older than
  * the window at `now` (Cairo month) are dropped, so the stored list never
  * holds more than was sent (at most RECENT_BRANDS_MAX). availabilityStatus
- * always writes availableFrom with it (UX phase B3a: the day or null) and
- * clears the deprecated busyUntil; null stores OPEN.
+ * (stored as sent) always writes busyUntil and availableFrom with it: the
+ * day for BUSY, and (UX phase B3a) for LIMITED / NOT_AVAILABLE, null
+ * otherwise; null stores OPEN.
  */
 export function profileDataColumns(
   input: TalentProfileDataInput,
@@ -162,9 +181,13 @@ export function profileDataColumns(
     ...(input.hipsCm !== undefined && { hipsCm: input.hipsCm }),
     ...(input.availabilityStatus !== undefined && {
       availabilityStatus: input.availabilityStatus ?? "OPEN",
-      busyUntil: null,
+      busyUntil:
+        input.availabilityStatus === "BUSY" &&
+        typeof input.busyUntil === "string"
+          ? new Date(`${input.busyUntil}T00:00:00.000Z`)
+          : null,
       availableFrom:
-        input.availabilityStatus !== null &&
+        takesAvailableFrom(input.availabilityStatus) &&
         typeof input.availableFrom === "string"
           ? new Date(`${input.availableFrom}T00:00:00.000Z`)
           : null,
@@ -180,7 +203,7 @@ export function profileDataColumns(
  * other value (or null) clears the list.
  */
 export function travelGovernoratesColumn(
-  readiness: TravelReadiness | null | undefined,
+  readiness: TravelReadinessInput | null | undefined,
   sent: readonly string[] | null | undefined,
   stored: readonly string[],
 ): { travelGovernorates?: string[] } {
@@ -196,4 +219,24 @@ export function travelGovernoratesColumn(
     });
   }
   return { travelGovernorates: [...list] };
+}
+
+/**
+ * UX phase B3a: the gender a write stores, or nothing. genderIdentity (the
+ * new list) is stored as sent. A `gender` that is already the old-list
+ * reading of the stored value changes nothing, so a shipped build re-sending
+ * the OTHER it reads keeps a stored NON_BINARY or PREFER_NOT_TO_SAY; any
+ * other gender is stored as sent.
+ */
+export function genderColumn(
+  input: { gender?: Gender; genderIdentity?: GenderIdentity },
+  stored: StoredGender,
+): { gender?: StoredGender } {
+  if (input.genderIdentity !== undefined) {
+    return { gender: input.genderIdentity };
+  }
+  if (input.gender === undefined || input.gender === genderOf(stored)) {
+    return {};
+  }
+  return { gender: input.gender };
 }

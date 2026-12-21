@@ -13,7 +13,7 @@ import {
 
 import { PrismaService } from "../../src/infra/prisma/prisma.service";
 import { RedisService } from "../../src/infra/redis/redis.service";
-import { resetSkillTaxonomy } from "../helpers/skill-taxonomy";
+import { resetSkillTaxonomy, skillsEtag } from "../helpers/skill-taxonomy";
 import { createTestApp, type TestApp } from "../helpers/test-app";
 
 const ARCHIVED_SKILL = "دبلجة";
@@ -78,7 +78,7 @@ describe("integration — skills taxonomy public read", () => {
         .filter((skill) => skill.archived)
         .map((skill) => skill.value),
     ).toEqual([ARCHIVED_SKILL]);
-    expect(res.headers.etag).toBe(`"skills-r${base + 1}"`);
+    expect(res.headers.etag).toBe(skillsEtag(base + 1));
     expect(res.headers["cache-control"]).toBe("no-cache");
   });
 
@@ -99,8 +99,16 @@ describe("integration — skills taxonomy public read", () => {
       value: "مبتدئ",
       label: { ar: "مبتدئ", en: "Basic" },
     });
-    // UX phase B3a: a level that left its ladder is listed apart, with the
-    // rung it ranks as, so a stored pick still renders.
+    // UX phase B3a: a level that left its ladder stays in `levels` (shipped
+    // builds lower any level missing there) and is also listed apart, with
+    // the rung it ranks as, so a new picker can leave it out.
+    expect(view.levelScales[1]!.levels.map((level) => level.value)).toEqual([
+      "خبرة بسيطة",
+      "هوبي",
+      "خبرة متوسطة",
+      "متقدم",
+      "احترافي",
+    ]);
     expect(view.levelScales[1]!.legacyLevels).toEqual([
       {
         value: "هوبي",
@@ -118,11 +126,21 @@ describe("integration — skills taxonomy public read", () => {
   it("answers 304 with no body when the client already has the revision", async () => {
     const res = await http()
       .get("/v1/taxonomy/skills")
-      .set("If-None-Match", `W/"skills-r${base}"`)
+      .set("If-None-Match", `W/${skillsEtag(base)}`)
       .expect(304);
 
     expect(res.text ?? "").toBe("");
-    expect(res.headers.etag).toBe(`"skills-r${base}"`);
+    expect(res.headers.etag).toBe(skillsEtag(base));
+  });
+
+  // UX phase B3a: the level scales changed in code, so a copy validated by
+  // the revision alone (an older API's ETag) must miss.
+  it("answers 200 to the revision-only ETag an older API served", async () => {
+    const res = await http()
+      .get("/v1/taxonomy/skills")
+      .set("If-None-Match", `"skills-r${base}"`)
+      .expect(200);
+    expect(res.headers.etag).toBe(skillsEtag(base));
   });
 
   it("serves the new tree as soon as the revision moves (another instance wrote)", async () => {
@@ -140,10 +158,10 @@ describe("integration — skills taxonomy public read", () => {
 
     const res = await http()
       .get("/v1/taxonomy/skills")
-      .set("If-None-Match", `"skills-r${base}"`)
+      .set("If-None-Match", skillsEtag(base))
       .expect(200);
 
-    expect(res.headers.etag).toBe(`"skills-r${base + 1}"`);
+    expect(res.headers.etag).toBe(skillsEtag(base + 1));
     const labels = SkillTaxonomyView.parse(res.body).groups.flatMap((g) =>
       g.sections.flatMap((s) => s.skills.map((k) => k.label.en)),
     );

@@ -14,6 +14,7 @@ import type {
 import {
   applyDeadlineCutoff,
   matchingCategories,
+  roleGendersFound,
   type TalentCategory as CanonicalTalentCategory,
 } from "@shared";
 
@@ -110,7 +111,9 @@ export class DiscoveryRepository {
    * Filters:
    *   - category   → Role.categories overlaps the values the shared rule
    *                  matches (round 4 set 3: MODEL ↔ the modeling family)
-   *   - gender     → exact match on Role.gender (talent's matching gender)
+   *   - gender     → Role.gender (talent's matching gender); UX phase B3a:
+   *                  compared on the list shipped builds know
+   *                  (roleGendersFound), so OTHER also finds NON_BINARY
    *   - governorate → exact match on Project.governorate (location facet
    *                   is on the project, not the role)
    */
@@ -185,7 +188,9 @@ export class DiscoveryRepository {
       ...(filter.category
         ? { categories: { hasSome: matchingCategories([filter.category]) } }
         : {}),
-      ...(filter.gender ? { gender: filter.gender } : {}),
+      ...(filter.gender
+        ? { gender: { in: roleGendersFound(filter.gender) } }
+        : {}),
       ...(filter.payStatus ? { payStatus: filter.payStatus } : {}),
       // ON-SET Phase 7 free text. This is `ILIKE '%term%'`, which no B-tree
       // index can serve — it is a scan bounded by the predicates above

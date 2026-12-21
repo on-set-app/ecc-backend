@@ -1019,18 +1019,25 @@ describe("DiscoveryService — UX phase B3a criteria", () => {
     expect(blank.matchPct).toBe(100);
   });
 
-  it("reads a legacy role gender OTHER as NON_BINARY", async () => {
+  // Shipped builds know MALE/FEMALE/OTHER on a role.
+  it("gives a role's gender on the list shipped builds know", async () => {
     const { svc, repo } = makeService(makeProfile());
     repo.listOpenCandidates.mockResolvedValue([
-      makeRow({ id: "legacy", gender: "OTHER" } as unknown as Partial<Role> & {
+      makeRow({ id: "old", gender: "OTHER" } as unknown as Partial<Role> & {
+        id: string;
+      }),
+      makeRow({
+        id: "new",
+        gender: "NON_BINARY",
+      } as unknown as Partial<Role> & {
         id: string;
       }),
     ]);
     const r = await svc.listOpenRoles("u1", { limit: 20, sort: "MATCH" });
-    expect(r.items[0]!.gender).toBe("NON_BINARY");
+    expect(r.items.map((item) => item.gender)).toEqual(["OTHER", "OTHER"]);
   });
 
-  it("hands the scorer a talent's look and pick levels, legacy gender mapped", () => {
+  it("hands the scorer a talent's look, pick levels and stored gender", () => {
     const input = toMatchInput(
       makeProfile({
         gender: "OTHER",
@@ -1046,7 +1053,7 @@ describe("DiscoveryService — UX phase B3a criteria", () => {
       }) as unknown as Parameters<typeof toMatchInput>[0],
     );
     expect(input).toMatchObject({
-      gender: "PREFER_NOT_TO_SAY",
+      gender: "OTHER",
       eyeColor: "BLACK",
       hairColor: null,
       build: "SLIM",
