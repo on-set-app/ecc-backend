@@ -1,8 +1,8 @@
 // on-set.app invite links (docs/referral/LINKS.md, docs/referral/CONTRACT.md §1 and §3)
-// and the retired password reset link's page.
+// and the password reset link's web fallback.
 //   GET /i/:code                                 the invite page (Arabic first, ?lang=en)
-//   GET|POST /reset-password                     static: reset in the app by code (lib/reset.js)
-//   GET /.well-known/apple-app-site-association  iOS Universal Links for /i/*
+//   GET|POST /reset-password                     set a new password (lib/reset.js)
+//   GET /.well-known/apple-app-site-association  iOS Universal Links for /i/*, /reset-password
 //   GET /.well-known/assetlinks.json             Android App Links (domain-wide)
 //   GET /                                        302 to HOME_URL when set (needs its own route)
 // Everything else is 404. No analytics, no cookies, nothing stored.
@@ -36,8 +36,7 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const path = url.pathname;
-    // The only path that answers a POST (a form opened before it was retired); it answers its
-    // own 405s.
+    // The only path that takes a POST; it answers its own 405s.
     if (RESET_PAGE_PATHS.includes(path)) {
       return resetPasswordPage(request, env, url);
     }

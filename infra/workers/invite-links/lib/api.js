@@ -13,6 +13,13 @@
 // Otherwise every visitor would share this Worker's address, and ten bad links would lock
 // every invite page for an hour: so then there is no lookup at all, and the page is the
 // neutral one (the code, Copy, Open in the app). A 429 also gets the neutral page.
+//
+// POST <API_ORIGIN>/v1/auth/password/reset { token, password } (resetPassword below), for the
+// /reset-password page, reduced to one of RESET_OUTCOMES. Same rule as the lookup: only with
+// the visitor's IP (canForwardClientIp). Without it every web reset would count against this
+// Worker's one address, and a few dozen junk posts an hour would shut the form for everyone;
+// so then nothing is sent (UNAVAILABLE) and the page offers only Open in the app. The token
+// and password go in the JSON body only and are never logged.
 
 import { displayCode as toDisplayCode } from "./code.js";
 
@@ -22,6 +29,37 @@ export const DEFAULT_API_ORIGIN = "https://api.on-set.app";
 /** The public API host, behind the api-proxy: client-IP headers never get through it. */
 export const PUBLIC_API_HOST = "api.on-set.app";
 const TIMEOUT_MS = 4000;
+// Hashing a password takes the API a moment; a timeout after it has saved the password would
+// show "try again" for a link that is now used, so wait longer than the lookup does.
+const RESET_TIMEOUT_MS = 10000;
+export const RESET_PATH = "/v1/auth/password/reset";
+/** The API answers WEAK_PASSWORD below this; the page checks it first and calls nothing. */
+export const MIN_PASSWORD_LENGTH = 8;
+/** The API's limit, in characters (not bytes); also checked first, without a call. */
+export const MAX_PASSWORD_LENGTH = 128;
+
+/** What a reset attempt came to; anything unexpected is ERROR. */
+export const RESET_OUTCOMES = [
+  "DONE",
+  "TOKEN_INVALID",
+  "TOKEN_EXPIRED",
+  "WEAK_PASSWORD",
+  "ACCOUNT_LOCKED",
+  "RATE_LIMITED",
+  "UNAVAILABLE", // not sent: the visitor's IP cannot reach the API
+  "ERROR",
+];
+// Error body codes of POST /v1/auth/password/reset, by status.
+const RESET_OUTCOME_BY_CODE = {
+  400: {
+    RESET_TOKEN_INVALID: "TOKEN_INVALID", // unknown or already used
+    RESET_TOKEN_EXPIRED: "TOKEN_EXPIRED", // past its 60 minutes
+    WEAK_PASSWORD: "WEAK_PASSWORD",
+  },
+  403: {
+    ACCOUNT_LOCKED: "ACCOUNT_LOCKED", // the link is used up all the same
+  },
+};
 
 export const INVALID_REASONS = [
   "NOT_FOUND",
@@ -91,6 +129,75 @@ function clientIpHeaders(origin, request, env) {
     [CLIENT_IP_HEADER]: clientIp,
     [PROXY_SECRET_HEADER]: env.PROXY_SECRET,
   };
+}
+
+/** True when the API can be called with the visitor's IP (see clientIpHeaders). */
+export function canForwardClientIp(request, env) {
+  try {
+    return clientIpHeaders(apiOrigin(env), request, env) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Sets the new password for a reset token. Resolves to one of RESET_OUTCOMES; never throws.
+ * Success is any 2xx (the API answers 200 with a TokenPair, which is not read: the page
+ * signs nobody in). Without the visitor's IP nothing is sent: UNAVAILABLE.
+ */
+export async function resetPassword(
+  token,
+  password,
+  request,
+  env,
+  fetchImpl = fetch,
+) {
+  let origin;
+  try {
+    origin = apiOrigin(env);
+  } catch {
+    return "ERROR";
+  }
+  const forwarded = clientIpHeaders(origin, request, env);
+  if (!forwarded) return "UNAVAILABLE";
+  let response;
+  try {
+    response = await fetchImpl(`${origin}${RESET_PATH}`, {
+      method: "POST",
+      headers: {
+        accept: "application/json",
+        "content-type": "application/json",
+        ...forwarded,
+      },
+      body: JSON.stringify({ token, password }),
+      redirect: "manual",
+      signal: AbortSignal.timeout(RESET_TIMEOUT_MS),
+    });
+  } catch {
+    return "ERROR";
+  }
+  const codes = RESET_OUTCOME_BY_CODE[response.status];
+  if (!codes) {
+    await discard(response);
+    if (response.status >= 200 && response.status < 300) return "DONE";
+    return response.status === 429 ? "RATE_LIMITED" : "ERROR";
+  }
+  let body;
+  try {
+    body = await response.json();
+  } catch {
+    return "ERROR";
+  }
+  const code = body && typeof body === "object" ? body.code : undefined;
+  return Object.hasOwn(codes, code) ? codes[code] : "ERROR";
+}
+
+async function discard(response) {
+  try {
+    await response.body?.cancel();
+  } catch {
+    // Nothing to free.
+  }
 }
 
 export function interpret(body, requestedCode) {
