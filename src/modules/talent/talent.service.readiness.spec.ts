@@ -54,7 +54,8 @@ function make(current: Record<string, unknown> | null = { id: "t1" }) {
       ) => ({ id: "t1", ...data }),
     ),
     search: jest.fn(),
-    // B4: the ready-first reads run on one snapshot; here, the same mock.
+    // B4: a page that can span both groups reads on one snapshot; here it
+    // hands the same search mock to the reads.
     searchSnapshot: jest.fn(),
     countReadinessCredits: jest.fn().mockResolvedValue(2),
   };
@@ -313,15 +314,32 @@ describe("TalentService.search — ready first (B4)", () => {
     });
   });
 
-  it("reads both groups on one snapshot and never serves a row twice in a page", async () => {
+  it("reads both groups on one snapshot when the page starts in the ready group", async () => {
     const { svc, repo } = make();
-    // A talent whose readiness flipped between the reads shows up in both.
     repo.search
       .mockResolvedValueOnce([row(ID.r1, ["ACTING"], 5)])
-      .mockResolvedValueOnce([row(ID.r1, [], 5), row(ID.n1, [], 6)]);
-    const page = await svc.search("u1", query({ category: "ACTOR" }));
+      .mockResolvedValueOnce([row(ID.n1, [], 1), row(ID.n2, [], 2)]);
+    await svc.search("u1", query({ category: "ACTOR" }));
     expect(repo.searchSnapshot).toHaveBeenCalledTimes(1);
-    expect(page.items.map((i) => i.id)).toEqual([ID.r1, ID.n1]);
+    expect(repo.search).toHaveBeenCalledTimes(2);
+  });
+
+  it("makes one plain read, no snapshot, for a page that starts in the not-ready group", async () => {
+    const { svc, repo } = make();
+    repo.search.mockResolvedValueOnce([row(ID.n1, [], 1), row(ID.n2, [], 2)]);
+    const cursor = encodeCursor({
+      id: ID.r1,
+      sortValue: new Date(NOW.getTime() - 5 * 60_000).toISOString(),
+      readyTab: "ACTING",
+      ready: false,
+    } as never);
+    const page = await svc.search("u1", query({ category: "ACTOR", cursor }));
+    expect(repo.searchSnapshot).not.toHaveBeenCalled();
+    expect(repo.search).toHaveBeenCalledTimes(1);
+    expect(repo.search.mock.calls[0][0]).toMatchObject({
+      readiness: { tab: "ACTING", ready: false },
+    });
+    expect(page.items.map((i) => i.id)).toEqual([ID.n1, ID.n2]);
   });
 
   it("does not read the not-ready group while the ready group fills the page", async () => {

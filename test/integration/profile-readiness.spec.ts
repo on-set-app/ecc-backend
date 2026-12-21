@@ -12,9 +12,9 @@
 //   - two PATCHes of different sections at once keep both stamps;
 //   - producer search with a tab category lists ready talent first, pages
 //     cleanly across the boundary (ties on lastActiveAt included, at every
-//     page size), never serves a row twice in a page, and answers 400 to a
-//     cursor of the other order or a forged one; other searches are
-//     unchanged;
+//     page size), can repeat or miss a talent whose readiness changes
+//     mid-scroll (pinned), and answers 400 to a cursor of the other order or
+//     a forged one; other searches are unchanged;
 //   - with READINESS_MATCH_CAP off (the default) the discover match is not
 //     capped (on: profile-readiness-cap.spec); a not-ready talent can still
 //     apply and be invited;
@@ -269,6 +269,20 @@ describe("integration — profile readiness (B4)", () => {
     return live;
   }
 
+  /** Waits until `n` other sessions are queued on a row lock. */
+  async function waitForLockWaiters(n: number): Promise<void> {
+    const deadline = Date.now() + 5_000;
+    while (Date.now() < deadline) {
+      const [row] = await prisma.$queryRaw<{ n: number }[]>`
+        SELECT count(*)::int AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND pid <> pg_backend_pid()
+          AND wait_event_type = 'Lock'`;
+      if (row!.n >= n) return;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    throw new Error(`fewer than ${n} sessions ever queued on a lock`);
+  }
+
   async function sectionsSavedAt(
     talentId: string,
   ): Promise<Record<string, string>> {
@@ -341,17 +355,28 @@ describe("integration — profile readiness (B4)", () => {
     });
 
     it("keeps both stamps when PATCHes of different sections race", async () => {
-      for (let round = 0; round < 5; round += 1) {
-        const t = await makeTalent({ categories: ["COMMERCIAL_TALENT"] });
-        await Promise.all([
-          patchMe(t, { lookChanges: [] }).expect(200),
-          patchMe(t, { notOpenTo: [] }).expect(200),
-        ]);
-        expect(Object.keys(await sectionsSavedAt(t.talentId)).sort()).toEqual([
-          "lookChanges",
-          "notOpenTo",
-        ]);
-      }
+      const t = await makeTalent({ categories: ["COMMERCIAL_TALENT"] });
+      // Forced overlap: hold the talent row until both PATCHes wait on it,
+      // so each has read the row before the other's stamp is committed.
+      let patches!: Promise<unknown>;
+      await prisma.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`
+            SELECT "id" FROM "TalentProfile" WHERE "id" = ${t.talentId}
+            FOR NO KEY UPDATE`;
+          patches = Promise.all([
+            patchMe(t, { lookChanges: [] }).expect(200),
+            patchMe(t, { notOpenTo: [] }).expect(200),
+          ]);
+          await waitForLockWaiters(2);
+        },
+        { timeout: 20_000, maxWait: 5_000 },
+      );
+      await patches;
+      expect(Object.keys(await sectionsSavedAt(t.talentId)).sort()).toEqual([
+        "lookChanges",
+        "notOpenTo",
+      ]);
     });
 
     it("is never shown to producers or the public", async () => {
@@ -977,7 +1002,13 @@ describe("integration — profile readiness (B4)", () => {
       }
     });
 
-    it("can repeat a row on a later page when its readiness changes mid-paging", async () => {
+    /**
+     * A (newest), B (ready), C, D (ready), one per page. After page one
+     * (B), `flip` changes one talent's readiness; returns every page served.
+     */
+    async function scrollWithFlip(
+      flip: (named: Record<string, string>) => Promise<unknown>,
+    ): Promise<string[][]> {
       const producer = await makeProducer();
       const base = Date.now();
       const ids: Record<string, string> = {};
@@ -990,35 +1021,46 @@ describe("integration — profile readiness (B4)", () => {
         ids[t.talentId] = name;
         named[name] = t.talentId;
       }
-      const first = await request(server)
-        .get("/v1/talents?category=ACTOR&limit=1")
-        .set(auth(producer.token))
-        .expect(200);
-      const served = [
-        (first.body.items as SearchRowBody[]).map((row) => ids[row.id]),
-      ];
-
-      // B, served as ready, stops being ready before the next page.
-      await prisma.talentProfile.update({
-        where: { id: named.B },
-        data: { readyTabs: [] },
-      });
-      let cursor = first.body.nextCursor as string | null;
-      while (cursor && served.length < 10) {
+      const served: string[][] = [];
+      let cursor: string | null = null;
+      do {
         const res = await request(server)
           .get(
-            `/v1/talents?category=ACTOR&limit=1&cursor=${encodeURIComponent(cursor)}`,
+            "/v1/talents?category=ACTOR&limit=1" +
+              (cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""),
           )
           .set(auth(producer.token))
           .expect(200);
         served.push(
-          (res.body.items as SearchRowBody[]).map((row) => ids[row.id]),
+          (res.body.items as SearchRowBody[]).map((row) => ids[row.id] ?? "?"),
         );
+        if (served.length === 1) await flip(named);
         cursor = res.body.nextCursor as string | null;
-      }
-      // Nothing skipped; B comes again in the not-ready group (clients
-      // dedupe rows by id).
-      expect(served).toEqual([["B"], ["D"], ["A"], ["B"], ["C"]]);
+      } while (cursor && served.length < 10);
+      return served;
+    }
+
+    const setReadyTabs = (id: string | undefined, readyTabs: "ACTING"[]) =>
+      prisma.talentProfile.update({ where: { id }, data: { readyTabs } });
+
+    it("can repeat a talent whose readiness changes mid-scroll", async () => {
+      // B, served as ready, stops being ready: it comes again in the
+      // not-ready group (clients dedupe rows by id).
+      expect(await scrollWithFlip((n) => setReadyTabs(n.B, []))).toEqual([
+        ["B"],
+        ["D"],
+        ["A"],
+        ["B"],
+        ["C"],
+      ]);
+    });
+
+    it("can miss a talent whose readiness changes mid-scroll", async () => {
+      // A, not yet served, becomes ready after the scroll passed its place
+      // in the ready group, and has left the not-ready group: never served.
+      expect(
+        await scrollWithFlip((n) => setReadyTabs(n.A, ["ACTING"])),
+      ).toEqual([["B"], ["D"], ["C"]]);
     });
   });
 

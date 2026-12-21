@@ -891,9 +891,9 @@ export const TalentSearchRow = z.object({
 export type TalentSearchRow = z.infer<typeof TalentSearchRow>;
 
 // Talent profile phase (B4): with a category that opens a profile tab, ready
-// talent come first. A row whose readiness changes while a client pages can
-// appear again on a later page (never twice in one page, and nothing is
-// skipped), so clients dedupe rows by id.
+// talent come first. A talent whose readiness changes mid-scroll can repeat
+// or be missed, like any keyset feed whose sort key changes; clients dedupe
+// rows by id.
 export const TalentSearchResult = z.object({
   items: z.array(z.lazy(() => TalentSearchRow)),
   nextCursor: z.string().nullable(),

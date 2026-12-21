@@ -170,13 +170,17 @@ then the rest. Each part keeps the usual order (`lastActiveAt` desc, `id` desc).
 - Two group reads, one page: the ready group is keyset-resumed. If it runs out before the page is full, the
   page is filled from the top of the not-ready group (`TalentService.searchReadyFirst`). The group split is
   an AND-wrapped extra filter on the existing `where`, so the other filters are unchanged.
-- Both reads run in one read-only `REPEATABLE READ` transaction (`TalentRepository.searchSnapshot`), so a
-  readiness write landing between them cannot put one talent in both groups. The page is also deduped by
-  id.
+- A page that starts in the ready group can span both groups, so its two reads run in one read-only
+  `REPEATABLE READ` transaction (`TalentRepository.searchSnapshot`, with the block and bulk-transition
+  limits: 5 s to get a connection, 15 s to run). The two group filters are the same `where` with
+  `readyTabs @> {tab}` and `NOT readyTabs @> {tab}`, so on one snapshot no row is in both. A page that
+  starts in the not-ready group is a single read, already one snapshot, and takes no transaction.
 - The cursor in this order is `{id, sortValue: lastActiveAt ISO, readyTab, ready}`, so a page resumes in the
-  right group at the right place even if that row's readiness changed in the meantime. Nothing is skipped.
-  A talent served in one group whose readiness then flips can come back once more in the other group on a
-  later page. **Clients dedupe rows by id** (noted on the shared `TalentSearchResult`).
+  right group at the right place even if that row's readiness changed in the meantime.
+- **A talent whose readiness changes mid-scroll can repeat or be missed**, like any keyset feed whose sort
+  key changes. One served as ready that stops being ready comes back in the not-ready group. One not yet
+  served that becomes ready after the scroll has left the ready group is not served in this scroll.
+  **Clients dedupe rows by id** (noted on the shared `TalentSearchResult`).
 - A cursor is client input. Its `id` must have the cuid shape and its `sortValue` must be an exact ISO
   datetime that round-trips through `toISOString` (years 0001 to 9999), or it is 400 `VALIDATION_FAILED`
   before any query runs. The id check applies to the plain `{id}` cursor too.
@@ -216,18 +220,21 @@ Completeness is unchanged. Applying and inviting do not read readiness.
 - Unit, for the rollout flag: `src/config/config.service.spec.ts` (default off, on / off, bad values) and
   the discovery spec (capped with the flag on, never capped with it off). The booking repository spec pins
   completion's lock order (talent row, then Application, then the status update).
-- Integration: `test/integration/profile-readiness.spec.ts`. It covers stamping on POST and PATCH (two
-  racing PATCHes of different sections keep both stamps), and checks that the stored readiness equals the
-  live readiness after every write path (create, update, categories change, media register / delete /
-  relabel / intro / showreel, credit add / delete, booking completion), and after deleting the showreel
-  while another video takes over. With B1's rules it checks that 3 digitals plus an `addToSlot` add
-  completes the digitals item, that an old-style DIGITALS register at 4 leaves Modeling as it was, and that
-  a `null` or all-out-of-window write stamps its section. It also covers the views per audience, including
-  the public routes, search ordering and paging across the ready / not-ready boundary (at a page edge,
-  inside a page, and with ties on `lastActiveAt` at every page size from 1 to 9), a row repeated on a later
-  page when its readiness flips mid-paging, the 400 for a cursor of the other order and for forged cursors,
-  no cap with the flag off, apply and invite for a not-ready talent, the migration backfill of all three
-  sections, and the resync (dry run, apply, second run changes nothing).
+  `src/modules/talent/talent.repository.readiness.spec.ts` pins the complementary group filters and that the
+  snapshot reads run on the transaction's client with the shared limits; the service spec pins one plain
+  read, no transaction, for a page that starts in the not-ready group.
+- Integration: `test/integration/profile-readiness.spec.ts`. It covers stamping on POST and PATCH (two PATCHes
+  of different sections, forced to overlap on the talent row, keep both stamps), and checks that the stored
+  readiness equals the live readiness after every write path (create, update, categories change, media
+  register / delete / relabel / intro / showreel, credit add / delete, booking completion), and after deleting
+  the showreel while another video takes over. With B1's rules it checks that 3 digitals plus an `addToSlot`
+  add completes the digitals item, that an old-style DIGITALS register at 4 leaves Modeling as it was, and
+  that a `null` or all-out-of-window write stamps its section. It also covers the views per audience,
+  including the public routes, search ordering and paging across the ready / not-ready boundary (at a page
+  edge, inside a page, and with ties on `lastActiveAt` at every page size from 1 to 9), a row repeated on a
+  later page, or missed, when readiness flips mid-paging, the 400 for a cursor of the other order and for
+  forged cursors, no cap with the flag off, apply and invite for a not-ready talent, the migration backfill of
+  all three sections, and the resync (dry run, apply, second run changes nothing).
 - `test/integration/profile-readiness-cap.spec.ts` runs the app with `READINESS_MATCH_CAP=on`: a
   multi-category role, a MODEL role against a FASHION_MODEL talent, a stored legacy category (DANCER read as
   COMMERCIAL_TALENT by readiness and the match alike), and a role that opens no tab.

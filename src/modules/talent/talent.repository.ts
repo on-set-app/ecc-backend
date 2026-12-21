@@ -72,6 +72,16 @@ export interface TalentSearchFilter {
   readonly readiness?: ReadinessGroup;
 }
 
+/**
+ * B4: limits of the ready-first search's snapshot transaction, the values
+ * the block (talent-block.repository) and bulk-transition
+ * (application.repository) transactions use. Prisma's defaults (2s to get a
+ * connection, 5s to run) would turn a busy pool into a 500 where a plain
+ * read waits for a connection.
+ */
+const SEARCH_SNAPSHOT_TIMEOUT_MS = 15_000;
+const SEARCH_SNAPSHOT_MAX_WAIT_MS = 5_000;
+
 /** B4: a readiness group of the ready-first talent search. */
 export interface ReadinessGroup {
   readonly tab: ProfileTab;
@@ -252,9 +262,9 @@ export class TalentRepository {
   }
 
   /**
-   * B4: run `read` on one snapshot (REPEATABLE READ, read only), so the
-   * ready-first search's two group reads see the same readiness and a talent
-   * whose readiness flips in between is neither served twice nor missed.
+   * B4: run `read` on one snapshot (REPEATABLE READ, read only), so a
+   * ready-first page that spans both groups reads them at the same moment.
+   * `search` inside runs on the transaction's client.
    */
   searchSnapshot<T>(
     read: (
@@ -266,7 +276,11 @@ export class TalentRepository {
         await tx.$executeRaw`SET TRANSACTION READ ONLY`;
         return read((filter) => this.search(filter, tx));
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+      {
+        isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+        timeout: SEARCH_SNAPSHOT_TIMEOUT_MS,
+        maxWait: SEARCH_SNAPSHOT_MAX_WAIT_MS,
+      },
     );
   }
 
