@@ -64,6 +64,24 @@ export const ErrorCodes = {
   REFRESH_TOKEN_INVALID: "REFRESH_TOKEN_INVALID",
   REFRESH_TOKEN_REUSED: "REFRESH_TOKEN_REUSED",
   PROFILE_LOCKED_ROLE_SWITCH: "PROFILE_LOCKED_ROLE_SWITCH",
+  // UX phase B1 (docs/ux-phase/B1-sign-in.md):
+  //   RESET_CODE_INVALID      400 password reset with a 6-digit code: wrong,
+  //                           expired, used, replaced or used-up code, or an
+  //                           address with no account that can reset (one
+  //                           answer for all).
+  //   EMAIL_ALREADY_VERIFIED  409 a verification code was asked for an
+  //                           account whose email counts as verified.
+  //   ACCOUNT_TYPE_REQUIRED   403 an account with no type yet on a route that
+  //                           needs one (talent, producer or both).
+  //   ACCOUNT_TYPE_ALREADY_SET 409 POST /auth/account-type with a different
+  //                           type than the one set; params.type.
+  //   ACCOUNT_TYPE_UNAVAILABLE 403 POST /auth/account-type with a type that
+  //                           is not open yet; params.type.
+  RESET_CODE_INVALID: "RESET_CODE_INVALID",
+  EMAIL_ALREADY_VERIFIED: "EMAIL_ALREADY_VERIFIED",
+  ACCOUNT_TYPE_REQUIRED: "ACCOUNT_TYPE_REQUIRED",
+  ACCOUNT_TYPE_ALREADY_SET: "ACCOUNT_TYPE_ALREADY_SET",
+  ACCOUNT_TYPE_UNAVAILABLE: "ACCOUNT_TYPE_UNAVAILABLE",
 
   // Talent
   TALENT_COMPLETENESS_TOO_LOW: "TALENT_COMPLETENESS_TOO_LOW",

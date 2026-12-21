@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { Inject, Injectable, Logger } from "@nestjs/common";
-import type { User } from "@prisma/client";
+import { Injectable, Logger } from "@nestjs/common";
+import type { Prisma, User } from "@prisma/client";
 
 import {
   PASSWORD_MAX_LENGTH,
@@ -10,6 +10,8 @@ import {
   type PasswordForgotInput,
   type PasswordLoginInput,
   type PasswordResetInput,
+  type PasswordResetWithCodeInput,
+  type PasswordResetWithLinkInput,
   type PasswordSignupInput,
   type TokenPair,
 } from "@shared";
@@ -18,14 +20,15 @@ import {
   AccountLockedError,
   EmailInUseError,
   InvalidCredentialsError,
+  ResetCodeInvalidError,
   ResetTokenExpiredError,
   ResetTokenInvalidError,
   WeakPasswordError,
 } from "../../../common/errors/domain-errors";
 import { isUniqueViolation } from "../../../common/errors/prisma-errors";
 import { rateLimitIpKey } from "../../../common/net/rate-limit-ip-key";
-import { AppConfigService } from "../../../config/config.service";
 import { PrismaService } from "../../../infra/prisma/prisma.service";
+import { AccountCodeService } from "../account-code/account-code.service";
 import { consumeAuthRateLimit, refundAuthRateLimit } from "../auth-rate-limit";
 import {
   AuthService,
@@ -35,7 +38,6 @@ import {
 } from "../auth.service";
 import { redactEmail } from "../email/redact-email";
 import { RATE_LIMIT_SCOPES } from "../otp/otp.constants";
-import { EMAIL_PORT, type EmailPort } from "../ports/email.port";
 import { isSocialOnly } from "../sign-in-methods";
 import {
   SessionVersionChangedError,
@@ -50,10 +52,9 @@ import {
   LOGIN_FAILURES_PER_EMAIL_PER_HOUR,
   LOGIN_PER_IP_PER_HOUR,
   RESET_PER_IP_PER_HOUR,
-  RESET_TOKEN_TTL_MINUTES,
   SIGNUP_PER_IP_PER_HOUR,
 } from "./password.constants";
-import { hashResetToken, newResetToken, resetLink } from "./reset-token";
+import { hashResetToken } from "./reset-token";
 
 const TOO_MANY_LOGINS = "Too many sign-in attempts; try again later";
 const TOO_MANY_SIGNUPS = "Too many sign-ups; try again later";
@@ -67,8 +68,11 @@ const IDENTITIES_FOR_METHODS = {
 // Email + password for talents and producers (round 4, AUTH-CONTRACT.md).
 // -----------------------------------------------------------------------------
 //   signup  — one write: account + consent + confirmed role + referral seat
-//             (AuthService.createAccount, the role write of POST /auth/role).
-//             emailVerifiedAt stays NULL (owner decision d).
+//             (AuthService.createAccount, the role write of POST /auth/role);
+//             UX phase B1: with no type yet when no role is sent.
+//             emailVerifiedAt stays NULL (owner decision d) and, UX phase
+//             B1, the account must prove the address by code
+//             (email-verification.service.ts).
 //   login   — INVALID_CREDENTIALS for an unknown email, a wrong password, an
 //             account with no password (Apple/Google or email code only) and
 //             an admin's email alike: same body, a real scrypt every time,
@@ -80,11 +84,14 @@ const IDENTITIES_FOR_METHODS = {
 //             session version read with the hash (a reset that commits in
 //             between wins).
 //   forgot  — 204 whatever happens, after FORGOT_ANSWER_AFTER_MS whatever
-//             happens; a link only to a live non-admin account that has a
-//             password or signs in by email code.
-//   reset   — the link's token, once, within 60 minutes: sets the password,
-//             proves the address, ends every session, signs in.
-// Passwords, tokens and links are never logged; addresses only redacted.
+//             happens; UX phase B1: a 6-digit code (no longer a link) only
+//             to a live non-admin account that has a password or signs in by
+//             email code, and only outside the resend cooldown.
+//   reset   — the code with its address (or, until those expire, a link
+//             emailed before codes), once: sets the password, proves the
+//             address, ends every session, signs in.
+// Passwords, codes, tokens and links are never logged; addresses only
+// redacted.
 // =============================================================================
 
 @Injectable()
@@ -98,8 +105,7 @@ export class PasswordAuthService {
     private readonly auth: AuthService,
     private readonly tokens: TokenService,
     private readonly hasher: PasswordHasher,
-    private readonly config: AppConfigService,
-    @Inject(EMAIL_PORT) private readonly email: EmailPort,
+    private readonly codes: AccountCodeService,
   ) {}
 
   async signup(
@@ -216,7 +222,7 @@ export class PasswordAuthService {
   /**
    * The answer (204, or a 429 from the limits, which say nothing about the
    * account) comes FORGOT_ANSWER_AFTER_MS after the limits, never sooner or
-   * later: the lookup, the token insert and the email run alongside and
+   * later: the lookup, the code insert and the email run alongside and
    * normally finish well within it. One that takes longer (a slow email
    * provider) carries on after the answer and logs its failure, so the
    * answer's timing never tells an address with an account from one
@@ -242,7 +248,7 @@ export class PasswordAuthService {
     );
 
     const answerAt = sleep(this.forgotAnswerAfterMs);
-    void this.sendResetLink(input, now).catch((err: unknown) => {
+    void this.sendResetCode(input).catch((err: unknown) => {
       this.logger.error(
         `Password reset for ${redactEmail(input.email)} failed: ${(err as Error).message}`,
       );
@@ -250,11 +256,13 @@ export class PasswordAuthService {
     await answerAt;
   }
 
-  /** The work behind forgot(): a link to an eligible account, else nothing. */
-  private async sendResetLink(
-    input: PasswordForgotInput,
-    now: Date,
-  ): Promise<void> {
+  /**
+   * The work behind forgot(): a code to an eligible account, else nothing.
+   * Inside the resend cooldown nothing is sent either (the code already sent
+   * stays valid): the answer is 204 regardless, so a cooldown cannot tell
+   * who has an account.
+   */
+  private async sendResetCode(input: PasswordForgotInput): Promise<void> {
     const user = await this.prisma.user.findUnique({
       where: { email: input.email },
       include: IDENTITIES_FOR_METHODS,
@@ -264,47 +272,116 @@ export class PasswordAuthService {
     if (!user || user.role === "ADMIN" || user.deletedAt) return;
     if (user.passwordHash === null && isSocialOnly(user)) return;
 
-    const token = newResetToken();
-    const row = await this.prisma.passwordResetToken.create({
-      data: {
-        userId: user.id,
-        tokenHash: hashResetToken(token),
-        expiresAt: new Date(now.getTime() + RESET_TOKEN_TTL_MINUTES * 60_000),
-      },
-      select: { id: true },
-    });
     try {
-      await this.email.sendPasswordReset({
-        to: input.email,
-        link: resetLink(this.config.passwordReset.urlBase, token),
-        // As the login code: the account's own saved language.
-        locale: toLoginLocale(user.locale ?? input.locale),
-        expiresInMinutes: RESET_TOKEN_TTL_MINUTES,
-      });
+      await this.codes.send(
+        {
+          id: user.id,
+          email: input.email,
+          // As the login code: the account's own saved language.
+          locale: toLoginLocale(user.locale ?? input.locale),
+        },
+        "PASSWORD_RESET",
+      );
     } catch (err) {
       // The answer is 204 regardless: anything else would tell who has an
-      // account. The unsent link is dropped; asking again sends a new one.
-      await this.prisma.passwordResetToken
-        .delete({ where: { id: row.id } })
-        .catch(() => undefined);
+      // account. The unsent code is gone; asking again sends a new one.
       this.logger.error(
         `Password reset email to ${redactEmail(input.email)} failed: ${(err as Error).message}`,
       );
     }
   }
 
+  /**
+   * UX phase B1: a reset with the emailed code (`{ email, code,
+   * newPassword }`), or with a link emailed before codes replaced links
+   * (`{ token, password }`, until those expire).
+   */
   async reset(
     input: PasswordResetInput,
     ctx: AuthContext = {},
   ): Promise<TokenPair> {
-    const now = new Date();
     await this.limitIp(
       RATE_LIMIT_SCOPES.RESET_IP,
       ctx,
       RESET_PER_IP_PER_HOUR,
       TOO_MANY_RESETS,
     );
+    return "code" in input
+      ? this.resetWithCode(input, ctx)
+      : this.resetWithLink(input, ctx);
+  }
 
+  /**
+   * Every way the code or the address can fail answers RESET_CODE_INVALID:
+   * a finer answer would tell who has an account. The password policy is
+   * checked first, so a weak password spends no attempt; a correct code on
+   * a deleted account is used up and the lock named, as the link did.
+   */
+  private async resetWithCode(
+    input: PasswordResetWithCodeInput,
+    ctx: AuthContext,
+  ): Promise<TokenPair> {
+    assertStrongPassword(input.newPassword);
+
+    const found = await this.prisma.user.findUnique({
+      where: { email: input.email },
+    });
+    // Admins never get a code; one that somehow exists is not a code. An
+    // unknown address still runs the attempt statement, on no row, so it
+    // costs what a wrong code costs.
+    const user = found && found.role !== "ADMIN" ? found : null;
+    const checked = await this.codes.check(
+      user?.id ?? "",
+      "PASSWORD_RESET",
+      input.code,
+    );
+    if (!user || !checked.ok) throw resetCodeInvalid();
+    const { codeHash } = checked;
+
+    if (user.deletedAt) {
+      await this.prisma.$transaction((tx) =>
+        this.codes.consume(tx, user.id, "PASSWORD_RESET", codeHash),
+      );
+      throw accountLocked();
+    }
+
+    let passwordHash: string;
+    try {
+      passwordHash = await this.hasher.hash(input.newPassword);
+    } catch (err) {
+      // AUTH_BUSY: nothing was changed; the retry gets its attempt back.
+      await this.codes.release(user.id, "PASSWORD_RESET", codeHash);
+      throw err;
+    }
+    const now = new Date();
+    const updated = await this.prisma.$transaction(async (tx) => {
+      // Single use: of parallel resets with one code exactly one wins.
+      if (!(await this.codes.consume(tx, user.id, "PASSWORD_RESET", codeHash))) {
+        return null;
+      }
+      // Any link still outstanding dies with it, and a pending
+      // verification code is moot: the reset proves the address.
+      await tx.passwordResetToken.updateMany({
+        where: { userId: user.id, usedAt: null },
+        data: { usedAt: now },
+      });
+      await tx.accountCode.deleteMany({
+        where: { userId: user.id, purpose: "EMAIL_VERIFICATION" },
+      });
+      return this.setPasswordInTx(tx, user, passwordHash, now);
+    });
+    if (!updated) throw resetCodeInvalid();
+
+    await this.tokens.revokeAllSessionsForUser(updated.id);
+    return this.auth.issueSession(updated, ctx, false);
+  }
+
+  /** A link emailed before codes replaced links: answers exactly as before. */
+  private async resetWithLink(
+    input: PasswordResetWithLinkInput,
+    ctx: AuthContext,
+  ): Promise<TokenPair> {
+    const now = new Date();
     const row = input.token
       ? await this.prisma.passwordResetToken.findUnique({
           where: { tokenHash: hashResetToken(input.token) },
@@ -343,31 +420,45 @@ export class PasswordAuthService {
         data: { usedAt: now },
       });
       if (count === 0) return null;
-      // Every other outstanding link of the account dies with it.
+      // Every other outstanding link of the account dies with it, and so
+      // does a reset code sent since.
       await tx.passwordResetToken.updateMany({
         where: { userId: row.userId, usedAt: null },
         data: { usedAt: now },
       });
-      // The link proved the inbox (decision d records it here): a first
-      // proof is the takeover guard too (unverified identities unlinked).
-      if (row.user.emailVerifiedAt === null) {
-        return proveAddressInTx(tx, row.userId, {
-          emailVerifiedAt: now,
-          passwordHash,
-        });
-      }
-      // The session version moves in the same write as the password: no
-      // session can be minted from the old password or an older refresh
-      // token after this commits (token.service.ts).
-      return tx.user.update({
-        where: { id: row.userId },
-        data: { passwordHash, sessionVersion: { increment: 1 } },
-      });
+      await tx.accountCode.deleteMany({ where: { userId: row.userId } });
+      return this.setPasswordInTx(tx, row.user, passwordHash, now);
     });
     if (!user) throw resetTokenInvalid();
 
     await this.tokens.revokeAllSessionsForUser(user.id);
     return this.auth.issueSession(user, ctx, false);
+  }
+
+  /**
+   * The password write of a reset, in its transaction. The code or link
+   * proved the inbox (decision d records it here): a first proof is the
+   * takeover guard too (unverified identities unlinked). Either way the
+   * session version moves in the same write as the password: no session can
+   * be minted from the old password or an older refresh token after this
+   * commits (token.service.ts).
+   */
+  private setPasswordInTx(
+    tx: Prisma.TransactionClient,
+    user: User,
+    passwordHash: string,
+    now: Date,
+  ): Promise<User> {
+    if (user.emailVerifiedAt === null) {
+      return proveAddressInTx(tx, user.id, {
+        emailVerifiedAt: now,
+        passwordHash,
+      });
+    }
+    return tx.user.update({
+      where: { id: user.id },
+      data: { passwordHash, sessionVersion: { increment: 1 } },
+    });
   }
 
   private async limitIp(
@@ -413,6 +504,13 @@ function invalidCredentials(): InvalidCredentialsError {
   return new InvalidCredentialsError(
     "Invalid email or password",
     "The email or password is incorrect.",
+  );
+}
+
+function resetCodeInvalid(): ResetCodeInvalidError {
+  return new ResetCodeInvalidError(
+    "Reset code invalid",
+    "That code is wrong or has expired. Check it, or ask for a new one.",
   );
 }
 

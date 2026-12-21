@@ -23,21 +23,18 @@ export const SOCIAL_PER_IP_PER_HOUR = 60;
 
 /**
  * "Forgot password" answers this long after its rate limits, whatever the
- * address: the lookup, the token insert and the email (normally well under
+ * address: the lookup, the code insert and the email (normally well under
  * a second) run meanwhile, so the answer's timing does not tell an address
  * with an account from one without. Sending that takes longer finishes
  * after the answer.
  */
 export const FORGOT_ANSWER_AFTER_MS = 1_000;
 
-/** A reset link works for this long, once. */
-export const RESET_TOKEN_TTL_MINUTES = 60;
-/** Random bytes in a reset token: base64url without padding, 43 characters. */
-export const RESET_TOKEN_BYTES = 32;
 /**
- * A reset token row is kept this long after it expires, so a late click
- * still answers RESET_TOKEN_EXPIRED (then RESET_TOKEN_INVALID once gone).
- * The hourly auth sweep deletes it after that.
+ * A reset token row (a link emailed before UX phase B1 replaced links with
+ * codes) is kept this long after it expires, so a late click still answers
+ * RESET_TOKEN_EXPIRED (then RESET_TOKEN_INVALID once gone). The hourly auth
+ * sweep deletes it after that.
  */
 export const RESET_TOKEN_RETENTION_AFTER_EXPIRY_SECONDS = 24 * 3600;
 

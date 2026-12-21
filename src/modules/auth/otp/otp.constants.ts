@@ -26,4 +26,9 @@ export const RATE_LIMIT_SCOPES = {
   FORGOT_IP: "password-forgot:ip",
   RESET_IP: "password-reset:ip",
   SOCIAL_IP: "social-signin:ip",
+  // UX phase B1: email verification by code (account-code.constants.ts has
+  // the limits). The send is counted per account, not per address.
+  VERIFY_SEND_USER: "email-verify-send:user",
+  VERIFY_SEND_IP: "email-verify-send:ip",
+  VERIFY_CHECK_IP: "email-verify-check:ip",
 } as const satisfies Record<string, string>;

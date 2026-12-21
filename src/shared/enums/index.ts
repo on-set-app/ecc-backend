@@ -951,6 +951,12 @@ export const AccountTypes = {
   AgentClient: "AGENT_CLIENT",
 } as const satisfies Record<string, AccountType>;
 
+// UX phase B1: what POST /v1/auth/account-type takes, the choice offered
+// after sign-up. GUARDIAN (a parent or guardian managing a child's profile)
+// is refused until that flow opens.
+export const AccountTypeChoiceValues = ["TALENT", "PRODUCER", "GUARDIAN"] as const;
+export type AccountTypeChoice = (typeof AccountTypeChoiceValues)[number];
+
 // --- ON-SET Phase 2: typed gallery shots ---------------------------------------
 // Industry comp-card slot types. Existing assets backfill to OTHER; the
 // typed-slot upload UX arrives in Phase 4. Talent profile phase (B1): NATURAL

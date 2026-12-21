@@ -111,12 +111,20 @@ function makePrismaShim() {
     })),
   };
 
-  // User.sessionVersion (0 unless a test moves it), read FOR SHARE.
+  // User.sessionVersion (0 unless a test moves it), read FOR SHARE with
+  // whether the account has no type yet (UX phase B1; typed unless listed).
   const versions = new Map<string, number>();
+  const typeless = new Set<string>();
   const $queryRaw = jest.fn(
-    async (_sql: TemplateStringsArray, userId: string) => [
-      { sessionVersion: versions.get(userId) ?? 0 },
-    ],
+    async (_sql: TemplateStringsArray, ...values: unknown[]) => {
+      const userId = values.find((v): v is string => typeof v === "string")!;
+      return [
+        {
+          sessionVersion: versions.get(userId) ?? 0,
+          typePending: typeless.has(userId),
+        },
+      ];
+    },
   );
   const tx = { refreshToken, $queryRaw };
 
@@ -133,7 +141,7 @@ function makePrismaShim() {
       }
     }),
   };
-  return { api, rows, deletedUsers, versions, writtenInTx };
+  return { api, rows, deletedUsers, versions, typeless, writtenInTx };
 }
 
 function makeConfig(): AppConfigService {
@@ -187,7 +195,8 @@ describe("TokenService", () => {
   function makeService() {
     const config = makeConfig();
     const jwt = new JwtService({});
-    const { api, rows, deletedUsers, versions, writtenInTx } = makePrismaShim();
+    const { api, rows, deletedUsers, versions, typeless, writtenInTx } =
+      makePrismaShim();
     const principals = {
       markFamilyRevoked: jest.fn().mockResolvedValue(undefined),
       invalidate: jest.fn().mockResolvedValue(undefined),
@@ -207,6 +216,7 @@ describe("TokenService", () => {
       deletedUsers,
       principals,
       versions,
+      typeless,
       writtenInTx,
     };
   }
@@ -298,6 +308,41 @@ describe("TokenService", () => {
     await expect(service.rotate("not.a.jwt")).rejects.toBeInstanceOf(
       RefreshTokenInvalidError,
     );
+  });
+
+  describe("UX phase B1: an account with no type yet", () => {
+    it("marks the access token (tp) and says so, read with the session version", async () => {
+      const { service, jwt, typeless } = makeService();
+      typeless.add("u1");
+
+      const pair = await service.issuePair({ userId: "u1", role: "TALENT" });
+
+      expect(pair.typePending).toBe(true);
+      expect(jwt.decode(pair.accessToken)).toMatchObject({ tp: true });
+      // The refresh token does not carry it: each rotation reads it afresh.
+      expect(jwt.decode(pair.refreshToken)).not.toHaveProperty("tp");
+    });
+
+    it("leaves a typed account's token unmarked", async () => {
+      const { service, jwt } = makeService();
+
+      const pair = await service.issuePair({ userId: "u1", role: "TALENT" });
+
+      expect(pair.typePending).toBe(false);
+      expect(jwt.decode(pair.accessToken)).not.toHaveProperty("tp");
+    });
+
+    it("a rotation reads the state now: typed since the last pair, the new one is unmarked", async () => {
+      const { service, jwt, typeless } = makeService();
+      typeless.add("u1");
+      const first = await service.issuePair({ userId: "u1", role: "TALENT" });
+      typeless.delete("u1");
+
+      const rotated = await service.rotate(first.refreshToken);
+
+      expect(rotated.typePending).toBe(false);
+      expect(jwt.decode(rotated.accessToken)).not.toHaveProperty("tp");
+    });
   });
 
   describe("review 4: the session version", () => {

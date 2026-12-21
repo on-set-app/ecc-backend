@@ -3,7 +3,7 @@ import {
   REFERRAL_CODE_INPUT_MAX_LENGTH,
   REFERRAL_DEVICE_ID_MAX_LENGTH,
 } from "../constants/referral";
-import { UserRoleValues } from "../enums";
+import { AccountTypeChoiceValues, UserRoleValues } from "../enums";
 import { SafeNameField } from "./name";
 import { EgyptPhone, toAsciiDigits } from "./phone";
 
@@ -75,6 +75,9 @@ export const SignupConsentInput = z.object({
   termsVersion: z.string().trim().min(1).max(40),
   privacyVersion: z.string().trim().min(1).max(40),
   locale: z.enum(["en", "ar"]),
+  // UX phase B1: the sign-up tick confirming the person is an adult; one of
+  // SIGNUP_AGE_CONFIRMATION_VERSIONS. Optional: old builds do not send it.
+  ageConfirmationVersion: z.string().trim().min(1).max(40).optional(),
 });
 export type SignupConsentInput = z.infer<typeof SignupConsentInput>;
 
@@ -132,6 +135,10 @@ export const TokenPair = z.object({
     // Round 4: the account's sign-in email as stored (trimmed, lower-cased);
     // null for a phone-only account. On every token response.
     email: z.string().nullable(),
+    // UX phase B1: false only for a password sign-up that has not proved its
+    // address with the emailed code yet. Always sent; optional for clients
+    // that read an older server.
+    emailVerified: z.boolean().optional(),
   }),
   // True only when this call created the account; false otherwise (a
   // sign-in, a sign-up that became a sign-in, an Apple/Google link, a
@@ -142,6 +149,10 @@ export const TokenPair = z.object({
   isNewAccount: z.boolean().optional(),
 });
 export type TokenPair = z.infer<typeof TokenPair>;
+
+// UX phase B1: GET /v1/me answers the same object as TokenPair.user.
+export const SessionUser = TokenPair.shape.user;
+export type SessionUser = z.infer<typeof SessionUser>;
 
 export const RefreshInput = z.object({
   refreshToken: z.string().min(1),
@@ -224,13 +235,17 @@ const PasswordField = z.string();
 const ReferralCodeField = z.string().max(REFERRAL_CODE_INPUT_MAX_LENGTH);
 const DeviceIdField = z.string().trim().max(REFERRAL_DEVICE_ID_MAX_LENGTH);
 
-/** POST /v1/auth/password/signup — creates the account with its role set. */
+/**
+ * POST /v1/auth/password/signup. With `role` (older app builds) the account
+ * is created with its role set; UX phase B1: without it, with no type yet
+ * (POST /v1/auth/account-type sets it, and takes the referral code then).
+ */
 export const PasswordSignupInput = z.object({
   email: LoginEmail,
   password: PasswordField,
-  role: z.enum(SelectableRoleValues),
+  role: z.enum(SelectableRoleValues).optional(),
   // As on POST /auth/role (referral contract §4): required for TALENT while
-  // the switch is on, ignored for PRODUCER.
+  // the switch is on, ignored for PRODUCER and when `role` is absent.
   referralCode: ReferralCodeField.optional(),
   deviceId: DeviceIdField.optional(),
   consent: SignupConsentInput,
@@ -253,17 +268,40 @@ export const PasswordForgotInput = z.object({
 });
 export type PasswordForgotInput = z.infer<typeof PasswordForgotInput>;
 
-/** POST /v1/auth/password/reset — the token from the emailed link. */
-export const PasswordResetInput = z.object({
+/**
+ * POST /v1/auth/password/reset. UX phase B1: the 6-digit code emailed by
+ * forgot, with the address it went to. The link shape (`token` from a link
+ * emailed before codes replaced links) is still accepted until those links
+ * expire.
+ */
+export const PasswordResetWithCodeInput = z.object({
+  email: LoginEmail,
+  code: OtpCode,
+  newPassword: PasswordField,
+});
+export type PasswordResetWithCodeInput = z.infer<
+  typeof PasswordResetWithCodeInput
+>;
+
+export const PasswordResetWithLinkInput = z.object({
   token: z.string().max(1024),
   password: PasswordField,
 });
+export type PasswordResetWithLinkInput = z.infer<
+  typeof PasswordResetWithLinkInput
+>;
+
+export const PasswordResetInput = z.union([
+  PasswordResetWithCodeInput,
+  PasswordResetWithLinkInput,
+]);
 export type PasswordResetInput = z.infer<typeof PasswordResetInput>;
 
 /**
  * "signin": only an existing account (404 ACCOUNT_NOT_FOUND otherwise).
  * "signup": an existing account signs in (role, referral and consent are
- * then ignored); otherwise role + consent are required to create one.
+ * then ignored); otherwise consent is required to create one, with its role
+ * set when `role` is sent and, UX phase B1, with no type yet when it is not.
  */
 export const SocialIntentValues = ["signup", "signin"] as const;
 export type SocialIntent = (typeof SocialIntentValues)[number];
@@ -306,6 +344,33 @@ export const GoogleSignInInput = z.object({
   ...SocialSignupFields,
 });
 export type GoogleSignInInput = z.infer<typeof GoogleSignInInput>;
+
+// =============================================================================
+// UX phase B1: email verification by code and the account type chosen after
+// sign-up (docs/ux-phase/B1-sign-in.md).
+// =============================================================================
+
+/** POST /v1/auth/email/verify — the code emailed by .../verify/send. */
+export const EmailVerifyInput = z.object({
+  code: OtpCode,
+});
+export type EmailVerifyInput = z.infer<typeof EmailVerifyInput>;
+
+export const EmailVerifyResult = z.object({
+  emailVerified: z.boolean(),
+});
+export type EmailVerifyResult = z.infer<typeof EmailVerifyResult>;
+
+/**
+ * POST /v1/auth/account-type. `referralCode` and `deviceId` as on
+ * POST /auth/role: used for TALENT, ignored otherwise.
+ */
+export const SetAccountTypeInput = z.object({
+  type: z.enum(AccountTypeChoiceValues),
+  referralCode: ReferralCodeField.optional(),
+  deviceId: DeviceIdField.optional(),
+});
+export type SetAccountTypeInput = z.infer<typeof SetAccountTypeInput>;
 
 /**
  * PATCH /v1/me — the name step. The password and Apple/Google sign-ups take

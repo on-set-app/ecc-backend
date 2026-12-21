@@ -14,6 +14,7 @@ import type { Request } from "express";
 import {
   AppleSignInInput as AppleSignInInputSchema,
   EmailStatusInput as EmailStatusInputSchema,
+  EmailVerifyInput as EmailVerifyInputSchema,
   GoogleSignInInput as GoogleSignInInputSchema,
   OtpRequestInput as OtpRequestInputSchema,
   OtpVerifyInput as OtpVerifyInputSchema,
@@ -22,10 +23,13 @@ import {
   PasswordResetInput as PasswordResetInputSchema,
   PasswordSignupInput as PasswordSignupInputSchema,
   RefreshInput as RefreshInputSchema,
+  SetAccountTypeInput as SetAccountTypeInputSchema,
   SetRoleInput as SetRoleInputSchema,
   type AppleSignInInput,
   type EmailStatusInput,
   type EmailStatusResult,
+  type EmailVerifyInput,
+  type EmailVerifyResult,
   type GoogleSignInInput,
   type OtpRequestInput,
   type OtpVerifyInput,
@@ -34,6 +38,7 @@ import {
   type PasswordResetInput,
   type PasswordSignupInput,
   type RefreshInput,
+  type SetAccountTypeInput,
   type SetRoleInput,
   type TokenPair,
 } from "@shared";
@@ -46,6 +51,7 @@ import { Public } from "../../common/decorators/public.decorator";
 import { RoleScope } from "../../common/decorators/role-scope.decorator";
 import { ZodValidationPipe } from "../../common/pipes/zod-validation.pipe";
 
+import { EmailVerificationService } from "./account-code/email-verification.service";
 import { AuthService, type AuthContext } from "./auth.service";
 import { PasswordAuthService } from "./password/password-auth.service";
 import { SocialAuthService } from "./social/social-auth.service";
@@ -61,6 +67,7 @@ export class AuthController {
     private readonly auth: AuthService,
     private readonly passwords: PasswordAuthService,
     private readonly social: SocialAuthService,
+    private readonly emailVerification: EmailVerificationService,
   ) {}
 
   // Round 4 set 2 (§1.1): email-first sign-up — does this address already
@@ -188,7 +195,8 @@ export class AuthController {
     await this.passwords.forgot(body, contextOf(req, ip));
   }
 
-  // Also called by the on-set.app reset page (server to server, no CORS).
+  // UX phase B1: { email, code, newPassword }; the link shape { token,
+  // password } still works for links emailed before codes, until they expire.
   @Public()
   @Post("password/reset")
   @HttpCode(HttpStatus.OK)
@@ -226,5 +234,47 @@ export class AuthController {
     @Ip() ip: string,
   ): Promise<TokenPair> {
     return this.social.google(body, contextOf(req, ip));
+  }
+
+  // ---------------------------------------------------------------------------
+  // UX phase B1 (docs/ux-phase/B1-sign-in.md): signed in, any mobile account
+  // (one with no type yet included). The real limits live in Postgres.
+  // ---------------------------------------------------------------------------
+
+  // The type an account created without one chooses, once: TokenPair with
+  // fresh tokens (the old access token still says "no type").
+  @Post("account-type")
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 20, ttl: 3600_000 } })
+  async setAccountType(
+    @CurrentUser() user: AuthUser,
+    @Body(new ZodValidationPipe(SetAccountTypeInputSchema))
+    body: SetAccountTypeInput,
+    @Req() req: Request,
+    @Ip() ip: string,
+  ): Promise<TokenPair> {
+    return this.auth.setAccountType(user.userId, body, contextOf(req, ip));
+  }
+
+  // Email a 6-digit code to the account's address.
+  @Post("email/verify/send")
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Throttle({ default: { limit: 60, ttl: 3600_000 } })
+  async sendEmailVerification(
+    @CurrentUser() user: AuthUser,
+    @Ip() ip: string,
+  ): Promise<void> {
+    await this.emailVerification.send(user.userId, { ip });
+  }
+
+  @Post("email/verify")
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { limit: 60, ttl: 3600_000 } })
+  async verifyEmail(
+    @CurrentUser() user: AuthUser,
+    @Body(new ZodValidationPipe(EmailVerifyInputSchema)) body: EmailVerifyInput,
+    @Ip() ip: string,
+  ): Promise<EmailVerifyResult> {
+    return this.emailVerification.check(user.userId, body.code, { ip });
   }
 }

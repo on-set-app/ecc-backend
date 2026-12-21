@@ -29,7 +29,8 @@ export const AUTH_RATE_LIMIT_LONGEST_WINDOW_SECONDS = RATE_LIMIT_WINDOW_SECONDS;
 /** Grace after the longest window has ended before a row may be deleted. */
 export const AUTH_RATE_LIMIT_SWEEP_GRACE_SECONDS = 3600;
 
-function utc(date: Date): Prisma.Sql {
+/** A UTC `timestamp(3)` literal for raw statements on the auth tables. */
+export function utc(date: Date): Prisma.Sql {
   return Prisma.sql`(${date.toISOString()}::timestamptz AT TIME ZONE 'UTC')`;
 }
 
