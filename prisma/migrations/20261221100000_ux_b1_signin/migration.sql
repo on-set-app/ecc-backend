@@ -7,10 +7,15 @@
 --   account created before this release counts as verified without an
 --   invented emailVerifiedAt. Only a password sign-up from now on sets true.
 -- * ConsentDoc gains SIGNUP_AGE_CONFIRMATION (no existing row changes).
+-- The new column has a constant default (a catalog change, no table rewrite).
+-- The lock timeout makes a busy "User" (the column and the foreign key briefly
+-- lock it) fail the deploy fast instead of queueing every query behind it.
 --
 -- To reverse: DROP TABLE "AccountCode"; DROP TYPE "AccountCodePurpose";
 -- ALTER TABLE "User" DROP COLUMN "emailVerificationRequired"; the enum value
 -- can stay (Postgres cannot drop one; nothing reads it once the code is gone).
+
+SET lock_timeout = '5s';
 
 -- CreateEnum
 CREATE TYPE "AccountCodePurpose" AS ENUM ('PASSWORD_RESET', 'EMAIL_VERIFICATION');

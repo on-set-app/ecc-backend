@@ -11,11 +11,16 @@ their requests and answers; the only change to their answers is the new `user.fu
 (Security review: `otp/verify`'s first proof of an address and a reset now also end sessions that
 were in flight, 3.4 and 3.10; such a session's `refresh` answers 401 as any ended session does.)
 
+> **UX phase B1** (`docs/ux-phase/B1-sign-in.md`) changes parts of this contract: "Forgot
+> password" emails a 6-digit code instead of a link (2.3, 2.4, 3.3, 7.1, 7.4), sign-up may leave
+> `role` out and choose the type later (2.1, 2.5), and the email of a password sign-up can be
+> verified by code. Where the two differ, the B1 document wins.
+
 ## Owner decisions this rests on
 
 | | Decision |
 |---|---|
-| a | The reset email links to `${PASSWORD_RESET_URL_BASE}?token=<token>`; the base defaults to `https://on-set.app/reset-password` (the universal link / App Link opens the app, the Worker page is the fallback). |
+| a | The reset email links to `${PASSWORD_RESET_URL_BASE}?token=<token>`; the base defaults to `https://on-set.app/reset-password` (the universal link / App Link opens the app, the Worker page is the fallback). **Superseded by UX phase B1:** the email carries a 6-digit code. |
 | b | Password: 8–128 characters (counted as characters), not only whitespace, no breach check. |
 | c | Apple/Google with a provider-verified email that matches an account links silently. **Narrowed by the security review (§3.6):** only an email the provider vouches for is used at all — for Google, `email_verified` on an `@gmail.com` address or on a Workspace account whose `hd` is the address's domain. |
 | d | Password sign-ups store `emailVerifiedAt = null`. |
@@ -82,6 +87,9 @@ All are `@Public()`, JSON, under `/v1/auth`. "429" everywhere below is the exist
 
 ### 2.1 `POST /v1/auth/password/signup`
 
+UX phase B1: `role` is optional; without it the account has no type until
+`POST /v1/auth/account-type`, and it is asked to verify its email (B1 §3, §4).
+
 - `email` is trimmed and lower-cased (the `LoginEmail` rule of the code door).
 - **Any** existing row with that email answers **409 `EMAIL_IN_USE`**: a finished account, a
   half-made email-code row, an Apple/Google account, a deleted (locked) account, an admin. The app
@@ -127,6 +135,8 @@ All are `@Public()`, JSON, under `/v1/auth`. "429" everywhere below is the exist
 
 ### 2.3 `POST /v1/auth/password/forgot`
 
+UX phase B1: a 6-digit code is sent instead of a link, with a silent resend cooldown (B1 §2).
+
 - **Always 204**, whatever the address, so it never tells who has an account.
 - A link is sent only to a live, non-admin account that **has a password or signs in by email
   code**. Nothing is sent (still 204) for: no account, an admin, a deleted account, an account that
@@ -147,6 +157,9 @@ All are `@Public()`, JSON, under `/v1/auth`. "429" everywhere below is the exist
   late; at the provider's usual latency everything finishes before the answer.
 
 ### 2.4 `POST /v1/auth/password/reset`
+
+UX phase B1: the new shape is `{ email, code, newPassword }` (B1 §2). The `{ token, password }`
+shape below is kept only for links emailed before B1, until they expire.
 
 - `token` is the link's `token` query value, passed unchanged.
 - Order of checks: the link first (so a dead link is said before the user retypes a password), then
@@ -183,7 +196,8 @@ The server verifies the token (§4), then finds the account:
 4. Else nobody:
    - `intent: "signin"` → **404 `ACCOUNT_NOT_FOUND`**;
    - `intent: "signup"` → if the address is an admin's → **409 `EMAIL_IN_USE`**; if `role` or
-     `consent` is missing → **400 `VALIDATION_FAILED`** (`params.field: "role"` / `"consent"`);
+     `consent` is missing → **400 `VALIDATION_FAILED`** (`params.field: "role"` / `"consent"`)
+     (UX phase B1: only `consent` is required; without `role` the account has no type yet);
      otherwise the account is created exactly as 2.1 (same transaction, consent, role confirmed,
      referral rules and errors), with `emailVerifiedAt = now` (the provider proved the address), no
      password, and the identity linked. `isNewAccount: true`.
@@ -245,6 +259,9 @@ The server verifies the token (§4), then finds the account:
   try again in a moment" and lets the user retry.
 
 ### 3.3 Reset token and link
+
+UX phase B1: no new links are issued (`PASSWORD_RESET_URL_BASE` is no longer read); the rules
+below apply only to links emailed before it, until they expire. Reset codes: B1 §1.
 
 - Token: **32 random bytes, base64url (RFC 4648 §5) without padding — exactly 43 characters of
   `[A-Za-z0-9_-]`, never `+`, `/` or `=`.** It passes the Worker page's filter
@@ -327,6 +344,9 @@ In Postgres (`AuthRateLimit`, the machinery of `otp/request`), one-hour windows,
 | `password/forgot` | 5 / h | 30 / h |
 | `password/reset` | — | 30 / h |
 | `apple`, `google` | — | 60 / h (together) |
+
+UX phase B1 adds the email-verification limits (5 sends per account, 30 sends and 30 checks per IP,
+per hour) and a resend cooldown on reset and verification codes (B1 §1, §3).
 
 Each route also has the API's `@Throttle` backstop (60 / h per IP, production only). The client IP
 is the trusted `x-onset-client-ip` header when it comes with the right `x-onset-proxy-secret`
@@ -466,15 +486,13 @@ the service's env (`lifecycle.ignore_changes`), so it is not the place. Add a li
 
 ```sh
 ENV_VARS+="|APPLE_CLIENT_IDS=app.on-set,app.on-set.dev|GOOGLE_CLIENT_IDS=<the Web client ID>"
-# optional, this is the default:
-ENV_VARS+="|PASSWORD_RESET_URL_BASE=https://on-set.app/reset-password"
 ```
 
 | Variable | Example | Notes |
 |---|---|---|
 | `APPLE_CLIENT_IDS` | `app.on-set,app.on-set.dev` | Comma-separated audiences accepted in Apple identity tokens: the iOS bundle id(s) — production and dev builds. Add a Services ID only if Sign in with Apple is offered on Android/web. Unset → `/auth/apple` answers 503. |
 | `GOOGLE_CLIENT_IDS` | `<the Web client ID>` (`…apps.googleusercontent.com`) | Comma-separated audiences accepted in Google ID tokens. The app passes the Web client ID as the server client id on both platforms, so tokens carry it as `aud`. If an iOS build does not, add the iOS client ID too. Unset → `/auth/google` answers 503. |
-| `PASSWORD_RESET_URL_BASE` | `https://on-set.app/reset-password` (default) | The reset email links to `<base>?token=…`. No `?`/`#`; https in production; `onset://auth/reset-password` is accepted (see 3.3). |
+| `PASSWORD_RESET_URL_BASE` | — | **Retired by UX phase B1** (the reset email carries a code); no longer read, a value left set is ignored. |
 
 The API must be able to reach `appleid.apple.com` and `www.googleapis.com` over HTTPS (to fetch the
 signing keys); check this if egress is ever restricted. `RESEND_API_KEY` and the verified
@@ -506,6 +524,9 @@ signing keys); check this if egress is ever restricted. `RESEND_API_KEY` and the
   reading kept until Mario decides otherwise.
 
 ### 7.4 Universal link / App Link for `https://on-set.app/reset-password`
+
+**Retired by UX phase B1**: the page is static (reset in the app by code) and the path is no
+longer in `apple-app-site-association` (`docs/referral/LINKS.md`). Kept for the record:
 
 - Served by the invite-links Worker (built on its own branch): the `/reset-password` page and the
   path in `apple-app-site-association` (`LY8LHRDJ97.app.on-set`) and `assetlinks.json`. Deploy that

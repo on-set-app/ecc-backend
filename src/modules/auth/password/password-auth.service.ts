@@ -356,7 +356,9 @@ export class PasswordAuthService {
     const now = new Date();
     const updated = await this.prisma.$transaction(async (tx) => {
       // Single use: of parallel resets with one code exactly one wins.
-      if (!(await this.codes.consume(tx, user.id, "PASSWORD_RESET", codeHash))) {
+      if (
+        !(await this.codes.consume(tx, user.id, "PASSWORD_RESET", codeHash))
+      ) {
         return null;
       }
       // Any link still outstanding dies with it, and a pending

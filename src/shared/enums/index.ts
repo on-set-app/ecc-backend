@@ -954,7 +954,11 @@ export const AccountTypes = {
 // UX phase B1: what POST /v1/auth/account-type takes, the choice offered
 // after sign-up. GUARDIAN (a parent or guardian managing a child's profile)
 // is refused until that flow opens.
-export const AccountTypeChoiceValues = ["TALENT", "PRODUCER", "GUARDIAN"] as const;
+export const AccountTypeChoiceValues = [
+  "TALENT",
+  "PRODUCER",
+  "GUARDIAN",
+] as const;
 export type AccountTypeChoice = (typeof AccountTypeChoiceValues)[number];
 
 // --- ON-SET Phase 2: typed gallery shots ---------------------------------------

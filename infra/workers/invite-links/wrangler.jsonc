@@ -1,7 +1,8 @@
 {
-  // Invite links on the apex: https://on-set.app/i/<code>, the password reset link's web
-  // fallback https://on-set.app/reset-password?token=… and the two .well-known files that let
-  // the app open those links (index.js, docs/referral/LINKS.md).
+  // Invite links on the apex: https://on-set.app/i/<code>, the retired password reset page
+  // https://on-set.app/reset-password (static since UX phase B1: reset is by a code in the
+  // app) and the two .well-known files that let the app open invite links (index.js,
+  // docs/referral/LINKS.md).
   // Deployed by .github/workflows/deploy.yml when this folder changes.
   //
   // Zone routes, not a custom domain: the Worker takes only these paths, the rest of the apex
@@ -9,8 +10,9 @@
   // apex needs a proxied DNS record (orange cloud). If on-set.app has none, add
   // AAAA on-set.app -> 100:: (proxied); docs/referral/LINKS.md step 1.
   // The .well-known routes are exact paths so other /.well-known/* files are not taken over.
-  // /reset-password* ends in a wildcard so the query string (?token=…) always matches; the
-  // Worker answers /reset-password and /reset-password/ and 404s anything else it catches.
+  // /reset-password* ends in a wildcard so a link emailed before the change (?token=…) still
+  // matches; the Worker answers /reset-password and /reset-password/ and 404s anything else
+  // it catches.
   "$schema": "https://unpkg.com/wrangler@4.153.0/config-schema.json",
   "name": "on-set-invite-links",
   "main": "index.js",
@@ -23,17 +25,15 @@
   ],
   "workers_dev": false,
   "vars": {
-    // Where GET /v1/referrals/:code and POST /v1/auth/password/reset are called. deploy.yml
-    // sets it to the Cloud Run URL (API_RUN_URL) so the client IP can be passed on with
-    // PROXY_SECRET (lib/api.js). Left at api.on-set.app (or without PROXY_SECRET) the invite
-    // page never looks a code up and shows the neutral version: the code, Copy, Open in the
-    // app; the reset page has no form (Open in the app only) and calls nothing.
+    // Where GET /v1/referrals/:code is called. deploy.yml sets it to the Cloud Run URL
+    // (API_RUN_URL) so the client IP can be passed on with PROXY_SECRET (lib/api.js). Left at
+    // api.on-set.app (or without PROXY_SECRET) the page never looks a code up and shows the
+    // neutral version: the code, Copy, Open in the app.
     "API_ORIGIN": "https://api.on-set.app",
     // ecc-mobile app.json: ios.appleTeamId and ios.bundleIdentifier. Not secrets.
     "APPLE_TEAM_ID": "LY8LHRDJ97",
     "IOS_BUNDLE_ID": "app.on-set",
-    // ecc-mobile app.json: android.package. Also the package the reset page's Android
-    // intent: link is pinned to (lib/reset.js).
+    // ecc-mobile app.json: android.package.
     "ANDROID_PACKAGE": "app.onset",
     // SHA-256 of the app signing certificate(s), comma-separated, "AA:BB:…" (32 bytes each).
     // Play Console -> App integrity -> App signing key certificate (and the upload key's if
@@ -45,11 +45,11 @@
     // GET / redirects here when set (only reached if a route for on-set.app/ is added).
     "HOME_URL": "",
   },
-  // Secret, optional for invites and required for the reset form (wrangler secret put
-  // PROXY_SECRET): the same value as GCP secret proxy-shared-secret. With it and the Cloud
-  // Run API_ORIGIN, the visitor's IP reaches the API's per-IP rate limit, the invite page
-  // shows inviter details and the code's state, and the reset page offers its form.
-  // Query strings are left out of request URLs in Workers Logs and traces: a reset link's
-  // ?token= is a credential for up to 60 minutes. The Worker itself logs nothing.
+  // Optional secret (wrangler secret put PROXY_SECRET): the same value as GCP secret
+  // proxy-shared-secret. With it and the Cloud Run API_ORIGIN, the visitor's IP reaches the
+  // API's per-IP rate limit and the invite page shows inviter details and the code's state.
+  // Query strings are left out of request URLs in Workers Logs and traces: a reset link
+  // emailed before the change carries ?token=, a credential until it expires (60 minutes).
+  // The Worker itself logs nothing.
   "observability": { "enabled": true, "redact_query_string": true },
 }

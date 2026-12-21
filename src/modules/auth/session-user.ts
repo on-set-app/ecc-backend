@@ -43,7 +43,10 @@ export const TYPE_PENDING_SQL = Prisma.sql`(
 type Db = Pick<Prisma.TransactionClient, "$queryRaw">;
 
 /** Whether the account has no type yet; false for an unknown id. */
-export async function readTypePending(db: Db, userId: string): Promise<boolean> {
+export async function readTypePending(
+  db: Db,
+  userId: string,
+): Promise<boolean> {
   const rows = await db.$queryRaw<Array<{ typePending: boolean }>>`
     SELECT ${TYPE_PENDING_SQL} AS "typePending" FROM "User" u
     WHERE u."id" = ${userId}`;

@@ -2,10 +2,7 @@ import type { AccountCodePurpose } from "@prisma/client";
 
 import type { LoginLocale } from "@shared";
 
-import {
-  arabicMinutes,
-  type RenderedEmail,
-} from "./login-code.template";
+import { arabicMinutes, type RenderedEmail } from "./login-code.template";
 
 // =============================================================================
 // UX phase B1: the 6-digit code emailed to an existing account, in Arabic

@@ -415,19 +415,16 @@ describe("GET /i/:code — neutral page when the visitor's IP cannot reach the A
 });
 
 describe("/.well-known", () => {
-  it("serves apple-app-site-association as JSON for /i/* and /reset-password", async () => {
+  it("serves apple-app-site-association as JSON for /i/* only", async () => {
     const res = await get("/.well-known/apple-app-site-association");
     assert.equal(res.status, 200);
     assert.equal(res.headers.get("content-type"), "application/json");
     const body = await res.json();
     const [detail] = body.applinks.details;
     assert.deepEqual(detail.appIDs, ["TEAM123456.app.on-set"]);
-    assert.deepEqual(detail.components, [
-      { "/": "/i/*" },
-      { "/": "/reset-password" },
-    ]);
+    assert.deepEqual(detail.components, [{ "/": "/i/*" }]);
     assert.equal(detail.appID, "TEAM123456.app.on-set");
-    assert.deepEqual(detail.paths, ["/i/*", "/reset-password"]);
+    assert.deepEqual(detail.paths, ["/i/*"]);
   });
 
   it("serves empty applinks without a team id", async () => {

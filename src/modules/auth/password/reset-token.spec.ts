@@ -1,7 +1,4 @@
-import {
-  deleteStalePasswordResetTokens,
-  hashResetToken,
-} from "./reset-token";
+import { deleteStalePasswordResetTokens, hashResetToken } from "./reset-token";
 
 describe("hashResetToken", () => {
   it("is SHA-256, lowercase hex, and differs from the token", () => {
