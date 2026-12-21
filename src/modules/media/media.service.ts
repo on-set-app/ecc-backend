@@ -225,13 +225,12 @@ export class MediaService {
     if (asset.talentId !== talentId) {
       throw new MediaNotOwnedError("You do not own this media asset");
     }
-    await this.repo.softDelete(id);
-    // Deleting the showreel must not leave the profile reel-less while
-    // other videos exist — promote the oldest remaining active VIDEO so
-    // the flag self-heals (no-op when none are left).
-    if (asset.isShowreel) {
-      await this.repo.promoteOldestVideoToShowreel(talentId);
-    }
+    // One transaction (B4): the soft delete, the showreel self-heal (deleting
+    // the showreel must not leave the profile reel-less while other videos
+    // exist, so the oldest remaining active VIDEO is promoted) and the ready
+    // tabs. Null: a concurrent delete won and cleans up after itself.
+    const removed = await this.repo.remove(talentId, id);
+    if (!removed) return;
     await this.r2.deleteObject(this.keyFromUrl(asset.url)).catch(() => {
       // Best-effort; soft-delete in DB is authoritative. Orphaned R2 objects
       // are swept by a scheduled reaper (see next-steps.md Phase 5).

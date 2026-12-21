@@ -12,6 +12,7 @@ import {
 import { MediaSlotFullError } from "../../common/errors/domain-errors";
 import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { PrismaService } from "../../infra/prisma/prisma.service";
+import { syncReadyTabs } from "../talent/helpers/readiness";
 
 // The gallery is IMAGE + VIDEO — the only kinds a talent can upload. The
 // filter keeps any leftover row of the retired AUDIO kind (production round
@@ -20,6 +21,10 @@ const GALLERY_KINDS = ["IMAGE", "VIDEO"] as const;
 
 // Typed comp-card slot list is shared (shared/dto/media.ts) — the service
 // needs the same set to exempt slot replacement from the gallery cap.
+//
+// Talent profile phase (B4): the showreel and the NATURAL / DIGITALS counts
+// are readiness inputs, so every transaction below that can move them
+// (register, delete, showreel, intro, relabel) ends with syncReadyTabs.
 
 /**
  * Talent profile phase (B1): serialises one talent's gallery writes that
@@ -197,7 +202,7 @@ export class MediaRepository {
       _max: { position: true },
     });
     const position = (max._max.position ?? -1) + 1;
-    return tx.mediaAsset.create({
+    const created = await tx.mediaAsset.create({
       data: {
         ...data,
         talentId,
@@ -207,6 +212,8 @@ export class MediaRepository {
         isPrimary: data.isPrimary === true || inheritPrimary,
       },
     });
+    await syncReadyTabs(tx, talentId);
+    return created;
   }
 
   /**
@@ -257,6 +264,7 @@ export class MediaRepository {
           where: { id, talentId, deletedAt: null },
           data: { isShowreel: true, isIntro: false },
         });
+        await syncReadyTabs(tx, talentId);
       }),
     );
   }
@@ -279,6 +287,8 @@ export class MediaRepository {
           where: { id, talentId, deletedAt: null },
           data: { isIntro: true, isShowreel: false },
         });
+        // B4: taking the showreel flag off can take the showreel item away.
+        await syncReadyTabs(tx, talentId);
         return tx.mediaAsset.findUnique({ where: { id } });
       }),
     );
@@ -326,46 +336,64 @@ export class MediaRepository {
           if (held >= max) throw new MediaSlotFullError(target, max);
         }
       }
-      return tx.mediaAsset.update({
+      const updated = await tx.mediaAsset.update({
         where: { id },
         data: {
           ...(data.shotType !== undefined && { shotType: data.shotType }),
           ...(data.capturedAt !== undefined && { capturedAt: data.capturedAt }),
         },
       });
+      if (data.shotType !== undefined) await syncReadyTabs(tx, talentId);
+      return updated;
     });
   }
 
   /**
-   * Self-heal after a showreel video is removed: if no active showreel is
-   * left, promote the talent's oldest remaining active VIDEO (mirrors the
-   * migration's auto-designation of the oldest video). No-op when a
-   * showreel still exists or the talent has no videos left. The intro is
-   * never promoted (talent profile phase, B1).
+   * Soft-delete a live asset of the talent, in one transaction with what
+   * depends on it: removing the showreel promotes the oldest remaining
+   * VIDEO (promoteOldestVideoInTx), and (B4) the ready tabs are recomputed.
+   * Null when the asset was already gone (a concurrent delete won).
    */
-  async promoteOldestVideoToShowreel(talentId: string): Promise<void> {
-    await this.prisma.$transaction(async (tx) => {
+  async remove(talentId: string, id: string): Promise<MediaAsset | null> {
+    return this.prisma.$transaction(async (tx) => {
       await lockTalent(tx, talentId);
-      const activeShowreels = await tx.mediaAsset.count({
-        where: { talentId, isShowreel: true, deletedAt: null },
+      const current = await tx.mediaAsset.findFirst({
+        where: { id, talentId, deletedAt: null },
       });
-      if (activeShowreels > 0) return;
-      const oldest = await tx.mediaAsset.findFirst({
-        where: { talentId, kind: "VIDEO", isIntro: false, deletedAt: null },
-        orderBy: { createdAt: "asc" },
+      if (!current) return null;
+      const removed = await tx.mediaAsset.update({
+        where: { id },
+        data: { deletedAt: new Date() },
       });
-      if (!oldest) return;
-      await tx.mediaAsset.update({
-        where: { id: oldest.id },
-        data: { isShowreel: true },
-      });
+      if (current.isShowreel) await promoteOldestVideoInTx(tx, talentId);
+      await syncReadyTabs(tx, talentId);
+      return removed;
     });
   }
+}
 
-  softDelete(id: string): Promise<MediaAsset> {
-    return this.prisma.mediaAsset.update({
-      where: { id },
-      data: { deletedAt: new Date() },
-    });
-  }
+/**
+ * Self-heal after a showreel video is removed: if no active showreel is
+ * left, promote the talent's oldest remaining active VIDEO (mirrors the
+ * migration's auto-designation of the oldest video). No-op when a showreel
+ * still exists or the talent has no videos left. The intro is never
+ * promoted (talent profile phase, B1). The caller holds the talent lock.
+ */
+async function promoteOldestVideoInTx(
+  tx: Prisma.TransactionClient,
+  talentId: string,
+): Promise<void> {
+  const activeShowreels = await tx.mediaAsset.count({
+    where: { talentId, isShowreel: true, deletedAt: null },
+  });
+  if (activeShowreels > 0) return;
+  const oldest = await tx.mediaAsset.findFirst({
+    where: { talentId, kind: "VIDEO", isIntro: false, deletedAt: null },
+    orderBy: { createdAt: "asc" },
+  });
+  if (!oldest) return;
+  await tx.mediaAsset.update({
+    where: { id: oldest.id },
+    data: { isShowreel: true },
+  });
 }

@@ -1,8 +1,9 @@
 import { MATCH_TIER_GOOD, MATCH_TIER_STRONG } from "../constants/discovery";
 
-import type { Dialect, Gender, TalentCategory } from "../enums";
+import type { Dialect, Gender, ProfileTab, TalentCategory } from "../enums";
 
 import { categoriesMatch } from "./categories-match";
+import { notReadyForRole } from "./readiness";
 
 // =============================================================================
 // Role-fit scoring (ON-SET Phase 7) — "how well does this role fit me?"
@@ -83,6 +84,12 @@ export interface TalentMatchInput {
   /** Null when the talent never gave one — the facet then says nothing. */
   readonly heightCm: number | null;
   readonly weightKg: number | null;
+  /**
+   * Talent profile phase (B4): the tabs the talent is ready for (the stored
+   * TalentProfile.readyTabs), for the not-ready cap. Undefined means unknown
+   * and never caps.
+   */
+  readonly readyTabs?: readonly ProfileTab[];
 }
 
 /**
@@ -232,11 +239,20 @@ export function scoreRoleForTalent(
   if (scoreGender(role, talent) === 0) {
     return Math.min(pct, GENDER_MISMATCH_MAX_PCT);
   }
+  // Talent profile phase (B4): the same cap for a talent who holds the
+  // role's tab(s) but is ready for none of them. Advisory like gender: it
+  // ranks, it never blocks applying.
+  if (notReadyForRole(role.categories, talent.categories, talent.readyTabs)) {
+    return Math.min(pct, NOT_READY_MAX_PCT);
+  }
   return pct;
 }
 
 /** The best a gender-mismatched role can score: one point under Strong. */
 export const GENDER_MISMATCH_MAX_PCT = MATCH_TIER_STRONG - 1;
+
+/** B4: the best a role scores for a talent not ready for its tab. */
+export const NOT_READY_MAX_PCT = MATCH_TIER_STRONG - 1;
 
 export type MatchTier = "STRONG" | "GOOD" | "NONE";
 

@@ -612,17 +612,18 @@ describe("toTalentPublicView — non-owner allow-list", () => {
     } as unknown as TalentWithMedia;
   }
 
-  it.each(["CASTING", "PUBLIC"] as const)(
-    "gives %s exactly the allow-listed keys",
-    (audience) => {
-      const view = toTalentPublicView(full(), {
-        audience,
-        revealContact: true,
-        revealWeight: true,
-      });
-      expect(Object.keys(view).sort()).toEqual(NON_OWNER_KEYS);
-    },
-  );
+  it.each([
+    // B4: tabReady is CASTING only (a ranking signal, not for PUBLIC).
+    ["CASTING", [...NON_OWNER_KEYS, "tabReady"].sort()],
+    ["PUBLIC", NON_OWNER_KEYS],
+  ] as const)("gives %s exactly the allow-listed keys", (audience, keys) => {
+    const view = toTalentPublicView(full(), {
+      audience,
+      revealContact: true,
+      revealWeight: true,
+    });
+    expect(Object.keys(view).sort()).toEqual(keys);
+  });
 
   it.each(["CASTING", "PUBLIC"] as const)(
     "keeps owner-only fields away from %s",

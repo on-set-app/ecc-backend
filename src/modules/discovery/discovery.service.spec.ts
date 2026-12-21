@@ -1,5 +1,7 @@
 import type { Project, Role } from "@prisma/client";
 
+import { MATCH_TIER_STRONG } from "@shared";
+
 import { DiscoveryService } from "./discovery.service";
 import type {
   DiscoverableRoleRow,
@@ -49,6 +51,9 @@ function makeProfile(overrides: Record<string, unknown> = {}) {
     dialects: ["EGYPTIAN"],
     governorate: "Cairo",
     dob: new Date("1996-01-01T00:00:00Z"),
+    // B4: ready for the Acting tab, so the not-ready cap stays out of the
+    // way of the facet tests; the cap has its own test below.
+    readyTabs: ["ACTING"],
     ...overrides,
   };
 }
@@ -356,6 +361,20 @@ describe("DiscoveryService — sort=MATCH", () => {
       100,
     );
     expect(await ranked({ heightCm: 180, weightKg: 80 })).toMatchObject(range);
+  });
+
+  // Talent profile phase (B4): the stored ready tabs reach the scorer.
+  it("caps a role one point under Strong for a talent not ready for its tab", async () => {
+    const scored = async (readyTabs: string[]) => {
+      const { svc, repo } = makeService(makeProfile({ readyTabs }));
+      repo.listOpenCandidates.mockResolvedValue([makeRow({ id: "fit" })]);
+      const r = await svc.listOpenRoles("u1", { limit: 20, sort: "MATCH" });
+      return r.items[0].matchPct;
+    };
+    expect(await scored(["ACTING"])).toBe(100);
+    expect(await scored([])).toBe(MATCH_TIER_STRONG - 1);
+    // Ready for another tab only: still not ready for this role's.
+    expect(await scored(["MODELING"])).toBe(MATCH_TIER_STRONG - 1);
   });
 
   it("does not reorder for pay — the two roles score identically", async () => {

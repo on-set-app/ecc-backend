@@ -11,6 +11,8 @@ import {
   BookingStatuses,
   matchingCategories,
   type BookingStatus,
+  type ProfileTab,
+  type ReadinessSectionKey,
   type TalentCategory,
   type TalentPrompt,
 } from "@shared";
@@ -18,6 +20,11 @@ import {
 import { PrismaService } from "../../infra/prisma/prisma.service";
 import { talentHasNotBlocked } from "../booking/booking-closed";
 
+import {
+  countReadinessCredits,
+  sectionStamps,
+  syncReadyTabs,
+} from "./helpers/readiness";
 import type { BlockedProducerRow } from "./talent.mapper";
 
 /** A booking the talent said yes to — the point contact details unlock. */
@@ -59,6 +66,24 @@ export interface TalentSearchFilter {
   // Producer issuing the search. Used to honor talent's blocked-producer
   // list — talent who has blocked this producer is excluded.
   readonly requestingProducerId: string;
+  // Talent profile phase (B4): one group of the ready-first order — talent
+  // ready (or not) for `tab` — resumed strictly after `after` in the usual
+  // (lastActiveAt desc, id desc) order. Replaces cursorId when set.
+  readonly readiness?: ReadinessGroup;
+}
+
+/** B4: a readiness group of the ready-first talent search. */
+export interface ReadinessGroup {
+  readonly tab: ProfileTab;
+  readonly ready: boolean;
+  readonly after?: { readonly lastActiveAt: Date; readonly id: string };
+}
+
+/** Options of TalentRepository.update. */
+export interface TalentUpdateOptions {
+  /** B4: sections the write carries, stamped in sectionsSavedAt at `at`. */
+  readonly stampSections?: readonly ReadinessSectionKey[];
+  readonly at?: Date;
 }
 
 @Injectable()
@@ -145,7 +170,8 @@ export class TalentRepository {
    * Create the profile and stamp its share slug in one transaction. The
    * slug suffix is the last 6 chars of the generated cuid, so the row must
    * exist before the final slug can be composed — same
-   * `{base}-{right(id,6)}` shape as the migration backfill.
+   * `{base}-{right(id,6)}` shape as the migration backfill. The ready tabs
+   * (B4) are computed in the same transaction.
    */
   create(
     data: Prisma.TalentProfileCreateInput,
@@ -153,6 +179,7 @@ export class TalentRepository {
   ): Promise<TalentProfile> {
     return this.prisma.$transaction(async (tx) => {
       const created = await tx.talentProfile.create({ data });
+      await syncReadyTabs(tx, created.id);
       return tx.talentProfile.update({
         where: { id: created.id },
         data: { slug: `${slugBase}-${created.id.slice(-6)}` },
@@ -190,22 +217,52 @@ export class TalentRepository {
   // photo as missing while emitting the stored completeness — so a PATCH on
   // a finished profile answered "100% complete" and "you're missing a
   // headshot" in the same body (review finding).
+  //
+  // Talent profile phase (B4): one transaction that also merges the section
+  // stamps into sectionsSavedAt (jsonb ||, so concurrent writes of different
+  // sections both keep theirs) and recomputes the ready tabs from the
+  // written row.
   update(
     id: string,
     data: Prisma.TalentProfileUpdateInput,
+    opts: TalentUpdateOptions = {},
   ): Promise<TalentProfile> {
-    return this.prisma.talentProfile.update({
-      where: { id },
-      data,
-      include: PROFILE_INCLUDE,
+    return this.prisma.$transaction(async (tx) => {
+      const stampKeys = opts.stampSections ?? [];
+      if (stampKeys.length > 0) {
+        const stamps = JSON.stringify(
+          sectionStamps(stampKeys, opts.at ?? new Date()),
+        );
+        await tx.$executeRaw`
+          UPDATE "TalentProfile"
+          SET "sectionsSavedAt" =
+                CASE WHEN jsonb_typeof("sectionsSavedAt") = 'object'
+                     THEN "sectionsSavedAt" ELSE '{}'::jsonb END
+                || ${stamps}::jsonb
+          WHERE "id" = ${id}`;
+      }
+      const updated = await tx.talentProfile.update({
+        where: { id },
+        data,
+        include: PROFILE_INCLUDE,
+      });
+      const readyTabs = await syncReadyTabs(tx, id);
+      return readyTabs ? { ...updated, readyTabs } : updated;
     });
+  }
+
+  /** B4: external plus On-Set credits, for the owner's live readiness. */
+  async countReadinessCredits(talentId: string): Promise<number> {
+    return (await countReadinessCredits(this.prisma, talentId)) ?? 0;
   }
 
   /**
    * Create an external credit unless the talent is already at `max`.
    * Count + create run in one transaction so concurrent adds cannot
    * overshoot the cap. Returns null when the cap is hit — the service
-   * translates that into TalentExternalCreditLimitError.
+   * translates that into TalentExternalCreditLimitError. A credit is a
+   * readiness input (B4): the ready tabs are recomputed in the same
+   * transaction.
    */
   createExternalCredit(
     talentId: string,
@@ -215,7 +272,11 @@ export class TalentRepository {
     return this.prisma.$transaction(async (tx) => {
       const count = await tx.externalCredit.count({ where: { talentId } });
       if (count >= max) return null;
-      return tx.externalCredit.create({ data: { ...data, talentId } });
+      const created = await tx.externalCredit.create({
+        data: { ...data, talentId },
+      });
+      await syncReadyTabs(tx, talentId);
+      return created;
     });
   }
 
@@ -228,10 +289,14 @@ export class TalentRepository {
     talentId: string,
     creditId: string,
   ): Promise<number> {
-    const result = await this.prisma.externalCredit.deleteMany({
-      where: { id: creditId, talentId },
+    return this.prisma.$transaction(async (tx) => {
+      const result = await tx.externalCredit.deleteMany({
+        where: { id: creditId, talentId },
+      });
+      // B4: one credit fewer can take the Acting tab's credit item away.
+      if (result.count > 0) await syncReadyTabs(tx, talentId);
+      return result.count;
     });
-    return result.count;
   }
 
   /**
@@ -314,8 +379,12 @@ export class TalentRepository {
           }
         : {}),
     };
+    // Talent profile phase (B4): the ready-first order reads one readiness
+    // group at a time (TalentService.search), keyset-resumed in the usual
+    // order. ANDed on, so the facets above stay exactly as they are.
+    const group = readinessGroupWhere(filter.readiness);
     return this.prisma.talentProfile.findMany({
-      where,
+      where: group ? { AND: [where, group] } : where,
       take: filter.limit + 1, // +1 to detect "has more"
       ...(filter.cursorId ? { cursor: { id: filter.cursorId }, skip: 1 } : {}),
       // Recency-of-activity beats chronological for casting — dormant
@@ -365,4 +434,27 @@ export class TalentRepository {
         AND NOT (${prompt} = ANY(COALESCE("dismissedPrompts", ARRAY[]::text[])))`;
     return true;
   }
+}
+
+/** B4: the WHERE of one readiness group, keyset bound included. */
+function readinessGroupWhere(
+  group: ReadinessGroup | undefined,
+): Prisma.TalentProfileWhereInput | null {
+  if (!group) return null;
+  const has: Prisma.TalentProfileWhereInput = {
+    readyTabs: { has: group.tab },
+  };
+  const conditions: Prisma.TalentProfileWhereInput[] = [
+    group.ready ? has : { NOT: has },
+  ];
+  if (group.after) {
+    const { lastActiveAt, id } = group.after;
+    conditions.push({
+      OR: [
+        { lastActiveAt: { lt: lastActiveAt } },
+        { lastActiveAt, id: { lt: id } },
+      ],
+    });
+  }
+  return { AND: conditions };
 }

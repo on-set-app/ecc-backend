@@ -29,21 +29,26 @@ function makePrisma() {
   };
   // B1: gallery writes lock the talent row first (FOR NO KEY UPDATE).
   const $queryRaw = jest.fn().mockResolvedValue([]);
+  // B4: the readiness re-sync reads the talent row (absent here: a no-op).
+  const talentProfile = {
+    findUnique: jest.fn().mockResolvedValue(null),
+    update: jest.fn(),
+  };
+  const tx = { mediaAsset, $queryRaw, talentProfile };
   const prisma = {
-    mediaAsset,
-    $queryRaw,
+    ...tx,
     $transaction: jest.fn().mockImplementation(async (arg: unknown) => {
-      if (typeof arg === "function") return arg({ mediaAsset, $queryRaw });
+      if (typeof arg === "function") return arg(tx);
       return Promise.all(arg as Promise<unknown>[]);
     }),
   };
-  return { prisma, mediaAsset, $queryRaw };
+  return { prisma, mediaAsset, $queryRaw, talentProfile };
 }
 
 function makeRepo() {
-  const { prisma, mediaAsset, $queryRaw } = makePrisma();
+  const { prisma, mediaAsset, $queryRaw, talentProfile } = makePrisma();
   const repo = new MediaRepository(prisma as unknown as PrismaService);
-  return { repo, mediaAsset, $queryRaw, prisma };
+  return { repo, mediaAsset, $queryRaw, talentProfile, prisma };
 }
 
 /** The SQL text of the n-th $queryRaw call (a Prisma.sql template). */
@@ -159,14 +164,30 @@ describe("MediaRepository.setShowreel", () => {
   });
 });
 
-describe("MediaRepository.promoteOldestVideoToShowreel", () => {
-  it("promotes the oldest active VIDEO when no showreel remains", async () => {
-    const { repo, mediaAsset } = makeRepo();
+describe("MediaRepository.remove — showreel self-heal (one transaction, B4)", () => {
+  const live = (over: object = {}) => ({
+    id: "m1",
+    talentId: "t1",
+    kind: "VIDEO",
+    isShowreel: true,
+    deletedAt: null,
+    ...over,
+  });
+
+  it("soft-deletes and promotes the oldest active VIDEO when no showreel remains", async () => {
+    const { repo, mediaAsset, $queryRaw, talentProfile } = makeRepo();
+    mediaAsset.findFirst
+      .mockResolvedValueOnce(live())
+      .mockResolvedValueOnce({ id: "oldest-video" });
     mediaAsset.count.mockResolvedValue(0);
-    mediaAsset.findFirst.mockResolvedValue({ id: "oldest-video" });
-    await repo.promoteOldestVideoToShowreel("t1");
+    await repo.remove("t1", "m1");
+    expect(lockSql($queryRaw)).toContain("FOR NO KEY UPDATE");
+    expect(mediaAsset.update).toHaveBeenCalledWith({
+      where: { id: "m1" },
+      data: { deletedAt: expect.any(Date) },
+    });
     // B1: the intro is never promoted to showreel.
-    expect(mediaAsset.findFirst).toHaveBeenCalledWith({
+    expect(mediaAsset.findFirst).toHaveBeenLastCalledWith({
       where: { talentId: "t1", kind: "VIDEO", isIntro: false, deletedAt: null },
       orderBy: { createdAt: "asc" },
     });
@@ -174,22 +195,45 @@ describe("MediaRepository.promoteOldestVideoToShowreel", () => {
       where: { id: "oldest-video" },
       data: { isShowreel: true },
     });
+    // B4: the ready tabs are re-read in the same transaction.
+    expect(talentProfile.findUnique).toHaveBeenCalled();
   });
 
-  it("is a no-op when an active showreel still exists", async () => {
+  it("promotes nothing when an active showreel still exists", async () => {
     const { repo, mediaAsset } = makeRepo();
+    mediaAsset.findFirst.mockResolvedValueOnce(live());
     mediaAsset.count.mockResolvedValue(1);
-    await repo.promoteOldestVideoToShowreel("t1");
-    expect(mediaAsset.findFirst).not.toHaveBeenCalled();
-    expect(mediaAsset.update).not.toHaveBeenCalled();
+    await repo.remove("t1", "m1");
+    expect(mediaAsset.findFirst).toHaveBeenCalledTimes(1);
+    expect(mediaAsset.update).toHaveBeenCalledTimes(1);
   });
 
-  it("is a no-op when the talent has no remaining videos", async () => {
+  it("promotes nothing when the talent has no remaining videos", async () => {
     const { repo, mediaAsset } = makeRepo();
+    mediaAsset.findFirst
+      .mockResolvedValueOnce(live())
+      .mockResolvedValueOnce(null);
     mediaAsset.count.mockResolvedValue(0);
-    mediaAsset.findFirst.mockResolvedValue(null);
-    await repo.promoteOldestVideoToShowreel("t1");
+    await repo.remove("t1", "m1");
+    expect(mediaAsset.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("never looks for a showreel when the deleted asset was not one", async () => {
+    const { repo, mediaAsset } = makeRepo();
+    mediaAsset.findFirst.mockResolvedValueOnce(
+      live({ kind: "IMAGE", isShowreel: false }),
+    );
+    await repo.remove("t1", "m1");
+    expect(mediaAsset.count).not.toHaveBeenCalled();
+    expect(mediaAsset.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns null and writes nothing when the asset is already gone", async () => {
+    const { repo, mediaAsset, talentProfile } = makeRepo();
+    mediaAsset.findFirst.mockResolvedValueOnce(null);
+    await expect(repo.remove("t1", "m1")).resolves.toBeNull();
     expect(mediaAsset.update).not.toHaveBeenCalled();
+    expect(talentProfile.findUnique).not.toHaveBeenCalled();
   });
 });
 

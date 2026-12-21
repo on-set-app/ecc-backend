@@ -1,0 +1,810 @@
+// =============================================================================
+// Talent profile phase (B4) — readiness per profile tab, end to end:
+//   - POST / PATCH /v1/talents/me stamp sectionsSavedAt for every section the
+//     body carries ([] and an unchanged value included), and nothing else;
+//   - the stored readyTabs equal the live owner readiness after every write
+//     path: profile create / update / categories change, media register,
+//     delete, relabel, intro and showreel, external credit add / delete, a
+//     booking reaching COMPLETED;
+//   - the owner view carries `readiness` and `sectionsSavedAt`; producers and
+//     admins get `tabReady` (talent's tabs only), PUBLIC gets none of them;
+//     search rows carry `tabReady`;
+//   - producer search with a tab category lists ready talent first, pages
+//     cleanly across the boundary, and answers 400 to a cursor of the other
+//     order; other searches are unchanged;
+//   - a not-ready talent's discover match is capped under Strong, and they
+//     can still apply and be invited;
+//   - the migration's lookChanges backfill.
+// R2 is replaced by spies on R2Service (headObject / deleteObject).
+// =============================================================================
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Server } from "node:http";
+
+import type { Prisma } from "@prisma/client";
+import request from "supertest";
+
+import { MATCH_TIER_STRONG } from "@shared";
+
+import { PrismaService } from "../../src/infra/prisma/prisma.service";
+import { R2Service } from "../../src/infra/media/r2.service";
+import { RedisService } from "../../src/infra/redis/redis.service";
+import { TokenService } from "../../src/modules/auth/tokens/token.service";
+import { createTestApp, type TestApp } from "../helpers/test-app";
+
+const MIGRATION_SQL = readFileSync(
+  join(
+    __dirname,
+    "../../prisma/migrations/20261219151000_profile_readiness/migration.sql",
+  ),
+  "utf8",
+);
+
+const DAY_MS = 86_400_000;
+
+interface Actor {
+  readonly userId: string;
+  readonly token: string;
+}
+
+interface TalentActor extends Actor {
+  readonly talentId: string;
+}
+
+interface ProducerActor extends Actor {
+  readonly producerId: string;
+}
+
+interface TabReadinessBody {
+  tab: string;
+  ready: boolean;
+  done: number;
+  total: number;
+  items: { key: string; done: boolean }[];
+}
+
+interface SearchRowBody {
+  id: string;
+  tabReady?: Record<string, boolean>;
+}
+
+describe("integration — profile readiness (B4)", () => {
+  let ctx: TestApp;
+  let prisma: PrismaService;
+  let tokens: TokenService;
+  let server: Server;
+  let phoneSeq = 0;
+  let keySeq = 0;
+
+  beforeAll(async () => {
+    ctx = await createTestApp();
+    prisma = ctx.app.get(PrismaService);
+    tokens = ctx.app.get(TokenService);
+    server = ctx.app.getHttpServer() as Server;
+  });
+
+  afterAll(async () => {
+    await ctx.close();
+  });
+
+  beforeEach(async () => {
+    // Set per test: the Jest config restores mocks before each one.
+    const r2 = R2Service.prototype;
+    jest.spyOn(r2, "headObject").mockImplementation((key: string) =>
+      Promise.resolve({
+        exists: true,
+        contentLength: 1024,
+        contentType: key.includes("/video/") ? "video/mp4" : "image/jpeg",
+      }),
+    );
+    jest.spyOn(r2, "deleteObject").mockResolvedValue(undefined);
+
+    await ctx.app.get(RedisService).getClient().flushdb();
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        await prisma.$executeRawUnsafe('TRUNCATE TABLE "User" CASCADE');
+        return;
+      } catch (err) {
+        const deadlock = String(err).includes("40P01");
+        if (!deadlock || attempt >= 5) throw err;
+        await new Promise((r) => setTimeout(r, 100 * attempt));
+      }
+    }
+  });
+
+  const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
+
+  async function makeUser(
+    role: "TALENT" | "PRODUCER" | "ADMIN",
+  ): Promise<Actor> {
+    phoneSeq += 1;
+    const user = await prisma.user.create({
+      data: {
+        phone: `+2017${String(phoneSeq).padStart(8, "0")}`,
+        role,
+        roleConfirmedAt: new Date(),
+        locale: "en",
+      },
+    });
+    const token = (await tokens.issuePair({ userId: user.id, role }))
+      .accessToken;
+    return { userId: user.id, token };
+  }
+
+  async function makeTalent(
+    data: Partial<Prisma.TalentProfileUncheckedCreateInput> = {},
+  ): Promise<TalentActor> {
+    const user = await makeUser("TALENT");
+    const talent = await prisma.talentProfile.create({
+      data: {
+        userId: user.userId,
+        displayName: `Talent ${phoneSeq}`,
+        dob: new Date("1995-06-15T00:00:00.000Z"),
+        gender: "FEMALE",
+        city: "Cairo",
+        governorate: "Cairo",
+        categories: ["ACTOR"],
+        languages: ["ARABIC"],
+        skills: [],
+        dialects: [],
+        openToTravel: false,
+        ...data,
+      },
+    });
+    return { ...user, talentId: talent.id };
+  }
+
+  async function makeProducer(): Promise<ProducerActor> {
+    const user = await makeUser("PRODUCER");
+    const producer = await prisma.producerProfile.create({
+      data: {
+        userId: user.userId,
+        companyName: "Mizan",
+        companyType: "PRODUCTION_HOUSE",
+        city: "Cairo",
+        governorate: "Cairo",
+        verified: true,
+        canSearchTalent: true,
+      },
+    });
+    return { ...user, producerId: producer.id };
+  }
+
+  /** A published project with one open ACTOR role. */
+  async function makeRole(
+    producerId: string,
+    shoot: { start: Date; end: Date } = {
+      start: new Date(Date.now() + 20 * DAY_MS),
+      end: new Date(Date.now() + 30 * DAY_MS),
+    },
+  ): Promise<string> {
+    const project = await prisma.project.create({
+      data: {
+        producerId,
+        title: "Cairo Nights",
+        type: "FILM",
+        description: "A feature film shooting in Cairo next spring.",
+        city: "Cairo",
+        governorate: "Cairo",
+        status: "PUBLISHED",
+        rolesFrozen: true,
+        applyDeadline: new Date(Date.now() + 14 * DAY_MS),
+        shootStart: shoot.start,
+        shootEnd: shoot.end,
+      },
+    });
+    const role = await prisma.role.create({
+      data: {
+        projectId: project.id,
+        title: "Lead",
+        category: "ACTOR",
+        categories: ["ACTOR"],
+        headcount: 1,
+        gender: "FEMALE",
+        payStatus: "PAID",
+        payAmountEgp: 5000,
+        description: "A role.",
+      },
+    });
+    return role.id;
+  }
+
+  function register(
+    t: TalentActor,
+    kind: "IMAGE" | "VIDEO",
+    shotType?: string,
+  ): Promise<{ id: string; isShowreel: boolean }> {
+    keySeq += 1;
+    const ext = kind === "VIDEO" ? "mp4" : "jpg";
+    return request(server)
+      .post("/v1/media")
+      .set(auth(t.token))
+      .send({
+        key: `talent/${t.talentId}/${kind.toLowerCase()}/b4-${keySeq}.${ext}`,
+        kind,
+        ...(shotType !== undefined && { shotType }),
+      })
+      .expect(201)
+      .then((res) => res.body as { id: string; isShowreel: boolean });
+  }
+
+  const patchMe = (t: TalentActor, body: object) =>
+    request(server).patch("/v1/talents/me").set(auth(t.token)).send(body);
+
+  async function ownerReadiness(t: TalentActor): Promise<TabReadinessBody[]> {
+    const res = await request(server)
+      .get("/v1/talents/me")
+      .set(auth(t.token))
+      .expect(200);
+    return res.body.readiness as TabReadinessBody[];
+  }
+
+  async function storedTabs(talentId: string): Promise<string[]> {
+    const row = await prisma.talentProfile.findUniqueOrThrow({
+      where: { id: talentId },
+      select: { readyTabs: true },
+    });
+    return row.readyTabs;
+  }
+
+  /**
+   * The stored readyTabs equal the live owner readiness; returns the ready
+   * tabs so each step can also say what it expects.
+   */
+  async function expectInStep(t: TalentActor): Promise<string[]> {
+    const live = (await ownerReadiness(t))
+      .filter((tab) => tab.ready)
+      .map((tab) => tab.tab);
+    expect(await storedTabs(t.talentId)).toEqual(live);
+    return live;
+  }
+
+  async function sectionsSavedAt(
+    talentId: string,
+  ): Promise<Record<string, string>> {
+    const row = await prisma.talentProfile.findUniqueOrThrow({
+      where: { id: talentId },
+      select: { sectionsSavedAt: true },
+    });
+    return row.sectionsSavedAt as Record<string, string>;
+  }
+
+  // ===========================================================================
+  describe("sectionsSavedAt", () => {
+    it("is stamped on create for each section the body carries, [] included", async () => {
+      const user = await makeUser("TALENT");
+      const res = await request(server)
+        .post("/v1/talents/me")
+        .set(auth(user.token))
+        .send({
+          displayName: "Salma",
+          dob: "1998-03-01T00:00:00.000Z",
+          gender: "FEMALE",
+          governorate: "Cairo",
+          categories: ["COMMERCIAL_TALENT"],
+          lookChanges: [],
+          notOpenTo: ["مايوه"],
+        })
+        .expect(201);
+      expect(Object.keys(res.body.sectionsSavedAt).sort()).toEqual([
+        "lookChanges",
+        "notOpenTo",
+      ]);
+      expect(await sectionsSavedAt(res.body.id)).toEqual(
+        res.body.sectionsSavedAt,
+      );
+      const commercial = (res.body.readiness as TabReadinessBody[])[0];
+      expect(commercial.items).toEqual([
+        { key: "natural_photos", done: false },
+        { key: "look_changes", done: true },
+        { key: "recent_brands", done: false },
+        { key: "not_open_to", done: true },
+      ]);
+    });
+
+    it("is stamped on PATCH whenever the body carries the key, even [] or an unchanged value", async () => {
+      const old = "2026-01-01T00:00:00.000Z";
+      const t = await makeTalent({
+        categories: ["COMMERCIAL_TALENT"],
+        notOpenTo: ["مايوه"],
+        sectionsSavedAt: { notOpenTo: old, lookChanges: old },
+      });
+
+      // A write without the keys stamps nothing.
+      await patchMe(t, { bio: "Hello" }).expect(200);
+      expect(await sectionsSavedAt(t.talentId)).toEqual({
+        notOpenTo: old,
+        lookChanges: old,
+      });
+
+      // [] answers "none"; the same list again is an answer too.
+      const res = await patchMe(t, {
+        recentBrands: [],
+        notOpenTo: ["مايوه"],
+      }).expect(200);
+      const stamps = await sectionsSavedAt(t.talentId);
+      expect(stamps.lookChanges).toBe(old);
+      expect(stamps.notOpenTo).not.toBe(old);
+      expect(stamps.recentBrands).toBe(stamps.notOpenTo);
+      expect(Date.now() - Date.parse(stamps.notOpenTo)).toBeLessThan(60_000);
+      expect(res.body.sectionsSavedAt).toEqual(stamps);
+    });
+
+    it("is never shown to producers or the public", async () => {
+      const t = await makeTalent({
+        sectionsSavedAt: { lookChanges: "2026-01-01T00:00:00.000Z" },
+      });
+      const producer = await makeProducer();
+      const casting = await request(server)
+        .get(`/v1/talents/${t.talentId}`)
+        .set(auth(producer.token))
+        .expect(200);
+      const anonymous = await request(server)
+        .get(`/v1/talents/${t.talentId}`)
+        .expect(200);
+      expect("sectionsSavedAt" in casting.body).toBe(false);
+      expect("sectionsSavedAt" in anonymous.body).toBe(false);
+    });
+  });
+
+  // ===========================================================================
+  describe("stored readiness", () => {
+    it("matches the live readiness after every write path", async () => {
+      // Profile create.
+      const user = await makeUser("TALENT");
+      const created = await request(server)
+        .post("/v1/talents/me")
+        .set(auth(user.token))
+        .send({
+          displayName: "Salma",
+          dob: "1995-03-01T00:00:00.000Z",
+          gender: "FEMALE",
+          governorate: "Cairo",
+          categories: ["ACTOR", "COMMERCIAL_TALENT"],
+          playingAgeMin: 22,
+          playingAgeMax: 30,
+          training: [{ title: "Acting workshop", place: "Cairo", year: 2023 }],
+          lookChanges: [],
+          recentBrands: [],
+          notOpenTo: [],
+        })
+        .expect(201);
+      const t: TalentActor = { ...user, talentId: created.body.id };
+      expect(await expectInStep(t)).toEqual([]);
+
+      // Media register: the third NATURAL photo readies Commercial.
+      const naturals = [
+        await register(t, "IMAGE", "NATURAL"),
+        await register(t, "IMAGE", "NATURAL"),
+      ];
+      expect(await expectInStep(t)).toEqual([]);
+      naturals.push(await register(t, "IMAGE", "NATURAL"));
+      expect(await expectInStep(t)).toEqual(["COMMERCIAL"]);
+
+      // Media delete.
+      await request(server)
+        .delete(`/v1/media/${naturals[0].id}`)
+        .set(auth(t.token))
+        .expect(204);
+      expect(await expectInStep(t)).toEqual([]);
+      naturals[0] = await register(t, "IMAGE", "NATURAL");
+      expect(await expectInStep(t)).toEqual(["COMMERCIAL"]);
+
+      // Media relabel, both ways.
+      await request(server)
+        .patch(`/v1/media/${naturals[1].id}`)
+        .set(auth(t.token))
+        .send({ shotType: "OTHER" })
+        .expect(200);
+      expect(await expectInStep(t)).toEqual([]);
+      await request(server)
+        .patch(`/v1/media/${naturals[1].id}`)
+        .set(auth(t.token))
+        .send({ shotType: "NATURAL" })
+        .expect(200);
+      expect(await expectInStep(t)).toEqual(["COMMERCIAL"]);
+
+      // The first plain video becomes the showreel; Acting still lacks a credit.
+      const reel = await register(t, "VIDEO");
+      expect(reel.isShowreel).toBe(true);
+      expect(await expectInStep(t)).toEqual(["COMMERCIAL"]);
+
+      // External credit add / delete.
+      const credit = await request(server)
+        .post("/v1/talents/me/external-credits")
+        .set(auth(t.token))
+        .send({ title: "Nile Bank ad" })
+        .expect(201);
+      expect(await expectInStep(t)).toEqual(["ACTING", "COMMERCIAL"]);
+      await request(server)
+        .delete(`/v1/talents/me/external-credits/${credit.body.id}`)
+        .set(auth(t.token))
+        .expect(204);
+      expect(await expectInStep(t)).toEqual(["COMMERCIAL"]);
+
+      // A booking reaching COMPLETED is an On-Set credit.
+      const producer = await makeProducer();
+      const roleId = await makeRole(producer.producerId, {
+        start: new Date("2025-03-01T00:00:00.000Z"),
+        end: new Date("2025-03-03T00:00:00.000Z"),
+      });
+      const app = await prisma.application.create({
+        data: {
+          roleId,
+          talentId: t.talentId,
+          status: "BOOKED",
+          selectedMediaIds: [],
+        },
+      });
+      const booking = await prisma.booking.create({
+        data: {
+          applicationId: app.id,
+          roleId,
+          talentId: t.talentId,
+          producerId: producer.producerId,
+          status: "ACCEPTED",
+          agreedPayStatus: "PAID",
+          agreedPayAmountEgp: 5000,
+          acceptedAt: new Date(),
+        },
+      });
+      await prisma.thread.create({
+        data: {
+          applicationId: app.id,
+          talentId: t.talentId,
+          producerId: producer.producerId,
+          conversationStatus: "CONFIRMED",
+        },
+      });
+      await request(server)
+        .post(`/v1/bookings/${booking.id}/complete`)
+        .set(auth(producer.token))
+        .send({})
+        .expect(200);
+      expect(await expectInStep(t)).toEqual(["ACTING", "COMMERCIAL"]);
+
+      // Intro: making the showreel the intro clears its showreel flag.
+      await request(server)
+        .post(`/v1/media/${reel.id}/intro`)
+        .set(auth(t.token))
+        .expect(200);
+      expect(await expectInStep(t)).toEqual(["COMMERCIAL"]);
+      // Showreel: setting it again (clears the intro flag).
+      await request(server)
+        .post(`/v1/media/${reel.id}/showreel`)
+        .set(auth(t.token))
+        .expect(204);
+      expect(await expectInStep(t)).toEqual(["ACTING", "COMMERCIAL"]);
+
+      // Profile update: Modeling opens with a kind, then fills in.
+      await patchMe(t, {
+        categories: ["ACTOR", "COMMERCIAL_TALENT", "FASHION_MODEL"],
+        clothingSize: "M",
+        shoeSizeEu: 39,
+        chestCm: 88,
+        waistCm: 66,
+        hipsCm: 94,
+      }).expect(200);
+      expect(await expectInStep(t)).toEqual(["ACTING", "COMMERCIAL"]);
+      for (let i = 0; i < 3; i += 1) await register(t, "IMAGE", "DIGITALS");
+      expect(await expectInStep(t)).toEqual(["ACTING", "COMMERCIAL"]);
+      await register(t, "IMAGE", "DIGITALS");
+      expect(await expectInStep(t)).toEqual([
+        "ACTING",
+        "COMMERCIAL",
+        "MODELING",
+      ]);
+      await patchMe(t, { hipsCm: null }).expect(200);
+      expect(await expectInStep(t)).toEqual(["ACTING", "COMMERCIAL"]);
+      await patchMe(t, { hipsCm: 94 }).expect(200);
+
+      // Categories change: dropping a type drops its tab.
+      await patchMe(t, { categories: ["ACTOR", "FASHION_MODEL"] }).expect(200);
+      expect(await expectInStep(t)).toEqual(["ACTING", "MODELING"]);
+    });
+  });
+
+  // ===========================================================================
+  describe("views", () => {
+    it("gives the owner live readiness for their tabs, in tab order", async () => {
+      const t = await makeTalent({
+        categories: ["FASHION_MODEL", "ACTOR"],
+        playingAgeMin: 20,
+        playingAgeMax: 28,
+      });
+      const res = await request(server)
+        .get("/v1/talents/me")
+        .set(auth(t.token))
+        .expect(200);
+      expect(res.body.readiness).toEqual([
+        {
+          tab: "ACTING",
+          ready: false,
+          done: 1,
+          total: 4,
+          items: [
+            { key: "playing_age", done: true },
+            { key: "showreel", done: false },
+            { key: "credit", done: false },
+            { key: "training", done: false },
+          ],
+        },
+        {
+          tab: "MODELING",
+          ready: false,
+          done: 1,
+          total: 4,
+          items: [
+            { key: "model_kind", done: true },
+            { key: "sizes", done: false },
+            { key: "digitals", done: false },
+            { key: "measurements", done: false },
+          ],
+        },
+      ]);
+      expect(res.body.sectionsSavedAt).toEqual({});
+      expect("tabReady" in res.body).toBe(false);
+    });
+
+    it("gives producers and admins tabReady from the stored readiness, and the public none", async () => {
+      const t = await makeTalent({
+        categories: ["ACTOR", "COMMERCIAL_TALENT"],
+        readyTabs: ["COMMERCIAL"],
+      });
+      const producer = await makeProducer();
+      const admin = await makeUser("ADMIN");
+
+      const casting = await request(server)
+        .get(`/v1/talents/${t.talentId}`)
+        .set(auth(producer.token))
+        .expect(200);
+      expect(casting.body.tabReady).toEqual({
+        ACTING: false,
+        COMMERCIAL: true,
+      });
+      expect("readiness" in casting.body).toBe(false);
+
+      const asAdmin = await request(server)
+        .get(`/v1/talents/${t.talentId}`)
+        .set(auth(admin.token))
+        .expect(200);
+      expect(asAdmin.body.tabReady).toEqual({
+        ACTING: false,
+        COMMERCIAL: true,
+      });
+
+      const anonymous = await request(server)
+        .get(`/v1/talents/${t.talentId}`)
+        .expect(200);
+      for (const key of ["tabReady", "readiness", "sectionsSavedAt"]) {
+        expect(key in anonymous.body).toBe(false);
+      }
+
+      // The public profile read (and by slug) answers the same way.
+      const publicCasting = await request(server)
+        .get(`/v1/public/talents/${t.talentId}`)
+        .set(auth(producer.token))
+        .expect(200);
+      expect(publicCasting.body.tabReady).toEqual({
+        ACTING: false,
+        COMMERCIAL: true,
+      });
+      const publicAnonymous = await request(server)
+        .get(`/v1/public/talents/${t.talentId}`)
+        .expect(200);
+      expect("tabReady" in publicAnonymous.body).toBe(false);
+      const publicOwner = await request(server)
+        .get(`/v1/public/talents/${t.talentId}`)
+        .set(auth(t.token))
+        .expect(200);
+      expect("tabReady" in publicOwner.body).toBe(false);
+      expect(publicOwner.body.readiness).toHaveLength(2);
+
+      const otherTalent = await makeTalent();
+      const asTalent = await request(server)
+        .get(`/v1/talents/${t.talentId}`)
+        .set(auth(otherTalent.token))
+        .expect(200);
+      expect("tabReady" in asTalent.body).toBe(false);
+    });
+
+    it("puts tabReady on search rows, a key per tab of the talent only", async () => {
+      const producer = await makeProducer();
+      const actor = await makeTalent({ readyTabs: ["ACTING"] });
+      const creator = await makeTalent({ categories: ["CONTENT_CREATOR"] });
+      const res = await request(server)
+        .get("/v1/talents?limit=50")
+        .set(auth(producer.token))
+        .expect(200);
+      const rows = new Map(
+        (res.body.items as SearchRowBody[]).map((row) => [row.id, row]),
+      );
+      expect(rows.get(actor.talentId)?.tabReady).toEqual({ ACTING: true });
+      expect(rows.get(creator.talentId)?.tabReady).toEqual({});
+    });
+  });
+
+  // ===========================================================================
+  describe("producer search order", () => {
+    /**
+     * Five ACTOR talents, newest first: A, B (ready), C, D (ready), E.
+     * Ready first: B, D, then A, C, E.
+     */
+    async function fiveActors() {
+      const now = Date.now();
+      const names = ["A", "B", "C", "D", "E"] as const;
+      const ids: Record<string, string> = {};
+      for (const [i, name] of names.entries()) {
+        const t = await makeTalent({
+          displayName: `Actor ${name}`,
+          categories: ["ACTOR", "CONTENT_CREATOR"],
+          lastActiveAt: new Date(now - (i + 1) * 60_000),
+          readyTabs: name === "B" || name === "D" ? ["ACTING"] : [],
+        });
+        ids[t.talentId] = name;
+      }
+      return ids;
+    }
+
+    async function pages(
+      token: string,
+      query: string,
+      ids: Record<string, string>,
+    ): Promise<string[][]> {
+      const out: string[][] = [];
+      let cursor: string | null = null;
+      do {
+        const url: string =
+          `/v1/talents?${query}` +
+          (cursor ? `&cursor=${encodeURIComponent(cursor)}` : "");
+        const res = await request(server).get(url).set(auth(token)).expect(200);
+        out.push(
+          (res.body.items as SearchRowBody[]).map((row) => ids[row.id] ?? "?"),
+        );
+        cursor = res.body.nextCursor as string | null;
+      } while (cursor && out.length < 10);
+      return out;
+    }
+
+    it("lists ready talent first and pages across the boundary at a page edge", async () => {
+      const producer = await makeProducer();
+      const ids = await fiveActors();
+      expect(
+        await pages(producer.token, "category=ACTOR&limit=2", ids),
+      ).toEqual([["B", "D"], ["A", "C"], ["E"]]);
+    });
+
+    it("pages across the boundary inside a page", async () => {
+      const producer = await makeProducer();
+      const ids = await fiveActors();
+      expect(
+        await pages(producer.token, "category=ACTOR&limit=3", ids),
+      ).toEqual([
+        ["B", "D", "A"],
+        ["C", "E"],
+      ]);
+      expect(
+        await pages(producer.token, "category=ACTOR&limit=1", ids),
+      ).toEqual([["B"], ["D"], ["A"], ["C"], ["E"]]);
+    });
+
+    it("keeps the usual order without a category, or with one that opens no tab", async () => {
+      const producer = await makeProducer();
+      const ids = await fiveActors();
+      expect(await pages(producer.token, "limit=2", ids)).toEqual([
+        ["A", "B"],
+        ["C", "D"],
+        ["E"],
+      ]);
+      expect(
+        await pages(producer.token, "category=CONTENT_CREATOR&limit=2", ids),
+      ).toEqual([["A", "B"], ["C", "D"], ["E"]]);
+    });
+
+    it("answers 400 to a cursor minted for the other order, never 500", async () => {
+      const producer = await makeProducer();
+      await fiveActors();
+      const plain = await request(server)
+        .get("/v1/talents?limit=2")
+        .set(auth(producer.token))
+        .expect(200);
+      const readyFirst = await request(server)
+        .get("/v1/talents?category=ACTOR&limit=2")
+        .set(auth(producer.token))
+        .expect(200);
+
+      const oldUnderTab = await request(server)
+        .get(
+          `/v1/talents?category=ACTOR&limit=2&cursor=${encodeURIComponent(
+            plain.body.nextCursor as string,
+          )}`,
+        )
+        .set(auth(producer.token))
+        .expect(400);
+      expect(oldUnderTab.body.code).toBe("VALIDATION_FAILED");
+
+      const tabUnderPlain = await request(server)
+        .get(
+          `/v1/talents?limit=2&cursor=${encodeURIComponent(
+            readyFirst.body.nextCursor as string,
+          )}`,
+        )
+        .set(auth(producer.token))
+        .expect(400);
+      expect(tabUnderPlain.body.code).toBe("VALIDATION_FAILED");
+    });
+  });
+
+  // ===========================================================================
+  describe("effects", () => {
+    it("caps a not-ready talent's discover match under Strong", async () => {
+      const producer = await makeProducer();
+      const roleId = await makeRole(producer.producerId);
+      const t = await makeTalent();
+
+      const matchPct = async (): Promise<number> => {
+        const res = await request(server)
+          .get(`/v1/discover/roles/${roleId}`)
+          .set(auth(t.token))
+          .expect(200);
+        return res.body.matchPct as number;
+      };
+      expect(await matchPct()).toBe(MATCH_TIER_STRONG - 1);
+      await prisma.talentProfile.update({
+        where: { id: t.talentId },
+        data: { readyTabs: ["ACTING"] },
+      });
+      await ctx.app.get(RedisService).getClient().flushdb();
+      expect(await matchPct()).toBeGreaterThanOrEqual(MATCH_TIER_STRONG);
+    });
+
+    it("never blocks applying or inviting a not-ready talent", async () => {
+      const producer = await makeProducer();
+      const t = await makeTalent();
+      expect(await storedTabs(t.talentId)).toEqual([]);
+
+      const appliedRole = await makeRole(producer.producerId);
+      await request(server)
+        .post(`/v1/roles/${appliedRole}/applications`)
+        .set(auth(t.token))
+        .send({})
+        .expect(201);
+
+      const invitedRole = await makeRole(producer.producerId);
+      await request(server)
+        .post("/v1/invitations")
+        .set(auth(producer.token))
+        .send({ roleId: invitedRole, talentId: t.talentId })
+        .expect(201);
+    });
+  });
+
+  // ===========================================================================
+  describe("migration backfill", () => {
+    it("stamps lookChanges with updatedAt where the list is non-empty, and nothing else", async () => {
+      const updatedAt = new Date("2026-10-05T08:30:15.123Z");
+      const withLooks = await makeTalent({ lookChanges: ["شعر قصير"] });
+      const without = await makeTalent();
+      await prisma.$executeRaw`UPDATE "TalentProfile" SET "sectionsSavedAt" = '{}'::jsonb, "updatedAt" = ${updatedAt}`;
+
+      const backfill = MIGRATION_SQL.split(";")
+        .map((statement) =>
+          statement
+            .split("\n")
+            .filter((line) => !line.trim().startsWith("--"))
+            .join("\n")
+            .trim(),
+        )
+        .find((statement) =>
+          /^UPDATE "TalentProfile"\s+SET "sectionsSavedAt"/.test(statement),
+        );
+      expect(backfill).toBeDefined();
+      await prisma.$executeRawUnsafe(backfill as string);
+
+      expect(await sectionsSavedAt(withLooks.talentId)).toEqual({
+        lookChanges: updatedAt.toISOString(),
+      });
+      expect(await sectionsSavedAt(without.talentId)).toEqual({});
+    });
+  });
+});

@@ -491,6 +491,9 @@ function toMatchInput(talent: TalentProfile): TalentMatchInput {
     // the talent it describes.
     heightCm: talent.heightCm ?? null,
     weightKg: talent.weightKg ?? null,
+    // Talent profile phase (B4): the stored ready tabs, for the not-ready
+    // cap (a talent's own tabs; kept in step by every input write).
+    readyTabs: talent.readyTabs ?? [],
   };
 }
 
