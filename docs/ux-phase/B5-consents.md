@@ -100,7 +100,7 @@ service runs, so nothing is written on a 400:
 | not an array, a malformed item, an empty or over-long string (kind 64, version 40), more than 10 items | 400 | `VALIDATION_FAILED` |
 | an unknown kind, or a kind this action does not take (`TERMS`, another action's tick, `PLAN_CONFIRMATION`) | 400 | `CONSENT_KIND_NOT_ALLOWED`, `params.field` = `consents.<i>.kind` |
 | a version the kind never had | 400 | `CONSENT_VERSION_UNKNOWN`, `params.field` = `consents.<i>.version` |
-| the same kind twice | 400 | `VALIDATION_FAILED` |
+| the same kind twice | 400 | `VALIDATION_FAILED`, `params.field` = `consents.<i>.kind` (the repeat) |
 
 The first problem found decides the code (the validation pipe's rule).
 
@@ -113,7 +113,13 @@ transaction that writes the action, after the entity exists:
 - submit: `ProjectRepository.submit`, after the DRAFT → PENDING_REVIEW write;
 - send offer: `BookingRepository.issueInTransaction`, after the booking insert (under the
   application row lock);
-- report: `ReportRepository.create`, after the report insert.
+- report: `ReportRepository.create`, after the report insert. The auto-priority bump of the
+  subject's other open reports (the third open report raises them to HIGH) runs first in the same
+  transaction, so a failed tick write undoes it too.
+
+A request without ticks (old builds, or `[]`) takes the same write path as before this step: apply
+and report write without a new transaction (report: bump, then insert), submit and send offer
+through their transaction with nothing added.
 
 So a refused action (any 4xx, including the in-transaction refusals such as an application that
 stopped being shortlisted, or a lost unique race) stores nothing, and a failure to store the ticks
@@ -122,7 +128,7 @@ existing open report creates nothing and stores no new tick.
 
 Submit is now guarded on DRAFT inside that transaction. Two concurrent submits of one draft used to
 both write; now one moves the project (and stores its tick) and the others answer the usual 409
-`PROJECT_INVALID_TRANSITION`.
+`PROJECT_INVALID_TRANSITION`. A project deleted while being submitted still answers 404, as before.
 
 ### Making ticks required later
 

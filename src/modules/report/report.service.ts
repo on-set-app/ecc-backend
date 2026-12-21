@@ -103,17 +103,13 @@ export class ReportService {
       input.reason,
       existingOpenCount,
     );
-    if (bumpSubject) {
-      await this.repo.bumpPriorityForSubject(
-        input.subjectType,
-        input.subjectId,
-      );
-    }
 
     try {
-      // UX phase B5: a new report stores the tick with it. The idempotent
-      // answers (the existing open report, above and below) store none: the
-      // tick was stored with that report.
+      // UX phase B5: a new report stores the tick with it, and the bump of
+      // the subject's other open reports moved into the same write (one
+      // transaction when there is a tick). The idempotent answers (the
+      // existing open report, above and below) store none: the tick was
+      // stored with that report.
       const created = await this.repo.create(
         {
           reporterId,
@@ -125,6 +121,7 @@ export class ReportService {
           priority,
         },
         consentWrite(reporterId, input.consents),
+        bumpSubject,
       );
       return toReportView(created);
     } catch (err) {

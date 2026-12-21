@@ -21,7 +21,6 @@ type RepoMock = {
   findOpenByReporterAndSubject: jest.Mock;
   countOpenForSubject: jest.Mock;
   create: jest.Mock;
-  bumpPriorityForSubject: jest.Mock;
   update: jest.Mock;
   findSubjectOwner: jest.Mock;
   claimResolution: jest.Mock;
@@ -54,7 +53,6 @@ function makeRepo(): RepoMock {
     findOpenByReporterAndSubject: jest.fn().mockResolvedValue(null),
     countOpenForSubject: jest.fn().mockResolvedValue(0),
     create: jest.fn(),
-    bumpPriorityForSubject: jest.fn().mockResolvedValue({ count: 0 }),
     update: jest.fn(),
     findSubjectOwner: jest.fn().mockResolvedValue({ ownerUserId: "u-subject" }),
     claimResolution: jest.fn().mockResolvedValue(true),
@@ -108,6 +106,7 @@ describe("ReportService.submit", () => {
         notes: null,
       }),
       { userId: "u-rep", items: [] },
+      false,
     );
     expect(result.priority).toBe("NORMAL");
   });
@@ -126,10 +125,11 @@ describe("ReportService.submit", () => {
       consents: [{ kind: "REPORT_GOOD_FAITH", version: "2026-12-21" }],
     });
 
-    expect(repo.create).toHaveBeenCalledWith(expect.anything(), {
-      userId: "u-rep",
-      items: consents,
-    });
+    expect(repo.create).toHaveBeenCalledWith(
+      expect.anything(),
+      { userId: "u-rep", items: consents },
+      false,
+    );
   });
 
   it("returns the winner when a parallel submit loses the unique race (QA 2026-11-02)", async () => {
@@ -185,9 +185,9 @@ describe("ReportService.submit", () => {
     expect(repo.create).toHaveBeenCalledWith(
       expect.objectContaining({ priority: "URGENT" }),
       { userId: "u-rep", items: [] },
+      // Should not bump priorities when MINOR_SAFETY (already URGENT).
+      false,
     );
-    // Should not bump priorities when MINOR_SAFETY (already URGENT).
-    expect(repo.bumpPriorityForSubject).not.toHaveBeenCalled();
   });
 
   it("escalates to HIGH and bumps existing rows when threshold reached", async () => {
@@ -205,10 +205,8 @@ describe("ReportService.submit", () => {
     expect(repo.create).toHaveBeenCalledWith(
       expect.objectContaining({ priority: "HIGH" }),
       { userId: "u-rep", items: [] },
-    );
-    expect(repo.bumpPriorityForSubject).toHaveBeenCalledWith(
-      "TALENT_PROFILE",
-      "t1",
+      // The write bumps the subject's other open reports.
+      true,
     );
   });
 
@@ -229,6 +227,7 @@ describe("ReportService.submit", () => {
     expect(repo.create).toHaveBeenCalledWith(
       expect.objectContaining({ flagged: true }),
       { userId: "u-rep", items: [] },
+      false,
     );
     // The body sent to create should be the redacted version, not the raw input.
     const call = repo.create.mock.calls[0][0];
