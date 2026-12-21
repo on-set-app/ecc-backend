@@ -67,17 +67,24 @@ export interface TalentSearchFilter {
 }
 
 /**
- * The search's age range (B3), as at most one condition.
+ * The search's age range (B3), as at most one condition. Who matches, and on
+ * what:
  *
- * An adult with a playing age matches when it overlaps the range (bounds
- * inclusive, an open end dropped). Everyone else (no playing age, or a minor,
- * whose playing age is never honoured) is matched on dob exactly as before.
- * The schema keeps the playing age both-or-neither; both columns are tested
- * anyway, so a half-set row takes the dob branch, as in roleAgeFits.
+ *   1. an adult with a playing age: the playing age overlaps the range
+ *      (bounds inclusive, an open end dropped), whatever hideAge says;
+ *   2. a minor: dob, as before, whatever hideAge says (casting children
+ *      needs it; a minor's playing age is never honoured);
+ *   3. an adult with no playing age and hideAge off: dob, as before;
+ *   4. an adult with no playing age and hideAge on: never. Matching them on
+ *      dob would let repeated searches (ageMin = ageMax = N) pin down the
+ *      age they hide. A search without an age range still lists them.
  *
  * "Adult" holds by the flag AND the dob: a minor is `isMinor` or a dob after
  * adultCutoff, the shape minorTalentWhere uses, so either one saying minor
- * is enough. The two branches are exact complements.
+ * is enough. "No playing age" is either column null: the schema keeps them
+ * both-or-neither, and a half-set row is treated as none, as in roleAgeFits.
+ * The first branch below is group 1, the second groups 2 and 3; nobody is in
+ * both.
  *
  * Age → dob bounds (year resolution is fine here; off-by-a-day on the
  * boundary is an accepted UX trade for not introducing a clock-skew
@@ -118,10 +125,12 @@ export function ageRangeWhere(
         },
         {
           OR: [
-            { playingAgeMin: null },
-            { playingAgeMax: null },
             { isMinor: true },
             { dob: { gt: cutoff } },
+            {
+              hideAge: false,
+              OR: [{ playingAgeMin: null }, { playingAgeMax: null }],
+            },
           ],
           dob: {
             ...(dobMin ? { gte: dobMin } : {}),
