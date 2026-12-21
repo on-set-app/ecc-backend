@@ -402,6 +402,22 @@ enum RoleAgeGroup {
 enum ConsentDoc {
   TERMS
   PRIVACY
+  // UX phase B5: stored tick boxes, one kind per statement the app shows
+  // (versions per kind in src/shared/constants/consents.ts).
+  APPLY_AVAILABLE_FOR_DATES
+  APPLY_SHARE_PROFILE
+  PROJECT_LEGITIMATE_CASTING
+  OFFER_NO_PAYMENTS_OR_CONTRACTS
+  REPORT_GOOD_FAITH
+  PLAN_CONFIRMATION
+}
+
+// UX phase B5: what a stored tick was given for (UserConsent.contextType).
+enum ConsentContextType {
+  APPLICATION
+  PROJECT
+  BOOKING
+  REPORT
 }
 
 // --- User & Auth ---------------------------------------------------------
@@ -1857,8 +1873,17 @@ model UserConsent {
   version    String
   locale     String
   acceptedAt DateTime   @default(now())
+  // UX phase B5: the entity a tick was given for (the application, project,
+  // booking or report written in the same transaction). Both NULL for the
+  // Terms / Privacy rows; a CHECK in the migration keeps them set together.
+  // No foreign key: the id points at a different table per type, and the
+  // record must outlive the entity.
+  contextType ConsentContextType?
+  contextId   String?
 
   @@index([userId, doc, acceptedAt])
+  // UX phase B5: GET /v1/me/consents, newest first.
+  @@index([userId, acceptedAt(sort: Desc), id(sort: Desc)])
 }
 
 // Bookmarked roles ("Saved drafts", Phase 7 Discover). Unique pair makes

@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { ModerationReason } from "./admin-moderation";
+import { actionConsentsInput } from "./consent";
 
 // =============================================================================
 // Reports + safety queue DTOs.
@@ -64,6 +65,8 @@ export const CreateReportInput = z.object({
   subjectId: z.string().trim().min(1).max(64),
   reason: z.enum(ReportReasonValues),
   notes: z.string().trim().max(1000).optional(),
+  // UX phase B5: the report screen's tick, stored with a new report.
+  consents: actionConsentsInput("REPORT").optional(),
 });
 export type CreateReportInput = z.infer<typeof CreateReportInput>;
 

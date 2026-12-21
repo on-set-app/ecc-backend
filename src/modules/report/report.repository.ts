@@ -4,6 +4,10 @@ import type { Prisma, Report, ReportStatus } from "@prisma/client";
 import type { AdminReportSubject } from "@shared";
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
+import {
+  recordActionConsents,
+  type ConsentWrite,
+} from "../consent/consent-write";
 import { CONTACT_REDACTION_MARKER } from "../moderation/moderation.constants";
 
 import type { ReportListFilter } from "./report.types";
@@ -83,8 +87,19 @@ export class ReportRepository {
     });
   }
 
-  create(data: Prisma.ReportUncheckedCreateInput): Promise<Report> {
-    return this.prisma.report.create({ data });
+  /** UX phase B5: the report screen's tick is stored in the same transaction. */
+  create(
+    data: Prisma.ReportUncheckedCreateInput,
+    consents: ConsentWrite,
+  ): Promise<Report> {
+    return this.prisma.$transaction(async (tx) => {
+      const created = await tx.report.create({ data });
+      await recordActionConsents(tx, consents, {
+        type: "REPORT",
+        id: created.id,
+      });
+      return created;
+    });
   }
 
   /** Used by auto-priority bump: when a 3rd OPEN report lands, the existing

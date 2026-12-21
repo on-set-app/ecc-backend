@@ -20,6 +20,7 @@ import {
 
 import { TalentCategoryField } from "./category";
 import { addCodedIssue } from "./common";
+import { actionConsentsInput } from "./consent";
 import { MEDIA_ALLOWED_IMAGE_TYPES, MEDIA_MAX_IMAGE_BYTES } from "./media";
 
 // =============================================================================
@@ -430,6 +431,15 @@ export const ReopenApplicationsInput = z.object({
   applyDeadline: z.string().datetime(),
 });
 export type ReopenApplicationsInput = z.infer<typeof ReopenApplicationsInput>;
+
+// UX phase B5: `POST /v1/projects/:id/submit` took no body; it now takes the
+// publish screen's tick, stored with the submit. No body is still accepted.
+export const SubmitProjectInput = z
+  .object({
+    consents: actionConsentsInput("PROJECT_SUBMIT").optional(),
+  })
+  .default({});
+export type SubmitProjectInput = z.infer<typeof SubmitProjectInput>;
 
 // =============================================================================
 // ListMyProjectsQuery — producer-side scoped list. Status filter optional;

@@ -40,6 +40,7 @@ import {
 } from "../../common/errors/domain-errors";
 import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
+import { consentWrite } from "../consent/consent-write";
 import { ProducerRepository } from "../producer/producer.repository";
 import { TalentRepository } from "../talent/talent.repository";
 
@@ -243,14 +244,17 @@ export class ApplicationService {
 
     let created: ApplicationWithEmbeds;
     try {
-      created = await this.repo.create({
-        role: { connect: { id: role.id } },
-        talent: { connect: { id: talent.id } },
-        // Q1.3: one contact-leak policy — notes are redacted like chat.
-        note: redactContactDetails(input.note) ?? null,
-        selectedMediaIds: input.selectedMediaIds,
-        ...hits,
-      });
+      created = await this.repo.create(
+        {
+          role: { connect: { id: role.id } },
+          talent: { connect: { id: talent.id } },
+          // Q1.3: one contact-leak policy — notes are redacted like chat.
+          note: redactContactDetails(input.note) ?? null,
+          selectedMediaIds: input.selectedMediaIds,
+          ...hits,
+        },
+        consentWrite(userId, input.consents),
+      );
     } catch (err) {
       // Parallel applies all pass the existence check above; the
       // (roleId, talentId) unique key settles it. Same answer as the check.

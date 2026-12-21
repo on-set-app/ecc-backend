@@ -9,6 +9,10 @@ import {
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
 import { talentHasNotBlocked } from "../booking/booking-closed";
+import {
+  recordActionConsents,
+  type ConsentWrite,
+} from "../consent/consent-write";
 
 import type { ApplicationWithEmbeds } from "./application.mapper";
 
@@ -372,10 +376,21 @@ export class ApplicationRepository {
     });
   }
 
-  create(data: Prisma.ApplicationCreateInput): Promise<ApplicationWithEmbeds> {
-    return this.prisma.application.create({
-      data,
-      include: APPLICATION_EMBEDS,
+  /** UX phase B5: the apply screen's ticks are stored in the same transaction. */
+  create(
+    data: Prisma.ApplicationCreateInput,
+    consents: ConsentWrite,
+  ): Promise<ApplicationWithEmbeds> {
+    return this.prisma.$transaction(async (tx) => {
+      const created = await tx.application.create({
+        data,
+        include: APPLICATION_EMBEDS,
+      });
+      await recordActionConsents(tx, consents, {
+        type: "APPLICATION",
+        id: created.id,
+      });
+      return created;
     });
   }
 

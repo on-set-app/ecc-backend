@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { ApplicationStatusValues, ShootModeValues } from "../enums";
+import { actionConsentsInput } from "./consent";
 import { MediaAssetView } from "./media";
 
 // =============================================================================
@@ -21,6 +22,8 @@ export const CreateApplicationInput = z.object({
   // verifies ownership (talent must own each id). Cap at 6 to keep the
   // application card scannable.
   selectedMediaIds: z.array(z.string().min(1)).max(6).default([]),
+  // UX phase B5: the apply screen's ticks, stored with the application.
+  consents: actionConsentsInput("APPLY").optional(),
 });
 export type CreateApplicationInput = z.infer<typeof CreateApplicationInput>;
 
