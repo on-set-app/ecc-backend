@@ -16,9 +16,13 @@ import type {
 import {
   BLOCKED_PRODUCERS_LIST_MAX,
   CATEGORY_TAB,
+  coerceProfileVisibility,
   EXTERNAL_CREDITS_MAX,
   Events,
   READINESS_SECTION_KEYS,
+  SKILL_LEVEL_CRITERIA,
+  SkillLevelCriterionValues,
+  skillLevelsAtLeast,
   type ProfileUpdatedPayload,
   type ReadinessSectionKey,
 } from "@shared";
@@ -41,7 +45,12 @@ import { SkillPickValidator } from "../skill-taxonomy/skill-picks";
 import { computeCompleteness } from "./helpers/completeness";
 import { isMinor } from "./helpers/age";
 import { answeredTalentPrompts } from "./helpers/pending-prompts";
-import { assertProfileDates, profileDataColumns } from "./helpers/profile-data";
+import {
+  assertProfileDates,
+  profileDataColumns,
+  travelGovernoratesColumn,
+} from "./helpers/profile-data";
+import { isListedFor, isVerifiedProducer } from "./helpers/visibility";
 import { sectionStamps } from "./helpers/readiness";
 import {
   decodeTalentSearchCursor,
@@ -200,6 +209,13 @@ export class TalentService {
         ...(input.travelReadiness !== undefined && {
           travelReadiness: input.travelReadiness,
         }),
+        // UX phase B3a.
+        ...travelGovernoratesColumn(
+          input.travelReadiness,
+          input.travelGovernorates,
+          [],
+        ),
+        ...(input.build !== undefined && { build: input.build }),
         ...(input.fears !== undefined && { fears: input.fears ?? [] }),
         ...(input.lookChanges !== undefined && {
           lookChanges: input.lookChanges ?? [],
@@ -234,6 +250,12 @@ export class TalentService {
 
     // Talent profile phase (B1): same exact re-check as createForUser.
     assertProfileDates(input);
+    // UX phase B3a: refused before any other work when it cannot be stored.
+    const travelGovernorates = travelGovernoratesColumn(
+      input.travelReadiness,
+      input.travelGovernorates,
+      current.travelGovernorates ?? [],
+    );
 
     // Held picks stay valid; an omitted BACKGROUND / LICENCE level is kept.
     const skillsDetailed =
@@ -370,6 +392,8 @@ export class TalentService {
       ...(input.hasPassport !== undefined && {
         hasPassport: input.hasPassport,
       }),
+      // UX phase B3a.
+      ...(input.build !== undefined && { build: input.build }),
       ...(input.fears !== undefined && { fears: input.fears ?? [] }),
       ...(input.lookChanges !== undefined && {
         lookChanges: input.lookChanges ?? [],
@@ -384,7 +408,8 @@ export class TalentService {
       ...(input.allergies !== undefined && { allergies: input.allergies }),
       ...(input.scars !== undefined && { scars: input.scars }),
       // Talent profile phase (B1): explicit columns (helpers/profile-data).
-      // availabilityStatus writes busyUntil with it (null unless BUSY).
+      // availabilityStatus writes availableFrom with it and clears the
+      // deprecated busyUntil (UX phase B3a).
       ...profileDataColumns(input),
       // travelReadiness last so its derived openToTravel wins over any
       // stale legacy boolean the same PATCH may carry.
@@ -392,6 +417,8 @@ export class TalentService {
         travelReadiness: input.travelReadiness,
         openToTravel: input.travelReadiness !== TRAVEL_READINESS_HOME_ONLY,
       }),
+      // UX phase B3a: written with travelReadiness.
+      ...travelGovernorates,
       completeness,
     };
     // B4: the section stamps go in the same transaction, which also
@@ -428,7 +455,8 @@ export class TalentService {
     if (
       current.hiddenAt !== null &&
       input.visibility !== undefined &&
-      input.visibility !== current.visibility
+      // UX phase B3a: compared with the stored value as it reads.
+      input.visibility !== coerceProfileVisibility(current.visibility)
     ) {
       throw new ContentHiddenByModerationError(
         "An admin hid this profile; contact support to restore it",
@@ -671,11 +699,14 @@ export class TalentService {
    *   1. a soft-deleted account: 404 NOT_FOUND;
    *   2. a moderation hide, a minor without approved guardian consent, or a
    *      block of this producer: unavailable, whatever else holds;
-   *   3. visibility (docs/mvp-plan.md, "Visibility Matrix"): PUBLIC shows.
-   *      APPLICATIONS_ONLY and HIDDEN show to a producer the talent has an
-   *      application with that it has not withdrawn (it opted in by
-   *      applying; hiding later does not take back an application it left
-   *      in place, 2026-12-17) or an accepted booking. Otherwise unavailable;
+   *   3. visibility (docs/mvp-plan.md, "Visibility Matrix"): PUBLIC shows;
+   *      UX phase B3a: VERIFIED_PRODUCERS shows to a verified producer
+   *      (helpers/visibility.ts). Otherwise (APPLICATIONS_ONLY and HIDDEN,
+   *      or VERIFIED_PRODUCERS for an unverified producer) it shows to a
+   *      producer the talent has an application with that it has not
+   *      withdrawn (it opted in by applying; hiding later does not take back
+   *      an application it left in place, 2026-12-17) or an accepted
+   *      booking. Otherwise unavailable;
    *   4. the search lock (403), unless the talent applied to them.
    * With `withSaved` it also answers whether this producer saved the talent
    * (B5), looked up alongside steps 3 and 4.
@@ -724,7 +755,14 @@ export class TalentService {
       talent.id,
       producer.id,
     );
-    if (!(await this.visibleToProducer(talent, producer.id, booked))) {
+    if (
+      !(await this.visibleToProducer(
+        talent,
+        producer.id,
+        isVerifiedProducer(producer),
+        booked,
+      ))
+    ) {
       throw unavailable();
     }
     if (!producer.canSearchTalent) {
@@ -759,9 +797,10 @@ export class TalentService {
   private async visibleToProducer(
     talent: TalentWithMedia,
     producerId: string,
+    producerVerified: boolean,
     booked: boolean,
   ): Promise<boolean> {
-    if (talent.visibility === "PUBLIC" || booked) return true;
+    if (isListedFor(talent.visibility, producerVerified) || booked) return true;
     return this.repo.hasLiveApplicationToProducer(talent.id, producerId);
   }
 
@@ -820,6 +859,19 @@ export class TalentService {
       cursorId: position.kind === "PLAIN" ? position.cursorId : undefined,
       limit: query.limit,
       requestingProducerId: producer.id,
+      // UX phase B3a: visibility for a verified producer, look and level
+      // filters.
+      producerVerified: isVerifiedProducer(producer),
+      eyeColor: query.eyeColor,
+      hairColor: query.hairColor,
+      build: query.build,
+      clothingSize: query.clothingSize,
+      skillLevels: SkillLevelCriterionValues.flatMap((criterion) => {
+        const min = query[criterion];
+        return min === undefined
+          ? []
+          : [skillLevelsAtLeast(SKILL_LEVEL_CRITERIA[criterion], min)];
+      }),
     };
     const rows =
       position.kind === "PLAIN"

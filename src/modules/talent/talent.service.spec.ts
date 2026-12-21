@@ -46,13 +46,17 @@ type RepoMock = {
 // a stub that will throw if accidentally invoked.
 function makeProducerStub(verifiedAndSearchable = false) {
   return {
-    findByUserId: jest
-      .fn()
-      .mockResolvedValue(
-        verifiedAndSearchable
-          ? { id: "p1", userId: "u1", verified: true, canSearchTalent: true }
-          : null,
-      ),
+    findByUserId: jest.fn().mockResolvedValue(
+      verifiedAndSearchable
+        ? {
+            id: "p1",
+            userId: "u1",
+            verified: true,
+            verificationExpiresAt: null,
+            canSearchTalent: true,
+          }
+        : null,
+    ),
     findById: jest.fn(),
     create: jest.fn(),
     update: jest.fn(),
@@ -124,6 +128,9 @@ function baseProfile(overrides: Partial<TalentProfile> = {}): TalentProfile {
     hipsCm: null,
     availabilityStatus: "OPEN",
     busyUntil: null,
+    availableFrom: null,
+    travelGovernorates: [],
+    build: null,
     sectionsSavedAt: {},
     readyTabs: [],
     voiceActingBackFlaggedAt: null,
@@ -1072,6 +1079,7 @@ describe("TalentService.search", () => {
       id: "p1",
       userId: "u1",
       verified: true,
+      verificationExpiresAt: null,
       canSearchTalent: false, // gate is closed
     });
     const svc = new TalentService(
@@ -1183,6 +1191,7 @@ describe("TalentService.search", () => {
       id: "p1",
       userId: "u1",
       verified: true,
+      verificationExpiresAt: null,
       canSearchTalent: true,
     });
     const svc = new TalentService(
@@ -1218,6 +1227,7 @@ describe("TalentService.search", () => {
       id: "p1",
       userId: "u1",
       verified: true,
+      verificationExpiresAt: null,
       canSearchTalent: true,
     });
     const svc = new TalentService(
@@ -1242,6 +1252,7 @@ describe("TalentService.search", () => {
       id: "p1",
       userId: "u1",
       verified: true,
+      verificationExpiresAt: null,
       canSearchTalent: true,
     });
     const svc = new TalentService(
@@ -1324,7 +1335,11 @@ describe("TalentService.getPublicView — producer gating", () => {
     return {
       findByUserId: jest
         .fn()
-        .mockResolvedValue(profile ? { verified: true, ...profile } : null),
+        .mockResolvedValue(
+          profile
+            ? { verified: true, verificationExpiresAt: null, ...profile }
+            : null,
+        ),
     };
   }
   function makeSvc(repo: RepoMock, producer: ReturnType<typeof producerStub>) {
@@ -1641,6 +1656,7 @@ describe("TalentService.getPublicView — audiences (QA 2026-11-02)", () => {
       canSearchTalent: boolean;
       verified?: boolean;
       verifiedAt?: Date | null;
+      verificationExpiresAt?: Date | null;
     } | null,
   ) {
     return new TalentService(
@@ -1683,6 +1699,7 @@ describe("TalentService.getPublicView — audiences (QA 2026-11-02)", () => {
       userId: "u-prod",
       canSearchTalent: true,
       verified: true,
+      verificationExpiresAt: null,
     }).getPublicView("t1", { userId: "u-prod", role: "PRODUCER" });
     expect(view.weightKg).toBe(60);
     expect(view.socialLinks).toEqual([]);

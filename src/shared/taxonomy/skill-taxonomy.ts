@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { SKILL_GROUPS, SKILL_LEVELS, type SkillLevelScale } from "./skills";
+import {
+  LEGACY_SKILL_LEVELS,
+  legacySkillLevelsOf,
+  SKILL_GROUPS,
+  SKILL_LEVELS,
+  type SkillLevelScale,
+} from "./skills";
 
 // =============================================================================
 // Admin-managed skills taxonomy (production round 3, decision 4).
@@ -30,6 +36,10 @@ export const SkillLevelScaleValues = [
   // Round 4 set 3 (B2): professional background and driving sections.
   "BACKGROUND",
   "LICENCE",
+  // UX phase B3a: stunt qualification and accent performance sections (an
+  // admin puts a section on them).
+  "STUNT",
+  "ACCENT",
 ] as const satisfies readonly SkillLevelScale[];
 
 /**
@@ -42,6 +52,9 @@ export const SkillLevelScaleValues = [
 export const SKILL_LEVEL_SCALES_KEPT_WHEN_OMITTED = [
   "BACKGROUND",
   "LICENCE",
+  // UX phase B3a: no shipped build knows these either.
+  "STUNT",
+  "ACCENT",
 ] as const satisfies readonly SkillLevelScale[];
 
 /**
@@ -158,10 +171,20 @@ export const SkillLevelView = z.object({
 });
 export type SkillLevelView = z.infer<typeof SkillLevelView>;
 
+// UX phase B3a: a stored level that left the ladder (LEGACY_SKILL_LEVELS),
+// so a stored pick still renders its label. Pickers offer `levels` only.
+export const LegacySkillLevelView = SkillLevelView.extend({
+  /** The rung (a `levels` value) it ranks as in filters and criteria. */
+  rankAs: z.string(),
+});
+export type LegacySkillLevelView = z.infer<typeof LegacySkillLevelView>;
+
 export const SkillLevelScaleView = z.object({
   key: z.enum(SkillLevelScaleValues),
   /** Lowest → highest. */
   levels: z.array(SkillLevelView),
+  // UX phase B3a: optional, so a client that predates it ignores it.
+  legacyLevels: z.array(LegacySkillLevelView).optional(),
 });
 export type SkillLevelScaleView = z.infer<typeof SkillLevelScaleView>;
 
@@ -175,6 +198,12 @@ export const SKILL_LEVEL_SCALES: readonly SkillLevelScaleView[] =
     levels: SKILL_LEVELS[key].ar.map((value, index) => ({
       value,
       label: { ar: value, en: SKILL_LEVELS[key].en[index] ?? value },
+    })),
+    // UX phase B3a.
+    legacyLevels: legacySkillLevelsOf(key).map((value) => ({
+      value,
+      label: { ar: value, en: LEGACY_SKILL_LEVELS[value].en },
+      rankAs: LEGACY_SKILL_LEVELS[value].rankAs,
     })),
   }));
 

@@ -1,13 +1,14 @@
 import type {
   AvailabilityStatus,
+  TravelReadiness,
   RecentBrandEntry,
   RecentBrandInput,
   TrainingEntry,
   TrainingEntryInput,
 } from "@shared";
 import {
-  BUSY_UNTIL_MAX_DAYS_AHEAD,
-  isBusyUntilInRange,
+  AVAILABLE_FROM_MAX_DAYS_AHEAD,
+  isAvailableFromInRange,
   isFutureMonth,
   isRecentBrandMonth,
   toPlatformDay,
@@ -37,8 +38,10 @@ export interface TalentProfileDataInput {
   chestCm?: number | null;
   waistCm?: number | null;
   hipsCm?: number | null;
+  // UX phase B3a: after coerceAvailabilityWrite (an old app's BUSY +
+  // busyUntil arrives as NOT_AVAILABLE + availableFrom).
   availabilityStatus?: AvailabilityStatus | null;
-  busyUntil?: string | null;
+  availableFrom?: string | null;
 }
 
 /** The B1 columns a write sets; a key is absent when the body left it out. */
@@ -53,6 +56,8 @@ export interface TalentProfileDataColumns {
   hipsCm?: number | null;
   availabilityStatus?: AvailabilityStatus;
   busyUntil?: Date | null;
+  // UX phase B3a.
+  availableFrom?: Date | null;
 }
 
 interface DateIssue {
@@ -63,8 +68,10 @@ interface DateIssue {
 
 /**
  * Every day or month rule the body breaks against the Cairo calendar at
- * `now`: a recent brand's month after the current month, and a BUSY
- * busyUntil before today or more than BUSY_UNTIL_MAX_DAYS_AHEAD days ahead.
+ * `now`: a recent brand's month after the current month, and (UX phase B3a)
+ * an availableFrom not after today or more than AVAILABLE_FROM_MAX_DAYS_AHEAD
+ * days ahead (an old app's busyUntil is checked as the availableFrom it
+ * became).
  * A month older than the window is not an issue: profileDataColumns drops it.
  */
 export function findProfileDateIssues(
@@ -84,14 +91,13 @@ export function findProfileDateIssues(
     }
   });
   if (
-    input.availabilityStatus === "BUSY" &&
-    typeof input.busyUntil === "string" &&
-    !isBusyUntilInRange(input.busyUntil, today)
+    typeof input.availableFrom === "string" &&
+    !isAvailableFromInRange(input.availableFrom, today)
   ) {
     issues.push({
       code: "custom",
-      path: ["busyUntil"],
-      message: `busyUntil must be from today up to ${BUSY_UNTIL_MAX_DAYS_AHEAD} days ahead`,
+      path: ["availableFrom"],
+      message: `availableFrom must be after today, up to ${AVAILABLE_FROM_MAX_DAYS_AHEAD} days ahead`,
     });
   }
   return issues;
@@ -118,8 +124,8 @@ export function assertProfileDates(
  * text, so they get the bio's contact redaction. Recent brands older than
  * the window at `now` (Cairo month) are dropped, so the stored list never
  * holds more than was sent (at most RECENT_BRANDS_MAX). availabilityStatus
- * always writes busyUntil with it: the day for BUSY, null otherwise; null
- * stores OPEN.
+ * always writes availableFrom with it (UX phase B3a: the day or null) and
+ * clears the deprecated busyUntil; null stores OPEN.
  */
 export function profileDataColumns(
   input: TalentProfileDataInput,
@@ -156,11 +162,38 @@ export function profileDataColumns(
     ...(input.hipsCm !== undefined && { hipsCm: input.hipsCm }),
     ...(input.availabilityStatus !== undefined && {
       availabilityStatus: input.availabilityStatus ?? "OPEN",
-      busyUntil:
-        input.availabilityStatus === "BUSY" &&
-        typeof input.busyUntil === "string"
-          ? new Date(`${input.busyUntil}T00:00:00.000Z`)
+      busyUntil: null,
+      availableFrom:
+        input.availabilityStatus !== null &&
+        typeof input.availableFrom === "string"
+          ? new Date(`${input.availableFrom}T00:00:00.000Z`)
           : null,
     }),
   };
+}
+
+/**
+ * UX phase B3a: the travelGovernorates a travelReadiness write stores, or
+ * nothing when the body has no travelReadiness. SELECTED_GOVERNORATES stores
+ * the list sent, or keeps the stored one when none was sent (an old build
+ * re-sending the value it read); with neither, 400 VALIDATION_FAILED. Any
+ * other value (or null) clears the list.
+ */
+export function travelGovernoratesColumn(
+  readiness: TravelReadiness | null | undefined,
+  sent: readonly string[] | null | undefined,
+  stored: readonly string[],
+): { travelGovernorates?: string[] } {
+  if (readiness === undefined) return {};
+  if (readiness !== "SELECTED_GOVERNORATES") return { travelGovernorates: [] };
+  const list = sent ?? stored;
+  if (list.length === 0) {
+    const message =
+      "travelGovernorates needs at least one governorate when travelReadiness is SELECTED_GOVERNORATES";
+    throw new ValidationError("Request validation failed", message, {
+      field: "travelGovernorates",
+      issues: [{ code: "custom", path: ["travelGovernorates"], message }],
+    });
+  }
+  return { travelGovernorates: [...list] };
 }

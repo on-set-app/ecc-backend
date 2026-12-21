@@ -21,7 +21,12 @@ enum UserRole {
 enum Gender {
   MALE
   FEMALE
+  // UX phase B3a: legacy, mapped to PREFER_NOT_TO_SAY (a role's to NON_BINARY)
+  // by migration 20261221122000; still accepted on input, never stored.
   OTHER
+  // UX phase B3a.
+  NON_BINARY
+  PREFER_NOT_TO_SAY
 }
 
 enum VerificationStatus {
@@ -127,8 +132,11 @@ enum PayStatus {
 
 enum ProfileVisibility {
   PUBLIC
+  // UX phase B3a: legacy, mapped to HIDDEN by migration 20261221122000.
   APPLICATIONS_ONLY
   HIDDEN
+  // UX phase B3a: listed for verified producers only.
+  VERIFIED_PRODUCERS
 }
 
 enum LocationPrecision {
@@ -297,8 +305,12 @@ enum ShotType {
 // has passed reads OPEN. Mirrored in src/shared/enums AvailabilityStatusValues.
 enum AvailabilityStatus {
   OPEN
+  // UX phase B3a: BUSY and NOT_LOOKING are legacy, mapped by migration
+  // 20261221122000 (LIMITED / NOT_AVAILABLE may carry availableFrom).
   BUSY
   NOT_LOOKING
+  LIMITED
+  NOT_AVAILABLE
 }
 
 // Talent profile phase (B4): the profile tabs (picker and tab order), stored
@@ -312,7 +324,10 @@ enum ProfileTab {
 enum TravelReadiness {
   OWN_GOVERNORATE
   ALL_EGYPT
+  // UX phase B3a: legacy, mapped to ALL_EGYPT by migration 20261221122000.
   INTERNATIONAL
+  // UX phase B3a: with TalentProfile.travelGovernorates.
+  SELECTED_GOVERNORATES
 }
 
 enum ClothingSize {
@@ -330,6 +345,9 @@ enum HairColor {
   BLONDE
   RED
   GREY
+  // UX phase B3a.
+  DARK_BROWN
+  BALD
 }
 
 enum HairTexture {
@@ -351,6 +369,17 @@ enum EyeColor {
   GREEN
   BLUE
   GREY
+  // UX phase B3a.
+  BLACK
+}
+
+// UX phase B3a: TalentProfile.build and Role.build. Mirrored in src/shared/enums
+// BodyBuildValues.
+enum BodyBuild {
+  SLIM
+  AVERAGE
+  ATHLETIC
+  BROAD
 }
 
 enum Eyewear {
@@ -724,7 +753,18 @@ model TalentProfile {
   hipsCm             Int?
   availabilityStatus AvailabilityStatus @default(OPEN)
   // The last busy calendar day (Cairo); null unless availabilityStatus = BUSY.
+  // UX phase B3a: deprecated (BUSY is legacy); kept for the previous API
+  // revision during rollout, never written by this one.
   busyUntil          DateTime?          @db.Date
+
+  // --- UX phase B3a (docs/ux-phase/B3a-value-lists.md). CHECKs in migration
+  // 20261221121000: availableFrom only with LIMITED / NOT_AVAILABLE, and
+  // travelGovernorates non-empty exactly when SELECTED_GOVERNORATES.
+  // The day (Cairo) the talent is open again.
+  availableFrom      DateTime?          @db.Date
+  // EgyptGovernorates keys.
+  travelGovernorates String[]           @default([])
+  build              BodyBuild?
 
   // --- Talent profile phase (B4): readiness per tab
   // (docs/profile-phase/B4-readiness.md). sectionsSavedAt holds ISO stamps
@@ -1092,6 +1132,18 @@ model Role {
   heightMaxCm     Int?
   weightMinKg     Int?
   weightMaxKg     Int?
+  // UX phase B3a: look and level criteria, NULL = any. A level is a current
+  // rung of its scale (SKILL_LEVEL_CRITERIA in src/shared/dto), "at least".
+  eyeColor          EyeColor?
+  hairColor         HairColor?
+  build             BodyBuild?
+  clothingSize      ClothingSize?
+  languageLevel     String?
+  experienceLevel   String?
+  professionalLevel String?
+  licenceLevel      String?
+  stuntLevel        String?
+  accentLevel       String?
   // Deprecated scalar — kept in lockstep with categories[0] for shipped
   // clients. New reads/filters use categories[].
   category        TalentCategory
@@ -2084,6 +2136,9 @@ enum SkillLevelScale {
   // Round 4 set 3 (B2): professional background and driving sections.
   BACKGROUND
   LICENCE
+  // UX phase B3a: stunt qualification and accent performance sections.
+  STUNT
+  ACCENT
 }
 
 model SkillGroup {

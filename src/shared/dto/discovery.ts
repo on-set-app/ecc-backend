@@ -11,7 +11,9 @@ import {
 } from "../constants/discovery";
 import {
   ApplicationStatusValues,
+  coerceRoleGender,
   DiscoverSortValues,
+  GenderInputValues,
   GenderValues,
   PayStatusValues,
   ProducerAccountGroupValues,
@@ -21,6 +23,7 @@ import {
 } from "../enums";
 
 import { TalentCategoryField } from "./category";
+import { RoleCriteriaViewFields } from "./project";
 import { SocialLink } from "./talent";
 
 // =============================================================================
@@ -40,7 +43,9 @@ import { SocialLink } from "./talent";
 export const DiscoverRolesQueryFields = z.object({
   // Accepts legacy values from shipped clients; normalized to canonical.
   category: TalentCategoryField.optional(),
-  gender: z.enum(GenderValues).optional(),
+  // UX phase B3a: old values accepted. The filter matches Role.gender, so
+  // OTHER reads NON_BINARY, as the roles that held it were mapped.
+  gender: z.enum(GenderInputValues).transform(coerceRoleGender).optional(),
   governorate: z.enum(EgyptGovernorates).optional(),
   // --- ON-SET Phase 7 -------------------------------------------------
   // Free text across role title, role description and project title.
@@ -185,6 +190,8 @@ export const DiscoverRoleView = z.object({
   heightMaxCm: z.number().int().nullable(),
   weightMinKg: z.number().int().nullable(),
   weightMaxKg: z.number().int().nullable(),
+  // UX phase B3a: look and level criteria, null = any (optional keys).
+  ...RoleCriteriaViewFields(),
   payStatus: z.enum(PayStatusValues),
   payAmountEgp: z.number().int().nullable(),
   headcount: z.number().int(),

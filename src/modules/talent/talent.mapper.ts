@@ -2,10 +2,10 @@ import type { ExternalCredit, MediaAsset, TalentProfile } from "@prisma/client";
 
 import type {
   AvailabilityStatus,
+  AvailabilityStatusInput,
   BlockedProducerView,
   Dialect,
   ExternalCreditView,
-  Gender,
   MediaAssetView,
   RecentBrandView,
   TalentPublicView,
@@ -13,6 +13,10 @@ import type {
   TalentSearchRow,
 } from "@shared";
 import {
+  addCalendarDays,
+  coerceGender,
+  coerceProfileVisibility,
+  coerceTravelReadiness,
   computeReadiness,
   isRecentBrandMonth,
   normalizeTalentCategories,
@@ -117,6 +121,9 @@ const SHARED_KEYS = [
   "isUnionMember",
   "hasPassport",
   "travelReadiness",
+  // UX phase B3a: shared like travelReadiness and clothingSize.
+  "travelGovernorates",
+  "build",
   "lookChanges",
   // Talent profile phase (B1). recentBrands is not here: everyone but the
   // owner gets the filtered list (recentBrandsForOthers); chest / waist /
@@ -127,6 +134,8 @@ const SHARED_KEYS = [
   "notOpenTo",
   "availabilityStatus",
   "busyUntil",
+  // UX phase B3a: with availabilityStatus.
+  "availableFrom",
 ] as const satisfies readonly (keyof TalentPublicView)[];
 
 /**
@@ -194,24 +203,54 @@ function recentBrandsForOthers(
   }));
 }
 
+/** The effective availability a view carries (UX phase B3a). */
+export interface EffectiveAvailability {
+  availabilityStatus: AvailabilityStatus;
+  availableFrom: string | null;
+  /** Kept for old builds: the day before availableFrom, or null. */
+  busyUntil: string | null;
+}
+
 /**
- * Talent profile phase (B1): the availability as of `now`. A BUSY whose last
- * day (a Cairo calendar day) has passed reads OPEN, and busyUntil is set only
- * while BUSY.
+ * The availability as of `now` (Cairo calendar days). UX phase B3a: a row
+ * the previous API revision wrote with an old value reads as the mapping
+ * migration maps it (BUSY through D: NOT_AVAILABLE from D + 1, or OPEN once
+ * D has passed; NOT_LOOKING: NOT_AVAILABLE, no date). An availableFrom day
+ * that has come reads OPEN with no date, as does a day next to any other
+ * status.
  */
-function effectiveAvailability(
-  status: AvailabilityStatus | null | undefined,
+export function effectiveAvailability(
+  status: AvailabilityStatusInput | null | undefined,
   busyUntil: Date | null | undefined,
+  availableFrom: Date | null | undefined,
   now: Date,
-): { availabilityStatus: AvailabilityStatus; busyUntil: string | null } {
+): EffectiveAvailability {
+  const today = toPlatformDay(now);
+  const open: EffectiveAvailability = {
+    availabilityStatus: "OPEN",
+    availableFrom: null,
+    busyUntil: null,
+  };
+  const until = (from: string | null): EffectiveAvailability => ({
+    availabilityStatus: "NOT_AVAILABLE",
+    availableFrom: from,
+    busyUntil: from === null ? null : addCalendarDays(from, -1),
+  });
   if (status === "BUSY") {
     const day = busyUntil ? busyUntil.toISOString().slice(0, 10) : null;
-    if (day !== null && day >= toPlatformDay(now)) {
-      return { availabilityStatus: "BUSY", busyUntil: day };
-    }
-    return { availabilityStatus: "OPEN", busyUntil: null };
+    return day !== null && day >= today ? until(addCalendarDays(day, 1)) : open;
   }
-  return { availabilityStatus: status ?? "OPEN", busyUntil: null };
+  if (status === "NOT_LOOKING") return until(null);
+  if (status === "LIMITED" || status === "NOT_AVAILABLE") {
+    const day = availableFrom ? availableFrom.toISOString().slice(0, 10) : null;
+    if (day !== null && day <= today) return open;
+    return {
+      availabilityStatus: status,
+      availableFrom: day,
+      busyUntil: day === null ? null : addCalendarDays(day, -1),
+    };
+  }
+  return open;
 }
 
 function pickShared(
@@ -349,7 +388,8 @@ function toOwnerView(
     languages: talent.languages,
     dialects: talent.dialects as Dialect[],
     heightCm: talent.heightCm ?? null,
-    gender: talent.gender as Gender,
+    // UX phase B3a: a legacy value reads as the mapping migration maps it.
+    gender: coerceGender(talent.gender),
     governorate: talent.governorate,
     city,
     age,
@@ -392,7 +432,12 @@ function toOwnerView(
     hasBraces: talent.hasBraces ?? null,
     isUnionMember: talent.isUnionMember ?? null,
     hasPassport: talent.hasPassport ?? null,
-    travelReadiness: talent.travelReadiness ?? null,
+    travelReadiness: talent.travelReadiness
+      ? coerceTravelReadiness(talent.travelReadiness)
+      : null,
+    // UX phase B3a.
+    travelGovernorates: [...(talent.travelGovernorates ?? [])],
+    build: talent.build ?? null,
     lookChanges: talent.lookChanges,
     bloodType: talent.bloodType ?? null,
     allergies: talent.allergies ?? null,
@@ -415,13 +460,18 @@ function toOwnerView(
     chestCm: talent.chestCm ?? null,
     waistCm: talent.waistCm ?? null,
     hipsCm: talent.hipsCm ?? null,
-    ...effectiveAvailability(talent.availabilityStatus, talent.busyUntil, now),
+    ...effectiveAvailability(
+      talent.availabilityStatus,
+      talent.busyUntil,
+      talent.availableFrom,
+      now,
+    ),
     // Talent profile phase (B4): owner only (not in SHARED_KEYS).
     sectionsSavedAt: parseSectionsSavedAt(talent.sectionsSavedAt),
     hiddenAt: talent.hiddenAt?.toISOString() ?? null,
     hiddenReason: talent.hiddenReason ?? null,
     blockedProducerIds: [...talent.blockedProducers],
-    visibility: talent.visibility,
+    visibility: coerceProfileVisibility(talent.visibility),
     hideAge: talent.hideAge,
     ageAlwaysHidden: talent.isMinor,
     locationPrecision: talent.locationPrecision,

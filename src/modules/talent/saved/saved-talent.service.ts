@@ -16,6 +16,7 @@ import {
 } from "../../../common/errors/app-error";
 import { decodeCursor, encodeCursor } from "../../../common/pagination/cursor";
 import { ProducerRepository } from "../../producer/producer.repository";
+import { isVerifiedProducer } from "../helpers/visibility";
 import { TalentService } from "../talent.service";
 
 import { SavedTalentLimitError } from "./saved-talent.errors";
@@ -57,7 +58,12 @@ export class SavedTalentService {
     await this.talents.assertProducerMayViewById(talentId, userId);
     const producer = await this.producerOf(userId);
     const row = await this.repo.saveCapped(
-      { id: producer.id, canSearchTalent: producer.canSearchTalent },
+      {
+        id: producer.id,
+        canSearchTalent: producer.canSearchTalent,
+        // UX phase B3a: VERIFIED_PRODUCERS talent is listed for it.
+        verified: isVerifiedProducer(producer),
+      },
       talentId,
       SAVED_TALENT_MAX,
     );
@@ -84,7 +90,12 @@ export class SavedTalentService {
   ): Promise<SavedTalentList> {
     const producer = await this.producerOf(userId);
     const rows = await this.repo.listOpenable(
-      { id: producer.id, canSearchTalent: producer.canSearchTalent },
+      {
+        id: producer.id,
+        canSearchTalent: producer.canSearchTalent,
+        // UX phase B3a: VERIFIED_PRODUCERS talent is listed for it.
+        verified: isVerifiedProducer(producer),
+      },
       query.limit,
       keyOf(query.cursor),
     );

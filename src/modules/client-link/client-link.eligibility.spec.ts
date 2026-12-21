@@ -73,6 +73,11 @@ describe("isEntryVisible", () => {
     ],
     ["profile moderated", app({}, { hiddenAt: NOW })],
     ["profile hidden", app({}, { visibility: "HIDDEN" })],
+    // UX phase B3a: a legacy value reads as the migration maps it.
+    [
+      "profile applications-only (legacy)",
+      app({}, { visibility: "APPLICATIONS_ONLY" }),
+    ],
     ["minor", app({}, { isMinor: true })],
     [
       "under 18 by date of birth, flag unset",
@@ -87,6 +92,13 @@ describe("isEntryVisible", () => {
     ["blocked this producer", app({}, { blockedProducers: ["x", PRODUCER] })],
   ])("drops out when %s", (_label, row) => {
     expect(isEntryVisible(row, PRODUCER)).toBe(false);
+  });
+
+  // UX phase B3a: applying to this producer was the talent's opt-in.
+  it("shows an applicant listed for verified producers only", () => {
+    expect(
+      isEntryVisible(app({}, { visibility: "VERIFIED_PRODUCERS" }), PRODUCER),
+    ).toBe(true);
   });
 
   it("ignores blocks of other producers", () => {

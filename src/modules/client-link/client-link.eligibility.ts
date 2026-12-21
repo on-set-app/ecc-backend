@@ -6,6 +6,7 @@ import type {
 
 import {
   ClientLinkStatuses,
+  coerceProfileVisibility,
   TALENT_MIN_AGE_YEARS,
   type ClientLinkStatus,
 } from "@shared";
@@ -107,7 +108,8 @@ export function isLinkOpen(
  * Whether one person may appear on the client page right now. An entry drops
  * out silently when the application is withdrawn; the talent's account is
  * deleted, suspended or moderated; the talent blocked this producer; the
- * profile is HIDDEN; or the talent is a minor (a public, unauthenticated page
+ * profile is HIDDEN (UX phase B3a: or the legacy APPLICATIONS_ONLY); or the
+ * talent is a minor (a public, unauthenticated page
  * is no place for a child's photos, whatever the role).
  */
 export function isEntryVisible(
@@ -122,7 +124,9 @@ export function isEntryVisible(
     !talent.user.deletedAt &&
     !talent.user.suspendedAt &&
     !isUnderage(talent) &&
-    talent.visibility !== "HIDDEN" &&
+    // UX phase B3a: a legacy APPLICATIONS_ONLY reads HIDDEN; a
+    // VERIFIED_PRODUCERS applicant stays (applying was their opt-in).
+    coerceProfileVisibility(talent.visibility) !== "HIDDEN" &&
     !talent.blockedProducers.includes(producerId)
   );
 }

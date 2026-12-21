@@ -6,8 +6,43 @@ export const Roles = {
   ADMIN: "ADMIN",
 } as const satisfies Record<string, UserRole>;
 
-export const GenderValues = ["MALE", "FEMALE", "OTHER"] as const;
+// UX phase B3a: the gender list. OTHER is a legacy value: it stays in the PG
+// enum and is still accepted on input (old app builds), mapped by
+// coerceGender. It is never stored by this revision and never emitted.
+export const GenderValues = [
+  "MALE",
+  "FEMALE",
+  "NON_BINARY",
+  "PREFER_NOT_TO_SAY",
+] as const;
 export type Gender = (typeof GenderValues)[number];
+
+// UX phase B3a: legacy gender values and the coercion of a sent or stored one.
+export const LegacyGenderValues = ["OTHER"] as const;
+export type LegacyGender = (typeof LegacyGenderValues)[number];
+export const GenderInputValues = [
+  ...GenderValues,
+  ...LegacyGenderValues,
+] as const;
+export type GenderInput = (typeof GenderInputValues)[number];
+
+/**
+ * A talent's gender, legacy values mapped. OTHER never said which identity,
+ * so it reads PREFER_NOT_TO_SAY: NON_BINARY would state a fact the talent
+ * never gave.
+ */
+export function coerceGender(value: GenderInput): Gender {
+  return value === "OTHER" ? "PREFER_NOT_TO_SAY" : value;
+}
+
+/**
+ * A role's gender, legacy values mapped. Only rows from before production
+ * round 1 can hold OTHER (no write sends it since); a role written for
+ * "other" asks for someone neither male nor female, so it reads NON_BINARY.
+ */
+export function coerceRoleGender(value: GenderInput): Gender {
+  return value === "OTHER" ? "NON_BINARY" : value;
+}
 
 // Production round 1 (decision 4) — what a ROLE can ask for. A casting call
 // targets men or women; the talent-side Gender enum (with OTHER) is untouched.
@@ -558,12 +593,32 @@ export type RolePayStatus = (typeof RolePayStatusValues)[number];
 export const DiscoverSortValues = ["MATCH", "NEWEST"] as const;
 export type DiscoverSort = (typeof DiscoverSortValues)[number];
 
+// UX phase B3a: VERIFIED_PRODUCERS is new; APPLICATIONS_ONLY is a legacy
+// value (still in the PG enum, still accepted on input) that reads HIDDEN:
+// the one value that does not widen who sees the talent.
 export const ProfileVisibilityValues = [
   "PUBLIC",
-  "APPLICATIONS_ONLY",
+  "VERIFIED_PRODUCERS",
   "HIDDEN",
 ] as const;
 export type ProfileVisibility = (typeof ProfileVisibilityValues)[number];
+
+// UX phase B3a: legacy visibility values and their coercion.
+export const LegacyProfileVisibilityValues = ["APPLICATIONS_ONLY"] as const;
+export type LegacyProfileVisibility =
+  (typeof LegacyProfileVisibilityValues)[number];
+export const ProfileVisibilityInputValues = [
+  ...ProfileVisibilityValues,
+  ...LegacyProfileVisibilityValues,
+] as const;
+export type ProfileVisibilityInput =
+  (typeof ProfileVisibilityInputValues)[number];
+
+export function coerceProfileVisibility(
+  value: ProfileVisibilityInput,
+): ProfileVisibility {
+  return value === "APPLICATIONS_ONLY" ? "HIDDEN" : value;
+}
 
 export const LocationPrecisionValues = ["CITY", "GOVERNORATE"] as const;
 export type LocationPrecision = (typeof LocationPrecisionValues)[number];
@@ -973,14 +1028,28 @@ export type ShotType = (typeof ShotTypeValues)[number];
 export const ProfileTabValues = ["ACTING", "COMMERCIAL", "MODELING"] as const;
 export type ProfileTab = (typeof ProfileTabValues)[number];
 
-// TalentProfile.availabilityStatus. BUSY carries busyUntil (a calendar day);
-// a BUSY whose day has passed reads OPEN.
+// TalentProfile.availabilityStatus. UX phase B3a: LIMITED and NOT_AVAILABLE
+// may carry availableFrom (a calendar day); once that day comes the status
+// reads OPEN. BUSY (with busyUntil) and NOT_LOOKING are legacy values: still
+// in the PG enum and accepted on input, mapped by normalizeAvailability
+// (shared/dto/talent.ts).
 export const AvailabilityStatusValues = [
   "OPEN",
-  "BUSY",
-  "NOT_LOOKING",
+  "LIMITED",
+  "NOT_AVAILABLE",
 ] as const;
 export type AvailabilityStatus = (typeof AvailabilityStatusValues)[number];
+
+// UX phase B3a: legacy availability values.
+export const LegacyAvailabilityStatusValues = ["BUSY", "NOT_LOOKING"] as const;
+export type LegacyAvailabilityStatus =
+  (typeof LegacyAvailabilityStatusValues)[number];
+export const AvailabilityStatusInputValues = [
+  ...AvailabilityStatusValues,
+  ...LegacyAvailabilityStatusValues,
+] as const;
+export type AvailabilityStatusInput =
+  (typeof AvailabilityStatusInputValues)[number];
 
 // Category of a recent commercial (TalentProfile.recentBrands). Labels live
 // in taxonomy/profile.ts BRAND_CATEGORY_LABELS.
@@ -1000,12 +1069,32 @@ export type BrandCategory = (typeof BrandCategoryValues)[number];
 // Wire identifiers for the ~20 structured profile attributes from the
 // ON-SET prototype (dc-source.jsx OPTS). Display strings live in mobile
 // i18n — these values are stable API/DB identifiers, not copy.
+// UX phase B3a: SELECTED_GOVERNORATES (with TalentProfile.travelGovernorates)
+// is new; INTERNATIONAL is a legacy value (still in the PG enum, still
+// accepted on input) that reads ALL_EGYPT.
 export const TravelReadinessValues = [
   "OWN_GOVERNORATE",
   "ALL_EGYPT",
-  "INTERNATIONAL",
+  "SELECTED_GOVERNORATES",
 ] as const;
 export type TravelReadiness = (typeof TravelReadinessValues)[number];
+
+// UX phase B3a: legacy travel values and their coercion. Abroad is not in the
+// list; everyone who would travel abroad also travels across Egypt.
+export const LegacyTravelReadinessValues = ["INTERNATIONAL"] as const;
+export type LegacyTravelReadiness =
+  (typeof LegacyTravelReadinessValues)[number];
+export const TravelReadinessInputValues = [
+  ...TravelReadinessValues,
+  ...LegacyTravelReadinessValues,
+] as const;
+export type TravelReadinessInput = (typeof TravelReadinessInputValues)[number];
+
+export function coerceTravelReadiness(
+  value: TravelReadinessInput,
+): TravelReadiness {
+  return value === "INTERNATIONAL" ? "ALL_EGYPT" : value;
+}
 
 export const ClothingSizeValues = ["XS", "S", "M", "L", "XL", "XXL"] as const;
 export type ClothingSize = (typeof ClothingSizeValues)[number];
@@ -1016,6 +1105,9 @@ export const HairColorValues = [
   "BLONDE",
   "RED",
   "GREY",
+  // UX phase B3a: new values (every older value kept as is).
+  "DARK_BROWN",
+  "BALD",
 ] as const;
 export type HairColor = (typeof HairColorValues)[number];
 
@@ -1036,8 +1128,20 @@ export const EyeColorValues = [
   "GREEN",
   "BLUE",
   "GREY",
+  // UX phase B3a: new value (every older value kept as is).
+  "BLACK",
 ] as const;
 export type EyeColor = (typeof EyeColorValues)[number];
+
+// UX phase B3a: body build (TalentProfile.build, a role criterion and a
+// search filter). New attribute: no stored value to map.
+export const BodyBuildValues = [
+  "SLIM",
+  "AVERAGE",
+  "ATHLETIC",
+  "BROAD",
+] as const;
+export type BodyBuild = (typeof BodyBuildValues)[number];
 
 export const EyewearValues = ["GLASSES", "LENSES", "NONE"] as const;
 export type Eyewear = (typeof EyewearValues)[number];

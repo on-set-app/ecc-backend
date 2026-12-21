@@ -10,7 +10,7 @@ import { SavedTalentRepository } from "./saved-talent.repository";
 // transaction, lock and unique pair run in test/integration/saved-talent.spec.
 // =============================================================================
 
-const PRODUCER = { id: "p1", canSearchTalent: true };
+const PRODUCER = { id: "p1", canSearchTalent: true, verified: false };
 
 const ROW = {
   id: "s1",
@@ -70,7 +70,7 @@ describe("SavedTalentRepository.saveCapped", () => {
 
   it("counts with the search lock for a producer who cannot search", async () => {
     const { repo, tx } = setup();
-    const locked = { id: "p1", canSearchTalent: false };
+    const locked = { id: "p1", canSearchTalent: false, verified: false };
     await repo.saveCapped(locked, "t1", 500);
     expect(tx.savedTalent.count).toHaveBeenCalledWith({
       where: { producerId: "p1", talent: openableByProducer(locked) },
@@ -155,8 +155,16 @@ describe("SavedTalentRepository.listOpenable", () => {
 
 describe("openableByProducer", () => {
   it("adds the search lock only for a producer who has not unlocked search", () => {
-    const open = openableByProducer({ id: "p1", canSearchTalent: true });
-    const locked = openableByProducer({ id: "p1", canSearchTalent: false });
+    const open = openableByProducer({
+      id: "p1",
+      canSearchTalent: true,
+      verified: false,
+    });
+    const locked = openableByProducer({
+      id: "p1",
+      canSearchTalent: false,
+      verified: false,
+    });
     expect(locked.AND).toEqual([
       ...(open.AND as Prisma.TalentProfileWhereInput[]),
       { applications: { some: { role: { project: { producerId: "p1" } } } } },
@@ -164,7 +172,11 @@ describe("openableByProducer", () => {
   });
 
   it("always applies the deletion, hide and block rules", () => {
-    const where = openableByProducer({ id: "p1", canSearchTalent: true });
+    const where = openableByProducer({
+      id: "p1",
+      canSearchTalent: true,
+      verified: false,
+    });
     expect(where).toMatchObject({
       deletedAt: null,
       hiddenAt: null,

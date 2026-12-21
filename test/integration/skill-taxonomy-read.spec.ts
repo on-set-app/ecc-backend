@@ -82,7 +82,7 @@ describe("integration — skills taxonomy public read", () => {
     expect(res.headers["cache-control"]).toBe("no-cache");
   });
 
-  it("lists all four level scales with their labels (round 4 set 3)", async () => {
+  it("lists every level scale with its labels (round 4 set 3, UX phase B3a)", async () => {
     const res = await http().get("/v1/taxonomy/skills").expect(200);
 
     const view = SkillTaxonomyView.parse(res.body);
@@ -92,11 +92,27 @@ describe("integration — skills taxonomy public read", () => {
       "PRO",
       "BACKGROUND",
       "LICENCE",
+      "STUNT",
+      "ACCENT",
     ]);
     expect(view.levelScales[0]!.levels[0]).toEqual({
       value: "مبتدئ",
-      label: { ar: "مبتدئ", en: "Beginner" },
+      label: { ar: "مبتدئ", en: "Basic" },
     });
+    // UX phase B3a: a level that left its ladder is listed apart, with the
+    // rung it ranks as, so a stored pick still renders.
+    expect(view.levelScales[1]!.legacyLevels).toEqual([
+      {
+        value: "هوبي",
+        label: { ar: "هوبي", en: "Hobby" },
+        rankAs: "خبرة بسيطة",
+      },
+      {
+        value: "احترافي",
+        label: { ar: "احترافي", en: "Professional" },
+        rankAs: "متقدم",
+      },
+    ]);
   });
 
   it("answers 304 with no body when the client already has the revision", async () => {

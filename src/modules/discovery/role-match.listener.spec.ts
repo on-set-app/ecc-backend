@@ -45,9 +45,13 @@ function makeListener(
     roles?: typeof ROLES;
     matches?: Match[];
     alreadyAlerted?: Array<{ roleId: string; talentId: string }>;
+    producer?: Record<string, unknown> | null;
   } = {},
 ) {
   const repo = {
+    findProducerVerification: jest
+      .fn()
+      .mockResolvedValue(opts.producer === undefined ? null : opts.producer),
     listOpenRolesForProject: jest.fn().mockResolvedValue(opts.roles ?? ROLES),
     findMatchingTalentUsers: jest.fn().mockResolvedValue(opts.matches ?? []),
     findRoleMatchAlerts: jest.fn().mockResolvedValue(opts.alreadyAlerted ?? []),
@@ -172,6 +176,7 @@ describe("RoleMatchListener", () => {
       ],
       expect.any(Number),
       "p1",
+      false,
     );
   });
 
@@ -184,6 +189,7 @@ describe("RoleMatchListener", () => {
       ["FITNESS_MODEL", "MODEL"],
       expect.any(Number),
       "p1",
+      false,
     );
   });
 
@@ -222,6 +228,31 @@ describe("RoleMatchListener", () => {
       expect.objectContaining({ recipientUserId: "u-legacy" }),
     );
   });
+
+  // UX phase B3a: VERIFIED_PRODUCERS talent hears only of a producer whose
+  // verification is live.
+  it.each([
+    ["live", { verified: true, verificationExpiresAt: null }, true],
+    [
+      "lapsed",
+      { verified: true, verificationExpiresAt: new Date("2020-01-01") },
+      false,
+    ],
+    ["never given", { verified: false, verificationExpiresAt: null }, false],
+  ])(
+    "tells the matcher whether the producer's verification is %s",
+    async (_, producer, verified) => {
+      const { listener, repo } = makeListener({ producer });
+      await listener.onProjectApproved(PAYLOAD);
+      expect(repo.findProducerVerification).toHaveBeenCalledWith("p1");
+      expect(repo.findMatchingTalentUsers).toHaveBeenCalledWith(
+        expect.any(Array),
+        expect.any(Number),
+        "p1",
+        verified,
+      );
+    },
+  );
 
   it("no-ops when the project has no open roles", async () => {
     const { listener, repo, events } = makeListener({ roles: [] });

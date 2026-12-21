@@ -22,6 +22,7 @@ import {
   deployOrderIssues,
   isShippedMigration,
   LAST_SHIPPED_MIGRATION,
+  UX_B3A_LEVEL_SCALES_MIGRATION,
 } from "./skill-taxonomy-import-release";
 import {
   parseSkillTaxonomyImport,
@@ -60,6 +61,9 @@ describe("summarizeSkillTaxonomyImport", () => {
         PRO: 3,
         BACKGROUND: 1,
         LICENCE: 1,
+        // UX phase B3a.
+        STUNT: 0,
+        ACCENT: 0,
         none: 1,
       },
       skills: 20,
@@ -198,12 +202,39 @@ describe("what has shipped", () => {
     expect(shippedScalesOnly.groups.length).toBeGreaterThan(0);
     expect(deployOrderIssues(shippedScalesOnly, BEFORE_SCALES)).toEqual([]);
   });
+
+  // UX phase B3a: STUNT and ACCENT follow the same rule.
+  it("refuses a section on STUNT or ACCENT until their migration has shipped", () => {
+    const [group] = content.groups;
+    const onNewScales: SkillTaxonomyImport = {
+      ...content,
+      groups: [
+        {
+          ...group!,
+          sections: [
+            { ...group!.sections[0]!, levels: "STUNT" },
+            { ...group!.sections[1]!, levels: "ACCENT" },
+          ],
+        },
+      ],
+    };
+    const issues = deployOrderIssues(onNewScales, SCALES_SHIPPED);
+    expect(issues).toHaveLength(2);
+    expect(issues[0]).toMatch(
+      new RegExp(`^STUNT \\(.+\\) comes from ${UX_B3A_LEVEL_SCALES_MIGRATION}`),
+    );
+    expect(issues[1]).toMatch(/^ACCENT \(/);
+    expect(
+      deployOrderIssues(onNewScales, UX_B3A_LEVEL_SCALES_MIGRATION),
+    ).toEqual([]);
+  });
 });
 
 describe("committed skill taxonomy imports", () => {
   it("know the migrations the release rules name", () => {
     for (const migration of [
       SKILL_LEVEL_SCALES_MIGRATION,
+      UX_B3A_LEVEL_SCALES_MIGRATION,
       LAST_SHIPPED_MIGRATION,
     ]) {
       expect(existsSync(join(REPO_ROOT, "prisma/migrations", migration))).toBe(

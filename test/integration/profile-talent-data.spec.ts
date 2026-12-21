@@ -10,6 +10,10 @@
 //   - GET /v1/public/talents/:id (and by-slug) filters per audience: recent
 //     brands for non-owners, chest / waist / hips like weightKg, and the
 //     effective availability (an expired BUSY reads OPEN).
+// UX phase B3a: BUSY and NOT_LOOKING are an old app's values now. BUSY with a
+// day stores NOT_AVAILABLE from the next day and reads back that day as
+// busyUntil; NOT_LOOKING stores NOT_AVAILABLE (ux-b3a-value-lists.spec.ts
+// covers the new values).
 // =============================================================================
 import request from "supertest";
 import type { Server } from "node:http";
@@ -249,9 +253,13 @@ describe("integration — talent profile data (B1)", () => {
     [
       "availability",
       { availabilityStatus: "BUSY", busyUntil: daysAhead(10) },
-      { availabilityStatus: "BUSY", busyUntil: daysAhead(10) },
+      {
+        availabilityStatus: "NOT_AVAILABLE",
+        availableFrom: daysAhead(11),
+        busyUntil: daysAhead(10),
+      },
       { availabilityStatus: null },
-      { availabilityStatus: "OPEN", busyUntil: null },
+      { availabilityStatus: "OPEN", availableFrom: null, busyUntil: null },
     ],
   ])(
     "PATCH round-trips %s and erases it with null",
@@ -325,25 +333,37 @@ describe("integration — talent profile data (B1)", () => {
       playingAgeMax: 25,
       chestCm: 88,
       notOpenTo: ["مايوه"],
-      availabilityStatus: "BUSY",
+      availabilityStatus: "NOT_AVAILABLE",
+      availableFrom: daysAhead(4),
       busyUntil: daysAhead(3),
     });
   });
 
-  it.each(["OPEN", "NOT_LOOKING"])(
+  it.each([
+    ["OPEN", "OPEN"],
+    ["NOT_LOOKING", "NOT_AVAILABLE"],
+  ])(
     "clears busyUntil when the status becomes %s",
-    async (availabilityStatus) => {
+    async (availabilityStatus, stored) => {
       const t = await makeTalent();
       await patch(t.token, {
         availabilityStatus: "BUSY",
         busyUntil: daysAhead(30),
       }).expect(200);
       const res = await patch(t.token, { availabilityStatus }).expect(200);
-      expect(res.body).toMatchObject({ availabilityStatus, busyUntil: null });
+      expect(res.body).toMatchObject({
+        availabilityStatus: stored,
+        availableFrom: null,
+        busyUntil: null,
+      });
       const row = await prisma.talentProfile.findUniqueOrThrow({
         where: { id: t.talentId },
       });
-      expect(row.busyUntil).toBeNull();
+      expect(row).toMatchObject({
+        availabilityStatus: stored,
+        availableFrom: null,
+        busyUntil: null,
+      });
     },
   );
 
@@ -562,7 +582,8 @@ describe("integration — talent profile data (B1)", () => {
       chestCm: 86,
       waistCm: 62,
       hipsCm: 90,
-      availabilityStatus: "NOT_LOOKING",
+      availabilityStatus: "NOT_AVAILABLE",
+      availableFrom: null,
       busyUntil: null,
       training: [],
     });
@@ -619,6 +640,8 @@ describe("integration — talent profile data (B1)", () => {
         chestCm: 88,
         waistCm: 66,
         hipsCm: 92,
+        // UX phase B3a: as the previous API revision stores it; it reads
+        // NOT_AVAILABLE from the next day.
         availabilityStatus: "BUSY",
         busyUntil: new Date(`${daysAhead(7)}T00:00:00.000Z`),
       },
@@ -645,7 +668,8 @@ describe("integration — talent profile data (B1)", () => {
       chestCm: 88,
       waistCm: 66,
       hipsCm: 92,
-      availabilityStatus: "BUSY",
+      availabilityStatus: "NOT_AVAILABLE",
+      availableFrom: daysAhead(8),
       busyUntil: daysAhead(7),
     });
     // The last 12 months, with showBrand. The 13-month-old entry is hidden
@@ -690,7 +714,8 @@ describe("integration — talent profile data (B1)", () => {
       expect(res.body).toMatchObject({
         ...SHARED,
         recentBrands: FILTERED_BRANDS,
-        availabilityStatus: "BUSY",
+        availabilityStatus: "NOT_AVAILABLE",
+        availableFrom: daysAhead(8),
         busyUntil: daysAhead(7),
       });
       for (const entry of res.body.recentBrands as object[]) {

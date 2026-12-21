@@ -1,14 +1,20 @@
 import { z } from "zod";
 import { EgyptGovernorates } from "../taxonomy/egypt";
 import {
+  AvailabilityStatusInputValues,
   AvailabilityStatusValues,
   BloodTypeValues,
+  BodyBuildValues,
   BrandCategoryValues,
   ClothingSizeValues,
   DialectValues,
   EducationLevelValues,
   EyeColorValues,
   EyewearValues,
+  coerceGender,
+  coerceProfileVisibility,
+  coerceTravelReadiness,
+  GenderInputValues,
   GenderValues,
   HairColorValues,
   HairLengthValues,
@@ -17,14 +23,19 @@ import {
   MaritalStatusValues,
   normalizeTalentCategories,
   ProfileTabValues,
+  ProfileVisibilityInputValues,
   ProfileVisibilityValues,
   SkinToneValues,
   SocialPlatformValues,
   TalentCategoryInputValues,
   TalentCategoryValues,
   TalentPromptValues,
+  TravelReadinessInputValues,
   TravelReadinessValues,
+  type AvailabilityStatus,
+  type AvailabilityStatusInput,
   type SocialPlatform,
+  type TravelReadiness,
 } from "../enums";
 import { TRUST_LADDER_MAX } from "../constants/trust";
 import { FEAR_CHIPS, LOOK_CHANGE_CHIPS } from "../taxonomy/attributes";
@@ -37,6 +48,7 @@ import {
 import { TalentCategoryField } from "./category";
 import { MediaAssetView } from "./media";
 import { SafeDisplayNameField, SafeNameField } from "./name";
+import { SkillLevelCriteriaFields } from "./skill-level-criteria";
 
 // =============================================================================
 // Structured skills (ON-SET Phase 3) — picks of the skills taxonomy by stored
@@ -195,7 +207,20 @@ export const CompCardAttributeFields = {
   hasBraces: z.boolean().nullish(),
   isUnionMember: z.boolean().nullish(),
   hasPassport: z.boolean().nullish(),
-  travelReadiness: z.enum(TravelReadinessValues).nullish(),
+  // UX phase B3a: old values accepted (INTERNATIONAL reads ALL_EGYPT).
+  travelReadiness: z
+    .enum(TravelReadinessInputValues)
+    .transform(coerceTravelReadiness)
+    .nullish(),
+  // UX phase B3a: the governorates of SELECTED_GOVERNORATES, written with
+  // travelReadiness (refineTalentProfileData). Absent keeps the stored list.
+  travelGovernorates: z
+    .array(z.enum(EgyptGovernorates))
+    .max(EgyptGovernorates.length)
+    .transform(dedupe)
+    .nullish(),
+  // UX phase B3a: body build.
+  build: z.enum(BodyBuildValues).nullish(),
   fears: z
     .array(z.enum(FEAR_CHIPS))
     .max(FEAR_CHIPS.length)
@@ -242,6 +267,14 @@ export const RECENT_BRANDS_WINDOW_MONTHS = 12;
 export const MEASUREMENT_CM_MIN = 40;
 export const MEASUREMENT_CM_MAX = 200;
 export const BUSY_UNTIL_MAX_DAYS_AHEAD = 365;
+// UX phase B3a: availableFrom is after today and at most this many days
+// ahead (an old app's busyUntil of today + 365 maps to today + 366).
+export const AVAILABLE_FROM_MAX_DAYS_AHEAD = BUSY_UNTIL_MAX_DAYS_AHEAD + 1;
+// UX phase B3a: the statuses that may carry an availableFrom day.
+export const AVAILABILITY_STATUSES_WITH_DATE = [
+  "LIMITED",
+  "NOT_AVAILABLE",
+] as const satisfies readonly AvailabilityStatus[];
 
 const MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
 const DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -313,6 +346,27 @@ export function isBusyUntilInRange(day: string, today: string): boolean {
     isCalendarDay(day) &&
     day >= today &&
     day <= addCalendarDays(today, BUSY_UNTIL_MAX_DAYS_AHEAD)
+  );
+}
+
+/**
+ * UX phase B3a: true when `day` is after `today` and at most
+ * AVAILABLE_FROM_MAX_DAYS_AHEAD days later.
+ */
+export function isAvailableFromInRange(day: string, today: string): boolean {
+  return (
+    isCalendarDay(day) &&
+    day > today &&
+    day <= addCalendarDays(today, AVAILABLE_FROM_MAX_DAYS_AHEAD)
+  );
+}
+
+/** UX phase B3a: may this status carry an availableFrom day? */
+export function takesAvailableFrom(
+  status: AvailabilityStatusInput | null | undefined,
+): boolean {
+  return (AVAILABILITY_STATUSES_WITH_DATE as readonly string[]).includes(
+    status ?? "",
   );
 }
 
@@ -463,18 +517,30 @@ export const TalentProfileDataFields = {
   waistCm: MeasurementCm,
   hipsCm: MeasurementCm,
   // null erases: stores OPEN and clears busyUntil.
-  availabilityStatus: z.enum(AvailabilityStatusValues).nullish(),
+  // UX phase B3a: old values accepted (BUSY, NOT_LOOKING), mapped by
+  // coerceAvailabilityWrite; busyUntil is the old app's field, read only
+  // with BUSY and never stored.
+  availabilityStatus: z.enum(AvailabilityStatusInputValues).nullish(),
   busyUntil: z
     .string()
     .refine(isCalendarDay, { message: "busyUntil must be YYYY-MM-DD" })
+    .nullish(),
+  // UX phase B3a: the day a LIMITED / NOT_AVAILABLE talent is open again.
+  availableFrom: z
+    .string()
+    .refine(isCalendarDay, { message: "availableFrom must be YYYY-MM-DD" })
     .nullish(),
 } as const;
 
 interface TalentProfileDataWrite {
   playingAgeMin?: number | null;
   playingAgeMax?: number | null;
-  availabilityStatus?: (typeof AvailabilityStatusValues)[number] | null;
+  availabilityStatus?: AvailabilityStatusInput | null;
   busyUntil?: string | null;
+  // UX phase B3a.
+  availableFrom?: string | null;
+  travelReadiness?: TravelReadiness | null;
+  travelGovernorates?: string[] | null;
 }
 
 /**
@@ -537,6 +603,122 @@ export function refineTalentProfileData(
       `busyUntil is not allowed when availabilityStatus is ${status ?? "null"}`,
     );
   }
+  // UX phase B3a.
+  refineAvailableFrom(status, data.availableFrom, issue, now);
+  refineTravelGovernorates(
+    data.travelReadiness,
+    data.travelGovernorates,
+    issue,
+  );
+}
+
+/**
+ * UX phase B3a: availableFrom comes only with availabilityStatus, only with
+ * LIMITED or NOT_AVAILABLE (never with an old app's BUSY + busyUntil), and is
+ * after today, at most AVAILABLE_FROM_MAX_DAYS_AHEAD days ahead. Null or
+ * absent with a status means no date.
+ */
+function refineAvailableFrom(
+  status: AvailabilityStatusInput | null | undefined,
+  availableFrom: string | null | undefined,
+  issue: (path: string, message: string) => void,
+  now: Date,
+): void {
+  if (availableFrom === undefined) return;
+  if (status === undefined) {
+    issue("availableFrom", "availableFrom is written with availabilityStatus");
+  } else if (availableFrom === null) {
+    return;
+  } else if (!takesAvailableFrom(status)) {
+    issue(
+      "availableFrom",
+      `availableFrom is not allowed when availabilityStatus is ${status ?? "null"}`,
+    );
+  } else if (
+    !lenientPlatformDays(now).some((today) =>
+      isAvailableFromInRange(availableFrom, today),
+    )
+  ) {
+    issue(
+      "availableFrom",
+      `availableFrom must be after today, up to ${AVAILABLE_FROM_MAX_DAYS_AHEAD} days ahead`,
+    );
+  }
+}
+
+/**
+ * UX phase B3a: travelGovernorates comes only with travelReadiness; a
+ * non-empty list only with SELECTED_GOVERNORATES (any other value clears the
+ * stored list). SELECTED_GOVERNORATES without the list keeps the stored one;
+ * the API refuses it when there is none.
+ */
+function refineTravelGovernorates(
+  readiness: TravelReadiness | null | undefined,
+  governorates: string[] | null | undefined,
+  issue: (path: string, message: string) => void,
+): void {
+  if (governorates === undefined) return;
+  const count = governorates?.length ?? 0;
+  if (readiness === undefined) {
+    issue(
+      "travelGovernorates",
+      "travelGovernorates is written with travelReadiness",
+    );
+  } else if (readiness === "SELECTED_GOVERNORATES") {
+    if (count === 0) {
+      issue(
+        "travelGovernorates",
+        "travelGovernorates needs at least one governorate when travelReadiness is SELECTED_GOVERNORATES",
+      );
+    }
+  } else if (count > 0) {
+    issue(
+      "travelGovernorates",
+      `travelGovernorates is not allowed when travelReadiness is ${readiness ?? "null"}`,
+    );
+  }
+}
+
+/** UX phase B3a: an availability write after coerceAvailabilityWrite. */
+export type CoercedAvailabilityWrite<T> = Omit<
+  T,
+  "availabilityStatus" | "busyUntil" | "availableFrom"
+> & {
+  availabilityStatus?: AvailabilityStatus | null;
+  availableFrom?: string | null;
+};
+
+/**
+ * UX phase B3a: maps an old app's availability (run after the cross-field
+ * rules passed). BUSY with busyUntil D reads NOT_AVAILABLE from D + 1 (busy
+ * through D); NOT_LOOKING reads NOT_AVAILABLE with no date (the nearest
+ * value; no date is invented). A status always writes availableFrom with it
+ * (null = no date). busyUntil is never passed on.
+ */
+export function coerceAvailabilityWrite<
+  T extends {
+    availabilityStatus?: AvailabilityStatusInput | null;
+    busyUntil?: string | null;
+    availableFrom?: string | null;
+  },
+>(data: T): CoercedAvailabilityWrite<T> {
+  const { availabilityStatus, busyUntil, availableFrom, ...rest } = data;
+  if (availabilityStatus === undefined) return rest;
+  if (availabilityStatus === "BUSY" && typeof busyUntil === "string") {
+    return {
+      ...rest,
+      availabilityStatus: "NOT_AVAILABLE",
+      availableFrom: addCalendarDays(busyUntil, 1),
+    };
+  }
+  if (availabilityStatus === "BUSY" || availabilityStatus === "NOT_LOOKING") {
+    return {
+      ...rest,
+      availabilityStatus: "NOT_AVAILABLE",
+      availableFrom: null,
+    };
+  }
+  return { ...rest, availabilityStatus, availableFrom: availableFrom ?? null };
 }
 
 // =============================================================================
@@ -623,7 +805,8 @@ export const TalentProfileFields = z.object({
     .refine((iso) => isAdultDob(iso), {
       message: `Talent must be at least ${TALENT_MIN_AGE_YEARS} years old`,
     }),
-  gender: z.enum(GenderValues),
+  // UX phase B3a: old values accepted (OTHER reads PREFER_NOT_TO_SAY).
+  gender: z.enum(GenderInputValues).transform(coerceGender),
   // Phase 3 wizard asks governorate only; city stays optional (stored as
   // '' when absent — the column is NOT NULL and views render it as-is).
   city: z.string().trim().min(1).optional(),
@@ -660,7 +843,9 @@ export const TalentProfileFields = z.object({
 
 export const CreateTalentProfileInput = TalentProfileFields.superRefine(
   (data, ctx) => refineTalentProfileData(data, ctx),
-);
+)
+  // UX phase B3a: old availability values mapped.
+  .transform((data) => coerceAvailabilityWrite(data));
 export type CreateTalentProfileInput = z.infer<typeof CreateTalentProfileInput>;
 
 // `.partial()` alone is NOT safe here: zod v4 keeps a field's `.default()`
@@ -683,11 +868,17 @@ export const UpdateTalentProfileInput = TalentProfileFields.partial()
     skills: SkillList.optional(),
     openToTravel: z.boolean().optional(),
   })
-  .superRefine((data, ctx) => refineTalentProfileData(data, ctx));
+  .superRefine((data, ctx) => refineTalentProfileData(data, ctx))
+  // UX phase B3a: old availability values mapped.
+  .transform((data) => coerceAvailabilityWrite(data));
 export type UpdateTalentProfileInput = z.infer<typeof UpdateTalentProfileInput>;
 
 export const UpdateTalentPrivacyInput = z.object({
-  visibility: z.enum(ProfileVisibilityValues).optional(),
+  // UX phase B3a: old values accepted (APPLICATIONS_ONLY reads HIDDEN).
+  visibility: z
+    .enum(ProfileVisibilityInputValues)
+    .transform(coerceProfileVisibility)
+    .optional(),
   hideAge: z.boolean().optional(),
   locationPrecision: z.enum(LocationPrecisionValues).optional(),
 });
@@ -823,7 +1014,8 @@ export const TALENT_SEARCH_QUERY_MAX = 60;
 export const TalentSearchQuery = z
   .object({
     category: TalentCategoryField.optional(),
-    gender: z.enum(GenderValues).optional(),
+    // UX phase B3a: old values accepted (OTHER reads PREFER_NOT_TO_SAY).
+    gender: z.enum(GenderInputValues).transform(coerceGender).optional(),
     governorate: z.enum(EgyptGovernorates).optional(),
     // Inclusive age range (years). The repo converts these to dob bounds
     // server-side using the current date. Both optional; either / both /
@@ -843,6 +1035,19 @@ export const TalentSearchQuery = z
       .transform((v) => (v ? v : undefined)),
     cursor: z.string().optional(),
     limit: z.coerce.number().int().min(1).max(50).default(20),
+    // UX phase B3a: look filters (exact; a talent with no value does not
+    // match) and level filters (a rung of the scale; matches a talent with a
+    // pick on that scale at that rung or higher).
+    eyeColor: z.enum(EyeColorValues).optional(),
+    hairColor: z.enum(HairColorValues).optional(),
+    build: z.enum(BodyBuildValues).optional(),
+    clothingSize: z.enum(ClothingSizeValues).optional(),
+    languageLevel: SkillLevelCriteriaFields.languageLevel.optional(),
+    experienceLevel: SkillLevelCriteriaFields.experienceLevel.optional(),
+    professionalLevel: SkillLevelCriteriaFields.professionalLevel.optional(),
+    licenceLevel: SkillLevelCriteriaFields.licenceLevel.optional(),
+    stuntLevel: SkillLevelCriteriaFields.stuntLevel.optional(),
+    accentLevel: SkillLevelCriteriaFields.accentLevel.optional(),
   })
   .refine(
     (q) =>
@@ -978,6 +1183,10 @@ export const TalentPublicView = z.object({
   isUnionMember: z.boolean().nullable(),
   hasPassport: z.boolean().nullable(),
   travelReadiness: z.enum(TravelReadinessValues).nullable(),
+  // UX phase B3a: optional so a client parsing an older server still works.
+  // Shared like travelReadiness / clothingSize.
+  travelGovernorates: z.array(z.string()).optional(),
+  build: z.enum(BodyBuildValues).nullable().optional(),
   fears: z.array(z.string()),
   lookChanges: z.array(z.string()),
   // Owner view only (profile phase B2): the keys are ABSENT for every other
@@ -1022,7 +1231,16 @@ export const TalentPublicView = z.object({
   waistCm: z.number().int().nullable().optional(),
   hipsCm: z.number().int().nullable().optional(),
   availabilityStatus: z.enum(AvailabilityStatusValues).optional(),
+  // UX phase B3a: busyUntil is kept for old builds: the day before
+  // availableFrom, or null.
   busyUntil: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .nullable()
+    .optional(),
+  // UX phase B3a: the effective day the talent is open again (null when
+  // there is none, or once it has come; the status then reads OPEN).
+  availableFrom: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .nullable()

@@ -1,6 +1,21 @@
 import { MATCH_TIER_GOOD, MATCH_TIER_STRONG } from "../constants/discovery";
 
-import type { Dialect, Gender, ProfileTab, TalentCategory } from "../enums";
+import {
+  SKILL_LEVEL_CRITERIA,
+  SkillLevelCriterionValues,
+  type SkillLevelCriteria,
+} from "../dto/skill-level-criteria";
+import type {
+  BodyBuild,
+  ClothingSize,
+  Dialect,
+  EyeColor,
+  Gender,
+  HairColor,
+  ProfileTab,
+  TalentCategory,
+} from "../enums";
+import { skillLevelRank } from "../taxonomy/skills";
 
 import { categoriesMatch } from "./categories-match";
 import { notReadyForRole } from "./readiness";
@@ -43,16 +58,25 @@ import { notReadyForRole } from "./readiness";
  * 0.06 — while gender and age stay at 0.15: each alone still outweighs the
  * two look facets together, so a brief's who-and-how-old keeps deciding the
  * tier and a few centimetres only fine-tune it.
+ *
+ * UX phase B3a added skillLevel (0.04, from skills 0.18 → 0.14: the same
+ * question, how well the talent covers the asked skills) and appearance
+ * (0.02, from height and weight 0.04 → 0.03 each: the look facets keep
+ * 0.08 between them). A role that sets neither of the new criteria scores
+ * exactly as before unless it asks for skills, height or weight.
  */
 export const RoleMatchWeights = {
   category: 0.28,
-  skills: 0.18,
+  skills: 0.14,
   gender: 0.15,
   age: 0.15,
   location: 0.1,
   dialect: 0.06,
-  height: 0.04,
-  weight: 0.04,
+  height: 0.03,
+  weight: 0.03,
+  // UX phase B3a.
+  skillLevel: 0.04,
+  appearance: 0.02,
 } as const;
 
 export type RoleMatchFacet = keyof typeof RoleMatchWeights;
@@ -71,6 +95,13 @@ export interface RoleMatchInput {
   readonly heightMaxCm: number | null;
   readonly weightMinKg: number | null;
   readonly weightMaxKg: number | null;
+  // UX phase B3a: look criteria (null or absent = any) and level criteria
+  // ("at least" that rung). Optional so older callers keep compiling.
+  readonly eyeColor?: EyeColor | null;
+  readonly hairColor?: HairColor | null;
+  readonly build?: BodyBuild | null;
+  readonly clothingSize?: ClothingSize | null;
+  readonly skillLevels?: SkillLevelCriteria;
 }
 
 /** The talent side of the pair. Fixed across one feed request. */
@@ -98,6 +129,13 @@ export interface TalentMatchInput {
    * and never caps.
    */
   readonly readyTabs?: readonly ProfileTab[];
+  // UX phase B3a: the talent's look values (null = never given, not
+  // scored) and the stored levels of their skill picks.
+  readonly eyeColor?: EyeColor | null;
+  readonly hairColor?: HairColor | null;
+  readonly build?: BodyBuild | null;
+  readonly clothingSize?: ClothingSize | null;
+  readonly skillLevels?: readonly string[];
 }
 
 /**
@@ -222,6 +260,63 @@ function scoreDialect(
   return intersects(role.dialects, talent.dialects) ? 1 : 0;
 }
 
+const APPEARANCE_KEYS = [
+  "eyeColor",
+  "hairColor",
+  "build",
+  "clothingSize",
+] as const;
+
+/**
+ * UX phase B3a: the share of the role's look criteria the talent matches.
+ * A criterion the role leaves open is not scored, and neither is one the
+ * talent never answered (decision 14's rule: a blank is a gap in our data,
+ * not a mismatch).
+ */
+function scoreAppearance(
+  role: RoleMatchInput,
+  talent: TalentMatchInput,
+): FacetScore {
+  let compared = 0;
+  let hits = 0;
+  for (const key of APPEARANCE_KEYS) {
+    const want = role[key] ?? null;
+    const have = talent[key] ?? null;
+    if (want === null || have === null) continue;
+    compared += 1;
+    if (want === have) hits += 1;
+  }
+  return compared === 0 ? null : hits / compared;
+}
+
+/**
+ * UX phase B3a: the share of the role's level criteria the talent meets. A
+ * criterion is met by any skill pick on its scale at that rung or higher (a
+ * legacy level by the rung it ranks as). A talent with no pick on the scale
+ * does not meet it: the skill is missing, not unanswered.
+ */
+function scoreSkillLevel(
+  role: RoleMatchInput,
+  talent: TalentMatchInput,
+): FacetScore {
+  const asked = SkillLevelCriterionValues.flatMap((criterion) => {
+    const min = role.skillLevels?.[criterion] ?? null;
+    return min === null
+      ? []
+      : [{ scale: SKILL_LEVEL_CRITERIA[criterion], min }];
+  });
+  if (asked.length === 0) return null;
+  const have = talent.skillLevels ?? [];
+  const met = asked.filter(({ scale, min }) => {
+    const floor = skillLevelRank(scale, min);
+    return (
+      floor !== null &&
+      have.some((level) => (skillLevelRank(scale, level) ?? -1) >= floor)
+    );
+  }).length;
+  return met / asked.length;
+}
+
 const FACET_SCORERS: Record<
   RoleMatchFacet,
   (role: RoleMatchInput, talent: TalentMatchInput) => FacetScore
@@ -234,6 +329,8 @@ const FACET_SCORERS: Record<
   dialect: scoreDialect,
   height: scoreHeight,
   weight: scoreWeight,
+  skillLevel: scoreSkillLevel,
+  appearance: scoreAppearance,
 };
 
 /**

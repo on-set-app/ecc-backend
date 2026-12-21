@@ -14,6 +14,9 @@ import type { TalentRepository } from "./talent.repository";
 // columns (explicitly, never a spread of the body), clear busyUntil with OPEN
 // / NOT_LOOKING, and re-check the day rules against the Cairo calendar.
 // Bodies go through the shared schemas first, as the controller's pipe does.
+// UX phase B3a: an old app's BUSY + busyUntil stores NOT_AVAILABLE from the
+// next day, NOT_LOOKING stores NOT_AVAILABLE, and busyUntil is always
+// cleared.
 // =============================================================================
 
 const NOW = new Date("2026-12-19T10:00:00.000Z");
@@ -88,8 +91,9 @@ const B1_COLUMNS = {
   chestCm: 90,
   waistCm: 70,
   hipsCm: 95,
-  availabilityStatus: "BUSY",
-  busyUntil: new Date("2027-01-15T00:00:00.000Z"),
+  availabilityStatus: "NOT_AVAILABLE",
+  busyUntil: null,
+  availableFrom: new Date("2027-01-16T00:00:00.000Z"),
 };
 
 describe("TalentService.createForUser — B1 columns", () => {
@@ -130,9 +134,13 @@ describe("TalentService.updateOwn — B1 columns", () => {
     }
   });
 
-  it.each(["OPEN", "NOT_LOOKING"])(
-    "clears busyUntil when the status becomes %s",
-    async (availabilityStatus) => {
+  it.each([
+    ["OPEN", "OPEN"],
+    ["NOT_LOOKING", "NOT_AVAILABLE"],
+    ["NOT_AVAILABLE", "NOT_AVAILABLE"],
+  ])(
+    "clears busyUntil and availableFrom when the status becomes %s",
+    async (availabilityStatus, stored) => {
       const { svc, repo } = make({
         availabilityStatus: "BUSY",
         busyUntil: new Date("2027-01-15T00:00:00.000Z"),
@@ -142,11 +150,49 @@ describe("TalentService.updateOwn — B1 columns", () => {
         UpdateTalentProfileInput.parse({ availabilityStatus }),
       );
       expect(repo.update.mock.calls[0][1]).toMatchObject({
-        availabilityStatus,
+        availabilityStatus: stored,
         busyUntil: null,
+        availableFrom: null,
       });
     },
   );
+
+  it.each(["LIMITED", "NOT_AVAILABLE"])(
+    "stores %s with its availableFrom day",
+    async (availabilityStatus) => {
+      const { svc, repo } = make();
+      await svc.updateOwn(
+        "u1",
+        UpdateTalentProfileInput.parse({
+          availabilityStatus,
+          availableFrom: "2027-02-01",
+        }),
+      );
+      expect(repo.update.mock.calls[0][1]).toMatchObject({
+        availabilityStatus,
+        busyUntil: null,
+        availableFrom: new Date("2027-02-01T00:00:00.000Z"),
+      });
+    },
+  );
+
+  it("refuses an availableFrom that is already today in Cairo, without writing", async () => {
+    jest.setSystemTime(new Date("2026-12-18T22:30:00.000Z"));
+    try {
+      const body = UpdateTalentProfileInput.parse({
+        availabilityStatus: "LIMITED",
+        availableFrom: "2026-12-19",
+      });
+      const { svc, repo } = make();
+      await expect(svc.updateOwn("u1", body)).rejects.toMatchObject({
+        code: "VALIDATION_FAILED",
+        params: { field: "availableFrom" },
+      });
+      expect(repo.update).not.toHaveBeenCalled();
+    } finally {
+      jest.setSystemTime(NOW);
+    }
+  });
 
   it("erases with null and clears lists with []", async () => {
     const { svc, repo } = make();
@@ -199,9 +245,10 @@ describe("TalentService.updateOwn — B1 columns", () => {
         busyUntil: "2026-12-18",
       });
       const { svc, repo } = make(null);
+      // UX phase B3a: the day is checked as the availableFrom it became.
       await expect(svc.createForUser("u1", body)).rejects.toMatchObject({
         code: "VALIDATION_FAILED",
-        params: { field: "busyUntil" },
+        params: { field: "availableFrom" },
       });
       expect(repo.create).not.toHaveBeenCalled();
     } finally {

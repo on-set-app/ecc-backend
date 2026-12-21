@@ -13,6 +13,7 @@ import { DiscoveryRepository } from "./discovery.repository";
 
 import type { Gender, TalentCategory } from "@prisma/client";
 import { emitSettled } from "../../common/events/emit-settled";
+import { isVerifiedProducer } from "../talent/helpers/visibility";
 
 // =============================================================================
 // RoleMatchListener — "new roles for you" job alerts.
@@ -78,10 +79,16 @@ export class RoleMatchListener {
       const categories = matchingCategories(
         normalizeTalentCategories(roles.map((r) => r.category)),
       );
+      // UX phase B3a: VERIFIED_PRODUCERS talent hears only of a verified
+      // producer's roles.
+      const producer = await this.repo.findProducerVerification(
+        payload.producerId,
+      );
       const matches = await this.repo.findMatchingTalentUsers(
         categories,
         ROLE_MATCH_FANOUT_CAP,
         payload.producerId,
+        producer !== null && isVerifiedProducer(producer),
       );
       if (matches.length === ROLE_MATCH_FANOUT_CAP) {
         this.logger.warn(
