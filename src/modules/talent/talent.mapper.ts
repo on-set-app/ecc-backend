@@ -53,6 +53,9 @@ export function toExternalCreditView(
     year: credit.year ?? null,
     client: credit.client ?? null,
     note: credit.note ?? null,
+    // Design profile fields.
+    projectTypeKey: credit.projectTypeKey ?? null,
+    billing: credit.billing ?? null,
   };
 }
 
@@ -142,6 +145,21 @@ const SHARED_KEYS = [
   // size goes wherever clothingSize goes.
   "voiceSample",
   "topSize",
+  // Design profile fields: casting attributes like eyeColor. nationality is
+  // not here: casting viewers only (toTalentPublicView).
+  "facialHair",
+  "remoteWork",
+  "workSchedule",
+  "actingExperience",
+  "commercialExperience",
+  "modelingExperience",
+  "specializations",
+  "actingGenres",
+  "rolePreferences",
+  "modelingPreferences",
+  "onCameraSpeaking",
+  "preferredIndustries",
+  "contentTypes",
 ] as const satisfies readonly (keyof TalentPublicView)[];
 
 /**
@@ -333,6 +351,8 @@ export function toTalentPublicView(
     // UX phase B3b: the chest / waist / hips rule.
     inseamCm: revealBody ? (owner.inseamCm ?? null) : null,
     shouldersCm: revealBody ? (owner.shouldersCm ?? null) : null,
+    // Design profile fields: producers past the gates and admins only.
+    nationality: casting ? (owner.nationality ?? null) : null,
     recentBrands: recentBrandsForOthers(owner.recentBrands ?? []),
     // B4: producers and admins see ready-per-tab from the stored readiness
     // (a ranking signal, so not on the PUBLIC view).
@@ -497,6 +517,21 @@ function toOwnerView(
     shouldersCm: talent.shouldersCm ?? null,
     topSize: talent.topSize ?? null,
     voiceSample: voice ? toMediaAssetView(voice) : null,
+    // Design profile fields.
+    nationality: talent.nationality ?? null,
+    facialHair: talent.facialHair ?? null,
+    remoteWork: talent.remoteWork ?? null,
+    workSchedule: talent.workSchedule ?? null,
+    actingExperience: talent.actingExperience ?? null,
+    commercialExperience: talent.commercialExperience ?? null,
+    modelingExperience: talent.modelingExperience ?? null,
+    specializations: [...(talent.specializations ?? [])],
+    actingGenres: [...(talent.actingGenres ?? [])],
+    rolePreferences: [...(talent.rolePreferences ?? [])],
+    modelingPreferences: [...(talent.modelingPreferences ?? [])],
+    onCameraSpeaking: talent.onCameraSpeaking ?? null,
+    preferredIndustries: [...(talent.preferredIndustries ?? [])],
+    contentTypes: [...(talent.contentTypes ?? [])],
     ...effectiveAvailability(
       talent.availabilityStatus,
       talent.busyUntil,

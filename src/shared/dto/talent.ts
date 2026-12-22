@@ -2,34 +2,44 @@ import { z } from "zod";
 import { EgyptGovernorates } from "../taxonomy/egypt";
 import {
   AvailabilityStatusInputValues,
+  ActingGenreValues,
   AvailabilityStatusValues,
   BloodTypeValues,
   BodyBuildValues,
   BrandCategoryValues,
   ClothingSizeValues,
+  ContentTypeValues,
+  CreditBillingValues,
   DialectValues,
   EducationLevelValues,
   EyeColorValues,
   EyewearValues,
+  ExperienceLevelValues,
+  FacialHairValues,
   GenderIdentityValues,
   GenderValues,
   genderOf,
   HairColorValues,
   HairLengthValues,
   HairTextureValues,
+  IndustryValues,
   LocationPrecisionValues,
   MaritalStatusValues,
+  ModelingPreferenceValues,
   normalizeTalentCategories,
   ProfileTabValues,
   ProfileVisibilityInputValues,
+  RolePreferenceValues,
   SkinToneValues,
   SocialPlatformValues,
   TalentCategoryInputValues,
   TalentCategoryValues,
   TalentPromptValues,
+  TalentSpecializationValues,
   StoredGenderValues,
   TravelReadinessInputValues,
   VerificationStatusValues,
+  WorkScheduleValues,
   type AvailabilityStatus,
   type AvailabilityStatusInput,
   type Gender,
@@ -39,6 +49,7 @@ import {
 } from "../enums";
 import { TRUST_LADDER_MAX } from "../constants/trust";
 import { FEAR_CHIPS, LOOK_CHANGE_CHIPS } from "../taxonomy/attributes";
+import { isCountryCode } from "../taxonomy/countries";
 import { NOT_OPEN_TO_CHIPS } from "../taxonomy/profile";
 import {
   BLOCK_NOTE_MAX,
@@ -713,6 +724,43 @@ const TalentMeasurementFields = {
 } as const;
 
 // =============================================================================
+// Design profile fields (docs/ux-phase/B9-design-profile-fields.md) — the
+// talent profile fields the new design shows that the API lacked. Optional
+// on every write: absent leaves the stored value, null erases it (a list
+// stores []). A list replaces the stored list and is deduplicated. On read,
+// nationality goes to the owner and casting viewers (producers past the
+// gates, admins) and is null for everyone else; every other field goes to
+// every audience, like eyeColor.
+// =============================================================================
+
+/** A list of one value set: at most every value once. */
+const valueList = <T extends readonly [string, ...string[]]>(values: T) =>
+  z.array(z.enum(values)).max(values.length).transform(dedupe).nullish();
+
+export const TalentDesignFields = {
+  // ISO 3166-1 alpha-2 (shared COUNTRY_CODES), any case in, upper case out.
+  nationality: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .refine(isCountryCode, { message: "must be an ISO 3166-1 alpha-2 code" })
+    .nullish(),
+  facialHair: z.enum(FacialHairValues).nullish(),
+  remoteWork: z.boolean().nullish(),
+  workSchedule: z.enum(WorkScheduleValues).nullish(),
+  actingExperience: z.enum(ExperienceLevelValues).nullish(),
+  commercialExperience: z.enum(ExperienceLevelValues).nullish(),
+  modelingExperience: z.enum(ExperienceLevelValues).nullish(),
+  specializations: valueList(TalentSpecializationValues),
+  actingGenres: valueList(ActingGenreValues),
+  rolePreferences: valueList(RolePreferenceValues),
+  modelingPreferences: valueList(ModelingPreferenceValues),
+  onCameraSpeaking: z.boolean().nullish(),
+  preferredIndustries: valueList(IndustryValues),
+  contentTypes: valueList(ContentTypeValues),
+} as const;
+
+// =============================================================================
 // External work (ON-SET Phase 4) — self-added credits, disclaimered on the
 // profile as "links you add yourself" vs the platform-verified Work
 // history. Wire-up of the Phase 2 ExternalCredit model.
@@ -726,6 +774,11 @@ export const ExternalCreditInput = z.object({
   year: z.number().int().min(1950).max(2100).optional(),
   client: z.string().trim().min(1).max(80).optional(),
   note: z.string().trim().min(1).max(200).optional(),
+  // Design profile fields: the credit's format, a key of the live project
+  // type list (GET /v1/taxonomy/project-types; 400 PROJECT_TYPE_INVALID for
+  // an unknown or archived one), and the billing.
+  projectTypeKey: z.string().trim().min(1).max(80).optional(),
+  billing: z.enum(CreditBillingValues).optional(),
 });
 export type ExternalCreditInput = z.infer<typeof ExternalCreditInput>;
 
@@ -736,6 +789,9 @@ export const ExternalCreditView = z.object({
   year: z.number().int().nullable(),
   client: z.string().nullable(),
   note: z.string().nullable(),
+  // Design profile fields (optional on the wire: builds in use don't read them).
+  projectTypeKey: z.string().nullable().optional(),
+  billing: z.enum(CreditBillingValues).nullable().optional(),
 });
 export type ExternalCreditView = z.infer<typeof ExternalCreditView>;
 
@@ -835,6 +891,8 @@ export const TalentProfileFields = z.object({
   ...TalentProfileDataFields,
   // UX phase B3b.
   ...TalentMeasurementFields,
+  // Design profile fields.
+  ...TalentDesignFields,
 });
 
 export const CreateTalentProfileInput = TalentProfileFields.superRefine(
@@ -1253,6 +1311,23 @@ export const TalentPublicView = z.object({
   shouldersCm: z.number().int().nullable().optional(),
   topSize: z.enum(ClothingSizeValues).nullable().optional(),
   voiceSample: MediaAssetView.nullable().optional(),
+  // Design profile fields (docs/ux-phase/B9-design-profile-fields.md),
+  // optional on the wire. nationality: the owner and casting viewers only
+  // (null for everyone else); the rest go to every audience.
+  nationality: z.string().nullable().optional(),
+  facialHair: z.enum(FacialHairValues).nullable().optional(),
+  remoteWork: z.boolean().nullable().optional(),
+  workSchedule: z.enum(WorkScheduleValues).nullable().optional(),
+  actingExperience: z.enum(ExperienceLevelValues).nullable().optional(),
+  commercialExperience: z.enum(ExperienceLevelValues).nullable().optional(),
+  modelingExperience: z.enum(ExperienceLevelValues).nullable().optional(),
+  specializations: z.array(z.enum(TalentSpecializationValues)).optional(),
+  actingGenres: z.array(z.enum(ActingGenreValues)).optional(),
+  rolePreferences: z.array(z.enum(RolePreferenceValues)).optional(),
+  modelingPreferences: z.array(z.enum(ModelingPreferenceValues)).optional(),
+  onCameraSpeaking: z.boolean().nullable().optional(),
+  preferredIndustries: z.array(z.enum(IndustryValues)).optional(),
+  contentTypes: z.array(z.enum(ContentTypeValues)).optional(),
   // Talent profile phase (B4). Owner only: `readiness` (live computed, the
   // talent's tabs in tab order) and `sectionsSavedAt`. CASTING (producers and
   // admins) only: `tabReady`, from the stored readiness. ABSENT for every

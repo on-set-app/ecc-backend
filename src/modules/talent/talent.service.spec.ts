@@ -23,6 +23,8 @@ import type { SkillTaxonomyService } from "../skill-taxonomy/skill-taxonomy.serv
 import { GuardianMinors } from "../guardian/guardian-minors";
 
 import { TalentService } from "./talent.service";
+import { ProjectTypeTaxonomyService } from "../project-type-taxonomy/project-type-taxonomy.service";
+import { ProjectTypeInvalidError } from "../project-type-taxonomy/project-type.errors";
 import type { TalentRepository } from "./talent.repository";
 
 type RepoMock = {
@@ -131,6 +133,20 @@ function baseProfile(overrides: Partial<TalentProfile> = {}): TalentProfile {
     inseamCm: null,
     shouldersCm: null,
     topSize: null,
+    nationality: null,
+    facialHair: null,
+    remoteWork: null,
+    workSchedule: null,
+    actingExperience: null,
+    commercialExperience: null,
+    modelingExperience: null,
+    specializations: [],
+    actingGenres: [],
+    rolePreferences: [],
+    modelingPreferences: [],
+    onCameraSpeaking: null,
+    preferredIndustries: [],
+    contentTypes: [],
     availabilityStatus: "OPEN",
     busyUntil: null,
     availableFrom: null,
@@ -222,6 +238,7 @@ describe("TalentService", () => {
       makeEventsStub(),
       seedSkillPicks(),
       GuardianMinors.fixed(false),
+      { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
     );
     const created = await svc.createForUser("u1", {
       displayName: "Omar",
@@ -251,6 +268,7 @@ describe("TalentService", () => {
       makeEventsStub(),
       seedSkillPicks(),
       GuardianMinors.fixed(false),
+      { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
     );
     // Canonical taxonomy values: 'جيتار' takes a PRO level; 'طبخ' is
     // unleveled (Practical group).
@@ -297,6 +315,7 @@ describe("TalentService", () => {
       makeEventsStub(),
       seedSkillPicks(),
       GuardianMinors.fixed(false),
+      { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
     );
     await svc.updateOwn("u1", {
       skillsDetailed: [{ skill: "بيانو", level: "هوبي" }],
@@ -329,6 +348,7 @@ describe("TalentService", () => {
         makeEventsStub(),
         seedSkillPicks(),
         GuardianMinors.fixed(false),
+        { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
       );
       await svc.updateOwn(
         "u1",
@@ -359,6 +379,7 @@ describe("TalentService", () => {
         makeEventsStub(),
         seedSkillPicks(),
         GuardianMinors.fixed(false),
+        { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
       );
 
     it("refuses an unknown skill or an off-scale level before writing", async () => {
@@ -444,6 +465,7 @@ describe("TalentService", () => {
           index: async () => licensed,
         } as unknown as SkillTaxonomyService),
         GuardianMinors.fixed(false),
+        { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
       );
       const repo = (svc as unknown as { repo: RepoMock }).repo;
       repo.findByUserId.mockResolvedValue(
@@ -501,6 +523,7 @@ describe("TalentService", () => {
       events as unknown as import("@nestjs/event-emitter").EventEmitter2,
       seedSkillPicks(),
       GuardianMinors.fixed(false),
+      { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
     );
     await svc.updateOwn("u1", { skills: ["بيانو"] });
 
@@ -526,6 +549,7 @@ describe("TalentService", () => {
       events as unknown as import("@nestjs/event-emitter").EventEmitter2,
       seedSkillPicks(),
       GuardianMinors.fixed(false),
+      { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
     );
     await svc.updateOwn("u1", { bio: "مجرد تحديث نبذة" });
 
@@ -541,6 +565,7 @@ describe("TalentService", () => {
       makeEventsStub(),
       seedSkillPicks(),
       GuardianMinors.fixed(false),
+      { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
     );
     await svc.updateOwn("u1", {
       bio: "Actor since 2015. Call 01011122233 or me@mail.com",
@@ -564,6 +589,7 @@ describe("TalentService", () => {
       makeEventsStub(),
       seedSkillPicks(),
       GuardianMinors.fixed(false),
+      { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
     );
     await expect(
       svc.createForUser("u1", {
@@ -598,6 +624,7 @@ describe("TalentService", () => {
       makeEventsStub(),
       seedSkillPicks(),
       GuardianMinors.fixed(false),
+      { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
     );
     const updated = await svc.updateOwn("u1", {
       displayName: "New Name",
@@ -621,6 +648,7 @@ describe("TalentService", () => {
       makeEventsStub(),
       seedSkillPicks(),
       GuardianMinors.fixed(false),
+      { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
     );
     await expect(svc.updateOwn("u1", { bio: "x" })).rejects.toBeInstanceOf(
       NotFoundError,
@@ -641,6 +669,7 @@ describe("TalentService", () => {
       makeEventsStub(),
       seedSkillPicks(),
       GuardianMinors.fixed(false),
+      { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
     );
     const view = await svc.getPublicView("t1");
     expect(view.age).toBeNull();
@@ -658,6 +687,7 @@ describe("TalentService", () => {
       makeEventsStub(),
       seedSkillPicks(),
       GuardianMinors.fixed(false),
+      { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
     );
     const view = await svc.getPublicView("t1");
     expect(view.city).toBeNull();
@@ -672,6 +702,7 @@ describe("TalentService", () => {
       makeEventsStub(),
       seedSkillPicks(),
       GuardianMinors.fixed(false),
+      { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
     );
     await expect(
       svc.getPublicView("t1", { userId: "otherUser", role: "TALENT" }),
@@ -699,6 +730,7 @@ describe("TalentService", () => {
         makeEventsStub(),
         seedSkillPicks(),
         GuardianMinors.fixed(false),
+        { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
       );
       await expect(
         svc.getPublicView("t1", { userId: "otherUser", role: "TALENT" }),
@@ -731,6 +763,7 @@ describe("TalentService", () => {
       makeEventsStub(),
       seedSkillPicks(),
       GuardianMinors.fixed(false),
+      { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
     );
 
     const stranger = await svc.getPublicView("t1", {
@@ -767,6 +800,7 @@ describe("TalentService", () => {
       makeEventsStub(),
       seedSkillPicks(),
       GuardianMinors.fixed(false),
+      { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
     );
     const view = await svc.getPublicView("t1", {
       userId: "u1",
@@ -788,6 +822,7 @@ describe("TalentService — Phase 4 comp-card", () => {
       makeEventsStub(),
       seedSkillPicks(),
       GuardianMinors.fixed(false),
+      { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
     );
   }
 
@@ -963,6 +998,7 @@ describe("TalentService.updateOwn — one-time prompts", () => {
       makeEventsStub(),
       seedSkillPicks(),
       GuardianMinors.fixed(false),
+      { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
     );
     await svc.updateOwn("u1", input);
     expect(repo.update).toHaveBeenCalledTimes(1);
@@ -1027,15 +1063,97 @@ describe("TalentService.updateOwn — one-time prompts", () => {
 });
 
 describe("TalentService — external credits", () => {
-  function makeSvc(repo: RepoMock) {
+  function makeSvc(
+    repo: RepoMock,
+    settable: jest.Mock = jest.fn(async (key: string) => ({ key })),
+  ) {
     return new TalentService(
       repo as unknown as TalentRepository,
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
       seedSkillPicks(),
       GuardianMinors.fixed(false),
+      { settable } as unknown as ProjectTypeTaxonomyService,
     );
   }
+
+  // Design profile fields: the credit's format and billing.
+  it("stores a live project type key and the billing with a credit", async () => {
+    const repo = makeRepo();
+    repo.findByUserId.mockResolvedValue(baseProfile());
+    repo.createExternalCredit.mockResolvedValue({
+      id: "ec2",
+      talentId: "t1",
+      title: "The Silent Room",
+      url: null,
+      year: 2026,
+      client: null,
+      note: null,
+      projectTypeKey: "short_film",
+      billing: "SUPPORTING",
+      createdAt: new Date("2026-12-01T00:00:00Z"),
+    });
+    const settable = jest.fn(async (key: string) => ({ key }));
+    const svc = makeSvc(repo, settable);
+
+    const view = await svc.addExternalCredit("u1", {
+      title: "The Silent Room",
+      year: 2026,
+      projectTypeKey: "short_film",
+      billing: "SUPPORTING",
+    });
+
+    expect(settable).toHaveBeenCalledWith("short_film");
+    expect(repo.createExternalCredit).toHaveBeenCalledWith(
+      "t1",
+      expect.objectContaining({
+        projectTypeKey: "short_film",
+        billing: "SUPPORTING",
+      }),
+      10,
+    );
+    expect(view).toMatchObject({
+      projectTypeKey: "short_film",
+      billing: "SUPPORTING",
+    });
+  });
+
+  it("refuses an unknown or archived project type and stores nothing", async () => {
+    const repo = makeRepo();
+    repo.findByUserId.mockResolvedValue(baseProfile());
+    const settable = jest.fn(async (key: string) => {
+      throw new ProjectTypeInvalidError(key, true);
+    });
+    const svc = makeSvc(repo, settable);
+
+    await expect(
+      svc.addExternalCredit("u1", {
+        title: "Old show",
+        projectTypeKey: "archived_type",
+      }),
+    ).rejects.toMatchObject({ code: "PROJECT_TYPE_INVALID", status: 400 });
+    expect(repo.createExternalCredit).not.toHaveBeenCalled();
+  });
+
+  it("does not look up a project type when the credit has none", async () => {
+    const repo = makeRepo();
+    repo.findByUserId.mockResolvedValue(baseProfile());
+    repo.createExternalCredit.mockResolvedValue({
+      id: "ec3",
+      talentId: "t1",
+      title: "Ad",
+      url: null,
+      year: null,
+      client: null,
+      note: null,
+      projectTypeKey: null,
+      billing: null,
+      createdAt: new Date("2026-12-01T00:00:00Z"),
+    });
+    const settable = jest.fn();
+    await makeSvc(repo, settable).addExternalCredit("u1", { title: "Ad" });
+    expect(settable).not.toHaveBeenCalled();
+  });
 
   it("creates a credit under the cap and returns the mapped view", async () => {
     const repo = makeRepo();
@@ -1066,6 +1184,8 @@ describe("TalentService — external credits", () => {
         year: 2024,
         client: null,
         note: null,
+        projectTypeKey: null,
+        billing: null,
       },
       10,
     );
@@ -1076,6 +1196,8 @@ describe("TalentService — external credits", () => {
       year: 2024,
       client: null,
       note: null,
+      projectTypeKey: null,
+      billing: null,
     });
   });
 
@@ -1134,6 +1256,7 @@ describe("TalentService.search", () => {
       makeEventsStub(),
       seedSkillPicks(),
       GuardianMinors.fixed(false),
+      { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
     );
 
     await expect(
@@ -1158,6 +1281,7 @@ describe("TalentService.search", () => {
       makeEventsStub(),
       seedSkillPicks(),
       GuardianMinors.fixed(false),
+      { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
     );
 
     await expect(
@@ -1205,6 +1329,7 @@ describe("TalentService.search", () => {
       makeEventsStub(),
       seedSkillPicks(),
       GuardianMinors.fixed(false),
+      { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
     );
 
     const result = await svc.search("u1", { limit: 20 } as never);
@@ -1228,6 +1353,7 @@ describe("TalentService.search", () => {
       makeEventsStub(),
       seedSkillPicks(),
       GuardianMinors.fixed(false),
+      { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
     );
 
     await svc.search("u1", { limit: 20, q: "nour" } as never);
@@ -1247,6 +1373,7 @@ describe("TalentService.search", () => {
       makeEventsStub(),
       seedSkillPicks(),
       GuardianMinors.fixed(false),
+      { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
     );
 
     const result = await svc.search("u1", { limit: 20 } as never);
@@ -1274,6 +1401,7 @@ describe("TalentService.search", () => {
       makeEventsStub(),
       seedSkillPicks(),
       GuardianMinors.fixed(false),
+      { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
     );
 
     await svc.search("u1", { ageMin: 25, ageMax: 35, limit: 20 } as never);
@@ -1311,6 +1439,7 @@ describe("TalentService.search", () => {
       makeEventsStub(),
       seedSkillPicks(),
       GuardianMinors.fixed(false),
+      { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
     );
 
     await svc.search("u1", { openToTravel: true, limit: 20 } as never);
@@ -1337,6 +1466,7 @@ describe("TalentService.search", () => {
       makeEventsStub(),
       seedSkillPicks(),
       GuardianMinors.fixed(false),
+      { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
     );
 
     await svc.search("u1", { limit: 20 } as never);
@@ -1384,6 +1514,7 @@ describe("TalentService.search", () => {
       makeEventsStub(),
       seedSkillPicks(),
       GuardianMinors.fixed(false),
+      { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
     );
 
     const result = await svc.search("u1", { limit: 20 } as never);
@@ -1427,6 +1558,7 @@ describe("TalentService.getPublicView — producer gating", () => {
       makeEventsStub(),
       seedSkillPicks(),
       GuardianMinors.fixed(false),
+      { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
     );
   }
   const PRODUCER_VIEWER = { userId: "u-prod", role: "PRODUCER" as const };
@@ -1806,6 +1938,7 @@ describe("TalentService.getPublicView — audiences (QA 2026-11-02)", () => {
       makeEventsStub(),
       seedSkillPicks(),
       GuardianMinors.fixed(false),
+      { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
     );
   }
   function profile() {
@@ -1923,6 +2056,7 @@ describe("TalentService.getPublicView — saved flag (B5)", () => {
       makeEventsStub(),
       seedSkillPicks(),
       GuardianMinors.fixed(false),
+      { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
     );
   }
 
@@ -2044,6 +2178,7 @@ describe("TalentService — redaction of public text (QA 2026-11-02)", () => {
       makeEventsStub(),
       seedSkillPicks(),
       GuardianMinors.fixed(false),
+      { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
     );
   }
 
@@ -2108,6 +2243,7 @@ describe("TalentService.listBlockedProducers", () => {
       makeEventsStub(),
       seedSkillPicks(),
       GuardianMinors.fixed(false),
+      { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
     );
   }
 

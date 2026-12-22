@@ -70,6 +70,7 @@ import {
   type TalentWithMedia,
 } from "./talent.mapper";
 import { TalentRepository, type TalentSearchFilter } from "./talent.repository";
+import { ProjectTypeTaxonomyService } from "../project-type-taxonomy/project-type-taxonomy.service";
 import { emitSettled } from "../../common/events/emit-settled";
 
 // Comp-card write of travelReadiness also derives the legacy boolean so
@@ -104,6 +105,8 @@ export class TalentService {
     private readonly skillPicks: SkillPickValidator,
     // UX phase B7: who may reach a minor's profile depends on the switch.
     private readonly guardianMinors: GuardianMinors,
+    // Design profile fields: a credit's format is a live project type key.
+    private readonly projectTypes: ProjectTypeTaxonomyService,
   ) {}
 
   async createForUser(
@@ -562,6 +565,11 @@ export class TalentService {
   ): Promise<ExternalCreditView> {
     const current = await this.repo.findByUserId(userId);
     if (!current) throw new NotFoundError("Talent profile not found");
+    // Design profile fields: 400 PROJECT_TYPE_INVALID for an unknown or
+    // archived type, as on a project.
+    if (input.projectTypeKey !== undefined) {
+      await this.projectTypes.settable(input.projectTypeKey);
+    }
 
     const created = await this.repo.createExternalCredit(
       current.id,
@@ -572,6 +580,8 @@ export class TalentService {
         year: input.year ?? null,
         client: redactContactDetails(input.client) ?? null,
         note: redactContactDetails(input.note) ?? null,
+        projectTypeKey: input.projectTypeKey ?? null,
+        billing: input.billing ?? null,
       },
       EXTERNAL_CREDITS_MAX,
     );

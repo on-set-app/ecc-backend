@@ -371,6 +371,102 @@ enum HairLength {
   LONG
 }
 
+// --- Design profile fields (docs/ux-phase/B9-design-profile-fields.md) -----
+// Value lists for the talent profile fields the new design shows. Every
+// column that uses them is optional: null / [] is "not said".
+enum FacialHair {
+  NONE
+  STUBBLE
+  SHORT_BEARD
+  FULL_BEARD
+  MOUSTACHE
+  GOATEE
+}
+
+enum WorkSchedule {
+  FLEXIBLE
+  WEEKDAYS
+  WEEKENDS
+  EVENINGS
+}
+
+enum ExperienceLevel {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+}
+
+// Actor and commercial specializations. A model's specialization is the
+// modeling kind (FASHION_MODEL, …), a voice talent's comes from the voice
+// skills and a content creator's from contentTypes.
+enum TalentSpecialization {
+  FILM_TV
+  THEATRE
+  COMEDY
+  COMMERCIAL_ACTING
+  PRODUCT_DEMO
+  TESTIMONIAL
+  PRESENTING
+}
+
+enum ActingGenre {
+  DRAMA
+  COMEDY
+  THRILLER
+  ACTION
+  ROMANCE
+  HORROR
+  HISTORICAL
+  FAMILY
+}
+
+enum RolePreference {
+  LEAD
+  SUPPORTING
+  SPEAKING
+  NON_SPEAKING
+  BACKGROUND
+}
+
+enum ModelingPreference {
+  ECOMMERCE
+  LOOKBOOK
+  STREETWEAR
+  FASHION_CAMPAIGN
+  EDITORIAL
+}
+
+// The brand categories plus RETAIL and HOSPITALITY. A list of its own, so
+// builds that read recentBrands never meet a category they don't know.
+enum Industry {
+  FOOD_DRINKS
+  TELECOM
+  BANKING
+  CARS
+  BEAUTY
+  FASHION
+  TECH
+  RETAIL
+  HOSPITALITY
+  OTHER
+}
+
+enum ContentType {
+  UGC
+  PRODUCT_PRESENTATION
+  LIFESTYLE
+  REVIEW
+  TUTORIAL
+  LIVE
+}
+
+enum CreditBilling {
+  LEAD
+  SUPPORTING
+  FEATURED
+  BACKGROUND
+}
+
 enum EyeColor {
   BROWN
   HAZEL
@@ -867,6 +963,26 @@ model TalentProfile {
   // input for match scores and producer search. Recomputed in the same
   // transaction as every input write (helpers/readiness.ts syncReadyTabs).
   readyTabs       ProfileTab[] @default([])
+
+  // --- Design profile fields (docs/ux-phase/B9-design-profile-fields.md).
+  // All optional; null / [] is "not said". nationality is ISO 3166-1
+  // alpha-2 (CHECK in migration 20261222150000) and goes to the owner and
+  // casting viewers only; every other field goes wherever eyeColor goes.
+  nationality          String?
+  facialHair           FacialHair?
+  remoteWork           Boolean?
+  workSchedule         WorkSchedule?
+  // Experience per profile tab (Acting / Commercial / Modeling).
+  actingExperience     ExperienceLevel?
+  commercialExperience ExperienceLevel?
+  modelingExperience   ExperienceLevel?
+  specializations      TalentSpecialization[] @default([])
+  actingGenres         ActingGenre[]          @default([])
+  rolePreferences      RolePreference[]       @default([])
+  modelingPreferences  ModelingPreference[]   @default([])
+  onCameraSpeaking     Boolean?
+  preferredIndustries  Industry[]             @default([])
+  contentTypes         ContentType[]          @default([])
 
   mediaAssets  MediaAsset[]
   completeness Int          @default(0)
@@ -2399,16 +2515,21 @@ model ClientLinkPick {
 // Self-reported off-platform work (Phase 4 "External work" section —
 // rendered with a "not verified by ON-SET" disclaimer).
 model ExternalCredit {
-  id        String        @id @default(cuid())
-  talentId  String
-  talent    TalentProfile @relation(fields: [talentId], references: [id], onDelete: Cascade)
-  title     String
-  url       String?
-  year      Int?
+  id             String         @id @default(cuid())
+  talentId       String
+  talent         TalentProfile  @relation(fields: [talentId], references: [id], onDelete: Cascade)
+  title          String
+  url            String?
+  year           Int?
   // Phase 4: "Client: {name}" line on the external-work card.
-  client    String?
-  note      String?
-  createdAt DateTime      @default(now())
+  client         String?
+  note           String?
+  // Design profile fields: the credit's format (a project type key, checked
+  // against the live list on write; kept as text so archiving a type never
+  // touches a credit) and billing.
+  projectTypeKey String?
+  billing        CreditBilling?
+  createdAt      DateTime       @default(now())
 
   @@index([talentId])
 }
