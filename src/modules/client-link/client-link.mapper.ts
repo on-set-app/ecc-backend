@@ -6,10 +6,11 @@ import type {
 } from "@shared";
 
 import {
+  entryAudience,
   isEntryVisible,
-  linkProducerIds,
   linkStatus,
   publicTalentName,
+  type EntryAudience,
 } from "./client-link.eligibility";
 import type {
   ClientLinkDetailRow,
@@ -28,6 +29,7 @@ export function toClientLinkView(
   url: string,
   now: Date = new Date(),
 ): ClientLinkView {
+  const audience = entryAudience(row, now);
   return {
     id: row.id,
     projectId: row.projectId,
@@ -44,7 +46,7 @@ export function toClientLinkView(
     pin: row.pin,
     entryCount: row._count.entries,
     visibleEntryCount: row.entries.filter((e) =>
-      isEntryVisible(e.application, linkProducerIds(row)),
+      isEntryVisible(e.application, audience),
     ).length,
     viewCount: row.viewCount,
     lastViewedAt: iso(row.lastViewedAt),
@@ -57,7 +59,7 @@ type DetailEntry = ClientLinkDetailRow["entries"][number];
 
 function toEntryView(
   entry: DetailEntry,
-  producerIds: readonly string[],
+  audience: EntryAudience,
 ): ClientLinkEntryView {
   const { talent } = entry.application;
   const photo = talent.mediaAssets[0];
@@ -66,7 +68,7 @@ function toEntryView(
     position: entry.position,
     talentName: publicTalentName(talent),
     photoUrl: photo ? (photo.thumbUrl ?? photo.url) : null,
-    visibleToClient: isEntryVisible(entry.application, producerIds),
+    visibleToClient: isEntryVisible(entry.application, audience),
   };
 }
 
@@ -101,10 +103,10 @@ export function toClientLinkDetail(
   url: string,
   now: Date = new Date(),
 ): ClientLinkDetail {
-  const producerIds = linkProducerIds(row);
+  const audience = entryAudience(row, now);
   return {
     ...toClientLinkView(row, url, now),
-    entries: row.entries.map((e) => toEntryView(e, producerIds)),
+    entries: row.entries.map((e) => toEntryView(e, audience)),
     latestSubmission: toSubmissionView(row),
   };
 }

@@ -61,6 +61,15 @@ function visibleEntry(
   };
 }
 
+/** UX phase B3a: an unverified producer's verification columns. */
+const PRODUCER_POLICY = {
+  entityType: "INDIVIDUAL",
+  verified: false,
+  verifiedAt: null,
+  verificationExpiresAt: null,
+  verifiedEntityType: null,
+} as const;
+
 function viewRow(
   overrides: Partial<ClientLinkViewRow> = {},
 ): ClientLinkViewRow {
@@ -85,8 +94,10 @@ function viewRow(
     picksNotifiedAt: null,
     role: { title: "Lead" },
     _count: { entries: 2 },
-    project: { producerId: "prod1" },
-    owner: { producerProfile: { id: "prod1" } },
+    // UX phase B3a: the producer's verification decides who is listed.
+    project: { producerId: "prod1", producer: PRODUCER_POLICY },
+    // UX phase B6: the link's creator, here the owner.
+    owner: { producerProfile: { id: "prod1", ...PRODUCER_POLICY } },
     entries: [visibleEntry(), visibleEntry({ status: "WITHDRAWN" })],
     ...overrides,
   };

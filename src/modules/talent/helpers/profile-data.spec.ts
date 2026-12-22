@@ -4,6 +4,7 @@ import {
   assertProfileDates,
   findProfileDateIssues,
   profileDataColumns,
+  travelGovernoratesColumn,
 } from "./profile-data";
 
 // Talent profile phase (B1): the exact Cairo-day re-check and the columns a
@@ -39,24 +40,26 @@ describe("findProfileDateIssues — exact Cairo calendar", () => {
     ).toEqual(["recentBrands.2.month"]);
   });
 
-  it("measures busyUntil from the Cairo day", () => {
-    const busy = (busyUntil: string) =>
+  // UX phase B3a: an old app's BUSY + busyUntil arrives here as
+  // NOT_AVAILABLE + availableFrom (busyUntil + 1), so one rule covers both.
+  it("measures availableFrom from the Cairo day", () => {
+    const from = (availableFrom: string) =>
       findProfileDateIssues(
-        { availabilityStatus: "BUSY", busyUntil },
+        { availabilityStatus: "NOT_AVAILABLE", availableFrom },
         NEW_YEAR_IN_CAIRO,
       ).map((i) => i.path.join("."));
     // The UTC day is 2026-12-31, but it is already 2027-01-01 in Cairo.
-    expect(busy("2026-12-31")).toEqual(["busyUntil"]);
-    expect(busy("2027-01-01")).toEqual([]);
-    expect(busy("2028-01-01")).toEqual([]);
-    expect(busy("2028-01-02")).toEqual(["busyUntil"]);
+    expect(from("2027-01-01")).toEqual(["availableFrom"]);
+    expect(from("2027-01-02")).toEqual([]);
+    expect(from("2028-01-02")).toEqual([]);
+    expect(from("2028-01-03")).toEqual(["availableFrom"]);
   });
 
-  it("ignores busyUntil unless the status is BUSY, and an empty body", () => {
+  it("ignores a status without a day, and an empty body", () => {
     const now = new Date("2026-12-19T10:00:00Z");
     expect(
       findProfileDateIssues(
-        { availabilityStatus: "OPEN", busyUntil: null },
+        { availabilityStatus: "LIMITED", availableFrom: null },
         now,
       ),
     ).toEqual([]);
@@ -69,7 +72,7 @@ describe("assertProfileDates", () => {
     let caught: unknown;
     try {
       assertProfileDates(
-        { availabilityStatus: "BUSY", busyUntil: "2026-01-01" },
+        { availabilityStatus: "LIMITED", availableFrom: "2026-12-19" },
         new Date("2026-12-19T10:00:00Z"),
       );
     } catch (err) {
@@ -79,14 +82,14 @@ describe("assertProfileDates", () => {
     expect(caught).toMatchObject({
       code: "VALIDATION_FAILED",
       status: 400,
-      params: { field: "busyUntil" },
+      params: { field: "availableFrom" },
     });
   });
 
   it("passes a valid body", () => {
     expect(() =>
       assertProfileDates(
-        { availabilityStatus: "BUSY", busyUntil: "2027-01-01" },
+        { availabilityStatus: "LIMITED", availableFrom: "2027-01-01" },
         new Date("2026-12-19T10:00:00Z"),
       ),
     ).not.toThrow();
@@ -172,19 +175,21 @@ describe("profileDataColumns", () => {
     expect(JSON.stringify(out)).not.toContain("me@x.com");
   });
 
-  it("stores busyUntil only with BUSY, and clears it with OPEN / NOT_LOOKING", () => {
+  it("writes availableFrom with the status, and always clears busyUntil", () => {
     expect(
       profileDataColumns({
-        availabilityStatus: "BUSY",
-        busyUntil: "2027-01-10",
+        availabilityStatus: "NOT_AVAILABLE",
+        availableFrom: "2027-01-10",
       }),
     ).toEqual({
-      availabilityStatus: "BUSY",
-      busyUntil: new Date("2027-01-10T00:00:00.000Z"),
+      availabilityStatus: "NOT_AVAILABLE",
+      availableFrom: new Date("2027-01-10T00:00:00.000Z"),
+      busyUntil: null,
     });
-    for (const status of ["OPEN", "NOT_LOOKING"] as const) {
+    for (const status of ["OPEN", "LIMITED"] as const) {
       expect(profileDataColumns({ availabilityStatus: status })).toEqual({
         availabilityStatus: status,
+        availableFrom: null,
         busyUntil: null,
       });
     }
@@ -197,13 +202,14 @@ describe("profileDataColumns", () => {
         recentBrands: null,
         notOpenTo: null,
         availabilityStatus: null,
-        busyUntil: null,
+        availableFrom: null,
       }),
     ).toEqual({
       training: [],
       recentBrands: [],
       notOpenTo: [],
       availabilityStatus: "OPEN",
+      availableFrom: null,
       busyUntil: null,
     });
   });
@@ -250,5 +256,38 @@ describe("profileDataColumns", () => {
       new Date("2026-12-31T22:30:00.000Z"),
     );
     expect(out.recentBrands?.map((b) => b.month)).toEqual(["2026-01"]);
+  });
+});
+
+// UX phase B3a.
+describe("travelGovernoratesColumn", () => {
+  it("writes nothing without travelReadiness", () => {
+    expect(travelGovernoratesColumn(undefined, ["Cairo"], [])).toEqual({});
+  });
+
+  it("stores the list sent with SELECTED_GOVERNORATES", () => {
+    expect(
+      travelGovernoratesColumn("SELECTED_GOVERNORATES", ["Giza"], ["Cairo"]),
+    ).toEqual({ travelGovernorates: ["Giza"] });
+  });
+
+  it("keeps the stored list when none was sent", () => {
+    expect(
+      travelGovernoratesColumn("SELECTED_GOVERNORATES", undefined, ["Cairo"]),
+    ).toEqual({ travelGovernorates: ["Cairo"] });
+  });
+
+  it("refuses SELECTED_GOVERNORATES with no list at all", () => {
+    expect(() =>
+      travelGovernoratesColumn("SELECTED_GOVERNORATES", undefined, []),
+    ).toThrow(ValidationError);
+  });
+
+  it("clears the list with any other value, null included", () => {
+    for (const readiness of ["ALL_EGYPT", "OWN_GOVERNORATE", null] as const) {
+      expect(travelGovernoratesColumn(readiness, null, ["Cairo"])).toEqual({
+        travelGovernorates: [],
+      });
+    }
   });
 });

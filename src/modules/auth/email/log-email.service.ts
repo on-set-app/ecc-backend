@@ -1,9 +1,9 @@
 import { Injectable, Logger } from "@nestjs/common";
 
 import type {
+  AccountCodeEmail,
   EmailPort,
   LoginCodeEmail,
-  PasswordResetEmail,
   ProjectInviteEmail,
 } from "../ports/email.port";
 
@@ -11,9 +11,10 @@ import { redactEmail } from "./redact-email";
 
 // Development and test adapter: logs the code instead of sending it, so a
 // local run needs no Resend key. env.schema refuses it in production.
-// A password reset link is a sign-in credential and is never logged, here
-// either: only that one would have been sent. Set RESEND_API_KEY (or read it
-// from a test's capturing port) to follow the link locally.
+// An account code (UX phase B1: password reset, email verification) is never
+// logged, here either: a reset code with the address sets a password. Only
+// that one would have been sent; locally, OTP_DEV_FIXED_CODE stands in for it
+// (AccountCodeService), or read it from a test's capturing port.
 @Injectable()
 export class LogEmailService implements EmailPort {
   private readonly logger = new Logger(LogEmailService.name);
@@ -24,9 +25,9 @@ export class LogEmailService implements EmailPort {
     );
   }
 
-  async sendPasswordReset(message: PasswordResetEmail): Promise<void> {
+  async sendAccountCode(message: AccountCodeEmail): Promise<void> {
     this.logger.log(
-      `[log-email] password reset link for ${redactEmail(message.to)} (${message.locale}); link withheld from the log`,
+      `[log-email] ${message.purpose} code for ${redactEmail(message.to)} (${message.locale}); code withheld from the log`,
     );
   }
 

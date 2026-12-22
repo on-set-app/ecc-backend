@@ -36,6 +36,7 @@ import {
 } from "../../common/errors/domain-errors";
 import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
+import { consentWrite } from "../consent/consent-write";
 import { ProducerRepository } from "../producer/producer.repository";
 import {
   hiddenFromMember,
@@ -48,7 +49,11 @@ import {
   talentHasNotBlocked,
   type BookingPair,
 } from "./booking-closed";
-import { toBookingView, type BookingWithEmbeds } from "./booking.mapper";
+import {
+  canRevealProducerPhone,
+  toBookingView,
+  type BookingWithEmbeds,
+} from "./booking.mapper";
 import { BookingRepository } from "./booking.repository";
 import { emitSettled } from "../../common/events/emit-settled";
 
@@ -217,6 +222,7 @@ export class BookingService {
           note: redactContactDetails(input.note) ?? null,
         },
         { talentId: app.talentId, producerId: projectProducerId },
+        consentWrite(userId, input.consents),
       );
     } catch (err) {
       if (isUniqueViolation(err)) {
@@ -560,13 +566,20 @@ export class BookingService {
     return toBookingView(updated, "full", { viewer: "talent" });
   }
 
-  /** Talent-side single read (booking detail screen). */
+  /**
+   * Talent-side single read (booking detail screen). UX phase B3b: with the
+   * producer's phone on an ACCEPTED booking (canRevealProducerPhone).
+   */
   async getOneForTalent(
     userId: string,
     bookingId: string,
   ): Promise<BookingView> {
     const booking = await this.expectTalentOwnership(userId, bookingId);
-    return toBookingView(booking, "full", { viewer: "talent" });
+    const phones = await this.producerPhonesFor([booking]);
+    return toBookingView(booking, "full", {
+      viewer: "talent",
+      producerPhone: phones.get(booking.id) ?? null,
+    });
   }
 
   /** Talent-side list (used inside the applications screen + detail). */
@@ -586,7 +599,30 @@ export class BookingService {
       cursorId,
       limit: query.limit,
     });
-    return this.paginate(rows, query.limit, "talent");
+    // UX phase B3b: the producer's phone on the page's ACCEPTED bookings.
+    const phones = await this.producerPhonesFor(rows.slice(0, query.limit));
+    return this.paginate(rows, query.limit, "talent", phones);
+  }
+
+  /**
+   * UX phase B3b: booking id → the project owner's phone, for the bookings
+   * whose talent read may carry it (canRevealProducerPhone). One query.
+   */
+  private async producerPhonesFor(
+    bookings: readonly BookingWithEmbeds[],
+  ): Promise<Map<string, string | null>> {
+    const revealed = bookings.filter((b) =>
+      canRevealProducerPhone(b, "talent"),
+    );
+    const phones = await this.repo.findProducerPhones(
+      revealed.map((b) => b.role.project.producerId),
+    );
+    return new Map(
+      revealed.map((b) => [
+        b.id,
+        phones.get(b.role.project.producerId) ?? null,
+      ]),
+    );
   }
 
   /**
@@ -641,6 +677,8 @@ export class BookingService {
     rows: BookingWithEmbeds[],
     limit: number,
     embed: "talent" | "producer",
+    // UX phase B3b: the talent's list passes the producer phones it may show.
+    producerPhones?: ReadonlyMap<string, string | null>,
   ): BookingListResult {
     const hasMore = rows.length > limit;
     // The embed axis and the viewer axis coincide on the list reads — a
@@ -648,7 +686,12 @@ export class BookingService {
     // safe to derive here. The 'full' reads above cannot do this, which is
     // why they pass `viewer` by hand.
     const items = (hasMore ? rows.slice(0, limit) : rows).map((r) =>
-      toBookingView(r, embed, { viewer: embed }),
+      toBookingView(r, embed, {
+        viewer: embed,
+        ...(producerPhones && {
+          producerPhone: producerPhones.get(r.id) ?? null,
+        }),
+      }),
     );
     const nextCursor =
       hasMore && items.length > 0

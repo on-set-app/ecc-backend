@@ -11,6 +11,8 @@ import {
 } from "@shared";
 
 import { ageFrom } from "../application/application.mapper";
+import { isListedFor, isVerifiedProducer } from "../talent/helpers/visibility";
+import type { PolicyProfile } from "../verification/producer-verification.policy";
 
 // =============================================================================
 // Who and what a client link may show — pure rules (ON-SET 2, Decision 5).
@@ -47,6 +49,45 @@ export interface EntryApplicationRow {
   readonly status: ApplicationStatus;
   readonly selectedMediaIds: readonly string[];
   readonly talent: EntryTalentRow;
+}
+
+/**
+ * UX phase B3a: whose page it is. A client link is the producer's share of
+ * their applicants, so a talent shows on it only where the talent is listed
+ * for that producer (helpers/visibility.ts): a VERIFIED_PRODUCERS talent
+ * only while the producer's verification is live.
+ * UX phase B6: a link a team member made is their share too, so the rule
+ * covers both producers (`linkProducerIds`): a block of either hides the
+ * talent, and a VERIFIED_PRODUCERS talent shows only while both are
+ * verified.
+ */
+export interface EntryAudience {
+  readonly producerIds: readonly string[];
+  readonly producerVerified: boolean;
+}
+
+/** The link fields `entryAudience` reads (UX phase B3a, B6). */
+export interface LinkAudience extends LinkProducers {
+  readonly project: {
+    readonly producerId: string;
+    readonly producer: PolicyProfile;
+  };
+  readonly owner: {
+    readonly producerProfile: (PolicyProfile & { readonly id: string }) | null;
+  };
+}
+
+export function entryAudience(link: LinkAudience, now: Date): EntryAudience {
+  const creator = link.owner.producerProfile;
+  const creatorVerified =
+    creator === null ||
+    creator.id === link.project.producerId ||
+    isVerifiedProducer(creator, now);
+  return {
+    producerIds: linkProducerIds(link),
+    producerVerified:
+      isVerifiedProducer(link.project.producer, now) && creatorVerified,
+  };
 }
 
 export interface LinkLifecycle {
@@ -126,14 +167,15 @@ export function linkProducerIds(link: LinkProducers): string[] {
 /**
  * Whether one person may appear on the client page right now. An entry drops
  * out silently when the application is withdrawn; the talent's account is
- * deleted, suspended or moderated; the talent blocked one of `producerIds`
- * (`linkProducerIds`); the profile is HIDDEN; or the talent is a minor (a
- * public, unauthenticated page is no place for a child's photos, whatever
- * the role).
+ * deleted, suspended or moderated; the talent blocked one of the link's
+ * producers (`EntryAudience.producerIds`); the talent is not listed for them
+ * (UX phase B3a: HIDDEN, the legacy APPLICATIONS_ONLY, or VERIFIED_PRODUCERS
+ * while they are not verified); or the talent is a minor (a public,
+ * unauthenticated page is no place for a child's photos, whatever the role).
  */
 export function isEntryVisible(
   application: EntryApplicationRow,
-  producerIds: readonly string[],
+  audience: EntryAudience,
 ): boolean {
   const { talent } = application;
   return (
@@ -143,8 +185,10 @@ export function isEntryVisible(
     !talent.user.deletedAt &&
     !talent.user.suspendedAt &&
     !isUnderage(talent) &&
-    talent.visibility !== "HIDDEN" &&
-    !producerIds.some((id) => talent.blockedProducers.includes(id))
+    // UX phase B3a: listed for this producer (helpers/visibility.ts).
+    isListedFor(talent.visibility, audience.producerVerified) &&
+    // UX phase B6: blocked none of the link's producers.
+    !audience.producerIds.some((id) => talent.blockedProducers.includes(id))
   );
 }
 

@@ -9,6 +9,81 @@ export const Roles = {
 export const GenderValues = ["MALE", "FEMALE", "OTHER"] as const;
 export type Gender = (typeof GenderValues)[number];
 
+// =============================================================================
+// UX phase B3a — the new gender list (docs/ux-phase/B3a-value-lists.md).
+// -----------------------------------------------------------------------------
+// The `gender` key keeps GenderValues: shipped app builds send it back on
+// every profile save and check it against that list, so it never carries a
+// value they do not know. The new list travels in its own key,
+// `genderIdentity` (GenderIdentityValues). The column holds either list
+// (StoredGenderValues): an old build's OTHER stays OTHER until the separate
+// value-mapping migration runs.
+// =============================================================================
+export const GenderIdentityValues = [
+  "MALE",
+  "FEMALE",
+  "NON_BINARY",
+  "PREFER_NOT_TO_SAY",
+] as const;
+export type GenderIdentity = (typeof GenderIdentityValues)[number];
+
+/** Every value TalentProfile.gender and Role.gender can hold. */
+export const StoredGenderValues = [
+  ...GenderValues,
+  "NON_BINARY",
+  "PREFER_NOT_TO_SAY",
+] as const;
+export type StoredGender = (typeof StoredGenderValues)[number];
+
+/** The `gender` key: NON_BINARY and PREFER_NOT_TO_SAY read OTHER. */
+export function genderOf(stored: StoredGender): Gender {
+  return stored === "NON_BINARY" || stored === "PREFER_NOT_TO_SAY"
+    ? "OTHER"
+    : stored;
+}
+
+/**
+ * The `genderIdentity` key. OTHER never said which identity, so it reads
+ * PREFER_NOT_TO_SAY: NON_BINARY would state a fact the talent never gave.
+ */
+export function genderIdentityOf(stored: StoredGender): GenderIdentity {
+  return stored === "OTHER" ? "PREFER_NOT_TO_SAY" : stored;
+}
+
+/**
+ * The stored talent genders a search filter finds. OTHER (an old build's
+ * filter) finds everyone the `gender` key shows as OTHER; a value of the new
+ * list finds the talents whose `genderIdentity` reads it, so
+ * PREFER_NOT_TO_SAY also finds a stored OTHER.
+ */
+export function talentGendersFound(filter: StoredGender): StoredGender[] {
+  return StoredGenderValues.filter((stored) =>
+    filter === "OTHER"
+      ? genderOf(stored) === "OTHER"
+      : genderIdentityOf(stored) === filter,
+  );
+}
+
+/**
+ * Does a role's gender take this talent? Compared on the `gender` list, so
+ * every pairing keeps the answer it had before the new values: a role for
+ * OTHER (a row from before production round 1) takes a talent stored OTHER,
+ * and anyone neither male nor female. Null takes everyone.
+ */
+export function roleGenderTakes(
+  role: StoredGender | null,
+  talent: StoredGender,
+): boolean {
+  return role === null || genderOf(role) === genderOf(talent);
+}
+
+/** The stored role genders a role-feed gender filter finds (same rule). */
+export function roleGendersFound(filter: StoredGender): StoredGender[] {
+  return StoredGenderValues.filter(
+    (stored) => genderOf(stored) === genderOf(filter),
+  );
+}
+
 // Production round 1 (decision 4) — what a ROLE can ask for. A casting call
 // targets men or women; the talent-side Gender enum (with OTHER) is untouched.
 export const RoleGenderValues = [
@@ -558,20 +633,45 @@ export type RolePayStatus = (typeof RolePayStatusValues)[number];
 export const DiscoverSortValues = ["MATCH", "NEWEST"] as const;
 export type DiscoverSort = (typeof DiscoverSortValues)[number];
 
+// UX phase B3a: the visibility list. VERIFIED_PRODUCERS is new;
+// APPLICATIONS_ONLY is a legacy value: still accepted, stored as sent and
+// carried by the `visibility` key (shipped builds know it), and every rule
+// treats it as HIDDEN (coerceProfileVisibility), the one value that does not
+// widen who sees the talent.
 export const ProfileVisibilityValues = [
   "PUBLIC",
-  "APPLICATIONS_ONLY",
+  "VERIFIED_PRODUCERS",
   "HIDDEN",
 ] as const;
 export type ProfileVisibility = (typeof ProfileVisibilityValues)[number];
 
+// UX phase B3a: legacy visibility values; *InputValues is every value the
+// API accepts, stores and carries.
+export const LegacyProfileVisibilityValues = ["APPLICATIONS_ONLY"] as const;
+export type LegacyProfileVisibility =
+  (typeof LegacyProfileVisibilityValues)[number];
+export const ProfileVisibilityInputValues = [
+  ...ProfileVisibilityValues,
+  ...LegacyProfileVisibilityValues,
+] as const;
+export type ProfileVisibilityInput =
+  (typeof ProfileVisibilityInputValues)[number];
+
+export function coerceProfileVisibility(
+  value: ProfileVisibilityInput,
+): ProfileVisibility {
+  return value === "APPLICATIONS_ONLY" ? "HIDDEN" : value;
+}
+
 export const LocationPrecisionValues = ["CITY", "GOVERNORATE"] as const;
 export type LocationPrecision = (typeof LocationPrecisionValues)[number];
 
-// Production round 3: AUDIO (dialect voice samples) is retired. It stays in
-// the PG MediaKind enum for the soft-deleted rows; the API neither accepts
-// nor emits it.
-export const MediaKindValues = ["IMAGE", "VIDEO"] as const;
+// Production round 3 retired AUDIO (dialect voice samples). UX phase B3b:
+// AUDIO is back as the talent's one voice sample. It never enters the
+// gallery (GET /v1/media, TalentPublicView.media): it is read from
+// TalentPublicView.voiceSample, so builds that know only IMAGE and VIDEO
+// never meet it.
+export const MediaKindValues = ["IMAGE", "VIDEO", "AUDIO"] as const;
 export type MediaKind = (typeof MediaKindValues)[number];
 
 // Social platforms a talent may link on their public profile. Rendered as
@@ -863,6 +963,16 @@ export const MessageKinds = {
 export const ThreadStateValues = ["OPEN", "CLOSED"] as const;
 export type ThreadState = (typeof ThreadStateValues)[number];
 
+// UX phase B2: why a reply target was refused (REPLY_TARGET_INVALID's
+// params.reason). NOT_IN_THREAD covers an unknown id and a message of
+// another thread alike, so other threads' ids are never confirmed.
+export const ReplyTargetRefusalReasonValues = [
+  "NOT_IN_THREAD",
+  "SYSTEM_MESSAGE",
+] as const;
+export type ReplyTargetRefusalReason =
+  (typeof ReplyTargetRefusalReasonValues)[number];
+
 // Anti-leakage classifier — what kind of disallowed content was detected
 // in a USER message body. Drives the sanitization label shown to the
 // sender ("we removed a phone number / email / external link").
@@ -1007,6 +1117,16 @@ export const AccountTypes = {
   AgentClient: "AGENT_CLIENT",
 } as const satisfies Record<string, AccountType>;
 
+// UX phase B1: what POST /v1/auth/account-type takes, the choice offered
+// after sign-up. GUARDIAN (a parent or guardian managing a child's profile)
+// is refused until that flow opens.
+export const AccountTypeChoiceValues = [
+  "TALENT",
+  "PRODUCER",
+  "GUARDIAN",
+] as const;
+export type AccountTypeChoice = (typeof AccountTypeChoiceValues)[number];
+
 // --- ON-SET Phase 2: typed gallery shots ---------------------------------------
 // Industry comp-card slot types. Existing assets backfill to OTHER; the
 // typed-slot upload UX arrives in Phase 4. Talent profile phase (B1): NATURAL
@@ -1029,14 +1149,29 @@ export type ShotType = (typeof ShotTypeValues)[number];
 export const ProfileTabValues = ["ACTING", "COMMERCIAL", "MODELING"] as const;
 export type ProfileTab = (typeof ProfileTabValues)[number];
 
-// TalentProfile.availabilityStatus. BUSY carries busyUntil (a calendar day);
-// a BUSY whose day has passed reads OPEN.
+// TalentProfile.availabilityStatus. UX phase B3a: LIMITED and NOT_AVAILABLE
+// may carry availableFrom (a calendar day); once that day comes the status
+// reads OPEN. BUSY (with busyUntil) and NOT_LOOKING are legacy values: still
+// accepted and stored as sent; the `availabilityStatus` key (no shipped
+// build reads it) carries them as the new list (effectiveAvailability in
+// talent.mapper.ts).
 export const AvailabilityStatusValues = [
   "OPEN",
-  "BUSY",
-  "NOT_LOOKING",
+  "LIMITED",
+  "NOT_AVAILABLE",
 ] as const;
 export type AvailabilityStatus = (typeof AvailabilityStatusValues)[number];
+
+// UX phase B3a: legacy availability values.
+export const LegacyAvailabilityStatusValues = ["BUSY", "NOT_LOOKING"] as const;
+export type LegacyAvailabilityStatus =
+  (typeof LegacyAvailabilityStatusValues)[number];
+export const AvailabilityStatusInputValues = [
+  ...AvailabilityStatusValues,
+  ...LegacyAvailabilityStatusValues,
+] as const;
+export type AvailabilityStatusInput =
+  (typeof AvailabilityStatusInputValues)[number];
 
 // Category of a recent commercial (TalentProfile.recentBrands). Labels live
 // in taxonomy/profile.ts BRAND_CATEGORY_LABELS.
@@ -1056,12 +1191,37 @@ export type BrandCategory = (typeof BrandCategoryValues)[number];
 // Wire identifiers for the ~20 structured profile attributes from the
 // ON-SET prototype (dc-source.jsx OPTS). Display strings live in mobile
 // i18n — these values are stable API/DB identifiers, not copy.
+// UX phase B3a: SELECTED_GOVERNORATES (with TalentProfile.travelGovernorates)
+// is new; INTERNATIONAL is a legacy value: still accepted, stored as sent and
+// carried by the `travelReadiness` key (shipped builds know it), read as
+// ALL_EGYPT by every rule (coerceTravelReadiness).
 export const TravelReadinessValues = [
   "OWN_GOVERNORATE",
   "ALL_EGYPT",
-  "INTERNATIONAL",
+  "SELECTED_GOVERNORATES",
 ] as const;
 export type TravelReadiness = (typeof TravelReadinessValues)[number];
+
+// UX phase B3a: legacy travel values and their reading. Abroad is not in the
+// list; everyone who would travel abroad also travels across Egypt.
+export const LegacyTravelReadinessValues = ["INTERNATIONAL"] as const;
+export type LegacyTravelReadiness =
+  (typeof LegacyTravelReadinessValues)[number];
+export const TravelReadinessInputValues = [
+  ...TravelReadinessValues,
+  ...LegacyTravelReadinessValues,
+] as const;
+export type TravelReadinessInput = (typeof TravelReadinessInputValues)[number];
+
+/**
+ * UX phase B3a: a stored travelReadiness on the new list, for clients that
+ * read the `travelReadiness` key (it carries the stored value).
+ */
+export function coerceTravelReadiness(
+  value: TravelReadinessInput,
+): TravelReadiness {
+  return value === "INTERNATIONAL" ? "ALL_EGYPT" : value;
+}
 
 export const ClothingSizeValues = ["XS", "S", "M", "L", "XL", "XXL"] as const;
 export type ClothingSize = (typeof ClothingSizeValues)[number];
@@ -1072,6 +1232,9 @@ export const HairColorValues = [
   "BLONDE",
   "RED",
   "GREY",
+  // UX phase B3a: new values (every older value kept as is).
+  "DARK_BROWN",
+  "BALD",
 ] as const;
 export type HairColor = (typeof HairColorValues)[number];
 
@@ -1092,8 +1255,20 @@ export const EyeColorValues = [
   "GREEN",
   "BLUE",
   "GREY",
+  // UX phase B3a: new value (every older value kept as is).
+  "BLACK",
 ] as const;
 export type EyeColor = (typeof EyeColorValues)[number];
+
+// UX phase B3a: body build (TalentProfile.build, a role criterion and a
+// search filter). New attribute: no stored value to map.
+export const BodyBuildValues = [
+  "SLIM",
+  "AVERAGE",
+  "ATHLETIC",
+  "BROAD",
+] as const;
+export type BodyBuild = (typeof BodyBuildValues)[number];
 
 export const EyewearValues = ["GLASSES", "LENSES", "NONE"] as const;
 export type Eyewear = (typeof EyewearValues)[number];
@@ -1154,3 +1329,41 @@ export const RoleAgeGroups = {
 // re-accepting a new version appends, never updates.
 export const ConsentDocValues = ["TERMS", "PRIVACY"] as const;
 export type ConsentDoc = (typeof ConsentDocValues)[number];
+
+// UX phase B5: stored tick boxes. Each kind is one statement the app shows
+// next to an action; its known versions live in constants/consents.ts. Stored
+// in UserConsent.doc next to the legal documents above.
+export const ConsentTickKindValues = [
+  // UX phase B1: the sign-up tick (an adult), recorded by sign-up itself.
+  "SIGNUP_AGE_CONFIRMATION",
+  "APPLY_AVAILABLE_FOR_DATES",
+  "APPLY_SHARE_PROFILE",
+  "PROJECT_LEGITIMATE_CASTING",
+  "OFFER_NO_PAYMENTS_OR_CONTRACTS",
+  "REPORT_GOOD_FAITH",
+  "PLAN_CONFIRMATION",
+] as const;
+export type ConsentTickKind = (typeof ConsentTickKindValues)[number];
+
+// Every kind a UserConsent row can hold (Prisma enum ConsentDoc).
+export const ConsentKindValues = [
+  ...ConsentDocValues,
+  ...ConsentTickKindValues,
+] as const;
+export type ConsentKind = (typeof ConsentKindValues)[number];
+
+// What a stored tick was given for (Prisma enum ConsentContextType).
+export const ConsentContextTypeValues = [
+  "APPLICATION",
+  "PROJECT",
+  "BOOKING",
+  "REPORT",
+  // UX phase B4: a plan change (PlanChange row).
+  "PLAN_CHANGE",
+] as const;
+export type ConsentContextType = (typeof ConsentContextTypeValues)[number];
+
+// UX phase B4: the account's plan (Prisma enum AccountPlan). Set from the app
+// with no payment; no feature depends on it yet.
+export const AccountPlanValues = ["FREE", "PRO"] as const;
+export type AccountPlan = (typeof AccountPlanValues)[number];

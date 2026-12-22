@@ -9,6 +9,10 @@ import {
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
 import { talentHasNotBlocked } from "../booking/booking-closed";
+import {
+  recordActionConsents,
+  type ConsentWrite,
+} from "../consent/consent-write";
 
 import type { ApplicationWithEmbeds } from "./application.mapper";
 
@@ -377,10 +381,30 @@ export class ApplicationRepository {
     });
   }
 
-  create(data: Prisma.ApplicationCreateInput): Promise<ApplicationWithEmbeds> {
-    return this.prisma.application.create({
-      data,
-      include: APPLICATION_EMBEDS,
+  /**
+   * UX phase B5: the apply screen's ticks are stored in the same transaction.
+   * Without ticks (old builds) it is the plain create it always was.
+   */
+  create(
+    data: Prisma.ApplicationCreateInput,
+    consents: ConsentWrite,
+  ): Promise<ApplicationWithEmbeds> {
+    if (consents.items.length === 0) {
+      return this.prisma.application.create({
+        data,
+        include: APPLICATION_EMBEDS,
+      });
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const created = await tx.application.create({
+        data,
+        include: APPLICATION_EMBEDS,
+      });
+      await recordActionConsents(tx, consents, {
+        type: "APPLICATION",
+        id: created.id,
+      });
+      return created;
     });
   }
 
@@ -516,7 +540,14 @@ export class ApplicationRepository {
   ): Promise<MediaAsset[]> {
     if (mediaIds.length === 0) return Promise.resolve([]);
     return this.prisma.mediaAsset.findMany({
-      where: { id: { in: [...mediaIds] }, talentId, deletedAt: null },
+      // UX phase B3b: gallery kinds only, so no applicant view (read by
+      // builds that know only IMAGE and VIDEO) lists the AUDIO voice sample.
+      where: {
+        id: { in: [...mediaIds] },
+        talentId,
+        deletedAt: null,
+        kind: { in: ["IMAGE", "VIDEO"] },
+      },
     });
   }
 

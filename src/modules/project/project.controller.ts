@@ -17,6 +17,7 @@ import {
   ListMyProjectsQuery as ListMyProjectsQuerySchema,
   MarkApplicationsSeenInput as MarkApplicationsSeenInputSchema,
   ReopenApplicationsInput as ReopenApplicationsInputSchema,
+  SubmitProjectInput as SubmitProjectInputSchema,
   UpdateProjectInput as UpdateProjectInputSchema,
   type AddRoleInput,
   type CreateProjectCoverUrlInput,
@@ -29,6 +30,7 @@ import {
   type ProjectView,
   type ReopenApplicationsInput,
   type RoleView,
+  type SubmitProjectInput,
   type UpdateProjectInput,
 } from "@shared";
 
@@ -158,13 +160,18 @@ export class ProjectController {
   // a submit on PENDING_REVIEW throws 409 — clients never see a partial
   // success). The path is verb-shaped because submit is an action, not a
   // resource — same convention used by /verifications/:id/approve.
+  //
+  // UX phase B5: an optional body carries the publish screen's tick; no body
+  // (old builds) is still accepted.
   // ===========================================================================
   @Post(":id/submit")
   async submit(
     @CurrentUser() user: AuthUser,
     @Param("id") id: string,
+    @Body(new ZodValidationPipe(SubmitProjectInputSchema))
+    body: SubmitProjectInput,
   ): Promise<ProjectView> {
-    return this.projects.submit(user.userId, id);
+    return this.projects.submit(user.userId, id, body);
   }
 
   /**
@@ -204,6 +211,21 @@ export class ProjectController {
     @Param("id") id: string,
   ): Promise<ProjectView> {
     return this.projects.close(user.userId, id);
+  }
+
+  /**
+   * UX phase B3b — archive a live project back to drafts (off discovery,
+   * re-published through submit). 200 with the project; an archived draft
+   * answers 200 unchanged. 409 PROJECT_HAS_LIVE_BOOKINGS as for close, 409
+   * PROJECT_INVALID_TRANSITION from any other state.
+   */
+  @Post(":id/archive")
+  @HttpCode(200)
+  async archive(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+  ): Promise<ProjectView> {
+    return this.projects.archive(user.userId, id);
   }
 
   /**

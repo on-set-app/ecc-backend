@@ -1,9 +1,9 @@
 import type { Project, Role } from "@prisma/client";
 
 import {
+  genderOf,
   normalizeTalentCategories,
   type Dialect,
-  type Gender,
   type PayStatus,
   type ProjectStatus,
   type ProjectType,
@@ -14,6 +14,8 @@ import {
 } from "@shared";
 
 import { canAddRoles } from "./add-role.rules";
+import { roleCriteriaView } from "./role-criteria";
+import { isArchivedDraft } from "./project-lifecycle.rules";
 
 // Every query that returns this type eagerly includes roles (DRAFT projects
 // just have an empty array). Making the field non-optional surfaces any
@@ -33,13 +35,17 @@ export function toRoleView(role: Role): RoleView {
     projectId: role.projectId,
     title: role.title,
     headcount: role.headcount,
-    gender: (role.gender as Gender | null) ?? null,
+    // UX phase B3a: the list shipped builds know (a stored NON_BINARY, which
+    // only the value mapping writes, reads OTHER).
+    gender: role.gender ? genderOf(role.gender) : null,
     ageMin: role.ageMin ?? null,
     ageMax: role.ageMax ?? null,
     heightMinCm: role.heightMinCm ?? null,
     heightMaxCm: role.heightMaxCm ?? null,
     weightMinKg: role.weightMinKg ?? null,
     weightMaxKg: role.weightMaxKg ?? null,
+    // UX phase B3a.
+    ...roleCriteriaView(role),
     category: categories[0],
     categories,
     requiredSkills: role.requiredSkills,
@@ -106,6 +112,10 @@ export function toProjectView(
     rejectionReason: project.rejectionReason ?? null,
     hiddenAt: project.hiddenAt?.toISOString() ?? null,
     hiddenReason: project.hiddenReason ?? null,
+    // UX phase B3b: read only on a draft (see isArchivedDraft).
+    archivedAt: isArchivedDraft(project)
+      ? (project.archivedAt?.toISOString() ?? null)
+      : null,
     roles: project.roles.map(toRoleView),
     createdAt: project.createdAt.toISOString(),
     updatedAt: project.updatedAt.toISOString(),

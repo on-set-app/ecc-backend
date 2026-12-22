@@ -6,6 +6,7 @@ import {
 } from "@shared";
 
 import type { ProjectWithRoles } from "./project.mapper";
+import { ROLE_CRITERIA_KEYS } from "./role-criteria";
 
 // =============================================================================
 // Re-review diff (QA 2026-11-02). On approval the admin path stores what was
@@ -49,6 +50,8 @@ const ROLE_FIELDS = [
   "description",
   "requiredSkills",
   "dialects",
+  // UX phase B3a: look and level criteria (unset reads null, as above).
+  ...ROLE_CRITERIA_KEYS,
 ] as const;
 
 type Scalar = string | null;

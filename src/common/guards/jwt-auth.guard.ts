@@ -27,6 +27,8 @@ export interface AccessTokenClaims {
   fam?: string;
   /** User.sessionVersion when minted (round 4); absent reads as 0. */
   sv?: number;
+  /** UX phase B1: the account had no type yet when minted. */
+  tp?: true;
   iat?: number;
   exp?: number;
 }
@@ -94,7 +96,11 @@ export class JwtAuthGuard implements CanActivate {
       throw new UnauthorizedError("Session has been revoked");
     }
 
-    req.user = { userId: claims.sub, role: claims.role };
+    req.user = {
+      userId: claims.sub,
+      role: claims.role,
+      ...(claims.tp ? { typePending: true as const } : {}),
+    };
     return true;
   }
 
@@ -112,6 +118,9 @@ export class JwtAuthGuard implements CanActivate {
       if (claims.fam && (await this.principals.isFamilyRevoked(claims.fam))) {
         return undefined;
       }
+      // UX phase B1: an account with no type yet browses as a visitor; its
+      // placeholder role must not unlock what a talent would see.
+      if (claims.tp) return undefined;
       return { userId: claims.sub, role: claims.role };
     } catch {
       return undefined;

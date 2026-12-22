@@ -117,7 +117,9 @@ export async function closeAccountActivity(
     if (projectIds.length > 0) {
       await tx.project.updateMany({
         where: { id: { in: projectIds } },
-        data: { status: "CLOSED", closedAt: now },
+        // UX phase B3b: archivedAt is cleared on every way out of the drafts
+        // (an archive can land between the read above and this write).
+        data: { status: "CLOSED", closedAt: now, archivedAt: null },
       });
       await tx.role.updateMany({
         where: { projectId: { in: projectIds }, closedAt: null },

@@ -21,6 +21,7 @@ import {
 import { ConflictError, NotFoundError } from "../../../common/errors/app-error";
 import { SuspensionInvalidTransitionError } from "../../../common/errors/domain-errors";
 import { PrincipalStatusService } from "../../../infra/principal/principal-status.service";
+import { escapeLikePattern } from "../../../infra/prisma/like-pattern";
 import { PrismaService } from "../../../infra/prisma/prisma.service";
 import { normalizeEgyptPhone } from "../../auth/otp/phone";
 import { toMediaAssetView } from "../../media/media.mapper";
@@ -556,11 +557,6 @@ export class AdminUsersService {
     }
     return or.length ? { OR: or } : { id: "__none__" };
   }
-}
-
-/** Escape ILIKE metacharacters so the admin's query is matched literally. */
-export function escapeLikePattern(value: string): string {
-  return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
 function hiddenProfileWhere(hidden: boolean): Prisma.UserWhereInput {

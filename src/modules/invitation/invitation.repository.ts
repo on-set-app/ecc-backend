@@ -66,6 +66,13 @@ const ROLE_FOR_INVITE_SELECT = {
           user: { select: { deletedAt: true, suspendedAt: true } },
           // UX phase B6: a team member's invite is sent in the project's name.
           companyName: true,
+          // UX phase B3a + B6: the talent must be listed for the project's
+          // producer too when a team member invites (invitableBy).
+          entityType: true,
+          verified: true,
+          verifiedAt: true,
+          verificationExpiresAt: true,
+          verifiedEntityType: true,
         },
       },
     },

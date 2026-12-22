@@ -43,6 +43,7 @@ import {
 } from "../../common/errors/domain-errors";
 import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
+import { consentWrite } from "../consent/consent-write";
 import { ProducerRepository } from "../producer/producer.repository";
 import {
   hiddenFromMember,
@@ -157,7 +158,9 @@ export class ApplicationService {
 
   /**
    * Talent applies to a role. Invariants (in actionable order):
-   *   1. Talent has a profile + profile is not HIDDEN
+   *   1. Talent has a live profile (UX phase B3a: a HIDDEN one may apply:
+   *      applying is the talent's own opt-in to this producer, the rule the
+   *      legacy APPLICATIONS_ONLY, now HIDDEN, always had)
    *   2. Selected media (if any) belong to this talent
    *   3. Role exists and parent project is PUBLISHED + role not closed
    *   4. No existing application for this (role, talent) pair
@@ -177,7 +180,9 @@ export class ApplicationService {
     const talentWithMedia = talent as typeof talent & {
       mediaAssets?: MediaAsset[];
     };
-    if (talentWithMedia.visibility === "HIDDEN") {
+    // UX phase B3a: the HIDDEN refusal also kept a self-deleted profile
+    // (deleted and HIDDEN together) from applying; that stays.
+    if (talentWithMedia.deletedAt) {
       throw new ApplicationNotAllowedError(
         "Publish your profile before applying",
       );
@@ -186,9 +191,11 @@ export class ApplicationService {
     // 2. Verify selected media ownership — talent can only attach assets
     // they own. We check against the populated mediaAssets[] from the same
     // findByUserId query (no extra round trip).
+    // UX phase B3b: gallery media only; the AUDIO voice sample lives on the
+    // profile and is refused here like a foreign id.
     const ownedMediaIds = new Set(
       (talentWithMedia.mediaAssets ?? [])
-        .filter((m) => m.deletedAt === null)
+        .filter((m) => m.deletedAt === null && m.kind !== "AUDIO")
         .map((m) => m.id),
     );
     for (const mediaId of input.selectedMediaIds) {
@@ -252,14 +259,17 @@ export class ApplicationService {
 
     let created: ApplicationWithEmbeds;
     try {
-      created = await this.repo.create({
-        role: { connect: { id: role.id } },
-        talent: { connect: { id: talent.id } },
-        // Q1.3: one contact-leak policy — notes are redacted like chat.
-        note: redactContactDetails(input.note) ?? null,
-        selectedMediaIds: input.selectedMediaIds,
-        ...hits,
-      });
+      created = await this.repo.create(
+        {
+          role: { connect: { id: role.id } },
+          talent: { connect: { id: talent.id } },
+          // Q1.3: one contact-leak policy — notes are redacted like chat.
+          note: redactContactDetails(input.note) ?? null,
+          selectedMediaIds: input.selectedMediaIds,
+          ...hits,
+        },
+        consentWrite(userId, input.consents),
+      );
     } catch (err) {
       // Parallel applies all pass the existence check above; the
       // (roleId, talentId) unique key settles it. Same answer as the check.

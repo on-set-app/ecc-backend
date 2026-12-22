@@ -64,6 +64,24 @@ export const ErrorCodes = {
   REFRESH_TOKEN_INVALID: "REFRESH_TOKEN_INVALID",
   REFRESH_TOKEN_REUSED: "REFRESH_TOKEN_REUSED",
   PROFILE_LOCKED_ROLE_SWITCH: "PROFILE_LOCKED_ROLE_SWITCH",
+  // UX phase B1 (docs/ux-phase/B1-sign-in.md):
+  //   RESET_CODE_INVALID      400 password reset with a 6-digit code: wrong,
+  //                           expired, used, replaced or used-up code, or an
+  //                           address with no account that can reset (one
+  //                           answer for all).
+  //   EMAIL_ALREADY_VERIFIED  409 a verification code was asked for an
+  //                           account whose email counts as verified.
+  //   ACCOUNT_TYPE_REQUIRED   403 an account with no type yet on a route that
+  //                           needs one (talent, producer or both).
+  //   ACCOUNT_TYPE_ALREADY_SET 409 POST /auth/account-type with a different
+  //                           type than the one set; params.type.
+  //   ACCOUNT_TYPE_UNAVAILABLE 403 POST /auth/account-type with a type that
+  //                           is not open yet; params.type.
+  RESET_CODE_INVALID: "RESET_CODE_INVALID",
+  EMAIL_ALREADY_VERIFIED: "EMAIL_ALREADY_VERIFIED",
+  ACCOUNT_TYPE_REQUIRED: "ACCOUNT_TYPE_REQUIRED",
+  ACCOUNT_TYPE_ALREADY_SET: "ACCOUNT_TYPE_ALREADY_SET",
+  ACCOUNT_TYPE_UNAVAILABLE: "ACCOUNT_TYPE_UNAVAILABLE",
 
   // Talent
   TALENT_COMPLETENESS_TOO_LOW: "TALENT_COMPLETENESS_TOO_LOW",
@@ -152,6 +170,10 @@ export const ErrorCodes = {
   // is the problem), and a block between the two parties (403).
   MESSAGE_ONLY_CONTACT: "MESSAGE_ONLY_CONTACT",
   THREAD_BLOCKED: "THREAD_BLOCKED",
+  // UX phase B2: 400 on a send whose replyToMessageId cannot be replied to;
+  // params.reason NOT_IN_THREAD (unknown id or another thread's message, one
+  // answer for both) | SYSTEM_MESSAGE (ReplyTargetRefusalReasonValues).
+  REPLY_TARGET_INVALID: "REPLY_TARGET_INVALID",
 
   // Reviews (Sprint 8)
   REVIEW_NOT_ELIGIBLE: "REVIEW_NOT_ELIGIBLE",
@@ -213,6 +235,9 @@ export const ErrorCodes = {
 
   // Consent / legal (ON-SET Phase 3)
   CONSENT_VERSION_UNKNOWN: "CONSENT_VERSION_UNKNOWN",
+  // UX phase B5: a tick kind that is unknown, or not one this endpoint takes
+  // (400, params.field names the item).
+  CONSENT_KIND_NOT_ALLOWED: "CONSENT_KIND_NOT_ALLOWED",
 
   // Verification
   VERIFICATION_PENDING_EXISTS: "VERIFICATION_PENDING_EXISTS",

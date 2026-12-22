@@ -34,8 +34,10 @@ import { roleNotOpenReason } from "../application/role-open";
 import { talentHasNotBlocked } from "../booking/booking-closed";
 import { ProducerRepository } from "../producer/producer.repository";
 import { ProjectAccessService } from "../project-team/project-access.service";
+import { isListedFor, isVerifiedProducer } from "../talent/helpers/visibility";
 import { TalentRepository } from "../talent/talent.repository";
 import { TalentService } from "../talent/talent.service";
+import type { PolicyProfile } from "../verification/producer-verification.policy";
 
 import {
   toInvitationView,
@@ -45,6 +47,7 @@ import {
 import {
   InvitationRepository,
   type InvitationWithEmbeds,
+  type RoleForInvite,
 } from "./invitation.repository";
 import { emitSettled } from "../../common/events/emit-settled";
 
@@ -87,8 +90,9 @@ function alreadyInvited(): InvitationNotAllowedError {
 
 /**
  * POST /v1/invitations' talent rule: may this producer invite the talent?
- * The search predicates: PUBLIC, not deleted, has not blocked the producer,
- * a minor only with approved guardian consent.
+ * The search predicates: PUBLIC (UX phase B3a: or VERIFIED_PRODUCERS, for a
+ * verified producer), not deleted, has not blocked the producer, a minor
+ * only with approved guardian consent.
  */
 function invitableBy(
   talent: Pick<
@@ -99,14 +103,22 @@ function invitableBy(
     | "isMinor"
     | "guardianConsentStatus"
   >,
-  producerId: string,
+  producer: { readonly id: string } & PolicyProfile,
 ): boolean {
+  const producerId = producer.id;
   return (
     talent.deletedAt === null &&
-    talent.visibility === "PUBLIC" &&
+    isListedFor(talent.visibility, isVerifiedProducer(producer)) &&
     !talent.blockedProducers.includes(producerId) &&
     (!talent.isMinor || talent.guardianConsentStatus === "APPROVED")
   );
+}
+
+/** UX phase B6: the project's producer, as invitableBy reads it. */
+function projectProducerOf(
+  role: RoleForInvite,
+): { readonly id: string } & PolicyProfile {
+  return { id: role.project.producerId, ...role.project.producer };
 }
 
 @Injectable()
@@ -149,10 +161,14 @@ export class InvitationService {
     }
 
     const talent = await this.talents.findById(input.talentId);
+    // UX phase B6: invitable for the acting producer and, when a team member
+    // invites, for the project's producer too, in whose name the invite goes
+    // (UX phase B3a: listed for each).
     if (
       !talent ||
-      !invitableBy(talent, projectProducerId) ||
-      !invitableBy(talent, producer.id)
+      !invitableBy(talent, producer) ||
+      (projectProducerId !== producer.id &&
+        !invitableBy(talent, projectProducerOf(role)))
     ) {
       throw new NotFoundError("Talent not found");
     }
@@ -271,7 +287,8 @@ export class InvitationService {
    * POST /v1/invitations' talent rule: the gate also lets a producer open a
    * non-PUBLIC applicant, who still cannot be invited. UX phase B6: the
    * roles of projects the caller may invite to as a team member too, less
-   * those whose producer the talent blocked (an invite there answers 404).
+   * those whose producer the talent blocked or (UX phase B3a) is not listed
+   * for (an invite there answers 404).
    */
   async listInviteRoles(
     userId: string,
@@ -296,7 +313,11 @@ export class InvitationService {
       (role) =>
         roleNotOpenReason(role, now) === null &&
         (role.project.producerId === producer.id ||
-          !talent.blockedProducers.includes(role.project.producerId)),
+          (!talent.blockedProducers.includes(role.project.producerId) &&
+            isListedFor(
+              talent.visibility,
+              isVerifiedProducer(role.project.producer, now),
+            ))),
     );
     const roleIds = roles.map((role) => role.id);
     const [applications, invitations] =
@@ -315,7 +336,7 @@ export class InvitationService {
 
     return {
       talentId: talent.id,
-      canInvite: invitableBy(talent, producer.id),
+      canInvite: invitableBy(talent, producer),
       items: roles.map((role) =>
         toInviteRoleItem(
           role,

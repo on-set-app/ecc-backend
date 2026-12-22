@@ -145,6 +145,20 @@ describe("BadgeRepository thread query", () => {
     expect(text).not.toContain(`m."toId"`);
   });
 
+  // UX phase B2: the talent half drops a rejected application's thread.
+  it("leaves a talent's rejected-application thread out, never a producer's", async () => {
+    const { repo, prisma } = makeRepo();
+
+    await repo.countForUsers(["u1"]);
+
+    const { text } = threadQuery(prisma);
+    const [talentHalf, producerHalf] = text.split("UNION ALL");
+    expect(talentHalf).toContain(
+      `NOT EXISTS ( SELECT 1 FROM "Application" a WHERE a."id" = th."applicationId" AND a."status" = 'REJECTED' )`,
+    );
+    expect(producerHalf).not.toContain("REJECTED");
+  });
+
   it("probes Message(threadId, createdAt) as a range above the read mark", async () => {
     const { repo, prisma } = makeRepo();
 

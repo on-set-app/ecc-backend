@@ -33,9 +33,12 @@ import { VerificationService } from "./verification.service";
 // filing NATIONAL_ID (round 4 set 2: only individual producers do), is
 // rejected there with 403. Do not assume this controller is still gated by
 // role; only GET me/summary is (producers).
+// UX phase B1: the class-level @Roles only refuses an account with no type
+// yet (ACCOUNT_TYPE_REQUIRED); AUTH already means talent or producer.
 // =============================================================================
 @RoleScope("AUTH")
 @Controller({ path: "verifications", version: "1" })
+@Roles("TALENT", "PRODUCER")
 export class VerificationController {
   constructor(
     private readonly verifications: VerificationService,

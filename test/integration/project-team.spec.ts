@@ -932,6 +932,122 @@ describe("integration — project team (UX phase B6)", () => {
     });
   });
 
+  // Decided 2026-12-22 (B6 with B3b): bringing back an archived draft is the
+  // owner's call; an editor still submits drafts that were never archived.
+  describe("archived drafts", () => {
+    const submit = (who: Person, projectId: string) =>
+      http()
+        .post(`/v1/projects/${projectId}/submit`)
+        .set("Authorization", bearer(who.token))
+        .send({});
+
+    it("refuses an editor's re-publish of an archived draft; the owner brings it back", async () => {
+      const w = await world();
+      const archived = await http()
+        .post(`/v1/projects/${w.projectId}/archive`)
+        .set("Authorization", bearer(w.owner.token))
+        .expect(200);
+      expect(archived.body).toMatchObject({
+        status: "DRAFT",
+        archivedAt: expect.any(String),
+      });
+
+      // Editors may archive nothing and bring back nothing.
+      const archive = await http()
+        .post(`/v1/projects/${w.projectId}/archive`)
+        .set("Authorization", bearer(w.editor.token))
+        .expect(403);
+      expect(archive.body.code).toBe("PROJECT_PERMISSION_DENIED");
+      const denied = await submit(w.editor, w.projectId).expect(403);
+      expect(denied.body).toMatchObject({
+        code: "PROJECT_PERMISSION_DENIED",
+        params: { permission: "EDITOR", action: "PROJECT_SUBMIT" },
+      });
+      const row = await prisma.project.findUniqueOrThrow({
+        where: { id: w.projectId },
+      });
+      expect(row.status).toBe("DRAFT");
+      expect(row.archivedAt).not.toBeNull();
+
+      // The editor may still edit the archived draft.
+      await http()
+        .patch(`/v1/projects/${w.projectId}`)
+        .set("Authorization", bearer(w.editor.token))
+        .send({ title: "Team Project, second cut" })
+        .expect(200);
+
+      const back = await submit(w.owner, w.projectId).expect(201);
+      expect(back.body).toMatchObject({
+        status: "PENDING_REVIEW",
+        archivedAt: null,
+      });
+    });
+
+    it("lets an editor submit a draft that was never archived", async () => {
+      const owner = await producer("owner");
+      const editor = await producer("editor");
+      const projectId = await draftProject(owner, "Never archived");
+      await http()
+        .post(`/v1/projects/${projectId}/roles`)
+        .set("Authorization", bearer(owner.token))
+        .send(ROLE_BODY)
+        .expect(201);
+      await addMember(projectId, editor, "EDITOR");
+
+      const res = await submit(editor, projectId).expect(201);
+      expect(res.body).toMatchObject({
+        status: "PENDING_REVIEW",
+        archivedAt: null,
+      });
+    });
+  });
+
+  // Decided 2026-12-22 (B6 with B2): the producer-side pin is the owner's
+  // inbox state, like read state. A member's pin or unpin writes nothing.
+  describe("pins", () => {
+    const pin = (who: Person, threadId: string) =>
+      http()
+        .post(`/v1/threads/${threadId}/pin`)
+        .set("Authorization", bearer(who.token))
+        .send({});
+    const unpin = (who: Person, threadId: string) =>
+      http()
+        .delete(`/v1/threads/${threadId}/pin`)
+        .set("Authorization", bearer(who.token));
+    const pinnedAt = async (threadId: string) =>
+      (
+        await prisma.thread.findUniqueOrThrow({
+          where: { id: threadId },
+        })
+      ).producerPinnedAt;
+
+    it("answers a member's pin and unpin with 200, writes nothing and shows them no pin", async () => {
+      const w = await world();
+
+      const memberPin = await pin(w.editor, w.threadId).expect(200);
+      expect(memberPin.body).toMatchObject({ pinned: false, pinnedAt: null });
+      expect(await pinnedAt(w.threadId)).toBeNull();
+
+      const ownerPin = await pin(w.owner, w.threadId).expect(200);
+      expect(ownerPin.body).toMatchObject({ pinned: true });
+      const at = await pinnedAt(w.threadId);
+      expect(at).not.toBeNull();
+
+      // The owner's pin is not the member's to see or undo.
+      const memberView = await http()
+        .get(`/v1/threads/${w.threadId}`)
+        .set("Authorization", bearer(w.editor.token))
+        .expect(200);
+      expect(memberView.body).toMatchObject({ pinned: false, pinnedAt: null });
+      const memberUnpin = await unpin(w.editor, w.threadId).expect(200);
+      expect(memberUnpin.body).toMatchObject({ pinned: false });
+      expect(await pinnedAt(w.threadId)).toEqual(at);
+
+      // Reviewers and viewers have no thread access at all.
+      await pin(w.reviewer, w.threadId).expect(403);
+    });
+  });
+
   // ===========================================================================
   // 2. The permission matrix
   // ===========================================================================

@@ -7,6 +7,8 @@ import { PrismaModule } from "../../infra/prisma/prisma.module";
 import { ReferralModule } from "../referral/referral.module";
 import { UsersModule } from "../users/users.module";
 
+import { AccountCodeService } from "./account-code/account-code.service";
+import { EmailVerificationService } from "./account-code/email-verification.service";
 import { AuthRateLimitSweepCron } from "./auth-rate-limit-sweep.cron";
 import { AuthController } from "./auth.controller";
 import { AuthService } from "./auth.service";
@@ -45,6 +47,9 @@ import { TokenService } from "./tokens/token.service";
     SocialAuthService,
     SocialTokenVerifier,
     JwksCache,
+    // UX phase B1: 6-digit reset and email-verification codes.
+    AccountCodeService,
+    EmailVerificationService,
     // The providers' published keys over HTTPS; tests bind a local stub.
     { provide: JWKS_FETCHER, useClass: HttpJwksFetcher },
     {

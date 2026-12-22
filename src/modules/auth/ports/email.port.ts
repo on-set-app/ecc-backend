@@ -1,3 +1,5 @@
+import type { AccountCodePurpose } from "@prisma/client";
+
 import type { LoginLocale, ProjectMemberPermission } from "@shared";
 
 export const EMAIL_PORT = Symbol("EmailPort");
@@ -21,13 +23,14 @@ export interface LoginCodeEmail {
 }
 
 /**
- * Round 4: the "forgot password" email. `link` is
- * `${PASSWORD_RESET_URL_BASE}?token=<token>` and carries a sign-in
- * credential: adapters send it, never log it.
+ * UX phase B1: a 6-digit code for an existing account — a password reset
+ * ("forgot password") or the proof of its email address. With the address,
+ * a reset code sets a new password: adapters send it, never log it.
  */
-export interface PasswordResetEmail {
+export interface AccountCodeEmail {
   readonly to: string;
-  readonly link: string;
+  readonly code: string;
+  readonly purpose: AccountCodePurpose;
   /** Language of the email: the account's saved locale. */
   readonly locale: LoginLocale;
   readonly expiresInMinutes: number;
@@ -52,8 +55,8 @@ export interface ProjectInviteEmail {
 export interface EmailPort {
   /** Deliver a login code. Throws when delivery is refused. */
   sendLoginCode(message: LoginCodeEmail): Promise<void>;
-  /** Deliver a password reset link. Throws when delivery is refused. */
-  sendPasswordReset(message: PasswordResetEmail): Promise<void>;
+  /** Deliver an account code (reset or verification). Throws when refused. */
+  sendAccountCode(message: AccountCodeEmail): Promise<void>;
   /** Deliver a project team invite. Throws when delivery is refused. */
   sendProjectInvite(message: ProjectInviteEmail): Promise<void>;
 }

@@ -684,6 +684,50 @@ describe("InvitationService.listInviteRoles", () => {
   });
 });
 
+// UX phase B3a: a VERIFIED_PRODUCERS talent can be invited by a producer
+// whose verification is live, and by no other (the invite sheet's canInvite
+// says the same).
+describe("InvitationService — VERIFIED_PRODUCERS talent (UX phase B3a)", () => {
+  const talent = { ...TALENT, visibility: "VERIFIED_PRODUCERS" };
+  const withProducer = (verification: Record<string, unknown>) => {
+    const deps = makeService({ talent });
+    deps.producers.findByUserId.mockResolvedValue({
+      ...PRODUCER,
+      ...verification,
+    });
+    return deps;
+  };
+
+  it("invites as a producer whose verification is live", async () => {
+    const { service } = withProducer({
+      verified: true,
+      verificationExpiresAt: null,
+    });
+    await expect(service.invite("u-prod", INPUT)).resolves.toMatchObject({
+      id: "inv1",
+    });
+    await expect(
+      service.listInviteRoles("u-prod", { talentId: "t1" }),
+    ).resolves.toMatchObject({ canInvite: true });
+  });
+
+  it.each([
+    [
+      "a lapsed verification",
+      { verified: true, verificationExpiresAt: new Date("2020-01-01") },
+    ],
+    ["no verification", { verified: false, verificationExpiresAt: null }],
+  ])("404s for a producer with %s", async (_label, verification) => {
+    const { service } = withProducer(verification);
+    await expect(service.invite("u-prod", INPUT)).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    await expect(
+      service.listInviteRoles("u-prod", { talentId: "t1" }),
+    ).resolves.toMatchObject({ canInvite: false });
+  });
+});
+
 // =============================================================================
 // UX phase B6 — a project's team members invite through the permission
 // matrix; the invitation is the project's.
@@ -766,5 +810,53 @@ describe("InvitationService — project team (UX phase B6)", () => {
       200,
     );
     expect(result.items.map((item) => item.roleId)).toEqual(["r1"]);
+  });
+});
+
+// =============================================================================
+// UX phase B3a + B6 — a team member inviting a VERIFIED_PRODUCERS talent: the
+// talent must be listed for the member and for the project's producer.
+// =============================================================================
+describe("InvitationService — VERIFIED_PRODUCERS talent and a team member", () => {
+  const LIVE = { verified: true, verificationExpiresAt: null };
+  const talent = { ...TALENT, visibility: "VERIFIED_PRODUCERS" };
+  const teamRole = (ownerVerification: Record<string, unknown>) => ({
+    ...OPEN_ROLE,
+    project: {
+      ...OPEN_ROLE.project,
+      producerId: "p-owner",
+      producer: { ...OPEN_ROLE.project.producer, ...ownerVerification },
+    },
+  });
+  const asVerifiedEditor = (role: ReturnType<typeof teamRole>) => {
+    const deps = makeService({
+      role,
+      talent,
+      members: { "proj1:u-prod": "EDITOR" },
+    });
+    deps.producers.findByUserId.mockResolvedValue({ ...PRODUCER, ...LIVE });
+    return deps;
+  };
+
+  it("invites when both are verified", async () => {
+    const { service, repo } = asVerifiedEditor(teamRole(LIVE));
+    await service.invite("u-prod", INPUT);
+    expect(repo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ producerId: "p-owner" }),
+    );
+  });
+
+  it("404s while the project's producer is not verified, and leaves its roles off the sheet", async () => {
+    const role = teamRole({ verified: false, verificationExpiresAt: null });
+    const { service, repo, talentViews } = asVerifiedEditor(role);
+    await expect(service.invite("u-prod", INPUT)).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    expect(repo.create).not.toHaveBeenCalled();
+
+    talentViews.assertProducerMayViewById.mockResolvedValue(talent);
+    repo.listOpenRoleCandidates.mockResolvedValue([role]);
+    const sheet = await service.listInviteRoles("u-prod", { talentId: "t1" });
+    expect(sheet).toMatchObject({ canInvite: true, items: [] });
   });
 });

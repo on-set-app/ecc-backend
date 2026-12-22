@@ -3,8 +3,10 @@ import type { MediaAsset } from "@prisma/client";
 import { ulid } from "ulid";
 
 import {
+  MEDIA_ALLOWED_AUDIO_TYPES,
   MEDIA_ALLOWED_IMAGE_TYPES,
   MEDIA_ALLOWED_VIDEO_TYPES,
+  MEDIA_MAX_AUDIO_BYTES,
   MEDIA_MAX_GALLERY_ASSETS_PER_TALENT,
   MEDIA_MAX_IMAGE_BYTES,
   MEDIA_MAX_THUMB_BYTES,
@@ -40,7 +42,7 @@ import {
   MediaUploadMismatchError,
   MediaUploadMissingError,
 } from "../../common/errors/domain-errors";
-import { R2Service } from "../../infra/media/r2.service";
+import { R2Service, type ObjectHead } from "../../infra/media/r2.service";
 import { TalentRepository } from "../talent/talent.repository";
 import { TalentService } from "../talent/talent.service";
 
@@ -50,11 +52,14 @@ import { MediaRepository } from "./media.repository";
 const ALLOWED_TYPES: Record<MediaKind, readonly string[]> = {
   IMAGE: MEDIA_ALLOWED_IMAGE_TYPES,
   VIDEO: MEDIA_ALLOWED_VIDEO_TYPES,
+  // UX phase B3b: the voice sample.
+  AUDIO: MEDIA_ALLOWED_AUDIO_TYPES,
 };
 
 const MAX_BYTES: Record<MediaKind, number> = {
   IMAGE: MEDIA_MAX_IMAGE_BYTES,
   VIDEO: MEDIA_MAX_VIDEO_BYTES,
+  AUDIO: MEDIA_MAX_AUDIO_BYTES,
 };
 
 const EXTENSIONS: Record<string, string> = {
@@ -63,7 +68,25 @@ const EXTENSIONS: Record<string, string> = {
   "image/webp": "webp",
   "video/mp4": "mp4",
   "video/quicktime": "mov",
+  "audio/mp4": "m4a",
+  "audio/x-m4a": "m4a",
+  "audio/mpeg": "mp3",
+  "audio/aac": "aac",
 };
+
+/**
+ * UX phase B3b: `key` is `prefix` plus one flat name, as the presign makes
+ * it (the project cover and producer logo keys' rule).
+ */
+function isFlatKey(key: string, prefix: string): boolean {
+  const rest = key.startsWith(prefix) ? key.slice(prefix.length) : null;
+  return (
+    rest !== null &&
+    rest.length > 0 &&
+    !rest.includes("/") &&
+    !rest.startsWith(".")
+  );
+}
 
 @Injectable()
 export class MediaService {
@@ -153,6 +176,14 @@ export class MediaService {
         `Key was presigned for ${segment ?? "an unknown kind"}, not ${input.kind}.`,
       );
     }
+    // UX phase B3b: one flat name under that segment, as the presign makes
+    // it (the cover and logo keys' rule): no deeper path, no "..".
+    if (!isFlatKey(input.key, `talent/${talent}/${segment}/`)) {
+      throw new MediaUploadMismatchError(
+        "Upload key mismatch",
+        "Registered key is not one this API presigned.",
+      );
+    }
 
     if (input.mimeType) {
       this.assertContentType(input.kind, input.mimeType);
@@ -182,16 +213,23 @@ export class MediaService {
     );
 
     // Poster thumbnails are uploaded under the talent's thumb/ segment;
-    // the same prefix-ownership rule as the main key applies.
+    // the same prefix-ownership rule as the main key applies (UX phase B3b:
+    // and the same flat-name rule).
     if (
       input.thumbKey &&
-      !input.thumbKey.startsWith(`talent/${talent}/${MEDIA_THUMB_KEY_SEGMENT}/`)
+      !isFlatKey(input.thumbKey, `talent/${talent}/${MEDIA_THUMB_KEY_SEGMENT}/`)
     ) {
       throw new MediaUploadMismatchError(
         "Upload key mismatch",
         "Thumbnail key does not belong to this talent.",
       );
     }
+    // UX phase B3b: a poster is optional, so one that was never uploaded is
+    // left out rather than refusing the asset (builds upload it first).
+    const thumbUrl =
+      input.thumbKey && (await this.r2.headObject(input.thumbKey)).exists
+        ? this.r2.publicUrlFor(input.thumbKey)
+        : null;
 
     // capturedAt is self-declared (month precision in the UI) but a photo
     // cannot have been taken in the future.
@@ -209,12 +247,16 @@ export class MediaService {
       );
     }
 
+    if (input.kind === "AUDIO") {
+      return this.registerVoiceSample(talent, input, url, head);
+    }
+
     const asset = await this.repo.createAndEnforcePrimary(
       talent,
       {
         kind: input.kind,
         url,
-        thumbUrl: input.thumbKey ? this.r2.publicUrlFor(input.thumbKey) : null,
+        thumbUrl,
         isPrimary: input.isPrimary,
         durationMs: input.durationMs,
         sizeBytes: input.sizeBytes ?? head.contentLength ?? undefined,
@@ -235,6 +277,38 @@ export class MediaService {
     // unrelated PATCH from the client.
     await this.talentService.recomputeCompletenessForTalent(talent);
 
+    return toMediaAssetView(asset);
+  }
+
+  /**
+   * UX phase B3b: the voice sample replaces the live one. The superseded
+   * objects are dropped after commit, best-effort as in remove(): a replaced
+   * sample must not stay reachable at its public URL.
+   */
+  private async registerVoiceSample(
+    talentId: string,
+    input: RegisterMediaInput,
+    url: string,
+    head: ObjectHead,
+  ): Promise<MediaAssetView> {
+    const { asset, supersededUrls } = await this.repo.createVoiceSample(
+      talentId,
+      {
+        kind: "AUDIO",
+        url,
+        durationMs: input.durationMs,
+        sizeBytes: input.sizeBytes ?? head.contentLength ?? undefined,
+        mimeType: input.mimeType ?? head.contentType ?? undefined,
+      },
+    );
+    for (const superseded of supersededUrls) {
+      // Two registers of one key can race past findActiveByUrl: never drop
+      // the object the new row points at.
+      if (superseded === asset.url) continue;
+      await this.r2
+        .deleteObject(this.keyFromUrl(superseded))
+        .catch(() => undefined);
+    }
     return toMediaAssetView(asset);
   }
 
@@ -274,8 +348,9 @@ export class MediaService {
   /**
    * Full-array replace of the talent's gallery order. `input.ids` must be
    * exactly the set of active IMAGE+VIDEO asset ids — anything else
-   * (missing, foreign, duplicate, deleted) is rejected so a stale
-   * client refetches instead of silently corrupting the order.
+   * (missing, foreign, duplicate, deleted, the AUDIO voice sample) is
+   * rejected so a stale client refetches instead of silently corrupting the
+   * order.
    */
   async reorder(
     userId: string,
@@ -470,13 +545,18 @@ export class MediaService {
     }
   }
 
-  /** The gallery cap counts the talent's active IMAGE + VIDEO assets. */
+  /**
+   * The gallery cap counts the talent's active IMAGE + VIDEO assets. The
+   * AUDIO voice sample (UX phase B3b) is outside the gallery: a new one
+   * replaces the old, so it is never refused here.
+   */
   private async assertGalleryCapacity(
     talentId: string,
     kind: MediaKind,
     shotType?: ShotType,
     addToSlot?: boolean,
   ): Promise<void> {
+    if (kind === "AUDIO") return;
     // Refreshing an occupied typed slot supersedes the asset already in it,
     // so the active count is unchanged — a talent sitting at the cap must
     // still be able to update their headshot instead of being told to

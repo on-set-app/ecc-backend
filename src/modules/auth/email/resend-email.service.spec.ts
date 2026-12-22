@@ -114,18 +114,17 @@ describe("ResendEmailService.sendLoginCode", () => {
   });
 });
 
-describe("ResendEmailService.sendPasswordReset", () => {
-  const LINK = "https://on-set.app/reset-password?token=AbC_-123";
-
-  it("POSTs the reset email with the link, in the requested locale", async () => {
+describe("ResendEmailService.sendAccountCode", () => {
+  it("POSTs the code email in the requested locale", async () => {
     const fetchMock = mockFetch();
     const service = new ResendEmailService(makeConfig());
 
-    await service.sendPasswordReset({
+    await service.sendAccountCode({
       to: "mona@example.com",
-      link: LINK,
+      code: "482913",
+      purpose: "PASSWORD_RESET",
       locale: "ar",
-      expiresInMinutes: 60,
+      expiresInMinutes: 15,
     });
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -133,27 +132,28 @@ describe("ResendEmailService.sendPasswordReset", () => {
     expect(url).toBe(`${RESEND_API_BASE}/emails`);
     const body = JSON.parse(init.body as string) as Record<string, unknown>;
     expect(body.to).toEqual(["mona@example.com"]);
-    expect(body.subject).toBe("تغيير كلمة السر لحسابك على ON-SET");
-    expect(body.text).toContain(LINK);
+    expect(body.subject).toBe("كود تغيير كلمة السر على ON-SET: 482913");
+    expect(body.text).toContain("482913");
     expect(body.html).toContain('lang="ar"');
   });
 
-  it("throws when Resend refuses, without the link in the error", async () => {
+  it("throws when Resend refuses, without the code in the error", async () => {
     mockFetch(500, '{"message":"down"}');
     const service = new ResendEmailService(makeConfig());
 
     const err = await service
-      .sendPasswordReset({
+      .sendAccountCode({
         to: "a@b.co",
-        link: LINK,
+        code: "482913",
+        purpose: "EMAIL_VERIFICATION",
         locale: "en",
-        expiresInMinutes: 60,
+        expiresInMinutes: 15,
       })
       .catch((e: unknown) => e as Error);
 
     expect(err).toBeInstanceOf(Error);
     expect((err as Error).message).toMatch(/500/);
-    expect((err as Error).message).not.toContain("AbC_-123");
+    expect((err as Error).message).not.toContain("482913");
   });
 });
 

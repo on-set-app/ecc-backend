@@ -28,6 +28,7 @@ type RepoMock = {
   create: jest.Mock;
   update: jest.Mock;
   findTrustFacts: jest.Mock;
+  findAccountPhone: jest.Mock;
 };
 
 function makeRepo(): RepoMock {
@@ -43,6 +44,7 @@ function makeRepo(): RepoMock {
       verifiedAt: null,
       projectsCount: 0,
     }),
+    findAccountPhone: jest.fn().mockResolvedValue(null),
   };
 }
 
@@ -88,6 +90,8 @@ function baseProfile(
     jobTitle: null,
     about: null,
     socialLinks: [],
+    country: "EG",
+    portfolioLinks: [],
     ...overrides,
   };
 }

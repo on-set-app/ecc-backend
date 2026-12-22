@@ -22,6 +22,7 @@ import {
   RoleView,
   UpdateProjectInput,
   UpdateRoleInput,
+  type SubmitProjectInput,
   type RoleSkillsUpdatedPayload,
   type ProjectDatesChangedPayload,
   ShootModes,
@@ -65,6 +66,7 @@ import {
   RoleNotReopenableError,
 } from "../../common/errors/domain-errors";
 import { R2Service } from "../../infra/media/r2.service";
+import { consentWrite } from "../consent/consent-write";
 import { ProducerRepository } from "../producer/producer.repository";
 import {
   permissionOf,
@@ -79,6 +81,8 @@ import {
   assertDeadlineForSubmit,
   assertDeadlineIfSet,
 } from "./apply-deadline.rules";
+import { ProjectPermissionDeniedError } from "../project-team/project-team.errors";
+import { isArchivedDraft, isClosable } from "./project-lifecycle.rules";
 import {
   toProjectView,
   toRoleView,
@@ -93,6 +97,7 @@ import {
   ProjectRepository,
   type LiveBookingBlocker,
 } from "./project.repository";
+import { roleCriteriaChanged, roleCriteriaColumns } from "./role-criteria";
 import { RoleRepository, type RoleWithProject } from "./role.repository";
 import { emitSettled } from "../../common/events/emit-settled";
 
@@ -391,6 +396,11 @@ export class ProjectService {
       }
       datesMoved = this.shootDatesMoved(project, input);
     }
+    // UX phase B3b: an archived draft still has its applicants; a moved
+    // shoot reaches them as it would on the live call.
+    if (isArchivedDraft(project)) {
+      datesMoved = this.shootDatesMoved(project, input);
+    }
     // Guarded on the status every decision above was made from: a close or
     // reject landing since the read turns into a 409, not a stale write.
     const updated = await this.repo.update(project.id, patch, {
@@ -666,12 +676,26 @@ export class ProjectService {
    * a 409, which is the correct semantic — re-submitting the same body
    * should not silently duplicate the queue entry.
    */
-  async submit(userId: string, projectId: string): Promise<ProjectView> {
-    const { project } = await this.expectProjectAccess(
+  async submit(
+    userId: string,
+    projectId: string,
+    input: SubmitProjectInput,
+  ): Promise<ProjectView> {
+    const { project, permission } = await this.expectProjectAccess(
       userId,
       projectId,
       ProjectActions.PROJECT_SUBMIT,
     );
+    // UX phase B6 with B3b (decided 2026-12-22): bringing back a project the
+    // owner archived is the owner's call, like archiving it. An editor may
+    // submit a draft that was never archived; an archived one is a 403.
+    const isOwner = permission === "OWNER";
+    if (!isOwner && isArchivedDraft(project)) {
+      throw new ProjectPermissionDeniedError(
+        permission,
+        ProjectActions.PROJECT_SUBMIT,
+      );
+    }
     const producer = await this.producers.findByUserId(userId);
     if (!producer) {
       throw new ProducerProfileRequiredError(
@@ -726,11 +750,24 @@ export class ProjectService {
       { applyDeadline: project.applyDeadline, shootStart: project.shootStart },
       new Date(),
     );
-    const updated = await this.repo.update(project.id, {
-      status: "PENDING_REVIEW",
-      submittedAt: new Date(),
-      rolesFrozen: true,
-    });
+    const updated = await this.repo.submit(
+      project.id,
+      {
+        status: "PENDING_REVIEW",
+        submittedAt: new Date(),
+        rolesFrozen: true,
+        archivedAt: null,
+      },
+      consentWrite(userId, input.consents),
+      // A member's write also requires the row still unarchived, so an
+      // archive that lands after the check above still wins (409).
+      { unarchivedOnly: !isOwner },
+    );
+    if (!updated) {
+      throw new ProjectInvalidTransitionError(
+        "Cannot submit project: it changed state while submitting",
+      );
+    }
     return toProjectView(updated);
   }
 
@@ -801,16 +838,19 @@ export class ProjectService {
    * application state, and inventing one mid-phase would fork a vocabulary
    * three screens read; a SUBMITTED application on a closed role behaves the
    * same as one on a deadline-swept role, which is already the case today.
+   *
+   * UX phase B3b (Finish): a DRAFT or REJECTED project that was live once
+   * (archived, or a live edit review rejected) closes too, and a CLOSED
+   * project answers 200 unchanged, so a repeated tap or a retry is not an
+   * error.
    */
   async close(userId: string, projectId: string): Promise<ProjectView> {
-    const { project } = await this.expectProjectAccess(
-      userId,
-      projectId,
-      ProjectActions.PROJECT_CLOSE,
-    );
-    if (project.status !== "PUBLISHED") {
-      // DRAFT and REJECTED projects are deleted, not closed; PENDING_REVIEW
-      // belongs to the moderation queue until it leaves it.
+    const project = await this.expectLifecycleAccess(userId, projectId);
+    if (project.status === "CLOSED") return toProjectView(project);
+    if (!isClosable(project)) {
+      // A never-published DRAFT or REJECTED project is deleted, not closed;
+      // PENDING_REVIEW belongs to the moderation queue until it leaves it.
+      // UX phase B3b: one that was live once is closed (isClosable).
       throw new ProjectInvalidTransitionError(
         `Only a published project can be closed (this one is ${project.status.toLowerCase()})`,
       );
@@ -839,7 +879,70 @@ export class ProjectService {
       );
       throw this.liveBookingsError(raced);
     }
+    if (result.stale) {
+      // UX phase B3b: something else moved the project first. Closed by a
+      // concurrent close → the same 200; anything else → 409.
+      const fresh = await this.repo.findById(project.id);
+      if (!fresh) throw new NotFoundError("Project not found");
+      if (fresh.status === "CLOSED") return toProjectView(fresh);
+      throw new ProjectInvalidTransitionError(
+        `Project changed state while closing (it is ${fresh.status.toLowerCase()})`,
+      );
+    }
 
+    return toProjectView(result.project);
+  }
+
+  /**
+   * UX phase B3b: archive a live project back to the producer's drafts.
+   *
+   * PUBLISHED → DRAFT, `archivedAt` set, roles unfrozen. It leaves every
+   * talent-facing surface at once (they read PUBLISHED only), and it comes
+   * back through the normal submit and review. Like close, it refuses while
+   * a booking is ISSUED or ACCEPTED: an offer or a confirmed day on a call
+   * that is no longer live would leave the talent holding a date nobody is
+   * shooting. Roles, applications, invitations and threads keep their state.
+   *
+   * Archiving an archived draft answers 200 unchanged; any other state 409.
+   */
+  async archive(userId: string, projectId: string): Promise<ProjectView> {
+    const project = await this.expectLifecycleAccess(userId, projectId);
+    if (isArchivedDraft(project)) return toProjectView(project);
+    if (project.status !== "PUBLISHED") {
+      throw new ProjectInvalidTransitionError(
+        `Only a published project can be archived (this one is ${project.status.toLowerCase()})`,
+      );
+    }
+
+    const blockers = await this.repo.findLiveBookings(
+      project.id,
+      LIVE_BOOKING_STATUSES,
+    );
+    if (blockers.length > 0) {
+      throw this.liveBookingsError(blockers, "archiving");
+    }
+
+    const result = await this.repo.archiveProject(
+      project.id,
+      new Date(),
+      LIVE_BOOKING_STATUSES,
+    );
+    if (result.outcome === "LIVE_BOOKINGS") {
+      const raced = await this.repo.findLiveBookings(
+        project.id,
+        LIVE_BOOKING_STATUSES,
+      );
+      throw this.liveBookingsError(raced, "archiving");
+    }
+    if (result.outcome === "STALE") {
+      // A concurrent archive → the same 200; a close or a live edit → 409.
+      const fresh = await this.repo.findById(project.id);
+      if (!fresh) throw new NotFoundError("Project not found");
+      if (isArchivedDraft(fresh)) return toProjectView(fresh);
+      throw new ProjectInvalidTransitionError(
+        `Project changed state while archiving (it is ${fresh.status.toLowerCase()})`,
+      );
+    }
     return toProjectView(result.project);
   }
 
@@ -852,10 +955,11 @@ export class ProjectService {
    */
   private liveBookingsError(
     blockers: LiveBookingBlocker[],
+    action: "closing" | "archiving" = "closing",
   ): ProjectHasLiveBookingsError {
     return new ProjectHasLiveBookingsError(
       "Project has live bookings",
-      `Cancel or complete ${blockers.length} booking(s) before closing this project`,
+      `Cancel or complete ${blockers.length} booking(s) before ${action} this project`,
       {
         liveBookingCount: blockers.length,
         blockers: blockers.slice(0, CLOSE_BLOCKERS_NAMED_MAX).map((b) => ({
@@ -1025,6 +1129,23 @@ export class ProjectService {
     return { project, permission, producer };
   }
 
+  /**
+   * UX phase B3b: who may finish or archive a project. UX phase B6: the
+   * PROJECT_CLOSE permission, the owner's alone; a team member gets 403
+   * PROJECT_PERMISSION_DENIED, anyone else the stranger's 404.
+   */
+  private async expectLifecycleAccess(
+    userId: string,
+    projectId: string,
+  ): Promise<ProjectWithRoles> {
+    const { project } = await this.expectProjectAccess(
+      userId,
+      projectId,
+      ProjectActions.PROJECT_CLOSE,
+    );
+    return project;
+  }
+
   private toPatchData(
     input: UpdateProjectInput,
   ): Parameters<ProjectRepository["update"]>[1] {
@@ -1152,6 +1273,8 @@ export class ProjectService {
         heightMaxCm: input.heightMaxCm ?? null,
         weightMinKg: input.weightMinKg ?? null,
         weightMaxKg: input.weightMaxKg ?? null,
+        // UX phase B3a: look and level criteria (absent = any).
+        ...roleCriteriaColumns(input),
         category: input.category,
         // ON-SET Phase 2: categories[] is the canonical targeting field; the
         // scalar stays in lockstep (= categories[0]) for shipped clients.
@@ -1225,7 +1348,8 @@ export class ProjectService {
    * QA 2026-11-02: who a live role is for and what it pays are as public as
    * its text — pay, gender and age changes go back to review too.
    * Production round 2 (decision 14): so are the height and weight ranges —
-   * the same rule that gates age gates them.
+   * the same rule that gates age gates them. UX phase B3a: and the look and
+   * level criteria.
    */
   private roleTermsChanged(
     role: RoleWithProject,
@@ -1243,7 +1367,8 @@ export class ProjectService {
       differs(input.heightMaxCm, role.heightMaxCm) ||
       differs(input.weightMinKg, role.weightMinKg) ||
       differs(input.weightMaxKg, role.weightMaxKg) ||
-      differs(input.ageGroup, role.ageGroup)
+      differs(input.ageGroup, role.ageGroup) ||
+      roleCriteriaChanged(role, input)
     );
   }
 
@@ -1384,6 +1509,8 @@ export class ProjectService {
     if (input.heightMaxCm !== undefined) data.heightMaxCm = input.heightMaxCm;
     if (input.weightMinKg !== undefined) data.weightMinKg = input.weightMinKg;
     if (input.weightMaxKg !== undefined) data.weightMaxKg = input.weightMaxKg;
+    // UX phase B3a.
+    Object.assign(data, roleCriteriaColumns(input));
     if (input.category !== undefined) {
       data.category = input.category;
       // Keep categories[] in lockstep with the scalar (see addRole).

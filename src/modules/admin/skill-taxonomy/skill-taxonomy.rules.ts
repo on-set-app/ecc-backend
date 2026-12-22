@@ -1,6 +1,6 @@
 import {
   normalizeSkillLabel,
-  SKILL_LEVELS,
+  skillLevelsAccepted,
   type LocalizedLabelInput,
   type SkillLevelScale,
 } from "@shared";
@@ -97,7 +97,10 @@ export function isSameChildSet(
   return ids.every((id) => known.has(id)) && new Set(ids).size === ids.length;
 }
 
-/** The stored (Arabic) level values a scale allows; none without a scale. */
+/**
+ * The stored (Arabic) level values a scale allows; none without a scale.
+ * UX phase B3a: its legacy levels too, so a scale change keeps them.
+ */
 export function allowedLevels(scale: SkillLevelScale | null): string[] {
-  return scale ? [...SKILL_LEVELS[scale].ar] : [];
+  return scale ? skillLevelsAccepted(scale) : [];
 }

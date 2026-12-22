@@ -38,6 +38,9 @@ import { PrismaService } from "../../infra/prisma/prisma.service";
 //
 // The thread half:
 //   - open threads only (closedAt IS NULL);
+//   - UX phase B2: for a talent, never the thread of their rejected
+//     application (Q1.7: it is 404 to them). It is normally closed already,
+//     but the close is written by a listener after the rejection;
 //   - a message is unread when it is newer than the viewer's read mark
 //     (no mark = everything) and is a USER message the viewer did not send.
 // "Did not send" is matched by user id (fromId is not the viewer) instead of
@@ -122,6 +125,10 @@ export class BadgeRepository {
         FROM "Thread" th
         JOIN "TalentProfile" tp ON tp."id" = th."talentId"
         WHERE tp."userId" IN (${userIds}) AND th."closedAt" IS NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM "Application" a
+            WHERE a."id" = th."applicationId" AND a."status" = 'REJECTED'
+          )
         UNION ALL
         SELECT pp."userId", th."id", th."producerLastReadAt", 'PRODUCER'
         FROM "Thread" th

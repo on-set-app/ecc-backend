@@ -3,7 +3,10 @@ import { Prisma } from "@prisma/client";
 import { OtpTooManyAttemptsError } from "../../common/errors/domain-errors";
 import type { PrismaService } from "../../infra/prisma/prisma.service";
 
-import { RATE_LIMIT_WINDOW_SECONDS } from "./otp/otp.constants";
+import {
+  RATE_LIMIT_SCOPES,
+  RATE_LIMIT_WINDOW_SECONDS,
+} from "./otp/otp.constants";
 
 // =============================================================================
 // The anonymous auth doors' request limits, in Postgres (AuthRateLimit).
@@ -22,14 +25,27 @@ import { RATE_LIMIT_WINDOW_SECONDS } from "./otp/otp.constants";
  * The longest window any AuthRateLimit key uses: the one-hour request window
  * of the otp:* and email-status:* scopes. The admin login lockout
  * (`admin:login:fail:*`, admin-auth.service.ts) uses 15 minutes. A new scope
- * with a longer window must raise this, or the sweep deletes live rows.
+ * with a longer window must raise this, or the sweep deletes live rows
+ * (UX phase B1: or, for 24 hours, be one of DAY_WINDOW_SCOPES).
  */
 export const AUTH_RATE_LIMIT_LONGEST_WINDOW_SECONDS = RATE_LIMIT_WINDOW_SECONDS;
 
 /** Grace after the longest window has ended before a row may be deleted. */
 export const AUTH_RATE_LIMIT_SWEEP_GRACE_SECONDS = 3600;
 
-function utc(date: Date): Prisma.Sql {
+/**
+ * UX phase B1: the 24-hour window, and the only scopes counted over it
+ * (consumeAuthRateLimit's windowSeconds). The sweep keeps their rows until
+ * that window has ended; every other row still goes after the hour.
+ */
+export const AUTH_RATE_LIMIT_DAY_WINDOW_SECONDS = 86_400;
+export const DAY_WINDOW_SCOPES: readonly string[] = [
+  RATE_LIMIT_SCOPES.CODE_GUESS_DAY,
+  RATE_LIMIT_SCOPES.VERIFY_SEND_USER_DAY,
+];
+
+/** A UTC `timestamp(3)` literal for raw statements on the auth tables. */
+export function utc(date: Date): Prisma.Sql {
   return Prisma.sql`(${date.toISOString()}::timestamptz AT TIME ZONE 'UTC')`;
 }
 
@@ -39,10 +55,34 @@ export async function consumeAuthRateLimit(
   limit: number,
   now: Date,
   title = "Too many OTP requests; try again later",
+  windowSeconds = RATE_LIMIT_WINDOW_SECONDS,
 ): Promise<void> {
-  const windowCutoff = new Date(
-    now.getTime() - RATE_LIMIT_WINDOW_SECONDS * 1000,
-  );
+  const row = await countAuthRateLimit(prisma, key, now, windowSeconds);
+  if (row.count > limit) {
+    const retryAfterSeconds = Math.max(
+      1,
+      Math.ceil(
+        (row.windowStart.getTime() + windowSeconds * 1000 - now.getTime()) /
+          1000,
+      ),
+    );
+    throw new OtpTooManyAttemptsError(title, undefined, { retryAfterSeconds });
+  }
+}
+
+/**
+ * Count one request against `key` in its fixed window (a lapsed window
+ * restarts at 1) and return the count, in ONE statement. consumeAuthRateLimit
+ * refuses over the limit; the code-guess budget (code-guess-budget.ts)
+ * answers its own way.
+ */
+export async function countAuthRateLimit(
+  prisma: Pick<PrismaService, "$queryRaw">,
+  key: string,
+  now: Date,
+  windowSeconds = RATE_LIMIT_WINDOW_SECONDS,
+): Promise<{ count: number; windowStart: Date }> {
+  const windowCutoff = new Date(now.getTime() - windowSeconds * 1000);
   const rows = await prisma.$queryRaw<
     Array<{ count: number; windowStart: Date }>
   >`
@@ -54,19 +94,7 @@ export async function consumeAuthRateLimit(
         "windowStart" = CASE WHEN "AuthRateLimit"."windowStart" <= ${utc(windowCutoff)}
                              THEN ${utc(now)} ELSE "AuthRateLimit"."windowStart" END
     RETURNING "count", "windowStart"`;
-  const row = rows[0]!;
-  if (row.count > limit) {
-    const retryAfterSeconds = Math.max(
-      1,
-      Math.ceil(
-        (row.windowStart.getTime() +
-          RATE_LIMIT_WINDOW_SECONDS * 1000 -
-          now.getTime()) /
-          1000,
-      ),
-    );
-    throw new OtpTooManyAttemptsError(title, undefined, { retryAfterSeconds });
-  }
+  return rows[0]!;
 }
 
 /**
@@ -101,7 +129,7 @@ export async function peekAuthRateLimit(
  * a counted outcome. One statement; never below zero.
  */
 export async function refundAuthRateLimit(
-  prisma: PrismaService,
+  prisma: Pick<PrismaService, "$executeRaw">,
   key: string,
 ): Promise<void> {
   await prisma.$executeRaw`
@@ -121,6 +149,8 @@ export async function refundAuthRateLimit(
  * either restarts the row first (its new windowStart no longer matches, so
  * Postgres re-checks and skips it) or inserts a fresh one after it: count 1
  * either way. Uses the windowStart index. Returns how many rows went.
+ * UX phase B1: rows of DAY_WINDOW_SCOPES are kept until their 24-hour
+ * window has ended as long ago.
  */
 export async function deleteStaleAuthRateLimits(
   prisma: PrismaService,
@@ -132,8 +162,22 @@ export async function deleteStaleAuthRateLimits(
         AUTH_RATE_LIMIT_SWEEP_GRACE_SECONDS) *
         1000,
   );
+  const dayCutoff = new Date(
+    now.getTime() -
+      (AUTH_RATE_LIMIT_DAY_WINDOW_SECONDS +
+        AUTH_RATE_LIMIT_SWEEP_GRACE_SECONDS) *
+        1000,
+  );
+  const dayScoped = DAY_WINDOW_SCOPES.map((scope) => ({
+    key: { startsWith: `${scope}:` },
+  }));
   const { count } = await prisma.authRateLimit.deleteMany({
-    where: { windowStart: { lt: cutoff } },
+    where: {
+      OR: [
+        { windowStart: { lt: cutoff }, NOT: { OR: dayScoped } },
+        { windowStart: { lt: dayCutoff } },
+      ],
+    },
   });
   return count;
 }

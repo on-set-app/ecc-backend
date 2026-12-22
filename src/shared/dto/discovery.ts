@@ -17,10 +17,12 @@ import {
   ProducerAccountGroupValues,
   ProjectTypeValues,
   ShootModeValues,
+  StoredGenderValues,
   TalentCategoryValues,
 } from "../enums";
 
 import { TalentCategoryField } from "./category";
+import { RoleCriteriaViewFields } from "./project";
 import { SocialLink } from "./talent";
 
 // =============================================================================
@@ -40,7 +42,10 @@ import { SocialLink } from "./talent";
 export const DiscoverRolesQueryFields = z.object({
   // Accepts legacy values from shipped clients; normalized to canonical.
   category: TalentCategoryField.optional(),
-  gender: z.enum(GenderValues).optional(),
+  // UX phase B3a: either gender list. It matches Role.gender on the list
+  // shipped builds know (roleGendersFound): OTHER, NON_BINARY and
+  // PREFER_NOT_TO_SAY all find the roles asking for neither male nor female.
+  gender: z.enum(StoredGenderValues).optional(),
   governorate: z.enum(EgyptGovernorates).optional(),
   // --- ON-SET Phase 7 -------------------------------------------------
   // Free text across role title, role description and project title.
@@ -185,6 +190,8 @@ export const DiscoverRoleView = z.object({
   heightMaxCm: z.number().int().nullable(),
   weightMinKg: z.number().int().nullable(),
   weightMaxKg: z.number().int().nullable(),
+  // UX phase B3a: look and level criteria, null = any (optional keys).
+  ...RoleCriteriaViewFields(),
   payStatus: z.enum(PayStatusValues),
   payAmountEgp: z.number().int().nullable(),
   headcount: z.number().int(),
