@@ -7,7 +7,10 @@ import type {
   TalentProfile,
 } from "@prisma/client";
 
-import { BookingView as BookingViewSchema } from "@shared";
+import {
+  BookingView as BookingViewSchema,
+  UpdateShootPlanInput as UpdateShootPlanInputSchema,
+} from "@shared";
 
 import {
   ForbiddenError,
@@ -73,6 +76,8 @@ function makeBookingRepo() {
     findProducerPhones: jest.fn().mockResolvedValue(new Map()),
     // UX phase B8.
     stampTalentSideInTransaction: jest.fn(),
+    // Bookings and messages phase.
+    updateShootPlanInTransaction: jest.fn(),
   };
 }
 
@@ -371,6 +376,8 @@ function makeBookingRow(
     usageTerms: null,
     talentAttendanceConfirmedAt: null,
     talentCompletedAt: null,
+    callTime: null,
+    prepNotes: null,
     shootReminderSentAt: null,
     shootDayNotifiedAt: null,
     ratingReminderSentAt: null,
@@ -2595,5 +2602,195 @@ describe("toBookingView — UX phase B8 keys", () => {
       talentAttendanceConfirmedAt: null,
       talentCompletedAt: null,
     });
+  });
+});
+
+// =============================================================================
+// Bookings and messages phase: the shoot plan, and threadId
+// =============================================================================
+
+describe("BookingService.updateShootPlan", () => {
+  const accepted = (overrides: Partial<BookingWithEmbeds> = {}) =>
+    makeBookingRow({ status: "ACCEPTED", ...overrides });
+  const CALL = "2027-01-12T08:00:00+02:00";
+
+  it("writes both keys on an ACCEPTED booking; both sides then read them", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValueOnce(accepted());
+    const saved = accepted({
+      callTime: new Date(CALL),
+      prepNotes: "Bring neutral clothing.",
+    });
+    bookings.updateShootPlanInTransaction.mockResolvedValueOnce(saved);
+    const { service, events } = makeService({ bookings });
+    const view = await service.updateShootPlan("u-prod", "b1", {
+      callTime: CALL,
+      prepNotes: "Bring neutral clothing.",
+    });
+    expect(bookings.updateShootPlanInTransaction).toHaveBeenCalledWith(
+      "b1",
+      "a1",
+      PAIR,
+      { callTime: new Date(CALL), prepNotes: "Bring neutral clothing." },
+    );
+    expect(view).toMatchObject({
+      status: "ACCEPTED",
+      callTime: "2027-01-12T06:00:00.000Z",
+      prepNotes: "Bring neutral clothing.",
+    });
+    expect(events.emitAsync).not.toHaveBeenCalled();
+    const talentView = toBookingView(saved, "full", { viewer: "talent" });
+    expect(talentView).toMatchObject({
+      callTime: "2027-01-12T06:00:00.000Z",
+      prepNotes: "Bring neutral clothing.",
+    });
+  });
+
+  it("leaves a key out of the write when it is absent, and clears it on null", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValue(accepted());
+    bookings.updateShootPlanInTransaction.mockResolvedValue(accepted());
+    const { service } = makeService({ bookings });
+    await service.updateShootPlan("u-prod", "b1", {
+      prepNotes: "Arrive early",
+    });
+    await service.updateShootPlan("u-prod", "b1", { callTime: null });
+    expect(
+      bookings.updateShootPlanInTransaction.mock.calls.map((c) => c[3]),
+    ).toEqual([{ prepNotes: "Arrive early" }, { callTime: null }]);
+  });
+
+  it.each(["ISSUED", "DECLINED", "CANCELLED", "COMPLETED"] as const)(
+    "refuses a %s booking with the invalid-transition error",
+    async (status) => {
+      const bookings = makeBookingRepo();
+      bookings.findById.mockResolvedValueOnce(makeBookingRow({ status }));
+      const { service } = makeService({ bookings });
+      await expect(
+        service.updateShootPlan("u-prod", "b1", { prepNotes: "x" }),
+      ).rejects.toBeInstanceOf(BookingInvalidTransitionError);
+      expect(bookings.updateShootPlanInTransaction).not.toHaveBeenCalled();
+    },
+  );
+
+  it("answers BOOKING_CLOSED while the talent has blocked the producer", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValueOnce(
+      accepted({ talent: makeTalent({ blockedProducers: ["p1"] }) }),
+    );
+    const { service } = makeService({ bookings });
+    await expect(
+      service.updateShootPlan("u-prod", "b1", { prepNotes: "x" }),
+    ).rejects.toBeInstanceOf(BookingClosedError);
+  });
+
+  it("404s another producer's booking", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValueOnce(
+      accepted({ producerId: "p-other" }),
+    );
+    const { service } = makeService({ bookings });
+    await expect(
+      service.updateShootPlan("u-prod", "b1", { prepNotes: "x" }),
+    ).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("is a 409 when the booking left ACCEPTED under the lock", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValueOnce(accepted());
+    bookings.updateShootPlanInTransaction.mockResolvedValueOnce(null);
+    const { service } = makeService({ bookings });
+    await expect(
+      service.updateShootPlan("u-prod", "b1", { prepNotes: "x" }),
+    ).rejects.toBeInstanceOf(BookingInvalidTransitionError);
+  });
+
+  it("lets a team editor write it, and refuses a reviewer", async () => {
+    for (const [permission, allowed] of [
+      ["EDITOR", true],
+      ["REVIEWER", false],
+    ] as const) {
+      const bookings = makeBookingRepo();
+      bookings.findById.mockResolvedValue(accepted());
+      bookings.updateShootPlanInTransaction.mockResolvedValue(accepted());
+      const { access } = fakeProjectAccess({
+        members: { "proj1:u-member": permission },
+      });
+      const producers = makeProducerRepo({
+        id: "p-member",
+        userId: "u-member",
+      } as ProducerProfile);
+      const { service } = makeService({ bookings, producers, access });
+      const call = service.updateShootPlan("u-member", "b1", {
+        prepNotes: "x",
+      });
+      if (allowed) await expect(call).resolves.toMatchObject({ id: "b1" });
+      else
+        await expect(call).rejects.toMatchObject({
+          code: "PROJECT_PERMISSION_DENIED",
+        });
+    }
+  });
+});
+
+describe("UpdateShootPlanInput", () => {
+  const parse = (body: unknown) => UpdateShootPlanInputSchema.safeParse(body);
+
+  it("takes either key, a null to clear, and turns an empty note into null", () => {
+    expect(parse({ callTime: "2027-01-12T08:00:00+02:00" }).success).toBe(true);
+    expect(
+      parse({ callTime: "2027-01-12T06:00:00Z", prepNotes: null }).data,
+    ).toEqual({ callTime: "2027-01-12T06:00:00Z", prepNotes: null });
+    expect(parse({ prepNotes: "   " }).data).toEqual({ prepNotes: null });
+    expect(parse({ prepNotes: " Bring\u200b a coat " }).data).toEqual({
+      prepNotes: "Bring a coat",
+    });
+  });
+
+  it("refuses an empty body, unknown keys, a bad time and a long note", () => {
+    expect(parse({}).success).toBe(false);
+    expect(parse({ prepNotes: "x", location: "Giza" }).success).toBe(false);
+    expect(parse({ callTime: "8:00 AM" }).success).toBe(false);
+    expect(parse({ callTime: "2027-01-12" }).success).toBe(false);
+    expect(parse({ prepNotes: "x".repeat(1001) }).success).toBe(false);
+    expect(parse({ prepNotes: "x".repeat(1000) }).success).toBe(true);
+  });
+});
+
+describe("toBookingView — shoot plan and threadId", () => {
+  it("shows the plan (or nulls) the same to both sides and passes the schema", () => {
+    const row = makeBookingRow({
+      status: "ACCEPTED",
+      callTime: new Date("2027-01-12T06:00:00.000Z"),
+      prepNotes: "Natural hair and makeup",
+    });
+    for (const viewer of ["talent", "producer"] as const) {
+      const view = BookingViewSchema.parse(
+        toBookingView(row, "full", { viewer }),
+      );
+      expect(view).toMatchObject({
+        callTime: "2027-01-12T06:00:00.000Z",
+        prepNotes: "Natural hair and makeup",
+      });
+    }
+    expect(
+      toBookingView(makeBookingRow(), "full", { viewer: "talent" }),
+    ).toMatchObject({ callTime: null, prepNotes: null });
+  });
+
+  it("carries threadId only when the read loaded the thread", () => {
+    const withThread = makeBookingRow({
+      application: { thread: { id: "th1" } },
+    });
+    const noThread = makeBookingRow({ application: { thread: null } });
+    expect(
+      toBookingView(withThread, "full", { viewer: "producer" }).threadId,
+    ).toBe("th1");
+    expect(
+      toBookingView(noThread, "full", { viewer: "talent" }).threadId,
+    ).toBeNull();
+    expect(
+      "threadId" in toBookingView(makeBookingRow(), "role", { side: "talent" }),
+    ).toBe(false);
   });
 });

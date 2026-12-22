@@ -113,6 +113,39 @@ export type TalentCompleteBookingInput = z.infer<
   typeof TalentCompleteBookingInput
 >;
 
+/**
+ * Bookings and messages phase: `PATCH /v1/bookings/:id/shoot-plan` — the
+ * producer shares or changes the shoot plan of an ACCEPTED booking: when to
+ * arrive and how to prepare. The talent reads it on their booking.
+ *
+ * Each key is optional: absent leaves it as it is, null clears it (so does an
+ * empty `prepNotes`). Send at least one. `callTime` is an instant with an
+ * offset or Z (e.g. `2027-01-12T08:00:00+02:00`); show it in Cairo time.
+ * `prepNotes` is free text: invisible characters stripped, trimmed, at most
+ * 1000. Not redacted: the talent has accepted, so contact details are allowed
+ * (as in the thread at that stage).
+ *
+ * Errors: 409 BOOKING_INVALID_TRANSITION unless ACCEPTED; 403 BOOKING_CLOSED
+ * while the talent has blocked the producer; 403/404 as the other producer
+ * booking actions (a team member needs BOOKING_MANAGE).
+ */
+export const BOOKING_PREP_NOTES_MAX = 1000;
+
+export const UpdateShootPlanInput = z
+  .object({
+    callTime: z.string().datetime({ offset: true }).nullable().optional(),
+    prepNotes: SafeTextField(0, BOOKING_PREP_NOTES_MAX)
+      .transform((value) => (value === "" ? null : value))
+      .nullable()
+      .optional(),
+  })
+  .strict()
+  .refine(
+    (input) => input.callTime !== undefined || input.prepNotes !== undefined,
+    { message: "Send callTime or prepNotes" },
+  );
+export type UpdateShootPlanInput = z.infer<typeof UpdateShootPlanInput>;
+
 // ---------------------------------------------------------------------------
 // Producer-side list query (mirrors ApplicationFolder shape from Sprint 4)
 // ---------------------------------------------------------------------------
@@ -296,6 +329,24 @@ export const BookingView = z.object({
    * the auto-complete sweep's).
    */
   talentCompletedAt: z.string().datetime().nullable(),
+  /**
+   * Bookings and messages phase — the shoot plan (PATCH
+   * /v1/bookings/:id/shoot-plan): `callTime`, when to arrive (an instant, UTC
+   * here; show it in Cairo time), and `prepNotes`, how to prepare. Null until
+   * the producer shares them, which they can do once the booking is
+   * ACCEPTED. The same for both sides on every booking read. Optional only
+   * for older servers.
+   */
+  callTime: z.string().datetime().nullable().optional(),
+  prepNotes: z.string().nullable().optional(),
+  /**
+   * Bookings and messages phase — the booking's message thread (one per
+   * application), for "Message talent" / "Message producer": open
+   * GET /v1/threads/:threadId. Null when the application has no thread. On
+   * the producer's and the talent's booking reads and write responses;
+   * absent on the thread offer card (the reader is already in the thread).
+   */
+  threadId: z.string().nullable().optional(),
   /**
    * @deprecated Calendar removed in round 4 set 2; always no-conflict; field
    * removed next release. Always null — see dto/conflict.ts.

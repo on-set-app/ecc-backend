@@ -31,6 +31,9 @@ export type BookingWithEmbeds = Booking & {
   role: Role & { project: Project };
   talent: TalentProfile & { mediaAssets: MediaAsset[] };
   producer: ProducerProfile;
+  // Bookings and messages phase: loaded by the booking repository's reads
+  // (BookingView.threadId); absent on other paths (the thread offer card).
+  application?: { thread: { id: string } | null };
 };
 
 function pickPrimaryPhoto(media: MediaAsset[]): string | null {
@@ -299,6 +302,13 @@ export function toBookingView(
     talentAttendanceConfirmedAt:
       booking.talentAttendanceConfirmedAt?.toISOString() ?? null,
     talentCompletedAt: booking.talentCompletedAt?.toISOString() ?? null,
+    // Bookings and messages phase: the shoot plan, the same for both sides.
+    callTime: booking.callTime?.toISOString() ?? null,
+    prepNotes: booking.prepNotes ?? null,
+    // The key exists only when the read loaded the thread.
+    ...(booking.application !== undefined && {
+      threadId: booking.application.thread?.id ?? null,
+    }),
     // Deprecated (round 4 set 2): the Calendar is gone, nothing is checked.
     conflict: null,
   };
