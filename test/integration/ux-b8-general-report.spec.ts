@@ -194,6 +194,23 @@ describe("integration — GENERAL reports (UX B8)", () => {
     expect(res.body.notes).not.toContain("01012345678");
   });
 
+  it("strips invisible characters first: a phone split by them is still hidden", async () => {
+    const talent = await makeTalent();
+    const res = await report(
+      talent,
+      general({
+        notes: "He wants me to call 010\u200B1234\u200B5678 \u202Etoday.",
+      }),
+    );
+    expect(res.status).toBe(201);
+    expect(res.body.flagged).toBe(true);
+    expect(res.body.notes).not.toMatch(/[\u200B\u202E]/);
+    expect(res.body.notes).not.toContain("01012345678");
+    // Notes made only of invisible characters are no notes.
+    const empty = await report(talent, general({ notes: "\u200B".repeat(12) }));
+    expect(empty.status).toBe(400);
+  });
+
   it.each([
     [
       "without the tick",
@@ -339,12 +356,32 @@ describe("integration — GENERAL reports (UX B8)", () => {
       reason: "SPAM",
     });
     expect(missing.status).toBe(400);
-    // And takes the new reasons too.
-    await report(talent, {
+    // The two new reasons are GENERAL's only: an installed build never reads
+    // one back on a targeted report.
+    for (const reason of ["SUSPICIOUS_CASTING", "PRIVACY_CONCERN"]) {
+      const res2 = await report(talent, {
+        subjectType: "PROJECT",
+        subjectId: "any-project",
+        reason,
+      });
+      expect(res2.status).toBe(400);
+      expect(res2.body.code).toBe("VALIDATION_FAILED");
+    }
+  });
+
+  it("strips invisible characters from targeted notes before the contact filter", async () => {
+    const talent = await makeTalent();
+    const target = await makeTalent();
+    const res = await report(talent, {
       subjectType: "TALENT_PROFILE",
       subjectId: target.talentId,
-      reason: "PRIVACY_CONCERN",
-    }).expect(201);
+      reason: "OFF_PLATFORM_CONTACT",
+      notes: "call 010\u200B1234\u200B5678 \u202Enow",
+    });
+    expect(res.status).toBe(201);
+    expect(res.body.flagged).toBe(true);
+    expect(res.body.notes).not.toMatch(/[\u200B\u202E]/);
+    expect(res.body.notes).not.toContain("01012345678");
   });
 
   // ---------------------------------------------------------------------------
@@ -361,7 +398,7 @@ describe("integration — GENERAL reports (UX B8)", () => {
         await report(talent, {
           subjectType: "TALENT_PROFILE",
           subjectId: target.talentId,
-          reason: "SUSPICIOUS_CASTING",
+          reason: "MINOR_SAFETY",
         }).expect(201)
       ).body.id;
 
@@ -382,7 +419,7 @@ describe("integration — GENERAL reports (UX B8)", () => {
         subjectType: "TALENT_PROFILE",
         subjectId: target.talentId,
         subject: { exists: true, ownerUserId: target.userId },
-        priority: "HIGH",
+        priority: "URGENT",
       });
 
       const one = await request(server)

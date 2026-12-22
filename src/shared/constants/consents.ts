@@ -54,8 +54,9 @@ export type ConsentAction = (typeof ConsentActionValues)[number];
 
 /**
  * Which tick kinds each action accepts. Anything else on that action is
- * refused with CONSENT_KIND_NOT_ALLOWED. None is required yet (old builds
- * send none); see the doc for how a required list would be added.
+ * refused with CONSENT_KIND_NOT_ALLOWED. None is required here (old builds
+ * send none); UX phase B8's GENERAL report requires REPORT_GOOD_FAITH in its
+ * own request schema (dto/report.ts), as no shipped build sends GENERAL.
  */
 export const CONSENT_KINDS_BY_ACTION: Readonly<
   Record<ConsentAction, readonly ConsentTickKind[]>

@@ -5,6 +5,7 @@ import { ErrorCodes } from "../errors/codes";
 import { ModerationReason } from "./admin-moderation";
 import { addCodedIssue } from "./common";
 import { actionConsentsInput } from "./consent";
+import { SafeTextField } from "./safe-text";
 
 // =============================================================================
 // Reports + safety queue DTOs.
@@ -38,7 +39,12 @@ export const ReportSubjectTypeValues = [
 ] as const;
 export type ReportSubjectType = (typeof ReportSubjectTypeValues)[number];
 
-export const ReportReasonValues = [
+/**
+ * The reasons a targeted report takes: exactly the shipped list. UX phase B8
+ * keeps the two new reasons to GENERAL reports, so an installed build never
+ * reads one back (a repeat report answers with the open one, reason and all).
+ */
+export const TargetedReportReasonValues = [
   "SPAM",
   "HARASSMENT",
   "FAKE_PROFILE",
@@ -46,8 +52,11 @@ export const ReportReasonValues = [
   "INAPPROPRIATE_CONTENT",
   "MINOR_SAFETY",
   "OTHER",
-  // UX phase B8. Targeted reports take them too (a suspicious casting call or
-  // a privacy problem is often about one project or profile).
+] as const;
+
+export const ReportReasonValues = [
+  ...TargetedReportReasonValues,
+  // UX phase B8: GENERAL reports only (GeneralReportReasonValues).
   "SUSPICIOUS_CASTING",
   "PRIVACY_CONCERN",
 ] as const;
@@ -115,8 +124,11 @@ export type ReportResolutionAction =
 export const TargetedReportInput = z.object({
   subjectType: z.enum(ReportTargetTypeValues),
   subjectId: z.string().trim().min(1).max(64),
-  reason: z.enum(ReportReasonValues),
-  notes: z.string().trim().max(REPORT_NOTES_MAX).optional(),
+  reason: z.enum(TargetedReportReasonValues),
+  // UX phase B8: invisible and bidi characters are stripped before the
+  // length check and the contact filter (as support's text); a note that is
+  // only such characters reads as no note, as a blank one always has.
+  notes: SafeTextField(0, REPORT_NOTES_MAX).optional(),
   // UX phase B5: the report screen's tick, stored with a new report.
   consents: actionConsentsInput("REPORT").optional(),
 });
@@ -133,7 +145,7 @@ export const GeneralReportInput = z.object({
     .never({ invalid_type_error: "A GENERAL report has no subjectId" })
     .optional(),
   reason: z.enum(GeneralReportReasonValues),
-  notes: z.string().trim().min(GENERAL_REPORT_NOTES_MIN).max(REPORT_NOTES_MAX),
+  notes: SafeTextField(GENERAL_REPORT_NOTES_MIN, REPORT_NOTES_MAX),
   consents: actionConsentsInput("REPORT").optional(),
 });
 export type GeneralReportInput = z.infer<typeof GeneralReportInput>;

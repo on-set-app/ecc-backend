@@ -40,37 +40,22 @@
 -- "usageTerms", DROP COLUMN "talentAttendanceConfirmedAt", DROP COLUMN
 -- "talentCompletedAt". Postgres cannot drop an enum value; unused values are
 -- harmless.
+--
+-- UX phase B8 is four migration files, one per existing table touched, so each
+-- holds its table's lock only for its own short transaction (one transaction
+-- holding Booking, Report and User together could also deadlock with an
+-- account deletion, which locks User and then reads Booking):
+--   20261221180000_ux_b8_settings          SupportRequest (new table)
+--   20261221180100_ux_b8_report_general    Report: GENERAL, two reasons, CHECK
+--   20261221180200_ux_b8_push_enabled      User.pushEnabled
+--   20261221180300_ux_b8_booking_extras    Booking: offer and talent columns
+-- A failure stops the deploy at that file; the files before it are additive
+-- and harmless to the previous app revision.
 
 SET lock_timeout = '5s';
 
 -- CreateEnum
 CREATE TYPE "SupportRequestStatus" AS ENUM ('OPEN', 'RESOLVED');
-
--- AlterEnum (appended; nothing below uses the new values)
-ALTER TYPE "ReportReason" ADD VALUE 'SUSPICIOUS_CASTING';
-ALTER TYPE "ReportReason" ADD VALUE 'PRIVACY_CONCERN';
-
--- AlterEnum (appended; the CHECK below names GENERAL as text only)
-ALTER TYPE "ReportSubjectType" ADD VALUE 'GENERAL';
-
--- AlterTable
-ALTER TABLE "Booking" ADD COLUMN     "replyBy" DATE,
-ADD COLUMN     "talentAttendanceConfirmedAt" TIMESTAMP(3),
-ADD COLUMN     "talentCompletedAt" TIMESTAMP(3),
-ADD COLUMN     "usageTerms" TEXT;
-
--- AlterTable
-ALTER TABLE "Report" ALTER COLUMN "subjectId" DROP NOT NULL;
-
--- CHECK: no subject exactly on a GENERAL report
-ALTER TABLE "Report"
-  ADD CONSTRAINT "Report_subject_general_check"
-  CHECK (("subjectType"::text = 'GENERAL') = ("subjectId" IS NULL))
-  NOT VALID;
-ALTER TABLE "Report" VALIDATE CONSTRAINT "Report_subject_general_check";
-
--- AlterTable
-ALTER TABLE "User" ADD COLUMN     "pushEnabled" BOOLEAN NOT NULL DEFAULT true;
 
 -- CreateTable
 CREATE TABLE "SupportRequest" (

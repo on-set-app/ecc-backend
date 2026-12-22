@@ -13,7 +13,7 @@ What changes:
 - `GET`/`PATCH /v1/me/notification-settings`: the account's push switch.
 - `POST /v1/applications/:id/book` takes an optional reply-by day and usage terms; the talent can
   confirm attendance and mark the shoot done on their side.
-- One migration, `20261221180000_ux_b8_settings`, additive only.
+- Four migrations, one per table (`20261221180000`–`20261221180300`), additive only.
 - New error code `CONSENT_REQUIRED` (400).
 
 Old app builds keep working: every new request key is optional, every new response key is an
@@ -21,17 +21,19 @@ addition, and no existing request needs anything new. See [Old app builds](#old-
 
 ## Migration
 
-`prisma/migrations/20261221180000_ux_b8_settings/migration.sql` starts with
+Four files, one per existing table, so each holds its table's lock only for its own short
+transaction (one transaction holding `Booking`, `Report` and `User` together could also deadlock
+with an account deletion, which locks `User` and then reads `Booking`). Each starts with
 `SET lock_timeout = '5s'` and only adds:
 
-| change | stored values | notes |
-|---|---|---|
-| `CREATE TYPE "SupportRequestStatus"`, `CREATE TABLE "SupportRequest"` (2 indexes, 2 foreign keys) | none | new table |
-| `ReportReason` + `SUSPICIOUS_CASTING`, `PRIVACY_CONCERN`; `ReportSubjectType` + `GENERAL` | none | `ADD VALUE`, appended |
-| `Report.subjectId` `DROP NOT NULL` | none rewritten | every existing row keeps its subject |
-| CHECK `Report_subject_general_check`: `("subjectType"::text = 'GENERAL') = ("subjectId" IS NULL)` | none | added `NOT VALID`, then `VALIDATE`d in the same migration |
-| `User.pushEnabled BOOLEAN NOT NULL DEFAULT true` | none | constant default: catalog-only, no rewrite |
-| `Booking.replyBy DATE`, `usageTerms TEXT`, `talentAttendanceConfirmedAt`, `talentCompletedAt TIMESTAMP(3)` | none | nullable: catalog-only |
+| file | change | stored values | notes |
+|---|---|---|---|
+| `20261221180000_ux_b8_settings` | `CREATE TYPE "SupportRequestStatus"`, `CREATE TABLE "SupportRequest"` (2 indexes, 2 foreign keys) | none | new table |
+| `20261221180100_ux_b8_report_general` | `ReportReason` + `SUSPICIOUS_CASTING`, `PRIVACY_CONCERN`; `ReportSubjectType` + `GENERAL` | none | `ADD VALUE`, appended |
+| `20261221180100_ux_b8_report_general` | `Report.subjectId` `DROP NOT NULL` | none rewritten | every existing row keeps its subject |
+| `20261221180100_ux_b8_report_general` | CHECK `Report_subject_general_check`: `("subjectType"::text = 'GENERAL') = ("subjectId" IS NULL)` | none | added `NOT VALID`, then `VALIDATE`d in the same migration |
+| `20261221180200_ux_b8_push_enabled` | `User.pushEnabled BOOLEAN NOT NULL DEFAULT true` | none | constant default: catalog-only, no rewrite |
+| `20261221180300_ux_b8_booking_extras` | `Booking.replyBy DATE`, `usageTerms TEXT`, `talentAttendanceConfirmedAt`, `talentCompletedAt TIMESTAMP(3)` | none | nullable: catalog-only |
 
 - The CHECK is hand-written (Prisma does not model CHECKs; `schema.prisma` carries a comment), so
   `prisma migrate diff` reports no drift. It compares the enum as text because `GENERAL` is added
@@ -44,7 +46,7 @@ addition, and no existing request needs anything new. See [Old app builds](#old-
   new reason, is stored: the previous revision's Prisma client cannot read those rows (unknown
   enum value, NULL `subjectId`), so its admin report queue would fail on them. Ship the app build
   that sends them only once this revision is settled.
-- Reverse steps are at the top of the migration file.
+- Reverse steps are at the top of the first file (`20261221180000_ux_b8_settings`).
 
 ## Rate limits on stored rows
 
@@ -54,8 +56,9 @@ per-account advisory lock taken in the insert's transaction, so parallel request
 the count. The API's request limiter (`@Throttle`) is not used for this: its counters live in one
 instance's memory, reset on every deploy and are off outside production.
 
-Over a limit the answer is the limiter's own shape, plus a `Retry-After` header (set by the
-exception filter for any `RATE_LIMITED` carrying `params.retryAfterSeconds`):
+Over a limit the answer is the limiter's own shape, with the limiter's `Retry-After` and
+`Cache-Control: no-store` headers (set by the exception filter for any `RATE_LIMITED` carrying
+`params.retryAfterSeconds`):
 
 ```jsonc
 // 429, Retry-After: 2843
@@ -79,7 +82,9 @@ exception filter for any `RATE_LIMITED` carrying `params.retryAfterSeconds`):
 
 ### `POST /v1/support`
 
-TALENT or PRODUCER (`AUTH` scope, like `POST /v1/reports`): no token 401, an ADMIN token 403. A
+Any signed-in mobile account (`AUTH` scope, no `@Roles`): no token 401, an ADMIN token 403. Once
+UX phase B1 is in, an account that has not chosen its type yet can use it too (someone stuck in
+sign-up may need help). A
 write, so a suspended account gets 403 `ACCOUNT_SUSPENDED` (its body carries the appeal contact).
 
 ```jsonc
@@ -203,15 +208,21 @@ The input is a union on `subjectType`:
 (`UserConsent`, `contextType = REPORT`, `contextId` = the report id) are written in one
 transaction with the limit check; a refused report stores neither.
 
-- Notes go through the same filter as a targeted report's: contact details become `[hidden]` and
-  the report is `flagged`.
+- Notes go through the same filter as a targeted report's: invisible and bidi characters are
+  stripped first (so a phone split by zero-width spaces is still caught; notes made only of them
+  are too short), then contact details become `[hidden]` and the report is `flagged`. Targeted
+  report notes are stripped the same way now (a note left blank by it is no note, as before).
+  Stored text can be longer than the limits, since each hidden match becomes `[hidden]` after the
+  length check (as offer notes always have): do not cap what you display.
 - Priority comes from the reason alone (`generalReportPriority` in `report-rules.ts`):
   `SUSPICIOUS_CASTING` files HIGH, the rest NORMAL. There is no subject, so no subject count, no
   bump of other reports and no "one open report per subject" dedup: the daily limit bounds them
   instead (the unique index treats NULL subjects as distinct).
-- `SUSPICIOUS_CASTING` files at least HIGH on targeted reports too. Targeted reports accept both
-  new reasons: a suspicious casting call or a privacy problem is often about one project or
-  profile, and no shipped build is affected (they never send them).
+- The two new reasons are GENERAL's only: a targeted report with either is 400
+  `VALIDATION_FAILED` on `reason`. A repeat targeted report answers with the open one, reason and
+  all, so a reason an installed build does not know could otherwise reach it (the same account
+  reporting the same subject from a new build first). Opening them to targeted reports later is a
+  one-line change once installed builds know them.
 
 ### Admin
 

@@ -67,6 +67,8 @@ function setRetryAfter(res: Response, envelope: ErrorEnvelope): void {
   const seconds = envelope.params?.retryAfterSeconds;
   if (typeof seconds !== "number" || res.getHeader("Retry-After")) return;
   res.header("Retry-After", String(seconds));
+  // As ApiThrottlerGuard: a 429 must never be cached by a proxy.
+  res.header("Cache-Control", "no-store");
 }
 
 @Catch()

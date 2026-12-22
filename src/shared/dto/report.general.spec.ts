@@ -51,7 +51,7 @@ describe("CreateReportInput — targeted (shipped builds)", () => {
     ]);
   });
 
-  it("takes the two new reasons too", () => {
+  it("refuses the two new reasons: they are GENERAL's only", () => {
     for (const reason of ["SUSPICIOUS_CASTING", "PRIVACY_CONCERN"]) {
       expect(
         CreateReportInput.safeParse({
@@ -59,8 +59,26 @@ describe("CreateReportInput — targeted (shipped builds)", () => {
           subjectId: "t1",
           reason,
         }).success,
-      ).toBe(true);
+      ).toBe(false);
     }
+  });
+
+  it("strips invisible and bidi characters from notes; only those reads as blank", () => {
+    const parsed = CreateReportInput.parse({
+      subjectType: "PROJECT",
+      subjectId: "p1",
+      reason: "SPAM",
+      notes: "call 010\u200B1234\u200B5678 \u202Enow",
+    });
+    expect(parsed.notes).toBe("call 01012345678 now");
+    expect(
+      CreateReportInput.parse({
+        subjectType: "PROJECT",
+        subjectId: "p1",
+        reason: "SPAM",
+        notes: "\u200B\u200B",
+      }).notes,
+    ).toBe("");
   });
 });
 
@@ -102,6 +120,12 @@ describe("CreateReportInput — GENERAL", () => {
     expect(
       CreateReportInput.parse(general({ notes: `  ${NOTES}  ` })).notes,
     ).toBe(NOTES);
+  });
+
+  it("strips invisible characters before the length check", () => {
+    expect(issues(general({ notes: "\u200B".repeat(12) }))[0].path).toEqual([
+      "notes",
+    ]);
   });
 
   it("requires the good-faith tick: CONSENT_REQUIRED on consents", () => {

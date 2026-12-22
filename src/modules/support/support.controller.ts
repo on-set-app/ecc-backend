@@ -11,7 +11,6 @@ import {
   type AuthUser,
 } from "../../common/decorators/current-user.decorator";
 import { RoleScope } from "../../common/decorators/role-scope.decorator";
-import { Roles } from "../../common/decorators/roles.decorator";
 import { ZodValidationPipe } from "../../common/pipes/zod-validation.pipe";
 
 import { SupportService } from "./support.service";
@@ -20,13 +19,13 @@ import { SupportService } from "./support.service";
 // SupportController — UX phase B8, "Contact support" from settings.
 // -----------------------------------------------------------------------------
 //   POST /v1/support   { subject, message }  → 201 the stored request
-// TALENT or PRODUCER, like POST /v1/reports: no token 401, an admin token
-// 403. A write, so a suspended account gets 403 ACCOUNT_SUSPENDED (with the
+// Any signed-in mobile account (scope AUTH): no token 401, an admin token
+// 403. No @Roles on purpose: once UX phase B1 is in, an account that has not
+// chosen its type yet (stuck in sign-up) can still ask for help. A write, so a suspended account gets 403 ACCOUNT_SUSPENDED (with the
 // appeal contact). Per-account limits answer 429 RATE_LIMITED.
 // =============================================================================
 @RoleScope("AUTH")
 @Controller({ path: "support", version: "1" })
-@Roles("TALENT", "PRODUCER")
 export class SupportController {
   constructor(private readonly support: SupportService) {}
 

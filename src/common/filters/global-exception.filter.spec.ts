@@ -117,6 +117,7 @@ describe("GlobalExceptionFilter", () => {
     );
     expect(res.status).toHaveBeenCalledWith(429);
     expect(res.header).toHaveBeenCalledWith("Retry-After", "7");
+    expect(res.header).toHaveBeenCalledWith("Cache-Control", "no-store");
   });
 
   it("keeps a Retry-After already set, and adds none to other errors", () => {
