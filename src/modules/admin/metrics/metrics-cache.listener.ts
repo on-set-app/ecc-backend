@@ -8,6 +8,7 @@ import {
 } from "@shared";
 
 import { MODERATION_AUDIT_ACTIONS } from "../../moderation/moderation.constants";
+import { SUPPORT_AUDIT_ACTIONS } from "../../support/support.constants";
 
 import { MetricsCache } from "./metrics-cache";
 
@@ -16,6 +17,8 @@ const QUEUE_CHANGING_ACTIONS: ReadonlySet<string> = new Set([
   ...Object.keys(ADMIN_DECISION_ACTIONS),
   // Not a decision, but the reports queue preview shows "in review".
   MODERATION_AUDIT_ACTIONS.REPORT_REVIEWING,
+  // UX phase B8: the open support count rides on the queues answer.
+  SUPPORT_AUDIT_ACTIONS.RESOLVE,
 ]);
 
 /**

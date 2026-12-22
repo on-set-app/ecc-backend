@@ -4,6 +4,7 @@ import type {
   AccountCodeEmail,
   EmailPort,
   LoginCodeEmail,
+  ProjectInviteEmail,
 } from "../ports/email.port";
 
 import { redactEmail } from "./redact-email";
@@ -27,6 +28,12 @@ export class LogEmailService implements EmailPort {
   async sendAccountCode(message: AccountCodeEmail): Promise<void> {
     this.logger.log(
       `[log-email] ${message.purpose} code for ${redactEmail(message.to)} (${message.locale}); code withheld from the log`,
+    );
+  }
+
+  async sendProjectInvite(message: ProjectInviteEmail): Promise<void> {
+    this.logger.log(
+      `[log-email] project team invite (${message.permission}) for ${redactEmail(message.to)} (${message.locale})`,
     );
   }
 }

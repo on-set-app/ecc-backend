@@ -1,6 +1,11 @@
 import { z } from "zod";
 
+import { ErrorCodes } from "../errors/codes";
+
 import { ModerationReason } from "./admin-moderation";
+import { addCodedIssue } from "./common";
+import { actionConsentsInput } from "./consent";
+import { SafeTextField } from "./safe-text";
 
 // =============================================================================
 // Reports + safety queue DTOs.
@@ -8,18 +13,38 @@ import { ModerationReason } from "./admin-moderation";
 // User-facing: CreateReportInput + ReportView (own report receipt).
 // Admin-facing: ReportListQuery + ReportListResult + ResolveReportInput.
 //
+// UX phase B8 (docs/ux-phase/B8-settings.md): a GENERAL report is about no
+// particular subject (settings, "Report a concern"). It is sent without a
+// subjectId, takes one of five reasons, needs notes and the good-faith tick.
+// The four targeted types are unchanged.
+//
 // Mirror in ecc-mobile/src/shared/dto/report.ts when shipping to mobile.
 // =============================================================================
 
-export const ReportSubjectTypeValues = [
+/** The subject types that point at something (a subjectId is required). */
+export const ReportTargetTypeValues = [
   "TALENT_PROFILE",
   "PRODUCER_PROFILE",
   "PROJECT",
   "MESSAGE",
 ] as const;
+export type ReportTargetType = (typeof ReportTargetTypeValues)[number];
+
+/** UX phase B8: a report about no particular subject; its subjectId is null. */
+export const REPORT_SUBJECT_GENERAL = "GENERAL" as const;
+
+export const ReportSubjectTypeValues = [
+  ...ReportTargetTypeValues,
+  REPORT_SUBJECT_GENERAL,
+] as const;
 export type ReportSubjectType = (typeof ReportSubjectTypeValues)[number];
 
-export const ReportReasonValues = [
+/**
+ * The reasons a targeted report takes: exactly the shipped list. UX phase B8
+ * keeps the two new reasons to GENERAL reports, so an installed build never
+ * reads one back (a repeat report answers with the open one, reason and all).
+ */
+export const TargetedReportReasonValues = [
   "SPAM",
   "HARASSMENT",
   "FAKE_PROFILE",
@@ -28,7 +53,43 @@ export const ReportReasonValues = [
   "MINOR_SAFETY",
   "OTHER",
 ] as const;
+
+export const ReportReasonValues = [
+  ...TargetedReportReasonValues,
+  // UX phase B8: GENERAL reports only (GeneralReportReasonValues).
+  "SUSPICIOUS_CASTING",
+  "PRIVACY_CONCERN",
+] as const;
 export type ReportReason = (typeof ReportReasonValues)[number];
+
+/**
+ * UX phase B8: the reasons a GENERAL report takes, in the order of the
+ * settings screen's list. The app's labels map to them as:
+ *   Suspicious casting                  → SUSPICIOUS_CASTING
+ *   Harassment or inappropriate contact → HARASSMENT
+ *   Misleading profile                  → FAKE_PROFILE
+ *   Privacy concern                     → PRIVACY_CONCERN
+ *   Other                               → OTHER
+ */
+export const GeneralReportReasonValues = [
+  "SUSPICIOUS_CASTING",
+  "HARASSMENT",
+  "FAKE_PROFILE",
+  "PRIVACY_CONCERN",
+  "OTHER",
+] as const satisfies readonly ReportReason[];
+export type GeneralReportReason = (typeof GeneralReportReasonValues)[number];
+
+export const REPORT_NOTES_MAX = 1000;
+/** UX phase B8: a GENERAL report's notes (the description) are required. */
+export const GENERAL_REPORT_NOTES_MIN = 10;
+/**
+ * UX phase B8: GENERAL reports per account per 24 hours (sliding, counted on
+ * the stored rows). Over it: 429 RATE_LIMITED with params.retryAfterSeconds.
+ * Targeted reports are not counted: the one-open-report-per-subject rule
+ * already bounds them.
+ */
+export const GENERAL_REPORTS_PER_DAY = 5;
 
 export const ReportStatusValues = [
   "OPEN",
@@ -59,18 +120,63 @@ export const ReportResolutionActionValues = [
 export type ReportResolutionAction =
   (typeof ReportResolutionActionValues)[number];
 
-export const CreateReportInput = z.object({
-  subjectType: z.enum(ReportSubjectTypeValues),
+/** A report against one subject: exactly what every shipped build sends. */
+export const TargetedReportInput = z.object({
+  subjectType: z.enum(ReportTargetTypeValues),
   subjectId: z.string().trim().min(1).max(64),
-  reason: z.enum(ReportReasonValues),
-  notes: z.string().trim().max(1000).optional(),
+  reason: z.enum(TargetedReportReasonValues),
+  // UX phase B8: invisible and bidi characters are stripped before the
+  // length check and the contact filter (as support's text); a note that is
+  // only such characters reads as no note, as a blank one always has.
+  notes: SafeTextField(0, REPORT_NOTES_MAX).optional(),
+  // UX phase B5: the report screen's tick, stored with a new report.
+  consents: actionConsentsInput("REPORT").optional(),
 });
+export type TargetedReportInput = z.infer<typeof TargetedReportInput>;
+
+/**
+ * UX phase B8: "Report a concern". No subjectId (sending one, even null, is a
+ * 400), one of the five reasons, notes of 10–1000 characters (redacted and
+ * flagged like any report's), and the good-faith tick (checked below).
+ */
+export const GeneralReportInput = z.object({
+  subjectType: z.literal(REPORT_SUBJECT_GENERAL),
+  subjectId: z
+    .never({ invalid_type_error: "A GENERAL report has no subjectId" })
+    .optional(),
+  reason: z.enum(GeneralReportReasonValues),
+  notes: SafeTextField(GENERAL_REPORT_NOTES_MIN, REPORT_NOTES_MAX),
+  consents: actionConsentsInput("REPORT").optional(),
+});
+export type GeneralReportInput = z.infer<typeof GeneralReportInput>;
+
+/** The tick a GENERAL report cannot be filed without. */
+export const GENERAL_REPORT_REQUIRED_TICK = "REPORT_GOOD_FAITH" as const;
+
+export const CreateReportInput = z
+  .discriminatedUnion("subjectType", [TargetedReportInput, GeneralReportInput])
+  .superRefine((value, ctx) => {
+    // No shipped build sends GENERAL, so requiring the tick breaks nothing;
+    // targeted reports keep it optional (B5).
+    if (
+      value.subjectType === REPORT_SUBJECT_GENERAL &&
+      !value.consents?.some((c) => c.kind === GENERAL_REPORT_REQUIRED_TICK)
+    ) {
+      addCodedIssue(
+        ctx,
+        ["consents"],
+        ErrorCodes.CONSENT_REQUIRED,
+        `A GENERAL report needs the ${GENERAL_REPORT_REQUIRED_TICK} tick`,
+      );
+    }
+  });
 export type CreateReportInput = z.infer<typeof CreateReportInput>;
 
 export const ReportView = z.object({
   id: z.string(),
   subjectType: z.enum(ReportSubjectTypeValues),
-  subjectId: z.string(),
+  /** UX phase B8: null only on a GENERAL report (no shipped build files one). */
+  subjectId: z.string().nullable(),
   reason: z.enum(ReportReasonValues),
   notes: z.string().nullable(),
   flagged: z.boolean(),
@@ -151,7 +257,8 @@ export type AdminReportSubject = z.infer<typeof AdminReportSubject>;
 
 export const AdminReportView = ReportView.extend({
   reporter: AdminReportReporter.nullable(),
-  subject: AdminReportSubject,
+  /** UX phase B8: null on a GENERAL report, which has no subject to preview. */
+  subject: AdminReportSubject.nullable(),
   /** Round 4 set 3: DIRECT for POST /v1/reports, BLOCK for a block's report. */
   source: z.enum(ReportSourceValues),
   /**

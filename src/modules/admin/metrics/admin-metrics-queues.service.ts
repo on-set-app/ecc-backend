@@ -76,13 +76,17 @@ export class AdminMetricsQueuesService {
   constructor(private readonly prisma: PrismaService) {}
 
   async queues(now = new Date()): Promise<AdminQueues> {
-    const queues = await Promise.all([
-      this.projects(now),
-      this.verifications(now),
-      this.reports(now),
-      this.bookingAttention(now),
+    const [queues, openSupportRequests] = await Promise.all([
+      Promise.all([
+        this.projects(now),
+        this.verifications(now),
+        this.reports(now),
+        this.bookingAttention(now),
+      ]),
+      // UX phase B8: one count on SupportRequest(status, createdAt).
+      this.prisma.supportRequest.count({ where: { status: "OPEN" } }),
     ]);
-    return { queues, generatedAt: now.toISOString() };
+    return { queues, openSupportRequests, generatedAt: now.toISOString() };
   }
 
   private async counts(q: CountsQuery): Promise<QueueCounts> {

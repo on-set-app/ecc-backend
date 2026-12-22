@@ -2,8 +2,8 @@ import { Injectable } from "@nestjs/common";
 
 import {
   SKILL_LEVEL_SCALES_KEPT_WHEN_OMITTED,
-  SKILL_LEVELS,
   SkillPick,
+  skillLevelsAccepted,
   type SkillIndexEntry,
   type SkillLevelScale,
   type SkillPickInput,
@@ -58,8 +58,9 @@ function issue(
   return { code: "custom", path: [SKILL_PICKS_FIELD, index, key], message };
 }
 
+// UX phase B3a: a legacy level (LEGACY_SKILL_LEVELS) is still on its scale.
 function isOnScale(scale: SkillLevelScale, level: string): boolean {
-  return SKILL_LEVELS[scale].ar.includes(level);
+  return skillLevelsAccepted(scale).includes(level);
 }
 
 function levelIssue(

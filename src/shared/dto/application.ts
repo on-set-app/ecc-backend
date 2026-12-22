@@ -1,6 +1,11 @@
 import { z } from "zod";
 
-import { ApplicationStatusValues, ShootModeValues } from "../enums";
+import {
+  ApplicationStatusValues,
+  GenderIdentityValues,
+  ShootModeValues,
+} from "../enums";
+import { actionConsentsInput } from "./consent";
 import { MediaAssetView } from "./media";
 
 // =============================================================================
@@ -21,6 +26,8 @@ export const CreateApplicationInput = z.object({
   // verifies ownership (talent must own each id). Cap at 6 to keep the
   // application card scannable.
   selectedMediaIds: z.array(z.string().min(1)).max(6).default([]),
+  // UX phase B5: the apply screen's ticks, stored with the application.
+  consents: actionConsentsInput("APPLY").optional(),
 });
 export type CreateApplicationInput = z.infer<typeof CreateApplicationInput>;
 
@@ -68,13 +75,19 @@ export const ApplicationTalentPreview = z.object({
   city: z.string(),
   governorate: z.string(),
   ageYears: z.number().int().nullable(),
+  // UX phase B3a: MALE, FEMALE or OTHER (NON_BINARY and PREFER_NOT_TO_SAY
+  // read OTHER); the new list is genderIdentity, optional for clients that
+  // parse an older server.
   gender: z.string().nullable(),
+  genderIdentity: z.enum(GenderIdentityValues).optional(),
   // Categories + 0..3 highlight skills — full skill list lives on the
   // talent detail screen, not in the row.
   categories: z.array(z.string()),
   highlightSkills: z.array(z.string()),
   isMinor: z.boolean(),
   verifiedAt: z.string().datetime().nullable(),
+  // UX phase B7: present (true) only on a guardian-managed child's profile.
+  guardianManaged: z.literal(true).optional(),
 });
 export type ApplicationTalentPreview = z.infer<typeof ApplicationTalentPreview>;
 
@@ -169,6 +182,9 @@ export const ApplicationView = z.object({
   // this applicant. Present ONLY on the owning producer's list and detail
   // reads; the key is absent (not null) from every talent-facing view and
   // from write responses, so a talent payload never even names it.
+  // UX phase B6: the project team's notes (every author), on the reads of
+  // the owner and of every team member; a note written before teams existed
+  // counts for its author only.
   noteCount: z.number().int().nonnegative().optional(),
 });
 export type ApplicationView = z.infer<typeof ApplicationView>;

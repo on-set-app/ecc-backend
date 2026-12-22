@@ -2,6 +2,8 @@ import type { Project, Role } from "@prisma/client";
 
 import { MATCH_TIER_STRONG } from "@shared";
 
+import { GuardianMinors } from "../guardian/guardian-minors";
+
 import { DiscoveryService, toMatchInput } from "./discovery.service";
 import type {
   DiscoverableRoleRow,
@@ -137,7 +139,7 @@ function makeRow(
 function makeService(
   talentProfile: { id: string; userId: string } | null = null,
   // B4: READINESS_MATCH_CAP, off by default as in production.
-  opts: { readinessMatchCap?: boolean } = {},
+  opts: { readinessMatchCap?: boolean; guardianMinors?: boolean } = {},
 ) {
   const repo = makeRepo();
   const talents = makeTalents(talentProfile);
@@ -150,6 +152,7 @@ function makeService(
     talents as unknown as ConstructorParameters<typeof DiscoveryService>[1],
     events as unknown as ConstructorParameters<typeof DiscoveryService>[2],
     config as unknown as ConstructorParameters<typeof DiscoveryService>[3],
+    GuardianMinors.fixed(opts.guardianMinors === true),
   );
   return { svc, repo, talents, events };
 }
@@ -361,8 +364,8 @@ describe("DiscoveryService — sort=MATCH", () => {
 
     expect((await ranked({ heightCm: 180, weightKg: 80 })).matchPct).toBe(100);
     // Specified: category .28 + gender .15 + age .15 + location .10 +
-    // height .04 + weight .04 = .76; missing both looks → .68 / .76 → 89%.
-    expect((await ranked({ heightCm: 160, weightKg: 60 })).matchPct).toBe(89);
+    // height .03 + weight .03 = .74; missing both looks → .68 / .74 → 92%.
+    expect((await ranked({ heightCm: 160, weightKg: 60 })).matchPct).toBe(92);
     expect((await ranked({ heightCm: null, weightKg: null })).matchPct).toBe(
       100,
     );
@@ -767,6 +770,48 @@ describe("DiscoveryService — saved drafts", () => {
   });
 });
 
+describe("UX phase B7: which roles a reader sees", () => {
+  const cases = [
+    { switchOn: false, isMinor: true, audience: "ALL" },
+    { switchOn: false, isMinor: false, audience: "ALL" },
+    { switchOn: true, isMinor: true, audience: "KID_ONLY" },
+    { switchOn: true, isMinor: false, audience: "NO_KID" },
+  ] as const;
+
+  it.each(cases)(
+    "switch on=$switchOn, minor=$isMinor: role detail and save read $audience",
+    async ({ switchOn, isMinor, audience }) => {
+      const { svc, repo } = makeService(makeProfile({ isMinor }), {
+        guardianMinors: switchOn,
+      });
+      repo.findOpenById.mockResolvedValue(null);
+
+      await expect(svc.getOpenRole("u1", "r1")).rejects.toThrow(/not found/i);
+      await expect(svc.saveRole("u1", "r1")).rejects.toThrow(/not found/i);
+
+      expect(repo.findOpenById).toHaveBeenNthCalledWith(1, "r1", audience);
+      expect(repo.findOpenById).toHaveBeenNthCalledWith(2, "r1", audience);
+    },
+  );
+
+  it("saved-search alerts read adults' roles: ALL with the switch off, NO_KID with it on", async () => {
+    for (const [switchOn, audience] of [
+      [false, "ALL"],
+      [true, "NO_KID"],
+    ] as const) {
+      const { svc, repo } = makeService(null, { guardianMinors: switchOn });
+      const countWentLive = jest.fn().mockResolvedValue(0);
+      Object.assign(repo, { countWentLive });
+      await svc.countNewRolesForSearch(
+        {},
+        { blockedProducerIds: [] },
+        { after: new Date(0), until: new Date() },
+      );
+      expect(countWentLive.mock.calls[0][0]).toMatchObject({ audience });
+    }
+  });
+});
+
 describe("DiscoveryService.sweepSavedRoleDeadlines", () => {
   const due = [
     {
@@ -881,6 +926,7 @@ describe("DiscoveryService — saved-search alert reads", () => {
         projectTypeKey: undefined,
         projectTypeGroup: undefined,
         excludeProducerIds: ["p9"],
+        audience: "ALL",
       },
       window,
     );
@@ -967,5 +1013,107 @@ describe("toMatchInput — playing age", () => {
     expect(on).toMatchObject({ readyTabs: ["ACTING"] });
     const { readyTabs: _unused, ...rest } = on;
     expect(rest).toEqual(off);
+  });
+});
+
+// UX phase B3a: the feed scores a role's look and level criteria against the
+// talent's own values and skill-pick levels, and reads legacy values mapped.
+describe("DiscoveryService — UX phase B3a criteria", () => {
+  const CRITERIA = { eyeColor: "BLACK", languageLevel: "بطلاقة" } as const;
+
+  const ranked = async (profile: Record<string, unknown>) => {
+    const { svc, repo } = makeService(makeProfile(profile));
+    repo.listOpenCandidates.mockResolvedValue([
+      makeRow({ id: "crit", ...CRITERIA } as unknown as Partial<Role> & {
+        id: string;
+      }),
+    ]);
+    const r = await svc.listOpenRoles("u1", { limit: 20, sort: "MATCH" });
+    return r.items[0]!;
+  };
+
+  it("gives a full match to a talent who meets every criterion", async () => {
+    const item = await ranked({
+      eyeColor: "BLACK",
+      skillsDetailed: [{ skill: "انجليزي", level: "لغة أم" }],
+    });
+    expect(item.matchPct).toBe(100);
+    expect(item).toMatchObject(CRITERIA);
+  });
+
+  it("scores lower for a talent who meets neither", async () => {
+    const full = (
+      await ranked({
+        eyeColor: "BLACK",
+        skillsDetailed: [{ skill: "انجليزي", level: "لغة أم" }],
+      })
+    ).matchPct!;
+    const miss = (
+      await ranked({
+        eyeColor: "BROWN",
+        skillsDetailed: [{ skill: "انجليزي", level: "متوسط" }],
+      })
+    ).matchPct!;
+    expect(miss).toBeLessThan(full);
+  });
+
+  it("does not hold a blank eye colour against the talent", async () => {
+    const blank = await ranked({
+      eyeColor: null,
+      skillsDetailed: [{ skill: "انجليزي", level: "بطلاقة" }],
+    });
+    expect(blank.matchPct).toBe(100);
+  });
+
+  // Shipped builds know MALE/FEMALE/OTHER on a role.
+  it("gives a role's gender on the list shipped builds know", async () => {
+    const { svc, repo } = makeService(makeProfile());
+    repo.listOpenCandidates.mockResolvedValue([
+      makeRow({ id: "old", gender: "OTHER" } as unknown as Partial<Role> & {
+        id: string;
+      }),
+      makeRow({
+        id: "new",
+        gender: "NON_BINARY",
+      } as unknown as Partial<Role> & {
+        id: string;
+      }),
+    ]);
+    const r = await svc.listOpenRoles("u1", { limit: 20, sort: "MATCH" });
+    expect(r.items.map((item) => item.gender)).toEqual(["OTHER", "OTHER"]);
+  });
+
+  it("hands the scorer a talent's look, pick levels and stored gender", () => {
+    const input = toMatchInput(
+      makeProfile({
+        gender: "OTHER",
+        eyeColor: "BLACK",
+        hairColor: null,
+        build: "SLIM",
+        clothingSize: "M",
+        skillsDetailed: [
+          { skill: "انجليزي", level: "بطلاقة" },
+          { skill: "عود" },
+          { skill: "سواقة", level: "محترف" },
+        ],
+      }) as unknown as Parameters<typeof toMatchInput>[0],
+    );
+    expect(input).toMatchObject({
+      gender: "OTHER",
+      eyeColor: "BLACK",
+      hairColor: null,
+      build: "SLIM",
+      clothingSize: "M",
+      skillLevels: ["بطلاقة", "محترف"],
+    });
+  });
+
+  it("reads malformed skill picks as no levels", () => {
+    const input = toMatchInput(
+      makeProfile({ skillsDetailed: "oops" }) as unknown as Parameters<
+        typeof toMatchInput
+      >[0],
+    );
+    expect(input.skillLevels).toEqual([]);
   });
 });

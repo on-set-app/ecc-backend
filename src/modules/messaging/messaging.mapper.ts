@@ -12,12 +12,15 @@ import type {
 
 import {
   MESSAGE_QUOTE_EXCERPT_MAX,
+  MessageKinds,
   type MessageQuote,
   type MessageView,
   type ThreadContextPreview,
   type ThreadParticipantPreview,
   type ThreadView,
 } from "@shared";
+
+import { isGuardianManaged } from "../guardian/minor-reach";
 
 import {
   renderSystemMessageBody,
@@ -76,7 +79,7 @@ export type MessageWithFromUser = Message & {
   from:
     | (User & {
         talentProfile: { displayName: string } | null;
-        producerProfile: { companyName: string } | null;
+        producerProfile: { id: string; companyName: string } | null;
       })
     | null;
   replyTo: MessageQuoteSource | null;
@@ -111,6 +114,28 @@ function senderDisplayName(from: MessageWithFromUser["from"]): string | null {
     return from.producerProfile.companyName;
   }
   return null;
+}
+
+/**
+ * UX phase B6: the side of the thread a USER message came from, by its
+ * sender's role (a project's team members are producers, on its PRODUCER
+ * side). Null for SYSTEM lines and a sender who is gone.
+ */
+function senderSide(message: MessageWithFromUser): MessageView["fromSide"] {
+  if (message.kind !== MessageKinds.User || !message.from) return null;
+  if (message.from.role === "TALENT") return "TALENT";
+  if (message.from.role === "PRODUCER") return "PRODUCER";
+  return null;
+}
+
+/**
+ * UX phase B6: the producer profile behind a producer's USER message, so a
+ * talent can block the team member who wrote it, not only the project's
+ * producer. Null for SYSTEM lines and talent messages.
+ */
+function senderProducerId(message: MessageWithFromUser): string | null {
+  if (message.kind !== MessageKinds.User) return null;
+  return message.from?.producerProfile?.id ?? null;
 }
 
 // ---------------------------------------------------------------------------
@@ -166,6 +191,11 @@ export function toCounterpartyPreview(
     // Talent verified-state isn't a thing yet; reuse `false` until a
     // talent verification feature lands.
     verified: false,
+    // UX phase B7
+    ...(isGuardianManaged(thread.talent) && {
+      guardianManaged: true as const,
+      guardianName: thread.talent.guardianName ?? "",
+    }),
   };
 }
 
@@ -276,6 +306,8 @@ export function toMessageView(
     body: messageBodyFor(message, viewer),
     fromId: message.fromId ?? null,
     fromDisplayName: senderDisplayName(message.from),
+    fromSide: senderSide(message),
+    fromProducerId: senderProducerId(message),
     flagged: message.flagged,
     systemEventType: message.systemEventType ?? null,
     bookingId: message.bookingId ?? null,

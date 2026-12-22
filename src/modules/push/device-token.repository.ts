@@ -49,10 +49,20 @@ export class DeviceTokenRepository {
    * one user for a single notification and every recipient for a batch. We
    * don't filter by buildType here — caller chunks by buildType because
    * Expo's API expects per-credentials batches.
+   *
+   * UX phase B8: only for accounts whose push switch is on
+   * (User.pushEnabled), in the same query, so a batch costs nothing extra
+   * per user. Every push the API sends goes through this read (every tier,
+   * and the app-icon badge rides on each one), so an account with push off
+   * gets none; its tokens stay live for when it switches back on.
    */
   listLiveForUsers(userIds: readonly string[]): Promise<DeviceToken[]> {
     return this.prisma.deviceToken.findMany({
-      where: { userId: { in: [...userIds] }, revokedAt: null },
+      where: {
+        userId: { in: [...userIds] },
+        revokedAt: null,
+        user: { pushEnabled: true },
+      },
     });
   }
 

@@ -3,10 +3,24 @@ import type { Prisma, Report, ReportStatus } from "@prisma/client";
 
 import type { AdminReportSubject } from "@shared";
 
+import {
+  lockAccountScope,
+  storedRateLimited,
+  storedRateLookback,
+  storedRateRetryAfter,
+  type StoredRateWindow,
+} from "../../common/rate-limit/stored-rate-limit";
 import { PrismaService } from "../../infra/prisma/prisma.service";
+import {
+  recordActionConsents,
+  type ConsentWrite,
+} from "../consent/consent-write";
 import { CONTACT_REDACTION_MARKER } from "../moderation/moderation.constants";
 
 import type { ReportListFilter } from "./report.types";
+
+/** UX phase B8: the subject types that point at something (not GENERAL). */
+export type ReportTargetType = Exclude<Report["subjectType"], "GENERAL">;
 
 @Injectable()
 export class ReportRepository {
@@ -21,7 +35,7 @@ export class ReportRepository {
    * does not exist. SYSTEM messages have no author, hence ownerUserId null.
    */
   async findSubjectOwner(
-    subjectType: Report["subjectType"],
+    subjectType: ReportTargetType,
     subjectId: string,
   ): Promise<{ ownerUserId: string | null } | null> {
     switch (subjectType) {
@@ -59,7 +73,7 @@ export class ReportRepository {
   /** Used by dedup: same reporter + same subject + still OPEN. */
   findOpenByReporterAndSubject(
     reporterId: string,
-    subjectType: Report["subjectType"],
+    subjectType: ReportTargetType,
     subjectId: string,
   ): Promise<Report | null> {
     return this.prisma.report.findFirst({
@@ -75,7 +89,7 @@ export class ReportRepository {
 
   /** Used by auto-priority: count distinct OPEN reports against the same subject. */
   countOpenForSubject(
-    subjectType: Report["subjectType"],
+    subjectType: ReportTargetType,
     subjectId: string,
   ): Promise<number> {
     return this.prisma.report.count({
@@ -83,26 +97,94 @@ export class ReportRepository {
     });
   }
 
-  create(data: Prisma.ReportUncheckedCreateInput): Promise<Report> {
-    return this.prisma.report.create({ data });
+  /**
+   * Create a report, after the auto-priority bump of the subject's other
+   * open reports when `bumpSubject` says so. UX phase B5: with ticks, the
+   * bump, the report and the ticks are one transaction, so a failed tick
+   * write undoes all three. Without ticks (old builds) it is the plain
+   * bump-then-create it always was.
+   */
+  async create(
+    data: Prisma.ReportUncheckedCreateInput & {
+      subjectType: ReportTargetType;
+      subjectId: string;
+    },
+    consents: ConsentWrite,
+    bumpSubject: boolean,
+  ): Promise<Report> {
+    if (consents.items.length === 0) {
+      if (bumpSubject) {
+        await this.bumpPriorityForSubject(data.subjectType, data.subjectId);
+      }
+      return this.prisma.report.create({ data });
+    }
+    return this.prisma.$transaction(async (tx) => {
+      if (bumpSubject) {
+        await bumpPriority(tx, data.subjectType, data.subjectId);
+      }
+      const created = await tx.report.create({ data });
+      await recordActionConsents(tx, consents, {
+        type: "REPORT",
+        id: created.id,
+      });
+      return created;
+    });
+  }
+
+  /**
+   * UX phase B8: a GENERAL report (no subject), its required tick and the
+   * reporter's GENERAL-report limit, in one transaction. Under the
+   * reporter's advisory lock the count of their GENERAL reports inside each
+   * window is read first; over a limit it throws the 429 and writes nothing.
+   * No subject means no dedup, no subject count and no bump.
+   */
+  async createGeneral(
+    data: Omit<
+      Prisma.ReportUncheckedCreateInput,
+      "subjectType" | "subjectId"
+    > & { reporterId: string },
+    consents: ConsentWrite,
+    limits: readonly StoredRateWindow[],
+    now: Date = new Date(),
+  ): Promise<Report> {
+    const lookback = storedRateLookback(limits);
+    return this.prisma.$transaction(async (tx) => {
+      await lockAccountScope(tx, "report-general", data.reporterId);
+      const recent = await tx.report.findMany({
+        where: {
+          reporterId: data.reporterId,
+          subjectType: "GENERAL",
+          createdAt: { gt: new Date(now.getTime() - lookback.windowMs) },
+        },
+        orderBy: { createdAt: "desc" },
+        take: lookback.take,
+        select: { createdAt: true },
+      });
+      const retryAfter = storedRateRetryAfter(
+        recent.map((r) => r.createdAt),
+        limits,
+        now,
+      );
+      if (retryAfter !== null) throw storedRateLimited(retryAfter);
+      const created = await tx.report.create({
+        data: { ...data, subjectType: "GENERAL", subjectId: null },
+      });
+      await recordActionConsents(tx, consents, {
+        type: "REPORT",
+        id: created.id,
+      });
+      return created;
+    });
   }
 
   /** Used by auto-priority bump: when a 3rd OPEN report lands, the existing
    * NORMAL/HIGH rows on the same subject get bumped to HIGH so the queue
    * sort surfaces them together. */
   bumpPriorityForSubject(
-    subjectType: Report["subjectType"],
+    subjectType: ReportTargetType,
     subjectId: string,
   ): Promise<{ count: number }> {
-    return this.prisma.report.updateMany({
-      where: {
-        subjectType,
-        subjectId,
-        status: "OPEN",
-        priority: "NORMAL",
-      },
-      data: { priority: "HIGH" },
-    });
+    return bumpPriority(this.prisma, subjectType, subjectId);
   }
 
   update(id: string, data: Prisma.ReportUpdateInput): Promise<Report> {
@@ -177,14 +259,17 @@ export class ReportRepository {
 
   /**
    * One preview per subject on the page, batched per subject type so a page
-   * of 50 reports costs at most four reads.
+   * of 50 reports costs at most four reads. GENERAL rows have no subject and
+   * add nothing (UX phase B8).
    */
   async describeSubjects(
     rows: readonly Pick<Report, "subjectType" | "subjectId">[],
   ): Promise<Map<string, AdminReportSubject>> {
-    const ids = (type: Report["subjectType"]) => [
+    const ids = (type: ReportTargetType) => [
       ...new Set(
-        rows.filter((r) => r.subjectType === type).map((r) => r.subjectId),
+        rows.flatMap((r) =>
+          r.subjectType === type && r.subjectId !== null ? [r.subjectId] : [],
+        ),
       ),
     ];
     const [talents, producers, projects, messages] = await Promise.all([
@@ -296,6 +381,23 @@ export const MISSING_SUBJECT: AdminReportSubject = {
   projectId: null,
   hiddenAt: null,
 };
+
+/** The auto-priority bump, on the pool or inside a transaction. */
+function bumpPriority(
+  db: Pick<Prisma.TransactionClient, "report">,
+  subjectType: ReportTargetType,
+  subjectId: string,
+): Promise<{ count: number }> {
+  return db.report.updateMany({
+    where: {
+      subjectType,
+      subjectId,
+      status: "OPEN",
+      priority: "NORMAL",
+    },
+    data: { priority: "HIGH" },
+  });
+}
 
 function excerpt(text: string | null | undefined): string | null {
   if (!text) return null;

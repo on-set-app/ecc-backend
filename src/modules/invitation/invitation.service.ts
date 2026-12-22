@@ -14,7 +14,12 @@ import type {
   ListSentInvitationsQuery,
   SentInvitationListResult,
 } from "@shared";
-import { Events, INVITE_ROLES_MAX, SENT_INVITATIONS_MAX } from "@shared";
+import {
+  Events,
+  INVITE_ROLES_MAX,
+  ProjectActions,
+  SENT_INVITATIONS_MAX,
+} from "@shared";
 
 import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
 import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
@@ -26,9 +31,19 @@ import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import { ApplicationRepository } from "../application/application.repository";
 import { roleNotOpenReason } from "../application/role-open";
+import { talentHasNotBlocked } from "../booking/booking-closed";
+import { GuardianMinors } from "../guardian/guardian-minors";
+import {
+  ageGroupRefusal,
+  minorReachable,
+  producerVerifiedNow,
+} from "../guardian/minor-reach";
 import { ProducerRepository } from "../producer/producer.repository";
+import { ProjectAccessService } from "../project-team/project-access.service";
+import { isListedFor, isVerifiedProducer } from "../talent/helpers/visibility";
 import { TalentRepository } from "../talent/talent.repository";
 import { TalentService } from "../talent/talent.service";
+import type { PolicyProfile } from "../verification/producer-verification.policy";
 
 import {
   toInvitationView,
@@ -38,6 +53,7 @@ import {
 import {
   InvitationRepository,
   type InvitationWithEmbeds,
+  type RoleForInvite,
 } from "./invitation.repository";
 import { emitSettled } from "../../common/events/emit-settled";
 
@@ -45,9 +61,13 @@ import { emitSettled } from "../../common/events/emit-settled";
 // InvitationService — Sprint 10 invite-to-apply.
 // -----------------------------------------------------------------------------
 // Rules:
-//   - Producers invite only to their OWN roles (else 404, ownership leak
-//     guard) that are open: a talent could apply right now
+//   - Producers invite only to their OWN roles, or (UX phase B6) the roles
+//     of a project whose team they are on with TALENT_INVITE (else 404,
+//     ownership leak guard), that are open: a talent could apply right now
 //     (roleNotOpenReason) — else 403 INVITATION_NOT_ALLOWED ROLE_NOT_OPEN.
+//     A team member's invitation is the project's (its producerId), and
+//     the talent rule below holds for the project's producer and the
+//     member's own.
 //   - Talent must be visible to this producer under the same rules as
 //     search (PUBLIC, not blocked, minor-consent approved) — otherwise
 //     404 so hidden profiles can't be probed via invites.
@@ -76,8 +96,10 @@ function alreadyInvited(): InvitationNotAllowedError {
 
 /**
  * POST /v1/invitations' talent rule: may this producer invite the talent?
- * The search predicates: PUBLIC, not deleted, has not blocked the producer,
- * a minor only with approved guardian consent.
+ * The search predicates: PUBLIC (UX phase B3a: or VERIFIED_PRODUCERS, for a
+ * verified producer), not deleted, has not blocked the producer, a minor
+ * only as the search allows (minorReachable, UX phase B7: with the switch
+ * on, a guardian-managed child for a producer verified now).
  */
 function invitableBy(
   talent: Pick<
@@ -87,15 +109,29 @@ function invitableBy(
     | "blockedProducers"
     | "isMinor"
     | "guardianConsentStatus"
+    | "guardianSetupAt"
   >,
-  producerId: string,
+  producer: { readonly id: string } & PolicyProfile,
+  guardianMinors: boolean,
+  now: Date = new Date(),
 ): boolean {
+  const producerId = producer.id;
   return (
     talent.deletedAt === null &&
-    talent.visibility === "PUBLIC" &&
+    isListedFor(talent.visibility, isVerifiedProducer(producer, now)) &&
     !talent.blockedProducers.includes(producerId) &&
-    (!talent.isMinor || talent.guardianConsentStatus === "APPROVED")
+    minorReachable(talent, {
+      switchOn: guardianMinors,
+      verifiedProducer: producerVerifiedNow(producer, now),
+    })
   );
+}
+
+/** UX phase B6: the project's producer, as invitableBy reads it. */
+function projectProducerOf(
+  role: RoleForInvite,
+): { readonly id: string } & PolicyProfile {
+  return { id: role.project.producerId, ...role.project.producer };
 }
 
 @Injectable()
@@ -108,6 +144,10 @@ export class InvitationService {
     private readonly events: EventEmitter2,
     // The producer's GET /v1/talents/:id gate, for the invite sheet.
     private readonly talentViews: TalentService,
+    // UX phase B6: the owner or a team member whose permission allows it.
+    private readonly access: ProjectAccessService,
+    // UX phase B7: minors and roles for them.
+    private readonly guardianMinors: GuardianMinors,
   ) {}
 
   async invite(
@@ -118,11 +158,20 @@ export class InvitationService {
     if (!producer) throw new ForbiddenError("Producer profile required");
 
     const role = await this.repo.findRoleForInvite(input.roleId);
-    if (!role || role.project.producerId !== producer.id) {
-      throw new NotFoundError("Role not found");
-    }
+    if (!role) throw new NotFoundError("Role not found");
+    await this.access.check(
+      userId,
+      producer.id,
+      { id: role.projectId, producerId: role.project.producerId },
+      ProjectActions.TALENT_INVITE,
+      "Role not found",
+    );
+    const projectProducerId = role.project.producerId;
+    const switchOn = this.guardianMinors.isOn();
     // A role a talent could not apply to is not invitable either.
-    if (roleNotOpenReason(role, new Date()) !== null) {
+    if (
+      roleNotOpenReason(role, new Date(), { guardianMinors: switchOn }) !== null
+    ) {
       throw refuse(
         "ROLE_NOT_OPEN",
         "Invitations require a role that is open to applications.",
@@ -130,8 +179,25 @@ export class InvitationService {
     }
 
     const talent = await this.talents.findById(input.talentId);
-    if (!talent || !invitableBy(talent, producer.id)) {
+    // UX phase B6: invitable for the acting producer and, when a team member
+    // invites, for the project's producer too, in whose name the invite goes
+    // (UX phase B3a: listed for each; UX phase B7: a child reachable by
+    // each, so both must be verified producers).
+    if (
+      !talent ||
+      !invitableBy(talent, producer, switchOn) ||
+      (projectProducerId !== producer.id &&
+        !invitableBy(talent, projectProducerOf(role), switchOn))
+    ) {
       throw new NotFoundError("Talent not found");
+    }
+    // UX phase B7: a minor only to a role for guardian-managed minors, an
+    // adult only to any other role.
+    if (switchOn && ageGroupRefusal(talent, role) !== null) {
+      throw refuse(
+        "AGE_GROUP_MISMATCH",
+        "This role is not for this talent's age group.",
+      );
     }
 
     const applied = await this.applications.findByRoleAndTalent(
@@ -156,7 +222,7 @@ export class InvitationService {
       created = await this.repo.create({
         roleId: input.roleId,
         talentId: input.talentId,
-        producerId: producer.id,
+        producerId: projectProducerId,
         // Same contact-leak policy as chat and application notes: a note is
         // read before any booking, so contact details stay hidden.
         note: redactContactDetails(input.note) ?? null,
@@ -173,7 +239,7 @@ export class InvitationService {
       roleId: input.roleId,
       talentId: input.talentId,
       recipientUserId: talent.userId,
-      producerCompanyName: producer.companyName,
+      producerCompanyName: role.project.producer.companyName,
       roleTitle: role.title,
       projectTitle: role.project.title,
     };
@@ -207,7 +273,8 @@ export class InvitationService {
   /**
    * Producer-side: the invitations the caller has sent one talent, any
    * status, so the invite sheet can show "Invited" after a restart. Scoped
-   * to the caller's producer id — a talentId of someone they never invited
+   * to the caller's producer id and (UX phase B6) the projects they may
+   * invite to as a team member — a talentId of someone never invited there
    * simply returns no items (no visibility oracle).
    */
   async listSent(
@@ -216,8 +283,22 @@ export class InvitationService {
   ): Promise<SentInvitationListResult> {
     const producer = await this.producers.findByUserId(userId);
     if (!producer) throw new ForbiddenError("Producer profile required");
+    const memberIds = await this.memberProjectIds(userId);
     const rows = await this.repo.listSentByProducer({
-      producerId: producer.id,
+      scope:
+        memberIds.length > 0
+          ? {
+              OR: [
+                { producerId: producer.id },
+                // A talent who blocked the member's own producer profile
+                // is out of that member's sight.
+                {
+                  role: { projectId: { in: memberIds } },
+                  talent: talentHasNotBlocked(producer.id),
+                },
+              ],
+            }
+          : { producerId: producer.id },
       talentId: query.talentId,
       roleId: query.roleId,
       limit: SENT_INVITATIONS_MAX,
@@ -231,7 +312,10 @@ export class InvitationService {
    * application status) over INVITED (any invitation status) over NONE.
    * Gated exactly like GET /v1/talents/:id for this producer. canInvite is
    * POST /v1/invitations' talent rule: the gate also lets a producer open a
-   * non-PUBLIC applicant, who still cannot be invited.
+   * non-PUBLIC applicant, who still cannot be invited. UX phase B6: the
+   * roles of projects the caller may invite to as a team member too, less
+   * those whose producer the talent blocked or (UX phase B3a) is not listed
+   * for (an invite there answers 404).
    */
   async listInviteRoles(
     userId: string,
@@ -245,12 +329,30 @@ export class InvitationService {
     );
 
     const now = new Date();
+    const memberIds = await this.memberProjectIds(userId);
+    const switchOn = this.guardianMinors.isOn();
     const candidates = await this.repo.listOpenRoleCandidates(
-      producer.id,
+      memberIds.length > 0
+        ? { OR: [{ producerId: producer.id }, { id: { in: memberIds } }] }
+        : { producerId: producer.id },
       INVITE_ROLES_MAX,
     );
+    // UX phase B7: with the switch on, only the roles for the talent's age
+    // group (a minor's are the roles for guardian-managed minors).
     const roles = candidates.filter(
-      (role) => roleNotOpenReason(role, now) === null,
+      (role) =>
+        roleNotOpenReason(role, now, { guardianMinors: switchOn }) === null &&
+        (!switchOn || ageGroupRefusal(talent, role, now) === null) &&
+        (role.project.producerId === producer.id ||
+          (!talent.blockedProducers.includes(role.project.producerId) &&
+            isListedFor(
+              talent.visibility,
+              isVerifiedProducer(role.project.producer, now),
+            ) &&
+            minorReachable(talent, {
+              switchOn,
+              verifiedProducer: producerVerifiedNow(role.project.producer, now),
+            }))),
     );
     const roleIds = roles.map((role) => role.id);
     const [applications, invitations] =
@@ -269,7 +371,7 @@ export class InvitationService {
 
     return {
       talentId: talent.id,
-      canInvite: invitableBy(talent, producer.id),
+      canInvite: invitableBy(talent, producer, switchOn, now),
       items: roles.map((role) =>
         toInviteRoleItem(
           role,
@@ -296,5 +398,14 @@ export class InvitationService {
     const refreshed = await this.repo.findById(invitationId);
     if (!refreshed) throw new NotFoundError("Invitation not found");
     return toInvitationView(refreshed);
+  }
+
+  /** UX phase B6: the projects the caller may invite to as a team member. */
+  private async memberProjectIds(userId: string): Promise<string[]> {
+    const projects = await this.access.memberProjects(
+      userId,
+      ProjectActions.TALENT_INVITE,
+    );
+    return projects.map((project) => project.id);
   }
 }

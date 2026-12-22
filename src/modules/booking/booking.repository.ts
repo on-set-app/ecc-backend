@@ -5,11 +5,17 @@ import type {
   BookingStatus,
   PayStatus,
   Prisma,
+  RoleAgeGroup,
+  TalentProfile,
 } from "@prisma/client";
 
 import { shootEndCutoff } from "@shared";
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
+import {
+  recordActionConsents,
+  type ConsentWrite,
+} from "../consent/consent-write";
 import { lockTalentRow, syncReadyTabs } from "../talent/helpers/readiness";
 
 import { cancelBookingInTx } from "./booking-cancel";
@@ -55,17 +61,27 @@ export interface ApplicationForBookingPreflight {
   readonly status: Application["status"];
   readonly roleId: string;
   readonly talentId: string;
-  /** For the BOOKING_CLOSED check (booking-closed.ts). */
-  readonly talent: { readonly blockedProducers: readonly string[] };
+  /**
+   * For the BOOKING_CLOSED check (booking-closed.ts) and, UX phase B7, the
+   * age-group rule (minor-reach.ts).
+   */
+  readonly talent: Pick<
+    TalentProfile,
+    "isMinor" | "dob" | "guardianSetupAt" | "guardianConsentStatus"
+  > & { readonly blockedProducers: readonly string[] };
   readonly role: {
     readonly id: string;
     readonly closedAt: Date | null;
     readonly payStatus: PayStatus;
     readonly payAmountEgp: number | null;
+    // UX phase B7: roles for guardian-managed minors.
+    readonly ageGroup: RoleAgeGroup | null;
     readonly project: {
       readonly id: string;
       readonly status: Application["status"] | string;
       readonly producerId: string;
+      /** UX phase B8: the latest day an offer's replyBy may name. */
+      readonly shootStart: Date | null;
     };
   };
 }
@@ -104,15 +120,29 @@ export class BookingRepository {
         status: true,
         roleId: true,
         talentId: true,
-        talent: { select: { blockedProducers: true } },
+        talent: {
+          select: {
+            blockedProducers: true,
+            isMinor: true,
+            dob: true,
+            guardianSetupAt: true,
+            guardianConsentStatus: true,
+          },
+        },
         role: {
           select: {
             id: true,
             closedAt: true,
             payStatus: true,
             payAmountEgp: true,
+            ageGroup: true,
             project: {
-              select: { id: true, status: true, producerId: true },
+              select: {
+                id: true,
+                status: true,
+                producerId: true,
+                shootStart: true,
+              },
             },
           },
         },
@@ -155,6 +185,21 @@ export class BookingRepository {
     });
   }
 
+  /**
+   * UX phase B3b: the account phone behind each producer profile, for the
+   * talent's reads of their ACCEPTED bookings (canRevealProducerPhone).
+   */
+  async findProducerPhones(
+    producerIds: readonly string[],
+  ): Promise<Map<string, string | null>> {
+    if (producerIds.length === 0) return new Map();
+    const rows = await this.prisma.producerProfile.findMany({
+      where: { id: { in: [...new Set(producerIds)] } },
+      select: { id: true, user: { select: { phone: true } } },
+    });
+    return new Map(rows.map((row) => [row.id, row.user.phone]));
+  }
+
   // ---------------------------------------------------------------------------
   // Lists
   // ---------------------------------------------------------------------------
@@ -178,16 +223,24 @@ export class BookingRepository {
   }
 
   listForProducer(
-    producerId: string,
+    // UX phase B6: the producer's own bookings, or those and the bookings of
+    // the projects they are a team member of.
+    scope: Prisma.BookingWhereInput,
     filter: ListForActorFilter,
   ): Promise<BookingWithEmbeds[]> {
     return this.prisma.booking.findMany({
       where: {
-        producerId,
-        ...(filter.statuses.length > 0
-          ? { status: { in: [...filter.statuses] } }
-          : {}),
-        ...(filter.projectId ? { role: { projectId: filter.projectId } } : {}),
+        AND: [
+          scope,
+          {
+            ...(filter.statuses.length > 0
+              ? { status: { in: [...filter.statuses] } }
+              : {}),
+            ...(filter.projectId
+              ? { role: { projectId: filter.projectId } }
+              : {}),
+          },
+        ],
       },
       take: filter.limit + 1,
       ...(filter.cursorId ? { cursor: { id: filter.cursorId }, skip: 1 } : {}),
@@ -212,23 +265,33 @@ export class BookingRepository {
    * Returns null when the application is no longer SHORTLISTED; throws
    * BOOKING_CLOSED when the talent has blocked the producer (checked under
    * the lock, so an offer racing a block lands before it or is refused).
+   *
+   * UX phase B5: the send-offer screen's tick is stored in the same
+   * transaction, against the new booking; a refused or failed issue stores
+   * nothing.
    */
   async issueInTransaction(
     applicationId: string,
     data: Prisma.BookingCreateWithoutApplicationInput,
     pair: BookingPair,
+    consents: ConsentWrite,
   ): Promise<BookingWithEmbeds | null> {
     return this.prisma.$transaction(async (tx) => {
       const status = await this.lockApplication(tx, applicationId);
       await assertBookingOpen(tx, pair);
       if (status !== "SHORTLISTED") return null;
-      return tx.booking.create({
+      const created = await tx.booking.create({
         data: {
           ...data,
           application: { connect: { id: applicationId } },
         },
         include: this.fullInclude,
       });
+      await recordActionConsents(tx, consents, {
+        type: "BOOKING",
+        id: created.id,
+      });
+      return created;
     });
   }
 
@@ -461,6 +524,36 @@ export class BookingRepository {
         where: { id: bookingId },
         include: this.fullInclude,
       });
+    });
+  }
+
+  /**
+   * UX phase B8: stamp one of the talent's own columns (attendance
+   * confirmed, shoot done) on an ACCEPTED booking, once. The status does not
+   * move. Under the Application lock and the BOOKING_CLOSED check, like every
+   * talent action. A repeat (or a parallel twin) keeps the first time.
+   *
+   * Returns the booking once the column is set (now, or by a parallel
+   * twin), or null when it left ACCEPTED unstamped since the service read it.
+   */
+  async stampTalentSideInTransaction(
+    bookingId: string,
+    applicationId: string,
+    pair: BookingPair,
+    column: "talentAttendanceConfirmedAt" | "talentCompletedAt",
+  ): Promise<BookingWithEmbeds | null> {
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockApplication(tx, applicationId);
+      await assertBookingOpen(tx, pair);
+      await tx.booking.updateMany({
+        where: { id: bookingId, status: "ACCEPTED", [column]: null },
+        data: { [column]: new Date() },
+      });
+      const booking = await tx.booking.findUniqueOrThrow({
+        where: { id: bookingId },
+        include: this.fullInclude,
+      });
+      return booking[column] !== null ? booking : null;
     });
   }
 

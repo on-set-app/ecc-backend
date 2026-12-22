@@ -33,6 +33,13 @@ const csvList = z
       .filter(Boolean),
   );
 
+// UX phase B7: GUARDIAN_MINORS, shared with scripts/close-minor-roles.ts so
+// the script reads the switch by the same rule as the app.
+export const GuardianMinorsSwitch = z.preprocess(
+  (v) => (v === "" ? undefined : v),
+  z.enum(["on", "off"]).default("off"),
+);
+
 const EnvObject = z.object({
   NODE_ENV: z
     .enum(["development", "test", "staging", "production"])
@@ -190,6 +197,10 @@ const EnvObject = z.object({
     z.enum(["on", "off"]).default("off"),
   ),
 
+  // UX phase B7: guardian-managed minor profiles and roles for them. "off"
+  // (default) keeps today's rule that every account and role is for adults.
+  GUARDIAN_MINORS: GuardianMinorsSwitch,
+
   CORS_ALLOWED_ORIGINS: z
     .string()
     .default("")
@@ -331,6 +342,12 @@ export interface ReadinessConfig {
   readonly matchCap: boolean;
 }
 
+/** UX phase B7: GUARDIAN_MINORS. */
+export interface GuardianMinorsConfig {
+  /** Guardian accounts, their child profiles and roles for minors. */
+  readonly enabled: boolean;
+}
+
 export interface DiditConfig {
   readonly environment: "disabled" | "sandbox" | "live";
   readonly apiKey?: string;
@@ -362,6 +379,8 @@ export interface AppConfig {
   readonly clientLinks?: ClientLinkConfig;
   readonly socialAuth?: SocialAuthConfig;
   readonly readiness?: ReadinessConfig;
+  /** UX phase B7. Optional for the same reason as `readiness`. */
+  readonly guardianMinors?: GuardianMinorsConfig;
   readonly auth: {
     readonly accessSecret: string;
     readonly refreshSecret: string;
@@ -448,6 +467,7 @@ export function buildAppConfig(env: Env): AppConfig {
       googleClientIds: Object.freeze([...env.GOOGLE_CLIENT_IDS]),
     },
     readiness: { matchCap: env.READINESS_MATCH_CAP === "on" },
+    guardianMinors: { enabled: env.GUARDIAN_MINORS === "on" },
     auth: {
       accessSecret: env.JWT_ACCESS_SECRET,
       refreshSecret: env.JWT_REFRESH_SECRET,

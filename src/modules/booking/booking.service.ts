@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
-import type { BookingStatus } from "@prisma/client";
+import type { BookingStatus, Prisma } from "@prisma/client";
 
 import {
   Events,
@@ -16,10 +16,18 @@ import {
   type ListBookingsForTalentQuery,
   hasShootEnded,
   toPlatformDay,
+  ProjectActions,
+  projectPermissionAllows,
+  type ProjectAction,
+  type ProjectPermission,
 } from "@shared";
 
 import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
-import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
+import {
+  ForbiddenError,
+  NotFoundError,
+  ValidationError,
+} from "../../common/errors/app-error";
 import {
   BookingActiveConflictError,
   BookingApplicationNotBookableError,
@@ -27,17 +35,41 @@ import {
   BookingAttestationNotAllowedError,
   BookingClosedError,
   BookingInvalidTransitionError,
+  BookingNotAllowedError,
   BookingRoleFullError,
+  MinorConsentRequiredError,
   RoleNotOpenError,
 } from "../../common/errors/domain-errors";
 import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
+import { consentWrite } from "../consent/consent-write";
+import { GuardianMinors } from "../guardian/guardian-minors";
+import {
+  ageGroupRefusal,
+  isGuardianManaged,
+  isKidRole,
+} from "../guardian/minor-reach";
 import { ProducerRepository } from "../producer/producer.repository";
+import {
+  hiddenFromMember,
+  ProjectAccessService,
+} from "../project-team/project-access.service";
 import { TalentRepository } from "../talent/talent.repository";
 
-import { isBookingClosed, type BookingPair } from "./booking-closed";
-import { toBookingView, type BookingWithEmbeds } from "./booking.mapper";
-import { BookingRepository } from "./booking.repository";
+import {
+  isBookingClosed,
+  talentHasNotBlocked,
+  type BookingPair,
+} from "./booking-closed";
+import {
+  canRevealProducerPhone,
+  toBookingView,
+  type BookingWithEmbeds,
+} from "./booking.mapper";
+import {
+  BookingRepository,
+  type ApplicationForBookingPreflight,
+} from "./booking.repository";
 import { emitSettled } from "../../common/events/emit-settled";
 
 // =============================================================================
@@ -80,6 +112,13 @@ import { emitSettled } from "../../common/events/emit-settled";
 // action here (issue, accept, decline, cancel, complete, attestPayment)
 // answers 403 BOOKING_CLOSED, checked before the state checks and again
 // under the transaction's first lock (booking-closed.ts). Reads still work.
+//
+// UX phase B8 (docs/ux-phase/B8-settings.md): the offer may carry a reply-by
+// day and usage terms (both optional, informational), and the talent may
+// stamp their own side of an ACCEPTED booking: attendance confirmed, and the
+// shoot done (same date rule as the producer's complete). Neither stamp moves
+// the status, emits an event or notifies anyone, and the rating rule still
+// waits for COMPLETED.
 // =============================================================================
 
 const FOLDER_TO_STATUSES: Record<
@@ -98,6 +137,10 @@ export class BookingService {
     private readonly talents: TalentRepository,
     private readonly producers: ProducerRepository,
     private readonly events: EventEmitter2,
+    // UX phase B6: the owner or a team member whose permission allows it.
+    private readonly access: ProjectAccessService,
+    // UX phase B7: offers to guardian-managed minors.
+    private readonly guardianMinors: GuardianMinors,
   ) {}
 
   // ===========================================================================
@@ -106,7 +149,9 @@ export class BookingService {
 
   /**
    * Producer issues a booking offer. Invariants:
-   *   1. Producer owns the project the application's role belongs to
+   *   1. Producer owns the project the application's role belongs to, or
+   *      (UX phase B6) is on its team with OFFER_SEND. The offer is the
+   *      project's either way: its producer is the project's.
    *   2. Application status is SHORTLISTED (no fast-track from SUBMITTED)
    *   3. Role must still be open (closedAt === null, project PUBLISHED)
    *   4. No active booking already in flight for this (role, talent) pair
@@ -127,13 +172,28 @@ export class BookingService {
       throw new NotFoundError("Application not found");
     }
 
-    // Ownership: producer must own the project
-    if (app.role.project.producerId !== producer.id) {
-      // 404 not 403 — don't leak existence of someone else's application
+    // Access: 404 not 403 for a stranger — don't leak existence of someone
+    // else's application. UX phase B6: a team member whose own producer the
+    // talent blocked does not see the application at all.
+    await this.access.check(
+      userId,
+      producer.id,
+      app.role.project,
+      ProjectActions.OFFER_SEND,
+      "Application not found",
+    );
+    const projectProducerId = app.role.project.producerId;
+    if (
+      hiddenFromMember(
+        app.talent.blockedProducers,
+        producer.id,
+        projectProducerId,
+      )
+    ) {
       throw new NotFoundError("Application not found");
     }
     // The talent blocked this producer: no new offer, whatever the state.
-    if (app.talent.blockedProducers.includes(producer.id)) {
+    if (app.talent.blockedProducers.includes(projectProducerId)) {
       throw new BookingClosedError();
     }
 
@@ -155,6 +215,12 @@ export class BookingService {
     if (app.role.project.status !== "PUBLISHED") {
       throw new RoleNotOpenError("This role is not currently published");
     }
+    this.assertAgeGroupMayBook(app);
+    // UX phase B8: the reply-by day must still be ahead (today counts) and
+    // not after the shoot's first day.
+    const replyBy = input.replyBy
+      ? checkReplyBy(input.replyBy, app.role.project.shootStart, new Date())
+      : null;
 
     // Active-booking dedup: producer must cancel the existing offer first.
     const active = await this.repo.findActiveByRoleAndTalent(
@@ -178,14 +244,18 @@ export class BookingService {
         {
           role: { connect: { id: app.roleId } },
           talent: { connect: { id: app.talentId } },
-          producer: { connect: { id: producer.id } },
+          producer: { connect: { id: projectProducerId } },
           status: "ISSUED",
           agreedPayStatus: app.role.payStatus,
           agreedPayAmountEgp: app.role.payAmountEgp,
           // Q1.3: one contact-leak policy — offer notes are redacted like chat.
           note: redactContactDetails(input.note) ?? null,
+          // UX phase B8: absent on old builds' offers, which store NULL.
+          replyBy: replyBy ? new Date(`${replyBy}T00:00:00.000Z`) : null,
+          usageTerms: redactContactDetails(input.usageTerms) ?? null,
         },
-        { talentId: app.talentId, producerId: producer.id },
+        { talentId: app.talentId, producerId: projectProducerId },
+        consentWrite(userId, input.consents),
       );
     } catch (err) {
       if (isUniqueViolation(err)) {
@@ -217,7 +287,11 @@ export class BookingService {
     bookingId: string,
     input: CancelBookingInput,
   ): Promise<BookingView> {
-    const booking = await this.expectProducerOwnership(userId, bookingId);
+    const { booking } = await this.expectProducerAccess(
+      userId,
+      bookingId,
+      ProjectActions.BOOKING_MANAGE,
+    );
     this.assertOpen(booking);
     if (booking.status !== "ISSUED" && booking.status !== "ACCEPTED") {
       throw new BookingInvalidTransitionError(
@@ -254,7 +328,11 @@ export class BookingService {
     bookingId: string,
     _input: CompleteBookingInput,
   ): Promise<BookingView> {
-    const booking = await this.expectProducerOwnership(userId, bookingId);
+    const { booking } = await this.expectProducerAccess(
+      userId,
+      bookingId,
+      ProjectActions.BOOKING_MANAGE,
+    );
     this.assertOpen(booking);
     if (booking.status !== "ACCEPTED") {
       throw new BookingInvalidTransitionError(
@@ -262,19 +340,8 @@ export class BookingService {
       );
     }
     // Q1.4 (QA F-14/P-34): completion unlocks two-way ratings and a public
-    // credit, so it cannot precede the work. A project without dates is
-    // trusted; one with dates must be over.
-    const shootEnd =
-      booking.role.project.shootEnd ?? booking.role.project.shootStart;
-    // Over = the last shoot day has ended in Cairo (shootEnd is stored at
-    // T00:00Z of that day, so a raw instant compare opened it a day early).
-    if (shootEnd && !hasShootEnded(shootEnd, new Date())) {
-      throw new BookingInvalidTransitionError(
-        "Cannot complete a booking before the shoot ends",
-        `The shoot ends on ${toPlatformDay(shootEnd)}.`,
-        { shootEnd: shootEnd.toISOString() },
-      );
-    }
+    // credit, so it cannot precede the work.
+    assertShootOver(booking);
     const updated = await this.repo.completeInTransaction(
       booking.id,
       booking.applicationId,
@@ -341,20 +408,33 @@ export class BookingService {
    * Producer-side single read (booking detail screen). The only read that
    * asks for the talent's allergies (profile phase B2): the mapper adds them
    * on an ACCEPTED booking, from the talent row this read already loads, so
-   * the reveal costs no extra query.
+   * the reveal costs no extra query. UX phase B6: a team member reads the
+   * booking; the allergies only with BOOKING_MANAGE (the people who run the
+   * shoot), never for a reviewer or a viewer.
    */
   async getOneForProducer(
     userId: string,
     bookingId: string,
   ): Promise<BookingView> {
-    const booking = await this.expectProducerOwnership(userId, bookingId);
+    const { booking, permission } = await this.expectProducerAccess(
+      userId,
+      bookingId,
+      ProjectActions.BOOKING_VIEW,
+    );
     return toBookingView(booking, "full", {
       viewer: "producer",
-      talentAllergies: true,
+      talentAllergies: projectPermissionAllows(
+        permission,
+        ProjectActions.BOOKING_MANAGE,
+      ),
     });
   }
 
-  /** Producer-side list with folder filter and optional projectId scope. */
+  /**
+   * Producer-side list with folder filter and optional projectId scope.
+   * UX phase B6: the bookings of every project the caller can open (owned,
+   * or a team member's).
+   */
   async listForProducer(
     userId: string,
     query: ListBookingsForProducerQuery,
@@ -366,7 +446,23 @@ export class BookingService {
     const cursorId = decodeCursor(query.cursor)?.id;
     const statuses =
       query.folder === undefined ? [] : FOLDER_TO_STATUSES[query.folder];
-    const rows = await this.repo.listForProducer(producer.id, {
+    const memberIds = (
+      await this.access.memberProjects(userId, ProjectActions.BOOKING_VIEW)
+    ).map((p) => p.id);
+    // A member's rows leave out talents who blocked their own producer.
+    const scope: Prisma.BookingWhereInput =
+      memberIds.length > 0
+        ? {
+            OR: [
+              { producerId: producer.id },
+              {
+                role: { projectId: { in: memberIds } },
+                talent: talentHasNotBlocked(producer.id),
+              },
+            ],
+          }
+        : { producerId: producer.id };
+    const rows = await this.repo.listForProducer(scope, {
       statuses,
       cursorId,
       limit: query.limit,
@@ -492,13 +588,85 @@ export class BookingService {
     return toBookingView(updated, "full", { viewer: "talent" });
   }
 
-  /** Talent-side single read (booking detail screen). */
+  /**
+   * UX phase B8: the booked talent confirms they will be there. ACCEPTED
+   * only (409 BOOKING_INVALID_TRANSITION otherwise). A repeat answers the
+   * booking with the first time, whatever has happened to it since (a retry
+   * after the producer completed is not an error). No event and no
+   * notification: the producer reads it on the booking.
+   */
+  async confirmAttendance(
+    userId: string,
+    bookingId: string,
+  ): Promise<BookingView> {
+    const booking = await this.expectTalentOwnership(userId, bookingId);
+    this.assertOpen(booking);
+    if (booking.talentAttendanceConfirmedAt) {
+      return toBookingView(booking, "full", { viewer: "talent" });
+    }
+    if (booking.status !== "ACCEPTED") {
+      throw new BookingInvalidTransitionError(
+        `Can only confirm attendance on ACCEPTED bookings (current: ${booking.status.toLowerCase()})`,
+      );
+    }
+    return this.stampTalentSide(booking, "talentAttendanceConfirmedAt");
+  }
+
+  /**
+   * UX phase B8: the talent's side of "the shoot is done". ACCEPTED and the
+   * shoot over by the producer's rule (assertShootOver); records
+   * talentCompletedAt only. The status, completedAt, the producer's complete
+   * and the auto-complete sweep are untouched, and so is the rating rule
+   * (COMPLETED only): an ACCEPTED booking can still be cancelled, and a
+   * rating must never hang off a cancelled one. A repeat answers the booking
+   * with the first time, whatever has happened to it since.
+   */
+  async completeAsTalent(
+    userId: string,
+    bookingId: string,
+  ): Promise<BookingView> {
+    const booking = await this.expectTalentOwnership(userId, bookingId);
+    this.assertOpen(booking);
+    if (booking.talentCompletedAt) {
+      return toBookingView(booking, "full", { viewer: "talent" });
+    }
+    if (booking.status !== "ACCEPTED") {
+      throw new BookingInvalidTransitionError(
+        `Can only mark ACCEPTED bookings done (current: ${booking.status.toLowerCase()})`,
+      );
+    }
+    assertShootOver(booking);
+    return this.stampTalentSide(booking, "talentCompletedAt");
+  }
+
+  private async stampTalentSide(
+    booking: BookingWithEmbeds,
+    column: "talentAttendanceConfirmedAt" | "talentCompletedAt",
+  ): Promise<BookingView> {
+    const updated = await this.repo.stampTalentSideInTransaction(
+      booking.id,
+      booking.applicationId,
+      pairOf(booking),
+      column,
+    );
+    if (!updated) throw this.staleTransition("update");
+    return toBookingView(updated, "full", { viewer: "talent" });
+  }
+
+  /**
+   * Talent-side single read (booking detail screen). UX phase B3b: with the
+   * producer's phone on an ACCEPTED booking (canRevealProducerPhone).
+   */
   async getOneForTalent(
     userId: string,
     bookingId: string,
   ): Promise<BookingView> {
     const booking = await this.expectTalentOwnership(userId, bookingId);
-    return toBookingView(booking, "full", { viewer: "talent" });
+    const phones = await this.producerPhonesFor([booking]);
+    return toBookingView(booking, "full", {
+      viewer: "talent",
+      producerPhone: phones.get(booking.id) ?? null,
+    });
   }
 
   /** Talent-side list (used inside the applications screen + detail). */
@@ -518,7 +686,30 @@ export class BookingService {
       cursorId,
       limit: query.limit,
     });
-    return this.paginate(rows, query.limit, "talent");
+    // UX phase B3b: the producer's phone on the page's ACCEPTED bookings.
+    const phones = await this.producerPhonesFor(rows.slice(0, query.limit));
+    return this.paginate(rows, query.limit, "talent", phones);
+  }
+
+  /**
+   * UX phase B3b: booking id → the project owner's phone, for the bookings
+   * whose talent read may carry it (canRevealProducerPhone). One query.
+   */
+  private async producerPhonesFor(
+    bookings: readonly BookingWithEmbeds[],
+  ): Promise<Map<string, string | null>> {
+    const revealed = bookings.filter((b) =>
+      canRevealProducerPhone(b, "talent"),
+    );
+    const phones = await this.repo.findProducerPhones(
+      revealed.map((b) => b.role.project.producerId),
+    );
+    return new Map(
+      revealed.map((b) => [
+        b.id,
+        phones.get(b.role.project.producerId) ?? null,
+      ]),
+    );
   }
 
   /**
@@ -560,6 +751,42 @@ export class BookingService {
     );
   }
 
+  /**
+   * UX phase B7. Switch on: a role for guardian-managed minors is offered to
+   * exactly those profiles, with approved guardian consent, and any other
+   * role to adults only. Switch off (after minors existed): no new offer to
+   * a guardian-managed profile; everything else as before.
+   */
+  private assertAgeGroupMayBook(app: ApplicationForBookingPreflight): void {
+    if (this.guardianMinors.isOn()) {
+      const refusal = ageGroupRefusal(app.talent, app.role);
+      if (refusal !== null) {
+        throw new BookingNotAllowedError(
+          "This role is not for this talent's age group",
+          undefined,
+          { reason: refusal },
+        );
+      }
+      if (
+        isKidRole(app.role) &&
+        app.talent.guardianConsentStatus !== "APPROVED"
+      ) {
+        throw new MinorConsentRequiredError(
+          "Guardian consent required",
+          "The guardian's ID verification must be approved first.",
+        );
+      }
+      return;
+    }
+    if (isGuardianManaged(app.talent)) {
+      throw new BookingNotAllowedError(
+        "This role is for adult talent",
+        undefined,
+        { reason: "ROLE_FOR_ADULTS" },
+      );
+    }
+  }
+
   /** `status` is omitted when the change was only seen under the lock. */
   private notBookable(status?: string): BookingApplicationNotBookableError {
     return new BookingApplicationNotBookableError(
@@ -573,6 +800,8 @@ export class BookingService {
     rows: BookingWithEmbeds[],
     limit: number,
     embed: "talent" | "producer",
+    // UX phase B3b: the talent's list passes the producer phones it may show.
+    producerPhones?: ReadonlyMap<string, string | null>,
   ): BookingListResult {
     const hasMore = rows.length > limit;
     // The embed axis and the viewer axis coincide on the list reads — a
@@ -580,7 +809,12 @@ export class BookingService {
     // safe to derive here. The 'full' reads above cannot do this, which is
     // why they pass `viewer` by hand.
     const items = (hasMore ? rows.slice(0, limit) : rows).map((r) =>
-      toBookingView(r, embed, { viewer: embed }),
+      toBookingView(r, embed, {
+        viewer: embed,
+        ...(producerPhones && {
+          producerPhone: producerPhones.get(r.id) ?? null,
+        }),
+      }),
     );
     const nextCursor =
       hasMore && items.length > 0
@@ -589,20 +823,40 @@ export class BookingService {
     return { items, nextCursor };
   }
 
-  private async expectProducerOwnership(
+  /**
+   * The booking's project is the actor's, or (UX phase B6) the actor is on
+   * its team with a permission that allows `action`. 404 without access (or
+   * for a member whose own producer the talent blocked), 403
+   * PROJECT_PERMISSION_DENIED for a member the matrix refuses.
+   */
+  private async expectProducerAccess(
     userId: string,
     bookingId: string,
-  ): Promise<BookingWithEmbeds> {
+    action: ProjectAction,
+  ): Promise<{ booking: BookingWithEmbeds; permission: ProjectPermission }> {
     const producer = await this.producers.findByUserId(userId);
     if (!producer) {
       throw new ForbiddenError("Producer profile required");
     }
     const booking = await this.repo.findById(bookingId);
     if (!booking) throw new NotFoundError("Booking not found");
-    if (booking.producerId !== producer.id) {
+    const permission = await this.access.check(
+      userId,
+      producer.id,
+      { id: booking.role.project.id, producerId: booking.producerId },
+      action,
+      "Booking not found",
+    );
+    if (
+      hiddenFromMember(
+        booking.talent.blockedProducers,
+        producer.id,
+        booking.producerId,
+      )
+    ) {
       throw new NotFoundError("Booking not found");
     }
-    return booking;
+    return { booking, permission };
   }
 
   private async expectTalentOwnership(
@@ -669,4 +923,52 @@ export class BookingService {
 
 function pairOf(booking: BookingWithEmbeds): BookingPair {
   return { talentId: booking.talentId, producerId: booking.producerId };
+}
+
+/**
+ * The shoot is over: a project without dates is trusted; one with dates must
+ * have ended. Over = the last shoot day has ended in Cairo (shootEnd is
+ * stored at T00:00Z of that day, so a raw instant compare opened it a day
+ * early). The producer's complete and, since UX phase B8, the talent's.
+ */
+function assertShootOver(booking: BookingWithEmbeds): void {
+  const shootEnd =
+    booking.role.project.shootEnd ?? booking.role.project.shootStart;
+  if (shootEnd && !hasShootEnded(shootEnd, new Date())) {
+    throw new BookingInvalidTransitionError(
+      "Cannot complete a booking before the shoot ends",
+      `The shoot ends on ${toPlatformDay(shootEnd)}.`,
+      { shootEnd: shootEnd.toISOString() },
+    );
+  }
+}
+
+/**
+ * UX phase B8: an offer's reply-by day (`YYYY-MM-DD`, Cairo), checked against
+ * today and the shoot's first day. Today is allowed (the day is open until it
+ * ends, like an apply deadline); a day after the shoot starts is not. 400
+ * VALIDATION_FAILED naming the field, as the input pipe would.
+ */
+export function checkReplyBy(
+  replyBy: string,
+  shootStart: Date | null,
+  now: Date,
+): string {
+  const today = toPlatformDay(now);
+  if (replyBy < today) {
+    throw new ValidationError(
+      "Request validation failed",
+      "replyBy cannot be before today",
+      { field: "replyBy", today },
+    );
+  }
+  const firstShootDay = shootStart ? toPlatformDay(shootStart) : null;
+  if (firstShootDay && replyBy > firstShootDay) {
+    throw new ValidationError(
+      "Request validation failed",
+      "replyBy cannot be after the shoot starts",
+      { field: "replyBy", shootStart: firstShootDay },
+    );
+  }
+  return replyBy;
 }

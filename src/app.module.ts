@@ -38,7 +38,13 @@ import { ApplicationModule } from "./modules/application/application.module";
 import { AuthModule } from "./modules/auth/auth.module";
 import { BookingModule } from "./modules/booking/booking.module";
 import { ClientLinkModule } from "./modules/client-link/client-link.module";
+// UX phase B5: stored tick boxes (the owner's read).
+import { ConsentModule } from "./modules/consent/consent.module";
+// UX phase B4: plans (FREE / PRO), no payment.
+import { PlanModule } from "./modules/plan/plan.module";
 import { CronModule } from "./modules/cron/cron.module";
+// UX phase B7: the GUARDIAN_MINORS switch and GET /v1/public/features.
+import { GuardianModule } from "./modules/guardian/guardian.module";
 import { HubModule } from "./modules/hub/hub.module";
 import { ScheduleModule as OnsetScheduleModule } from "./modules/schedule/schedule.module";
 import { DiscoveryModule } from "./modules/discovery/discovery.module";
@@ -54,10 +60,13 @@ import { RatingModule } from "./modules/rating/rating.module";
 import { ReferralModule } from "./modules/referral/referral.module";
 import { ReportModule } from "./modules/report/report.module";
 import { ProjectModule } from "./modules/project/project.module";
+// UX phase B6: project team (members, invites).
+import { ProjectTeamModule } from "./modules/project-team/project-team.module";
 import { ProjectTypeTaxonomyModule } from "./modules/project-type-taxonomy/project-type-taxonomy.module";
 import { PublicModule } from "./modules/public/public.module";
 import { SavedSearchModule } from "./modules/saved-search/saved-search.module";
 import { SkillTaxonomyModule } from "./modules/skill-taxonomy/skill-taxonomy.module";
+import { SupportModule } from "./modules/support/support.module";
 import { TalentModule } from "./modules/talent/talent.module";
 import { UsersModule } from "./modules/users/users.module";
 import { VerificationModule } from "./modules/verification/verification.module";
@@ -100,6 +109,8 @@ import { VerificationModule } from "./modules/verification/verification.module";
     MediaModule,
     VerificationModule,
     ProjectModule,
+    // UX phase B6: project team (members, invites).
+    ProjectTeamModule,
     ApplicationModule,
     BookingModule,
     HubModule,
@@ -116,6 +127,14 @@ import { VerificationModule } from "./modules/verification/verification.module";
     NotificationModule,
     ModerationModule,
     UsersModule,
+    // UX phase B5: GET /v1/me/consents.
+    ConsentModule,
+    // UX phase B4: GET and PUT /v1/me/plan.
+    PlanModule,
+    // UX phase B7: guardian-managed minors (global switch).
+    GuardianModule,
+    // UX phase B8: POST /v1/support and /v1/admin/support-requests.
+    SupportModule,
     HealthModule,
     CronModule,
   ],

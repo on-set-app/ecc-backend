@@ -1,17 +1,21 @@
 import { Injectable } from "@nestjs/common";
 import { type Report } from "@prisma/client";
 
-import type {
-  AdminReportListResult,
-  AdminReportSubject,
-  AdminReportView,
-  CreateReportInput,
-  ReportListQuery,
-  ReportView,
-  ResolveReportInput,
+import {
+  GENERAL_REPORTS_PER_DAY,
+  REPORT_SUBJECT_GENERAL,
+  type AdminReportListResult,
+  type AdminReportSubject,
+  type AdminReportView,
+  type CreateReportInput,
+  type GeneralReportInput,
+  type ReportListQuery,
+  type ReportView,
+  type ResolveReportInput,
+  type TargetedReportInput,
 } from "@shared";
 
-import { NotFoundError } from "../../common/errors/app-error";
+import { NotFoundError, ValidationError } from "../../common/errors/app-error";
 import {
   ReportAlreadyResolvedError,
   ReportSubjectInvalidError,
@@ -19,7 +23,12 @@ import {
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import { sanitizeMessageBody } from "../../common/anti-leakage/anti-leakage";
 import { isUniqueViolation } from "../../common/errors/prisma-errors";
+import {
+  DAY_MS,
+  type StoredRateWindow,
+} from "../../common/rate-limit/stored-rate-limit";
 
+import { consentWrite } from "../consent/consent-write";
 import { ContentVisibilityService } from "../moderation/content-visibility.service";
 import { ModerationNotifier } from "../moderation/moderation-notifier.service";
 
@@ -28,9 +37,20 @@ import {
   MISSING_SUBJECT,
   ReportRepository,
   subjectKey,
+  type ReportTargetType,
   type ReportWithReporter,
 } from "./report.repository";
-import { autoReportPriority } from "./report-rules";
+import { autoReportPriority, generalReportPriority } from "./report-rules";
+
+/** UX phase B8: GENERAL reports per account, over a sliding 24 hours. */
+export const GENERAL_REPORT_LIMITS: readonly StoredRateWindow[] = [
+  { limit: GENERAL_REPORTS_PER_DAY, windowMs: DAY_MS },
+];
+
+/** The only resolution a GENERAL report takes: the others act on a subject. */
+const GENERAL_REPORT_ACTIONS: readonly ResolveReportInput["action"][] = [
+  "DISMISS",
+];
 
 // =============================================================================
 // ReportService — Phase 1 of the Reports + safety queue feature.
@@ -47,6 +67,13 @@ import { autoReportPriority } from "./report-rules";
 // deletedAt; WARN notifies the subject; the reporter hears the outcome.
 //
 // Auto-priority on submit: see report-rules.ts (shared with the block path).
+//
+// UX phase B8: a GENERAL report (settings, "Report a concern") has no
+// subject: no subject check, no dedup, no subject count. Its reason sets the
+// priority, its notes are required, its good-faith tick is required (input
+// schema) and stored with it, and the reporter may file
+// GENERAL_REPORTS_PER_DAY of them a day. Admins can only DISMISS one: hide and
+// warn act on a subject.
 // =============================================================================
 
 @Injectable()
@@ -60,6 +87,37 @@ export class ReportService {
   async submit(
     reporterId: string,
     input: CreateReportInput,
+  ): Promise<ReportView> {
+    if (input.subjectType === REPORT_SUBJECT_GENERAL) {
+      return this.submitGeneral(reporterId, input);
+    }
+    return this.submitTargeted(reporterId, input);
+  }
+
+  /** UX phase B8: a report about no particular subject. */
+  private async submitGeneral(
+    reporterId: string,
+    input: GeneralReportInput,
+  ): Promise<ReportView> {
+    // The same filter and flag as a targeted report's notes.
+    const sanitized = sanitizeMessageBody(input.notes);
+    const created = await this.repo.createGeneral(
+      {
+        reporterId,
+        reason: input.reason,
+        notes: sanitized.body,
+        flagged: sanitized.detected.length > 0,
+        priority: generalReportPriority(input.reason),
+      },
+      consentWrite(reporterId, input.consents),
+      GENERAL_REPORT_LIMITS,
+    );
+    return toReportView(created);
+  }
+
+  private async submitTargeted(
+    reporterId: string,
+    input: TargetedReportInput,
   ): Promise<ReportView> {
     // Q1.8 (QA F-20): a report needs a real subject that is not the reporter.
     const subject = await this.repo.findSubjectOwner(
@@ -102,23 +160,26 @@ export class ReportService {
       input.reason,
       existingOpenCount,
     );
-    if (bumpSubject) {
-      await this.repo.bumpPriorityForSubject(
-        input.subjectType,
-        input.subjectId,
-      );
-    }
 
     try {
-      const created = await this.repo.create({
-        reporterId,
-        subjectType: input.subjectType,
-        subjectId: input.subjectId,
-        reason: input.reason,
-        notes: sanitized.body,
-        flagged,
-        priority,
-      });
+      // UX phase B5: a new report stores the tick with it, and the bump of
+      // the subject's other open reports moved into the same write (one
+      // transaction when there is a tick). The idempotent answers (the
+      // existing open report, above and below) store none: the tick was
+      // stored with that report.
+      const created = await this.repo.create(
+        {
+          reporterId,
+          subjectType: input.subjectType,
+          subjectId: input.subjectId,
+          reason: input.reason,
+          notes: sanitized.body,
+          flagged,
+          priority,
+        },
+        consentWrite(reporterId, input.consents),
+        bumpSubject,
+      );
       return toReportView(created);
     } catch (err) {
       // QA 2026-11-02: parallel submits all passed the dedup read above. The
@@ -186,6 +247,20 @@ export class ReportService {
   ): Promise<ReportView> {
     const existing = await this.repo.findById(reportId);
     if (!existing) throw new NotFoundError("Report not found");
+    const target = targetOf(existing);
+    // UX phase B8: hide and warn act on the subject (warn notifies its
+    // owner); a GENERAL report has none, so DISMISS is its only decision.
+    if (!target && !GENERAL_REPORT_ACTIONS.includes(input.action)) {
+      throw new ValidationError(
+        "Request validation failed",
+        `A ${existing.subjectType} report has no subject: only ${GENERAL_REPORT_ACTIONS.join(", ")} applies.`,
+        {
+          field: "action",
+          subjectType: existing.subjectType,
+          allowed: GENERAL_REPORT_ACTIONS,
+        },
+      );
+    }
     // Q1.8 (QA A-01): a decision is written once. Re-resolving rewrote a
     // HIDE into DISMISSED while the subject stayed hidden.
     if (existing.status === "RESOLVED" || existing.status === "DISMISSED") {
@@ -195,11 +270,11 @@ export class ReportService {
     // Q1.8 (QA A-02): hiding or warning nothing must not read as resolved,
     // so the subject is checked before the decision is claimed.
     const owner =
-      input.action === "DISMISS"
+      input.action === "DISMISS" || !target
         ? null
         : await this.repo.findSubjectOwner(
-            existing.subjectType,
-            existing.subjectId,
+            target.subjectType,
+            target.subjectId,
           );
     if (input.action !== "DISMISS" && owner === null) {
       throw new NotFoundError("Report subject not found");
@@ -212,13 +287,17 @@ export class ReportService {
     });
     if (!won) throw alreadyResolved(await this.repo.findById(reportId));
 
-    // Side effects for the winner only.
-    await this.applyAction(
-      existing,
-      adminUserId,
-      input,
-      owner?.ownerUserId ?? null,
-    );
+    // Side effects for the winner only (DISMISS has none, so a GENERAL
+    // report never reaches the subject actions).
+    if (target) {
+      await this.applyAction(
+        existing,
+        target,
+        adminUserId,
+        input,
+        owner?.ownerUserId ?? null,
+      );
+    }
     await this.notifier.reportResolved(existing.reporterId, reportId);
 
     const updated = await this.repo.findById(reportId);
@@ -228,6 +307,7 @@ export class ReportService {
 
   private async applyAction(
     report: Report,
+    target: ReportTarget,
     adminUserId: string,
     input: ResolveReportInput,
     ownerUserId: string | null,
@@ -242,14 +322,14 @@ export class ReportService {
         }
         return;
       case "RESOLVE_HIDE_SUBJECT":
-        if (report.subjectType === "MESSAGE") {
-          const message = await this.repo.redactMessage(report.subjectId);
+        if (target.subjectType === "MESSAGE") {
+          const message = await this.repo.redactMessage(target.subjectId);
           if (message?.fromId) {
             await this.notifier.contentHidden(
               message.fromId,
               {
                 kind: "MESSAGE",
-                messageId: report.subjectId,
+                messageId: target.subjectId,
                 threadId: message.threadId,
               },
               reason,
@@ -258,8 +338,8 @@ export class ReportService {
           return;
         }
         await this.visibility.hide(
-          report.subjectType,
-          report.subjectId,
+          target.subjectType,
+          target.subjectId,
           adminUserId,
           reason ?? "",
           { tolerateAlreadyHidden: true },
@@ -267,6 +347,21 @@ export class ReportService {
         return;
     }
   }
+}
+
+/** What a report points at; null for a GENERAL report (UX phase B8). */
+interface ReportTarget {
+  readonly subjectType: ReportTargetType;
+  readonly subjectId: string;
+}
+
+function targetOf(
+  report: Pick<Report, "subjectType" | "subjectId">,
+): ReportTarget | null {
+  if (report.subjectType === "GENERAL" || report.subjectId === null) {
+    return null;
+  }
+  return { subjectType: report.subjectType, subjectId: report.subjectId };
 }
 
 function alreadyResolved(report: Report | null): ReportAlreadyResolvedError {
@@ -278,18 +373,23 @@ function alreadyResolved(report: Report | null): ReportAlreadyResolvedError {
   );
 }
 
-/** One admin queue row: the report, the reporter and the subject preview. */
+/**
+ * One admin queue row: the report, the reporter and the subject preview.
+ * UX phase B8: a GENERAL report has no subject, so no preview (null).
+ */
 function toAdminReport(
   row: ReportWithReporter,
   subjects: ReadonlyMap<string, AdminReportSubject>,
 ): AdminReportView {
+  const target = targetOf(row);
   return {
     ...toReportView(row),
     ...toAdminReportFields(row),
     reporter: reporterOf(row),
-    subject:
-      subjects.get(subjectKey(row.subjectType, row.subjectId)) ??
-      MISSING_SUBJECT,
+    subject: target
+      ? (subjects.get(subjectKey(target.subjectType, target.subjectId)) ??
+        MISSING_SUBJECT)
+      : null,
   };
 }
 

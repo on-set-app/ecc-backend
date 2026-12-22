@@ -4,6 +4,7 @@ import { R2Module } from "../../infra/media/r2.module";
 import { PrismaModule } from "../../infra/prisma/prisma.module";
 import { ModerationModule } from "../moderation/moderation.module";
 import { ProducerModule } from "../producer/producer.module";
+import { ProjectAccessModule } from "../project-team/project-access.module";
 import { ProjectTypeTaxonomyModule } from "../project-type-taxonomy/project-type-taxonomy.module";
 import { VerificationModule } from "../verification/verification.module";
 
@@ -35,6 +36,8 @@ import { RoleRepository } from "./role.repository";
     ModerationModule,
     VerificationModule,
     ProjectTypeTaxonomyModule,
+    // UX phase B6: the team permission check on every project action.
+    ProjectAccessModule,
   ],
   controllers: [ProjectController, ProjectAdminController, RoleController],
   providers: [

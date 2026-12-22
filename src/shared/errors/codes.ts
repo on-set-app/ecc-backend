@@ -102,6 +102,33 @@ export const ErrorCodes = {
   // Project
   PROJECT_NOT_OWNED: "PROJECT_NOT_OWNED",
   PROJECT_ROLES_FROZEN: "PROJECT_ROLES_FROZEN",
+  // UX phase B6: project team (docs/ux-phase/B6-project-team.md).
+  //   PROJECT_PERMISSION_DENIED  403 a team member's permission does not
+  //                              allow the action; params.permission,
+  //                              params.action (ProjectAction).
+  //   PROJECT_TEAM_FULL          409 members + pending invites would pass
+  //                              PROJECT_TEAM_MAX; params.max.
+  //   PROJECT_INVITE_EXISTS      409 a live pending invite already exists for
+  //                              the email; params.inviteId.
+  //   PROJECT_MEMBER_EXISTS      409 the email (or the caller accepting) already
+  //                              has access; params.permission.
+  //   PROJECT_INVITE_NOT_PENDING 409 the invite was answered, revoked or has
+  //                              expired; params.status.
+  //   PROJECT_INVITE_SEND_LIMIT  429 invite email caps; params.reason DAILY |
+  //                              COOLDOWN | MAX_SENDS, max?, retryAfterSeconds?.
+  //   PROJECT_OWNER_UNAVAILABLE  403 the project's owner is suspended or their
+  //                              company is hidden by moderation: members
+  //                              may read, not act; params.action.
+  //   PROJECT_INVITE_EMAIL_UNVERIFIED 403 the owner must prove their own
+  //                              sign-in email before inviting.
+  PROJECT_PERMISSION_DENIED: "PROJECT_PERMISSION_DENIED",
+  PROJECT_TEAM_FULL: "PROJECT_TEAM_FULL",
+  PROJECT_INVITE_EXISTS: "PROJECT_INVITE_EXISTS",
+  PROJECT_MEMBER_EXISTS: "PROJECT_MEMBER_EXISTS",
+  PROJECT_INVITE_NOT_PENDING: "PROJECT_INVITE_NOT_PENDING",
+  PROJECT_INVITE_SEND_LIMIT: "PROJECT_INVITE_SEND_LIMIT",
+  PROJECT_OWNER_UNAVAILABLE: "PROJECT_OWNER_UNAVAILABLE",
+  PROJECT_INVITE_EMAIL_UNVERIFIED: "PROJECT_INVITE_EMAIL_UNVERIFIED",
 
   // Application
   APPLICATION_EXISTS: "APPLICATION_EXISTS",
@@ -208,6 +235,13 @@ export const ErrorCodes = {
 
   // Consent / legal (ON-SET Phase 3)
   CONSENT_VERSION_UNKNOWN: "CONSENT_VERSION_UNKNOWN",
+  // UX phase B5: a tick kind that is unknown, or not one this endpoint takes
+  // (400, params.field names the item).
+  CONSENT_KIND_NOT_ALLOWED: "CONSENT_KIND_NOT_ALLOWED",
+  // A tick the action cannot go without is missing (400, params.field names
+  // the list). UX phase B8: a GENERAL report's REPORT_GOOD_FAITH; UX phase B7:
+  // guardian setup's GUARDIAN_CONSENT. No shipped build sends either request.
+  CONSENT_REQUIRED: "CONSENT_REQUIRED",
 
   // Verification
   VERIFICATION_PENDING_EXISTS: "VERIFICATION_PENDING_EXISTS",
@@ -382,6 +416,22 @@ export const ErrorCodes = {
   PROJECT_TYPE_DUPLICATE: "PROJECT_TYPE_DUPLICATE",
   PROJECT_TYPE_STALE_ORDER: "PROJECT_TYPE_STALE_ORDER",
   PROJECT_TYPE_INVALID: "PROJECT_TYPE_INVALID",
+
+  // UX phase B7: guardian-managed minors (docs/ux-phase/B7-guardian-minors.md).
+  //   GUARDIAN_ACCOUNT_REQUIRED  403 guardian setup by an account that is not a
+  //                              guardian account
+  //   GUARDIAN_SETUP_REQUIRED    409 POST /talents/me by a guardian account: its
+  //                              profile is made by guardian setup
+  //   GUARDIAN_CHILD_AGE_INVALID 400 the child's dob is not under 18, or is in
+  //                              the future (params.field = "dob")
+  //   CONSENT_REQUIRED           400 a required tick is missing (defined with
+  //                              the B5 consent codes above; shared with B8)
+  //   ROLE_KID_AGE_RANGE         400 a role for guardian-managed minors needs an
+  //                              upper age and ages under 18 (params.field)
+  GUARDIAN_ACCOUNT_REQUIRED: "GUARDIAN_ACCOUNT_REQUIRED",
+  GUARDIAN_SETUP_REQUIRED: "GUARDIAN_SETUP_REQUIRED",
+  GUARDIAN_CHILD_AGE_INVALID: "GUARDIAN_CHILD_AGE_INVALID",
+  ROLE_KID_AGE_RANGE: "ROLE_KID_AGE_RANGE",
 } as const;
 
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];

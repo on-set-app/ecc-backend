@@ -1,6 +1,6 @@
 import type { Report } from "@prisma/client";
 
-import { NotFoundError } from "../../common/errors/app-error";
+import { NotFoundError, ValidationError } from "../../common/errors/app-error";
 import {
   ReportAlreadyResolvedError,
   ReportSubjectInvalidError,
@@ -9,7 +9,7 @@ import {
 import type { ContentVisibilityService } from "../moderation/content-visibility.service";
 import type { ModerationNotifier } from "../moderation/moderation-notifier.service";
 
-import { ReportService } from "./report.service";
+import { GENERAL_REPORT_LIMITS, ReportService } from "./report.service";
 import type { ReportRepository } from "./report.repository";
 
 // The moderation services inject PushService for DI, which imports the
@@ -21,7 +21,7 @@ type RepoMock = {
   findOpenByReporterAndSubject: jest.Mock;
   countOpenForSubject: jest.Mock;
   create: jest.Mock;
-  bumpPriorityForSubject: jest.Mock;
+  createGeneral: jest.Mock;
   update: jest.Mock;
   findSubjectOwner: jest.Mock;
   claimResolution: jest.Mock;
@@ -54,7 +54,7 @@ function makeRepo(): RepoMock {
     findOpenByReporterAndSubject: jest.fn().mockResolvedValue(null),
     countOpenForSubject: jest.fn().mockResolvedValue(0),
     create: jest.fn(),
-    bumpPriorityForSubject: jest.fn().mockResolvedValue({ count: 0 }),
+    createGeneral: jest.fn(),
     update: jest.fn(),
     findSubjectOwner: jest.fn().mockResolvedValue({ ownerUserId: "u-subject" }),
     claimResolution: jest.fn().mockResolvedValue(true),
@@ -107,8 +107,31 @@ describe("ReportService.submit", () => {
         flagged: false,
         notes: null,
       }),
+      { userId: "u-rep", items: [] },
+      false,
     );
     expect(result.priority).toBe("NORMAL");
+  });
+
+  // UX phase B5: the report screen's tick goes to the same write as the row.
+  it("hands the report tick to the report write", async () => {
+    const repo = makeRepo();
+    repo.create.mockResolvedValue(row());
+    const svc = makeService(repo);
+    const consents = [{ kind: "REPORT_GOOD_FAITH", version: "2026-12-21" }];
+
+    await svc.submit("u-rep", {
+      subjectType: "TALENT_PROFILE",
+      subjectId: "t1",
+      reason: "SPAM",
+      consents: [{ kind: "REPORT_GOOD_FAITH", version: "2026-12-21" }],
+    });
+
+    expect(repo.create).toHaveBeenCalledWith(
+      expect.anything(),
+      { userId: "u-rep", items: consents },
+      false,
+    );
   });
 
   it("returns the winner when a parallel submit loses the unique race (QA 2026-11-02)", async () => {
@@ -163,9 +186,10 @@ describe("ReportService.submit", () => {
 
     expect(repo.create).toHaveBeenCalledWith(
       expect.objectContaining({ priority: "URGENT" }),
+      { userId: "u-rep", items: [] },
+      // Should not bump priorities when MINOR_SAFETY (already URGENT).
+      false,
     );
-    // Should not bump priorities when MINOR_SAFETY (already URGENT).
-    expect(repo.bumpPriorityForSubject).not.toHaveBeenCalled();
   });
 
   it("escalates to HIGH and bumps existing rows when threshold reached", async () => {
@@ -182,10 +206,9 @@ describe("ReportService.submit", () => {
 
     expect(repo.create).toHaveBeenCalledWith(
       expect.objectContaining({ priority: "HIGH" }),
-    );
-    expect(repo.bumpPriorityForSubject).toHaveBeenCalledWith(
-      "TALENT_PROFILE",
-      "t1",
+      { userId: "u-rep", items: [] },
+      // The write bumps the subject's other open reports.
+      true,
     );
   });
 
@@ -205,6 +228,8 @@ describe("ReportService.submit", () => {
 
     expect(repo.create).toHaveBeenCalledWith(
       expect.objectContaining({ flagged: true }),
+      { userId: "u-rep", items: [] },
+      false,
     );
     // The body sent to create should be the redacted version, not the raw input.
     const call = repo.create.mock.calls[0][0];
@@ -489,5 +514,110 @@ describe("ReportService.listForAdmin — source", () => {
     expect(repo.listForAdminWithReporter).toHaveBeenCalledWith(
       expect.objectContaining({ source: "BLOCK", limit: 20 }),
     );
+  });
+});
+
+// =============================================================================
+// UX phase B8 — GENERAL reports (no subject).
+// =============================================================================
+describe("ReportService — GENERAL", () => {
+  const TICK = [{ kind: "REPORT_GOOD_FAITH" as const, version: "2026-12-21" }];
+  const general = (overrides: Partial<Report> = {}) =>
+    row({ subjectType: "GENERAL", subjectId: null, ...overrides });
+  const withReporter = (overrides: Partial<Report>) => ({
+    ...row(overrides),
+    reporter: {
+      id: "u-rep",
+      role: "TALENT",
+      phone: null,
+      fullName: null,
+      talentProfile: { displayName: "Sara" },
+      producerProfile: null,
+    },
+  });
+
+  it("files through createGeneral: no subject checks, priority from the reason, the tick and the limit", async () => {
+    const repo = makeRepo();
+    repo.createGeneral.mockResolvedValue(
+      general({ reason: "SUSPICIOUS_CASTING", priority: "HIGH" }),
+    );
+    const view = await makeService(repo).submit("u-rep", {
+      subjectType: "GENERAL",
+      reason: "SUSPICIOUS_CASTING",
+      notes: "A casting call asked for money upfront.",
+      consents: TICK,
+    });
+    expect(repo.findSubjectOwner).not.toHaveBeenCalled();
+    expect(repo.findOpenByReporterAndSubject).not.toHaveBeenCalled();
+    expect(repo.countOpenForSubject).not.toHaveBeenCalled();
+    expect(repo.create).not.toHaveBeenCalled();
+    expect(repo.createGeneral).toHaveBeenCalledWith(
+      {
+        reporterId: "u-rep",
+        reason: "SUSPICIOUS_CASTING",
+        notes: "A casting call asked for money upfront.",
+        flagged: false,
+        priority: "HIGH",
+      },
+      { userId: "u-rep", items: TICK },
+      GENERAL_REPORT_LIMITS,
+    );
+    expect(view).toMatchObject({ subjectType: "GENERAL", subjectId: null });
+  });
+
+  it("redacts contact details in the notes and flags the report", async () => {
+    const repo = makeRepo();
+    repo.createGeneral.mockResolvedValue(general());
+    await makeService(repo).submit("u-rep", {
+      subjectType: "GENERAL",
+      reason: "OTHER",
+      notes: "He told me to call 01012345678 instead.",
+      consents: TICK,
+    });
+    const data = repo.createGeneral.mock.calls[0][0];
+    expect(data.flagged).toBe(true);
+    expect(data.notes).not.toContain("01012345678");
+  });
+
+  it.each(["RESOLVE_HIDE_SUBJECT", "RESOLVE_WARN"] as const)(
+    "refuses %s on a GENERAL report with a 400, before claiming",
+    async (action) => {
+      const repo = makeRepo();
+      repo.findById.mockResolvedValue(general());
+      await expect(
+        makeService(repo).resolve("r1", "admin", { action }),
+      ).rejects.toBeInstanceOf(ValidationError);
+      expect(repo.claimResolution).not.toHaveBeenCalled();
+      expect(repo.findSubjectOwner).not.toHaveBeenCalled();
+      expect(visibility.hide).not.toHaveBeenCalled();
+      expect(notifier.warning).not.toHaveBeenCalled();
+    },
+  );
+
+  it("dismisses a GENERAL report and tells the reporter", async () => {
+    const repo = makeRepo();
+    repo.findById
+      .mockResolvedValueOnce(general())
+      .mockResolvedValueOnce(general({ status: "DISMISSED" }));
+    const view = await makeService(repo).resolve("r1", "admin", {
+      action: "DISMISS",
+    });
+    expect(repo.findSubjectOwner).not.toHaveBeenCalled();
+    expect(visibility.hide).not.toHaveBeenCalled();
+    expect(view.status).toBe("DISMISSED");
+  });
+
+  it("shows a GENERAL report in the admin shape with subject null", async () => {
+    const repo = makeRepo();
+    repo.findForAdminWithReporter.mockResolvedValue(
+      withReporter({ id: "g1", subjectType: "GENERAL", subjectId: null }),
+    );
+    const view = await makeService(repo).getForAdmin("g1");
+    expect(view).toMatchObject({
+      id: "g1",
+      subjectType: "GENERAL",
+      subjectId: null,
+      subject: null,
+    });
   });
 });

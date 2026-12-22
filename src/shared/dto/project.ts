@@ -4,9 +4,14 @@ import { ErrorCodes } from "../errors/codes";
 import { EgyptGovernorates, MajorCities } from "../taxonomy/egypt";
 import { ProjectTypeKeyField } from "../taxonomy/project-types";
 import {
+  BodyBuildValues,
+  ClothingSizeValues,
   DialectValues,
+  EyeColorValues,
   GenderValues,
+  HairColorValues,
   PayStatusValues,
+  ProjectPermissionValues,
   ProjectStatusValues,
   ProjectTypeValues,
   RoleAgeGroupValues,
@@ -20,7 +25,9 @@ import {
 
 import { TalentCategoryField } from "./category";
 import { addCodedIssue } from "./common";
+import { actionConsentsInput } from "./consent";
 import { MEDIA_ALLOWED_IMAGE_TYPES, MEDIA_MAX_IMAGE_BYTES } from "./media";
+import { SkillLevelCriteriaFields } from "./skill-level-criteria";
 
 // =============================================================================
 // Phase 2 — Projects & Roles DTOs.
@@ -431,6 +438,15 @@ export const ReopenApplicationsInput = z.object({
 });
 export type ReopenApplicationsInput = z.infer<typeof ReopenApplicationsInput>;
 
+// UX phase B5: `POST /v1/projects/:id/submit` took no body; it now takes the
+// publish screen's tick, stored with the submit. No body is still accepted.
+export const SubmitProjectInput = z
+  .object({
+    consents: actionConsentsInput("PROJECT_SUBMIT").optional(),
+  })
+  .default({});
+export type SubmitProjectInput = z.infer<typeof SubmitProjectInput>;
+
 // =============================================================================
 // ListMyProjectsQuery — producer-side scoped list. Status filter optional;
 // when omitted, returns every status.
@@ -540,6 +556,40 @@ function refineRoleRanges(d: RoleRangeFields, ctx: z.RefinementCtx): void {
 }
 
 // =============================================================================
+// UX phase B3a — a role's look and level criteria, each optional; null (or
+// absent on create) = any. Level criteria take a current rung of their scale
+// and mean "at least" (./skill-level-criteria.ts).
+// =============================================================================
+/** UX phase B3a: the criteria as response keys (optional, nullable). */
+export function RoleCriteriaViewFields() {
+  return {
+    eyeColor: z.enum(EyeColorValues).nullable().optional(),
+    hairColor: z.enum(HairColorValues).nullable().optional(),
+    build: z.enum(BodyBuildValues).nullable().optional(),
+    clothingSize: z.enum(ClothingSizeValues).nullable().optional(),
+    languageLevel: z.string().nullable().optional(),
+    experienceLevel: z.string().nullable().optional(),
+    professionalLevel: z.string().nullable().optional(),
+    licenceLevel: z.string().nullable().optional(),
+    stuntLevel: z.string().nullable().optional(),
+    accentLevel: z.string().nullable().optional(),
+  } as const;
+}
+
+const RoleCriteriaFields = {
+  eyeColor: z.enum(EyeColorValues).nullish(),
+  hairColor: z.enum(HairColorValues).nullish(),
+  build: z.enum(BodyBuildValues).nullish(),
+  clothingSize: z.enum(ClothingSizeValues).nullish(),
+  languageLevel: SkillLevelCriteriaFields.languageLevel.nullish(),
+  experienceLevel: SkillLevelCriteriaFields.experienceLevel.nullish(),
+  professionalLevel: SkillLevelCriteriaFields.professionalLevel.nullish(),
+  licenceLevel: SkillLevelCriteriaFields.licenceLevel.nullish(),
+  stuntLevel: SkillLevelCriteriaFields.stuntLevel.nullish(),
+  accentLevel: SkillLevelCriteriaFields.accentLevel.nullish(),
+} as const;
+
+// =============================================================================
 // AddRoleInput — nested-create body. Used at POST /projects/:id/roles.
 // =============================================================================
 export const AddRoleInput = z
@@ -555,6 +605,8 @@ export const AddRoleInput = z
     heightMaxCm: RoleHeightCm.optional(),
     weightMinKg: RoleWeightKg.optional(),
     weightMaxKg: RoleWeightKg.optional(),
+    // UX phase B3a.
+    ...RoleCriteriaFields,
     // Accepts legacy values from shipped clients; stored canonical.
     category: TalentCategoryField,
     requiredSkills: z
@@ -613,6 +665,8 @@ export const UpdateRoleInput = z
     heightMaxCm: RoleHeightCm.nullable().optional(),
     weightMinKg: RoleWeightKg.nullable().optional(),
     weightMaxKg: RoleWeightKg.nullable().optional(),
+    // UX phase B3a.
+    ...RoleCriteriaFields,
     category: TalentCategoryField.optional(),
     requiredSkills: z
       .array(z.string().trim().min(1).max(60))
@@ -690,6 +744,9 @@ export const RoleView = z.object({
   heightMaxCm: z.number().int().nullable(),
   weightMinKg: z.number().int().nullable(),
   weightMaxKg: z.number().int().nullable(),
+  // UX phase B3a: look and level criteria, null = any. Optional so a client
+  // parsing an older server still works.
+  ...RoleCriteriaViewFields(),
   // Deprecated scalar (= categories[0]) kept for shipped clients.
   category: z.enum(TalentCategoryValues),
   // ON-SET Phase 2: multi-category targeting — always canonical.
@@ -779,9 +836,18 @@ export const ProjectView = z.object({
   // see it; the owner sees it marked hidden, with the reason.
   hiddenAt: z.string().datetime().nullable(),
   hiddenReason: z.string().nullable(),
+  // UX phase B3b: when the producer archived this published project back to
+  // drafts (POST /projects/:id/archive). Non-null only while it is an
+  // archived DRAFT; submit and close clear it.
+  archivedAt: z.string().datetime().nullable().optional(),
   roles: z.array(RoleView),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
+  // UX phase B6: on the producer's list, single read and invite accept, what
+  // the reader holds on this project (OWNER, or their team permission) and
+  // the project's company name. Absent on every other project response.
+  myPermission: z.enum(ProjectPermissionValues).optional(),
+  ownerName: z.string().optional(),
 });
 export type ProjectView = z.infer<typeof ProjectView>;
 

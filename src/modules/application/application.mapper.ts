@@ -8,6 +8,8 @@ import type {
 } from "@prisma/client";
 
 import {
+  genderIdentityOf,
+  genderOf,
   TALENT_MIN_AGE_YEARS,
   type ApplicationRolePreview,
   type ApplicationSkillMatch,
@@ -15,6 +17,7 @@ import {
   type ApplicationView,
 } from "@shared";
 
+import { isGuardianManaged } from "../guardian/minor-reach";
 import { toMediaAssetView } from "../media/media.mapper";
 
 // =============================================================================
@@ -85,7 +88,9 @@ export function toTalentPreview(
     city: talent.city,
     governorate: talent.governorate,
     ageYears: applicantAge(talent),
-    gender: talent.gender ?? null,
+    // UX phase B3a: the list shipped builds know, and the new list.
+    gender: genderOf(talent.gender),
+    genderIdentity: genderIdentityOf(talent.gender),
     categories: [...talent.categories],
     // Highlight = first 3 skills. Sprint 4 schema uses bare strings; once
     // SkillProficiencyChip ships with levels (Sprint 5), pick top by level.
@@ -95,6 +100,8 @@ export function toTalentPreview(
     // until talent identity verification existed; it is now the government-ID
     // approval timestamp, and the primary key of the trust-first sort.
     verifiedAt: talent.idVerifiedAt ? talent.idVerifiedAt.toISOString() : null,
+    // UX phase B7
+    ...(isGuardianManaged(talent) && { guardianManaged: true as const }),
   };
 }
 

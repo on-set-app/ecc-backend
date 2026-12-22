@@ -333,6 +333,41 @@ describe("ON-SET 2 security config (client links)", () => {
     });
   });
 
+  describe("UX phase B7: GUARDIAN_MINORS", () => {
+    it("is off by default, and when empty", () => {
+      expect(
+        AppConfigService.fromProcessEnv(validEnv()).guardianMinors,
+      ).toEqual({ enabled: false });
+      expect(
+        AppConfigService.fromProcessEnv({ ...validEnv(), GUARDIAN_MINORS: "" })
+          .guardianMinors.enabled,
+      ).toBe(false);
+    });
+
+    it("reads on and off", () => {
+      for (const [raw, enabled] of [
+        ["on", true],
+        ["off", false],
+      ] as const) {
+        expect(
+          AppConfigService.fromProcessEnv({
+            ...validEnv(),
+            GUARDIAN_MINORS: raw,
+          }).guardianMinors.enabled,
+        ).toBe(enabled);
+      }
+    });
+
+    it("refuses anything else, naming the variable", () => {
+      expect(() =>
+        AppConfigService.fromProcessEnv({
+          ...validEnv(),
+          GUARDIAN_MINORS: "yes",
+        }),
+      ).toThrow(/GUARDIAN_MINORS/);
+    });
+  });
+
   describe("round 4: Apple/Google client ids", () => {
     it("defaults to no client ids", () => {
       const svc = AppConfigService.fromProcessEnv(validEnv());

@@ -75,6 +75,8 @@ function profile(overrides: Partial<ProducerProfile> = {}): ProducerProfile {
     jobTitle: "Casting director",
     about: null,
     socialLinks: [],
+    country: "EG",
+    portfolioLinks: [],
     ratingAvg: null,
     ratingCount: 0,
     paidOnTimeCount: 0,
@@ -103,6 +105,7 @@ function setup(current: ProducerProfile | null = profile()) {
       verifiedAt: null,
       projectsCount: 0,
     }),
+    findAccountPhone: jest.fn().mockResolvedValue("+201000000000"),
   };
   const recompute = jest.fn().mockResolvedValue("NONE");
   const service = new ProducerService(
@@ -470,5 +473,124 @@ describe("ProducerService — views (round 4 set 3)", () => {
       accountTypeKey: "PRODUCER",
       socialLinks: [],
     });
+  });
+});
+
+// =============================================================================
+// UX phase B3b — country, portfolio links and the owner's phone.
+// =============================================================================
+describe("ProducerService — country, portfolio links, phone (UX phase B3b)", () => {
+  it("stores the country (EG when omitted) and the portfolio links on create", async () => {
+    const first = setup(null);
+    await first.service.createForUser("u1", create({ accountGroup: "AGENCY" }));
+    expect(first.created()).toMatchObject({ country: "EG" });
+    expect(first.created()).not.toHaveProperty("portfolioLinks");
+
+    const second = setup(null);
+    await second.service.createForUser(
+      "u1",
+      create({
+        accountGroup: "AGENCY",
+        country: "SA",
+        portfolioLinks: ["https://vimeo.com/nile"],
+      }),
+    );
+    expect(second.created()).toMatchObject({
+      country: "SA",
+      portfolioLinks: ["https://vimeo.com/nile"],
+    });
+  });
+
+  it("writes only what an update sends; a null list stores []", async () => {
+    const untouched = setup();
+    await untouched.service.updateOwn("u1", { about: "We cast." });
+    expect(untouched.updated()).not.toHaveProperty("country");
+    expect(untouched.updated()).not.toHaveProperty("portfolioLinks");
+
+    const replaced = setup();
+    await replaced.service.updateOwn("u1", {
+      country: "AE",
+      portfolioLinks: ["https://behance.net/nile"],
+    });
+    expect(replaced.updated()).toMatchObject({
+      country: "AE",
+      portfolioLinks: ["https://behance.net/nile"],
+    });
+
+    const cleared = setup();
+    await cleared.service.updateOwn("u1", { portfolioLinks: null });
+    expect(cleared.updated()).toMatchObject({ portfolioLinks: [] });
+  });
+
+  it("keeps a website sent back unchanged as stored, and holds a new one to https", async () => {
+    // Older builds send the stored website back on every save.
+    for (const stored of [
+      "http://nilefilms.example",
+      "ftp://nilefilms.example",
+      `https://example.com/${"a".repeat(400)}`,
+    ]) {
+      const same = setup(profile({ website: stored }));
+      await same.service.updateOwn("u1", {
+        website: ` ${stored} `,
+        about: "x",
+      });
+      expect(same.updated()).not.toHaveProperty("website");
+    }
+
+    const upgraded = setup(profile({ website: "http://old.example" }));
+    await upgraded.service.updateOwn("u1", { website: "http://new.example" });
+    expect(upgraded.updated()).toMatchObject({
+      website: "https://new.example",
+    });
+
+    const refused = setup(profile({ website: "https://old.example" }));
+    await expect(
+      refused.service.updateOwn("u1", { website: "ftp://new.example" }),
+    ).rejects.toMatchObject({
+      code: "VALIDATION_FAILED",
+      params: { issues: [expect.objectContaining({ path: ["website"] })] },
+    });
+    expect(refused.repo.update).not.toHaveBeenCalled();
+
+    const cleared = setup(profile({ website: "http://old.example" }));
+    await cleared.service.updateOwn("u1", { website: null });
+    expect(cleared.updated()).toMatchObject({ website: null });
+  });
+
+  it("shows country and links to everyone, the phone to the owner only", async () => {
+    const { service, repo } = setup(
+      profile({ country: "JO", portfolioLinks: ["https://vimeo.com/nile"] }),
+    );
+    const own = await service.getOwnPublicView("u1");
+    expect(own).toMatchObject({
+      country: "JO",
+      portfolioLinks: ["https://vimeo.com/nile"],
+      phone: "+201000000000",
+    });
+    expect(repo.findAccountPhone).toHaveBeenCalledWith("u1");
+
+    for (const view of [
+      await service.getPublicView("p1"),
+      await service.getPublicProfile("p1"),
+    ]) {
+      expect(view).toMatchObject({
+        country: "JO",
+        portfolioLinks: ["https://vimeo.com/nile"],
+      });
+      expect(view).not.toHaveProperty("phone");
+    }
+  });
+
+  it("reads a soft-deleted producer as missing on GET /v1/producers/:id", async () => {
+    const { service } = setup(profile({ deletedAt: new Date() }));
+    await expect(service.getPublicView("p1")).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+  });
+
+  it("answers a null phone when the account has none", async () => {
+    const { service, repo } = setup();
+    repo.findAccountPhone.mockResolvedValue(null);
+    expect((await service.getOwnPublicView("u1")).phone).toBeNull();
   });
 });

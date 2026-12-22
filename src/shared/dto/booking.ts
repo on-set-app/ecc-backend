@@ -6,6 +6,10 @@ import {
   ShootModeValues,
 } from "../enums";
 
+import { actionConsentsInput } from "./consent";
+import { SafeTextField } from "./safe-text";
+import { isCalendarDay } from "./talent";
+
 // =============================================================================
 // Booking — Sprint 5 aggregate.
 // -----------------------------------------------------------------------------
@@ -30,8 +34,30 @@ import {
  * shortlisted application. Pay terms snapshot from the role; producer can
  * append an optional note (e.g. shoot date confirmation).
  */
+export const BOOKING_USAGE_TERMS_MAX = 1000;
+
 export const IssueBookingInput = z.object({
   note: z.string().trim().max(1000).optional(),
+  // UX phase B5: the send-offer screen's tick, stored with the booking.
+  consents: actionConsentsInput("BOOKING_ISSUE").optional(),
+  /**
+   * UX phase B8: the Cairo calendar day (`YYYY-MM-DD`) the producer asks for
+   * an answer by. From today up to the shoot's first day when the project
+   * has dates (checked by the service: 400 VALIDATION_FAILED, params.field
+   * "replyBy"). Informational only: the offer can still be accepted after it.
+   */
+  replyBy: z
+    .string()
+    .refine(isCalendarDay, { message: "replyBy must be YYYY-MM-DD" })
+    .optional(),
+  /**
+   * UX phase B8: usage rights / usage terms, free text. Invisible characters
+   * stripped, trimmed, at most 1000; contact details redacted like the note.
+   * Empty after trimming = not set.
+   */
+  usageTerms: SafeTextField(0, BOOKING_USAGE_TERMS_MAX)
+    .transform((value) => (value === "" ? undefined : value))
+    .optional(),
 });
 export type IssueBookingInput = z.infer<typeof IssueBookingInput>;
 
@@ -68,6 +94,24 @@ export type CancelBookingInput = z.infer<typeof CancelBookingInput>;
  */
 export const CompleteBookingInput = z.object({}).strict();
 export type CompleteBookingInput = z.infer<typeof CompleteBookingInput>;
+
+/**
+ * UX phase B8: `POST /v1/bookings/me/:id/confirm-attendance` — the booked
+ * talent confirms they will be there. ACCEPTED only; a repeat keeps the first
+ * time. No body.
+ */
+export const ConfirmAttendanceInput = z.object({}).strict();
+export type ConfirmAttendanceInput = z.infer<typeof ConfirmAttendanceInput>;
+
+/**
+ * UX phase B8: `POST /v1/bookings/me/:id/complete` — the talent's side of
+ * "the shoot is done". ACCEPTED, shoot over (the producer's date rule); the
+ * status does not move. A repeat keeps the first time. No body.
+ */
+export const TalentCompleteBookingInput = z.object({}).strict();
+export type TalentCompleteBookingInput = z.infer<
+  typeof TalentCompleteBookingInput
+>;
 
 // ---------------------------------------------------------------------------
 // Producer-side list query (mirrors ApplicationFolder shape from Sprint 4)
@@ -218,11 +262,40 @@ export const BookingView = z.object({
    * the thread offer card.
    */
   talentAllergies: z.string().nullable().optional(),
+  /**
+   * UX phase B3b — the project owner's account phone, for the booked talent.
+   * Only on the talent's own reads (GET /v1/bookings/me/:id and the rows of
+   * GET /v1/bookings/me): the phone while the booking is ACCEPTED and the
+   * talent has not blocked the producer, null otherwise (and when the
+   * account has no phone). ABSENT everywhere else: producer and admin
+   * reads, write responses and the thread offer card.
+   */
+  producerPhone: z.string().nullable().optional(),
   // ON-SET Phase 6 — paid-on-time attestation. Null means "not answered";
   // it does NOT mean "not paid". Only the talent on a COMPLETED, PAID
   // booking can write it, and only once.
   paidOnTime: z.boolean().nullable(),
   paidOnTimeAt: z.string().datetime().nullable(),
+  /**
+   * UX phase B8 — the offer's reply-by day (`YYYY-MM-DD`, Cairo), or null.
+   * Both sides. Informational: no status depends on it.
+   */
+  replyBy: z.string().nullable(),
+  /**
+   * UX phase B8 — true once the reply-by day has ended in Cairo (the day
+   * itself counts as on time); false when there is none. Computed at read.
+   */
+  replyByPassed: z.boolean(),
+  /** UX phase B8 — usage rights / terms from the offer (redacted), or null. */
+  usageTerms: z.string().nullable(),
+  /** UX phase B8 — when the talent confirmed attendance, or null. */
+  talentAttendanceConfirmedAt: z.string().datetime().nullable(),
+  /**
+   * UX phase B8 — when the talent marked the shoot done, or null. The
+   * talent's side only: `status` and `completedAt` stay the producer's (or
+   * the auto-complete sweep's).
+   */
+  talentCompletedAt: z.string().datetime().nullable(),
   /**
    * @deprecated Calendar removed in round 4 set 2; always no-conflict; field
    * removed next release. Always null — see dto/conflict.ts.
