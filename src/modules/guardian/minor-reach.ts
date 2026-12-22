@@ -5,7 +5,12 @@ import type {
   TalentProfile,
 } from "@prisma/client";
 
-import { TALENT_MIN_AGE_YEARS, type AgeGroupRefusalReason } from "@shared";
+import {
+  KID_ROLE_AGE_MAX,
+  TALENT_MIN_AGE_YEARS,
+  kidRoleAgeIssue,
+  type AgeGroupRefusalReason,
+} from "@shared";
 
 import { ageFromDob } from "../talent/helpers/age";
 
@@ -26,6 +31,16 @@ import { ageFromDob } from "../talent/helpers/age";
 //               guardian's ID verification is approved) reaches producers
 //               whose own verification is approved, and nobody else; a
 //               legacy minor reaches nobody (no verified guardian on record).
+//
+// A role is a KID ROLE (for guardian-managed minors) when its ageGroup is KID
+// and its ages meet the KID rule (kidRoleAgeIssue: an upper age, both bounds
+// at most 17). Every role written with the switch on meets it. A KID row
+// whose ages break it is a LEGACY KID ROLE (from before the adults-only rule:
+// no ages, or an adult or mixed range): with the switch on it is read as with
+// the switch off, a role like any other, so adults keep today's answer on it
+// and children never reach it (B7 review, finding 2). A KID role is open to
+// children only while its project's owner is verified now (finding 1); who
+// may see or take it never depends on the owner, only whether it is open.
 // =============================================================================
 
 type MinorFields = Pick<
@@ -59,6 +74,19 @@ export function producerVerifiedNow(
     (producer.verificationExpiresAt === null ||
       producer.verificationExpiresAt > now)
   );
+}
+
+/** producerVerifiedNow as a ProducerProfile filter (its SQL twin). */
+export function producerVerifiedNowWhere(
+  now: Date = new Date(),
+): Prisma.ProducerProfileWhereInput {
+  return {
+    verified: true,
+    OR: [
+      { verificationExpiresAt: null },
+      { verificationExpiresAt: { gt: now } },
+    ],
+  };
 }
 
 /** May this viewer reach the profile, as far as being a minor goes? */
@@ -95,11 +123,12 @@ export function minorReachableWhere(
 
 /**
  * Which roles a talent surface lists (feed, role detail, save, saved-search
- * and role-match alerts). Switch on: a minor's account only the roles for
- * guardian-managed minors (KID_ONLY), everyone else none of them (NO_KID).
- * Switch off: ALL, no filter, exactly as before; a role for minors left from
- * a time the switch was on is closed to applications (role-open.ts) and is
- * closed for good by the close-minor-roles script.
+ * and role-match alerts). Switch on: a minor's account only the KID roles
+ * open to children (KID_ONLY), everyone else every role but the KID roles
+ * (NO_KID, legacy KID roles included). Switch off: ALL, no filter, exactly as
+ * before; a role for minors left from a time the switch was on is closed to
+ * applications (role-open.ts) and is closed for good by the close-minor-roles
+ * script.
  */
 export type RoleAudience = "ALL" | "KID_ONLY" | "NO_KID";
 
@@ -111,24 +140,71 @@ export function roleAudience(
   return minorAccount ? "KID_ONLY" : "NO_KID";
 }
 
-/** Positive form: a NOT on the nullable ageGroup would drop the NULL rows. */
+/** The ages of a KID role (kidRoleAgeIssue === null), as a Role filter. */
+const KID_AGES_WHERE: Prisma.RoleWhereInput[] = [
+  // `<=` is never true on NULL: an upper age is required.
+  { ageMax: { lte: KID_ROLE_AGE_MAX } },
+  { OR: [{ ageMin: null }, { ageMin: { lte: KID_ROLE_AGE_MAX } }] },
+];
+
+/**
+ * isKidRole as a Role filter, and KID_ONLY also needs the project's owner
+ * verified now (`now`). Positive forms throughout: a NOT on the nullable
+ * ageGroup or ages would drop the NULL rows.
+ */
 export function roleAudienceWhere(
   audience: RoleAudience,
+  now: Date = new Date(),
 ): Prisma.RoleWhereInput {
   switch (audience) {
     case "ALL":
       return {};
     case "KID_ONLY":
-      return { ageGroup: "KID" };
+      return {
+        AND: [
+          { ageGroup: "KID" },
+          ...KID_AGES_WHERE,
+          { project: { producer: producerVerifiedNowWhere(now) } },
+        ],
+      };
     case "NO_KID":
-      return { OR: [{ ageGroup: null }, { ageGroup: "ADULT" }] };
+      return {
+        OR: [
+          { ageGroup: null },
+          { ageGroup: "ADULT" },
+          // A legacy KID role: its ages break the KID rule.
+          {
+            ageGroup: "KID",
+            OR: [
+              { ageMax: null },
+              { ageMax: { gt: KID_ROLE_AGE_MAX } },
+              { ageMin: { gt: KID_ROLE_AGE_MAX } },
+            ],
+          },
+        ],
+      };
   }
 }
 
-export function isKidRole(role: {
+/** The role fields the KID role rule reads. */
+export interface KidRoleFields {
   readonly ageGroup: RoleAgeGroup | string | null;
-}): boolean {
-  return role.ageGroup === "KID";
+  readonly ageMin: number | null;
+  readonly ageMax: number | null;
+}
+
+/**
+ * Switch on: a role for guardian-managed minors. ageGroup KID and ages that
+ * meet the KID rule; a legacy KID role (ages that break it) is not one.
+ */
+export function isKidRole(role: KidRoleFields): boolean {
+  return (
+    role.ageGroup === "KID" &&
+    kidRoleAgeIssue({
+      ageMin: role.ageMin ?? null,
+      ageMax: role.ageMax ?? null,
+    }) === null
+  );
 }
 
 /** A minor by the flag or by the date of birth (the apply rule's test). */
@@ -141,12 +217,12 @@ export function isMinorTalent(
 
 /**
  * Switch on: why this talent and this role are for different ages, or null.
- * A role for minors takes guardian-managed profiles only; any other role
- * takes adults only.
+ * A KID role takes guardian-managed profiles only; any other role (a legacy
+ * KID role included) takes adults only.
  */
 export function ageGroupRefusal(
   talent: Pick<TalentProfile, "isMinor" | "dob" | "guardianSetupAt">,
-  role: { readonly ageGroup: RoleAgeGroup | string | null },
+  role: KidRoleFields,
   now: Date = new Date(),
 ): AgeGroupRefusalReason | null {
   if (isKidRole(role)) {

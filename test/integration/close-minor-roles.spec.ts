@@ -172,6 +172,7 @@ describe("integration — close minor roles", () => {
       adultOffer,
       app,
       booking,
+      role,
     };
   }
 
@@ -260,7 +261,14 @@ describe("integration — close minor roles", () => {
         child,
         "ISSUED",
       );
-      return { ...w, childOnKid, childOnAdult, legacyOnKid, childOffer };
+      return {
+        ...w,
+        child,
+        childOnKid,
+        childOnAdult,
+        legacyOnKid,
+        childOffer,
+      };
     }
 
     it("off: KID roles and a guardian-managed child's activity wind down as before", async () => {
@@ -283,8 +291,18 @@ describe("integration — close minor roles", () => {
       expect(report.offersCancelled).toContain(w.childOffer.id);
     });
 
-    it("on: a KID role and a guardian-managed child's activity on it stay; the rest winds down", async () => {
+    // B7 review: kidGroup (ageGroup KID, no ages) is a legacy KID role; a
+    // KID role's ages meet the KID rule (kidValid, 8-12).
+    it("on: a KID role and a guardian-managed child's activity on it stay; a legacy KID role and the rest wind down", async () => {
       const w = await guardianWorld();
+      const kidValid = await w.role({ ageGroup: "KID", ageMin: 8, ageMax: 12 });
+      const childOnValid = await w.app(kidValid.id, w.child, "SHORTLISTED");
+      const validOffer = await w.booking(
+        childOnValid.id,
+        kidValid.id,
+        w.child,
+        "ISSUED",
+      );
       const report = await closeMinorRoles(prisma, {
         now: NOW,
         dryRun: false,
@@ -292,31 +310,32 @@ describe("integration — close minor roles", () => {
       });
 
       expect(new Set(report.rolesClosed)).toEqual(
-        new Set([w.roles.kidRange.id, w.roles.teenMax.id]),
+        new Set([w.roles.kidRange.id, w.roles.kidGroup.id, w.roles.teenMax.id]),
       );
       expect(new Set(report.applicationsWithdrawn)).toEqual(
         new Set([
           w.apps.teenOnAdult.id,
           w.apps.flaggedOnAdult.id,
           w.childOnAdult.id,
+          w.childOnKid.id,
           w.legacyOnKid.id,
         ]),
       );
       expect(new Set(report.offersCancelled)).toEqual(
-        new Set([w.offerOnKid.id]),
+        new Set([w.offerOnKid.id, w.childOffer.id]),
       );
       expect(report.bookingsFlagged).toEqual([w.acceptedOnTeen.id]);
 
       const kidRole = await prisma.role.findUniqueOrThrow({
-        where: { id: w.roles.kidGroup.id },
+        where: { id: kidValid.id },
       });
       expect(kidRole.closedAt).toBeNull();
       const kept = await prisma.application.findUniqueOrThrow({
-        where: { id: w.childOnKid.id },
+        where: { id: childOnValid.id },
       });
       expect(kept.status).toBe("SHORTLISTED");
       const offer = await prisma.booking.findUniqueOrThrow({
-        where: { id: w.childOffer.id },
+        where: { id: validOffer.id },
       });
       expect(offer.status).toBe("ISSUED");
     });

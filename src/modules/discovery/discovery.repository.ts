@@ -136,15 +136,14 @@ export class DiscoveryRepository {
     id: string,
     audience: RoleAudience,
   ): Promise<DiscoverableRoleRow | null> {
+    const now = new Date();
     return this.prisma.role.findFirst({
       // QA 2026-11-02: same "open" as the feed — a suspended producer's or a
       // lapsed-deadline role must not open from a stale link either. UX
-      // phase B7: and the same audience.
+      // phase B7: and the same audience (a minor's: KID roles whose owner
+      // is verified now).
       where: {
-        AND: [
-          { id, ...openRoleWhere(new Date()) },
-          roleAudienceWhere(audience),
-        ],
+        AND: [{ id, ...openRoleWhere(now) }, roleAudienceWhere(audience, now)],
       },
       include: { project: { include: { producer: true } } },
     });
@@ -188,16 +187,18 @@ export class DiscoveryRepository {
    * disappearing when the user flips the sort pill.
    */
   private buildOpenWhere(filter: DiscoverFacets): Prisma.RoleWhereInput {
+    const now = new Date();
     return {
-      // UX phase B7: who the role is for (minor-reach.ts).
-      AND: [roleAudienceWhere(filter.audience ?? "ALL")],
+      // UX phase B7: who the role is for (minor-reach.ts); a minor's feed
+      // lists KID roles whose owner is verified now.
+      AND: [roleAudienceWhere(filter.audience ?? "ALL", now)],
       closedAt: null,
       ...(filter.projectId ? { projectId: filter.projectId } : {}),
       project: {
         // Q1.5 (QA T-18) + QA 2026-11-02: ended shoots, lapsed deadlines and
         // suspended/deleted producers are out of the feed at once, not at
         // the next hourly sweep. See open-role.predicate.ts.
-        ...openRoleProjectWhere(new Date()),
+        ...openRoleProjectWhere(now),
         ...(filter.governorate ? { governorate: filter.governorate } : {}),
         ...projectTypeWhere(filter),
       },
@@ -494,13 +495,14 @@ export class DiscoveryRepository {
       project: { id: string; title: string; producer: { companyName: string } };
     }>
   > {
+    const now = new Date();
     return this.prisma.role.findMany({
       // UX phase B7: the roles an adult may see (the fan-out reaches no
       // guardian-managed profile).
       where: {
         AND: [
-          { projectId, ...openRoleWhere(new Date()) },
-          roleAudienceWhere(audience),
+          { projectId, ...openRoleWhere(now) },
+          roleAudienceWhere(audience, now),
         ],
       },
       select: {

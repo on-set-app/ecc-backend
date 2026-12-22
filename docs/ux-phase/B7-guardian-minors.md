@@ -33,8 +33,18 @@ Read on every request. `scripts/close-minor-roles.ts` reads it by the same rule.
     `idVerifiedAt` follows it.
 - A **verified producer** is one whose verification badge is on now: `verified` and
   `verificationExpiresAt` null or in the future. For roles, the project owner's.
-- A **KID role** is a role with `ageGroup: "KID"`: for guardian-managed minors only. It needs an
-  upper age, and both bounds at most 17.
+- A **KID role** is a role with `ageGroup: "KID"` whose ages meet the KID rule: an upper age, and
+  both bounds at most 17 (`kidRoleAgeIssue` is null). It is for guardian-managed minors only. Every
+  KID role written with the switch on meets the rule.
+- A KID role is **open to children** only while its project owner is a verified producer **now**:
+  the badge is read at every feed, role detail, apply, invitation and offer, not only when the role
+  was written (B7 review). A lapsed or removed badge closes it to children until it is renewed.
+- A **legacy KID role** is a row with `ageGroup: "KID"` whose ages break the KID rule (no ages, no
+  upper age, an adult or a mixed range), written before the adult-only rule. With the switch on it
+  is read as with the switch off, as a role like any other: adults get exactly the switch-off
+  answers on it (listed, open while its range is adult, `409 ROLE_NOT_OPEN` while it goes below
+  18), and children never see or take it (`ROLE_FOR_ADULTS`). Writing it with the switch on (edit,
+  reopen) still asks for a KID range or another `ageGroup` (`400 ROLE_KID_AGE_RANGE`), as before.
 - **Legacy minors** (`isMinor` without guardian setup, from before the adult-only rule) keep
   today's rules with the switch off. With it on they reach nobody: they have no verified guardian.
 
@@ -46,8 +56,8 @@ Read on every request. `scripts/close-minor-roles.ts` reads it by the same rule.
 | legacy minor, consent `APPROVED` | as today | nobody |
 | guardian-managed, consent `APPROVED` | nobody | verified producers only |
 | guardian-managed, consent not `APPROVED` | nobody | nobody |
-| KID role in feeds, role detail, save, alerts | as today: a legacy minor role, listed while open, closed to applications | minors' accounts only |
-| other roles in feeds | everyone | everyone but minors' accounts |
+| KID role in feeds, role detail, save, alerts | as today: a legacy minor role, listed while open, closed to applications | minors' accounts only, while the project owner is verified now |
+| other roles in feeds, legacy KID roles included | everyone | everyone but minors' accounts |
 
 "Nobody" covers producer search, profile reads (by id, public by id, by slug), saved talents, the
 invite sheet, invitations, client links, saved-search and role-match alerts, and referral. The
@@ -129,19 +139,36 @@ unchanged.
 - On: creating, editing, submitting or reopening a KID role needs the project owner to be a
   verified producer → `403 PRODUCER_NOT_VERIFIED`.
 
+### Reopen applications: `POST /v1/projects/:id/reopen-applications`
+
+- Off: as today.
+- On: when the auto-closed roles it would bring back include a KID role and the project owner is
+  not verified now → `403 PRODUCER_NOT_VERIFIED` (the single-role reopen's answer and messages), and
+  nothing is reopened. A KID role closed by hand, or a legacy KID role, needs no badge.
+
 ### Apply: `POST /v1/roles/:roleId/applications`
 
 - Off: as today (a minor → `403 APPLICATION_NOT_ALLOWED`; a role with under-18 ages →
   `409 ROLE_NOT_OPEN`).
+- On: a KID role whose project owner is not verified now → `409 ROLE_NOT_OPEN` with the generic
+  title ("This role is not currently accepting applications"), for every talent, before the
+  age-group rule; the role is also off the child's feed and its detail is `404`.
 - On: a KID role and a talent that is not guardian-managed → `403 APPLICATION_NOT_ALLOWED`
-  `params.reason: "ROLE_FOR_MINORS"`; any other role and a minor → `"ROLE_FOR_ADULTS"`; a KID role
-  and consent not `APPROVED` → `403 TALENT_MINOR_CONSENT_REQUIRED`.
+  `params.reason: "ROLE_FOR_MINORS"`; any other role (a legacy KID role included) and a minor →
+  `"ROLE_FOR_ADULTS"`; a KID role and consent not `APPROVED` → `403 TALENT_MINOR_CONSENT_REQUIRED`.
 
 ### Offer: `POST /v1/applications/:id/book`
 
+- On: a KID role whose project owner is not verified now → `403 PRODUCER_NOT_VERIFIED`, nothing
+  written. The title says whose badge: "Verify your account to cast guardian-managed minors" to the
+  owner, "The project owner's account must be verified to cast guardian-managed minors" to a team
+  member (B6).
 - On: the same age-group rule → `403 BOOKING_NOT_ALLOWED` `params.reason`
   (`ROLE_FOR_MINORS` | `ROLE_FOR_ADULTS`); consent not `APPROVED` →
   `403 TALENT_MINOR_CONSENT_REQUIRED`.
+- On: the producer side keeps reading its applicants while the owner is unverified
+  (`GET /v1/projects/:id/applications`, `GET /v1/applications/:id`); only new applications,
+  invitations and offers on the KID role wait for the badge.
 - Off: an offer to a guardian-managed profile → `403 BOOKING_NOT_ALLOWED`
   `params.reason: "ROLE_FOR_ADULTS"`. Everything else as today.
 
@@ -149,6 +176,9 @@ unchanged.
 
 - On: a minor only to a KID role, an adult only to any other role → `403 INVITATION_NOT_ALLOWED`
   `params.reason: "AGE_GROUP_MISMATCH"`. The invite sheet lists only the roles that fit.
+- On: a KID role whose project owner is not verified now is not open → `403 INVITATION_NOT_ALLOWED`
+  `params.reason: "ROLE_NOT_OPEN"`, as for any closed role, and it is off the invite sheet. (Before
+  the B7 review this answered `404`, from the talent check that follows.)
 - A talent this producer may not reach (the table above) → `404`, as today for a talent search
   does not show.
 
@@ -161,9 +191,11 @@ on, B7's rules apply on top of theirs; where the two met, the safer reading was 
   submitting or reopening a KID role reads the **project owner's** badge (decision 6), never the
   member's own: an unverified editor may add a KID role to a verified owner's project, and a
   verified editor may not add one while the owner is unverified (`403 PRODUCER_NOT_VERIFIED`).
+  The same holds after the role is written: a KID role is open to children, and takes offers and
+  the bulk reopen, only while the owner is verified now, whoever acts.
   Project-scoped reads and actions work for members as for the owner, within their permission:
-  applicant rows (`guardianManaged`), offers on KID roles (same age-group and consent rules), and
-  the producer side of a child's thread (`guardianManaged`, `guardianName`). The member's own
+  applicant rows (`guardianManaged`), offers on KID roles (same owner, age-group and consent
+  rules), and the producer side of a child's thread (`guardianManaged`, `guardianName`). The member's own
   account rules still decide talent search, saved talents and `GET /v1/talents/:id` (B6), so a
   child reaches a member there only when the member is verified now. An invitation by a member
   needs the child reachable for the member **and** for the project's owner, in whose name it goes
@@ -200,7 +232,8 @@ does for every legacy minor role.
 
 `pnpm data:close-minor-roles [--dry-run]` reads `GUARDIAN_MINORS`. Off: as before. On: KID roles stay
 open, and a guardian-managed child's applications, offers and bookings on KID roles are left
-alone; under-18 ranges on other roles and every other minor's activity wind down as before.
+alone; under-18 ranges on other roles, legacy KID roles (closed as the switch-off run closes them,
+with a child's activity on them) and every other minor's activity wind down as before.
 
 ## Migration
 

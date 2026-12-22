@@ -37,6 +37,9 @@ export interface RoleForApply {
         readonly deletedAt: Date | null;
         readonly suspendedAt: Date | null;
       };
+      /** UX phase B7: the owner's badge, which a KID role needs now. */
+      readonly verified: boolean;
+      readonly verificationExpiresAt: Date | null;
     };
   };
 }
@@ -373,6 +376,10 @@ export class ApplicationRepository {
                 deletedAt: true,
                 hiddenAt: true,
                 user: { select: { deletedAt: true, suspendedAt: true } },
+                // UX phase B7: a KID role is open while the owner is
+                // verified now (role-open.ts).
+                verified: true,
+                verificationExpiresAt: true,
               },
             },
           },

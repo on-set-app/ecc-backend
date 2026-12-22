@@ -5,6 +5,7 @@ import type {
   BookingStatus,
   PayStatus,
   Prisma,
+  ProducerProfile,
   RoleAgeGroup,
   TalentProfile,
 } from "@prisma/client";
@@ -74,12 +75,20 @@ export interface ApplicationForBookingPreflight {
     readonly closedAt: Date | null;
     readonly payStatus: PayStatus;
     readonly payAmountEgp: number | null;
-    // UX phase B7: roles for guardian-managed minors.
+    // UX phase B7: roles for guardian-managed minors (the ages tell a KID
+    // role from a legacy one, minor-reach.ts).
     readonly ageGroup: RoleAgeGroup | null;
+    readonly ageMin: number | null;
+    readonly ageMax: number | null;
     readonly project: {
       readonly id: string;
       readonly status: Application["status"] | string;
       readonly producerId: string;
+      /** UX phase B7: the owner's badge, which an offer on a KID role needs. */
+      readonly producer: Pick<
+        ProducerProfile,
+        "verified" | "verificationExpiresAt"
+      >;
     };
   };
 }
@@ -134,8 +143,17 @@ export class BookingRepository {
             payStatus: true,
             payAmountEgp: true,
             ageGroup: true,
+            ageMin: true,
+            ageMax: true,
             project: {
-              select: { id: true, status: true, producerId: true },
+              select: {
+                id: true,
+                status: true,
+                producerId: true,
+                producer: {
+                  select: { verified: true, verificationExpiresAt: true },
+                },
+              },
             },
           },
         },

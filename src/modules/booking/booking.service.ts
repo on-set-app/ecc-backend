@@ -40,10 +40,12 @@ import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import { consentWrite } from "../consent/consent-write";
 import { GuardianMinors } from "../guardian/guardian-minors";
+import { kidRoleOwnerNotVerified } from "../guardian/kid-role-owner";
 import {
   ageGroupRefusal,
   isGuardianManaged,
   isKidRole,
+  producerVerifiedNow,
 } from "../guardian/minor-reach";
 import { ProducerRepository } from "../producer/producer.repository";
 import {
@@ -204,7 +206,7 @@ export class BookingService {
     if (app.role.project.status !== "PUBLISHED") {
       throw new RoleNotOpenError("This role is not currently published");
     }
-    this.assertAgeGroupMayBook(app);
+    this.assertAgeGroupMayBook(app, producer.id === projectProducerId);
 
     // Active-booking dedup: producer must cancel the existing offer first.
     const active = await this.repo.findActiveByRoleAndTalent(
@@ -679,13 +681,24 @@ export class BookingService {
   }
 
   /**
-   * UX phase B7. Switch on: a role for guardian-managed minors is offered to
-   * exactly those profiles, with approved guardian consent, and any other
-   * role to adults only. Switch off (after minors existed): no new offer to
-   * a guardian-managed profile; everything else as before.
+   * UX phase B7. Switch on: a KID role is offered only while the project's
+   * owner is verified now (403 PRODUCER_NOT_VERIFIED; the owner's badge, also
+   * when a team member makes the offer, B6), to guardian-managed profiles
+   * with approved guardian consent; any other role (a legacy KID role
+   * included) to adults only. Switch off (after minors existed): no new
+   * offer to a guardian-managed profile; everything else as before.
    */
-  private assertAgeGroupMayBook(app: ApplicationForBookingPreflight): void {
+  private assertAgeGroupMayBook(
+    app: ApplicationForBookingPreflight,
+    actingIsOwner: boolean,
+  ): void {
     if (this.guardianMinors.isOn()) {
+      if (
+        isKidRole(app.role) &&
+        !producerVerifiedNow(app.role.project.producer)
+      ) {
+        throw kidRoleOwnerNotVerified(actingIsOwner);
+      }
       const refusal = ageGroupRefusal(app.talent, app.role);
       if (refusal !== null) {
         throw new BookingNotAllowedError(

@@ -35,7 +35,10 @@ import { roleAudienceWhere } from "../guardian/minor-reach";
 // roles. The run then leaves KID roles open, and leaves alone a
 // guardian-managed child's applications, offers and bookings on KID roles.
 // Everything else (an under-18 range on a role for adults, any other minor's
-// activity) winds down as before.
+// activity) winds down as before. A KID role is one whose ages meet the KID
+// rule (minor-reach.ts, B7 review); a legacy KID role (no ages, an adult or a
+// mixed range) is closed as the switch-off run closes it, and a child's
+// activity on it winds down.
 // =============================================================================
 
 export interface MinorRolesReport {
@@ -60,12 +63,15 @@ export function minorRoleWhere(guardianMinors = false): Prisma.RoleWhereInput {
     { ageMin: { lt: ADULT_MIN_AGE } },
     { ageMax: { lt: ADULT_MIN_AGE } },
   ];
-  // UX phase B7: switch on — a KID role is allowed; an under-18 range on any
-  // other role is still out.
+  const switchOff: Prisma.RoleWhereInput = {
+    OR: [...underAdult, { ageGroup: "KID" }],
+  };
+  // UX phase B7: switch on — the switch-off scope less the KID roles: a
+  // legacy KID role and an under-18 range on any other role are still out.
   if (guardianMinors) {
-    return { AND: [{ OR: underAdult }, roleAudienceWhere("NO_KID")] };
+    return { AND: [switchOff, roleAudienceWhere("NO_KID")] };
   }
-  return { OR: [...underAdult, { ageGroup: "KID" }] };
+  return switchOff;
 }
 
 /**

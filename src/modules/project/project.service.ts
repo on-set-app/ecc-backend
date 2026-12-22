@@ -51,7 +51,6 @@ import {
 } from "../../common/errors/app-error";
 import {
   MediaUploadMissingError,
-  ProducerNotVerifiedError,
   ProducerProfileRequiredError,
   ProjectCityInvalidError,
   ProjectCoverKeyInvalidError,
@@ -74,7 +73,8 @@ import {
 import { R2Service } from "../../infra/media/r2.service";
 import { consentWrite } from "../consent/consent-write";
 import { GuardianMinors } from "../guardian/guardian-minors";
-import { producerVerifiedNow } from "../guardian/minor-reach";
+import { kidRoleOwnerNotVerified } from "../guardian/kid-role-owner";
+import { isKidRole, producerVerifiedNow } from "../guardian/minor-reach";
 import { ProducerRepository } from "../producer/producer.repository";
 import {
   permissionOf,
@@ -799,13 +799,16 @@ export class ProjectService {
    * Only roles carrying `autoClosedAt` come back. A role the producer
    * closed deliberately stays closed — that distinction is the entire
    * reason the column exists.
+   *
+   * UX phase B7, switch on: a KID role among them needs the project owner
+   * verified now (403 PRODUCER_NOT_VERIFIED, nothing reopened).
    */
   async reopenApplications(
     userId: string,
     projectId: string,
     input: ReopenApplicationsInput,
   ): Promise<ProjectView> {
-    const { project } = await this.expectProjectAccess(
+    const { project, producer } = await this.expectProjectAccess(
       userId,
       projectId,
       ProjectActions.PROJECT_EDIT,
@@ -825,6 +828,23 @@ export class ProjectService {
       { applyDeadline: deadline, shootStart: project.shootStart },
       new Date(),
     );
+    // UX phase B7 (review): the owner check single-role reopen applies. A
+    // KID role (ages that meet the KID rule, minor-reach.ts) among the roles
+    // this would bring back needs the project owner verified now; otherwise
+    // nothing is reopened (403 PRODUCER_NOT_VERIFIED), as POST
+    // /v1/roles/:id/reopen answers. A legacy KID role is not one: it
+    // reopens for adults as with the switch off. The open-role rule
+    // (role-open.ts) reads the badge again at every apply and offer.
+    const kidRole = this.guardianMinors.isOn()
+      ? project.roles.find((role) => role.autoClosedAt && isKidRole(role))
+      : undefined;
+    if (kidRole) {
+      await this.assertKidRoleOwner(
+        kidRole,
+        project.producerId,
+        async () => producer,
+      );
+    }
     const { reopened, project: updated } =
       await this.repo.reopenAutoClosedRoles(project.id, deadline);
     if (reopened === 0) {
@@ -1562,11 +1582,7 @@ export class ProjectService {
       ? acting
       : await this.producers.findById(projectProducerId);
     if (!owner || !producerVerifiedNow(owner)) {
-      throw new ProducerNotVerifiedError(
-        isOwner
-          ? "Verify your account to cast guardian-managed minors"
-          : "The project owner's account must be verified to cast guardian-managed minors",
-      );
+      throw kidRoleOwnerNotVerified(isOwner);
     }
   }
 

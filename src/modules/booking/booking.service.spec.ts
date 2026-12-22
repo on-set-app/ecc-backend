@@ -622,6 +622,7 @@ describe("UX phase B7: offers and age groups", () => {
   function preflightFor(
     talent: Record<string, unknown>,
     ageGroup: "KID" | "ADULT" | null,
+    role: Record<string, unknown> = {},
   ) {
     return {
       id: "a1",
@@ -636,18 +637,35 @@ describe("UX phase B7: offers and age groups", () => {
         payAmountEgp: 50000,
         ageGroup,
         project: { id: "proj1", status: "PUBLISHED", producerId: "p1" },
+        ...role,
       },
     };
   }
+
+  // B7 review: a KID role is ageGroup KID with ages that meet the KID rule,
+  // on a project whose owner is verified now.
+  const ownerBadge = (badge: Record<string, unknown>) => ({
+    project: {
+      id: "proj1",
+      status: "PUBLISHED",
+      producerId: "p1",
+      producer: badge,
+    },
+  });
+  const LIVE = { verified: true, verificationExpiresAt: null };
+  const KID_ROLE = { ageMin: 8, ageMax: 12, ...ownerBadge(LIVE) };
 
   async function issueWith(
     talent: Record<string, unknown>,
     ageGroup: "KID" | "ADULT" | null,
     guardianMinors: boolean,
+    role: Record<string, unknown> = ageGroup === "KID" && guardianMinors
+      ? KID_ROLE
+      : {},
   ): Promise<unknown> {
     const bookings = makeBookingRepo();
     bookings.findApplicationForIssue.mockResolvedValueOnce(
-      preflightFor(talent, ageGroup),
+      preflightFor(talent, ageGroup, role),
     );
     // Past the age rule, the next check answers: proof the rule let it by.
     bookings.findActiveByRoleAndTalent.mockResolvedValueOnce({
@@ -684,6 +702,114 @@ describe("UX phase B7: offers and age groups", () => {
       ),
     ).toMatchObject({ code: "TALENT_MINOR_CONSENT_REQUIRED", status: 403 });
   });
+
+  // B7 review, finding 1: the owner's verification is read at every offer,
+  // not only when the role was written.
+  describe("B7 review: the project owner verified now", () => {
+    const LAPSED = {
+      verified: true,
+      verificationExpiresAt: new Date(Date.now() - 60_000),
+    };
+    const NEVER = { verified: false, verificationExpiresAt: null };
+
+    it.each([
+      ["lapsed", LAPSED],
+      ["never verified", NEVER],
+    ])(
+      "switch on: an owner %s gets 403 PRODUCER_NOT_VERIFIED on a KID role",
+      async (_label, badge) => {
+        const error = await issueWith(CHILD, "KID", true, {
+          ageMin: 8,
+          ageMax: 12,
+          ...ownerBadge(badge),
+        });
+        expect(error).toMatchObject({
+          code: "PRODUCER_NOT_VERIFIED",
+          status: 403,
+          title: "Verify your account to cast guardian-managed minors",
+        });
+      },
+    );
+
+    it("switch on: a team member is told it is the owner's badge", async () => {
+      const bookings = makeBookingRepo();
+      bookings.findApplicationForIssue.mockResolvedValueOnce(
+        preflightFor(CHILD, "KID", {
+          ageMin: 8,
+          ageMax: 12,
+          ...ownerBadge(LAPSED),
+        }),
+      );
+      const { service } = makeService({
+        bookings,
+        guardianMinors: true,
+        // An editor with OFFER_SEND, verified on their own account.
+        producers: makeProducerRepo({
+          id: "p-member",
+          userId: "u-prod",
+          verified: true,
+          verificationExpiresAt: null,
+        } as never),
+        access: fakeProjectAccess({ members: { "proj1:u-prod": "EDITOR" } })
+          .access,
+      });
+      const error = await service
+        .issue("u-prod", "a1", {})
+        .catch((e: unknown) => e);
+      expect(error).toMatchObject({
+        code: "PRODUCER_NOT_VERIFIED",
+        title:
+          "The project owner's account must be verified to cast guardian-managed minors",
+      });
+    });
+
+    it("switch on: a renewed badge lets the offer through", async () => {
+      const renewed = {
+        verified: true,
+        verificationExpiresAt: new Date(Date.now() + 60_000),
+      };
+      expect(
+        await issueWith(CHILD, "KID", true, {
+          ageMin: 8,
+          ageMax: 12,
+          ...ownerBadge(renewed),
+        }),
+      ).toBeInstanceOf(BookingActiveConflictError);
+    });
+
+    it("switch off: the badge is not read; the answers are today's", async () => {
+      for (const badge of [LAPSED, NEVER]) {
+        const role = { ageMin: 8, ageMax: 12, ...ownerBadge(badge) };
+        expect(await issueWith(ADULT, "KID", false, role)).toBeInstanceOf(
+          BookingActiveConflictError,
+        );
+        expect(await issueWith(CHILD, "KID", false, role)).toMatchObject({
+          code: "BOOKING_NOT_ALLOWED",
+          params: { reason: "ROLE_FOR_ADULTS" },
+        });
+      }
+    });
+  });
+
+  // B7 review, finding 2: a KID row whose ages break the KID rule is a
+  // legacy KID role: with the switch on it takes adults, as with it off.
+  it.each([
+    ["no ages", null, null],
+    ["an adult range", 20, 30],
+    ["a mixed range", 10, 25],
+  ])(
+    "switch on: a legacy KID role (%s) is offered to adults, not to children",
+    async (_label, ageMin, ageMax) => {
+      const legacy = { ageMin, ageMax, ...ownerBadge({ verified: false }) };
+      expect(await issueWith(ADULT, "KID", true, legacy)).toBeInstanceOf(
+        BookingActiveConflictError,
+      );
+      expect(await issueWith(CHILD, "KID", true, legacy)).toMatchObject({
+        code: "BOOKING_NOT_ALLOWED",
+        params: { reason: "ROLE_FOR_ADULTS" },
+      });
+    },
+  );
 
   it("switch off: no offer to a guardian-managed child; everything else as before", async () => {
     expect(await issueWith(CHILD, "KID", false)).toMatchObject({

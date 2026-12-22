@@ -135,8 +135,23 @@ describe("roleNotOpenReason", () => {
       ageMax: 10,
     };
 
+    // B7 review, finding 1: and only while the project's owner is verified
+    // now (the fixture above carries no badge, which reads as unverified).
+    const withBadge = (
+      role: RoleOpenFields,
+      badge: { verified: boolean; verificationExpiresAt: Date | null },
+    ): RoleOpenFields => ({
+      ...role,
+      project: {
+        ...role.project,
+        producer: { ...role.project.producer, ...badge },
+      },
+    });
+    const LIVE = { verified: true, verificationExpiresAt: null };
+    const verifiedKid = withBadge(kid, LIVE);
+
     it("are open under 18 with the switch on", () => {
-      expect(roleNotOpenReason(kid, NOW, ON)).toBeNull();
+      expect(roleNotOpenReason(verifiedKid, NOW, ON)).toBeNull();
     });
 
     it("stay AGE_RANGE_NOT_ADULT with the switch off, as today", () => {
@@ -159,6 +174,95 @@ describe("roleNotOpenReason", () => {
     it("still apply every other reason to them", () => {
       expect(roleNotOpenReason({ ...kid, closedAt: new Date() }, NOW, ON)).toBe(
         "ROLE_CLOSED",
+      );
+    });
+
+    describe("B7 review: the project owner verified now", () => {
+      it.each([
+        ["never verified", { verified: false, verificationExpiresAt: null }],
+        [
+          "a badge past its expiry",
+          {
+            verified: true,
+            verificationExpiresAt: new Date("2027-03-10T09:59:00.000Z"),
+          },
+        ],
+      ])("OWNER_NOT_VERIFIED with an owner %s", (_label, badge) => {
+        expect(roleNotOpenReason(withBadge(kid, badge), NOW, ON)).toBe(
+          "OWNER_NOT_VERIFIED",
+        );
+      });
+
+      it("OWNER_NOT_VERIFIED for a row read without the badge (fails closed)", () => {
+        expect(roleNotOpenReason(kid, NOW, ON)).toBe("OWNER_NOT_VERIFIED");
+      });
+
+      it("open again once the badge is renewed", () => {
+        const renewed = withBadge(kid, {
+          verified: true,
+          verificationExpiresAt: new Date("2027-03-10T10:01:00.000Z"),
+        });
+        expect(roleNotOpenReason(renewed, NOW, ON)).toBeNull();
+      });
+
+      it("a suspended owner is still OWNER_UNAVAILABLE first", () => {
+        const suspended = withBadge(kid, LIVE);
+        const role = {
+          ...suspended,
+          project: {
+            ...suspended.project,
+            producer: {
+              ...suspended.project.producer,
+              user: { deletedAt: null, suspendedAt: new Date() },
+            },
+          },
+        };
+        expect(roleNotOpenReason(role, NOW, ON)).toBe("OWNER_UNAVAILABLE");
+      });
+
+      it("switch off: the badge changes nothing", () => {
+        for (const badge of [
+          LIVE,
+          { verified: false, verificationExpiresAt: null },
+        ]) {
+          expect(roleNotOpenReason(withBadge(kid, badge), NOW, OFF)).toBe(
+            "AGE_RANGE_NOT_ADULT",
+          );
+          expect(
+            roleNotOpenReason(withBadge(openRole(), badge), NOW, OFF),
+          ).toBeNull();
+        }
+      });
+    });
+
+    // B7 review, finding 2: a KID row whose ages break the KID rule is a
+    // legacy KID role: with the switch on it answers as with it off, for
+    // adults (open where its range allows) and whatever the owner's badge.
+    describe("B7 review: legacy KID roles", () => {
+      it.each([
+        ["no ages", null, null, null],
+        ["an adult range", 20, 30, null],
+        ["no upper age, adult lower", 18, null, null],
+        ["a mixed range", 10, 25, "AGE_RANGE_NOT_ADULT"],
+        ["no upper age, child lower", 8, null, "AGE_RANGE_NOT_ADULT"],
+      ] as const)(
+        "%s: the switch-off answer (%s-%s → %s)",
+        (_label, ageMin, ageMax, expected) => {
+          const legacy: RoleOpenFields = {
+            ...openRole(),
+            ageGroup: "KID",
+            ageMin,
+            ageMax,
+          };
+          for (const badge of [
+            LIVE,
+            { verified: false, verificationExpiresAt: null },
+          ]) {
+            const role = withBadge(legacy, badge);
+            expect(roleNotOpenReason(role, NOW, ON)).toBe(expected);
+            expect(roleNotOpenReason(role, NOW, OFF)).toBe(expected);
+          }
+        },
       );
     });
   });
