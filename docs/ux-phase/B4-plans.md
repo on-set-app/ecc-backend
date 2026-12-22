@@ -15,6 +15,15 @@ What changes:
 yet**: no feature, limit or ranking depends on it in this step. It is stored, returned and
 changed, nothing more.
 
+> **Changed 2026-12-22: an account can no longer make itself PRO.** PRO will be managed through
+> RevenueCat and the app stores, so the plan will move to PRO only on a store's confirmed
+> purchase (not built yet). `PUT /v1/me/plan` with `"plan": "PRO"` is now **403
+> `PLAN_PRO_STORE_ONLY`** and writes nothing, whatever the account's current plan. `FREE` is still
+> taken, so an account that switched itself to PRO before this change can go back. `GET
+> /v1/me/plan`, the `plan` fields on `TokenPair.user`, the `PlanChange` history and the locked
+> write below are unchanged; the store purchase will use the same write. Accounts already on PRO
+> are left as they are.
+
 ## Data
 
 ```prisma
@@ -70,7 +79,8 @@ Both routes are `AUTH` scope (TALENT or PRODUCER):
 
 Answers 200 with the plan after the call, the GET's shape.
 
-- **FREE → PRO and PRO → FREE** are both allowed, any number of times.
+- **PRO → FREE** is allowed. **FREE → PRO is not** (403 `PLAN_PRO_STORE_ONLY`, see above). Until
+  2026-12-22 both directions were allowed, any number of times.
 - **Idempotent**: asking for the current plan writes nothing (no history row, no tick) and
   answers the current state with its `planChangedAt` unchanged.
 - **A change**, in one transaction: `User.plan` and `planChangedAt` (the database clock, read
@@ -86,6 +96,7 @@ Answers 200 with the plan after the call, the GET's shape.
 | problem | status | code |
 |---|---|---|
 | `plan` missing or not `FREE` / `PRO` | 400 | `VALIDATION_FAILED` |
+| `plan` is `PRO` (2026-12-22) | 403 | `PLAN_PRO_STORE_ONLY` |
 | a tick kind other than `PLAN_CONFIRMATION`, or unknown | 400 | `CONSENT_KIND_NOT_ALLOWED` |
 | an unknown `PLAN_CONFIRMATION` version | 400 | `CONSENT_VERSION_UNKNOWN` |
 | the tick twice, a malformed list | 400 | `VALIDATION_FAILED` |
@@ -106,3 +117,6 @@ Both keys are optional in the shared schema: older readers ignore them, and admi
 ## Old app builds
 
 They see two extra keys on `TokenPair.user` and nothing else; they never call the plan routes.
+
+Build 21.1 calls `PUT /v1/me/plan`. Its switch to PRO now gets the 403, which it shows as an
+error; its switch back to FREE still works.
