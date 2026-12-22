@@ -10,12 +10,14 @@ import {
   type AccountCodeEmail,
   type EmailPort,
   type LoginCodeEmail,
+  type ProjectInviteEmail,
 } from "../../src/modules/auth/ports/email.port";
 
-/** Records every login-code and account-code email instead of sending it. */
+/** Records every email (login code, account code, team invite) instead of sending it. */
 export class CapturingEmail implements EmailPort {
   private readonly sent: LoginCodeEmail[] = [];
   private readonly accountCodes: AccountCodeEmail[] = [];
+  private readonly projectInvites: ProjectInviteEmail[] = [];
   private failures = 0;
   private accountCodeDelayMs = 0;
 
@@ -63,6 +65,20 @@ export class CapturingEmail implements EmailPort {
     this.sent.push(message);
   }
 
+  async sendProjectInvite(message: ProjectInviteEmail): Promise<void> {
+    if (this.failures > 0) {
+      this.failures -= 1;
+      throw new Error("simulated delivery failure");
+    }
+    this.projectInvites.push(message);
+  }
+
+  /** UX phase B6: every team invite email sent to `email`, oldest first. */
+  projectInvitesFor(email: string): ProjectInviteEmail[] {
+    const key = email.trim().toLowerCase();
+    return this.projectInvites.filter((m) => m.to === key);
+  }
+
   /** Make the next send throw, as a refused delivery would. */
   failNext(): void {
     this.failures += 1;
@@ -89,6 +105,7 @@ export class CapturingEmail implements EmailPort {
   clear(): void {
     this.sent.length = 0;
     this.accountCodes.length = 0;
+    this.projectInvites.length = 0;
     this.failures = 0;
     this.accountCodeDelayMs = 0;
   }

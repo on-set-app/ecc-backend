@@ -24,6 +24,7 @@ import {
 import { encodeCursor } from "../../common/pagination/cursor";
 import type { CacheService } from "../../infra/cache/cache.service";
 import type { BookingService } from "../booking/booking.service";
+import { fakeProjectAccess } from "../../../test/helpers/project-access";
 import type { ProducerRepository } from "../producer/producer.repository";
 import type { TalentRepository } from "../talent/talent.repository";
 
@@ -304,6 +305,8 @@ function makeService(
     producers?: ReturnType<typeof makeProducerRepo>;
     events?: { emitAsync: jest.Mock };
     bookingService?: ReturnType<typeof makeBookingService>;
+    // UX phase B6: `${projectId}:${userId}` → permission.
+    members?: Record<string, "EDITOR" | "REVIEWER" | "VIEWER">;
   } = {},
 ) {
   const repo = opts.repo ?? makeRepo();
@@ -319,6 +322,7 @@ function makeService(
     events as unknown as EventEmitter2,
     bookingService as unknown as BookingService,
     cache as unknown as CacheService,
+    fakeProjectAccess({ members: opts.members }).access,
   );
   return { service, repo, talents, producers, events, bookingService, cache };
 }
@@ -1563,5 +1567,141 @@ describe("MessagingService.markAllRead (UX phase B2)", () => {
       ForbiddenError,
     );
     expect(repo.markAllRead).not.toHaveBeenCalled();
+  });
+});
+
+// =============================================================================
+// UX phase B6 — a project's team members on its threads (PRODUCER side).
+// =============================================================================
+describe("MessagingService — project team (UX phase B6)", () => {
+  /** u-member (producer p-member) with `permission` on proj1 (p1's). */
+  function asMember(permission: "EDITOR" | "REVIEWER" | "VIEWER") {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(makeThreadRow());
+    return {
+      ...makeService({
+        repo,
+        producers: makeProducerRepo({ id: "p-member", userId: "u-member" }),
+        talents: makeTalentRepo(null),
+        members: { "proj1:u-member": permission },
+      }),
+    };
+  }
+
+  it("lets an editor write to the talent; the push names the project's company", async () => {
+    const { service, repo, events } = asMember("EDITOR");
+    repo.appendUserMessageInTransaction.mockResolvedValueOnce(
+      makeMessageRow({ fromId: "u-member", toId: "u-talent" }),
+    );
+
+    await service.sendMessage("u-member", "th1", { body: "Hello there" });
+
+    expect(repo.appendUserMessageInTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({ fromId: "u-member", toId: "u-talent" }),
+    );
+    expect(events.emitAsync).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        recipientUserId: "u-talent",
+        senderDisplayName: "Mizan Studios",
+      }),
+    );
+  });
+
+  it.each(["REVIEWER", "VIEWER"] as const)(
+    "refuses a %s on the thread routes with 403",
+    async (permission) => {
+      const { service, repo } = asMember(permission);
+      await expect(service.getThread("u-member", "th1")).rejects.toMatchObject({
+        code: "PROJECT_PERMISSION_DENIED",
+        params: { action: "MESSAGE" },
+      });
+      await expect(
+        service.sendMessage("u-member", "th1", { body: "hi" }),
+      ).rejects.toMatchObject({ code: "PROJECT_PERMISSION_DENIED" });
+      expect(repo.appendUserMessageInTransaction).not.toHaveBeenCalled();
+    },
+  );
+
+  it("404s a producer who is neither the thread's nor on its project's team", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(makeThreadRow());
+    const { service } = makeService({
+      repo,
+      producers: makeProducerRepo({ id: "p-x", userId: "u-x" }),
+      talents: makeTalentRepo(null),
+    });
+    await expect(service.getThread("u-x", "th1")).rejects.toThrow(
+      NotFoundError,
+    );
+  });
+
+  it("leaves the owner's read state alone and shows a member no unread", async () => {
+    const { service, repo } = asMember("EDITOR");
+    repo.countUnreadByThread.mockResolvedValue(new Map([["th1", 3]]));
+
+    const view = await service.markRead("u-member", "th1");
+
+    expect(repo.markRead).not.toHaveBeenCalled();
+    expect(view.unreadCount).toBe(0);
+  });
+
+  it("hides the thread (404) from a member whose own producer the talent blocked", async () => {
+    const { service, repo } = asMember("EDITOR");
+    const thread = makeThreadRow();
+    repo.findById.mockResolvedValue({
+      ...thread,
+      talent: { ...thread.talent, blockedProducers: ["p-member"] },
+    });
+    await expect(
+      service.sendMessage("u-member", "th1", { body: "hi" }),
+    ).rejects.toThrow(NotFoundError);
+    await expect(service.getThread("u-member", "th1")).rejects.toThrow(
+      NotFoundError,
+    );
+    await expect(
+      service.listMessages("u-member", "th1", { limit: 20 }),
+    ).rejects.toThrow(NotFoundError);
+    expect(repo.appendUserMessageInTransaction).not.toHaveBeenCalled();
+  });
+
+  it("closes the thread to a member when the talent blocked the project's producer", async () => {
+    const { service, repo } = asMember("EDITOR");
+    const thread = makeThreadRow();
+    repo.findById.mockResolvedValue({
+      ...thread,
+      closedAt: new Date(),
+      talent: { ...thread.talent, blockedProducers: [thread.producerId] },
+    });
+    await expect(
+      service.sendMessage("u-member", "th1", { body: "hi" }),
+    ).rejects.toThrow(ThreadClosedError);
+  });
+});
+
+// UX phase B2 + B6: the PRODUCER side's pin is the project producer's, like
+// its read state; a team member's pin or unpin writes nothing.
+describe("MessagingService — a team member and the pin", () => {
+  it("writes nothing for a member and shows them no pin", async () => {
+    const repo = makeRepo();
+    const pin = new Date("2026-12-21T08:00:00.000Z");
+    repo.findById.mockResolvedValue(
+      makeThreadRow({ producerPinnedAt: pin, talentPinnedAt: null }),
+    );
+    const { service } = makeService({
+      repo,
+      producers: makeProducerRepo({ id: "p-member", userId: "u-member" }),
+      talents: makeTalentRepo(null),
+      members: { "proj1:u-member": "EDITOR" },
+    });
+
+    const pinned = await service.pin("u-member", "th1");
+    const unpinned = await service.unpin("u-member", "th1");
+
+    expect(repo.pin).not.toHaveBeenCalled();
+    expect(repo.unpin).not.toHaveBeenCalled();
+    for (const view of [pinned, unpinned]) {
+      expect(view).toMatchObject({ pinned: false, pinnedAt: null });
+    }
   });
 });

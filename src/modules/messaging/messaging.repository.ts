@@ -788,7 +788,7 @@ export class MessagingRepository {
     from: {
       include: {
         talentProfile: { select: { displayName: true } },
-        producerProfile: { select: { companyName: true } },
+        producerProfile: { select: { id: true, companyName: true } },
       },
     },
     // UX phase B2: what a reply's quote needs (toMessageQuote).

@@ -1,5 +1,10 @@
 import { Injectable } from "@nestjs/common";
-import type { Prisma, Project, ProjectStatus } from "@prisma/client";
+import type {
+  Prisma,
+  Project,
+  ProjectMemberPermission,
+  ProjectStatus,
+} from "@prisma/client";
 
 import {
   ApplicationStatuses,
@@ -37,6 +42,12 @@ export interface LiveBookingBlocker {
  */
 export type ProjectStatsRow = ProjectStats;
 
+/** UX phase B6: a dashboard list row (see listForUser). */
+export type ProjectListRow = ProjectWithRoles & {
+  producer: { userId: string; companyName: string };
+  members: { permission: ProjectMemberPermission }[];
+};
+
 export type CloseProjectResult =
   | { raced: true; liveBookingCount: number }
   // UX phase B3b: the project left the closable states since the caller read
@@ -72,19 +83,33 @@ export class ProjectRepository {
     });
   }
 
-  /** Producer dashboard list. Newest first; optional status filter. */
-  listForProducer(
-    producerId: string,
+  /**
+   * Producer dashboard list. Newest first; optional status filter. UX phase
+   * B6: `scope` is the caller's own projects, or those and their member
+   * projects (ProjectAccessService.memberProjects); each row carries its
+   * owner and the reader's membership.
+   */
+  listForUser(
+    userId: string,
+    scope: Prisma.ProjectWhereInput,
     filter: { status?: ProjectStatus } = {},
-  ): Promise<ProjectWithRoles[]> {
+  ): Promise<ProjectListRow[]> {
     return this.prisma.project.findMany({
       where: {
-        producerId,
-        deletedAt: null,
-        ...(filter.status ? { status: filter.status } : {}),
+        AND: [
+          scope,
+          {
+            deletedAt: null,
+            ...(filter.status ? { status: filter.status } : {}),
+          },
+        ],
       },
       orderBy: { createdAt: "desc" },
-      include: { roles: { orderBy: { createdAt: "asc" } } },
+      include: {
+        roles: { orderBy: { createdAt: "asc" } },
+        producer: { select: { userId: true, companyName: true } },
+        members: { where: { userId }, select: { permission: true } },
+      },
     });
   }
 
@@ -153,16 +178,23 @@ export class ProjectRepository {
    * screen's tick (UX phase B5). Guarded on DRAFT: of two concurrent submits
    * exactly one moves the project and stores its tick; the other gets null
    * (the service's usual 409). A project deleted since the service read it
-   * is a 404 (NotFoundError), as it was before the guard.
+   * is a 404 (NotFoundError), as it was before the guard. `unarchivedOnly`
+   * (a team member's submit, UX phase B6) also guards on archivedAt null.
    */
   async submit(
     id: string,
     data: Prisma.ProjectUncheckedUpdateManyInput,
     consents: ConsentWrite,
+    opts: { unarchivedOnly?: boolean } = {},
   ): Promise<ProjectWithRoles | null> {
     return this.prisma.$transaction(async (tx) => {
       const { count } = await tx.project.updateMany({
-        where: { id, deletedAt: null, status: "DRAFT" },
+        where: {
+          id,
+          deletedAt: null,
+          status: "DRAFT",
+          ...(opts.unarchivedOnly ? { archivedAt: null } : {}),
+        },
         data,
       });
       const fresh = await tx.project.findFirst({
@@ -448,14 +480,16 @@ export class ProjectRepository {
   async statsForProducer(
     producerId: string,
     liveStatuses: readonly ApplicationStatus[],
-    projectId?: string,
+    // UX phase B6: some of the producer's projects (a team member's view of
+    // them) instead of all of them.
+    projectIds?: readonly string[],
   ): Promise<ProjectStatsRow[]> {
     const roles = await this.prisma.role.findMany({
       where: {
         project: {
           producerId,
           deletedAt: null,
-          ...(projectId ? { id: projectId } : {}),
+          ...(projectIds ? { id: { in: [...projectIds] } } : {}),
         },
       },
       select: { id: true, title: true, projectId: true },
@@ -571,13 +605,5 @@ export class ProjectRepository {
       data: { producerSeenAt: seenAt },
     });
     return result.count;
-  }
-
-  /** Does this producer own this project? Used before any projectId-keyed read. */
-  async ownsProject(producerId: string, projectId: string): Promise<boolean> {
-    const count = await this.prisma.project.count({
-      where: { id: projectId, producerId, deletedAt: null },
-    });
-    return count > 0;
   }
 }

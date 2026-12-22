@@ -102,6 +102,33 @@ export const ErrorCodes = {
   // Project
   PROJECT_NOT_OWNED: "PROJECT_NOT_OWNED",
   PROJECT_ROLES_FROZEN: "PROJECT_ROLES_FROZEN",
+  // UX phase B6: project team (docs/ux-phase/B6-project-team.md).
+  //   PROJECT_PERMISSION_DENIED  403 a team member's permission does not
+  //                              allow the action; params.permission,
+  //                              params.action (ProjectAction).
+  //   PROJECT_TEAM_FULL          409 members + pending invites would pass
+  //                              PROJECT_TEAM_MAX; params.max.
+  //   PROJECT_INVITE_EXISTS      409 a live pending invite already exists for
+  //                              the email; params.inviteId.
+  //   PROJECT_MEMBER_EXISTS      409 the email (or the caller accepting) already
+  //                              has access; params.permission.
+  //   PROJECT_INVITE_NOT_PENDING 409 the invite was answered, revoked or has
+  //                              expired; params.status.
+  //   PROJECT_INVITE_SEND_LIMIT  429 invite email caps; params.reason DAILY |
+  //                              COOLDOWN | MAX_SENDS, max?, retryAfterSeconds?.
+  //   PROJECT_OWNER_UNAVAILABLE  403 the project's owner is suspended or their
+  //                              company is hidden by moderation: members
+  //                              may read, not act; params.action.
+  //   PROJECT_INVITE_EMAIL_UNVERIFIED 403 the owner must prove their own
+  //                              sign-in email before inviting.
+  PROJECT_PERMISSION_DENIED: "PROJECT_PERMISSION_DENIED",
+  PROJECT_TEAM_FULL: "PROJECT_TEAM_FULL",
+  PROJECT_INVITE_EXISTS: "PROJECT_INVITE_EXISTS",
+  PROJECT_MEMBER_EXISTS: "PROJECT_MEMBER_EXISTS",
+  PROJECT_INVITE_NOT_PENDING: "PROJECT_INVITE_NOT_PENDING",
+  PROJECT_INVITE_SEND_LIMIT: "PROJECT_INVITE_SEND_LIMIT",
+  PROJECT_OWNER_UNAVAILABLE: "PROJECT_OWNER_UNAVAILABLE",
+  PROJECT_INVITE_EMAIL_UNVERIFIED: "PROJECT_INVITE_EMAIL_UNVERIFIED",
 
   // Application
   APPLICATION_EXISTS: "APPLICATION_EXISTS",

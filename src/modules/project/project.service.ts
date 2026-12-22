@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
-import type { ProjectStatus } from "@prisma/client";
+import type { ProducerProfile, ProjectStatus } from "@prisma/client";
 import { ulid } from "ulid";
 
 import {
@@ -34,6 +34,9 @@ import {
   isAdultAgeRangeValid,
   isProjectCityValid,
   normalizeShootDays,
+  ProjectActions,
+  type ProjectAction,
+  type ProjectPermission,
 } from "@shared";
 
 import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
@@ -65,6 +68,10 @@ import {
 import { R2Service } from "../../infra/media/r2.service";
 import { consentWrite } from "../consent/consent-write";
 import { ProducerRepository } from "../producer/producer.repository";
+import {
+  permissionOf,
+  ProjectAccessService,
+} from "../project-team/project-access.service";
 import { ProjectTypeInvalidError } from "../project-type-taxonomy/project-type.errors";
 import { ProjectTypeTaxonomyService } from "../project-type-taxonomy/project-type-taxonomy.service";
 
@@ -74,6 +81,7 @@ import {
   assertDeadlineForSubmit,
   assertDeadlineIfSet,
 } from "./apply-deadline.rules";
+import { ProjectPermissionDeniedError } from "../project-team/project-team.errors";
 import { isArchivedDraft, isClosable } from "./project-lifecycle.rules";
 import {
   toProjectView,
@@ -131,6 +139,8 @@ export class ProjectService {
     // Round 4 set 3: the admin-managed project types a project is checked
     // against (contract §3.3).
     private readonly projectTypes: ProjectTypeTaxonomyService,
+    // UX phase B6: the owner or a team member whose permission allows it.
+    private readonly access: ProjectAccessService,
   ) {}
 
   /**
@@ -146,7 +156,11 @@ export class ProjectService {
     projectId: string,
     input: CreateProjectCoverUrlInput,
   ): Promise<ProjectCoverUrlView> {
-    const project = await this.expectOwnership(userId, projectId);
+    const { project } = await this.expectProjectAccess(
+      userId,
+      projectId,
+      ProjectActions.PROJECT_EDIT,
+    );
     this.assertCoverEditable(project.status);
     const ext = COVER_EXTENSIONS[input.contentType];
     const key = `project/${project.id}/${PROJECT_COVER_KEY_SEGMENT}/${ulid()}.${ext}`;
@@ -302,7 +316,11 @@ export class ProjectService {
     rawInput: UpdateProjectInput,
   ): Promise<ProjectView> {
     const input = deriveShootWindow(rawInput);
-    const project = await this.expectOwnership(userId, projectId);
+    const { project } = await this.expectProjectAccess(
+      userId,
+      projectId,
+      ProjectActions.PROJECT_EDIT,
+    );
     const isResubmittingFromRejection = project.status === "REJECTED";
     // Decision G (2026-09-15, QA P-44): a live casting call is editable.
     // Text goes back through moderation; dates, deadline, address and cover
@@ -388,7 +406,7 @@ export class ProjectService {
     const updated = await this.repo.update(project.id, patch, {
       expectStatus: project.status,
     });
-    if (datesMoved) await this.notifyApplicantsOfDateMove(userId, updated);
+    if (datesMoved) await this.notifyApplicantsOfDateMove(updated);
     return toProjectView(updated);
   }
 
@@ -504,12 +522,12 @@ export class ProjectService {
   }
 
   private async notifyApplicantsOfDateMove(
-    userId: string,
     project: ProjectWithRoles,
   ): Promise<void> {
     const recipients = await this.repo.findLiveApplicants(project.id);
     if (recipients.length === 0) return;
-    const producer = await this.producers.findByUserId(userId);
+    // UX phase B6: the project's company, whoever on its team moved the dates.
+    const producer = await this.producers.findById(project.producerId);
     const payload: ProjectDatesChangedPayload = {
       projectId: project.id,
       projectTitle: project.title,
@@ -526,7 +544,11 @@ export class ProjectService {
    * reached moderation or went live keeps its record (close it instead).
    */
   async deleteDraft(userId: string, projectId: string): Promise<void> {
-    const project = await this.expectOwnership(userId, projectId);
+    const { project } = await this.expectProjectAccess(
+      userId,
+      projectId,
+      ProjectActions.PROJECT_DELETE,
+    );
     if (project.status !== "DRAFT" && project.status !== "REJECTED") {
       throw new ProjectNotEditableError(
         `Only drafts can be deleted (project is ${project.status.toLowerCase()})`,
@@ -551,7 +573,11 @@ export class ProjectService {
     );
   }
 
-  /** Producer dashboard list — own projects, newest first. */
+  /**
+   * Producer dashboard list — own projects and, since UX phase B6, the
+   * projects the caller is a team member of. Newest first; each row says what
+   * the caller holds on it.
+   */
   async listMine(
     userId: string,
     query: ListMyProjectsQuery,
@@ -560,10 +586,28 @@ export class ProjectService {
     if (!producer) {
       throw new ProducerProfileRequiredError("Producer profile required");
     }
-    const rows = await this.repo.listForProducer(producer.id, {
-      status: query.status,
+    const memberIds = (
+      await this.access.memberProjects(userId, ProjectActions.PROJECT_VIEW)
+    ).map((p) => p.id);
+    const rows = await this.repo.listForUser(
+      userId,
+      memberIds.length > 0
+        ? { OR: [{ producerId: producer.id }, { id: { in: memberIds } }] }
+        : { producerId: producer.id },
+      { status: query.status },
+    );
+    return rows.flatMap((row) => {
+      const myPermission = permissionOf(userId, row);
+      return myPermission === null
+        ? []
+        : [
+            {
+              ...toProjectView(row),
+              myPermission,
+              ownerName: row.producer.companyName,
+            },
+          ];
     });
-    return rows.map((row) => toProjectView(row));
   }
 
   /**
@@ -576,8 +620,20 @@ export class ProjectService {
    * rather than living as dead branches behind a producer-only gate.
    */
   async getOne(userId: string, projectId: string): Promise<ProjectView> {
-    const project = await this.expectOwnership(userId, projectId);
-    return toProjectView(project);
+    const { project, permission, producer } = await this.expectProjectAccess(
+      userId,
+      projectId,
+      ProjectActions.PROJECT_VIEW,
+    );
+    const owner =
+      project.producerId === producer.id
+        ? producer
+        : await this.producers.findById(project.producerId);
+    return {
+      ...toProjectView(project),
+      myPermission: permission,
+      ...(owner ? { ownerName: owner.companyName } : {}),
+    };
   }
 
   // ===========================================================================
@@ -625,7 +681,21 @@ export class ProjectService {
     projectId: string,
     input: SubmitProjectInput,
   ): Promise<ProjectView> {
-    const project = await this.expectOwnership(userId, projectId);
+    const { project, permission } = await this.expectProjectAccess(
+      userId,
+      projectId,
+      ProjectActions.PROJECT_SUBMIT,
+    );
+    // UX phase B6 with B3b (decided 2026-12-22): bringing back a project the
+    // owner archived is the owner's call, like archiving it. An editor may
+    // submit a draft that was never archived; an archived one is a 403.
+    const isOwner = permission === "OWNER";
+    if (!isOwner && isArchivedDraft(project)) {
+      throw new ProjectPermissionDeniedError(
+        permission,
+        ProjectActions.PROJECT_SUBMIT,
+      );
+    }
     const producer = await this.producers.findByUserId(userId);
     if (!producer) {
       throw new ProducerProfileRequiredError(
@@ -689,6 +759,9 @@ export class ProjectService {
         archivedAt: null,
       },
       consentWrite(userId, input.consents),
+      // A member's write also requires the row still unarchived, so an
+      // archive that lands after the check above still wins (409).
+      { unarchivedOnly: !isOwner },
     );
     if (!updated) {
       throw new ProjectInvalidTransitionError(
@@ -714,7 +787,11 @@ export class ProjectService {
     projectId: string,
     input: ReopenApplicationsInput,
   ): Promise<ProjectView> {
-    const project = await this.expectOwnership(userId, projectId);
+    const { project } = await this.expectProjectAccess(
+      userId,
+      projectId,
+      ProjectActions.PROJECT_EDIT,
+    );
     if (project.status !== "PUBLISHED") {
       throw new ProjectInvalidTransitionError(
         `Cannot reopen applications while project is ${project.status.toLowerCase()}`,
@@ -912,24 +989,50 @@ export class ProjectService {
    */
   async statsForOwnProjects(userId: string): Promise<ProjectStats[]> {
     const producer = await this.expectProducer(userId);
-    return this.repo.statsForProducer(producer.id, LIVE_APPLICATION_STATUSES);
+    const own = await this.repo.statsForProducer(
+      producer.id,
+      LIVE_APPLICATION_STATUSES,
+    );
+    // UX phase B6: the projects the caller is a team member of, counted per
+    // owner (the booked figure reads the owner's blocks, as for the owner).
+    const byOwner = new Map<string, string[]>();
+    for (const ref of await this.access.memberProjects(
+      userId,
+      ProjectActions.PROJECT_VIEW,
+    )) {
+      byOwner.set(ref.producerId, [
+        ...(byOwner.get(ref.producerId) ?? []),
+        ref.id,
+      ]);
+    }
+    const shared = await Promise.all(
+      [...byOwner].map(([ownerId, projectIds]) =>
+        this.repo.statsForProducer(
+          ownerId,
+          LIVE_APPLICATION_STATUSES,
+          projectIds,
+        ),
+      ),
+    );
+    return [...own, ...shared.flat()];
   }
 
-  /** The same numbers, scoped to one project the caller must own. */
+  /** The same numbers, scoped to one project the caller may open. */
   async statsForProject(
     userId: string,
     projectId: string,
   ): Promise<ProjectStats> {
-    const producer = await this.expectProducer(userId);
-    if (!(await this.repo.ownsProject(producer.id, projectId))) {
-      // 404 rather than 403 — same as expectOwnership, so a probe cannot
-      // learn which project ids exist.
-      throw new NotFoundError("Project not found");
-    }
-    const rows = await this.repo.statsForProducer(
-      producer.id,
-      LIVE_APPLICATION_STATUSES,
+    await this.expectProducer(userId);
+    // 404 without access, so a probe cannot learn which project ids exist.
+    const access = await this.access.checkById(
+      userId,
       projectId,
+      ProjectActions.PROJECT_VIEW,
+    );
+    const rows = await this.repo.statsForProducer(
+      access.ownerProducerId,
+      LIVE_APPLICATION_STATUSES,
+      [projectId],
     );
     // A project with no roles yet aggregates to nothing. Zeroes are the
     // honest answer; an error would make an empty dashboard look broken.
@@ -959,12 +1062,14 @@ export class ProjectService {
     projectId: string,
     input: MarkApplicationsSeenInput,
   ): Promise<MarkApplicationsSeenResult> {
-    const producer = await this.expectProducer(userId);
-    if (!(await this.repo.ownsProject(producer.id, projectId))) {
-      throw new NotFoundError("Project not found");
-    }
+    await this.expectProducer(userId);
+    const access = await this.access.checkById(
+      userId,
+      projectId,
+      ProjectActions.APPLICATIONS_MARK_SEEN,
+    );
     const marked = await this.repo.markApplicationsSeen(
-      producer.id,
+      access.ownerProducerId,
       projectId,
       new Date(),
       input.roleId,
@@ -992,37 +1097,53 @@ export class ProjectService {
   // ===========================================================================
 
   /**
-   * Loads + asserts ownership in one round trip. Throws NotFoundError
-   * when missing, ForbiddenError when the actor isn't the producer.
-   * (We don't leak existence to non-owners — same status-code as missing.)
+   * Loads the project and asserts the actor may take `action` on it: the
+   * owner, or (UX phase B6) a team member whose permission allows it.
+   * ForbiddenError without a producer profile; NotFoundError when missing or
+   * without access (we don't leak existence to strangers — same status code
+   * as missing); 403 PROJECT_PERMISSION_DENIED for a member the matrix
+   * refuses.
    */
-  protected async expectOwnership(
+  private async expectProjectAccess(
     userId: string,
     projectId: string,
-  ): Promise<ProjectWithRoles> {
+    action: ProjectAction,
+  ): Promise<{
+    project: ProjectWithRoles;
+    permission: ProjectPermission;
+    producer: ProducerProfile;
+  }> {
     const producer = await this.producers.findByUserId(userId);
     if (!producer) {
       throw new ForbiddenError("Producer profile required");
     }
     const project = await this.repo.findById(projectId);
     if (!project) throw new NotFoundError("Project not found");
-    if (project.producerId !== producer.id) {
-      // Surface as 404 so we don't leak existence of other producers' drafts.
-      throw new NotFoundError("Project not found");
-    }
-    return project;
+    const permission = await this.access.check(
+      userId,
+      producer.id,
+      project,
+      action,
+      "Project not found",
+    );
+    return { project, permission, producer };
   }
 
   /**
-   * UX phase B3b: who may finish or archive a project. The project's owner
-   * today (404 for anyone else, as expectOwnership); the one place to widen
-   * when project team members get these rights.
+   * UX phase B3b: who may finish or archive a project. UX phase B6: the
+   * PROJECT_CLOSE permission, the owner's alone; a team member gets 403
+   * PROJECT_PERMISSION_DENIED, anyone else the stranger's 404.
    */
-  private expectLifecycleAccess(
+  private async expectLifecycleAccess(
     userId: string,
     projectId: string,
   ): Promise<ProjectWithRoles> {
-    return this.expectOwnership(userId, projectId);
+    const { project } = await this.expectProjectAccess(
+      userId,
+      projectId,
+      ProjectActions.PROJECT_CLOSE,
+    );
+    return project;
   }
 
   private toPatchData(
@@ -1115,7 +1236,11 @@ export class ProjectService {
     projectId: string,
     input: AddRoleInput,
   ): Promise<RoleView> {
-    const project = await this.expectOwnership(userId, projectId);
+    const { project } = await this.expectProjectAccess(
+      userId,
+      projectId,
+      ProjectActions.ROLE_EDIT,
+    );
     // Decision G: a live call can grow a role (and goes back to review).
     if (!acceptsNewRoles(project)) {
       throw new ProjectNotEditableError(
@@ -1182,7 +1307,7 @@ export class ProjectService {
   ): Promise<RoleView> {
     // RoleWithProject is the role row with the parent project joined on
     // `.project` — fields are flat, not nested under `role`.
-    const role = await this.expectRoleOwnership(userId, roleId);
+    const role = await this.expectRoleAccess(userId, roleId);
     // Decision G: live roles are editable; a text change sends the project
     // back through moderation like a project text change does.
     const isLive = role.project.status === "PUBLISHED";
@@ -1253,7 +1378,7 @@ export class ProjectService {
    * (Sprint 4) so applicants see a closedAt rather than a 404.
    */
   async deleteRole(userId: string, roleId: string): Promise<void> {
-    const role = await this.expectRoleOwnership(userId, roleId);
+    const role = await this.expectRoleAccess(userId, roleId);
     if (role.project.status !== "DRAFT" || role.project.rolesFrozen) {
       throw new RoleNotDeletableError(
         `Role cannot be deleted while project is ${role.project.status.toLowerCase()} — close it instead`,
@@ -1281,7 +1406,7 @@ export class ProjectService {
    * all refuse a closed role. Idempotent.
    */
   async closeRole(userId: string, roleId: string): Promise<RoleView> {
-    const role = await this.expectRoleOwnership(userId, roleId);
+    const role = await this.expectRoleAccess(userId, roleId);
     if (role.closedAt !== null) return toRoleView(role);
     if (role.project.status !== "PUBLISHED") {
       // DRAFT roles are deleted, not closed; PENDING_REVIEW/REJECTED are
@@ -1301,7 +1426,7 @@ export class ProjectService {
    * Idempotent; no review, for the same reason as close.
    */
   async reopenRole(userId: string, roleId: string): Promise<RoleView> {
-    const role = await this.expectRoleOwnership(userId, roleId);
+    const role = await this.expectRoleAccess(userId, roleId);
     if (role.closedAt === null) return toRoleView(role);
     const { project } = role;
     const now = new Date();
@@ -1341,11 +1466,12 @@ export class ProjectService {
   // ===========================================================================
 
   /**
-   * Loads a role + parent project and asserts the actor is the owning
-   * producer. 404 (not 403) on non-owner so we don't leak the existence of
-   * other producers' role ids — same tactic used for project ownership.
+   * Loads a role + parent project and asserts the actor may edit the
+   * project's roles (owner, or a UX phase B6 team member allowed ROLE_EDIT).
+   * 404 (not 403) without access so we don't leak the existence of other
+   * producers' role ids — same tactic used for project access.
    */
-  private async expectRoleOwnership(
+  private async expectRoleAccess(
     userId: string,
     roleId: string,
   ): Promise<RoleWithProject> {
@@ -1355,9 +1481,13 @@ export class ProjectService {
     }
     const role = await this.roles.findByIdWithProject(roleId);
     if (!role) throw new NotFoundError("Role not found");
-    if (role.project.producerId !== producer.id) {
-      throw new NotFoundError("Role not found");
-    }
+    await this.access.check(
+      userId,
+      producer.id,
+      role.project,
+      ProjectActions.ROLE_EDIT,
+      "Role not found",
+    );
     return role;
   }
 

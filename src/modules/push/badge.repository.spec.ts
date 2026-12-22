@@ -126,7 +126,13 @@ describe("BadgeRepository thread query", () => {
 
     const { text } = threadQuery(prisma);
     expect(text).toContain(`m."kind" = 'USER'`);
-    expect(text).toContain(`m."fromId" IS DISTINCT FROM v."userId"`);
+    // UX phase B6: by the sender's role, as the Messages tab decides it, so
+    // a team member's message is not unread for the project's producer.
+    expect(text).toContain(`LEFT JOIN "User" f ON f."id" = m."fromId"`);
+    expect(text).toContain(`f."role"::text IS DISTINCT FROM v."side"`);
+    expect(text).toContain(`'TALENT' AS "side"`);
+    expect(text).toContain(`th."producerLastReadAt", 'PRODUCER'`);
+    expect(text).not.toContain(`m."fromId" IS DISTINCT FROM v."userId"`);
   });
 
   it("never counts SYSTEM lines: their event already counts through its bell row", async () => {

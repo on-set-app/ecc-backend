@@ -58,6 +58,8 @@ import { RatingModule } from "./modules/rating/rating.module";
 import { ReferralModule } from "./modules/referral/referral.module";
 import { ReportModule } from "./modules/report/report.module";
 import { ProjectModule } from "./modules/project/project.module";
+// UX phase B6: project team (members, invites).
+import { ProjectTeamModule } from "./modules/project-team/project-team.module";
 import { ProjectTypeTaxonomyModule } from "./modules/project-type-taxonomy/project-type-taxonomy.module";
 import { PublicModule } from "./modules/public/public.module";
 import { SavedSearchModule } from "./modules/saved-search/saved-search.module";
@@ -104,6 +106,8 @@ import { VerificationModule } from "./modules/verification/verification.module";
     MediaModule,
     VerificationModule,
     ProjectModule,
+    // UX phase B6: project team (members, invites).
+    ProjectTeamModule,
     ApplicationModule,
     BookingModule,
     HubModule,

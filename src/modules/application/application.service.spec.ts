@@ -14,7 +14,9 @@ import {
   ApplicationNotAllowedError,
   RoleNotOpenError,
 } from "../../common/errors/domain-errors";
+import { fakeProjectAccess } from "../../../test/helpers/project-access";
 import type { ProducerRepository } from "../producer/producer.repository";
+import { ProjectPermissionDeniedError } from "../project-team/project-team.errors";
 import type { TalentRepository } from "../talent/talent.repository";
 
 import {
@@ -68,10 +70,6 @@ function makeAppRepo() {
     markSeen: jest.fn().mockResolvedValue(undefined),
     listForTalent: jest.fn(),
     listForProducer: jest.fn(),
-    // ON-SET Phase 9 — ownership is now checked up front rather than
-    // inferred from the returned rows. Defaults to owned so the existing
-    // ordering tests exercise what they were written to exercise.
-    producerOwnsProject: jest.fn().mockResolvedValue(true),
     // ON-SET Phase 9 — skill hits are frozen on the row at apply time.
     findRoleSkills: jest
       .fn()
@@ -237,14 +235,22 @@ function makeService(
   const notes = {
     countByApplication: jest.fn().mockResolvedValue(new Map<string, number>()),
   };
+  // ON-SET Phase 9 — project access is checked up front rather than
+  // inferred from the returned rows. pr1 is p1's (u-prod), so the existing
+  // ordering tests exercise what they were written to exercise; UX phase B6
+  // tests hand it to someone else or add members.
+  const { access, team } = fakeProjectAccess({
+    projects: { pr1: { producerId: "p1", userId: "u-prod" } },
+  });
   const svc = new ApplicationService(
     repo as unknown as ApplicationRepository,
     talents as unknown as TalentRepository,
     producers as unknown as ProducerRepository,
     events as unknown as import("@nestjs/event-emitter").EventEmitter2,
     notes as unknown as ApplicationNoteRepository,
+    access,
   );
-  return { svc, repo, talents, producers, events, notes };
+  return { svc, repo, talents, producers, events, notes, team };
 }
 
 // =============================================================================
@@ -852,7 +858,7 @@ describe("ApplicationView.skillMatch", () => {
 });
 
 describe("ApplicationService noteCount (R-16)", () => {
-  it("carries the caller's own note count on the producer list", async () => {
+  it("carries the count of notes the reader may see on the producer list", async () => {
     const { svc, repo, notes } = makeService();
     const row = makeEmbed();
     repo.listForProducer.mockResolvedValue([row]);
@@ -981,6 +987,10 @@ describe("ApplicationService.listForProducer", () => {
     expect(repo.listForProducer.mock.calls[0][0]).not.toHaveProperty(
       "excludeBlockedBy",
     );
+    // The owner: no member filter either.
+    expect(repo.listForProducer.mock.calls[0][0]).not.toHaveProperty(
+      "hiddenFromMember",
+    );
   });
 
   it("maps no folder → empty status list (= no filter)", async () => {
@@ -995,8 +1005,8 @@ describe("ApplicationService.listForProducer", () => {
   });
 
   it("404s on a project the caller does not own", async () => {
-    const { svc, repo } = makeService();
-    repo.producerOwnsProject.mockResolvedValue(false);
+    const { svc, team } = makeService();
+    team.projects.pr1 = { producerId: "p2", userId: "u-other" };
 
     await expect(
       svc.listForProducer("u-prod", "pr1", { limit: 20, sort: "TRUST" }),
@@ -1008,7 +1018,6 @@ describe("ApplicationService.listForProducer", () => {
     // inferred from the rows, so an empty list proved nothing and any
     // producer could probe which project ids exist by reading an empty 200.
     const { svc, repo } = makeService();
-    repo.producerOwnsProject.mockResolvedValue(false);
     repo.listForProducer.mockResolvedValue([]);
 
     await expect(
@@ -1111,8 +1120,8 @@ describe("ApplicationService.listForProducer — role filter", () => {
     // The roleId must never become the only thing scoping the query — a
     // role id from someone else's project would otherwise read their
     // applicants.
-    const { svc, repo } = makeService();
-    repo.producerOwnsProject.mockResolvedValue(false);
+    const { svc, repo, team } = makeService();
+    team.projects.pr1 = { producerId: "p2", userId: "u-other" };
 
     await expect(
       svc.listForProducer("u-prod", "pr1", {
@@ -1874,12 +1883,12 @@ describe("ApplicationService — closed to a producer the talent blocked", () =>
     const { svc, repo } = makeService();
     repo.findById.mockResolvedValueOnce(blockedEmbed());
     await expect(
-      svc.assertProducerMayChangeApplication("u-prod", "a1"),
+      svc.assertProducerMayChangeApplication("u-prod", "a1", "NOTE_WRITE"),
     ).rejects.toBeInstanceOf(ApplicationClosedError);
 
     repo.findById.mockResolvedValueOnce(makeEmbed());
     await expect(
-      svc.assertProducerMayChangeApplication("u-prod", "a1"),
+      svc.assertProducerMayChangeApplication("u-prod", "a1", "NOTE_WRITE"),
     ).resolves.toBeUndefined();
   });
 
@@ -1889,9 +1898,224 @@ describe("ApplicationService — closed to a producer the talent blocked", () =>
     });
     repo.findById.mockResolvedValue(blockedEmbed());
     await expect(
-      svc.assertProducerMayChangeApplication("u-other-prod", "a1"),
+      svc.assertProducerMayChangeApplication(
+        "u-other-prod",
+        "a1",
+        "NOTE_WRITE",
+      ),
     ).rejects.toBeInstanceOf(NotFoundError);
     await expect(svc.reject("u-other-prod", "a1")).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+  });
+});
+
+describe("ApplicationService — project team (UX phase B6)", () => {
+  /** The caller (u-prod, producer p1) on a project p2 owns. */
+  function asMember(permission: "EDITOR" | "REVIEWER" | "VIEWER") {
+    const made = makeService();
+    made.team.projects.pr1 = { producerId: "p2", userId: "u-owner" };
+    made.team.members["pr1:u-prod"] = permission;
+    made.producers.findByUserId.mockResolvedValue({
+      id: "p1",
+      userId: "u-prod",
+      companyName: "Member Co",
+    });
+    made.producers.findById.mockImplementation(async (id: string) => ({
+      id,
+      userId: id === "p2" ? "u-owner" : "u-prod",
+      companyName: id === "p2" ? "Owner Co" : "Member Co",
+    }));
+    made.repo.transition.mockImplementation(async (_id, _from, to) => ({
+      application: makeEmbed(
+        { status: to as Application["status"] },
+        "PUBLISHED",
+        "p2",
+      ),
+      cancelledBookingIds: [],
+    }));
+    return made;
+  }
+
+  /** The same application, on another project and owner. */
+  function onProject(
+    app: ApplicationWithEmbeds,
+    projectId: string,
+    ownerId: string,
+  ): ApplicationWithEmbeds {
+    return {
+      ...app,
+      role: {
+        ...app.role,
+        projectId,
+        project: { ...app.role.project, id: projectId, producerId: ownerId },
+      },
+    } as ApplicationWithEmbeds;
+  }
+
+  it("lets a reviewer shortlist; the talent hears from the project's company", async () => {
+    const { svc, repo, events } = asMember("REVIEWER");
+    repo.findById.mockResolvedValue(
+      makeEmbed({ status: "SUBMITTED" }, "PUBLISHED", "p2"),
+    );
+
+    await svc.shortlist("u-prod", "a1");
+
+    expect(events.emitAsync).toHaveBeenCalledWith(
+      Events.ApplicationShortlisted,
+      expect.objectContaining({
+        producerId: "p2",
+        producerUserId: "u-owner",
+        producerCompanyName: "Owner Co",
+      }),
+    );
+  });
+
+  it("refuses a viewer's shortlist with 403 PROJECT_PERMISSION_DENIED", async () => {
+    const { svc, repo } = asMember("VIEWER");
+    repo.findById.mockResolvedValue(
+      makeEmbed({ status: "SUBMITTED" }, "PUBLISHED", "p2"),
+    );
+    await expect(svc.shortlist("u-prod", "a1")).rejects.toBeInstanceOf(
+      ProjectPermissionDeniedError,
+    );
+    expect(repo.transition).not.toHaveBeenCalled();
+  });
+
+  it.each(["reject", "unshortlist"] as const)(
+    "refuses a reviewer's %s, allows an editor's",
+    async (method) => {
+      const reviewer = asMember("REVIEWER");
+      reviewer.repo.findById.mockResolvedValue(
+        makeEmbed({ status: "SHORTLISTED" }, "PUBLISHED", "p2"),
+      );
+      await expect(reviewer.svc[method]("u-prod", "a1")).rejects.toMatchObject({
+        code: "PROJECT_PERMISSION_DENIED",
+        params: { action: "APPLICANT_DECIDE" },
+      });
+
+      const editor = asMember("EDITOR");
+      editor.repo.findById.mockResolvedValue(
+        makeEmbed({ status: "SHORTLISTED" }, "PUBLISHED", "p2"),
+      );
+      await expect(editor.svc[method]("u-prod", "a1")).resolves.toBeDefined();
+    },
+  );
+
+  it("hides the application (404) from a member whose own producer the talent blocked", async () => {
+    const { svc, repo } = asMember("EDITOR");
+    const app = makeEmbed({ status: "SUBMITTED" }, "PUBLISHED", "p2");
+    const blocked = {
+      ...app,
+      talent: { ...app.talent, blockedProducers: ["p1"] },
+    } as ApplicationWithEmbeds;
+    repo.findById.mockResolvedValue(blocked);
+    repo.findManyByIds.mockResolvedValue([blocked]);
+    await expect(svc.getOneForProducer("u-prod", "a1")).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    await expect(svc.shortlist("u-prod", "a1")).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    await expect(
+      svc.assertProducerMay("u-prod", "a1", "NOTE_VIEW"),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    await expect(svc.rejectMany("u-prod", ["a1"])).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    expect(repo.transition).not.toHaveBeenCalled();
+    expect(repo.transitionMany).not.toHaveBeenCalled();
+  });
+
+  it("keeps a talent who blocked the owner readable but closed to a member (the owner's rule)", async () => {
+    const { svc, repo } = asMember("EDITOR");
+    const app = makeEmbed({ status: "BOOKED" }, "PUBLISHED", "p2");
+    repo.findById.mockResolvedValue({
+      ...app,
+      producerSeenAt: new Date(),
+      talent: { ...app.talent, blockedProducers: ["p2"] },
+    } as ApplicationWithEmbeds);
+    await expect(svc.getOneForProducer("u-prod", "a1")).resolves.toBeDefined();
+    await expect(svc.reject("u-prod", "a1")).rejects.toBeInstanceOf(
+      ApplicationClosedError,
+    );
+  });
+
+  it("lists a viewer's project with the owner's blocks on the Booked folder, and their own on every folder", async () => {
+    const { svc, repo } = asMember("VIEWER");
+    repo.listForProducer.mockResolvedValue([]);
+    await svc.listForProducer("u-prod", "pr1", {
+      limit: 20,
+      sort: "TRUST",
+      folder: "booked",
+    });
+    expect(repo.listForProducer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        excludeBlockedBy: "p2",
+        hiddenFromMember: "p1",
+      }),
+    );
+    await svc.listForProducer("u-prod", "pr1", {
+      limit: 20,
+      sort: "TRUST",
+      folder: "shortlist",
+    });
+    expect(repo.listForProducer.mock.calls[1][0]).toMatchObject({
+      hiddenFromMember: "p1",
+    });
+    expect(repo.listForProducer.mock.calls[1][0]).not.toHaveProperty(
+      "excludeBlockedBy",
+    );
+  });
+
+  it("bulk-rejects across owned and member projects, each under its own company", async () => {
+    const { svc, repo, team, events } = asMember("EDITOR");
+    team.members["pr1:u-prod"] = "EDITOR";
+    const owned = onProject(makeEmbed({ id: "a1" }), "pr-own", "p1");
+    const shared = makeEmbed({ id: "a2" }, "PUBLISHED", "p2");
+    repo.findManyByIds.mockResolvedValue([owned, shared]);
+    repo.transitionMany.mockImplementation(async (ids: string[]) =>
+      ids.map((id) => ({
+        application: { ...(id === "a1" ? owned : shared), status: "REJECTED" },
+        cancelledBookingIds: [],
+      })),
+    );
+
+    await svc.rejectMany("u-prod", ["a1", "a2"]);
+
+    const companies = events.emitAsync.mock.calls.map(
+      (call) =>
+        (call[1] as { producerCompanyName: string }).producerCompanyName,
+    );
+    expect(companies).toEqual(["Member Co", "Owner Co"]);
+  });
+
+  it("refuses a reviewer's bulk reject before writing; a stranger's id still answers 404 first", async () => {
+    const { svc, repo } = asMember("REVIEWER");
+    repo.findManyByIds.mockResolvedValue([
+      makeEmbed({ id: "a2" }, "PUBLISHED", "p2"),
+    ]);
+    await expect(svc.rejectMany("u-prod", ["a2"])).rejects.toBeInstanceOf(
+      ProjectPermissionDeniedError,
+    );
+
+    repo.findManyByIds.mockResolvedValue([
+      makeEmbed({ id: "a2" }, "PUBLISHED", "p2"),
+      onProject(makeEmbed({ id: "a3" }), "pr-stranger", "p9"),
+    ]);
+    await expect(svc.rejectMany("u-prod", ["a2", "a3"])).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    expect(repo.transitionMany).not.toHaveBeenCalled();
+  });
+
+  it("answers a removed member like a stranger: 404", async () => {
+    const { svc, repo, team } = asMember("EDITOR");
+    delete team.members["pr1:u-prod"];
+    repo.findById.mockResolvedValue(
+      makeEmbed({ status: "SUBMITTED" }, "PUBLISHED", "p2"),
+    );
+    await expect(svc.getOneForProducer("u-prod", "a1")).rejects.toBeInstanceOf(
       NotFoundError,
     );
   });
