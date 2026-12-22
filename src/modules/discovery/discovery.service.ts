@@ -289,7 +289,13 @@ export class DiscoveryService {
    */
   async sweepSavedRoleDeadlines(now: Date, limit: number): Promise<number> {
     const until = new Date(now.getTime() + SAVED_ROLE_REMINDER_WINDOW_MS);
-    const due = await this.repo.findSavedRolesDueForReminder(now, until, limit);
+    // UX phase B7 (review), switch on: only roles still open to the talent
+    // who saved them (a KID role needs its owner verified now).
+    const due = this.guardianMinors.isOn()
+      ? await this.repo.findSavedRolesDueForReminder(now, until, limit, {
+          guardianMinors: true,
+        })
+      : await this.repo.findSavedRolesDueForReminder(now, until, limit);
     if (due.length === 0) return 0;
     // Stamp first, emit second — see markDeadlineNotified for why a
     // duplicate push is the worse failure to risk.

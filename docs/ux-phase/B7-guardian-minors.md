@@ -43,8 +43,10 @@ Read on every request. `scripts/close-minor-roles.ts` is stricter: it needs the 
   both bounds at most 17 (`kidRoleAgeIssue` is null). It is for guardian-managed minors only. Every
   KID role written with the switch on meets the rule.
 - A KID role is **open to children** only while its project owner is a verified producer **now**:
-  the badge is read at every feed, role detail, apply, invitation and offer, not only when the role
-  was written (B7 review). A lapsed or removed badge closes it to children until it is renewed.
+  the badge is read at every feed, role detail, save, saved-role deadline reminder, apply,
+  invitation and offer, not only when the role was written (B7 review). A lapsed or removed badge
+  closes it to children until it is renewed. (Switch on, the deadline reminder reminds a talent only
+  of a saved role still open to them by the feed's rule; off, it is as before.)
 - A **legacy KID role** is a row with `ageGroup: "KID"` whose ages break the KID rule (no ages, no
   upper age, an adult or a mixed range), written before the adult-only rule. With the switch on it
   is read as with the switch off, as a role like any other: adults get exactly the switch-off

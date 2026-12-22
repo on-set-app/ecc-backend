@@ -23,6 +23,7 @@ import { AppConfigService } from "../../src/config/config.service";
 import { PrismaService } from "../../src/infra/prisma/prisma.service";
 import { RedisService } from "../../src/infra/redis/redis.service";
 import { TokenService } from "../../src/modules/auth/tokens/token.service";
+import { DiscoveryService } from "../../src/modules/discovery/discovery.service";
 import { GuardianMinors } from "../../src/modules/guardian/guardian-minors";
 import { createTestApp, type TestApp } from "../helpers/test-app";
 
@@ -1397,6 +1398,48 @@ describe("integration — guardian-managed minors (UX B7)", () => {
         .send({ ageMin: 12 })
         .expect(400);
       expect(offPatch.body.params).toEqual(created.body.params);
+    });
+
+    it("the saved-role deadline reminder skips a KID role whose owner lapsed", async () => {
+      const producer = await makeProducer(RENEWED());
+      const { projectId, roleIds } = await makeProject(
+        producer.producerId,
+        "PUBLISHED",
+        [
+          { ageGroup: "KID", ageMin: 8, ageMax: 12 },
+          { ageMin: 25, ageMax: 40 },
+        ],
+      );
+      // The deadline is today (Cairo): inside the 24-hour window.
+      await prisma.project.update({
+        where: { id: projectId },
+        data: { applyDeadline: new Date() },
+      });
+      const [kidRole, adultRole] = roleIds;
+      const guardian = await seedGuardian("APPROVED");
+      const adult = await makeTalent();
+      await prisma.savedRole.createMany({
+        data: [
+          { talentId: guardian.childId, roleId: kidRole },
+          { talentId: adult.talentId, roleId: adultRole },
+        ],
+      });
+      const sweep = () =>
+        on.app.get(DiscoveryService).sweepSavedRoleDeadlines(new Date(), 100);
+      const reminded = async () =>
+        (
+          await prisma.savedRole.findMany({
+            where: { deadlineNotifiedAt: { not: null } },
+          })
+        ).map((r) => r.roleId);
+
+      await setBadge(producer.producerId, LAPSED());
+      expect(await sweep()).toBe(1);
+      expect(await reminded()).toEqual([adultRole]);
+
+      await setBadge(producer.producerId, RENEWED());
+      expect(await sweep()).toBe(1);
+      expect((await reminded()).sort()).toEqual([kidRole, adultRole].sort());
     });
 
     // Nit (b): an admin's GET /v1/talents/:id of a guardian-managed profile

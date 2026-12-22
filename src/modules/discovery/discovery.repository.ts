@@ -420,6 +420,7 @@ export class DiscoveryRepository {
     now: Date,
     until: Date,
     limit: number,
+    opts: { readonly guardianMinors?: boolean } = {},
   ): Promise<
     Array<{
       id: string;
@@ -433,6 +434,10 @@ export class DiscoveryRepository {
   > {
     return this.prisma.savedRole.findMany({
       where: {
+        // UX phase B7 (review), switch on: still open to the talent who
+        // saved it, by the feed's audience rule (a minor's account: a KID
+        // role whose owner is verified now; anyone else: no KID role).
+        ...(opts.guardianMinors ? { AND: [savedRoleAudienceWhere(now)] } : {}),
         deadlineNotifiedAt: null,
         role: {
           closedAt: null,
@@ -610,4 +615,17 @@ export class DiscoveryRepository {
       skipDuplicates: true,
     });
   }
+}
+
+/**
+ * UX phase B7 (review): a saved role the talent who saved it may still see,
+ * by the feed's audience (roleAudience on the talent's isMinor flag).
+ */
+function savedRoleAudienceWhere(now: Date): Prisma.SavedRoleWhereInput {
+  return {
+    OR: [
+      { talent: { isMinor: true }, role: roleAudienceWhere("KID_ONLY", now) },
+      { talent: { isMinor: false }, role: roleAudienceWhere("NO_KID", now) },
+    ],
+  };
 }

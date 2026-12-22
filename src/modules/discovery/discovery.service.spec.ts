@@ -852,6 +852,23 @@ describe("DiscoveryService.sweepSavedRoleDeadlines", () => {
     );
   });
 
+  // B7 review: switch on, the reminder asks for roles still open to the
+  // talent who saved them; off, the call is as before (above).
+  it("switch on: asks only for saves still open to their talent", async () => {
+    const now = new Date("2026-08-07T10:00:00Z");
+    const { svc, repo } = makeService(makeProfile(), {
+      guardianMinors: true,
+    });
+    await svc.sweepSavedRoleDeadlines(now, 500);
+
+    expect(repo.findSavedRolesDueForReminder).toHaveBeenCalledWith(
+      now,
+      new Date("2026-08-08T10:00:00Z"),
+      500,
+      { guardianMinors: true },
+    );
+  });
+
   it("emits nothing and writes nothing when nothing is due", async () => {
     const { svc, repo, events } = makeService(makeProfile());
     const count = await svc.sweepSavedRoleDeadlines(new Date(), 500);
