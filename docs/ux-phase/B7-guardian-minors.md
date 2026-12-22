@@ -24,6 +24,11 @@ Read on every request. `scripts/close-minor-roles.ts` is stricter: it needs the 
 - A **guardian account** is an adult's own account: role `TALENT`, stored account type
   `KID_TALENT`, chosen as `GUARDIAN` in `POST /v1/auth/account-type`. It holds exactly one talent
   profile, its child's, made by guardian setup.
+- The onset backfill also typed every **legacy minor's own account** `KID_TALENT`. Such an account
+  (role `TALENT`, holding its own profile with `guardianSetupAt` null) is **not** a guardian
+  account (B7 review): a `KID_TALENT` account is a guardian account only while it has no profile
+  (setup not run yet) or its profile is guardian-managed. No stored row changes; the rule reads the
+  profile, and only with the switch on, only for a `KID_TALENT` account.
 - A profile is **guardian-managed** when `TalentProfile.guardianSetupAt` is set (only guardian setup
   sets it). It is also `isMinor`.
 - Its **consent** (`guardianConsentStatus`) starts `PENDING` and follows the guardian's own talent
@@ -83,11 +88,13 @@ Body unchanged: `{ type: "TALENT" | "PRODUCER" | "GUARDIAN", referralCode?, devi
   `user.role: "TALENT"`, `user.guardian: true`. `referralCode` is ignored: no referral seat.
 - On, a typed account: the current choice of a guardian account is `GUARDIAN`, so `TALENT` there
   (or `GUARDIAN` on another talent account) is `409 ACCOUNT_TYPE_ALREADY_SET` with
-  `params.type` the current choice.
+  `params.type` the current choice. A legacy minor's own `KID_TALENT` account's choice is `TALENT`:
+  `TALENT` answers `200` as the first time, `GUARDIAN` is `409` `params.type: "TALENT"`.
 
 ### `user.guardian` (every token answer, `GET /v1/me`)
 
-Optional; `true` on a guardian account while the switch is on; absent otherwise.
+Optional; `true` on a guardian account while the switch is on; absent otherwise, a legacy minor's
+own `KID_TALENT` account included.
 
 ### `POST /v1/talents/me/guardian-setup` (new, TALENT token)
 
@@ -109,7 +116,9 @@ Optional; `true` on a guardian account while the switch is on; absent otherwise.
   `400 VALIDATION_FAILED`, `400 GUARDIAN_CHILD_AGE_INVALID` (`params.field: "dob"`),
   `400 CONSENT_REQUIRED` (`params.field: "consents"`), B5's `CONSENT_KIND_NOT_ALLOWED` /
   `CONSENT_VERSION_UNKNOWN`; not a guardian account → `403 GUARDIAN_ACCOUNT_REQUIRED`; another
-  profile already there → `409 TALENT_PROFILE_EXISTS`.
+  profile already there → `409 TALENT_PROFILE_EXISTS`. A legacy minor's own `KID_TALENT` account
+  is not a guardian account → `403 GUARDIAN_ACCOUNT_REQUIRED` (it was `409 TALENT_PROFILE_EXISTS`
+  before the B7 review).
 - One transaction under the account's role-write lock (parallel calls: one `201`, the rest `200`):
   the profile (`isMinor`, `guardianName`, `guardianSetupAt`, consent `PENDING`, `city` empty, no
   categories, no slug) and the tick as a `UserConsent` row (`GUARDIAN_CONSENT`, context

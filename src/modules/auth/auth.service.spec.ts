@@ -19,7 +19,11 @@ import { GuardianMinors } from "../guardian/guardian-minors";
 
 import { AuthService } from "./auth.service";
 import type { OtpService } from "./otp/otp.service";
-import { toTokenUser } from "./session-user";
+import {
+  guardianSessionFlag,
+  isGuardianAccount,
+  toTokenUser,
+} from "./session-user";
 import type { TokenService } from "./tokens/token.service";
 
 // =============================================================================
@@ -1748,6 +1752,67 @@ describe("UX phase B7: the GUARDIAN account type", () => {
     });
   });
 
+  // B7 review, finding 5: the onset backfill typed every legacy minor's own
+  // account KID_TALENT. Such an account (TALENT, its own profile,
+  // guardianSetupAt null) is not a guardian account, switch on.
+  describe("B7 review: a legacy minor's own KID_TALENT account", () => {
+    const LEGACY_PROFILE = { guardianSetupAt: null };
+
+    it("switch on: TALENT answers as the first time; no guardian flag", async () => {
+      const { service, prisma } = makeDeps(true);
+      prisma.user.findUniqueOrThrow.mockResolvedValueOnce(guardianRow());
+      prisma.talentProfile.findUnique.mockResolvedValue(LEGACY_PROFILE);
+      typePendingReads(prisma, false);
+
+      const pair = await service.setAccountType("user-1", { type: "TALENT" });
+
+      expect(prisma.user.update).not.toHaveBeenCalled();
+      expect(pair.user.role).toBe("TALENT");
+      expect(pair.user).not.toHaveProperty("guardian");
+      expect(prisma.talentProfile.findUnique).toHaveBeenCalledWith({
+        where: { userId: "user-1" },
+        select: { guardianSetupAt: true },
+      });
+    });
+
+    it("switch on: GUARDIAN is ACCOUNT_TYPE_ALREADY_SET with type TALENT", async () => {
+      const { service, prisma } = makeDeps(true);
+      prisma.user.findUniqueOrThrow.mockResolvedValueOnce(guardianRow());
+      prisma.talentProfile.findUnique.mockResolvedValue(LEGACY_PROFILE);
+      typePendingReads(prisma, false);
+
+      const error = await service
+        .setAccountType("user-1", { type: "GUARDIAN" })
+        .catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(AccountTypeAlreadySetError);
+      expect((error as AccountTypeAlreadySetError).params).toEqual({
+        type: "TALENT",
+      });
+    });
+
+    it("switch on: a guardian account with its child's profile stays one", async () => {
+      const { service, prisma } = makeDeps(true);
+      prisma.user.findUniqueOrThrow.mockResolvedValueOnce(guardianRow());
+      prisma.talentProfile.findUnique.mockResolvedValue({
+        guardianSetupAt: new Date("2026-12-21T00:00:00Z"),
+      });
+      typePendingReads(prisma, false);
+
+      const pair = await service.setAccountType("user-1", { type: "GUARDIAN" });
+      expect(pair.user.guardian).toBe(true);
+    });
+
+    it("switch off: no profile read for the guardian rule", async () => {
+      const { service, prisma } = makeDeps(false);
+      prisma.user.findUniqueOrThrow.mockResolvedValueOnce(guardianRow());
+      typePendingReads(prisma, false);
+
+      await service.setAccountType("user-1", { type: "TALENT" });
+      expect(prisma.talentProfile.findUnique).not.toHaveBeenCalled();
+    });
+  });
+
   it("switch off: an older KID_TALENT account keeps the TALENT answer and no guardian flag", async () => {
     const { service, prisma } = makeDeps(false);
     prisma.user.findUniqueOrThrow.mockResolvedValueOnce(guardianRow());
@@ -1880,6 +1945,43 @@ describe("toTokenUser — TokenPair.user on every mobile token answer", () => {
         true,
       ),
     ).not.toHaveProperty("guardian");
+  });
+
+  // B7 review, finding 5: whether a KID_TALENT account is a guardian's.
+  it("UX phase B7: isGuardianAccount spares a legacy minor's own account", () => {
+    const kid = { role: "TALENT", accountType: "KID_TALENT" } as const;
+    expect(isGuardianAccount(kid, null)).toBe(true);
+    expect(isGuardianAccount(kid, { guardianSetupAt: new Date() })).toBe(true);
+    expect(isGuardianAccount(kid, { guardianSetupAt: null })).toBe(false);
+    expect(
+      isGuardianAccount({ ...kid, accountType: "ADULT_TALENT" }, null),
+    ).toBe(false);
+    expect(isGuardianAccount({ ...kid, role: "PRODUCER" }, null)).toBe(false);
+  });
+
+  it("UX phase B7: guardianSessionFlag reads the profile only on, and only for KID_TALENT", async () => {
+    const findUnique = jest.fn().mockResolvedValue({ guardianSetupAt: null });
+    const db = { talentProfile: { findUnique } } as never;
+    const kid = {
+      id: "u1",
+      role: "TALENT",
+      accountType: "KID_TALENT",
+    } as const;
+
+    expect(await guardianSessionFlag(db, kid, false)).toBe(false);
+    expect(
+      await guardianSessionFlag(
+        db,
+        { ...kid, accountType: "ADULT_TALENT" },
+        true,
+      ),
+    ).toBe(false);
+    expect(findUnique).not.toHaveBeenCalled();
+
+    expect(await guardianSessionFlag(db, kid, true)).toBe(false);
+    findUnique.mockResolvedValue(null);
+    expect(await guardianSessionFlag(db, kid, true)).toBe(true);
+    expect(findUnique).toHaveBeenCalledTimes(2);
   });
 
   it("refresh answers the user row as it is now, not as the token claims", async () => {

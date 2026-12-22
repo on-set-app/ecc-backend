@@ -1425,6 +1425,73 @@ describe("integration — guardian-managed minors (UX B7)", () => {
   });
 
   // ===========================================================================
+  // Switch on: B7 review — a legacy minor's own KID_TALENT account
+  // ===========================================================================
+
+  describe("switch on: a legacy minor's own KID_TALENT account (B7 review)", () => {
+    it("is not a guardian account: no flag, TALENT is its type, no guardian setup", async () => {
+      // As the onset backfill left it: a TALENT account typed KID_TALENT,
+      // holding its own minor profile (guardianSetupAt NULL).
+      const legacy = await makeTalent({
+        isMinor: true,
+        dob: new Date(bornYearsAgo(16)),
+        guardianConsentStatus: "APPROVED",
+      });
+      await prisma.user.update({
+        where: { id: legacy.userId },
+        data: { accountType: "KID_TALENT" },
+      });
+
+      for (const server of [onServer, offServer]) {
+        const me = await http(server)
+          .get("/v1/me")
+          .set(auth(legacy.token))
+          .expect(200);
+        expect(me.body).not.toHaveProperty("guardian");
+        const typed = await http(server)
+          .post("/v1/auth/account-type")
+          .set(auth(legacy.token))
+          .send({ type: "TALENT" })
+          .expect(200);
+        expect(typed.body.user).not.toHaveProperty("guardian");
+      }
+      const asGuardian = await http(onServer)
+        .post("/v1/auth/account-type")
+        .set(auth(legacy.token))
+        .send({ type: "GUARDIAN" })
+        .expect(409);
+      expect(asGuardian.body).toMatchObject({
+        code: "ACCOUNT_TYPE_ALREADY_SET",
+        params: { type: "TALENT" },
+      });
+      const setup = await http(onServer)
+        .post("/v1/talents/me/guardian-setup")
+        .set(auth(legacy.token))
+        .send(CHILD)
+        .expect(403);
+      expect(setup.body.code).toBe("GUARDIAN_ACCOUNT_REQUIRED");
+      expect(
+        await prisma.talentProfile.count({ where: { userId: legacy.userId } }),
+      ).toBe(1);
+    });
+
+    it("a guardian account is still one, before and after setup", async () => {
+      const before = await makeUser("TALENT", { accountType: "KID_TALENT" });
+      const me = await http(onServer)
+        .get("/v1/me")
+        .set(auth(before.token))
+        .expect(200);
+      expect(me.body.guardian).toBe(true);
+      const after = await seedGuardian("PENDING");
+      const meAfter = await http(onServer)
+        .get("/v1/me")
+        .set(auth(after.token))
+        .expect(200);
+      expect(meAfter.body.guardian).toBe(true);
+    });
+  });
+
+  // ===========================================================================
   // On → off with data in place
   // ===========================================================================
 

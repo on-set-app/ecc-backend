@@ -1,4 +1,4 @@
-import { Prisma, type User } from "@prisma/client";
+import { Prisma, type TalentProfile, type User } from "@prisma/client";
 
 import type { SessionUser } from "@shared";
 
@@ -68,12 +68,13 @@ export function isEmailVerified(
  * row: the token service returns it with every pair). UX phase B4: `plan`
  * and `planChangedAt` (null until the first change). `guardian` (UX phase
  * B7) is present, true, only on a guardian account while GUARDIAN_MINORS is
- * on (`guardianMinors`); off, the answer is as before.
+ * on: `guardian` is that answer as the caller read it (guardianSessionFlag),
+ * false with the switch off, and the answer is then as before.
  */
 export function toTokenUser(
   user: User,
   typePending: boolean,
-  guardianMinors: boolean,
+  guardian: boolean,
 ): SessionUser {
   return {
     id: user.id,
@@ -86,18 +87,66 @@ export function toTokenUser(
     // UX phase B4: the plan and when it last changed (null until then).
     plan: user.plan,
     planChangedAt: user.planChangedAt?.toISOString() ?? null,
-    ...(guardianMinors && isGuardianAccount(user)
-      ? { guardian: true as const }
-      : {}),
+    ...(guardian && hasGuardianType(user) ? { guardian: true as const } : {}),
   };
+}
+
+/** The account's talent profile as the guardian rule reads it; null: none. */
+export type GuardianProfileFields = Pick<
+  TalentProfile,
+  "guardianSetupAt"
+> | null;
+
+/** A TALENT account of type KID_TALENT: a guardian account, or a legacy one. */
+function hasGuardianType(user: Pick<User, "role" | "accountType">): boolean {
+  return user.role === "TALENT" && user.accountType === "KID_TALENT";
 }
 
 /**
  * UX phase B7: a guardian account (B1 type GUARDIAN) is stored as a TALENT
- * account of type KID_TALENT; its one talent profile is the child's.
+ * account of type KID_TALENT; its one talent profile is the child's, made by
+ * guardian setup. B7 review: the onset backfill also typed every legacy
+ * minor's own account KID_TALENT (a TALENT account holding its own profile,
+ * guardianSetupAt NULL). That account is the minor's, not a guardian's, so
+ * a KID_TALENT account is a guardian account only while it has no profile
+ * (setup not run yet) or its profile is guardian-managed.
  */
 export function isGuardianAccount(
   user: Pick<User, "role" | "accountType">,
+  profile: GuardianProfileFields,
 ): boolean {
-  return user.role === "TALENT" && user.accountType === "KID_TALENT";
+  return (
+    hasGuardianType(user) &&
+    (profile === null || profile.guardianSetupAt !== null)
+  );
+}
+
+type GuardianDb = Pick<Prisma.TransactionClient, "talentProfile">;
+
+/**
+ * isGuardianAccount, reading the profile (deleted or not) only for a TALENT
+ * account of type KID_TALENT; every other account answers false unread.
+ */
+export async function readGuardianAccount(
+  db: GuardianDb,
+  user: Pick<User, "id" | "role" | "accountType">,
+): Promise<boolean> {
+  if (!hasGuardianType(user)) return false;
+  const profile = await db.talentProfile.findUnique({
+    where: { userId: user.id },
+    select: { guardianSetupAt: true },
+  });
+  return isGuardianAccount(user, profile);
+}
+
+/**
+ * The `guardian` answer for toTokenUser: false with the switch off, with no
+ * read (the answer is then as before B7); on, readGuardianAccount.
+ */
+export async function guardianSessionFlag(
+  db: GuardianDb,
+  user: Pick<User, "id" | "role" | "accountType">,
+  guardianMinors: boolean,
+): Promise<boolean> {
+  return guardianMinors && (await readGuardianAccount(db, user));
 }
