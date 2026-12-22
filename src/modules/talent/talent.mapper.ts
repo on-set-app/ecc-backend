@@ -27,6 +27,7 @@ import {
   TrainingEntry,
 } from "@shared";
 
+import { isGuardianManaged } from "../guardian/minor-reach";
 import { toMediaAssetView } from "../media/media.mapper";
 
 import { ageBucketOf, ageFromDob } from "./helpers/age";
@@ -296,18 +297,32 @@ export function toTalentPublicView(
     : (opts.audience ?? "CASTING");
   const now = opts.now ?? new Date();
   const owner = toOwnerView(talent, opts.verified ?? false, now);
+  // UX phase B7: a guardian-managed profile says so to its owner and to
+  // casting audiences; only the owner sees the guardian's name and state.
+  const guardianManaged = isGuardianManaged(talent);
   if (audience === "OWNER") {
-    if (opts.creditCount === undefined) return owner;
+    const ownerGuardian = guardianManaged
+      ? {
+          guardianManaged: true as const,
+          guardianName: talent.guardianName ?? "",
+          ...(talent.guardianConsentStatus !== null && {
+            guardianConsentStatus: talent.guardianConsentStatus,
+          }),
+        }
+      : {};
+    if (opts.creditCount === undefined) return { ...owner, ...ownerGuardian };
     return {
       ...owner,
       readiness: computeReadiness(
         readinessInputOf(talent, talent.mediaAssets ?? [], opts.creditCount),
       ),
+      ...ownerGuardian,
     };
   }
   const casting = audience === "CASTING";
   const revealBody = casting && opts.revealWeight === true;
   return {
+    ...(casting && guardianManaged && { guardianManaged: true as const }),
     ...ownerOnlyEmpty(),
     socialLinks:
       casting && opts.revealContact === true ? owner.socialLinks : [],
@@ -562,6 +577,8 @@ export function toTalentSearchRow(
     reel: toSearchReel(assets),
     // Talent profile phase (B4): from the stored readiness.
     tabReady: tabReadyOf(categories, talent.readyTabs),
+    // UX phase B7
+    ...(isGuardianManaged(talent) && { guardianManaged: true as const }),
   };
 }
 

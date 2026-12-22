@@ -17,6 +17,7 @@ import { z } from "zod";
 import { AppConfigService } from "../../config/config.service";
 import { PrismaService } from "../../infra/prisma/prisma.service";
 import type { IdentityConfigView, IdentitySessionView } from "@shared";
+import { followGuardianVerificationInTx } from "../guardian/guardian-consent";
 import {
   announceSeatEarned,
   qualifyReferralInTx,
@@ -411,6 +412,9 @@ export class DiditService {
             idVerifiedAt: status === "APPROVED" ? reviewedAt : null,
           },
         });
+        // UX phase B7: the child profile's consent follows the guardian's
+        // check, like idVerifiedAt just did.
+        await followGuardianVerificationInTx(tx, userId, status);
         // Talent referral program (contract §6): a live approval qualifies
         // the talent's redemption in this same transaction.
         if (status === "APPROVED" && reviewedAt && stamped.count > 0) {

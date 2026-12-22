@@ -9,6 +9,7 @@ import { TalentBlockAdminController } from "./block/talent-block-admin.controlle
 import { TalentBlockAdminService } from "./block/talent-block-admin.service";
 import { TalentBlockRepository } from "./block/talent-block.repository";
 import { TalentBlockService } from "./block/talent-block.service";
+import { GuardianSetupService } from "./guardian-setup.service";
 import { SavedTalentController } from "./saved/saved-talent.controller";
 import { SavedTalentRepository } from "./saved/saved-talent.repository";
 import { SavedTalentService } from "./saved/saved-talent.service";
@@ -40,6 +41,8 @@ import { TalentService } from "./talent.service";
     TalentBlockAdminService,
     SavedTalentService,
     SavedTalentRepository,
+    // UX phase B7
+    GuardianSetupService,
   ],
   exports: [TalentService, TalentRepository],
 })

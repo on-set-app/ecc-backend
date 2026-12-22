@@ -14,6 +14,7 @@ import { PrincipalStatusService } from "../../infra/principal/principal-status.s
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
 import { readTypePending, toTokenUser } from "../auth/session-user";
+import { GuardianMinors } from "../guardian/guardian-minors";
 
 import { closeAccountActivity } from "./account-closure";
 import { emitSettled } from "../../common/events/emit-settled";
@@ -29,6 +30,8 @@ export class UsersService {
     private readonly prisma: PrismaService,
     private readonly principals: PrincipalStatusService,
     private readonly events: EventEmitter2,
+    // UX phase B7: the `guardian` flag of the session user.
+    private readonly guardianMinors: GuardianMinors,
   ) {}
 
   /**
@@ -64,7 +67,11 @@ export class UsersService {
     const user = await this.prisma.user.findUniqueOrThrow({
       where: { id: userId },
     });
-    return toTokenUser(user, await readTypePending(this.prisma, userId));
+    return toTokenUser(
+      user,
+      await readTypePending(this.prisma, userId),
+      this.guardianMinors.isOn(),
+    );
   }
 
   /**

@@ -1,6 +1,10 @@
 import type { DiditVerification, Verification } from "@prisma/client";
 
-import { AdminVerificationView, VerificationView } from "@shared";
+import {
+  AdminVerificationProfile,
+  AdminVerificationView,
+  VerificationView,
+} from "@shared";
 
 import {
   toAdminVerificationView,
@@ -356,9 +360,54 @@ function talentProfileOf(
     dob: new Date("1995-04-02T00:00:00Z"),
     mediaAssets: [],
     deletedAt: null,
+    guardianSetupAt: null,
+    guardianName: null,
     ...overrides,
   };
 }
+
+describe("UX phase B7: a guardian's ID in the admin queue", () => {
+  const SETUP = new Date("2026-12-21T10:00:00Z");
+
+  // A talent's own filing: the producer fixture without a producer profile.
+  const talentFiling = (
+    talent: ReturnType<typeof talentProfileOf>,
+  ): VerificationWithApplicant => {
+    const row = producerRow({ deletedAt: new Date("2026-11-01T00:00:00Z") });
+    return {
+      ...row,
+      kind: "NATIONAL_ID",
+      user: { ...row.user, role: "TALENT", talentProfile: talent },
+    };
+  };
+
+  it("flags a guardian-managed profile and names the guardian", () => {
+    const profile = toAdminVerificationView(
+      talentFiling(
+        talentProfileOf({
+          guardianSetupAt: SETUP,
+          guardianName: "Guardian Name",
+        }),
+      ),
+    ).profile;
+    expect(profile).toMatchObject({
+      kind: "TALENT",
+      guardianManaged: true,
+      guardianName: "Guardian Name",
+    });
+    expect(() =>
+      AdminVerificationProfile.strict().parse(profile),
+    ).not.toThrow();
+  });
+
+  it("leaves both keys out for any other talent", () => {
+    const profile = toAdminVerificationView(
+      talentFiling(talentProfileOf()),
+    ).profile;
+    expect(profile).not.toHaveProperty("guardianManaged");
+    expect(profile).not.toHaveProperty("guardianName");
+  });
+});
 
 describe("follow-up #9: hasBackDocument on the admin view", () => {
   it("is true while the stored back side still exists", () => {

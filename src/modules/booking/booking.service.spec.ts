@@ -23,6 +23,7 @@ import {
 import { fakeProjectAccess } from "../../../test/helpers/project-access";
 import type { ProducerRepository } from "../producer/producer.repository";
 import type { TalentRepository } from "../talent/talent.repository";
+import { GuardianMinors } from "../guardian/guardian-minors";
 
 import { toBookingView, type BookingWithEmbeds } from "./booking.mapper";
 import type { BookingRepository } from "./booking.repository";
@@ -227,6 +228,7 @@ function makeTalent(overrides: Partial<TalentProfile> = {}): TalentProfile & {
     guardianPhone: null,
     guardianConsentUrl: null,
     guardianConsentStatus: null,
+    guardianSetupAt: null,
     stageName: null,
     slug: null,
     weightKg: null,
@@ -357,6 +359,7 @@ function makeService(
     producers?: ReturnType<typeof makeProducerRepo>;
     events?: { emitAsync: jest.Mock };
     access?: ReturnType<typeof fakeProjectAccess>["access"];
+    guardianMinors?: boolean;
   } = {},
 ) {
   const bookings = overrides.bookings ?? makeBookingRepo();
@@ -369,6 +372,7 @@ function makeService(
     producers as unknown as ProducerRepository,
     events as unknown as EventEmitter2,
     overrides.access ?? fakeProjectAccess().access,
+    GuardianMinors.fixed(overrides.guardianMinors ?? false),
   );
   return { service, bookings, talents, producers, events };
 }
@@ -600,6 +604,98 @@ describe("BookingService.issue", () => {
 // =============================================================================
 // accept()
 // =============================================================================
+
+describe("UX phase B7: offers and age groups", () => {
+  const ADULT = {
+    isMinor: false,
+    dob: new Date("1995-01-01T00:00:00Z"),
+    guardianSetupAt: null,
+    guardianConsentStatus: null,
+  };
+  const CHILD = {
+    isMinor: true,
+    dob: new Date("2016-01-01T00:00:00Z"),
+    guardianSetupAt: new Date("2026-12-21T00:00:00Z"),
+    guardianConsentStatus: "APPROVED",
+  };
+
+  function preflightFor(
+    talent: Record<string, unknown>,
+    ageGroup: "KID" | "ADULT" | null,
+  ) {
+    return {
+      id: "a1",
+      status: "SHORTLISTED",
+      roleId: "r1",
+      talentId: "t1",
+      talent: { blockedProducers: [] as string[], ...talent },
+      role: {
+        id: "r1",
+        closedAt: null,
+        payStatus: "PAID",
+        payAmountEgp: 50000,
+        ageGroup,
+        project: { id: "proj1", status: "PUBLISHED", producerId: "p1" },
+      },
+    };
+  }
+
+  async function issueWith(
+    talent: Record<string, unknown>,
+    ageGroup: "KID" | "ADULT" | null,
+    guardianMinors: boolean,
+  ): Promise<unknown> {
+    const bookings = makeBookingRepo();
+    bookings.findApplicationForIssue.mockResolvedValueOnce(
+      preflightFor(talent, ageGroup),
+    );
+    // Past the age rule, the next check answers: proof the rule let it by.
+    bookings.findActiveByRoleAndTalent.mockResolvedValueOnce({
+      id: "b-existing",
+      status: "ISSUED",
+    });
+    const { service } = makeService({ bookings, guardianMinors });
+    return service.issue("u-prod", "a1", {}).catch((e: unknown) => e);
+  }
+
+  it("switch on: a KID role takes a guardian-managed child with approved consent", async () => {
+    expect(await issueWith(CHILD, "KID", true)).toBeInstanceOf(
+      BookingActiveConflictError,
+    );
+  });
+
+  it("switch on: across the age groups is BOOKING_NOT_ALLOWED with the reason", async () => {
+    expect(await issueWith(ADULT, "KID", true)).toMatchObject({
+      code: "BOOKING_NOT_ALLOWED",
+      params: { reason: "ROLE_FOR_MINORS" },
+    });
+    expect(await issueWith(CHILD, null, true)).toMatchObject({
+      code: "BOOKING_NOT_ALLOWED",
+      params: { reason: "ROLE_FOR_ADULTS" },
+    });
+  });
+
+  it("switch on: a child whose consent is not approved is TALENT_MINOR_CONSENT_REQUIRED", async () => {
+    expect(
+      await issueWith(
+        { ...CHILD, guardianConsentStatus: "REJECTED" },
+        "KID",
+        true,
+      ),
+    ).toMatchObject({ code: "TALENT_MINOR_CONSENT_REQUIRED", status: 403 });
+  });
+
+  it("switch off: no offer to a guardian-managed child; everything else as before", async () => {
+    expect(await issueWith(CHILD, "KID", false)).toMatchObject({
+      code: "BOOKING_NOT_ALLOWED",
+      params: { reason: "ROLE_FOR_ADULTS" },
+    });
+    // An adult on a legacy KID role meets today's checks only.
+    expect(await issueWith(ADULT, "KID", false)).toBeInstanceOf(
+      BookingActiveConflictError,
+    );
+  });
+});
 
 describe("BookingService.accept", () => {
   it("throws NotFoundError if booking belongs to another talent", async () => {

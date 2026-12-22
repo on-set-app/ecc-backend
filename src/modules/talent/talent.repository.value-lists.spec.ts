@@ -17,9 +17,20 @@ const FILTER: TalentSearchFilter = {
   limit: 20,
   requestingProducerId: "p1",
   producerVerified: false,
+  // UX phase B7: switch off, so minors follow today's rule.
+  minors: { switchOn: false, verifiedProducer: false },
 };
 
 type Where = Record<string, unknown> & { AND: unknown[] };
+
+// UX phase B7: the minor rule leads the AND (minorReachableWhere); with the
+// switch off, today's rule, never a guardian-managed profile.
+const MINOR_RULE = {
+  OR: [
+    { isMinor: false },
+    { guardianConsentStatus: "APPROVED", guardianSetupAt: null },
+  ],
+};
 
 async function whereFor(filter: TalentSearchFilter): Promise<Where> {
   const talentProfile = { findMany: jest.fn().mockResolvedValue([]) };
@@ -45,10 +56,7 @@ describe("TalentRepository.search — visibility (UX phase B3a)", () => {
     for (const producerVerified of [false, true]) {
       const where = await whereFor({ ...FILTER, producerVerified });
       expect(where.NOT).toEqual({ blockedProducers: { has: "p1" } });
-      expect(where.OR).toEqual([
-        { isMinor: false },
-        { AND: [{ isMinor: true }, { guardianConsentStatus: "APPROVED" }] },
-      ]);
+      expect(where.AND[0]).toEqual(MINOR_RULE);
       expect(where.deletedAt).toBeNull();
       expect(where.hiddenAt).toBeNull();
     }
@@ -61,7 +69,7 @@ describe("TalentRepository.search — look and level filters (UX phase B3a)", ()
     for (const key of ["eyeColor", "hairColor", "build", "clothingSize"]) {
       expect(where).not.toHaveProperty(key);
     }
-    expect(where.AND).toEqual([]);
+    expect(where.AND).toEqual([MINOR_RULE]);
   });
 
   it("matches each look filter exactly, alone and together", async () => {
@@ -93,6 +101,7 @@ describe("TalentRepository.search — look and level filters (UX phase B3a)", ()
       ],
     });
     expect(where.AND).toEqual([
+      MINOR_RULE,
       {
         OR: [
           { skillsDetailed: { array_contains: [{ level: "بطلاقة" }] } },
@@ -115,8 +124,8 @@ describe("TalentRepository.search — look and level filters (UX phase B3a)", ()
       ageRange: { min: 20, max: 30 },
       skillLevels: [["معتمد"]],
     });
-    expect(where.AND).toHaveLength(3);
-    expect(where.AND[2]).toEqual({
+    expect(where.AND).toHaveLength(4);
+    expect(where.AND[3]).toEqual({
       OR: [{ skillsDetailed: { array_contains: [{ level: "معتمد" }] } }],
     });
   });
@@ -128,6 +137,7 @@ describe("openableByProducer — visibility (UX phase B3a)", () => {
       id: "p1",
       canSearchTalent: true,
       verified,
+      minors: { switchOn: false, verifiedProducer: verified },
     });
     const [, openBy] = where.AND as [unknown, { OR: unknown[] }];
     return openBy.OR[0];
@@ -145,6 +155,7 @@ describe("openableByProducer — visibility (UX phase B3a)", () => {
       id: "p1",
       canSearchTalent: true,
       verified: false,
+      minors: { switchOn: false, verifiedProducer: false },
     });
     const [, openBy] = where.AND as [unknown, { OR: unknown[] }];
     expect(openBy.OR).toHaveLength(3);

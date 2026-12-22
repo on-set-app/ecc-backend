@@ -5,6 +5,7 @@ import type {
   BookingCancelReason,
   MediaAsset,
   ProducerProfile,
+  TalentProfile,
 } from "@prisma/client";
 
 import {
@@ -15,6 +16,7 @@ import {
   Events,
   LIVE_APPLICATION_STATUSES,
   NO_SKILL_HITS,
+  type AgeGroupRefusalReason,
   type ApplicationListResult,
   type BulkRejectApplicationsResult,
   type ApplicationStatusChangedPayload,
@@ -39,11 +41,14 @@ import {
   ApplicationExistsError,
   ApplicationInvalidTransitionError,
   ApplicationNotAllowedError,
+  MinorConsentRequiredError,
   RoleNotOpenError,
 } from "../../common/errors/domain-errors";
 import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import { consentWrite } from "../consent/consent-write";
+import { GuardianMinors } from "../guardian/guardian-minors";
+import { ageGroupRefusal, isKidRole } from "../guardian/minor-reach";
 import { ProducerRepository } from "../producer/producer.repository";
 import {
   hiddenFromMember,
@@ -113,6 +118,36 @@ const OFFER_CANCELLED_BY: Partial<
  */
 export const APPLY_REFUSED_PRODUCER_BLOCKED = "PRODUCER_BLOCKED";
 
+/** UX phase B7: what the age-group refusals say (params.reason is the code). */
+const AGE_GROUP_REFUSAL_MESSAGES: Record<AgeGroupRefusalReason, string> = {
+  ROLE_FOR_MINORS: "This role is for guardian-managed minor profiles",
+  ROLE_FOR_ADULTS: "This role is for adult talent",
+};
+
+/**
+ * UX phase B7, switch on: a role for minors takes guardian-managed profiles
+ * whose guardian consent is approved; any other role takes adults only.
+ */
+function assertAgeGroupMayApply(
+  talent: TalentProfile,
+  role: { readonly ageGroup: string | null },
+): void {
+  const refusal = ageGroupRefusal(talent, role);
+  if (refusal !== null) {
+    throw new ApplicationNotAllowedError(
+      AGE_GROUP_REFUSAL_MESSAGES[refusal],
+      undefined,
+      { reason: refusal },
+    );
+  }
+  if (isKidRole(role) && talent.guardianConsentStatus !== "APPROVED") {
+    throw new MinorConsentRequiredError(
+      "Guardian consent required",
+      "The guardian's ID verification must be approved before applying.",
+    );
+  }
+}
+
 // The talent-facing message per not-open reason. A deleted, suspended or
 // hidden producer gets the generic one: their account state is not the
 // talent's to learn.
@@ -150,6 +185,8 @@ export class ApplicationService {
     private readonly notes: ApplicationNoteRepository,
     // UX phase B6: the owner or a team member whose permission allows it.
     private readonly access: ProjectAccessService,
+    // UX phase B7: roles for guardian-managed minors.
+    private readonly guardianMinors: GuardianMinors,
   ) {}
 
   // ===========================================================================
@@ -217,7 +254,8 @@ export class ApplicationService {
 
     // 4. Project state check via a side query. Cheap because we already
     // need the role for the Prisma create's `connect` call.
-    const role = await this.findOpenRole(roleId);
+    const switchOn = this.guardianMinors.isOn();
+    const role = await this.findOpenRole(roleId, switchOn);
 
     // Round 4 simplification 02: no applying to a producer the talent has
     // blocked. Only the talent sees this answer, so it can name the block;
@@ -240,12 +278,18 @@ export class ApplicationService {
     // Decision F (2026-09-15, QA F-13/T-20/P-27): gender and age stay soft —
     // the producer sees the mismatch — but a minor is hard-blocked. Since
     // 2026-11-02 ON-SET has no minor roles, so a legacy KID row is no
-    // exception.
-    const age = ageFrom(talent.dob ?? null);
-    const isMinor =
-      talent.isMinor === true || (age !== null && age < TALENT_MIN_AGE_YEARS);
-    if (isMinor) {
-      throw new ApplicationNotAllowedError("This role is for adult talent");
+    // exception. UX phase B7: with the switch on, roles for guardian-managed
+    // minors take exactly those profiles, with approved guardian consent,
+    // and every other role adults only.
+    if (switchOn) {
+      assertAgeGroupMayApply(talent, role);
+    } else {
+      const age = ageFrom(talent.dob ?? null);
+      const isMinor =
+        talent.isMinor === true || (age !== null && age < TALENT_MIN_AGE_YEARS);
+      if (isMinor) {
+        throw new ApplicationNotAllowedError("This role is for adult talent");
+      }
     }
 
     // Score the application against the role's brief. Frozen here because
@@ -768,12 +812,13 @@ export class ApplicationService {
    */
   private async findOpenRole(
     roleId: string,
+    guardianMinors: boolean,
   ): Promise<{ id: string; ageGroup: string | null }> {
     const role = await this.repo.findRoleForApply(roleId);
     if (!role) {
       throw new NotFoundError("Role not found");
     }
-    const reason = roleNotOpenReason(role, new Date());
+    const reason = roleNotOpenReason(role, new Date(), { guardianMinors });
     if (reason !== null) {
       throw new RoleNotOpenError(ROLE_NOT_OPEN_MESSAGES[reason]);
     }

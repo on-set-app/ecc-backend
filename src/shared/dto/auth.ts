@@ -148,6 +148,10 @@ export const TokenPair = z.object({
     // readers and admin token answers (which have none) still parse.
     plan: z.enum(AccountPlanValues).optional(),
     planChangedAt: z.string().nullable().optional(),
+    // UX phase B7: true on a guardian account (B1 type GUARDIAN), absent on
+    // every other account. A guardian without a profile goes to guardian
+    // setup, not to the talent setup.
+    guardian: z.literal(true).optional(),
   }),
   // True only when this call created the account; false otherwise (a
   // sign-in, a sign-up that became a sign-in, an Apple/Google link, a

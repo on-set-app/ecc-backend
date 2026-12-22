@@ -9,6 +9,7 @@ import {
 } from "../../common/errors/domain-errors";
 import type { PrincipalStatusService } from "../../infra/principal/principal-status.service";
 import type { PrismaService } from "../../infra/prisma/prisma.service";
+import { GuardianMinors } from "../guardian/guardian-minors";
 
 import { UsersService } from "./users.service";
 
@@ -69,6 +70,7 @@ describe("UsersService.recordConsent", () => {
       prisma as unknown as PrismaService,
       PRINCIPALS,
       EVENTS,
+      GuardianMinors.fixed(false),
     );
 
     await svc.recordConsent(
@@ -104,6 +106,7 @@ describe("UsersService.recordConsent", () => {
       prisma as unknown as PrismaService,
       PRINCIPALS,
       EVENTS,
+      GuardianMinors.fixed(false),
     );
 
     await expect(
@@ -136,6 +139,7 @@ describe("UsersService.softDeleteAccount", () => {
       prisma as unknown as PrismaService,
       PRINCIPALS,
       EVENTS,
+      GuardianMinors.fixed(false),
     );
     await svc.softDeleteAccount("u1");
 
@@ -159,6 +163,7 @@ describe("UsersService.softDeleteAccount", () => {
       prisma as unknown as PrismaService,
       PRINCIPALS,
       EVENTS,
+      GuardianMinors.fixed(false),
     );
     await expect(svc.softDeleteAccount("u1")).rejects.toBeInstanceOf(
       NotFoundError,
@@ -175,6 +180,7 @@ describe("UsersService.softDeleteAccount", () => {
       prisma as unknown as PrismaService,
       PRINCIPALS,
       EVENTS,
+      GuardianMinors.fixed(false),
     );
     await expect(svc.softDeleteAccount("u1")).rejects.toBeInstanceOf(
       NotFoundError,
@@ -194,6 +200,7 @@ describe("UsersService.softDeleteAccount — suspension (QA 2026-11-02)", () => 
       prisma as unknown as PrismaService,
       PRINCIPALS,
       EVENTS,
+      GuardianMinors.fixed(false),
     );
     await expect(svc.softDeleteAccount("u1")).rejects.toBeInstanceOf(
       AccountSuspendedError,
@@ -209,6 +216,7 @@ describe("UsersService.setFullName", () => {
       prisma as unknown as PrismaService,
       PRINCIPALS,
       EVENTS,
+      GuardianMinors.fixed(false),
     );
 
     await svc.setFullName("u1", "Mona Zaki");

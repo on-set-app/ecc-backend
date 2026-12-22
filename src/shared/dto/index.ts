@@ -37,6 +37,8 @@ export * from "./common";
 export * from "./consent";
 // UX phase B4: plans.
 export * from "./plan";
+// UX phase B7: guardian-managed minors.
+export * from "./guardian";
 export * from "./admin-metrics";
 // UX phase B3a.
 export * from "./skill-level-criteria";

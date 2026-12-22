@@ -30,7 +30,11 @@ describe("integration — close minor roles", () => {
   }
 
   let phoneSeq = 0;
-  async function talent(dob: string, isMinor = false): Promise<string> {
+  async function talent(
+    dob: string,
+    isMinor = false,
+    guardianSetupAt: Date | null = null,
+  ): Promise<string> {
     phoneSeq += 1;
     const user = await prisma.user.create({
       data: {
@@ -45,6 +49,7 @@ describe("integration — close minor roles", () => {
         displayName: `Talent ${phoneSeq}`,
         dob: new Date(dob),
         isMinor,
+        guardianSetupAt,
         gender: "FEMALE",
         city: "Cairo",
         governorate: "Cairo",
@@ -159,11 +164,14 @@ describe("integration — close minor roles", () => {
     );
 
     return {
+      producerId: producer.id,
       roles: { kidRange, kidGroup, teenMax, adult },
       apps: { teenOnAdult, flaggedOnAdult, adultOnAdult },
       offerOnKid,
       acceptedOnTeen,
       adultOffer,
+      app,
+      booking,
     };
   }
 
@@ -234,5 +242,83 @@ describe("integration — close minor roles", () => {
       bookingsFlagged: [],
     });
     expect(await prisma.bookingAttention.count()).toBe(1);
+  });
+
+  // UX phase B7: the GUARDIAN_MINORS switch.
+  describe("UX phase B7: guardian minors switch", () => {
+    async function guardianWorld() {
+      const w = await world();
+      const child = await talent("2016-01-01T00:00:00.000Z", true, NOW);
+      const childOnKid = await w.app(w.roles.kidGroup.id, child, "SHORTLISTED");
+      const childOnAdult = await w.app(w.roles.adult.id, child);
+      // A second application on the same KID role, by a legacy minor.
+      const legacy = await talent("2012-01-01T00:00:00.000Z", true);
+      const legacyOnKid = await w.app(w.roles.kidGroup.id, legacy);
+      const childOffer = await w.booking(
+        childOnKid.id,
+        w.roles.kidGroup.id,
+        child,
+        "ISSUED",
+      );
+      return { ...w, childOnKid, childOnAdult, legacyOnKid, childOffer };
+    }
+
+    it("off: KID roles and a guardian-managed child's activity wind down as before", async () => {
+      const w = await guardianWorld();
+      const report = await closeMinorRoles(prisma, {
+        now: NOW,
+        dryRun: true,
+        guardianMinors: false,
+      });
+      expect(report.rolesClosed).toContain(w.roles.kidGroup.id);
+      expect(new Set(report.applicationsWithdrawn)).toEqual(
+        new Set([
+          w.apps.teenOnAdult.id,
+          w.apps.flaggedOnAdult.id,
+          w.childOnKid.id,
+          w.childOnAdult.id,
+          w.legacyOnKid.id,
+        ]),
+      );
+      expect(report.offersCancelled).toContain(w.childOffer.id);
+    });
+
+    it("on: a KID role and a guardian-managed child's activity on it stay; the rest winds down", async () => {
+      const w = await guardianWorld();
+      const report = await closeMinorRoles(prisma, {
+        now: NOW,
+        dryRun: false,
+        guardianMinors: true,
+      });
+
+      expect(new Set(report.rolesClosed)).toEqual(
+        new Set([w.roles.kidRange.id, w.roles.teenMax.id]),
+      );
+      expect(new Set(report.applicationsWithdrawn)).toEqual(
+        new Set([
+          w.apps.teenOnAdult.id,
+          w.apps.flaggedOnAdult.id,
+          w.childOnAdult.id,
+          w.legacyOnKid.id,
+        ]),
+      );
+      expect(new Set(report.offersCancelled)).toEqual(
+        new Set([w.offerOnKid.id]),
+      );
+      expect(report.bookingsFlagged).toEqual([w.acceptedOnTeen.id]);
+
+      const kidRole = await prisma.role.findUniqueOrThrow({
+        where: { id: w.roles.kidGroup.id },
+      });
+      expect(kidRole.closedAt).toBeNull();
+      const kept = await prisma.application.findUniqueOrThrow({
+        where: { id: w.childOnKid.id },
+      });
+      expect(kept.status).toBe("SHORTLISTED");
+      const offer = await prisma.booking.findUniqueOrThrow({
+        where: { id: w.childOffer.id },
+      });
+      expect(offer.status).toBe("ISSUED");
+    });
   });
 });

@@ -29,6 +29,7 @@ import {
   TalentPromptValues,
   StoredGenderValues,
   TravelReadinessInputValues,
+  VerificationStatusValues,
   type AvailabilityStatus,
   type AvailabilityStatusInput,
   type Gender,
@@ -1082,6 +1083,8 @@ export const TalentSearchRow = z.object({
   reel: TalentSearchReel.nullable().optional(),
   // Talent profile phase (B4): ready per tab, from the stored readiness.
   tabReady: TabReadyView.optional(),
+  // UX phase B7: true on a guardian-managed child profile; ABSENT otherwise.
+  guardianManaged: z.literal(true).optional(),
 });
 export type TalentSearchRow = z.infer<typeof TalentSearchRow>;
 
@@ -1277,6 +1280,16 @@ export const TalentPublicView = z.object({
   // reads, so the app can offer Share; ABSENT for the owner (who has
   // `visibility`), anonymous readers and other talents. Never says why not.
   shareable: z.boolean().optional(),
+  // UX phase B7: a child's profile managed by its guardian's account. True on
+  // the owner and casting (producer, admin) views of such a profile; ABSENT
+  // on every other profile. Its idVerifiedAt is the guardian's verification.
+  guardianManaged: z.literal(true).optional(),
+  // UX phase B7, owner view of a guardian-managed profile only: the
+  // guardian's name as given at setup, and the consent state (APPROVED once
+  // the guardian's own ID verification is approved; only then does the
+  // profile reach verified producers).
+  guardianName: z.string().optional(),
+  guardianConsentStatus: z.enum(VerificationStatusValues).optional(),
 });
 export type TalentPublicView = z.infer<typeof TalentPublicView>;
 

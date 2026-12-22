@@ -3,6 +3,7 @@ import type { EventEmitter2 } from "@nestjs/event-emitter";
 import { TalentSearchQuery } from "@shared";
 
 import { TalentProfileUnavailableError } from "../../common/errors/domain-errors";
+import { GuardianMinors } from "../guardian/guardian-minors";
 import type { ProducerRepository } from "../producer/producer.repository";
 import type { SkillPickValidator } from "../skill-taxonomy/skill-picks";
 
@@ -91,6 +92,7 @@ function make(
     producers as unknown as ProducerRepository,
     { emitAsync: jest.fn() } as unknown as EventEmitter2,
     { resolve: jest.fn() } as unknown as SkillPickValidator,
+    GuardianMinors.fixed(false),
   );
   return { svc, repo };
 }

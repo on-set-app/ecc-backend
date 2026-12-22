@@ -1342,6 +1342,8 @@ export const ConsentTickKindValues = [
   "OFFER_NO_PAYMENTS_OR_CONTRACTS",
   "REPORT_GOOD_FAITH",
   "PLAN_CONFIRMATION",
+  // UX phase B7: the guardian's tick at guardian setup (required there).
+  "GUARDIAN_CONSENT",
 ] as const;
 export type ConsentTickKind = (typeof ConsentTickKindValues)[number];
 
@@ -1360,6 +1362,8 @@ export const ConsentContextTypeValues = [
   "REPORT",
   // UX phase B4: a plan change (PlanChange row).
   "PLAN_CHANGE",
+  // UX phase B7: the guardian consent tick, given for the child's profile.
+  "TALENT_PROFILE",
 ] as const;
 export type ConsentContextType = (typeof ConsentContextTypeValues)[number];
 
