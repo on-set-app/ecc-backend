@@ -9,11 +9,15 @@
  * talents under 18, cancels ISSUED offers on those roles (or to minors) and
  * queues ACCEPTED ones for an admin (BookingAttention, MINOR_ROLE). No
  * notifications are sent; see src/modules/project/minor-roles-cleanup.ts.
+ *
+ * UX phase B7: reads GUARDIAN_MINORS like the app; with it on, KID roles and
+ * guardian-managed children's activity on them are left alone.
  */
 import { parseArgs } from "node:util";
 
 import { PrismaClient } from "@prisma/client";
 
+import { GuardianMinorsSwitch } from "../src/config/env.schema";
 import { closeMinorRoles } from "../src/modules/project/minor-roles-cleanup";
 
 async function main(): Promise<void> {
@@ -22,10 +26,17 @@ async function main(): Promise<void> {
     strict: true,
   });
   const dryRun = values["dry-run"] ?? false;
+  // UX phase B7: an unknown value fails here, before any read or write.
+  const guardianMinors =
+    GuardianMinorsSwitch.parse(process.env.GUARDIAN_MINORS) === "on";
 
   const prisma = new PrismaClient();
   try {
-    const report = await closeMinorRoles(prisma, { now: new Date(), dryRun });
+    const report = await closeMinorRoles(prisma, {
+      now: new Date(),
+      dryRun,
+      guardianMinors,
+    });
     const verb = dryRun ? "would" : "did";
     const line = (label: string, ids: readonly string[]): string =>
       `  ${verb} ${label}: ${ids.length}${ids.length ? `\n    ${ids.join("\n    ")}` : ""}`;
@@ -33,6 +44,7 @@ async function main(): Promise<void> {
     console.log(
       [
         `[close-minor-roles]${dryRun ? " DRY RUN — nothing written" : ""}`,
+        `  GUARDIAN_MINORS ${guardianMinors ? "on" : "off"}`,
         line("close roles", report.rolesClosed),
         line("withdraw applications", report.applicationsWithdrawn),
         line("cancel offers", report.offersCancelled),

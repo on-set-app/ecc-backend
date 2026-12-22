@@ -11,7 +11,6 @@ import {
 } from "@nestjs/common";
 
 import {
-  AddRoleInput as AddRoleInputSchema,
   CreateProjectCoverUrlInput as CreateProjectCoverUrlInputSchema,
   CreateProjectInput as CreateProjectInputSchema,
   ListMyProjectsQuery as ListMyProjectsQuerySchema,
@@ -19,7 +18,6 @@ import {
   ReopenApplicationsInput as ReopenApplicationsInputSchema,
   SubmitProjectInput as SubmitProjectInputSchema,
   UpdateProjectInput as UpdateProjectInputSchema,
-  type AddRoleInput,
   type CreateProjectCoverUrlInput,
   type CreateProjectInput,
   type ListMyProjectsQuery,
@@ -43,6 +41,7 @@ import { Roles } from "../../common/decorators/roles.decorator";
 import { ZodValidationPipe } from "../../common/pipes/zod-validation.pipe";
 
 import { ProjectService } from "./project.service";
+import { AddRoleBodyPipe, type AddRoleWrite } from "./role-body.pipe";
 
 // =============================================================================
 // Producer-side project endpoints. Sprint 1 surface only — submit / close /
@@ -148,7 +147,8 @@ export class ProjectController {
   async addRole(
     @CurrentUser() user: AuthUser,
     @Param("projectId") projectId: string,
-    @Body(new ZodValidationPipe(AddRoleInputSchema)) body: AddRoleInput,
+    // UX phase B7: ageGroup KID with the switch on (role-body.pipe.ts).
+    @Body(AddRoleBodyPipe) body: AddRoleWrite,
   ): Promise<RoleView> {
     return this.projects.addRole(user.userId, projectId, body);
   }
@@ -211,6 +211,21 @@ export class ProjectController {
     @Param("id") id: string,
   ): Promise<ProjectView> {
     return this.projects.close(user.userId, id);
+  }
+
+  /**
+   * UX phase B3b — archive a live project back to drafts (off discovery,
+   * re-published through submit). 200 with the project; an archived draft
+   * answers 200 unchanged. 409 PROJECT_HAS_LIVE_BOOKINGS as for close, 409
+   * PROJECT_INVALID_TRANSITION from any other state.
+   */
+  @Post(":id/archive")
+  @HttpCode(200)
+  async archive(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+  ): Promise<ProjectView> {
+    return this.projects.archive(user.userId, id);
   }
 
   /**

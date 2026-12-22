@@ -247,6 +247,16 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
       title: "Booking cancelled",
       body: "Your booking of {talent} for {role} on {project} was cancelled.",
     },
+    // UX phase B6. {producer} is the project's company (invite) or the new
+    // teammate's company (joined); never a person's own name.
+    PROJECT_TEAM_INVITE: {
+      title: "Project team invite",
+      body: "{producer} invited you to work on {project} with them.",
+    },
+    PROJECT_TEAM_JOINED: {
+      title: "New teammate",
+      body: "{producer} joined the team on {project}.",
+    },
   },
   // Arabic copy is gender-neutral: an actor's name never drives a gendered
   // verb ("قبل/قبلت" read as a form, not a sentence), and the reader is
@@ -411,6 +421,14 @@ const TEMPLATES: Record<SupportedLocale, TemplatesByLocale> = {
     PRODUCER_BOOKING_CANCELLED: {
       title: "الحجز اتلغى",
       body: "حجز {talent} لدور {role} في {project} اتلغى.",
+    },
+    PROJECT_TEAM_INVITE: {
+      title: "دعوة لفريق مشروع",
+      body: "دعوة من {producer} للشغل معاهم على مشروع {project}.",
+    },
+    PROJECT_TEAM_JOINED: {
+      title: "عضو جديد في الفريق",
+      body: "انضمام {producer} لفريق مشروع {project}.",
     },
   },
 };

@@ -1,8 +1,14 @@
-import { SKILL_TAXONOMY_SEED } from "@shared";
+import { SKILL_TAXONOMY_SEED, skillTaxonomyEtag } from "@shared";
 
 import type { PrismaService } from "../../src/infra/prisma/prisma.service";
 import type { TokenService } from "../../src/modules/auth/tokens/token.service";
+import { LEVEL_SCALES_TAG } from "../../src/modules/skill-taxonomy/etag";
 import { buildSkillTaxonomySeedSql } from "../../src/modules/skill-taxonomy/seed/skill-taxonomy-migration-sql";
+
+// UX phase B3a: the ETag the read serves at a revision (with the level
+// scales' tag).
+export const skillsEtag = (revision: number): string =>
+  skillTaxonomyEtag(revision, LEVEL_SCALES_TAG);
 
 /**
  * Put the skills taxonomy back to exactly what the migration seeded. Suites

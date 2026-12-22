@@ -1,5 +1,10 @@
 import { Injectable } from "@nestjs/common";
-import type { Prisma, Project, ProjectStatus } from "@prisma/client";
+import type {
+  Prisma,
+  Project,
+  ProjectMemberPermission,
+  ProjectStatus,
+} from "@prisma/client";
 
 import {
   ApplicationStatuses,
@@ -19,6 +24,7 @@ import {
   type ConsentWrite,
 } from "../consent/consent-write";
 
+import { CLOSABLE_PROJECT_WHERE } from "./project-lifecycle.rules";
 import type { ProjectWithRoles } from "./project.mapper";
 
 /** One booking standing between a project and being closed. */
@@ -36,13 +42,34 @@ export interface LiveBookingBlocker {
  */
 export type ProjectStatsRow = ProjectStats;
 
+/** UX phase B6: a dashboard list row (see listForUser). */
+export type ProjectListRow = ProjectWithRoles & {
+  producer: { userId: string; companyName: string };
+  members: { permission: ProjectMemberPermission }[];
+};
+
 export type CloseProjectResult =
   | { raced: true; liveBookingCount: number }
+  // UX phase B3b: the project left the closable states since the caller read
+  // it (a live edit, a close or a submit got there first). Nothing written.
+  | { raced: false; stale: true }
   | {
       raced: false;
+      stale?: false;
       project: ProjectWithRoles;
       rolesClosed: number;
     };
+
+/** UX phase B3b: what archiveProject did. */
+export type ArchiveProjectResult =
+  | { outcome: "ARCHIVED"; project: ProjectWithRoles }
+  // An ISSUED or ACCEPTED booking landed after the caller's check.
+  | { outcome: "LIVE_BOOKINGS" }
+  // No longer PUBLISHED (archived, closed or sent to review meanwhile).
+  | { outcome: "STALE" };
+
+/** Thrown inside closeProject's transaction to roll the role writes back. */
+class ProjectLeftClosableStates extends Error {}
 
 @Injectable()
 export class ProjectRepository {
@@ -56,19 +83,33 @@ export class ProjectRepository {
     });
   }
 
-  /** Producer dashboard list. Newest first; optional status filter. */
-  listForProducer(
-    producerId: string,
+  /**
+   * Producer dashboard list. Newest first; optional status filter. UX phase
+   * B6: `scope` is the caller's own projects, or those and their member
+   * projects (ProjectAccessService.memberProjects); each row carries its
+   * owner and the reader's membership.
+   */
+  listForUser(
+    userId: string,
+    scope: Prisma.ProjectWhereInput,
     filter: { status?: ProjectStatus } = {},
-  ): Promise<ProjectWithRoles[]> {
+  ): Promise<ProjectListRow[]> {
     return this.prisma.project.findMany({
       where: {
-        producerId,
-        deletedAt: null,
-        ...(filter.status ? { status: filter.status } : {}),
+        AND: [
+          scope,
+          {
+            deletedAt: null,
+            ...(filter.status ? { status: filter.status } : {}),
+          },
+        ],
       },
       orderBy: { createdAt: "desc" },
-      include: { roles: { orderBy: { createdAt: "asc" } } },
+      include: {
+        roles: { orderBy: { createdAt: "asc" } },
+        producer: { select: { userId: true, companyName: true } },
+        members: { where: { userId }, select: { permission: true } },
+      },
     });
   }
 
@@ -137,16 +178,23 @@ export class ProjectRepository {
    * screen's tick (UX phase B5). Guarded on DRAFT: of two concurrent submits
    * exactly one moves the project and stores its tick; the other gets null
    * (the service's usual 409). A project deleted since the service read it
-   * is a 404 (NotFoundError), as it was before the guard.
+   * is a 404 (NotFoundError), as it was before the guard. `unarchivedOnly`
+   * (a team member's submit, UX phase B6) also guards on archivedAt null.
    */
   async submit(
     id: string,
     data: Prisma.ProjectUncheckedUpdateManyInput,
     consents: ConsentWrite,
+    opts: { unarchivedOnly?: boolean } = {},
   ): Promise<ProjectWithRoles | null> {
     return this.prisma.$transaction(async (tx) => {
       const { count } = await tx.project.updateMany({
-        where: { id, deletedAt: null, status: "DRAFT" },
+        where: {
+          id,
+          deletedAt: null,
+          status: "DRAFT",
+          ...(opts.unarchivedOnly ? { archivedAt: null } : {}),
+        },
         data,
       });
       const fresh = await tx.project.findFirst({
@@ -331,36 +379,84 @@ export class ProjectRepository {
    * predicate inside the transaction so a booking issued between the check
    * and the write cannot slip through. It returns the count so the caller
    * can abort rather than reporting a close that did not happen.
+   *
+   * UX phase B3b: the project write is guarded on CLOSABLE_PROJECT_WHERE.
+   * Roles are still written first (the Role → Project order every role edit
+   * takes), so a lost race throws to roll them back and answers `stale`.
    */
   async closeProject(
     projectId: string,
     closedAt: Date,
     liveStatuses: readonly BookingStatus[],
   ): Promise<CloseProjectResult> {
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const liveBookingCount = await tx.booking.count({
+          where: { role: { projectId }, status: { in: [...liveStatuses] } },
+        });
+        if (liveBookingCount > 0) {
+          return { raced: true, liveBookingCount } as const;
+        }
+
+        const rolesClosed = await tx.role.updateMany({
+          where: { projectId, closedAt: null },
+          data: { closedAt },
+        });
+
+        const closed = await tx.project.updateMany({
+          where: { id: projectId, deletedAt: null, ...CLOSABLE_PROJECT_WHERE },
+          data: { status: "CLOSED", closedAt, archivedAt: null },
+        });
+        if (closed.count === 0) throw new ProjectLeftClosableStates();
+
+        const project = await tx.project.findUniqueOrThrow({
+          where: { id: projectId },
+          include: { roles: { orderBy: { createdAt: "asc" } } },
+        });
+        return {
+          raced: false,
+          project,
+          rolesClosed: rolesClosed.count,
+        } as const;
+      });
+    } catch (err) {
+      if (err instanceof ProjectLeftClosableStates) {
+        return { raced: false, stale: true };
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * UX phase B3b: take a live project off the air, back to the producer's
+   * drafts. PUBLISHED → DRAFT with `archivedAt`, roles unfrozen (editable
+   * again) and otherwise untouched: an open role is open again on
+   * re-publish. Refused in the transaction while a booking binds someone,
+   * like closeProject, and guarded on PUBLISHED so a live edit, close or
+   * second archive landing first is reported, not overwritten.
+   */
+  async archiveProject(
+    projectId: string,
+    archivedAt: Date,
+    liveStatuses: readonly BookingStatus[],
+  ): Promise<ArchiveProjectResult> {
     return this.prisma.$transaction(async (tx) => {
       const liveBookingCount = await tx.booking.count({
         where: { role: { projectId }, status: { in: [...liveStatuses] } },
       });
-      if (liveBookingCount > 0) {
-        return { raced: true, liveBookingCount } as const;
-      }
+      if (liveBookingCount > 0) return { outcome: "LIVE_BOOKINGS" } as const;
 
-      const rolesClosed = await tx.role.updateMany({
-        where: { projectId, closedAt: null },
-        data: { closedAt },
+      const archived = await tx.project.updateMany({
+        where: { id: projectId, deletedAt: null, status: "PUBLISHED" },
+        data: { status: "DRAFT", rolesFrozen: false, archivedAt },
       });
+      if (archived.count === 0) return { outcome: "STALE" } as const;
 
-      const project = await tx.project.update({
-        where: { id: projectId, deletedAt: null },
-        data: { status: "CLOSED", closedAt },
+      const project = await tx.project.findUniqueOrThrow({
+        where: { id: projectId },
         include: { roles: { orderBy: { createdAt: "asc" } } },
       });
-
-      return {
-        raced: false,
-        project,
-        rolesClosed: rolesClosed.count,
-      } as const;
+      return { outcome: "ARCHIVED", project } as const;
     });
   }
 
@@ -384,14 +480,16 @@ export class ProjectRepository {
   async statsForProducer(
     producerId: string,
     liveStatuses: readonly ApplicationStatus[],
-    projectId?: string,
+    // UX phase B6: some of the producer's projects (a team member's view of
+    // them) instead of all of them.
+    projectIds?: readonly string[],
   ): Promise<ProjectStatsRow[]> {
     const roles = await this.prisma.role.findMany({
       where: {
         project: {
           producerId,
           deletedAt: null,
-          ...(projectId ? { id: projectId } : {}),
+          ...(projectIds ? { id: { in: [...projectIds] } } : {}),
         },
       },
       select: { id: true, title: true, projectId: true },
@@ -507,13 +605,5 @@ export class ProjectRepository {
       data: { producerSeenAt: seenAt },
     });
     return result.count;
-  }
-
-  /** Does this producer own this project? Used before any projectId-keyed read. */
-  async ownsProject(producerId: string, projectId: string): Promise<boolean> {
-    const count = await this.prisma.project.count({
-      where: { id: projectId, producerId, deletedAt: null },
-    });
-    return count > 0;
   }
 }

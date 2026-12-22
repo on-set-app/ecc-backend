@@ -1,5 +1,11 @@
 import { Injectable } from "@nestjs/common";
-import type { AuthProvider, Prisma, User } from "@prisma/client";
+import type {
+  AccountType,
+  AuthProvider,
+  ConsentDoc,
+  Prisma,
+  User,
+} from "@prisma/client";
 
 import type {
   EmailStatusInput,
@@ -8,18 +14,21 @@ import type {
   OtpRequestInput,
   OtpVerifyInput,
   RefreshInput,
+  SetAccountTypeInput,
   SetRoleInput,
   SignupConsentInput,
   TokenPair,
   UserRole,
 } from "@shared";
-import { isKnownLegalVersion } from "@shared";
+import { isKnownConsentDocVersion, SIGNUP_AGE_CONFIRMATION_DOC } from "@shared";
 
 import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { rateLimitIpKey } from "../../common/net/rate-limit-ip-key";
 import {
   AccountExistsError,
   AccountLockedError,
+  AccountTypeAlreadySetError,
+  AccountTypeUnavailableError,
   AdminAuthRequiredError,
   ConsentVersionUnknownError,
   ProfileLockedRoleSwitchError,
@@ -32,6 +41,7 @@ import {
   ReferralRedemptionService,
   type RedemptionPlan,
 } from "../referral/referral-redemption.service";
+import { GuardianMinors } from "../guardian/guardian-minors";
 import { UsersService } from "../users/users.service";
 
 import { consumeAuthRateLimit } from "./auth-rate-limit";
@@ -44,7 +54,12 @@ import {
 } from "./finished-account";
 import { RATE_LIMIT_SCOPES } from "./otp/otp.constants";
 import { OtpService } from "./otp/otp.service";
-import { TokenService } from "./tokens/token.service";
+import {
+  isGuardianAccount,
+  readTypePending,
+  toTokenUser,
+} from "./session-user";
+import { TokenService, type IssuedPair } from "./tokens/token.service";
 
 export interface AuthContext {
   readonly userAgent?: string;
@@ -52,23 +67,30 @@ export interface AuthContext {
 }
 
 /** The role half of POST /auth/role: what a role write needs. */
-type RoleChoice = Pick<
-  SetRoleInput,
-  "role" | "accountType" | "referralCode" | "deviceId"
->;
+type RoleChoice = Pick<SetRoleInput, "role" | "referralCode" | "deviceId"> & {
+  // UX phase B7: KID_TALENT too, for a guardian account (never from the body
+  // of POST /auth/role, whose schema still refuses it).
+  readonly accountType?: AccountType;
+};
 
 /**
  * Round 4: an account made by the password, Apple or Google sign-up. It is
  * created with its consent, its role confirmed and its referral seat taken
- * exactly as otp/verify + POST /auth/role leave a new account.
+ * exactly as otp/verify + POST /auth/role leave a new account. UX phase B1:
+ * without `role` it is created with no type yet, as otp/verify leaves it
+ * (POST /auth/account-type sets it; referral code and device id wait too).
  */
 export interface NewAccount {
   readonly email: string;
-  /** The address is proven (a provider vouched for it): emailVerifiedAt now. */
+  /**
+   * The address is proven (a provider vouched for it): emailVerifiedAt now.
+   * Otherwise (a password sign-up), UX phase B1: the account must prove it
+   * by code (emailVerificationRequired).
+   */
   readonly emailVerified: boolean;
   readonly passwordHash?: string;
   readonly fullName?: string | null;
-  readonly role: Exclude<UserRole, "ADMIN">;
+  readonly role?: Exclude<UserRole, "ADMIN">;
   readonly referralCode?: string;
   readonly deviceId?: string;
   readonly consent: SignupConsentInput;
@@ -86,7 +108,10 @@ export interface NewAccount {
 const ACCOUNT_TYPE_FOR_ROLE = {
   TALENT: "ADULT_TALENT",
   PRODUCER: "AGENT_CLIENT",
-} as const satisfies Record<NewAccount["role"], SetRoleInput["accountType"]>;
+} as const satisfies Record<
+  NonNullable<NewAccount["role"]>,
+  SetRoleInput["accountType"]
+>;
 
 // The mobile doors. Admin accounts use /v1/admin/auth/* exclusively.
 const MOBILE_ROLES = ["TALENT", "PRODUCER"] as const;
@@ -100,6 +125,8 @@ export class AuthService {
     private readonly users: UsersService,
     private readonly config: AppConfigService,
     private readonly referrals: ReferralRedemptionService,
+    // UX phase B7: opens the GUARDIAN account type.
+    private readonly guardianMinors: GuardianMinors,
   ) {}
 
   /**
@@ -221,10 +248,7 @@ export class AuthService {
     });
 
     return {
-      accessToken: pair.accessToken,
-      refreshToken: pair.refreshToken,
-      expiresIn: pair.expiresIn,
-      user: toTokenUser(signedIn),
+      ...tokenPair(pair, signedIn, this.guardianMinors.isOn()),
       isNewAccount: created,
     };
   }
@@ -323,6 +347,159 @@ export class AuthService {
     return this.reissueFor(updated, ctx);
   }
 
+  /**
+   * UX phase B1: POST /auth/account-type — the type an account created
+   * without one chooses, once. TALENT and PRODUCER make the role write of
+   * POST /auth/role (confirmed role, account type, referral seat for a
+   * talent; no profile, as there); GUARDIAN is refused until that flow
+   * opens (UX phase B7: with GUARDIAN_MINORS on, it types a guardian
+   * account, a TALENT account of type KID_TALENT). Choosing the type the account already has is answered like the
+   * first time (see keepAccountType: it can still take a talent's referral
+   * seat); a different one is refused. The state is read again under the
+   * role-write lock, so of two parallel calls exactly one writes and the
+   * other sees its result (no second referral seat). Other devices are
+   * signed out only when this call writes something.
+   */
+  async setAccountType(
+    userId: string,
+    input: SetAccountTypeInput,
+    ctx: AuthContext = {},
+  ): Promise<TokenPair> {
+    const guardian = input.type === "GUARDIAN";
+    if (guardian && !this.guardianMinors.isOn()) {
+      throw new AccountTypeUnavailableError(
+        "Account type not available",
+        "Parent or guardian accounts are not open yet.",
+        { type: input.type },
+      );
+    }
+    // UX phase B7: a guardian account is a TALENT account of type KID_TALENT
+    // (its one profile is the child's). Minors are outside the referral
+    // programme, so a guardian takes no seat and any code is ignored.
+    const role = input.type === "GUARDIAN" ? "TALENT" : input.type;
+    const choice: RoleChoice = {
+      role,
+      accountType: guardian ? "KID_TALENT" : ACCOUNT_TYPE_FOR_ROLE[role],
+      referralCode: guardian ? undefined : input.referralCode,
+      deviceId: input.deviceId,
+    };
+    const user = await this.prisma.user.findUniqueOrThrow({
+      where: { id: userId },
+      include: { referralRedemption: { select: { id: true } } },
+    });
+    if (!(await readTypePending(this.prisma, userId))) {
+      return this.keepAccountType(user, choice, ctx, input.type);
+    }
+
+    // The referral check reads through its own connections: before the
+    // transaction, as in applyRole. A refusal writes nothing.
+    const plan =
+      role === "TALENT" && !guardian && !user.referralRedemption
+        ? await this.prepareRedemption(user, choice, ctx)
+        : null;
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await lockUserForRoleWrite(tx, userId);
+      if (!(await readTypePending(tx, userId))) return null;
+      return this.confirmRoleInTx(tx, userId, choice, plan);
+    });
+    if (updated) return this.reissueFor(updated, ctx);
+
+    // A parallel call (or POST /auth/role) typed the account meanwhile.
+    const fresh = await this.prisma.user.findUniqueOrThrow({
+      where: { id: userId },
+      include: { referralRedemption: { select: { id: true } } },
+    });
+    return this.keepAccountType(fresh, choice, ctx, input.type);
+  }
+
+  /**
+   * An account that already has a type: the same one answers as the first
+   * time; another is ACCOUNT_TYPE_ALREADY_SET with the current one.
+   *
+   * The same type may still write two things, under the role-write lock:
+   * - an older row's missing confirmation or account type is filled in;
+   * - a TALENT with no live talent profile and no redemption that sends a
+   *   referral code takes its seat (a type confirmed earlier through
+   *   POST /auth/role, with no code then). The check is the one a first-time
+   *   choice runs (prepareRedemption, before the transaction, every refusal
+   *   there), and one seat at most: the redemption is read again under the
+   *   lock. Without a code, with a redemption already, or once the talent
+   *   has a profile, nothing is redeemed (as POST /auth/role).
+   * Other devices are signed out only when something is written; a repeat
+   * that writes nothing issues a new pair and leaves other sessions alone.
+   */
+  private async keepAccountType(
+    user: User & { referralRedemption: { id: string } | null },
+    choice: RoleChoice,
+    ctx: AuthContext,
+    asked: SetAccountTypeInput["type"],
+  ): Promise<TokenPair> {
+    // UX phase B7: a guardian account is a TALENT account, but GUARDIAN and
+    // TALENT are different choices of it (switch on; off, as before).
+    const current = this.currentChoice(user);
+    if (current !== asked) throw accountTypeAlreadySet(current);
+    const plan =
+      choice.role === "TALENT" &&
+      user.referralRedemption === null &&
+      Boolean(choice.referralCode?.trim()) &&
+      !(await this.hasLiveTalentProfile(user.id))
+        ? await this.prepareRedemption(user, choice, ctx)
+        : null;
+    if (!plan && user.roleConfirmedAt !== null && user.accountType !== null) {
+      return this.issueFor(user, ctx);
+    }
+    const { updated, wrote } = await this.prisma.$transaction(async (tx) => {
+      await lockUserForRoleWrite(tx, user.id);
+      const fresh = await tx.user.findUniqueOrThrow({
+        where: { id: user.id },
+        include: {
+          referralRedemption: { select: { id: true } },
+          talentProfile: { select: { deletedAt: true } },
+        },
+      });
+      const freshChoice = this.currentChoice(fresh);
+      if (freshChoice !== asked) throw accountTypeAlreadySet(freshChoice);
+      const redeemed =
+        plan !== null &&
+        fresh.referralRedemption === null &&
+        (fresh.talentProfile === null ||
+          fresh.talentProfile.deletedAt !== null) &&
+        (await this.referrals.redeemInTx(tx, user.id, plan));
+      if (fresh.roleConfirmedAt !== null && fresh.accountType !== null) {
+        return { updated: fresh, wrote: redeemed };
+      }
+      const filled = await tx.user.update({
+        where: { id: user.id },
+        data: {
+          roleConfirmedAt: fresh.roleConfirmedAt ?? new Date(),
+          accountType: fresh.accountType ?? choice.accountType,
+        },
+      });
+      return { updated: filled, wrote: true };
+    });
+    return wrote ? this.reissueFor(updated, ctx) : this.issueFor(updated, ctx);
+  }
+
+  /**
+   * UX phase B7: the account-type choice an account holds, as the app names
+   * it: GUARDIAN for a guardian account while the switch is on, else its role.
+   */
+  private currentChoice(
+    user: Pick<User, "role" | "accountType">,
+  ): UserRole | "GUARDIAN" {
+    return this.guardianMinors.isOn() && isGuardianAccount(user)
+      ? "GUARDIAN"
+      : user.role;
+  }
+
+  private async hasLiveTalentProfile(userId: string): Promise<boolean> {
+    const profile = await this.prisma.talentProfile.findUnique({
+      where: { userId },
+      select: { deletedAt: true },
+    });
+    return profile !== null && profile.deletedAt === null;
+  }
+
   /** The referral check of a role write (contract §4); refuses before any write. */
   private prepareRedemption(
     user: Pick<User, "id" | "email" | "role" | "roleConfirmedAt">,
@@ -393,16 +570,18 @@ export class AuthService {
     this.assertKnownConsentVersions(account.consent);
     const { consent } = account;
     const now = new Date();
-    const choice: RoleChoice = {
-      role: account.role,
-      accountType: ACCOUNT_TYPE_FOR_ROLE[account.role],
-      referralCode: account.referralCode,
-      deviceId: account.deviceId,
-    };
+    const choice: RoleChoice | null = account.role
+      ? {
+          role: account.role,
+          accountType: ACCOUNT_TYPE_FOR_ROLE[account.role],
+          referralCode: account.referralCode,
+          deviceId: account.deviceId,
+        }
+      : null;
     // A new account: no row yet (no per-user bucket, no redemption, no
     // personal code of its own) and no confirmed talent role.
     const plan =
-      choice.role === "TALENT"
+      choice?.role === "TALENT"
         ? await this.referrals.prepare({
             userId: null,
             email: account.email,
@@ -417,25 +596,13 @@ export class AuthService {
         data: {
           email: account.email,
           emailVerifiedAt: account.emailVerified ? now : null,
+          emailVerificationRequired: !account.emailVerified,
           passwordHash: account.passwordHash ?? null,
           // As otp/verify creates every account; confirmRoleInTx sets the role.
           role: "TALENT",
           locale: consent.locale,
           fullName: account.fullName ?? null,
-          consents: {
-            create: [
-              {
-                doc: "TERMS",
-                version: consent.termsVersion,
-                locale: consent.locale,
-              },
-              {
-                doc: "PRIVACY",
-                version: consent.privacyVersion,
-                locale: consent.locale,
-              },
-            ],
-          },
+          consents: { create: signupConsentRows(consent) },
           ...(account.identity
             ? {
                 authIdentities: {
@@ -449,7 +616,7 @@ export class AuthService {
             : {}),
         },
       });
-      return this.confirmRoleInTx(tx, user.id, choice, plan);
+      return choice ? this.confirmRoleInTx(tx, user.id, choice, plan) : user;
     });
   }
 
@@ -475,10 +642,7 @@ export class AuthService {
       sessionVersion: opts.sessionVersion,
     });
     return {
-      accessToken: pair.accessToken,
-      refreshToken: pair.refreshToken,
-      expiresIn: pair.expiresIn,
-      user: toTokenUser(user),
+      ...tokenPair(pair, user, this.guardianMinors.isOn()),
       isNewAccount,
     };
   }
@@ -511,12 +675,7 @@ export class AuthService {
       where: { id: rotated.userId },
     });
 
-    return {
-      accessToken: rotated.accessToken,
-      refreshToken: rotated.refreshToken,
-      expiresIn: rotated.expiresIn,
-      user: toTokenUser(user),
-    };
+    return tokenPair(rotated, user, this.guardianMinors.isOn());
   }
 
   /**
@@ -566,20 +725,21 @@ export class AuthService {
     }
   }
 
+  /** A role or account write: other refresh tokens end, then a new pair. */
   private async reissueFor(user: User, ctx: AuthContext): Promise<TokenPair> {
     await this.tokens.revokeAllForUser(user.id);
+    return this.issueFor(user, ctx);
+  }
+
+  /** A new pair for the account as it is; other sessions are left alone. */
+  private async issueFor(user: User, ctx: AuthContext): Promise<TokenPair> {
     const pair = await this.tokens.issuePair({
       userId: user.id,
       role: user.role,
       userAgent: ctx.userAgent,
       ip: ctx.ip,
     });
-    return {
-      accessToken: pair.accessToken,
-      refreshToken: pair.refreshToken,
-      expiresIn: pair.expiresIn,
-      user: toTokenUser(user),
-    };
+    return tokenPair(pair, user, this.guardianMinors.isOn());
   }
 
   /**
@@ -601,20 +761,7 @@ export class AuthService {
           role: "TALENT",
           locale: consent.locale,
           fullName: signup.fullName,
-          consents: {
-            create: [
-              {
-                doc: "TERMS",
-                version: consent.termsVersion,
-                locale: consent.locale,
-              },
-              {
-                doc: "PRIVACY",
-                version: consent.privacyVersion,
-                locale: consent.locale,
-              },
-            ],
-          },
+          consents: { create: signupConsentRows(consent) },
         },
       });
       return { user, created: true };
@@ -629,15 +776,12 @@ export class AuthService {
     }
   }
 
-  private assertKnownConsentVersions(consent: {
-    termsVersion: string;
-    privacyVersion: string;
-  }): void {
-    for (const version of [consent.termsVersion, consent.privacyVersion]) {
-      if (!isKnownLegalVersion(version)) {
+  private assertKnownConsentVersions(consent: SignupConsentInput): void {
+    for (const { doc, version } of signupConsents(consent)) {
+      if (!isKnownConsentDocVersion(doc, version)) {
         throw new ConsentVersionUnknownError(
           "Unknown legal document version",
-          `Version ${version} is not an accepted legal document version.`,
+          `Version ${version} is not an accepted ${doc} version.`,
         );
       }
     }
@@ -660,10 +804,7 @@ export class AuthService {
   ): Promise<User> {
     await this.users.recordConsent(
       user.id,
-      [
-        { doc: "TERMS", version: signup.consent.termsVersion },
-        { doc: "PRIVACY", version: signup.consent.privacyVersion },
-      ],
+      signupConsents(signup.consent),
       signup.consent.locale,
     );
     return this.prisma.user.update({
@@ -704,20 +845,60 @@ export function toLoginLocale(locale: string | undefined): LoginLocale {
   return locale === "en" ? "en" : "ar";
 }
 
+/** POST /auth/account-type on an account typed differently. */
+function accountTypeAlreadySet(
+  current: UserRole | "GUARDIAN",
+): AccountTypeAlreadySetError {
+  return new AccountTypeAlreadySetError(
+    "Account type already set",
+    "This account already has a different type.",
+    { type: current },
+  );
+}
+
 /**
- * TokenPair.user, for every mobile token response (the one place it is
- * built), always from the user row as read from the database: refresh and
- * /auth/role read it afresh, so a PATCH /v1/me name shows on the next
- * refresh. `email` is the address as stored (trimmed, lower-cased), null for
- * a phone-only account.
+ * A mobile token answer: the pair and its user (session-user.ts).
+ * `guardianMinors` (UX phase B7) is the switch, for the user's guardian flag.
  */
-export function toTokenUser(user: User): TokenPair["user"] {
+function tokenPair(
+  pair: IssuedPair,
+  user: User,
+  guardianMinors: boolean,
+): TokenPair {
   return {
-    id: user.id,
-    role: user.role,
-    roleConfirmed: user.roleConfirmedAt !== null,
-    locale: user.locale,
-    fullName: user.fullName,
-    email: user.email,
+    accessToken: pair.accessToken,
+    refreshToken: pair.refreshToken,
+    expiresIn: pair.expiresIn,
+    user: toTokenUser(user, pair.typePending, guardianMinors),
   };
+}
+
+/**
+ * The UserConsent rows a sign-up's consent block records: TERMS and PRIVACY,
+ * and (UX phase B1) the age confirmation tick when the app sent it.
+ */
+function signupConsents(
+  consent: SignupConsentInput,
+): Array<{ doc: ConsentDoc; version: string }> {
+  return [
+    { doc: "TERMS", version: consent.termsVersion },
+    { doc: "PRIVACY", version: consent.privacyVersion },
+    ...(consent.ageConfirmationVersion
+      ? [
+          {
+            doc: SIGNUP_AGE_CONFIRMATION_DOC,
+            version: consent.ageConfirmationVersion,
+          },
+        ]
+      : []),
+  ];
+}
+
+function signupConsentRows(
+  consent: SignupConsentInput,
+): Array<{ doc: ConsentDoc; version: string; locale: string }> {
+  return signupConsents(consent).map((row) => ({
+    ...row,
+    locale: consent.locale,
+  }));
 }

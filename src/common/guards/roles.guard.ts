@@ -11,6 +11,8 @@ import type { Request } from "express";
 import { ForbiddenError } from "../errors/app-error";
 import { ROLES_KEY } from "../decorators/roles.decorator";
 
+import { refuseTypeless } from "./account-type";
+
 @Injectable()
 export class RolesGuard implements CanActivate {
   constructor(@Inject(Reflector) private readonly reflector: Reflector) {}
@@ -27,6 +29,7 @@ export class RolesGuard implements CanActivate {
     if (!user) {
       throw new ForbiddenError("Not authenticated");
     }
+    refuseTypeless(user, required);
     if (!required.includes(user.role)) {
       throw new ForbiddenError(
         "Insufficient role",

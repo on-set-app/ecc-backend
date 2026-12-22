@@ -8,11 +8,7 @@ import {
   Post,
 } from "@nestjs/common";
 
-import {
-  UpdateRoleInput as UpdateRoleInputSchema,
-  type RoleView,
-  type UpdateRoleInput,
-} from "@shared";
+import type { RoleView } from "@shared";
 
 import {
   CurrentUser,
@@ -20,9 +16,9 @@ import {
 } from "../../common/decorators/current-user.decorator";
 import { RoleScope } from "../../common/decorators/role-scope.decorator";
 import { Roles } from "../../common/decorators/roles.decorator";
-import { ZodValidationPipe } from "../../common/pipes/zod-validation.pipe";
 
 import { ProjectService } from "./project.service";
+import { UpdateRoleBodyPipe, type UpdateRoleWrite } from "./role-body.pipe";
 
 // =============================================================================
 // Flat role mutation surface — PATCH / DELETE / close / reopen by role id.
@@ -40,7 +36,8 @@ export class RoleController {
   async update(
     @CurrentUser() user: AuthUser,
     @Param("id") id: string,
-    @Body(new ZodValidationPipe(UpdateRoleInputSchema)) body: UpdateRoleInput,
+    // UX phase B7: ageGroup KID with the switch on (role-body.pipe.ts).
+    @Body(UpdateRoleBodyPipe) body: UpdateRoleWrite,
   ): Promise<RoleView> {
     return this.projects.updateRole(user.userId, id, body);
   }

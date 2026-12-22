@@ -7,12 +7,17 @@ import {
   Events,
   matchingCategories,
   normalizeTalentCategories,
+  roleGenderTakes,
 } from "@shared";
+
+import { GuardianMinors } from "../guardian/guardian-minors";
+import { roleAudience } from "../guardian/minor-reach";
 
 import { DiscoveryRepository } from "./discovery.repository";
 
 import type { Gender, TalentCategory } from "@prisma/client";
 import { emitSettled } from "../../common/events/emit-settled";
+import { isVerifiedProducer } from "../talent/helpers/visibility";
 
 // =============================================================================
 // RoleMatchListener — "new roles for you" job alerts.
@@ -48,7 +53,9 @@ function roleFits(
   role: OpenRole,
   talent: { gender: Gender; categories: TalentCategory[] },
 ): boolean {
-  const genderOk = role.gender === null || role.gender === talent.gender;
+  // UX phase B3a: compared on the list shipped builds know, so a role and a
+  // talent both stored OTHER still meet (roleGenderTakes).
+  const genderOk = roleGenderTakes(role.gender, talent.gender);
   return (
     genderOk &&
     categoriesMatch(
@@ -65,12 +72,18 @@ export class RoleMatchListener {
   constructor(
     private readonly repo: DiscoveryRepository,
     private readonly events: EventEmitter2,
+    // UX phase B7: which roles an alert names and which minors it may reach.
+    private readonly guardianMinors: GuardianMinors,
   ) {}
 
   @OnEvent(Events.ProjectApproved)
   async onProjectApproved(payload: ProjectApprovedPayload): Promise<void> {
     try {
-      const roles = await this.repo.listOpenRolesForProject(payload.projectId);
+      const switchOn = this.guardianMinors.isOn();
+      const roles = await this.repo.listOpenRolesForProject(
+        payload.projectId,
+        roleAudience(switchOn, false),
+      );
       if (roles.length === 0) return;
 
       // Every talent category any role here matches, so the query finds
@@ -78,10 +91,17 @@ export class RoleMatchListener {
       const categories = matchingCategories(
         normalizeTalentCategories(roles.map((r) => r.category)),
       );
+      // UX phase B3a: VERIFIED_PRODUCERS talent hears only of a verified
+      // producer's roles.
+      const producer = await this.repo.findProducerVerification(
+        payload.producerId,
+      );
       const matches = await this.repo.findMatchingTalentUsers(
         categories,
         ROLE_MATCH_FANOUT_CAP,
         payload.producerId,
+        producer !== null && isVerifiedProducer(producer),
+        switchOn,
       );
       if (matches.length === ROLE_MATCH_FANOUT_CAP) {
         this.logger.warn(

@@ -2,16 +2,18 @@ import { Injectable, Logger } from "@nestjs/common";
 
 import { AppConfigService } from "../../../config/config.service";
 import type {
+  AccountCodeEmail,
   EmailPort,
   LoginCodeEmail,
-  PasswordResetEmail,
+  ProjectInviteEmail,
 } from "../ports/email.port";
 
+import { renderAccountCodeEmail } from "./account-code.template";
 import {
   renderLoginCodeEmail,
   type RenderedEmail,
 } from "./login-code.template";
-import { renderPasswordResetEmail } from "./password-reset.template";
+import { renderProjectInviteEmail } from "./project-invite.template";
 import { redactEmail } from "./redact-email";
 
 // =============================================================================
@@ -37,13 +39,21 @@ export class ResendEmailService implements EmailPort {
     await this.send(message.to, renderLoginCodeEmail(message), "login code");
   }
 
-  async sendPasswordReset(message: PasswordResetEmail): Promise<void> {
-    // The rendered body carries the reset link: it goes to Resend only and
-    // is never logged, not even on a refusal.
+  async sendAccountCode(message: AccountCodeEmail): Promise<void> {
+    // The rendered body carries the code: it goes to Resend only and is
+    // never logged, not even on a refusal.
     await this.send(
       message.to,
-      renderPasswordResetEmail(message),
-      "password reset email",
+      renderAccountCodeEmail(message),
+      `${message.purpose} code`,
+    );
+  }
+
+  async sendProjectInvite(message: ProjectInviteEmail): Promise<void> {
+    await this.send(
+      message.to,
+      renderProjectInviteEmail(message),
+      "project team invite",
     );
   }
 

@@ -1,9 +1,8 @@
 import type { User } from "@prisma/client";
 
-import type { AppConfigService } from "../../../config/config.service";
 import type { PrismaService } from "../../../infra/prisma/prisma.service";
+import type { AccountCodeService } from "../account-code/account-code.service";
 import type { AuthService } from "../auth.service";
-import type { EmailPort } from "../ports/email.port";
 import { AuthBusyError } from "../../../common/errors/domain-errors";
 import {
   SessionVersionChangedError,
@@ -13,9 +12,13 @@ import {
 import type { PasswordHasher } from "./password-hasher";
 import { PasswordAuthService } from "./password-auth.service";
 
-/** forgot() answers after 50 ms here instead of a second. */
+/**
+ * forgot() answers after 50 ms here instead of a second, and a refused reset
+ * by code after 10 ms instead of half a second.
+ */
 class QuickPasswordAuthService extends PasswordAuthService {
   protected override readonly forgotAnswerAfterMs = 50;
+  protected override readonly resetRefusalAfterMs = 10;
 }
 
 const PAIR = { accessToken: "a", refreshToken: "r" };
@@ -35,7 +38,14 @@ function makeUser(overrides: Partial<User> = {}): User {
 
 function makeDeps() {
   const prisma = {
-    user: { findUnique: jest.fn().mockResolvedValue(null) },
+    user: {
+      findUnique: jest.fn().mockResolvedValue(null),
+      update: jest
+        .fn()
+        .mockImplementation(({ where, data }) =>
+          Promise.resolve(makeUser({ id: where.id, ...data })),
+        ),
+    },
     authRateLimit: { findUnique: jest.fn().mockResolvedValue(null) },
     // consumeAuthRateLimit's upsert: under every limit by default.
     $queryRaw: jest
@@ -44,32 +54,40 @@ function makeDeps() {
     // refundAuthRateLimit.
     $executeRaw: jest.fn().mockResolvedValue(1),
     passwordResetToken: {
-      create: jest.fn().mockResolvedValue({ id: "prt-1" }),
-      delete: jest.fn().mockResolvedValue({}),
+      updateMany: jest.fn().mockResolvedValue({ count: 0 }),
     },
+    accountCode: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    authIdentity: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    $transaction: jest.fn(),
   };
+  prisma.$transaction.mockImplementation((fn: (tx: unknown) => unknown) =>
+    fn(prisma),
+  );
   const hasher = {
     hash: jest.fn().mockResolvedValue("scrypt$new"),
     verifyOrDummy: jest.fn().mockResolvedValue(false),
   };
   const auth = { issueSession: jest.fn().mockResolvedValue(PAIR) };
-  const email = {
-    sendLoginCode: jest.fn(),
-    sendPasswordReset: jest.fn().mockResolvedValue(undefined),
+  const tokens = {
+    revokeAllSessionsForUser: jest.fn().mockResolvedValue(undefined),
   };
-  const config = {
-    passwordReset: { urlBase: "https://on-set.app/reset-password" },
+  const codes = {
+    send: jest.fn().mockResolvedValue({ sent: true }),
+    check: jest.fn().mockResolvedValue({ ok: true, codeHash: CODE_HASH }),
+    release: jest.fn().mockResolvedValue(undefined),
+    consume: jest.fn().mockResolvedValue(true),
   };
   const service = new QuickPasswordAuthService(
     prisma as unknown as PrismaService,
     auth as unknown as AuthService,
-    {} as TokenService,
+    tokens as unknown as TokenService,
     hasher as unknown as PasswordHasher,
-    config as unknown as AppConfigService,
-    email as unknown as EmailPort,
+    codes as unknown as AccountCodeService,
   );
-  return { service, prisma, hasher, auth, email };
+  return { service, prisma, hasher, auth, tokens, codes };
 }
+
+const CODE_HASH = "hmac-of-code";
 
 const INVALID = { code: "INVALID_CREDENTIALS", status: 401 };
 
@@ -234,8 +252,8 @@ describe("PasswordAuthService.login — the failure budget and the session versi
 });
 
 describe("PasswordAuthService.forgot", () => {
-  it("sends the reset link in the account's own language", async () => {
-    const { service, prisma, email } = makeDeps();
+  it("sends a reset code in the account's own language", async () => {
+    const { service, prisma, codes } = makeDeps();
     prisma.user.findUnique.mockResolvedValue({
       ...makeUser({ locale: "ar" }),
       authIdentities: [],
@@ -243,23 +261,14 @@ describe("PasswordAuthService.forgot", () => {
 
     await service.forgot({ email: "mona@example.com", locale: "en" });
 
-    expect(email.sendPasswordReset).toHaveBeenCalledWith({
-      to: "mona@example.com",
-      link: expect.stringMatching(
-        /^https:\/\/on-set\.app\/reset-password\?token=[A-Za-z0-9_-]{43}$/,
-      ),
-      locale: "ar",
-      expiresInMinutes: 60,
-    });
-    // Only the hash is stored.
-    const stored = prisma.passwordResetToken.create.mock.calls[0][0].data;
-    const link = email.sendPasswordReset.mock.calls[0][0].link as string;
-    expect(stored.tokenHash).toMatch(/^[0-9a-f]{64}$/);
-    expect(link).not.toContain(stored.tokenHash);
+    expect(codes.send).toHaveBeenCalledWith(
+      { id: "user-1", email: "mona@example.com", locale: "ar" },
+      "PASSWORD_RESET",
+    );
   });
 
   it("sends nothing to an Apple/Google-only account, an admin or a deleted one", async () => {
-    const { service, prisma, email } = makeDeps();
+    const { service, prisma, codes } = makeDeps();
     const at = new Date();
     for (const user of [
       {
@@ -274,12 +283,11 @@ describe("PasswordAuthService.forgot", () => {
         service.forgot({ email: "mona@example.com" }),
       ).resolves.toBeUndefined();
     }
-    expect(email.sendPasswordReset).not.toHaveBeenCalled();
-    expect(prisma.passwordResetToken.create).not.toHaveBeenCalled();
+    expect(codes.send).not.toHaveBeenCalled();
   });
 
   it("review 6: answers after the same delay whether or not there is an account, and a slow email finishes after", async () => {
-    const { service, prisma, email } = makeDeps();
+    const { service, prisma, codes } = makeDeps();
     const timed = async () => {
       const started = Date.now();
       await service.forgot({ email: "mona@example.com" });
@@ -289,9 +297,9 @@ describe("PasswordAuthService.forgot", () => {
     prisma.user.findUnique.mockResolvedValue(null);
     expect(await timed()).toBeGreaterThanOrEqual(45);
 
-    let sent!: () => void;
-    email.sendPasswordReset.mockImplementation(
-      () => new Promise<void>((resolve) => (sent = resolve)),
+    let sent!: (value: { sent: true }) => void;
+    codes.send.mockImplementation(
+      () => new Promise((resolve) => (sent = resolve)),
     );
     prisma.user.findUnique.mockResolvedValue({
       ...makeUser(),
@@ -301,31 +309,199 @@ describe("PasswordAuthService.forgot", () => {
     expect(took).toBeGreaterThanOrEqual(45);
     expect(took).toBeLessThan(1_000);
     // Answered while the email was still on its way.
-    expect(email.sendPasswordReset).toHaveBeenCalledTimes(1);
-    sent();
+    expect(codes.send).toHaveBeenCalledTimes(1);
+    sent({ sent: true });
   });
 
-  it("logs, never throws, when the work behind the answer fails", async () => {
-    const { service, prisma } = makeDeps();
-    prisma.user.findUnique.mockRejectedValue(new Error("db down"));
-    await expect(
-      service.forgot({ email: "mona@example.com" }),
-    ).resolves.toBeUndefined();
-  });
-
-  it("still answers (no error) and drops the token when the email fails", async () => {
-    const { service, prisma, email } = makeDeps();
+  it("answers the same inside the resend cooldown (nothing new is sent)", async () => {
+    const { service, prisma, codes } = makeDeps();
     prisma.user.findUnique.mockResolvedValue({
       ...makeUser(),
       authIdentities: [],
     });
-    email.sendPasswordReset.mockRejectedValue(new Error("down"));
+    codes.send.mockResolvedValue({ sent: false, retryAfterSeconds: 12 });
 
     await expect(
       service.forgot({ email: "mona@example.com" }),
     ).resolves.toBeUndefined();
-    expect(prisma.passwordResetToken.delete).toHaveBeenCalledWith({
-      where: { id: "prt-1" },
+  });
+
+  it("logs, never throws, when the work behind the answer fails", async () => {
+    const { service, prisma, codes } = makeDeps();
+    prisma.user.findUnique.mockRejectedValue(new Error("db down"));
+    await expect(
+      service.forgot({ email: "mona@example.com" }),
+    ).resolves.toBeUndefined();
+
+    prisma.user.findUnique.mockResolvedValue({
+      ...makeUser(),
+      authIdentities: [],
+    });
+    codes.send.mockRejectedValue(new Error("email down"));
+    await expect(
+      service.forgot({ email: "mona@example.com" }),
+    ).resolves.toBeUndefined();
+  });
+});
+
+describe("PasswordAuthService.reset — UX phase B1, by code", () => {
+  const INPUT = {
+    email: "mona@example.com",
+    code: "123456",
+    newPassword: "a-new-password",
+  };
+  const RESET_CODE_INVALID = { code: "RESET_CODE_INVALID", status: 400 };
+
+  it("checks the password policy first: a weak password spends no attempt", async () => {
+    const { service, prisma, codes } = makeDeps();
+
+    await expect(
+      service.reset({ ...INPUT, newPassword: "short" }),
+    ).rejects.toMatchObject({ code: "WEAK_PASSWORD" });
+    expect(prisma.user.findUnique).not.toHaveBeenCalled();
+    expect(codes.check).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["an unknown address", null],
+    ["an admin", makeUser({ role: "ADMIN" })],
+  ])(
+    "answers RESET_CODE_INVALID for %s, after the same attempt statement",
+    async (_, user) => {
+      const { service, prisma, codes, hasher } = makeDeps();
+      prisma.user.findUnique.mockResolvedValue(user);
+
+      await expect(service.reset(INPUT)).rejects.toMatchObject(
+        RESET_CODE_INVALID,
+      );
+      // The wrong-code budget is keyed by the address typed.
+      expect(codes.check).toHaveBeenCalledWith(
+        { userId: "", address: "mona@example.com" },
+        "PASSWORD_RESET",
+        "123456",
+      );
+      expect(hasher.hash).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["INVALID", "EXPIRED", "TOO_MANY_ATTEMPTS"] as const)(
+    "answers RESET_CODE_INVALID for a %s code",
+    async (reason) => {
+      const { service, prisma, codes, auth } = makeDeps();
+      prisma.user.findUnique.mockResolvedValue(makeUser());
+      codes.check.mockResolvedValue({ ok: false, reason });
+
+      await expect(service.reset(INPUT)).rejects.toMatchObject(
+        RESET_CODE_INVALID,
+      );
+      expect(auth.issueSession).not.toHaveBeenCalled();
+    },
+  );
+
+  it("refuses no sooner than the refusal pad, whatever the address", async () => {
+    const { service, prisma, codes } = makeDeps();
+    prisma.user.findUnique.mockResolvedValue(makeUser());
+    codes.check.mockResolvedValue({ ok: false, reason: "INVALID" });
+
+    const started = Date.now();
+    await expect(service.reset(INPUT)).rejects.toMatchObject(
+      RESET_CODE_INVALID,
+    );
+    expect(Date.now() - started).toBeGreaterThanOrEqual(9);
+    expect(codes.check).toHaveBeenCalledWith(
+      { userId: "user-1", address: "mona@example.com" },
+      "PASSWORD_RESET",
+      "123456",
+    );
+  });
+
+  it("uses up a correct code on a deleted account and names the lock", async () => {
+    const { service, prisma, codes, hasher } = makeDeps();
+    prisma.user.findUnique.mockResolvedValue(
+      makeUser({ deletedAt: new Date() }),
+    );
+
+    await expect(service.reset(INPUT)).rejects.toMatchObject({
+      code: "ACCOUNT_LOCKED",
+    });
+    expect(codes.consume).toHaveBeenCalledWith(
+      prisma,
+      "user-1",
+      "PASSWORD_RESET",
+      CODE_HASH,
+    );
+    expect(hasher.hash).not.toHaveBeenCalled();
+  });
+
+  it("gives the attempt back when the hasher is busy", async () => {
+    const { service, prisma, codes, hasher } = makeDeps();
+    prisma.user.findUnique.mockResolvedValue(makeUser());
+    hasher.hash.mockRejectedValue(new AuthBusyError("busy"));
+
+    await expect(service.reset(INPUT)).rejects.toBeInstanceOf(AuthBusyError);
+    expect(codes.release).toHaveBeenCalledWith(
+      "user-1",
+      "PASSWORD_RESET",
+      CODE_HASH,
+    );
+    expect(codes.consume).not.toHaveBeenCalled();
+  });
+
+  it("answers RESET_CODE_INVALID when a parallel reset used the code first", async () => {
+    const { service, prisma, codes, tokens } = makeDeps();
+    prisma.user.findUnique.mockResolvedValue(makeUser());
+    codes.consume.mockResolvedValue(false);
+
+    await expect(service.reset(INPUT)).rejects.toMatchObject(
+      RESET_CODE_INVALID,
+    );
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(tokens.revokeAllSessionsForUser).not.toHaveBeenCalled();
+  });
+
+  it("sets the password, moves the session version, kills links and the verification code, ends every session", async () => {
+    const { service, prisma, tokens, auth } = makeDeps();
+    prisma.user.findUnique.mockResolvedValue(makeUser());
+
+    await expect(service.reset(INPUT)).resolves.toBe(PAIR);
+
+    expect(prisma.passwordResetToken.updateMany).toHaveBeenCalledWith({
+      where: { userId: "user-1", usedAt: null },
+      data: { usedAt: expect.any(Date) },
+    });
+    expect(prisma.accountCode.deleteMany).toHaveBeenCalledWith({
+      where: { userId: "user-1", purpose: "EMAIL_VERIFICATION" },
+    });
+    expect(prisma.user.update).toHaveBeenCalledWith({
+      where: { id: "user-1" },
+      data: { passwordHash: "scrypt$new", sessionVersion: { increment: 1 } },
+    });
+    expect(tokens.revokeAllSessionsForUser).toHaveBeenCalledWith("user-1");
+    expect(auth.issueSession).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "user-1" }),
+      {},
+      false,
+    );
+  });
+
+  it("proves an unproven address with the takeover guard", async () => {
+    const { service, prisma } = makeDeps();
+    prisma.user.findUnique.mockResolvedValue(
+      makeUser({ emailVerifiedAt: null }),
+    );
+
+    await service.reset(INPUT);
+
+    expect(prisma.authIdentity.deleteMany).toHaveBeenCalledWith({
+      where: { userId: "user-1", emailVerified: false },
+    });
+    expect(prisma.user.update).toHaveBeenCalledWith({
+      where: { id: "user-1" },
+      data: {
+        emailVerifiedAt: expect.any(Date),
+        passwordHash: "scrypt$new",
+        sessionVersion: { increment: 1 },
+      },
     });
   });
 });

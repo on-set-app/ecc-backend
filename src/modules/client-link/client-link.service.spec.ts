@@ -1,5 +1,6 @@
 import { CLIENT_LINK_MAX_ENTRIES, CreateClientLinkInput } from "@shared";
 
+import { fakeProjectAccess } from "../../../test/helpers/project-access";
 import { NotFoundError } from "../../common/errors/app-error";
 
 import {
@@ -60,6 +61,15 @@ function visibleEntry(
   };
 }
 
+/** UX phase B3a: an unverified producer's verification columns. */
+const PRODUCER_POLICY = {
+  entityType: "INDIVIDUAL",
+  verified: false,
+  verifiedAt: null,
+  verificationExpiresAt: null,
+  verifiedEntityType: null,
+} as const;
+
 function viewRow(
   overrides: Partial<ClientLinkViewRow> = {},
 ): ClientLinkViewRow {
@@ -84,34 +94,51 @@ function viewRow(
     picksNotifiedAt: null,
     role: { title: "Lead" },
     _count: { entries: 2 },
-    project: { producerId: "prod1" },
+    // UX phase B3a: the producer's verification decides who is listed.
+    project: { producerId: "prod1", producer: PRODUCER_POLICY },
+    // UX phase B6: the link's creator, here the owner.
+    owner: { producerProfile: { id: "prod1", ...PRODUCER_POLICY } },
     entries: [visibleEntry(), visibleEntry({ status: "WITHDRAWN" })],
     ...overrides,
   };
 }
 
+/** A findApplicationsOnRole row. */
+function onRole(id: string, status: string, blockedProducers: string[] = []) {
+  return { id, status, talent: { blockedProducers } };
+}
+
 function setup() {
   const repo = {
-    findOwnedProject: jest.fn().mockResolvedValue({
+    findProject: jest.fn().mockResolvedValue({
       id: "p1",
       producerId: "prod1",
       firstPublishedAt: NOW,
       hiddenAt: null,
     }),
     findRoleInProject: jest.fn().mockResolvedValue({ id: "r1" }),
-    findApplicationsOnRole: jest.fn().mockResolvedValue([
-      { id: "a1", status: "SHORTLISTED" },
-      { id: "a2", status: "SUBMITTED" },
-    ]),
+    findApplicationsOnRole: jest
+      .fn()
+      .mockResolvedValue([
+        onRole("a1", "SHORTLISTED"),
+        onRole("a2", "SUBMITTED"),
+      ]),
+    findProducerIdOf: jest.fn(async (userId: string) =>
+      userId === "u1" ? "prod1" : `prod-${userId}`,
+    ),
     createCapped: jest.fn().mockResolvedValue({ kind: "ok", value: viewRow() }),
     listForProject: jest.fn().mockResolvedValue([viewRow()]),
-    findOwned: jest.fn().mockResolvedValue(viewRow()),
+    findLink: jest.fn().mockResolvedValue(viewRow()),
     update: jest.fn().mockResolvedValue(viewRow()),
     updateCapped: jest.fn().mockResolvedValue({ kind: "ok", value: viewRow() }),
-    findOwnedDetail: jest.fn(),
+    findDetail: jest.fn(),
   };
-  const service = new ClientLinkService(repo as never, testSigner());
-  return { service, repo };
+  // UX phase B6: p1 is u1's; no team members unless a test adds one.
+  const { access, team } = fakeProjectAccess({
+    projects: { p1: { producerId: "prod1", userId: "u1" } },
+  });
+  const service = new ClientLinkService(repo as never, testSigner(), access);
+  return { service, repo, team };
 }
 
 const input = (over: Record<string, unknown> = {}) =>
@@ -184,10 +211,31 @@ describe("ClientLinkService.create", () => {
 
   it("404s a project the caller does not own", async () => {
     const { service, repo } = setup();
-    repo.findOwnedProject.mockResolvedValue(null);
     await expect(service.create("u2", "p1", input())).rejects.toBeInstanceOf(
       NotFoundError,
     );
+    expect(repo.findProject).not.toHaveBeenCalled();
+  });
+
+  it("lets a team editor make a link under their own name (UX phase B6)", async () => {
+    const { service, repo, team } = setup();
+    team.members["p1:u2"] = "EDITOR";
+    await service.create("u2", "p1", input());
+    expect(repo.createCapped.mock.calls[0][0].ownerUserId).toBe("u2");
+  });
+
+  it("refuses a team reviewer with 403 PROJECT_PERMISSION_DENIED (UX phase B6)", async () => {
+    const { service, repo, team } = setup();
+    team.members["p1:u2"] = "REVIEWER";
+    await expect(service.create("u2", "p1", input())).rejects.toMatchObject({
+      code: "PROJECT_PERMISSION_DENIED",
+      params: { permission: "REVIEWER", action: "CLIENT_LINK_MANAGE" },
+    });
+    await expect(
+      service.update("u2", "l1", { name: "x" }),
+    ).rejects.toMatchObject({ code: "PROJECT_PERMISSION_DENIED" });
+    expect(repo.createCapped).not.toHaveBeenCalled();
+    expect(repo.update).not.toHaveBeenCalled();
   });
 
   it("409s more than 30 people with CLIENT_LINK_ENTRY_LIMIT", async () => {
@@ -203,7 +251,7 @@ describe("ClientLinkService.create", () => {
 
   it("409s a project that never went live", async () => {
     const { service, repo } = setup();
-    repo.findOwnedProject.mockResolvedValue({
+    repo.findProject.mockResolvedValue({
       id: "p1",
       producerId: "prod1",
       firstPublishedAt: null,
@@ -228,14 +276,41 @@ describe("ClientLinkService.create", () => {
       service.create("u1", "p1", input({ applicationIds: ["a1", "a1"] })),
     ).rejects.toBeInstanceOf(ClientLinkApplicationsInvalidError);
     repo.findApplicationsOnRole.mockResolvedValue([
-      { id: "a1", status: "SHORTLISTED" },
+      onRole("a1", "SHORTLISTED"),
     ]);
     await expect(service.create("u1", "p1", input())).rejects.toBeInstanceOf(
       ClientLinkApplicationsInvalidError,
     );
     repo.findApplicationsOnRole.mockResolvedValue([
-      { id: "a1", status: "SHORTLISTED" },
-      { id: "a2", status: "WITHDRAWN" },
+      onRole("a1", "SHORTLISTED"),
+      onRole("a2", "WITHDRAWN"),
+    ]);
+    await expect(service.create("u1", "p1", input())).rejects.toBeInstanceOf(
+      ClientLinkApplicationsInvalidError,
+    );
+  });
+
+  it("UX phase B6: 400s a talent who blocked the caller's own producer, like any unusable id", async () => {
+    const { service, repo, team } = setup();
+    team.members["p1:u2"] = "EDITOR";
+    repo.findApplicationsOnRole.mockResolvedValue([
+      onRole("a1", "SHORTLISTED"),
+      onRole("a2", "SUBMITTED", ["prod-u2"]),
+    ]);
+    await expect(service.create("u2", "p1", input())).rejects.toMatchObject({
+      code: "CLIENT_LINK_APPLICATIONS_INVALID",
+      title: "Applications not on this role",
+    });
+    // The same talent did not block the owner: the owner may add them.
+    await service.create("u1", "p1", input());
+    expect(repo.createCapped).toHaveBeenCalledTimes(1);
+  });
+
+  it("400s a talent who blocked the project's producer", async () => {
+    const { service, repo } = setup();
+    repo.findApplicationsOnRole.mockResolvedValue([
+      onRole("a1", "SHORTLISTED"),
+      onRole("a2", "BOOKED", ["prod1"]),
     ]);
     await expect(service.create("u1", "p1", input())).rejects.toBeInstanceOf(
       ClientLinkApplicationsInvalidError,
@@ -261,7 +336,7 @@ describe("ClientLinkService.update", () => {
 
   it("turning back on goes through the cap", async () => {
     const { service, repo } = setup();
-    repo.findOwned.mockResolvedValue(viewRow({ disabledAt: NOW }));
+    repo.findLink.mockResolvedValue(viewRow({ disabledAt: NOW }));
     repo.updateCapped.mockResolvedValue({ kind: "limit" });
     await expect(
       service.update("u1", "l1", { disabled: false }),
@@ -270,7 +345,7 @@ describe("ClientLinkService.update", () => {
 
   it("extending a link that expired 10 days ago counts from now and reactivates it", async () => {
     const { service, repo } = setup();
-    repo.findOwned.mockResolvedValue(
+    repo.findLink.mockResolvedValue(
       viewRow({ expiresAt: new Date(NOW.getTime() - 10 * DAY_MS) }),
     );
     await service.update("u1", "l1", { extendByDays: 7, disabled: false });
@@ -290,9 +365,13 @@ describe("ClientLinkService.update", () => {
 
   it("404s a link the caller does not own", async () => {
     const { service, repo } = setup();
-    repo.findOwned.mockResolvedValue(null);
     await expect(
       service.update("u2", "l1", { name: "x" }),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    expect(repo.update).not.toHaveBeenCalled();
+    repo.findLink.mockResolvedValue(null);
+    await expect(
+      service.update("u1", "l1", { name: "x" }),
     ).rejects.toBeInstanceOf(NotFoundError);
   });
 });

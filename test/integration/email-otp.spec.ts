@@ -89,6 +89,18 @@ describe("integration — OtpService on Postgres", () => {
     return { service: new ClockedOtpService(prisma, config, mail), mail };
   }
 
+  /**
+   * UX phase B1: the wrong guesses the address's budget kept
+   * (code-guess-budget.ts). Only a compared wrong code keeps its slot, so
+   * this is how many wrong codes were really compared.
+   */
+  async function wrongGuessesCounted(): Promise<number> {
+    const row = await prisma.authRateLimit.findUnique({
+      where: { key: `${RATE_LIMIT_SCOPES.CODE_GUESS_HOUR}:${email}` },
+    });
+    return row?.count ?? 0;
+  }
+
   async function requestCode(service: OtpService, mail: CapturingEmail) {
     await service.request(email, { locale: "ar", ip: "10.0.0.1" });
     const correct = mail.lastCodeFor(email);
@@ -183,10 +195,16 @@ describe("integration — OtpService on Postgres", () => {
       Array.from({ length: 30 }, () => service.verify(email, wrong)),
     );
 
+    // UX phase B1: past the address's wrong-code budget a guess answers
+    // OTP_INVALID without being compared, so the answers alone no longer
+    // count the comparisons; the budget does (a compared wrong code is the
+    // only check that keeps its slot).
     const invalid = results.filter(
       (r) => r.status === "rejected" && r.reason instanceof OtpInvalidError,
     );
-    expect(invalid).toHaveLength(MAX_ATTEMPTS);
+    expect(invalid.length).toBeGreaterThanOrEqual(MAX_ATTEMPTS);
+    expect(results.every((r) => r.status === "rejected")).toBe(true);
+    expect(await wrongGuessesCounted()).toBe(MAX_ATTEMPTS);
     await expect(service.verify(email, correct)).rejects.toBeInstanceOf(
       OtpExpiredError,
     );
@@ -205,15 +223,13 @@ describe("integration — OtpService on Postgres", () => {
       guesses.map((g) => service.verify(email, g)),
     );
 
-    const evaluated = results.filter(
-      (r) =>
-        r.status === "fulfilled" ||
-        (r.status === "rejected" && r.reason instanceof OtpInvalidError),
+    // UX phase B1: the compared wrong codes are the ones the address's
+    // budget kept (wrongGuessesCounted); the rest were refused unchecked.
+    const won = results.filter((r) => r.status === "fulfilled").length;
+    expect(won).toBeLessThanOrEqual(1);
+    expect(won + (await wrongGuessesCounted())).toBeLessThanOrEqual(
+      MAX_ATTEMPTS,
     );
-    expect(evaluated.length).toBeLessThanOrEqual(MAX_ATTEMPTS);
-    expect(
-      results.filter((r) => r.status === "fulfilled").length,
-    ).toBeLessThanOrEqual(1);
   });
 
   it("accepts a correct code exactly once under 10 parallel verifies", async () => {

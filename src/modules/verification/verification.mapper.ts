@@ -12,6 +12,7 @@ import {
   type VerificationView,
 } from "@shared";
 
+import { isGuardianManaged } from "../guardian/minor-reach";
 import {
   accountGroupOf,
   accountTypeKeyOf,
@@ -32,6 +33,9 @@ export const VERIFICATION_APPLICANT_INCLUDE = {
           dob: true,
           // Follow-up #9: a soft-deleted profile is not the filer (filedAsOf).
           deletedAt: true,
+          // UX phase B7
+          guardianSetupAt: true,
+          guardianName: true,
           mediaAssets: {
             where: { kind: "IMAGE", deletedAt: null },
             orderBy: [{ isPrimary: "desc" }, { position: "asc" }],
@@ -160,6 +164,10 @@ function profileOf(
       accountTypeKey: null,
       contactName: null,
       jobTitle: null,
+      ...(isGuardianManaged(talent) && {
+        guardianManaged: true as const,
+        guardianName: talent.guardianName ?? "",
+      }),
     };
   }
   const producer = liveOrNull(v.user.producerProfile);

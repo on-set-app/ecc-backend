@@ -21,7 +21,10 @@ import {
   RoleNotDeletableError,
   RoleNotEditableError,
 } from "../../common/errors/domain-errors";
+import { fakeProjectAccess } from "../../../test/helpers/project-access";
+import { ProjectPermissionDeniedError } from "../project-team/project-team.errors";
 import type { ProducerRepository } from "../producer/producer.repository";
+import { GuardianMinors } from "../guardian/guardian-minors";
 
 import { ProjectService } from "./project.service";
 import type { ProjectWithRoles } from "./project.mapper";
@@ -36,7 +39,7 @@ import type { RoleRepository } from "./role.repository";
 function makeRepo() {
   return {
     findById: jest.fn(),
-    listForProducer: jest.fn(),
+    listForUser: jest.fn(),
     create: jest.fn(),
     update: jest.fn(),
     // UX phase B5: the submit write (guarded on DRAFT, with the tick).
@@ -50,10 +53,10 @@ function makeRepo() {
     // ON-SET Phase 9 — close.
     findLiveBookings: jest.fn().mockResolvedValue([]),
     closeProject: jest.fn(),
+    archiveProject: jest.fn(),
     // ON-SET Phase 9 — dashboard stats.
     statsForProducer: jest.fn().mockResolvedValue([]),
     markApplicationsSeen: jest.fn().mockResolvedValue(0),
-    ownsProject: jest.fn().mockResolvedValue(true),
   };
 }
 
@@ -101,6 +104,7 @@ function makeProjectRow(overrides: Partial<Project> = {}): Project {
     rejectionReason: null,
     rolesFrozen: false,
     closedAt: null,
+    archivedAt: null,
     firstPublishedAt: null,
     submittedAt: null,
     createdAt: new Date("2026-05-01T00:00:00Z"),
@@ -141,6 +145,7 @@ function makeRoleRow(overrides: Partial<Role> = {}): Role {
 
 function makeService(
   profile: Partial<ProducerProfile> | null = { id: "p1", userId: "u1" },
+  guardianMinors = false,
 ) {
   const repo = makeRepo();
   const roleRepo = makeRoleRepo();
@@ -168,6 +173,10 @@ function makeService(
     entry: jest.fn(async (key: string) => seedTypes.get(key)),
     settable: jest.fn(async (key: string) => seedTypes.get(key)),
   };
+  // UX phase B6: pr1 is u1's (producer p1); no members until a test adds one.
+  const { access, team } = fakeProjectAccess({
+    projects: { pr1: { producerId: "p1", userId: "u1" } },
+  });
   const svc = new ProjectService(
     repo as unknown as ProjectRepository,
     roleRepo as unknown as RoleRepository,
@@ -175,8 +184,10 @@ function makeService(
     events as unknown as ConstructorParameters<typeof ProjectService>[3],
     r2 as unknown as ConstructorParameters<typeof ProjectService>[4],
     projectTypes as unknown as ConstructorParameters<typeof ProjectService>[5],
+    access,
+    GuardianMinors.fixed(guardianMinors),
   );
-  return { svc, repo, roleRepo, producers, r2 };
+  return { svc, repo, roleRepo, producers, r2, team };
 }
 
 // ProjectService.update always guards its write on the status it read.
@@ -558,6 +569,36 @@ describe("ProjectService — shoot days + pin (production round 1)", () => {
       expect.anything(),
     );
   });
+
+  // UX phase B3b: an archived draft keeps its applicants.
+  it.each([
+    ["tells the applicants of an archived draft", new Date(), true],
+    ["stays silent for a draft that was never live", null, false],
+  ] as const)("%s when the shoot moves", async (_, archivedAt, told) => {
+    const { svc, repo } = makeService();
+    const draft = makeProjectRow({
+      status: "DRAFT",
+      archivedAt,
+      shootStart: new Date(Date.now() + 30 * DAY_MS),
+      shootEnd: new Date(Date.now() + 32 * DAY_MS),
+    });
+    repo.findById.mockResolvedValue(withRoles(draft));
+    repo.update.mockResolvedValue(withRoles(draft));
+    repo.findLiveApplicants.mockResolvedValue([
+      { userId: "u-t1", applicationId: "a1" },
+    ]);
+    await svc.update("u1", "pr1", {
+      shootStart: new Date(Date.now() + 40 * DAY_MS).toISOString(),
+      shootEnd: new Date(Date.now() + 42 * DAY_MS).toISOString(),
+    });
+    const emit = (svc as unknown as { events: { emitAsync: jest.Mock } }).events
+      .emitAsync;
+    const datesChanged = emit.mock.calls.filter(
+      ([event]) => event === "project.dates_changed",
+    );
+    expect(datesChanged).toHaveLength(told ? 1 : 0);
+    expect(repo.update.mock.calls[0][1].status).toBeUndefined();
+  });
 });
 
 describe("ProjectService.update", () => {
@@ -699,8 +740,8 @@ describe("ProjectService.update", () => {
     const DAY = 24 * 60 * 60 * 1000;
     const live = makeProjectRow({
       status: "PUBLISHED",
-      shootStart: new Date(Date.now() + 30 * DAY),
-      shootEnd: new Date(Date.now() + 32 * DAY),
+      shootStart: new Date(Date.now() + 30 * DAY_MS),
+      shootEnd: new Date(Date.now() + 32 * DAY_MS),
     });
     repo.findById.mockResolvedValue(withRoles(live));
     const moved = {
@@ -897,26 +938,58 @@ describe("ProjectService.deleteDraft (Q2.7, QA P-24)", () => {
 });
 
 describe("ProjectService.listMine", () => {
-  it("returns the producer-scoped list, optionally filtered by status", async () => {
-    const { svc, repo } = makeService();
-    repo.listForProducer.mockResolvedValue([
-      withRoles(makeProjectRow({ id: "pr1" })),
-      withRoles(makeProjectRow({ id: "pr2", status: "PUBLISHED" })),
+  const listRow = (
+    overrides: Partial<Project>,
+    owner: { userId: string; companyName: string },
+    members: { permission: "EDITOR" | "REVIEWER" | "VIEWER" }[] = [],
+  ) => ({
+    ...withRoles(makeProjectRow(overrides)),
+    producer: owner,
+    members,
+  });
+
+  it("returns owned and member projects, each with the caller's permission", async () => {
+    const { svc, repo, team } = makeService();
+    team.projects.pr2 = { producerId: "p2", userId: "u2" };
+    team.members["pr2:u1"] = "REVIEWER";
+    repo.listForUser.mockResolvedValue([
+      listRow({ id: "pr1" }, { userId: "u1", companyName: "Mine" }),
+      listRow(
+        { id: "pr2", status: "PUBLISHED", producerId: "p2" },
+        { userId: "u2", companyName: "Theirs" },
+        [{ permission: "REVIEWER" }],
+      ),
     ]);
 
     const list = await svc.listMine("u1", { status: undefined });
 
-    expect(list).toHaveLength(2);
-    expect(repo.listForProducer).toHaveBeenCalledWith("p1", {
-      status: undefined,
-    });
+    expect(list.map((p) => [p.id, p.myPermission, p.ownerName])).toEqual([
+      ["pr1", "OWNER", "Mine"],
+      ["pr2", "REVIEWER", "Theirs"],
+    ]);
+    expect(repo.listForUser).toHaveBeenCalledWith(
+      "u1",
+      { OR: [{ producerId: "p1" }, { id: { in: ["pr2"] } }] },
+      { status: undefined },
+    );
+  });
+
+  it("UX phase B6: a producer with no team pays no member clause", async () => {
+    const { svc, repo } = makeService();
+    repo.listForUser.mockResolvedValue([]);
+    await svc.listMine("u1", { status: undefined });
+    expect(repo.listForUser).toHaveBeenCalledWith(
+      "u1",
+      { producerId: "p1" },
+      { status: undefined },
+    );
   });
 
   it("passes the status filter through", async () => {
     const { svc, repo } = makeService();
-    repo.listForProducer.mockResolvedValue([]);
+    repo.listForUser.mockResolvedValue([]);
     await svc.listMine("u1", { status: "PUBLISHED" });
-    expect(repo.listForProducer).toHaveBeenCalledWith("p1", {
+    expect(repo.listForUser).toHaveBeenCalledWith("u1", expect.anything(), {
       status: "PUBLISHED",
     });
   });
@@ -971,6 +1044,219 @@ describe("ProjectService.getOne", () => {
     const { svc, repo } = makeService();
     repo.findById.mockResolvedValue(null);
     await expect(svc.getOne("u1", "pr1")).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  it("tells the owner they own it, under their company name (UX phase B6)", async () => {
+    const { svc, repo, producers } = makeService({
+      id: "p1",
+      userId: "u1",
+      companyName: "Mine",
+    });
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
+    const view = await svc.getOne("u1", "pr1");
+    expect(view).toMatchObject({ myPermission: "OWNER", ownerName: "Mine" });
+    expect(producers.findById).not.toHaveBeenCalled();
+  });
+
+  it("opens a member's project with their permission and the owner's name (UX phase B6)", async () => {
+    const { svc, repo, producers, team } = makeService();
+    repo.findById.mockResolvedValue(
+      withRoles(makeProjectRow({ producerId: "p2" })),
+    );
+    producers.findById.mockResolvedValue({ id: "p2", companyName: "Theirs" });
+    team.members["pr1:u1"] = "VIEWER";
+
+    const view = await svc.getOne("u1", "pr1");
+
+    expect(view).toMatchObject({ myPermission: "VIEWER", ownerName: "Theirs" });
+    expect(producers.findById).toHaveBeenCalledWith("p2");
+  });
+});
+
+// =============================================================================
+// UX phase B6 — team members go through the permission matrix
+// =============================================================================
+
+describe("ProjectService — team permissions (UX phase B6)", () => {
+  function asMember(permission: "EDITOR" | "REVIEWER" | "VIEWER") {
+    const made = makeService();
+    made.team.members["pr1:u1"] = permission;
+    made.repo.findById.mockResolvedValue(
+      withRoles(makeProjectRow({ producerId: "p2", status: "PUBLISHED" }), [
+        makeRoleRow(),
+      ]),
+    );
+    made.roleRepo.findByIdWithProject.mockResolvedValue({
+      ...makeRoleRow(),
+      project: makeProjectRow({ producerId: "p2", status: "PUBLISHED" }),
+    });
+    return made;
+  }
+
+  it.each(["REVIEWER", "VIEWER"] as const)(
+    "refuses a %s's project edit with 403 PROJECT_PERMISSION_DENIED",
+    async (permission) => {
+      const { svc, repo } = asMember(permission);
+      const err = await svc
+        .update("u1", "pr1", { title: "New title" })
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(ProjectPermissionDeniedError);
+      expect(err).toMatchObject({
+        status: 403,
+        code: "PROJECT_PERMISSION_DENIED",
+        params: { permission, action: "PROJECT_EDIT" },
+      });
+      expect(repo.update).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["REVIEWER", "VIEWER"] as const)(
+    "refuses a %s's role change",
+    async (permission) => {
+      const { svc, roleRepo } = asMember(permission);
+      await expect(svc.closeRole("u1", "r1")).rejects.toBeInstanceOf(
+        ProjectPermissionDeniedError,
+      );
+      expect(roleRepo.close).not.toHaveBeenCalled();
+    },
+  );
+
+  it("lets an editor close a role, but keeps closing and deleting the project the owner's", async () => {
+    const { svc, roleRepo, repo } = asMember("EDITOR");
+    roleRepo.close.mockResolvedValue(makeRoleRow({ closedAt: new Date() }));
+    await svc.closeRole("u1", "r1");
+    expect(roleRepo.close).toHaveBeenCalled();
+
+    await expect(svc.close("u1", "pr1")).rejects.toMatchObject({
+      code: "PROJECT_PERMISSION_DENIED",
+      params: { action: "PROJECT_CLOSE" },
+    });
+    await expect(svc.deleteDraft("u1", "pr1")).rejects.toMatchObject({
+      code: "PROJECT_PERMISSION_DENIED",
+      params: { action: "PROJECT_DELETE" },
+    });
+    expect(repo.closeProject).not.toHaveBeenCalled();
+    expect(repo.softDeleteDraft).not.toHaveBeenCalled();
+  });
+
+  it("tells applicants about moved dates under the project's company, not the editor's", async () => {
+    const { svc, repo, producers } = asMember("EDITOR");
+    const events = (svc as unknown as { events: { emitAsync: jest.Mock } })
+      .events;
+    const live = withRoles(
+      makeProjectRow({
+        producerId: "p2",
+        status: "PUBLISHED",
+        shootStart: new Date("2027-03-01T00:00:00Z"),
+        shootEnd: new Date("2027-03-02T00:00:00Z"),
+      }),
+    );
+    repo.findById.mockResolvedValue(live);
+    repo.update.mockResolvedValue({
+      ...live,
+      shootStart: new Date("2027-03-05T00:00:00Z"),
+      shootEnd: new Date("2027-03-06T00:00:00Z"),
+    });
+    repo.findLiveApplicants.mockResolvedValue([
+      { userId: "t-user", applicationId: "a1", roleTitle: "Lead" },
+    ]);
+    producers.findById.mockResolvedValue({ id: "p2", companyName: "Theirs" });
+
+    await svc.update("u1", "pr1", {
+      shootStart: "2027-03-05T00:00:00.000Z",
+      shootEnd: "2027-03-06T00:00:00.000Z",
+    });
+
+    expect(producers.findById).toHaveBeenCalledWith("p2");
+    expect(events.emitAsync).toHaveBeenCalledWith(
+      "project.dates_changed",
+      expect.objectContaining({ producerCompanyName: "Theirs" }),
+    );
+  });
+
+  // Decided 2026-12-22: re-publishing a draft the owner archived is the
+  // owner's call; an editor still submits drafts that were never archived.
+  describe("submit of an archived draft", () => {
+    function draft(archivedAt: Date | null, producerId: string) {
+      return withRoles(
+        makeProjectRow({
+          producerId,
+          status: "DRAFT",
+          archivedAt,
+          shootStart: new Date("2030-06-01T08:00:00Z"),
+          applyDeadline: FUTURE_DEADLINE,
+        }),
+        [makeRoleRow()],
+      );
+    }
+
+    it("refuses an editor with 403 PROJECT_PERMISSION_DENIED and writes nothing", async () => {
+      const { svc, repo } = asMember("EDITOR");
+      repo.findById.mockResolvedValue(draft(new Date(), "p2"));
+
+      const err = await svc.submit("u1", "pr1", {}).catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(ProjectPermissionDeniedError);
+      expect(err).toMatchObject({
+        status: 403,
+        code: "PROJECT_PERMISSION_DENIED",
+        params: { permission: "EDITOR", action: "PROJECT_SUBMIT" },
+      });
+      expect(repo.submit).not.toHaveBeenCalled();
+    });
+
+    it("lets an editor submit a draft that was never archived, guarding the write on it", async () => {
+      const { svc, repo } = asMember("EDITOR");
+      repo.findById.mockResolvedValue(draft(null, "p2"));
+      repo.submit.mockResolvedValue(
+        withRoles(makeProjectRow({ status: "PENDING_REVIEW" }), [
+          makeRoleRow(),
+        ]),
+      );
+
+      await svc.submit("u1", "pr1", {});
+
+      expect(repo.submit).toHaveBeenCalledWith(
+        "pr1",
+        expect.objectContaining({ status: "PENDING_REVIEW" }),
+        { userId: "u1", items: [] },
+        { unarchivedOnly: true },
+      );
+    });
+
+    it("answers 409 when the owner archives between an editor's read and write", async () => {
+      const { svc, repo } = asMember("EDITOR");
+      repo.findById.mockResolvedValue(draft(null, "p2"));
+      repo.submit.mockResolvedValue(null);
+
+      await expect(svc.submit("u1", "pr1", {})).rejects.toMatchObject({
+        status: 409,
+        code: "PROJECT_INVALID_TRANSITION",
+      });
+    });
+
+    it("lets the owner bring back their archived draft", async () => {
+      const { svc, repo } = makeService({
+        id: "p1",
+        userId: "u1",
+        verified: true,
+      });
+      repo.findById.mockResolvedValue(draft(new Date(), "p1"));
+      repo.submit.mockResolvedValue(
+        withRoles(makeProjectRow({ status: "PENDING_REVIEW" }), [
+          makeRoleRow(),
+        ]),
+      );
+
+      await svc.submit("u1", "pr1", {});
+
+      expect(repo.submit).toHaveBeenCalledWith(
+        "pr1",
+        expect.objectContaining({ archivedAt: null }),
+        { userId: "u1", items: [] },
+        { unarchivedOnly: false },
+      );
+    });
   });
 });
 
@@ -1911,6 +2197,208 @@ describe("ProjectService.reopenRole", () => {
   });
 });
 
+describe("UX phase B7: roles for guardian-managed minors", () => {
+  const VERIFIED = {
+    id: "p1",
+    userId: "u1",
+    verified: true,
+    verificationExpiresAt: null,
+  };
+  const KID_ROLE = {
+    ...validAddRoleInput,
+    ageGroup: "KID" as const,
+    ageMin: 8,
+    ageMax: 12,
+  };
+
+  it("switch on: a verified owner adds a KID role", async () => {
+    const { svc, repo, roleRepo } = makeService(VERIFIED, true);
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
+    roleRepo.create.mockResolvedValue(makeRoleRow());
+
+    await svc.addRole("u1", "pr1", KID_ROLE);
+
+    expect(roleRepo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ ageGroup: "KID", ageMin: 8, ageMax: 12 }),
+      {},
+    );
+  });
+
+  it.each([
+    ["no upper age", { ageMax: undefined }, "ageMax"],
+    ["an upper age of 18", { ageMax: 18 }, "ageMax"],
+  ] as const)(
+    "switch on: a KID role with %s is ROLE_KID_AGE_RANGE",
+    async (_label, patch, field) => {
+      const { svc, repo, roleRepo } = makeService(VERIFIED, true);
+      repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
+
+      await expect(
+        svc.addRole("u1", "pr1", { ...KID_ROLE, ...patch }),
+      ).rejects.toMatchObject({
+        code: "ROLE_KID_AGE_RANGE",
+        status: 400,
+        params: { field },
+      });
+      expect(roleRepo.create).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["unverified", { verified: false }],
+    ["past its expiry", { verificationExpiresAt: new Date("2026-01-01") }],
+  ])(
+    "switch on: a producer %s cannot add a KID role",
+    async (_label, patch) => {
+      const { svc, repo, roleRepo } = makeService(
+        { ...VERIFIED, ...patch },
+        true,
+      );
+      repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
+
+      await expect(svc.addRole("u1", "pr1", KID_ROLE)).rejects.toMatchObject({
+        code: "PRODUCER_NOT_VERIFIED",
+        status: 403,
+      });
+      expect(roleRepo.create).not.toHaveBeenCalled();
+    },
+  );
+
+  it("switch on: turning a role into a KID role checks its stored ages", async () => {
+    const { svc, roleRepo } = makeService(VERIFIED, true);
+    roleRepo.findByIdWithProject.mockResolvedValue({
+      ...makeRoleRow({ ageMin: 25, ageMax: 35 }),
+      project: makeProjectRow(),
+    });
+
+    await expect(
+      svc.updateRole("u1", "r1", { ageGroup: "KID" }),
+    ).rejects.toMatchObject({
+      code: "ROLE_KID_AGE_RANGE",
+      params: { field: "ageMax" },
+    });
+
+    roleRepo.update.mockResolvedValue(makeRoleRow());
+    await svc.updateRole("u1", "r1", {
+      ageGroup: "KID",
+      ageMin: 8,
+      ageMax: 12,
+    });
+    expect(roleRepo.update).toHaveBeenCalledWith(
+      "r1",
+      expect.objectContaining({ ageGroup: "KID", ageMin: 8, ageMax: 12 }),
+    );
+  });
+
+  it("switch on: an unverified owner cannot edit a KID role", async () => {
+    const { svc, roleRepo } = makeService(
+      { ...VERIFIED, verified: false },
+      true,
+    );
+    roleRepo.findByIdWithProject.mockResolvedValue({
+      ...makeRoleRow({ ageGroup: "KID", ageMin: 8, ageMax: 12 }),
+      project: makeProjectRow(),
+    });
+
+    await expect(
+      svc.updateRole("u1", "r1", { title: "New title" }),
+    ).rejects.toMatchObject({ code: "PRODUCER_NOT_VERIFIED" });
+    expect(roleRepo.update).not.toHaveBeenCalled();
+  });
+
+  it("switch on: an under-18 age on a role for adults names its field", async () => {
+    const { svc, roleRepo } = makeService(VERIFIED, true);
+    roleRepo.findByIdWithProject.mockResolvedValue({
+      ...makeRoleRow(),
+      project: makeProjectRow(),
+    });
+
+    await expect(
+      svc.updateRole("u1", "r1", { ageMin: 12 }),
+    ).rejects.toMatchObject({
+      code: "ROLE_AGE_BELOW_ADULT",
+      params: { field: "ageMin" },
+    });
+  });
+
+  it("reopening a closed KID role: refused as before with the switch off, allowed on", async () => {
+    const closedKid = {
+      ...makeRoleRow({
+        closedAt: new Date("2026-11-01T10:00:00Z"),
+        ageGroup: "KID",
+        ageMin: 8,
+        ageMax: 12,
+      }),
+      project: makeProjectRow({ status: "PUBLISHED" }),
+    };
+
+    const off = makeService(VERIFIED, false);
+    off.roleRepo.findByIdWithProject.mockResolvedValue(closedKid);
+    await expect(off.svc.reopenRole("u1", "r1")).rejects.toMatchObject({
+      code: "ROLE_AGE_BELOW_ADULT",
+    });
+
+    const on = makeService(VERIFIED, true);
+    on.roleRepo.findByIdWithProject.mockResolvedValue(closedKid);
+    on.roleRepo.reopen.mockResolvedValue(makeRoleRow({ closedAt: null }));
+    await on.svc.reopenRole("u1", "r1");
+    expect(on.roleRepo.reopen).toHaveBeenCalled();
+  });
+
+  // UX phase B6: a team member acts for the project's producer, so a role
+  // for guardian-managed minors needs the owner's badge, not the member's.
+  describe("a team member (UX phase B6)", () => {
+    const LIVE = { verified: true, verificationExpiresAt: null };
+    const NONE = { verified: false, verificationExpiresAt: null };
+    function asEditor(
+      member: Partial<ProducerProfile>,
+      owner: Partial<ProducerProfile>,
+    ) {
+      const made = makeService({ id: "p1", userId: "u1", ...member }, true);
+      made.team.members["pr1:u1"] = "EDITOR";
+      const project = makeProjectRow({ producerId: "p2" });
+      made.repo.findById.mockResolvedValue(withRoles(project));
+      made.roleRepo.findByIdWithProject.mockResolvedValue({
+        ...makeRoleRow({ ageGroup: "KID", ageMin: 8, ageMax: 12 }),
+        project,
+      });
+      made.producers.findById.mockResolvedValue({
+        id: "p2",
+        userId: "u2",
+        ...owner,
+      });
+      return made;
+    }
+
+    it("adds and edits a KID role on a verified owner's project, unverified themselves", async () => {
+      const { svc, roleRepo, producers } = asEditor(NONE, LIVE);
+      roleRepo.create.mockResolvedValue(makeRoleRow());
+      roleRepo.update.mockResolvedValue(makeRoleRow());
+
+      await svc.addRole("u1", "pr1", KID_ROLE);
+      await svc.updateRole("u1", "r1", { title: "New title" });
+
+      expect(producers.findById).toHaveBeenCalledWith("p2");
+      expect(roleRepo.create).toHaveBeenCalled();
+      expect(roleRepo.update).toHaveBeenCalled();
+    });
+
+    it("is refused while the owner is not verified, verified themselves", async () => {
+      const { svc, roleRepo } = asEditor(LIVE, NONE);
+
+      await expect(svc.addRole("u1", "pr1", KID_ROLE)).rejects.toMatchObject({
+        code: "PRODUCER_NOT_VERIFIED",
+        status: 403,
+      });
+      await expect(
+        svc.updateRole("u1", "r1", { title: "New title" }),
+      ).rejects.toMatchObject({ code: "PRODUCER_NOT_VERIFIED" });
+      expect(roleRepo.create).not.toHaveBeenCalled();
+      expect(roleRepo.update).not.toHaveBeenCalled();
+    });
+  });
+});
+
 describe("ProjectService.submit with a legacy minor role", () => {
   it("refuses with ROLE_AGE_BELOW_ADULT", async () => {
     const { svc, repo } = makeService({
@@ -1971,9 +2459,13 @@ describe("ProjectService.submit", () => {
         // Control Room: the review queue waits from the submit.
         submittedAt: expect.any(Date),
         rolesFrozen: true,
+        // UX phase B3b: a re-publish of an archived project clears the flag.
+        archivedAt: null,
       },
       // UX phase B5: no ticks sent, none stored.
       { userId: "u1", items: [] },
+      // UX phase B6: the owner's write is not limited to unarchived rows.
+      { unarchivedOnly: false },
     );
     expect(result.status).toBe("PENDING_REVIEW");
   });
@@ -2006,10 +2498,12 @@ describe("ProjectService.submit", () => {
 
     await svc.submit("u1", "pr1", { consents: [...consents] });
 
-    expect(repo.submit).toHaveBeenCalledWith("pr1", expect.anything(), {
-      userId: "u1",
-      items: consents,
-    });
+    expect(repo.submit).toHaveBeenCalledWith(
+      "pr1",
+      expect.anything(),
+      { userId: "u1", items: consents },
+      { unarchivedOnly: false },
+    );
   });
 
   // UX phase B5: the write is guarded on DRAFT, so the loser of two
@@ -2420,6 +2914,7 @@ describe("ProjectService — apply deadline rules (round 4, G)", () => {
         "pr1",
         expect.objectContaining({ status: "PENDING_REVIEW" }),
         { userId: "u1", items: [] },
+        { unarchivedOnly: false },
       );
     });
   });
@@ -2846,6 +3341,7 @@ describe("ProjectService — location at submit", () => {
       "pr1",
       expect.objectContaining({ status: "PENDING_REVIEW" }),
       { userId: "u1", items: [] },
+      { unarchivedOnly: false },
     );
   });
 
@@ -3035,7 +3531,8 @@ describe("ProjectService.close", () => {
     });
   });
 
-  it.each(["DRAFT", "PENDING_REVIEW", "CLOSED", "REJECTED"] as const)(
+  // UX phase B3b: CLOSED left this list (a repeated finish answers 200).
+  it.each(["DRAFT", "PENDING_REVIEW", "REJECTED"] as const)(
     "refuses to close a %s project",
     async (status) => {
       const { svc, repo } = makeService();
@@ -3057,6 +3554,242 @@ describe("ProjectService.close", () => {
     );
 
     await expect(svc.close("u1", "pr1")).rejects.toBeInstanceOf(NotFoundError);
+  });
+
+  // --- UX phase B3b (Finish) ------------------------------------------------
+  it("answers a CLOSED project with 200 unchanged, writing nothing", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(
+      withRoles(
+        makeProjectRow({
+          status: "CLOSED",
+          closedAt: new Date("2026-08-07T10:00:00Z"),
+        }),
+      ),
+    );
+
+    const view = await svc.close("u1", "pr1");
+
+    expect(view).toMatchObject({
+      status: "CLOSED",
+      closedAt: "2026-08-07T10:00:00.000Z",
+    });
+    expect(repo.findLiveBookings).not.toHaveBeenCalled();
+    expect(repo.closeProject).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["an archived draft", "DRAFT", new Date("2026-08-01T10:00:00Z")],
+    ["a draft once live (a rejected live edit, edited)", "DRAFT", null],
+    ["a rejected live edit", "REJECTED", null],
+  ] as const)(
+    "closes %s like a published project",
+    async (_, status, archivedAt) => {
+      const { svc, repo } = makeService();
+      repo.findById.mockResolvedValue(
+        withRoles(
+          makeProjectRow({
+            status,
+            archivedAt,
+            firstPublishedAt: new Date("2026-07-01T10:00:00Z"),
+          }),
+        ),
+      );
+      repo.findLiveBookings.mockResolvedValue([]);
+      repo.closeProject.mockResolvedValue({
+        raced: false,
+        project: withRoles(makeProjectRow({ status: "CLOSED" })),
+        rolesClosed: 1,
+      });
+
+      const view = await svc.close("u1", "pr1");
+
+      expect(view).toMatchObject({ status: "CLOSED", archivedAt: null });
+      expect(repo.closeProject).toHaveBeenCalled();
+    },
+  );
+
+  it.each(["DRAFT", "REJECTED"] as const)(
+    "still refuses a %s project that was never live",
+    async (status) => {
+      const { svc, repo } = makeService();
+      repo.findById.mockResolvedValue(
+        withRoles(makeProjectRow({ status, firstPublishedAt: null })),
+      );
+      await expect(svc.close("u1", "pr1")).rejects.toMatchObject({
+        code: "PROJECT_INVALID_TRANSITION",
+      });
+      expect(repo.closeProject).not.toHaveBeenCalled();
+    },
+  );
+
+  it("answers 200 when a concurrent close got there first", async () => {
+    const { svc, repo } = makeService();
+    repo.findById
+      .mockResolvedValueOnce(withRoles(makeProjectRow({ status: "PUBLISHED" })))
+      .mockResolvedValueOnce(withRoles(makeProjectRow({ status: "CLOSED" })));
+    repo.findLiveBookings.mockResolvedValue([]);
+    repo.closeProject.mockResolvedValue({ raced: false, stale: true });
+
+    await expect(svc.close("u1", "pr1")).resolves.toMatchObject({
+      status: "CLOSED",
+    });
+  });
+
+  it("answers 409 when a live edit sent the project to review first", async () => {
+    const { svc, repo } = makeService();
+    repo.findById
+      .mockResolvedValueOnce(withRoles(makeProjectRow({ status: "PUBLISHED" })))
+      .mockResolvedValueOnce(
+        withRoles(makeProjectRow({ status: "PENDING_REVIEW" })),
+      );
+    repo.findLiveBookings.mockResolvedValue([]);
+    repo.closeProject.mockResolvedValue({ raced: false, stale: true });
+
+    await expect(svc.close("u1", "pr1")).rejects.toMatchObject({
+      code: "PROJECT_INVALID_TRANSITION",
+    });
+  });
+});
+
+// =============================================================================
+// UX phase B3b — archive a live project back to drafts.
+// =============================================================================
+
+describe("ProjectService.archive", () => {
+  const archivedAt = new Date("2026-08-07T10:00:00Z");
+  const archivedRow = () =>
+    withRoles(makeProjectRow({ status: "DRAFT", archivedAt }));
+
+  it("archives a published project with no live bookings", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(
+      withRoles(makeProjectRow({ status: "PUBLISHED", rolesFrozen: true })),
+    );
+    repo.findLiveBookings.mockResolvedValue([]);
+    repo.archiveProject.mockResolvedValue({
+      outcome: "ARCHIVED",
+      project: archivedRow(),
+    });
+
+    const view = await svc.archive("u1", "pr1");
+
+    expect(view).toMatchObject({
+      status: "DRAFT",
+      rolesFrozen: false,
+      archivedAt: "2026-08-07T10:00:00.000Z",
+    });
+    expect(repo.archiveProject).toHaveBeenCalledWith("pr1", expect.any(Date), [
+      "ISSUED",
+      "ACCEPTED",
+    ]);
+  });
+
+  it("refuses over an ISSUED or ACCEPTED booking, naming them, and writes nothing", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(
+      withRoles(makeProjectRow({ status: "PUBLISHED" })),
+    );
+    repo.findLiveBookings.mockResolvedValue([
+      makeBlocker(),
+      makeBlocker({ id: "bk2", status: "ISSUED" }),
+    ]);
+
+    await expect(svc.archive("u1", "pr1")).rejects.toMatchObject({
+      code: "PROJECT_HAS_LIVE_BOOKINGS",
+      params: {
+        liveBookingCount: 2,
+        blockers: [{ bookingId: "bk1" }, { bookingId: "bk2" }],
+      },
+    });
+    expect(repo.archiveProject).not.toHaveBeenCalled();
+  });
+
+  it("refuses when a booking lands between the check and the transaction", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(
+      withRoles(makeProjectRow({ status: "PUBLISHED" })),
+    );
+    repo.findLiveBookings
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([makeBlocker({ status: "ISSUED" })]);
+    repo.archiveProject.mockResolvedValue({ outcome: "LIVE_BOOKINGS" });
+
+    await expect(svc.archive("u1", "pr1")).rejects.toMatchObject({
+      code: "PROJECT_HAS_LIVE_BOOKINGS",
+      params: { liveBookingCount: 1 },
+    });
+  });
+
+  it("answers an archived draft with 200 unchanged, writing nothing", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(archivedRow());
+
+    await expect(svc.archive("u1", "pr1")).resolves.toMatchObject({
+      status: "DRAFT",
+      archivedAt: "2026-08-07T10:00:00.000Z",
+    });
+    expect(repo.findLiveBookings).not.toHaveBeenCalled();
+    expect(repo.archiveProject).not.toHaveBeenCalled();
+  });
+
+  it.each(["DRAFT", "PENDING_REVIEW", "REJECTED", "CLOSED"] as const)(
+    "refuses to archive a %s project",
+    async (status) => {
+      const { svc, repo } = makeService();
+      repo.findById.mockResolvedValue(withRoles(makeProjectRow({ status })));
+
+      await expect(svc.archive("u1", "pr1")).rejects.toMatchObject({
+        code: "PROJECT_INVALID_TRANSITION",
+      });
+      expect(repo.archiveProject).not.toHaveBeenCalled();
+    },
+  );
+
+  it("answers 200 when a concurrent archive got there first", async () => {
+    const { svc, repo } = makeService();
+    repo.findById
+      .mockResolvedValueOnce(withRoles(makeProjectRow({ status: "PUBLISHED" })))
+      .mockResolvedValueOnce(archivedRow());
+    repo.findLiveBookings.mockResolvedValue([]);
+    repo.archiveProject.mockResolvedValue({ outcome: "STALE" });
+
+    await expect(svc.archive("u1", "pr1")).resolves.toMatchObject({
+      status: "DRAFT",
+      archivedAt: "2026-08-07T10:00:00.000Z",
+    });
+  });
+
+  it.each(["CLOSED", "PENDING_REVIEW"] as const)(
+    "answers 409 when the project became %s first",
+    async (status) => {
+      const { svc, repo } = makeService();
+      repo.findById
+        .mockResolvedValueOnce(
+          withRoles(makeProjectRow({ status: "PUBLISHED" })),
+        )
+        .mockResolvedValueOnce(withRoles(makeProjectRow({ status })));
+      repo.findLiveBookings.mockResolvedValue([]);
+      repo.archiveProject.mockResolvedValue({ outcome: "STALE" });
+
+      await expect(svc.archive("u1", "pr1")).rejects.toMatchObject({
+        code: "PROJECT_INVALID_TRANSITION",
+      });
+    },
+  );
+
+  it("404s for another producer's project", async () => {
+    const { svc, repo } = makeService();
+    repo.findById.mockResolvedValue(
+      withRoles(
+        makeProjectRow({ status: "PUBLISHED", producerId: "someone-else" }),
+      ),
+    );
+
+    await expect(svc.archive("u1", "pr1")).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    expect(repo.archiveProject).not.toHaveBeenCalled();
   });
 });
 
@@ -3094,18 +3827,32 @@ describe("ProjectService.statsForProject", () => {
     expect(repo.statsForProducer).toHaveBeenCalledWith(
       "p1",
       ["SUBMITTED", "SHORTLISTED"],
-      "pr1",
+      ["pr1"],
     );
   });
 
   it("404s on a project the caller does not own, without running the aggregate", async () => {
-    const { svc, repo } = makeService();
-    repo.ownsProject.mockResolvedValue(false);
+    const { svc, repo, team } = makeService();
+    team.projects.pr1 = { producerId: "p2", userId: "u2" };
 
     await expect(svc.statsForProject("u1", "pr1")).rejects.toBeInstanceOf(
       NotFoundError,
     );
     expect(repo.statsForProducer).not.toHaveBeenCalled();
+  });
+
+  it("counts a member's project under its owner (UX phase B6)", async () => {
+    const { svc, repo, team } = makeService();
+    team.projects.pr1 = { producerId: "p2", userId: "u2" };
+    team.members["pr1:u1"] = "VIEWER";
+    repo.statsForProducer.mockResolvedValue([stats]);
+
+    await expect(svc.statsForProject("u1", "pr1")).resolves.toEqual(stats);
+    expect(repo.statsForProducer).toHaveBeenCalledWith(
+      "p2",
+      ["SUBMITTED", "SHORTLISTED"],
+      ["pr1"],
+    );
   });
 
   it("returns zeroes for a project with no roles yet", async () => {
@@ -3144,6 +3891,34 @@ describe("ProjectService.statsForOwnProjects", () => {
       "SUBMITTED",
       "SHORTLISTED",
     ]);
+  });
+
+  it("adds member projects, one aggregate per owner (UX phase B6)", async () => {
+    const { svc, repo, team } = makeService();
+    team.projects.pa = { producerId: "p2", userId: "u2" };
+    team.projects.pb = { producerId: "p3", userId: "u3" };
+    team.projects.pc = { producerId: "p2", userId: "u2" };
+    team.members["pa:u1"] = "VIEWER";
+    team.members["pb:u1"] = "EDITOR";
+    team.members["pc:u1"] = "REVIEWER";
+    repo.statsForProducer.mockImplementation(
+      async (producerId: string, _live: unknown, ids?: string[]) =>
+        (ids ?? ["own"]).map((projectId) => ({ projectId, producerId })),
+    );
+
+    const rows = await svc.statsForOwnProjects("u1");
+
+    expect(rows.map((r) => r.projectId)).toEqual(["own", "pa", "pc", "pb"]);
+    expect(repo.statsForProducer).toHaveBeenCalledWith(
+      "p2",
+      ["SUBMITTED", "SHORTLISTED"],
+      ["pa", "pc"],
+    );
+    expect(repo.statsForProducer).toHaveBeenCalledWith(
+      "p3",
+      ["SUBMITTED", "SHORTLISTED"],
+      ["pb"],
+    );
   });
 });
 
@@ -3189,12 +3964,157 @@ describe("ProjectService.markApplicationsSeen", () => {
   it("404s on a project the caller does not own, without writing", async () => {
     // A bulk write keyed on a client-supplied id — the one place an
     // ownership slip would let a producer stamp someone else's inbox read.
-    const { svc, repo } = makeService();
-    repo.ownsProject.mockResolvedValue(false);
+    const { svc, repo, team } = makeService();
+    team.projects.pr1 = { producerId: "p2", userId: "u2" };
 
     await expect(
       svc.markApplicationsSeen("u1", "pr1", {}),
     ).rejects.toBeInstanceOf(NotFoundError);
     expect(repo.markApplicationsSeen).not.toHaveBeenCalled();
+  });
+
+  it("lets any team member stamp the shared seen flag, under the owner (UX phase B6)", async () => {
+    const { svc, repo, team } = makeService();
+    team.projects.pr1 = { producerId: "p2", userId: "u2" };
+    team.members["pr1:u1"] = "VIEWER";
+
+    await svc.markApplicationsSeen("u1", "pr1", {});
+
+    expect(repo.markApplicationsSeen).toHaveBeenCalledWith(
+      "p2",
+      "pr1",
+      expect.any(Date),
+      undefined,
+    );
+  });
+});
+
+// UX phase B3a: a role's look and level criteria are stored key by key,
+// read back as null when unset, and — like gender, age and the look ranges —
+// send a live project back to review when they change.
+describe("ProjectService — role criteria (UX phase B3a)", () => {
+  const CRITERIA = {
+    eyeColor: "BLACK",
+    hairColor: "BALD",
+    build: "ATHLETIC",
+    clothingSize: "M",
+    languageLevel: "بطلاقة",
+    experienceLevel: "خبرة متوسطة",
+    professionalLevel: "مؤهل",
+    licenceLevel: "معايا رخصة",
+    stuntLevel: "معتمد",
+    accentLevel: "جاهز للأداء",
+  } as const;
+
+  it("writes every criterion on add and reads them back", async () => {
+    const { svc, repo, roleRepo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
+    roleRepo.create.mockResolvedValue(makeRoleRow({ ...CRITERIA }));
+
+    const view = await svc.addRole("u1", "pr1", {
+      ...validAddRoleInput,
+      ...CRITERIA,
+    });
+
+    expect(roleRepo.create).toHaveBeenCalledWith(
+      expect.objectContaining(CRITERIA),
+      {},
+    );
+    expect(view).toMatchObject(CRITERIA);
+  });
+
+  it("writes no criterion a role leaves out, and reads them as null", async () => {
+    const { svc, repo, roleRepo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
+    roleRepo.create.mockResolvedValue(makeRoleRow());
+
+    const view = await svc.addRole("u1", "pr1", validAddRoleInput);
+
+    const data = roleRepo.create.mock.calls[0][0] as Record<string, unknown>;
+    for (const key of Object.keys(CRITERIA)) {
+      expect(data).not.toHaveProperty(key);
+      expect(view[key as keyof typeof view]).toBeNull();
+    }
+  });
+
+  it("patches and clears criteria key by key", async () => {
+    const { svc, roleRepo } = makeService();
+    roleRepo.findByIdWithProject.mockResolvedValue({
+      ...makeRoleRow({ eyeColor: "BROWN", languageLevel: "متوسط" }),
+      project: makeProjectRow(),
+    });
+    roleRepo.update.mockResolvedValue(makeRoleRow());
+
+    await svc.updateRole("u1", "r1", {
+      eyeColor: null,
+      languageLevel: "لغة أم",
+    });
+
+    expect(roleRepo.update).toHaveBeenCalledWith("r1", {
+      eyeColor: null,
+      languageLevel: "لغة أم",
+    });
+  });
+
+  it.each([
+    ["a look criterion", { eyeColor: "BLACK" as const }],
+    ["a level criterion", { licenceLevel: "معايا رخصة" }],
+    ["a cleared criterion", { build: null }],
+  ])(
+    "sends a live project back to review when %s changes",
+    async (_label, patch) => {
+      const { svc, roleRepo } = makeService();
+      roleRepo.findByIdWithProject.mockResolvedValue({
+        ...makeRoleRow({
+          requiredSkills: [],
+          preferredSkills: [],
+          build: "SLIM",
+        }),
+        project: makeProjectRow({ status: "PUBLISHED" }),
+      });
+      roleRepo.update.mockResolvedValue(makeRoleRow());
+      await svc.updateRole("u1", "r1", patch);
+      expect(roleRepo.update).toHaveBeenCalledWith("r1", expect.anything(), {
+        sendProjectToReview: "pr1",
+      });
+    },
+  );
+
+  it("keeps a live project live when a patch re-sends the stored criteria", async () => {
+    const { svc, roleRepo, repo } = makeService();
+    roleRepo.findByIdWithProject.mockResolvedValue({
+      ...makeRoleRow({
+        requiredSkills: [],
+        preferredSkills: [],
+        eyeColor: "BLACK",
+        stuntLevel: "معتمد",
+      }),
+      project: makeProjectRow({ status: "PUBLISHED" }),
+    });
+    roleRepo.update.mockResolvedValue(makeRoleRow());
+    await svc.updateRole("u1", "r1", {
+      eyeColor: "BLACK",
+      stuntLevel: "معتمد",
+    });
+    expect(roleRepo.update).toHaveBeenCalledWith("r1", {
+      eyeColor: "BLACK",
+      stuntLevel: "معتمد",
+    });
+    expect(repo.update).not.toHaveBeenCalled();
+  });
+
+  // Shipped builds know MALE/FEMALE/OTHER on a role.
+  it.each([
+    ["OTHER", "OTHER"],
+    ["NON_BINARY", "OTHER"],
+    ["FEMALE", "FEMALE"],
+  ])("gives a stored role gender %s as %s", async (stored, shown) => {
+    const { svc, repo, roleRepo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
+    roleRepo.create.mockResolvedValue(
+      makeRoleRow({ gender: stored as Role["gender"] }),
+    );
+    const view = await svc.addRole("u1", "pr1", validAddRoleInput);
+    expect(view.gender).toBe(shown);
   });
 });

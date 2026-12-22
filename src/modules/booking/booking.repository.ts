@@ -5,6 +5,8 @@ import type {
   BookingStatus,
   PayStatus,
   Prisma,
+  RoleAgeGroup,
+  TalentProfile,
 } from "@prisma/client";
 
 import { shootEndCutoff } from "@shared";
@@ -59,13 +61,21 @@ export interface ApplicationForBookingPreflight {
   readonly status: Application["status"];
   readonly roleId: string;
   readonly talentId: string;
-  /** For the BOOKING_CLOSED check (booking-closed.ts). */
-  readonly talent: { readonly blockedProducers: readonly string[] };
+  /**
+   * For the BOOKING_CLOSED check (booking-closed.ts) and, UX phase B7, the
+   * age-group rule (minor-reach.ts).
+   */
+  readonly talent: Pick<
+    TalentProfile,
+    "isMinor" | "dob" | "guardianSetupAt" | "guardianConsentStatus"
+  > & { readonly blockedProducers: readonly string[] };
   readonly role: {
     readonly id: string;
     readonly closedAt: Date | null;
     readonly payStatus: PayStatus;
     readonly payAmountEgp: number | null;
+    // UX phase B7: roles for guardian-managed minors.
+    readonly ageGroup: RoleAgeGroup | null;
     readonly project: {
       readonly id: string;
       readonly status: Application["status"] | string;
@@ -110,13 +120,22 @@ export class BookingRepository {
         status: true,
         roleId: true,
         talentId: true,
-        talent: { select: { blockedProducers: true } },
+        talent: {
+          select: {
+            blockedProducers: true,
+            isMinor: true,
+            dob: true,
+            guardianSetupAt: true,
+            guardianConsentStatus: true,
+          },
+        },
         role: {
           select: {
             id: true,
             closedAt: true,
             payStatus: true,
             payAmountEgp: true,
+            ageGroup: true,
             project: {
               select: {
                 id: true,
@@ -166,6 +185,21 @@ export class BookingRepository {
     });
   }
 
+  /**
+   * UX phase B3b: the account phone behind each producer profile, for the
+   * talent's reads of their ACCEPTED bookings (canRevealProducerPhone).
+   */
+  async findProducerPhones(
+    producerIds: readonly string[],
+  ): Promise<Map<string, string | null>> {
+    if (producerIds.length === 0) return new Map();
+    const rows = await this.prisma.producerProfile.findMany({
+      where: { id: { in: [...new Set(producerIds)] } },
+      select: { id: true, user: { select: { phone: true } } },
+    });
+    return new Map(rows.map((row) => [row.id, row.user.phone]));
+  }
+
   // ---------------------------------------------------------------------------
   // Lists
   // ---------------------------------------------------------------------------
@@ -189,16 +223,24 @@ export class BookingRepository {
   }
 
   listForProducer(
-    producerId: string,
+    // UX phase B6: the producer's own bookings, or those and the bookings of
+    // the projects they are a team member of.
+    scope: Prisma.BookingWhereInput,
     filter: ListForActorFilter,
   ): Promise<BookingWithEmbeds[]> {
     return this.prisma.booking.findMany({
       where: {
-        producerId,
-        ...(filter.statuses.length > 0
-          ? { status: { in: [...filter.statuses] } }
-          : {}),
-        ...(filter.projectId ? { role: { projectId: filter.projectId } } : {}),
+        AND: [
+          scope,
+          {
+            ...(filter.statuses.length > 0
+              ? { status: { in: [...filter.statuses] } }
+              : {}),
+            ...(filter.projectId
+              ? { role: { projectId: filter.projectId } }
+              : {}),
+          },
+        ],
       },
       take: filter.limit + 1,
       ...(filter.cursorId ? { cursor: { id: filter.cursorId }, skip: 1 } : {}),

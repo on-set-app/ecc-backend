@@ -1,34 +1,16 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 
 import type { PrismaService } from "../../../infra/prisma/prisma.service";
 
-import {
-  RESET_TOKEN_BYTES,
-  RESET_TOKEN_RETENTION_AFTER_EXPIRY_SECONDS,
-} from "./password.constants";
+import { RESET_TOKEN_RETENTION_AFTER_EXPIRY_SECONDS } from "./password.constants";
 
-/**
- * A new reset token: 32 random bytes, base64url (RFC 4648 §5) without
- * padding — exactly 43 characters of [A-Za-z0-9_-], never "+", "/" or "="
- * (Node's "base64url" encoding omits the padding). The reset page forwards
- * only [A-Za-z0-9-_.~]{16,256}, so this passes unchanged. Only its SHA-256
- * is stored.
- */
-export function newResetToken(): string {
-  return randomBytes(RESET_TOKEN_BYTES).toString("base64url");
-}
+// UX phase B1: reset links are no longer issued (forgot emails a 6-digit
+// code). A link emailed before that still resets until it expires; these
+// helpers serve those, and the sweep, until the table is dropped.
 
 /** What PasswordResetToken.tokenHash stores: SHA-256, lowercase hex. */
 export function hashResetToken(token: string): string {
   return createHash("sha256").update(token, "utf8").digest("hex");
-}
-
-/**
- * The emailed link, exactly `${base}?token=<token>` (the base carries no
- * query string; env.schema refuses one).
- */
-export function resetLink(base: string, token: string): string {
-  return `${base}?token=${token}`;
 }
 
 /**

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { SKILL_LEVELS, SkillLevelScaleValues } from "@shared";
+import { skillLevelsAccepted, SkillLevelScaleValues } from "@shared";
 
 import type { SkillTaxonomyImport } from "./skill-taxonomy-import.schema";
 import { sqlInsertRows, type SqlScalar } from "./sql-literal";
@@ -114,10 +114,10 @@ function skillRows(content: SkillTaxonomyImport): SqlScalar[][] {
   );
 }
 
-/** Every stored level each scale allows (SKILL_LEVELS). */
+/** Every stored level each scale allows (UX phase B3a: legacy ones too). */
 function levelRows(): SqlScalar[][] {
   return SkillLevelScaleValues.flatMap((scale) =>
-    SKILL_LEVELS[scale].ar.map((level) => [scale, level]),
+    skillLevelsAccepted(scale).map((level) => [scale, level]),
   );
 }
 

@@ -119,11 +119,15 @@ export type SentInvitationListResult = z.infer<typeof SentInvitationListResult>;
  *   ROLE_NOT_OPEN    the role is not open (a talent could not apply to it)
  *   ALREADY_APPLIED  the talent has an application to the role (any status)
  *   ALREADY_INVITED  the pair already has an invitation (any status)
+ *   AGE_GROUP_MISMATCH (UX phase B7, switch on) a minor to a role not for
+ *                    guardian-managed minors, or an adult to one that is
  */
 export const InvitationRefusalReasonValues = [
   "ROLE_NOT_OPEN",
   "ALREADY_APPLIED",
   "ALREADY_INVITED",
+  // UX phase B7
+  "AGE_GROUP_MISMATCH",
 ] as const;
 export type InvitationRefusalReason =
   (typeof InvitationRefusalReasonValues)[number];

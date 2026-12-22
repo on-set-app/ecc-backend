@@ -104,6 +104,9 @@ describe("toSkillTaxonomyView", () => {
       "PRO",
       "BACKGROUND",
       "LICENCE",
+      // UX phase B3a.
+      "STUNT",
+      "ACCENT",
     ]);
     expect(view.groups[0]!.sections.map((s) => s.levels)).toEqual([
       "BACKGROUND",

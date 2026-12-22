@@ -96,6 +96,26 @@ function canRevealTalentAllergies(
   );
 }
 
+/**
+ * UX phase B3b — may this read carry the producer's phone?
+ *
+ * The talent-side mirror of canRevealTalentAllergies: only the talent's own
+ * reads ask (`opts.producerPhone`, looked up by the caller), and only an
+ * ACCEPTED booking the talent has not closed by a block answers. Before
+ * (ISSUED) contact goes through the platform; after (DECLINED, CANCELLED,
+ * COMPLETED) the reason for it is gone.
+ */
+export function canRevealProducerPhone(
+  booking: Pick<BookingWithEmbeds, "status" | "producerId" | "talent">,
+  viewer: BookingViewer,
+): boolean {
+  return (
+    viewer === "talent" &&
+    booking.status === "ACCEPTED" &&
+    !isBookingClosed(booking)
+  );
+}
+
 export function toBookingRolePreview(
   role: Role & { project: Project },
   revealAddress = false,
@@ -195,6 +215,10 @@ export function hasReplyByPassed(replyBy: string | null, now: Date): boolean {
  *
  * `opts.talentAllergies` is set by GET /v1/bookings/:id alone; see
  * canRevealTalentAllergies.
+ *
+ * `opts.producerPhone` (UX phase B3b) is set by the talent's own reads
+ * alone (GET /v1/bookings/me and /v1/bookings/me/:id): the project owner's
+ * account phone, or null. See canRevealProducerPhone.
  */
 export function toBookingView(
   booking: BookingWithEmbeds,
@@ -203,6 +227,7 @@ export function toBookingView(
     viewer?: BookingViewer;
     side?: BookingViewer;
     talentAllergies?: boolean;
+    producerPhone?: string | null;
   } = {},
 ): BookingView {
   const embedRole = embed !== "none";
@@ -254,6 +279,14 @@ export function toBookingView(
     )
       ? { talentAllergies: booking.talent.allergies ?? null }
       : {}),
+    // UX phase B3b: the key exists only on the talent's own reads, null
+    // unless revealed.
+    ...(opts.producerPhone !== undefined &&
+      opts.viewer === "talent" && {
+        producerPhone: canRevealProducerPhone(booking, opts.viewer)
+          ? opts.producerPhone
+          : null,
+      }),
     // ON-SET Phase 6. `null` means unanswered — it is NOT a claim that the
     // talent went unpaid, and no read path may render it as one.
     paidOnTime: booking.paidOnTime ?? null,

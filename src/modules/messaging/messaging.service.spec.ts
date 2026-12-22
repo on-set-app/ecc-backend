@@ -8,14 +8,23 @@ import type {
   Thread,
 } from "@prisma/client";
 
-import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
+import type { ListThreadsQuery } from "@shared";
+
+import {
+  ForbiddenError,
+  NotFoundError,
+  ValidationError,
+} from "../../common/errors/app-error";
 import {
   MessageOnlyContactError,
+  ReplyTargetInvalidError,
   ThreadBlockedError,
   ThreadClosedError,
 } from "../../common/errors/domain-errors";
+import { encodeCursor } from "../../common/pagination/cursor";
 import type { CacheService } from "../../infra/cache/cache.service";
 import type { BookingService } from "../booking/booking.service";
+import { fakeProjectAccess } from "../../../test/helpers/project-access";
 import type { ProducerRepository } from "../producer/producer.repository";
 import type { TalentRepository } from "../talent/talent.repository";
 
@@ -25,6 +34,10 @@ import type {
 } from "./messaging.mapper";
 import type { MessagingRepository } from "./messaging.repository";
 import { MessagingService } from "./messaging.service";
+import {
+  decodeThreadListCursor,
+  encodeThreadListCursor,
+} from "./thread-list-cursor";
 
 // =============================================================================
 // MessagingService unit spec — coverage for:
@@ -40,6 +53,8 @@ import { MessagingService } from "./messaging.service";
 //   closeThreadForApplication()   no-op on already closed
 //   setConversationStatus()       reopen guard · ARCHIVED idempotence ·
 //                                 close stamping
+//   UX phase B2: inbox filters + position cursor · reply target checks ·
+//                pin / unpin · markAllRead
 // =============================================================================
 
 function makeRepo() {
@@ -54,6 +69,11 @@ function makeRepo() {
       producerUserId: "u-prod",
     }),
     listForUser: jest.fn(),
+    findListPosition: jest.fn(),
+    findMessageInThread: jest.fn(),
+    markAllRead: jest.fn(),
+    pin: jest.fn(),
+    unpin: jest.fn(),
     countUnreadForUser: jest.fn().mockResolvedValue(0),
     countUnreadByThread: jest.fn().mockResolvedValue(new Map()),
     findUserLocale: jest.fn().mockResolvedValue("en"),
@@ -146,6 +166,7 @@ function makeProject(): Project {
     rejectionReason: null,
     rolesFrozen: false,
     closedAt: null,
+    archivedAt: null,
     applyDeadline: null,
     coverUrl: null,
     addressLine: null,
@@ -168,6 +189,16 @@ function makeRole(): Role & { project: Project } {
     heightMaxCm: null,
     weightMinKg: null,
     weightMaxKg: null,
+    eyeColor: null,
+    hairColor: null,
+    build: null,
+    clothingSize: null,
+    languageLevel: null,
+    experienceLevel: null,
+    professionalLevel: null,
+    licenceLevel: null,
+    stuntLevel: null,
+    accentLevel: null,
     category: "ACTOR",
     categories: ["ACTOR"],
     preferredSkills: [],
@@ -197,6 +228,8 @@ function makeThreadRow(
     closedAt: null,
     conversationStatus: "PENDING",
     lastMessageAt: new Date("2026-05-05"),
+    talentPinnedAt: null,
+    producerPinnedAt: null,
     createdAt: new Date(),
     updatedAt: new Date(),
     application: { id: "a1", status: "SHORTLISTED", role: makeRole() },
@@ -232,7 +265,9 @@ function makeMessageRow(overrides: Partial<Message> = {}): MessageWithFromUser {
     flagged: false,
     systemEventType: null,
     bookingId: null,
+    replyToId: null,
     createdAt: new Date(),
+    replyTo: null,
     from: {
       id: "u-talent",
       role: "TALENT",
@@ -241,6 +276,18 @@ function makeMessageRow(overrides: Partial<Message> = {}): MessageWithFromUser {
     } as unknown as MessageWithFromUser["from"],
     ...overrides,
   };
+}
+
+/** A thread row as listForUser returns it: with its inbox position. */
+function listed(...rows: ThreadWithApplicationStatus[]) {
+  return rows.map((thread) => ({
+    thread,
+    position: {
+      id: thread.id,
+      pinnedAt: thread.talentPinnedAt,
+      lastMessageAt: thread.lastMessageAt,
+    },
+  }));
 }
 
 function makeBookingService() {
@@ -258,6 +305,8 @@ function makeService(
     producers?: ReturnType<typeof makeProducerRepo>;
     events?: { emitAsync: jest.Mock };
     bookingService?: ReturnType<typeof makeBookingService>;
+    // UX phase B6: `${projectId}:${userId}` → permission.
+    members?: Record<string, "EDITOR" | "REVIEWER" | "VIEWER">;
   } = {},
 ) {
   const repo = opts.repo ?? makeRepo();
@@ -273,6 +322,7 @@ function makeService(
     events as unknown as EventEmitter2,
     bookingService as unknown as BookingService,
     cache as unknown as CacheService,
+    fakeProjectAccess({ members: opts.members }).access,
   );
   return { service, repo, talents, producers, events, bookingService, cache };
 }
@@ -294,7 +344,7 @@ describe("MessagingService.listThreads", () => {
 
   it("returns talent-perspective threads when actor is a talent", async () => {
     const repo = makeRepo();
-    repo.listForUser.mockResolvedValueOnce([makeThreadRow()]);
+    repo.listForUser.mockResolvedValueOnce(listed(makeThreadRow()));
     const { service } = makeService({ repo });
     const result = await service.listThreads("u-talent", { limit: 20 });
     expect(repo.listForUser).toHaveBeenCalledWith(
@@ -307,7 +357,7 @@ describe("MessagingService.listThreads", () => {
 
   it("returns producer-perspective threads when actor is a producer", async () => {
     const repo = makeRepo();
-    repo.listForUser.mockResolvedValueOnce([makeThreadRow()]);
+    repo.listForUser.mockResolvedValueOnce(listed(makeThreadRow()));
     const { service } = makeService({ repo });
     const result = await service.listThreads("u-prod", { limit: 20 });
     expect(repo.listForUser).toHaveBeenCalledWith(
@@ -319,11 +369,13 @@ describe("MessagingService.listThreads", () => {
 
   it("emits nextCursor when limit + 1 rows returned", async () => {
     const repo = makeRepo();
-    repo.listForUser.mockResolvedValueOnce([
-      makeThreadRow({ id: "a" }),
-      makeThreadRow({ id: "b" }),
-      makeThreadRow({ id: "c" }),
-    ]);
+    repo.listForUser.mockResolvedValueOnce(
+      listed(
+        makeThreadRow({ id: "a" }),
+        makeThreadRow({ id: "b" }),
+        makeThreadRow({ id: "c" }),
+      ),
+    );
     const { service } = makeService({ repo });
     const result = await service.listThreads("u-talent", { limit: 2 });
     expect(result.items).toHaveLength(2);
@@ -352,9 +404,9 @@ describe("MessagingService.listThreads", () => {
 
   it("projects conversationStatus + shoot context onto ThreadView", async () => {
     const repo = makeRepo();
-    repo.listForUser.mockResolvedValueOnce([
-      makeThreadRow({ conversationStatus: "CONFIRMED" }),
-    ]);
+    repo.listForUser.mockResolvedValueOnce(
+      listed(makeThreadRow({ conversationStatus: "CONFIRMED" })),
+    );
     const { service } = makeService({ repo });
     const result = await service.listThreads("u-talent", { limit: 20 });
     expect(result.items[0].conversationStatus).toBe("CONFIRMED");
@@ -1066,7 +1118,9 @@ describe("MessagingService per-viewer projection", () => {
 
   it("takes each inbox row's unread count from the read-mark-aware query", async () => {
     const repo = makeRepo();
-    repo.listForUser.mockResolvedValueOnce([makeThreadRow({ id: "th1" })]);
+    repo.listForUser.mockResolvedValueOnce(
+      listed(makeThreadRow({ id: "th1" })),
+    );
     repo.countUnreadByThread.mockResolvedValueOnce(new Map([["th1", 3]]));
     const { service } = makeService({ repo });
     const result = await service.listThreads("u-talent", { limit: 20 });
@@ -1124,7 +1178,7 @@ describe("MessagingService blocks", () => {
       conversationStatus: "ARCHIVED",
     });
     repo.findById.mockResolvedValue(closed);
-    repo.listForUser.mockResolvedValue([closed]);
+    repo.listForUser.mockResolvedValue(listed(closed));
     const { service } = makeService({ repo });
 
     const talentDetail = await service.getThread("u-talent", "th1");
@@ -1178,5 +1232,476 @@ describe("MessagingService blocks", () => {
     const { service } = makeService({ repo });
     await service.closeThreadsBetween("t1", "p1");
     expect(repo.closeOpenBetween).toHaveBeenCalledWith("t1", "p1");
+  });
+});
+
+// =============================================================================
+// UX phase B2 — inbox filters and cursor, reply, pin, mark all read
+// =============================================================================
+
+const CUID = "ckthread0000000000000001";
+
+describe("MessagingService.listThreads (UX phase B2)", () => {
+  it("passes the unread / pinned / q filters on, only 'true' filtering", async () => {
+    const repo = makeRepo();
+    repo.listForUser.mockResolvedValue([]);
+    const { service } = makeService({ repo });
+    await service.listThreads("u-prod", {
+      limit: 20,
+      unread: "true",
+      pinned: "false",
+      q: "nile",
+    });
+    expect(repo.listForUser).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        side: "PRODUCER",
+        unread: true,
+        pinned: false,
+        q: "nile",
+        after: undefined,
+      }),
+    );
+  });
+
+  it("lists pins in every state when pinned=true comes without state or status", async () => {
+    const repo = makeRepo();
+    repo.listForUser.mockResolvedValue([]);
+    const { service } = makeService({ repo });
+    const cases: Array<[ListThreadsQuery, "open" | "all" | undefined]> = [
+      [{ limit: 20, pinned: "true" }, "all"],
+      [{ limit: 20, pinned: "true", state: "open" }, "open"],
+      [{ limit: 20, pinned: "true", status: "PENDING" }, undefined],
+      [{ limit: 20, pinned: "false" }, undefined],
+      [{ limit: 20 }, undefined],
+    ];
+    for (const [query, state] of cases) {
+      await service.listThreads("u-prod", query);
+      expect(repo.listForUser).toHaveBeenLastCalledWith(
+        expect.objectContaining({ state, status: query.status }),
+      );
+    }
+  });
+
+  it("treats a blank search as no search", async () => {
+    const repo = makeRepo();
+    repo.listForUser.mockResolvedValue([]);
+    const { service } = makeService({ repo });
+    await service.listThreads("u-talent", { limit: 20, q: "" });
+    expect(repo.listForUser).toHaveBeenLastCalledWith(
+      expect.objectContaining({ q: undefined }),
+    );
+  });
+
+  it("resumes after a position cursor without reading the thread", async () => {
+    const repo = makeRepo();
+    repo.listForUser.mockResolvedValue([]);
+    const { service } = makeService({ repo });
+    const position = {
+      id: CUID,
+      pinnedAt: new Date("2026-12-21T08:00:00.000Z"),
+      lastMessageAt: new Date("2026-12-20T08:00:00.000Z"),
+    };
+    await service.listThreads("u-talent", {
+      limit: 20,
+      cursor: encodeThreadListCursor(position),
+    });
+    expect(repo.findListPosition).not.toHaveBeenCalled();
+    expect(repo.listForUser).toHaveBeenLastCalledWith(
+      expect.objectContaining({ after: position }),
+    );
+  });
+
+  it("resolves a pre-B2 {id} cursor from that thread's current position", async () => {
+    const repo = makeRepo();
+    repo.listForUser.mockResolvedValue([]);
+    const position = {
+      id: CUID,
+      pinnedAt: null,
+      lastMessageAt: new Date("2026-12-20T08:00:00.000Z"),
+    };
+    repo.findListPosition.mockResolvedValue(position);
+    const { service } = makeService({ repo });
+    await service.listThreads("u-talent", {
+      limit: 20,
+      cursor: encodeCursor({ id: CUID }),
+    });
+    expect(repo.findListPosition).toHaveBeenCalledWith("TALENT", "t1", CUID);
+    expect(repo.listForUser).toHaveBeenLastCalledWith(
+      expect.objectContaining({ after: position }),
+    );
+  });
+
+  it("refuses a pre-B2 cursor naming a thread that is not the caller's", async () => {
+    const repo = makeRepo();
+    repo.findListPosition.mockResolvedValue(null);
+    const { service } = makeService({ repo });
+    await expect(
+      service.listThreads("u-talent", {
+        limit: 20,
+        cursor: encodeCursor({ id: CUID }),
+      }),
+    ).rejects.toThrow(ValidationError);
+    expect(repo.listForUser).not.toHaveBeenCalled();
+  });
+
+  it("mints the next cursor from the page query's position of the last row served", async () => {
+    const repo = makeRepo();
+    const rows = listed(
+      makeThreadRow({ id: "a" }),
+      makeThreadRow({ id: "b" }),
+      makeThreadRow({ id: "c" }),
+    );
+    // The page query saw "b" pinned; the cursor must say so even if the
+    // hydrated row reads otherwise.
+    const pinnedAt = new Date("2026-12-21T08:00:00.000Z");
+    rows[1] = {
+      ...rows[1],
+      position: { ...rows[1].position, id: CUID, pinnedAt },
+    };
+    repo.listForUser.mockResolvedValue(rows);
+    const { service } = makeService({ repo });
+    const result = await service.listThreads("u-talent", { limit: 2 });
+    expect(decodeThreadListCursor(result.nextCursor ?? undefined)).toEqual({
+      kind: "POSITION",
+      position: {
+        id: CUID,
+        pinnedAt,
+        lastMessageAt: rows[1].position.lastMessageAt,
+      },
+    });
+  });
+
+  it("projects the caller's own pin on each row", async () => {
+    const repo = makeRepo();
+    const pin = new Date("2026-12-21T08:00:00.000Z");
+    repo.listForUser.mockResolvedValue(
+      listed(makeThreadRow({ talentPinnedAt: pin, producerPinnedAt: null })),
+    );
+    const { service } = makeService({ repo });
+    const talent = await service.listThreads("u-talent", { limit: 20 });
+    const producer = await service.listThreads("u-prod", { limit: 20 });
+    expect(talent.items[0]).toMatchObject({
+      pinned: true,
+      pinnedAt: pin.toISOString(),
+    });
+    expect(producer.items[0]).toMatchObject({ pinned: false, pinnedAt: null });
+  });
+});
+
+describe("MessagingService.sendMessage reply (UX phase B2)", () => {
+  function sendSetup() {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(makeThreadRow());
+    repo.appendUserMessageInTransaction.mockResolvedValue(makeMessageRow());
+    return makeService({ repo });
+  }
+
+  it("does not look anything up for a plain message", async () => {
+    const { service, repo } = sendSetup();
+    await service.sendMessage("u-talent", "th1", { body: "hi" });
+    await service.sendMessage("u-talent", "th1", {
+      body: "hi",
+      replyToMessageId: null,
+    });
+    expect(repo.findMessageInThread).not.toHaveBeenCalled();
+    expect(repo.appendUserMessageInTransaction).toHaveBeenLastCalledWith(
+      expect.objectContaining({ replyToId: undefined }),
+    );
+  });
+
+  it("links a reply to a USER message of the same thread", async () => {
+    const { service, repo } = sendSetup();
+    repo.findMessageInThread.mockResolvedValue({ id: "m-prev", kind: "USER" });
+    await service.sendMessage("u-talent", "th1", {
+      body: "yes",
+      replyToMessageId: "m-prev",
+    });
+    expect(repo.findMessageInThread).toHaveBeenCalledWith("th1", "m-prev");
+    expect(repo.appendUserMessageInTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({ replyToId: "m-prev" }),
+    );
+  });
+
+  it("refuses an unknown id or another thread's message with NOT_IN_THREAD", async () => {
+    const { service, repo } = sendSetup();
+    repo.findMessageInThread.mockResolvedValue(null);
+    const err = await service
+      .sendMessage("u-talent", "th1", { body: "yes", replyToMessageId: "m-x" })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ReplyTargetInvalidError);
+    expect(err).toMatchObject({
+      status: 400,
+      code: "REPLY_TARGET_INVALID",
+      params: { reason: "NOT_IN_THREAD" },
+    });
+    expect(repo.appendUserMessageInTransaction).not.toHaveBeenCalled();
+  });
+
+  it("refuses a SYSTEM line with SYSTEM_MESSAGE", async () => {
+    const { service, repo } = sendSetup();
+    repo.findMessageInThread.mockResolvedValue({ id: "m-sys", kind: "SYSTEM" });
+    await expect(
+      service.sendMessage("u-talent", "th1", {
+        body: "ok",
+        replyToMessageId: "m-sys",
+      }),
+    ).rejects.toMatchObject({ params: { reason: "SYSTEM_MESSAGE" } });
+    expect(repo.appendUserMessageInTransaction).not.toHaveBeenCalled();
+  });
+
+  it("answers a closed thread before looking at the reply target", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(makeThreadRow({ closedAt: new Date() }));
+    const { service } = makeService({ repo });
+    await expect(
+      service.sendMessage("u-talent", "th1", {
+        body: "yes",
+        replyToMessageId: "m-prev",
+      }),
+    ).rejects.toThrow(ThreadClosedError);
+    expect(repo.findMessageInThread).not.toHaveBeenCalled();
+  });
+
+  it("returns the reply with its quote", async () => {
+    const { service, repo } = sendSetup();
+    repo.findMessageInThread.mockResolvedValue({ id: "m-prev", kind: "USER" });
+    repo.appendUserMessageInTransaction.mockResolvedValue(
+      makeMessageRow({
+        replyToId: "m-prev",
+        replyTo: {
+          id: "m-prev",
+          kind: "USER",
+          body: "Are you free?",
+          fromId: "u-prod",
+          systemEventType: null,
+          systemParams: null,
+          from: { role: "PRODUCER" },
+        },
+      } as Partial<Message>),
+    );
+    const result = await service.sendMessage("u-talent", "th1", {
+      body: "yes",
+      replyToMessageId: "m-prev",
+    });
+    expect(result.message.replyTo).toEqual({
+      id: "m-prev",
+      kind: "USER",
+      fromId: "u-prod",
+      fromSide: "PRODUCER",
+      excerpt: "Are you free?",
+    });
+  });
+});
+
+describe("MessagingService pin / unpin (UX phase B2)", () => {
+  it.each(["pin", "unpin"] as const)(
+    "%s answers 404 to a non-participant and writes nothing",
+    async (verb) => {
+      const repo = makeRepo();
+      repo.findById.mockResolvedValue(makeThreadRow({ talentId: "t-other" }));
+      const { service } = makeService({ repo });
+      await expect(service[verb]("u-talent", "th1")).rejects.toThrow(
+        NotFoundError,
+      );
+      expect(repo[verb]).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["pin", "unpin"] as const)(
+    "%s answers 404 to a rejected talent",
+    async (verb) => {
+      const repo = makeRepo();
+      repo.findById.mockResolvedValue(
+        makeThreadRow({
+          application: { id: "a1", status: "REJECTED", role: makeRole() },
+        } as Partial<Thread>),
+      );
+      const { service } = makeService({ repo });
+      await expect(service[verb]("u-talent", "th1")).rejects.toThrow(
+        NotFoundError,
+      );
+    },
+  );
+
+  it("pins on the caller's side and answers the fresh view", async () => {
+    const repo = makeRepo();
+    const pin = new Date("2026-12-21T08:00:00.000Z");
+    repo.findById
+      .mockResolvedValueOnce(makeThreadRow())
+      .mockResolvedValueOnce(makeThreadRow({ producerPinnedAt: pin }));
+    const { service } = makeService({ repo });
+    const view = await service.pin("u-prod", "th1");
+    expect(repo.pin).toHaveBeenCalledWith("th1", "PRODUCER");
+    expect(view).toMatchObject({ pinned: true, pinnedAt: pin.toISOString() });
+  });
+
+  it("unpins on the caller's side", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(makeThreadRow());
+    const { service } = makeService({ repo });
+    const view = await service.unpin("u-talent", "th1");
+    expect(repo.unpin).toHaveBeenCalledWith("th1", "TALENT");
+    expect(view).toMatchObject({ pinned: false, pinnedAt: null });
+  });
+});
+
+describe("MessagingService.markAllRead (UX phase B2)", () => {
+  it("marks the caller's side, drops their counts and answers the count", async () => {
+    const repo = makeRepo();
+    repo.markAllRead.mockResolvedValue(3);
+    const { service, cache } = makeService({ repo });
+    await expect(service.markAllRead("u-prod")).resolves.toEqual({ count: 3 });
+    expect(repo.markAllRead).toHaveBeenCalledWith("PRODUCER", "p1");
+    expect(cache.invalidate).toHaveBeenCalledWith(
+      "unread:threads:PRODUCER:p1",
+      "unread:badge:u-prod",
+    );
+  });
+
+  it("refuses an account with no profile", async () => {
+    const { service, repo } = makeService({
+      talents: makeTalentRepo(null),
+      producers: makeProducerRepo(null),
+    });
+    await expect(service.markAllRead("u-noone")).rejects.toThrow(
+      ForbiddenError,
+    );
+    expect(repo.markAllRead).not.toHaveBeenCalled();
+  });
+});
+
+// =============================================================================
+// UX phase B6 — a project's team members on its threads (PRODUCER side).
+// =============================================================================
+describe("MessagingService — project team (UX phase B6)", () => {
+  /** u-member (producer p-member) with `permission` on proj1 (p1's). */
+  function asMember(permission: "EDITOR" | "REVIEWER" | "VIEWER") {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(makeThreadRow());
+    return {
+      ...makeService({
+        repo,
+        producers: makeProducerRepo({ id: "p-member", userId: "u-member" }),
+        talents: makeTalentRepo(null),
+        members: { "proj1:u-member": permission },
+      }),
+    };
+  }
+
+  it("lets an editor write to the talent; the push names the project's company", async () => {
+    const { service, repo, events } = asMember("EDITOR");
+    repo.appendUserMessageInTransaction.mockResolvedValueOnce(
+      makeMessageRow({ fromId: "u-member", toId: "u-talent" }),
+    );
+
+    await service.sendMessage("u-member", "th1", { body: "Hello there" });
+
+    expect(repo.appendUserMessageInTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({ fromId: "u-member", toId: "u-talent" }),
+    );
+    expect(events.emitAsync).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        recipientUserId: "u-talent",
+        senderDisplayName: "Mizan Studios",
+      }),
+    );
+  });
+
+  it.each(["REVIEWER", "VIEWER"] as const)(
+    "refuses a %s on the thread routes with 403",
+    async (permission) => {
+      const { service, repo } = asMember(permission);
+      await expect(service.getThread("u-member", "th1")).rejects.toMatchObject({
+        code: "PROJECT_PERMISSION_DENIED",
+        params: { action: "MESSAGE" },
+      });
+      await expect(
+        service.sendMessage("u-member", "th1", { body: "hi" }),
+      ).rejects.toMatchObject({ code: "PROJECT_PERMISSION_DENIED" });
+      expect(repo.appendUserMessageInTransaction).not.toHaveBeenCalled();
+    },
+  );
+
+  it("404s a producer who is neither the thread's nor on its project's team", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(makeThreadRow());
+    const { service } = makeService({
+      repo,
+      producers: makeProducerRepo({ id: "p-x", userId: "u-x" }),
+      talents: makeTalentRepo(null),
+    });
+    await expect(service.getThread("u-x", "th1")).rejects.toThrow(
+      NotFoundError,
+    );
+  });
+
+  it("leaves the owner's read state alone and shows a member no unread", async () => {
+    const { service, repo } = asMember("EDITOR");
+    repo.countUnreadByThread.mockResolvedValue(new Map([["th1", 3]]));
+
+    const view = await service.markRead("u-member", "th1");
+
+    expect(repo.markRead).not.toHaveBeenCalled();
+    expect(view.unreadCount).toBe(0);
+  });
+
+  it("hides the thread (404) from a member whose own producer the talent blocked", async () => {
+    const { service, repo } = asMember("EDITOR");
+    const thread = makeThreadRow();
+    repo.findById.mockResolvedValue({
+      ...thread,
+      talent: { ...thread.talent, blockedProducers: ["p-member"] },
+    });
+    await expect(
+      service.sendMessage("u-member", "th1", { body: "hi" }),
+    ).rejects.toThrow(NotFoundError);
+    await expect(service.getThread("u-member", "th1")).rejects.toThrow(
+      NotFoundError,
+    );
+    await expect(
+      service.listMessages("u-member", "th1", { limit: 20 }),
+    ).rejects.toThrow(NotFoundError);
+    expect(repo.appendUserMessageInTransaction).not.toHaveBeenCalled();
+  });
+
+  it("closes the thread to a member when the talent blocked the project's producer", async () => {
+    const { service, repo } = asMember("EDITOR");
+    const thread = makeThreadRow();
+    repo.findById.mockResolvedValue({
+      ...thread,
+      closedAt: new Date(),
+      talent: { ...thread.talent, blockedProducers: [thread.producerId] },
+    });
+    await expect(
+      service.sendMessage("u-member", "th1", { body: "hi" }),
+    ).rejects.toThrow(ThreadClosedError);
+  });
+});
+
+// UX phase B2 + B6: the PRODUCER side's pin is the project producer's, like
+// its read state; a team member's pin or unpin writes nothing.
+describe("MessagingService — a team member and the pin", () => {
+  it("writes nothing for a member and shows them no pin", async () => {
+    const repo = makeRepo();
+    const pin = new Date("2026-12-21T08:00:00.000Z");
+    repo.findById.mockResolvedValue(
+      makeThreadRow({ producerPinnedAt: pin, talentPinnedAt: null }),
+    );
+    const { service } = makeService({
+      repo,
+      producers: makeProducerRepo({ id: "p-member", userId: "u-member" }),
+      talents: makeTalentRepo(null),
+      members: { "proj1:u-member": "EDITOR" },
+    });
+
+    const pinned = await service.pin("u-member", "th1");
+    const unpinned = await service.unpin("u-member", "th1");
+
+    expect(repo.pin).not.toHaveBeenCalled();
+    expect(repo.unpin).not.toHaveBeenCalled();
+    for (const view of [pinned, unpinned]) {
+      expect(view).toMatchObject({ pinned: false, pinnedAt: null });
+    }
   });
 });

@@ -5,6 +5,7 @@ import type {
   BookingCancelReason,
   MediaAsset,
   ProducerProfile,
+  TalentProfile,
 } from "@prisma/client";
 
 import {
@@ -15,6 +16,7 @@ import {
   Events,
   LIVE_APPLICATION_STATUSES,
   NO_SKILL_HITS,
+  type AgeGroupRefusalReason,
   type ApplicationListResult,
   type BulkRejectApplicationsResult,
   type ApplicationStatusChangedPayload,
@@ -23,6 +25,9 @@ import {
   type ApplicationView,
   type CreateApplicationInput,
   type ListProjectApplicationsQuery,
+  ProjectActions,
+  type ProjectAction,
+  type ProjectPermission,
 } from "@shared";
 
 import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
@@ -36,12 +41,19 @@ import {
   ApplicationExistsError,
   ApplicationInvalidTransitionError,
   ApplicationNotAllowedError,
+  MinorConsentRequiredError,
   RoleNotOpenError,
 } from "../../common/errors/domain-errors";
 import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import { consentWrite } from "../consent/consent-write";
+import { GuardianMinors } from "../guardian/guardian-minors";
+import { ageGroupRefusal, isKidRole } from "../guardian/minor-reach";
 import { ProducerRepository } from "../producer/producer.repository";
+import {
+  hiddenFromMember,
+  ProjectAccessService,
+} from "../project-team/project-access.service";
 import { TalentRepository } from "../talent/talent.repository";
 
 import {
@@ -106,6 +118,36 @@ const OFFER_CANCELLED_BY: Partial<
  */
 export const APPLY_REFUSED_PRODUCER_BLOCKED = "PRODUCER_BLOCKED";
 
+/** UX phase B7: what the age-group refusals say (params.reason is the code). */
+const AGE_GROUP_REFUSAL_MESSAGES: Record<AgeGroupRefusalReason, string> = {
+  ROLE_FOR_MINORS: "This role is for guardian-managed minor profiles",
+  ROLE_FOR_ADULTS: "This role is for adult talent",
+};
+
+/**
+ * UX phase B7, switch on: a role for minors takes guardian-managed profiles
+ * whose guardian consent is approved; any other role takes adults only.
+ */
+function assertAgeGroupMayApply(
+  talent: TalentProfile,
+  role: { readonly ageGroup: string | null },
+): void {
+  const refusal = ageGroupRefusal(talent, role);
+  if (refusal !== null) {
+    throw new ApplicationNotAllowedError(
+      AGE_GROUP_REFUSAL_MESSAGES[refusal],
+      undefined,
+      { reason: refusal },
+    );
+  }
+  if (isKidRole(role) && talent.guardianConsentStatus !== "APPROVED") {
+    throw new MinorConsentRequiredError(
+      "Guardian consent required",
+      "The guardian's ID verification must be approved before applying.",
+    );
+  }
+}
+
 // The talent-facing message per not-open reason. A deleted, suspended or
 // hidden producer gets the generic one: their account state is not the
 // talent's to learn.
@@ -141,6 +183,10 @@ export class ApplicationService {
     private readonly producers: ProducerRepository,
     private readonly events: EventEmitter2,
     private readonly notes: ApplicationNoteRepository,
+    // UX phase B6: the owner or a team member whose permission allows it.
+    private readonly access: ProjectAccessService,
+    // UX phase B7: roles for guardian-managed minors.
+    private readonly guardianMinors: GuardianMinors,
   ) {}
 
   // ===========================================================================
@@ -149,7 +195,9 @@ export class ApplicationService {
 
   /**
    * Talent applies to a role. Invariants (in actionable order):
-   *   1. Talent has a profile + profile is not HIDDEN
+   *   1. Talent has a live profile (UX phase B3a: a HIDDEN one may apply:
+   *      applying is the talent's own opt-in to this producer, the rule the
+   *      legacy APPLICATIONS_ONLY, now HIDDEN, always had)
    *   2. Selected media (if any) belong to this talent
    *   3. Role exists and parent project is PUBLISHED + role not closed
    *   4. No existing application for this (role, talent) pair
@@ -169,7 +217,9 @@ export class ApplicationService {
     const talentWithMedia = talent as typeof talent & {
       mediaAssets?: MediaAsset[];
     };
-    if (talentWithMedia.visibility === "HIDDEN") {
+    // UX phase B3a: the HIDDEN refusal also kept a self-deleted profile
+    // (deleted and HIDDEN together) from applying; that stays.
+    if (talentWithMedia.deletedAt) {
       throw new ApplicationNotAllowedError(
         "Publish your profile before applying",
       );
@@ -178,9 +228,11 @@ export class ApplicationService {
     // 2. Verify selected media ownership — talent can only attach assets
     // they own. We check against the populated mediaAssets[] from the same
     // findByUserId query (no extra round trip).
+    // UX phase B3b: gallery media only; the AUDIO voice sample lives on the
+    // profile and is refused here like a foreign id.
     const ownedMediaIds = new Set(
       (talentWithMedia.mediaAssets ?? [])
-        .filter((m) => m.deletedAt === null)
+        .filter((m) => m.deletedAt === null && m.kind !== "AUDIO")
         .map((m) => m.id),
     );
     for (const mediaId of input.selectedMediaIds) {
@@ -202,7 +254,8 @@ export class ApplicationService {
 
     // 4. Project state check via a side query. Cheap because we already
     // need the role for the Prisma create's `connect` call.
-    const role = await this.findOpenRole(roleId);
+    const switchOn = this.guardianMinors.isOn();
+    const role = await this.findOpenRole(roleId, switchOn);
 
     // Round 4 simplification 02: no applying to a producer the talent has
     // blocked. Only the talent sees this answer, so it can name the block;
@@ -225,12 +278,18 @@ export class ApplicationService {
     // Decision F (2026-09-15, QA F-13/T-20/P-27): gender and age stay soft —
     // the producer sees the mismatch — but a minor is hard-blocked. Since
     // 2026-11-02 ON-SET has no minor roles, so a legacy KID row is no
-    // exception.
-    const age = ageFrom(talent.dob ?? null);
-    const isMinor =
-      talent.isMinor === true || (age !== null && age < TALENT_MIN_AGE_YEARS);
-    if (isMinor) {
-      throw new ApplicationNotAllowedError("This role is for adult talent");
+    // exception. UX phase B7: with the switch on, roles for guardian-managed
+    // minors take exactly those profiles, with approved guardian consent,
+    // and every other role adults only.
+    if (switchOn) {
+      assertAgeGroupMayApply(talent, role);
+    } else {
+      const age = ageFrom(talent.dob ?? null);
+      const isMinor =
+        talent.isMinor === true || (age !== null && age < TALENT_MIN_AGE_YEARS);
+      if (isMinor) {
+        throw new ApplicationNotAllowedError("This role is for adult talent");
+      }
     }
 
     // Score the application against the role's brief. Frozen here because
@@ -336,7 +395,7 @@ export class ApplicationService {
   // Producer surface
   // ===========================================================================
 
-  /** Producer: list applications for one of their projects, by folder. */
+  /** Producer: list applications for a project they can open, by folder. */
   async listForProducer(
     userId: string,
     projectId: string,
@@ -354,11 +413,13 @@ export class ApplicationService {
     // probe which project ids exist. The old code knew, and said so in a
     // comment that ended "for now, skip the bulletproof check".
     //
-    // 404 rather than 403, so a non-owner cannot tell an existing project
-    // from a made-up one.
-    if (!(await this.repo.producerOwnsProject(producer.id, projectId))) {
-      throw new NotFoundError("Project not found");
-    }
+    // 404 rather than 403, so a stranger cannot tell an existing project
+    // from a made-up one. UX phase B6: the owner or any team member.
+    const access = await this.access.checkById(
+      userId,
+      projectId,
+      ProjectActions.APPLICANT_VIEW,
+    );
     // Q1.7 (QA F-11): a cursor minted under one sort replayed under another
     // resumes from an arbitrary position — skipped or repeated applicants.
     // Cursors carry their sort; pre-Q1.7 cursors (no sortValue) are TRUST.
@@ -377,12 +438,20 @@ export class ApplicationService {
       limit: query.limit,
       sort: query.sort,
       // Round 4 simplification 02: the Booked folder matches the booked
-      // count, which leaves out talents who have blocked this producer.
-      ...(query.folder === "booked" ? { excludeBlockedBy: producer.id } : {}),
+      // count, which leaves out talents who have blocked the project's
+      // producer.
+      ...(query.folder === "booked"
+        ? { excludeBlockedBy: access.ownerProducerId }
+        : {}),
+      // UX phase B6: a member never sees talents who blocked their own
+      // producer profile.
+      ...(access.ownerProducerId !== producer.id
+        ? { hiddenFromMember: producer.id }
+        : {}),
     });
     const hasMore = rows.length > query.limit;
     const page = hasMore ? rows.slice(0, query.limit) : rows;
-    // R-16: the caller's own private-note count per row, one grouped query.
+    // R-16 / UX phase B6: the team's note count per row, one grouped query.
     const noteCounts = await this.notes.countByApplication(
       page.map((r) => r.id),
       userId,
@@ -407,10 +476,15 @@ export class ApplicationService {
     userId: string,
     applicationId: string,
   ): Promise<ApplicationView> {
-    const found = await this.expectProducerOwnership(userId, applicationId);
+    const { app: found } = await this.expectProducerAccess(
+      userId,
+      applicationId,
+      ProjectActions.APPLICANT_VIEW,
+    );
     // Opening the applicant counts as seeing it, the same as the applicant
     // list does (ProjectService.markApplicationsSeen). The talent reads
-    // this as "Seen".
+    // this as "Seen". UX phase B6: any team member's open counts (the stamp
+    // is the project's, and every member may mark applicants seen).
     const app = found.producerSeenAt ? found : await this.stampSeen(found);
     // QA 2026-11-02: the producer could not see what the talent attached.
     // Only the detail read resolves the media; list rows stay lean.
@@ -425,30 +499,42 @@ export class ApplicationService {
   }
 
   /**
-   * R-16: 404 unless `userId` is the producer who owns the project this
-   * application's role belongs to. The same check (and the same 404 for a
-   * stranger's id) as every producer application endpoint.
+   * R-16: 404 unless `userId` may open the project this application's role
+   * belongs to (its owner or, UX phase B6, a team member). The same check
+   * (and the same 404 for a stranger's id) as every producer application
+   * endpoint; 403 PROJECT_PERMISSION_DENIED when the member's permission
+   * does not allow `action`. Returns the caller's permission.
    */
-  async assertProducerOwnsApplication(
+  async assertProducerMay(
     userId: string,
     applicationId: string,
-  ): Promise<void> {
-    await this.expectProducerOwnership(userId, applicationId);
+    action: ProjectAction,
+  ): Promise<ProjectPermission> {
+    const { permission } = await this.expectProducerAccess(
+      userId,
+      applicationId,
+      action,
+    );
+    return permission;
   }
 
   /**
-   * `assertProducerOwnsApplication`, and then 403 APPLICATION_CLOSED while
-   * the application's talent has blocked the producer (round 4
-   * simplification 02). For the producer's writes outside this service
-   * (a new private note).
+   * `assertProducerMay`, and then 403 APPLICATION_CLOSED while the
+   * application's talent has blocked the project's producer (round 4
+   * simplification 02). For the producer's writes outside this service (a
+   * new note).
    */
   async assertProducerMayChangeApplication(
     userId: string,
     applicationId: string,
+    action: ProjectAction,
   ): Promise<void> {
-    assertOpenToProducer(
-      await this.expectProducerOwnership(userId, applicationId),
+    const { app } = await this.expectProducerAccess(
+      userId,
+      applicationId,
+      action,
     );
+    assertOpenToProducer(app);
   }
 
   private async stampSeen(
@@ -464,7 +550,11 @@ export class ApplicationService {
     userId: string,
     applicationId: string,
   ): Promise<ApplicationView> {
-    const app = await this.expectProducerOwnership(userId, applicationId);
+    const { app } = await this.expectProducerAccess(
+      userId,
+      applicationId,
+      ProjectActions.APPLICANT_SHORTLIST,
+    );
     assertOpenToProducer(app);
     // QA 2026-11-02: shortlisting opens a thread with the talent, so a
     // closed or unpublished call must not start new conversations.
@@ -488,7 +578,11 @@ export class ApplicationService {
     userId: string,
     applicationId: string,
   ): Promise<ApplicationView> {
-    const app = await this.expectProducerOwnership(userId, applicationId);
+    const { app } = await this.expectProducerAccess(
+      userId,
+      applicationId,
+      ProjectActions.APPLICANT_DECIDE,
+    );
     assertOpenToProducer(app);
     const updated = await this.transition(app, LEAVABLE, "REJECTED", "reject");
     await this.emitRejected(updated);
@@ -499,11 +593,14 @@ export class ApplicationService {
    * ON-SET 2 (R-17) — bulk "Not this time" from the applicant list's Select
    * mode.
    *
-   * All or nothing on ownership: if any id is unknown or belongs to another
-   * producer's role, the request fails with the same 404 a single reject
-   * gives and nothing is written (no partial batch, no leak of which id was
-   * the foreign one). Ids already out of the running are SKIPPED rather
-   * than failing the batch, so a retry after a dropped response is safe.
+   * All or nothing on access: if any id is unknown or belongs to a project
+   * the caller cannot open, the request fails with the same 404 a single
+   * reject gives and nothing is written (no partial batch, no leak of which
+   * id was the foreign one); a team member whose permission does not allow
+   * deciding on one of the projects gets 403 PROJECT_PERMISSION_DENIED, also
+   * before anything is written (UX phase B6). Ids already out of the
+   * running are SKIPPED rather than failing the batch, so a retry after a
+   * dropped response is safe.
    * The rest move in one transaction; each then fires the same event a
    * single reject fires, so the talent gets the same kind, final message.
    */
@@ -525,13 +622,41 @@ export class ApplicationService {
     }
     const found = await this.repo.findManyByIds(ids);
     const byId = new Map(found.map((app) => [app.id, app]));
-    const owned = ids.every(
-      (id) => byId.get(id)?.role.project.producerId === producer.id,
+    if (!ids.every((id) => byId.has(id))) {
+      throw new NotFoundError("Application not found");
+    }
+    // One access check per project in the batch: every 404 before any 403,
+    // so a refusal never says which id was the foreign one.
+    const projects = new Map(found.map((app) => [app.role.project.id, app]));
+    const permissions = await Promise.all(
+      [...projects.values()].map((app) =>
+        this.access.permissionOn(userId, producer.id, app.role.project),
+      ),
     );
-    if (!owned) throw new NotFoundError("Application not found");
+    // UX phase B6: an application a member may not see (its talent blocked
+    // the member's own producer profile) is as unknown as a foreign one.
+    if (
+      permissions.includes(null) ||
+      found.some((app) =>
+        hiddenFromMember(
+          app.talent.blockedProducers,
+          producer.id,
+          app.role.project.producerId,
+        ),
+      )
+    ) {
+      throw new NotFoundError("Application not found");
+    }
+    for (const permission of permissions) {
+      this.access.require(
+        permission,
+        ProjectActions.APPLICANT_DECIDE,
+        "Application not found",
+      );
+    }
 
-    // An application whose talent has blocked this producer is closed to
-    // them: SKIPPED, like one already out of the running, never a failed
+    // An application whose talent has blocked the project's producer is
+    // closed: SKIPPED, like one already out of the running, never a failed
     // batch (round 4 simplification 02).
     const rejectable = ids.filter((id) => {
       const app = byId.get(id) as ApplicationWithEmbeds;
@@ -549,17 +674,27 @@ export class ApplicationService {
     // Events after the commit, never inside it (see emitSettled), and in
     // request order so notifications arrive in the order the producer chose.
     // The writes are committed: one bad emit must neither turn this into a
-    // 500 nor cost the people after it their message. Every row is the
-    // caller's own (checked above), so the producer is the one looked up.
+    // 500 nor cost the people after it their message. The talent hears from
+    // each project's producer (UX phase B6: a team member's batch can span
+    // several owners), each looked up once.
+    const owners = new Map<string, Promise<ProducerProfile | null>>([
+      [producer.id, Promise.resolve(producer)],
+    ]);
     for (const id of ids) {
       const updated = movedById.get(id);
       if (!updated) continue;
       try {
+        const ownerId = updated.role.project.producerId;
+        if (!owners.has(ownerId)) {
+          owners.set(ownerId, this.producers.findById(ownerId));
+        }
+        const owner = await owners.get(ownerId);
+        if (!owner) continue;
         await this.emitStatusEventFor(
           Events.ApplicationRejected,
           updated,
           "talent",
-          producer,
+          owner,
         );
       } catch (err) {
         this.logger.error(
@@ -619,7 +754,11 @@ export class ApplicationService {
     userId: string,
     applicationId: string,
   ): Promise<ApplicationView> {
-    const app = await this.expectProducerOwnership(userId, applicationId);
+    const { app } = await this.expectProducerAccess(
+      userId,
+      applicationId,
+      ProjectActions.APPLICANT_DECIDE,
+    );
     assertOpenToProducer(app);
     const { application: updated, cancelledBookingIds } =
       await this.transitionCancellingOffers(
@@ -673,12 +812,13 @@ export class ApplicationService {
    */
   private async findOpenRole(
     roleId: string,
+    guardianMinors: boolean,
   ): Promise<{ id: string; ageGroup: string | null }> {
     const role = await this.repo.findRoleForApply(roleId);
     if (!role) {
       throw new NotFoundError("Role not found");
     }
-    const reason = roleNotOpenReason(role, new Date());
+    const reason = roleNotOpenReason(role, new Date(), { guardianMinors });
     if (reason !== null) {
       throw new RoleNotOpenError(ROLE_NOT_OPEN_MESSAGES[reason]);
     }
@@ -753,21 +893,41 @@ export class ApplicationService {
     return app;
   }
 
-  /** Producer ownership check — application's project.producerId === actor's producer.id. */
-  private async expectProducerOwnership(
+  /**
+   * Producer access check: the actor owns the application's project or
+   * (UX phase B6) is on its team with a permission that allows `action`.
+   * 404 without access, and for a member whose own producer profile the
+   * talent blocked; 403 PROJECT_PERMISSION_DENIED for a member the matrix
+   * refuses.
+   */
+  private async expectProducerAccess(
     userId: string,
     applicationId: string,
-  ): Promise<ApplicationWithEmbeds> {
+    action: ProjectAction,
+  ): Promise<{ app: ApplicationWithEmbeds; permission: ProjectPermission }> {
     const producer = await this.producers.findByUserId(userId);
     if (!producer) {
       throw new ForbiddenError("Producer profile required");
     }
     const app = await this.repo.findById(applicationId);
     if (!app) throw new NotFoundError("Application not found");
-    if (app.role.project.producerId !== producer.id) {
+    const permission = await this.access.check(
+      userId,
+      producer.id,
+      app.role.project,
+      action,
+      "Application not found",
+    );
+    if (
+      hiddenFromMember(
+        app.talent.blockedProducers,
+        producer.id,
+        app.role.project.producerId,
+      )
+    ) {
       throw new NotFoundError("Application not found");
     }
-    return app;
+    return { app, permission };
   }
 
   // ---------------------------------------------------------------------------

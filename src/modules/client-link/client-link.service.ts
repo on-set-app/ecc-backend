@@ -7,6 +7,7 @@ import {
   CLIENT_LINK_MAX_ENTRIES,
   CLIENT_LINKS_MAX_ACTIVE_PER_PROJECT,
   ClientLinkStatuses,
+  ProjectActions,
   type ClientLinkDetail,
   type ClientLinkListResult,
   type ClientLinkView,
@@ -15,6 +16,7 @@ import {
 } from "@shared";
 
 import { NotFoundError } from "../../common/errors/app-error";
+import { ProjectAccessService } from "../project-team/project-access.service";
 
 import { CLIENT_LINK_PIN_DIGITS, DAY_MS } from "./client-link.constants";
 import { linkStatus } from "./client-link.eligibility";
@@ -48,15 +50,18 @@ export function extendedExpiry(current: Date, days: number, now: Date): Date {
 // =============================================================================
 // ClientLinkService — R-18, the producer's side of client links.
 // -----------------------------------------------------------------------------
-// Every route proves ownership first: a project or link that is not the
-// caller's is a 404, exactly like the project endpoints, so ids cannot be
-// probed. Applications must all be on the chosen role of that project.
+// Every route proves access first: a project or link the caller cannot open
+// (not the owner, not on its team: UX phase B6) is a 404, exactly like the
+// project endpoints, so ids cannot be probed; a team member without
+// CLIENT_LINK_MANAGE gets 403 PROJECT_PERMISSION_DENIED. Applications must
+// all be on the chosen role of that project.
 // =============================================================================
 @Injectable()
 export class ClientLinkService {
   constructor(
     private readonly links: ClientLinkRepository,
     private readonly signer: ClientLinkSigner,
+    private readonly access: ProjectAccessService,
   ) {}
 
   async list(userId: string, projectId: string): Promise<ClientLinkListResult> {
@@ -87,7 +92,12 @@ export class ClientLinkService {
     }
     const role = await this.links.findRoleInProject(input.roleId, projectId);
     if (!role) throw new NotFoundError("Role not found");
-    await this.expectApplications(input.roleId, input.applicationIds);
+    await this.expectApplications(
+      userId,
+      project.producerId,
+      input.roleId,
+      input.applicationIds,
+    );
 
     const now = new Date();
     const result = await this.links.createCapped(
@@ -109,8 +119,9 @@ export class ClientLinkService {
   }
 
   async detail(userId: string, linkId: string): Promise<ClientLinkDetail> {
-    const row = await this.links.findOwnedDetail(linkId, userId);
+    const row = await this.links.findDetail(linkId);
     if (!row) throw new NotFoundError("Client link not found");
+    await this.expectLinkAccess(userId, row.projectId);
     return toClientLinkDetail(row, this.signer.urlFor(row.id));
   }
 
@@ -119,8 +130,9 @@ export class ClientLinkService {
     linkId: string,
     input: UpdateClientLinkInput,
   ): Promise<ClientLinkView> {
-    const row = await this.links.findOwned(linkId, userId);
+    const row = await this.links.findLink(linkId);
     if (!row) throw new NotFoundError("Client link not found");
+    await this.expectLinkAccess(userId, row.projectId);
     const now = new Date();
 
     const data: Prisma.ClientLinkUpdateInput = {};
@@ -173,13 +185,38 @@ export class ClientLinkService {
   }
 
   private async expectProject(userId: string, projectId: string) {
-    const project = await this.links.findOwnedProject(projectId, userId);
     // 404 rather than 403, like the project endpoints: ids cannot be probed.
+    await this.access.checkById(
+      userId,
+      projectId,
+      ProjectActions.CLIENT_LINK_MANAGE,
+    );
+    const project = await this.links.findProject(projectId);
     if (!project) throw new NotFoundError("Project not found");
     return project;
   }
 
+  private async expectLinkAccess(
+    userId: string,
+    projectId: string,
+  ): Promise<void> {
+    await this.access.checkById(
+      userId,
+      projectId,
+      ProjectActions.CLIENT_LINK_MANAGE,
+      "Client link not found",
+    );
+  }
+
+  /**
+   * Every id a live application on the role whose talent has not blocked
+   * the project's producer or (UX phase B6) the caller's own producer
+   * profile; a blocked one is refused like any other unusable id, so the
+   * block is not revealed.
+   */
   private async expectApplications(
+    userId: string,
+    projectProducerId: string,
     roleId: string,
     applicationIds: readonly string[],
   ): Promise<void> {
@@ -189,11 +226,18 @@ export class ClientLinkService {
         "Each person can appear on a link once.",
       );
     }
-    const found = await this.links.findApplicationsOnRole(
-      roleId,
-      applicationIds,
+    const [found, callerProducerId] = await Promise.all([
+      this.links.findApplicationsOnRole(roleId, applicationIds),
+      this.links.findProducerIdOf(userId),
+    ]);
+    const producerIds = [projectProducerId, callerProducerId].filter(
+      (id): id is string => id !== null,
     );
-    const usable = found.filter((a) => a.status !== "WITHDRAWN");
+    const usable = found.filter(
+      (a) =>
+        a.status !== "WITHDRAWN" &&
+        !producerIds.some((id) => a.talent.blockedProducers.includes(id)),
+    );
     if (usable.length !== applicationIds.length) {
       throw new ClientLinkApplicationsInvalidError(
         "Applications not on this role",

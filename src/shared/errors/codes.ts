@@ -64,6 +64,24 @@ export const ErrorCodes = {
   REFRESH_TOKEN_INVALID: "REFRESH_TOKEN_INVALID",
   REFRESH_TOKEN_REUSED: "REFRESH_TOKEN_REUSED",
   PROFILE_LOCKED_ROLE_SWITCH: "PROFILE_LOCKED_ROLE_SWITCH",
+  // UX phase B1 (docs/ux-phase/B1-sign-in.md):
+  //   RESET_CODE_INVALID      400 password reset with a 6-digit code: wrong,
+  //                           expired, used, replaced or used-up code, or an
+  //                           address with no account that can reset (one
+  //                           answer for all).
+  //   EMAIL_ALREADY_VERIFIED  409 a verification code was asked for an
+  //                           account whose email counts as verified.
+  //   ACCOUNT_TYPE_REQUIRED   403 an account with no type yet on a route that
+  //                           needs one (talent, producer or both).
+  //   ACCOUNT_TYPE_ALREADY_SET 409 POST /auth/account-type with a different
+  //                           type than the one set; params.type.
+  //   ACCOUNT_TYPE_UNAVAILABLE 403 POST /auth/account-type with a type that
+  //                           is not open yet; params.type.
+  RESET_CODE_INVALID: "RESET_CODE_INVALID",
+  EMAIL_ALREADY_VERIFIED: "EMAIL_ALREADY_VERIFIED",
+  ACCOUNT_TYPE_REQUIRED: "ACCOUNT_TYPE_REQUIRED",
+  ACCOUNT_TYPE_ALREADY_SET: "ACCOUNT_TYPE_ALREADY_SET",
+  ACCOUNT_TYPE_UNAVAILABLE: "ACCOUNT_TYPE_UNAVAILABLE",
 
   // Talent
   TALENT_COMPLETENESS_TOO_LOW: "TALENT_COMPLETENESS_TOO_LOW",
@@ -84,6 +102,33 @@ export const ErrorCodes = {
   // Project
   PROJECT_NOT_OWNED: "PROJECT_NOT_OWNED",
   PROJECT_ROLES_FROZEN: "PROJECT_ROLES_FROZEN",
+  // UX phase B6: project team (docs/ux-phase/B6-project-team.md).
+  //   PROJECT_PERMISSION_DENIED  403 a team member's permission does not
+  //                              allow the action; params.permission,
+  //                              params.action (ProjectAction).
+  //   PROJECT_TEAM_FULL          409 members + pending invites would pass
+  //                              PROJECT_TEAM_MAX; params.max.
+  //   PROJECT_INVITE_EXISTS      409 a live pending invite already exists for
+  //                              the email; params.inviteId.
+  //   PROJECT_MEMBER_EXISTS      409 the email (or the caller accepting) already
+  //                              has access; params.permission.
+  //   PROJECT_INVITE_NOT_PENDING 409 the invite was answered, revoked or has
+  //                              expired; params.status.
+  //   PROJECT_INVITE_SEND_LIMIT  429 invite email caps; params.reason DAILY |
+  //                              COOLDOWN | MAX_SENDS, max?, retryAfterSeconds?.
+  //   PROJECT_OWNER_UNAVAILABLE  403 the project's owner is suspended or their
+  //                              company is hidden by moderation: members
+  //                              may read, not act; params.action.
+  //   PROJECT_INVITE_EMAIL_UNVERIFIED 403 the owner must prove their own
+  //                              sign-in email before inviting.
+  PROJECT_PERMISSION_DENIED: "PROJECT_PERMISSION_DENIED",
+  PROJECT_TEAM_FULL: "PROJECT_TEAM_FULL",
+  PROJECT_INVITE_EXISTS: "PROJECT_INVITE_EXISTS",
+  PROJECT_MEMBER_EXISTS: "PROJECT_MEMBER_EXISTS",
+  PROJECT_INVITE_NOT_PENDING: "PROJECT_INVITE_NOT_PENDING",
+  PROJECT_INVITE_SEND_LIMIT: "PROJECT_INVITE_SEND_LIMIT",
+  PROJECT_OWNER_UNAVAILABLE: "PROJECT_OWNER_UNAVAILABLE",
+  PROJECT_INVITE_EMAIL_UNVERIFIED: "PROJECT_INVITE_EMAIL_UNVERIFIED",
 
   // Application
   APPLICATION_EXISTS: "APPLICATION_EXISTS",
@@ -125,6 +170,10 @@ export const ErrorCodes = {
   // is the problem), and a block between the two parties (403).
   MESSAGE_ONLY_CONTACT: "MESSAGE_ONLY_CONTACT",
   THREAD_BLOCKED: "THREAD_BLOCKED",
+  // UX phase B2: 400 on a send whose replyToMessageId cannot be replied to;
+  // params.reason NOT_IN_THREAD (unknown id or another thread's message, one
+  // answer for both) | SYSTEM_MESSAGE (ReplyTargetRefusalReasonValues).
+  REPLY_TARGET_INVALID: "REPLY_TARGET_INVALID",
 
   // Reviews (Sprint 8)
   REVIEW_NOT_ELIGIBLE: "REVIEW_NOT_ELIGIBLE",
@@ -189,9 +238,9 @@ export const ErrorCodes = {
   // UX phase B5: a tick kind that is unknown, or not one this endpoint takes
   // (400, params.field names the item).
   CONSENT_KIND_NOT_ALLOWED: "CONSENT_KIND_NOT_ALLOWED",
-  // UX phase B8: a tick the action cannot go without is missing (400,
-  // params.field = "consents"). Today only a GENERAL report's
-  // REPORT_GOOD_FAITH; no shipped build sends a GENERAL report.
+  // A tick the action cannot go without is missing (400, params.field names
+  // the list). UX phase B8: a GENERAL report's REPORT_GOOD_FAITH; UX phase B7:
+  // guardian setup's GUARDIAN_CONSENT. No shipped build sends either request.
   CONSENT_REQUIRED: "CONSENT_REQUIRED",
 
   // Verification
@@ -367,6 +416,22 @@ export const ErrorCodes = {
   PROJECT_TYPE_DUPLICATE: "PROJECT_TYPE_DUPLICATE",
   PROJECT_TYPE_STALE_ORDER: "PROJECT_TYPE_STALE_ORDER",
   PROJECT_TYPE_INVALID: "PROJECT_TYPE_INVALID",
+
+  // UX phase B7: guardian-managed minors (docs/ux-phase/B7-guardian-minors.md).
+  //   GUARDIAN_ACCOUNT_REQUIRED  403 guardian setup by an account that is not a
+  //                              guardian account
+  //   GUARDIAN_SETUP_REQUIRED    409 POST /talents/me by a guardian account: its
+  //                              profile is made by guardian setup
+  //   GUARDIAN_CHILD_AGE_INVALID 400 the child's dob is not under 18, or is in
+  //                              the future (params.field = "dob")
+  //   CONSENT_REQUIRED           400 a required tick is missing (defined with
+  //                              the B5 consent codes above; shared with B8)
+  //   ROLE_KID_AGE_RANGE         400 a role for guardian-managed minors needs an
+  //                              upper age and ages under 18 (params.field)
+  GUARDIAN_ACCOUNT_REQUIRED: "GUARDIAN_ACCOUNT_REQUIRED",
+  GUARDIAN_SETUP_REQUIRED: "GUARDIAN_SETUP_REQUIRED",
+  GUARDIAN_CHILD_AGE_INVALID: "GUARDIAN_CHILD_AGE_INVALID",
+  ROLE_KID_AGE_RANGE: "ROLE_KID_AGE_RANGE",
 } as const;
 
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];
