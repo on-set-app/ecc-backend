@@ -189,10 +189,12 @@ describe("RoleMatchListener", () => {
   it("passes the deduped matching category set and the producer to the matcher", async () => {
     const { listener, repo } = makeListener();
     await listener.onProjectApproved(PAYLOAD);
-    // Round 4 set 3: the MODEL role reaches every modeling kind.
+    // Round 4 set 3: the MODEL role reaches every modeling kind. The five
+    // types: the Actor role also reaches talents still stored as Extra.
     expect(repo.findMatchingTalentUsers).toHaveBeenCalledWith(
       [
         "ACTOR",
+        "EXTRA",
         "MODEL",
         "FASHION_MODEL",
         "BEAUTY_MODEL",
@@ -206,13 +208,19 @@ describe("RoleMatchListener", () => {
     );
   });
 
-  it("asks for a kind and talents still on MODEL for a role for one kind", async () => {
+  it("asks for every modeling value for a role for one kind (all read as Model)", async () => {
     const { listener, repo } = makeListener({
       roles: [{ ...ROLES[1], category: "FITNESS_MODEL" }],
     });
     await listener.onProjectApproved(PAYLOAD);
     expect(repo.findMatchingTalentUsers).toHaveBeenCalledWith(
-      ["FITNESS_MODEL", "MODEL"],
+      [
+        "FITNESS_MODEL",
+        "FASHION_MODEL",
+        "BEAUTY_MODEL",
+        "PARTS_MODEL",
+        "MODEL",
+      ],
       expect.any(Number),
       "p1",
       false,
@@ -249,10 +257,44 @@ describe("RoleMatchListener", () => {
       matches: [woman("legacy", ["MODEL"]), woman("parts", ["PARTS_MODEL"])],
     });
     await oneKind.listener.onProjectApproved(PAYLOAD);
-    expect(oneKind.events.emitAsync).toHaveBeenCalledTimes(1);
-    expect(oneKind.events.emitAsync).toHaveBeenCalledWith(
+    // The five types: a kind is a detail, so a parts model hears of a beauty
+    // role too.
+    expect(oneKind.events.emitAsync).toHaveBeenCalledTimes(2);
+    for (const recipientUserId of ["u-legacy", "u-parts"]) {
+      expect(oneKind.events.emitAsync).toHaveBeenCalledWith(
+        Events.RoleMatched,
+        expect.objectContaining({ recipientUserId }),
+      );
+    }
+  });
+
+  // The five types: Extra reads as Actor, both ways.
+  it("tells an Actor talent of an Extra role and an Extra talent of an Actor role", async () => {
+    const man = (talentId: string, categories: string[]) => ({
+      userId: `u-${talentId}`,
+      talentId,
+      gender: "MALE",
+      categories,
+    });
+    const extraRole = makeListener({
+      roles: [{ ...ROLES[0], category: "EXTRA" }],
+      matches: [man("actor", ["ACTOR"]), man("voice", ["VOICE_OVER"])],
+    });
+    await extraRole.listener.onProjectApproved(PAYLOAD);
+    expect(extraRole.events.emitAsync).toHaveBeenCalledTimes(1);
+    expect(extraRole.events.emitAsync).toHaveBeenCalledWith(
       Events.RoleMatched,
-      expect.objectContaining({ recipientUserId: "u-legacy" }),
+      expect.objectContaining({ recipientUserId: "u-actor" }),
+    );
+
+    const actorRole = makeListener({
+      roles: [{ ...ROLES[0], category: "ACTOR" }],
+      matches: [man("extra", ["EXTRA"])],
+    });
+    await actorRole.listener.onProjectApproved(PAYLOAD);
+    expect(actorRole.events.emitAsync).toHaveBeenCalledWith(
+      Events.RoleMatched,
+      expect.objectContaining({ recipientUserId: "u-extra" }),
     );
   });
 
