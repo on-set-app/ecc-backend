@@ -7,12 +7,14 @@ import {
   Events,
   matchingCategories,
   normalizeTalentCategories,
+  roleGenderTakes,
 } from "@shared";
 
 import { DiscoveryRepository } from "./discovery.repository";
 
 import type { Gender, TalentCategory } from "@prisma/client";
 import { emitSettled } from "../../common/events/emit-settled";
+import { isVerifiedProducer } from "../talent/helpers/visibility";
 
 // =============================================================================
 // RoleMatchListener — "new roles for you" job alerts.
@@ -48,7 +50,9 @@ function roleFits(
   role: OpenRole,
   talent: { gender: Gender; categories: TalentCategory[] },
 ): boolean {
-  const genderOk = role.gender === null || role.gender === talent.gender;
+  // UX phase B3a: compared on the list shipped builds know, so a role and a
+  // talent both stored OTHER still meet (roleGenderTakes).
+  const genderOk = roleGenderTakes(role.gender, talent.gender);
   return (
     genderOk &&
     categoriesMatch(
@@ -78,10 +82,16 @@ export class RoleMatchListener {
       const categories = matchingCategories(
         normalizeTalentCategories(roles.map((r) => r.category)),
       );
+      // UX phase B3a: VERIFIED_PRODUCERS talent hears only of a verified
+      // producer's roles.
+      const producer = await this.repo.findProducerVerification(
+        payload.producerId,
+      );
       const matches = await this.repo.findMatchingTalentUsers(
         categories,
         ROLE_MATCH_FANOUT_CAP,
         payload.producerId,
+        producer !== null && isVerifiedProducer(producer),
       );
       if (matches.length === ROLE_MATCH_FANOUT_CAP) {
         this.logger.warn(

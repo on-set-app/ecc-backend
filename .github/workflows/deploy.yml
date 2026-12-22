@@ -96,22 +96,6 @@ jobs:
           docker build -t "$IMAGE:$GITHUB_SHA" .
           docker push "$IMAGE:$GITHUB_SHA"
 
-      # Self-tape removed (docs/round-4/SIMPLIFICATION.md). The migration below drops
-      # TapeRequest, the only record of which R2 objects were tapes and posters, so this job
-      # deletes them first: keys from the table, plus a listing of talent/*/tape/ as a
-      # backstop. Idempotent; once the table is gone it lists only. Any failed delete fails
-      # the job, and the deploy stops before the migration. Same image, bucket, database URL
-      # and R2 credentials as the API service. Remove this step in the release after.
-      - name: Purge stored self-tape objects (Cloud Run job)
-        run: |
-          gcloud run jobs deploy purge-tape-objects --region "$GCP_REGION" --image "$IMAGE:$GITHUB_SHA" \
-            --service-account "$RUNTIME_SA" --cpu 1 --memory 512Mi --task-timeout 10m --max-retries 0 \
-            --command node --args dist/ops/purge-tape-objects.js \
-            --set-env-vars "R2_ACCOUNT_ID=${CLOUDFLARE_ACCOUNT_ID},R2_BUCKET=on-set-media-prod" \
-            --set-secrets "DATABASE_URL=database-url:latest,R2_ACCESS_KEY_ID=r2-access-key-id:latest,R2_SECRET_ACCESS_KEY=r2-secret-access-key:latest" \
-            --quiet
-          gcloud run jobs execute purge-tape-objects --region "$GCP_REGION" --wait --quiet
-
       # The Dockerfile's CMD runs `prisma migrate deploy` on every container start; on Cloud
       # Run that would slow every cold start and run against the transaction pooler, which
       # migrations cannot use. Migrations run once here instead, over the session pooler.

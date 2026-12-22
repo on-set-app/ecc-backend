@@ -22,6 +22,7 @@ import {
   RoleView,
   UpdateProjectInput,
   UpdateRoleInput,
+  type SubmitProjectInput,
   type RoleSkillsUpdatedPayload,
   type ProjectDatesChangedPayload,
   ShootModes,
@@ -62,6 +63,7 @@ import {
   RoleNotReopenableError,
 } from "../../common/errors/domain-errors";
 import { R2Service } from "../../infra/media/r2.service";
+import { consentWrite } from "../consent/consent-write";
 import { ProducerRepository } from "../producer/producer.repository";
 import { ProjectTypeInvalidError } from "../project-type-taxonomy/project-type.errors";
 import { ProjectTypeTaxonomyService } from "../project-type-taxonomy/project-type-taxonomy.service";
@@ -87,6 +89,7 @@ import {
   ProjectRepository,
   type LiveBookingBlocker,
 } from "./project.repository";
+import { roleCriteriaChanged, roleCriteriaColumns } from "./role-criteria";
 import { RoleRepository, type RoleWithProject } from "./role.repository";
 import { emitSettled } from "../../common/events/emit-settled";
 
@@ -617,7 +620,11 @@ export class ProjectService {
    * a 409, which is the correct semantic — re-submitting the same body
    * should not silently duplicate the queue entry.
    */
-  async submit(userId: string, projectId: string): Promise<ProjectView> {
+  async submit(
+    userId: string,
+    projectId: string,
+    input: SubmitProjectInput,
+  ): Promise<ProjectView> {
     const project = await this.expectOwnership(userId, projectId);
     const producer = await this.producers.findByUserId(userId);
     if (!producer) {
@@ -673,10 +680,7 @@ export class ProjectService {
       { applyDeadline: project.applyDeadline, shootStart: project.shootStart },
       new Date(),
     );
-    // UX phase B3b: a re-publish of an archived project clears its flag, and
-    // the write is guarded on DRAFT: a finish (close) of the archived draft
-    // landing first must not be turned back into a review request.
-    const updated = await this.repo.update(
+    const updated = await this.repo.submit(
       project.id,
       {
         status: "PENDING_REVIEW",
@@ -684,8 +688,13 @@ export class ProjectService {
         rolesFrozen: true,
         archivedAt: null,
       },
-      { expectStatus: project.status },
+      consentWrite(userId, input.consents),
     );
+    if (!updated) {
+      throw new ProjectInvalidTransitionError(
+        "Cannot submit project: it changed state while submitting",
+      );
+    }
     return toProjectView(updated);
   }
 
@@ -1139,6 +1148,8 @@ export class ProjectService {
         heightMaxCm: input.heightMaxCm ?? null,
         weightMinKg: input.weightMinKg ?? null,
         weightMaxKg: input.weightMaxKg ?? null,
+        // UX phase B3a: look and level criteria (absent = any).
+        ...roleCriteriaColumns(input),
         category: input.category,
         // ON-SET Phase 2: categories[] is the canonical targeting field; the
         // scalar stays in lockstep (= categories[0]) for shipped clients.
@@ -1212,7 +1223,8 @@ export class ProjectService {
    * QA 2026-11-02: who a live role is for and what it pays are as public as
    * its text — pay, gender and age changes go back to review too.
    * Production round 2 (decision 14): so are the height and weight ranges —
-   * the same rule that gates age gates them.
+   * the same rule that gates age gates them. UX phase B3a: and the look and
+   * level criteria.
    */
   private roleTermsChanged(
     role: RoleWithProject,
@@ -1230,7 +1242,8 @@ export class ProjectService {
       differs(input.heightMaxCm, role.heightMaxCm) ||
       differs(input.weightMinKg, role.weightMinKg) ||
       differs(input.weightMaxKg, role.weightMaxKg) ||
-      differs(input.ageGroup, role.ageGroup)
+      differs(input.ageGroup, role.ageGroup) ||
+      roleCriteriaChanged(role, input)
     );
   }
 
@@ -1366,6 +1379,8 @@ export class ProjectService {
     if (input.heightMaxCm !== undefined) data.heightMaxCm = input.heightMaxCm;
     if (input.weightMinKg !== undefined) data.weightMinKg = input.weightMinKg;
     if (input.weightMaxKg !== undefined) data.weightMaxKg = input.weightMaxKg;
+    // UX phase B3a.
+    Object.assign(data, roleCriteriaColumns(input));
     if (input.category !== undefined) {
       data.category = input.category;
       // Keep categories[] in lockstep with the scalar (see addRole).

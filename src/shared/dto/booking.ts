@@ -6,6 +6,8 @@ import {
   ShootModeValues,
 } from "../enums";
 
+import { actionConsentsInput } from "./consent";
+
 // =============================================================================
 // Booking — Sprint 5 aggregate.
 // -----------------------------------------------------------------------------
@@ -32,6 +34,8 @@ import {
  */
 export const IssueBookingInput = z.object({
   note: z.string().trim().max(1000).optional(),
+  // UX phase B5: the send-offer screen's tick, stored with the booking.
+  consents: actionConsentsInput("BOOKING_ISSUE").optional(),
 });
 export type IssueBookingInput = z.infer<typeof IssueBookingInput>;
 

@@ -2,12 +2,17 @@ import type { PrismaService } from "../../infra/prisma/prisma.service";
 import { LOCKOUT_WINDOW_SECONDS } from "../admin/auth/admin-auth.service";
 
 import {
+  AUTH_RATE_LIMIT_DAY_WINDOW_SECONDS,
   AUTH_RATE_LIMIT_LONGEST_WINDOW_SECONDS,
   AUTH_RATE_LIMIT_SWEEP_GRACE_SECONDS,
+  DAY_WINDOW_SCOPES,
   deleteStaleAuthRateLimits,
   peekAuthRateLimit,
 } from "./auth-rate-limit";
-import { RATE_LIMIT_WINDOW_SECONDS } from "./otp/otp.constants";
+import {
+  RATE_LIMIT_SCOPES,
+  RATE_LIMIT_WINDOW_SECONDS,
+} from "./otp/otp.constants";
 
 describe("deleteStaleAuthRateLimits", () => {
   const NOW = new Date("2026-12-12T12:00:00.000Z");
@@ -20,15 +25,29 @@ describe("deleteStaleAuthRateLimits", () => {
     return { prisma, deleteMany };
   }
 
-  it("deletes the rows whose one-hour window ended more than an hour ago", async () => {
+  it("deletes the rows whose window ended more than an hour ago (24 h for the day scopes)", async () => {
     const { prisma, deleteMany } = prismaWith(7);
 
     await expect(deleteStaleAuthRateLimits(prisma, NOW)).resolves.toBe(7);
 
     expect(deleteMany).toHaveBeenCalledTimes(1);
     expect(deleteMany).toHaveBeenCalledWith({
-      // windowStart + 1 h (window) + 1 h (grace) < now
-      where: { windowStart: { lt: new Date("2026-12-12T10:00:00.000Z") } },
+      where: {
+        OR: [
+          // windowStart + 1 h (window) + 1 h (grace) < now
+          {
+            windowStart: { lt: new Date("2026-12-12T10:00:00.000Z") },
+            NOT: {
+              OR: [
+                { key: { startsWith: "code-guess:email-day:" } },
+                { key: { startsWith: "email-verify-send:user-day:" } },
+              ],
+            },
+          },
+          // UX phase B1: windowStart + 24 h (window) + 1 h (grace) < now
+          { windowStart: { lt: new Date("2026-12-11T11:00:00.000Z") } },
+        ],
+      },
     });
   });
 
@@ -40,6 +59,12 @@ describe("deleteStaleAuthRateLimits", () => {
       );
     }
     expect(AUTH_RATE_LIMIT_SWEEP_GRACE_SECONDS).toBe(3600);
+    // UX phase B1: the day-window scopes are swept on their own cutoff.
+    expect(AUTH_RATE_LIMIT_DAY_WINDOW_SECONDS).toBe(86_400);
+    expect(DAY_WINDOW_SCOPES).toEqual([
+      RATE_LIMIT_SCOPES.CODE_GUESS_DAY,
+      RATE_LIMIT_SCOPES.VERIFY_SEND_USER_DAY,
+    ]);
   });
 });
 

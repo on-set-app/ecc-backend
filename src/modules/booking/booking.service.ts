@@ -32,6 +32,7 @@ import {
 } from "../../common/errors/domain-errors";
 import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
+import { consentWrite } from "../consent/consent-write";
 import { ProducerRepository } from "../producer/producer.repository";
 import { TalentRepository } from "../talent/talent.repository";
 
@@ -190,6 +191,7 @@ export class BookingService {
           note: redactContactDetails(input.note) ?? null,
         },
         { talentId: app.talentId, producerId: producer.id },
+        consentWrite(userId, input.consents),
       );
     } catch (err) {
       if (isUniqueViolation(err)) {

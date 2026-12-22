@@ -299,9 +299,9 @@ describe("toTalentPublicView — socialLinks + openToTravel", () => {
 
   // P-10 opens on the current choice; nobody else learns the setting.
   it("gives visibility to the owner only", () => {
-    const t = { ...talent([]), visibility: "APPLICATIONS_ONLY" as const };
+    const t = { ...talent([]), visibility: "VERIFIED_PRODUCERS" as const };
     expect(toTalentPublicView(t, { audience: "OWNER" }).visibility).toBe(
-      "APPLICATIONS_ONLY",
+      "VERIFIED_PRODUCERS",
     );
     for (const audience of ["CASTING", "PUBLIC"] as const) {
       const view = toTalentPublicView(t, { audience, revealContact: true });
@@ -639,6 +639,11 @@ describe("toTalentPublicView — non-owner allow-list", () => {
     "hipsCm",
     "availabilityStatus",
     "busyUntil",
+    // UX phase B3a.
+    "availableFrom",
+    "travelGovernorates",
+    "build",
+    "genderIdentity",
     // UX phase B3b.
     "inseamCm",
     "shouldersCm",

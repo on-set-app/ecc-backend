@@ -29,12 +29,19 @@ export const SKILL_TAXONOMY_IMPORT_RELEASE_FILE =
  */
 export const LAST_SHIPPED_MIGRATION = "20261216200000_referral_program";
 
+/** UX phase B3a: the migration that added the STUNT and ACCENT scales. */
+export const UX_B3A_LEVEL_SCALES_MIGRATION =
+  "20261221120000_ux_b3a_value_lists";
+
 /** Level scales added after the taxonomy, by the migration that added each. */
 export const SKILL_LEVEL_SCALE_MIGRATIONS: Readonly<
   Partial<Record<SkillLevelScale, string>>
 > = {
   BACKGROUND: SKILL_LEVEL_SCALES_MIGRATION,
   LICENCE: SKILL_LEVEL_SCALES_MIGRATION,
+  // UX phase B3a.
+  STUNT: UX_B3A_LEVEL_SCALES_MIGRATION,
+  ACCENT: UX_B3A_LEVEL_SCALES_MIGRATION,
 };
 
 /** Has this migration folder run in production? (Folder names sort by time.) */

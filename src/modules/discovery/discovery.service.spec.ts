@@ -361,8 +361,8 @@ describe("DiscoveryService — sort=MATCH", () => {
 
     expect((await ranked({ heightCm: 180, weightKg: 80 })).matchPct).toBe(100);
     // Specified: category .28 + gender .15 + age .15 + location .10 +
-    // height .04 + weight .04 = .76; missing both looks → .68 / .76 → 89%.
-    expect((await ranked({ heightCm: 160, weightKg: 60 })).matchPct).toBe(89);
+    // height .03 + weight .03 = .74; missing both looks → .68 / .74 → 92%.
+    expect((await ranked({ heightCm: 160, weightKg: 60 })).matchPct).toBe(92);
     expect((await ranked({ heightCm: null, weightKg: null })).matchPct).toBe(
       100,
     );
@@ -967,5 +967,107 @@ describe("toMatchInput — playing age", () => {
     expect(on).toMatchObject({ readyTabs: ["ACTING"] });
     const { readyTabs: _unused, ...rest } = on;
     expect(rest).toEqual(off);
+  });
+});
+
+// UX phase B3a: the feed scores a role's look and level criteria against the
+// talent's own values and skill-pick levels, and reads legacy values mapped.
+describe("DiscoveryService — UX phase B3a criteria", () => {
+  const CRITERIA = { eyeColor: "BLACK", languageLevel: "بطلاقة" } as const;
+
+  const ranked = async (profile: Record<string, unknown>) => {
+    const { svc, repo } = makeService(makeProfile(profile));
+    repo.listOpenCandidates.mockResolvedValue([
+      makeRow({ id: "crit", ...CRITERIA } as unknown as Partial<Role> & {
+        id: string;
+      }),
+    ]);
+    const r = await svc.listOpenRoles("u1", { limit: 20, sort: "MATCH" });
+    return r.items[0]!;
+  };
+
+  it("gives a full match to a talent who meets every criterion", async () => {
+    const item = await ranked({
+      eyeColor: "BLACK",
+      skillsDetailed: [{ skill: "انجليزي", level: "لغة أم" }],
+    });
+    expect(item.matchPct).toBe(100);
+    expect(item).toMatchObject(CRITERIA);
+  });
+
+  it("scores lower for a talent who meets neither", async () => {
+    const full = (
+      await ranked({
+        eyeColor: "BLACK",
+        skillsDetailed: [{ skill: "انجليزي", level: "لغة أم" }],
+      })
+    ).matchPct!;
+    const miss = (
+      await ranked({
+        eyeColor: "BROWN",
+        skillsDetailed: [{ skill: "انجليزي", level: "متوسط" }],
+      })
+    ).matchPct!;
+    expect(miss).toBeLessThan(full);
+  });
+
+  it("does not hold a blank eye colour against the talent", async () => {
+    const blank = await ranked({
+      eyeColor: null,
+      skillsDetailed: [{ skill: "انجليزي", level: "بطلاقة" }],
+    });
+    expect(blank.matchPct).toBe(100);
+  });
+
+  // Shipped builds know MALE/FEMALE/OTHER on a role.
+  it("gives a role's gender on the list shipped builds know", async () => {
+    const { svc, repo } = makeService(makeProfile());
+    repo.listOpenCandidates.mockResolvedValue([
+      makeRow({ id: "old", gender: "OTHER" } as unknown as Partial<Role> & {
+        id: string;
+      }),
+      makeRow({
+        id: "new",
+        gender: "NON_BINARY",
+      } as unknown as Partial<Role> & {
+        id: string;
+      }),
+    ]);
+    const r = await svc.listOpenRoles("u1", { limit: 20, sort: "MATCH" });
+    expect(r.items.map((item) => item.gender)).toEqual(["OTHER", "OTHER"]);
+  });
+
+  it("hands the scorer a talent's look, pick levels and stored gender", () => {
+    const input = toMatchInput(
+      makeProfile({
+        gender: "OTHER",
+        eyeColor: "BLACK",
+        hairColor: null,
+        build: "SLIM",
+        clothingSize: "M",
+        skillsDetailed: [
+          { skill: "انجليزي", level: "بطلاقة" },
+          { skill: "عود" },
+          { skill: "سواقة", level: "محترف" },
+        ],
+      }) as unknown as Parameters<typeof toMatchInput>[0],
+    );
+    expect(input).toMatchObject({
+      gender: "OTHER",
+      eyeColor: "BLACK",
+      hairColor: null,
+      build: "SLIM",
+      clothingSize: "M",
+      skillLevels: ["بطلاقة", "محترف"],
+    });
+  });
+
+  it("reads malformed skill picks as no levels", () => {
+    const input = toMatchInput(
+      makeProfile({ skillsDetailed: "oops" }) as unknown as Parameters<
+        typeof toMatchInput
+      >[0],
+    );
+    expect(input.skillLevels).toEqual([]);
   });
 });

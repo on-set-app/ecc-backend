@@ -264,30 +264,44 @@ describe("toTalentPublicView — chest / waist / hips follow weightKg", () => {
   });
 });
 
+// UX phase B3a: an old value (stored as an old build sent it) reads on the
+// new list as the mapping table maps it; availableFrom reads OPEN once its
+// day has come, and busyUntil is the day before it for old builds.
 describe("toTalentPublicView — effective availability", () => {
   const busy = (day: string): TalentWithMedia =>
     talent({
       availabilityStatus: "BUSY",
       busyUntil: new Date(`${day}T00:00:00.000Z`),
     });
-
-  it.each(AUDIENCES)("%s: BUSY through its last day", (_, opts) => {
-    expect(view(busy("2026-12-25"), opts)).toMatchObject({
-      availabilityStatus: "BUSY",
-      busyUntil: "2026-12-25",
+  const from = (status: string, day: string | null): TalentWithMedia =>
+    talent({
+      availabilityStatus: status,
+      availableFrom: day === null ? null : new Date(`${day}T00:00:00.000Z`),
     });
-    // The last day itself is still busy.
-    expect(view(busy("2026-12-19"), opts)).toMatchObject({
-      availabilityStatus: "BUSY",
-      busyUntil: "2026-12-19",
-    });
-  });
 
   it.each(AUDIENCES)(
-    "%s: an expired BUSY reads OPEN with no day",
+    "%s: a legacy BUSY reads NOT_AVAILABLE from the next day",
+    (_, opts) => {
+      expect(view(busy("2026-12-25"), opts)).toMatchObject({
+        availabilityStatus: "NOT_AVAILABLE",
+        availableFrom: "2026-12-26",
+        busyUntil: "2026-12-25",
+      });
+      // The last day itself is still busy.
+      expect(view(busy("2026-12-19"), opts)).toMatchObject({
+        availabilityStatus: "NOT_AVAILABLE",
+        availableFrom: "2026-12-20",
+        busyUntil: "2026-12-19",
+      });
+    },
+  );
+
+  it.each(AUDIENCES)(
+    "%s: an expired legacy BUSY reads OPEN with no day",
     (_, opts) => {
       expect(view(busy("2026-12-18"), opts)).toMatchObject({
         availabilityStatus: "OPEN",
+        availableFrom: null,
         busyUntil: null,
       });
     },
@@ -299,14 +313,129 @@ describe("toTalentPublicView — effective availability", () => {
     expect(
       toTalentPublicView(busy("2026-12-18"), { audience: "PUBLIC", now: at }),
     ).toMatchObject({ availabilityStatus: "OPEN", busyUntil: null });
+    expect(
+      toTalentPublicView(from("NOT_AVAILABLE", "2026-12-19"), {
+        audience: "PUBLIC",
+        now: at,
+      }),
+    ).toMatchObject({ availabilityStatus: "OPEN", availableFrom: null });
   });
 
-  it("passes NOT_LOOKING through with no day", () => {
+  it("reads a legacy NOT_LOOKING as NOT_AVAILABLE with no day", () => {
     expect(
       view(talent({ availabilityStatus: "NOT_LOOKING" }), {
         audience: "PUBLIC",
       }),
-    ).toMatchObject({ availabilityStatus: "NOT_LOOKING", busyUntil: null });
+    ).toMatchObject({
+      availabilityStatus: "NOT_AVAILABLE",
+      availableFrom: null,
+      busyUntil: null,
+    });
+  });
+
+  it.each(AUDIENCES)(
+    "%s: LIMITED and NOT_AVAILABLE carry their day, busyUntil the day before",
+    (_, opts) => {
+      for (const status of ["LIMITED", "NOT_AVAILABLE"]) {
+        expect(view(from(status, "2027-01-10"), opts)).toMatchObject({
+          availabilityStatus: status,
+          availableFrom: "2027-01-10",
+          busyUntil: "2027-01-09",
+        });
+        expect(view(from(status, null), opts)).toMatchObject({
+          availabilityStatus: status,
+          availableFrom: null,
+          busyUntil: null,
+        });
+      }
+    },
+  );
+
+  it("reads OPEN once the availableFrom day has come", () => {
+    for (const status of ["LIMITED", "NOT_AVAILABLE"]) {
+      for (const day of ["2026-12-19", "2026-12-01"]) {
+        expect(view(from(status, day), { audience: "PUBLIC" })).toMatchObject({
+          availabilityStatus: "OPEN",
+          availableFrom: null,
+          busyUntil: null,
+        });
+      }
+    }
+  });
+});
+
+// UX phase B3a: legacy values the previous API revision may still write
+// during the rollout read as the migration maps them.
+describe("toTalentPublicView — the value lists on the wire (UX phase B3a)", () => {
+  it.each(AUDIENCES)(
+    "%s: gender keeps the list shipped builds know; genderIdentity the new one",
+    (_, opts) => {
+      for (const [stored, gender, genderIdentity] of [
+        ["MALE", "MALE", "MALE"],
+        ["OTHER", "OTHER", "PREFER_NOT_TO_SAY"],
+        ["NON_BINARY", "OTHER", "NON_BINARY"],
+        ["PREFER_NOT_TO_SAY", "OTHER", "PREFER_NOT_TO_SAY"],
+      ] as const) {
+        const v = view(talent({ gender: stored }), opts);
+        expect([v.gender, v.genderIdentity]).toEqual([gender, genderIdentity]);
+      }
+    },
+  );
+
+  it.each(AUDIENCES)(
+    "%s: travel INTERNATIONAL stays as stored (shipped builds know it)",
+    (_, opts) => {
+      expect(
+        view(talent({ travelReadiness: "INTERNATIONAL" }), opts)
+          .travelReadiness,
+      ).toBe("INTERNATIONAL");
+    },
+  );
+
+  it("gives the owner visibility as stored, APPLICATIONS_ONLY included", () => {
+    for (const visibility of [
+      "APPLICATIONS_ONLY",
+      "VERIFIED_PRODUCERS",
+    ] as const) {
+      expect(
+        view(talent({ visibility }), { audience: "OWNER" }).visibility,
+      ).toBe(visibility);
+    }
+  });
+
+  it.each(AUDIENCES)(
+    "%s: the selected governorates and build reach every audience",
+    (_, opts) => {
+      const v = view(
+        talent({
+          travelReadiness: "SELECTED_GOVERNORATES",
+          travelGovernorates: ["Alexandria", "Giza"],
+          build: "ATHLETIC",
+        }),
+        opts,
+      );
+      expect(v.travelReadiness).toBe("SELECTED_GOVERNORATES");
+      expect(v.travelGovernorates).toEqual(["Alexandria", "Giza"]);
+      expect(v.build).toBe("ATHLETIC");
+    },
+  );
+
+  it("parses against the shared schema with every new value", () => {
+    const v = view(
+      talent({
+        gender: "NON_BINARY",
+        availabilityStatus: "LIMITED",
+        availableFrom: new Date("2027-01-10T00:00:00.000Z"),
+        travelReadiness: "SELECTED_GOVERNORATES",
+        travelGovernorates: ["Luxor"],
+        build: "SLIM",
+        visibility: "VERIFIED_PRODUCERS",
+        eyeColor: "BLACK",
+        hairColor: "DARK_BROWN",
+      }),
+      { audience: "OWNER" },
+    );
+    expect(TalentPublicView.parse(v)).toEqual(v);
   });
 });
 

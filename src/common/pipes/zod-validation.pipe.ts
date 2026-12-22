@@ -4,7 +4,7 @@ import {
   type ArgumentMetadata,
 } from "@nestjs/common";
 import { ErrorCodes, ISSUE_APP_CODE_PARAM, type ErrorCode } from "@shared";
-import { ZodError, type ZodIssue, type ZodSchema } from "zod";
+import { ZodError, type ZodIssue, type ZodType, type ZodTypeDef } from "zod";
 
 import { CodedValidationError, ValidationError } from "../errors/app-error";
 
@@ -21,7 +21,10 @@ function appCodeOf(issue: ZodIssue | undefined): ErrorCode | null {
 
 @Injectable()
 export class ZodValidationPipe<T> implements PipeTransform<unknown, T> {
-  constructor(private readonly schema: ZodSchema<T>) {}
+  // UX phase B3a: the input side is `unknown` (the pipe parses whatever the
+  // request carried), so a schema whose transforms map old values to new
+  // ones types as its output.
+  constructor(private readonly schema: ZodType<T, ZodTypeDef, unknown>) {}
 
   transform(value: unknown, _metadata: ArgumentMetadata): T {
     try {

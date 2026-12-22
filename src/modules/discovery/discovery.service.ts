@@ -4,8 +4,10 @@ import type { ApplicationStatus, TalentProfile } from "@prisma/client";
 
 import {
   ageFromDob,
+  genderOf,
   normalizeTalentCategories,
   scoreRoleForTalent,
+  SkillPick,
   DISCOVER_MATCH_CANDIDATE_LIMIT,
   Events,
   TALENT_MIN_AGE_YEARS,
@@ -24,6 +26,7 @@ import {
   publishedLocation,
 } from "../project/published-location";
 import { toDiscoverRoleProducer } from "../producer/producer.mapper";
+import { roleCriteriaView } from "../project/role-criteria";
 import { TalentRepository } from "../talent/talent.repository";
 
 import {
@@ -367,6 +370,19 @@ export class DiscoveryService {
         heightMaxCm: row.heightMaxCm ?? null,
         weightMinKg: row.weightMinKg ?? null,
         weightMaxKg: row.weightMaxKg ?? null,
+        // UX phase B3a: look and level criteria.
+        eyeColor: row.eyeColor,
+        hairColor: row.hairColor,
+        build: row.build,
+        clothingSize: row.clothingSize,
+        skillLevels: {
+          languageLevel: row.languageLevel,
+          experienceLevel: row.experienceLevel,
+          professionalLevel: row.professionalLevel,
+          licenceLevel: row.licenceLevel,
+          stuntLevel: row.stuntLevel,
+          accentLevel: row.accentLevel,
+        },
       },
       actor.match,
     );
@@ -517,7 +533,21 @@ export function toMatchInput(
     // Talent profile phase (B4): the stored ready tabs, for the not-ready
     // cap (a talent's own tabs; kept in step by every input write).
     ...(readinessCap && { readyTabs: talent.readyTabs ?? [] }),
+    // UX phase B3a: the look values and the levels of the skill picks (bad
+    // historical jsonb degrades to none, as on the profile read).
+    eyeColor: talent.eyeColor,
+    hairColor: talent.hairColor,
+    build: talent.build,
+    clothingSize: talent.clothingSize,
+    skillLevels: pickLevels(talent.skillsDetailed),
   };
+}
+
+/** UX phase B3a: the stored levels of a talent's skill picks. */
+function pickLevels(skillsDetailed: TalentProfile["skillsDetailed"]): string[] {
+  const picks = SkillPick.array().safeParse(skillsDetailed);
+  if (!picks.success) return [];
+  return picks.data.flatMap((pick) => (pick.level ? [pick.level] : []));
 }
 
 interface ViewExtras {
@@ -540,13 +570,16 @@ function toDiscoverRoleView(
     title: row.title,
     category: categories[0],
     categories,
-    gender: row.gender ?? null,
+    // UX phase B3a: the list shipped builds know (see toRoleView).
+    gender: row.gender ? genderOf(row.gender) : null,
     ageMin: row.ageMin ?? null,
     ageMax: row.ageMax ?? null,
     heightMinCm: row.heightMinCm ?? null,
     heightMaxCm: row.heightMaxCm ?? null,
     weightMinKg: row.weightMinKg ?? null,
     weightMaxKg: row.weightMaxKg ?? null,
+    // UX phase B3a.
+    ...roleCriteriaView(row),
     payStatus: row.payStatus,
     payAmountEgp: row.payAmountEgp ?? null,
     headcount: row.headcount,

@@ -17,6 +17,7 @@ import {
   clearPeople,
   resetSkillTaxonomy,
   seedSection,
+  skillsEtag,
   taxonomyActors,
   type TaxonomyActors,
 } from "../helpers/skill-taxonomy";
@@ -131,7 +132,7 @@ describe("integration — skills taxonomy admin", () => {
       });
       // The public read moved with it.
       const pub = await http().get("/v1/taxonomy/skills").expect(200);
-      expect(pub.headers.etag).toBe(`"skills-r${base + 1}"`);
+      expect(pub.headers.etag).toBe(skillsEtag(base + 1));
     });
 
     it("refuses a duplicate name and a disallowed icon", async () => {

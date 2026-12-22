@@ -16,6 +16,8 @@ import {
 } from "../decorators/role-scope.decorator";
 import { ForbiddenError } from "../errors/app-error";
 
+import { refuseTypeless } from "./account-type";
+
 // =============================================================================
 // RoleScopeGuard — the role boundary every route sits behind.
 // -----------------------------------------------------------------------------
@@ -28,6 +30,8 @@ import { ForbiddenError } from "../errors/app-error";
 //   TALENT / PRODUCER / ADMIN   exactly that role
 //   (none)   refused — a route without a scope is a bug, not an open door;
 //            `auditRoleScopes` also refuses to boot when one exists
+// UX phase B1: an account with no type yet is refused TALENT and PRODUCER
+// with ACCOUNT_TYPE_REQUIRED (account-type.ts); AUTH routes stay open to it.
 // @Roles() (RolesGuard) narrows further inside a scope, e.g. a PRODUCER-only
 // method on an AUTH controller.
 // =============================================================================
@@ -67,6 +71,7 @@ export class RoleScopeGuard implements CanActivate {
         role: null,
       });
     }
+    refuseTypeless(user, [scope]);
     if (!matches(scope, user.role)) {
       throw new ForbiddenError(
         "Scope violation",

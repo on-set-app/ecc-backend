@@ -21,8 +21,13 @@ describe("profile vocabulary — enums", () => {
     expect(ProfileTabValues).toEqual(["ACTING", "COMMERCIAL", "MODELING"]);
   });
 
+  // UX phase B3a: BUSY and NOT_LOOKING became input-only legacy values.
   it("lists the availability statuses", () => {
-    expect(AvailabilityStatusValues).toEqual(["OPEN", "BUSY", "NOT_LOOKING"]);
+    expect(AvailabilityStatusValues).toEqual([
+      "OPEN",
+      "LIMITED",
+      "NOT_AVAILABLE",
+    ]);
   });
 
   it("appends NATURAL to the shot types, keeping the old order", () => {

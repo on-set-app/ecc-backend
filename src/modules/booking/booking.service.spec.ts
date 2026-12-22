@@ -145,6 +145,16 @@ function makeRole(overrides: Partial<Role> = {}): Role & { project: Project } {
     heightMaxCm: null,
     weightMinKg: null,
     weightMaxKg: null,
+    eyeColor: null,
+    hairColor: null,
+    build: null,
+    clothingSize: null,
+    languageLevel: null,
+    experienceLevel: null,
+    professionalLevel: null,
+    licenceLevel: null,
+    stuntLevel: null,
+    accentLevel: null,
     category: "ACTOR",
     categories: ["ACTOR"],
     preferredSkills: [],
@@ -188,6 +198,9 @@ function makeTalent(overrides: Partial<TalentProfile> = {}): TalentProfile & {
     topSize: null,
     availabilityStatus: "OPEN",
     busyUntil: null,
+    availableFrom: null,
+    travelGovernorates: [],
+    build: null,
     sectionsSavedAt: {},
     readyTabs: [],
     voiceActingBackFlaggedAt: null,
@@ -514,6 +527,28 @@ describe("BookingService.issue", () => {
         note: "shoot 5/4",
       }),
       PAIR,
+      { userId: "u-prod", items: [] },
+    );
+  });
+
+  // UX phase B5: the send-offer tick goes to the same transaction.
+  it("hands the send-offer tick to the issue transaction", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findApplicationForIssue.mockResolvedValueOnce(preflight());
+    bookings.findActiveByRoleAndTalent.mockResolvedValueOnce(null);
+    bookings.issueInTransaction.mockResolvedValueOnce(makeBookingRow());
+    const { service } = makeService({ bookings });
+    const consents = [
+      { kind: "OFFER_NO_PAYMENTS_OR_CONTRACTS", version: "2026-12-21" },
+    ] as const;
+
+    await service.issue("u-prod", "a1", { consents: [...consents] });
+
+    expect(bookings.issueInTransaction).toHaveBeenCalledWith(
+      "a1",
+      expect.anything(),
+      PAIR,
+      { userId: "u-prod", items: consents },
     );
   });
 
@@ -532,6 +567,7 @@ describe("BookingService.issue", () => {
         note: "4 shoot days in Aswan from 18 Nov. Call me on [hidden].",
       }),
       PAIR,
+      { userId: "u-prod", items: [] },
     );
   });
 

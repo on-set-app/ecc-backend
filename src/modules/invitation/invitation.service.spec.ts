@@ -643,3 +643,47 @@ describe("InvitationService.listInviteRoles", () => {
     expect(talentViews.assertProducerMayViewById).not.toHaveBeenCalled();
   });
 });
+
+// UX phase B3a: a VERIFIED_PRODUCERS talent can be invited by a producer
+// whose verification is live, and by no other (the invite sheet's canInvite
+// says the same).
+describe("InvitationService — VERIFIED_PRODUCERS talent (UX phase B3a)", () => {
+  const talent = { ...TALENT, visibility: "VERIFIED_PRODUCERS" };
+  const withProducer = (verification: Record<string, unknown>) => {
+    const deps = makeService({ talent });
+    deps.producers.findByUserId.mockResolvedValue({
+      ...PRODUCER,
+      ...verification,
+    });
+    return deps;
+  };
+
+  it("invites as a producer whose verification is live", async () => {
+    const { service } = withProducer({
+      verified: true,
+      verificationExpiresAt: null,
+    });
+    await expect(service.invite("u-prod", INPUT)).resolves.toMatchObject({
+      id: "inv1",
+    });
+    await expect(
+      service.listInviteRoles("u-prod", { talentId: "t1" }),
+    ).resolves.toMatchObject({ canInvite: true });
+  });
+
+  it.each([
+    [
+      "a lapsed verification",
+      { verified: true, verificationExpiresAt: new Date("2020-01-01") },
+    ],
+    ["no verification", { verified: false, verificationExpiresAt: null }],
+  ])("404s for a producer with %s", async (_label, verification) => {
+    const { service } = withProducer(verification);
+    await expect(service.invite("u-prod", INPUT)).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    await expect(
+      service.listInviteRoles("u-prod", { talentId: "t1" }),
+    ).resolves.toMatchObject({ canInvite: false });
+  });
+});

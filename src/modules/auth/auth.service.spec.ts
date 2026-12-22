@@ -4,6 +4,8 @@ import { LEGAL_DOC_VERSIONS } from "@shared";
 import {
   AccountExistsError,
   AccountLockedError,
+  AccountTypeAlreadySetError,
+  AccountTypeUnavailableError,
   AdminAuthRequiredError,
   ConsentVersionUnknownError,
   OtpTooManyAttemptsError,
@@ -14,8 +16,9 @@ import type { PrismaService } from "../../infra/prisma/prisma.service";
 import type { ReferralRedemptionService } from "../referral/referral-redemption.service";
 import type { UsersService } from "../users/users.service";
 
-import { AuthService, toTokenUser } from "./auth.service";
+import { AuthService } from "./auth.service";
 import type { OtpService } from "./otp/otp.service";
+import { toTokenUser } from "./session-user";
 import type { TokenService } from "./tokens/token.service";
 
 // =============================================================================
@@ -23,7 +26,12 @@ import type { TokenService } from "./tokens/token.service";
 // consent path on verify, and accountType on role confirm.
 // =============================================================================
 
-const PAIR = { accessToken: "a", refreshToken: "r", expiresIn: 900 };
+const PAIR = {
+  accessToken: "a",
+  refreshToken: "r",
+  expiresIn: 900,
+  typePending: false,
+};
 const EMAIL = "sara@demo.on-set.app";
 const CODE_HASH = "hash-of-code";
 
@@ -43,6 +51,9 @@ function makeUser(overrides: Record<string, unknown> = {}) {
     accountType: null,
     fullName: null,
     locale: "ar",
+    // UX phase B4: every row has a plan; FREE and never changed by default.
+    plan: "FREE",
+    planChangedAt: null,
     deletedAt: null,
     talentProfile: { deletedAt: null },
     producerProfile: null,
@@ -74,6 +85,8 @@ function makeDeps() {
       findUniqueOrThrow: jest.fn(),
     },
     authIdentity: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
+    // A typed talent's profile, read before a referral check (no profile).
+    talentProfile: { findUnique: jest.fn().mockResolvedValue(null) },
     // AuthRateLimit upsert (email/status); under the limit by default.
     $queryRaw: jest
       .fn()
@@ -426,13 +439,18 @@ describe("AuthService.verifyOtp — existing account", () => {
     expect(otp.consume).toHaveBeenCalledWith(EMAIL, CODE_HASH);
     expect(users.recordConsent).not.toHaveBeenCalled();
     expect(prisma.user.update).not.toHaveBeenCalled();
+    // UX phase B1: a live talent profile makes the account typed, whatever
+    // roleConfirmedAt says (the token service reports typePending: false).
     expect(pair.user).toEqual({
       id: "user-1",
       role: "TALENT",
-      roleConfirmed: false,
+      roleConfirmed: true,
       locale: "ar",
       fullName: null,
       email: EMAIL,
+      emailVerified: true,
+      plan: "FREE",
+      planChangedAt: null,
     });
     expect(pair.isNewAccount).toBe(false);
   });
@@ -670,6 +688,9 @@ describe("AuthService.verifyOtp — signup on an existing account (A1)", () => {
       locale: "ar",
       fullName: "Original Name",
       email: EMAIL,
+      emailVerified: true,
+      plan: "FREE",
+      planChangedAt: null,
     });
     expect(pair.isNewAccount).toBe(false);
   });
@@ -1162,17 +1183,497 @@ describe("AuthService.setRole referral redemption", () => {
   });
 });
 
-describe("toTokenUser — TokenPair.user on every mobile token answer", () => {
-  it("carries the stored email, and null for a phone-only account", () => {
-    const base = {
-      id: "user-1",
+describe("UX phase B1: sign-up without a type, the age tick, POST /auth/account-type", () => {
+  const PLAN = {
+    codeId: "code-1",
+    kind: "PERSONAL" as const,
+    ownerUserId: "owner-1",
+    deviceId: null,
+    flagged: false,
+    required: true,
+  };
+
+  /** $queryRaw answers the type-pending reads in order; the locks get []. */
+  function typePendingReads(
+    prisma: ReturnType<typeof makeDeps>["prisma"],
+    ...answers: boolean[]
+  ): void {
+    prisma.$queryRaw.mockImplementation((strings: TemplateStringsArray) =>
+      Promise.resolve(
+        strings.join("").includes('"typePending"')
+          ? [{ typePending: answers.shift() ?? false }]
+          : [],
+      ),
+    );
+  }
+
+  it("creates an account without a role: no referral check, no role write, verification required", async () => {
+    const { service, prisma, referrals } = makeDeps();
+
+    const user = await service.createAccount(
+      {
+        email: "new@example.test",
+        emailVerified: false,
+        passwordHash: "scrypt$hash",
+        referralCode: "IGNORED-1",
+        consent: SIGNUP.consent,
+      },
+      {},
+    );
+
+    expect(referrals.prepare).not.toHaveBeenCalled();
+    expect(referrals.redeemInTx).not.toHaveBeenCalled();
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    const data = prisma.user.create.mock.calls[0][0].data;
+    expect(data).toMatchObject({
       role: "TALENT",
-      roleConfirmedAt: new Date("2026-12-01T00:00:00Z"),
-      locale: "en",
-      fullName: "Mona Zaki",
-    };
+      emailVerifiedAt: null,
+      emailVerificationRequired: true,
+    });
+    expect(data.roleConfirmedAt).toBeUndefined();
+    expect(user.id).toBe("user-new");
+  });
+
+  it("an Apple/Google account needs no verification", async () => {
+    const { service, prisma } = makeDeps();
+
+    await service.createAccount(
+      {
+        email: "new@example.test",
+        emailVerified: true,
+        consent: SIGNUP.consent,
+      },
+      {},
+    );
+
+    expect(prisma.user.create.mock.calls[0][0].data).toMatchObject({
+      emailVerificationRequired: false,
+    });
+  });
+
+  it("records the age tick with TERMS and PRIVACY in the same write", async () => {
+    const { service, prisma } = makeDeps();
+
+    await service.createAccount(
+      {
+        email: "new@example.test",
+        emailVerified: false,
+        consent: { ...SIGNUP.consent, ageConfirmationVersion: "2026-12-21" },
+      },
+      {},
+    );
+
+    expect(prisma.user.create.mock.calls[0][0].data.consents).toEqual({
+      create: [
+        { doc: "TERMS", version: LEGAL_DOC_VERSIONS.TERMS, locale: "en" },
+        { doc: "PRIVACY", version: LEGAL_DOC_VERSIONS.PRIVACY, locale: "en" },
+        { doc: "SIGNUP_AGE_CONFIRMATION", version: "2026-12-21", locale: "en" },
+      ],
+    });
+  });
+
+  it("refuses an unknown age-tick version before anything is written", async () => {
+    const { service, prisma, otp } = makeDeps();
+
+    await expect(
+      service.createAccount(
+        {
+          email: "new@example.test",
+          emailVerified: false,
+          consent: { ...SIGNUP.consent, ageConfirmationVersion: "1999-01-01" },
+        },
+        {},
+      ),
+    ).rejects.toBeInstanceOf(ConsentVersionUnknownError);
+    await expect(
+      service.verifyOtp({
+        email: "new@x.co",
+        code: "123456",
+        signup: {
+          ...SIGNUP,
+          consent: { ...SIGNUP.consent, ageConfirmationVersion: "bogus" },
+        },
+      }),
+    ).rejects.toBeInstanceOf(ConsentVersionUnknownError);
+    expect(otp.check).not.toHaveBeenCalled();
+    expect(prisma.user.create).not.toHaveBeenCalled();
+  });
+
+  it("otp/verify's signup block records the age tick on a new account", async () => {
+    const { service, prisma } = makeDeps();
+    prisma.user.findUnique.mockResolvedValue(null);
+
+    await service.verifyOtp({
+      email: "new@x.co",
+      code: "123456",
+      signup: {
+        ...SIGNUP,
+        consent: { ...SIGNUP.consent, ageConfirmationVersion: "2026-12-21" },
+      },
+    });
+
     expect(
-      toTokenUser({ ...base, email: "mona@example.com" } as never),
+      prisma.user.create.mock.calls[0][0].data.consents.create,
+    ).toContainEqual({
+      doc: "SIGNUP_AGE_CONFIRMATION",
+      version: "2026-12-21",
+      locale: "en",
+    });
+  });
+
+  it("refuses GUARDIAN while that flow is closed, before reading anything", async () => {
+    const { service, prisma } = makeDeps();
+
+    const err = await service
+      .setAccountType("user-1", { type: "GUARDIAN" })
+      .catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(AccountTypeUnavailableError);
+    expect((err as AccountTypeUnavailableError).params).toEqual({
+      type: "GUARDIAN",
+    });
+    expect(prisma.user.findUniqueOrThrow).not.toHaveBeenCalled();
+  });
+
+  it("types a typeless account with the account type of its role, then reissues", async () => {
+    const { service, prisma, tokens, referrals } = makeDeps();
+    prisma.user.findUniqueOrThrow
+      .mockResolvedValueOnce(halfMadeUser({ referralRedemption: null }))
+      .mockResolvedValueOnce({ roleConfirmedAt: null });
+    typePendingReads(prisma, true, true);
+
+    await service.setAccountType("user-1", { type: "PRODUCER" });
+
+    expect(referrals.prepare).not.toHaveBeenCalled();
+    expect(referrals.releaseInTx).toHaveBeenCalledWith(prisma, "user-1");
+    expect(prisma.user.update).toHaveBeenCalledWith({
+      where: { id: "user-1" },
+      data: expect.objectContaining({
+        role: "PRODUCER",
+        accountType: "AGENT_CLIENT",
+        roleConfirmedAt: expect.any(Date),
+      }),
+    });
+    expect(tokens.revokeAllForUser).toHaveBeenCalledWith("user-1");
+    expect(tokens.issuePair).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "user-1", role: "PRODUCER" }),
+    );
+  });
+
+  it("takes the referral seat for TALENT, checked before the transaction", async () => {
+    const { service, prisma, referrals } = makeDeps();
+    prisma.user.findUniqueOrThrow
+      .mockResolvedValueOnce(halfMadeUser({ referralRedemption: null }))
+      .mockResolvedValueOnce({ roleConfirmedAt: null });
+    typePendingReads(prisma, true, true);
+    referrals.prepare.mockResolvedValue(PLAN);
+
+    await service.setAccountType(
+      "user-1",
+      { type: "TALENT", referralCode: "ONSET-7KQ4M2XA", deviceId: "dev-1" },
+      { ip: "198.51.100.9" },
+    );
+
+    expect(referrals.prepare).toHaveBeenCalledWith({
+      userId: "user-1",
+      email: EMAIL,
+      talentConfirmedAt: null,
+      referralCode: "ONSET-7KQ4M2XA",
+      deviceId: "dev-1",
+      ip: "198.51.100.9",
+    });
+    expect(referrals.prepare.mock.invocationCallOrder[0]).toBeLessThan(
+      prisma.$transaction.mock.invocationCallOrder[0],
+    );
+    expect(referrals.redeemInTx).toHaveBeenCalledWith(prisma, "user-1", PLAN);
+    expect(prisma.user.update.mock.calls[0][0].data).toMatchObject({
+      role: "TALENT",
+      accountType: "ADULT_TALENT",
+    });
+  });
+
+  it("a refused referral code writes nothing", async () => {
+    const { service, prisma, referrals } = makeDeps();
+    prisma.user.findUniqueOrThrow.mockResolvedValueOnce(
+      halfMadeUser({ referralRedemption: null }),
+    );
+    typePendingReads(prisma, true);
+    referrals.prepare.mockRejectedValue(new Error("REFERRAL_CODE_REQUIRED"));
+
+    await expect(
+      service.setAccountType("user-1", { type: "TALENT" }),
+    ).rejects.toThrow("REFERRAL_CODE_REQUIRED");
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("the same type again answers as the first time and writes nothing", async () => {
+    const { service, prisma, tokens, referrals } = makeDeps();
+    prisma.user.findUniqueOrThrow.mockResolvedValueOnce(
+      makeUser({
+        role: "PRODUCER",
+        roleConfirmedAt: new Date(),
+        accountType: "AGENT_CLIENT",
+        referralRedemption: null,
+      }),
+    );
+    typePendingReads(prisma, false);
+
+    const pair = await service.setAccountType("user-1", { type: "PRODUCER" });
+
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(referrals.prepare).not.toHaveBeenCalled();
+    expect(tokens.issuePair).toHaveBeenCalledTimes(1);
+    // Nothing written: other devices stay signed in.
+    expect(tokens.revokeAllForUser).not.toHaveBeenCalled();
+    expect(pair.user.role).toBe("PRODUCER");
+  });
+
+  it("the same type on an older typed row fills its confirmation and account type", async () => {
+    const { service, prisma, tokens } = makeDeps();
+    prisma.user.findUniqueOrThrow
+      .mockResolvedValueOnce(makeUser({ referralRedemption: null }))
+      // Read again under the role-write lock.
+      .mockResolvedValueOnce(makeUser({ referralRedemption: null }));
+    typePendingReads(prisma, false);
+
+    await service.setAccountType("user-1", { type: "TALENT" });
+
+    expect(prisma.user.update).toHaveBeenCalledWith({
+      where: { id: "user-1" },
+      data: { roleConfirmedAt: expect.any(Date), accountType: "ADULT_TALENT" },
+    });
+    expect(tokens.revokeAllForUser).toHaveBeenCalledWith("user-1");
+  });
+
+  describe("a typed TALENT redeems a referral code (no redemption yet)", () => {
+    const CONFIRMED = new Date("2026-12-10T09:00:00Z");
+    function typedTalent(overrides: Record<string, unknown> = {}) {
+      return halfMadeUser({
+        roleConfirmedAt: CONFIRMED,
+        accountType: "ADULT_TALENT",
+        referralRedemption: null,
+        ...overrides,
+      });
+    }
+
+    it("runs the first-time referral check, then takes one seat under the lock and reissues", async () => {
+      const { service, prisma, referrals, tokens } = makeDeps();
+      prisma.user.findUniqueOrThrow
+        .mockResolvedValueOnce(typedTalent())
+        .mockResolvedValueOnce(typedTalent());
+      typePendingReads(prisma, false);
+      referrals.prepare.mockResolvedValue(PLAN);
+
+      const pair = await service.setAccountType(
+        "user-1",
+        { type: "TALENT", referralCode: "ONSET-7KQ4M2XA", deviceId: "dev-1" },
+        { ip: "198.51.100.9" },
+      );
+
+      expect(referrals.prepare).toHaveBeenCalledWith({
+        userId: "user-1",
+        email: EMAIL,
+        talentConfirmedAt: CONFIRMED,
+        referralCode: "ONSET-7KQ4M2XA",
+        deviceId: "dev-1",
+        ip: "198.51.100.9",
+      });
+      expect(referrals.prepare.mock.invocationCallOrder[0]).toBeLessThan(
+        prisma.$transaction.mock.invocationCallOrder[0],
+      );
+      expect(referrals.redeemInTx).toHaveBeenCalledTimes(1);
+      expect(referrals.redeemInTx).toHaveBeenCalledWith(prisma, "user-1", PLAN);
+      // The role and account type were already written: only the seat.
+      expect(prisma.user.update).not.toHaveBeenCalled();
+      expect(tokens.revokeAllForUser).toHaveBeenCalledWith("user-1");
+      expect(pair.user.role).toBe("TALENT");
+    });
+
+    it("a refused code is the first-time refusal and writes nothing", async () => {
+      const { service, prisma, referrals, tokens } = makeDeps();
+      prisma.user.findUniqueOrThrow.mockResolvedValueOnce(typedTalent());
+      typePendingReads(prisma, false);
+      referrals.prepare.mockRejectedValue(new Error("REFERRAL_CODE_INVALID"));
+
+      await expect(
+        service.setAccountType("user-1", { type: "TALENT", referralCode: "X" }),
+      ).rejects.toThrow("REFERRAL_CODE_INVALID");
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(referrals.redeemInTx).not.toHaveBeenCalled();
+      expect(tokens.issuePair).not.toHaveBeenCalled();
+      expect(tokens.revokeAllForUser).not.toHaveBeenCalled();
+    });
+
+    it("a seat lost under the lock with the switch on rolls back and answers the refusal", async () => {
+      const { service, prisma, referrals, tokens } = makeDeps();
+      prisma.user.findUniqueOrThrow
+        .mockResolvedValueOnce(typedTalent())
+        .mockResolvedValueOnce(typedTalent());
+      typePendingReads(prisma, false);
+      referrals.prepare.mockResolvedValue(PLAN);
+      referrals.redeemInTx.mockRejectedValue(
+        new Error("REFERRAL_CODE_INVALID"),
+      );
+
+      await expect(
+        service.setAccountType("user-1", { type: "TALENT", referralCode: "X" }),
+      ).rejects.toThrow("REFERRAL_CODE_INVALID");
+      expect(tokens.issuePair).not.toHaveBeenCalled();
+      expect(tokens.revokeAllForUser).not.toHaveBeenCalled();
+    });
+
+    it("a seat not taken (switch off, code used up) writes nothing and signs no one out", async () => {
+      const { service, prisma, referrals, tokens } = makeDeps();
+      prisma.user.findUniqueOrThrow
+        .mockResolvedValueOnce(typedTalent())
+        .mockResolvedValueOnce(typedTalent());
+      typePendingReads(prisma, false);
+      referrals.prepare.mockResolvedValue({ ...PLAN, required: false });
+      referrals.redeemInTx.mockResolvedValue(false);
+
+      await service.setAccountType("user-1", {
+        type: "TALENT",
+        referralCode: "X",
+      });
+
+      expect(tokens.issuePair).toHaveBeenCalledTimes(1);
+      expect(tokens.revokeAllForUser).not.toHaveBeenCalled();
+    });
+
+    it("a redemption made meanwhile is read under the lock: no second seat", async () => {
+      const { service, prisma, referrals, tokens } = makeDeps();
+      prisma.user.findUniqueOrThrow
+        .mockResolvedValueOnce(typedTalent())
+        .mockResolvedValueOnce(
+          typedTalent({ referralRedemption: { id: "red-1" } }),
+        );
+      typePendingReads(prisma, false);
+      referrals.prepare.mockResolvedValue(PLAN);
+
+      await service.setAccountType("user-1", {
+        type: "TALENT",
+        referralCode: "X",
+      });
+
+      expect(referrals.redeemInTx).not.toHaveBeenCalled();
+      expect(tokens.revokeAllForUser).not.toHaveBeenCalled();
+    });
+
+    it("a role changed under the lock is ACCOUNT_TYPE_ALREADY_SET, nothing redeemed", async () => {
+      const { service, prisma, referrals } = makeDeps();
+      prisma.user.findUniqueOrThrow
+        .mockResolvedValueOnce(typedTalent())
+        .mockResolvedValueOnce(
+          makeUser({
+            role: "PRODUCER",
+            roleConfirmedAt: CONFIRMED,
+            accountType: "AGENT_CLIENT",
+            referralRedemption: null,
+          }),
+        );
+      typePendingReads(prisma, false);
+      referrals.prepare.mockResolvedValue(PLAN);
+
+      const err = await service
+        .setAccountType("user-1", { type: "TALENT", referralCode: "X" })
+        .catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(AccountTypeAlreadySetError);
+      expect((err as AccountTypeAlreadySetError).params).toEqual({
+        type: "PRODUCER",
+      });
+      expect(referrals.redeemInTx).not.toHaveBeenCalled();
+    });
+
+    it("unchanged without a code, with a redemption, or with a live profile", async () => {
+      for (const [user, body, profile] of [
+        [typedTalent(), { type: "TALENT" as const }, null],
+        [typedTalent(), { type: "TALENT" as const, referralCode: "  " }, null],
+        [
+          typedTalent({ referralRedemption: { id: "red-1" } }),
+          { type: "TALENT" as const, referralCode: "X" },
+          null,
+        ],
+        [
+          typedTalent({ talentProfile: { deletedAt: null } }),
+          { type: "TALENT" as const, referralCode: "X" },
+          { deletedAt: null },
+        ],
+      ] as const) {
+        const { service, prisma, referrals, tokens } = makeDeps();
+        prisma.user.findUniqueOrThrow.mockResolvedValueOnce(user);
+        prisma.talentProfile.findUnique.mockResolvedValue(profile);
+        typePendingReads(prisma, false);
+
+        await service.setAccountType("user-1", body);
+
+        expect(referrals.prepare).not.toHaveBeenCalled();
+        expect(prisma.$transaction).not.toHaveBeenCalled();
+        expect(tokens.issuePair).toHaveBeenCalledTimes(1);
+        expect(tokens.revokeAllForUser).not.toHaveBeenCalled();
+      }
+    });
+  });
+
+  it("a different type is ACCOUNT_TYPE_ALREADY_SET with the current one", async () => {
+    const { service, prisma, tokens } = makeDeps();
+    prisma.user.findUniqueOrThrow.mockResolvedValueOnce(
+      makeUser({ roleConfirmedAt: new Date(), referralRedemption: null }),
+    );
+    typePendingReads(prisma, false);
+
+    const err = await service
+      .setAccountType("user-1", { type: "PRODUCER" })
+      .catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(AccountTypeAlreadySetError);
+    expect((err as AccountTypeAlreadySetError).params).toEqual({
+      type: "TALENT",
+    });
+    expect(tokens.issuePair).not.toHaveBeenCalled();
+  });
+
+  it("loses a race under the lock: no role write, answered from the winner's type", async () => {
+    const { service, prisma, referrals } = makeDeps();
+    prisma.user.findUniqueOrThrow
+      .mockResolvedValueOnce(halfMadeUser({ referralRedemption: null }))
+      .mockResolvedValueOnce(
+        makeUser({
+          role: "PRODUCER",
+          roleConfirmedAt: new Date(),
+          accountType: "AGENT_CLIENT",
+        }),
+      );
+    // Typeless when read, typed once the lock is held.
+    typePendingReads(prisma, true, false);
+    referrals.prepare.mockResolvedValue(PLAN);
+
+    await expect(
+      service.setAccountType("user-1", { type: "TALENT", referralCode: "X" }),
+    ).rejects.toBeInstanceOf(AccountTypeAlreadySetError);
+    expect(referrals.redeemInTx).not.toHaveBeenCalled();
+    expect(prisma.user.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("toTokenUser — TokenPair.user on every mobile token answer", () => {
+  const base = {
+    id: "user-1",
+    role: "TALENT",
+    roleConfirmedAt: new Date("2026-12-01T00:00:00Z"),
+    locale: "en",
+    fullName: "Mona Zaki",
+    emailVerifiedAt: null,
+    emailVerificationRequired: false,
+    // UX phase B4: every row has a plan; FREE and never changed by default.
+    plan: "FREE",
+    planChangedAt: null,
+  };
+
+  it("carries the stored email, and null for a phone-only account", () => {
+    expect(
+      toTokenUser({ ...base, email: "mona@example.com" } as never, false),
     ).toEqual({
       id: "user-1",
       role: "TALENT",
@@ -1180,15 +1681,21 @@ describe("toTokenUser — TokenPair.user on every mobile token answer", () => {
       locale: "en",
       fullName: "Mona Zaki",
       email: "mona@example.com",
+      emailVerified: true,
+      plan: "FREE",
+      planChangedAt: null,
     });
     expect(
-      toTokenUser({
-        ...base,
-        email: null,
-        phone: "+201000000010",
-        roleConfirmedAt: null,
-        fullName: null,
-      } as never),
+      toTokenUser(
+        {
+          ...base,
+          email: null,
+          phone: "+201000000010",
+          roleConfirmedAt: null,
+          fullName: null,
+        } as never,
+        true,
+      ),
     ).toEqual({
       id: "user-1",
       role: "TALENT",
@@ -1196,7 +1703,52 @@ describe("toTokenUser — TokenPair.user on every mobile token answer", () => {
       locale: "en",
       fullName: null,
       email: null,
+      emailVerified: true,
+      plan: "FREE",
+      planChangedAt: null,
     });
+  });
+
+  // UX phase B4: the plan rides every mobile token answer.
+  it("carries the plan and when it last changed", () => {
+    expect(
+      toTokenUser(
+        {
+          id: "user-1",
+          role: "PRODUCER",
+          roleConfirmedAt: new Date("2026-12-01T00:00:00Z"),
+          locale: "ar",
+          fullName: "Mona Zaki",
+          email: null,
+          plan: "PRO",
+          planChangedAt: new Date("2026-12-21T10:00:00.000Z"),
+        } as never,
+        false,
+      ),
+    ).toMatchObject({
+      plan: "PRO",
+      planChangedAt: "2026-12-21T10:00:00.000Z",
+    });
+  });
+
+  it("UX phase B1: roleConfirmed is false exactly while the account has no type", () => {
+    // A row from before the confirmation stamp, with a profile: typed.
+    const legacy = { ...base, roleConfirmedAt: null } as never;
+    expect(toTokenUser(legacy, false).roleConfirmed).toBe(true);
+    expect(toTokenUser(base as never, true).roleConfirmed).toBe(false);
+  });
+
+  it("UX phase B1: emailVerified is false only for an unproven address that must be proven", () => {
+    const must = { ...base, emailVerificationRequired: true };
+    expect(toTokenUser(must as never, false).emailVerified).toBe(false);
+    expect(
+      toTokenUser(
+        { ...must, emailVerifiedAt: new Date("2026-12-21T00:00:00Z") } as never,
+        false,
+      ).emailVerified,
+    ).toBe(true);
+    // Accounts from before (and every email-code, Apple or Google one).
+    expect(toTokenUser(base as never, false).emailVerified).toBe(true);
   });
 
   it("refresh answers the user row as it is now, not as the token claims", async () => {

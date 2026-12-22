@@ -2,6 +2,8 @@ export * from "./constants/account-lifecycle";
 export * from "./constants/application-lifecycle";
 export * from "./constants/booking-lifecycle";
 export * from "./constants/completeness";
+// UX phase B5: stored tick boxes.
+export * from "./constants/consents";
 export * from "./constants/discovery";
 export * from "./constants/legal";
 export * from "./constants/notifications";

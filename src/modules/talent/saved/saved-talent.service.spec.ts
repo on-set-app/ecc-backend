@@ -21,7 +21,13 @@ import type {
 } from "./saved-talent.repository";
 import { SavedTalentService } from "./saved-talent.service";
 
-const PRODUCER = { id: "p1", userId: "u-prod", canSearchTalent: true };
+const PRODUCER: {
+  id: string;
+  userId: string;
+  canSearchTalent: boolean;
+  verified?: boolean;
+  verificationExpiresAt?: Date | null;
+} = { id: "p1", userId: "u-prod", canSearchTalent: true };
 const SAVED_AT = new Date("2026-12-19T10:00:00.000Z");
 
 function makeDeps(producer: typeof PRODUCER | null = PRODUCER) {
@@ -87,7 +93,7 @@ describe("SavedTalentService.save", () => {
       "u-prod",
     );
     expect(repo.saveCapped).toHaveBeenCalledWith(
-      { id: "p1", canSearchTalent: true },
+      { id: "p1", canSearchTalent: true, verified: false },
       "t1",
       SAVED_TALENT_MAX,
     );
@@ -97,9 +103,37 @@ describe("SavedTalentService.save", () => {
     const { svc, repo } = makeDeps({ ...PRODUCER, canSearchTalent: false });
     await svc.save("u-prod", "t1");
     expect(repo.saveCapped).toHaveBeenCalledWith(
-      { id: "p1", canSearchTalent: false },
+      { id: "p1", canSearchTalent: false, verified: false },
       "t1",
       SAVED_TALENT_MAX,
+    );
+  });
+
+  // UX phase B3a: a live verification opens VERIFIED_PRODUCERS profiles.
+  it.each([
+    [
+      "a live verification",
+      { verified: true, verificationExpiresAt: null },
+      true,
+    ],
+    [
+      "a lapsed verification",
+      { verified: true, verificationExpiresAt: new Date("2020-01-01") },
+      false,
+    ],
+  ])("passes %s to the repository", async (_, verification, verified) => {
+    const { svc, repo } = makeDeps({ ...PRODUCER, ...verification });
+    await svc.save("u-prod", "t1");
+    expect(repo.saveCapped).toHaveBeenCalledWith(
+      { id: "p1", canSearchTalent: true, verified },
+      "t1",
+      SAVED_TALENT_MAX,
+    );
+    await svc.list("u-prod", { limit: 2 });
+    expect(repo.listOpenable).toHaveBeenCalledWith(
+      { id: "p1", canSearchTalent: true, verified },
+      2,
+      undefined,
     );
   });
 
@@ -225,7 +259,7 @@ describe("SavedTalentService.list", () => {
     const { svc, repo } = makeDeps({ ...PRODUCER, canSearchTalent: false });
     await svc.list("u-prod", { limit: 2 });
     expect(repo.listOpenable).toHaveBeenCalledWith(
-      { id: "p1", canSearchTalent: false },
+      { id: "p1", canSearchTalent: false, verified: false },
       2,
       undefined,
     );
@@ -258,7 +292,7 @@ describe("SavedTalentService.list", () => {
     const cursor = encodeCursor({ id: "s2", sortValue: T2.toISOString() });
     await svc.list("u-prod", { limit: 2, cursor });
     expect(repo.listOpenable).toHaveBeenCalledWith(
-      { id: "p1", canSearchTalent: true },
+      { id: "p1", canSearchTalent: true, verified: false },
       2,
       { createdAt: T2, id: "s2" },
     );
