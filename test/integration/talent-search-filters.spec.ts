@@ -676,6 +676,49 @@ describe("integration — talent search filters, maybe rows and count", () => {
       expect(await names(producer)).toEqual(["Adult"]);
       expect(await count(producer)).toEqual({ exact: 1, maybe: 0 });
     });
+
+    it("keeps a hidden city hidden: found by governorate only, city null on every row, never by the city's name", async () => {
+      const producer = await makeProducer();
+      await makeTalent("Shown", {
+        city: "Maadi",
+        locationPrecision: "CITY",
+        heightCm: 170,
+        minutesAgo: 1,
+      });
+      await makeTalent("Hidden", {
+        city: "Maadi",
+        locationPrecision: "GOVERNORATE",
+        minutesAgo: 2,
+      });
+      const rows = async (params: Params) =>
+        (
+          (await search(producer, params)).items as unknown as Array<{
+            displayName: string;
+            city: string | null;
+            governorate: string;
+            missing?: string[];
+          }>
+        ).map((r) => [r.displayName, r.city, r.governorate, r.missing ?? null]);
+
+      // Found by governorate; the city stays null, on a maybe row too.
+      expect(await rows({ governorate: "Cairo" })).toEqual([
+        ["Shown", "Maadi", "Cairo", null],
+        ["Hidden", null, "Cairo", null],
+      ]);
+      expect(await rows({ heightMin: 160, includeMaybe: "true" })).toEqual([
+        ["Shown", "Maadi", "Cairo", null],
+        ["Hidden", null, "Cairo", ["HEIGHT"]],
+      ]);
+      // The name search never reads the city, shown or hidden.
+      expect(await names(producer, { q: "Maadi" })).toEqual([]);
+      expect(await count(producer, { q: "Maadi" })).toEqual({
+        exact: 0,
+        maybe: 0,
+      });
+      expect(
+        await count(producer, { q: "Maadi", heightMin: 160, suggest: "true" }),
+      ).toEqual({ exact: 0, maybe: 0, without: [] });
+    });
   });
 
   // ---------------------------------------------------------------------------

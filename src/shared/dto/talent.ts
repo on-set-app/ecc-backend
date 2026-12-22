@@ -1138,7 +1138,9 @@ export const TalentSearchFilterFields = z.object({
   // UX phase B3a: either list (talentGendersFound: OTHER finds everyone
   // the `gender` key shows as OTHER; PREFER_NOT_TO_SAY also finds OTHER).
   gender: z.enum(StoredGenderValues).optional(),
-  // Repeatable (talent search phase): any of them.
+  // Repeatable (talent search phase): any of them. A talent who shows only
+  // their governorate (locationPrecision GOVERNORATE) is found by it as
+  // anyone else; their city stays null on every row, maybe rows included.
   governorate: repeatableQuery(
     z.enum(EgyptGovernorates),
     EgyptGovernorates.length,
@@ -1154,7 +1156,8 @@ export const TalentSearchFilterFields = z.object({
   // Name search: matches the display name or the stage name, any case,
   // anywhere in the name. Trimmed; blank is treated as absent. Talent
   // search phase: Arabic spelling variants count as one letter (alef forms,
-  // alef maksura and yeh, teh marbuta and heh), as in message search.
+  // alef maksura and yeh, teh marbuta and heh), as in message search. It
+  // never reads the city, shown or hidden, so a hidden city can't be probed.
   q: z
     .string()
     .trim()
