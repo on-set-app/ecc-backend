@@ -222,6 +222,15 @@ export const BookingView = z.object({
    * the thread offer card.
    */
   talentAllergies: z.string().nullable().optional(),
+  /**
+   * UX phase B3b — the project owner's account phone, for the booked talent.
+   * Only on the talent's own reads (GET /v1/bookings/me/:id and the rows of
+   * GET /v1/bookings/me): the phone while the booking is ACCEPTED and the
+   * talent has not blocked the producer, null otherwise (and when the
+   * account has no phone). ABSENT everywhere else: producer and admin
+   * reads, write responses and the thread offer card.
+   */
+  producerPhone: z.string().nullable().optional(),
   // ON-SET Phase 6 — paid-on-time attestation. Null means "not answered";
   // it does NOT mean "not paid". Only the talent on a COMPLETED, PAID
   // booking can write it, and only once.

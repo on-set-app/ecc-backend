@@ -59,6 +59,8 @@ function makeBookingRepo() {
     findEligibleForAutoComplete: jest.fn(),
     findLatestForApplication: jest.fn(),
     attestPaymentInTransaction: jest.fn(),
+    // UX phase B3b.
+    findProducerPhones: jest.fn().mockResolvedValue(new Map()),
   };
 }
 
@@ -119,6 +121,7 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     rejectionReason: null,
     rolesFrozen: false,
     closedAt: null,
+    archivedAt: null,
     applyDeadline: null,
     coverUrl: null,
     addressLine: null,
@@ -190,6 +193,9 @@ function makeTalent(overrides: Partial<TalentProfile> = {}): TalentProfile & {
     chestCm: null,
     waistCm: null,
     hipsCm: null,
+    inseamCm: null,
+    shouldersCm: null,
+    topSize: null,
     availabilityStatus: "OPEN",
     busyUntil: null,
     availableFrom: null,
@@ -300,6 +306,8 @@ function makeProducer(
     jobTitle: null,
     about: null,
     socialLinks: [],
+    country: "EG",
+    portfolioLinks: [],
     ...overrides,
   };
 }
@@ -1785,5 +1793,140 @@ describe("talentAllergies (profile phase B2)", () => {
       BookingViewSchema.safeParse({ ...withKey, talentAllergies: null })
         .success,
     ).toBe(true);
+  });
+});
+
+// =============================================================================
+// UX phase B3b — producerPhone. The talent's mirror of talentAllergies: only
+// the talent's own reads carry the key, and only an ACCEPTED booking the
+// talent has not blocked carries the phone.
+// =============================================================================
+describe("producerPhone (UX phase B3b)", () => {
+  const PHONE = "+201000000001";
+
+  function row(
+    status: Booking["status"],
+    talent: Partial<TalentProfile> = {},
+  ): BookingWithEmbeds {
+    return makeBookingRow({ status, talent: makeTalent(talent) });
+  }
+
+  function withPhone(booking: BookingWithEmbeds) {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValue(booking);
+    bookings.listForTalent.mockResolvedValue([booking]);
+    bookings.listForProducer.mockResolvedValue([booking]);
+    bookings.findProducerPhones.mockResolvedValue(new Map([["p1", PHONE]]));
+    return makeService({ bookings });
+  }
+
+  it("gives the talent the project owner's phone on an ACCEPTED booking, read and listed", async () => {
+    const { service, bookings } = withPhone(row("ACCEPTED"));
+    const one = await service.getOneForTalent("u-talent", "b1");
+    const list = await service.listForTalent("u-talent", { limit: 20 });
+    expect(one).toHaveProperty("producerPhone", PHONE);
+    expect(list.items[0]).toHaveProperty("producerPhone", PHONE);
+    // Looked up for the project's owner.
+    expect(bookings.findProducerPhones).toHaveBeenCalledWith(["p1"]);
+  });
+
+  it("sends null when the producer's account has no phone", async () => {
+    const { service, bookings } = withPhone(row("ACCEPTED"));
+    bookings.findProducerPhones.mockResolvedValue(new Map([["p1", null]]));
+    const one = await service.getOneForTalent("u-talent", "b1");
+    expect("producerPhone" in one).toBe(true);
+    expect(one.producerPhone).toBeNull();
+  });
+
+  it.each(["ISSUED", "DECLINED", "CANCELLED", "COMPLETED"] as const)(
+    "sends null on a %s booking, and looks nothing up",
+    async (status) => {
+      const { service, bookings } = withPhone(row(status));
+      const one = await service.getOneForTalent("u-talent", "b1");
+      const list = await service.listForTalent("u-talent", { limit: 20 });
+      expect(one.producerPhone).toBeNull();
+      expect(list.items[0].producerPhone).toBeNull();
+      expect(bookings.findProducerPhones).toHaveBeenCalledWith([]);
+      expect(JSON.stringify([one, list])).not.toContain(PHONE);
+    },
+  );
+
+  it("sends null once the talent has blocked the producer (closed)", async () => {
+    const { service } = withPhone(
+      row("ACCEPTED", { blockedProducers: ["p1"] }),
+    );
+    const one = await service.getOneForTalent("u-talent", "b1");
+    expect(one.closed).toBe(true);
+    expect(one.producerPhone).toBeNull();
+  });
+
+  it("leaves the key out of the producer's reads", async () => {
+    const { service } = withPhone(row("ACCEPTED"));
+    const one = await service.getOneForProducer("u-prod", "b1");
+    const list = await service.listForProducer("u-prod", { limit: 20 });
+    expect("producerPhone" in one).toBe(false);
+    expect("producerPhone" in list.items[0]).toBe(false);
+  });
+
+  it.each(["producer", "talent", "unknown"] as const)(
+    "leaves the key out of the thread offer card (side %s)",
+    async (side) => {
+      const bookings = makeBookingRepo();
+      bookings.findLatestForApplication.mockResolvedValue(row("ACCEPTED"));
+      const { service } = makeService({ bookings });
+      const view = await service.findLatestViewForApplication("a1", side);
+      expect("producerPhone" in view!).toBe(false);
+    },
+  );
+
+  it("does not let another talent read the booking (404, as before)", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValue(row("ACCEPTED"));
+    const talents = makeTalentRepo({
+      id: "t-other",
+      userId: "u-other",
+    } as TalentProfile);
+    const { service } = makeService({ bookings, talents });
+    await expect(
+      service.getOneForTalent("u-other", "b1"),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    expect(bookings.findProducerPhones).not.toHaveBeenCalled();
+  });
+
+  it("is opt-in on the mapper and reveals to the talent only", () => {
+    const accepted = row("ACCEPTED");
+    expect(
+      "producerPhone" in toBookingView(accepted, "full", { viewer: "talent" }),
+    ).toBe(false);
+    for (const viewer of ["producer", "unknown"] as const) {
+      expect(
+        "producerPhone" in
+          toBookingView(accepted, "full", { viewer, producerPhone: PHONE }),
+      ).toBe(false);
+    }
+    expect(
+      toBookingView(accepted, "full", {
+        viewer: "talent",
+        producerPhone: PHONE,
+      }).producerPhone,
+    ).toBe(PHONE);
+    expect(
+      toBookingView(row("COMPLETED"), "full", {
+        viewer: "talent",
+        producerPhone: PHONE,
+      }).producerPhone,
+    ).toBeNull();
+  });
+
+  it("parses against the shared schema with and without the key", () => {
+    const withKey = toBookingView(row("ACCEPTED"), "full", {
+      viewer: "talent",
+      producerPhone: PHONE,
+    });
+    const withoutKey = toBookingView(row("ACCEPTED"), "full", {
+      viewer: "producer",
+    });
+    expect(BookingViewSchema.safeParse(withKey).success).toBe(true);
+    expect(BookingViewSchema.safeParse(withoutKey).success).toBe(true);
   });
 });

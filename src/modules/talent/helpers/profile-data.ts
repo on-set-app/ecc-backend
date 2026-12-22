@@ -1,5 +1,6 @@
 import type {
   AvailabilityStatusInput,
+  ClothingSize,
   Gender,
   GenderIdentity,
   StoredGender,
@@ -45,6 +46,10 @@ export interface TalentProfileDataInput {
   chestCm?: number | null;
   waistCm?: number | null;
   hipsCm?: number | null;
+  // UX phase B3b.
+  inseamCm?: number | null;
+  shouldersCm?: number | null;
+  topSize?: ClothingSize | null;
   // UX phase B3a: either list, stored as sent.
   availabilityStatus?: AvailabilityStatusInput | null;
   busyUntil?: string | null;
@@ -61,6 +66,10 @@ export interface TalentProfileDataColumns {
   chestCm?: number | null;
   waistCm?: number | null;
   hipsCm?: number | null;
+  // UX phase B3b.
+  inseamCm?: number | null;
+  shouldersCm?: number | null;
+  topSize?: ClothingSize | null;
   availabilityStatus?: AvailabilityStatusInput;
   busyUntil?: Date | null;
   // UX phase B3a.
@@ -179,6 +188,10 @@ export function profileDataColumns(
     ...(input.chestCm !== undefined && { chestCm: input.chestCm }),
     ...(input.waistCm !== undefined && { waistCm: input.waistCm }),
     ...(input.hipsCm !== undefined && { hipsCm: input.hipsCm }),
+    // UX phase B3b: null erases, like chest / waist / hips.
+    ...(input.inseamCm !== undefined && { inseamCm: input.inseamCm }),
+    ...(input.shouldersCm !== undefined && { shouldersCm: input.shouldersCm }),
+    ...(input.topSize !== undefined && { topSize: input.topSize }),
     ...(input.availabilityStatus !== undefined && {
       availabilityStatus: input.availabilityStatus ?? "OPEN",
       busyUntil:

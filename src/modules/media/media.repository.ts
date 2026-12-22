@@ -15,9 +15,9 @@ import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { PrismaService } from "../../infra/prisma/prisma.service";
 import { syncReadyTabs } from "../talent/helpers/readiness";
 
-// The gallery is IMAGE + VIDEO — the only kinds a talent can upload. The
-// filter keeps any leftover row of the retired AUDIO kind (production round
-// 3) out of every list, count and ordering.
+// The gallery is IMAGE + VIDEO. The filter keeps the AUDIO voice sample (UX
+// phase B3b; one per talent, outside the gallery) out of every gallery list,
+// count and ordering.
 const GALLERY_KINDS = ["IMAGE", "VIDEO"] as const;
 
 // Typed comp-card slot list is shared (shared/dto/media.ts) — the service
@@ -121,6 +121,39 @@ export class MediaRepository {
       this.prisma.$transaction((tx) =>
         this.createInTx(tx, talentId, data, opts.addToSlot === true),
       ),
+    );
+  }
+
+  /**
+   * UX phase B3b: register the talent's one voice sample. Under the talent
+   * lock it supersedes (soft-deletes) every live AUDIO row: the voice
+   * sample, and any retired dialect sample the round-3 sweep missed. Their
+   * URLs come back so the caller can drop the objects once this commits.
+   * Outside the gallery: no position, no flags, no ready-tab change. The
+   * partial unique index MediaAsset_talentId_voice_key is the backstop.
+   */
+  async createVoiceSample(
+    talentId: string,
+    data: Omit<Prisma.MediaAssetUncheckedCreateInput, "talentId">,
+  ): Promise<{ asset: MediaAsset; supersededUrls: string[] }> {
+    return retryOnUniqueViolation(() =>
+      this.prisma.$transaction(async (tx) => {
+        await lockTalent(tx, talentId);
+        const live = await tx.mediaAsset.findMany({
+          where: { talentId, kind: "AUDIO", deletedAt: null },
+          select: { id: true, url: true },
+        });
+        if (live.length > 0) {
+          await tx.mediaAsset.updateMany({
+            where: { id: { in: live.map((m) => m.id) } },
+            data: { deletedAt: new Date() },
+          });
+        }
+        const asset = await tx.mediaAsset.create({
+          data: { ...data, talentId },
+        });
+        return { asset, supersededUrls: live.map((m) => m.url) };
+      }),
     );
   }
 

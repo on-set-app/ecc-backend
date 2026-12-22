@@ -165,6 +165,7 @@ function makeProject(): Project {
     rejectionReason: null,
     rolesFrozen: false,
     closedAt: null,
+    archivedAt: null,
     applyDeadline: null,
     coverUrl: null,
     addressLine: null,
