@@ -1,4 +1,4 @@
-import { ErrorCodes } from "@shared";
+import { ErrorCodes, type ReplyTargetRefusalReason } from "@shared";
 
 import { AppError } from "./app-error";
 
@@ -743,6 +743,27 @@ export class ThreadBlockedError extends AppError {
   readonly status = 403;
 }
 
+/**
+ * UX phase B2: the message a send replies to cannot be replied to.
+ * `params.reason` is a ReplyTargetRefusalReason: NOT_IN_THREAD for an
+ * unknown id and for another thread's message alike, SYSTEM_MESSAGE for a
+ * narration line.
+ */
+export class ReplyTargetInvalidError extends AppError {
+  readonly code = ErrorCodes.REPLY_TARGET_INVALID;
+  readonly status = 400;
+
+  constructor(reason: ReplyTargetRefusalReason) {
+    super(
+      "Cannot reply to this message",
+      reason === "SYSTEM_MESSAGE"
+        ? "Only chat messages can be replied to."
+        : "The message replied to is not in this thread.",
+      { reason },
+    );
+  }
+}
+
 // =============================================================================
 // Review errors (Sprint 8)
 // =============================================================================
@@ -902,6 +923,38 @@ export class ResetTokenInvalidError extends AppError {
 export class ResetTokenExpiredError extends AppError {
   readonly code = ErrorCodes.RESET_TOKEN_EXPIRED;
   readonly status = 400;
+}
+
+// --- UX phase B1: sign-in (docs/ux-phase/B1-sign-in.md)
+
+/** Password reset with a code: every way the code or address can fail. */
+export class ResetCodeInvalidError extends AppError {
+  readonly code = ErrorCodes.RESET_CODE_INVALID;
+  readonly status = 400;
+}
+
+/** A verification code asked for an address that counts as verified. */
+export class EmailAlreadyVerifiedError extends AppError {
+  readonly code = ErrorCodes.EMAIL_ALREADY_VERIFIED;
+  readonly status = 409;
+}
+
+/** An account with no type yet on a route that needs one. */
+export class AccountTypeRequiredError extends AppError {
+  readonly code = ErrorCodes.ACCOUNT_TYPE_REQUIRED;
+  readonly status = 403;
+}
+
+/** The account already has a different type; params.type. */
+export class AccountTypeAlreadySetError extends AppError {
+  readonly code = ErrorCodes.ACCOUNT_TYPE_ALREADY_SET;
+  readonly status = 409;
+}
+
+/** The chosen type is not open yet; params.type. */
+export class AccountTypeUnavailableError extends AppError {
+  readonly code = ErrorCodes.ACCOUNT_TYPE_UNAVAILABLE;
+  readonly status = 403;
 }
 
 /** The Apple/Google token failed verification; params.reason. */

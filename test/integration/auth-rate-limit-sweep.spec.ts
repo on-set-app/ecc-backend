@@ -83,6 +83,34 @@ describe("integration — AuthRateLimit sweep (round 4 set 2)", () => {
     ).toBe(0);
   });
 
+  it("UX phase B1: keeps the 24-hour scopes until their window ended an hour ago", async () => {
+    const stale = [
+      await row(`${RATE_LIMIT_SCOPES.CODE_GUESS_DAY}:m-`, 26 * 60 * MINUTE),
+      await row(
+        `${RATE_LIMIT_SCOPES.VERIFY_SEND_USER_DAY}:n-`,
+        26 * 60 * MINUTE,
+      ),
+      // The hourly half of the code-guess budget goes after the hour.
+      await row(`${RATE_LIMIT_SCOPES.CODE_GUESS_HOUR}:o-`, 121 * MINUTE),
+    ];
+    const kept = [
+      await row(`${RATE_LIMIT_SCOPES.CODE_GUESS_DAY}:p-`, 3 * 60 * MINUTE, 20),
+      await row(
+        `${RATE_LIMIT_SCOPES.VERIFY_SEND_USER_DAY}:q-`,
+        24 * 60 * MINUTE,
+        10,
+      ),
+      await row(`${RATE_LIMIT_SCOPES.CODE_GUESS_HOUR}:r-`, 30 * MINUTE, 10),
+    ];
+
+    await dispatcher.run(CRON_JOB_NAMES.AUTH_RATE_LIMIT_SWEEP);
+
+    expect(await keysLeft()).toEqual([...kept].sort());
+    expect(
+      await prisma.authRateLimit.count({ where: { key: { in: stale } } }),
+    ).toBe(0);
+  });
+
   it("leaves live counts untouched and is safe to run again", async () => {
     const live = await row(`${RATE_LIMIT_SCOPES.IP}:k-`, 30 * MINUTE, 17);
     await row(`${RATE_LIMIT_SCOPES.IP}:l-`, 150 * MINUTE);

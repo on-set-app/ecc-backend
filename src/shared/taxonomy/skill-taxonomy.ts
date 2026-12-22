@@ -1,5 +1,11 @@
 import { z } from "zod";
-import { SKILL_GROUPS, SKILL_LEVELS, type SkillLevelScale } from "./skills";
+import {
+  LEGACY_SKILL_LEVELS,
+  legacySkillLevelsOf,
+  SKILL_GROUPS,
+  SKILL_LEVELS,
+  type SkillLevelScale,
+} from "./skills";
 
 // =============================================================================
 // Admin-managed skills taxonomy (production round 3, decision 4).
@@ -30,6 +36,10 @@ export const SkillLevelScaleValues = [
   // Round 4 set 3 (B2): professional background and driving sections.
   "BACKGROUND",
   "LICENCE",
+  // UX phase B3a: stunt qualification and accent performance sections (an
+  // admin puts a section on them).
+  "STUNT",
+  "ACCENT",
 ] as const satisfies readonly SkillLevelScale[];
 
 /**
@@ -42,6 +52,9 @@ export const SkillLevelScaleValues = [
 export const SKILL_LEVEL_SCALES_KEPT_WHEN_OMITTED = [
   "BACKGROUND",
   "LICENCE",
+  // UX phase B3a: no shipped build knows these either.
+  "STUNT",
+  "ACCENT",
 ] as const satisfies readonly SkillLevelScale[];
 
 /**
@@ -111,7 +124,8 @@ const ID_MAX_LENGTH = 64;
 
 // -----------------------------------------------------------------------------
 // Public read — GET /v1/taxonomy/skills
-// Response header ETag: "skills-r<revision>"; send If-None-Match to get 304.
+// Response header ETag: "skills-r<revision>-l<level scales tag>" (UX phase
+// B3a: skillTaxonomyEtag); send If-None-Match to get 304.
 // -----------------------------------------------------------------------------
 
 export const LocalizedLabelView = z.object({ ar: z.string(), en: z.string() });
@@ -158,10 +172,27 @@ export const SkillLevelView = z.object({
 });
 export type SkillLevelView = z.infer<typeof SkillLevelView>;
 
+// UX phase B3a: a stored level that left the ladder (LEGACY_SKILL_LEVELS).
+// It is in `levels` too (see SkillLevelScaleView); listing it here lets a
+// picker leave it out.
+export const LegacySkillLevelView = SkillLevelView.extend({
+  /** The rung (a `levels` value) it ranks as in filters and criteria. */
+  rankAs: z.string(),
+});
+export type LegacySkillLevelView = z.infer<typeof LegacySkillLevelView>;
+
 export const SkillLevelScaleView = z.object({
   key: z.enum(SkillLevelScaleValues),
-  /** Lowest → highest. */
+  /**
+   * Lowest → highest. UX phase B3a: every value the scale accepts, legacy
+   * levels included, each right after the rung it ranks as. Shipped builds
+   * turn a stored level missing from this list into the lowest rung on their
+   * next profile save, so a legacy level must stay in it.
+   */
   levels: z.array(SkillLevelView),
+  // UX phase B3a: the legacy levels among `levels`, for a picker to leave
+  // out. Optional, so a client that predates it ignores it.
+  legacyLevels: z.array(LegacySkillLevelView).optional(),
 });
 export type SkillLevelScaleView = z.infer<typeof SkillLevelScaleView>;
 
@@ -170,13 +201,27 @@ export type SkillLevelScaleView = z.infer<typeof SkillLevelScaleView>;
  * built from SKILL_LEVELS: the Arabic label is the stored value itself.
  */
 export const SKILL_LEVEL_SCALES: readonly SkillLevelScaleView[] =
-  SkillLevelScaleValues.map((key) => ({
-    key,
-    levels: SKILL_LEVELS[key].ar.map((value, index) => ({
+  SkillLevelScaleValues.map((key) => {
+    // UX phase B3a.
+    const legacyLevels = legacySkillLevelsOf(key).map((value) => ({
       value,
-      label: { ar: value, en: SKILL_LEVELS[key].en[index] ?? value },
-    })),
-  }));
+      label: { ar: value, en: LEGACY_SKILL_LEVELS[value].en },
+      rankAs: LEGACY_SKILL_LEVELS[value].rankAs,
+    }));
+    return {
+      key,
+      levels: SKILL_LEVELS[key].ar.flatMap((value, index) => [
+        {
+          value,
+          label: { ar: value, en: SKILL_LEVELS[key].en[index] ?? value },
+        },
+        ...legacyLevels
+          .filter((legacy) => legacy.rankAs === value)
+          .map(({ value: legacy, label }) => ({ value: legacy, label })),
+      ]),
+      legacyLevels,
+    };
+  });
 
 export const SkillTaxonomyView = z.object({
   /** Bumped by every admin change. 0 = the bundled seed, never served. */
@@ -186,14 +231,25 @@ export const SkillTaxonomyView = z.object({
   /**
    * Round 4 set 3: all four level scales with their labels, so level labels
    * are data. Static (not part of the revision); clients that predate it
-   * ignore it.
+   * ignore it. UX phase B3a: the ETag carries a tag of them, so a change
+   * reaches every cached copy.
    */
   levelScales: z.array(SkillLevelScaleView),
 });
 export type SkillTaxonomyView = z.infer<typeof SkillTaxonomyView>;
 
-export function skillTaxonomyEtag(revision: number): string {
-  return `"skills-r${revision}"`;
+/**
+ * UX phase B3a: with `levelScalesTag` (a short hash of the served level
+ * scales), a change to the scales also changes the tag, so a phone holding
+ * the old ladders gets a 200 rather than a 304.
+ */
+export function skillTaxonomyEtag(
+  revision: number,
+  levelScalesTag?: string,
+): string {
+  return levelScalesTag === undefined
+    ? `"skills-r${revision}"`
+    : `"skills-r${revision}-l${levelScalesTag}"`;
 }
 
 // -----------------------------------------------------------------------------

@@ -9,6 +9,7 @@ import {
 } from "../../infra/cron/cron-lock.service";
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
+import { deleteExpiredAccountCodes } from "./account-code/account-code.service";
 import { deleteStaleAuthRateLimits } from "./auth-rate-limit";
 import { deleteStalePasswordResetTokens } from "./password/reset-token";
 
@@ -26,6 +27,7 @@ export const AUTH_RATE_LIMIT_SWEEP_CRON = "55 * * * *";
 // changes no limit's answer. Idempotent, so a retried or skipped run is safe.
 // Round 4: the same run deletes password reset tokens a day after they
 // expired (reset-token.ts); the job keeps its name for Cloud Scheduler.
+// UX phase B1: and expired account codes (account-code.service.ts).
 // =============================================================================
 
 @Injectable()
@@ -63,6 +65,10 @@ export class AuthRateLimitSweepCron implements CronJobSource {
     const resets = await deleteStalePasswordResetTokens(this.prisma, now);
     if (resets > 0) {
       this.log.log(`Deleted ${resets} expired password reset token(s)`);
+    }
+    const codes = await deleteExpiredAccountCodes(this.prisma, now);
+    if (codes > 0) {
+      this.log.log(`Deleted ${codes} expired account code(s)`);
     }
   }
 }

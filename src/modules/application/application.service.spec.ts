@@ -258,9 +258,37 @@ describe("ApplicationService.apply", () => {
     expect(repo.create).not.toHaveBeenCalled();
   });
 
-  it("throws ApplicationNotAllowedError when talent profile is HIDDEN", async () => {
+  // UX phase B3a: applying is the talent's own opt-in to one producer, so a
+  // HIDDEN profile (the legacy APPLICATIONS_ONLY maps to it) may apply. A
+  // self-deleted profile (deleted and HIDDEN together) still may not.
+  it("lets a HIDDEN talent apply", async () => {
+    const { svc, repo, talents } = makeService();
+    talents.findByUserId.mockResolvedValue({
+      id: "t1",
+      userId: "u-talent",
+      visibility: "HIDDEN",
+      deletedAt: null,
+      mediaAssets: [],
+    });
+    repo.findByRoleAndTalent.mockResolvedValue(null);
+    repo.findRoleForApply.mockResolvedValue({
+      id: "r1",
+      closedAt: null,
+      project: { ...LIVE_PROJECT },
+    });
+    repo.create.mockResolvedValue(makeEmbed({}));
+    await svc.apply("u-talent", "r1", { selectedMediaIds: [] });
+    expect(repo.create).toHaveBeenCalled();
+  });
+
+  it("throws ApplicationNotAllowedError when the talent profile is deleted", async () => {
     const { svc, repo } = makeService({
-      talent: { id: "t1", userId: "u-talent", visibility: "HIDDEN" },
+      talent: {
+        id: "t1",
+        userId: "u-talent",
+        visibility: "HIDDEN",
+        deletedAt: new Date("2026-12-01T00:00:00Z"),
+      },
     });
     await expect(
       svc.apply("u-talent", "r1", { selectedMediaIds: [] }),

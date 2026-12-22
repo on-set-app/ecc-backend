@@ -21,7 +21,12 @@ enum UserRole {
 enum Gender {
   MALE
   FEMALE
+  // UX phase B3a: legacy (shipped builds send it); stored as sent, read as
+  // PREFER_NOT_TO_SAY in genderIdentity. docs/ux-phase/B3a-value-lists.md
   OTHER
+  // UX phase B3a.
+  NON_BINARY
+  PREFER_NOT_TO_SAY
 }
 
 enum VerificationStatus {
@@ -127,8 +132,12 @@ enum PayStatus {
 
 enum ProfileVisibility {
   PUBLIC
+  // UX phase B3a: legacy (shipped builds send it); stored as sent, every rule
+  // treats it as HIDDEN.
   APPLICATIONS_ONLY
   HIDDEN
+  // UX phase B3a: listed for verified producers only.
+  VERIFIED_PRODUCERS
 }
 
 enum LocationPrecision {
@@ -297,8 +306,12 @@ enum ShotType {
 // has passed reads OPEN. Mirrored in src/shared/enums AvailabilityStatusValues.
 enum AvailabilityStatus {
   OPEN
+  // UX phase B3a: BUSY and NOT_LOOKING are legacy, stored as sent and read
+  // as NOT_AVAILABLE (LIMITED / NOT_AVAILABLE may carry availableFrom).
   BUSY
   NOT_LOOKING
+  LIMITED
+  NOT_AVAILABLE
 }
 
 // Talent profile phase (B4): the profile tabs (picker and tab order), stored
@@ -312,7 +325,11 @@ enum ProfileTab {
 enum TravelReadiness {
   OWN_GOVERNORATE
   ALL_EGYPT
+  // UX phase B3a: legacy (shipped builds send it); stored as sent, read as
+  // ALL_EGYPT.
   INTERNATIONAL
+  // UX phase B3a: with TalentProfile.travelGovernorates.
+  SELECTED_GOVERNORATES
 }
 
 enum ClothingSize {
@@ -330,6 +347,9 @@ enum HairColor {
   BLONDE
   RED
   GREY
+  // UX phase B3a.
+  DARK_BROWN
+  BALD
 }
 
 enum HairTexture {
@@ -351,6 +371,17 @@ enum EyeColor {
   GREEN
   BLUE
   GREY
+  // UX phase B3a.
+  BLACK
+}
+
+// UX phase B3a: TalentProfile.build and Role.build. Mirrored in src/shared/enums
+// BodyBuildValues.
+enum BodyBuild {
+  SLIM
+  AVERAGE
+  ATHLETIC
+  BROAD
 }
 
 enum Eyewear {
@@ -402,6 +433,8 @@ enum RoleAgeGroup {
 enum ConsentDoc {
   TERMS
   PRIVACY
+  // UX phase B1: the sign-up tick confirming the person is an adult.
+  SIGNUP_AGE_CONFIRMATION
   // UX phase B5: stored tick boxes, one kind per statement the app shows
   // (versions per kind in src/shared/constants/consents.ts).
   APPLY_AVAILABLE_FOR_DATES
@@ -432,71 +465,76 @@ enum AccountPlan {
 // --- User & Auth ---------------------------------------------------------
 
 model User {
-  id               String        @id @default(cuid())
+  id                        String        @id @default(cuid())
   // Contact number. Since the email-login switch (2026-11-02) it is typed in
   // onboarding and NOT verified by SMS, so phoneVerifiedAt stays NULL for
   // those rows; it is never shown to the other side before a booking is
   // ACCEPTED. Kept unique: admin tooling and the seeds key on it.
-  phone            String?       @unique
-  phoneVerifiedAt  DateTime?
+  phone                     String?       @unique
+  phoneVerifiedAt           DateTime?
   // Sign-in identity for talents and producers (email + one-time code) and
   // for admins (email + password). Always stored trimmed and lower-cased;
   // a hand-written unique index on lower("email") (migration
   // 20261102130000_email_auth) makes the uniqueness case-insensitive even
   // for a row written around the DTO edge.
-  email            String?       @unique
+  email                     String?       @unique
   // Set the first time the owner proves the address: a login code, a
   // password reset link, or an Apple/Google sign-in whose provider vouches
   // for it. NULL for a password sign-up that has not proved it yet.
-  emailVerifiedAt  DateTime?
+  emailVerifiedAt           DateTime?
+  // UX phase B1: true only for a password sign-up made since the 6-digit
+  // verification code exists. The account counts as verified when
+  // emailVerifiedAt is set OR this is false, so accounts created before
+  // (and by email code, Apple or Google) need no invented timestamp.
+  emailVerificationRequired Boolean       @default(false)
   // Password sign-in (scrypt, self-describing format; src/common/crypto/
   // password.ts): the admin back-office, and since round 4 talents and
   // producers who sign up or reset with a password
   // (docs/round-4/AUTH-CONTRACT.md). NULL for an account that signs in by
   // email code or Apple/Google only.
-  passwordHash     String?
+  passwordHash              String?
   // Round 4: moves whenever every session of the account must end (a
   // password reset, the first proof of the address). Every refresh and
   // access token carries the version it was minted at (claim `sv`, 0 when
   // absent) and is refused once it is behind, so no session minted from
   // credentials or a refresh token older than the change survives it
   // (src/modules/auth/tokens/token.service.ts).
-  sessionVersion   Int           @default(0)
+  sessionVersion            Int           @default(0)
   // Admin suspension (back-office M7). A suspended account can sign in and
   // read; every write is refused with ACCOUNT_SUSPENDED. Reason is shown to
   // the user; suspendedBy is the admin's user id for the audit trail.
-  suspendedAt      DateTime?
-  suspendedBy      String?
-  suspensionReason String?
-  role             UserRole
-  roleConfirmedAt  DateTime?
+  suspendedAt               DateTime?
+  suspendedBy               String?
+  suspensionReason          String?
+  role                      UserRole
+  roleConfirmedAt           DateTime?
   // ON-SET Phase 2: finer-grained account identity than UserRole. NULL for
   // ADMIN and for rows created before the backfill ran (defensive reads).
-  accountType      AccountType?
+  accountType               AccountType?
   // ON-SET Phase 2: legal/full name captured at signup (Phase 3 funnel).
   // Distinct from TalentProfile.displayName / stageName.
-  fullName         String?
+  fullName                  String?
   // ON-SET is Arabic-first: fresh accounts default to 'ar'. User-set
   // language preference syncs back via PATCH /me/locale on session
   // hydrate or on a manual locale toggle. (Pre-Phase-2 rows keep whatever
   // they had — the default flip is not backfilled.)
-  locale           String        @default("ar")
+  locale                    String        @default("ar")
   // Talent referral program (docs/referral/CONTRACT.md). Set together with
   // the ReferralRedemption row when a talent signs up with a code:
   // referredByUserId only for a PERSONAL code (its owner), referralCodeId for
   // either kind. Cleared when the seat is released.
-  referredByUserId String?
-  referredBy       User?         @relation("UserReferredBy", fields: [referredByUserId], references: [id], onDelete: SetNull)
-  referrals        User[]        @relation("UserReferredBy")
-  referralCodeId   String?
-  referralCode     ReferralCode? @relation("UserReferralCode", fields: [referralCodeId], references: [id], onDelete: SetNull)
+  referredByUserId          String?
+  referredBy                User?         @relation("UserReferredBy", fields: [referredByUserId], references: [id], onDelete: SetNull)
+  referrals                 User[]        @relation("UserReferredBy")
+  referralCodeId            String?
+  referralCode              ReferralCode? @relation("UserReferralCode", fields: [referralCodeId], references: [id], onDelete: SetNull)
   // UX phase B4: FREE or PRO (talent and producer accounts; an admin's is
   // never read). planChangedAt is NULL until the first change.
-  plan             AccountPlan   @default(FREE)
-  planChangedAt    DateTime?
-  createdAt        DateTime      @default(now())
-  updatedAt        DateTime      @updatedAt
-  deletedAt        DateTime?
+  plan                      AccountPlan   @default(FREE)
+  planChangedAt             DateTime?
+  createdAt                 DateTime      @default(now())
+  updatedAt                 DateTime      @updatedAt
+  deletedAt                 DateTime?
 
   // The talent's PERSONAL referral code (at most one: ownerUserId is unique).
   personalReferralCode ReferralCode?        @relation("ReferralCodeOwner")
@@ -517,6 +555,8 @@ model User {
   clientLinks          ClientLink[]
   authIdentities       AuthIdentity[]
   passwordResetTokens  PasswordResetToken[]
+  // UX phase B1
+  accountCodes         AccountCode[]
   // UX phase B4: every plan change, oldest first.
   planChanges          PlanChange[]
 
@@ -653,6 +693,31 @@ model PasswordResetToken {
   @@index([expiresAt])
 }
 
+// UX phase B1: 6-digit codes emailed to an existing account (password reset,
+// email verification). One live code per account and purpose: a new send
+// replaces the row. Only the HMAC of the code is stored; attempts, expiry and
+// single use are enforced by conditional UPDATE/DELETE … RETURNING in
+// AccountCodeService. The hourly auth sweep deletes expired rows.
+enum AccountCodePurpose {
+  PASSWORD_RESET
+  EMAIL_VERIFICATION
+}
+
+model AccountCode {
+  userId     String
+  user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  purpose    AccountCodePurpose
+  codeHash   String
+  attempts   Int                @default(0)
+  expiresAt  DateTime
+  // Resend cooldown anchor.
+  lastSentAt DateTime           @default(now())
+  createdAt  DateTime           @default(now())
+
+  @@id([userId, purpose])
+  @@index([expiresAt])
+}
+
 // Fixed-window counters for the login-code request limits (per email, per
 // IP). key = "<scope>:<subject>". Incremented with one INSERT … ON CONFLICT
 // statement so parallel requests cannot all read the same count.
@@ -755,17 +820,28 @@ model TalentProfile {
   hipsCm             Int?
   availabilityStatus AvailabilityStatus @default(OPEN)
   // The last busy calendar day (Cairo); null unless availabilityStatus = BUSY.
+  // UX phase B3a: only with the legacy BUSY (still accepted and stored);
+  // the new list uses availableFrom.
   busyUntil          DateTime?          @db.Date
+
+  // --- UX phase B3a (docs/ux-phase/B3a-value-lists.md). CHECKs in migration
+  // 20261221121000: availableFrom only with LIMITED / NOT_AVAILABLE, and
+  // travelGovernorates non-empty exactly when SELECTED_GOVERNORATES.
+  // The day (Cairo) the talent is open again.
+  availableFrom      DateTime?  @db.Date
+  // EgyptGovernorates keys.
+  travelGovernorates String[]   @default([])
+  build              BodyBuild?
 
   // --- Talent profile phase (B4): readiness per tab
   // (docs/profile-phase/B4-readiness.md). sectionsSavedAt holds ISO stamps
   // {lookChanges?, recentBrands?, notOpenTo?}: the profile write stamps a
   // section whenever it carries that key, even [] ("none").
-  sectionsSavedAt    Json               @default("{}")
+  sectionsSavedAt Json         @default("{}")
   // The tabs the talent is ready for (shared computeReadiness), a ranking
   // input for match scores and producer search. Recomputed in the same
   // transaction as every input write (helpers/readiness.ts syncReadyTabs).
-  readyTabs          ProfileTab[]       @default([])
+  readyTabs       ProfileTab[] @default([])
 
   mediaAssets  MediaAsset[]
   completeness Int          @default(0)
@@ -1106,28 +1182,40 @@ model Project {
 }
 
 model Role {
-  id              String           @id @default(cuid())
-  projectId       String
-  project         Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  title           String
-  headcount       Int              @default(1)
-  gender          Gender?
-  ageMin          Int?
-  ageMax          Int?
+  id                String           @id @default(cuid())
+  projectId         String
+  project           Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  title             String
+  headcount         Int              @default(1)
+  gender            Gender?
+  ageMin            Int?
+  ageMax            Int?
   // Production round 2 (decision 14): optional look ranges, each side open.
   // Same bounds as TalentProfile.heightCm / weightKg (100–230 cm, 30–200 kg)
   // and min <= max when both are set — enforced by the role DTOs and, across
   // patches, by ProjectService.assertMergedRoleInvariants. Scored by
   // role-match.ts; a talent with no value is never penalised.
-  heightMinCm     Int?
-  heightMaxCm     Int?
-  weightMinKg     Int?
-  weightMaxKg     Int?
+  heightMinCm       Int?
+  heightMaxCm       Int?
+  weightMinKg       Int?
+  weightMaxKg       Int?
+  // UX phase B3a: look and level criteria, NULL = any. A level is a current
+  // rung of its scale (SKILL_LEVEL_CRITERIA in src/shared/dto), "at least".
+  eyeColor          EyeColor?
+  hairColor         HairColor?
+  build             BodyBuild?
+  clothingSize      ClothingSize?
+  languageLevel     String?
+  experienceLevel   String?
+  professionalLevel String?
+  licenceLevel      String?
+  stuntLevel        String?
+  accentLevel       String?
   // Deprecated scalar — kept in lockstep with categories[0] for shipped
   // clients. New reads/filters use categories[].
-  category        TalentCategory
+  category          TalentCategory
   // ON-SET Phase 2: multi-category targeting. Backfilled = ARRAY[category].
-  categories      TalentCategory[] @default([])
+  categories        TalentCategory[] @default([])
   // Skills the producer asked for. Canonical Arabic chip values; anything
   // outside the taxonomy is the legacy free-text bucket and stays valid.
   //
@@ -1135,23 +1223,23 @@ model Role {
   // skill lists are noisy, and a talent who can do the thing but never
   // ticked the box would be shut out of work without ever finding out why.
   // Both rank instead — see Application.requiredSkillHits.
-  requiredSkills  String[]
+  requiredSkills    String[]
   // ON-SET Phase 9: the softer half of the ask. Ranks below requiredSkills
   // and above nothing else.
-  preferredSkills String[]         @default([])
+  preferredSkills   String[]         @default([])
   // Adult vs kid casting (KID gated until Phase 10). NULL = unspecified
   // (pre-Phase-2 roles).
-  ageGroup        RoleAgeGroup?
-  dialects        Dialect[]
-  payStatus       PayStatus
-  payAmountEgp    Int?
-  description     String
-  closedAt        DateTime?
+  ageGroup          RoleAgeGroup?
+  dialects          Dialect[]
+  payStatus         PayStatus
+  payAmountEgp      Int?
+  description       String
+  closedAt          DateTime?
   // ON-SET Phase 7: set by the apply-deadline cron alongside closedAt, and
   // by nothing else. It is the marker that makes reopen safe — a role the
   // producer closes deliberately (Phase 9) gets closedAt with this left
   // NULL, so reopening a lapsed deadline can never resurrect it.
-  autoClosedAt    DateTime?
+  autoClosedAt      DateTime?
 
   applications Application[]
   bookings     Booking[]
@@ -1354,6 +1442,10 @@ model Thread {
   // Activity marker — bumped on every message append. Drives "newest
   // thread first" inbox ordering without scanning the messages table.
   lastMessageAt      DateTime           @default(now())
+  // UX phase B2: per-person pin. Each side pins on its own; null = not
+  // pinned. The inbox lists pinned threads first (newest pin first).
+  talentPinnedAt     DateTime?
+  producerPinnedAt   DateTime?
 
   messages Message[]
 
@@ -1367,6 +1459,9 @@ model Thread {
   // Inbox ?status= filter paths (Phase 2 comms batch).
   @@index([talentId, conversationStatus, lastMessageAt])
   @@index([producerId, conversationStatus, lastMessageAt])
+  // UX phase B2: the inbox ?pinned=true filter.
+  @@index([talentId, talentPinnedAt])
+  @@index([producerId, producerPinnedAt])
 }
 
 model Message {
@@ -1404,10 +1499,23 @@ model Message {
   // booking leaves the narration paper-trail intact.
   bookingId       String?
   booking         Booking?    @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  // UX phase B2: the USER message of the same thread this one replies to
+  // (`replyToMessageId` on the API; MessagingService checks the thread and
+  // kind). SetNull keeps the reply if its target row is ever removed.
+  replyToId       String?
+  replyTo         Message?    @relation("replyTo", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies         Message[]   @relation("replyTo")
   createdAt       DateTime    @default(now())
+  // UX phase B2: inbox ?q= over message text uses a trigram GIN index on
+  // the Arabic-folded body, an expression index Prisma cannot declare:
+  // "Message_body_fold_trgm_idx", migration
+  // 20261221110200_ux_b2_message_body_trgm.
 
   @@index([threadId, createdAt])
   @@index([toId, createdAt])
+  // UX phase B2: the FK's ON DELETE SET NULL lookup (a thread cascade
+  // deletes many messages at once).
+  @@index([replyToId])
 }
 
 // --- Verification --------------------------------------------------------
@@ -1503,16 +1611,16 @@ model Verification {
 // Application.status = SHORTLISTED, which is the single source of truth.
 
 model Booking {
-  id                 String          @id @default(cuid())
+  id                 String               @id @default(cuid())
   applicationId      String
-  application        Application     @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  application        Application          @relation(fields: [applicationId], references: [id], onDelete: Cascade)
   roleId             String
-  role               Role            @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  role               Role                 @relation(fields: [roleId], references: [id], onDelete: Cascade)
   talentId           String
-  talent             TalentProfile   @relation(fields: [talentId], references: [id], onDelete: Cascade)
+  talent             TalentProfile        @relation(fields: [talentId], references: [id], onDelete: Cascade)
   producerId         String
-  producer           ProducerProfile @relation(fields: [producerId], references: [id], onDelete: Cascade)
-  status             BookingStatus   @default(ISSUED)
+  producer           ProducerProfile      @relation(fields: [producerId], references: [id], onDelete: Cascade)
+  status             BookingStatus        @default(ISSUED)
   // Contract snapshot — frozen at issuance. PayStatus is reused from the
   // Role enum since the booking inherits the role's pay nature; PAID
   // bookings carry agreedPayAmountEgp, UNPAID/DEFERRED carry NULL.
@@ -1526,7 +1634,7 @@ model Booking {
   // Lifecycle timestamps — one column per terminal state for clean indexing
   // and analytics. issuedAt is the canonical "when did this offer happen"
   // timestamp; the others are NULL until that transition fires.
-  issuedAt           DateTime        @default(now())
+  issuedAt           DateTime             @default(now())
   acceptedAt         DateTime?
   declinedAt         DateTime?
   cancelledAt        DateTime?
@@ -1881,13 +1989,13 @@ model Invitation {
 // paper trail survives (PDPL). `version` is the doc's semantic version
 // string, `locale` the language the user read it in.
 model UserConsent {
-  id         String     @id @default(cuid())
-  userId     String
-  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  doc        ConsentDoc
-  version    String
-  locale     String
-  acceptedAt DateTime   @default(now())
+  id          String              @id @default(cuid())
+  userId      String
+  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  doc         ConsentDoc
+  version     String
+  locale      String
+  acceptedAt  DateTime            @default(now())
   // UX phase B5: the entity a tick was given for (the application, project,
   // booking or report written in the same transaction). Both NULL for the
   // Terms / Privacy rows; a CHECK in the migration keeps them set together.
@@ -2137,6 +2245,9 @@ enum SkillLevelScale {
   // Round 4 set 3 (B2): professional background and driving sections.
   BACKGROUND
   LICENCE
+  // UX phase B3a: stunt qualification and accent performance sections.
+  STUNT
+  ACCENT
 }
 
 model SkillGroup {

@@ -88,6 +88,7 @@ import {
   ProjectRepository,
   type LiveBookingBlocker,
 } from "./project.repository";
+import { roleCriteriaChanged, roleCriteriaColumns } from "./role-criteria";
 import { RoleRepository, type RoleWithProject } from "./role.repository";
 import { emitSettled } from "../../common/events/emit-settled";
 
@@ -1057,6 +1058,8 @@ export class ProjectService {
         heightMaxCm: input.heightMaxCm ?? null,
         weightMinKg: input.weightMinKg ?? null,
         weightMaxKg: input.weightMaxKg ?? null,
+        // UX phase B3a: look and level criteria (absent = any).
+        ...roleCriteriaColumns(input),
         category: input.category,
         // ON-SET Phase 2: categories[] is the canonical targeting field; the
         // scalar stays in lockstep (= categories[0]) for shipped clients.
@@ -1130,7 +1133,8 @@ export class ProjectService {
    * QA 2026-11-02: who a live role is for and what it pays are as public as
    * its text — pay, gender and age changes go back to review too.
    * Production round 2 (decision 14): so are the height and weight ranges —
-   * the same rule that gates age gates them.
+   * the same rule that gates age gates them. UX phase B3a: and the look and
+   * level criteria.
    */
   private roleTermsChanged(
     role: RoleWithProject,
@@ -1148,7 +1152,8 @@ export class ProjectService {
       differs(input.heightMaxCm, role.heightMaxCm) ||
       differs(input.weightMinKg, role.weightMinKg) ||
       differs(input.weightMaxKg, role.weightMaxKg) ||
-      differs(input.ageGroup, role.ageGroup)
+      differs(input.ageGroup, role.ageGroup) ||
+      roleCriteriaChanged(role, input)
     );
   }
 
@@ -1284,6 +1289,8 @@ export class ProjectService {
     if (input.heightMaxCm !== undefined) data.heightMaxCm = input.heightMaxCm;
     if (input.weightMinKg !== undefined) data.weightMinKg = input.weightMinKg;
     if (input.weightMaxKg !== undefined) data.weightMaxKg = input.weightMaxKg;
+    // UX phase B3a.
+    Object.assign(data, roleCriteriaColumns(input));
     if (input.category !== undefined) {
       data.category = input.category;
       // Keep categories[] in lockstep with the scalar (see addRole).

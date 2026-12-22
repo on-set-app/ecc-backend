@@ -8,6 +8,7 @@ import {
   ROLE_SCOPE_KEY,
   type RoleScope,
 } from "../decorators/role-scope.decorator";
+import { ROLES_KEY } from "../decorators/roles.decorator";
 
 // =============================================================================
 // Route table introspection.
@@ -28,6 +29,8 @@ export interface RouteInfo {
   /** Versioned, leading slash, no trailing slash — e.g. `/v1/talents/me`. */
   readonly path: string;
   readonly scope: RoleScope | undefined;
+  /** UX phase B1: the effective @Roles (handler, else class), as RolesGuard reads it. */
+  readonly roles: readonly string[] | undefined;
   readonly isPublic: boolean;
 }
 
@@ -57,6 +60,7 @@ export function collectRoutes(app: INestApplication): RouteInfo[] {
       ROLE_SCOPE_KEY,
       cls,
     );
+    const classRoles = reflector.get<string[] | undefined>(ROLES_KEY, cls);
     const classPublic =
       reflector.get<boolean | undefined>(IS_PUBLIC_KEY, cls) ?? false;
     const classPath = Reflect.getMetadata(PATH_METADATA, cls) as
@@ -85,6 +89,8 @@ export function collectRoutes(app: INestApplication): RouteInfo[] {
         scope:
           reflector.get<RoleScope | undefined>(ROLE_SCOPE_KEY, handler) ??
           classScope,
+        roles:
+          reflector.get<string[] | undefined>(ROLES_KEY, handler) ?? classRoles,
         isPublic:
           (reflector.get<boolean | undefined>(IS_PUBLIC_KEY, handler) ??
             false) ||

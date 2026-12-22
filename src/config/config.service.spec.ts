@@ -333,16 +333,13 @@ describe("ON-SET 2 security config (client links)", () => {
     });
   });
 
-  describe("round 4: Apple/Google client ids and the reset link base", () => {
-    it("defaults to no client ids and the on-set.app reset page", () => {
+  describe("round 4: Apple/Google client ids", () => {
+    it("defaults to no client ids", () => {
       const svc = AppConfigService.fromProcessEnv(validEnv());
       expect(svc.socialAuth).toEqual({
         appleClientIds: [],
         googleClientIds: [],
       });
-      expect(svc.passwordReset.urlBase).toBe(
-        "https://on-set.app/reset-password",
-      );
     });
 
     it("boots in production with the Apple/Google client ids unset", () => {
@@ -366,49 +363,13 @@ describe("ON-SET 2 security config (client links)", () => {
       ]);
     });
 
-    it("takes the app's own scheme as the reset link base", () => {
-      const svc = AppConfigService.fromProcessEnv({
-        ...productionEnv(),
-        PASSWORD_RESET_URL_BASE: "onset://auth/reset-password",
-      });
-      expect(svc.passwordReset.urlBase).toBe("onset://auth/reset-password");
-    });
-
-    it("treats an empty PASSWORD_RESET_URL_BASE as unset", () => {
-      const svc = AppConfigService.fromProcessEnv({
-        ...validEnv(),
-        PASSWORD_RESET_URL_BASE: "",
-      });
-      expect(svc.passwordReset.urlBase).toBe(
-        "https://on-set.app/reset-password",
-      );
-    });
-
-    it("refuses a base with a query string or fragment, and http in production", () => {
-      for (const base of [
-        "https://on-set.app/reset-password?x=1",
-        "https://on-set.app/reset-password#x",
-        "not a url",
-      ]) {
-        expect(() =>
-          AppConfigService.fromProcessEnv({
-            ...validEnv(),
-            PASSWORD_RESET_URL_BASE: base,
-          }),
-        ).toThrow(/PASSWORD_RESET_URL_BASE/);
-      }
+    it("ignores a PASSWORD_RESET_URL_BASE left in the environment (UX phase B1: no reset links)", () => {
       expect(() =>
         AppConfigService.fromProcessEnv({
           ...productionEnv(),
           PASSWORD_RESET_URL_BASE: "http://on-set.app/reset-password",
         }),
-      ).toThrow(/PASSWORD_RESET_URL_BASE/);
-      expect(
-        AppConfigService.fromProcessEnv({
-          ...validEnv(),
-          PASSWORD_RESET_URL_BASE: "http://localhost:8787/reset-password",
-        }).passwordReset.urlBase,
-      ).toBe("http://localhost:8787/reset-password");
+      ).not.toThrow();
     });
   });
 });

@@ -349,6 +349,8 @@ describe("integration — plans (UX B4)", () => {
         locale: "ar",
         fullName: "Mona Zaki",
         email: null,
+        // UX phase B1: on every token answer since sign-in codes.
+        emailVerified: true,
         plan: "FREE",
         planChangedAt: null,
       });

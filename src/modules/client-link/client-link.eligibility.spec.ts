@@ -1,4 +1,5 @@
 import {
+  entryAudience,
   isEntryVisible,
   isLinkOpen,
   isSafeMediaUrl,
@@ -12,6 +13,7 @@ import {
   type EntryApplicationRow,
   type EntryTalentRow,
 } from "./client-link.eligibility";
+import type { PolicyProfile } from "../verification/producer-verification.policy";
 
 // =============================================================================
 // Decision 5: who may appear, re-checked per request; and link states.
@@ -19,6 +21,9 @@ import {
 
 const NOW = new Date("2026-11-10T12:00:00.000Z");
 const PRODUCER = "prod1";
+// UX phase B3a: whose link it is, and whether that producer is verified now.
+const UNVERIFIED = { producerId: PRODUCER, producerVerified: false };
+const VERIFIED = { producerId: PRODUCER, producerVerified: true };
 
 function talent(overrides: Partial<EntryTalentRow> = {}): EntryTalentRow {
   return {
@@ -56,8 +61,8 @@ function app(
 
 describe("isEntryVisible", () => {
   it("shows a live application by a standing talent", () => {
-    expect(isEntryVisible(app(), PRODUCER)).toBe(true);
-    expect(isEntryVisible(app({ status: "SUBMITTED" }), PRODUCER)).toBe(true);
+    expect(isEntryVisible(app(), UNVERIFIED)).toBe(true);
+    expect(isEntryVisible(app({ status: "SUBMITTED" }), UNVERIFIED)).toBe(true);
   });
 
   it.each<[string, EntryApplicationRow]>([
@@ -73,6 +78,11 @@ describe("isEntryVisible", () => {
     ],
     ["profile moderated", app({}, { hiddenAt: NOW })],
     ["profile hidden", app({}, { visibility: "HIDDEN" })],
+    // UX phase B3a: the old value behaves as HIDDEN.
+    [
+      "profile applications-only (old value)",
+      app({}, { visibility: "APPLICATIONS_ONLY" }),
+    ],
     ["minor", app({}, { isMinor: true })],
     [
       "under 18 by date of birth, flag unset",
@@ -85,14 +95,53 @@ describe("isEntryVisible", () => {
       ),
     ],
     ["blocked this producer", app({}, { blockedProducers: ["x", PRODUCER] })],
-  ])("drops out when %s", (_label, row) => {
-    expect(isEntryVisible(row, PRODUCER)).toBe(false);
+  ])("drops out when %s, verified producer or not", (_label, row) => {
+    expect(isEntryVisible(row, UNVERIFIED)).toBe(false);
+    expect(isEntryVisible(row, VERIFIED)).toBe(false);
+  });
+
+  // UX phase B3a: the link shows what the producer's own listing shows.
+  it("shows a verified-producers-only applicant only while the producer is verified", () => {
+    const row = app({}, { visibility: "VERIFIED_PRODUCERS" });
+    expect(isEntryVisible(row, VERIFIED)).toBe(true);
+    expect(isEntryVisible(row, UNVERIFIED)).toBe(false);
   });
 
   it("ignores blocks of other producers", () => {
     expect(
-      isEntryVisible(app({}, { blockedProducers: ["other"] }), PRODUCER),
+      isEntryVisible(app({}, { blockedProducers: ["other"] }), UNVERIFIED),
     ).toBe(true);
+  });
+});
+
+describe("entryAudience", () => {
+  const producer: PolicyProfile = {
+    entityType: "INDIVIDUAL",
+    verified: true,
+    verifiedAt: new Date("2026-10-01T00:00:00.000Z"),
+    verificationExpiresAt: null,
+    verifiedEntityType: "INDIVIDUAL",
+  };
+
+  it("is verified while the producer's approval is live", () => {
+    expect(entryAudience({ producerId: PRODUCER, producer }, NOW)).toEqual(
+      VERIFIED,
+    );
+  });
+
+  it.each<[string, Partial<PolicyProfile>]>([
+    ["never verified", { verified: false, verifiedAt: null }],
+    [
+      "approval expired",
+      { verificationExpiresAt: new Date("2026-11-01T00:00:00.000Z") },
+    ],
+  ])("is unverified when %s", (_label, change) => {
+    expect(
+      entryAudience(
+        { producerId: PRODUCER, producer: { ...producer, ...change } },
+        NOW,
+      ),
+    ).toEqual(UNVERIFIED);
   });
 });
 

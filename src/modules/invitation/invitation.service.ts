@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
-import type { TalentProfile } from "@prisma/client";
+import type { ProducerProfile, TalentProfile } from "@prisma/client";
 
 import type {
   CreateInvitationInput,
@@ -27,6 +27,7 @@ import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import { ApplicationRepository } from "../application/application.repository";
 import { roleNotOpenReason } from "../application/role-open";
 import { ProducerRepository } from "../producer/producer.repository";
+import { isListedFor, isVerifiedProducer } from "../talent/helpers/visibility";
 import { TalentRepository } from "../talent/talent.repository";
 import { TalentService } from "../talent/talent.service";
 
@@ -76,8 +77,9 @@ function alreadyInvited(): InvitationNotAllowedError {
 
 /**
  * POST /v1/invitations' talent rule: may this producer invite the talent?
- * The search predicates: PUBLIC, not deleted, has not blocked the producer,
- * a minor only with approved guardian consent.
+ * The search predicates: PUBLIC (UX phase B3a: or VERIFIED_PRODUCERS, for a
+ * verified producer), not deleted, has not blocked the producer, a minor
+ * only with approved guardian consent.
  */
 function invitableBy(
   talent: Pick<
@@ -88,11 +90,12 @@ function invitableBy(
     | "isMinor"
     | "guardianConsentStatus"
   >,
-  producerId: string,
+  producer: ProducerProfile,
 ): boolean {
+  const producerId = producer.id;
   return (
     talent.deletedAt === null &&
-    talent.visibility === "PUBLIC" &&
+    isListedFor(talent.visibility, isVerifiedProducer(producer)) &&
     !talent.blockedProducers.includes(producerId) &&
     (!talent.isMinor || talent.guardianConsentStatus === "APPROVED")
   );
@@ -130,7 +133,7 @@ export class InvitationService {
     }
 
     const talent = await this.talents.findById(input.talentId);
-    if (!talent || !invitableBy(talent, producer.id)) {
+    if (!talent || !invitableBy(talent, producer)) {
       throw new NotFoundError("Talent not found");
     }
 
@@ -269,7 +272,7 @@ export class InvitationService {
 
     return {
       talentId: talent.id,
-      canInvite: invitableBy(talent, producer.id),
+      canInvite: invitableBy(talent, producer),
       items: roles.map((role) =>
         toInviteRoleItem(
           role,

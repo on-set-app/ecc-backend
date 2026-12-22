@@ -11,6 +11,8 @@ import {
 } from "@shared";
 
 import { ageFrom } from "../application/application.mapper";
+import { isListedFor, isVerifiedProducer } from "../talent/helpers/visibility";
+import type { PolicyProfile } from "../verification/producer-verification.policy";
 
 // =============================================================================
 // Who and what a client link may show — pure rules (ON-SET 2, Decision 5).
@@ -47,6 +49,27 @@ export interface EntryApplicationRow {
   readonly status: ApplicationStatus;
   readonly selectedMediaIds: readonly string[];
   readonly talent: EntryTalentRow;
+}
+
+/**
+ * UX phase B3a: whose page it is. A client link is the producer's share of
+ * their applicants, so a talent shows on it only where the talent is listed
+ * for that producer (helpers/visibility.ts): a VERIFIED_PRODUCERS talent
+ * only while the producer's verification is live.
+ */
+export interface EntryAudience {
+  readonly producerId: string;
+  readonly producerVerified: boolean;
+}
+
+export function entryAudience(
+  project: { readonly producerId: string; readonly producer: PolicyProfile },
+  now: Date,
+): EntryAudience {
+  return {
+    producerId: project.producerId,
+    producerVerified: isVerifiedProducer(project.producer, now),
+  };
 }
 
 export interface LinkLifecycle {
@@ -107,12 +130,14 @@ export function isLinkOpen(
  * Whether one person may appear on the client page right now. An entry drops
  * out silently when the application is withdrawn; the talent's account is
  * deleted, suspended or moderated; the talent blocked this producer; the
- * profile is HIDDEN; or the talent is a minor (a public, unauthenticated page
- * is no place for a child's photos, whatever the role).
+ * talent is not listed for this producer (UX phase B3a: HIDDEN, the legacy
+ * APPLICATIONS_ONLY, or VERIFIED_PRODUCERS while the producer is not
+ * verified); or the talent is a minor (a public, unauthenticated page is no
+ * place for a child's photos, whatever the role).
  */
 export function isEntryVisible(
   application: EntryApplicationRow,
-  producerId: string,
+  audience: EntryAudience,
 ): boolean {
   const { talent } = application;
   return (
@@ -122,8 +147,9 @@ export function isEntryVisible(
     !talent.user.deletedAt &&
     !talent.user.suspendedAt &&
     !isUnderage(talent) &&
-    talent.visibility !== "HIDDEN" &&
-    !talent.blockedProducers.includes(producerId)
+    // UX phase B3a: listed for this producer (helpers/visibility.ts).
+    isListedFor(talent.visibility, audience.producerVerified) &&
+    !talent.blockedProducers.includes(audience.producerId)
   );
 }
 
