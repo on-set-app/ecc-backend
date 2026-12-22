@@ -148,7 +148,9 @@ export class ApplicationService {
 
   /**
    * Talent applies to a role. Invariants (in actionable order):
-   *   1. Talent has a profile + profile is not HIDDEN
+   *   1. Talent has a live profile (UX phase B3a: a HIDDEN one may apply:
+   *      applying is the talent's own opt-in to this producer, the rule the
+   *      legacy APPLICATIONS_ONLY, now HIDDEN, always had)
    *   2. Selected media (if any) belong to this talent
    *   3. Role exists and parent project is PUBLISHED + role not closed
    *   4. No existing application for this (role, talent) pair
@@ -168,7 +170,9 @@ export class ApplicationService {
     const talentWithMedia = talent as typeof talent & {
       mediaAssets?: MediaAsset[];
     };
-    if (talentWithMedia.visibility === "HIDDEN") {
+    // UX phase B3a: the HIDDEN refusal also kept a self-deleted profile
+    // (deleted and HIDDEN together) from applying; that stays.
+    if (talentWithMedia.deletedAt) {
       throw new ApplicationNotAllowedError(
         "Publish your profile before applying",
       );

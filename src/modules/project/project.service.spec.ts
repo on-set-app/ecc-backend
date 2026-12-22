@@ -3130,3 +3130,133 @@ describe("ProjectService.markApplicationsSeen", () => {
     expect(repo.markApplicationsSeen).not.toHaveBeenCalled();
   });
 });
+
+// UX phase B3a: a role's look and level criteria are stored key by key,
+// read back as null when unset, and — like gender, age and the look ranges —
+// send a live project back to review when they change.
+describe("ProjectService — role criteria (UX phase B3a)", () => {
+  const CRITERIA = {
+    eyeColor: "BLACK",
+    hairColor: "BALD",
+    build: "ATHLETIC",
+    clothingSize: "M",
+    languageLevel: "بطلاقة",
+    experienceLevel: "خبرة متوسطة",
+    professionalLevel: "مؤهل",
+    licenceLevel: "معايا رخصة",
+    stuntLevel: "معتمد",
+    accentLevel: "جاهز للأداء",
+  } as const;
+
+  it("writes every criterion on add and reads them back", async () => {
+    const { svc, repo, roleRepo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
+    roleRepo.create.mockResolvedValue(makeRoleRow({ ...CRITERIA }));
+
+    const view = await svc.addRole("u1", "pr1", {
+      ...validAddRoleInput,
+      ...CRITERIA,
+    });
+
+    expect(roleRepo.create).toHaveBeenCalledWith(
+      expect.objectContaining(CRITERIA),
+      {},
+    );
+    expect(view).toMatchObject(CRITERIA);
+  });
+
+  it("writes no criterion a role leaves out, and reads them as null", async () => {
+    const { svc, repo, roleRepo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
+    roleRepo.create.mockResolvedValue(makeRoleRow());
+
+    const view = await svc.addRole("u1", "pr1", validAddRoleInput);
+
+    const data = roleRepo.create.mock.calls[0][0] as Record<string, unknown>;
+    for (const key of Object.keys(CRITERIA)) {
+      expect(data).not.toHaveProperty(key);
+      expect(view[key as keyof typeof view]).toBeNull();
+    }
+  });
+
+  it("patches and clears criteria key by key", async () => {
+    const { svc, roleRepo } = makeService();
+    roleRepo.findByIdWithProject.mockResolvedValue({
+      ...makeRoleRow({ eyeColor: "BROWN", languageLevel: "متوسط" }),
+      project: makeProjectRow(),
+    });
+    roleRepo.update.mockResolvedValue(makeRoleRow());
+
+    await svc.updateRole("u1", "r1", {
+      eyeColor: null,
+      languageLevel: "لغة أم",
+    });
+
+    expect(roleRepo.update).toHaveBeenCalledWith("r1", {
+      eyeColor: null,
+      languageLevel: "لغة أم",
+    });
+  });
+
+  it.each([
+    ["a look criterion", { eyeColor: "BLACK" as const }],
+    ["a level criterion", { licenceLevel: "معايا رخصة" }],
+    ["a cleared criterion", { build: null }],
+  ])(
+    "sends a live project back to review when %s changes",
+    async (_label, patch) => {
+      const { svc, roleRepo } = makeService();
+      roleRepo.findByIdWithProject.mockResolvedValue({
+        ...makeRoleRow({
+          requiredSkills: [],
+          preferredSkills: [],
+          build: "SLIM",
+        }),
+        project: makeProjectRow({ status: "PUBLISHED" }),
+      });
+      roleRepo.update.mockResolvedValue(makeRoleRow());
+      await svc.updateRole("u1", "r1", patch);
+      expect(roleRepo.update).toHaveBeenCalledWith("r1", expect.anything(), {
+        sendProjectToReview: "pr1",
+      });
+    },
+  );
+
+  it("keeps a live project live when a patch re-sends the stored criteria", async () => {
+    const { svc, roleRepo, repo } = makeService();
+    roleRepo.findByIdWithProject.mockResolvedValue({
+      ...makeRoleRow({
+        requiredSkills: [],
+        preferredSkills: [],
+        eyeColor: "BLACK",
+        stuntLevel: "معتمد",
+      }),
+      project: makeProjectRow({ status: "PUBLISHED" }),
+    });
+    roleRepo.update.mockResolvedValue(makeRoleRow());
+    await svc.updateRole("u1", "r1", {
+      eyeColor: "BLACK",
+      stuntLevel: "معتمد",
+    });
+    expect(roleRepo.update).toHaveBeenCalledWith("r1", {
+      eyeColor: "BLACK",
+      stuntLevel: "معتمد",
+    });
+    expect(repo.update).not.toHaveBeenCalled();
+  });
+
+  // Shipped builds know MALE/FEMALE/OTHER on a role.
+  it.each([
+    ["OTHER", "OTHER"],
+    ["NON_BINARY", "OTHER"],
+    ["FEMALE", "FEMALE"],
+  ])("gives a stored role gender %s as %s", async (stored, shown) => {
+    const { svc, repo, roleRepo } = makeService();
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
+    roleRepo.create.mockResolvedValue(
+      makeRoleRow({ gender: stored as Role["gender"] }),
+    );
+    const view = await svc.addRole("u1", "pr1", validAddRoleInput);
+    expect(view.gender).toBe(shown);
+  });
+});

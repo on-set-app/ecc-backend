@@ -84,7 +84,17 @@ function viewRow(
     picksNotifiedAt: null,
     role: { title: "Lead" },
     _count: { entries: 2 },
-    project: { producerId: "prod1" },
+    // UX phase B3a: the producer's verification decides who is listed.
+    project: {
+      producerId: "prod1",
+      producer: {
+        entityType: "INDIVIDUAL",
+        verified: false,
+        verifiedAt: null,
+        verificationExpiresAt: null,
+        verifiedEntityType: null,
+      },
+    },
     entries: [visibleEntry(), visibleEntry({ status: "WITHDRAWN" })],
     ...overrides,
   };

@@ -34,7 +34,14 @@ import type { Dialect, LegacyTalentCategory } from "../enums/index";
 //   kidOnly — shown ONLY for kid-talent accounts (school group)
 // =============================================================================
 
-export type SkillLevelScale = "LANG" | "PRO" | "BACKGROUND" | "LICENCE";
+export type SkillLevelScale =
+  | "LANG"
+  | "PRO"
+  | "BACKGROUND"
+  | "LICENCE"
+  // UX phase B3a: stunt qualification and accent performance.
+  | "STUNT"
+  | "ACCENT";
 
 /**
  * Level ladders. Index order is the canonical proficiency order
@@ -50,23 +57,104 @@ export const SKILL_LEVELS: Record<
   SkillLevelScale,
   { ar: readonly string[]; en: readonly string[] }
 > = {
+  // UX phase B3a: the level lists became these ladders. A stored value is
+  // still never changed: a rung whose meaning stayed keeps its value (English
+  // relabelled), a new meaning got a new value, and a value that left a
+  // ladder is a LEGACY_SKILL_LEVELS entry, still valid on its scale.
   LANG: {
-    ar: ["مبتدئ", "متوسط", "بطلاقة"],
-    en: ["Beginner", "Intermediate", "Fluent"],
+    ar: ["مبتدئ", "متوسط", "بطلاقة", "لغة أم"],
+    en: ["Basic", "Conversational", "Fluent", "Native"],
   },
   PRO: {
-    ar: ["هوبي", "متقدم", "احترافي"],
-    en: ["Hobby", "Advanced", "Professional"],
+    ar: ["خبرة بسيطة", "خبرة متوسطة", "متقدم"],
+    en: ["Beginner", "Intermediate", "Advanced"],
   },
   BACKGROUND: {
     ar: ["على دراية", "اشتغلت فيه", "مؤهل"],
-    en: ["Familiar", "Worked in it", "Qualified"],
+    en: ["Familiarity", "Work experience", "Qualified"],
   },
   LICENCE: {
-    ar: ["بتعلم", "معايا رخصة", "محترف"],
-    en: ["Learner", "Licensed", "Professional"],
+    ar: ["من غير رخصة", "رخصة منتهية", "معايا رخصة"],
+    en: ["None", "Expired", "Valid"],
+  },
+  STUNT: {
+    ar: ["من غير تأهيل", "تحت التدريب", "معتمد"],
+    en: ["None", "Training", "Qualified"],
+  },
+  ACCENT: {
+    ar: ["بتمرن", "جاهز للأداء"],
+    en: ["In training", "Performance-ready"],
   },
 };
+
+/**
+ * UX phase B3a: a stored level that left its ladder. It stays valid on its
+ * scale (accepted on input and kept as sent, read back as stored), and
+ * filters, role criteria and match scoring rank it as the rung `rankAs`.
+ */
+export interface LegacySkillLevel {
+  readonly scale: SkillLevelScale;
+  /** English display label (the Arabic label is the value itself). */
+  readonly en: string;
+  /** The current rung (a SKILL_LEVELS value of `scale`) it ranks as. */
+  readonly rankAs: string;
+}
+
+export const LEGACY_SKILL_LEVELS: Readonly<Record<string, LegacySkillLevel>> = {
+  هوبي: { scale: "PRO", en: "Hobby", rankAs: "خبرة بسيطة" },
+  احترافي: { scale: "PRO", en: "Professional", rankAs: "متقدم" },
+  // A learner holds no licence yet.
+  بتعلم: { scale: "LICENCE", en: "Learner", rankAs: "من غير رخصة" },
+  محترف: { scale: "LICENCE", en: "Professional", rankAs: "معايا رخصة" },
+};
+
+/** UX phase B3a: the legacy levels of one scale, in LEGACY_SKILL_LEVELS order. */
+export function legacySkillLevelsOf(scale: SkillLevelScale): string[] {
+  return Object.keys(LEGACY_SKILL_LEVELS).filter(
+    (value) => LEGACY_SKILL_LEVELS[value].scale === scale,
+  );
+}
+
+/** UX phase B3a: every stored level a scale accepts: its rungs, then its legacy levels. */
+export function skillLevelsAccepted(scale: SkillLevelScale): string[] {
+  return [...SKILL_LEVELS[scale].ar, ...legacySkillLevelsOf(scale)];
+}
+
+/**
+ * UX phase B3a: the rank of a stored level on `scale` (0 = lowest rung); a
+ * legacy level ranks as its rung. Null when the value is not on the scale.
+ */
+export function skillLevelRank(
+  scale: SkillLevelScale,
+  level: string,
+): number | null {
+  const rungs = SKILL_LEVELS[scale].ar;
+  const legacy = Object.prototype.hasOwnProperty.call(
+    LEGACY_SKILL_LEVELS,
+    level,
+  )
+    ? LEGACY_SKILL_LEVELS[level]
+    : undefined;
+  const rung = legacy?.scale === scale ? legacy.rankAs : level;
+  const index = rungs.indexOf(rung);
+  return index === -1 ? null : index;
+}
+
+/**
+ * UX phase B3a: the stored levels of `scale` that rank at least as high as
+ * the rung `min` (the "at least" rule of filters and role criteria). Empty
+ * when `min` is not a rung of the scale.
+ */
+export function skillLevelsAtLeast(
+  scale: SkillLevelScale,
+  min: string,
+): string[] {
+  const floor = SKILL_LEVELS[scale].ar.indexOf(min);
+  if (floor === -1) return [];
+  return skillLevelsAccepted(scale).filter(
+    (level) => (skillLevelRank(scale, level) ?? -1) >= floor,
+  );
+}
 
 export interface SkillItem {
   /** Canonical stored value (Arabic, exactly as in the prototype). */

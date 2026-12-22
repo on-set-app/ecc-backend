@@ -41,6 +41,15 @@ const ENTRY_APPLICATION_SELECT = {
   talent: { select: PUBLIC_TALENT_SELECT },
 } satisfies Prisma.ApplicationSelect;
 
+// UX phase B3a: the fields isApprovalLive reads, for the visibility rule.
+const PRODUCER_VERIFICATION_SELECT = {
+  entityType: true,
+  verified: true,
+  verifiedAt: true,
+  verificationExpiresAt: true,
+  verifiedEntityType: true,
+} satisfies Prisma.ProducerProfileSelect;
+
 const OWNER_STATE_SELECT = {
   id: true,
   title: true,
@@ -53,6 +62,8 @@ const OWNER_STATE_SELECT = {
       deletedAt: true,
       hiddenAt: true,
       user: { select: { deletedAt: true, suspendedAt: true } },
+      // UX phase B3a.
+      ...PRODUCER_VERIFICATION_SELECT,
     },
   },
 } satisfies Prisma.ProjectSelect;
@@ -90,7 +101,13 @@ export type ClientLinkPageRow = Prisma.ClientLinkGetPayload<{
 const VIEW_INCLUDE = {
   role: { select: { title: true } },
   _count: { select: { entries: true } },
-  project: { select: { producerId: true } },
+  // UX phase B3a: with the producer's verification (entryAudience).
+  project: {
+    select: {
+      producerId: true,
+      producer: { select: PRODUCER_VERIFICATION_SELECT },
+    },
+  },
   entries: {
     orderBy: { position: "asc" },
     select: { application: { select: ENTRY_APPLICATION_SELECT } },
@@ -108,7 +125,6 @@ const PRIMARY_PHOTO_SELECT = {
 
 const DETAIL_INCLUDE = {
   ...VIEW_INCLUDE,
-  project: { select: { producerId: true } },
   entries: {
     orderBy: { position: "asc" },
     select: {
