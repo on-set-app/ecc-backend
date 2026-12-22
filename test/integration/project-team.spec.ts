@@ -1002,6 +1002,52 @@ describe("integration — project team (UX phase B6)", () => {
     });
   });
 
+  // Decided 2026-12-22 (B6 with B2): the producer-side pin is the owner's
+  // inbox state, like read state. A member's pin or unpin writes nothing.
+  describe("pins", () => {
+    const pin = (who: Person, threadId: string) =>
+      http()
+        .post(`/v1/threads/${threadId}/pin`)
+        .set("Authorization", bearer(who.token))
+        .send({});
+    const unpin = (who: Person, threadId: string) =>
+      http()
+        .delete(`/v1/threads/${threadId}/pin`)
+        .set("Authorization", bearer(who.token));
+    const pinnedAt = async (threadId: string) =>
+      (
+        await prisma.thread.findUniqueOrThrow({
+          where: { id: threadId },
+        })
+      ).producerPinnedAt;
+
+    it("answers a member's pin and unpin with 200, writes nothing and shows them no pin", async () => {
+      const w = await world();
+
+      const memberPin = await pin(w.editor, w.threadId).expect(200);
+      expect(memberPin.body).toMatchObject({ pinned: false, pinnedAt: null });
+      expect(await pinnedAt(w.threadId)).toBeNull();
+
+      const ownerPin = await pin(w.owner, w.threadId).expect(200);
+      expect(ownerPin.body).toMatchObject({ pinned: true });
+      const at = await pinnedAt(w.threadId);
+      expect(at).not.toBeNull();
+
+      // The owner's pin is not the member's to see or undo.
+      const memberView = await http()
+        .get(`/v1/threads/${w.threadId}`)
+        .set("Authorization", bearer(w.editor.token))
+        .expect(200);
+      expect(memberView.body).toMatchObject({ pinned: false, pinnedAt: null });
+      const memberUnpin = await unpin(w.editor, w.threadId).expect(200);
+      expect(memberUnpin.body).toMatchObject({ pinned: false });
+      expect(await pinnedAt(w.threadId)).toEqual(at);
+
+      // Reviewers and viewers have no thread access at all.
+      await pin(w.reviewer, w.threadId).expect(403);
+    });
+  });
+
   // ===========================================================================
   // 2. The permission matrix
   // ===========================================================================
