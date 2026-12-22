@@ -1865,6 +1865,15 @@ describe("integration — email + password, Apple and Google sign-in (round 4)",
     });
 
     it("UX phase B1 security review: a refused reset code takes the same time whoever the address is", async () => {
+      // Timed end to end, a busy CI runner can only add time to a sample,
+      // never take it away. So every sample must meet the floor, and the four
+      // kinds of address are compared on their fastest of ROUNDS samples,
+      // taken round by round so a slow spell hits all four alike. (A single
+      // sample per address failed once on 2026-12-22: 445 ms apart, while
+      // the same commit passed elsewhere.) 4 x ROUNDS resets stay inside the
+      // per-IP (30/h), per-address (10/h) and per-code (5) budgets, and each
+      // answers the same RESET_CODE_INVALID.
+      const ROUNDS = 3;
       const timed = async (address: string, code: string) => {
         const started = Date.now();
         const res = await reset(code, "brand new password 1", ip, address);
@@ -1876,26 +1885,32 @@ describe("integration — email + password, Apple and Google sign-in (round 4)",
       await signup().expect(200);
       await forgot().expect(204);
       const live = resetCodeOf();
-      const liveMs = await timed(
-        email,
-        live === "000000" ? "111111" : "000000",
-      );
+      const liveAddress = email;
+      const wrong = live === "000000" ? "111111" : "000000";
       // An account with no live code.
       const noCode = fx.email();
       await signup({ email: noCode }).expect(200);
-      const noCodeMs = await timed(noCode, "123456");
       // An admin (never sent a code) and an address with no account.
       email = fx.email();
       await adminAccount();
-      const adminMs = await timed(email, "123456");
-      const unknownMs = await timed(
-        `${PREFIX}nobody-${++subSeq}@example.test`,
-        "123456",
-      );
+      const adminAddress = email;
+      const unknown = `${PREFIX}nobody-${++subSeq}@example.test`;
 
-      const all = [liveMs, noCodeMs, adminMs, unknownMs];
-      for (const ms of all) expect(ms).toBeGreaterThanOrEqual(450);
-      expect(Math.max(...all) - Math.min(...all)).toBeLessThan(300);
+      const tries: Array<[address: string, code: string]> = [
+        [liveAddress, wrong],
+        [noCode, "123456"],
+        [adminAddress, "123456"],
+        [unknown, "123456"],
+      ];
+      const fastest = tries.map(() => Number.POSITIVE_INFINITY);
+      for (let round = 0; round < ROUNDS; round++) {
+        for (const [i, [address, code]] of tries.entries()) {
+          const ms = await timed(address, code);
+          expect(ms).toBeGreaterThanOrEqual(450);
+          fastest[i] = Math.min(fastest[i], ms);
+        }
+      }
+      expect(Math.max(...fastest) - Math.min(...fastest)).toBeLessThan(300);
     });
   });
 
