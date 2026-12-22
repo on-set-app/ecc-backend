@@ -1300,5 +1300,12 @@ export const ConsentContextTypeValues = [
   "PROJECT",
   "BOOKING",
   "REPORT",
+  // UX phase B4: a plan change (PlanChange row).
+  "PLAN_CHANGE",
 ] as const;
 export type ConsentContextType = (typeof ConsentContextTypeValues)[number];
+
+// UX phase B4: the account's plan (Prisma enum AccountPlan). Set from the app
+// with no payment; no feature depends on it yet.
+export const AccountPlanValues = ["FREE", "PRO"] as const;
+export type AccountPlan = (typeof AccountPlanValues)[number];

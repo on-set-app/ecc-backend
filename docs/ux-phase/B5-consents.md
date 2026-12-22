@@ -29,7 +29,7 @@ enum ConsentDoc {                 // the stored kind
   PLAN_CONFIRMATION               // the plan change (stored by the plan step)
 }
 
-enum ConsentContextType { APPLICATION PROJECT BOOKING REPORT }
+enum ConsentContextType { APPLICATION PROJECT BOOKING REPORT PLAN_CHANGE }   // PLAN_CHANGE: B4
 
 model UserConsent {
   id          String     @id @default(cuid())
@@ -73,6 +73,7 @@ showed. Terms / Privacy keep their own list (`KNOWN_LEGAL_VERSIONS`).
 | `PROJECT_SUBMIT` | `POST /v1/projects/:id/submit` | `PROJECT_LEGITIMATE_CASTING` | `PROJECT`, the project |
 | `BOOKING_ISSUE` | `POST /v1/applications/:id/book` | `OFFER_NO_PAYMENTS_OR_CONTRACTS` | `BOOKING`, the new booking |
 | `REPORT` | `POST /v1/reports` | `REPORT_GOOD_FAITH` | `REPORT`, the new report |
+| `PLAN_CHANGE` (B4) | `PUT /v1/me/plan` | `PLAN_CONFIRMATION` | `PLAN_CHANGE`, the new `PlanChange` row (only when the plan changes; see B4-plans.md) |
 
 Adding a kind (the sign-up ticks, guardian consent): append it to `ConsentTickKindValues` and to
 the Prisma enum `ConsentDoc` (with an `ALTER TYPE … ADD VALUE` migration), list its versions in

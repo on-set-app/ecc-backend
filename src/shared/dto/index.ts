@@ -33,6 +33,8 @@ export * from "./project";
 export * from "./common";
 // UX phase B5: stored tick boxes.
 export * from "./consent";
+// UX phase B4: plans.
+export * from "./plan";
 export * from "./admin-metrics";
 // UX phase B3a.
 export * from "./skill-level-criteria";
