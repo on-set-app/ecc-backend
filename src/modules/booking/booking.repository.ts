@@ -5,7 +5,6 @@ import type {
   BookingStatus,
   PayStatus,
   Prisma,
-  ProducerProfile,
   RoleAgeGroup,
   TalentProfile,
 } from "@prisma/client";
@@ -84,11 +83,6 @@ export interface ApplicationForBookingPreflight {
       readonly id: string;
       readonly status: Application["status"] | string;
       readonly producerId: string;
-      /** UX phase B7: the owner's badge, which an offer on a KID role needs. */
-      readonly producer: Pick<
-        ProducerProfile,
-        "verified" | "verificationExpiresAt"
-      >;
     };
   };
 }
@@ -146,14 +140,9 @@ export class BookingRepository {
             ageMin: true,
             ageMax: true,
             project: {
-              select: {
-                id: true,
-                status: true,
-                producerId: true,
-                producer: {
-                  select: { verified: true, verificationExpiresAt: true },
-                },
-              },
+              // B7 review: no owner badge here; the service reads it only with
+              // the switch on, for a KID role (one query fewer on every offer).
+              select: { id: true, status: true, producerId: true },
             },
           },
         },

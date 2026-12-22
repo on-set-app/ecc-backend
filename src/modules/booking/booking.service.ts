@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
-import type { BookingStatus, Prisma } from "@prisma/client";
+import type { BookingStatus, Prisma, ProducerProfile } from "@prisma/client";
 
 import {
   Events,
@@ -206,7 +206,7 @@ export class BookingService {
     if (app.role.project.status !== "PUBLISHED") {
       throw new RoleNotOpenError("This role is not currently published");
     }
-    this.assertAgeGroupMayBook(app, producer.id === projectProducerId);
+    await this.assertAgeGroupMayBook(app, producer);
 
     // Active-booking dedup: producer must cancel the existing offer first.
     const active = await this.repo.findActiveByRoleAndTalent(
@@ -688,16 +688,23 @@ export class BookingService {
    * included) to adults only. Switch off (after minors existed): no new
    * offer to a guardian-managed profile; everything else as before.
    */
-  private assertAgeGroupMayBook(
+  private async assertAgeGroupMayBook(
     app: ApplicationForBookingPreflight,
-    actingIsOwner: boolean,
-  ): void {
+    acting: ProducerProfile,
+  ): Promise<void> {
     if (this.guardianMinors.isOn()) {
-      if (
-        isKidRole(app.role) &&
-        !producerVerifiedNow(app.role.project.producer)
-      ) {
-        throw kidRoleOwnerNotVerified(actingIsOwner);
+      if (isKidRole(app.role)) {
+        // B7 review: the owner's badge is read only here (switch on, KID
+        // role), so a switch-off offer runs no extra query. The acting
+        // producer's profile, just read, is the owner's when they own it.
+        const ownerId = app.role.project.producerId;
+        const actingIsOwner = acting.id === ownerId;
+        const owner = actingIsOwner
+          ? acting
+          : await this.producers.findById(ownerId);
+        if (!owner || !producerVerifiedNow(owner)) {
+          throw kidRoleOwnerNotVerified(actingIsOwner);
+        }
       }
       const refusal = ageGroupRefusal(app.talent, app.role);
       if (refusal !== null) {

@@ -57,6 +57,7 @@ export function scriptGuardianMinors(raw: string | undefined): boolean {
       'GUARDIAN_MINORS is not set. Set it to "on" or "off", as the app ' +
         "runs, before running this script (the two close different roles), " +
         "e.g. GUARDIAN_MINORS=off pnpm data:close-minor-roles --dry-run. " +
+        "It is read from the shell environment only, not from .env. " +
         "Nothing was read or written.",
     );
   }
