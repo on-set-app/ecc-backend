@@ -63,7 +63,9 @@ export type ConsentAction = (typeof ConsentActionValues)[number];
 /**
  * Which tick kinds each action accepts. Anything else on that action is
  * refused with CONSENT_KIND_NOT_ALLOWED. On the B5 actions none is required
- * (old builds send none); guardian setup (B7, a new endpoint) requires its own.
+ * (old builds send none); guardian setup (B7, a new endpoint) requires its own,
+ * and UX phase B8's GENERAL report requires REPORT_GOOD_FAITH in its own
+ * request schema (dto/report.ts), as no shipped build sends GENERAL.
  */
 export const CONSENT_KINDS_BY_ACTION: Readonly<
   Record<ConsentAction, readonly ConsentTickKind[]>

@@ -33,6 +33,11 @@ import { DeviceTokenRepository } from "./device-token.repository";
 // (BadgeRepository), counted at send time; fanOutMany batches tokens and
 // badges for a multi-recipient event.
 //
+// UX phase B8: an account that switched push off (User.pushEnabled) has no
+// tokens as far as fan-out is concerned: DeviceTokenRepository.listLiveForUsers
+// leaves them out in the same query, so nothing is sent to it while the rest
+// of a batch goes out as usual.
+//
 // Sprint 7 scope:
 //   ✅ Send chunk with retry on rate-limit
 //   ✅ Revoke tokens that Expo confirms are dead

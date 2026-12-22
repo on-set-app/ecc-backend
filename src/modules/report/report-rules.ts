@@ -13,6 +13,11 @@ import type {
 //   - MINOR_SAFETY → URGENT (always)
 //   - 3rd+ OPEN report on same subject → HIGH (also bumps existing
 //     NORMAL rows on the same subject so the queue groups them)
+//   - UX phase B8: SUSPICIOUS_CASTING → at least HIGH (a fake casting call is
+//     how scams and worse reach talent; it waits in the queue like a 3rd
+//     report would). It still counts toward the subject threshold.
+//   - UX phase B8: a GENERAL report has no subject, so no count and no bump:
+//     its reason alone decides (generalReportPriority).
 // =============================================================================
 
 export const HIGH_PRIORITY_REPORT_THRESHOLD = 3;
@@ -25,6 +30,14 @@ export const UNDECIDED_REPORT_STATUSES: readonly ReportStatus[] = [
   "OPEN",
   "REVIEWING",
 ];
+
+/** The least priority a reason files at (absent: the usual rule decides). */
+export const REPORT_REASON_PRIORITY_FLOOR: Readonly<
+  Partial<Record<ReportReason, ReportPriority>>
+> = {
+  MINOR_SAFETY: "URGENT",
+  SUSPICIOUS_CASTING: "HIGH",
+};
 
 export interface AutoPriority {
   readonly priority: ReportPriority;
@@ -40,10 +53,16 @@ export function autoReportPriority(
   if (reason === "MINOR_SAFETY") {
     return { priority: "URGENT", bumpSubject: false };
   }
+  const floor = REPORT_REASON_PRIORITY_FLOOR[reason] ?? null;
   if (existingOpenCount + 1 >= HIGH_PRIORITY_REPORT_THRESHOLD) {
-    return { priority: "HIGH", bumpSubject: true };
+    return { priority: atLeastPriority("HIGH", floor), bumpSubject: true };
   }
-  return { priority: "NORMAL", bumpSubject: false };
+  return { priority: atLeastPriority("NORMAL", floor), bumpSubject: false };
+}
+
+/** UX phase B8: a GENERAL report's priority, from its reason alone. */
+export function generalReportPriority(reason: ReportReason): ReportPriority {
+  return autoReportPriority(reason, 0).priority;
 }
 
 const PRIORITY_RANK: Record<ReportPriority, number> = {

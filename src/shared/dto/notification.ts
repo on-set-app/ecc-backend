@@ -94,3 +94,20 @@ export const UnreadCountResult = z.object({
   badge: z.number().int().min(0),
 });
 export type UnreadCountResult = z.infer<typeof UnreadCountResult>;
+
+// UX phase B8 (docs/ux-phase/B8-settings.md): the account's push switch.
+// `GET /v1/me/notification-settings` and `PATCH` with the same shape. While
+// pushEnabled is false no push of any kind (sound, silent, badge-only)
+// reaches the account's devices; the bell list is unchanged and the device
+// tokens stay registered, so switching back on works at once. Default true.
+export const NotificationSettingsView = z.object({
+  pushEnabled: z.boolean(),
+});
+export type NotificationSettingsView = z.infer<typeof NotificationSettingsView>;
+
+export const UpdateNotificationSettingsInput = z.object({
+  pushEnabled: z.boolean(),
+});
+export type UpdateNotificationSettingsInput = z.infer<
+  typeof UpdateNotificationSettingsInput
+>;
