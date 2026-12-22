@@ -1,10 +1,10 @@
-// Universal Links (iOS) and App Links (Android) for https://on-set.app/i/* (invites) and
-// https://on-set.app/reset-password?token=… (password reset, docs/referral/LINKS.md).
+// Universal Links (iOS) and App Links (Android) for https://on-set.app/i/* (invites).
 // Both files must be served as application/json, at these exact paths, with no redirect.
-// Apple matches the path only (any query string is accepted), so "/reset-password" covers the
-// reset link. assetlinks.json is domain-wide; the Android app's intent filter picks the paths.
+// assetlinks.json is domain-wide; the Android app's intent filter picks the paths.
+// UX phase B1: "/reset-password" is no longer listed. Reset is by a code entered in the app,
+// so the path opens its static page in the browser (lib/reset.js).
 
-const LINK_PATHS = ["/i/*", "/reset-password"];
+const LINK_PATHS = ["/i/*"];
 const SHA256_FINGERPRINT = /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/;
 
 // https://developer.apple.com/documentation/xcode/supporting-associated-domains
