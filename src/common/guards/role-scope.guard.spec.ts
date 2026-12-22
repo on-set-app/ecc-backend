@@ -7,6 +7,7 @@ import {
   type RoleScope,
 } from "../decorators/role-scope.decorator";
 import { ForbiddenError } from "../errors/app-error";
+import { AccountTypeRequiredError } from "../errors/domain-errors";
 
 import { RoleScopeGuard } from "./role-scope.guard";
 
@@ -21,7 +22,7 @@ import { RoleScopeGuard } from "./role-scope.guard";
 // =============================================================================
 
 function mockCtx(
-  user: { userId: string; role: string } | undefined,
+  user: { userId: string; role: string; typePending?: true } | undefined,
 ): ExecutionContext {
   return {
     switchToHttp: () => ({ getRequest: () => ({ user }) }),
@@ -111,5 +112,19 @@ describe("RoleScopeGuard", () => {
       }
     })();
     expect(err?.params).toEqual({ scope: "TALENT", role: "ADMIN" });
+  });
+
+  it("UX phase B1: asks an account with no type yet for its type on TALENT and PRODUCER routes", () => {
+    const typeless = { ...TALENT, typePending: true as const };
+    for (const scope of ["TALENT", "PRODUCER"] as const) {
+      expect(() => makeGuard(scope).canActivate(mockCtx(typeless))).toThrow(
+        AccountTypeRequiredError,
+      );
+    }
+    expect(makeGuard("AUTH").canActivate(mockCtx(typeless))).toBe(true);
+    expect(makeGuard("PUBLIC").canActivate(mockCtx(typeless))).toBe(true);
+    expect(() => makeGuard("ADMIN").canActivate(mockCtx(typeless))).toThrow(
+      ForbiddenError,
+    );
   });
 });

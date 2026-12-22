@@ -15,6 +15,7 @@ import {
 import { rateLimitIpKey } from "../../../common/net/rate-limit-ip-key";
 import { PrismaService } from "../../../infra/prisma/prisma.service";
 import { consumeAuthRateLimit } from "../auth-rate-limit";
+import { takeCodeGuess } from "../code-guess-budget";
 import { redactEmail } from "../email/redact-email";
 import {
   EMAIL_PORT,
@@ -137,9 +138,14 @@ export class OtpService {
    * Spend one attempt and compare. Returns the stored hash on a match (for
    * consume()); throws OTP_INVALID / OTP_EXPIRED / OTP_TOO_MANY_ATTEMPTS.
    * The code stays live until consume() — check() alone never logs anyone in.
+   * UX phase B1: a wrong guess also spends the address's wrong-code budget
+   * (code-guess-budget.ts); once that is spent, every check answers
+   * OTP_INVALID without looking at the code.
    */
   async check(email: string, code: string): Promise<string> {
     const now = this.now();
+    const guess = await takeCodeGuess(this.prisma, email, now);
+    if (!guess.allowed) throw new OtpInvalidError("Incorrect OTP code");
     const slots = await this.prisma.$queryRaw<Array<{ codeHash: string }>>`
       UPDATE "EmailOtp"
       SET "attempts" = "attempts" + 1
@@ -150,11 +156,13 @@ export class OtpService {
 
     const slot = slots[0];
     if (!slot) {
+      await guess.giveBack();
       throw await this.noSlotError(email, now);
     }
     if (!sameHash(slot.codeHash, this.hash(code))) {
       throw new OtpInvalidError("Incorrect OTP code");
     }
+    await guess.giveBack();
     return slot.codeHash;
   }
 

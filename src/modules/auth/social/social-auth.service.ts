@@ -60,9 +60,9 @@ const FullName = SafeNameField(2, 120);
 //      it, so the password and any unverified identity are removed, every
 //      session ends and the address is marked proven before signing in;
 //   4. else nobody: "signin" → 404 ACCOUNT_NOT_FOUND; "signup" creates the
-//      account (role + consent required, referral as POST /auth/role),
-//      proven from the start, unless the address is an admin's → 409
-//      EMAIL_IN_USE.
+//      account (consent required; with `role` typed, referral as POST
+//      /auth/role; UX phase B1: without it, with no type yet), proven from
+//      the start, unless the address is an admin's → 409 EMAIL_IN_USE.
 // Admins are never found, linked or signed in here. A deleted account found
 // by 1 or 3 answers ACCOUNT_LOCKED (the token proved the person, as a code
 // does on the code door) and is not touched. Suspended accounts sign in, as
@@ -177,11 +177,11 @@ export class SocialAuthService {
     if (input.intent === "signin") throw this.noAccount(input);
     // The address is an admin's: this identity may not link to it.
     if (byEmail) throw emailInUse();
-    if (!input.role || !input.consent) {
+    if (!input.consent) {
       throw new ValidationError(
         "Request validation failed",
-        "role and consent are required to create an account.",
-        { field: !input.role ? "role" : "consent" },
+        "consent is required to create an account.",
+        { field: "consent" },
       );
     }
     const user = await this.auth.createAccount(

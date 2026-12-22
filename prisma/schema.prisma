@@ -402,6 +402,8 @@ enum RoleAgeGroup {
 enum ConsentDoc {
   TERMS
   PRIVACY
+  // UX phase B1: the sign-up tick confirming the person is an adult.
+  SIGNUP_AGE_CONFIRMATION
 }
 
 // --- User & Auth ---------------------------------------------------------
@@ -424,6 +426,11 @@ model User {
   // password reset link, or an Apple/Google sign-in whose provider vouches
   // for it. NULL for a password sign-up that has not proved it yet.
   emailVerifiedAt  DateTime?
+  // UX phase B1: true only for a password sign-up made since the 6-digit
+  // verification code exists. The account counts as verified when
+  // emailVerifiedAt is set OR this is false, so accounts created before
+  // (and by email code, Apple or Google) need no invented timestamp.
+  emailVerificationRequired Boolean @default(false)
   // Password sign-in (scrypt, self-describing format; src/common/crypto/
   // password.ts): the admin back-office, and since round 4 talents and
   // producers who sign up or reset with a password
@@ -488,6 +495,8 @@ model User {
   clientLinks          ClientLink[]
   authIdentities       AuthIdentity[]
   passwordResetTokens  PasswordResetToken[]
+  // UX phase B1
+  accountCodes         AccountCode[]
 
   @@index([role, createdAt])
   @@index([deletedAt])
@@ -619,6 +628,31 @@ model PasswordResetToken {
   createdAt DateTime  @default(now())
 
   @@index([userId])
+  @@index([expiresAt])
+}
+
+// UX phase B1: 6-digit codes emailed to an existing account (password reset,
+// email verification). One live code per account and purpose: a new send
+// replaces the row. Only the HMAC of the code is stored; attempts, expiry and
+// single use are enforced by conditional UPDATE/DELETE … RETURNING in
+// AccountCodeService. The hourly auth sweep deletes expired rows.
+enum AccountCodePurpose {
+  PASSWORD_RESET
+  EMAIL_VERIFICATION
+}
+
+model AccountCode {
+  userId     String
+  user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  purpose    AccountCodePurpose
+  codeHash   String
+  attempts   Int                @default(0)
+  expiresAt  DateTime
+  // Resend cooldown anchor.
+  lastSentAt DateTime           @default(now())
+  createdAt  DateTime           @default(now())
+
+  @@id([userId, purpose])
   @@index([expiresAt])
 }
 

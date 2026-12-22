@@ -308,6 +308,46 @@ describe("JwtAuthGuard", () => {
   });
 });
 
+describe("JwtAuthGuard — an account with no type yet (UX phase B1)", () => {
+  const TYPELESS = async () => ({
+    sub: "u1",
+    role: "TALENT",
+    typ: "access",
+    jti: "a1",
+    tp: true,
+  });
+
+  it("marks req.user so the role guards can ask for the type", async () => {
+    const ctx = makeCtx({ authorization: "Bearer xxx.yyy.zzz" });
+    const req = ctx.switchToHttp().getRequest() as { user?: unknown };
+    const guard = new JwtAuthGuard(
+      makeReflector(false),
+      makeJwt(TYPELESS),
+      config,
+      activePrincipals(),
+    );
+    await expect(guard.canActivate(ctx as never)).resolves.toBe(true);
+    expect(req.user).toEqual({
+      userId: "u1",
+      role: "TALENT",
+      typePending: true,
+    });
+  });
+
+  it("browses @Public() routes as a visitor", async () => {
+    const ctx = makeCtx({ authorization: "Bearer xxx.yyy.zzz" });
+    const req = ctx.switchToHttp().getRequest() as { user?: unknown };
+    const guard = new JwtAuthGuard(
+      makeReflector(true),
+      makeJwt(TYPELESS),
+      config,
+      activePrincipals(),
+    );
+    await expect(guard.canActivate(ctx as never)).resolves.toBe(true);
+    expect(req.user).toBeUndefined();
+  });
+});
+
 describe("JwtAuthGuard — revoked session family (QA 2026-11-02)", () => {
   const WITH_FAMILY = async () => ({
     sub: "u1",
