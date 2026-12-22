@@ -1281,8 +1281,11 @@ export const TalentPublicView = z.object({
   // `visibility`), anonymous readers and other talents. Never says why not.
   shareable: z.boolean().optional(),
   // UX phase B7: a child's profile managed by its guardian's account. True on
-  // the owner and casting (producer, admin) views of such a profile; ABSENT
-  // on every other profile. Its idVerifiedAt is the guardian's verification.
+  // the owner and producer (casting) views of such a profile; ABSENT on every
+  // other profile. An admin's GET /v1/talents/:id of such a profile is 404,
+  // like the anonymous read (B7 review); admins see the child in the
+  // verification queue (profile.guardianManaged). Its idVerifiedAt is the
+  // guardian's verification (the account holder's ID), kept on purpose.
   guardianManaged: z.literal(true).optional(),
   // UX phase B7, owner view of a guardian-managed profile only: the
   // guardian's name as given at setup, and the consent state (APPROVED once

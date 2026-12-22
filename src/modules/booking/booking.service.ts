@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
-import type { BookingStatus, Prisma } from "@prisma/client";
+import type { BookingStatus, Prisma, ProducerProfile } from "@prisma/client";
 
 import {
   Events,
@@ -15,6 +15,7 @@ import {
   type ListBookingsForProducerQuery,
   type ListBookingsForTalentQuery,
   hasShootEnded,
+  OFFER_OWNER_NOT_VERIFIED,
   toPlatformDay,
   ProjectActions,
   projectPermissionAllows,
@@ -44,10 +45,12 @@ import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import { consentWrite } from "../consent/consent-write";
 import { GuardianMinors } from "../guardian/guardian-minors";
+import { kidRoleOwnerNotVerified } from "../guardian/kid-role-owner";
 import {
   ageGroupRefusal,
   isGuardianManaged,
   isKidRole,
+  producerVerifiedNow,
 } from "../guardian/minor-reach";
 import { ProducerRepository } from "../producer/producer.repository";
 import {
@@ -215,7 +218,7 @@ export class BookingService {
     if (app.role.project.status !== "PUBLISHED") {
       throw new RoleNotOpenError("This role is not currently published");
     }
-    this.assertAgeGroupMayBook(app);
+    await this.assertAgeGroupMayBook(app, producer);
     // UX phase B8: the reply-by day must still be ahead (today counts) and
     // not after the shoot's first day.
     const replyBy = input.replyBy
@@ -484,6 +487,7 @@ export class BookingService {
         `Can only accept ISSUED bookings (current: ${booking.status.toLowerCase()})`,
       );
     }
+    await this.assertKidRoleOwnerStillVerified(booking);
     // QA 2026-11-02: accept used to write the booking by id alone, so a
     // withdrawn or rejected application could still flip to BOOKED and N
     // offers on one role could all be accepted past its headcount. The
@@ -752,13 +756,31 @@ export class BookingService {
   }
 
   /**
-   * UX phase B7. Switch on: a role for guardian-managed minors is offered to
-   * exactly those profiles, with approved guardian consent, and any other
-   * role to adults only. Switch off (after minors existed): no new offer to
-   * a guardian-managed profile; everything else as before.
+   * UX phase B7. Switch on: a KID role is offered only while the project's
+   * owner is verified now (403 PRODUCER_NOT_VERIFIED; the owner's badge, also
+   * when a team member makes the offer, B6), to guardian-managed profiles
+   * with approved guardian consent; any other role (a legacy KID role
+   * included) to adults only. Switch off (after minors existed): no new
+   * offer to a guardian-managed profile; everything else as before.
    */
-  private assertAgeGroupMayBook(app: ApplicationForBookingPreflight): void {
+  private async assertAgeGroupMayBook(
+    app: ApplicationForBookingPreflight,
+    acting: ProducerProfile,
+  ): Promise<void> {
     if (this.guardianMinors.isOn()) {
+      if (isKidRole(app.role)) {
+        // B7 review: the owner's badge is read only here (switch on, KID
+        // role), so a switch-off offer runs no extra query. The acting
+        // producer's profile, just read, is the owner's when they own it.
+        const ownerId = app.role.project.producerId;
+        const actingIsOwner = acting.id === ownerId;
+        const owner = actingIsOwner
+          ? acting
+          : await this.producers.findById(ownerId);
+        if (!owner || !producerVerifiedNow(owner)) {
+          throw kidRoleOwnerNotVerified(actingIsOwner);
+        }
+      }
       const refusal = ageGroupRefusal(app.talent, app.role);
       if (refusal !== null) {
         throw new BookingNotAllowedError(
@@ -783,6 +805,33 @@ export class BookingService {
         "This role is for adult talent",
         undefined,
         { reason: "ROLE_FOR_ADULTS" },
+      );
+    }
+  }
+
+  /**
+   * UX phase B7, Mario's pick (2026-12-22): switch on, an offer on a KID role
+   * is accepted only while the project's owner is still verified now. An
+   * offer made before the owner's badge lapsed (or was removed) is refused
+   * with 403 BOOKING_NOT_ALLOWED, params.reason OWNER_NOT_VERIFIED; the
+   * guardian can still decline it, and it is accepted once the owner
+   * re-verifies. The owner's badge is the one read (B6: a team member may
+   * have made the offer). Switch off, or any other role: no extra read.
+   */
+  private async assertKidRoleOwnerStillVerified(
+    booking: BookingWithEmbeds,
+  ): Promise<void> {
+    if (!this.guardianMinors.isOn() || !isKidRole(booking.role)) return;
+    const ownerId = booking.role.project.producerId;
+    const owner =
+      booking.producer.id === ownerId
+        ? booking.producer
+        : await this.producers.findById(ownerId);
+    if (!owner || !producerVerifiedNow(owner)) {
+      throw new BookingNotAllowedError(
+        "This offer can't be accepted right now",
+        "The project owner's verification has to be renewed before this offer can be accepted. You can still decline it.",
+        { reason: OFFER_OWNER_NOT_VERIFIED },
       );
     }
   }

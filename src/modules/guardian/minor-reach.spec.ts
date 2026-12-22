@@ -3,9 +3,11 @@ import type { TalentProfile } from "@prisma/client";
 import {
   ageGroupRefusal,
   isGuardianManaged,
+  isKidRole,
   minorReachable,
   minorReachableWhere,
   producerVerifiedNow,
+  producerVerifiedNowWhere,
   roleAudience,
   roleAudienceWhere,
   type MinorViewer,
@@ -14,12 +16,24 @@ import {
 // =============================================================================
 // UX phase B7: the minor rules, and each JS predicate against its SQL twin.
 // The twin is evaluated here by a small matcher that knows exactly the filter
-// shapes the twins use (OR, AND, equality, { not: null }).
+// shapes the twins use (OR, AND, equality, { not: null }, lte / gt, which
+// like SQL are never true on NULL, and a nested relation filter).
 // =============================================================================
 
 const NOW = new Date("2026-12-21T12:00:00.000Z");
 
 type Row = Record<string, unknown>;
+
+function compares(value: unknown, cond: Record<string, unknown>): boolean {
+  if (value === null || value === undefined) return false;
+  return Object.entries(cond).every(([op, bound]) => {
+    const v = value as number | Date;
+    const b = bound as number | Date;
+    if (op === "lte") return v <= b;
+    if (op === "gt") return v > b;
+    throw new Error(`matcher: unknown operator ${op}`);
+  });
+}
 
 function matches(row: Row, where: Record<string, unknown>): boolean {
   return Object.entries(where).every(([key, cond]) => {
@@ -33,9 +47,16 @@ function matches(row: Row, where: Record<string, unknown>): boolean {
         matches(row, w),
       );
     }
-    if (cond !== null && typeof cond === "object" && "not" in cond) {
-      // Only { not: null } is used; SQL `IS NOT NULL`.
-      return row[key] !== null && row[key] !== undefined;
+    if (cond !== null && typeof cond === "object" && !(cond instanceof Date)) {
+      if ("not" in cond) {
+        // Only { not: null } is used; SQL `IS NOT NULL`.
+        return row[key] !== null && row[key] !== undefined;
+      }
+      if ("lte" in cond || "gt" in cond) {
+        return compares(row[key], cond as Record<string, unknown>);
+      }
+      // A relation: its own filter on the related row.
+      return matches(row[key] as Row, cond as Record<string, unknown>);
     }
     return row[key] === cond;
   });
@@ -159,22 +180,79 @@ describe("UX phase B7: producerVerifiedNow", () => {
 });
 
 describe("UX phase B7: roleAudienceWhere", () => {
-  const roles = [
-    { ageGroup: null },
-    { ageGroup: "ADULT" },
-    { ageGroup: "KID" },
-  ] as const;
+  // UX phase B7 (review): a KID role's ages must meet the KID rule, and a
+  // minor's feed also needs the project's owner verified now.
+  const LIVE = { verified: true, verificationExpiresAt: null };
+  const LAPSED = {
+    verified: true,
+    verificationExpiresAt: new Date(NOW.getTime() - 60_000),
+  };
+  const RENEWED = {
+    verified: true,
+    verificationExpiresAt: new Date(NOW.getTime() + 60_000),
+  };
+  const NEVER = { verified: false, verificationExpiresAt: null };
+  const role = (
+    ageGroup: "ADULT" | "KID" | null,
+    ageMin: number | null,
+    ageMax: number | null,
+    owner: Record<string, unknown> = LIVE,
+  ) => ({ ageGroup, ageMin, ageMax, project: { producer: owner } });
+  const ROLE_ROWS = {
+    adultNull: role(null, 25, 40),
+    adult: role("ADULT", null, null),
+    kid: role("KID", 8, 12),
+    kidNoMin: role("KID", null, 17),
+    kidRenewedOwner: role("KID", 6, 9, RENEWED),
+    kidLapsedOwner: role("KID", 6, 9, LAPSED),
+    kidUnverifiedOwner: role("KID", 6, 9, NEVER),
+    legacyKidNoAges: role("KID", null, null),
+    legacyKidNoMax: role("KID", 8, null),
+    legacyKidAdult: role("KID", 20, 30),
+    legacyKidMixed: role("KID", 10, 25),
+    legacyKidOver: role("KID", 18, null),
+  };
+  const selected = (where: Record<string, unknown>): string[] =>
+    Object.entries(ROLE_ROWS)
+      .filter(([, row]) => matches(row as Row, where))
+      .map(([name]) => name);
 
-  it("switch on: a minor's feed lists KID roles only; everyone else's every other role, NULL included", () => {
+  it("switch on: a minor's feed lists KID roles whose owner is verified now; everyone else's every other role, NULL and legacy KID roles included", () => {
     expect(roleAudience(true, true)).toBe("KID_ONLY");
     expect(roleAudience(true, false)).toBe("NO_KID");
-    const kid = roleAudienceWhere("KID_ONLY") as Record<string, unknown>;
-    const rest = roleAudienceWhere("NO_KID") as Record<string, unknown>;
-    expect(roles.filter((r) => matches(r, kid))).toEqual([{ ageGroup: "KID" }]);
-    expect(roles.filter((r) => matches(r, rest))).toEqual([
-      { ageGroup: null },
-      { ageGroup: "ADULT" },
+    const kid = roleAudienceWhere("KID_ONLY", NOW) as Record<string, unknown>;
+    const rest = roleAudienceWhere("NO_KID", NOW) as Record<string, unknown>;
+    expect(selected(kid)).toEqual(["kid", "kidNoMin", "kidRenewedOwner"]);
+    expect(selected(rest)).toEqual([
+      "adultNull",
+      "adult",
+      "legacyKidNoAges",
+      "legacyKidNoMax",
+      "legacyKidAdult",
+      "legacyKidMixed",
+      "legacyKidOver",
     ]);
+  });
+
+  it("the SQL twins agree with isKidRole and producerVerifiedNow", () => {
+    const kid = roleAudienceWhere("KID_ONLY", NOW) as Record<string, unknown>;
+    const rest = roleAudienceWhere("NO_KID", NOW) as Record<string, unknown>;
+    for (const row of Object.values(ROLE_ROWS)) {
+      const kidRole = isKidRole(row);
+      expect(matches(row as Row, rest)).toBe(!kidRole);
+      expect(matches(row as Row, kid)).toBe(
+        kidRole &&
+          producerVerifiedNow(
+            row.project.producer as Parameters<typeof producerVerifiedNow>[0],
+            NOW,
+          ),
+      );
+    }
+    for (const owner of [LIVE, LAPSED, RENEWED, NEVER]) {
+      expect(matches(owner as Row, producerVerifiedNowWhere(NOW) as Row)).toBe(
+        producerVerifiedNow(owner, NOW),
+      );
+    }
   });
 
   it("switch off: no filter, for minors and adults alike (as before)", () => {
@@ -207,23 +285,43 @@ describe("UX phase B7: ageGroupRefusal", () => {
     guardianSetupAt: null,
   };
 
+  const KID = { ageGroup: "KID", ageMin: 8, ageMax: 12 } as const;
+
   it("a KID role takes guardian-managed children only", () => {
-    expect(ageGroupRefusal(child, { ageGroup: "KID" }, NOW)).toBeNull();
-    expect(ageGroupRefusal(adult, { ageGroup: "KID" }, NOW)).toBe(
-      "ROLE_FOR_MINORS",
-    );
-    expect(ageGroupRefusal(legacy, { ageGroup: "KID" }, NOW)).toBe(
-      "ROLE_FOR_MINORS",
-    );
+    expect(ageGroupRefusal(child, KID, NOW)).toBeNull();
+    expect(ageGroupRefusal(adult, KID, NOW)).toBe("ROLE_FOR_MINORS");
+    expect(ageGroupRefusal(legacy, KID, NOW)).toBe("ROLE_FOR_MINORS");
   });
 
   it("any other role takes adults only, by the flag or the dob", () => {
     for (const ageGroup of [null, "ADULT"] as const) {
-      expect(ageGroupRefusal(adult, { ageGroup }, NOW)).toBeNull();
-      expect(ageGroupRefusal(child, { ageGroup }, NOW)).toBe("ROLE_FOR_ADULTS");
-      expect(ageGroupRefusal(youngByDob, { ageGroup }, NOW)).toBe(
-        "ROLE_FOR_ADULTS",
-      );
+      const other = { ageGroup, ageMin: null, ageMax: null };
+      expect(ageGroupRefusal(adult, other, NOW)).toBeNull();
+      expect(ageGroupRefusal(child, other, NOW)).toBe("ROLE_FOR_ADULTS");
+      expect(ageGroupRefusal(youngByDob, other, NOW)).toBe("ROLE_FOR_ADULTS");
     }
+  });
+
+  // B7 review, finding 2: a KID row whose ages break the KID rule is a
+  // legacy KID role, read as with the switch off: adults only.
+  it.each([
+    ["no ages", null, null],
+    ["no upper age", 8, null],
+    ["an adult range", 20, 30],
+    ["a mixed range", 10, 25],
+  ])("a legacy KID role (%s) takes adults, not children", (_l, min, max) => {
+    const legacyKid = { ageGroup: "KID", ageMin: min, ageMax: max };
+    expect(isKidRole(legacyKid)).toBe(false);
+    expect(ageGroupRefusal(adult, legacyKid, NOW)).toBeNull();
+    expect(ageGroupRefusal(child, legacyKid, NOW)).toBe("ROLE_FOR_ADULTS");
+    expect(ageGroupRefusal(legacy, legacyKid, NOW)).toBe("ROLE_FOR_ADULTS");
+  });
+
+  it("isKidRole: ageGroup KID with an upper age and both bounds at most 17", () => {
+    expect(isKidRole(KID)).toBe(true);
+    expect(isKidRole({ ageGroup: "KID", ageMin: null, ageMax: 17 })).toBe(true);
+    expect(isKidRole({ ageGroup: "KID", ageMin: 8, ageMax: 18 })).toBe(false);
+    expect(isKidRole({ ageGroup: "ADULT", ageMin: 8, ageMax: 12 })).toBe(false);
+    expect(isKidRole({ ageGroup: null, ageMin: 8, ageMax: 12 })).toBe(false);
   });
 });

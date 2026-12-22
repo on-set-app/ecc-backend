@@ -103,6 +103,29 @@ describe("UX phase B7: GuardianSetupService.setup", () => {
     expect(repo.createGuardianManaged).not.toHaveBeenCalled();
   });
 
+  // B7 review, finding 5: the onset backfill typed a legacy minor's own
+  // account KID_TALENT; with its own profile (guardianSetupAt null) it is not
+  // a guardian account. Before, it reached setup and got 409.
+  it("a legacy minor's own KID_TALENT account is GUARDIAN_ACCOUNT_REQUIRED", async () => {
+    const { service, repo, prisma } = makeService({
+      ...GUARDIAN,
+      talentProfile: { guardianSetupAt: null },
+    });
+
+    await expect(service.setup("u1", INPUT)).rejects.toBeInstanceOf(
+      GuardianAccountRequiredError,
+    );
+    expect(repo.createGuardianManaged).not.toHaveBeenCalled();
+    expect(prisma.user.findUniqueOrThrow).toHaveBeenCalledWith({
+      where: { id: "u1" },
+      select: {
+        role: true,
+        accountType: true,
+        talentProfile: { select: { guardianSetupAt: true } },
+      },
+    });
+  });
+
   it("the same setup again answers the profile it made", async () => {
     const { service, repo } = makeService();
     repo.createGuardianManaged.mockResolvedValue({

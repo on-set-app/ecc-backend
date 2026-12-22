@@ -74,8 +74,11 @@ export interface ApplicationForBookingPreflight {
     readonly closedAt: Date | null;
     readonly payStatus: PayStatus;
     readonly payAmountEgp: number | null;
-    // UX phase B7: roles for guardian-managed minors.
+    // UX phase B7: roles for guardian-managed minors (the ages tell a KID
+    // role from a legacy one, minor-reach.ts).
     readonly ageGroup: RoleAgeGroup | null;
+    readonly ageMin: number | null;
+    readonly ageMax: number | null;
     readonly project: {
       readonly id: string;
       readonly status: Application["status"] | string;
@@ -136,7 +139,11 @@ export class BookingRepository {
             payStatus: true,
             payAmountEgp: true,
             ageGroup: true,
+            ageMin: true,
+            ageMax: true,
             project: {
+              // B7 review: no owner badge here; the service reads it only with
+              // the switch on, for a KID role (one query fewer on every offer).
               select: {
                 id: true,
                 status: true,

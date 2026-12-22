@@ -23,6 +23,7 @@ import { AppConfigService } from "../../src/config/config.service";
 import { PrismaService } from "../../src/infra/prisma/prisma.service";
 import { RedisService } from "../../src/infra/redis/redis.service";
 import { TokenService } from "../../src/modules/auth/tokens/token.service";
+import { DiscoveryService } from "../../src/modules/discovery/discovery.service";
 import { GuardianMinors } from "../../src/modules/guardian/guardian-minors";
 import { createTestApp, type TestApp } from "../helpers/test-app";
 
@@ -482,6 +483,38 @@ describe("integration — guardian-managed minors (UX B7)", () => {
         .expect(200);
     });
 
+    // B7 review, nits (b) and (d): pinned as they are, switch off.
+    it("shareable and the admin read: an approved legacy minor as before; a guardian-managed child nowhere", async () => {
+      const producer = await makeProducer();
+      const admin = await makeUser("ADMIN");
+      const guardian = await seedGuardian("APPROVED");
+      const legacy = await makeTalent({
+        isMinor: true,
+        dob: new Date(bornYearsAgo(15)),
+        guardianConsentStatus: "APPROVED",
+        visibility: "PUBLIC",
+      });
+
+      const asProducer = await http(offServer)
+        .get(`/v1/talents/${legacy.talentId}`)
+        .set(auth(producer.token))
+        .expect(200);
+      expect(asProducer.body.shareable).toBe(true);
+      expect(asProducer.body).not.toHaveProperty("guardianManaged");
+      const asAdmin = await http(offServer)
+        .get(`/v1/talents/${legacy.talentId}`)
+        .set(auth(admin.token))
+        .expect(200);
+      expect(asAdmin.body.shareable).toBe(true);
+      await http(offServer).get(`/v1/talents/${legacy.talentId}`).expect(200);
+
+      for (const token of [producer.token, admin.token, undefined]) {
+        const req = http(offServer).get(`/v1/talents/${guardian.childId}`);
+        const res = await (token ? req.set(auth(token)) : req).expect(404);
+        expect(res.body).not.toHaveProperty("shareable");
+      }
+    });
+
     it("a child cannot apply; the role and the answers are today's", async () => {
       const producer = await makeProducer();
       const guardian = await seedGuardian("APPROVED");
@@ -815,6 +848,32 @@ describe("integration — guardian-managed minors (UX B7)", () => {
         .set(auth(producer.token))
         .send({})
         .expect(201);
+      // Mario's pick (2026-12-22): the owner's badge lapses after the offer
+      // was made; the guardian cannot accept it until the owner re-verifies.
+      await prisma.producerProfile.update({
+        where: { id: producer.producerId },
+        data: { verificationExpiresAt: new Date(Date.now() - DAY) },
+      });
+      const refused = await http(onServer)
+        .post(`/v1/bookings/${offer.body.id}/accept`)
+        .set(auth(guardianToken))
+        .send({})
+        .expect(403);
+      expect(refused.body).toMatchObject({
+        code: "BOOKING_NOT_ALLOWED",
+        params: { reason: "OWNER_NOT_VERIFIED" },
+      });
+      expect(
+        (
+          await prisma.booking.findUniqueOrThrow({
+            where: { id: offer.body.id },
+          })
+        ).status,
+      ).toBe("ISSUED");
+      await prisma.producerProfile.update({
+        where: { id: producer.producerId },
+        data: { verificationExpiresAt: new Date(Date.now() + 300 * DAY) },
+      });
       await http(onServer)
         .post(`/v1/bookings/${offer.body.id}/accept`)
         .set(auth(guardianToken))
@@ -982,13 +1041,29 @@ describe("integration — guardian-managed minors (UX B7)", () => {
       const { roleIds } = await makeProject(
         unverified.producerId,
         "PUBLISHED",
-        [{ ageGroup: "KID", ageMin: 8, ageMax: 12 }],
+        [
+          { ageGroup: "KID", ageMin: 8, ageMax: 12 },
+          { ageMin: 25, ageMax: 40 },
+        ],
       );
-      await http(onServer)
+      // B7 review: a KID role is not open while its owner is not verified
+      // now, so the invitation is refused as for any closed role.
+      const toKid = await http(onServer)
         .post("/v1/invitations")
         .set(auth(unverified.token))
         .send({ talentId: guardian.childId, roleId: roleIds[0] })
+        .expect(403);
+      expect(toKid.body).toMatchObject({
+        code: "INVITATION_NOT_ALLOWED",
+        params: { reason: "ROLE_NOT_OPEN" },
+      });
+      // On an open role the child is still not found (404), as before.
+      await http(onServer)
+        .post("/v1/invitations")
+        .set(auth(unverified.token))
+        .send({ talentId: guardian.childId, roleId: roleIds[1] })
         .expect(404);
+      expect(await prisma.invitation.count()).toBe(0);
     });
 
     it("a verified producer invites a child to a KID role only", async () => {
@@ -1127,6 +1202,407 @@ describe("integration — guardian-managed minors (UX B7)", () => {
         where: { id: guardian.childId },
       });
       expect(page.text).not.toContain(child.displayName);
+    });
+  });
+
+  // ===========================================================================
+  // Switch on: B7 review — the owner's badge is read now; legacy KID roles
+  // ===========================================================================
+
+  describe("switch on: the owner's verification, read now (B7 review)", () => {
+    const LAPSED = () => ({
+      verificationExpiresAt: new Date(Date.now() - DAY),
+    });
+    const RENEWED = () => ({
+      verificationExpiresAt: new Date(Date.now() + 300 * DAY),
+    });
+    const setBadge = (
+      producerId: string,
+      data: Prisma.ProducerProfileUpdateInput,
+    ) => prisma.producerProfile.update({ where: { id: producerId }, data });
+
+    it("a lapsed owner's KID role leaves the feed, refuses apply, invite and offer; the applicant list stays readable", async () => {
+      const producer = await makeProducer(RENEWED());
+      const { projectId, roleIds } = await makeProject(
+        producer.producerId,
+        "PUBLISHED",
+        [
+          { ageGroup: "KID", ageMin: 8, ageMax: 12 },
+          { ageMin: 25, ageMax: 40 },
+        ],
+      );
+      const [kidRole, adultRole] = roleIds;
+      const first = await seedGuardian("APPROVED");
+      const second = await seedGuardian("APPROVED");
+      const adult = await makeTalent();
+
+      // Verified: listed and open.
+      expect(await feedIds(onServer, first.token)).toEqual([kidRole]);
+      const applied = await apply(onServer, first.token, kidRole).expect(201);
+      const applicationId = applied.body.id as string;
+
+      // The badge lapses after the role was written.
+      await setBadge(producer.producerId, LAPSED());
+
+      // Feed and role detail: gone for children; an adult's are unchanged.
+      expect(await feedIds(onServer, second.token)).toEqual([]);
+      await http(onServer)
+        .get(`/v1/discover/roles/${kidRole}`)
+        .set(auth(second.token))
+        .expect(404);
+      expect(await feedIds(onServer, adult.token)).toEqual([adultRole]);
+
+      // Apply: 409 ROLE_NOT_OPEN, the generic message.
+      const refused = await apply(onServer, second.token, kidRole).expect(409);
+      expect(refused.body).toMatchObject({
+        code: "ROLE_NOT_OPEN",
+        title: "This role is not currently accepting applications",
+      });
+
+      // Invite: refused as for a closed role.
+      const invite = await http(onServer)
+        .post("/v1/invitations")
+        .set(auth(producer.token))
+        .send({ talentId: second.childId, roleId: kidRole })
+        .expect(403);
+      expect(invite.body).toMatchObject({
+        code: "INVITATION_NOT_ALLOWED",
+        params: { reason: "ROLE_NOT_OPEN" },
+      });
+
+      // The producer side still reads its applicants.
+      const list = await http(onServer)
+        .get(`/v1/projects/${projectId}/applications`)
+        .set(auth(producer.token))
+        .expect(200);
+      expect(
+        (list.body.items as Array<{ id: string }>).map((i) => i.id),
+      ).toEqual([applicationId]);
+      await http(onServer)
+        .get(`/v1/applications/${applicationId}`)
+        .set(auth(producer.token))
+        .expect(200);
+
+      // Offer: 403 PRODUCER_NOT_VERIFIED, nothing written.
+      await prisma.application.update({
+        where: { id: applicationId },
+        data: { status: "SHORTLISTED" },
+      });
+      const offer = await http(onServer)
+        .post(`/v1/applications/${applicationId}/book`)
+        .set(auth(producer.token))
+        .send({})
+        .expect(403);
+      expect(offer.body).toMatchObject({
+        code: "PRODUCER_NOT_VERIFIED",
+        title: "Verify your account to cast guardian-managed minors",
+      });
+      // A team member is told it is the owner's badge (UX phase B6).
+      const editor = await makeProducer(RENEWED());
+      await prisma.projectMember.create({
+        data: { projectId, userId: editor.userId, permission: "EDITOR" },
+      });
+      const memberOffer = await http(onServer)
+        .post(`/v1/applications/${applicationId}/book`)
+        .set(auth(editor.token))
+        .send({})
+        .expect(403);
+      expect(memberOffer.body.title).toBe(
+        "The project owner's account must be verified to cast guardian-managed minors",
+      );
+      expect(await prisma.booking.count()).toBe(0);
+
+      // Renewed: open again, and the offer goes out.
+      await setBadge(producer.producerId, RENEWED());
+      expect(await feedIds(onServer, second.token)).toEqual([kidRole]);
+      await http(onServer)
+        .post(`/v1/applications/${applicationId}/book`)
+        .set(auth(producer.token))
+        .send({})
+        .expect(201);
+    });
+
+    it("a badge taken away (verified false) closes the KID role the same way", async () => {
+      const producer = await makeProducer();
+      const { roleIds } = await makeProject(producer.producerId, "PUBLISHED", [
+        { ageGroup: "KID", ageMin: 8, ageMax: 12 },
+      ]);
+      const guardian = await seedGuardian("APPROVED");
+      expect(await feedIds(onServer, guardian.token)).toEqual(roleIds);
+      await setBadge(producer.producerId, { verified: false });
+      expect(await feedIds(onServer, guardian.token)).toEqual([]);
+      const res = await apply(onServer, guardian.token, roleIds[0]).expect(409);
+      expect(res.body.code).toBe("ROLE_NOT_OPEN");
+    });
+
+    it("reopen-applications: 403 PRODUCER_NOT_VERIFIED with a KID role while the owner is lapsed; reopens once renewed", async () => {
+      const producer = await makeProducer(LAPSED());
+      const { projectId, roleIds } = await makeProject(
+        producer.producerId,
+        "PUBLISHED",
+        [
+          { ageGroup: "KID", ageMin: 8, ageMax: 12 },
+          { ageMin: 25, ageMax: 40 },
+        ],
+      );
+      const closedAt = new Date(Date.now() - DAY);
+      await prisma.role.updateMany({
+        where: { id: { in: roleIds } },
+        data: { closedAt, autoClosedAt: closedAt },
+      });
+      const reopen = (server: Server) =>
+        http(server)
+          .post(`/v1/projects/${projectId}/reopen-applications`)
+          .set(auth(producer.token))
+          .send({
+            applyDeadline: new Date(Date.now() + 7 * DAY).toISOString(),
+          });
+
+      const refused = await reopen(onServer).expect(403);
+      expect(refused.body.code).toBe("PRODUCER_NOT_VERIFIED");
+      expect(
+        await prisma.role.count({
+          where: { id: { in: roleIds }, closedAt: null },
+        }),
+      ).toBe(0);
+
+      await setBadge(producer.producerId, RENEWED());
+      await reopen(onServer).expect(200);
+      expect(
+        await prisma.role.count({
+          where: { id: { in: roleIds }, closedAt: null },
+        }),
+      ).toBe(2);
+    });
+
+    it("switch off: reopen-applications reads no badge, as before", async () => {
+      const producer = await makeProducer({ verified: false });
+      const { projectId, roleIds } = await makeProject(
+        producer.producerId,
+        "PUBLISHED",
+        [{ ageGroup: "KID", ageMin: 8, ageMax: 12 }],
+      );
+      const closedAt = new Date(Date.now() - DAY);
+      await prisma.role.updateMany({
+        where: { id: { in: roleIds } },
+        data: { closedAt, autoClosedAt: closedAt },
+      });
+      await http(offServer)
+        .post(`/v1/projects/${projectId}/reopen-applications`)
+        .set(auth(producer.token))
+        .send({ applyDeadline: new Date(Date.now() + 7 * DAY).toISOString() })
+        .expect(200);
+    });
+
+    // Nit (c): a PATCH's ROLE_AGE_BELOW_ADULT carries the create's
+    // params.issues; switch off, PATCH answers exactly as before.
+    it("ROLE_AGE_BELOW_ADULT: PATCH answers with the create's params", async () => {
+      const producer = await makeProducer();
+      const { projectId, roleIds } = await makeProject(
+        producer.producerId,
+        "DRAFT",
+      );
+      const created = await addRole(onServer, producer.token, projectId, {
+        ageMin: 12,
+        ageMax: 30,
+      }).expect(400);
+      const patched = await http(onServer)
+        .patch(`/v1/roles/${roleIds[0]}`)
+        .set(auth(producer.token))
+        .send({ ageMin: 12 })
+        .expect(400);
+      expect(patched.body.code).toBe("ROLE_AGE_BELOW_ADULT");
+      expect(patched.body.params).toEqual(created.body.params);
+      expect(patched.body.params).toMatchObject({
+        field: "ageMin",
+        issues: [{ path: ["ageMin"] }],
+      });
+      // Switch off: the schema answers PATCH, as before.
+      const offPatch = await http(offServer)
+        .patch(`/v1/roles/${roleIds[0]}`)
+        .set(auth(producer.token))
+        .send({ ageMin: 12 })
+        .expect(400);
+      expect(offPatch.body.params).toEqual(created.body.params);
+    });
+
+    it("the saved-role deadline reminder skips a KID role whose owner lapsed", async () => {
+      const producer = await makeProducer(RENEWED());
+      const { projectId, roleIds } = await makeProject(
+        producer.producerId,
+        "PUBLISHED",
+        [
+          { ageGroup: "KID", ageMin: 8, ageMax: 12 },
+          { ageMin: 25, ageMax: 40 },
+        ],
+      );
+      // The deadline is today (Cairo): inside the 24-hour window.
+      await prisma.project.update({
+        where: { id: projectId },
+        data: { applyDeadline: new Date() },
+      });
+      const [kidRole, adultRole] = roleIds;
+      const guardian = await seedGuardian("APPROVED");
+      const adult = await makeTalent();
+      await prisma.savedRole.createMany({
+        data: [
+          { talentId: guardian.childId, roleId: kidRole },
+          { talentId: adult.talentId, roleId: adultRole },
+        ],
+      });
+      const sweep = () =>
+        on.app.get(DiscoveryService).sweepSavedRoleDeadlines(new Date(), 100);
+      const reminded = async () =>
+        (
+          await prisma.savedRole.findMany({
+            where: { deadlineNotifiedAt: { not: null } },
+          })
+        ).map((r) => r.roleId);
+
+      await setBadge(producer.producerId, LAPSED());
+      expect(await sweep()).toBe(1);
+      expect(await reminded()).toEqual([adultRole]);
+
+      await setBadge(producer.producerId, RENEWED());
+      expect(await sweep()).toBe(1);
+      expect((await reminded()).sort()).toEqual([kidRole, adultRole].sort());
+    });
+
+    // Nit (b): an admin's GET /v1/talents/:id of a guardian-managed profile
+    // is 404, as anonymous; the admin's view of a child is the
+    // verification queue.
+    it("the admin read of a guardian-managed child is 404", async () => {
+      const admin = await makeUser("ADMIN");
+      const guardian = await seedGuardian("APPROVED");
+      for (const path of [
+        `/v1/talents/${guardian.childId}`,
+        `/v1/public/talents/${guardian.childId}`,
+      ]) {
+        await http(onServer).get(path).set(auth(admin.token)).expect(404);
+      }
+    });
+
+    // Finding 2: a KID row whose ages break the KID rule (no ages, an adult
+    // or a mixed range) is a legacy KID role: switch on, adults get the
+    // switch-off answer on it and children never reach it.
+    it("legacy KID roles: adults get the switch-off answers; children never see them", async () => {
+      const producer = await makeProducer({ verified: false });
+      const { roleIds } = await makeProject(producer.producerId, "PUBLISHED", [
+        { ageGroup: "KID" },
+        { ageGroup: "KID", ageMin: 20, ageMax: 30 },
+        { ageGroup: "KID", ageMin: 10, ageMax: 25 },
+      ]);
+      const [noAges, adultRange, mixed] = roleIds;
+      const adultOn = await makeTalent();
+      const adultOff = await makeTalent();
+      const guardian = await seedGuardian("APPROVED");
+
+      // Feed: the adult's is the switch-off feed; the child's is empty.
+      const offFeed = (await feedIds(offServer, adultOff.token)).sort();
+      expect((await feedIds(onServer, adultOn.token)).sort()).toEqual(offFeed);
+      expect(offFeed).toEqual([...roleIds].sort());
+      expect(await feedIds(onServer, guardian.token)).toEqual([]);
+
+      // Role detail and apply: the same status codes either way.
+      for (const roleId of roleIds) {
+        const on = await http(onServer)
+          .get(`/v1/discover/roles/${roleId}`)
+          .set(auth(adultOn.token));
+        const offRes = await http(offServer)
+          .get(`/v1/discover/roles/${roleId}`)
+          .set(auth(adultOff.token));
+        expect(on.status).toBe(offRes.status);
+        await http(onServer)
+          .get(`/v1/discover/roles/${roleId}`)
+          .set(auth(guardian.token))
+          .expect(404);
+      }
+      for (const [roleId, status] of [
+        [noAges, 201],
+        [adultRange, 201],
+        [mixed, 409],
+      ] as const) {
+        const onRes = await apply(onServer, adultOn.token, roleId);
+        const offRes = await apply(offServer, adultOff.token, roleId);
+        expect([onRes.status, offRes.status]).toEqual([status, status]);
+        expect(onRes.body.code).toBe(offRes.body.code);
+      }
+
+      // A child is refused as from a role for adults.
+      const child = await apply(onServer, guardian.token, adultRange).expect(
+        403,
+      );
+      expect(child.body).toMatchObject({
+        code: "APPLICATION_NOT_ALLOWED",
+        params: { reason: "ROLE_FOR_ADULTS" },
+      });
+    });
+  });
+
+  // ===========================================================================
+  // Switch on: B7 review — a legacy minor's own KID_TALENT account
+  // ===========================================================================
+
+  describe("switch on: a legacy minor's own KID_TALENT account (B7 review)", () => {
+    it("is not a guardian account: no flag, TALENT is its type, no guardian setup", async () => {
+      // As the onset backfill left it: a TALENT account typed KID_TALENT,
+      // holding its own minor profile (guardianSetupAt NULL).
+      const legacy = await makeTalent({
+        isMinor: true,
+        dob: new Date(bornYearsAgo(16)),
+        guardianConsentStatus: "APPROVED",
+      });
+      await prisma.user.update({
+        where: { id: legacy.userId },
+        data: { accountType: "KID_TALENT" },
+      });
+
+      for (const server of [onServer, offServer]) {
+        const me = await http(server)
+          .get("/v1/me")
+          .set(auth(legacy.token))
+          .expect(200);
+        expect(me.body).not.toHaveProperty("guardian");
+        const typed = await http(server)
+          .post("/v1/auth/account-type")
+          .set(auth(legacy.token))
+          .send({ type: "TALENT" })
+          .expect(200);
+        expect(typed.body.user).not.toHaveProperty("guardian");
+      }
+      const asGuardian = await http(onServer)
+        .post("/v1/auth/account-type")
+        .set(auth(legacy.token))
+        .send({ type: "GUARDIAN" })
+        .expect(409);
+      expect(asGuardian.body).toMatchObject({
+        code: "ACCOUNT_TYPE_ALREADY_SET",
+        params: { type: "TALENT" },
+      });
+      const setup = await http(onServer)
+        .post("/v1/talents/me/guardian-setup")
+        .set(auth(legacy.token))
+        .send(CHILD)
+        .expect(403);
+      expect(setup.body.code).toBe("GUARDIAN_ACCOUNT_REQUIRED");
+      expect(
+        await prisma.talentProfile.count({ where: { userId: legacy.userId } }),
+      ).toBe(1);
+    });
+
+    it("a guardian account is still one, before and after setup", async () => {
+      const before = await makeUser("TALENT", { accountType: "KID_TALENT" });
+      const me = await http(onServer)
+        .get("/v1/me")
+        .set(auth(before.token))
+        .expect(200);
+      expect(me.body.guardian).toBe(true);
+      const after = await seedGuardian("PENDING");
+      const meAfter = await http(onServer)
+        .get("/v1/me")
+        .set(auth(after.token))
+        .expect(200);
+      expect(meAfter.body.guardian).toBe(true);
     });
   });
 

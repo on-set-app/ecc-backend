@@ -55,7 +55,8 @@ import {
 import { RATE_LIMIT_SCOPES } from "./otp/otp.constants";
 import { OtpService } from "./otp/otp.service";
 import {
-  isGuardianAccount,
+  guardianSessionFlag,
+  readGuardianAccount,
   readTypePending,
   toTokenUser,
 } from "./session-user";
@@ -248,7 +249,7 @@ export class AuthService {
     });
 
     return {
-      ...tokenPair(pair, signedIn, this.guardianMinors.isOn()),
+      ...tokenPair(pair, signedIn, await this.guardianFlag(signedIn)),
       isNewAccount: created,
     };
   }
@@ -436,7 +437,7 @@ export class AuthService {
   ): Promise<TokenPair> {
     // UX phase B7: a guardian account is a TALENT account, but GUARDIAN and
     // TALENT are different choices of it (switch on; off, as before).
-    const current = this.currentChoice(user);
+    const current = await this.currentChoice(this.prisma, user);
     if (current !== asked) throw accountTypeAlreadySet(current);
     const plan =
       choice.role === "TALENT" &&
@@ -457,7 +458,7 @@ export class AuthService {
           talentProfile: { select: { deletedAt: true } },
         },
       });
-      const freshChoice = this.currentChoice(fresh);
+      const freshChoice = await this.currentChoice(tx, fresh);
       if (freshChoice !== asked) throw accountTypeAlreadySet(freshChoice);
       const redeemed =
         plan !== null &&
@@ -483,13 +484,21 @@ export class AuthService {
   /**
    * UX phase B7: the account-type choice an account holds, as the app names
    * it: GUARDIAN for a guardian account while the switch is on, else its role.
+   * B7 review: a legacy minor's own KID_TALENT account is not a guardian
+   * account (session-user.ts), so its choice is TALENT. Switch off, nothing
+   * is read.
    */
-  private currentChoice(
-    user: Pick<User, "role" | "accountType">,
-  ): UserRole | "GUARDIAN" {
-    return this.guardianMinors.isOn() && isGuardianAccount(user)
-      ? "GUARDIAN"
-      : user.role;
+  private async currentChoice(
+    db: Pick<Prisma.TransactionClient, "talentProfile">,
+    user: Pick<User, "id" | "role" | "accountType">,
+  ): Promise<UserRole | "GUARDIAN"> {
+    if (!this.guardianMinors.isOn()) return user.role;
+    return (await readGuardianAccount(db, user)) ? "GUARDIAN" : user.role;
+  }
+
+  /** UX phase B7: TokenPair.user.guardian (session-user.ts). */
+  private guardianFlag(user: User): Promise<boolean> {
+    return guardianSessionFlag(this.prisma, user, this.guardianMinors.isOn());
   }
 
   private async hasLiveTalentProfile(userId: string): Promise<boolean> {
@@ -642,7 +651,7 @@ export class AuthService {
       sessionVersion: opts.sessionVersion,
     });
     return {
-      ...tokenPair(pair, user, this.guardianMinors.isOn()),
+      ...tokenPair(pair, user, await this.guardianFlag(user)),
       isNewAccount,
     };
   }
@@ -675,7 +684,7 @@ export class AuthService {
       where: { id: rotated.userId },
     });
 
-    return tokenPair(rotated, user, this.guardianMinors.isOn());
+    return tokenPair(rotated, user, await this.guardianFlag(user));
   }
 
   /**
@@ -739,7 +748,7 @@ export class AuthService {
       userAgent: ctx.userAgent,
       ip: ctx.ip,
     });
-    return tokenPair(pair, user, this.guardianMinors.isOn());
+    return tokenPair(pair, user, await this.guardianFlag(user));
   }
 
   /**
@@ -858,18 +867,14 @@ function accountTypeAlreadySet(
 
 /**
  * A mobile token answer: the pair and its user (session-user.ts).
- * `guardianMinors` (UX phase B7) is the switch, for the user's guardian flag.
+ * `guardian` (UX phase B7) is the user's guardian flag (guardianFlag).
  */
-function tokenPair(
-  pair: IssuedPair,
-  user: User,
-  guardianMinors: boolean,
-): TokenPair {
+function tokenPair(pair: IssuedPair, user: User, guardian: boolean): TokenPair {
   return {
     accessToken: pair.accessToken,
     refreshToken: pair.refreshToken,
     expiresIn: pair.expiresIn,
-    user: toTokenUser(user, pair.typePending, guardianMinors),
+    user: toTokenUser(user, pair.typePending, guardian),
   };
 }
 

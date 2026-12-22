@@ -6,6 +6,7 @@ import {
   LIVE_APPLICATION_STATUSES,
 } from "@shared";
 
+import { GuardianMinorsSwitch } from "../../config/env.schema";
 import { roleAudienceWhere } from "../guardian/minor-reach";
 
 // =============================================================================
@@ -35,8 +36,40 @@ import { roleAudienceWhere } from "../guardian/minor-reach";
 // roles. The run then leaves KID roles open, and leaves alone a
 // guardian-managed child's applications, offers and bookings on KID roles.
 // Everything else (an under-18 range on a role for adults, any other minor's
-// activity) winds down as before.
+// activity) winds down as before. A KID role is one whose ages meet the KID
+// rule (minor-reach.ts, B7 review); a legacy KID role (no ages, an adult or a
+// mixed range) is closed as the switch-off run closes it, and a child's
+// activity on it winds down.
 // =============================================================================
+
+/** The script's GUARDIAN_MINORS is unset, empty or not "on"/"off". */
+export class GuardianMinorsNotSetError extends Error {}
+
+/**
+ * B7 review: the switch as scripts/close-minor-roles.ts reads it. Unlike the
+ * app, where unset means off, the script needs it set explicitly to "on" or
+ * "off": the two runs close different roles, and a run on a host whose
+ * environment lacks the variable must not silently take the off run.
+ */
+export function scriptGuardianMinors(raw: string | undefined): boolean {
+  if (raw === undefined || raw.trim() === "") {
+    throw new GuardianMinorsNotSetError(
+      'GUARDIAN_MINORS is not set. Set it to "on" or "off", as the app ' +
+        "runs, before running this script (the two close different roles), " +
+        "e.g. GUARDIAN_MINORS=off pnpm data:close-minor-roles --dry-run. " +
+        "It is read from the shell environment only, not from .env. " +
+        "Nothing was read or written.",
+    );
+  }
+  const parsed = GuardianMinorsSwitch.safeParse(raw);
+  if (!parsed.success) {
+    throw new GuardianMinorsNotSetError(
+      `GUARDIAN_MINORS must be "on" or "off" (got ${JSON.stringify(raw)}). ` +
+        "Nothing was read or written.",
+    );
+  }
+  return parsed.data === "on";
+}
 
 export interface MinorRolesReport {
   readonly dryRun: boolean;
@@ -60,12 +93,15 @@ export function minorRoleWhere(guardianMinors = false): Prisma.RoleWhereInput {
     { ageMin: { lt: ADULT_MIN_AGE } },
     { ageMax: { lt: ADULT_MIN_AGE } },
   ];
-  // UX phase B7: switch on — a KID role is allowed; an under-18 range on any
-  // other role is still out.
+  const switchOff: Prisma.RoleWhereInput = {
+    OR: [...underAdult, { ageGroup: "KID" }],
+  };
+  // UX phase B7: switch on — the switch-off scope less the KID roles: a
+  // legacy KID role and an under-18 range on any other role are still out.
   if (guardianMinors) {
-    return { AND: [{ OR: underAdult }, roleAudienceWhere("NO_KID")] };
+    return { AND: [switchOff, roleAudienceWhere("NO_KID")] };
   }
-  return { OR: [...underAdult, { ageGroup: "KID" }] };
+  return switchOff;
 }
 
 /**

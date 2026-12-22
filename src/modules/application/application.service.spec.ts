@@ -216,6 +216,8 @@ function makeService(
   opts: {
     talent?: Partial<TalentProfile> | null;
     producer?: { id: string; userId: string } | null;
+    /** UX phase B7: the GUARDIAN_MINORS switch (off unless a test says). */
+    guardianMinors?: boolean;
   } = {},
 ) {
   const repo = makeAppRepo();
@@ -250,7 +252,7 @@ function makeService(
     events as unknown as import("@nestjs/event-emitter").EventEmitter2,
     notes as unknown as ApplicationNoteRepository,
     access,
-    GuardianMinors.fixed(false),
+    GuardianMinors.fixed(opts.guardianMinors ?? false),
   );
   return { svc, repo, talents, producers, events, notes, team };
 }
@@ -390,6 +392,141 @@ describe("ApplicationService.apply", () => {
       svc.apply("u-talent", "r1", { selectedMediaIds: [] }),
     ).rejects.toBeInstanceOf(ApplicationNotAllowedError);
     expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  // B7 review, findings 1 and 2: with the switch on, a KID role (ages that
+  // meet the KID rule) is open only while the project's owner is verified
+  // now, and a legacy KID role is answered as with the switch off.
+  describe("UX phase B7 (review): switch on", () => {
+    const NOW_PLUS = () => new Date(Date.now() + 60_000);
+    const NOW_MINUS = () => new Date(Date.now() - 60_000);
+    const CHILD = {
+      id: "t1",
+      userId: "u-guardian",
+      visibility: "PUBLIC" as const,
+      isMinor: true,
+      dob: new Date("2016-01-01T00:00:00Z"),
+      guardianSetupAt: new Date("2026-12-01T00:00:00Z"),
+      guardianConsentStatus: "APPROVED" as const,
+    };
+    const ADULT = {
+      id: "t1",
+      userId: "u-talent",
+      visibility: "PUBLIC" as const,
+      isMinor: false,
+      dob: new Date("1995-01-01T00:00:00Z"),
+      guardianSetupAt: null,
+    };
+    function roleWith(
+      ages: { ageGroup: "KID" | null; ageMin: number | null; ageMax: number },
+      badge: { verified: boolean; verificationExpiresAt: Date | null },
+    ) {
+      return {
+        id: "r1",
+        closedAt: null,
+        ...ages,
+        project: {
+          ...LIVE_PROJECT,
+          producer: { ...LIVE_PROJECT.producer, ...badge },
+        },
+      };
+    }
+    const KID = { ageGroup: "KID" as const, ageMin: 8, ageMax: 12 };
+
+    it.each([
+      [
+        "never verified",
+        () => ({ verified: false, verificationExpiresAt: null }),
+      ],
+      [
+        "lapsed",
+        () => ({ verified: true, verificationExpiresAt: NOW_MINUS() }),
+      ],
+    ])(
+      "a child's apply to a KID role whose owner is %s is 409 ROLE_NOT_OPEN",
+      async (_label, badge) => {
+        const { svc, repo } = makeService({
+          talent: CHILD,
+          guardianMinors: true,
+        });
+        repo.findByRoleAndTalent.mockResolvedValue(null);
+        repo.findRoleForApply.mockResolvedValue(roleWith(KID, badge()));
+        const error = await svc
+          .apply("u-guardian", "r1", { selectedMediaIds: [] })
+          .catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(RoleNotOpenError);
+        expect(error).toMatchObject({
+          code: "ROLE_NOT_OPEN",
+          status: 409,
+          title: "This role is not currently accepting applications",
+        });
+        expect(repo.create).not.toHaveBeenCalled();
+      },
+    );
+
+    it("a renewed badge opens the KID role to the child again", async () => {
+      const { svc, repo } = makeService({
+        talent: CHILD,
+        guardianMinors: true,
+      });
+      repo.findByRoleAndTalent.mockResolvedValue(null);
+      repo.findRoleForApply.mockResolvedValue(
+        roleWith(KID, { verified: true, verificationExpiresAt: NOW_PLUS() }),
+      );
+      repo.create.mockRejectedValue(new Error("reached create"));
+      await expect(
+        svc.apply("u-guardian", "r1", { selectedMediaIds: [] }),
+      ).rejects.toThrow("reached create");
+    });
+
+    it.each([
+      ["no ages", null, null, "reached create"],
+      ["an adult range", 20, 30, "reached create"],
+      ["a mixed range", 10, 25, "ROLE_NOT_OPEN"],
+    ] as const)(
+      "a legacy KID role (%s): an adult gets the switch-off answer",
+      async (_label, ageMin, ageMax, outcome) => {
+        const unverified = { verified: false, verificationExpiresAt: null };
+        const answer = async (guardianMinors: boolean) => {
+          const { svc, repo } = makeService({ talent: ADULT, guardianMinors });
+          repo.findByRoleAndTalent.mockResolvedValue(null);
+          repo.findRoleForApply.mockResolvedValue({
+            ...roleWith(
+              { ageGroup: "KID", ageMin, ageMax: ageMax as number },
+              unverified,
+            ),
+          });
+          repo.create.mockRejectedValue(new Error("reached create"));
+          const error = (await svc
+            .apply("u-talent", "r1", { selectedMediaIds: [] })
+            .catch((e: unknown) => e)) as Error & { code?: string };
+          return error.code ?? error.message;
+        };
+        expect(await answer(true)).toBe(outcome);
+        expect(await answer(false)).toBe(outcome);
+      },
+    );
+
+    it("a legacy KID role refuses a child as a role for adults", async () => {
+      const { svc, repo } = makeService({
+        talent: CHILD,
+        guardianMinors: true,
+      });
+      repo.findByRoleAndTalent.mockResolvedValue(null);
+      repo.findRoleForApply.mockResolvedValue(
+        roleWith(
+          { ageGroup: "KID", ageMin: 20, ageMax: 30 },
+          { verified: true, verificationExpiresAt: null },
+        ),
+      );
+      await expect(
+        svc.apply("u-guardian", "r1", { selectedMediaIds: [] }),
+      ).rejects.toMatchObject({
+        code: "APPLICATION_NOT_ALLOWED",
+        params: { reason: "ROLE_FOR_ADULTS" },
+      });
+      expect(repo.create).not.toHaveBeenCalled();
+    });
   });
 
   it.each([

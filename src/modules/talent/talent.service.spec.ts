@@ -1716,6 +1716,81 @@ describe("TalentService.getPublicView — producer gating", () => {
       expect(view.shareable).toBe(true);
     });
 
+    // B7 review, nit (d): pinned as it is with the switch off (B3a with B7).
+    describe("switch off, minors (B7 review: pinned, unchanged)", () => {
+      const LEGACY_APPROVED = {
+        visibility: "PUBLIC",
+        isMinor: true,
+        guardianConsentStatus: "APPROVED",
+        guardianSetupAt: null,
+      } as Partial<TalentProfile>;
+      const GUARDIAN_MANAGED = {
+        visibility: "PUBLIC",
+        isMinor: true,
+        guardianConsentStatus: "APPROVED",
+        guardianSetupAt: new Date("2026-12-21T10:00:00Z"),
+      } as Partial<TalentProfile>;
+      const ADMIN = { userId: "u-admin", role: "ADMIN" as const };
+
+      it("an approved legacy minor's PUBLIC profile is shareable to a producer and on the admin read", async () => {
+        const repo = makeRepo();
+        repo.findById.mockResolvedValue(baseProfile(LEGACY_APPROVED));
+        const svc = makeSvc(repo, producerStub(SEARCHING));
+        const producerView = await svc.getPublicView("t1", PRODUCER_VIEWER);
+        expect(producerView.shareable).toBe(true);
+        expect(producerView).not.toHaveProperty("guardianManaged");
+        const adminView = await svc.getPublicView("t1", ADMIN);
+        expect(adminView.shareable).toBe(true);
+      });
+
+      it("a guardian-managed profile opens to no producer, admin or anonymous reader, so carries no shareable", async () => {
+        const repo = makeRepo();
+        repo.findById.mockResolvedValue(baseProfile(GUARDIAN_MANAGED));
+        const svc = makeSvc(repo, producerStub(SEARCHING));
+        await expect(
+          svc.getPublicView("t1", PRODUCER_VIEWER),
+        ).rejects.toMatchObject({
+          code: "TALENT_PROFILE_UNAVAILABLE",
+          status: 404,
+        });
+        for (const viewer of [ADMIN, undefined]) {
+          await expect(svc.getPublicView("t1", viewer)).rejects.toMatchObject({
+            status: 404,
+          });
+        }
+      });
+    });
+
+    // B7 review, nit (b): the admin read of a guardian-managed profile is
+    // 404 with the switch on too; the admin's view of a child is the
+    // verification queue (profile.guardianManaged, profile.guardianName).
+    it("switch on: the admin read of a guardian-managed profile is 404, as anonymous", async () => {
+      const repo = makeRepo();
+      repo.findById.mockResolvedValue(
+        baseProfile({
+          visibility: "PUBLIC",
+          isMinor: true,
+          guardianConsentStatus: "APPROVED",
+          guardianSetupAt: new Date("2026-12-21T10:00:00Z"),
+        } as Partial<TalentProfile>),
+      );
+      const svc = new TalentService(
+        repo as unknown as TalentRepository,
+        producerStub(null) as unknown as ProducerRepository,
+        makeEventsStub(),
+        seedSkillPicks(),
+        GuardianMinors.fixed(true),
+      );
+      for (const viewer of [
+        { userId: "u-admin", role: "ADMIN" as const },
+        undefined,
+      ]) {
+        await expect(svc.getPublicView("t1", viewer)).rejects.toMatchObject({
+          status: 404,
+        });
+      }
+    });
+
     it("is absent for the owner, other talents and anonymous readers", async () => {
       const repo = makeRepo();
       repo.findById.mockResolvedValue(baseProfile());

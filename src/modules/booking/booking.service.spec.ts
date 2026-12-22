@@ -637,6 +637,7 @@ describe("UX phase B7: offers and age groups", () => {
   function preflightFor(
     talent: Record<string, unknown>,
     ageGroup: "KID" | "ADULT" | null,
+    role: Record<string, unknown> = {},
   ) {
     return {
       id: "a1",
@@ -651,26 +652,46 @@ describe("UX phase B7: offers and age groups", () => {
         payAmountEgp: 50000,
         ageGroup,
         project: { id: "proj1", status: "PUBLISHED", producerId: "p1" },
+        ...role,
       },
     };
   }
+
+  // B7 review: a KID role is ageGroup KID with ages that meet the KID rule,
+  // on a project whose owner is verified now. The owner here is the acting
+  // producer (p1), whose profile the service has just read.
+  const LIVE = { verified: true, verificationExpiresAt: null };
+  const KID_ROLE = { ageMin: 8, ageMax: 12 };
+  const owner = (badge: Record<string, unknown>) =>
+    makeProducerRepo({ id: "p1", userId: "u-prod", ...badge } as never);
 
   async function issueWith(
     talent: Record<string, unknown>,
     ageGroup: "KID" | "ADULT" | null,
     guardianMinors: boolean,
+    role: Record<string, unknown> = ageGroup === "KID" && guardianMinors
+      ? KID_ROLE
+      : {},
+    ownerBadge: Record<string, unknown> = LIVE,
   ): Promise<unknown> {
     const bookings = makeBookingRepo();
     bookings.findApplicationForIssue.mockResolvedValueOnce(
-      preflightFor(talent, ageGroup),
+      preflightFor(talent, ageGroup, role),
     );
     // Past the age rule, the next check answers: proof the rule let it by.
     bookings.findActiveByRoleAndTalent.mockResolvedValueOnce({
       id: "b-existing",
       status: "ISSUED",
     });
-    const { service } = makeService({ bookings, guardianMinors });
-    return service.issue("u-prod", "a1", {}).catch((e: unknown) => e);
+    const producers = owner(ownerBadge);
+    const { service } = makeService({ bookings, guardianMinors, producers });
+    const result = await service
+      .issue("u-prod", "a1", {})
+      .catch((e: unknown) => e);
+    // The acting producer is the owner: their profile is reused, never
+    // looked up again (switch on or off).
+    expect(producers.findById).not.toHaveBeenCalled();
+    return result;
   }
 
   it("switch on: a KID role takes a guardian-managed child with approved consent", async () => {
@@ -699,6 +720,189 @@ describe("UX phase B7: offers and age groups", () => {
       ),
     ).toMatchObject({ code: "TALENT_MINOR_CONSENT_REQUIRED", status: 403 });
   });
+
+  // B7 review, finding 1: the owner's verification is read at every offer,
+  // not only when the role was written.
+  describe("B7 review: the project owner verified now", () => {
+    const LAPSED = {
+      verified: true,
+      verificationExpiresAt: new Date(Date.now() - 60_000),
+    };
+    const NEVER = { verified: false, verificationExpiresAt: null };
+
+    it.each([
+      ["lapsed", LAPSED],
+      ["never verified", NEVER],
+    ])(
+      "switch on: an owner %s gets 403 PRODUCER_NOT_VERIFIED on a KID role",
+      async (_label, badge) => {
+        const error = await issueWith(CHILD, "KID", true, KID_ROLE, badge);
+        expect(error).toMatchObject({
+          code: "PRODUCER_NOT_VERIFIED",
+          status: 403,
+          title: "Verify your account to cast guardian-managed minors",
+        });
+      },
+    );
+
+    it("switch on: a team member is told it is the owner's badge", async () => {
+      const bookings = makeBookingRepo();
+      bookings.findApplicationForIssue.mockResolvedValueOnce(
+        preflightFor(CHILD, "KID", KID_ROLE),
+      );
+      // An editor with OFFER_SEND, verified on their own account; the
+      // project's owner (p1) has lapsed.
+      const producers = makeProducerRepo({
+        id: "p-member",
+        userId: "u-prod",
+        verified: true,
+        verificationExpiresAt: null,
+      } as never);
+      producers.findById.mockResolvedValue({ id: "p1", ...LAPSED });
+      const { service } = makeService({
+        bookings,
+        guardianMinors: true,
+        producers,
+        access: fakeProjectAccess({ members: { "proj1:u-prod": "EDITOR" } })
+          .access,
+      });
+      const error = await service
+        .issue("u-prod", "a1", {})
+        .catch((e: unknown) => e);
+      expect(error).toMatchObject({
+        code: "PRODUCER_NOT_VERIFIED",
+        title:
+          "The project owner's account must be verified to cast guardian-managed minors",
+      });
+      // The owner's badge is read by the owner's id.
+      expect(producers.findById).toHaveBeenCalledWith("p1");
+    });
+
+    it("switch on: a team member's offer goes through while the owner is verified", async () => {
+      const bookings = makeBookingRepo();
+      bookings.findApplicationForIssue.mockResolvedValueOnce(
+        preflightFor(CHILD, "KID", KID_ROLE),
+      );
+      bookings.findActiveByRoleAndTalent.mockResolvedValueOnce({
+        id: "b-existing",
+        status: "ISSUED",
+      });
+      // The member's own account is not verified: the owner's badge decides.
+      const producers = makeProducerRepo({
+        id: "p-member",
+        userId: "u-prod",
+        verified: false,
+        verificationExpiresAt: null,
+      } as never);
+      producers.findById.mockResolvedValue({ id: "p1", ...LIVE });
+      const { service } = makeService({
+        bookings,
+        guardianMinors: true,
+        producers,
+        access: fakeProjectAccess({ members: { "proj1:u-prod": "EDITOR" } })
+          .access,
+      });
+      expect(
+        await service.issue("u-prod", "a1", {}).catch((e: unknown) => e),
+      ).toBeInstanceOf(BookingActiveConflictError);
+    });
+
+    it("switch on: an owner profile that cannot be read refuses (fails closed)", async () => {
+      const bookings = makeBookingRepo();
+      bookings.findApplicationForIssue.mockResolvedValueOnce(
+        preflightFor(CHILD, "KID", KID_ROLE),
+      );
+      const producers = makeProducerRepo({
+        id: "p-member",
+        userId: "u-prod",
+        verified: true,
+        verificationExpiresAt: null,
+      } as never);
+      producers.findById.mockResolvedValue(null);
+      const { service } = makeService({
+        bookings,
+        guardianMinors: true,
+        producers,
+        access: fakeProjectAccess({ members: { "proj1:u-prod": "EDITOR" } })
+          .access,
+      });
+      expect(
+        await service.issue("u-prod", "a1", {}).catch((e: unknown) => e),
+      ).toMatchObject({ code: "PRODUCER_NOT_VERIFIED" });
+    });
+
+    it("switch on: a renewed badge lets the offer through", async () => {
+      const renewed = {
+        verified: true,
+        verificationExpiresAt: new Date(Date.now() + 60_000),
+      };
+      expect(
+        await issueWith(CHILD, "KID", true, KID_ROLE, renewed),
+      ).toBeInstanceOf(BookingActiveConflictError);
+    });
+
+    it("switch off: the badge is not read; the answers are today's", async () => {
+      for (const badge of [LAPSED, NEVER]) {
+        expect(
+          await issueWith(ADULT, "KID", false, KID_ROLE, badge),
+        ).toBeInstanceOf(BookingActiveConflictError);
+        expect(
+          await issueWith(CHILD, "KID", false, KID_ROLE, badge),
+        ).toMatchObject({
+          code: "BOOKING_NOT_ALLOWED",
+          params: { reason: "ROLE_FOR_ADULTS" },
+        });
+      }
+    });
+
+    it("switch off: a team member's offer reads no owner profile", async () => {
+      const bookings = makeBookingRepo();
+      bookings.findApplicationForIssue.mockResolvedValueOnce(
+        preflightFor(ADULT, "KID", KID_ROLE),
+      );
+      bookings.findActiveByRoleAndTalent.mockResolvedValueOnce({
+        id: "b-existing",
+        status: "ISSUED",
+      });
+      const producers = makeProducerRepo({
+        id: "p-member",
+        userId: "u-prod",
+      } as never);
+      const { service } = makeService({
+        bookings,
+        guardianMinors: false,
+        producers,
+        access: fakeProjectAccess({ members: { "proj1:u-prod": "EDITOR" } })
+          .access,
+      });
+      expect(
+        await service.issue("u-prod", "a1", {}).catch((e: unknown) => e),
+      ).toBeInstanceOf(BookingActiveConflictError);
+      expect(producers.findById).not.toHaveBeenCalled();
+    });
+  });
+
+  // B7 review, finding 2: a KID row whose ages break the KID rule is a
+  // legacy KID role: with the switch on it takes adults, as with it off.
+  it.each([
+    ["no ages", null, null],
+    ["an adult range", 20, 30],
+    ["a mixed range", 10, 25],
+  ])(
+    "switch on: a legacy KID role (%s) is offered to adults, not to children",
+    async (_label, ageMin, ageMax) => {
+      // An unverified owner: a legacy KID role never reads the badge.
+      const legacy = { ageMin, ageMax };
+      const never = { verified: false, verificationExpiresAt: null };
+      expect(await issueWith(ADULT, "KID", true, legacy, never)).toBeInstanceOf(
+        BookingActiveConflictError,
+      );
+      expect(await issueWith(CHILD, "KID", true, legacy, never)).toMatchObject({
+        code: "BOOKING_NOT_ALLOWED",
+        params: { reason: "ROLE_FOR_ADULTS" },
+      });
+    },
+  );
 
   it("switch off: no offer to a guardian-managed child; everything else as before", async () => {
     expect(await issueWith(CHILD, "KID", false)).toMatchObject({
@@ -762,6 +966,143 @@ describe("BookingService.accept", () => {
       "booking.accepted",
       expect.objectContaining({ recipientUserId: "u-prod" }),
     );
+  });
+});
+
+describe("UX phase B7: accepting an offer on a KID role (Mario's pick)", () => {
+  const KID = makeRole({ ageGroup: "KID", ageMin: 8, ageMax: 12 });
+  const LAPSED = {
+    verified: true,
+    verificationExpiresAt: new Date(Date.now() - 60_000),
+  };
+  const REMOVED = { verified: false, verificationExpiresAt: null };
+
+  function acceptWith(opts: {
+    guardianMinors: boolean;
+    role?: ReturnType<typeof makeRole>;
+    /** The badge on the booking's producer, the project owner (p1). */
+    badge?: Partial<ProducerProfile>;
+    /** Who made the offer, when not the owner (B6 team member). */
+    offeredBy?: Partial<ProducerProfile>;
+    /** The owner's profile as the producer repository reads it. */
+    owner?: Partial<ProducerProfile> | null;
+  }) {
+    const bookings = makeBookingRepo();
+    const producer = opts.offeredBy
+      ? makeProducer(opts.offeredBy)
+      : makeProducer(opts.badge ?? {});
+    bookings.findById.mockResolvedValueOnce(
+      makeBookingRow({
+        status: "ISSUED",
+        role: opts.role ?? KID,
+        producer,
+        producerId: producer.id,
+      }),
+    );
+    bookings.acceptInTransaction.mockResolvedValueOnce({
+      kind: "OK",
+      booking: makeBookingRow({ status: "ACCEPTED", acceptedAt: new Date() }),
+    });
+    const producers = makeProducerRepo(
+      opts.owner === undefined
+        ? ({ id: "p1", userId: "u-prod" } as ProducerProfile)
+        : opts.owner === null
+          ? null
+          : makeProducer(opts.owner),
+    );
+    const { service } = makeService({
+      bookings,
+      producers,
+      guardianMinors: opts.guardianMinors,
+    });
+    return { service, bookings, producers };
+  }
+
+  it.each([
+    ["lapsed", LAPSED],
+    ["removed", REMOVED],
+  ])(
+    "switch on: an owner whose badge was %s after the offer gets 403 OWNER_NOT_VERIFIED",
+    async (_label, badge) => {
+      const { service, bookings } = acceptWith({ guardianMinors: true, badge });
+      const error = await service.accept("u-talent", "b1").catch((e) => e);
+      expect(error).toMatchObject({
+        code: "BOOKING_NOT_ALLOWED",
+        status: 403,
+        params: { reason: "OWNER_NOT_VERIFIED" },
+      });
+      expect(bookings.acceptInTransaction).not.toHaveBeenCalled();
+    },
+  );
+
+  it("switch on: an owner verified now lets the offer be accepted, with no extra read", async () => {
+    const { service, bookings, producers } = acceptWith({
+      guardianMinors: true,
+    });
+    await expect(service.accept("u-talent", "b1")).resolves.toMatchObject({
+      status: "ACCEPTED",
+    });
+    expect(bookings.acceptInTransaction).toHaveBeenCalled();
+    // The booking's producer is the owner: its badge is not read again. The
+    // one read is the accepted event's recipient lookup.
+    expect(producers.findById).toHaveBeenCalledTimes(1);
+  });
+
+  it("switch on: a team member's offer reads the owner's badge (B6)", async () => {
+    const lapsedOwner = acceptWith({
+      guardianMinors: true,
+      offeredBy: { id: "p-member", userId: "u-member" },
+      owner: { id: "p1", ...LAPSED },
+    });
+    await expect(
+      lapsedOwner.service.accept("u-talent", "b1"),
+    ).rejects.toMatchObject({ params: { reason: "OWNER_NOT_VERIFIED" } });
+    expect(lapsedOwner.producers.findById).toHaveBeenCalledWith("p1");
+
+    const liveOwner = acceptWith({
+      guardianMinors: true,
+      offeredBy: { id: "p-member", userId: "u-member" },
+      owner: { id: "p1" },
+    });
+    await expect(
+      liveOwner.service.accept("u-talent", "b1"),
+    ).resolves.toMatchObject({ status: "ACCEPTED" });
+  });
+
+  it("switch on: an owner that cannot be read fails closed", async () => {
+    const { service, bookings } = acceptWith({
+      guardianMinors: true,
+      offeredBy: { id: "p-member", userId: "u-member" },
+      owner: null,
+    });
+    await expect(service.accept("u-talent", "b1")).rejects.toMatchObject({
+      params: { reason: "OWNER_NOT_VERIFIED" },
+    });
+    expect(bookings.acceptInTransaction).not.toHaveBeenCalled();
+  });
+
+  it("switch on: an adult role is accepted whatever the owner's badge", async () => {
+    const { service } = acceptWith({
+      guardianMinors: true,
+      role: makeRole({ ageGroup: "ADULT" }),
+      badge: LAPSED,
+    });
+    await expect(service.accept("u-talent", "b1")).resolves.toMatchObject({
+      status: "ACCEPTED",
+    });
+  });
+
+  it("switch off: an offer already made is accepted as before", async () => {
+    const { service, producers } = acceptWith({
+      guardianMinors: false,
+      offeredBy: { id: "p-member", userId: "u-member" },
+      owner: { id: "p1", ...LAPSED },
+    });
+    await expect(service.accept("u-talent", "b1")).resolves.toMatchObject({
+      status: "ACCEPTED",
+    });
+    // Only the accepted event's recipient lookup; no owner badge read.
+    expect(producers.findById).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -98,11 +98,20 @@ export class GuardianSetupService {
     );
   }
 
+  /**
+   * B7 review: with the account's profile (deleted or not), so a legacy
+   * minor's own KID_TALENT account is not taken for a guardian's
+   * (session-user.ts isGuardianAccount).
+   */
   private async isGuardian(userId: string): Promise<boolean> {
     const user = await this.prisma.user.findUniqueOrThrow({
       where: { id: userId },
-      select: { role: true, accountType: true },
+      select: {
+        role: true,
+        accountType: true,
+        talentProfile: { select: { guardianSetupAt: true } },
+      },
     });
-    return isGuardianAccount(user);
+    return isGuardianAccount(user, user.talentProfile ?? null);
   }
 }

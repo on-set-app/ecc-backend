@@ -13,7 +13,11 @@ import {
 import { PrincipalStatusService } from "../../infra/principal/principal-status.service";
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
-import { readTypePending, toTokenUser } from "../auth/session-user";
+import {
+  guardianSessionFlag,
+  readTypePending,
+  toTokenUser,
+} from "../auth/session-user";
 import { GuardianMinors } from "../guardian/guardian-minors";
 
 import { closeAccountActivity } from "./account-closure";
@@ -70,7 +74,7 @@ export class UsersService {
     return toTokenUser(
       user,
       await readTypePending(this.prisma, userId),
-      this.guardianMinors.isOn(),
+      await guardianSessionFlag(this.prisma, user, this.guardianMinors.isOn()),
     );
   }
 

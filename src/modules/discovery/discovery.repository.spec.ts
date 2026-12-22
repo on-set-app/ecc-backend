@@ -1,4 +1,5 @@
 import type { PrismaService } from "../../infra/prisma/prisma.service";
+import { roleAudienceWhere } from "../guardian/minor-reach";
 
 import { DiscoveryRepository } from "./discovery.repository";
 
@@ -114,6 +115,43 @@ describe("DiscoveryRepository.findSavedRolesDueForReminder", () => {
       gte: new Date("2026-07-14T21:00:00.000Z"),
       lt: new Date("2026-07-15T21:00:00.000Z"),
     });
+  });
+
+  // B7 review: switch on, a save is reminded only while its role is open to
+  // the talent who saved it (the feed's audience, with the owner's badge).
+  it("switch on: adds the saver's audience; off: no audience filter", async () => {
+    const prisma = {
+      savedRole: { findMany: jest.fn().mockResolvedValue([]) },
+    };
+    const repo = new DiscoveryRepository(prisma as unknown as PrismaService);
+    const now = new Date("2026-07-14T21:50:00.000Z");
+    const until = new Date("2026-07-15T21:50:00.000Z");
+
+    await repo.findSavedRolesDueForReminder(now, until, 500);
+    await repo.findSavedRolesDueForReminder(now, until, 500, {
+      guardianMinors: true,
+    });
+
+    const [off, on] = prisma.savedRole.findMany.mock.calls.map(
+      (call) => call[0].where,
+    );
+    expect(off).not.toHaveProperty("AND");
+    expect(on.AND).toEqual([
+      {
+        OR: [
+          {
+            talent: { isMinor: true },
+            role: roleAudienceWhere("KID_ONLY", now),
+          },
+          {
+            talent: { isMinor: false },
+            role: roleAudienceWhere("NO_KID", now),
+          },
+        ],
+      },
+    ]);
+    const { AND: _and, ...rest } = on;
+    expect(rest).toEqual(off);
   });
 });
 

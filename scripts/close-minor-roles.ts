@@ -10,15 +10,25 @@
  * queues ACCEPTED ones for an admin (BookingAttention, MINOR_ROLE). No
  * notifications are sent; see src/modules/project/minor-roles-cleanup.ts.
  *
- * UX phase B7: reads GUARDIAN_MINORS like the app; with it on, KID roles and
- * guardian-managed children's activity on them are left alone.
+ * UX phase B7: reads GUARDIAN_MINORS; with it on, KID roles and
+ * guardian-managed children's activity on them are left alone. B7 review:
+ * the variable must be set to "on" or "off", as the app runs. Unset, empty
+ * or anything else exits 2 before any database access:
+ *
+ *   GUARDIAN_MINORS=off pnpm data:close-minor-roles --dry-run
  */
 import { parseArgs } from "node:util";
 
 import { PrismaClient } from "@prisma/client";
 
-import { GuardianMinorsSwitch } from "../src/config/env.schema";
-import { closeMinorRoles } from "../src/modules/project/minor-roles-cleanup";
+import {
+  GuardianMinorsNotSetError,
+  closeMinorRoles,
+  scriptGuardianMinors,
+} from "../src/modules/project/minor-roles-cleanup";
+
+/** Exit code for a run refused before it started (no database access). */
+const EXIT_USAGE = 2;
 
 async function main(): Promise<void> {
   const { values } = parseArgs({
@@ -26,9 +36,17 @@ async function main(): Promise<void> {
     strict: true,
   });
   const dryRun = values["dry-run"] ?? false;
-  // UX phase B7: an unknown value fails here, before any read or write.
-  const guardianMinors =
-    GuardianMinorsSwitch.parse(process.env.GUARDIAN_MINORS) === "on";
+  // UX phase B7 (review): the switch must be set explicitly; checked here,
+  // before the client is made.
+  let guardianMinors: boolean;
+  try {
+    guardianMinors = scriptGuardianMinors(process.env.GUARDIAN_MINORS);
+  } catch (err) {
+    if (!(err instanceof GuardianMinorsNotSetError)) throw err;
+    // eslint-disable-next-line no-console
+    console.error(`[close-minor-roles] ${err.message}`);
+    process.exit(EXIT_USAGE);
+  }
 
   const prisma = new PrismaClient();
   try {

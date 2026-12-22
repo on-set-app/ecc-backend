@@ -925,12 +925,16 @@ describe("InvitationService — a guardian-managed child and a team member", () 
     expect(repo.create).not.toHaveBeenCalled();
   });
 
-  it("404s while the owner is not verified, and leaves the role off the sheet", async () => {
+  // B7 review, finding 1: a KID role is not open while the owner is not
+  // verified now (role-open.ts), so the invitation is refused as for any
+  // role that is not open, before the talent is looked at.
+  it("refuses ROLE_NOT_OPEN while the owner is not verified, and leaves the role off the sheet", async () => {
     const role = kidRole(NONE);
     const { service, repo, talentViews } = asEditor(LIVE, role);
-    await expect(service.invite("u-prod", INPUT)).rejects.toBeInstanceOf(
-      NotFoundError,
-    );
+    await expect(service.invite("u-prod", INPUT)).rejects.toMatchObject({
+      code: "INVITATION_NOT_ALLOWED",
+      params: { reason: "ROLE_NOT_OPEN" },
+    });
     expect(repo.create).not.toHaveBeenCalled();
 
     talentViews.assertProducerMayViewById.mockResolvedValue(child);

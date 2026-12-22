@@ -1,3 +1,6 @@
+import { spawnSync } from "node:child_process";
+import { join } from "node:path";
+
 import type { PrismaClient } from "@prisma/client";
 
 import { closeMinorRoles } from "../../src/modules/project/minor-roles-cleanup";
@@ -172,6 +175,7 @@ describe("integration — close minor roles", () => {
       adultOffer,
       app,
       booking,
+      role,
     };
   }
 
@@ -260,7 +264,14 @@ describe("integration — close minor roles", () => {
         child,
         "ISSUED",
       );
-      return { ...w, childOnKid, childOnAdult, legacyOnKid, childOffer };
+      return {
+        ...w,
+        child,
+        childOnKid,
+        childOnAdult,
+        legacyOnKid,
+        childOffer,
+      };
     }
 
     it("off: KID roles and a guardian-managed child's activity wind down as before", async () => {
@@ -283,8 +294,18 @@ describe("integration — close minor roles", () => {
       expect(report.offersCancelled).toContain(w.childOffer.id);
     });
 
-    it("on: a KID role and a guardian-managed child's activity on it stay; the rest winds down", async () => {
+    // B7 review: kidGroup (ageGroup KID, no ages) is a legacy KID role; a
+    // KID role's ages meet the KID rule (kidValid, 8-12).
+    it("on: a KID role and a guardian-managed child's activity on it stay; a legacy KID role and the rest wind down", async () => {
       const w = await guardianWorld();
+      const kidValid = await w.role({ ageGroup: "KID", ageMin: 8, ageMax: 12 });
+      const childOnValid = await w.app(kidValid.id, w.child, "SHORTLISTED");
+      const validOffer = await w.booking(
+        childOnValid.id,
+        kidValid.id,
+        w.child,
+        "ISSUED",
+      );
       const report = await closeMinorRoles(prisma, {
         now: NOW,
         dryRun: false,
@@ -292,33 +313,98 @@ describe("integration — close minor roles", () => {
       });
 
       expect(new Set(report.rolesClosed)).toEqual(
-        new Set([w.roles.kidRange.id, w.roles.teenMax.id]),
+        new Set([w.roles.kidRange.id, w.roles.kidGroup.id, w.roles.teenMax.id]),
       );
       expect(new Set(report.applicationsWithdrawn)).toEqual(
         new Set([
           w.apps.teenOnAdult.id,
           w.apps.flaggedOnAdult.id,
           w.childOnAdult.id,
+          w.childOnKid.id,
           w.legacyOnKid.id,
         ]),
       );
       expect(new Set(report.offersCancelled)).toEqual(
-        new Set([w.offerOnKid.id]),
+        new Set([w.offerOnKid.id, w.childOffer.id]),
       );
       expect(report.bookingsFlagged).toEqual([w.acceptedOnTeen.id]);
 
       const kidRole = await prisma.role.findUniqueOrThrow({
-        where: { id: w.roles.kidGroup.id },
+        where: { id: kidValid.id },
       });
       expect(kidRole.closedAt).toBeNull();
       const kept = await prisma.application.findUniqueOrThrow({
-        where: { id: w.childOnKid.id },
+        where: { id: childOnValid.id },
       });
       expect(kept.status).toBe("SHORTLISTED");
       const offer = await prisma.booking.findUniqueOrThrow({
-        where: { id: w.childOffer.id },
+        where: { id: validOffer.id },
       });
       expect(offer.status).toBe("ISSUED");
     });
+  });
+  // B7 review: the script itself. GUARDIAN_MINORS must be set to "on" or
+  // "off"; unset or empty exits non-zero before the database is touched.
+  describe("scripts/close-minor-roles.ts and GUARDIAN_MINORS", () => {
+    const ROOT = join(__dirname, "../..");
+    // A database nothing listens on: reaching it fails the run with exit 1.
+    const NOWHERE = "postgresql://nobody:nobody@127.0.0.1:1/nowhere";
+
+    function run(switchValue: string | undefined, databaseUrl: string) {
+      const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        DATABASE_URL: databaseUrl,
+      };
+      delete env.GUARDIAN_MINORS;
+      if (switchValue !== undefined) env.GUARDIAN_MINORS = switchValue;
+      const result = spawnSync(
+        join(ROOT, "node_modules/.bin/tsx"),
+        ["scripts/close-minor-roles.ts", "--dry-run"],
+        { cwd: ROOT, env, encoding: "utf8", timeout: 50_000 },
+      );
+      return { status: result.status, out: result.stdout + result.stderr };
+    }
+
+    it.each([
+      ["unset", undefined],
+      ["empty", ""],
+    ])(
+      "%s: exits 2 with the message, before any database access",
+      (_label, value) => {
+        const { status, out } = run(value, NOWHERE);
+        expect(status).toBe(2);
+        expect(out).toContain(
+          '[close-minor-roles] GUARDIAN_MINORS is not set. Set it to "on" or "off"',
+        );
+        expect(out).not.toContain("failed");
+      },
+    );
+
+    it("an unknown value exits 2 the same way", () => {
+      const { status, out } = run("yes", NOWHERE);
+      expect(status).toBe(2);
+      expect(out).toContain('GUARDIAN_MINORS must be "on" or "off"');
+    });
+
+    it("set: it goes on to the database (exit 1 where there is none)", () => {
+      const { status, out } = run("off", NOWHERE);
+      expect(status).toBe(1);
+      expect(out).toContain("[close-minor-roles] failed:");
+    });
+
+    it.each(["on", "off"])(
+      "%s: a dry run reports and writes nothing",
+      async (value) => {
+        const w = await world();
+        const { status, out } = run(value, process.env.DATABASE_URL!);
+        expect(status).toBe(0);
+        expect(out).toContain("DRY RUN");
+        expect(out).toContain(`GUARDIAN_MINORS ${value}`);
+        expect(out).toContain("would close roles: 3");
+        expect(await prisma.role.count({ where: { closedAt: null } })).toBe(
+          Object.keys(w.roles).length,
+        );
+      },
+    );
   });
 });

@@ -48,7 +48,11 @@ import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import { consentWrite } from "../consent/consent-write";
 import { GuardianMinors } from "../guardian/guardian-minors";
-import { ageGroupRefusal, isKidRole } from "../guardian/minor-reach";
+import {
+  ageGroupRefusal,
+  isKidRole,
+  type KidRoleFields,
+} from "../guardian/minor-reach";
 import { ProducerRepository } from "../producer/producer.repository";
 import {
   hiddenFromMember,
@@ -125,12 +129,13 @@ const AGE_GROUP_REFUSAL_MESSAGES: Record<AgeGroupRefusalReason, string> = {
 };
 
 /**
- * UX phase B7, switch on: a role for minors takes guardian-managed profiles
- * whose guardian consent is approved; any other role takes adults only.
+ * UX phase B7, switch on: a KID role takes guardian-managed profiles whose
+ * guardian consent is approved; any other role (a legacy KID role included)
+ * takes adults only.
  */
 function assertAgeGroupMayApply(
   talent: TalentProfile,
-  role: { readonly ageGroup: string | null },
+  role: KidRoleFields,
 ): void {
   const refusal = ageGroupRefusal(talent, role);
   if (refusal !== null) {
@@ -157,6 +162,8 @@ const ROLE_NOT_OPEN_MESSAGES: Record<RoleNotOpenReason, string> = {
   DEADLINE_PASSED: "The deadline for this role has passed",
   SHOOT_ENDED: "This role's shoot has already ended",
   OWNER_UNAVAILABLE: "This role is not currently accepting applications",
+  // UX phase B7: the owner's verification is not the talent's to learn.
+  OWNER_NOT_VERIFIED: "This role is not currently accepting applications",
   AGE_RANGE_NOT_ADULT: "This role is not currently accepting applications",
 };
 
@@ -813,7 +820,7 @@ export class ApplicationService {
   private async findOpenRole(
     roleId: string,
     guardianMinors: boolean,
-  ): Promise<{ id: string; ageGroup: string | null }> {
+  ): Promise<{ id: string } & KidRoleFields> {
     const role = await this.repo.findRoleForApply(roleId);
     if (!role) {
       throw new NotFoundError("Role not found");
@@ -822,7 +829,13 @@ export class ApplicationService {
     if (reason !== null) {
       throw new RoleNotOpenError(ROLE_NOT_OPEN_MESSAGES[reason]);
     }
-    return { id: role.id, ageGroup: role.ageGroup };
+    // UX phase B7: the ages too, which tell a KID role from a legacy one.
+    return {
+      id: role.id,
+      ageGroup: role.ageGroup,
+      ageMin: role.ageMin ?? null,
+      ageMax: role.ageMax ?? null,
+    };
   }
 
   /**

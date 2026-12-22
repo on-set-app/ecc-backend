@@ -1,6 +1,7 @@
 import type { Project, ProducerProfile, Role } from "@prisma/client";
 
 import {
+  AddRoleInput as AddRoleInputSchema,
   buildProjectTypeIndex,
   PROJECT_TYPE_TAXONOMY_SEED,
   type AddRoleInput,
@@ -2321,6 +2322,44 @@ describe("UX phase B7: roles for guardian-managed minors", () => {
     });
   });
 
+  // B7 review, nit (c): the PATCH answer carries `params.issues` as the
+  // create's (the schema's) does, issue for issue.
+  it("switch on: a PATCH's ROLE_AGE_BELOW_ADULT carries the create's params.issues", async () => {
+    const { svc, roleRepo } = makeService(VERIFIED, true);
+    roleRepo.findByIdWithProject.mockResolvedValue({
+      ...makeRoleRow(),
+      project: makeProjectRow(),
+    });
+    const created = AddRoleInputSchema.safeParse({
+      ...validAddRoleInput,
+      ageMin: 12,
+      ageMax: 14,
+    });
+    expect(created.success).toBe(false);
+    const createIssues = created.success ? [] : created.error.issues;
+
+    const error = await svc
+      .updateRole("u1", "r1", { ageMin: 12 })
+      .catch((e: unknown) => e);
+    expect(error).toMatchObject({
+      code: "ROLE_AGE_BELOW_ADULT",
+      params: { field: "ageMin", issues: createIssues },
+    });
+  });
+
+  it("switch off: a stored under-18 age answers without params, as before", async () => {
+    const { svc, roleRepo } = makeService(VERIFIED, false);
+    roleRepo.findByIdWithProject.mockResolvedValue({
+      ...makeRoleRow({ ageMin: 12, ageMax: 30 }),
+      project: makeProjectRow(),
+    });
+    const error = await svc
+      .updateRole("u1", "r1", { title: "New title" })
+      .catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: "ROLE_AGE_BELOW_ADULT" });
+    expect((error as { params?: unknown }).params).toEqual({});
+  });
+
   it("reopening a closed KID role: refused as before with the switch off, allowed on", async () => {
     const closedKid = {
       ...makeRoleRow({
@@ -2829,6 +2868,114 @@ describe("ProjectService.reopenApplications", () => {
       status: 409,
     });
     expect(repo.reopenAutoClosedRoles).not.toHaveBeenCalled();
+  });
+
+  // B7 review, finding 1: the bulk reopen applies the owner check the
+  // single-role reopen applies, so it cannot bring back a KID role while
+  // the project's owner is not verified now.
+  describe("UX phase B7: a KID role among the auto-closed roles", () => {
+    const autoClosed = (overrides: Partial<Role>) =>
+      makeRoleRow({
+        closedAt: new Date("2026-11-01T10:00:00Z"),
+        autoClosedAt: new Date("2026-11-01T10:00:00Z"),
+        ...overrides,
+      } as Partial<Role>);
+    const kid = autoClosed({ ageGroup: "KID", ageMin: 8, ageMax: 12 });
+    const VERIFIED = {
+      id: "p1",
+      userId: "u1",
+      verified: true,
+      verificationExpiresAt: null,
+    };
+    const LAPSED = {
+      ...VERIFIED,
+      verificationExpiresAt: new Date("2026-01-01T00:00:00Z"),
+    };
+    function reopenWith(
+      profile: Partial<ProducerProfile>,
+      roles: Role[],
+      guardianMinors: boolean,
+    ) {
+      const made = makeService(profile, guardianMinors);
+      const project = withRoles(makeProjectRow({ status: "PUBLISHED" }), roles);
+      made.repo.findById.mockResolvedValue(project);
+      made.repo.reopenAutoClosedRoles.mockResolvedValue({
+        reopened: roles.length,
+        project,
+      });
+      return made;
+    }
+
+    it("switch on: an owner not verified now gets 403 PRODUCER_NOT_VERIFIED and nothing reopens", async () => {
+      for (const profile of [{ ...VERIFIED, verified: false }, LAPSED]) {
+        const { svc, repo } = reopenWith(profile, [autoClosed({}), kid], true);
+        await expect(
+          svc.reopenApplications("u1", "pr1", { applyDeadline: future }),
+        ).rejects.toMatchObject({
+          code: "PRODUCER_NOT_VERIFIED",
+          status: 403,
+          title: "Verify your account to cast guardian-managed minors",
+        });
+        expect(repo.reopenAutoClosedRoles).not.toHaveBeenCalled();
+      }
+    });
+
+    it("switch on: a team member is told it is the owner's badge", async () => {
+      const made = makeService({ ...VERIFIED, id: "p9", userId: "u1" }, true);
+      made.team.members["pr1:u1"] = "EDITOR";
+      const project = withRoles(
+        makeProjectRow({ status: "PUBLISHED", producerId: "p2" }),
+        [kid],
+      );
+      made.repo.findById.mockResolvedValue(project);
+      made.producers.findById.mockResolvedValue({
+        id: "p2",
+        userId: "u2",
+        verified: false,
+        verificationExpiresAt: null,
+      });
+      await expect(
+        made.svc.reopenApplications("u1", "pr1", { applyDeadline: future }),
+      ).rejects.toMatchObject({
+        code: "PRODUCER_NOT_VERIFIED",
+        title:
+          "The project owner's account must be verified to cast guardian-managed minors",
+      });
+      expect(made.producers.findById).toHaveBeenCalledWith("p2");
+      expect(made.repo.reopenAutoClosedRoles).not.toHaveBeenCalled();
+    });
+
+    it("switch on: a verified owner reopens them", async () => {
+      const { svc, repo } = reopenWith(VERIFIED, [kid], true);
+      await svc.reopenApplications("u1", "pr1", { applyDeadline: future });
+      expect(repo.reopenAutoClosedRoles).toHaveBeenCalled();
+    });
+
+    it("switch on: a KID role closed by hand, or a legacy KID role, needs no badge", async () => {
+      const unverified = { ...VERIFIED, verified: false };
+      const byHand = makeRoleRow({
+        closedAt: new Date("2026-11-01T10:00:00Z"),
+        autoClosedAt: null,
+        ageGroup: "KID",
+        ageMin: 8,
+        ageMax: 12,
+      } as Partial<Role>);
+      const legacy = autoClosed({ ageGroup: "KID", ageMin: 20, ageMax: 30 });
+      const { svc, repo } = reopenWith(unverified, [byHand, legacy], true);
+      await svc.reopenApplications("u1", "pr1", { applyDeadline: future });
+      expect(repo.reopenAutoClosedRoles).toHaveBeenCalled();
+    });
+
+    it("switch off: the badge is not read; the answer is today's", async () => {
+      const { svc, repo, producers } = reopenWith(
+        { ...VERIFIED, verified: false },
+        [kid],
+        false,
+      );
+      await svc.reopenApplications("u1", "pr1", { applyDeadline: future });
+      expect(repo.reopenAutoClosedRoles).toHaveBeenCalled();
+      expect(producers.findById).not.toHaveBeenCalled();
+    });
   });
 
   it("refuses when nothing was auto-closed", async () => {
