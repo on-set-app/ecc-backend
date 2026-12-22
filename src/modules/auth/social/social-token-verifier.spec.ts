@@ -83,6 +83,8 @@ describe("SocialTokenVerifier.verifyApple", () => {
       email: "mona@example.com",
       emailVerified: true,
       isPrivateRelay: false,
+      // The client id the token was issued to (Sign in with Apple disconnect).
+      audience: "app.on-set",
     });
   });
 

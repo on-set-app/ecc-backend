@@ -787,6 +787,13 @@ model AuthIdentity {
   isPrivateRelay Boolean      @default(false)
   createdAt      DateTime     @default(now())
   lastUsedAt     DateTime     @default(now())
+  // Sign in with Apple disconnect (AppleRevocationService): Apple's refresh
+  // token for this identity, from the sign-in's authorization code, and the
+  // client id (bundle id) it was issued to, which the revoke must name. Only
+  // with the Apple key set; revoked and cleared when the account is deleted.
+  // Useless without the server's private key.
+  appleRefreshToken String?
+  appleClientId     String?
 
   @@unique([provider, subject])
   @@index([userId])

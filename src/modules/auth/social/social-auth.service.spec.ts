@@ -4,6 +4,7 @@ import type { PrismaService } from "../../../infra/prisma/prisma.service";
 import type { AuthService } from "../auth.service";
 import type { TokenService } from "../tokens/token.service";
 
+import type { AppleRevocationService } from "../apple/apple-revocation.service";
 import { SocialAuthService, appleFullName } from "./social-auth.service";
 import type {
   SocialTokenVerifier,
@@ -77,13 +78,15 @@ function makeDeps(verified: VerifiedIdentity) {
     verifyApple: jest.fn().mockResolvedValue(verified),
     verifyGoogle: jest.fn().mockResolvedValue(verified),
   };
+  const appleTokens = { rememberFromCode: jest.fn() };
   const service = new SocialAuthService(
     prisma as unknown as PrismaService,
     auth as unknown as AuthService,
     tokens as unknown as TokenService,
     verifier as unknown as SocialTokenVerifier,
+    appleTokens as unknown as AppleRevocationService,
   );
-  return { service, prisma, tx, auth, tokens };
+  return { service, prisma, tx, auth, tokens, appleTokens, verifier };
 }
 
 describe("SocialAuthService — linking never changes the account", () => {
@@ -306,5 +309,62 @@ describe("appleFullName: Apple's parts or the app's joined string", () => {
     ["x".repeat(121)],
   ])("%j → null (dropped, never refused)", (input) => {
     expect(appleFullName(input)).toBeNull();
+  });
+});
+
+describe("SocialAuthService — Sign in with Apple disconnect", () => {
+  it("after an Apple sign-in, hands the code and the token's client id on to be kept", async () => {
+    const user = makeUser();
+    const { service, prisma, appleTokens, auth } = makeDeps(
+      identity({ provider: "APPLE", subject: "001.a", audience: "app.on-set" }),
+    );
+    prisma.authIdentity.findUnique.mockResolvedValue({ id: "ai-1", user });
+
+    await service.apple({
+      identityToken: "t",
+      rawNonce: "n",
+      authorizationCode: "code-1",
+      intent: "signin",
+    });
+
+    expect(appleTokens.rememberFromCode).toHaveBeenCalledWith(
+      "001.a",
+      "app.on-set",
+      "code-1",
+    );
+    expect(
+      appleTokens.rememberFromCode.mock.invocationCallOrder[0],
+    ).toBeGreaterThan(auth.issueSession.mock.invocationCallOrder[0]);
+  });
+
+  it("passes no code when the app sends none, and Google never calls it", async () => {
+    const user = makeUser();
+    const apple = makeDeps(identity({ provider: "APPLE", subject: "001.a" }));
+    apple.prisma.authIdentity.findUnique.mockResolvedValue({
+      id: "ai-1",
+      user,
+    });
+    await apple.service.apple({
+      identityToken: "t",
+      rawNonce: "n",
+      intent: "signin",
+    });
+    expect(apple.appleTokens.rememberFromCode).toHaveBeenCalledWith(
+      "001.a",
+      undefined,
+      undefined,
+    );
+
+    const google = makeDeps(identity());
+    google.prisma.authIdentity.findUnique.mockResolvedValue({
+      id: "ai-2",
+      user,
+    });
+    await google.service.google({
+      idToken: "t",
+      rawNonce: "n",
+      intent: "signin",
+    });
+    expect(google.appleTokens.rememberFromCode).not.toHaveBeenCalled();
   });
 });

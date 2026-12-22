@@ -43,6 +43,8 @@ export interface VerifiedIdentity {
   readonly emailVerified: boolean;
   /** An Apple "Hide My Email" relay address. */
   readonly isPrivateRelay: boolean;
+  /** Apple: the client id (bundle id) the token was issued to (`aud`). */
+  readonly audience?: string | null;
 }
 
 export type SocialTokenProblem = "EXPIRED" | "NONCE_MISMATCH" | "INVALID";
@@ -108,6 +110,7 @@ export class SocialTokenVerifier {
       isPrivateRelay:
         isTrue(payload.is_private_email) ||
         (email?.endsWith(`@${APPLE_PRIVATE_RELAY_DOMAIN}`) ?? false),
+      audience: typeof payload.aud === "string" ? payload.aud : null,
     };
   }
 

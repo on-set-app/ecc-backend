@@ -13,6 +13,7 @@ import {
 import { PrincipalStatusService } from "../../infra/principal/principal-status.service";
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
+import { AppleRevocationService } from "../auth/apple/apple-revocation.service";
 import { readTypePending, toTokenUser } from "../auth/session-user";
 import { GuardianMinors } from "../guardian/guardian-minors";
 
@@ -32,6 +33,8 @@ export class UsersService {
     private readonly events: EventEmitter2,
     // UX phase B7: the `guardian` flag of the session user.
     private readonly guardianMinors: GuardianMinors,
+    // Sign in with Apple disconnect on account deletion.
+    private readonly appleTokens: AppleRevocationService,
   ) {}
 
   /**
@@ -163,5 +166,8 @@ export class UsersService {
     for (const payload of events.applicationsWithdrawn) {
       await emitSettled(this.events, Events.ApplicationWithdrawn, payload);
     }
+    // Apple requires revoking the user's Apple tokens on deletion. After the
+    // commit and best-effort: skipped without the key, never fails this.
+    await this.appleTokens.revokeForUser(userId);
   }
 }

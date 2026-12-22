@@ -352,6 +352,11 @@ export const AppleSignInInput = z.object({
       }),
     ])
     .nullish(),
+  // Sign in with Apple disconnect: the credential's one-time
+  // `authorizationCode`. Optional; send it on every Apple sign-in. With the
+  // server's Apple key set, it is exchanged for the token that is revoked
+  // when the account is deleted. Never refused: a bad code changes nothing.
+  authorizationCode: z.string().min(1).max(SOCIAL_TOKEN_MAX_LENGTH).nullish(),
   ...SocialSignupFields,
 });
 export type AppleSignInInput = z.infer<typeof AppleSignInInput>;

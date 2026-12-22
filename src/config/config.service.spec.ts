@@ -374,6 +374,7 @@ describe("ON-SET 2 security config (client links)", () => {
       expect(svc.socialAuth).toEqual({
         appleClientIds: [],
         googleClientIds: [],
+        appleSignInKey: null,
       });
     });
 
@@ -396,6 +397,70 @@ describe("ON-SET 2 security config (client links)", () => {
       expect(svc.socialAuth.googleClientIds).toEqual([
         "web.apps.googleusercontent.com",
       ]);
+    });
+
+    describe("Sign in with Apple key (disconnect on deletion)", () => {
+      const PEM =
+        "-----BEGIN PRIVATE KEY-----\nMIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBHkwdwIBAQQg\n-----END PRIVATE KEY-----";
+      const key = {
+        APPLE_TEAM_ID: "ABCDE12345",
+        APPLE_KEY_ID: "KEY1234567",
+        APPLE_PRIVATE_KEY: PEM,
+      };
+
+      it("is null when unset or blank, in production too", () => {
+        expect(
+          AppConfigService.fromProcessEnv(productionEnv()).socialAuth
+            .appleSignInKey,
+        ).toBeNull();
+        expect(
+          AppConfigService.fromProcessEnv({
+            ...validEnv(),
+            APPLE_TEAM_ID: "",
+            APPLE_KEY_ID: "",
+            APPLE_PRIVATE_KEY: "",
+          }).socialAuth.appleSignInKey,
+        ).toBeNull();
+      });
+
+      it("reads all three, with literal \\n in the key read as newlines", () => {
+        const svc = AppConfigService.fromProcessEnv({
+          ...validEnv(),
+          ...key,
+          APPLE_PRIVATE_KEY: PEM.replace(/\n/g, "\\n"),
+        });
+        expect(svc.socialAuth.appleSignInKey).toEqual({
+          teamId: "ABCDE12345",
+          keyId: "KEY1234567",
+          privateKey: PEM,
+        });
+      });
+
+      it("refuses a partial key, a malformed id or a key that is not PEM", () => {
+        for (const missing of Object.keys(key)) {
+          expect(() =>
+            AppConfigService.fromProcessEnv({
+              ...validEnv(),
+              ...key,
+              [missing]: undefined,
+            }),
+          ).toThrow(/together/);
+        }
+        expect(() =>
+          AppConfigService.fromProcessEnv({
+            ...validEnv(),
+            ...key,
+            APPLE_TEAM_ID: "abc",
+          }),
+        ).toThrow(/Team ID/);
+        expect(() =>
+          AppConfigService.fromProcessEnv({
+            ...validEnv(),
+            ...key,
+            APPLE_PRIVATE_KEY: "not a key",
+          }),
+        ).toThrow(/PEM/);
+      });
     });
 
     it("ignores a PASSWORD_RESET_URL_BASE left in the environment (UX phase B1: no reset links)", () => {

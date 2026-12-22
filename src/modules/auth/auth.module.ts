@@ -10,6 +10,7 @@ import { UsersModule } from "../users/users.module";
 import { AccountCodeService } from "./account-code/account-code.service";
 import { EmailVerificationService } from "./account-code/email-verification.service";
 import { AuthRateLimitSweepCron } from "./auth-rate-limit-sweep.cron";
+import { AppleModule } from "./apple/apple.module";
 import { AuthController } from "./auth.controller";
 import { AuthService } from "./auth.service";
 import { OtpService } from "./otp/otp.service";
@@ -32,6 +33,8 @@ import { TokenService } from "./tokens/token.service";
     JwtModule.register({}),
     UsersModule,
     ReferralModule,
+    // Sign in with Apple disconnect (SocialAuthService keeps the token).
+    AppleModule,
   ],
   controllers: [AuthController],
   providers: [

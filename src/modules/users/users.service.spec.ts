@@ -9,6 +9,7 @@ import {
 } from "../../common/errors/domain-errors";
 import type { PrincipalStatusService } from "../../infra/principal/principal-status.service";
 import type { PrismaService } from "../../infra/prisma/prisma.service";
+import type { AppleRevocationService } from "../auth/apple/apple-revocation.service";
 import { GuardianMinors } from "../guardian/guardian-minors";
 
 import { UsersService } from "./users.service";
@@ -31,6 +32,7 @@ type PrismaMock = {
 const principals = { invalidate: jest.fn().mockResolvedValue(undefined) };
 const PRINCIPALS = principals as unknown as PrincipalStatusService;
 const EVENTS = { emitAsync: jest.fn() } as unknown as EventEmitter2;
+const APPLE = { revokeForUser: jest.fn() };
 
 function makePrisma(): PrismaMock {
   const prisma: PrismaMock = {
@@ -71,6 +73,7 @@ describe("UsersService.recordConsent", () => {
       PRINCIPALS,
       EVENTS,
       GuardianMinors.fixed(false),
+      APPLE as unknown as AppleRevocationService,
     );
 
     await svc.recordConsent(
@@ -107,6 +110,7 @@ describe("UsersService.recordConsent", () => {
       PRINCIPALS,
       EVENTS,
       GuardianMinors.fixed(false),
+      APPLE as unknown as AppleRevocationService,
     );
 
     await expect(
@@ -140,6 +144,7 @@ describe("UsersService.softDeleteAccount", () => {
       PRINCIPALS,
       EVENTS,
       GuardianMinors.fixed(false),
+      APPLE as unknown as AppleRevocationService,
     );
     await svc.softDeleteAccount("u1");
 
@@ -154,6 +159,28 @@ describe("UsersService.softDeleteAccount", () => {
     const talentCall = prisma.talentProfile.updateMany.mock.calls[0][0];
     expect(talentCall.data).toMatchObject({ visibility: "HIDDEN" });
     expect(talentCall.where).toMatchObject({ userId: "u1", deletedAt: null });
+    // Sign in with Apple disconnect, after the commit.
+    expect(APPLE.revokeForUser).toHaveBeenCalledWith("u1");
+    expect(APPLE.revokeForUser.mock.invocationCallOrder[0]).toBeGreaterThan(
+      prisma.$transaction.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("revokes nothing for an account it does not delete", async () => {
+    APPLE.revokeForUser.mockClear();
+    const prisma = makePrisma();
+    prisma.user.findUnique.mockResolvedValue(null);
+    const svc = new UsersService(
+      prisma as unknown as PrismaService,
+      PRINCIPALS,
+      EVENTS,
+      GuardianMinors.fixed(false),
+      APPLE as unknown as AppleRevocationService,
+    );
+    await expect(svc.softDeleteAccount("u1")).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    expect(APPLE.revokeForUser).not.toHaveBeenCalled();
   });
 
   it("throws NotFound when user does not exist", async () => {
@@ -164,6 +191,7 @@ describe("UsersService.softDeleteAccount", () => {
       PRINCIPALS,
       EVENTS,
       GuardianMinors.fixed(false),
+      APPLE as unknown as AppleRevocationService,
     );
     await expect(svc.softDeleteAccount("u1")).rejects.toBeInstanceOf(
       NotFoundError,
@@ -181,6 +209,7 @@ describe("UsersService.softDeleteAccount", () => {
       PRINCIPALS,
       EVENTS,
       GuardianMinors.fixed(false),
+      APPLE as unknown as AppleRevocationService,
     );
     await expect(svc.softDeleteAccount("u1")).rejects.toBeInstanceOf(
       NotFoundError,
@@ -201,6 +230,7 @@ describe("UsersService.softDeleteAccount — suspension (QA 2026-11-02)", () => 
       PRINCIPALS,
       EVENTS,
       GuardianMinors.fixed(false),
+      APPLE as unknown as AppleRevocationService,
     );
     await expect(svc.softDeleteAccount("u1")).rejects.toBeInstanceOf(
       AccountSuspendedError,
@@ -217,6 +247,7 @@ describe("UsersService.setFullName", () => {
       PRINCIPALS,
       EVENTS,
       GuardianMinors.fixed(false),
+      APPLE as unknown as AppleRevocationService,
     );
 
     await svc.setFullName("u1", "Mona Zaki");
