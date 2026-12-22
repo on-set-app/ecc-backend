@@ -24,7 +24,7 @@ import {
 } from "../enums";
 
 import { TalentCategoryField } from "./category";
-import { addCodedIssue } from "./common";
+import { ISSUE_APP_CODE_PARAM, addCodedIssue } from "./common";
 import { actionConsentsInput } from "./consent";
 import { MEDIA_ALLOWED_IMAGE_TYPES, MEDIA_MAX_IMAGE_BYTES } from "./media";
 import { SkillLevelCriteriaFields } from "./skill-level-criteria";
@@ -489,6 +489,20 @@ export function isAdultAgeRangeValid(d: {
 }
 
 export const ROLE_AGE_BELOW_ADULT_MESSAGE = `A role must target ages ${ADULT_MIN_AGE} and over`;
+
+/**
+ * UX phase B7: the issue a role body's schema reports for ROLE_AGE_BELOW_ADULT
+ * (refineAdultAge below), for the answers that check the ages outside the
+ * schema (a patch with the switch on) to carry the same `params.issues`.
+ */
+export function roleAgeBelowAdultIssue(): z.ZodIssue {
+  return {
+    code: z.ZodIssueCode.custom,
+    path: ["ageMin"],
+    message: ROLE_AGE_BELOW_ADULT_MESSAGE,
+    params: { [ISSUE_APP_CODE_PARAM]: ErrorCodes.ROLE_AGE_BELOW_ADULT },
+  };
+}
 
 function refineAdultAge(
   d: {

@@ -30,6 +30,7 @@ import {
   ShootModes,
   type ProjectType,
   ROLE_AGE_BELOW_ADULT_MESSAGE,
+  roleAgeBelowAdultIssue,
   deriveShootWindow,
   hasApplyDeadlinePassed,
   hasShootEnded,
@@ -1543,11 +1544,14 @@ export class ProjectService {
     if (!this.isKidRoleNow(role)) {
       if (!isAdultAgeRangeValid(role)) {
         // Switch on, a role body's ages are checked here rather than by its
-        // schema, so the answer names the field as the schema's would.
+        // schema, so the answer names the field, and carries the issue, as
+        // the schema's would (B7 review: a PATCH answered without `issues`).
         throw new RoleAgeBelowAdultError(
           ROLE_AGE_BELOW_ADULT_MESSAGE,
           undefined,
-          this.guardianMinors.isOn() ? { field: "ageMin" } : undefined,
+          this.guardianMinors.isOn()
+            ? { field: "ageMin", issues: [roleAgeBelowAdultIssue()] }
+            : undefined,
         );
       }
       return;

@@ -135,7 +135,8 @@ unchanged.
   `400 ROLE_AGE_BELOW_ADULT`).
 - On: `ageGroup` may be `"KID"`. A KID role (as it will be stored) with no `ageMax`, or a bound
   above 17 → `400 ROLE_KID_AGE_RANGE`, `params.field` `"ageMin"` or `"ageMax"`. Any other role keeps
-  the adult rule (`400 ROLE_AGE_BELOW_ADULT`, `params.field: "ageMin"`).
+  the adult rule (`400 ROLE_AGE_BELOW_ADULT`, `params.field: "ageMin"` and `params.issues`, the
+  create's issue list, on create and on PATCH alike).
 - On: creating, editing, submitting or reopening a KID role needs the project owner to be a
   verified producer → `403 PRODUCER_NOT_VERIFIED`.
 

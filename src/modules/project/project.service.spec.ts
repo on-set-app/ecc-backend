@@ -1,6 +1,7 @@
 import type { Project, ProducerProfile, Role } from "@prisma/client";
 
 import {
+  AddRoleInput as AddRoleInputSchema,
   buildProjectTypeIndex,
   PROJECT_TYPE_TAXONOMY_SEED,
   type AddRoleInput,
@@ -2319,6 +2320,44 @@ describe("UX phase B7: roles for guardian-managed minors", () => {
       code: "ROLE_AGE_BELOW_ADULT",
       params: { field: "ageMin" },
     });
+  });
+
+  // B7 review, nit (c): the PATCH answer carries `params.issues` as the
+  // create's (the schema's) does, issue for issue.
+  it("switch on: a PATCH's ROLE_AGE_BELOW_ADULT carries the create's params.issues", async () => {
+    const { svc, roleRepo } = makeService(VERIFIED, true);
+    roleRepo.findByIdWithProject.mockResolvedValue({
+      ...makeRoleRow(),
+      project: makeProjectRow(),
+    });
+    const created = AddRoleInputSchema.safeParse({
+      ...validAddRoleInput,
+      ageMin: 12,
+      ageMax: 14,
+    });
+    expect(created.success).toBe(false);
+    const createIssues = created.success ? [] : created.error.issues;
+
+    const error = await svc
+      .updateRole("u1", "r1", { ageMin: 12 })
+      .catch((e: unknown) => e);
+    expect(error).toMatchObject({
+      code: "ROLE_AGE_BELOW_ADULT",
+      params: { field: "ageMin", issues: createIssues },
+    });
+  });
+
+  it("switch off: a stored under-18 age answers without params, as before", async () => {
+    const { svc, roleRepo } = makeService(VERIFIED, false);
+    roleRepo.findByIdWithProject.mockResolvedValue({
+      ...makeRoleRow({ ageMin: 12, ageMax: 30 }),
+      project: makeProjectRow(),
+    });
+    const error = await svc
+      .updateRole("u1", "r1", { title: "New title" })
+      .catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: "ROLE_AGE_BELOW_ADULT" });
+    expect((error as { params?: unknown }).params).toEqual({});
   });
 
   it("reopening a closed KID role: refused as before with the switch off, allowed on", async () => {

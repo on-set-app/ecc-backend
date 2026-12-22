@@ -1335,6 +1335,38 @@ describe("integration — guardian-managed minors (UX B7)", () => {
         .expect(200);
     });
 
+    // Nit (c): a PATCH's ROLE_AGE_BELOW_ADULT carries the create's
+    // params.issues; switch off, PATCH answers exactly as before.
+    it("ROLE_AGE_BELOW_ADULT: PATCH answers with the create's params", async () => {
+      const producer = await makeProducer();
+      const { projectId, roleIds } = await makeProject(
+        producer.producerId,
+        "DRAFT",
+      );
+      const created = await addRole(onServer, producer.token, projectId, {
+        ageMin: 12,
+        ageMax: 30,
+      }).expect(400);
+      const patched = await http(onServer)
+        .patch(`/v1/roles/${roleIds[0]}`)
+        .set(auth(producer.token))
+        .send({ ageMin: 12 })
+        .expect(400);
+      expect(patched.body.code).toBe("ROLE_AGE_BELOW_ADULT");
+      expect(patched.body.params).toEqual(created.body.params);
+      expect(patched.body.params).toMatchObject({
+        field: "ageMin",
+        issues: [{ path: ["ageMin"] }],
+      });
+      // Switch off: the schema answers PATCH, as before.
+      const offPatch = await http(offServer)
+        .patch(`/v1/roles/${roleIds[0]}`)
+        .set(auth(producer.token))
+        .send({ ageMin: 12 })
+        .expect(400);
+      expect(offPatch.body.params).toEqual(created.body.params);
+    });
+
     // Finding 2: a KID row whose ages break the KID rule (no ages, an adult
     // or a mixed range) is a legacy KID role: switch on, adults get the
     // switch-off answer on it and children never reach it.
