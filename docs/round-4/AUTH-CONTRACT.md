@@ -81,7 +81,7 @@ All are `@Public()`, JSON, under `/v1/auth`. "429" everywhere below is the exist
 | `POST /v1/auth/password/login` | `{ email, password }` | 200 `TokenPair`, `isNewAccount: false` | 401 `INVALID_CREDENTIALS`; 403 `ACCOUNT_LOCKED`; 400 `VALIDATION_FAILED`; 503 `AUTH_BUSY`; 429 |
 | `POST /v1/auth/password/forgot` | `{ email, locale?: "en"\|"ar" }` | 204, always, after about 1 s | 400 `VALIDATION_FAILED`; 429 |
 | `POST /v1/auth/password/reset` | `{ token, password }` | 200 `TokenPair`, `isNewAccount: false` | 400 `RESET_TOKEN_INVALID`; 400 `RESET_TOKEN_EXPIRED`; 400 `WEAK_PASSWORD`; 403 `ACCOUNT_LOCKED`; 400 `VALIDATION_FAILED`; 503 `AUTH_BUSY`; 429 |
-| `POST /v1/auth/apple` | `{ identityToken, rawNonce, fullName?: { givenName?, familyName? }, intent: "signup"\|"signin", role?, referralCode?, deviceId?, consent? }` | 200 `TokenPair` (`isNewAccount` true only when created) | 401 `SOCIAL_TOKEN_INVALID`; 409 `SOCIAL_EMAIL_UNVERIFIED`; 404 `ACCOUNT_NOT_FOUND`; 409 `EMAIL_IN_USE`; 403 `ACCOUNT_LOCKED`; 400 `VALIDATION_FAILED`; 400 `REFERRAL_CODE_REQUIRED` / `REFERRAL_CODE_INVALID` / `EMAIL_NOT_ALLOWED`; 400 `CONSENT_VERSION_UNKNOWN`; 503 `AUTH_PROVIDER_NOT_CONFIGURED`; 503 `AUTH_PROVIDER_UNAVAILABLE`; 429 |
+| `POST /v1/auth/apple` | `{ identityToken, rawNonce, fullName?: { givenName?, familyName? } \| string, intent: "signup"\|"signin", role?, referralCode?, deviceId?, consent? }` | 200 `TokenPair` (`isNewAccount` true only when created) | 401 `SOCIAL_TOKEN_INVALID`; 409 `SOCIAL_EMAIL_UNVERIFIED`; 404 `ACCOUNT_NOT_FOUND`; 409 `EMAIL_IN_USE`; 403 `ACCOUNT_LOCKED`; 400 `VALIDATION_FAILED`; 400 `REFERRAL_CODE_REQUIRED` / `REFERRAL_CODE_INVALID` / `EMAIL_NOT_ALLOWED`; 400 `CONSENT_VERSION_UNKNOWN`; 503 `AUTH_PROVIDER_NOT_CONFIGURED`; 503 `AUTH_PROVIDER_UNAVAILABLE`; 429 |
 | `POST /v1/auth/google` | `{ idToken, rawNonce?, intent, role?, referralCode?, deviceId?, consent? }` | as Apple | as Apple |
 | `PATCH /v1/me` (authenticated) | `{ fullName }` | 200 `{ fullName }` (the stored value) | 400 `VALIDATION_FAILED`; 401; 403 `ACCOUNT_SUSPENDED` |
 
@@ -207,8 +207,9 @@ The server verifies the token (§4), then finds the account:
 - **Signing in or linking never changes the account's `role`, `accountType`, referral attachment or
   `fullName`.** The one exception: **Apple's first-time name fills `fullName` when it is `null`**
   (Apple sends the name to the app only on the very first authorisation; the app forwards it as
-  `fullName.givenName` / `familyName`; it is cleaned with the same `SafeNameField(2, 120)` rule and
-  dropped if unusable). Google never sets the name.
+  `fullName.givenName` / `familyName`, or as one string already joined, which build 21 sends
+  (2026-12-22); either way it is cleaned with the same `SafeNameField(2, 120)` rule and dropped if
+  unusable). Google never sets the name.
 - **Apple "Hide My Email"**: a relay address (`…@privaterelay.appleid.com`) never matches a round-3
   account created with the person's real address, so `intent: "signin"` answers
   **404 `ACCOUNT_NOT_FOUND`**. The app then suggests "Sign in with your email code" or

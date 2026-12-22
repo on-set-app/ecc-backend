@@ -4,7 +4,7 @@ import type { PrismaService } from "../../../infra/prisma/prisma.service";
 import type { AuthService } from "../auth.service";
 import type { TokenService } from "../tokens/token.service";
 
-import { SocialAuthService } from "./social-auth.service";
+import { SocialAuthService, appleFullName } from "./social-auth.service";
 import type {
   SocialTokenVerifier,
   VerifiedIdentity,
@@ -151,6 +151,26 @@ describe("SocialAuthService — linking never changes the account", () => {
     });
   });
 
+  it("Apple's first-time name sent as one string (app build 21) fills a null fullName too", async () => {
+    const user = makeUser({ fullName: null });
+    const { service, prisma } = makeDeps(
+      identity({ provider: "APPLE", subject: "001.a" }),
+    );
+    prisma.authIdentity.findUnique.mockResolvedValue({ id: "ai-1", user });
+
+    await service.apple({
+      identityToken: "t",
+      rawNonce: "n",
+      fullName: "  Mona   Zaki ",
+      intent: "signin",
+    });
+
+    expect(prisma.user.update).toHaveBeenCalledWith({
+      where: { id: "user-1" },
+      data: { fullName: "Mona Zaki" },
+    });
+  });
+
   it("an unproven account linked by a verified email loses its password and sessions (takeover guard)", async () => {
     const { service, prisma, tx, tokens } = makeDeps(identity());
     prisma.user.findUnique.mockResolvedValue(
@@ -263,5 +283,28 @@ describe("SocialAuthService — linking never changes the account", () => {
       service.google({ idToken: "t", intent: "signin" }),
     ).rejects.toMatchObject({ code: "ACCOUNT_NOT_FOUND" });
     expect(tx.authIdentity.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("appleFullName: Apple's parts or the app's joined string", () => {
+  it.each([
+    [{ givenName: "Mona", familyName: "Zaki" }, "Mona Zaki"],
+    [{ givenName: " Mona ", familyName: null }, "Mona"],
+    ["Mona Zaki", "Mona Zaki"],
+    ["  Mona \t  Nour   Zaki ", "Mona Nour Zaki"],
+  ])("%j → %j", (input, expected) => {
+    expect(appleFullName(input)).toBe(expected);
+  });
+
+  it.each([
+    [null],
+    [undefined],
+    [""],
+    ["   "],
+    ["M"],
+    [{ givenName: null, familyName: null }],
+    ["x".repeat(121)],
+  ])("%j → null (dropped, never refused)", (input) => {
+    expect(appleFullName(input)).toBeNull();
   });
 });

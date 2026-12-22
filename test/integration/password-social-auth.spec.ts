@@ -1129,6 +1129,33 @@ describe("integration — email + password, Apple and Google sign-in (round 4)",
       }
     });
 
+    it("takes Apple's first-time name as one string, as app build 21 sends it", async () => {
+      const subject = nextSub("apple");
+      const created = await apple(
+        { subject, email },
+        { intent: "signup", consent: CONSENT, fullName: " Mona  Zaki " },
+      );
+      expect(created.status).toBe(200);
+      expect(created.body.isNewAccount).toBe(true);
+      expect(created.body.user.fullName).toBe("Mona Zaki");
+
+      // A string that is no usable name is dropped; the sign-in goes on.
+      const again = await apple(
+        { subject, email: null },
+        { intent: "signin", fullName: "M" },
+      );
+      expect(again.status).toBe(200);
+      expect(again.body.user.fullName).toBe("Mona Zaki");
+
+      // Only absurd lengths are refused, as before for the parts.
+      const tooLong = await apple(
+        { subject, email: null },
+        { intent: "signin", fullName: "x".repeat(401) },
+      );
+      expect(tooLong.status).toBe(400);
+      expect(tooLong.body.code).toBe("VALIDATION_FAILED");
+    });
+
     it("accepts the dev bundle id as audience", async () => {
       const res = await apple(
         {

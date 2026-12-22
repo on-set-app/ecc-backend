@@ -274,14 +274,20 @@ export class SocialAuthService {
   }
 }
 
-/** "Given Family" from Apple's name parts, sanitised as any name; else null. */
+/**
+ * "Given Family" from Apple's name parts, or the name the app already joined,
+ * sanitised as any name; else null.
+ */
 export function appleFullName(
   name: AppleSignInInput["fullName"],
 ): string | null {
-  const joined = [name?.givenName, name?.familyName]
-    .map((part) => part?.trim())
-    .filter(Boolean)
-    .join(" ");
+  const joined =
+    typeof name === "string"
+      ? name.trim().replace(/\s+/g, " ")
+      : [name?.givenName, name?.familyName]
+          .map((part) => part?.trim())
+          .filter(Boolean)
+          .join(" ");
   if (!joined) return null;
   const parsed = FullName.safeParse(joined);
   return parsed.success ? parsed.data : null;
