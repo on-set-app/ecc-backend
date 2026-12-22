@@ -13,7 +13,7 @@ import { HiddenFilter, HiddenState } from "./admin-moderation";
 import { MediaAssetView } from "./media";
 import { ProducerAdminAccountFields } from "./producer";
 import { ProjectView } from "./project";
-import { ReportSubjectTypeValues, ReportView } from "./report";
+import { ReportTargetTypeValues, ReportView } from "./report";
 import { ProducerVerificationSummary, VerificationView } from "./verification";
 
 // =============================================================================
@@ -62,7 +62,8 @@ export const AdminUserListQuery = z
 export type AdminUserListQuery = z.infer<typeof AdminUserListQuery>;
 
 export const AdminResolveSubjectQuery = z.object({
-  subjectType: z.enum(ReportSubjectTypeValues),
+  // UX phase B8: a GENERAL report has no subject, so it is not a type here.
+  subjectType: z.enum(ReportTargetTypeValues),
   subjectId: z.string().trim().min(1).max(64),
 });
 export type AdminResolveSubjectQuery = z.infer<typeof AdminResolveSubjectQuery>;

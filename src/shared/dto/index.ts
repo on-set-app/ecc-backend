@@ -33,4 +33,7 @@ export * from "./project";
 export * from "./common";
 // UX phase B5: stored tick boxes.
 export * from "./consent";
+// UX phase B8: support requests and the multi-line safe text field.
+export * from "./safe-text";
+export * from "./support";
 export * from "./admin-metrics";

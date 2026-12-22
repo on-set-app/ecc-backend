@@ -200,9 +200,10 @@ describe("integration — admin metrics query budget", () => {
   });
 
   // Before the review fix (measured the same way): queues 26, activity 26.
-  it("a queues computation is 8 statements: one count + one preview per queue", async () => {
+  // UX phase B8: +1, the open support request count.
+  it("a queues computation is 9 statements: one count + one preview per queue, and the open support count", async () => {
     const queues = ctx.app.get(AdminMetricsQueuesService);
-    expect(await countStatements(() => queues.queues())).toBe(8);
+    expect(await countStatements(() => queues.queues())).toBe(9);
   });
 
   it("an activity computation stays within its budget", async () => {
@@ -215,7 +216,7 @@ describe("integration — admin metrics query budget", () => {
 
   it("serves repeat polls from the cache; older activity pages bypass it", async () => {
     const controller = ctx.app.get(AdminMetricsController);
-    expect(await countStatements(() => controller.queues())).toBe(8);
+    expect(await countStatements(() => controller.queues())).toBe(9);
     expect(await countStatements(() => controller.queues())).toBe(0);
 
     const firstPage = () => controller.activity({ limit: 30 });

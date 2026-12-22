@@ -60,6 +60,7 @@ import { ProjectTypeTaxonomyModule } from "./modules/project-type-taxonomy/proje
 import { PublicModule } from "./modules/public/public.module";
 import { SavedSearchModule } from "./modules/saved-search/saved-search.module";
 import { SkillTaxonomyModule } from "./modules/skill-taxonomy/skill-taxonomy.module";
+import { SupportModule } from "./modules/support/support.module";
 import { TalentModule } from "./modules/talent/talent.module";
 import { UsersModule } from "./modules/users/users.module";
 import { VerificationModule } from "./modules/verification/verification.module";
@@ -120,6 +121,8 @@ import { VerificationModule } from "./modules/verification/verification.module";
     UsersModule,
     // UX phase B5: GET /v1/me/consents.
     ConsentModule,
+    // UX phase B8: POST /v1/support and /v1/admin/support-requests.
+    SupportModule,
     HealthModule,
     CronModule,
   ],

@@ -70,6 +70,8 @@ export interface ApplicationForBookingPreflight {
       readonly id: string;
       readonly status: Application["status"] | string;
       readonly producerId: string;
+      /** UX phase B8: the latest day an offer's replyBy may name. */
+      readonly shootStart: Date | null;
     };
   };
 }
@@ -116,7 +118,12 @@ export class BookingRepository {
             payStatus: true,
             payAmountEgp: true,
             project: {
-              select: { id: true, status: true, producerId: true },
+              select: {
+                id: true,
+                status: true,
+                producerId: true,
+                shootStart: true,
+              },
             },
           },
         },
@@ -475,6 +482,36 @@ export class BookingRepository {
         where: { id: bookingId },
         include: this.fullInclude,
       });
+    });
+  }
+
+  /**
+   * UX phase B8: stamp one of the talent's own columns (attendance
+   * confirmed, shoot done) on an ACCEPTED booking, once. The status does not
+   * move. Under the Application lock and the BOOKING_CLOSED check, like every
+   * talent action. A repeat (or a parallel twin) keeps the first time.
+   *
+   * Returns the booking once the column is set (now, or by a parallel
+   * twin), or null when it left ACCEPTED unstamped since the service read it.
+   */
+  async stampTalentSideInTransaction(
+    bookingId: string,
+    applicationId: string,
+    pair: BookingPair,
+    column: "talentAttendanceConfirmedAt" | "talentCompletedAt",
+  ): Promise<BookingWithEmbeds | null> {
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockApplication(tx, applicationId);
+      await assertBookingOpen(tx, pair);
+      await tx.booking.updateMany({
+        where: { id: bookingId, status: "ACCEPTED", [column]: null },
+        data: { [column]: new Date() },
+      });
+      const booking = await tx.booking.findUniqueOrThrow({
+        where: { id: bookingId },
+        include: this.fullInclude,
+      });
+      return booking[column] !== null ? booking : null;
     });
   }
 

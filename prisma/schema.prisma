@@ -472,6 +472,11 @@ model User {
   // hydrate or on a manual locale toggle. (Pre-Phase-2 rows keep whatever
   // they had — the default flip is not backfilled.)
   locale           String        @default("ar")
+  // UX phase B8: the account's push switch (GET/PATCH
+  // /v1/me/notification-settings). False: no push of any kind reaches its
+  // devices; bell rows are written as always and device tokens stay
+  // registered, so switching back on works at once.
+  pushEnabled      Boolean       @default(true)
   // Talent referral program (docs/referral/CONTRACT.md). Set together with
   // the ReferralRedemption row when a talent signs up with a code:
   // referredByUserId only for a PERSONAL code (its owner), referralCodeId for
@@ -504,6 +509,8 @@ model User {
   clientLinks          ClientLink[]
   authIdentities       AuthIdentity[]
   passwordResetTokens  PasswordResetToken[]
+  supportRequests      SupportRequest[]     @relation("supportRequester")
+  supportResolved      SupportRequest[]     @relation("supportResolver")
 
   @@index([role, createdAt])
   @@index([deletedAt])
@@ -1488,16 +1495,16 @@ model Verification {
 // Application.status = SHORTLISTED, which is the single source of truth.
 
 model Booking {
-  id                 String          @id @default(cuid())
+  id                 String               @id @default(cuid())
   applicationId      String
-  application        Application     @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  application        Application          @relation(fields: [applicationId], references: [id], onDelete: Cascade)
   roleId             String
-  role               Role            @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  role               Role                 @relation(fields: [roleId], references: [id], onDelete: Cascade)
   talentId           String
-  talent             TalentProfile   @relation(fields: [talentId], references: [id], onDelete: Cascade)
+  talent             TalentProfile        @relation(fields: [talentId], references: [id], onDelete: Cascade)
   producerId         String
-  producer           ProducerProfile @relation(fields: [producerId], references: [id], onDelete: Cascade)
-  status             BookingStatus   @default(ISSUED)
+  producer           ProducerProfile      @relation(fields: [producerId], references: [id], onDelete: Cascade)
+  status             BookingStatus        @default(ISSUED)
   // Contract snapshot — frozen at issuance. PayStatus is reused from the
   // Role enum since the booking inherits the role's pay nature; PAID
   // bookings carry agreedPayAmountEgp, UNPAID/DEFERRED carry NULL.
@@ -1511,7 +1518,7 @@ model Booking {
   // Lifecycle timestamps — one column per terminal state for clean indexing
   // and analytics. issuedAt is the canonical "when did this offer happen"
   // timestamp; the others are NULL until that transition fires.
-  issuedAt           DateTime        @default(now())
+  issuedAt           DateTime             @default(now())
   acceptedAt         DateTime?
   declinedAt         DateTime?
   cancelledAt        DateTime?
@@ -1522,6 +1529,17 @@ model Booking {
   // on a COMPLETED booking whose agreedPayStatus was PAID.
   paidOnTime   Boolean?
   paidOnTimeAt DateTime?
+
+  // UX phase B8 (docs/ux-phase/B8-settings.md). replyBy: the Cairo calendar
+  // day the producer asks for an answer by; informational only, nothing
+  // expires on it. usageTerms: free text, redacted like the note. The two
+  // talent stamps are the talent's side only and never move the status:
+  // attendance confirmed (ACCEPTED), and "the shoot is done" (ACCEPTED, shoot
+  // over). Each is written once; a repeat keeps the first time.
+  replyBy                     DateTime? @db.Date
+  usageTerms                  String?
+  talentAttendanceConfirmedAt DateTime?
+  talentCompletedAt           DateTime?
 
   // ON-SET Phase 8 — dedup stamps for the three scheduled sweeps.
   //
@@ -1686,13 +1704,18 @@ model Rating {
 // actions land on the same row (status + resolvedBy + resolvedAt).
 //
 // Priority is computed at insert time: MINOR_SAFETY → URGENT,
-// 3+ open reports against the same subject → HIGH, otherwise NORMAL.
+// SUSPICIOUS_CASTING → at least HIGH, 3+ open reports against the same
+// subject → HIGH, otherwise NORMAL.
+//
+// UX phase B8: GENERAL is a report about no particular subject (the settings
+// screen's "Report a concern"); its subjectId is NULL, and no other type's is.
 
 enum ReportSubjectType {
   TALENT_PROFILE
   PRODUCER_PROFILE
   PROJECT
   MESSAGE
+  GENERAL
 }
 
 enum ReportReason {
@@ -1703,6 +1726,9 @@ enum ReportReason {
   INAPPROPRIATE_CONTENT
   MINOR_SAFETY
   OTHER
+  // UX phase B8 (the "Report a concern" list; targeted reports take them too).
+  SUSPICIOUS_CASTING
+  PRIVACY_CONCERN
 }
 
 enum ReportStatus {
@@ -1730,7 +1756,10 @@ model Report {
   reporterId     String
   reporter       User                  @relation("reporter", fields: [reporterId], references: [id], onDelete: Cascade)
   subjectType    ReportSubjectType
-  subjectId      String
+  // UX phase B8: NULL exactly when subjectType = GENERAL. A CHECK
+  // (`Report_subject_general_check`, migration 20261221180000_ux_b8_settings)
+  // holds it; Prisma cannot express it.
+  subjectId      String?
   reason         ReportReason
   notes          String?
   // True when sanitizeMessageBody flagged phone/email/URL in the notes —
@@ -1764,6 +1793,39 @@ model Report {
   @@index([reporterId, createdAt])
   // Control Room activity feed: newest reports, any status.
   @@index([createdAt])
+}
+
+// --- UX phase B8: support requests (docs/ux-phase/B8-settings.md) ---------
+// "Contact support" from the app's settings: a subject and a message from a
+// signed-in account, for the back office. Not a report: it accuses no one,
+// so it has its own small admin list instead of the moderation queue.
+// subject and message are stored after the contact-detail redaction; flagged
+// says something was redacted.
+
+enum SupportRequestStatus {
+  OPEN
+  RESOLVED
+}
+
+model SupportRequest {
+  id             String               @id @default(cuid())
+  userId         String
+  user           User                 @relation("supportRequester", fields: [userId], references: [id], onDelete: Cascade)
+  subject        String
+  message        String
+  flagged        Boolean              @default(false)
+  status         SupportRequestStatus @default(OPEN)
+  createdAt      DateTime             @default(now())
+  resolvedAt     DateTime?
+  resolvedBy     String?
+  resolver       User?                @relation("supportResolver", fields: [resolvedBy], references: [id], onDelete: SetNull)
+  // Internal: what the admin did. Never shown to the requester.
+  resolutionNote String?
+
+  // The admin list (status filter, oldest first).
+  @@index([status, createdAt])
+  // The per-account rate limit, and an account's own history.
+  @@index([userId, createdAt])
 }
 
 // --- Round 4 set 3: why a talent blocked a producer ------------------------
@@ -1866,13 +1928,13 @@ model Invitation {
 // paper trail survives (PDPL). `version` is the doc's semantic version
 // string, `locale` the language the user read it in.
 model UserConsent {
-  id         String     @id @default(cuid())
-  userId     String
-  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  doc        ConsentDoc
-  version    String
-  locale     String
-  acceptedAt DateTime   @default(now())
+  id          String              @id @default(cuid())
+  userId      String
+  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  doc         ConsentDoc
+  version     String
+  locale      String
+  acceptedAt  DateTime            @default(now())
   // UX phase B5: the entity a tick was given for (the application, project,
   // booking or report written in the same transaction). Both NULL for the
   // Terms / Privacy rows; a CHECK in the migration keeps them set together.

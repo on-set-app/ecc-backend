@@ -7,11 +7,12 @@ import type {
   TalentProfile,
 } from "@prisma/client";
 
-import type {
-  BookingProducerPreview,
-  BookingRolePreview,
-  BookingTalentPreview,
-  BookingView,
+import {
+  toPlatformDay,
+  type BookingProducerPreview,
+  type BookingRolePreview,
+  type BookingTalentPreview,
+  type BookingView,
 } from "@shared";
 
 import { publishedLocation } from "../project/published-location";
@@ -159,6 +160,19 @@ function cancelledByViewer(
   return false;
 }
 
+/** UX phase B8: a stored DATE (00:00Z of the day) as its `YYYY-MM-DD`. */
+function toDay(date: Date | null): string | null {
+  return date ? date.toISOString().slice(0, 10) : null;
+}
+
+/**
+ * UX phase B8: the reply-by day has ended in Cairo. The day itself is still
+ * on time, like an apply deadline. Informational only.
+ */
+export function hasReplyByPassed(replyBy: string | null, now: Date): boolean {
+  return replyBy !== null && replyBy < toPlatformDay(now);
+}
+
 /**
  * Project a Booking row to the wire shape. The embed parameter mirrors the
  * application mapper:
@@ -199,6 +213,7 @@ export function toBookingView(
     opts.viewer ?? "unknown",
   );
   const side = opts.side ?? opts.viewer ?? "unknown";
+  const replyBy = toDay(booking.replyBy);
 
   return {
     id: booking.id,
@@ -243,6 +258,14 @@ export function toBookingView(
     // talent went unpaid, and no read path may render it as one.
     paidOnTime: booking.paidOnTime ?? null,
     paidOnTimeAt: booking.paidOnTimeAt?.toISOString() ?? null,
+    // UX phase B8: the offer's extra terms and the talent's own stamps, the
+    // same for both sides (and on the thread offer card).
+    replyBy,
+    replyByPassed: hasReplyByPassed(replyBy, new Date()),
+    usageTerms: booking.usageTerms ?? null,
+    talentAttendanceConfirmedAt:
+      booking.talentAttendanceConfirmedAt?.toISOString() ?? null,
+    talentCompletedAt: booking.talentCompletedAt?.toISOString() ?? null,
     // Deprecated (round 4 set 2): the Calendar is gone, nothing is checked.
     conflict: null,
   };
