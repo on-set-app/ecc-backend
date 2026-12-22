@@ -124,7 +124,7 @@ describe("DiscoveryRepository.findSavedRolesDueForReminder", () => {
 
 describe("DiscoveryRepository — listOpen category WHERE", () => {
   async function whereFor(
-    category: "MODEL" | "FASHION_MODEL" | "VOICE_OVER",
+    category: "MODEL" | "FASHION_MODEL" | "VOICE_OVER" | "ACTOR" | "EXTRA",
   ): Promise<{ categories?: unknown }> {
     const prisma = { role: { findMany: jest.fn().mockResolvedValue([]) } };
     const repo = new DiscoveryRepository(prisma as unknown as PrismaService);
@@ -144,9 +144,24 @@ describe("DiscoveryRepository — listOpen category WHERE", () => {
     });
   });
 
-  it("also finds MODEL roles when filtering on one kind", async () => {
+  it("finds every modeling role when filtering on one kind (all read as Model)", async () => {
     expect((await whereFor("FASHION_MODEL")).categories).toEqual({
-      hasSome: ["FASHION_MODEL", "MODEL"],
+      hasSome: [
+        "FASHION_MODEL",
+        "BEAUTY_MODEL",
+        "FITNESS_MODEL",
+        "PARTS_MODEL",
+        "MODEL",
+      ],
+    });
+  });
+
+  it("finds Extra roles when filtering on Actor, and the other way round", async () => {
+    expect((await whereFor("ACTOR")).categories).toEqual({
+      hasSome: ["ACTOR", "EXTRA"],
+    });
+    expect((await whereFor("EXTRA")).categories).toEqual({
+      hasSome: ["EXTRA", "ACTOR"],
     });
   });
 

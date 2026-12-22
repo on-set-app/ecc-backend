@@ -11,8 +11,9 @@ import {
 } from "./categories-match";
 
 // =============================================================================
-// Round 4 set 3, contract §1.2: MODEL on a role or filter means "any modeling
-// type"; a specific kind also matches a talent who still holds MODEL.
+// Round 4 set 3, contract §1.2, and the five types (decision 2026-12-22): two
+// values match when they read as the same one of the five. Every modeling
+// value reads as MODEL (the kind is a detail) and EXTRA reads as ACTOR.
 // =============================================================================
 
 describe("categoriesMatch", () => {
@@ -29,11 +30,18 @@ describe("categoriesMatch", () => {
     expect(categoriesMatch(["PARTS_MODEL"], ["ACTOR", "MODEL"])).toBe(true);
   });
 
-  it("never matches two different kinds", () => {
-    expect(categoriesMatch(["FASHION_MODEL"], ["BEAUTY_MODEL"])).toBe(false);
+  it("matches two different kinds: both read as Model", () => {
+    expect(categoriesMatch(["FASHION_MODEL"], ["BEAUTY_MODEL"])).toBe(true);
     expect(
       categoriesMatch(["FITNESS_MODEL"], ["PARTS_MODEL", "BEAUTY_MODEL"]),
-    ).toBe(false);
+    ).toBe(true);
+  });
+
+  it("matches Extra and Actor both ways: Extra reads as Actor", () => {
+    expect(categoriesMatch(["EXTRA"], ["ACTOR"])).toBe(true);
+    expect(categoriesMatch(["ACTOR"], ["EXTRA"])).toBe(true);
+    expect(categoriesMatch(["EXTRA"], ["COMMERCIAL_TALENT"])).toBe(false);
+    expect(categoriesMatch(["EXTRA"], ["MODEL"])).toBe(false);
   });
 
   it("keeps every other type an exact match, VOICE_OVER included", () => {
@@ -73,26 +81,37 @@ describe("matchingCategories", () => {
     ]);
   });
 
-  it("adds MODEL to a specific kind and leaves other types alone", () => {
+  it("expands a specific kind to the whole family, the kind first", () => {
     expect(matchingCategories(["BEAUTY_MODEL"])).toEqual([
       "BEAUTY_MODEL",
+      "FASHION_MODEL",
+      "FITNESS_MODEL",
+      "PARTS_MODEL",
       "MODEL",
     ]);
-    expect(matchingCategories(["ACTOR"])).toEqual(["ACTOR"]);
+  });
+
+  it("pairs Actor with Extra and leaves the other types alone", () => {
+    expect(matchingCategories(["ACTOR"])).toEqual(["ACTOR", "EXTRA"]);
     expect(matchingCategories(["VOICE_OVER", "EXTRA"])).toEqual([
       "VOICE_OVER",
       "EXTRA",
+      "ACTOR",
+    ]);
+    expect(matchingCategories(["CONTENT_CREATOR"])).toEqual([
+      "CONTENT_CREATOR",
     ]);
   });
 
   it("dedupes across inputs, keeping first-seen order", () => {
     expect(matchingCategories(["ACTOR", "FASHION_MODEL", "MODEL"])).toEqual([
       "ACTOR",
+      "EXTRA",
       "FASHION_MODEL",
-      "MODEL",
       "BEAUTY_MODEL",
       "FITNESS_MODEL",
       "PARTS_MODEL",
+      "MODEL",
     ]);
     expect(matchingCategories([])).toEqual([]);
   });

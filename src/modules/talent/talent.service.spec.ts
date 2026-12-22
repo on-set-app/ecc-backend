@@ -4,6 +4,7 @@ import {
   BLOCKED_PRODUCERS_LIST_MAX,
   buildSkillIndex,
   SKILL_TAXONOMY_SEED,
+  UpdateTalentProfileInput,
 } from "@shared";
 
 import { NotFoundError } from "../../common/errors/app-error";
@@ -304,6 +305,49 @@ describe("TalentService", () => {
     const data = repo.update.mock.calls[0][1];
     expect(data.skills).toEqual(["بيانو"]);
     expect(data.skillsDetailed).toEqual([{ skill: "بيانو", level: "هوبي" }]);
+  });
+
+  // The five types (decision 2026-12-22): a build that shows the five sends
+  // ACTOR back for a talent stored as EXTRA; the old answer stays.
+  describe("a stored Extra on a categories write", () => {
+    async function write(stored: string[], sent: string[]) {
+      const repo = makeRepo();
+      repo.findByUserId.mockResolvedValue(
+        baseProfile({
+          mediaAssets: [],
+          categories: stored,
+        } as unknown as TalentProfile),
+      );
+      repo.update.mockImplementation(async (id, data) => ({
+        ...baseProfile(),
+        ...data,
+        id,
+      }));
+      const svc = new TalentService(
+        repo as unknown as TalentRepository,
+        makeProducerStub() as unknown as ProducerRepository,
+        makeEventsStub(),
+        seedSkillPicks(),
+        GuardianMinors.fixed(false),
+      );
+      await svc.updateOwn(
+        "u1",
+        UpdateTalentProfileInput.parse({ categories: sent }),
+      );
+      return repo.update.mock.calls[0][1].categories;
+    }
+
+    it("is kept while the talent keeps Actor", async () => {
+      expect(await write(["EXTRA"], ["ACTOR"])).toEqual(["ACTOR", "EXTRA"]);
+    });
+
+    it("goes with Actor", async () => {
+      expect(await write(["ACTOR", "EXTRA"], ["MODEL"])).toEqual(["MODEL"]);
+    });
+
+    it("is stored as sent by a build that names it", async () => {
+      expect(await write(["ACTOR"], ["EXTRA"])).toEqual(["EXTRA"]);
+    });
   });
 
   // Round 3: picks are validated against the live taxonomy in the service.
