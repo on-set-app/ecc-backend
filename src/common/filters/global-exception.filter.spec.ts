@@ -1,6 +1,6 @@
 import type { ArgumentsHost } from "@nestjs/common";
 
-import { NotFoundError } from "../errors/app-error";
+import { NotFoundError, RateLimitError } from "../errors/app-error";
 import { ReferralCodeInvalidError } from "../errors/domain-errors";
 
 import { GlobalExceptionFilter } from "./global-exception.filter";
@@ -11,7 +11,15 @@ import { GlobalExceptionFilter } from "./global-exception.filter";
 // =============================================================================
 
 function makeHost() {
-  const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+  const headers: Record<string, string> = {};
+  const res = {
+    status: jest.fn().mockReturnThis(),
+    json: jest.fn(),
+    header: jest.fn((name: string, value: string) => {
+      headers[name] = value;
+    }),
+    getHeader: jest.fn((name: string) => headers[name]),
+  };
   const req = { requestId: "req-1" };
   const host = {
     switchToHttp: () => ({ getRequest: () => req, getResponse: () => res }),
@@ -93,5 +101,39 @@ describe("GlobalExceptionFilter", () => {
     expect(res.json).toHaveBeenCalledWith(
       expect.objectContaining({ code: "INTERNAL_ERROR" }),
     );
+  });
+  // UX phase B8: the stored per-account limits answer 429 from a service.
+  it("sets Retry-After on a RATE_LIMITED with retryAfterSeconds", () => {
+    const { host, res } = makeHost();
+    new GlobalExceptionFilter().catch(
+      new RateLimitError(
+        "Too many requests",
+        "Please try again in 7 seconds.",
+        {
+          retryAfterSeconds: 7,
+        },
+      ),
+      host,
+    );
+    expect(res.status).toHaveBeenCalledWith(429);
+    expect(res.header).toHaveBeenCalledWith("Retry-After", "7");
+    expect(res.header).toHaveBeenCalledWith("Cache-Control", "no-store");
+  });
+
+  it("keeps a Retry-After already set, and adds none to other errors", () => {
+    const limited = makeHost();
+    limited.res.header("Retry-After", "30");
+    limited.res.header.mockClear();
+    new GlobalExceptionFilter().catch(
+      new RateLimitError("Too many requests", undefined, {
+        retryAfterSeconds: 7,
+      }),
+      limited.host,
+    );
+    expect(limited.res.header).not.toHaveBeenCalled();
+
+    const other = makeHost();
+    new GlobalExceptionFilter().catch(new NotFoundError("Nope"), other.host);
+    expect(other.res.header).not.toHaveBeenCalled();
   });
 });

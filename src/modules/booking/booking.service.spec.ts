@@ -9,7 +9,11 @@ import type {
 
 import { BookingView as BookingViewSchema } from "@shared";
 
-import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
+import {
+  ForbiddenError,
+  NotFoundError,
+  ValidationError,
+} from "../../common/errors/app-error";
 import {
   BookingActiveConflictError,
   BookingAttestationExistsError,
@@ -25,9 +29,13 @@ import type { ProducerRepository } from "../producer/producer.repository";
 import type { TalentRepository } from "../talent/talent.repository";
 import { GuardianMinors } from "../guardian/guardian-minors";
 
-import { toBookingView, type BookingWithEmbeds } from "./booking.mapper";
+import {
+  hasReplyByPassed,
+  toBookingView,
+  type BookingWithEmbeds,
+} from "./booking.mapper";
 import type { BookingRepository } from "./booking.repository";
-import { BookingService } from "./booking.service";
+import { BookingService, checkReplyBy } from "./booking.service";
 
 // =============================================================================
 // BookingService spec — covers every transition in the state machine, every
@@ -63,6 +71,8 @@ function makeBookingRepo() {
     attestPaymentInTransaction: jest.fn(),
     // UX phase B3b.
     findProducerPhones: jest.fn().mockResolvedValue(new Map()),
+    // UX phase B8.
+    stampTalentSideInTransaction: jest.fn(),
   };
 }
 
@@ -342,6 +352,11 @@ function makeBookingRow(
     // ON-SET Phase 6: unanswered paid-on-time attestation.
     paidOnTime: null,
     paidOnTimeAt: null,
+    // UX phase B8: none set.
+    replyBy: null,
+    usageTerms: null,
+    talentAttendanceConfirmedAt: null,
+    talentCompletedAt: null,
     shootReminderSentAt: null,
     shootDayNotifiedAt: null,
     ratingReminderSentAt: null,
@@ -2419,5 +2434,356 @@ describe("BookingService — project team (UX phase B6)", () => {
     await expect(
       service.getOneForProducer("u-member", "b1"),
     ).rejects.toBeInstanceOf(NotFoundError);
+  });
+});
+
+// =============================================================================
+// UX phase B8 — reply-by and usage terms on the offer; the talent's own
+// attendance and "shoot done" stamps.
+// =============================================================================
+
+describe("checkReplyBy", () => {
+  // 22:30Z on 21 Dec is 00:30 on 22 Dec in Cairo (UTC+2).
+  const NOW = new Date("2026-12-21T22:30:00.000Z");
+
+  it("accepts today in Cairo and any later day without a shoot start", () => {
+    expect(checkReplyBy("2026-12-22", null, NOW)).toBe("2026-12-22");
+    expect(checkReplyBy("2027-03-01", null, NOW)).toBe("2027-03-01");
+  });
+
+  it("refuses a day already over in Cairo", () => {
+    expect(() => checkReplyBy("2026-12-21", null, NOW)).toThrow(
+      ValidationError,
+    );
+  });
+
+  it("accepts up to the shoot's first day, not after", () => {
+    const shootStart = new Date("2027-01-10T00:00:00.000Z");
+    expect(checkReplyBy("2027-01-10", shootStart, NOW)).toBe("2027-01-10");
+    let err: unknown = null;
+    try {
+      checkReplyBy("2027-01-11", shootStart, NOW);
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(ValidationError);
+    expect((err as ValidationError).params).toMatchObject({
+      field: "replyBy",
+      shootStart: "2027-01-10",
+    });
+  });
+});
+
+describe("hasReplyByPassed", () => {
+  it("is false through the whole Cairo day, true after it", () => {
+    expect(
+      hasReplyByPassed("2026-12-22", new Date("2026-12-22T21:59:00.000Z")),
+    ).toBe(false);
+    expect(
+      hasReplyByPassed("2026-12-22", new Date("2026-12-22T22:00:00.000Z")),
+    ).toBe(true);
+    expect(hasReplyByPassed(null, new Date())).toBe(false);
+  });
+});
+
+describe("BookingService.issue — reply-by and usage terms", () => {
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const preflight = (shootStart: Date | null) => ({
+    id: "a1",
+    status: "SHORTLISTED",
+    roleId: "r1",
+    talentId: "t1",
+    talent: { blockedProducers: [] as string[] },
+    role: {
+      id: "r1",
+      closedAt: null,
+      payStatus: "PAID",
+      payAmountEgp: 50000,
+      project: {
+        id: "proj1",
+        status: "PUBLISHED",
+        producerId: "p1",
+        shootStart,
+      },
+    },
+  });
+  const day = (offsetDays: number) =>
+    new Date(Date.now() + offsetDays * DAY_MS).toISOString().slice(0, 10);
+
+  it("stores the reply-by day and redacted usage terms", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findApplicationForIssue.mockResolvedValueOnce(preflight(null));
+    bookings.findActiveByRoleAndTalent.mockResolvedValueOnce(null);
+    bookings.issueInTransaction.mockResolvedValueOnce(makeBookingRow());
+    const { service } = makeService({ bookings });
+    const replyBy = day(3);
+    await service.issue("u-prod", "a1", {
+      replyBy,
+      usageTerms: "Web and TV, 2 years. Questions: 01011122233",
+    });
+    expect(bookings.issueInTransaction).toHaveBeenCalledWith(
+      "a1",
+      expect.objectContaining({
+        replyBy: new Date(`${replyBy}T00:00:00.000Z`),
+        usageTerms: "Web and TV, 2 years. Questions: [hidden]",
+      }),
+      PAIR,
+      { userId: "u-prod", items: [] },
+    );
+  });
+
+  it("stores NULLs for an old build's offer without them", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findApplicationForIssue.mockResolvedValueOnce(preflight(null));
+    bookings.findActiveByRoleAndTalent.mockResolvedValueOnce(null);
+    bookings.issueInTransaction.mockResolvedValueOnce(makeBookingRow());
+    const { service } = makeService({ bookings });
+    await service.issue("u-prod", "a1", {});
+    expect(bookings.issueInTransaction).toHaveBeenCalledWith(
+      "a1",
+      expect.objectContaining({ replyBy: null, usageTerms: null }),
+      PAIR,
+      { userId: "u-prod", items: [] },
+    );
+  });
+
+  it("refuses a past day or one after the shoot starts, writing nothing", async () => {
+    for (const [replyBy, shootStart] of [
+      [day(-2), null],
+      [day(10), new Date(Date.now() + 5 * DAY_MS)],
+    ] as const) {
+      const bookings = makeBookingRepo();
+      bookings.findApplicationForIssue.mockResolvedValueOnce(
+        preflight(shootStart),
+      );
+      const { service } = makeService({ bookings });
+      await expect(
+        service.issue("u-prod", "a1", { replyBy }),
+      ).rejects.toBeInstanceOf(ValidationError);
+      expect(bookings.issueInTransaction).not.toHaveBeenCalled();
+    }
+  });
+});
+
+describe("BookingService — the talent's own stamps", () => {
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const accepted = (overrides: Partial<BookingWithEmbeds> = {}) =>
+    makeBookingRow({ status: "ACCEPTED", ...overrides });
+  const withShoot = (
+    row: BookingWithEmbeds,
+    shootStart: Date | null,
+    shootEnd: Date | null,
+  ): BookingWithEmbeds => ({
+    ...row,
+    role: { ...row.role, project: makeProject({ shootStart, shootEnd }) },
+  });
+
+  describe("confirmAttendance", () => {
+    it("stamps an ACCEPTED booking and shows it, status unchanged, no event", async () => {
+      const bookings = makeBookingRepo();
+      bookings.findById.mockResolvedValueOnce(accepted());
+      const at = new Date("2026-12-22T09:00:00.000Z");
+      bookings.stampTalentSideInTransaction.mockResolvedValueOnce(
+        accepted({ talentAttendanceConfirmedAt: at }),
+      );
+      const { service, events } = makeService({ bookings });
+      const view = await service.confirmAttendance("u-talent", "b1");
+      expect(bookings.stampTalentSideInTransaction).toHaveBeenCalledWith(
+        "b1",
+        "a1",
+        PAIR,
+        "talentAttendanceConfirmedAt",
+      );
+      expect(view.status).toBe("ACCEPTED");
+      expect(view.talentAttendanceConfirmedAt).toBe(at.toISOString());
+      expect(events.emitAsync).not.toHaveBeenCalled();
+    });
+
+    it("is idempotent: a repeat keeps the first time and writes nothing", async () => {
+      const bookings = makeBookingRepo();
+      const first = new Date("2026-12-20T09:00:00.000Z");
+      bookings.findById.mockResolvedValueOnce(
+        accepted({ talentAttendanceConfirmedAt: first }),
+      );
+      const { service } = makeService({ bookings });
+      const view = await service.confirmAttendance("u-talent", "b1");
+      expect(view.talentAttendanceConfirmedAt).toBe(first.toISOString());
+      expect(bookings.stampTalentSideInTransaction).not.toHaveBeenCalled();
+    });
+
+    it.each(["ISSUED", "DECLINED", "CANCELLED", "COMPLETED"] as const)(
+      "refuses a %s booking with the invalid-transition error",
+      async (status) => {
+        const bookings = makeBookingRepo();
+        bookings.findById.mockResolvedValueOnce(makeBookingRow({ status }));
+        const { service } = makeService({ bookings });
+        await expect(
+          service.confirmAttendance("u-talent", "b1"),
+        ).rejects.toBeInstanceOf(BookingInvalidTransitionError);
+        expect(bookings.stampTalentSideInTransaction).not.toHaveBeenCalled();
+      },
+    );
+
+    it("404s another talent's booking", async () => {
+      const bookings = makeBookingRepo();
+      bookings.findById.mockResolvedValueOnce(
+        accepted({ talentId: "t-other" }),
+      );
+      const { service } = makeService({ bookings });
+      await expect(
+        service.confirmAttendance("u-talent", "b1"),
+      ).rejects.toBeInstanceOf(NotFoundError);
+    });
+
+    it("answers BOOKING_CLOSED on a booking closed by a block", async () => {
+      const bookings = makeBookingRepo();
+      bookings.findById.mockResolvedValueOnce(
+        accepted({ talent: makeTalent({ blockedProducers: ["p1"] }) }),
+      );
+      const { service } = makeService({ bookings });
+      await expect(
+        service.confirmAttendance("u-talent", "b1"),
+      ).rejects.toBeInstanceOf(BookingClosedError);
+    });
+
+    it("is a 409 when the booking left ACCEPTED under the lock", async () => {
+      const bookings = makeBookingRepo();
+      bookings.findById.mockResolvedValueOnce(accepted());
+      bookings.stampTalentSideInTransaction.mockResolvedValueOnce(null);
+      const { service } = makeService({ bookings });
+      await expect(
+        service.confirmAttendance("u-talent", "b1"),
+      ).rejects.toBeInstanceOf(BookingInvalidTransitionError);
+    });
+  });
+
+  describe("completeAsTalent", () => {
+    it("stamps talentCompletedAt once the shoot is over; the status stays ACCEPTED", async () => {
+      const bookings = makeBookingRepo();
+      bookings.findById.mockResolvedValueOnce(
+        withShoot(
+          accepted(),
+          new Date(Date.now() - 5 * DAY_MS),
+          new Date(Date.now() - 2 * DAY_MS),
+        ),
+      );
+      const at = new Date();
+      bookings.stampTalentSideInTransaction.mockResolvedValueOnce(
+        accepted({ talentCompletedAt: at }),
+      );
+      const { service, events } = makeService({ bookings });
+      const view = await service.completeAsTalent("u-talent", "b1");
+      expect(bookings.stampTalentSideInTransaction).toHaveBeenCalledWith(
+        "b1",
+        "a1",
+        PAIR,
+        "talentCompletedAt",
+      );
+      expect(view.status).toBe("ACCEPTED");
+      expect(view.completedAt).toBeNull();
+      expect(view.talentCompletedAt).toBe(at.toISOString());
+      expect(bookings.completeInTransaction).not.toHaveBeenCalled();
+      expect(events.emitAsync).not.toHaveBeenCalled();
+    });
+
+    it("trusts a project without dates, like the producer's complete", async () => {
+      const bookings = makeBookingRepo();
+      bookings.findById.mockResolvedValueOnce(
+        withShoot(accepted(), null, null),
+      );
+      bookings.stampTalentSideInTransaction.mockResolvedValueOnce(
+        accepted({ talentCompletedAt: new Date() }),
+      );
+      const { service } = makeService({ bookings });
+      await expect(
+        service.completeAsTalent("u-talent", "b1"),
+      ).resolves.toMatchObject({ status: "ACCEPTED" });
+    });
+
+    it("refuses before the shoot ends", async () => {
+      const bookings = makeBookingRepo();
+      bookings.findById.mockResolvedValueOnce(
+        withShoot(
+          accepted(),
+          new Date(Date.now() - DAY_MS),
+          new Date(Date.now() + 3 * DAY_MS),
+        ),
+      );
+      const { service } = makeService({ bookings });
+      await expect(
+        service.completeAsTalent("u-talent", "b1"),
+      ).rejects.toBeInstanceOf(BookingInvalidTransitionError);
+      expect(bookings.stampTalentSideInTransaction).not.toHaveBeenCalled();
+    });
+
+    it("is idempotent: a repeat keeps the first time, even once COMPLETED", async () => {
+      const bookings = makeBookingRepo();
+      const first = new Date("2026-12-20T09:00:00.000Z");
+      bookings.findById.mockResolvedValueOnce(
+        makeBookingRow({ status: "COMPLETED", talentCompletedAt: first }),
+      );
+      const { service } = makeService({ bookings });
+      const view = await service.completeAsTalent("u-talent", "b1");
+      expect(view.talentCompletedAt).toBe(first.toISOString());
+      expect(bookings.stampTalentSideInTransaction).not.toHaveBeenCalled();
+    });
+
+    it.each(["ISSUED", "COMPLETED", "CANCELLED"] as const)(
+      "refuses a %s booking",
+      async (status) => {
+        const bookings = makeBookingRepo();
+        bookings.findById.mockResolvedValueOnce(makeBookingRow({ status }));
+        const { service } = makeService({ bookings });
+        await expect(
+          service.completeAsTalent("u-talent", "b1"),
+        ).rejects.toBeInstanceOf(BookingInvalidTransitionError);
+      },
+    );
+
+    it("404s another talent's booking", async () => {
+      const bookings = makeBookingRepo();
+      bookings.findById.mockResolvedValueOnce(
+        accepted({ talentId: "t-other" }),
+      );
+      const { service } = makeService({ bookings });
+      await expect(
+        service.completeAsTalent("u-talent", "b1"),
+      ).rejects.toBeInstanceOf(NotFoundError);
+    });
+  });
+});
+
+describe("toBookingView — UX phase B8 keys", () => {
+  it("shows the same reply-by, terms and stamps to both sides", () => {
+    const row = makeBookingRow({
+      status: "ACCEPTED",
+      replyBy: new Date("2099-01-05T00:00:00.000Z"),
+      usageTerms: "Web only, 1 year",
+      talentAttendanceConfirmedAt: new Date("2026-12-20T09:00:00.000Z"),
+      talentCompletedAt: null,
+    });
+    for (const viewer of ["talent", "producer"] as const) {
+      const view = BookingViewSchema.parse(
+        toBookingView(row, "full", { viewer }),
+      );
+      expect(view).toMatchObject({
+        replyBy: "2099-01-05",
+        replyByPassed: false,
+        usageTerms: "Web only, 1 year",
+        talentAttendanceConfirmedAt: "2026-12-20T09:00:00.000Z",
+        talentCompletedAt: null,
+      });
+    }
+  });
+
+  it("answers nulls (and replyByPassed false) for a booking without them", () => {
+    const view = toBookingView(makeBookingRow(), "full", { viewer: "talent" });
+    expect(view).toMatchObject({
+      replyBy: null,
+      replyByPassed: false,
+      usageTerms: null,
+      talentAttendanceConfirmedAt: null,
+      talentCompletedAt: null,
+    });
   });
 });

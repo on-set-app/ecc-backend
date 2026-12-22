@@ -39,6 +39,9 @@ export * from "./consent";
 export * from "./plan";
 // UX phase B7: guardian-managed minors.
 export * from "./guardian";
+// UX phase B8: support requests and the multi-line safe text field.
+export * from "./safe-text";
+export * from "./support";
 export * from "./admin-metrics";
 // UX phase B3a.
 export * from "./skill-level-criteria";

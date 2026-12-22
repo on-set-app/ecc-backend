@@ -102,6 +102,12 @@ export type AdminQueue = z.infer<typeof AdminQueue>;
 
 export const AdminQueues = z.object({
   queues: z.array(AdminQueue),
+  /**
+   * UX phase B8: support requests still OPEN (GET /v1/admin/support-requests).
+   * Not a queue entry: a support request has no SLA or priority here, and the
+   * admin app's queue list keys on AdminQueueKey. Optional for older readers.
+   */
+  openSupportRequests: z.number().int().optional(),
   generatedAt: z.string().datetime(),
 });
 export type AdminQueues = z.infer<typeof AdminQueues>;

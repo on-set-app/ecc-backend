@@ -23,7 +23,11 @@ import {
 } from "@shared";
 
 import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
-import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
+import {
+  ForbiddenError,
+  NotFoundError,
+  ValidationError,
+} from "../../common/errors/app-error";
 import {
   BookingActiveConflictError,
   BookingApplicationNotBookableError,
@@ -110,6 +114,13 @@ import { emitSettled } from "../../common/events/emit-settled";
 // action here (issue, accept, decline, cancel, complete, attestPayment)
 // answers 403 BOOKING_CLOSED, checked before the state checks and again
 // under the transaction's first lock (booking-closed.ts). Reads still work.
+//
+// UX phase B8 (docs/ux-phase/B8-settings.md): the offer may carry a reply-by
+// day and usage terms (both optional, informational), and the talent may
+// stamp their own side of an ACCEPTED booking: attendance confirmed, and the
+// shoot done (same date rule as the producer's complete). Neither stamp moves
+// the status, emits an event or notifies anyone, and the rating rule still
+// waits for COMPLETED.
 // =============================================================================
 
 const FOLDER_TO_STATUSES: Record<
@@ -207,6 +218,11 @@ export class BookingService {
       throw new RoleNotOpenError("This role is not currently published");
     }
     await this.assertAgeGroupMayBook(app, producer);
+    // UX phase B8: the reply-by day must still be ahead (today counts) and
+    // not after the shoot's first day.
+    const replyBy = input.replyBy
+      ? checkReplyBy(input.replyBy, app.role.project.shootStart, new Date())
+      : null;
 
     // Active-booking dedup: producer must cancel the existing offer first.
     const active = await this.repo.findActiveByRoleAndTalent(
@@ -236,6 +252,9 @@ export class BookingService {
           agreedPayAmountEgp: app.role.payAmountEgp,
           // Q1.3: one contact-leak policy — offer notes are redacted like chat.
           note: redactContactDetails(input.note) ?? null,
+          // UX phase B8: absent on old builds' offers, which store NULL.
+          replyBy: replyBy ? new Date(`${replyBy}T00:00:00.000Z`) : null,
+          usageTerms: redactContactDetails(input.usageTerms) ?? null,
         },
         { talentId: app.talentId, producerId: projectProducerId },
         consentWrite(userId, input.consents),
@@ -323,19 +342,8 @@ export class BookingService {
       );
     }
     // Q1.4 (QA F-14/P-34): completion unlocks two-way ratings and a public
-    // credit, so it cannot precede the work. A project without dates is
-    // trusted; one with dates must be over.
-    const shootEnd =
-      booking.role.project.shootEnd ?? booking.role.project.shootStart;
-    // Over = the last shoot day has ended in Cairo (shootEnd is stored at
-    // T00:00Z of that day, so a raw instant compare opened it a day early).
-    if (shootEnd && !hasShootEnded(shootEnd, new Date())) {
-      throw new BookingInvalidTransitionError(
-        "Cannot complete a booking before the shoot ends",
-        `The shoot ends on ${toPlatformDay(shootEnd)}.`,
-        { shootEnd: shootEnd.toISOString() },
-      );
-    }
+    // credit, so it cannot precede the work.
+    assertShootOver(booking);
     const updated = await this.repo.completeInTransaction(
       booking.id,
       booking.applicationId,
@@ -579,6 +587,71 @@ export class BookingService {
       input.paidOnTime,
     );
 
+    return toBookingView(updated, "full", { viewer: "talent" });
+  }
+
+  /**
+   * UX phase B8: the booked talent confirms they will be there. ACCEPTED
+   * only (409 BOOKING_INVALID_TRANSITION otherwise). A repeat answers the
+   * booking with the first time, whatever has happened to it since (a retry
+   * after the producer completed is not an error). No event and no
+   * notification: the producer reads it on the booking.
+   */
+  async confirmAttendance(
+    userId: string,
+    bookingId: string,
+  ): Promise<BookingView> {
+    const booking = await this.expectTalentOwnership(userId, bookingId);
+    this.assertOpen(booking);
+    if (booking.talentAttendanceConfirmedAt) {
+      return toBookingView(booking, "full", { viewer: "talent" });
+    }
+    if (booking.status !== "ACCEPTED") {
+      throw new BookingInvalidTransitionError(
+        `Can only confirm attendance on ACCEPTED bookings (current: ${booking.status.toLowerCase()})`,
+      );
+    }
+    return this.stampTalentSide(booking, "talentAttendanceConfirmedAt");
+  }
+
+  /**
+   * UX phase B8: the talent's side of "the shoot is done". ACCEPTED and the
+   * shoot over by the producer's rule (assertShootOver); records
+   * talentCompletedAt only. The status, completedAt, the producer's complete
+   * and the auto-complete sweep are untouched, and so is the rating rule
+   * (COMPLETED only): an ACCEPTED booking can still be cancelled, and a
+   * rating must never hang off a cancelled one. A repeat answers the booking
+   * with the first time, whatever has happened to it since.
+   */
+  async completeAsTalent(
+    userId: string,
+    bookingId: string,
+  ): Promise<BookingView> {
+    const booking = await this.expectTalentOwnership(userId, bookingId);
+    this.assertOpen(booking);
+    if (booking.talentCompletedAt) {
+      return toBookingView(booking, "full", { viewer: "talent" });
+    }
+    if (booking.status !== "ACCEPTED") {
+      throw new BookingInvalidTransitionError(
+        `Can only mark ACCEPTED bookings done (current: ${booking.status.toLowerCase()})`,
+      );
+    }
+    assertShootOver(booking);
+    return this.stampTalentSide(booking, "talentCompletedAt");
+  }
+
+  private async stampTalentSide(
+    booking: BookingWithEmbeds,
+    column: "talentAttendanceConfirmedAt" | "talentCompletedAt",
+  ): Promise<BookingView> {
+    const updated = await this.repo.stampTalentSideInTransaction(
+      booking.id,
+      booking.applicationId,
+      pairOf(booking),
+      column,
+    );
+    if (!updated) throw this.staleTransition("update");
     return toBookingView(updated, "full", { viewer: "talent" });
   }
 
@@ -870,4 +943,52 @@ export class BookingService {
 
 function pairOf(booking: BookingWithEmbeds): BookingPair {
   return { talentId: booking.talentId, producerId: booking.producerId };
+}
+
+/**
+ * The shoot is over: a project without dates is trusted; one with dates must
+ * have ended. Over = the last shoot day has ended in Cairo (shootEnd is
+ * stored at T00:00Z of that day, so a raw instant compare opened it a day
+ * early). The producer's complete and, since UX phase B8, the talent's.
+ */
+function assertShootOver(booking: BookingWithEmbeds): void {
+  const shootEnd =
+    booking.role.project.shootEnd ?? booking.role.project.shootStart;
+  if (shootEnd && !hasShootEnded(shootEnd, new Date())) {
+    throw new BookingInvalidTransitionError(
+      "Cannot complete a booking before the shoot ends",
+      `The shoot ends on ${toPlatformDay(shootEnd)}.`,
+      { shootEnd: shootEnd.toISOString() },
+    );
+  }
+}
+
+/**
+ * UX phase B8: an offer's reply-by day (`YYYY-MM-DD`, Cairo), checked against
+ * today and the shoot's first day. Today is allowed (the day is open until it
+ * ends, like an apply deadline); a day after the shoot starts is not. 400
+ * VALIDATION_FAILED naming the field, as the input pipe would.
+ */
+export function checkReplyBy(
+  replyBy: string,
+  shootStart: Date | null,
+  now: Date,
+): string {
+  const today = toPlatformDay(now);
+  if (replyBy < today) {
+    throw new ValidationError(
+      "Request validation failed",
+      "replyBy cannot be before today",
+      { field: "replyBy", today },
+    );
+  }
+  const firstShootDay = shootStart ? toPlatformDay(shootStart) : null;
+  if (firstShootDay && replyBy > firstShootDay) {
+    throw new ValidationError(
+      "Request validation failed",
+      "replyBy cannot be after the shoot starts",
+      { field: "replyBy", shootStart: firstShootDay },
+    );
+  }
+  return replyBy;
 }
