@@ -322,6 +322,8 @@ export type SocialIntent = (typeof SocialIntentValues)[number];
 // Apple identity tokens and Google ID tokens are ~1 KB; this only bounds input.
 const SOCIAL_TOKEN_MAX_LENGTH = 8192;
 const RAW_NONCE_MAX_LENGTH = 256;
+// Given, middle and family names joined: room for Apple's parts at 120 each.
+const APPLE_FULL_NAME_MAX_LENGTH = 400;
 
 const SocialSignupFields = {
   intent: z.enum(SocialIntentValues),
@@ -338,11 +340,17 @@ export const AppleSignInInput = z.object({
   // nonce. Required.
   rawNonce: z.string().min(1).max(RAW_NONCE_MAX_LENGTH),
   // Apple sends the name to the app on the very first authorisation only.
+  // Either Apple's parts or the name already joined into one string (the
+  // app's build 21 sends the string). Both are cleaned the same way, and a
+  // name that doesn't pass is dropped, never refused.
   fullName: z
-    .object({
-      givenName: z.string().max(120).nullish(),
-      familyName: z.string().max(120).nullish(),
-    })
+    .union([
+      z.string().max(APPLE_FULL_NAME_MAX_LENGTH),
+      z.object({
+        givenName: z.string().max(120).nullish(),
+        familyName: z.string().max(120).nullish(),
+      }),
+    ])
     .nullish(),
   ...SocialSignupFields,
 });
