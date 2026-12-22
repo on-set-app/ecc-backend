@@ -9,6 +9,7 @@ import {
   InvitationNotPendingError,
   TalentProfileUnavailableError,
 } from "../../common/errors/domain-errors";
+import { fakeProjectAccess } from "../../../test/helpers/project-access";
 import type { ApplicationRepository } from "../application/application.repository";
 import type { ProducerRepository } from "../producer/producer.repository";
 import type { TalentRepository } from "../talent/talent.repository";
@@ -62,6 +63,7 @@ const OPEN_ROLE = {
         deletedAt: null as Date | null,
         suspendedAt: null as Date | null,
       },
+      companyName: "Mizan Studios",
     },
   },
 };
@@ -96,6 +98,12 @@ function makeService(
   overrides: {
     role?: typeof OPEN_ROLE | null;
     talent?: typeof TALENT | null;
+    // UX phase B6: `${projectId}:${userId}` → permission.
+    members?: Record<string, "EDITOR" | "REVIEWER" | "VIEWER">;
+    // UX phase B6: the member projects' owners (memberProjects reads them).
+    projects?: Record<string, { producerId: string; userId: string }>;
+    // UX phase B7: the GUARDIAN_MINORS switch (off unless a test says).
+    guardianMinors?: boolean;
   } = {},
 ) {
   const repo = {
@@ -142,7 +150,11 @@ function makeService(
     applications as unknown as ApplicationRepository,
     events as unknown as EventEmitter2,
     talentViews as unknown as TalentService,
-    GuardianMinors.fixed(false),
+    fakeProjectAccess({
+      members: overrides.members,
+      projects: overrides.projects,
+    }).access,
+    GuardianMinors.fixed(overrides.guardianMinors ?? false),
   );
   return {
     service,
@@ -325,6 +337,9 @@ describe("invitation conflict field (deprecated)", () => {
   });
 });
 
+/** A producer with no team: their own invitations only. */
+const SENT_SCOPE = { producerId: "p1" };
+
 describe("InvitationService.listSent", () => {
   it("returns the caller's sent invitations for one talent, slim shape", async () => {
     const { service, repo } = makeService();
@@ -335,7 +350,7 @@ describe("InvitationService.listSent", () => {
     const result = await service.listSent("u-prod", { talentId: "t1" });
 
     expect(repo.listSentByProducer).toHaveBeenCalledWith(
-      expect.objectContaining({ producerId: "p1", talentId: "t1" }),
+      expect.objectContaining({ scope: SENT_SCOPE, talentId: "t1" }),
     );
     expect(result).toEqual({
       items: [
@@ -355,7 +370,7 @@ describe("InvitationService.listSent", () => {
     await service.listSent("u-prod", { talentId: "t1", roleId: "r9" });
     expect(repo.listSentByProducer).toHaveBeenCalledWith(
       expect.objectContaining({
-        producerId: "p1",
+        scope: SENT_SCOPE,
         talentId: "t1",
         roleId: "r9",
       }),
@@ -368,6 +383,30 @@ describe("InvitationService.listSent", () => {
     await expect(
       service.listSent("u-x", { talentId: "t1" }),
     ).rejects.toBeInstanceOf(ForbiddenError);
+  });
+
+  it("UX phase B6: adds the projects the caller may invite to as an editor, less talents who blocked them", async () => {
+    const { service, repo } = makeService({
+      projects: {
+        "proj-e": { producerId: "p-owner", userId: "u-owner" },
+        "proj-r": { producerId: "p-owner", userId: "u-owner" },
+      },
+      members: { "proj-e:u-prod": "EDITOR", "proj-r:u-prod": "REVIEWER" },
+    });
+    await service.listSent("u-prod", { talentId: "t1" });
+    expect(repo.listSentByProducer).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope: {
+          OR: [
+            { producerId: "p1" },
+            {
+              role: { projectId: { in: ["proj-e"] } },
+              talent: { NOT: { blockedProducers: { has: "p1" } } },
+            },
+          ],
+        },
+      }),
+    );
   });
 });
 
@@ -541,7 +580,10 @@ describe("InvitationService.listInviteRoles", () => {
         },
       ],
     });
-    expect(repo.listOpenRoleCandidates).toHaveBeenCalledWith("p1", 200);
+    expect(repo.listOpenRoleCandidates).toHaveBeenCalledWith(
+      { producerId: "p1" },
+      200,
+    );
     expect(repo.findApplicationsForTalent).toHaveBeenCalledWith("t1", [
       "r1",
       "r2",
@@ -643,5 +685,257 @@ describe("InvitationService.listInviteRoles", () => {
       ForbiddenError,
     );
     expect(talentViews.assertProducerMayViewById).not.toHaveBeenCalled();
+  });
+});
+
+// UX phase B3a: a VERIFIED_PRODUCERS talent can be invited by a producer
+// whose verification is live, and by no other (the invite sheet's canInvite
+// says the same).
+describe("InvitationService — VERIFIED_PRODUCERS talent (UX phase B3a)", () => {
+  const talent = { ...TALENT, visibility: "VERIFIED_PRODUCERS" };
+  const withProducer = (verification: Record<string, unknown>) => {
+    const deps = makeService({ talent });
+    deps.producers.findByUserId.mockResolvedValue({
+      ...PRODUCER,
+      ...verification,
+    });
+    return deps;
+  };
+
+  it("invites as a producer whose verification is live", async () => {
+    const { service } = withProducer({
+      verified: true,
+      verificationExpiresAt: null,
+    });
+    await expect(service.invite("u-prod", INPUT)).resolves.toMatchObject({
+      id: "inv1",
+    });
+    await expect(
+      service.listInviteRoles("u-prod", { talentId: "t1" }),
+    ).resolves.toMatchObject({ canInvite: true });
+  });
+
+  it.each([
+    [
+      "a lapsed verification",
+      { verified: true, verificationExpiresAt: new Date("2020-01-01") },
+    ],
+    ["no verification", { verified: false, verificationExpiresAt: null }],
+  ])("404s for a producer with %s", async (_label, verification) => {
+    const { service } = withProducer(verification);
+    await expect(service.invite("u-prod", INPUT)).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    await expect(
+      service.listInviteRoles("u-prod", { talentId: "t1" }),
+    ).resolves.toMatchObject({ canInvite: false });
+  });
+});
+
+// =============================================================================
+// UX phase B6 — a project's team members invite through the permission
+// matrix; the invitation is the project's.
+// =============================================================================
+describe("InvitationService — project team (UX phase B6)", () => {
+  const TEAM_ROLE = {
+    ...OPEN_ROLE,
+    project: {
+      ...OPEN_ROLE.project,
+      producerId: "p-owner",
+      producer: { ...OPEN_ROLE.project.producer, companyName: "Owner Co" },
+    },
+  };
+
+  it("lets an editor invite in the project's name", async () => {
+    const { service, repo, events } = makeService({
+      role: TEAM_ROLE,
+      members: { "proj1:u-prod": "EDITOR" },
+    });
+
+    await service.invite("u-prod", INPUT);
+
+    expect(repo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ producerId: "p-owner" }),
+    );
+    expect(events.emitAsync).toHaveBeenCalledWith(
+      Events.InvitationCreated,
+      expect.objectContaining({ producerCompanyName: "Owner Co" }),
+    );
+  });
+
+  it.each(["REVIEWER", "VIEWER"] as const)(
+    "refuses a %s with 403 PROJECT_PERMISSION_DENIED",
+    async (permission) => {
+      const { service, repo } = makeService({
+        role: TEAM_ROLE,
+        members: { "proj1:u-prod": permission },
+      });
+      await expect(service.invite("u-prod", INPUT)).rejects.toMatchObject({
+        code: "PROJECT_PERMISSION_DENIED",
+        params: { action: "TALENT_INVITE" },
+      });
+      expect(repo.create).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([["p-owner"], ["p1"]])(
+    "404s the talent when they blocked %s (the project's or the editor's own)",
+    async (blocked) => {
+      const { service, repo } = makeService({
+        role: TEAM_ROLE,
+        talent: { ...TALENT, blockedProducers: [blocked] },
+        members: { "proj1:u-prod": "EDITOR" },
+      });
+      await expect(service.invite("u-prod", INPUT)).rejects.toBeInstanceOf(
+        NotFoundError,
+      );
+      expect(repo.create).not.toHaveBeenCalled();
+    },
+  );
+
+  it("leaves out a team project's roles whose producer the talent blocked", async () => {
+    const { service, repo, talentViews } = makeService({
+      projects: { proj2: { producerId: "p-owner", userId: "u-owner" } },
+      members: { "proj2:u-prod": "EDITOR" },
+    });
+    talentViews.assertProducerMayViewById.mockResolvedValue({
+      ...TALENT,
+      blockedProducers: ["p-owner"],
+    });
+    repo.listOpenRoleCandidates.mockResolvedValue([
+      roleRow("r1"),
+      roleRow("r2", { projectId: "proj2", project: TEAM_ROLE.project }),
+    ]);
+
+    const result = await service.listInviteRoles("u-prod", { talentId: "t1" });
+
+    expect(repo.listOpenRoleCandidates).toHaveBeenCalledWith(
+      { OR: [{ producerId: "p1" }, { id: { in: ["proj2"] } }] },
+      200,
+    );
+    expect(result.items.map((item) => item.roleId)).toEqual(["r1"]);
+  });
+});
+
+// =============================================================================
+// UX phase B3a + B6 — a team member inviting a VERIFIED_PRODUCERS talent: the
+// talent must be listed for the member and for the project's producer.
+// =============================================================================
+describe("InvitationService — VERIFIED_PRODUCERS talent and a team member", () => {
+  const LIVE = { verified: true, verificationExpiresAt: null };
+  const talent = { ...TALENT, visibility: "VERIFIED_PRODUCERS" };
+  const teamRole = (ownerVerification: Record<string, unknown>) => ({
+    ...OPEN_ROLE,
+    project: {
+      ...OPEN_ROLE.project,
+      producerId: "p-owner",
+      producer: { ...OPEN_ROLE.project.producer, ...ownerVerification },
+    },
+  });
+  const asVerifiedEditor = (role: ReturnType<typeof teamRole>) => {
+    const deps = makeService({
+      role,
+      talent,
+      members: { "proj1:u-prod": "EDITOR" },
+    });
+    deps.producers.findByUserId.mockResolvedValue({ ...PRODUCER, ...LIVE });
+    return deps;
+  };
+
+  it("invites when both are verified", async () => {
+    const { service, repo } = asVerifiedEditor(teamRole(LIVE));
+    await service.invite("u-prod", INPUT);
+    expect(repo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ producerId: "p-owner" }),
+    );
+  });
+
+  it("404s while the project's producer is not verified, and leaves its roles off the sheet", async () => {
+    const role = teamRole({ verified: false, verificationExpiresAt: null });
+    const { service, repo, talentViews } = asVerifiedEditor(role);
+    await expect(service.invite("u-prod", INPUT)).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    expect(repo.create).not.toHaveBeenCalled();
+
+    talentViews.assertProducerMayViewById.mockResolvedValue(talent);
+    repo.listOpenRoleCandidates.mockResolvedValue([role]);
+    const sheet = await service.listInviteRoles("u-prod", { talentId: "t1" });
+    expect(sheet).toMatchObject({ canInvite: true, items: [] });
+  });
+});
+
+// =============================================================================
+// UX phase B7 + B6 (switch on) — a team member inviting a guardian-managed
+// child to a role for minors: the child must be reachable for the member (a
+// producer verified now, as in search) and for the project's producer, in
+// whose name the invitation goes.
+// =============================================================================
+describe("InvitationService — a guardian-managed child and a team member", () => {
+  const LIVE = { verified: true, verificationExpiresAt: null };
+  const NONE = { verified: false, verificationExpiresAt: null };
+  const child = {
+    ...TALENT,
+    isMinor: true,
+    guardianConsentStatus: "APPROVED",
+    guardianSetupAt: new Date("2026-12-21T10:00:00Z"),
+    dob: new Date("2016-01-01T00:00:00Z"),
+  } as typeof TALENT;
+  const kidRole = (ownerVerification: Record<string, unknown>) => ({
+    ...OPEN_ROLE,
+    ageGroup: "KID",
+    ageMin: 8,
+    ageMax: 12,
+    project: {
+      ...OPEN_ROLE.project,
+      producerId: "p-owner",
+      producer: { ...OPEN_ROLE.project.producer, ...ownerVerification },
+    },
+  });
+  const asEditor = (
+    memberVerification: Record<string, unknown>,
+    role: ReturnType<typeof kidRole>,
+  ) => {
+    const deps = makeService({
+      role,
+      talent: child,
+      members: { "proj1:u-prod": "EDITOR" },
+      guardianMinors: true,
+    });
+    deps.producers.findByUserId.mockResolvedValue({
+      ...PRODUCER,
+      ...memberVerification,
+    });
+    return deps;
+  };
+
+  it("invites when the member and the owner are both verified", async () => {
+    const { service, repo } = asEditor(LIVE, kidRole(LIVE));
+    await service.invite("u-prod", INPUT);
+    expect(repo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ producerId: "p-owner" }),
+    );
+  });
+
+  it("404s an unverified member, even on a verified owner's role", async () => {
+    const { service, repo } = asEditor(NONE, kidRole(LIVE));
+    await expect(service.invite("u-prod", INPUT)).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it("404s while the owner is not verified, and leaves the role off the sheet", async () => {
+    const role = kidRole(NONE);
+    const { service, repo, talentViews } = asEditor(LIVE, role);
+    await expect(service.invite("u-prod", INPUT)).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    expect(repo.create).not.toHaveBeenCalled();
+
+    talentViews.assertProducerMayViewById.mockResolvedValue(child);
+    repo.listOpenRoleCandidates.mockResolvedValue([role]);
+    const sheet = await service.listInviteRoles("u-prod", { talentId: "t1" });
+    expect(sheet).toMatchObject({ canInvite: true, items: [] });
   });
 });

@@ -114,6 +114,21 @@ export function toDiscoverRoleProducer(
   };
 }
 
+/**
+ * UX phase B3b: a website is served only as an http(s) link. One stored
+ * before the https rule may hold another scheme (javascript:, data:, ftp:):
+ * it stays stored, and reads as null.
+ */
+function servableWebsite(website: string | null): string | null {
+  if (website === null) return null;
+  try {
+    const { protocol } = new URL(website.trim());
+    return protocol === "https:" || protocol === "http:" ? website : null;
+  } catch {
+    return null;
+  }
+}
+
 export function toProducerPublicView(
   p: ProducerProfile,
   trust: ProducerTrustFacts = NO_TRUST_FACTS,
@@ -123,7 +138,7 @@ export function toProducerPublicView(
     companyName: p.companyName,
     companyType: p.companyType as ProducerCompanyType,
     governorate: p.governorate,
-    website: p.website ?? null,
+    website: servableWebsite(p.website),
     verified: p.verified,
     logoUrl: p.logoUrl ?? null,
     foundedYear: p.foundedYear ?? null,
@@ -137,5 +152,8 @@ export function toProducerPublicView(
     paidOnTimePct: paidOnTimePctOf(p),
     // --- Round 4 set 3 ----------------------------------------------------
     ...toProducerProfileFacts(p),
+    // --- UX phase B3b -----------------------------------------------------
+    country: p.country,
+    portfolioLinks: p.portfolioLinks,
   };
 }

@@ -1,4 +1,4 @@
-import { ErrorCodes } from "@shared";
+import { ErrorCodes, type ReplyTargetRefusalReason } from "@shared";
 
 import { AppError } from "./app-error";
 
@@ -741,6 +741,27 @@ export class MessageOnlyContactError extends AppError {
 export class ThreadBlockedError extends AppError {
   readonly code = ErrorCodes.THREAD_BLOCKED;
   readonly status = 403;
+}
+
+/**
+ * UX phase B2: the message a send replies to cannot be replied to.
+ * `params.reason` is a ReplyTargetRefusalReason: NOT_IN_THREAD for an
+ * unknown id and for another thread's message alike, SYSTEM_MESSAGE for a
+ * narration line.
+ */
+export class ReplyTargetInvalidError extends AppError {
+  readonly code = ErrorCodes.REPLY_TARGET_INVALID;
+  readonly status = 400;
+
+  constructor(reason: ReplyTargetRefusalReason) {
+    super(
+      "Cannot reply to this message",
+      reason === "SYSTEM_MESSAGE"
+        ? "Only chat messages can be replied to."
+        : "The message replied to is not in this thread.",
+      { reason },
+    );
+  }
 }
 
 // =============================================================================

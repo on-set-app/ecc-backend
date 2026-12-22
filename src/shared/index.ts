@@ -7,6 +7,8 @@ export * from "./constants/consents";
 export * from "./constants/discovery";
 export * from "./constants/legal";
 export * from "./constants/notifications";
+// UX phase B6: the project team's permission matrix.
+export * from "./constants/project-team";
 export * from "./constants/referral";
 export * from "./constants/disposable-email-domains";
 export * from "./constants/schedule";
@@ -34,4 +36,6 @@ export * from "./taxonomy/producer-account-groups";
 export * from "./taxonomy/project-types";
 export * from "./taxonomy/project-type-seed";
 export * from "./taxonomy/producer-account-types";
+// UX phase B3b.
+export * from "./taxonomy/countries";
 export * from "./dto/index";

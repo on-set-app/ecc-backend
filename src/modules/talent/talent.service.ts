@@ -16,9 +16,13 @@ import type {
 import {
   BLOCKED_PRODUCERS_LIST_MAX,
   CATEGORY_TAB,
+  coerceProfileVisibility,
   EXTERNAL_CREDITS_MAX,
   Events,
   READINESS_SECTION_KEYS,
+  SKILL_LEVEL_CRITERIA,
+  SkillLevelCriterionValues,
+  skillLevelsAtLeast,
   type ProfileUpdatedPayload,
   type ReadinessSectionKey,
 } from "@shared";
@@ -43,7 +47,13 @@ import { SkillPickValidator } from "../skill-taxonomy/skill-picks";
 import { computeCompleteness } from "./helpers/completeness";
 import { isMinor } from "./helpers/age";
 import { answeredTalentPrompts } from "./helpers/pending-prompts";
-import { assertProfileDates, profileDataColumns } from "./helpers/profile-data";
+import {
+  assertProfileDates,
+  genderColumn,
+  profileDataColumns,
+  travelGovernoratesColumn,
+} from "./helpers/profile-data";
+import { isListedFor, isVerifiedProducer } from "./helpers/visibility";
 import { sectionStamps } from "./helpers/readiness";
 import {
   decodeTalentSearchCursor,
@@ -152,7 +162,8 @@ export class TalentService {
         // QA 2026-11-02: names are public text — same redaction as the bio.
         displayName: redactContactDetails(input.displayName),
         dob,
-        gender: input.gender,
+        // UX phase B3a: genderIdentity (the new list) wins; the two agree.
+        gender: input.genderIdentity ?? input.gender,
         // Phase 3 wizard asks governorate only; the column stays NOT NULL,
         // so an omitted city is stored as '' (views render it as-is and
         // clients hide empty cities).
@@ -204,6 +215,13 @@ export class TalentService {
         ...(input.travelReadiness !== undefined && {
           travelReadiness: input.travelReadiness,
         }),
+        // UX phase B3a.
+        ...travelGovernoratesColumn(
+          input.travelReadiness,
+          input.travelGovernorates,
+          [],
+        ),
+        ...(input.build !== undefined && { build: input.build }),
         ...(input.fears !== undefined && { fears: input.fears ?? [] }),
         ...(input.lookChanges !== undefined && {
           lookChanges: input.lookChanges ?? [],
@@ -238,6 +256,12 @@ export class TalentService {
 
     // Talent profile phase (B1): same exact re-check as createForUser.
     assertProfileDates(input);
+    // UX phase B3a: refused before any other work when it cannot be stored.
+    const travelGovernorates = travelGovernoratesColumn(
+      input.travelReadiness,
+      input.travelGovernorates,
+      current.travelGovernorates ?? [],
+    );
 
     // Held picks stay valid; an omitted BACKGROUND / LICENCE level is kept.
     const skillsDetailed =
@@ -339,7 +363,8 @@ export class TalentService {
       ...(input.governorate !== undefined && {
         governorate: input.governorate,
       }),
-      ...(input.gender !== undefined && { gender: input.gender }),
+      // UX phase B3a: an old build's OTHER keeps a stored new value.
+      ...genderColumn(input, current.gender),
       ...(input.openToTravel !== undefined && {
         openToTravel: input.openToTravel,
       }),
@@ -374,6 +399,8 @@ export class TalentService {
       ...(input.hasPassport !== undefined && {
         hasPassport: input.hasPassport,
       }),
+      // UX phase B3a.
+      ...(input.build !== undefined && { build: input.build }),
       ...(input.fears !== undefined && { fears: input.fears ?? [] }),
       ...(input.lookChanges !== undefined && {
         lookChanges: input.lookChanges ?? [],
@@ -388,7 +415,8 @@ export class TalentService {
       ...(input.allergies !== undefined && { allergies: input.allergies }),
       ...(input.scars !== undefined && { scars: input.scars }),
       // Talent profile phase (B1): explicit columns (helpers/profile-data).
-      // availabilityStatus writes busyUntil with it (null unless BUSY).
+      // availabilityStatus writes busyUntil (BUSY) and availableFrom (UX
+      // phase B3a: LIMITED / NOT_AVAILABLE) with it.
       ...profileDataColumns(input),
       // travelReadiness last so its derived openToTravel wins over any
       // stale legacy boolean the same PATCH may carry.
@@ -396,6 +424,8 @@ export class TalentService {
         travelReadiness: input.travelReadiness,
         openToTravel: input.travelReadiness !== TRAVEL_READINESS_HOME_ONLY,
       }),
+      // UX phase B3a: written with travelReadiness.
+      ...travelGovernorates,
       completeness,
     };
     // B4: the section stamps go in the same transaction, which also
@@ -432,7 +462,10 @@ export class TalentService {
     if (
       current.hiddenAt !== null &&
       input.visibility !== undefined &&
-      input.visibility !== current.visibility
+      // UX phase B3a: compared as the rules read them (APPLICATIONS_ONLY is
+      // HIDDEN).
+      coerceProfileVisibility(input.visibility) !==
+        coerceProfileVisibility(current.visibility)
     ) {
       throw new ContentHiddenByModerationError(
         "An admin hid this profile; contact support to restore it",
@@ -567,13 +600,25 @@ export class TalentService {
    * assertProducerMayView instead.
    */
   private assertReadableByViewer(talent: TalentWithMedia): void {
-    if (
-      this.withheldFromEveryone(talent) ||
-      !this.minorReachableBy(talent, false) ||
-      talent.visibility !== "PUBLIC"
-    ) {
+    if (!this.readableByAnyone(talent)) {
       throw new NotFoundError("Talent profile not found");
     }
+  }
+
+  /**
+   * Would the anonymous read (GET /v1/public/talents/:id, the share link)
+   * open this profile right now? The rule assertReadableByViewer enforces,
+   * so `shareable` on producer and admin views can never disagree with it.
+   * UX phase B7: a minor as minorReachableBy allows a reader who is not a
+   * producer (never a guardian-managed profile; with the switch on, no
+   * minor at all).
+   */
+  private readableByAnyone(talent: TalentWithMedia): boolean {
+    return (
+      !this.withheldFromEveryone(talent) &&
+      this.minorReachableBy(talent, false) &&
+      talent.visibility === "PUBLIC"
+    );
   }
 
   /**
@@ -656,16 +701,21 @@ export class TalentService {
         lookup,
         withSaved,
       );
-      const view = toTalentPublicView(talent, {
-        audience: "CASTING",
-        // Contact stays hidden until a booking is confirmed (product rule).
-        revealContact: producer.booked,
-        // Wardrobe and casting need weight; an unverified producer only
-        // reaches a profile through their own applicants (N-6). Round 4
-        // set 2: "verified" here means verified at some point — a producer
-        // whose 12-month approval lapsed keeps casting its live projects.
-        revealWeight: producer.verified,
-      });
+      const view = {
+        ...toTalentPublicView(talent, {
+          audience: "CASTING",
+          // Contact stays hidden until a booking is confirmed (product rule).
+          revealContact: producer.booked,
+          // Wardrobe and casting need weight; an unverified producer only
+          // reaches a profile through their own applicants (N-6). Round 4
+          // set 2: "verified" here means verified at some point — a producer
+          // whose 12-month approval lapsed keeps casting its live projects.
+          revealWeight: producer.verified,
+        }),
+        // UX phase B3a (app step 4b): may the app offer Share? The answer
+        // only, never the visibility behind it.
+        shareable: this.readableByAnyone(talent),
+      };
       // B5: the viewing producer's own bookmark. Producer views only; every
       // other audience leaves the key out.
       return producer.saved === undefined
@@ -674,11 +724,16 @@ export class TalentService {
     }
     this.assertReadableByViewer(talent);
     if (viewer?.role === "ADMIN") {
-      return toTalentPublicView(talent, {
-        audience: "CASTING",
-        revealContact: true,
-        revealWeight: true,
-      });
+      return {
+        ...toTalentPublicView(talent, {
+          audience: "CASTING",
+          revealContact: true,
+          revealWeight: true,
+        }),
+        // Admins reach this read only past assertReadableByViewer, so the
+        // anonymous read opens too.
+        shareable: true,
+      };
     }
     // QA 2026-11-02: anonymous (share links — and any producer who drops
     // their token to dodge a block or the search lock) and other talents get
@@ -692,11 +747,14 @@ export class TalentService {
    *   2. a moderation hide, a minor this producer may not reach (UX phase
    *      B7, minorReachableBy), or a block of this producer: unavailable,
    *      whatever else holds;
-   *   3. visibility (docs/mvp-plan.md, "Visibility Matrix"): PUBLIC shows.
-   *      APPLICATIONS_ONLY and HIDDEN show to a producer the talent has an
-   *      application with that it has not withdrawn (it opted in by
-   *      applying; hiding later does not take back an application it left
-   *      in place, 2026-12-17) or an accepted booking. Otherwise unavailable;
+   *   3. visibility (docs/mvp-plan.md, "Visibility Matrix"): PUBLIC shows;
+   *      UX phase B3a: VERIFIED_PRODUCERS shows to a verified producer
+   *      (helpers/visibility.ts). Otherwise (APPLICATIONS_ONLY and HIDDEN,
+   *      or VERIFIED_PRODUCERS for an unverified producer) it shows to a
+   *      producer the talent has an application with that it has not
+   *      withdrawn (it opted in by applying; hiding later does not take back
+   *      an application it left in place, 2026-12-17) or an accepted
+   *      booking. Otherwise unavailable;
    *   4. the search lock (403), unless the talent applied to them.
    * With `withSaved` it also answers whether this producer saved the talent
    * (B5), looked up alongside steps 3 and 4.
@@ -747,7 +805,14 @@ export class TalentService {
       talent.id,
       producer.id,
     );
-    if (!(await this.visibleToProducer(talent, producer.id, booked))) {
+    if (
+      !(await this.visibleToProducer(
+        talent,
+        producer.id,
+        isVerifiedProducer(producer),
+        booked,
+      ))
+    ) {
       throw unavailable();
     }
     if (!producer.canSearchTalent) {
@@ -782,9 +847,10 @@ export class TalentService {
   private async visibleToProducer(
     talent: TalentWithMedia,
     producerId: string,
+    producerVerified: boolean,
     booked: boolean,
   ): Promise<boolean> {
-    if (talent.visibility === "PUBLIC" || booked) return true;
+    if (isListedFor(talent.visibility, producerVerified) || booked) return true;
     return this.repo.hasLiveApplicationToProducer(talent.id, producerId);
   }
 
@@ -843,6 +909,20 @@ export class TalentService {
       cursorId: position.kind === "PLAIN" ? position.cursorId : undefined,
       limit: query.limit,
       requestingProducerId: producer.id,
+      // UX phase B3a: visibility for a verified producer, look and level
+      // filters.
+      producerVerified: isVerifiedProducer(producer),
+      eyeColor: query.eyeColor,
+      hairColor: query.hairColor,
+      build: query.build,
+      clothingSize: query.clothingSize,
+      skillLevels: SkillLevelCriterionValues.flatMap((criterion) => {
+        const min = query[criterion];
+        return min === undefined
+          ? []
+          : [skillLevelsAtLeast(SKILL_LEVEL_CRITERIA[criterion], min)];
+      }),
+      // UX phase B7: the minor rule for this producer.
       minors: {
         switchOn: this.guardianMinors.isOn(),
         verifiedProducer: producerVerifiedNow(producer),

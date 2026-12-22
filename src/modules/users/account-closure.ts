@@ -117,13 +117,36 @@ export async function closeAccountActivity(
     if (projectIds.length > 0) {
       await tx.project.updateMany({
         where: { id: { in: projectIds } },
-        data: { status: "CLOSED", closedAt: now },
+        // UX phase B3b: archivedAt is cleared on every way out of the drafts
+        // (an archive can land between the read above and this write).
+        data: { status: "CLOSED", closedAt: now, archivedAt: null },
       });
       await tx.role.updateMany({
         where: { projectId: { in: projectIds }, closedAt: null },
         data: { closedAt: now },
       });
     }
+
+    // UX phase B6: leave every team, close this producer's own teams and
+    // take back the invites still waiting on them.
+    await tx.projectMember.deleteMany({
+      where: { OR: [{ userId: args.userId }, { project: { producerId } }] },
+    });
+    // The client links they made on other producers' projects go off with
+    // their place on those teams (links on their own projects already read
+    // as expired once the account is closed).
+    await tx.clientLink.updateMany({
+      where: {
+        ownerUserId: args.userId,
+        disabledAt: null,
+        project: { producerId: { not: producerId } },
+      },
+      data: { disabledAt: now },
+    });
+    await tx.projectInvite.updateMany({
+      where: { project: { producerId }, status: "PENDING" },
+      data: { status: "REVOKED", respondedAt: now },
+    });
   }
 
   // --- Talent: withdraw what is still in play ------------------------------

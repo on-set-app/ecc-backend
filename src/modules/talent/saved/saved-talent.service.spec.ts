@@ -22,7 +22,13 @@ import type {
 import { SavedTalentService } from "./saved-talent.service";
 import { GuardianMinors } from "../../guardian/guardian-minors";
 
-const PRODUCER = { id: "p1", userId: "u-prod", canSearchTalent: true };
+const PRODUCER: {
+  id: string;
+  userId: string;
+  canSearchTalent: boolean;
+  verified?: boolean;
+  verificationExpiresAt?: Date | null;
+} = { id: "p1", userId: "u-prod", canSearchTalent: true };
 const SAVED_AT = new Date("2026-12-19T10:00:00.000Z");
 
 function makeDeps(producer: typeof PRODUCER | null = PRODUCER) {
@@ -92,6 +98,7 @@ describe("SavedTalentService.save", () => {
       {
         id: "p1",
         canSearchTalent: true,
+        verified: false,
         minors: { switchOn: false, verifiedProducer: false },
       },
       "t1",
@@ -106,10 +113,50 @@ describe("SavedTalentService.save", () => {
       {
         id: "p1",
         canSearchTalent: false,
+        verified: false,
         minors: { switchOn: false, verifiedProducer: false },
       },
       "t1",
       SAVED_TALENT_MAX,
+    );
+  });
+
+  // UX phase B3a: a live verification opens VERIFIED_PRODUCERS profiles.
+  it.each([
+    [
+      "a live verification",
+      { verified: true, verificationExpiresAt: null },
+      true,
+    ],
+    [
+      "a lapsed verification",
+      { verified: true, verificationExpiresAt: new Date("2020-01-01") },
+      false,
+    ],
+  ])("passes %s to the repository", async (_, verification, verified) => {
+    const { svc, repo } = makeDeps({ ...PRODUCER, ...verification });
+    await svc.save("u-prod", "t1");
+    expect(repo.saveCapped).toHaveBeenCalledWith(
+      {
+        id: "p1",
+        canSearchTalent: true,
+        verified,
+        // UX phase B7: the minor rule reads the same live verification.
+        minors: { switchOn: false, verifiedProducer: verified },
+      },
+      "t1",
+      SAVED_TALENT_MAX,
+    );
+    await svc.list("u-prod", { limit: 2 });
+    expect(repo.listOpenable).toHaveBeenCalledWith(
+      {
+        id: "p1",
+        canSearchTalent: true,
+        verified,
+        minors: { switchOn: false, verifiedProducer: verified },
+      },
+      2,
+      undefined,
     );
   });
 
@@ -238,6 +285,7 @@ describe("SavedTalentService.list", () => {
       {
         id: "p1",
         canSearchTalent: false,
+        verified: false,
         minors: { switchOn: false, verifiedProducer: false },
       },
       2,
@@ -275,6 +323,7 @@ describe("SavedTalentService.list", () => {
       {
         id: "p1",
         canSearchTalent: true,
+        verified: false,
         minors: { switchOn: false, verifiedProducer: false },
       },
       2,

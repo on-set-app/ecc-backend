@@ -3,6 +3,7 @@ import { Module } from "@nestjs/common";
 import { PrismaModule } from "../../infra/prisma/prisma.module";
 import { BookingModule } from "../booking/booking.module";
 import { ProducerModule } from "../producer/producer.module";
+import { ProjectAccessModule } from "../project-team/project-access.module";
 import { TalentModule } from "../talent/talent.module";
 
 import { MessagingController } from "./messaging.controller";
@@ -33,7 +34,14 @@ import { MessagingService } from "./messaging.service";
 // =============================================================================
 
 @Module({
-  imports: [PrismaModule, TalentModule, ProducerModule, BookingModule],
+  imports: [
+    PrismaModule,
+    TalentModule,
+    ProducerModule,
+    BookingModule,
+    // UX phase B6: team members on a project's threads.
+    ProjectAccessModule,
+  ],
   controllers: [MessagingController],
   providers: [MessagingService, MessagingRepository, MessagingListener],
   exports: [MessagingService],

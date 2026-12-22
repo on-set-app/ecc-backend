@@ -282,11 +282,17 @@ describe("integration — QA talent API pieces", () => {
   it("gives the owner their visibility, and no one else", async () => {
     const talent = await makeTalent();
     const patched = await as(talent)
+      .patch("/v1/talents/me/privacy", { visibility: "VERIFIED_PRODUCERS" })
+      .expect(200);
+    expect(patched.body.visibility).toBe("VERIFIED_PRODUCERS");
+    const me = await as(talent).get("/v1/talents/me").expect(200);
+    expect(me.body.visibility).toBe("VERIFIED_PRODUCERS");
+    // UX phase B3a: an old app's APPLICATIONS_ONLY is stored and given back
+    // as sent (every rule treats it as HIDDEN).
+    const legacy = await as(talent)
       .patch("/v1/talents/me/privacy", { visibility: "APPLICATIONS_ONLY" })
       .expect(200);
-    expect(patched.body.visibility).toBe("APPLICATIONS_ONLY");
-    const me = await as(talent).get("/v1/talents/me").expect(200);
-    expect(me.body.visibility).toBe("APPLICATIONS_ONLY");
+    expect(legacy.body.visibility).toBe("APPLICATIONS_ONLY");
 
     await as(talent)
       .patch("/v1/talents/me/privacy", { visibility: "PUBLIC" })

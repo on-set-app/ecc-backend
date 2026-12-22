@@ -38,6 +38,9 @@ import { PrismaService } from "../../infra/prisma/prisma.service";
 //
 // The thread half:
 //   - open threads only (closedAt IS NULL);
+//   - UX phase B2: for a talent, never the thread of their rejected
+//     application (Q1.7: it is 404 to them). It is normally closed already,
+//     but the close is written by a listener after the rejection;
 //   - a message is unread when it is newer than the viewer's read mark
 //     (no mark = everything) and is a USER message the viewer did not send.
 // "Did not send" is matched by user id (fromId is not the viewer) instead of
@@ -110,17 +113,24 @@ export class BadgeRepository {
     // createdAt > mark`, so the probe is a range on Message(threadId,
     // createdAt) covering only messages newer than the read mark.
     // USER messages only: a SYSTEM line's event already counts through its
-    // bell row (see the header).
+    // bell row (see the header). UX phase B6: a message is from the other
+    // side by its sender's role, as MessagingRepository.countUnreadByThread
+    // decides, so a team member's message on the producer side is not
+    // unread for the project's producer.
     const rows = await this.prisma.$queryRaw<ThreadCountRow[]>(Prisma.sql`
       SELECT v."userId" AS "userId", COUNT(*)::int AS "count"
       FROM (
         SELECT tp."userId", th."id" AS "threadId",
-               th."talentLastReadAt" AS "readAt"
+               th."talentLastReadAt" AS "readAt", 'TALENT' AS "side"
         FROM "Thread" th
         JOIN "TalentProfile" tp ON tp."id" = th."talentId"
         WHERE tp."userId" IN (${userIds}) AND th."closedAt" IS NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM "Application" a
+            WHERE a."id" = th."applicationId" AND a."status" = 'REJECTED'
+          )
         UNION ALL
-        SELECT pp."userId", th."id", th."producerLastReadAt"
+        SELECT pp."userId", th."id", th."producerLastReadAt", 'PRODUCER'
         FROM "Thread" th
         JOIN "ProducerProfile" pp ON pp."id" = th."producerId"
         WHERE pp."userId" IN (${userIds}) AND th."closedAt" IS NULL
@@ -128,10 +138,11 @@ export class BadgeRepository {
       WHERE EXISTS (
         SELECT 1
         FROM "Message" m
+        LEFT JOIN "User" f ON f."id" = m."fromId"
         WHERE m."threadId" = v."threadId"
           AND m."createdAt" > COALESCE(v."readAt", '-infinity'::timestamp)
           AND m."kind" = 'USER'
-          AND m."fromId" IS DISTINCT FROM v."userId"
+          AND f."role"::text IS DISTINCT FROM v."side"
       )
       GROUP BY v."userId"
     `);

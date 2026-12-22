@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 
 import { PrismaModule } from "../../infra/prisma/prisma.module";
 import { ProducerModule } from "../producer/producer.module";
+import { ProjectAccessModule } from "../project-team/project-access.module";
 import { TalentModule } from "../talent/talent.module";
 
 import { ApplicationNoteController } from "./application-note.controller";
@@ -27,7 +28,13 @@ import { ApplicationService } from "./application.service";
 // projection (id + closedAt + project.status), not the full role row.
 // =============================================================================
 @Module({
-  imports: [PrismaModule, TalentModule, ProducerModule],
+  imports: [
+    PrismaModule,
+    TalentModule,
+    ProducerModule,
+    // UX phase B6: the team permission check.
+    ProjectAccessModule,
+  ],
   controllers: [
     ApplicationController,
     ApplicationProducerController,

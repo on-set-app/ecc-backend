@@ -178,6 +178,21 @@ export class BookingRepository {
     });
   }
 
+  /**
+   * UX phase B3b: the account phone behind each producer profile, for the
+   * talent's reads of their ACCEPTED bookings (canRevealProducerPhone).
+   */
+  async findProducerPhones(
+    producerIds: readonly string[],
+  ): Promise<Map<string, string | null>> {
+    if (producerIds.length === 0) return new Map();
+    const rows = await this.prisma.producerProfile.findMany({
+      where: { id: { in: [...new Set(producerIds)] } },
+      select: { id: true, user: { select: { phone: true } } },
+    });
+    return new Map(rows.map((row) => [row.id, row.user.phone]));
+  }
+
   // ---------------------------------------------------------------------------
   // Lists
   // ---------------------------------------------------------------------------
@@ -201,16 +216,24 @@ export class BookingRepository {
   }
 
   listForProducer(
-    producerId: string,
+    // UX phase B6: the producer's own bookings, or those and the bookings of
+    // the projects they are a team member of.
+    scope: Prisma.BookingWhereInput,
     filter: ListForActorFilter,
   ): Promise<BookingWithEmbeds[]> {
     return this.prisma.booking.findMany({
       where: {
-        producerId,
-        ...(filter.statuses.length > 0
-          ? { status: { in: [...filter.statuses] } }
-          : {}),
-        ...(filter.projectId ? { role: { projectId: filter.projectId } } : {}),
+        AND: [
+          scope,
+          {
+            ...(filter.statuses.length > 0
+              ? { status: { in: [...filter.statuses] } }
+              : {}),
+            ...(filter.projectId
+              ? { role: { projectId: filter.projectId } }
+              : {}),
+          },
+        ],
       },
       take: filter.limit + 1,
       ...(filter.cursorId ? { cursor: { id: filter.cursorId }, skip: 1 } : {}),

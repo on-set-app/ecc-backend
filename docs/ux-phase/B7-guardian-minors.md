@@ -152,6 +152,38 @@ unchanged.
 - A talent this producer may not reach (the table above) → `404`, as today for a talent search
   does not show.
 
+## With the other UX steps (B2, B3a, B3b, B4, B6)
+
+B7 was built before these steps merged. With the switch off nothing below changes an answer. With it
+on, B7's rules apply on top of theirs; where the two met, the safer reading was taken:
+
+- **Project team (B6).** A team member acts for the project's producer, so creating, editing,
+  submitting or reopening a KID role reads the **project owner's** badge (decision 6), never the
+  member's own: an unverified editor may add a KID role to a verified owner's project, and a
+  verified editor may not add one while the owner is unverified (`403 PRODUCER_NOT_VERIFIED`).
+  Project-scoped reads and actions work for members as for the owner, within their permission:
+  applicant rows (`guardianManaged`), offers on KID roles (same age-group and consent rules), and
+  the producer side of a child's thread (`guardianManaged`, `guardianName`). The member's own
+  account rules still decide talent search, saved talents and `GET /v1/talents/:id` (B6), so a
+  child reaches a member there only when the member is verified now. An invitation by a member
+  needs the child reachable for the member **and** for the project's owner, in whose name it goes
+  (B6 already asks both to list the talent); otherwise `404`, and the owner's KID roles stay off
+  the member's invite sheet.
+- **Visibility and value lists (B3a).** The minor rule sits beside B3a's visibility rule, never in
+  place of it: a child is listed for a verified producer only, and a `VERIFIED_PRODUCERS` child
+  needs that anyway. `shareable` follows the anonymous read, so it is `false` for every
+  guardian-managed profile (and, switch on, for every minor). Client links leave out every minor,
+  as before. KID roles take B3a's role criteria and value lists like any role. Guardian setup keeps
+  its `gender` on the list shipped builds know; `genderIdentity` and the other B3a fields are set
+  with `PATCH /v1/talents/me`, under B3a's rules.
+- **Archive and producer phone (B3b).** An archived draft with a KID role is re-published by its
+  owner only (B6 with B3b), and the KID-role check runs at that submit as at any other. A child's
+  accepted booking carries `producerPhone` to the guardian's account, the only login.
+- **Plans (B4).** A guardian account is a TALENT account and has a plan like any other; the token
+  user carries `plan`, `planChangedAt` and, switch on, `guardian`.
+- **Messages (B2).** Threads stay on the guardian's account; B2's pins, replies and filters work
+  as for any talent.
+
 ## Switch turned off with data in place
 
 Nothing is deleted or rewritten, and every route answers as with the switch never on.

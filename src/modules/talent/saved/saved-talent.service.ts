@@ -18,6 +18,7 @@ import { decodeCursor, encodeCursor } from "../../../common/pagination/cursor";
 import { GuardianMinors } from "../../guardian/guardian-minors";
 import { producerVerifiedNow } from "../../guardian/minor-reach";
 import { ProducerRepository } from "../../producer/producer.repository";
+import { isVerifiedProducer } from "../helpers/visibility";
 import type { OpeningProducer } from "../talent.repository";
 import { TalentService } from "../talent.service";
 
@@ -112,6 +113,9 @@ export class SavedTalentService {
     return {
       id: producer.id,
       canSearchTalent: producer.canSearchTalent,
+      // UX phase B3a: VERIFIED_PRODUCERS talent is listed for it.
+      verified: isVerifiedProducer(producer),
+      // UX phase B7: which minors it may reach.
       minors: {
         switchOn: this.guardianMinors.isOn(),
         verifiedProducer: producerVerifiedNow(producer),

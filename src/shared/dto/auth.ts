@@ -3,7 +3,11 @@ import {
   REFERRAL_CODE_INPUT_MAX_LENGTH,
   REFERRAL_DEVICE_ID_MAX_LENGTH,
 } from "../constants/referral";
-import { AccountTypeChoiceValues, UserRoleValues } from "../enums";
+import {
+  AccountPlanValues,
+  AccountTypeChoiceValues,
+  UserRoleValues,
+} from "../enums";
 import { SafeNameField } from "./name";
 import { EgyptPhone, toAsciiDigits } from "./phone";
 
@@ -139,6 +143,11 @@ export const TokenPair = z.object({
     // address with the emailed code yet. Always sent; optional for clients
     // that read an older server.
     emailVerified: z.boolean().optional(),
+    // UX phase B4: the account's plan and when it last changed (null until
+    // the first change). On every mobile token response; optional so older
+    // readers and admin token answers (which have none) still parse.
+    plan: z.enum(AccountPlanValues).optional(),
+    planChangedAt: z.string().nullable().optional(),
     // UX phase B7: true on a guardian account (B1 type GUARDIAN), absent on
     // every other account. A guardian without a profile goes to guardian
     // setup, not to the talent setup.

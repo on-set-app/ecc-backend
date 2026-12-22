@@ -6,6 +6,7 @@ import {
   type ProjectTypeTaxonomyView,
 } from "@shared";
 
+import { fakeProjectAccess } from "../../../test/helpers/project-access";
 import type { ProducerRepository } from "../producer/producer.repository";
 import type {
   ProjectTypeGroupTreeRow,
@@ -121,6 +122,7 @@ function project(overrides: Partial<Project> = {}): ProjectWithRoles {
     rejectionReason: null,
     rolesFrozen: false,
     closedAt: null,
+    archivedAt: null,
     firstPublishedAt: null,
     submittedAt: null,
     hiddenAt: null,
@@ -165,6 +167,7 @@ function setup(current: ProjectWithRoles = project()) {
     new ProjectTypeTaxonomyService(
       taxonomyRepo as unknown as ProjectTypeTaxonomyRepository,
     ),
+    fakeProjectAccess().access,
     GuardianMinors.fixed(false),
   );
   return { svc, repo };

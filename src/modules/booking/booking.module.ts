@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 
 import { PrismaModule } from "../../infra/prisma/prisma.module";
 import { ProducerModule } from "../producer/producer.module";
+import { ProjectAccessModule } from "../project-team/project-access.module";
 import { TalentModule } from "../talent/talent.module";
 
 import { BookingAutoCompleteCron } from "./booking-auto-complete.cron";
@@ -30,7 +31,13 @@ import { BookingService } from "./booking.service";
 // =============================================================================
 
 @Module({
-  imports: [PrismaModule, TalentModule, ProducerModule],
+  imports: [
+    PrismaModule,
+    TalentModule,
+    ProducerModule,
+    // UX phase B6: the team permission check.
+    ProjectAccessModule,
+  ],
   controllers: [BookingController, BookingProducerController],
   providers: [BookingService, BookingRepository, BookingAutoCompleteCron],
   exports: [BookingService, BookingAutoCompleteCron],

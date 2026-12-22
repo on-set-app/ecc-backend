@@ -4,7 +4,7 @@ import {
   ApplicationStatusValues,
   BookingStatusValues,
   ProducerEntityTypeValues,
-  ProfileVisibilityValues,
+  ProfileVisibilityInputValues,
   UserRoleValues,
   VerificationStatusValues,
 } from "../enums";
@@ -121,7 +121,8 @@ export const AdminTalentProfileView = z
     categories: z.array(z.string()),
     dob: z.string().datetime(),
     /** Owner-set visibility (self-delete forces HIDDEN; restore resets it). */
-    visibility: z.enum(ProfileVisibilityValues),
+    // UX phase B3a: as stored, so the old APPLICATIONS_ONLY too.
+    visibility: z.enum(ProfileVisibilityInputValues),
   })
   .merge(HiddenState);
 export const AdminProducerProfileView = z
@@ -140,6 +141,9 @@ export const AdminProducerProfileView = z
     // case (the shape the admin verification rows carry).
     entityType: z.enum(ProducerEntityTypeValues),
     verificationSummary: ProducerVerificationSummary,
+    // UX phase B3b (optional on the wire): as on ProducerPublicView.
+    country: z.string().optional(),
+    portfolioLinks: z.array(z.string()).optional(),
   })
   .merge(HiddenState)
   // Round 4 set 3: account group and type, contact person, about, links.

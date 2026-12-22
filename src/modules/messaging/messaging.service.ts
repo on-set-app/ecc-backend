@@ -5,9 +5,11 @@ import {
   ConversationStatuses,
   Events,
   MessageKinds,
+  ProjectActions,
   type ConversationStatus,
   type ListMessagesQuery,
   type ListThreadsQuery,
+  type MarkAllThreadsReadResult,
   type MessageCreatedPayload,
   type MessageListResult,
   type SendMessageInput,
@@ -18,9 +20,14 @@ import {
   type ThreadView,
 } from "@shared";
 
-import { ForbiddenError, NotFoundError } from "../../common/errors/app-error";
+import {
+  ForbiddenError,
+  NotFoundError,
+  ValidationError,
+} from "../../common/errors/app-error";
 import {
   MessageOnlyContactError,
+  ReplyTargetInvalidError,
   ThreadBlockedError,
   ThreadClosedError,
 } from "../../common/errors/domain-errors";
@@ -32,6 +39,10 @@ import {
 import { CacheService } from "../../infra/cache/cache.service";
 import { BookingService } from "../booking/booking.service";
 import { ProducerRepository } from "../producer/producer.repository";
+import {
+  hiddenFromMember,
+  ProjectAccessService,
+} from "../project-team/project-access.service";
 import { TalentRepository } from "../talent/talent.repository";
 
 import { sanitizeMessageBody } from "../../common/anti-leakage/anti-leakage";
@@ -46,6 +57,11 @@ import {
 import { deriveConversation } from "./messaging.conversation";
 import { coerceLocale } from "./messaging.system-templates";
 import { MessagingRepository } from "./messaging.repository";
+import {
+  decodeThreadListCursor,
+  encodeThreadListCursor,
+  type ThreadListPosition,
+} from "./thread-list-cursor";
 import { emitSettled } from "../../common/events/emit-settled";
 
 // =============================================================================
@@ -53,8 +69,10 @@ import { emitSettled } from "../../common/events/emit-settled";
 // -----------------------------------------------------------------------------
 // Responsibilities:
 //   1. Inbox + thread + message list reads (per-viewer projection)
-//   2. USER message append (with anti-leakage sanitization + flag)
-//   3. Mark-as-read writes
+//   2. USER message append (with anti-leakage sanitization + flag, and
+//      an optional reply to a USER message of the same thread — UX B2)
+//   3. Mark-as-read writes (one thread, or all of them — UX B2), and the
+//      per-side pin (UX B2)
 //   4. Internal write path for the listener:
 //      - upsertThread (called on application.shortlisted)
 //      - appendSystemMessage (called on every booking event)
@@ -65,7 +83,12 @@ import { emitSettled } from "../../common/events/emit-settled";
 // Ownership rule: a thread is visible to exactly two users — the
 // application's talent and the application's project's producer. Every
 // public method goes through `expectViewerSide()` which resolves the
-// caller to TALENT|PRODUCER and rejects on mismatch.
+// caller to TALENT|PRODUCER and rejects on mismatch. UX phase B6: the
+// project's team members with MESSAGE read and write on the PRODUCER side
+// too, under their own fromId; the read state, inbox and badges stay the
+// project producer's (a member's mark-read writes nothing and their view
+// of a thread reports no unread). So is the PRODUCER side's pin (UX phase
+// B2): a member's pin or unpin writes nothing, and their view shows none.
 //
 // Closed threads remain readable but reject USER message appends.
 // SYSTEM messages can still land (the listener uses a separate write
@@ -87,38 +110,54 @@ export class MessagingService {
     private readonly events: EventEmitter2,
     private readonly bookingService: BookingService,
     private readonly cache: CacheService,
+    // UX phase B6: team members on a project's threads.
+    private readonly access: ProjectAccessService,
   ) {}
 
   // ===========================================================================
   // Public REST surface
   // ===========================================================================
 
-  /** Inbox — talent or producer pulls all their threads, newest first. */
+  /**
+   * Inbox — talent or producer pulls their own threads: pinned first
+   * (newest pin first), then newest message first (UX phase B2). The
+   * unread / pinned / q filters narrow inside the same visibility.
+   */
   async listThreads(
     userId: string,
     query: ListThreadsQuery,
   ): Promise<ThreadListResult> {
     const { side, profileId } = await this.resolveSide(userId);
+    const after = await this.listPosition(side, profileId, query.cursor);
     const viewer = await this.viewerFor(userId, side);
-    const cursorId = decodeCursor(query.cursor)?.id;
-    const rows = await this.repo.listForUser({
+    const pinned = query.pinned === "true";
+    const listed = await this.repo.listForUser({
       side,
       profileId,
-      state: query.state,
+      // UX phase B2 (owner decision): pinned=true on its own lists the pins
+      // in every state, closed ones included; an explicit state or status
+      // still narrows as for any list.
+      state:
+        query.state ??
+        (pinned && query.status === undefined ? "all" : undefined),
       status: query.status,
-      cursorId,
+      unread: query.unread === "true",
+      pinned,
+      // Blank (after trimming) = no search.
+      q: query.q || undefined,
+      after,
       limit: query.limit,
     });
-    const hasMore = rows.length > query.limit;
-    const page = hasMore ? rows.slice(0, query.limit) : rows;
-    const unread = await this.unreadByThread(side, page);
-    const items = page.map((r) =>
-      toThreadView(r, viewer, unread.get(r.id) ?? 0),
+    const hasMore = listed.length > query.limit;
+    const page = hasMore ? listed.slice(0, query.limit) : listed;
+    const threads = page.map((l) => l.thread);
+    const unread = await this.unreadByThread(side, threads);
+    const items = threads.map((t) =>
+      toThreadView(t, viewer, unread.get(t.id) ?? 0),
     );
+    const last = page[page.length - 1];
     const nextCursor =
-      hasMore && items.length > 0
-        ? encodeCursor({ id: items[items.length - 1].id })
-        : null;
+      hasMore && last ? encodeThreadListCursor(last.position) : null;
     const totalUnreadCount = await this.cachedUnreadCount(side, profileId);
     return { items, totalUnreadCount, nextCursor };
   }
@@ -132,13 +171,16 @@ export class MessagingService {
    * list path deliberately does NOT carry this.
    */
   async getThread(userId: string, threadId: string): Promise<ThreadDetailView> {
-    const { thread, side } = await this.expectViewerSide(userId, threadId);
+    const { thread, side, member } = await this.expectViewerSide(
+      userId,
+      threadId,
+    );
     const booking = await this.bookingService.findLatestViewForApplication(
       thread.applicationId,
       side === "TALENT" ? "talent" : "producer",
     );
     return {
-      ...(await this.threadViewFor(userId, thread, side)),
+      ...(await this.threadViewFor(userId, thread, side, member)),
       applicationStatus: thread.application.status,
       booking,
     };
@@ -199,6 +241,10 @@ export class MessagingService {
         "This thread is closed — no new messages can be sent.",
       );
     }
+    const replyToId = await this.replyTargetOf(
+      threadId,
+      input.replyToMessageId,
+    );
 
     // Redaction policy — conversationStatus is the single gate:
     //   PENDING   → sanitize + flag: contact details stay
@@ -234,7 +280,8 @@ export class MessagingService {
     const body = sanitization ? sanitization.body : input.body;
     const flagged = sanitization ? sanitization.detected.length > 0 : false;
 
-    // Resolve the recipient userId: the OTHER side of the thread.
+    // Resolve the recipient userId: the OTHER side of the thread. A team
+    // member writes on the PRODUCER side, so the talent receives it.
     const fromId = userId;
     const toId =
       side === "TALENT" ? thread.producer.user.id : thread.talent.user.id;
@@ -245,6 +292,7 @@ export class MessagingService {
       toId,
       body,
       flagged,
+      replyToId,
     });
     await this.invalidateThreadUnread(thread.talentId, thread.producerId);
     // Round 4 C1: the thread may have just turned unread for the recipient,
@@ -287,9 +335,17 @@ export class MessagingService {
     };
   }
 
-  /** Mark caller's side as read up to NOW. Idempotent. */
+  /**
+   * Mark caller's side as read up to NOW. Idempotent. UX phase B6: a team
+   * member's read writes nothing (the PRODUCER side's read state is the
+   * project producer's, which drives their inbox and badges).
+   */
   async markRead(userId: string, threadId: string): Promise<ThreadView> {
-    const { thread, side } = await this.expectViewerSide(userId, threadId);
+    const { thread, side, member } = await this.expectViewerSide(
+      userId,
+      threadId,
+    );
+    if (member) return this.threadViewFor(userId, thread, side, member);
     await this.repo.markRead(threadId, side);
     const readerProfileId =
       side === "TALENT" ? thread.talentId : thread.producerId;
@@ -300,9 +356,42 @@ export class MessagingService {
       cacheKeys.appBadge(userId),
     );
     // Re-read so the unread count + lastReadAt-derived state are fresh.
-    const refreshed = await this.repo.findById(threadId);
-    if (!refreshed) throw new NotFoundError("Thread not found");
-    return this.threadViewFor(userId, refreshed, side);
+    return this.freshThreadView(userId, threadId, side);
+  }
+
+  /**
+   * UX phase B2: mark every thread the caller can list (open and closed)
+   * read on their side, in one statement. Answers how many had something
+   * unread. Drops the caller's thread count and app-icon badge, as a
+   * single mark-read does.
+   */
+  async markAllRead(userId: string): Promise<MarkAllThreadsReadResult> {
+    const { side, profileId } = await this.resolveSide(userId);
+    const count = await this.repo.markAllRead(side, profileId);
+    await this.cache.invalidate(
+      cacheKeys.threadUnread(side, profileId),
+      cacheKeys.appBadge(userId),
+    );
+    return { count };
+  }
+
+  /**
+   * UX phase B2: pin the thread for the caller's side only. Idempotent: a
+   * repeat keeps the first pin time. Any thread the caller can open can be
+   * pinned, closed and blocked ones included. UX phase B6: a team member's
+   * pin writes nothing (the PRODUCER side's pin is the project producer's).
+   */
+  async pin(userId: string, threadId: string): Promise<ThreadView> {
+    const { side, member } = await this.expectViewerSide(userId, threadId);
+    if (!member) await this.repo.pin(threadId, side);
+    return this.freshThreadView(userId, threadId, side, member);
+  }
+
+  /** UX phase B2: unpin for the caller's side; idempotent. */
+  async unpin(userId: string, threadId: string): Promise<ThreadView> {
+    const { side, member } = await this.expectViewerSide(userId, threadId);
+    if (!member) await this.repo.unpin(threadId, side);
+    return this.freshThreadView(userId, threadId, side, member);
   }
 
   /** Total unread across all open threads — drives the messages-tab badge. */
@@ -537,10 +626,71 @@ export class MessagingService {
     userId: string,
     thread: ThreadWithEmbeds,
     side: ViewerSide,
+    member = false,
   ): Promise<ThreadView> {
     const viewer = await this.viewerFor(userId, side);
+    // UX phase B6: the unread count and (UX phase B2) the pin are the
+    // project producer's; a team member is never shown them.
+    if (member) {
+      return toThreadView({ ...thread, producerPinnedAt: null }, viewer, 0);
+    }
     const unread = await this.unreadByThread(side, [thread]);
     return toThreadView(thread, viewer, unread.get(thread.id) ?? 0);
+  }
+
+  /** The thread re-read after a write on it, from the writer's side. */
+  private async freshThreadView(
+    userId: string,
+    threadId: string,
+    side: ViewerSide,
+    member = false,
+  ): Promise<ThreadView> {
+    const refreshed = await this.repo.findById(threadId);
+    if (!refreshed) throw new NotFoundError("Thread not found");
+    return this.threadViewFor(userId, refreshed, side, member);
+  }
+
+  /**
+   * UX phase B2: where the next inbox page starts. A position cursor names
+   * it; a cursor minted before B2 (`{id}` alone) is resolved from that
+   * thread's current position, and is 400 when it is not the caller's.
+   */
+  private async listPosition(
+    side: ViewerSide,
+    profileId: string,
+    cursor: string | undefined,
+  ): Promise<ThreadListPosition | undefined> {
+    const decoded = decodeThreadListCursor(cursor);
+    if (!decoded) return undefined;
+    if (decoded.kind === "POSITION") return decoded.position;
+    const position = await this.repo.findListPosition(
+      side,
+      profileId,
+      decoded.id,
+    );
+    if (!position) throw new ValidationError("Invalid pagination cursor");
+    return position;
+  }
+
+  /**
+   * UX phase B2: the message a send replies to, checked against this
+   * thread. Only a USER message of the same thread qualifies; an unknown id
+   * and another thread's message get the same answer.
+   */
+  private async replyTargetOf(
+    threadId: string,
+    replyToMessageId: string | null | undefined,
+  ): Promise<string | undefined> {
+    if (!replyToMessageId) return undefined;
+    const target = await this.repo.findMessageInThread(
+      threadId,
+      replyToMessageId,
+    );
+    if (!target) throw new ReplyTargetInvalidError("NOT_IN_THREAD");
+    if (target.kind !== MessageKinds.User) {
+      throw new ReplyTargetInvalidError("SYSTEM_MESSAGE");
+    }
+    return target.id;
   }
 
   /**
@@ -624,9 +774,12 @@ export class MessagingService {
   }
 
   /**
-   * Load thread + verify the actor is one of its two participants.
+   * Load thread + verify the actor is one of its two participants or (UX
+   * phase B6) a team member of its project with MESSAGE (`member` true).
    * Returns 404 (not 403) on mismatch so we don't leak the existence
-   * of someone else's thread id.
+   * of someone else's thread id, and for a team member whose own producer
+   * profile the talent blocked; 403 PROJECT_PERMISSION_DENIED for a team
+   * member whose permission does not allow messaging.
    */
   private async expectViewerSide(
     userId: string,
@@ -634,21 +787,39 @@ export class MessagingService {
   ): Promise<{
     thread: ThreadWithApplicationStatus;
     side: ViewerSide;
+    member: boolean;
   }> {
     const { side, profileId } = await this.resolveSide(userId);
     const thread = await this.repo.findById(threadId);
     if (!thread) throw new NotFoundError("Thread not found");
-    const ownsThread =
-      side === "TALENT"
-        ? thread.talentId === profileId
-        : thread.producerId === profileId;
-    if (!ownsThread) throw new NotFoundError("Thread not found");
+    if (side === "PRODUCER" && thread.producerId !== profileId) {
+      await this.access.check(
+        userId,
+        profileId,
+        thread.application.role.project,
+        ProjectActions.MESSAGE,
+        "Thread not found",
+      );
+      if (
+        hiddenFromMember(
+          thread.talent.blockedProducers ?? [],
+          profileId,
+          thread.producerId,
+        )
+      ) {
+        throw new NotFoundError("Thread not found");
+      }
+      return { thread, side, member: true };
+    }
+    if (side === "TALENT" && thread.talentId !== profileId) {
+      throw new NotFoundError("Thread not found");
+    }
     // Q1.7 (QA F-09): a rejected talent is off the thread entirely — 404,
     // not a read-only archive they can keep opening by id.
     if (side === "TALENT" && thread.application.status === "REJECTED") {
       throw new NotFoundError("Thread not found");
     }
-    return { thread, side };
+    return { thread, side, member: false };
   }
 }
 

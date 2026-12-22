@@ -20,6 +20,7 @@ import {
   BookingRoleFullError,
   RoleNotOpenError,
 } from "../../common/errors/domain-errors";
+import { fakeProjectAccess } from "../../../test/helpers/project-access";
 import type { ProducerRepository } from "../producer/producer.repository";
 import type { TalentRepository } from "../talent/talent.repository";
 import { GuardianMinors } from "../guardian/guardian-minors";
@@ -60,6 +61,8 @@ function makeBookingRepo() {
     findEligibleForAutoComplete: jest.fn(),
     findLatestForApplication: jest.fn(),
     attestPaymentInTransaction: jest.fn(),
+    // UX phase B3b.
+    findProducerPhones: jest.fn().mockResolvedValue(new Map()),
   };
 }
 
@@ -120,6 +123,7 @@ function makeProject(overrides: Partial<Project> = {}): Project {
     rejectionReason: null,
     rolesFrozen: false,
     closedAt: null,
+    archivedAt: null,
     applyDeadline: null,
     coverUrl: null,
     addressLine: null,
@@ -143,6 +147,16 @@ function makeRole(overrides: Partial<Role> = {}): Role & { project: Project } {
     heightMaxCm: null,
     weightMinKg: null,
     weightMaxKg: null,
+    eyeColor: null,
+    hairColor: null,
+    build: null,
+    clothingSize: null,
+    languageLevel: null,
+    experienceLevel: null,
+    professionalLevel: null,
+    licenceLevel: null,
+    stuntLevel: null,
+    accentLevel: null,
     category: "ACTOR",
     categories: ["ACTOR"],
     preferredSkills: [],
@@ -181,8 +195,14 @@ function makeTalent(overrides: Partial<TalentProfile> = {}): TalentProfile & {
     chestCm: null,
     waistCm: null,
     hipsCm: null,
+    inseamCm: null,
+    shouldersCm: null,
+    topSize: null,
     availabilityStatus: "OPEN",
     busyUntil: null,
+    availableFrom: null,
+    travelGovernorates: [],
+    build: null,
     sectionsSavedAt: {},
     readyTabs: [],
     voiceActingBackFlaggedAt: null,
@@ -289,6 +309,8 @@ function makeProducer(
     jobTitle: null,
     about: null,
     socialLinks: [],
+    country: "EG",
+    portfolioLinks: [],
     ...overrides,
   };
 }
@@ -336,6 +358,7 @@ function makeService(
     talents?: ReturnType<typeof makeTalentRepo>;
     producers?: ReturnType<typeof makeProducerRepo>;
     events?: { emitAsync: jest.Mock };
+    access?: ReturnType<typeof fakeProjectAccess>["access"];
     guardianMinors?: boolean;
   } = {},
 ) {
@@ -348,6 +371,7 @@ function makeService(
     talents as unknown as TalentRepository,
     producers as unknown as ProducerRepository,
     events as unknown as EventEmitter2,
+    overrides.access ?? fakeProjectAccess().access,
     GuardianMinors.fixed(overrides.guardianMinors ?? false),
   );
   return { service, bookings, talents, producers, events };
@@ -982,6 +1006,9 @@ describe("BookingService.complete", () => {
 // list*()
 // =============================================================================
 
+/** A producer with no team: own bookings only (no member clause). */
+const PRODUCER_SCOPE = { producerId: "p1" };
+
 describe("BookingService.listForProducer", () => {
   it('maps "active" folder to ISSUED + ACCEPTED statuses', async () => {
     const bookings = makeBookingRepo();
@@ -989,7 +1016,7 @@ describe("BookingService.listForProducer", () => {
     const { service } = makeService({ bookings });
     await service.listForProducer("u-prod", { folder: "active", limit: 20 });
     expect(bookings.listForProducer).toHaveBeenCalledWith(
-      "p1",
+      PRODUCER_SCOPE,
       expect.objectContaining({ statuses: ["ISSUED", "ACCEPTED"] }),
     );
   });
@@ -1003,7 +1030,7 @@ describe("BookingService.listForProducer", () => {
       limit: 20,
     });
     expect(bookings.listForProducer).toHaveBeenCalledWith(
-      "p1",
+      PRODUCER_SCOPE,
       expect.objectContaining({ statuses: ["DECLINED", "CANCELLED"] }),
     );
   });
@@ -1019,6 +1046,29 @@ describe("BookingService.listForProducer", () => {
     const result = await service.listForProducer("u-prod", { limit: 2 });
     expect(result.items).toHaveLength(2);
     expect(result.nextCursor).not.toBeNull();
+  });
+
+  it("UX phase B6: adds member projects by id, less talents who blocked the member", async () => {
+    const bookings = makeBookingRepo();
+    bookings.listForProducer.mockResolvedValueOnce([]);
+    const { access } = fakeProjectAccess({
+      projects: { proj9: { producerId: "p-owner", userId: "u-owner" } },
+      members: { "proj9:u-prod": "VIEWER" },
+    });
+    const { service } = makeService({ bookings, access });
+    await service.listForProducer("u-prod", { limit: 20 });
+    expect(bookings.listForProducer).toHaveBeenCalledWith(
+      {
+        OR: [
+          { producerId: "p1" },
+          {
+            role: { projectId: { in: ["proj9"] } },
+            talent: { NOT: { blockedProducers: { has: "p1" } } },
+          },
+        ],
+      },
+      expect.anything(),
+    );
   });
 });
 
@@ -1868,5 +1918,302 @@ describe("talentAllergies (profile phase B2)", () => {
       BookingViewSchema.safeParse({ ...withKey, talentAllergies: null })
         .success,
     ).toBe(true);
+  });
+});
+
+// =============================================================================
+// UX phase B3b — producerPhone. The talent's mirror of talentAllergies: only
+// the talent's own reads carry the key, and only an ACCEPTED booking the
+// talent has not blocked carries the phone.
+// =============================================================================
+describe("producerPhone (UX phase B3b)", () => {
+  const PHONE = "+201000000001";
+
+  function row(
+    status: Booking["status"],
+    talent: Partial<TalentProfile> = {},
+  ): BookingWithEmbeds {
+    return makeBookingRow({ status, talent: makeTalent(talent) });
+  }
+
+  function withPhone(booking: BookingWithEmbeds) {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValue(booking);
+    bookings.listForTalent.mockResolvedValue([booking]);
+    bookings.listForProducer.mockResolvedValue([booking]);
+    bookings.findProducerPhones.mockResolvedValue(new Map([["p1", PHONE]]));
+    return makeService({ bookings });
+  }
+
+  it("gives the talent the project owner's phone on an ACCEPTED booking, read and listed", async () => {
+    const { service, bookings } = withPhone(row("ACCEPTED"));
+    const one = await service.getOneForTalent("u-talent", "b1");
+    const list = await service.listForTalent("u-talent", { limit: 20 });
+    expect(one).toHaveProperty("producerPhone", PHONE);
+    expect(list.items[0]).toHaveProperty("producerPhone", PHONE);
+    // Looked up for the project's owner.
+    expect(bookings.findProducerPhones).toHaveBeenCalledWith(["p1"]);
+  });
+
+  it("sends null when the producer's account has no phone", async () => {
+    const { service, bookings } = withPhone(row("ACCEPTED"));
+    bookings.findProducerPhones.mockResolvedValue(new Map([["p1", null]]));
+    const one = await service.getOneForTalent("u-talent", "b1");
+    expect("producerPhone" in one).toBe(true);
+    expect(one.producerPhone).toBeNull();
+  });
+
+  it.each(["ISSUED", "DECLINED", "CANCELLED", "COMPLETED"] as const)(
+    "sends null on a %s booking, and looks nothing up",
+    async (status) => {
+      const { service, bookings } = withPhone(row(status));
+      const one = await service.getOneForTalent("u-talent", "b1");
+      const list = await service.listForTalent("u-talent", { limit: 20 });
+      expect(one.producerPhone).toBeNull();
+      expect(list.items[0].producerPhone).toBeNull();
+      expect(bookings.findProducerPhones).toHaveBeenCalledWith([]);
+      expect(JSON.stringify([one, list])).not.toContain(PHONE);
+    },
+  );
+
+  it("sends null once the talent has blocked the producer (closed)", async () => {
+    const { service } = withPhone(
+      row("ACCEPTED", { blockedProducers: ["p1"] }),
+    );
+    const one = await service.getOneForTalent("u-talent", "b1");
+    expect(one.closed).toBe(true);
+    expect(one.producerPhone).toBeNull();
+  });
+
+  it("leaves the key out of the producer's reads", async () => {
+    const { service } = withPhone(row("ACCEPTED"));
+    const one = await service.getOneForProducer("u-prod", "b1");
+    const list = await service.listForProducer("u-prod", { limit: 20 });
+    expect("producerPhone" in one).toBe(false);
+    expect("producerPhone" in list.items[0]).toBe(false);
+  });
+
+  it.each(["producer", "talent", "unknown"] as const)(
+    "leaves the key out of the thread offer card (side %s)",
+    async (side) => {
+      const bookings = makeBookingRepo();
+      bookings.findLatestForApplication.mockResolvedValue(row("ACCEPTED"));
+      const { service } = makeService({ bookings });
+      const view = await service.findLatestViewForApplication("a1", side);
+      expect("producerPhone" in view!).toBe(false);
+    },
+  );
+
+  it("does not let another talent read the booking (404, as before)", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValue(row("ACCEPTED"));
+    const talents = makeTalentRepo({
+      id: "t-other",
+      userId: "u-other",
+    } as TalentProfile);
+    const { service } = makeService({ bookings, talents });
+    await expect(
+      service.getOneForTalent("u-other", "b1"),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    expect(bookings.findProducerPhones).not.toHaveBeenCalled();
+  });
+
+  it("is opt-in on the mapper and reveals to the talent only", () => {
+    const accepted = row("ACCEPTED");
+    expect(
+      "producerPhone" in toBookingView(accepted, "full", { viewer: "talent" }),
+    ).toBe(false);
+    for (const viewer of ["producer", "unknown"] as const) {
+      expect(
+        "producerPhone" in
+          toBookingView(accepted, "full", { viewer, producerPhone: PHONE }),
+      ).toBe(false);
+    }
+    expect(
+      toBookingView(accepted, "full", {
+        viewer: "talent",
+        producerPhone: PHONE,
+      }).producerPhone,
+    ).toBe(PHONE);
+    expect(
+      toBookingView(row("COMPLETED"), "full", {
+        viewer: "talent",
+        producerPhone: PHONE,
+      }).producerPhone,
+    ).toBeNull();
+  });
+
+  it("parses against the shared schema with and without the key", () => {
+    const withKey = toBookingView(row("ACCEPTED"), "full", {
+      viewer: "talent",
+      producerPhone: PHONE,
+    });
+    const withoutKey = toBookingView(row("ACCEPTED"), "full", {
+      viewer: "producer",
+    });
+    expect(BookingViewSchema.safeParse(withKey).success).toBe(true);
+    expect(BookingViewSchema.safeParse(withoutKey).success).toBe(true);
+  });
+});
+
+// =============================================================================
+// UX phase B6 — a project's team members act on its bookings through the
+// permission matrix; the booking stays the project's (its producer's).
+// =============================================================================
+describe("BookingService — project team (UX phase B6)", () => {
+  const ALLERGIES = "peanuts";
+
+  /** u-member (producer p-member) on proj1, which p1 owns. */
+  function asMember(
+    permission: "EDITOR" | "REVIEWER" | "VIEWER",
+    bookings = makeBookingRepo(),
+  ) {
+    const { access, team } = fakeProjectAccess({
+      members: { "proj1:u-member": permission },
+    });
+    const producers = makeProducerRepo({
+      id: "p-member",
+      userId: "u-member",
+    } as ProducerProfile);
+    return {
+      ...makeService({ bookings, producers, access }),
+      team,
+    };
+  }
+
+  function shortlistedOnProj1(blockedProducers: string[] = []) {
+    return {
+      id: "a1",
+      status: "SHORTLISTED",
+      roleId: "r1",
+      talentId: "t1",
+      talent: { blockedProducers },
+      role: {
+        id: "r1",
+        closedAt: null,
+        payStatus: "PAID",
+        payAmountEgp: 50000,
+        project: { id: "proj1", status: "PUBLISHED", producerId: "p1" },
+      },
+    };
+  }
+
+  it("lets an editor send an offer; it is the project's, not the editor's", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findApplicationForIssue.mockResolvedValueOnce(
+      shortlistedOnProj1(),
+    );
+    bookings.findActiveByRoleAndTalent.mockResolvedValueOnce(null);
+    bookings.issueInTransaction.mockResolvedValueOnce(makeBookingRow());
+    const { service } = asMember("EDITOR", bookings);
+
+    await service.issue("u-member", "a1", { note: "ok" });
+
+    const [, data, pair] = bookings.issueInTransaction.mock.calls[0];
+    expect(data.producer).toEqual({ connect: { id: "p1" } });
+    expect(pair).toEqual({ talentId: "t1", producerId: "p1" });
+  });
+
+  it.each(["REVIEWER", "VIEWER"] as const)(
+    "refuses a %s's offer with 403 PROJECT_PERMISSION_DENIED",
+    async (permission) => {
+      const bookings = makeBookingRepo();
+      bookings.findApplicationForIssue.mockResolvedValueOnce(
+        shortlistedOnProj1(),
+      );
+      const { service } = asMember(permission, bookings);
+      await expect(
+        service.issue("u-member", "a1", { note: "ok" }),
+      ).rejects.toMatchObject({
+        code: "PROJECT_PERMISSION_DENIED",
+        params: { permission, action: "OFFER_SEND" },
+      });
+      expect(bookings.issueInTransaction).not.toHaveBeenCalled();
+    },
+  );
+
+  it("answers an offer from a member the talent blocked like an unknown application (404)", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findApplicationForIssue.mockResolvedValueOnce(
+      shortlistedOnProj1(["p-member"]),
+    );
+    const { service } = asMember("EDITOR", bookings);
+    await expect(
+      service.issue("u-member", "a1", { note: "ok" }),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    expect(bookings.issueInTransaction).not.toHaveBeenCalled();
+  });
+
+  it("refuses a member's offer when the talent blocked the project's producer (BOOKING_CLOSED)", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findApplicationForIssue.mockResolvedValueOnce(
+      shortlistedOnProj1(["p1"]),
+    );
+    const { service } = asMember("EDITOR", bookings);
+    await expect(
+      service.issue("u-member", "a1", { note: "ok" }),
+    ).rejects.toBeInstanceOf(BookingClosedError);
+  });
+
+  it("refuses a reviewer's cancel; hides the booking from a blocked editor (404)", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValue(makeBookingRow({ status: "ISSUED" }));
+    const reviewer = asMember("REVIEWER", bookings);
+    await expect(
+      reviewer.service.cancel("u-member", "b1", {}),
+    ).rejects.toMatchObject({ code: "PROJECT_PERMISSION_DENIED" });
+
+    bookings.findById.mockResolvedValue(
+      makeBookingRow({
+        status: "ISSUED",
+        talent: makeTalent({ blockedProducers: ["p-member"] }),
+      }),
+    );
+    const editor = asMember("EDITOR", bookings);
+    await expect(
+      editor.service.cancel("u-member", "b1", {}),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    await expect(
+      editor.service.getOneForProducer("u-member", "b1"),
+    ).rejects.toBeInstanceOf(NotFoundError);
+    expect(bookings.cancelInTransaction).not.toHaveBeenCalled();
+  });
+
+  it("shows the allergies to an editor, never to a reviewer or a viewer", async () => {
+    const read = async (
+      permission: "EDITOR" | "REVIEWER" | "VIEWER",
+      blockedProducers: string[] = [],
+    ) => {
+      const bookings = makeBookingRepo();
+      bookings.findById.mockResolvedValue(
+        makeBookingRow({
+          status: "ACCEPTED",
+          talent: makeTalent({ allergies: ALLERGIES, blockedProducers }),
+        }),
+      );
+      return asMember(permission, bookings).service.getOneForProducer(
+        "u-member",
+        "b1",
+      );
+    };
+    expect(await read("EDITOR")).toHaveProperty("talentAllergies", ALLERGIES);
+    for (const view of [
+      await read("REVIEWER"),
+      await read("VIEWER"),
+      // The owner's rule: a talent who blocked the project's producer.
+      await read("EDITOR", ["p1"]),
+    ]) {
+      expect("talentAllergies" in view).toBe(false);
+    }
+  });
+
+  it("answers a removed member like a stranger: 404", async () => {
+    const bookings = makeBookingRepo();
+    bookings.findById.mockResolvedValue(makeBookingRow());
+    const { service, team } = asMember("EDITOR", bookings);
+    delete team.members["proj1:u-member"];
+    await expect(
+      service.getOneForProducer("u-member", "b1"),
+    ).rejects.toBeInstanceOf(NotFoundError);
   });
 });

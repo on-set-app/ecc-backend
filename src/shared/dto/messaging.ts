@@ -32,6 +32,10 @@ import { BookingView } from "./booking";
  */
 export const SendMessageInput = z.object({
   body: z.string().trim().min(1).max(2000),
+  // UX phase B2: the USER message of this thread this one replies to.
+  // Absent or null = not a reply. A message of another thread, an unknown
+  // id or a SYSTEM line is 400 REPLY_TARGET_INVALID (params.reason).
+  replyToMessageId: z.string().trim().min(1).max(64).nullable().optional(),
 });
 export type SendMessageInput = z.infer<typeof SendMessageInput>;
 
@@ -43,9 +47,37 @@ export type SendMessageInput = z.infer<typeof SendMessageInput>;
 export const MarkThreadReadInput = z.object({}).strict();
 export type MarkThreadReadInput = z.infer<typeof MarkThreadReadInput>;
 
+/**
+ * UX phase B2: `POST /v1/threads/:id/pin` — pin the thread for the caller's
+ * side only. No body. Idempotent: a repeat keeps the first pin time.
+ */
+export const PinThreadInput = z.object({}).strict();
+export type PinThreadInput = z.infer<typeof PinThreadInput>;
+
+/**
+ * UX phase B2: `POST /v1/threads/mark-all-read` — mark every thread the
+ * caller can list (open and closed) as read on the caller's side. No body.
+ */
+export const MarkAllThreadsReadInput = z.object({}).strict();
+export type MarkAllThreadsReadInput = z.infer<typeof MarkAllThreadsReadInput>;
+
+/** How many threads had something unread for the caller and are now read. */
+export const MarkAllThreadsReadResult = z.object({
+  count: z.number().int().min(0),
+});
+export type MarkAllThreadsReadResult = z.infer<typeof MarkAllThreadsReadResult>;
+
 // ---------------------------------------------------------------------------
 // List queries
 // ---------------------------------------------------------------------------
+
+// UX phase B2: `?unread=` / `?pinned=` take the literal strings (no
+// transform, so the pipe's input and output types match). Only "true"
+// filters; "false" is the same as leaving the flag out.
+export const ThreadListFlagValues = ["true", "false"] as const;
+
+/** UX phase B2: the longest inbox search accepted, after trimming. */
+export const THREAD_SEARCH_MAX_LENGTH = 100;
 
 export const ListThreadsQuery = z.object({
   // 'open' shows only threads where closedAt IS NULL; 'all' includes
@@ -58,6 +90,18 @@ export const ListThreadsQuery = z.object({
   // (talentId|producerId, conversationStatus, lastMessageAt) indexes so
   // a filtered inbox stays a single index scan.
   status: z.enum(ConversationStatusValues).optional(),
+  // UX phase B2 inbox modes and search, combinable with the filters above:
+  //   unread=true  threads whose unreadCount for the caller is > 0
+  //   pinned=true  threads the caller pinned; with no state or status it
+  //                lists them in every state (closed ones included)
+  //   q            case-insensitive substring of the other person's name,
+  //                the project title, the role title or a USER message's
+  //                text, Arabic letter forms folded (أ إ آ ٱ = ا, ى = ي,
+  //                ة = ه); blank = no search
+  // The list order is pinned first (newest pin first), then lastMessageAt.
+  unread: z.enum(ThreadListFlagValues).optional(),
+  pinned: z.enum(ThreadListFlagValues).optional(),
+  q: z.string().trim().max(THREAD_SEARCH_MAX_LENGTH).optional(),
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });
@@ -152,6 +196,11 @@ export const ThreadView = z.object({
   // shape. Inbox rows show the counterparty's avatar + name.
   counterparty: ThreadParticipantPreview,
   context: ThreadContextPreview,
+  // UX phase B2: the REQUESTING user's pin (each side pins on its own; the
+  // other side's pin is never shown). Optional for older clients; always
+  // sent.
+  pinned: z.boolean().optional(),
+  pinnedAt: z.string().datetime().nullable().optional(),
 });
 export type ThreadView = z.infer<typeof ThreadView>;
 
@@ -179,6 +228,25 @@ export const ThreadListResult = z.object({
 });
 export type ThreadListResult = z.infer<typeof ThreadListResult>;
 
+/** UX phase B2: the longest quote excerpt, "…" included when cut. */
+export const MESSAGE_QUOTE_EXCERPT_MAX = 100;
+
+/**
+ * UX phase B2: the message a reply answers, enough to draw the quote
+ * without another request. `excerpt` is its current text as the reader
+ * sees it, whitespace collapsed, at most MESSAGE_QUOTE_EXCERPT_MAX
+ * characters (code points) with "…" when cut.
+ */
+export const MessageQuote = z.object({
+  id: z.string(),
+  kind: z.enum(MessageKindValues),
+  // Sender user id and side; null when the sender's account row is gone.
+  fromId: z.string().nullable(),
+  fromSide: z.enum(["TALENT", "PRODUCER"]).nullable(),
+  excerpt: z.string(),
+});
+export type MessageQuote = z.infer<typeof MessageQuote>;
+
 /**
  * Single message row. Sender preview is intentionally compact — the
  * thread already shows the counterparty in its header, so the bubble
@@ -201,6 +269,15 @@ export const MessageView = z.object({
   // Recipient does not see the flag (it'd just call attention to the
   // missing content). SYSTEM messages are never flagged.
   flagged: z.boolean(),
+  // UX phase B6: which side of the thread wrote a USER message (a project's
+  // team members write on the PRODUCER side under their own fromId, so
+  // comparing fromId alone puts a teammate's bubble on the wrong side).
+  // NULL for SYSTEM messages and for a sender whose account is gone.
+  fromSide: z.enum(["TALENT", "PRODUCER"]).nullable().optional(),
+  // UX phase B6: on a producer's USER message, the sender's own producer
+  // profile id (a team member's, not always the thread's producerId), so the
+  // talent can block whoever wrote. NULL otherwise.
+  fromProducerId: z.string().nullable().optional(),
   // For SYSTEM messages: the upstream domain event name, e.g.
   // 'booking.issued'. Mobile uses this to pick a SYSTEM bubble icon.
   systemEventType: z.string().nullable(),
@@ -209,6 +286,10 @@ export const MessageView = z.object({
   // thread's embedded booking. NULL otherwise.
   bookingId: z.string().nullable(),
   createdAt: z.string().datetime(),
+  // UX phase B2: the message this one replies to; null when it is not a
+  // reply (or its target row is gone). Optional for older clients; always
+  // sent.
+  replyTo: MessageQuote.nullable().optional(),
 });
 export type MessageView = z.infer<typeof MessageView>;
 

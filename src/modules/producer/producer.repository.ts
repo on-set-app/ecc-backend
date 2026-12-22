@@ -18,6 +18,15 @@ export class ProducerRepository {
     return this.prisma.producerProfile.findUnique({ where: { id } });
   }
 
+  /** UX phase B3b: the account phone, for the owner's view only. */
+  async findAccountPhone(userId: string): Promise<string | null> {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { phone: true },
+    });
+    return user?.phone ?? null;
+  }
+
   create(data: Prisma.ProducerProfileCreateInput): Promise<ProducerProfile> {
     return this.prisma.producerProfile.create({ data });
   }
@@ -62,10 +71,15 @@ export class ProducerRepository {
       // CLOSED is a project that ran and wrapped. Counting only PUBLISHED
       // meant a producer's track record SHRANK the moment they finished a
       // job, which is the incentive pointing exactly the wrong way.
+      // UX phase B3b: every project that was ever live (firstPublishedAt,
+      // set once and never cleared) rather than PUBLISHED and CLOSED, so the
+      // record does not shrink while a project is archived, back in review
+      // or rejected after a live edit, either.
       this.prisma.project.count({
         where: {
           producerId: profile.id,
-          status: { in: ["PUBLISHED", "CLOSED"] },
+          firstPublishedAt: { not: null },
+          deletedAt: null,
         },
       }),
     ]);
@@ -102,8 +116,13 @@ export class ProducerRepository {
   }> {
     const [projectsPublished, rolesCast, distinctTalent, applicationsReceived] =
       await Promise.all([
+        // UX phase B3b: ever live, as findTrustFacts counts it.
         this.prisma.project.count({
-          where: { producerId, status: { in: ["PUBLISHED", "CLOSED"] } },
+          where: {
+            producerId,
+            firstPublishedAt: { not: null },
+            deletedAt: null,
+          },
         }),
         this.prisma.booking.count({
           where: {

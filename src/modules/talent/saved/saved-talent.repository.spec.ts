@@ -12,7 +12,12 @@ import { SavedTalentRepository } from "./saved-talent.repository";
 
 // UX phase B7: switch off, so minors follow today's rule.
 const MINORS = { switchOn: false, verifiedProducer: false };
-const PRODUCER = { id: "p1", canSearchTalent: true, minors: MINORS };
+const PRODUCER = {
+  id: "p1",
+  canSearchTalent: true,
+  verified: false,
+  minors: MINORS,
+};
 
 const ROW = {
   id: "s1",
@@ -72,7 +77,12 @@ describe("SavedTalentRepository.saveCapped", () => {
 
   it("counts with the search lock for a producer who cannot search", async () => {
     const { repo, tx } = setup();
-    const locked = { id: "p1", canSearchTalent: false, minors: MINORS };
+    const locked = {
+      id: "p1",
+      canSearchTalent: false,
+      verified: false,
+      minors: MINORS,
+    };
     await repo.saveCapped(locked, "t1", 500);
     expect(tx.savedTalent.count).toHaveBeenCalledWith({
       where: { producerId: "p1", talent: openableByProducer(locked) },
