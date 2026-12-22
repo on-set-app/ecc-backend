@@ -25,3 +25,19 @@ export const KNOWN_LEGAL_VERSIONS: readonly string[] = [
 export function isKnownLegalVersion(version: string): boolean {
   return KNOWN_LEGAL_VERSIONS.includes(version);
 }
+
+// UX phase B1: the sign-up tick confirming the person is an adult, stored as
+// a UserConsent row of this kind (Prisma ConsentDoc) next to TERMS and
+// PRIVACY. Versions name the wording the app shows; an unknown one is
+// refused with CONSENT_VERSION_UNKNOWN.
+export const SIGNUP_AGE_CONFIRMATION_DOC = "SIGNUP_AGE_CONFIRMATION" as const;
+export const SIGNUP_AGE_CONFIRMATION_VERSIONS: readonly string[] = [
+  "2026-12-21",
+];
+
+/** A known version for this consent row's kind (legal documents or the tick). */
+export function isKnownConsentVersion(doc: string, version: string): boolean {
+  return doc === SIGNUP_AGE_CONFIRMATION_DOC
+    ? SIGNUP_AGE_CONFIRMATION_VERSIONS.includes(version)
+    : isKnownLegalVersion(version);
+}

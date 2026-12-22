@@ -22,11 +22,15 @@ import {
 } from "../../common/decorators/current-user.decorator";
 import { Public } from "../../common/decorators/public.decorator";
 import { RoleScope } from "../../common/decorators/role-scope.decorator";
+import { Roles } from "../../common/decorators/roles.decorator";
 import { ZodValidationPipe } from "../../common/pipes/zod-validation.pipe";
 import { DiditService } from "./didit.service";
 
+// UX phase B1: @Roles refuses only an account with no type yet
+// (ACCOUNT_TYPE_REQUIRED); AUTH already means talent or producer.
 @RoleScope("AUTH")
 @Controller({ path: "verifications/identity", version: "1" })
+@Roles("TALENT", "PRODUCER")
 export class DiditController {
   constructor(private readonly didit: DiditService) {}
   /**

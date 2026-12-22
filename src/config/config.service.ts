@@ -9,8 +9,6 @@ import {
   type CronConfig,
   defaultClientLinkBaseUrl,
   parseEnv,
-  PASSWORD_RESET_URL_BASE_DEFAULT,
-  type PasswordResetConfig,
   type ProxyConfig,
   type ReadinessConfig,
   r2EndpointFor,
@@ -94,12 +92,6 @@ export class AppConfigService {
   get socialAuth(): SocialAuthConfig {
     return (
       this.config.socialAuth ?? { appleClientIds: [], googleClientIds: [] }
-    );
-  }
-
-  get passwordReset(): PasswordResetConfig {
-    return (
-      this.config.passwordReset ?? { urlBase: PASSWORD_RESET_URL_BASE_DEFAULT }
     );
   }
 

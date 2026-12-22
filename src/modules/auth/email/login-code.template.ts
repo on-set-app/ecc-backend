@@ -36,7 +36,7 @@ interface Copy {
 }
 
 /** Arabic counted noun for minutes: 1, 2, 3–10 and 11+ take different forms. */
-function arabicMinutes(n: number): string {
+export function arabicMinutes(n: number): string {
   if (n === 1) return "دقيقة واحدة";
   if (n === 2) return "دقيقتين";
   if (n >= 3 && n <= 10) return `${n} دقايق`;
