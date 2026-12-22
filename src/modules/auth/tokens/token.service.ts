@@ -15,11 +15,18 @@ import {
 } from "../../../common/errors/domain-errors";
 import { PrincipalStatusService } from "../../../infra/principal/principal-status.service";
 import { PrismaService } from "../../../infra/prisma/prisma.service";
+import { TYPE_PENDING_SQL } from "../session-user";
 
 export interface TokenPair {
   accessToken: string;
   refreshToken: string;
   expiresIn: number;
+}
+
+/** UX phase B1: a pair, with the account-type state it was minted at. */
+export interface IssuedPair extends TokenPair {
+  /** The account had no type yet (session-user.ts); the access token says so. */
+  typePending: boolean;
 }
 
 export interface AccessClaims {
@@ -31,6 +38,10 @@ export interface AccessClaims {
   fam: string;
   // The user's sessionVersion when minted (round 4); absent reads as 0.
   sv: number;
+  // UX phase B1: present (true) only while the account has no type yet; the
+  // guards refuse such a token on every route that needs a type. Absent on
+  // a typed account's token and on tokens minted before it existed.
+  tp?: true;
 }
 
 export interface RefreshClaims {
@@ -43,7 +54,7 @@ export interface RefreshClaims {
   sv?: number;
 }
 
-export interface RotatedPair extends TokenPair {
+export interface RotatedPair extends IssuedPair {
   userId: string;
   role: UserRole;
 }
@@ -69,14 +80,25 @@ type Tx = Prisma.TransactionClient;
  * transaction ends: a write that moves the version (a reset, the takeover
  * guard) waits for a pair being issued to commit — and then revokes it —
  * or commits first, and the pair is refused. null when there is no user.
+ * UX phase B1: with the role and whether the account has no type yet, read
+ * in the same statement, so a pair can never say "typed" for a typeless
+ * account, and a rotation mints the role the account has now.
  */
 async function lockSessionVersion(
   tx: Tx,
   userId: string,
-): Promise<number | null> {
-  const rows = await tx.$queryRaw<Array<{ sessionVersion: number }>>`
-    SELECT "sessionVersion" FROM "User" WHERE "id" = ${userId} FOR SHARE`;
-  return rows[0]?.sessionVersion ?? null;
+): Promise<{
+  sessionVersion: number;
+  role: UserRole;
+  typePending: boolean;
+} | null> {
+  const rows = await tx.$queryRaw<
+    Array<{ sessionVersion: number; role: UserRole; typePending: boolean }>
+  >`
+    SELECT u."sessionVersion", u."role"::text AS "role",
+           ${TYPE_PENDING_SQL} AS "typePending"
+    FROM "User" u WHERE u."id" = ${userId} FOR SHARE OF u`;
+  return rows[0] ?? null;
 }
 
 @Injectable()
@@ -106,14 +128,15 @@ export class TokenService {
       sessionVersion?: number;
     },
     tx?: Tx,
-  ): Promise<TokenPair & { refreshJti: string }> {
+  ): Promise<IssuedPair & { refreshJti: string }> {
     if (!tx) {
       return this.prisma.$transaction((own) => this.issuePair(params, own));
     }
-    const version = await lockSessionVersion(tx, params.userId);
-    if (version === null) {
+    const state = await lockSessionVersion(tx, params.userId);
+    if (state === null) {
       throw new RefreshTokenInvalidError("No such account");
     }
+    const { sessionVersion: version, typePending } = state;
     if (
       params.sessionVersion !== undefined &&
       params.sessionVersion !== version
@@ -133,6 +156,7 @@ export class TokenService {
         jti: accessJti,
         fam: family,
         sv: version,
+        ...(typePending ? { tp: true as const } : {}),
       } satisfies AccessClaims,
       {
         secret: this.config.auth.accessSecret,
@@ -172,6 +196,7 @@ export class TokenService {
       accessToken,
       refreshToken,
       expiresIn: ttlToSeconds(accessTtl),
+      typePending,
       refreshJti,
     };
   }
@@ -265,9 +290,18 @@ export class TokenService {
     // new pair is stale and revoked with the rest): a rotation in flight
     // cannot outlive it (AUTH-CONTRACT.md §3.10).
     const decision = await this.prisma.$transaction(async (tx) => {
-      const version = await lockSessionVersion(tx, claims.sub);
+      const state = await lockSessionVersion(tx, claims.sub);
       const existing = await tx.refreshToken.findUnique({ where: { jtiHash } });
-      if (!existing || version === null) return { kind: "invalid" as const };
+      if (!existing || !state) {
+        return { kind: "invalid" as const };
+      }
+      // UX phase B1 security review: the role is the account's as locked
+      // now, not the one written into the refresh token, so a refresh
+      // racing a role change cannot keep minting the old role.
+      const { sessionVersion: version, role } = state;
+      if (opts.allowRoles && !opts.allowRoles.includes(role)) {
+        return { kind: "invalid" as const };
+      }
       if (existing.expiresAt.getTime() <= Date.now())
         return { kind: "invalid" as const };
       if (existing.revokedAt) {
@@ -288,7 +322,7 @@ export class TokenService {
       const next = await this.issuePair(
         {
           userId: claims.sub,
-          role: claims.role,
+          role,
           family: claims.family,
           userAgent: ctx.userAgent,
           ip: ctx.ip,
@@ -300,7 +334,7 @@ export class TokenService {
         where: { id: existing.id },
         data: { replacedById: this.hashJti(next.refreshJti) },
       });
-      return { kind: "ok" as const, next };
+      return { kind: "ok" as const, next, role };
     });
 
     if (decision.kind === "invalid") {
@@ -317,14 +351,15 @@ export class TokenService {
       await this.revokeFamily(decision.family);
       throw new RefreshTokenInvalidError("Session ended; sign in again");
     }
-    const { next } = decision;
+    const { next, role } = decision;
 
     return {
       accessToken: next.accessToken,
       refreshToken: next.refreshToken,
       expiresIn: next.expiresIn,
+      typePending: next.typePending,
       userId: claims.sub,
-      role: claims.role,
+      role,
     };
   }
 

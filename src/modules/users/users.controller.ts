@@ -2,13 +2,14 @@ import {
   Body,
   Controller,
   Delete,
+  Get,
   HttpCode,
   Patch,
   Post,
 } from "@nestjs/common";
 import { z } from "zod";
 
-import { RecordConsentInput, UpdateMeInput } from "@shared";
+import { RecordConsentInput, UpdateMeInput, type SessionUser } from "@shared";
 
 import { AuditCtx } from "../../common/decorators/audit-context.decorator";
 import {
@@ -40,6 +41,12 @@ export class UsersController {
     private readonly users: UsersService,
     private readonly audit: AuditService,
   ) {}
+
+  // UX phase B1: the signed-in account, as TokenPair.user describes it.
+  @Get()
+  async me(@CurrentUser() user: AuthUser): Promise<SessionUser> {
+    return this.users.me(user.userId);
+  }
 
   @Delete()
   @HttpCode(204)

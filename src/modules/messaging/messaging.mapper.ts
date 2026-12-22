@@ -7,13 +7,16 @@ import type {
   TalentProfile,
   Thread,
   User,
+  UserRole,
 } from "@prisma/client";
 
-import type {
-  MessageView,
-  ThreadContextPreview,
-  ThreadParticipantPreview,
-  ThreadView,
+import {
+  MESSAGE_QUOTE_EXCERPT_MAX,
+  type MessageQuote,
+  type MessageView,
+  type ThreadContextPreview,
+  type ThreadParticipantPreview,
+  type ThreadView,
 } from "@shared";
 
 import {
@@ -63,6 +66,12 @@ export type ThreadWithApplicationStatus = ThreadWithEmbeds & {
   application: ThreadWithEmbeds["application"] & { status: ApplicationStatus };
 };
 
+/** UX phase B2: the replied-to message, as much as its quote needs. */
+export type MessageQuoteSource = Pick<
+  Message,
+  "id" | "kind" | "body" | "fromId" | "systemEventType" | "systemParams"
+> & { from: { role: UserRole } | null };
+
 export type MessageWithFromUser = Message & {
   from:
     | (User & {
@@ -70,6 +79,7 @@ export type MessageWithFromUser = Message & {
         producerProfile: { companyName: string } | null;
       })
     | null;
+  replyTo: MessageQuoteSource | null;
 };
 
 // ---------------------------------------------------------------------------
@@ -209,6 +219,14 @@ export function isBlocked(thread: ThreadWithEmbeds): boolean {
   return thread.talent.blockedProducers?.includes(thread.producerId) ?? false;
 }
 
+/** UX phase B2: the viewer's own pin; the other side's is never read. */
+export function pinnedAtFor(
+  thread: Pick<Thread, "talentPinnedAt" | "producerPinnedAt">,
+  side: "TALENT" | "PRODUCER",
+): Date | null {
+  return side === "TALENT" ? thread.talentPinnedAt : thread.producerPinnedAt;
+}
+
 export function toThreadView(
   thread: ThreadWithEmbeds,
   viewer: MessageViewer,
@@ -216,6 +234,7 @@ export function toThreadView(
 ): ThreadView {
   const lastMessage = thread.messages[0] ?? null;
   const blocked = isBlocked(thread);
+  const pinnedAt = pinnedAtFor(thread, viewer.side);
   return {
     id: thread.id,
     state: thread.closedAt === null && !blocked ? "OPEN" : "CLOSED",
@@ -237,6 +256,8 @@ export function toThreadView(
     lastMessageKind: lastMessage?.kind ?? null,
     counterparty: toCounterpartyPreview(thread, viewer.side),
     context: toThreadContext(thread),
+    pinned: pinnedAt !== null,
+    pinnedAt: pinnedAt?.toISOString() ?? null,
   };
 }
 
@@ -259,5 +280,40 @@ export function toMessageView(
     systemEventType: message.systemEventType ?? null,
     bookingId: message.bookingId ?? null,
     createdAt: message.createdAt.toISOString(),
+    replyTo: message.replyTo ? toMessageQuote(message.replyTo, viewer) : null,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Reply quote (UX phase B2)
+// ---------------------------------------------------------------------------
+
+/**
+ * The quote drawn above a reply: the target's CURRENT text as this viewer
+ * reads it (a moderation redaction shows through), so the app needs no
+ * second request.
+ */
+export function toMessageQuote(
+  target: MessageQuoteSource,
+  viewer: MessageViewer | null,
+): MessageQuote {
+  const role = target.from?.role;
+  return {
+    id: target.id,
+    kind: target.kind,
+    fromId: target.fromId ?? null,
+    fromSide: role === "TALENT" || role === "PRODUCER" ? role : null,
+    excerpt: quoteExcerpt(messageBodyFor(target, viewer)),
+  };
+}
+
+/**
+ * One line of at most MESSAGE_QUOTE_EXCERPT_MAX characters: whitespace runs
+ * become one space, and a cut text ends in "…". Counted in code points, so
+ * a cut never leaves half an emoji (a lone surrogate).
+ */
+export function quoteExcerpt(text: string): string {
+  const chars = Array.from(text.replace(/\s+/g, " ").trim());
+  if (chars.length <= MESSAGE_QUOTE_EXCERPT_MAX) return chars.join("");
+  return chars.slice(0, MESSAGE_QUOTE_EXCERPT_MAX - 1).join("") + "…";
 }

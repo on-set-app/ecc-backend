@@ -96,9 +96,47 @@ describe("PasswordSignupInput", () => {
       }).success,
     ).toBe(false);
   });
+
+  it("UX phase B1: takes no role (the type comes later) and an optional age tick", () => {
+    const parsed = PasswordSignupInput.parse({
+      email: "a@b.co",
+      password: "longenough",
+      consent: { ...CONSENT, ageConfirmationVersion: " 2026-12-21 " },
+    });
+    expect(parsed.role).toBeUndefined();
+    expect(parsed.consent.ageConfirmationVersion).toBe("2026-12-21");
+    expect(
+      PasswordSignupInput.safeParse({
+        email: "a@b.co",
+        password: "longenough",
+        consent: { ...CONSENT, ageConfirmationVersion: "" },
+      }).success,
+    ).toBe(false);
+  });
 });
 
 describe("PasswordResetInput", () => {
+  it("UX phase B1: takes the code with its address and the new password", () => {
+    const parsed = PasswordResetInput.parse({
+      email: " Mona@Example.com ",
+      code: " ٠١٢٣٤٥ ",
+      newPassword: "p",
+    });
+    expect(parsed).toEqual({
+      email: "mona@example.com",
+      code: "012345",
+      newPassword: "p",
+    });
+    for (const body of [
+      { email: "mona@example.com", code: "12345", newPassword: "p" },
+      { email: "mona@example.com", code: "123456" },
+      { code: "123456", newPassword: "p" },
+      {},
+    ]) {
+      expect(PasswordResetInput.safeParse(body).success).toBe(false);
+    }
+  });
+
   it("bounds the token length", () => {
     expect(
       PasswordResetInput.safeParse({ token: "a".repeat(1025), password: "p" })

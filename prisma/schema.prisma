@@ -433,6 +433,8 @@ enum RoleAgeGroup {
 enum ConsentDoc {
   TERMS
   PRIVACY
+  // UX phase B1: the sign-up tick confirming the person is an adult.
+  SIGNUP_AGE_CONFIRMATION
 }
 
 // --- User & Auth ---------------------------------------------------------
@@ -455,6 +457,11 @@ model User {
   // password reset link, or an Apple/Google sign-in whose provider vouches
   // for it. NULL for a password sign-up that has not proved it yet.
   emailVerifiedAt  DateTime?
+  // UX phase B1: true only for a password sign-up made since the 6-digit
+  // verification code exists. The account counts as verified when
+  // emailVerifiedAt is set OR this is false, so accounts created before
+  // (and by email code, Apple or Google) need no invented timestamp.
+  emailVerificationRequired Boolean @default(false)
   // Password sign-in (scrypt, self-describing format; src/common/crypto/
   // password.ts): the admin back-office, and since round 4 talents and
   // producers who sign up or reset with a password
@@ -519,6 +526,8 @@ model User {
   clientLinks          ClientLink[]
   authIdentities       AuthIdentity[]
   passwordResetTokens  PasswordResetToken[]
+  // UX phase B1
+  accountCodes         AccountCode[]
 
   @@index([role, createdAt])
   @@index([deletedAt])
@@ -650,6 +659,31 @@ model PasswordResetToken {
   createdAt DateTime  @default(now())
 
   @@index([userId])
+  @@index([expiresAt])
+}
+
+// UX phase B1: 6-digit codes emailed to an existing account (password reset,
+// email verification). One live code per account and purpose: a new send
+// replaces the row. Only the HMAC of the code is stored; attempts, expiry and
+// single use are enforced by conditional UPDATE/DELETE … RETURNING in
+// AccountCodeService. The hourly auth sweep deletes expired rows.
+enum AccountCodePurpose {
+  PASSWORD_RESET
+  EMAIL_VERIFICATION
+}
+
+model AccountCode {
+  userId     String
+  user       User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  purpose    AccountCodePurpose
+  codeHash   String
+  attempts   Int                @default(0)
+  expiresAt  DateTime
+  // Resend cooldown anchor.
+  lastSentAt DateTime           @default(now())
+  createdAt  DateTime           @default(now())
+
+  @@id([userId, purpose])
   @@index([expiresAt])
 }
 
@@ -1377,6 +1411,10 @@ model Thread {
   // Activity marker — bumped on every message append. Drives "newest
   // thread first" inbox ordering without scanning the messages table.
   lastMessageAt      DateTime           @default(now())
+  // UX phase B2: per-person pin. Each side pins on its own; null = not
+  // pinned. The inbox lists pinned threads first (newest pin first).
+  talentPinnedAt     DateTime?
+  producerPinnedAt   DateTime?
 
   messages Message[]
 
@@ -1390,6 +1428,9 @@ model Thread {
   // Inbox ?status= filter paths (Phase 2 comms batch).
   @@index([talentId, conversationStatus, lastMessageAt])
   @@index([producerId, conversationStatus, lastMessageAt])
+  // UX phase B2: the inbox ?pinned=true filter.
+  @@index([talentId, talentPinnedAt])
+  @@index([producerId, producerPinnedAt])
 }
 
 model Message {
@@ -1427,10 +1468,23 @@ model Message {
   // booking leaves the narration paper-trail intact.
   bookingId       String?
   booking         Booking?    @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  // UX phase B2: the USER message of the same thread this one replies to
+  // (`replyToMessageId` on the API; MessagingService checks the thread and
+  // kind). SetNull keeps the reply if its target row is ever removed.
+  replyToId       String?
+  replyTo         Message?    @relation("replyTo", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies         Message[]   @relation("replyTo")
   createdAt       DateTime    @default(now())
 
   @@index([threadId, createdAt])
   @@index([toId, createdAt])
+  // UX phase B2: the FK's ON DELETE SET NULL lookup (a thread cascade
+  // deletes many messages at once).
+  @@index([replyToId])
+  // UX phase B2: inbox ?q= over message text uses a trigram GIN index on
+  // the Arabic-folded body, an expression index Prisma cannot declare:
+  // "Message_body_fold_trgm_idx", migration
+  // 20261221110200_ux_b2_message_body_trgm.
 }
 
 // --- Verification --------------------------------------------------------

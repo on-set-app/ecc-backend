@@ -336,13 +336,18 @@ describe("integration — referral program read doors", () => {
       ]);
     });
 
+    // UX phase B1: an account with no type yet is told to choose one.
     it.each([
-      ["an unconfirmed sign-up with no talent profile", "signup"],
-      ["a talent whose profile was deleted", "deleted"],
-      ["a minor", "minor"],
+      [
+        "an unconfirmed sign-up with no talent profile",
+        "ACCOUNT_TYPE_REQUIRED",
+        "signup",
+      ],
+      ["a talent whose profile was deleted", "FORBIDDEN", "deleted"],
+      ["a minor", "FORBIDDEN", "minor"],
     ] as const)(
-      "refuses %s with 403 FORBIDDEN and makes no code",
-      async (_label, kind) => {
+      "refuses %s with 403 %s and makes no code",
+      async (_label, code, kind) => {
         const user =
           kind === "signup"
             ? await fx.newSignup()
@@ -358,7 +363,7 @@ describe("integration — referral program read doors", () => {
         const res = await get("/v1/me/referrals")
           .set("Authorization", await fx.bearer(user))
           .expect(403);
-        expect(res.body.code).toBe("FORBIDDEN");
+        expect(res.body.code).toBe(code);
         expect(
           await prisma.referralCode.findUnique({
             where: { ownerUserId: user.id },

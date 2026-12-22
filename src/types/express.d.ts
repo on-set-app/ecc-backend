@@ -7,6 +7,8 @@ declare global {
       user?: {
         userId: string;
         role: UserRole;
+        // UX phase B1: the account has no type yet (access-token claim `tp`).
+        typePending?: true;
       };
     }
   }
