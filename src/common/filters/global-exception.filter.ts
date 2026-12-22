@@ -57,6 +57,20 @@ function httpErrorStatus(exception: unknown): number | null {
   return e.expose === true ? status : null;
 }
 
+/**
+ * UX phase B8: a RATE_LIMITED raised by a service (the stored per-account
+ * limits, common/rate-limit) carries the same Retry-After header the API
+ * limiter sets itself. A header already set (the limiter's) is kept.
+ */
+function setRetryAfter(res: Response, envelope: ErrorEnvelope): void {
+  if (envelope.code !== ErrorCodes.RATE_LIMITED) return;
+  const seconds = envelope.params?.retryAfterSeconds;
+  if (typeof seconds !== "number" || res.getHeader("Retry-After")) return;
+  res.header("Retry-After", String(seconds));
+  // As ApiThrottlerGuard: a 429 must never be cached by a proxy.
+  res.header("Cache-Control", "no-store");
+}
+
 @Catch()
 export class GlobalExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(GlobalExceptionFilter.name);
@@ -75,6 +89,7 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       sendClientLinkError(req, res, envelope.status);
       return;
     }
+    setRetryAfter(res, envelope);
     res.status(envelope.status).json(envelope);
   }
 

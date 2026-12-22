@@ -180,6 +180,11 @@ function makeCreditRow(overrides: Partial<Booking> = {}): CreditRow {
     completedAt: now,
     paidOnTime: null,
     paidOnTimeAt: null,
+    // UX phase B8: none set.
+    replyBy: null,
+    usageTerms: null,
+    talentAttendanceConfirmedAt: null,
+    talentCompletedAt: null,
     shootReminderSentAt: null,
     shootDayNotifiedAt: null,
     ratingReminderSentAt: null,

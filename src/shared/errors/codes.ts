@@ -238,6 +238,10 @@ export const ErrorCodes = {
   // UX phase B5: a tick kind that is unknown, or not one this endpoint takes
   // (400, params.field names the item).
   CONSENT_KIND_NOT_ALLOWED: "CONSENT_KIND_NOT_ALLOWED",
+  // UX phase B8: a tick the action cannot go without is missing (400,
+  // params.field = "consents"). Today only a GENERAL report's
+  // REPORT_GOOD_FAITH; no shipped build sends a GENERAL report.
+  CONSENT_REQUIRED: "CONSENT_REQUIRED",
 
   // Verification
   VERIFICATION_PENDING_EXISTS: "VERIFICATION_PENDING_EXISTS",
