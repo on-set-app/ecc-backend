@@ -2,12 +2,13 @@ import { Reflector } from "@nestjs/core";
 import type { ExecutionContext } from "@nestjs/common";
 
 import { ForbiddenError } from "../errors/app-error";
+import { AccountTypeRequiredError } from "../errors/domain-errors";
 import { ROLES_KEY } from "../decorators/roles.decorator";
 
 import { RolesGuard } from "./roles.guard";
 
 function mockCtx(
-  user: { userId: string; role: string } | undefined,
+  user: { userId: string; role: string; typePending?: true } | undefined,
 ): ExecutionContext {
   return {
     switchToHttp: () => ({
@@ -59,5 +60,22 @@ describe("RolesGuard", () => {
     expect(() =>
       guard.canActivate(mockCtx({ userId: "u1", role: "TALENT" })),
     ).toThrow(ForbiddenError);
+  });
+
+  it("UX phase B1: asks an account with no type yet for its type before the role check", () => {
+    const typeless = {
+      userId: "u1",
+      role: "TALENT",
+      typePending: true as const,
+    };
+    for (const required of [["TALENT"], ["PRODUCER"], ["TALENT", "PRODUCER"]]) {
+      expect(() => makeGuard(required).canActivate(mockCtx(typeless))).toThrow(
+        AccountTypeRequiredError,
+      );
+    }
+    expect(makeGuard(undefined).canActivate(mockCtx(typeless))).toBe(true);
+    expect(() => makeGuard(["ADMIN"]).canActivate(mockCtx(typeless))).toThrow(
+      ForbiddenError,
+    );
   });
 });

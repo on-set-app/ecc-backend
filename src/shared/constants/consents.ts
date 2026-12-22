@@ -22,6 +22,7 @@ import type { ConsentTickKind } from "../enums";
 export const CONSENT_TICK_VERSIONS: Readonly<
   Record<ConsentTickKind, readonly [string, ...string[]]>
 > = {
+  SIGNUP_AGE_CONFIRMATION: ["2026-12-21"],
   APPLY_AVAILABLE_FOR_DATES: ["2026-12-21"],
   APPLY_SHARE_PROFILE: ["2026-12-21"],
   PROJECT_LEGITIMATE_CASTING: ["2026-12-21"],

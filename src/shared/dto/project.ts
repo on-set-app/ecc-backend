@@ -4,8 +4,12 @@ import { ErrorCodes } from "../errors/codes";
 import { EgyptGovernorates, MajorCities } from "../taxonomy/egypt";
 import { ProjectTypeKeyField } from "../taxonomy/project-types";
 import {
+  BodyBuildValues,
+  ClothingSizeValues,
   DialectValues,
+  EyeColorValues,
   GenderValues,
+  HairColorValues,
   PayStatusValues,
   ProjectStatusValues,
   ProjectTypeValues,
@@ -22,6 +26,7 @@ import { TalentCategoryField } from "./category";
 import { addCodedIssue } from "./common";
 import { actionConsentsInput } from "./consent";
 import { MEDIA_ALLOWED_IMAGE_TYPES, MEDIA_MAX_IMAGE_BYTES } from "./media";
+import { SkillLevelCriteriaFields } from "./skill-level-criteria";
 
 // =============================================================================
 // Phase 2 — Projects & Roles DTOs.
@@ -550,6 +555,40 @@ function refineRoleRanges(d: RoleRangeFields, ctx: z.RefinementCtx): void {
 }
 
 // =============================================================================
+// UX phase B3a — a role's look and level criteria, each optional; null (or
+// absent on create) = any. Level criteria take a current rung of their scale
+// and mean "at least" (./skill-level-criteria.ts).
+// =============================================================================
+/** UX phase B3a: the criteria as response keys (optional, nullable). */
+export function RoleCriteriaViewFields() {
+  return {
+    eyeColor: z.enum(EyeColorValues).nullable().optional(),
+    hairColor: z.enum(HairColorValues).nullable().optional(),
+    build: z.enum(BodyBuildValues).nullable().optional(),
+    clothingSize: z.enum(ClothingSizeValues).nullable().optional(),
+    languageLevel: z.string().nullable().optional(),
+    experienceLevel: z.string().nullable().optional(),
+    professionalLevel: z.string().nullable().optional(),
+    licenceLevel: z.string().nullable().optional(),
+    stuntLevel: z.string().nullable().optional(),
+    accentLevel: z.string().nullable().optional(),
+  } as const;
+}
+
+const RoleCriteriaFields = {
+  eyeColor: z.enum(EyeColorValues).nullish(),
+  hairColor: z.enum(HairColorValues).nullish(),
+  build: z.enum(BodyBuildValues).nullish(),
+  clothingSize: z.enum(ClothingSizeValues).nullish(),
+  languageLevel: SkillLevelCriteriaFields.languageLevel.nullish(),
+  experienceLevel: SkillLevelCriteriaFields.experienceLevel.nullish(),
+  professionalLevel: SkillLevelCriteriaFields.professionalLevel.nullish(),
+  licenceLevel: SkillLevelCriteriaFields.licenceLevel.nullish(),
+  stuntLevel: SkillLevelCriteriaFields.stuntLevel.nullish(),
+  accentLevel: SkillLevelCriteriaFields.accentLevel.nullish(),
+} as const;
+
+// =============================================================================
 // AddRoleInput — nested-create body. Used at POST /projects/:id/roles.
 // =============================================================================
 export const AddRoleInput = z
@@ -565,6 +604,8 @@ export const AddRoleInput = z
     heightMaxCm: RoleHeightCm.optional(),
     weightMinKg: RoleWeightKg.optional(),
     weightMaxKg: RoleWeightKg.optional(),
+    // UX phase B3a.
+    ...RoleCriteriaFields,
     // Accepts legacy values from shipped clients; stored canonical.
     category: TalentCategoryField,
     requiredSkills: z
@@ -623,6 +664,8 @@ export const UpdateRoleInput = z
     heightMaxCm: RoleHeightCm.nullable().optional(),
     weightMinKg: RoleWeightKg.nullable().optional(),
     weightMaxKg: RoleWeightKg.nullable().optional(),
+    // UX phase B3a.
+    ...RoleCriteriaFields,
     category: TalentCategoryField.optional(),
     requiredSkills: z
       .array(z.string().trim().min(1).max(60))
@@ -700,6 +743,9 @@ export const RoleView = z.object({
   heightMaxCm: z.number().int().nullable(),
   weightMinKg: z.number().int().nullable(),
   weightMaxKg: z.number().int().nullable(),
+  // UX phase B3a: look and level criteria, null = any. Optional so a client
+  // parsing an older server still works.
+  ...RoleCriteriaViewFields(),
   // Deprecated scalar (= categories[0]) kept for shipped clients.
   category: z.enum(TalentCategoryValues),
   // ON-SET Phase 2: multi-category targeting — always canonical.

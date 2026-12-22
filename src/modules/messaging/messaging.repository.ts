@@ -8,6 +8,7 @@ import {
 
 import { ConversationStatuses, type ConversationStatus } from "@shared";
 
+import { escapeLikePattern } from "../../infra/prisma/like-pattern";
 import { PrismaService } from "../../infra/prisma/prisma.service";
 
 import type {
@@ -19,19 +20,32 @@ import type {
   ThreadWithApplicationStatus,
   ThreadWithEmbeds,
 } from "./messaging.mapper";
+import { foldArabic, foldArabicSql } from "./arabic-fold";
 import { closeOpenThreadsBetween } from "./thread-closure";
+import type { ThreadListPosition } from "./thread-list-cursor";
+
+type Side = "TALENT" | "PRODUCER";
 
 export interface ListThreadsForUserFilter {
-  readonly side: "TALENT" | "PRODUCER";
+  readonly side: Side;
   readonly profileId: string;
   readonly state?: "open" | "all";
   // ON-SET Phase 2: optional conversation-status filter (inbox
-  // segments). Rides the composite
-  // (talentId|producerId, conversationStatus, lastMessageAt) indexes so
-  // the filtered inbox stays a single index scan.
+  // segments).
   readonly status?: ConversationStatus;
-  readonly cursorId?: string;
+  // UX phase B2 inbox modes and search (see listForUser).
+  readonly unread?: boolean;
+  readonly pinned?: boolean;
+  readonly q?: string;
+  /** Resume strictly after this position; absent on the first page. */
+  readonly after?: ThreadListPosition;
   readonly limit: number;
+}
+
+/** UX phase B2: a listed thread and its position in the inbox order. */
+export interface ListedThread {
+  readonly thread: ThreadWithEmbeds;
+  readonly position: ThreadListPosition;
 }
 
 export interface ListMessagesFilter {
@@ -46,6 +60,8 @@ export interface CreateUserMessageData {
   readonly toId: string;
   readonly body: string;
   readonly flagged: boolean;
+  /** UX phase B2: a USER message of the same thread (checked by the service). */
+  readonly replyToId?: string;
 }
 
 export interface CreateSystemMessageData {
@@ -160,16 +176,36 @@ export class MessagingRepository {
   }
 
   /**
-   * Inbox query. Talents read by their talentId, producers by their
-   * producerId. Closed threads are filtered out unless state='all'.
-   * Ordered by lastMessageAt desc so the freshest conversation sits
-   * at the top — matches the inbox UX.
+   * Inbox query: one page (limit + 1 rows) of the viewer's own threads.
+   * Talents read by their talentId, producers by their producerId; closed
+   * threads are filtered out unless state='all'; a talent never sees the
+   * thread of their rejected application (`visibleToSide`). That scoping
+   * is the whole visibility rule, and every UX phase B2 filter narrows
+   * inside it, so `q` can never reach another person's thread.
+   *
+   * Order (UX phase B2): the viewer's pinned threads first, newest pin
+   * first, then the rest by lastMessageAt desc; ties by lastMessageAt
+   * desc, then id desc. The page is keyset-paged on that position.
+   *
+   * The page of ids is one raw statement (the unread filter compares each
+   * thread's own read mark, which Prisma's `where` cannot express); the
+   * rows are then hydrated with the usual include and put back in order.
+   * The position comes from the page statement, so a write landing
+   * between the two reads cannot move the next cursor.
+   *
+   * Indexes: (talentId|producerId, lastMessageAt) and the status
+   * composites scope the scan to the viewer's threads; (…, *PinnedAt)
+   * serves pinned=true; Message(threadId, createdAt) serves unread;
+   * Message_body_fold_trgm_idx (trigram GIN on the Arabic-folded body of
+   * USER messages) can serve the message-text part of q.
+   * The pinned-first order is a top-N sort over the viewer's own threads.
    */
-  listForUser(filter: ListThreadsForUserFilter): Promise<ThreadWithEmbeds[]> {
-    const where: Prisma.ThreadWhereInput =
-      filter.side === "TALENT"
-        ? { talentId: filter.profileId }
-        : { producerId: filter.profileId };
+  async listForUser(filter: ListThreadsForUserFilter): Promise<ListedThread[]> {
+    const cols = SIDE_COLUMNS[filter.side];
+    const conditions: Prisma.Sql[] = [
+      Prisma.sql`th.${cols.owner} = ${filter.profileId}`,
+      ...visibleToSide(filter.side),
+    ];
     // ARCHIVED threads are, by invariant, always closed — applying the
     // default open-only filter alongside status=ARCHIVED would return an
     // always-empty page. The explicit status filter subsumes the
@@ -179,19 +215,76 @@ export class MessagingRepository {
       filter.state !== "all" &&
       filter.status !== ConversationStatuses.Archived
     ) {
-      where.closedAt = null;
+      conditions.push(Prisma.sql`th."closedAt" IS NULL`);
     }
     if (filter.status) {
-      where.conversationStatus = filter.status;
+      conditions.push(
+        Prisma.sql`th."conversationStatus" = ${filter.status}::"ConversationStatus"`,
+      );
     }
+    if (filter.pinned) {
+      conditions.push(Prisma.sql`th.${cols.pinnedAt} IS NOT NULL`);
+    }
+    if (filter.unread) {
+      conditions.push(
+        hasUnreadMessage(filter.side, Prisma.sql`th.${cols.readAt}`),
+      );
+    }
+    if (filter.q) conditions.push(matchesSearch(filter.side, filter.q));
+    if (filter.after) conditions.push(afterPosition(cols, filter.after));
 
-    return this.prisma.thread.findMany({
-      where,
-      take: filter.limit + 1,
-      ...(filter.cursorId ? { cursor: { id: filter.cursorId }, skip: 1 } : {}),
-      orderBy: [{ lastMessageAt: "desc" }, { id: "desc" }],
+    const page = await this.prisma.$queryRaw<
+      Array<{ id: string; pinnedAt: Date | null; lastMessageAt: Date }>
+    >(Prisma.sql`
+      SELECT th."id", th.${cols.pinnedAt} AS "pinnedAt", th."lastMessageAt"
+      FROM "Thread" th
+      WHERE ${Prisma.join(conditions, " AND ")}
+      ORDER BY th.${cols.pinnedAt} DESC NULLS LAST,
+               th."lastMessageAt" DESC,
+               th."id" DESC
+      LIMIT ${filter.limit + 1}
+    `);
+    if (page.length === 0) return [];
+    const rows = (await this.prisma.thread.findMany({
+      where: { id: { in: page.map((p) => p.id) } },
       include: this.threadInclude(),
-    }) as Promise<ThreadWithEmbeds[]>;
+    })) as ThreadWithEmbeds[];
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    // A thread deleted between the two reads is simply left out.
+    return page.flatMap((position) => {
+      const thread = byId.get(position.id);
+      return thread ? [{ thread, position }] : [];
+    });
+  }
+
+  /**
+   * UX phase B2: where one of the viewer's threads sits in the inbox order
+   * now — resumes a cursor minted before B2 (`{id}` alone). Null when the
+   * thread is not the viewer's.
+   */
+  async findListPosition(
+    side: Side,
+    profileId: string,
+    threadId: string,
+  ): Promise<ThreadListPosition | null> {
+    const row = await this.prisma.thread.findFirst({
+      where:
+        side === "TALENT"
+          ? { id: threadId, talentId: profileId }
+          : { id: threadId, producerId: profileId },
+      select: {
+        id: true,
+        lastMessageAt: true,
+        talentPinnedAt: true,
+        producerPinnedAt: true,
+      },
+    });
+    if (!row) return null;
+    return {
+      id: row.id,
+      lastMessageAt: row.lastMessageAt,
+      pinnedAt: side === "TALENT" ? row.talentPinnedAt : row.producerPinnedAt,
+    };
   }
 
   /**
@@ -208,9 +301,16 @@ export class MessagingRepository {
     side: "TALENT" | "PRODUCER",
     profileId: string,
   ): Promise<number> {
+    // UX phase B2: a talent's rejected-application thread never counts
+    // (Q1.7: it is 404 to them); it is normally closed already, but the
+    // close is written by a listener after the rejection.
     const where: Prisma.ThreadWhereInput =
       side === "TALENT"
-        ? { talentId: profileId, closedAt: null }
+        ? {
+            talentId: profileId,
+            closedAt: null,
+            application: { status: { not: HIDDEN_FROM_TALENT } },
+          }
         : { producerId: profileId, closedAt: null };
     const threads = await this.prisma.thread.findMany({
       where,
@@ -233,7 +333,9 @@ export class MessagingRepository {
    * unread for the viewer when it is newer than their read mark AND it is
    * either a USER message from the other side or a SYSTEM line addressed to
    * them (toId). A SYSTEM line narrating the viewer's OWN action is
-   * addressed to the other side, so it never counts for the actor.
+   * addressed to the other side, so it never counts for the actor. The rule
+   * is `unreadMessage` below, which the inbox's unread filter and
+   * mark-all-read share (UX phase B2), so they always agree with this count.
    *
    * The read mark is per-row, which Prisma's `_count` cannot correlate; the
    * marks are passed in and matched with a VALUES list instead.
@@ -261,11 +363,7 @@ export class MessagingRepository {
         ON r."threadId" = m."threadId"
       LEFT JOIN "User" f ON f."id" = m."fromId"
       LEFT JOIN "User" t ON t."id" = m."toId"
-      WHERE m."createdAt" > r."readAt"
-        AND (
-          (m."kind" = 'USER' AND f."role"::text IS DISTINCT FROM ${side})
-          OR (m."kind" = 'SYSTEM' AND t."role"::text = ${side})
-        )
+      WHERE ${unreadMessage(side, Prisma.sql`r."readAt"`)}
       GROUP BY m."threadId"
     `);
     for (const row of rows) counts.set(row.threadId, Number(row.count));
@@ -279,6 +377,20 @@ export class MessagingRepository {
       select: { locale: true },
     });
     return user?.locale ?? null;
+  }
+
+  /**
+   * UX phase B2: a message of THIS thread, for a reply's target check. A
+   * message of another thread reads as absent, like an unknown id.
+   */
+  findMessageInThread(
+    threadId: string,
+    messageId: string,
+  ): Promise<{ id: string; kind: MessageKind } | null> {
+    return this.prisma.message.findFirst({
+      where: { id: messageId, threadId },
+      select: { id: true, kind: true },
+    });
   }
 
   /**
@@ -341,6 +453,9 @@ export class MessagingRepository {
           kind: "USER",
           body: data.body,
           flagged: data.flagged,
+          ...(data.replyToId
+            ? { replyTo: { connect: { id: data.replyToId } } }
+            : {}),
         },
         include: this.messageFromInclude,
       });
@@ -395,6 +510,73 @@ export class MessagingRepository {
           ? { talentLastReadAt: new Date() }
           : { producerLastReadAt: new Date() },
     });
+  }
+
+  /**
+   * UX phase B2: mark every thread the viewer can list (open and closed)
+   * read on their side, in ONE statement. Only threads with something
+   * unread are written (same rule as countUnreadByThread), and their count
+   * is the answer. The other side's read mark is never touched, and a
+   * mark is never moved back (a later single mark-read may have landed
+   * first). A concurrent call waits on the row locks and then finds
+   * nothing unread.
+   */
+  markAllRead(
+    side: Side,
+    profileId: string,
+    now = new Date(),
+  ): Promise<number> {
+    const cols = SIDE_COLUMNS[side];
+    const at = utcParam(now);
+    return this.prisma.$executeRaw(Prisma.sql`
+      UPDATE "Thread" th
+      SET ${cols.readAt} = GREATEST(
+            COALESCE(th.${cols.readAt}, '-infinity'::timestamp),
+            ${at}
+          ),
+          "updatedAt" = ${at}
+      WHERE ${Prisma.join(
+        [
+          Prisma.sql`th.${cols.owner} = ${profileId}`,
+          ...visibleToSide(side),
+          hasUnreadMessage(side, Prisma.sql`th.${cols.readAt}`),
+        ],
+        " AND ",
+      )}
+    `);
+  }
+
+  /**
+   * UX phase B2: pin for one side. Conditional, so a repeat (or a parallel
+   * pin) keeps the first pin time.
+   */
+  async pin(threadId: string, side: Side, now = new Date()): Promise<void> {
+    if (side === "TALENT") {
+      await this.prisma.thread.updateMany({
+        where: { id: threadId, talentPinnedAt: null },
+        data: { talentPinnedAt: now },
+      });
+    } else {
+      await this.prisma.thread.updateMany({
+        where: { id: threadId, producerPinnedAt: null },
+        data: { producerPinnedAt: now },
+      });
+    }
+  }
+
+  /** UX phase B2: unpin for one side; a no-op when not pinned. */
+  async unpin(threadId: string, side: Side): Promise<void> {
+    if (side === "TALENT") {
+      await this.prisma.thread.updateMany({
+        where: { id: threadId, talentPinnedAt: { not: null } },
+        data: { talentPinnedAt: null },
+      });
+    } else {
+      await this.prisma.thread.updateMany({
+        where: { id: threadId, producerPinnedAt: { not: null } },
+        data: { producerPinnedAt: null },
+      });
+    }
   }
 
   /**
@@ -609,11 +791,167 @@ export class MessagingRepository {
         producerProfile: { select: { companyName: true } },
       },
     },
+    // UX phase B2: what a reply's quote needs (toMessageQuote).
+    replyTo: {
+      select: {
+        id: true,
+        kind: true,
+        body: true,
+        fromId: true,
+        systemEventType: true,
+        systemParams: true,
+        from: { select: { role: true } },
+      },
+    },
   } as const;
 
   /** Used by tests + service to assert `kind` is one of MessageKind. */
   static readonly KIND_USER: MessageKind = "USER";
   static readonly KIND_SYSTEM: MessageKind = "SYSTEM";
+}
+
+// ---------------------------------------------------------------------------
+// Inbox SQL (UX phase B2)
+// ---------------------------------------------------------------------------
+
+/**
+ * The columns that hold one side's view of a thread. Fixed identifiers
+ * only (never request input), spliced in with Prisma.raw.
+ */
+const SIDE_COLUMNS: Record<
+  Side,
+  { owner: Prisma.Sql; readAt: Prisma.Sql; pinnedAt: Prisma.Sql }
+> = {
+  TALENT: {
+    owner: Prisma.raw(`"talentId"`),
+    readAt: Prisma.raw(`"talentLastReadAt"`),
+    pinnedAt: Prisma.raw(`"talentPinnedAt"`),
+  },
+  PRODUCER: {
+    owner: Prisma.raw(`"producerId"`),
+    readAt: Prisma.raw(`"producerLastReadAt"`),
+    pinnedAt: Prisma.raw(`"producerPinnedAt"`),
+  },
+};
+
+/**
+ * Q1.7 (QA F-09): a talent whose application was rejected is off its
+ * thread (404 by id), so the thread is left out of everything that lists,
+ * searches, filters or counts the talent's threads. The producer keeps it.
+ */
+const HIDDEN_FROM_TALENT = "REJECTED" satisfies ApplicationStatus;
+
+/** Conditions on thread `th` for it to show on `side` (UX phase B2). */
+function visibleToSide(side: Side): Prisma.Sql[] {
+  if (side !== "TALENT") return [];
+  return [
+    Prisma.sql`NOT EXISTS (
+      SELECT 1 FROM "Application" a
+      WHERE a."id" = th."applicationId"
+        AND a."status" = ${HIDDEN_FROM_TALENT}::"ApplicationStatus"
+    )`,
+  ];
+}
+
+/**
+ * A JS time as the UTC `timestamp` the columns hold, whatever the session's
+ * TimeZone setting.
+ */
+function utcParam(at: Date): Prisma.Sql {
+  return Prisma.sql`(${at.toISOString()}::timestamptz AT TIME ZONE 'UTC')`;
+}
+
+/**
+ * Message `m` (joined to its sender `f` and addressee `t`) is unread for the
+ * viewer on `side` whose read mark is `readAt`: newer than the mark, and a
+ * USER message from the other side or a SYSTEM line addressed to the viewer.
+ */
+function unreadMessage(side: Side, readAt: Prisma.Sql): Prisma.Sql {
+  return Prisma.sql`m."createdAt" > ${readAt}
+    AND (
+      (m."kind" = 'USER' AND f."role"::text IS DISTINCT FROM ${side})
+      OR (m."kind" = 'SYSTEM' AND t."role"::text = ${side})
+    )`;
+}
+
+/** Thread `th` has a message unread for `side` (no mark = all unread). */
+function hasUnreadMessage(side: Side, readAtColumn: Prisma.Sql): Prisma.Sql {
+  return Prisma.sql`EXISTS (
+    SELECT 1
+    FROM "Message" m
+    LEFT JOIN "User" f ON f."id" = m."fromId"
+    LEFT JOIN "User" t ON t."id" = m."toId"
+    WHERE m."threadId" = th."id"
+      AND ${unreadMessage(side, Prisma.sql`COALESCE(${readAtColumn}, '-infinity'::timestamp)`)}
+  )`;
+}
+
+/**
+ * Inbox search: a case-insensitive substring (LIKE metacharacters escaped,
+ * so "%", "_" and a backslash are literal) of the OTHER person's display
+ * name, the project title, the role title, or a USER message's text.
+ * Arabic spelling variants match each other: the term and every column are
+ * folded the same way (arabic-fold.ts); the message-text match is served by
+ * the trigram index on the folded body. SYSTEM lines are left out: they are
+ * rendered per reader and language, so their stored text is not what the
+ * reader sees.
+ */
+function matchesSearch(side: Side, q: string): Prisma.Sql {
+  const pattern = `%${escapeLikePattern(foldArabic(q))}%`;
+  const matches = (column: Prisma.Sql) =>
+    Prisma.sql`${foldArabicSql(column)} ILIKE ${pattern}`;
+  const otherPersonName =
+    side === "TALENT"
+      ? Prisma.sql`EXISTS (
+          SELECT 1 FROM "ProducerProfile" pp
+          WHERE pp."id" = th."producerId"
+            AND ${matches(Prisma.sql`pp."companyName"`)}
+        )`
+      : Prisma.sql`EXISTS (
+          SELECT 1 FROM "TalentProfile" tp
+          WHERE tp."id" = th."talentId"
+            AND ${matches(Prisma.sql`tp."displayName"`)}
+        )`;
+  return Prisma.sql`(
+    ${otherPersonName}
+    OR EXISTS (
+      SELECT 1
+      FROM "Application" a
+      JOIN "Role" r ON r."id" = a."roleId"
+      JOIN "Project" p ON p."id" = r."projectId"
+      WHERE a."id" = th."applicationId"
+        AND (
+          ${matches(Prisma.sql`r."title"`)}
+          OR ${matches(Prisma.sql`p."title"`)}
+        )
+    )
+    OR EXISTS (
+      SELECT 1 FROM "Message" m
+      WHERE m."threadId" = th."id"
+        AND m."kind" = 'USER'
+        AND ${matches(Prisma.sql`m."body"`)}
+    )
+  )`;
+}
+
+/**
+ * Rows strictly after `after` in the inbox order (pinned first by pin time
+ * desc, then lastMessageAt desc, id desc). From a pinned position the rest
+ * of the pinned rows and every unpinned row follow; from an unpinned one,
+ * only unpinned rows.
+ */
+function afterPosition(
+  cols: (typeof SIDE_COLUMNS)[Side],
+  after: ThreadListPosition,
+): Prisma.Sql {
+  const lastMessageAt = utcParam(after.lastMessageAt);
+  if (after.pinnedAt === null) {
+    return Prisma.sql`(th.${cols.pinnedAt} IS NULL
+      AND (th."lastMessageAt", th."id") < (${lastMessageAt}, ${after.id}))`;
+  }
+  return Prisma.sql`(th.${cols.pinnedAt} IS NULL
+    OR (th.${cols.pinnedAt}, th."lastMessageAt", th."id")
+       < (${utcParam(after.pinnedAt)}, ${lastMessageAt}, ${after.id}))`;
 }
 
 // JSON columns cannot hold `undefined`; drop absent tokens.

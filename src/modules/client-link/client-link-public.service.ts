@@ -26,6 +26,7 @@ import {
   CLIENT_LINK_VIEW_DEDUP_MS,
 } from "./client-link.constants";
 import {
+  entryAudience,
   isEntryVisible,
   isLinkOpen,
   isSafeMediaUrl,
@@ -272,9 +273,9 @@ export class ClientLinkPublicService {
     const { link } = gate;
     if (!this.pinProven(link, readCookie)) return { kind: "needsPin" };
 
-    const producerId = link.project.producerId;
+    const audience = entryAudience(link.project, now);
     const visible = link.entries.filter((e) =>
-      isEntryVisible(e.application, producerId),
+      isEntryVisible(e.application, audience),
     );
     const raw =
       isJson || typeof body !== "object" || body === null
@@ -392,8 +393,9 @@ export class ClientLinkPublicService {
     link: ClientLinkPageRow,
     latest: LatestSubmission,
   ): Promise<PublicEntry[]> {
+    const audience = entryAudience(link.project, new Date());
     const visible = link.entries.filter((e) =>
-      isEntryVisible(e.application, link.project.producerId),
+      isEntryVisible(e.application, audience),
     );
     const applicationIds = visible.map((e) => e.application.id);
     const [photos, notes] = await Promise.all([

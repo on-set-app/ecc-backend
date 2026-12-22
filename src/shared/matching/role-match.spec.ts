@@ -72,6 +72,22 @@ describe("RoleMatchWeights", () => {
     expect(RoleMatchWeights.gender).toBeGreaterThan(look);
     expect(RoleMatchWeights.age).toBeGreaterThan(look);
   });
+
+  // UX phase B3a: the new look criteria join height and weight, which keep
+  // 0.08 between the three; the level criteria refine skills.
+  it("keeps gender and age dominant over every look facet together (UX phase B3a)", () => {
+    const look =
+      RoleMatchWeights.height +
+      RoleMatchWeights.weight +
+      RoleMatchWeights.appearance;
+    expect(look).toBeCloseTo(0.08, 10);
+    expect(RoleMatchWeights.gender).toBeGreaterThan(look);
+    expect(RoleMatchWeights.age).toBeGreaterThan(look);
+    expect(RoleMatchWeights.skills + RoleMatchWeights.skillLevel).toBeCloseTo(
+      0.18,
+      10,
+    );
+  });
 });
 
 describe("scoreRoleForTalent — anti-pay-to-win", () => {
@@ -218,17 +234,17 @@ describe("scoreRoleForTalent — height and weight", () => {
   });
 
   it("scores a height outside the range as a miss on that facet alone", () => {
-    // Denominator = category 0.28 + location 0.10 + height 0.04 = 0.42
-    // Numerator   = 0.38 → 90%
+    // Denominator = category 0.28 + location 0.10 + height 0.03 = 0.41
+    // Numerator   = 0.38 → 93%
     const role = makeRole(tall);
-    expect(scoreRoleForTalent(role, makeTalent({ heightCm: 160 }))).toBe(90);
-    expect(scoreRoleForTalent(role, makeTalent({ heightCm: 190 }))).toBe(90);
+    expect(scoreRoleForTalent(role, makeTalent({ heightCm: 160 }))).toBe(93);
+    expect(scoreRoleForTalent(role, makeTalent({ heightCm: 190 }))).toBe(93);
   });
 
   it("scores weight the same way", () => {
     const role = makeRole(slim);
     expect(scoreRoleForTalent(role, makeTalent({ weightKg: 70 }))).toBe(100);
-    expect(scoreRoleForTalent(role, makeTalent({ weightKg: 95 }))).toBe(90);
+    expect(scoreRoleForTalent(role, makeTalent({ weightKg: 95 }))).toBe(93);
   });
 
   it("treats an open-ended bound as satisfied on that side", () => {
@@ -249,7 +265,7 @@ describe("scoreRoleForTalent — height and weight", () => {
         makeRole({ weightMaxKg: 70 }),
         makeTalent({ weightKg: 71 }),
       ),
-    ).toBe(90);
+    ).toBe(93);
   });
 
   it("never penalises a talent who has not given a height or weight", () => {
@@ -285,12 +301,13 @@ describe("scoreRoleForTalent — height and weight", () => {
       weightKg: 65,
     });
     expect(scoreRoleForTalent(brief, fits)).toBe(100);
-    // Everything but the look: 1 - (0.04 + 0.04) → 92%, still Strong.
+    // Everything specified weighs 0.94; missing the look costs
+    // 0.06 / 0.94 → 94%, still Strong.
     const offLook = { ...fits, heightCm: 160, weightKg: 90 };
-    expect(scoreRoleForTalent(brief, offLook)).toBe(92);
+    expect(scoreRoleForTalent(brief, offLook)).toBe(94);
     expect(matchTier(scoreRoleForTalent(brief, offLook))).toBe("STRONG");
-    // Height alone: 1 - 0.04 → 96%.
-    expect(scoreRoleForTalent(brief, { ...fits, heightCm: 160 })).toBe(96);
+    // Height alone: 1 - 0.03 / 0.94 → 97%.
+    expect(scoreRoleForTalent(brief, { ...fits, heightCm: 160 })).toBe(97);
   });
 });
 
@@ -487,5 +504,126 @@ describe("scoreRoleForTalent — gender mismatch is never Strong", () => {
     const role = makeRole({ gender: "MALE", requiredSkills: ["acting"] });
     const talent = makeTalent({ gender: "MALE", skills: ["acting"] });
     expect(matchTier(scoreRoleForTalent(role, talent))).toBe("STRONG");
+  });
+});
+
+// =============================================================================
+// UX phase B3a — the look criteria (eyes, hair, build, wardrobe size) and the
+// level criteria. Same contract as height and weight: not asked → not
+// scored; not answered by the talent → not scored. A level criterion is met
+// by any pick on its scale at that rung or higher.
+// =============================================================================
+describe("scoreRoleForTalent — appearance (UX phase B3a)", () => {
+  // Denominator with one look criterion = category 0.28 + location 0.10 +
+  // appearance 0.02 = 0.40.
+  it("scores a matching look criterion as a full match", () => {
+    expect(
+      scoreRoleForTalent(
+        makeRole({ eyeColor: "BLACK" }),
+        makeTalent({ eyeColor: "BLACK" }),
+      ),
+    ).toBe(100);
+  });
+
+  it("scores a miss on that facet alone", () => {
+    // 0.38 / 0.40 → 95%.
+    for (const [role, talent] of [
+      [{ eyeColor: "BLACK" }, { eyeColor: "BROWN" }],
+      [{ hairColor: "BALD" }, { hairColor: "DARK_BROWN" }],
+      [{ build: "SLIM" }, { build: "BROAD" }],
+      [{ clothingSize: "S" }, { clothingSize: "XL" }],
+    ] as const) {
+      expect(scoreRoleForTalent(makeRole(role), makeTalent(talent))).toBe(95);
+    }
+  });
+
+  it("scores the share of the criteria the talent matches", () => {
+    const role = makeRole({ eyeColor: "BLACK", build: "SLIM" });
+    const half = scoreRoleForTalent(
+      role,
+      makeTalent({ eyeColor: "BLACK", build: "ATHLETIC" }),
+    );
+    expect(half).toBeGreaterThan(95);
+    expect(half).toBeLessThan(100);
+    expect(
+      scoreRoleForTalent(
+        role,
+        makeTalent({ eyeColor: "BLACK", build: "SLIM" }),
+      ),
+    ).toBe(100);
+  });
+
+  it("never penalises a talent who has not given a value", () => {
+    expect(
+      scoreRoleForTalent(
+        makeRole({ eyeColor: "BLACK", hairColor: "BALD" }),
+        makeTalent({ eyeColor: null }),
+      ),
+    ).toBe(100);
+  });
+
+  it("does not score a talent's look against a role that asks for none", () => {
+    expect(
+      scoreRoleForTalent(
+        makeRole(),
+        makeTalent({ eyeColor: "GREEN", build: "BROAD", clothingSize: "XXL" }),
+      ),
+    ).toBe(100);
+  });
+});
+
+describe("scoreRoleForTalent — skill level (UX phase B3a)", () => {
+  // Denominator with a level criterion = category 0.28 + location 0.10 +
+  // skillLevel 0.04 = 0.42; a miss → 0.38 / 0.42 → 90%.
+  const levels = (
+    criteria: RoleMatchInput["skillLevels"],
+    have: string[],
+  ): number =>
+    scoreRoleForTalent(
+      makeRole({ skillLevels: criteria }),
+      makeTalent({ skillLevels: have }),
+    );
+
+  it("meets a criterion at the rung or higher", () => {
+    expect(levels({ languageLevel: "بطلاقة" }, ["بطلاقة"])).toBe(100);
+    expect(levels({ languageLevel: "بطلاقة" }, ["متوسط", "لغة أم"])).toBe(100);
+    expect(levels({ languageLevel: "بطلاقة" }, ["متوسط"])).toBe(90);
+  });
+
+  it("ranks a legacy level as its rung", () => {
+    expect(levels({ experienceLevel: "متقدم" }, ["احترافي"])).toBe(100);
+    expect(levels({ experienceLevel: "خبرة بسيطة" }, ["هوبي"])).toBe(100);
+    expect(levels({ experienceLevel: "خبرة متوسطة" }, ["هوبي"])).toBe(90);
+    expect(levels({ licenceLevel: "معايا رخصة" }, ["محترف"])).toBe(100);
+    expect(levels({ licenceLevel: "رخصة منتهية" }, ["بتعلم"])).toBe(90);
+  });
+
+  it("does not count a level from another scale", () => {
+    expect(levels({ languageLevel: "مبتدئ" }, ["مؤهل", "معتمد"])).toBe(90);
+  });
+
+  it("counts a talent with no pick on the scale as not meeting it", () => {
+    expect(levels({ stuntLevel: "من غير تأهيل" }, [])).toBe(90);
+    expect(
+      scoreRoleForTalent(
+        makeRole({ skillLevels: { accentLevel: "بتمرن" } }),
+        makeTalent(),
+      ),
+    ).toBe(90);
+  });
+
+  it("scores the share of the criteria met", () => {
+    const score = levels(
+      { languageLevel: "بطلاقة", professionalLevel: "مؤهل" },
+      ["لغة أم", "على دراية"],
+    );
+    expect(score).toBeGreaterThan(90);
+    expect(score).toBeLessThan(100);
+  });
+
+  it("leaves the facet out when every criterion is null", () => {
+    expect(levels({ languageLevel: null, experienceLevel: null }, [])).toBe(
+      100,
+    );
   });
 });
