@@ -405,10 +405,17 @@ The app needs no change: an old session simply gets a 401 and signs in again.
   - Apple: **required**. The app generates a random `rawNonce`, passes **SHA-256(rawNonce) as
     lowercase hex** to Apple as the request nonce, and sends `rawNonce` to the API; the token's
     `nonce` must equal that hash.
-  - Google: **optional, all or nothing.** If the app sends `rawNonce`, or the token carries a
-    `nonce`, both must be present and the token's `nonce` must equal SHA-256(rawNonce) as lowercase
-    hex (the app passes the hash to Google, as for Apple). A token whose `nonce` equals the raw
-    value is refused: the token is readable, so accepting that would allow replay.
+  - Google: **checked when the app sends `rawNonce`.** The token must then carry a `nonce` equal to
+    SHA-256(rawNonce) as lowercase hex (the app passes the hash to Google, as for Apple). A token
+    whose `nonce` equals the raw value is refused: the token is readable, so accepting that would
+    allow replay.
+  - Google without `rawNonce`: a `nonce` in the token is not checked (2026-12-22). Google Sign-In
+    for iOS (GoogleSignIn 10, through AppAuth) puts a random nonce of its own in every token when
+    the app passes none, and the app never sees it, so refusing such tokens refused every iPhone
+    sign-in. Signature, `iss`, `aud`, `exp`, `iat` age and the email rule still apply. What this
+    gives up: without `rawNonce`, a token is not tied to one sign-in attempt, so someone who
+    obtained a user's unexpired Google ID token for this app (at most an hour old) could sign in
+    with it. Sending `rawNonce` (with its hash passed to Google) restores that tie.
   - Any mismatch: `401 SOCIAL_TOKEN_INVALID` `params.reason: "NONCE_MISMATCH"`.
 - Other failures: `401 SOCIAL_TOKEN_INVALID` with `params.reason` `"EXPIRED"` (past `exp`) or
   `"INVALID"` (anything else: bad signature, unknown key, wrong `aud`/`iss`, not a JWT).
