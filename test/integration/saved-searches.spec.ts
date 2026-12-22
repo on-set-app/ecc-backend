@@ -20,6 +20,7 @@ import { RedisService } from "../../src/infra/redis/redis.service";
 import { TokenService } from "../../src/modules/auth/tokens/token.service";
 import { ProjectModerationService } from "../../src/modules/project/project-moderation.service";
 import { SavedSearchAlertService } from "../../src/modules/saved-search/saved-search-alert.service";
+import { SavedSearchCron } from "../../src/modules/saved-search/saved-search.cron";
 import { SAVED_SEARCH_MIN_ALERT_GAP_MS } from "../../src/modules/saved-search/saved-search.constants";
 import { createTestApp, type TestApp } from "../helpers/test-app";
 
@@ -398,6 +399,54 @@ describe("integration — saved searches + alerts", () => {
     });
     expect(offRow.lastAlertedAt).toBeNull();
     expect(offRow.newMatchCount).toBe(0);
+  });
+
+  // 2026-12-22: saved-search alerts are off. The scheduled jobs (what Cloud
+  // Scheduler and the in-process timers run) send nothing and move nothing;
+  // the alert service itself is kept, and is what the tests above exercise.
+  it("alerts off: the scheduled sweeps send nothing and leave every search as it was", async () => {
+    const talent = await makeTalent();
+    const producer = await makeProducer("Mizan");
+    const admin = await makeAdmin();
+    const instant = await api(talent)
+      .create({
+        name: "Actor · Cairo",
+        filters: { category: "ACTOR", governorate: "Cairo" },
+        frequency: "INSTANT",
+      })
+      .expect(201);
+    const daily = await api(talent)
+      .create({
+        name: "Daily",
+        filters: { category: "ACTOR" },
+        frequency: "DAILY",
+      })
+      .expect(201);
+    await backdate(instant.body.id, 30);
+    await backdate(daily.body.id, 30 * 60);
+    const live = await makePendingProject(producer, [
+      { title: "Lead", category: "ACTOR" },
+    ]);
+    await moderation.approve(live.projectId, admin);
+
+    const jobs = ctx.app.get(SavedSearchCron).cronJobs();
+    expect(jobs.map((job) => job.name)).toEqual([
+      "saved-search-instant",
+      "saved-search-daily",
+    ]);
+    for (const job of jobs) await job.sweep();
+
+    expect(await matchNotifications(talent.userId)).toHaveLength(0);
+    for (const id of [instant.body.id, daily.body.id]) {
+      const row = await prisma.savedSearch.findUniqueOrThrow({
+        where: { id: id as string },
+      });
+      expect(row.lastAlertedAt).toBeNull();
+      expect(row.newMatchCount).toBe(0);
+    }
+    // The endpoints 21.1 calls still answer.
+    const list = await api(talent).list().expect(200);
+    expect(list.body.items).toHaveLength(2);
   });
 
   it("does not alert a daily search on the instant sweep, nor twice in a day", async () => {
