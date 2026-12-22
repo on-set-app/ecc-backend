@@ -19,8 +19,9 @@ import { PlanService } from "./plan.service";
 // PlanController — UX phase B4 (docs/ux-phase/B4-plans.md).
 // -----------------------------------------------------------------------------
 //   GET /v1/me/plan   — the account's plan
-//   PUT /v1/me/plan   — set FREE or PRO (idempotent), with the optional
-//                       PLAN_CONFIRMATION tick; no payment
+//   PUT /v1/me/plan   — set FREE (idempotent), with the optional
+//                       PLAN_CONFIRMATION tick; PRO is 403
+//                       PLAN_PRO_STORE_ONLY (2026-12-22), see PlanService
 // TALENT or PRODUCER (AUTH scope): an admin token is 403, no token 401. The
 // PUT is a write, so a suspended account gets ACCOUNT_SUSPENDED.
 // =============================================================================

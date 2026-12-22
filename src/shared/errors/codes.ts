@@ -432,6 +432,11 @@ export const ErrorCodes = {
   GUARDIAN_SETUP_REQUIRED: "GUARDIAN_SETUP_REQUIRED",
   GUARDIAN_CHILD_AGE_INVALID: "GUARDIAN_CHILD_AGE_INVALID",
   ROLE_KID_AGE_RANGE: "ROLE_KID_AGE_RANGE",
+  // Plans (2026-12-22): PRO will come only from a confirmed app-store
+  // purchase (RevenueCat), never from the account itself.
+  //   PLAN_PRO_STORE_ONLY        403 PUT /v1/me/plan asked for PRO; nothing is
+  //                              written. FREE is still allowed.
+  PLAN_PRO_STORE_ONLY: "PLAN_PRO_STORE_ONLY",
 } as const;
 
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];
