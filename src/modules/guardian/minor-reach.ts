@@ -94,17 +94,35 @@ export function minorReachableWhere(
 }
 
 /**
- * The roles a talent surface lists (feed, role detail, save, saved-search and
- * role-match alerts): `kidRolesOnly` (a minor's account, switch on) lists only
- * roles for guardian-managed minors; everyone else, and everyone with the
- * switch off, none of them. Positive form: a NOT on the nullable ageGroup
- * would drop the NULL rows.
+ * Which roles a talent surface lists (feed, role detail, save, saved-search
+ * and role-match alerts). Switch on: a minor's account only the roles for
+ * guardian-managed minors (KID_ONLY), everyone else none of them (NO_KID).
+ * Switch off: ALL, no filter, exactly as before; a role for minors left from
+ * a time the switch was on is closed to applications (role-open.ts) and is
+ * closed for good by the close-minor-roles script.
  */
+export type RoleAudience = "ALL" | "KID_ONLY" | "NO_KID";
+
+export function roleAudience(
+  switchOn: boolean,
+  minorAccount: boolean,
+): RoleAudience {
+  if (!switchOn) return "ALL";
+  return minorAccount ? "KID_ONLY" : "NO_KID";
+}
+
+/** Positive form: a NOT on the nullable ageGroup would drop the NULL rows. */
 export function roleAudienceWhere(
-  kidRolesOnly: boolean,
+  audience: RoleAudience,
 ): Prisma.RoleWhereInput {
-  if (kidRolesOnly) return { ageGroup: "KID" };
-  return { OR: [{ ageGroup: null }, { ageGroup: "ADULT" }] };
+  switch (audience) {
+    case "ALL":
+      return {};
+    case "KID_ONLY":
+      return { ageGroup: "KID" };
+    case "NO_KID":
+      return { OR: [{ ageGroup: null }, { ageGroup: "ADULT" }] };
+  }
 }
 
 export function isKidRole(role: {

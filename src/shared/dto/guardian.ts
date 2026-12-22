@@ -40,8 +40,8 @@ export function isChildDob(iso: string, now: Date = new Date()): boolean {
 /**
  * POST /v1/talents/me/guardian-setup. The guardian's full name, then the
  * child's profile basics, and the guardian consent tick, which is required
- * here (CONSENT_REQUIRED when missing). The app asks an age; it must send the
- * date of birth.
+ * here (CONSENT_REQUIRED when missing). The child's date of birth, not an
+ * age: every age rule is computed from it, and it is set once.
  */
 export const GuardianSetupInput = z.object({
   guardianName: SafeNameField(2, 120),

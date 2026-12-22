@@ -21,6 +21,7 @@ import { PrismaService } from "../../infra/prisma/prisma.service";
 import {
   minorReachableWhere,
   roleAudienceWhere,
+  type RoleAudience,
 } from "../guardian/minor-reach";
 import {
   openRoleProjectWhere,
@@ -58,11 +59,10 @@ export interface DiscoverFilter {
    */
   readonly excludeProducerIds?: readonly string[];
   /**
-   * UX phase B7: true for a minor's feed with the switch on, which lists only
-   * roles for guardian-managed minors. Otherwise those roles are left out.
-   * Not a facet: set from who is reading.
+   * UX phase B7: which roles the reader may see (minor-reach.ts); absent is
+   * ALL, as before. Not a facet: set from who is reading.
    */
-  readonly kidRolesOnly?: boolean;
+  readonly audience?: RoleAudience;
   readonly cursorId?: string;
   readonly limit: number;
 }
@@ -129,7 +129,7 @@ export class DiscoveryRepository {
    */
   findOpenById(
     id: string,
-    kidRolesOnly: boolean,
+    audience: RoleAudience,
   ): Promise<DiscoverableRoleRow | null> {
     return this.prisma.role.findFirst({
       // QA 2026-11-02: same "open" as the feed — a suspended producer's or a
@@ -138,7 +138,7 @@ export class DiscoveryRepository {
       where: {
         AND: [
           { id, ...openRoleWhere(new Date()) },
-          roleAudienceWhere(kidRolesOnly),
+          roleAudienceWhere(audience),
         ],
       },
       include: { project: { include: { producer: true } } },
@@ -185,7 +185,7 @@ export class DiscoveryRepository {
   private buildOpenWhere(filter: DiscoverFacets): Prisma.RoleWhereInput {
     return {
       // UX phase B7: who the role is for (minor-reach.ts).
-      AND: [roleAudienceWhere(filter.kidRolesOnly === true)],
+      AND: [roleAudienceWhere(filter.audience ?? "ALL")],
       closedAt: null,
       ...(filter.projectId ? { projectId: filter.projectId } : {}),
       project: {
@@ -475,7 +475,10 @@ export class DiscoveryRepository {
    * needs (category + gender for matching, title + producer name for
    * rendering).
    */
-  listOpenRolesForProject(projectId: string): Promise<
+  listOpenRolesForProject(
+    projectId: string,
+    audience: RoleAudience,
+  ): Promise<
     Array<{
       id: string;
       title: string;
@@ -485,11 +488,12 @@ export class DiscoveryRepository {
     }>
   > {
     return this.prisma.role.findMany({
-      // UX phase B7: roles for guardian-managed minors are never alerted.
+      // UX phase B7: the roles an adult may see (the fan-out reaches no
+      // guardian-managed profile).
       where: {
         AND: [
           { projectId, ...openRoleWhere(new Date()) },
-          roleAudienceWhere(false),
+          roleAudienceWhere(audience),
         ],
       },
       select: {

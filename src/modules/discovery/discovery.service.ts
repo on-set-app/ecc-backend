@@ -24,6 +24,7 @@ import {
   publishedLocation,
 } from "../project/published-location";
 import { GuardianMinors } from "../guardian/guardian-minors";
+import { roleAudience, type RoleAudience } from "../guardian/minor-reach";
 import { toDiscoverRoleProducer } from "../producer/producer.mapper";
 import { TalentRepository } from "../talent/talent.repository";
 
@@ -74,11 +75,8 @@ interface Actor {
   readonly match: TalentMatchInput | null;
   /** Producer profiles this talent blocked: their roles stay out of the feed. */
   readonly blockedProducerIds: readonly string[];
-  /**
-   * UX phase B7: a minor's account with the switch on sees only roles for
-   * guardian-managed minors; everyone else none of them.
-   */
-  readonly kidRolesOnly: boolean;
+  /** UX phase B7: which roles this reader sees (minor-reach.ts). */
+  readonly audience: RoleAudience;
 }
 
 @Injectable()
@@ -108,7 +106,7 @@ export class DiscoveryService {
       ...(actor.blockedProducerIds.length
         ? { excludeProducerIds: actor.blockedProducerIds }
         : {}),
-      kidRolesOnly: actor.kidRolesOnly,
+      audience: actor.audience,
     };
 
     // A caller with no talent profile has nothing to match against. Falling
@@ -248,7 +246,7 @@ export class DiscoveryService {
   async saveRole(userId: string, roleId: string): Promise<void> {
     const actor = await this.resolveActor(userId);
     if (!actor.talentId) throw new NotFoundError("Talent profile not found");
-    const role = await this.repo.findOpenById(roleId, actor.kidRolesOnly);
+    const role = await this.repo.findOpenById(roleId, actor.audience);
     if (!role) throw new NotFoundError("Role not found");
     await this.repo.saveRole(actor.talentId, roleId);
   }
@@ -271,7 +269,7 @@ export class DiscoveryService {
    */
   async getOpenRole(userId: string, id: string): Promise<DiscoverRoleView> {
     const actor = await this.resolveActor(userId);
-    const row = await this.repo.findOpenById(id, actor.kidRolesOnly);
+    const row = await this.repo.findOpenById(id, actor.audience);
     if (!row) throw new NotFoundError("Role not found");
     const [view] = await this.toViews([row], actor);
     return view;
@@ -326,7 +324,12 @@ export class DiscoveryService {
     window: LiveWindow,
   ): Promise<number> {
     return this.repo.countWentLive(
-      { ...facetsOf(facets), excludeProducerIds: viewer.blockedProducerIds },
+      {
+        ...facetsOf(facets),
+        excludeProducerIds: viewer.blockedProducerIds,
+        // UX phase B7: alerts go to adults only (isEligibleRecipient).
+        audience: roleAudience(this.guardianMinors.isOn(), false),
+      },
       window,
     );
   }
@@ -353,7 +356,7 @@ export class DiscoveryService {
         talentId: null,
         match: null,
         blockedProducerIds: [],
-        kidRolesOnly: false,
+        audience: roleAudience(this.guardianMinors.isOn(), false),
       };
     }
     return {
@@ -362,7 +365,7 @@ export class DiscoveryService {
         readinessCap: this.config.readiness.matchCap,
       }),
       blockedProducerIds: talent.blockedProducers ?? [],
-      kidRolesOnly: this.guardianMinors.isOn() && talent.isMinor,
+      audience: roleAudience(this.guardianMinors.isOn(), talent.isMinor),
     };
   }
 

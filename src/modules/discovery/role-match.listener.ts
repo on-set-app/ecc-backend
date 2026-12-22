@@ -10,6 +10,7 @@ import {
 } from "@shared";
 
 import { GuardianMinors } from "../guardian/guardian-minors";
+import { roleAudience } from "../guardian/minor-reach";
 
 import { DiscoveryRepository } from "./discovery.repository";
 
@@ -67,14 +68,18 @@ export class RoleMatchListener {
   constructor(
     private readonly repo: DiscoveryRepository,
     private readonly events: EventEmitter2,
-    // UX phase B7: which minors an alert may reach.
+    // UX phase B7: which roles an alert names and which minors it may reach.
     private readonly guardianMinors: GuardianMinors,
   ) {}
 
   @OnEvent(Events.ProjectApproved)
   async onProjectApproved(payload: ProjectApprovedPayload): Promise<void> {
     try {
-      const roles = await this.repo.listOpenRolesForProject(payload.projectId);
+      const switchOn = this.guardianMinors.isOn();
+      const roles = await this.repo.listOpenRolesForProject(
+        payload.projectId,
+        roleAudience(switchOn, false),
+      );
       if (roles.length === 0) return;
 
       // Every talent category any role here matches, so the query finds
@@ -86,7 +91,7 @@ export class RoleMatchListener {
         categories,
         ROLE_MATCH_FANOUT_CAP,
         payload.producerId,
-        this.guardianMinors.isOn(),
+        switchOn,
       );
       if (matches.length === ROLE_MATCH_FANOUT_CAP) {
         this.logger.warn(

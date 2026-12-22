@@ -63,7 +63,7 @@ export function minorRoleWhere(guardianMinors = false): Prisma.RoleWhereInput {
   // UX phase B7: switch on — a KID role is allowed; an under-18 range on any
   // other role is still out.
   if (guardianMinors) {
-    return { AND: [{ OR: underAdult }, roleAudienceWhere(false)] };
+    return { AND: [{ OR: underAdult }, roleAudienceWhere("NO_KID")] };
   }
   return { OR: [...underAdult, { ageGroup: "KID" }] };
 }
@@ -80,7 +80,7 @@ function windDownWhere(
   return guardianMinors
     ? {
         OR: [
-          { role: roleAudienceWhere(false) },
+          { role: roleAudienceWhere("NO_KID") },
           { talent: { guardianSetupAt: null } },
         ],
       }

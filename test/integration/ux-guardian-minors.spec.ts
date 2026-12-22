@@ -495,11 +495,66 @@ describe("integration — guardian-managed minors (UX B7)", () => {
       expect(res.body.code).toBe("APPLICATION_NOT_ALLOWED");
       expect(res.body.params ?? {}).not.toHaveProperty("reason");
 
-      // A KID role is not open, and no adult feed lists it.
+      // A KID role is a legacy minor role: closed to applications, and
+      // listed as today until the close-minor-roles script closes it.
       const adult = await makeTalent();
       const kid = await apply(offServer, adult.token, kidRole);
       expect(kid.status).toBe(409);
-      expect(await feedIds(offServer, adult.token)).toEqual([adultRole]);
+      expect(kid.body.code).toBe("ROLE_NOT_OPEN");
+      expect((await feedIds(offServer, adult.token)).sort()).toEqual(
+        [adultRole, kidRole].sort(),
+      );
+    });
+
+    it("talent profile save: a child's dob is refused and a KID_TALENT account saves an adult profile, as today", async () => {
+      const body = {
+        displayName: "Someone Adult",
+        dob: "1990-01-01T00:00:00.000Z",
+        gender: "FEMALE",
+        city: "Cairo",
+        governorate: "Cairo",
+        categories: ["ACTOR"],
+      };
+      // An account typed KID_TALENT before the adults-only rule: no setup
+      // detour with the switch off.
+      const kid = await makeUser("TALENT", { accountType: "KID_TALENT" });
+      const child = await http(offServer)
+        .post("/v1/talents/me")
+        .set(auth(kid.token))
+        .send({ ...body, dob: bornYearsAgo(12) })
+        .expect(400);
+      expect(child.body.code).toBe("VALIDATION_FAILED");
+
+      const made = await http(offServer)
+        .post("/v1/talents/me")
+        .set(auth(kid.token))
+        .send(body)
+        .expect(201);
+      const saved = await http(offServer)
+        .patch("/v1/talents/me")
+        .set(auth(kid.token))
+        .send({ bio: "Stage and screen." })
+        .expect(200);
+      for (const view of [made.body, saved.body]) {
+        expect(view).not.toHaveProperty("guardianManaged");
+        expect(view).not.toHaveProperty("guardianName");
+        expect(view).not.toHaveProperty("guardianConsentStatus");
+      }
+      const row = await prisma.talentProfile.findUniqueOrThrow({
+        where: { id: made.body.id as string },
+      });
+      expect(row).toMatchObject({ isMinor: false, guardianSetupAt: null });
+
+      // An adult who applies gets no new key in the answer either.
+      const producer = await makeProducer();
+      const { roleIds } = await makeProject(producer.producerId, "PUBLISHED");
+      const applied = await apply(offServer, kid.token, roleIds[0]).expect(201);
+      expect(applied.body).not.toHaveProperty("guardianManaged");
+      const list = await http(offServer)
+        .get("/v1/talents?limit=50")
+        .set(auth(producer.token))
+        .expect(200);
+      expect(list.body.items[0]).not.toHaveProperty("guardianManaged");
     });
 
     it("the session user of a KID_TALENT account carries no guardian flag", async () => {
@@ -1154,9 +1209,9 @@ describe("integration — guardian-managed minors (UX B7)", () => {
         .set(auth(guardian.token))
         .send(CHILD)
         .expect(403);
-      expect(await feedIds(onServer, guardian.token)).not.toContain(
-        otherKidRole,
-      );
+      // The feed is today's: a KID role is listed like a legacy minor role
+      // (closed to applications above) until close-minor-roles closes it.
+      expect(await feedIds(onServer, guardian.token)).toContain(otherKidRole);
 
       // The guardian still reads the child's profile, without the flag on
       // the session.

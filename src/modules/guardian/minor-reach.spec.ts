@@ -6,6 +6,7 @@ import {
   minorReachable,
   minorReachableWhere,
   producerVerifiedNow,
+  roleAudience,
   roleAudienceWhere,
   type MinorViewer,
 } from "./minor-reach";
@@ -164,14 +165,22 @@ describe("UX phase B7: roleAudienceWhere", () => {
     { ageGroup: "KID" },
   ] as const;
 
-  it("a minor's feed lists KID roles only; everyone else's every other role, NULL included", () => {
-    const kid = roleAudienceWhere(true) as Record<string, unknown>;
-    const rest = roleAudienceWhere(false) as Record<string, unknown>;
+  it("switch on: a minor's feed lists KID roles only; everyone else's every other role, NULL included", () => {
+    expect(roleAudience(true, true)).toBe("KID_ONLY");
+    expect(roleAudience(true, false)).toBe("NO_KID");
+    const kid = roleAudienceWhere("KID_ONLY") as Record<string, unknown>;
+    const rest = roleAudienceWhere("NO_KID") as Record<string, unknown>;
     expect(roles.filter((r) => matches(r, kid))).toEqual([{ ageGroup: "KID" }]);
     expect(roles.filter((r) => matches(r, rest))).toEqual([
       { ageGroup: null },
       { ageGroup: "ADULT" },
     ]);
+  });
+
+  it("switch off: no filter, for minors and adults alike (as before)", () => {
+    expect(roleAudience(false, true)).toBe("ALL");
+    expect(roleAudience(false, false)).toBe("ALL");
+    expect(roleAudienceWhere("ALL")).toEqual({});
   });
 });
 
