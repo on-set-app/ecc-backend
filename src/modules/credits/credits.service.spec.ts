@@ -185,6 +185,8 @@ function makeCreditRow(overrides: Partial<Booking> = {}): CreditRow {
     usageTerms: null,
     talentAttendanceConfirmedAt: null,
     talentCompletedAt: null,
+    callTime: null,
+    prepNotes: null,
     shootReminderSentAt: null,
     shootDayNotifiedAt: null,
     ratingReminderSentAt: null,

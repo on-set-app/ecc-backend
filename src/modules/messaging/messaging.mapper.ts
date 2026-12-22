@@ -57,7 +57,13 @@ export type ThreadWithEmbeds = Thread & {
   // row preview is a flat read.
   messages: Pick<
     Message,
-    "id" | "body" | "kind" | "createdAt" | "systemEventType" | "systemParams"
+    | "id"
+    | "body"
+    | "kind"
+    | "fromId"
+    | "createdAt"
+    | "systemEventType"
+    | "systemParams"
   >[];
 };
 
@@ -257,6 +263,28 @@ export function pinnedAtFor(
   return side === "TALENT" ? thread.talentPinnedAt : thread.producerPinnedAt;
 }
 
+/**
+ * Bookings and messages phase: who wrote the thread's last message, for the
+ * inbox's "You · ". A USER message from the thread's talent is the TALENT
+ * side; any other sender (the producer or a project team member) is the
+ * PRODUCER side, as MessageView.fromSide. Null for a SYSTEM line, an empty
+ * thread or a deleted sender.
+ */
+export function lastMessageSender(thread: ThreadWithEmbeds): {
+  lastMessageFromId: string | null;
+  lastMessageFromSide: "TALENT" | "PRODUCER" | null;
+} {
+  const last = thread.messages[0];
+  if (!last || last.kind !== MessageKinds.User || last.fromId === null) {
+    return { lastMessageFromId: null, lastMessageFromSide: null };
+  }
+  return {
+    lastMessageFromId: last.fromId,
+    lastMessageFromSide:
+      last.fromId === thread.talent.user.id ? "TALENT" : "PRODUCER",
+  };
+}
+
 export function toThreadView(
   thread: ThreadWithEmbeds,
   viewer: MessageViewer,
@@ -284,6 +312,7 @@ export function toThreadView(
     unreadCount,
     lastMessageBody: lastMessage ? messageBodyFor(lastMessage, viewer) : null,
     lastMessageKind: lastMessage?.kind ?? null,
+    ...lastMessageSender(thread),
     counterparty: toCounterpartyPreview(thread, viewer.side),
     context: toThreadContext(thread),
     pinned: pinnedAt !== null,
