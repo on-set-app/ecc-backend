@@ -94,6 +94,12 @@ describe("buildLegacyProjectTypeKeySql", () => {
     );
   });
 
+  it("keeps the fixed search_path when an import replaces the function", () => {
+    expect(buildLegacyProjectTypeKeySql(IDENTITY)).toContain(
+      `IMMUTABLE SET search_path = public AS $fn$`,
+    );
+  });
+
   it("follows a non-identity map", () => {
     const map: Record<ProjectType, string> = {
       ...IDENTITY,

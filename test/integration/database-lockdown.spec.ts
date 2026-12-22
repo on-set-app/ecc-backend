@@ -80,11 +80,14 @@ describe("database lock-down (Supabase Data API)", () => {
 
   it("the Project type trigger still works, whatever the caller's search_path", async () => {
     await withRollback(async (tx) => {
-      const [entry] = await tx.$queryRaw<{ key: string; legacyType: string }[]>`
-        SELECT "key", "legacyType"::text AS "legacyType" FROM "ProjectTypeEntry"
-        WHERE "legacyType" IS NOT NULL AND "legacyType"::text <> "key"
-        ORDER BY "key" LIMIT 1`;
-      expect(entry).toBeDefined();
+      // A key whose old value differs from it, so the trigger has work to do.
+      const [group] = await tx.$queryRaw<{ id: string }[]>`
+        SELECT "id" FROM "ProjectTypeGroup" ORDER BY "position" LIMIT 1`;
+      expect(group).toBeDefined();
+      const entry = { key: "LOCKDOWN_PROBE_TALK", legacyType: "TV" };
+      await tx.$executeRaw`
+        INSERT INTO "ProjectTypeEntry" ("id", "key", "labelAr", "labelEn", "legacyType", "groupId", "position", "updatedAt")
+        VALUES ('lockdown-probe', ${entry.key}, 'probe', 'probe', 'TV', ${group.id}, 999, CURRENT_TIMESTAMP)`;
       // A copy of Project's two columns under the same trigger function.
       await tx.$executeRawUnsafe(
         `CREATE TABLE public."TypeSyncProbe" ("id" text PRIMARY KEY, "type" public."ProjectType" NOT NULL, "typeKey" text)`,
@@ -92,6 +95,10 @@ describe("database lock-down (Supabase Data API)", () => {
       await tx.$executeRawUnsafe(
         `CREATE TRIGGER "TypeSyncProbe_sync" BEFORE INSERT OR UPDATE OF "type", "typeKey"
          ON public."TypeSyncProbe" FOR EACH ROW EXECUTE FUNCTION public."project_type_key_sync"()`,
+      );
+      // The key an old COMMERCIAL value maps to now (an import may move it).
+      const [mapped] = await tx.$queryRawUnsafe<{ key: string }[]>(
+        `SELECT public."project_type_legacy_key"('COMMERCIAL'::public."ProjectType") AS "key"`,
       );
       // The functions find their tables and types on their own search_path.
       await tx.$executeRawUnsafe(`SET LOCAL search_path = pg_catalog`);
@@ -110,7 +117,7 @@ describe("database lock-down (Supabase Data API)", () => {
       await tx.$executeRawUnsafe(`RESET search_path`);
       expect(rows).toEqual([
         { id: "by-key", type: entry.legacyType, typeKey: entry.key },
-        { id: "by-type", type: "COMMERCIAL", typeKey: "COMMERCIAL" },
+        { id: "by-type", type: "COMMERCIAL", typeKey: mapped.key },
       ]);
     });
   });
