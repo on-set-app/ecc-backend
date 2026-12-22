@@ -448,6 +448,8 @@ describe("toTalentPublicView — externalCredits", () => {
       year: 2025,
       client: "Studio Misr",
       note: "Lead role",
+      projectTypeKey: null,
+      billing: null,
     });
     // Prisma-only columns must not leak into the view.
     expect(view.externalCredits[0]).not.toHaveProperty("talentId");
@@ -649,6 +651,21 @@ describe("toTalentPublicView — non-owner allow-list", () => {
     "shouldersCm",
     "topSize",
     "voiceSample",
+    // Design profile fields (nationality is null for PUBLIC).
+    "nationality",
+    "facialHair",
+    "remoteWork",
+    "workSchedule",
+    "actingExperience",
+    "commercialExperience",
+    "modelingExperience",
+    "specializations",
+    "actingGenres",
+    "rolePreferences",
+    "modelingPreferences",
+    "onCameraSpeaking",
+    "preferredIndustries",
+    "contentTypes",
   ].sort();
 
   function full(): TalentWithMedia {
@@ -893,4 +910,82 @@ describe("toTalentPublicView — foundingTalent (talent referral program)", () =
       expect(view.foundingTalent).toBe(true);
     },
   );
+});
+
+// Design profile fields (docs/ux-phase/B9-design-profile-fields.md).
+describe("toTalentPublicView — design profile fields", () => {
+  function designed(): TalentWithMedia {
+    return {
+      ...talent([image()]),
+      nationality: "EG",
+      facialHair: "SHORT_BEARD",
+      remoteWork: true,
+      workSchedule: "FLEXIBLE",
+      actingExperience: "INTERMEDIATE",
+      commercialExperience: "BEGINNER",
+      modelingExperience: null,
+      specializations: ["FILM_TV", "COMMERCIAL_ACTING"],
+      actingGenres: ["DRAMA", "COMEDY", "THRILLER"],
+      rolePreferences: ["LEAD", "SUPPORTING", "SPEAKING"],
+      modelingPreferences: ["ECOMMERCE"],
+      onCameraSpeaking: true,
+      preferredIndustries: ["FOOD_DRINKS", "RETAIL", "HOSPITALITY"],
+      contentTypes: ["UGC"],
+    } as unknown as TalentWithMedia;
+  }
+
+  const SHARED = {
+    facialHair: "SHORT_BEARD",
+    remoteWork: true,
+    workSchedule: "FLEXIBLE",
+    actingExperience: "INTERMEDIATE",
+    commercialExperience: "BEGINNER",
+    modelingExperience: null,
+    specializations: ["FILM_TV", "COMMERCIAL_ACTING"],
+    actingGenres: ["DRAMA", "COMEDY", "THRILLER"],
+    rolePreferences: ["LEAD", "SUPPORTING", "SPEAKING"],
+    modelingPreferences: ["ECOMMERCE"],
+    onCameraSpeaking: true,
+    preferredIndustries: ["FOOD_DRINKS", "RETAIL", "HOSPITALITY"],
+    contentTypes: ["UGC"],
+  };
+
+  it("gives the owner every field", () => {
+    const view = toTalentPublicView(designed(), { viewerIsOwner: true });
+    expect(view).toMatchObject({ ...SHARED, nationality: "EG" });
+  });
+
+  it("gives casting viewers every field, verified or not", () => {
+    for (const revealWeight of [true, false]) {
+      const view = toTalentPublicView(designed(), {
+        audience: "CASTING",
+        revealWeight,
+      });
+      expect(view).toMatchObject({ ...SHARED, nationality: "EG" });
+    }
+  });
+
+  it("gives the public everything but the nationality", () => {
+    const view = toTalentPublicView(designed(), { audience: "PUBLIC" });
+    expect(view).toMatchObject(SHARED);
+    expect(view.nationality).toBeNull();
+  });
+
+  it("reads a row from before the migration as not said", () => {
+    const view = toTalentPublicView(talent([image()]), { viewerIsOwner: true });
+    expect(view).toMatchObject({
+      nationality: null,
+      facialHair: null,
+      remoteWork: null,
+      workSchedule: null,
+      actingExperience: null,
+      specializations: [],
+      actingGenres: [],
+      rolePreferences: [],
+      modelingPreferences: [],
+      onCameraSpeaking: null,
+      preferredIndustries: [],
+      contentTypes: [],
+    });
+  });
 });

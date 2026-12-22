@@ -1,6 +1,15 @@
 import type {
+  ActingGenre,
   AvailabilityStatusInput,
   ClothingSize,
+  ContentType,
+  ExperienceLevel,
+  FacialHair,
+  Industry,
+  ModelingPreference,
+  RolePreference,
+  TalentSpecialization,
+  WorkSchedule,
   Gender,
   GenderIdentity,
   StoredGender,
@@ -50,6 +59,21 @@ export interface TalentProfileDataInput {
   inseamCm?: number | null;
   shouldersCm?: number | null;
   topSize?: ClothingSize | null;
+  // Design profile fields (docs/ux-phase/B9-design-profile-fields.md).
+  nationality?: string | null;
+  facialHair?: FacialHair | null;
+  remoteWork?: boolean | null;
+  workSchedule?: WorkSchedule | null;
+  actingExperience?: ExperienceLevel | null;
+  commercialExperience?: ExperienceLevel | null;
+  modelingExperience?: ExperienceLevel | null;
+  specializations?: TalentSpecialization[] | null;
+  actingGenres?: ActingGenre[] | null;
+  rolePreferences?: RolePreference[] | null;
+  modelingPreferences?: ModelingPreference[] | null;
+  onCameraSpeaking?: boolean | null;
+  preferredIndustries?: Industry[] | null;
+  contentTypes?: ContentType[] | null;
   // UX phase B3a: either list, stored as sent.
   availabilityStatus?: AvailabilityStatusInput | null;
   busyUntil?: string | null;
@@ -70,6 +94,21 @@ export interface TalentProfileDataColumns {
   inseamCm?: number | null;
   shouldersCm?: number | null;
   topSize?: ClothingSize | null;
+  // Design profile fields (docs/ux-phase/B9-design-profile-fields.md).
+  nationality?: string | null;
+  facialHair?: FacialHair | null;
+  remoteWork?: boolean | null;
+  workSchedule?: WorkSchedule | null;
+  actingExperience?: ExperienceLevel | null;
+  commercialExperience?: ExperienceLevel | null;
+  modelingExperience?: ExperienceLevel | null;
+  specializations?: TalentSpecialization[];
+  actingGenres?: ActingGenre[];
+  rolePreferences?: RolePreference[];
+  modelingPreferences?: ModelingPreference[];
+  onCameraSpeaking?: boolean | null;
+  preferredIndustries?: Industry[];
+  contentTypes?: ContentType[];
   availabilityStatus?: AvailabilityStatusInput;
   busyUntil?: Date | null;
   // UX phase B3a.
@@ -192,6 +231,7 @@ export function profileDataColumns(
     ...(input.inseamCm !== undefined && { inseamCm: input.inseamCm }),
     ...(input.shouldersCm !== undefined && { shouldersCm: input.shouldersCm }),
     ...(input.topSize !== undefined && { topSize: input.topSize }),
+    ...designColumns(input),
     ...(input.availabilityStatus !== undefined && {
       availabilityStatus: input.availabilityStatus ?? "OPEN",
       busyUntil:
@@ -204,6 +244,53 @@ export function profileDataColumns(
         typeof input.availableFrom === "string"
           ? new Date(`${input.availableFrom}T00:00:00.000Z`)
           : null,
+    }),
+  };
+}
+
+/**
+ * Design profile fields: null erases (a list stores []); a list replaces
+ * the stored one (the schema has deduplicated it).
+ */
+function designColumns(
+  input: TalentProfileDataInput,
+): TalentProfileDataColumns {
+  return {
+    ...(input.nationality !== undefined && { nationality: input.nationality }),
+    ...(input.facialHair !== undefined && { facialHair: input.facialHair }),
+    ...(input.remoteWork !== undefined && { remoteWork: input.remoteWork }),
+    ...(input.workSchedule !== undefined && {
+      workSchedule: input.workSchedule,
+    }),
+    ...(input.actingExperience !== undefined && {
+      actingExperience: input.actingExperience,
+    }),
+    ...(input.commercialExperience !== undefined && {
+      commercialExperience: input.commercialExperience,
+    }),
+    ...(input.modelingExperience !== undefined && {
+      modelingExperience: input.modelingExperience,
+    }),
+    ...(input.specializations !== undefined && {
+      specializations: input.specializations ?? [],
+    }),
+    ...(input.actingGenres !== undefined && {
+      actingGenres: input.actingGenres ?? [],
+    }),
+    ...(input.rolePreferences !== undefined && {
+      rolePreferences: input.rolePreferences ?? [],
+    }),
+    ...(input.modelingPreferences !== undefined && {
+      modelingPreferences: input.modelingPreferences ?? [],
+    }),
+    ...(input.onCameraSpeaking !== undefined && {
+      onCameraSpeaking: input.onCameraSpeaking,
+    }),
+    ...(input.preferredIndustries !== undefined && {
+      preferredIndustries: input.preferredIndustries ?? [],
+    }),
+    ...(input.contentTypes !== undefined && {
+      contentTypes: input.contentTypes ?? [],
     }),
   };
 }

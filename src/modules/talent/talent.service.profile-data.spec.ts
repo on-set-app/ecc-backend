@@ -8,6 +8,7 @@ import type { SkillPickValidator } from "../skill-taxonomy/skill-picks";
 import { GuardianMinors } from "../guardian/guardian-minors";
 
 import { TalentService } from "./talent.service";
+import { ProjectTypeTaxonomyService } from "../project-type-taxonomy/project-type-taxonomy.service";
 import type { TalentRepository } from "./talent.repository";
 
 // =============================================================================
@@ -56,6 +57,7 @@ function make(current: Record<string, unknown> | null = { id: "t1" }) {
     { emitAsync: jest.fn() } as unknown as EventEmitter2,
     { resolve: jest.fn() } as unknown as SkillPickValidator,
     GuardianMinors.fixed(false),
+    { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
   );
   return { svc, repo };
 }
