@@ -8,12 +8,9 @@ import {
   CronLockService,
 } from "../../infra/cron/cron-lock.service";
 
-import { SavedSearchAlertService } from "./saved-search-alert.service";
 import {
   SAVED_SEARCH_DAILY_CRON,
   SAVED_SEARCH_INSTANT_CRON,
-  SAVED_SEARCH_SWEEP_BATCH_SIZE,
-  SAVED_SEARCH_SWEEP_MAX_BATCHES,
   type SweptFrequency,
 } from "./saved-search.constants";
 
@@ -24,18 +21,22 @@ import {
 //   saved-search-daily    07:00 UTC (09:00 Cairo)  DAILY searches
 //
 // Both run under the cron lock (in-process timers locally, Cloud Scheduler in
-// production). In-process, errors are logged and swallowed by the lock
-// service; over HTTP they propagate so Cloud Scheduler retries, which the
-// sweep is built to survive (see SavedSearchAlertService).
+// production).
+//
+// ALERTS ARE OFF (2026-12-22): saved searches are being dropped in favour of
+// saved roles, so nobody should get an alert for a search they can no longer
+// see or delete. Both jobs stay registered, so Cloud Scheduler's calls still
+// answer 204 instead of failing and retrying, but a sweep sends nothing and
+// touches no data. SavedSearchAlertService and the stored searches are kept;
+// turning alerts back on means calling alerts.sweep(frequency, now) here again
+// (see git history). Removing the two jobs for good is an infra step
+// (infra/modules/gcp/scheduler.tf) together with removing them here.
 // =============================================================================
 @Injectable()
 export class SavedSearchCron implements CronJobSource {
   private readonly log = new Logger(SavedSearchCron.name);
 
-  constructor(
-    private readonly alerts: SavedSearchAlertService,
-    private readonly locks: CronLockService,
-  ) {}
+  constructor(private readonly locks: CronLockService) {}
 
   private readonly instantJob: CronJob = {
     name: CRON_JOB_NAMES.SAVED_SEARCH_INSTANT,
@@ -65,20 +66,9 @@ export class SavedSearchCron implements CronJobSource {
     await this.locks.runInProcess(this.dailyJob);
   }
 
-  private async sweep(frequency: SweptFrequency): Promise<void> {
-    const result = await this.alerts.sweep(frequency, new Date());
-    if (result.notified > 0) {
-      this.log.log(
-        `Saved-search ${frequency} sweep: ${result.notified} alert(s) across ${result.swept} search(es)`,
-      );
-    }
-    if (result.capped) {
-      // Say what was left. A silent cap reads as "everyone was told".
-      this.log.warn(
-        `Saved-search ${frequency} sweep hit its cap ` +
-          `(${SAVED_SEARCH_SWEEP_MAX_BATCHES} × ${SAVED_SEARCH_SWEEP_BATCH_SIZE}); ` +
-          "the rest are still due and run on the next tick",
-      );
-    }
+  /** Alerts are off: the sweep sends nothing and reads nothing (see header). */
+  private sweep(frequency: SweptFrequency): Promise<void> {
+    this.log.debug(`Saved-search ${frequency} sweep skipped: alerts are off`);
+    return Promise.resolve();
   }
 }
