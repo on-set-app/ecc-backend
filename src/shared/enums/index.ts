@@ -1317,7 +1317,7 @@ export const ActingGenreValues = [
 ] as const;
 export type ActingGenre = (typeof ActingGenreValues)[number];
 
-/** BACKGROUND is where the old "Extra" talent type is shown. */
+/** The kinds of part the talent wants (BACKGROUND: background / crowd work). */
 export const RolePreferenceValues = [
   "LEAD",
   "SUPPORTING",

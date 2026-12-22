@@ -76,7 +76,7 @@ One constraint Prisma does not model, added `NOT VALID` and then validated: `Tal
   - A model's specialization is the modeling kind (`FASHION_MODEL`, …).
   - A voice talent's comes from the voice skills.
   - A content creator's comes from `contentTypes`.
-- **BACKGROUND** in role preferences is where the old Extra type is shown (see the category mapping proposal).
+- **BACKGROUND** in role preferences is background / crowd work. It is a preference only; the stored Extra type reads as Actor (B10).
 - **Labels** live in the app.
 
 ## Writes
