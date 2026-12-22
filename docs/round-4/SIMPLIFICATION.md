@@ -145,13 +145,27 @@ build's sweep is no longer needed. `tofu apply` deletes it either way.
 
 ### Next release
 
-The purge step is out of `deploy.yml` (2026-12-22): every deploy since the
-drop on 2026-12-19 ran it and found the table gone, and a failed run (R2 or
-the database, not the release) was stopping deploys before their migration.
-The script stays and can still be run by hand (`--dry-run` first).
+Done:
+- The purge step is out of `deploy.yml` (#62, 2026-12-22). Every deploy since the drop on
+  2026-12-19 ran it and found the table gone, and a failed run (R2 or the database, not the
+  release) was stopping deploys before their migration.
+- `src/ops/purge-tape-objects.ts`, its spec, the `data:purge-tape-objects` script and the
+  purge-query tests in `test/integration/tape-removed.spec.ts` are removed.
 
-Still to remove: the four constant fields, `includeTapes` on client-link
-create, `src/ops/purge-tape-objects.ts` with its spec,
-the `data:purge-tape-objects` script, and the constant checks in
-`test/integration/tape-removed.spec.ts`. Delete the `purge-tape-objects` Cloud
-Run job.
+Kept on purpose, for the app builds already on phones:
+- The constant response fields (`Application.hasTape` false, `RoleStats.withTape` 0,
+  `HubCounters.tapesRequested` 0, `ClientLinkView.includeTapes` false) and `includeTapes`
+  accepted and ignored on client-link create (the current app still sends
+  `includeTapes: false`). Remove them only once the minimum app version leaves out every
+  build that reads or sends them, with their checks in `tape-removed.spec.ts` and
+  `client-links.spec.ts`.
+- The refusals that keep self-tape out: a TAPE upload presign is 400, the old tape routes
+  are 404, and `tape-retention` on the internal cron is 404.
+
+Outside the code, for the owner to check or remove (nothing here is done by a deploy):
+- The `purge-tape-objects` Cloud Run job resource.
+- The `cron-tape-retention` scheduler job and the `/tape/` clause of the media WAF rule,
+  which `tofu apply` removes (docs/infra.md); check that it was applied.
+- R2: the videos under `talent/*/tape/` were purged by the job. Posters uploaded for tapes
+  sit under `talent/*/thumb/` and cannot be told apart from gallery thumbnails now the table
+  is gone, so they stay.
