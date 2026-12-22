@@ -4,6 +4,7 @@ import {
   Get,
   HttpCode,
   Param,
+  Patch,
   Post,
   Query,
 } from "@nestjs/common";
@@ -13,12 +14,14 @@ import {
   CompleteBookingInput as CompleteBookingInputSchema,
   IssueBookingInput as IssueBookingInputSchema,
   ListBookingsForProducerQuery as ListBookingsForProducerQuerySchema,
+  UpdateShootPlanInput as UpdateShootPlanInputSchema,
   type BookingListResult,
   type BookingView,
   type CancelBookingInput,
   type CompleteBookingInput,
   type IssueBookingInput,
   type ListBookingsForProducerQuery,
+  type UpdateShootPlanInput,
 } from "@shared";
 
 import {
@@ -38,6 +41,7 @@ import { BookingService } from "./booking.service";
 //   GET   /v1/bookings                       — producer's bookings list (folder)
 //   GET   /v1/bookings/:id                   — single booking detail (producer)
 //   POST  /v1/bookings/:id/cancel            — producer cancels (ISSUED|ACCEPTED)
+//   PATCH /v1/bookings/:id/shoot-plan        — call time, prep notes (ACCEPTED)
 //   POST  /v1/bookings/:id/complete          — mark complete after shoot
 //
 // Talent-side endpoints (accept/decline/list) live on BookingController.
@@ -87,6 +91,16 @@ export class BookingProducerController {
     body: CancelBookingInput,
   ): Promise<BookingView> {
     return this.bookings.cancel(user.userId, bookingId, body);
+  }
+
+  @Patch("bookings/:id/shoot-plan")
+  async updateShootPlan(
+    @CurrentUser() user: AuthUser,
+    @Param("id") bookingId: string,
+    @Body(new ZodValidationPipe(UpdateShootPlanInputSchema))
+    body: UpdateShootPlanInput,
+  ): Promise<BookingView> {
+    return this.bookings.updateShootPlan(user.userId, bookingId, body);
   }
 
   @Post("bookings/:id/complete")

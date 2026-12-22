@@ -1705,3 +1705,51 @@ describe("MessagingService — a team member and the pin", () => {
     }
   });
 });
+
+describe("ThreadView last sender (bookings and messages phase)", () => {
+  const last = (overrides: Partial<Message>) =>
+    makeThreadRow({ messages: [makeMessageRow(overrides)] } as Partial<Thread>);
+
+  it("names the talent's side, the producer's side and a team member's side", async () => {
+    const repo = makeRepo();
+    repo.listForUser.mockResolvedValueOnce(
+      listed(
+        last({ fromId: "u-talent" }),
+        last({ fromId: "u-prod" }),
+        last({ fromId: "u-member" }),
+      ),
+    );
+    const { service } = makeService({ repo });
+    const result = await service.listThreads("u-prod", { limit: 20 });
+    expect(
+      result.items.map((t) => [t.lastMessageFromId, t.lastMessageFromSide]),
+    ).toEqual([
+      ["u-talent", "TALENT"],
+      ["u-prod", "PRODUCER"],
+      ["u-member", "PRODUCER"],
+    ]);
+  });
+
+  it("is null for a SYSTEM line, a deleted sender and an empty thread", async () => {
+    const repo = makeRepo();
+    repo.listForUser.mockResolvedValueOnce(
+      listed(
+        last({
+          kind: "SYSTEM",
+          fromId: null,
+          systemEventType: "booking.issued",
+        }),
+        last({ fromId: null }),
+        makeThreadRow(),
+      ),
+    );
+    const { service } = makeService({ repo });
+    const result = await service.listThreads("u-talent", { limit: 20 });
+    for (const t of result.items) {
+      expect([t.lastMessageFromId, t.lastMessageFromSide]).toEqual([
+        null,
+        null,
+      ]);
+    }
+  });
+});

@@ -557,6 +557,36 @@ export class BookingRepository {
     });
   }
 
+  /**
+   * Bookings and messages phase: write the shoot plan (call time, prep
+   * notes) of an ACCEPTED booking; a key left undefined is not touched. The
+   * status does not move. Under the Application lock and the BOOKING_CLOSED
+   * check, like every booking action.
+   *
+   * Returns the booking, or null when it left ACCEPTED since the service
+   * read it.
+   */
+  async updateShootPlanInTransaction(
+    bookingId: string,
+    applicationId: string,
+    pair: BookingPair,
+    plan: { callTime?: Date | null; prepNotes?: string | null },
+  ): Promise<BookingWithEmbeds | null> {
+    return this.prisma.$transaction(async (tx) => {
+      await this.lockApplication(tx, applicationId);
+      await assertBookingOpen(tx, pair);
+      const moved = await tx.booking.updateMany({
+        where: { id: bookingId, status: "ACCEPTED" },
+        data: plan,
+      });
+      if (moved.count === 0) return null;
+      return tx.booking.findUniqueOrThrow({
+        where: { id: bookingId },
+        include: this.fullInclude,
+      });
+    });
+  }
+
   // ---------------------------------------------------------------------------
   // Row locks. Every transition takes them in the order Role → Application
   // → Booking (ApplicationRepository.transition too), so concurrent
@@ -592,5 +622,7 @@ export class BookingRepository {
     role: { include: { project: true } },
     talent: { include: { mediaAssets: true } },
     producer: true,
+    // Bookings and messages phase: the thread id for BookingView.threadId.
+    application: { select: { thread: { select: { id: true } } } },
   } as const;
 }

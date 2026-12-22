@@ -14,6 +14,7 @@ import {
   type IssueBookingInput,
   type ListBookingsForProducerQuery,
   type ListBookingsForTalentQuery,
+  type UpdateShootPlanInput,
   hasShootEnded,
   toPlatformDay,
   ProjectActions,
@@ -355,6 +356,44 @@ export class BookingService {
       recipientUserId: await this.lookupTalentUserId(updated.talentId),
     });
 
+    return toBookingView(updated, "full", { viewer: "producer" });
+  }
+
+  /**
+   * Bookings and messages phase: the producer shares or changes the shoot
+   * plan (call time, prep notes) of an ACCEPTED booking. A key left out is
+   * not touched; null clears it. BOOKING_MANAGE, like cancel and complete.
+   * Not redacted: once accepted, contact details are allowed, as in the
+   * thread.
+   */
+  async updateShootPlan(
+    userId: string,
+    bookingId: string,
+    input: UpdateShootPlanInput,
+  ): Promise<BookingView> {
+    const { booking } = await this.expectProducerAccess(
+      userId,
+      bookingId,
+      ProjectActions.BOOKING_MANAGE,
+    );
+    this.assertOpen(booking);
+    if (booking.status !== "ACCEPTED") {
+      throw new BookingInvalidTransitionError(
+        `Can only share a shoot plan on an ACCEPTED booking (current: ${booking.status.toLowerCase()})`,
+      );
+    }
+    const updated = await this.repo.updateShootPlanInTransaction(
+      booking.id,
+      booking.applicationId,
+      pairOf(booking),
+      {
+        ...(input.callTime !== undefined && {
+          callTime: input.callTime === null ? null : new Date(input.callTime),
+        }),
+        ...(input.prepNotes !== undefined && { prepNotes: input.prepNotes }),
+      },
+    );
+    if (!updated) throw this.staleTransition("update");
     return toBookingView(updated, "full", { viewer: "producer" });
   }
 

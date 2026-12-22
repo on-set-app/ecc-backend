@@ -1913,6 +1913,12 @@ model Booking {
   talentAttendanceConfirmedAt DateTime?
   talentCompletedAt           DateTime?
 
+  // Bookings and messages phase: the shoot plan the producer shares once the
+  // talent has accepted (PATCH /v1/bookings/:id/shoot-plan). callTime is when
+  // to arrive (an instant); prepNotes is how to prepare. Both sides read them.
+  callTime  DateTime?
+  prepNotes String?
+
   // ON-SET Phase 8 — dedup stamps for the three scheduled sweeps.
   //
   // One column each rather than a shared "lastNotifiedAt": the three fire on

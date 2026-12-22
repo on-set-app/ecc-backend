@@ -738,6 +738,8 @@ export class MessagingRepository {
           id: true,
           body: true,
           kind: true,
+          // Bookings and messages phase: ThreadView.lastMessageFrom*.
+          fromId: true,
           createdAt: true,
           systemEventType: true,
           systemParams: true,

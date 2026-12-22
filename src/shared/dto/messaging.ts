@@ -191,6 +191,13 @@ export const ThreadView = z.object({
   // `lastMessageKind` lets the inbox tag the row.
   lastMessageBody: z.string().nullable(),
   lastMessageKind: z.enum(MessageKindValues).nullable(),
+  // Bookings and messages phase: who wrote the last message, as on
+  // MessageView (`fromId`, `fromSide`). The inbox says "You · " when the
+  // side is the reader's own (a project team writes on the PRODUCER side).
+  // Both null for a SYSTEM line, an empty thread or a deleted sender.
+  // Optional only for older servers.
+  lastMessageFromId: z.string().nullable().optional(),
+  lastMessageFromSide: z.enum(["TALENT", "PRODUCER"]).nullable().optional(),
   // The OTHER side of the thread, from the requesting user's POV.
   // Producer requesting → talent shape. Talent requesting → producer
   // shape. Inbox rows show the counterparty's avatar + name.
