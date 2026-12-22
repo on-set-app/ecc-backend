@@ -247,9 +247,9 @@ describe("DiscoveryService.listOpenRoles", () => {
     await svc.listOpenRoles("u1", {
       limit: 10,
       sort: "NEWEST",
-      category: "MODEL",
+      category: ["MODEL"],
       gender: "FEMALE",
-      governorate: "Alexandria",
+      governorate: ["Alexandria"],
       // base64url-encoded `{id:"r-prev"}` cursor
       cursor: Buffer.from('{"id":"r-prev"}', "utf8").toString("base64url"),
     });
@@ -257,12 +257,41 @@ describe("DiscoveryService.listOpenRoles", () => {
     expect(repo.listOpen).toHaveBeenCalledWith(
       expect.objectContaining({
         limit: 10,
-        category: "MODEL",
+        category: ["MODEL"],
         gender: "FEMALE",
-        governorate: "Alexandria",
+        governorate: ["Alexandria"],
         cursorId: "r-prev",
       }),
     );
+  });
+
+  // Talent search phase: fitsMe compares each role with the caller's own
+  // profile (toMatchInput) in the repository's WHERE.
+  it("passes the talent to compare with for fitsMe, and nothing without it", async () => {
+    const { svc, repo } = makeService({
+      ...FEED_TALENT,
+      gender: "FEMALE",
+      dob: new Date("1996-01-10T00:00:00Z"),
+      heightCm: 168,
+    } as never);
+    repo.listOpen.mockResolvedValue([]);
+
+    await svc.listOpenRoles("u1", { limit: 10, sort: "NEWEST", fitsMe: true });
+    await svc.listOpenRoles("u1", { limit: 10, sort: "NEWEST" });
+
+    expect(repo.listOpen.mock.calls[0][0].fitsTalent).toMatchObject({
+      gender: "FEMALE",
+      heightCm: 168,
+      age: expect.any(Number),
+    });
+    expect(repo.listOpen.mock.calls[1][0]).not.toHaveProperty("fitsTalent");
+  });
+
+  it("ignores fitsMe for a caller with no talent profile", async () => {
+    const { svc, repo } = makeService(null);
+    repo.listOpen.mockResolvedValue([]);
+    await svc.listOpenRoles("u1", { limit: 10, sort: "NEWEST", fitsMe: true });
+    expect(repo.listOpen.mock.calls[0][0]).not.toHaveProperty("fitsTalent");
   });
 
   it("maps role + project to DiscoverRoleView wire shape", async () => {

@@ -1,7 +1,10 @@
 import { Controller, Get, Query } from "@nestjs/common";
 
 import {
+  TalentCountQuery as TalentCountQuerySchema,
   TalentSearchQuery as TalentSearchQuerySchema,
+  type TalentCountQuery,
+  type TalentCountResult,
   type TalentSearchQuery,
   type TalentSearchResult,
 } from "@shared";
@@ -27,6 +30,11 @@ import { TalentService } from "./talent.service";
 // (PRODUCER_NOT_APPROVED_FOR_SEARCH, 403) when the producer hasn't yet
 // published a project. The mobile client renders this as a CTA to publish
 // a project first.
+//
+// Talent search phase: GET /v1/talents/count, the live count behind the
+// filter sheet, behind the same gate. TalentModule lists this controller
+// before TalentController, so `count` is matched here and never read as the
+// `:id` of GET /v1/talents/:id.
 // =============================================================================
 @RoleScope("PRODUCER")
 @Controller({ path: "talents", version: "1" })
@@ -41,5 +49,14 @@ export class TalentSearchController {
     query: TalentSearchQuery,
   ): Promise<TalentSearchResult> {
     return this.talent.search(user.userId, query);
+  }
+
+  @Get("count")
+  async count(
+    @CurrentUser() user: AuthUser,
+    @Query(new ZodValidationPipe(TalentCountQuerySchema))
+    query: TalentCountQuery,
+  ): Promise<TalentCountResult> {
+    return this.talent.count(user.userId, query);
   }
 }

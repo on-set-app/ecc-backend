@@ -15,6 +15,7 @@ import {
   applyDeadlineCutoff,
   matchingCategories,
   roleGendersFound,
+  type StoredGender,
   type TalentCategory as CanonicalTalentCategory,
 } from "@shared";
 
@@ -38,9 +39,13 @@ import type { PolicyProfile } from "../verification/producer-verification.policy
  * selling position. See shared/matching/role-match.ts.
  */
 export interface DiscoverFilter {
-  readonly category?: CanonicalTalentCategory;
+  // Talent search phase: the feed may send several (any of them); a saved
+  // search stores one.
+  readonly category?:
+    | CanonicalTalentCategory
+    | readonly CanonicalTalentCategory[];
   readonly gender?: Gender;
-  readonly governorate?: string;
+  readonly governorate?: string | readonly string[];
   readonly q?: string;
   readonly payStatus?: PayStatus;
   /** Legacy: projects whose type key's legacyType is this (= Project.type). */
@@ -66,8 +71,91 @@ export interface DiscoverFilter {
    * ALL, as before. Not a facet: set from who is reading.
    */
   readonly audience?: RoleAudience;
+  /**
+   * Talent search phase (fitsMe): keep only the roles that do not clash with
+   * this talent (roleFitsWhere). Feed only; never part of a saved search.
+   */
+  readonly fitsTalent?: RoleFitTalent;
   readonly cursorId?: string;
   readonly limit: number;
+}
+
+/** The talent details fitsMe compares a role with (from toMatchInput). */
+export interface RoleFitTalent {
+  readonly gender: StoredGender;
+  /** Real age; not read when a playing age is set. Null: no usable dob. */
+  readonly age: number | null;
+  /** Both or neither; null for a minor (toMatchInput). */
+  readonly playingAgeMin?: number | null;
+  readonly playingAgeMax?: number | null;
+  readonly heightCm: number | null;
+  readonly weightKg: number | null;
+}
+
+/** One value or several, as a list. */
+function listOf<T>(value: T | readonly T[] | undefined): readonly T[] {
+  if (value === undefined) return [];
+  return Array.isArray(value) ? (value as readonly T[]) : [value as T];
+}
+
+/** `min ≤ value ≤ max` on a role's range, a blank end open. */
+function rangeTakes(
+  minField: "ageMin" | "heightMinCm" | "weightMinKg",
+  maxField: "ageMax" | "heightMaxCm" | "weightMaxKg",
+  low: number,
+  high: number,
+): Prisma.RoleWhereInput[] {
+  return [
+    { OR: [{ [minField]: null }, { [minField]: { lte: high } }] },
+    { OR: [{ [maxField]: null }, { [maxField]: { gte: low } }] },
+  ];
+}
+
+/**
+ * Talent search phase (fitsMe): a role is kept unless it clashes with the
+ * talent. Gender by the role-gender rule (roleGenderTakes: a role with no
+ * gender takes everyone); the playing age, or the real age when none is
+ * given, overlapping the role's age range (roleAgeFits); height and weight
+ * inside the role's ranges. A blank on either side is no clash. Skills and
+ * dialects never hide a role.
+ */
+export function roleFitsWhere(talent: RoleFitTalent): Prisma.RoleWhereInput[] {
+  const out: Prisma.RoleWhereInput[] = [
+    {
+      OR: [
+        { gender: null },
+        { gender: { in: roleGendersFound(talent.gender) as Gender[] } },
+      ],
+    },
+  ];
+  const playMin = talent.playingAgeMin ?? null;
+  const playMax = talent.playingAgeMax ?? null;
+  if (playMin !== null && playMax !== null) {
+    out.push(...rangeTakes("ageMin", "ageMax", playMin, playMax));
+  } else if (talent.age !== null) {
+    out.push(...rangeTakes("ageMin", "ageMax", talent.age, talent.age));
+  }
+  if (talent.heightCm !== null) {
+    out.push(
+      ...rangeTakes(
+        "heightMinCm",
+        "heightMaxCm",
+        talent.heightCm,
+        talent.heightCm,
+      ),
+    );
+  }
+  if (talent.weightKg !== null) {
+    out.push(
+      ...rangeTakes(
+        "weightMinKg",
+        "weightMaxKg",
+        talent.weightKg,
+        talent.weightKg,
+      ),
+    );
+  }
+  return out;
 }
 
 /** The facets alone: what is being looked for, not how a page is read. */
@@ -126,6 +214,8 @@ export class DiscoveryRepository {
    *                  (roleGendersFound), so OTHER also finds NON_BINARY
    *   - governorate → exact match on Project.governorate (location facet
    *                   is on the project, not the role)
+   *   Talent search phase: category and governorate may be several (any of
+   *   them), and fitsTalent drops the roles that clash (roleFitsWhere).
    */
   /**
    * Read a single open role by id. Returns null if the role doesn't
@@ -188,9 +278,14 @@ export class DiscoveryRepository {
    * disappearing when the user flips the sort pill.
    */
   private buildOpenWhere(filter: DiscoverFacets): Prisma.RoleWhereInput {
+    const categories = listOf(filter.category);
+    const governorates = listOf(filter.governorate);
     return {
       // UX phase B7: who the role is for (minor-reach.ts).
-      AND: [roleAudienceWhere(filter.audience ?? "ALL")],
+      AND: [
+        roleAudienceWhere(filter.audience ?? "ALL"),
+        ...(filter.fitsTalent ? roleFitsWhere(filter.fitsTalent) : []),
+      ],
       closedAt: null,
       ...(filter.projectId ? { projectId: filter.projectId } : {}),
       project: {
@@ -198,7 +293,12 @@ export class DiscoveryRepository {
         // suspended/deleted producers are out of the feed at once, not at
         // the next hourly sweep. See open-role.predicate.ts.
         ...openRoleProjectWhere(new Date()),
-        ...(filter.governorate ? { governorate: filter.governorate } : {}),
+        // Talent search phase: one or several (any of them).
+        ...(governorates.length === 1
+          ? { governorate: governorates[0] }
+          : governorates.length > 1
+            ? { governorate: { in: [...governorates] } }
+            : {}),
         ...projectTypeWhere(filter),
       },
       // ON-SET Phase 2: filter targets categories[] (GIN-indexed). The
@@ -206,8 +306,8 @@ export class DiscoveryRepository {
       // strictly widens the old scalar match once multi-category roles ship.
       // Round 4 set 3 (§1.2): a MODEL filter finds roles for any modeling
       // kind, and a kind's filter also finds MODEL ("any kind") roles.
-      ...(filter.category
-        ? { categories: { hasSome: matchingCategories([filter.category]) } }
+      ...(categories.length
+        ? { categories: { hasSome: matchingCategories(categories) } }
         : {}),
       ...(filter.gender
         ? { gender: { in: roleGendersFound(filter.gender) } }

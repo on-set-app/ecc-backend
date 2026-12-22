@@ -23,7 +23,7 @@ import {
 
 import { TalentCategoryField } from "./category";
 import { RoleCriteriaViewFields } from "./project";
-import { SocialLink } from "./talent";
+import { QueryTrue, repeatableQuery, SocialLink } from "./talent";
 
 // =============================================================================
 // Discovery — Sprint 5 talent-side role browse.
@@ -99,9 +99,27 @@ export function refineOneProjectTypeFilter(
   }
 }
 
-export const DiscoverRolesQuery = DiscoverRolesQueryFields.superRefine(
-  refineOneProjectTypeFilter,
-);
+/**
+ * The feed (GET /v1/discover/roles). Talent search phase: category and
+ * governorate are repeatable here (any of them; one value works as before),
+ * and fitsMe keeps only the roles that do not clash with the reader's
+ * profile. A saved search stores none of this: SavedSearchFilters picks the
+ * single-value fields above.
+ */
+export const DiscoverRolesQuery = DiscoverRolesQueryFields.extend({
+  category: repeatableQuery(TalentCategoryField, TalentCategoryValues.length),
+  governorate: repeatableQuery(
+    z.enum(EgyptGovernorates),
+    EgyptGovernorates.length,
+  ),
+  // Only `true`. A role is kept unless it clashes with the talent: its
+  // gender (the role-gender rule), the talent's playing age (or real age
+  // when none is given) outside the role's age range, or their height or
+  // weight outside the role's range. A blank on either side is no clash;
+  // skills and dialects never hide a role. Ignored for a reader with no
+  // talent profile.
+  fitsMe: QueryTrue.optional(),
+}).superRefine(refineOneProjectTypeFilter);
 export type DiscoverRolesQuery = z.infer<typeof DiscoverRolesQuery>;
 
 /**

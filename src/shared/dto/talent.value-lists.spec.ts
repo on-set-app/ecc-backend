@@ -435,21 +435,22 @@ describe("GET /v1/talents — new filters", () => {
       }),
     ).toMatchObject({
       eyeColor: "BLACK",
-      hairColor: "DARK_BROWN",
-      build: "SLIM",
+      // Talent search phase: hair color and build may be several.
+      hairColor: ["DARK_BROWN"],
+      build: ["SLIM"],
       clothingSize: "M",
     });
   });
 
   it("refuses an unknown look value", () => {
-    for (const [key, value] of [
-      ["eyeColor", "PURPLE"],
-      ["hairColor", "GREEN"],
-      ["build", "HUGE"],
-      ["clothingSize", "XXXXL"],
+    for (const [key, value, path] of [
+      ["eyeColor", "PURPLE", "eyeColor"],
+      ["hairColor", "GREEN", "hairColor.0"],
+      ["build", "HUGE", "build.0"],
+      ["clothingSize", "XXXXL", "clothingSize"],
     ]) {
       expect(issuePaths(TalentSearchQuery.safeParse({ [key]: value }))).toEqual(
-        [key],
+        [path],
       );
     }
   });

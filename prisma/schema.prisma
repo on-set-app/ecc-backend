@@ -1072,6 +1072,13 @@ model TalentProfile {
   @@index([categories], type: Gin)
   // B4: the ready-first search splits on `readyTabs @> ARRAY[tab]`.
   @@index([readyTabs], type: Gin)
+  // Talent search phase: the skills, languages and dialects filters
+  // (`@>` / `&&` on the arrays). The name search's trigram indexes are on
+  // expressions, which the schema cannot declare: see migration
+  // 20261222210000_talent_search_indexes.
+  @@index([skills], type: Gin)
+  @@index([languages], type: Gin)
+  @@index([dialects], type: Gin)
 }
 
 // --- Producer ------------------------------------------------------------

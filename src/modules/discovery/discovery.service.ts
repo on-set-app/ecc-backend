@@ -110,6 +110,9 @@ export class DiscoveryService {
         ? { excludeProducerIds: actor.blockedProducerIds }
         : {}),
       audience: actor.audience,
+      // Talent search phase: fitsMe needs a talent profile to compare with;
+      // without one it is ignored.
+      ...(query.fitsMe && actor.match ? { fitsTalent: actor.match } : {}),
     };
 
     // A caller with no talent profile has nothing to match against. Falling
@@ -472,18 +475,23 @@ function compareScored(
   return b.row.id.localeCompare(a.row.id);
 }
 
-/** The feed query's facets: what a saved search stores. */
+/**
+ * The feed query's facets: what a saved search stores. Talent search phase:
+ * the feed may send several categories or governorates; a saved search
+ * stores one.
+ */
 export type DiscoverFacetsQuery = Pick<
   DiscoverRolesQuery,
-  | "category"
   | "gender"
-  | "governorate"
   | "q"
   | "payStatus"
   | "projectType"
   | "projectTypeKey"
   | "projectTypeGroup"
->;
+> & {
+  readonly category?: DiscoverFacets["category"];
+  readonly governorate?: DiscoverFacets["governorate"];
+};
 
 /**
  * Query → repository facets. One mapping for the feed and the saved-search
