@@ -166,6 +166,35 @@ const EnvObject = z.object({
   // endpoint answers 503 AUTH_PROVIDER_NOT_CONFIGURED and accepts no token.
   APPLE_CLIENT_IDS: csvList,
   GOOGLE_CLIENT_IDS: csvList,
+  // Sign in with Apple disconnect (Apple's token revoke on account deletion).
+  // The "Sign in with Apple" key from the Apple Developer account: the Team
+  // ID, the key's Key ID and the .p8 file's PEM text (a secret; literal "\n"
+  // are read as newlines). All three or none: unset (the default), nothing
+  // calls Apple and account deletion skips the revoke.
+  APPLE_TEAM_ID: z.preprocess(
+    (v) => (v === "" ? undefined : v),
+    z
+      .string()
+      .regex(/^[A-Z0-9]{10}$/, "must be the 10-character Team ID")
+      .optional(),
+  ),
+  APPLE_KEY_ID: z.preprocess(
+    (v) => (v === "" ? undefined : v),
+    z
+      .string()
+      .regex(/^[A-Z0-9]{10}$/, "must be the 10-character Key ID")
+      .optional(),
+  ),
+  APPLE_PRIVATE_KEY: z.preprocess(
+    (v) => (v === "" ? undefined : v),
+    z
+      .string()
+      .transform((v) => v.replace(/\\n/g, "\n").trim())
+      .refine((v) => v.includes("-----BEGIN PRIVATE KEY-----"), {
+        message: "must be the .p8 file's PEM text",
+      })
+      .optional(),
+  ),
 
   RATE_LIMIT_SEARCH_PER_HOUR: z.coerce.number().int().positive().default(120),
   // ON-SET Phase 9 — the producer plan preview's monthly price. UNSET by
@@ -213,6 +242,23 @@ const EnvObject = z.object({
 });
 
 export const EnvSchema = EnvObject.superRefine((env, ctx) => {
+  // Sign in with Apple disconnect: a partial key would sign nothing.
+  const appleKeyParts = [
+    "APPLE_TEAM_ID",
+    "APPLE_KEY_ID",
+    "APPLE_PRIVATE_KEY",
+  ] as const;
+  if (appleKeyParts.some((key) => env[key] !== undefined)) {
+    for (const key of appleKeyParts) {
+      if (env[key] === undefined)
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [key],
+          message:
+            "set APPLE_TEAM_ID, APPLE_KEY_ID and APPLE_PRIVATE_KEY together",
+        });
+    }
+  }
   if (env.DIDIT_ENVIRONMENT !== "disabled") {
     for (const key of [
       "DIDIT_API_KEY",
@@ -330,10 +376,20 @@ export function r2EndpointFor(accountId: string): string {
   return `https://${accountId}.r2.cloudflarestorage.com`;
 }
 
+/** The "Sign in with Apple" key that signs Apple token-endpoint calls. */
+export interface AppleSignInKey {
+  readonly teamId: string;
+  readonly keyId: string;
+  /** The .p8 file's PEM text. */
+  readonly privateKey: string;
+}
+
 /** Round 4: Apple and Google sign-in. An empty list = not configured. */
 export interface SocialAuthConfig {
   readonly appleClientIds: readonly string[];
   readonly googleClientIds: readonly string[];
+  /** Sign in with Apple disconnect; null = not configured (revoke skipped). */
+  readonly appleSignInKey: AppleSignInKey | null;
 }
 
 /** Talent profile phase (B4): READINESS_MATCH_CAP. */
@@ -465,6 +521,14 @@ export function buildAppConfig(env: Env): AppConfig {
     socialAuth: {
       appleClientIds: Object.freeze([...env.APPLE_CLIENT_IDS]),
       googleClientIds: Object.freeze([...env.GOOGLE_CLIENT_IDS]),
+      appleSignInKey:
+        env.APPLE_TEAM_ID && env.APPLE_KEY_ID && env.APPLE_PRIVATE_KEY
+          ? Object.freeze({
+              teamId: env.APPLE_TEAM_ID,
+              keyId: env.APPLE_KEY_ID,
+              privateKey: env.APPLE_PRIVATE_KEY,
+            })
+          : null,
     },
     readiness: { matchCap: env.READINESS_MATCH_CAP === "on" },
     guardianMinors: { enabled: env.GUARDIAN_MINORS === "on" },

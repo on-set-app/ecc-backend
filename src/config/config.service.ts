@@ -92,7 +92,11 @@ export class AppConfigService {
 
   get socialAuth(): SocialAuthConfig {
     return (
-      this.config.socialAuth ?? { appleClientIds: [], googleClientIds: [] }
+      this.config.socialAuth ?? {
+        appleClientIds: [],
+        googleClientIds: [],
+        appleSignInKey: null,
+      }
     );
   }
 

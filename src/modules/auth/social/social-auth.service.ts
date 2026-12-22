@@ -32,6 +32,7 @@ import {
   SocialTokenVerifier,
   type VerifiedIdentity,
 } from "./social-token-verifier";
+import { AppleRevocationService } from "../apple/apple-revocation.service";
 
 /** The fields both social doors share. */
 type SocialRequest = Pick<
@@ -82,6 +83,8 @@ export class SocialAuthService {
     private readonly auth: AuthService,
     private readonly tokens: TokenService,
     private readonly verifier: SocialTokenVerifier,
+    // Sign in with Apple disconnect: keeps the token revoked on deletion.
+    private readonly appleTokens: AppleRevocationService,
   ) {}
 
   async apple(
@@ -93,7 +96,19 @@ export class SocialAuthService {
       input.identityToken,
       input.rawNonce,
     );
-    return this.signIn(identity, input, appleFullName(input.fullName), ctx);
+    const session = await this.signIn(
+      identity,
+      input,
+      appleFullName(input.fullName),
+      ctx,
+    );
+    // Best-effort and after the sign-in: never fails or changes it.
+    await this.appleTokens.rememberFromCode(
+      identity.subject,
+      identity.audience,
+      input.authorizationCode,
+    );
+    return session;
   }
 
   async google(
