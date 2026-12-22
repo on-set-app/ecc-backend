@@ -1,4 +1,11 @@
-import { messageBodyFor } from "./messaging.mapper";
+import { MESSAGE_QUOTE_EXCERPT_MAX } from "@shared";
+
+import {
+  messageBodyFor,
+  pinnedAtFor,
+  quoteExcerpt,
+  toMessageQuote,
+} from "./messaging.mapper";
 import { SYSTEM_PARAMS_NEUTRAL } from "./messaging.system-templates";
 
 // =============================================================================
@@ -68,5 +75,111 @@ describe("messageBodyFor", () => {
       systemParams: null,
     };
     expect(messageBodyFor(msg, TALENT_EN)).toBe("hello");
+  });
+});
+
+// =============================================================================
+// UX phase B2 — the caller's own pin, and the reply quote.
+// =============================================================================
+
+describe("pinnedAtFor", () => {
+  const talentPin = new Date("2026-12-21T09:00:00.000Z");
+  const thread = { talentPinnedAt: talentPin, producerPinnedAt: null };
+
+  it("reads only the viewer's own side", () => {
+    expect(pinnedAtFor(thread, "TALENT")).toBe(talentPin);
+    // The talent's pin never shows to the producer.
+    expect(pinnedAtFor(thread, "PRODUCER")).toBeNull();
+  });
+});
+
+describe("toMessageQuote", () => {
+  const target = {
+    id: "m-target",
+    kind: "USER" as const,
+    body: "  Are you free\n\non the 12th?  ",
+    fromId: "u-prod",
+    systemEventType: null,
+    systemParams: null,
+    from: { role: "PRODUCER" as const },
+  };
+
+  it("carries id, kind, sender id and side, and a one-line excerpt", () => {
+    expect(toMessageQuote(target, TALENT_EN)).toEqual({
+      id: "m-target",
+      kind: "USER",
+      fromId: "u-prod",
+      fromSide: "PRODUCER",
+      excerpt: "Are you free on the 12th?",
+    });
+  });
+
+  it("has no sender side when the sender's row is gone", () => {
+    const quote = toMessageQuote(
+      { ...target, fromId: null, from: null },
+      TALENT_EN,
+    );
+    expect(quote).toMatchObject({ fromId: null, fromSide: null });
+  });
+
+  it("renders a SYSTEM target for the reader, never its stored body", () => {
+    const quote = toMessageQuote(
+      {
+        ...target,
+        kind: "SYSTEM",
+        body: "You cancelled the booking.",
+        fromId: null,
+        from: null,
+        systemEventType: "booking.cancelled",
+        systemParams: { producer: "Mizan" } as never,
+      },
+      TALENT_EN,
+    );
+    expect(quote.excerpt).toBe("Mizan cancelled the booking.");
+  });
+});
+
+describe("quoteExcerpt", () => {
+  it("keeps a short text as it is, collapsing whitespace", () => {
+    expect(quoteExcerpt("مرحبا\t بك")).toBe("مرحبا بك");
+  });
+
+  it("keeps a text of exactly the maximum", () => {
+    const text = "a".repeat(MESSAGE_QUOTE_EXCERPT_MAX);
+    expect(quoteExcerpt(text)).toBe(text);
+  });
+
+  it("cuts a longer text to the maximum, ending in an ellipsis", () => {
+    const out = quoteExcerpt("b".repeat(MESSAGE_QUOTE_EXCERPT_MAX + 50));
+    expect(Array.from(out)).toHaveLength(MESSAGE_QUOTE_EXCERPT_MAX);
+    expect(out.endsWith("…")).toBe(true);
+  });
+
+  it("counts code points, so a cut never splits an emoji", () => {
+    const out = quoteExcerpt("😀".repeat(MESSAGE_QUOTE_EXCERPT_MAX + 1));
+    expect(Array.from(out)).toHaveLength(MESSAGE_QUOTE_EXCERPT_MAX);
+    expect(out).toBe("😀".repeat(MESSAGE_QUOTE_EXCERPT_MAX - 1) + "…");
+    // No lone surrogate halves.
+    expect(out).toMatch(/^(?:😀)+…$/u);
+  });
+
+  it("keeps or drops an emoji at the cut whole, never half of it", () => {
+    const loneSurrogate =
+      /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+    const max = MESSAGE_QUOTE_EXCERPT_MAX;
+    // Emoji as the last kept character (code point max - 1).
+    const kept = quoteExcerpt("a".repeat(max - 2) + "😀" + "tail");
+    expect(kept).toBe("a".repeat(max - 2) + "😀…");
+    // Emoji as code point max: the ellipsis takes its place. A cut by
+    // UTF-16 units would have kept its first half here.
+    const dropped = quoteExcerpt("a".repeat(max - 1) + "😀" + "tail");
+    expect(dropped).toBe("a".repeat(max - 1) + "…");
+    // Emoji exactly at the end of a text of max code points: no cut.
+    const whole = quoteExcerpt("a".repeat(max - 1) + "😀");
+    expect(whole).toBe("a".repeat(max - 1) + "😀");
+    for (const out of [kept, dropped, whole]) {
+      expect(out).not.toMatch(loneSurrogate);
+      expect(Array.from(out)).toHaveLength(max);
+    }
   });
 });

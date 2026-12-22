@@ -1357,6 +1357,10 @@ model Thread {
   // Activity marker — bumped on every message append. Drives "newest
   // thread first" inbox ordering without scanning the messages table.
   lastMessageAt      DateTime           @default(now())
+  // UX phase B2: per-person pin. Each side pins on its own; null = not
+  // pinned. The inbox lists pinned threads first (newest pin first).
+  talentPinnedAt     DateTime?
+  producerPinnedAt   DateTime?
 
   messages Message[]
 
@@ -1370,6 +1374,9 @@ model Thread {
   // Inbox ?status= filter paths (Phase 2 comms batch).
   @@index([talentId, conversationStatus, lastMessageAt])
   @@index([producerId, conversationStatus, lastMessageAt])
+  // UX phase B2: the inbox ?pinned=true filter.
+  @@index([talentId, talentPinnedAt])
+  @@index([producerId, producerPinnedAt])
 }
 
 model Message {
@@ -1407,10 +1414,23 @@ model Message {
   // booking leaves the narration paper-trail intact.
   bookingId       String?
   booking         Booking?    @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+  // UX phase B2: the USER message of the same thread this one replies to
+  // (`replyToMessageId` on the API; MessagingService checks the thread and
+  // kind). SetNull keeps the reply if its target row is ever removed.
+  replyToId       String?
+  replyTo         Message?    @relation("replyTo", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies         Message[]   @relation("replyTo")
   createdAt       DateTime    @default(now())
 
   @@index([threadId, createdAt])
   @@index([toId, createdAt])
+  // UX phase B2: the FK's ON DELETE SET NULL lookup (a thread cascade
+  // deletes many messages at once).
+  @@index([replyToId])
+  // UX phase B2: inbox ?q= over message text uses a trigram GIN index on
+  // the Arabic-folded body, an expression index Prisma cannot declare:
+  // "Message_body_fold_trgm_idx", migration
+  // 20261221110200_ux_b2_message_body_trgm.
 }
 
 // --- Verification --------------------------------------------------------

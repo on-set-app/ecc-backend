@@ -4,6 +4,7 @@ import { ValidationError } from "../../../common/errors/app-error";
 import {
   decodeCursor,
   encodeCursor,
+  exactIsoTime,
   type CursorPayload,
 } from "../../../common/pagination/cursor";
 
@@ -49,23 +50,6 @@ const INVALID = "Invalid pagination cursor";
 
 /** cuid ids are lowercase alphanumerics (as client-link.signer checks). */
 const TALENT_ID_RE = /^[a-z0-9]{20,40}$/;
-
-/** toISOString's own shape for years 0000–9999 (no ± extended years). */
-const ISO_UTC_RE = /^(\d{4})-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
-
-/**
- * The time an exact ISO datetime names, or undefined: toISOString's shape,
- * year 0001–9999 (Postgres refuses year 0 and Prisma cannot send beyond
- * 9999), and a real calendar time (it round-trips, so no 02-30).
- */
-function exactIsoTime(value: unknown): Date | undefined {
-  if (typeof value !== "string") return undefined;
-  const match = ISO_UTC_RE.exec(value);
-  if (!match || match[1] === "0000") return undefined;
-  const time = new Date(value);
-  if (Number.isNaN(time.getTime())) return undefined;
-  return time.toISOString() === value ? time : undefined;
-}
 
 /** `tab`: the profile tab the search's category opens, if any. */
 export function decodeTalentSearchCursor(
