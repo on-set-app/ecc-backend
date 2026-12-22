@@ -8,6 +8,7 @@ import {
   type ClientLinkConfig,
   type CronConfig,
   defaultClientLinkBaseUrl,
+  type GuardianMinorsConfig,
   parseEnv,
   type ProxyConfig,
   type ReadinessConfig,
@@ -98,6 +99,11 @@ export class AppConfigService {
   /** B4: READINESS_MATCH_CAP; off unless set to "on". */
   get readiness(): ReadinessConfig {
     return this.config.readiness ?? { matchCap: false };
+  }
+
+  /** UX phase B7: GUARDIAN_MINORS; off unless set to "on". */
+  get guardianMinors(): GuardianMinorsConfig {
+    return this.config.guardianMinors ?? { enabled: false };
   }
 
   get auth(): AppConfig["auth"] {

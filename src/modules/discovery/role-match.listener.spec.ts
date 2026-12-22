@@ -2,6 +2,8 @@ import type { EventEmitter2 } from "@nestjs/event-emitter";
 
 import { Events } from "@shared";
 
+import { GuardianMinors } from "../guardian/guardian-minors";
+
 import type { DiscoveryRepository } from "./discovery.repository";
 import { RoleMatchListener } from "./role-match.listener";
 
@@ -57,6 +59,7 @@ function makeListener(
   const listener = new RoleMatchListener(
     repo as unknown as DiscoveryRepository,
     events as unknown as EventEmitter2,
+    GuardianMinors.fixed(false),
   );
   return { listener, repo, events };
 }
@@ -172,6 +175,7 @@ describe("RoleMatchListener", () => {
       ],
       expect.any(Number),
       "p1",
+      false,
     );
   });
 
@@ -184,6 +188,7 @@ describe("RoleMatchListener", () => {
       ["FITNESS_MODEL", "MODEL"],
       expect.any(Number),
       "p1",
+      false,
     );
   });
 

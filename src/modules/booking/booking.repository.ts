@@ -5,6 +5,8 @@ import type {
   BookingStatus,
   PayStatus,
   Prisma,
+  RoleAgeGroup,
+  TalentProfile,
 } from "@prisma/client";
 
 import { shootEndCutoff } from "@shared";
@@ -59,13 +61,21 @@ export interface ApplicationForBookingPreflight {
   readonly status: Application["status"];
   readonly roleId: string;
   readonly talentId: string;
-  /** For the BOOKING_CLOSED check (booking-closed.ts). */
-  readonly talent: { readonly blockedProducers: readonly string[] };
+  /**
+   * For the BOOKING_CLOSED check (booking-closed.ts) and, UX phase B7, the
+   * age-group rule (minor-reach.ts).
+   */
+  readonly talent: Pick<
+    TalentProfile,
+    "isMinor" | "dob" | "guardianSetupAt" | "guardianConsentStatus"
+  > & { readonly blockedProducers: readonly string[] };
   readonly role: {
     readonly id: string;
     readonly closedAt: Date | null;
     readonly payStatus: PayStatus;
     readonly payAmountEgp: number | null;
+    // UX phase B7: roles for guardian-managed minors.
+    readonly ageGroup: RoleAgeGroup | null;
     readonly project: {
       readonly id: string;
       readonly status: Application["status"] | string;
@@ -108,13 +118,22 @@ export class BookingRepository {
         status: true,
         roleId: true,
         talentId: true,
-        talent: { select: { blockedProducers: true } },
+        talent: {
+          select: {
+            blockedProducers: true,
+            isMinor: true,
+            dob: true,
+            guardianSetupAt: true,
+            guardianConsentStatus: true,
+          },
+        },
         role: {
           select: {
             id: true,
             closedAt: true,
             payStatus: true,
             payAmountEgp: true,
+            ageGroup: true,
             project: {
               select: { id: true, status: true, producerId: true },
             },

@@ -139,6 +139,10 @@ export const TokenPair = z.object({
     // address with the emailed code yet. Always sent; optional for clients
     // that read an older server.
     emailVerified: z.boolean().optional(),
+    // UX phase B7: true on a guardian account (B1 type GUARDIAN), absent on
+    // every other account. A guardian without a profile goes to guardian
+    // setup, not to the talent setup.
+    guardian: z.literal(true).optional(),
   }),
   // True only when this call created the account; false otherwise (a
   // sign-in, a sign-up that became a sign-in, an Apple/Google link, a

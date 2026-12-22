@@ -33,4 +33,6 @@ export * from "./project";
 export * from "./common";
 // UX phase B5: stored tick boxes.
 export * from "./consent";
+// UX phase B7: guardian-managed minors.
+export * from "./guardian";
 export * from "./admin-metrics";

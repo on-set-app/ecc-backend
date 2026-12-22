@@ -16,6 +16,8 @@ import type {
   ThreadView,
 } from "@shared";
 
+import { isGuardianManaged } from "../guardian/minor-reach";
+
 import {
   renderSystemMessageBody,
   renderNeutralSystemMessageBody,
@@ -156,6 +158,11 @@ export function toCounterpartyPreview(
     // Talent verified-state isn't a thing yet; reuse `false` until a
     // talent verification feature lands.
     verified: false,
+    // UX phase B7
+    ...(isGuardianManaged(thread.talent) && {
+      guardianManaged: true as const,
+      guardianName: thread.talent.guardianName ?? "",
+    }),
   };
 }
 

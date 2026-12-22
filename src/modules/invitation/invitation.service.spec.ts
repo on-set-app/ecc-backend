@@ -13,6 +13,7 @@ import type { ApplicationRepository } from "../application/application.repositor
 import type { ProducerRepository } from "../producer/producer.repository";
 import type { TalentRepository } from "../talent/talent.repository";
 import type { TalentService } from "../talent/talent.service";
+import { GuardianMinors } from "../guardian/guardian-minors";
 
 import type {
   InvitationRepository,
@@ -141,6 +142,7 @@ function makeService(
     applications as unknown as ApplicationRepository,
     events as unknown as EventEmitter2,
     talentViews as unknown as TalentService,
+    GuardianMinors.fixed(false),
   );
   return {
     service,

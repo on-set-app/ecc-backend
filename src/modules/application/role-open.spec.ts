@@ -8,11 +8,16 @@ import { roleNotOpenReason, type RoleOpenFields } from "./role-open";
 // 12:00 Cairo on 2027-03-10 (UTC+2).
 const NOW = new Date("2027-03-10T10:00:00.000Z");
 
+// UX phase B7: the GUARDIAN_MINORS switch.
+const OFF = { guardianMinors: false };
+const ON = { guardianMinors: true };
+
 function openRole(): RoleOpenFields {
   return {
     closedAt: null,
     ageMin: 20,
     ageMax: 35,
+    ageGroup: null,
     project: {
       status: "PUBLISHED",
       shootEnd: new Date("2027-04-30T00:00:00.000Z"),
@@ -44,7 +49,7 @@ function withOwner(
 
 describe("roleNotOpenReason", () => {
   it("is null for an open role", () => {
-    expect(roleNotOpenReason(openRole(), NOW)).toBeNull();
+    expect(roleNotOpenReason(openRole(), NOW, OFF)).toBeNull();
   });
 
   it("is null with no deadline and no shoot end", () => {
@@ -52,6 +57,7 @@ describe("roleNotOpenReason", () => {
       roleNotOpenReason(
         withProject({ applyDeadline: null, shootEnd: null }),
         NOW,
+        OFF,
       ),
     ).toBeNull();
   });
@@ -62,12 +68,14 @@ describe("roleNotOpenReason", () => {
     ["a deleted project", { deletedAt: new Date() }],
     ["a project hidden by moderation", { hiddenAt: new Date() }],
   ])("PROJECT_NOT_LIVE for %s", (_label, patch) => {
-    expect(roleNotOpenReason(withProject(patch), NOW)).toBe("PROJECT_NOT_LIVE");
+    expect(roleNotOpenReason(withProject(patch), NOW, OFF)).toBe(
+      "PROJECT_NOT_LIVE",
+    );
   });
 
   it("ROLE_CLOSED for a closed role", () => {
     expect(
-      roleNotOpenReason({ ...openRole(), closedAt: new Date() }, NOW),
+      roleNotOpenReason({ ...openRole(), closedAt: new Date() }, NOW, OFF),
     ).toBe("ROLE_CLOSED");
   });
 
@@ -75,14 +83,14 @@ describe("roleNotOpenReason", () => {
     const yesterday = withProject({
       applyDeadline: new Date("2027-03-09T00:00:00.000Z"),
     });
-    expect(roleNotOpenReason(yesterday, NOW)).toBe("DEADLINE_PASSED");
+    expect(roleNotOpenReason(yesterday, NOW, OFF)).toBe("DEADLINE_PASSED");
   });
 
   it("stays open through the whole deadline day", () => {
     const today = withProject({
       applyDeadline: new Date("2027-03-10T00:00:00.000Z"),
     });
-    expect(roleNotOpenReason(today, NOW)).toBeNull();
+    expect(roleNotOpenReason(today, NOW, OFF)).toBeNull();
   });
 
   it("SHOOT_ENDED once the shoot's last Cairo day is over", () => {
@@ -90,7 +98,7 @@ describe("roleNotOpenReason", () => {
       applyDeadline: null,
       shootEnd: new Date("2027-03-09T00:00:00.000Z"),
     });
-    expect(roleNotOpenReason(ended, NOW)).toBe("SHOOT_ENDED");
+    expect(roleNotOpenReason(ended, NOW, OFF)).toBe("SHOOT_ENDED");
   });
 
   it.each([
@@ -105,21 +113,63 @@ describe("roleNotOpenReason", () => {
       { user: { deletedAt: null, suspendedAt: new Date() } },
     ],
   ])("OWNER_UNAVAILABLE for %s", (_label, patch) => {
-    expect(roleNotOpenReason(withOwner(patch), NOW)).toBe("OWNER_UNAVAILABLE");
+    expect(roleNotOpenReason(withOwner(patch), NOW, OFF)).toBe(
+      "OWNER_UNAVAILABLE",
+    );
   });
 
   it("AGE_RANGE_NOT_ADULT for a legacy range below 18", () => {
-    expect(roleNotOpenReason({ ...openRole(), ageMin: 12 }, NOW)).toBe(
+    expect(roleNotOpenReason({ ...openRole(), ageMin: 12 }, NOW, OFF)).toBe(
       "AGE_RANGE_NOT_ADULT",
     );
     expect(
-      roleNotOpenReason({ ...openRole(), ageMin: null, ageMax: 16 }, NOW),
+      roleNotOpenReason({ ...openRole(), ageMin: null, ageMax: 16 }, NOW, OFF),
     ).toBe("AGE_RANGE_NOT_ADULT");
+  });
+
+  describe("UX phase B7: roles for guardian-managed minors", () => {
+    const kid: RoleOpenFields = {
+      ...openRole(),
+      ageGroup: "KID",
+      ageMin: 6,
+      ageMax: 10,
+    };
+
+    it("are open under 18 with the switch on", () => {
+      expect(roleNotOpenReason(kid, NOW, ON)).toBeNull();
+    });
+
+    it("stay AGE_RANGE_NOT_ADULT with the switch off, as today", () => {
+      expect(roleNotOpenReason(kid, NOW, OFF)).toBe("AGE_RANGE_NOT_ADULT");
+    });
+
+    it("leave the adult rule on every other role with the switch on", () => {
+      expect(roleNotOpenReason({ ...openRole(), ageMin: 12 }, NOW, ON)).toBe(
+        "AGE_RANGE_NOT_ADULT",
+      );
+      expect(
+        roleNotOpenReason(
+          { ...openRole(), ageGroup: "ADULT", ageMax: 16 },
+          NOW,
+          ON,
+        ),
+      ).toBe("AGE_RANGE_NOT_ADULT");
+    });
+
+    it("still apply every other reason to them", () => {
+      expect(roleNotOpenReason({ ...kid, closedAt: new Date() }, NOW, ON)).toBe(
+        "ROLE_CLOSED",
+      );
+    });
   });
 
   it("is null with no age range at all", () => {
     expect(
-      roleNotOpenReason({ ...openRole(), ageMin: null, ageMax: null }, NOW),
+      roleNotOpenReason(
+        { ...openRole(), ageMin: null, ageMax: null },
+        NOW,
+        OFF,
+      ),
     ).toBeNull();
   });
 
@@ -128,6 +178,7 @@ describe("roleNotOpenReason", () => {
       closedAt: new Date(),
       ageMin: 10,
       ageMax: 12,
+      ageGroup: null,
       project: {
         status: "CLOSED",
         shootEnd: new Date("2027-01-01T00:00:00.000Z"),
@@ -141,13 +192,17 @@ describe("roleNotOpenReason", () => {
         },
       },
     };
-    expect(roleNotOpenReason(everything, NOW)).toBe("PROJECT_NOT_LIVE");
+    expect(roleNotOpenReason(everything, NOW, OFF)).toBe("PROJECT_NOT_LIVE");
     const live = { ...everything.project, status: "PUBLISHED" };
-    expect(roleNotOpenReason({ ...everything, project: live }, NOW)).toBe(
+    expect(roleNotOpenReason({ ...everything, project: live }, NOW, OFF)).toBe(
       "ROLE_CLOSED",
     );
     expect(
-      roleNotOpenReason({ ...everything, closedAt: null, project: live }, NOW),
+      roleNotOpenReason(
+        { ...everything, closedAt: null, project: live },
+        NOW,
+        OFF,
+      ),
     ).toBe("DEADLINE_PASSED");
     expect(
       roleNotOpenReason(
@@ -157,6 +212,7 @@ describe("roleNotOpenReason", () => {
           project: { ...live, applyDeadline: null },
         },
         NOW,
+        OFF,
       ),
     ).toBe("SHOOT_ENDED");
     expect(
@@ -167,6 +223,7 @@ describe("roleNotOpenReason", () => {
           project: { ...live, applyDeadline: null, shootEnd: null },
         },
         NOW,
+        OFF,
       ),
     ).toBe("OWNER_UNAVAILABLE");
   });

@@ -22,6 +22,7 @@ import {
 } from "../../common/errors/domain-errors";
 import type { ProducerRepository } from "../producer/producer.repository";
 import type { TalentRepository } from "../talent/talent.repository";
+import { GuardianMinors } from "../guardian/guardian-minors";
 
 import { toBookingView, type BookingWithEmbeds } from "./booking.mapper";
 import type { BookingRepository } from "./booking.repository";
@@ -207,6 +208,7 @@ function makeTalent(overrides: Partial<TalentProfile> = {}): TalentProfile & {
     guardianPhone: null,
     guardianConsentUrl: null,
     guardianConsentStatus: null,
+    guardianSetupAt: null,
     stageName: null,
     slug: null,
     weightKg: null,
@@ -345,6 +347,7 @@ function makeService(
     talents as unknown as TalentRepository,
     producers as unknown as ProducerRepository,
     events as unknown as EventEmitter2,
+    GuardianMinors.fixed(false),
   );
   return { service, bookings, talents, producers, events };
 }

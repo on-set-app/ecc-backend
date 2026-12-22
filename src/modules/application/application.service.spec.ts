@@ -16,6 +16,7 @@ import {
 } from "../../common/errors/domain-errors";
 import type { ProducerRepository } from "../producer/producer.repository";
 import type { TalentRepository } from "../talent/talent.repository";
+import { GuardianMinors } from "../guardian/guardian-minors";
 
 import {
   APPLY_REFUSED_PRODUCER_BLOCKED,
@@ -243,6 +244,7 @@ function makeService(
     producers as unknown as ProducerRepository,
     events as unknown as import("@nestjs/event-emitter").EventEmitter2,
     notes as unknown as ApplicationNoteRepository,
+    GuardianMinors.fixed(false),
   );
   return { svc, repo, talents, producers, events, notes };
 }

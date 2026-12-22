@@ -1,5 +1,11 @@
 import { Injectable } from "@nestjs/common";
-import type { AuthProvider, ConsentDoc, Prisma, User } from "@prisma/client";
+import type {
+  AccountType,
+  AuthProvider,
+  ConsentDoc,
+  Prisma,
+  User,
+} from "@prisma/client";
 
 import type {
   EmailStatusInput,
@@ -35,6 +41,7 @@ import {
   ReferralRedemptionService,
   type RedemptionPlan,
 } from "../referral/referral-redemption.service";
+import { GuardianMinors } from "../guardian/guardian-minors";
 import { UsersService } from "../users/users.service";
 
 import { consumeAuthRateLimit } from "./auth-rate-limit";
@@ -47,7 +54,11 @@ import {
 } from "./finished-account";
 import { RATE_LIMIT_SCOPES } from "./otp/otp.constants";
 import { OtpService } from "./otp/otp.service";
-import { readTypePending, toTokenUser } from "./session-user";
+import {
+  isGuardianAccount,
+  readTypePending,
+  toTokenUser,
+} from "./session-user";
 import { TokenService, type IssuedPair } from "./tokens/token.service";
 
 export interface AuthContext {
@@ -56,10 +67,11 @@ export interface AuthContext {
 }
 
 /** The role half of POST /auth/role: what a role write needs. */
-type RoleChoice = Pick<
-  SetRoleInput,
-  "role" | "accountType" | "referralCode" | "deviceId"
->;
+type RoleChoice = Pick<SetRoleInput, "role" | "referralCode" | "deviceId"> & {
+  // UX phase B7: KID_TALENT too, for a guardian account (never from the body
+  // of POST /auth/role, whose schema still refuses it).
+  readonly accountType?: AccountType;
+};
 
 /**
  * Round 4: an account made by the password, Apple or Google sign-up. It is
@@ -113,6 +125,8 @@ export class AuthService {
     private readonly users: UsersService,
     private readonly config: AppConfigService,
     private readonly referrals: ReferralRedemptionService,
+    // UX phase B7: opens the GUARDIAN account type.
+    private readonly guardianMinors: GuardianMinors,
   ) {}
 
   /**
@@ -233,7 +247,10 @@ export class AuthService {
       ip: ctx.ip,
     });
 
-    return { ...tokenPair(pair, signedIn), isNewAccount: created };
+    return {
+      ...tokenPair(pair, signedIn, this.guardianMinors.isOn()),
+      isNewAccount: created,
+    };
   }
 
   async setRole(
@@ -345,18 +362,22 @@ export class AuthService {
     input: SetAccountTypeInput,
     ctx: AuthContext = {},
   ): Promise<TokenPair> {
-    if (input.type === "GUARDIAN") {
+    const guardian = input.type === "GUARDIAN";
+    if (guardian && !this.guardianMinors.isOn()) {
       throw new AccountTypeUnavailableError(
         "Account type not available",
         "Parent or guardian accounts are not open yet.",
         { type: input.type },
       );
     }
-    const role = input.type;
+    // UX phase B7: a guardian account is a TALENT account of type KID_TALENT
+    // (its one profile is the child's). Minors are outside the referral
+    // programme, so a guardian takes no seat and any code is ignored.
+    const role = input.type === "GUARDIAN" ? "TALENT" : input.type;
     const choice: RoleChoice = {
       role,
-      accountType: ACCOUNT_TYPE_FOR_ROLE[role],
-      referralCode: input.referralCode,
+      accountType: guardian ? "KID_TALENT" : ACCOUNT_TYPE_FOR_ROLE[role],
+      referralCode: guardian ? undefined : input.referralCode,
       deviceId: input.deviceId,
     };
     const user = await this.prisma.user.findUniqueOrThrow({
@@ -364,13 +385,13 @@ export class AuthService {
       include: { referralRedemption: { select: { id: true } } },
     });
     if (!(await readTypePending(this.prisma, userId))) {
-      return this.keepAccountType(user, choice, ctx);
+      return this.keepAccountType(user, choice, ctx, input.type);
     }
 
     // The referral check reads through its own connections: before the
     // transaction, as in applyRole. A refusal writes nothing.
     const plan =
-      role === "TALENT" && !user.referralRedemption
+      role === "TALENT" && !guardian && !user.referralRedemption
         ? await this.prepareRedemption(user, choice, ctx)
         : null;
     const updated = await this.prisma.$transaction(async (tx) => {
@@ -384,7 +405,7 @@ export class AuthService {
     const fresh = await this.prisma.user.findUniqueOrThrow({
       where: { id: userId },
     });
-    return this.keepAccountType(fresh, choice, ctx);
+    return this.keepAccountType(fresh, choice, ctx, input.type);
   }
 
   /**
@@ -396,12 +417,19 @@ export class AuthService {
     user: User,
     choice: RoleChoice,
     ctx: AuthContext,
+    asked: SetAccountTypeInput["type"],
   ): Promise<TokenPair> {
-    if (user.role !== choice.role) {
+    // UX phase B7: a guardian account is a TALENT account, but GUARDIAN and
+    // TALENT are different choices of it (switch on; off, as before).
+    const current =
+      this.guardianMinors.isOn() && isGuardianAccount(user)
+        ? "GUARDIAN"
+        : user.role;
+    if (current !== asked) {
       throw new AccountTypeAlreadySetError(
         "Account type already set",
         "This account already has a different type.",
-        { type: user.role },
+        { type: current },
       );
     }
     if (user.roleConfirmedAt !== null && user.accountType !== null) {
@@ -558,7 +586,10 @@ export class AuthService {
       ip: ctx.ip,
       sessionVersion: opts.sessionVersion,
     });
-    return { ...tokenPair(pair, user), isNewAccount };
+    return {
+      ...tokenPair(pair, user, this.guardianMinors.isOn()),
+      isNewAccount,
+    };
   }
 
   /**
@@ -589,7 +620,7 @@ export class AuthService {
       where: { id: rotated.userId },
     });
 
-    return tokenPair(rotated, user);
+    return tokenPair(rotated, user, this.guardianMinors.isOn());
   }
 
   /**
@@ -647,7 +678,7 @@ export class AuthService {
       userAgent: ctx.userAgent,
       ip: ctx.ip,
     });
-    return tokenPair(pair, user);
+    return tokenPair(pair, user, this.guardianMinors.isOn());
   }
 
   /**
@@ -753,13 +784,20 @@ export function toLoginLocale(locale: string | undefined): LoginLocale {
   return locale === "en" ? "en" : "ar";
 }
 
-/** A mobile token answer: the pair and its user (session-user.ts). */
-function tokenPair(pair: IssuedPair, user: User): TokenPair {
+/**
+ * A mobile token answer: the pair and its user (session-user.ts).
+ * `guardianMinors` (UX phase B7) is the switch, for the user's guardian flag.
+ */
+function tokenPair(
+  pair: IssuedPair,
+  user: User,
+  guardianMinors: boolean,
+): TokenPair {
   return {
     accessToken: pair.accessToken,
     refreshToken: pair.refreshToken,
     expiresIn: pair.expiresIn,
-    user: toTokenUser(user, pair.typePending),
+    user: toTokenUser(user, pair.typePending, guardianMinors),
   };
 }
 

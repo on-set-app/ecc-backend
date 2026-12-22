@@ -26,6 +26,13 @@ import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import { ApplicationRepository } from "../application/application.repository";
 import { roleNotOpenReason } from "../application/role-open";
+import { GuardianMinors } from "../guardian/guardian-minors";
+import {
+  ageGroupRefusal,
+  minorReachable,
+  producerVerifiedNow,
+  type MinorViewer,
+} from "../guardian/minor-reach";
 import { ProducerRepository } from "../producer/producer.repository";
 import { TalentRepository } from "../talent/talent.repository";
 import { TalentService } from "../talent/talent.service";
@@ -77,7 +84,7 @@ function alreadyInvited(): InvitationNotAllowedError {
 /**
  * POST /v1/invitations' talent rule: may this producer invite the talent?
  * The search predicates: PUBLIC, not deleted, has not blocked the producer,
- * a minor only with approved guardian consent.
+ * a minor only as the search allows (minorReachable, UX phase B7).
  */
 function invitableBy(
   talent: Pick<
@@ -87,14 +94,16 @@ function invitableBy(
     | "blockedProducers"
     | "isMinor"
     | "guardianConsentStatus"
+    | "guardianSetupAt"
   >,
   producerId: string,
+  minors: MinorViewer,
 ): boolean {
   return (
     talent.deletedAt === null &&
     talent.visibility === "PUBLIC" &&
     !talent.blockedProducers.includes(producerId) &&
-    (!talent.isMinor || talent.guardianConsentStatus === "APPROVED")
+    minorReachable(talent, minors)
   );
 }
 
@@ -108,6 +117,8 @@ export class InvitationService {
     private readonly events: EventEmitter2,
     // The producer's GET /v1/talents/:id gate, for the invite sheet.
     private readonly talentViews: TalentService,
+    // UX phase B7: minors and roles for them.
+    private readonly guardianMinors: GuardianMinors,
   ) {}
 
   async invite(
@@ -121,8 +132,11 @@ export class InvitationService {
     if (!role || role.project.producerId !== producer.id) {
       throw new NotFoundError("Role not found");
     }
+    const switchOn = this.guardianMinors.isOn();
     // A role a talent could not apply to is not invitable either.
-    if (roleNotOpenReason(role, new Date()) !== null) {
+    if (
+      roleNotOpenReason(role, new Date(), { guardianMinors: switchOn }) !== null
+    ) {
       throw refuse(
         "ROLE_NOT_OPEN",
         "Invitations require a role that is open to applications.",
@@ -130,8 +144,20 @@ export class InvitationService {
     }
 
     const talent = await this.talents.findById(input.talentId);
-    if (!talent || !invitableBy(talent, producer.id)) {
+    const minors = {
+      switchOn,
+      verifiedProducer: producerVerifiedNow(producer),
+    };
+    if (!talent || !invitableBy(talent, producer.id, minors)) {
       throw new NotFoundError("Talent not found");
+    }
+    // UX phase B7: a minor only to a role for guardian-managed minors, an
+    // adult only to any other role.
+    if (switchOn && ageGroupRefusal(talent, role) !== null) {
+      throw refuse(
+        "AGE_GROUP_MISMATCH",
+        "This role is not for this talent's age group.",
+      );
     }
 
     const applied = await this.applications.findByRoleAndTalent(
@@ -245,12 +271,17 @@ export class InvitationService {
     );
 
     const now = new Date();
+    const switchOn = this.guardianMinors.isOn();
     const candidates = await this.repo.listOpenRoleCandidates(
       producer.id,
       INVITE_ROLES_MAX,
     );
+    // UX phase B7: with the switch on, only the roles for the talent's age
+    // group (a minor's are the roles for guardian-managed minors).
     const roles = candidates.filter(
-      (role) => roleNotOpenReason(role, now) === null,
+      (role) =>
+        roleNotOpenReason(role, now, { guardianMinors: switchOn }) === null &&
+        (!switchOn || ageGroupRefusal(talent, role, now) === null),
     );
     const roleIds = roles.map((role) => role.id);
     const [applications, invitations] =
@@ -269,7 +300,10 @@ export class InvitationService {
 
     return {
       talentId: talent.id,
-      canInvite: invitableBy(talent, producer.id),
+      canInvite: invitableBy(talent, producer.id, {
+        switchOn,
+        verifiedProducer: producerVerifiedNow(producer, now),
+      }),
       items: roles.map((role) =>
         toInviteRoleItem(
           role,

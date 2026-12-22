@@ -15,6 +15,7 @@ import {
   type ApplicationView,
 } from "@shared";
 
+import { isGuardianManaged } from "../guardian/minor-reach";
 import { toMediaAssetView } from "../media/media.mapper";
 
 // =============================================================================
@@ -95,6 +96,8 @@ export function toTalentPreview(
     // until talent identity verification existed; it is now the government-ID
     // approval timestamp, and the primary key of the trust-first sort.
     verifiedAt: talent.idVerifiedAt ? talent.idVerifiedAt.toISOString() : null,
+    // UX phase B7
+    ...(isGuardianManaged(talent) && { guardianManaged: true as const }),
   };
 }
 

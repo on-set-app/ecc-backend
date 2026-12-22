@@ -20,6 +20,7 @@ import type {
   SavedTalentRepository,
 } from "./saved-talent.repository";
 import { SavedTalentService } from "./saved-talent.service";
+import { GuardianMinors } from "../../guardian/guardian-minors";
 
 const PRODUCER = { id: "p1", userId: "u-prod", canSearchTalent: true };
 const SAVED_AT = new Date("2026-12-19T10:00:00.000Z");
@@ -43,6 +44,7 @@ function makeDeps(producer: typeof PRODUCER | null = PRODUCER) {
     repo as unknown as SavedTalentRepository,
     producers as unknown as ProducerRepository,
     talents as unknown as TalentService,
+    GuardianMinors.fixed(false),
   );
   return { svc, repo, producers, talents };
 }
@@ -87,7 +89,11 @@ describe("SavedTalentService.save", () => {
       "u-prod",
     );
     expect(repo.saveCapped).toHaveBeenCalledWith(
-      { id: "p1", canSearchTalent: true },
+      {
+        id: "p1",
+        canSearchTalent: true,
+        minors: { switchOn: false, verifiedProducer: false },
+      },
       "t1",
       SAVED_TALENT_MAX,
     );
@@ -97,7 +103,11 @@ describe("SavedTalentService.save", () => {
     const { svc, repo } = makeDeps({ ...PRODUCER, canSearchTalent: false });
     await svc.save("u-prod", "t1");
     expect(repo.saveCapped).toHaveBeenCalledWith(
-      { id: "p1", canSearchTalent: false },
+      {
+        id: "p1",
+        canSearchTalent: false,
+        minors: { switchOn: false, verifiedProducer: false },
+      },
       "t1",
       SAVED_TALENT_MAX,
     );
@@ -225,7 +235,11 @@ describe("SavedTalentService.list", () => {
     const { svc, repo } = makeDeps({ ...PRODUCER, canSearchTalent: false });
     await svc.list("u-prod", { limit: 2 });
     expect(repo.listOpenable).toHaveBeenCalledWith(
-      { id: "p1", canSearchTalent: false },
+      {
+        id: "p1",
+        canSearchTalent: false,
+        minors: { switchOn: false, verifiedProducer: false },
+      },
       2,
       undefined,
     );
@@ -258,7 +272,11 @@ describe("SavedTalentService.list", () => {
     const cursor = encodeCursor({ id: "s2", sortValue: T2.toISOString() });
     await svc.list("u-prod", { limit: 2, cursor });
     expect(repo.listOpenable).toHaveBeenCalledWith(
-      { id: "p1", canSearchTalent: true },
+      {
+        id: "p1",
+        canSearchTalent: true,
+        minors: { switchOn: false, verifiedProducer: false },
+      },
       2,
       { createdAt: T2, id: "s2" },
     );

@@ -65,9 +65,15 @@ export function isEmailVerified(
  * on the next refresh. `email` is the address as stored (trimmed,
  * lower-cased), null for a phone-only account. `roleConfirmed` is false
  * exactly when the account has no type yet (`typePending`, read with the
- * row: the token service returns it with every pair).
+ * row: the token service returns it with every pair). `guardian` (UX phase
+ * B7) is present, true, only on a guardian account while GUARDIAN_MINORS is
+ * on (`guardianMinors`); off, the answer is as before.
  */
-export function toTokenUser(user: User, typePending: boolean): SessionUser {
+export function toTokenUser(
+  user: User,
+  typePending: boolean,
+  guardianMinors: boolean,
+): SessionUser {
   return {
     id: user.id,
     role: user.role,
@@ -76,5 +82,18 @@ export function toTokenUser(user: User, typePending: boolean): SessionUser {
     fullName: user.fullName,
     email: user.email,
     emailVerified: isEmailVerified(user),
+    ...(guardianMinors && isGuardianAccount(user)
+      ? { guardian: true as const }
+      : {}),
   };
+}
+
+/**
+ * UX phase B7: a guardian account (B1 type GUARDIAN) is stored as a TALENT
+ * account of type KID_TALENT; its one talent profile is the child's.
+ */
+export function isGuardianAccount(
+  user: Pick<User, "role" | "accountType">,
+): boolean {
+  return user.role === "TALENT" && user.accountType === "KID_TALENT";
 }

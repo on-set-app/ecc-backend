@@ -15,6 +15,7 @@ import type { AppConfigService } from "../../config/config.service";
 import type { PrismaService } from "../../infra/prisma/prisma.service";
 import type { ReferralRedemptionService } from "../referral/referral-redemption.service";
 import type { UsersService } from "../users/users.service";
+import { GuardianMinors } from "../guardian/guardian-minors";
 
 import { AuthService } from "./auth.service";
 import type { OtpService } from "./otp/otp.service";
@@ -63,7 +64,7 @@ function halfMadeUser(overrides: Record<string, unknown> = {}) {
   return makeUser({ talentProfile: null, producerProfile: null, ...overrides });
 }
 
-function makeDeps() {
+function makeDeps(guardianMinors = false) {
   const prisma = {
     user: {
       findUnique: jest.fn().mockResolvedValue(makeUser()),
@@ -120,6 +121,7 @@ function makeDeps() {
     users as unknown as UsersService,
     config as unknown as AppConfigService,
     referrals as unknown as ReferralRedemptionService,
+    GuardianMinors.fixed(guardianMinors),
   );
   return { prisma, otp, tokens, users, referrals, service };
 }
@@ -1474,6 +1476,108 @@ describe("UX phase B1: sign-up without a type, the age tick, POST /auth/account-
   });
 });
 
+describe("UX phase B7: the GUARDIAN account type", () => {
+  /** $queryRaw answers the type-pending reads in order; the locks get []. */
+  function typePendingReads(
+    prisma: ReturnType<typeof makeDeps>["prisma"],
+    ...answers: boolean[]
+  ): void {
+    prisma.$queryRaw.mockImplementation((strings: TemplateStringsArray) =>
+      Promise.resolve(
+        strings.join("").includes('"typePending"')
+          ? [{ typePending: answers.shift() ?? false }]
+          : [],
+      ),
+    );
+  }
+
+  const guardianRow = (overrides: Record<string, unknown> = {}) =>
+    makeUser({
+      roleConfirmedAt: new Date(),
+      accountType: "KID_TALENT",
+      referralRedemption: null,
+      ...overrides,
+    });
+
+  it("switch on: types a typeless account as a TALENT account of type KID_TALENT, without the referral seat", async () => {
+    const { service, prisma, tokens, referrals } = makeDeps(true);
+    prisma.user.findUniqueOrThrow
+      .mockResolvedValueOnce(halfMadeUser({ referralRedemption: null }))
+      .mockResolvedValueOnce({ roleConfirmedAt: null });
+    typePendingReads(prisma, true, true);
+
+    const pair = await service.setAccountType("user-1", {
+      type: "GUARDIAN",
+      referralCode: "ONSET-7KQ4M2XA",
+    });
+
+    expect(referrals.prepare).not.toHaveBeenCalled();
+    expect(referrals.redeemInTx).not.toHaveBeenCalled();
+    expect(prisma.user.update).toHaveBeenCalledWith({
+      where: { id: "user-1" },
+      data: expect.objectContaining({
+        role: "TALENT",
+        accountType: "KID_TALENT",
+        roleConfirmedAt: expect.any(Date),
+      }),
+    });
+    expect(tokens.issuePair).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: "user-1", role: "TALENT" }),
+    );
+    expect(pair.user.guardian).toBe(true);
+  });
+
+  it("switch on: GUARDIAN again answers as the first time and writes nothing", async () => {
+    const { service, prisma, tokens } = makeDeps(true);
+    prisma.user.findUniqueOrThrow.mockResolvedValueOnce(guardianRow());
+    typePendingReads(prisma, false);
+
+    const pair = await service.setAccountType("user-1", { type: "GUARDIAN" });
+
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(tokens.issuePair).toHaveBeenCalledTimes(1);
+    expect(pair.user).toMatchObject({ role: "TALENT", guardian: true });
+  });
+
+  it("switch on: TALENT and GUARDIAN are different types of the same role", async () => {
+    const guardian = makeDeps(true);
+    guardian.prisma.user.findUniqueOrThrow.mockResolvedValueOnce(guardianRow());
+    typePendingReads(guardian.prisma, false);
+    const asTalent = await guardian.service
+      .setAccountType("user-1", { type: "TALENT" })
+      .catch((e: unknown) => e);
+    expect(asTalent).toBeInstanceOf(AccountTypeAlreadySetError);
+    expect((asTalent as AccountTypeAlreadySetError).params).toEqual({
+      type: "GUARDIAN",
+    });
+
+    const adult = makeDeps(true);
+    adult.prisma.user.findUniqueOrThrow.mockResolvedValueOnce(
+      guardianRow({ accountType: "ADULT_TALENT" }),
+    );
+    typePendingReads(adult.prisma, false);
+    const asGuardian = await adult.service
+      .setAccountType("user-1", { type: "GUARDIAN" })
+      .catch((e: unknown) => e);
+    expect(asGuardian).toBeInstanceOf(AccountTypeAlreadySetError);
+    expect((asGuardian as AccountTypeAlreadySetError).params).toEqual({
+      type: "TALENT",
+    });
+  });
+
+  it("switch off: an older KID_TALENT account keeps the TALENT answer and no guardian flag", async () => {
+    const { service, prisma } = makeDeps(false);
+    prisma.user.findUniqueOrThrow.mockResolvedValueOnce(guardianRow());
+    typePendingReads(prisma, false);
+
+    const pair = await service.setAccountType("user-1", { type: "TALENT" });
+
+    expect(prisma.user.update).not.toHaveBeenCalled();
+    expect(pair.user.role).toBe("TALENT");
+    expect(pair.user).not.toHaveProperty("guardian");
+  });
+});
+
 describe("toTokenUser — TokenPair.user on every mobile token answer", () => {
   const base = {
     id: "user-1",
@@ -1487,7 +1591,11 @@ describe("toTokenUser — TokenPair.user on every mobile token answer", () => {
 
   it("carries the stored email, and null for a phone-only account", () => {
     expect(
-      toTokenUser({ ...base, email: "mona@example.com" } as never, false),
+      toTokenUser(
+        { ...base, email: "mona@example.com" } as never,
+        false,
+        false,
+      ),
     ).toEqual({
       id: "user-1",
       role: "TALENT",
@@ -1507,6 +1615,7 @@ describe("toTokenUser — TokenPair.user on every mobile token answer", () => {
           fullName: null,
         } as never,
         true,
+        false,
       ),
     ).toEqual({
       id: "user-1",
@@ -1522,21 +1631,42 @@ describe("toTokenUser — TokenPair.user on every mobile token answer", () => {
   it("UX phase B1: roleConfirmed is false exactly while the account has no type", () => {
     // A row from before the confirmation stamp, with a profile: typed.
     const legacy = { ...base, roleConfirmedAt: null } as never;
-    expect(toTokenUser(legacy, false).roleConfirmed).toBe(true);
-    expect(toTokenUser(base as never, true).roleConfirmed).toBe(false);
+    expect(toTokenUser(legacy, false, false).roleConfirmed).toBe(true);
+    expect(toTokenUser(base as never, true, false).roleConfirmed).toBe(false);
   });
 
   it("UX phase B1: emailVerified is false only for an unproven address that must be proven", () => {
     const must = { ...base, emailVerificationRequired: true };
-    expect(toTokenUser(must as never, false).emailVerified).toBe(false);
+    expect(toTokenUser(must as never, false, false).emailVerified).toBe(false);
     expect(
       toTokenUser(
         { ...must, emailVerifiedAt: new Date("2026-12-21T00:00:00Z") } as never,
         false,
+        false,
       ).emailVerified,
     ).toBe(true);
     // Accounts from before (and every email-code, Apple or Google one).
-    expect(toTokenUser(base as never, false).emailVerified).toBe(true);
+    expect(toTokenUser(base as never, false, false).emailVerified).toBe(true);
+  });
+
+  it("UX phase B7: guardian is present only on a guardian account with the switch on", () => {
+    const kid = { ...base, accountType: "KID_TALENT" } as never;
+    expect(toTokenUser(kid, false, true).guardian).toBe(true);
+    expect(toTokenUser(kid, false, false)).not.toHaveProperty("guardian");
+    expect(
+      toTokenUser(
+        { ...base, accountType: "ADULT_TALENT" } as never,
+        false,
+        true,
+      ),
+    ).not.toHaveProperty("guardian");
+    expect(
+      toTokenUser(
+        { ...base, role: "PRODUCER", accountType: "KID_TALENT" } as never,
+        false,
+        true,
+      ),
+    ).not.toHaveProperty("guardian");
   });
 
   it("refresh answers the user row as it is now, not as the token claims", async () => {

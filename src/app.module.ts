@@ -41,6 +41,8 @@ import { ClientLinkModule } from "./modules/client-link/client-link.module";
 // UX phase B5: stored tick boxes (the owner's read).
 import { ConsentModule } from "./modules/consent/consent.module";
 import { CronModule } from "./modules/cron/cron.module";
+// UX phase B7: the GUARDIAN_MINORS switch and GET /v1/public/features.
+import { GuardianModule } from "./modules/guardian/guardian.module";
 import { HubModule } from "./modules/hub/hub.module";
 import { ScheduleModule as OnsetScheduleModule } from "./modules/schedule/schedule.module";
 import { DiscoveryModule } from "./modules/discovery/discovery.module";
@@ -120,6 +122,8 @@ import { VerificationModule } from "./modules/verification/verification.module";
     UsersModule,
     // UX phase B5: GET /v1/me/consents.
     ConsentModule,
+    // UX phase B7: guardian-managed minors (global switch).
+    GuardianModule,
     HealthModule,
     CronModule,
   ],

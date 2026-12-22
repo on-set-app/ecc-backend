@@ -27,18 +27,29 @@ import {
   BookingAttestationNotAllowedError,
   BookingClosedError,
   BookingInvalidTransitionError,
+  BookingNotAllowedError,
   BookingRoleFullError,
+  MinorConsentRequiredError,
   RoleNotOpenError,
 } from "../../common/errors/domain-errors";
 import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { decodeCursor, encodeCursor } from "../../common/pagination/cursor";
 import { consentWrite } from "../consent/consent-write";
+import { GuardianMinors } from "../guardian/guardian-minors";
+import {
+  ageGroupRefusal,
+  isGuardianManaged,
+  isKidRole,
+} from "../guardian/minor-reach";
 import { ProducerRepository } from "../producer/producer.repository";
 import { TalentRepository } from "../talent/talent.repository";
 
 import { isBookingClosed, type BookingPair } from "./booking-closed";
 import { toBookingView, type BookingWithEmbeds } from "./booking.mapper";
-import { BookingRepository } from "./booking.repository";
+import {
+  BookingRepository,
+  type ApplicationForBookingPreflight,
+} from "./booking.repository";
 import { emitSettled } from "../../common/events/emit-settled";
 
 // =============================================================================
@@ -99,6 +110,8 @@ export class BookingService {
     private readonly talents: TalentRepository,
     private readonly producers: ProducerRepository,
     private readonly events: EventEmitter2,
+    // UX phase B7: offers to guardian-managed minors.
+    private readonly guardianMinors: GuardianMinors,
   ) {}
 
   // ===========================================================================
@@ -156,6 +169,7 @@ export class BookingService {
     if (app.role.project.status !== "PUBLISHED") {
       throw new RoleNotOpenError("This role is not currently published");
     }
+    this.assertAgeGroupMayBook(app);
 
     // Active-booking dedup: producer must cancel the existing offer first.
     const active = await this.repo.findActiveByRoleAndTalent(
@@ -560,6 +574,42 @@ export class BookingService {
       `Cannot ${verb} this booking`,
       "The booking changed while this request was in flight.",
     );
+  }
+
+  /**
+   * UX phase B7. Switch on: a role for guardian-managed minors is offered to
+   * exactly those profiles, with approved guardian consent, and any other
+   * role to adults only. Switch off (after minors existed): no new offer to
+   * a guardian-managed profile; everything else as before.
+   */
+  private assertAgeGroupMayBook(app: ApplicationForBookingPreflight): void {
+    if (this.guardianMinors.isOn()) {
+      const refusal = ageGroupRefusal(app.talent, app.role);
+      if (refusal !== null) {
+        throw new BookingNotAllowedError(
+          "This role is not for this talent's age group",
+          undefined,
+          { reason: refusal },
+        );
+      }
+      if (
+        isKidRole(app.role) &&
+        app.talent.guardianConsentStatus !== "APPROVED"
+      ) {
+        throw new MinorConsentRequiredError(
+          "Guardian consent required",
+          "The guardian's ID verification must be approved first.",
+        );
+      }
+      return;
+    }
+    if (isGuardianManaged(app.talent)) {
+      throw new BookingNotAllowedError(
+        "This role is for adult talent",
+        undefined,
+        { reason: "ROLE_FOR_ADULTS" },
+      );
+    }
   }
 
   /** `status` is omitted when the change was only seen under the lock. */

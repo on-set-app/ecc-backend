@@ -15,7 +15,10 @@ import {
   ValidationError,
 } from "../../../common/errors/app-error";
 import { decodeCursor, encodeCursor } from "../../../common/pagination/cursor";
+import { GuardianMinors } from "../../guardian/guardian-minors";
+import { producerVerifiedNow } from "../../guardian/minor-reach";
 import { ProducerRepository } from "../../producer/producer.repository";
+import type { OpeningProducer } from "../talent.repository";
 import { TalentService } from "../talent.service";
 
 import { SavedTalentLimitError } from "./saved-talent.errors";
@@ -48,6 +51,8 @@ export class SavedTalentService {
     private readonly repo: SavedTalentRepository,
     private readonly producers: ProducerRepository,
     private readonly talents: TalentService,
+    // UX phase B7: which minors the producer may reach.
+    private readonly guardianMinors: GuardianMinors,
   ) {}
 
   async save(userId: string, talentId: string): Promise<SaveTalentResult> {
@@ -57,7 +62,7 @@ export class SavedTalentService {
     await this.talents.assertProducerMayViewById(talentId, userId);
     const producer = await this.producerOf(userId);
     const row = await this.repo.saveCapped(
-      { id: producer.id, canSearchTalent: producer.canSearchTalent },
+      this.opening(producer),
       talentId,
       SAVED_TALENT_MAX,
     );
@@ -84,7 +89,7 @@ export class SavedTalentService {
   ): Promise<SavedTalentList> {
     const producer = await this.producerOf(userId);
     const rows = await this.repo.listOpenable(
-      { id: producer.id, canSearchTalent: producer.canSearchTalent },
+      this.opening(producer),
       query.limit,
       keyOf(query.cursor),
     );
@@ -99,6 +104,18 @@ export class SavedTalentService {
               sortValue: last.createdAt.toISOString(),
             })
           : null,
+    };
+  }
+
+  /** The producer as the openable-profile filter reads it. */
+  private opening(producer: ProducerProfile): OpeningProducer {
+    return {
+      id: producer.id,
+      canSearchTalent: producer.canSearchTalent,
+      minors: {
+        switchOn: this.guardianMinors.isOn(),
+        verifiedProducer: producerVerifiedNow(producer),
+      },
     };
   }
 

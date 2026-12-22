@@ -2,6 +2,8 @@ import type { Project, Role } from "@prisma/client";
 
 import { MATCH_TIER_STRONG } from "@shared";
 
+import { GuardianMinors } from "../guardian/guardian-minors";
+
 import { DiscoveryService, toMatchInput } from "./discovery.service";
 import type {
   DiscoverableRoleRow,
@@ -150,6 +152,7 @@ function makeService(
     talents as unknown as ConstructorParameters<typeof DiscoveryService>[1],
     events as unknown as ConstructorParameters<typeof DiscoveryService>[2],
     config as unknown as ConstructorParameters<typeof DiscoveryService>[3],
+    GuardianMinors.fixed(false),
   );
   return { svc, repo, talents, events };
 }

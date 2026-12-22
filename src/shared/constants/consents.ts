@@ -29,6 +29,8 @@ export const CONSENT_TICK_VERSIONS: Readonly<
   OFFER_NO_PAYMENTS_OR_CONTRACTS: ["2026-12-21"],
   REPORT_GOOD_FAITH: ["2026-12-21"],
   PLAN_CONFIRMATION: ["2026-12-21"],
+  // UX phase B7
+  GUARDIAN_CONSENT: ["2026-12-21"],
 };
 
 /** The version an app shipping today sends for `kind`. */
@@ -44,19 +46,22 @@ export function isKnownConsentVersion(
   return CONSENT_TICK_VERSIONS[kind].includes(version);
 }
 
-/** The actions that take an optional `consents` list. */
+/** The actions that take a `consents` list. */
 export const ConsentActionValues = [
   "APPLY",
   "PROJECT_SUBMIT",
   "BOOKING_ISSUE",
   "REPORT",
+  // UX phase B7: guardian setup, where the tick is required (its input
+  // refuses a list without it with CONSENT_REQUIRED).
+  "GUARDIAN_SETUP",
 ] as const;
 export type ConsentAction = (typeof ConsentActionValues)[number];
 
 /**
  * Which tick kinds each action accepts. Anything else on that action is
- * refused with CONSENT_KIND_NOT_ALLOWED. None is required yet (old builds
- * send none); see the doc for how a required list would be added.
+ * refused with CONSENT_KIND_NOT_ALLOWED. On the B5 actions none is required
+ * (old builds send none); guardian setup (B7, a new endpoint) requires its own.
  */
 export const CONSENT_KINDS_BY_ACTION: Readonly<
   Record<ConsentAction, readonly ConsentTickKind[]>
@@ -65,6 +70,7 @@ export const CONSENT_KINDS_BY_ACTION: Readonly<
   PROJECT_SUBMIT: ["PROJECT_LEGITIMATE_CASTING"],
   BOOKING_ISSUE: ["OFFER_NO_PAYMENTS_OR_CONTRACTS"],
   REPORT: ["REPORT_GOOD_FAITH"],
+  GUARDIAN_SETUP: ["GUARDIAN_CONSENT"],
 };
 
 /** Upper bound on one request's `consents` list (shape check only). */

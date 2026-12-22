@@ -50,6 +50,8 @@ const ROLE_FOR_INVITE_SELECT = {
   closedAt: true,
   ageMin: true,
   ageMax: true,
+  // UX phase B7: roles for guardian-managed minors.
+  ageGroup: true,
   project: {
     select: {
       title: true,

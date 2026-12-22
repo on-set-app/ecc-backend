@@ -412,6 +412,8 @@ enum ConsentDoc {
   OFFER_NO_PAYMENTS_OR_CONTRACTS
   REPORT_GOOD_FAITH
   PLAN_CONFIRMATION
+  // UX phase B7: the guardian's tick at guardian setup.
+  GUARDIAN_CONSENT
 }
 
 // UX phase B5: what a stored tick was given for (UserConsent.contextType).
@@ -420,6 +422,8 @@ enum ConsentContextType {
   PROJECT
   BOOKING
   REPORT
+  // UX phase B7: the guardian consent tick, given for the child's profile.
+  TALENT_PROFILE
 }
 
 // --- User & Auth ---------------------------------------------------------
@@ -806,6 +810,11 @@ model TalentProfile {
   guardianPhone         String?
   guardianConsentUrl    String?
   guardianConsentStatus VerificationStatus?
+  // UX phase B7: set by guardian setup; a profile with it is a child profile
+  // managed by the account holder (its guardian). guardianConsentStatus then
+  // follows the guardian's own ID verification. NULL on every other profile,
+  // including minors from before the 2026-11-02 adults-only decision.
+  guardianSetupAt       DateTime?
 
   // ON-SET Phase 6 — government-ID verification. Denormalised from the
   // approved Verification row because it is a SORT KEY on the producer's

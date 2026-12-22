@@ -9,6 +9,8 @@ import {
   normalizeTalentCategories,
 } from "@shared";
 
+import { GuardianMinors } from "../guardian/guardian-minors";
+
 import { DiscoveryRepository } from "./discovery.repository";
 
 import type { Gender, TalentCategory } from "@prisma/client";
@@ -65,6 +67,8 @@ export class RoleMatchListener {
   constructor(
     private readonly repo: DiscoveryRepository,
     private readonly events: EventEmitter2,
+    // UX phase B7: which minors an alert may reach.
+    private readonly guardianMinors: GuardianMinors,
   ) {}
 
   @OnEvent(Events.ProjectApproved)
@@ -82,6 +86,7 @@ export class RoleMatchListener {
         categories,
         ROLE_MATCH_FANOUT_CAP,
         payload.producerId,
+        this.guardianMinors.isOn(),
       );
       if (matches.length === ROLE_MATCH_FANOUT_CAP) {
         this.logger.warn(

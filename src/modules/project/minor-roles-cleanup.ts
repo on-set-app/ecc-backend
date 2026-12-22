@@ -6,6 +6,8 @@ import {
   LIVE_APPLICATION_STATUSES,
 } from "@shared";
 
+import { roleAudienceWhere } from "../guardian/minor-reach";
+
 // =============================================================================
 // Close minor roles (decision 2026-11-02: ON-SET has no minor roles).
 // -----------------------------------------------------------------------------
@@ -28,6 +30,12 @@ import {
 // the attention insert skips bookings that already carry a flag. No events
 // are emitted (the script runs outside the Nest app); the report lists every
 // row touched so the lead can follow up by hand.
+//
+// UX phase B7: with GUARDIAN_MINORS on, roles for minors exist again as KID
+// roles. The run then leaves KID roles open, and leaves alone a
+// guardian-managed child's applications, offers and bookings on KID roles.
+// Everything else (an under-18 range on a role for adults, any other minor's
+// activity) winds down as before.
 // =============================================================================
 
 export interface MinorRolesReport {
@@ -47,14 +55,36 @@ export function adultCutoff(now: Date): Date {
   return cutoff;
 }
 
-export function minorRoleWhere(): Prisma.RoleWhereInput {
-  return {
-    OR: [
-      { ageMin: { lt: ADULT_MIN_AGE } },
-      { ageMax: { lt: ADULT_MIN_AGE } },
-      { ageGroup: "KID" },
-    ],
-  };
+export function minorRoleWhere(guardianMinors = false): Prisma.RoleWhereInput {
+  const underAdult: Prisma.RoleWhereInput[] = [
+    { ageMin: { lt: ADULT_MIN_AGE } },
+    { ageMax: { lt: ADULT_MIN_AGE } },
+  ];
+  // UX phase B7: switch on — a KID role is allowed; an under-18 range on any
+  // other role is still out.
+  if (guardianMinors) {
+    return { AND: [{ OR: underAdult }, roleAudienceWhere(false)] };
+  }
+  return { OR: [...underAdult, { ageGroup: "KID" }] };
+}
+
+/**
+ * UX phase B7: the minor activity the run may wind down. Switch on, it spares
+ * a guardian-managed child's on a KID role — written as the positive form
+ * (role not KID, or talent not guardian-managed), because a NOT over the
+ * nullable ageGroup would also drop the rows whose ageGroup is NULL.
+ */
+function windDownWhere(
+  guardianMinors: boolean,
+): Prisma.ApplicationWhereInput & Prisma.BookingWhereInput {
+  return guardianMinors
+    ? {
+        OR: [
+          { role: roleAudienceWhere(false) },
+          { talent: { guardianSetupAt: null } },
+        ],
+      }
+    : {};
 }
 
 export function minorTalentWhere(now: Date): Prisma.TalentProfileWhereInput {
@@ -64,7 +94,9 @@ export function minorTalentWhere(now: Date): Prisma.TalentProfileWhereInput {
 async function findScope(
   tx: Prisma.TransactionClient,
   now: Date,
+  guardianMinors: boolean,
 ): Promise<Omit<MinorRolesReport, "dryRun">> {
+  const windDown = windDownWhere(guardianMinors);
   const roles = await tx.role.findMany({
     where: {
       closedAt: null,
@@ -72,7 +104,7 @@ async function findScope(
         deletedAt: null,
         status: { in: [...LIVE_PROJECT_STATUSES] },
       },
-      ...minorRoleWhere(),
+      ...minorRoleWhere(guardianMinors),
     },
     select: { id: true },
     orderBy: { id: "asc" },
@@ -81,6 +113,7 @@ async function findScope(
     where: {
       status: { in: [...LIVE_APPLICATION_STATUSES] },
       talent: minorTalentWhere(now),
+      AND: [windDown],
     },
     select: { id: true },
     orderBy: { id: "asc" },
@@ -88,7 +121,11 @@ async function findScope(
   // Offers and confirmed days on ANY role for minors (closed ones too: a
   // role closed by its owner can still carry an open offer).
   const bookingScope: Prisma.BookingWhereInput = {
-    OR: [{ role: minorRoleWhere() }, { talent: minorTalentWhere(now) }],
+    OR: [
+      { role: minorRoleWhere(guardianMinors) },
+      { talent: minorTalentWhere(now) },
+    ],
+    AND: [windDown],
   };
   const offers = await tx.booking.findMany({
     where: { status: "ISSUED", ...bookingScope },
@@ -110,14 +147,20 @@ async function findScope(
 
 export async function closeMinorRoles(
   prisma: PrismaClient,
-  opts: { readonly now: Date; readonly dryRun: boolean },
+  opts: {
+    readonly now: Date;
+    readonly dryRun: boolean;
+    /** UX phase B7: the GUARDIAN_MINORS switch; off when not given. */
+    readonly guardianMinors?: boolean;
+  },
 ): Promise<MinorRolesReport> {
   const { now, dryRun } = opts;
+  const guardianMinors = opts.guardianMinors ?? false;
   if (dryRun) {
-    return { dryRun, ...(await findScope(prisma, now)) };
+    return { dryRun, ...(await findScope(prisma, now, guardianMinors)) };
   }
   return prisma.$transaction(async (tx) => {
-    const scope = await findScope(tx, now);
+    const scope = await findScope(tx, now, guardianMinors);
     if (scope.rolesClosed.length > 0) {
       await tx.role.updateMany({
         where: { id: { in: [...scope.rolesClosed] }, closedAt: null },

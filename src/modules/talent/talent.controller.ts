@@ -9,13 +9,17 @@ import {
   Patch,
   Post,
   Query,
+  Res,
+  UseGuards,
 } from "@nestjs/common";
+import type { Response } from "express";
 
 import {
   BlockPreviewQuery as BlockPreviewQuerySchema,
   BlockProducerInput as BlockProducerInputSchema,
   CreateTalentProfileInput as CreateTalentProfileInputSchema,
   ExternalCreditInput as ExternalCreditInputSchema,
+  GuardianSetupInput as GuardianSetupInputSchema,
   UpdateTalentPrivacyInput as UpdateTalentPrivacyInputSchema,
   UpdateTalentProfileInput as UpdateTalentProfileInputSchema,
   type BlockPreviewQuery,
@@ -26,6 +30,7 @@ import {
   type CreateTalentProfileInput,
   type ExternalCreditInput,
   type ExternalCreditView,
+  type GuardianSetupInput,
   type TalentPublicView,
   type UpdateTalentPrivacyInput,
   type UpdateTalentProfileInput,
@@ -39,10 +44,12 @@ import { Public } from "../../common/decorators/public.decorator";
 import { RoleScope } from "../../common/decorators/role-scope.decorator";
 import { Roles } from "../../common/decorators/roles.decorator";
 import { ZodValidationPipe } from "../../common/pipes/zod-validation.pipe";
+import { GuardianMinorsGuard } from "../guardian/guardian-minors.guard";
 import { ReferralCodesService } from "../referral/referral-codes.service";
 import { ReferralRedemptionService } from "../referral/referral-redemption.service";
 
 import { TalentBlockService } from "./block/talent-block.service";
+import { GuardianSetupService } from "./guardian-setup.service";
 import { TalentService } from "./talent.service";
 
 @RoleScope("TALENT")
@@ -55,6 +62,8 @@ export class TalentController {
     private readonly blocks: TalentBlockService,
     private readonly referrals: ReferralRedemptionService,
     private readonly referralCodes: ReferralCodesService,
+    // UX phase B7
+    private readonly guardianSetup: GuardianSetupService,
   ) {}
 
   @Post("me")
@@ -64,6 +73,8 @@ export class TalentController {
     @Body(new ZodValidationPipe(CreateTalentProfileInputSchema))
     body: CreateTalentProfileInput,
   ): Promise<TalentPublicView> {
+    // UX phase B7: a guardian account's profile comes from guardian setup.
+    await this.guardianSetup.assertNotPendingGuardian(user.userId);
     // Talent referral program safety net (contract §4): with the switch on,
     // no redemption, no profile → REFERRAL_CODE_REQUIRED.
     await this.referrals.assertMayCreateTalentProfile(user.userId);
@@ -80,6 +91,27 @@ export class TalentController {
           }`,
         ),
       );
+    return this.talent.ownerView(profile);
+  }
+
+  /**
+   * UX phase B7: a guardian account sets up its child's profile (switch on).
+   * 201 when made, 200 for the same setup again.
+   */
+  @Post("me/guardian-setup")
+  @Roles("TALENT")
+  @UseGuards(GuardianMinorsGuard)
+  async setupGuardian(
+    @CurrentUser() user: AuthUser,
+    @Body(new ZodValidationPipe(GuardianSetupInputSchema))
+    body: GuardianSetupInput,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<TalentPublicView> {
+    const { profile, created } = await this.guardianSetup.setup(
+      user.userId,
+      body,
+    );
+    if (!created) res.status(200);
     return this.talent.ownerView(profile);
   }
 

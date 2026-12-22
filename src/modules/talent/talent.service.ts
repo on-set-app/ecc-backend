@@ -35,6 +35,8 @@ import {
   TalentProfileExistsError,
   TalentProfileUnavailableError,
 } from "../../common/errors/domain-errors";
+import { GuardianMinors } from "../guardian/guardian-minors";
+import { minorReachable, producerVerifiedNow } from "../guardian/minor-reach";
 import { ProducerRepository } from "../producer/producer.repository";
 import { SkillPickValidator } from "../skill-taxonomy/skill-picks";
 
@@ -89,6 +91,8 @@ export class TalentService {
     // Round 3: skill picks are checked against the live (admin-managed)
     // taxonomy, not a static list.
     private readonly skillPicks: SkillPickValidator,
+    // UX phase B7: who may reach a minor's profile depends on the switch.
+    private readonly guardianMinors: GuardianMinors,
   ) {}
 
   async createForUser(
@@ -563,21 +567,37 @@ export class TalentService {
    * assertProducerMayView instead.
    */
   private assertReadableByViewer(talent: TalentWithMedia): void {
-    if (this.withheldFromEveryone(talent) || talent.visibility !== "PUBLIC") {
+    if (
+      this.withheldFromEveryone(talent) ||
+      !this.minorReachableBy(talent, false) ||
+      talent.visibility !== "PUBLIC"
+    ) {
       throw new NotFoundError("Talent profile not found");
     }
   }
 
   /**
-   * The predicates no relationship lifts: a soft-deleted account, a
-   * moderation hide, and a minor without approved guardian consent.
+   * The predicates no relationship lifts: a soft-deleted account and a
+   * moderation hide. A minor is the third (minorReachableBy), which depends
+   * on who is looking.
    */
   private withheldFromEveryone(talent: TalentWithMedia): boolean {
-    return (
-      talent.deletedAt !== null ||
-      talent.hiddenAt !== null ||
-      (talent.isMinor && talent.guardianConsentStatus !== "APPROVED")
-    );
+    return talent.deletedAt !== null || talent.hiddenAt !== null;
+  }
+
+  /**
+   * A minor without approved guardian consent reaches nobody; UX phase B7:
+   * a guardian-managed one reaches only producers verified now, with the
+   * switch on (minor-reach.ts).
+   */
+  private minorReachableBy(
+    talent: TalentWithMedia,
+    verifiedProducer: boolean,
+  ): boolean {
+    return minorReachable(talent, {
+      switchOn: this.guardianMinors.isOn(),
+      verifiedProducer,
+    });
   }
 
   /**
@@ -669,8 +689,9 @@ export class TalentService {
   /**
    * Returns the viewing producer once every gate has passed. In order:
    *   1. a soft-deleted account: 404 NOT_FOUND;
-   *   2. a moderation hide, a minor without approved guardian consent, or a
-   *      block of this producer: unavailable, whatever else holds;
+   *   2. a moderation hide, a minor this producer may not reach (UX phase
+   *      B7, minorReachableBy), or a block of this producer: unavailable,
+   *      whatever else holds;
    *   3. visibility (docs/mvp-plan.md, "Visibility Matrix"): PUBLIC shows.
    *      APPLICATIONS_ONLY and HIDDEN show to a producer the talent has an
    *      application with that it has not withdrawn (it opted in by
@@ -705,6 +726,8 @@ export class TalentService {
         : new NotFoundError("Talent profile not found");
     if (this.withheldFromEveryone(talent)) throw unavailable();
     const producer = await this.producers.findByUserId(producerUserId);
+    const verifiedNow = producer !== null && producerVerifiedNow(producer);
+    if (!this.minorReachableBy(talent, verifiedNow)) throw unavailable();
     if (!producer) {
       // No producer profile to relate to the talent: only PUBLIC exists.
       if (talent.visibility !== "PUBLIC") throw unavailable();
@@ -820,6 +843,10 @@ export class TalentService {
       cursorId: position.kind === "PLAIN" ? position.cursorId : undefined,
       limit: query.limit,
       requestingProducerId: producer.id,
+      minors: {
+        switchOn: this.guardianMinors.isOn(),
+        verifiedProducer: producerVerifiedNow(producer),
+      },
     };
     const rows =
       position.kind === "PLAIN"

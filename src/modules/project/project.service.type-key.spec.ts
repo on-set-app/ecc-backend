@@ -12,6 +12,7 @@ import type {
   ProjectTypeTaxonomyRepository,
 } from "../project-type-taxonomy/project-type-taxonomy.repository";
 import { ProjectTypeTaxonomyService } from "../project-type-taxonomy/project-type-taxonomy.service";
+import { GuardianMinors } from "../guardian/guardian-minors";
 
 import type { ProjectWithRoles } from "./project.mapper";
 import type { ProjectRepository } from "./project.repository";
@@ -164,6 +165,7 @@ function setup(current: ProjectWithRoles = project()) {
     new ProjectTypeTaxonomyService(
       taxonomyRepo as unknown as ProjectTypeTaxonomyRepository,
     ),
+    GuardianMinors.fixed(false),
   );
   return { svc, repo };
 }

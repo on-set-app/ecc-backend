@@ -5,6 +5,7 @@ import { CreateTalentProfileInput, UpdateTalentProfileInput } from "@shared";
 import { ValidationError } from "../../common/errors/app-error";
 import type { ProducerRepository } from "../producer/producer.repository";
 import type { SkillPickValidator } from "../skill-taxonomy/skill-picks";
+import { GuardianMinors } from "../guardian/guardian-minors";
 
 import { TalentService } from "./talent.service";
 import type { TalentRepository } from "./talent.repository";
@@ -52,6 +53,7 @@ function make(current: Record<string, unknown> | null = { id: "t1" }) {
     {} as unknown as ProducerRepository,
     { emitAsync: jest.fn() } as unknown as EventEmitter2,
     { resolve: jest.fn() } as unknown as SkillPickValidator,
+    GuardianMinors.fixed(false),
   );
   return { svc, repo };
 }
