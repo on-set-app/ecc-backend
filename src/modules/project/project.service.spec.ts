@@ -1170,6 +1170,91 @@ describe("ProjectService — team permissions (UX phase B6)", () => {
       expect.objectContaining({ producerCompanyName: "Theirs" }),
     );
   });
+
+  // Decided 2026-12-22: re-publishing a draft the owner archived is the
+  // owner's call; an editor still submits drafts that were never archived.
+  describe("submit of an archived draft", () => {
+    function draft(archivedAt: Date | null, producerId: string) {
+      return withRoles(
+        makeProjectRow({
+          producerId,
+          status: "DRAFT",
+          archivedAt,
+          shootStart: new Date("2030-06-01T08:00:00Z"),
+          applyDeadline: FUTURE_DEADLINE,
+        }),
+        [makeRoleRow()],
+      );
+    }
+
+    it("refuses an editor with 403 PROJECT_PERMISSION_DENIED and writes nothing", async () => {
+      const { svc, repo } = asMember("EDITOR");
+      repo.findById.mockResolvedValue(draft(new Date(), "p2"));
+
+      const err = await svc.submit("u1", "pr1", {}).catch((e: unknown) => e);
+
+      expect(err).toBeInstanceOf(ProjectPermissionDeniedError);
+      expect(err).toMatchObject({
+        status: 403,
+        code: "PROJECT_PERMISSION_DENIED",
+        params: { permission: "EDITOR", action: "PROJECT_SUBMIT" },
+      });
+      expect(repo.submit).not.toHaveBeenCalled();
+    });
+
+    it("lets an editor submit a draft that was never archived, guarding the write on it", async () => {
+      const { svc, repo } = asMember("EDITOR");
+      repo.findById.mockResolvedValue(draft(null, "p2"));
+      repo.submit.mockResolvedValue(
+        withRoles(makeProjectRow({ status: "PENDING_REVIEW" }), [
+          makeRoleRow(),
+        ]),
+      );
+
+      await svc.submit("u1", "pr1", {});
+
+      expect(repo.submit).toHaveBeenCalledWith(
+        "pr1",
+        expect.objectContaining({ status: "PENDING_REVIEW" }),
+        { userId: "u1", items: [] },
+        { unarchivedOnly: true },
+      );
+    });
+
+    it("answers 409 when the owner archives between an editor's read and write", async () => {
+      const { svc, repo } = asMember("EDITOR");
+      repo.findById.mockResolvedValue(draft(null, "p2"));
+      repo.submit.mockResolvedValue(null);
+
+      await expect(svc.submit("u1", "pr1", {})).rejects.toMatchObject({
+        status: 409,
+        code: "PROJECT_INVALID_TRANSITION",
+      });
+    });
+
+    it("lets the owner bring back their archived draft", async () => {
+      const { svc, repo } = makeService({
+        id: "p1",
+        userId: "u1",
+        verified: true,
+      });
+      repo.findById.mockResolvedValue(draft(new Date(), "p1"));
+      repo.submit.mockResolvedValue(
+        withRoles(makeProjectRow({ status: "PENDING_REVIEW" }), [
+          makeRoleRow(),
+        ]),
+      );
+
+      await svc.submit("u1", "pr1", {});
+
+      expect(repo.submit).toHaveBeenCalledWith(
+        "pr1",
+        expect.objectContaining({ archivedAt: null }),
+        { userId: "u1", items: [] },
+        { unarchivedOnly: false },
+      );
+    });
+  });
 });
 
 // =============================================================================
@@ -2174,6 +2259,8 @@ describe("ProjectService.submit", () => {
       },
       // UX phase B5: no ticks sent, none stored.
       { userId: "u1", items: [] },
+      // UX phase B6: the owner's write is not limited to unarchived rows.
+      { unarchivedOnly: false },
     );
     expect(result.status).toBe("PENDING_REVIEW");
   });
@@ -2206,10 +2293,12 @@ describe("ProjectService.submit", () => {
 
     await svc.submit("u1", "pr1", { consents: [...consents] });
 
-    expect(repo.submit).toHaveBeenCalledWith("pr1", expect.anything(), {
-      userId: "u1",
-      items: consents,
-    });
+    expect(repo.submit).toHaveBeenCalledWith(
+      "pr1",
+      expect.anything(),
+      { userId: "u1", items: consents },
+      { unarchivedOnly: false },
+    );
   });
 
   // UX phase B5: the write is guarded on DRAFT, so the loser of two
@@ -2620,6 +2709,7 @@ describe("ProjectService — apply deadline rules (round 4, G)", () => {
         "pr1",
         expect.objectContaining({ status: "PENDING_REVIEW" }),
         { userId: "u1", items: [] },
+        { unarchivedOnly: false },
       );
     });
   });
@@ -3046,6 +3136,7 @@ describe("ProjectService — location at submit", () => {
       "pr1",
       expect.objectContaining({ status: "PENDING_REVIEW" }),
       { userId: "u1", items: [] },
+      { unarchivedOnly: false },
     );
   });
 

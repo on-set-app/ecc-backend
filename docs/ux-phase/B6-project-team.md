@@ -30,13 +30,13 @@ the usual problem+json envelope (`code`, `status`, `title`, `detail`, `params`).
 
 ## 2. Enums (new)
 
-| enum | values | where |
-|---|---|---|
-| `ProjectPermission` | `OWNER`, `EDITOR`, `REVIEWER`, `VIEWER` | wire only (`OWNER` is never stored) |
-| `ProjectMemberPermission` | `EDITOR`, `REVIEWER`, `VIEWER` | invite input, member rows (Postgres enum) |
-| `ProjectInviteStatus` | `PENDING`, `ACCEPTED`, `DECLINED`, `REVOKED`, `EXPIRED` | Postgres enum; `EXPIRED` is also reported for a `PENDING` row past `expiresAt` |
-| `ProjectAction` | see the matrix | shared constant, used by the server and the app |
-| `NotificationType` (+2) | `PROJECT_TEAM_INVITE`, `PROJECT_TEAM_JOINED` | `ALTER TYPE ... ADD VALUE` |
+| enum                      | values                                                  | where                                                                          |
+| ------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `ProjectPermission`       | `OWNER`, `EDITOR`, `REVIEWER`, `VIEWER`                 | wire only (`OWNER` is never stored)                                            |
+| `ProjectMemberPermission` | `EDITOR`, `REVIEWER`, `VIEWER`                          | invite input, member rows (Postgres enum)                                      |
+| `ProjectInviteStatus`     | `PENDING`, `ACCEPTED`, `DECLINED`, `REVOKED`, `EXPIRED` | Postgres enum; `EXPIRED` is also reported for a `PENDING` row past `expiresAt` |
+| `ProjectAction`           | see the matrix                                          | shared constant, used by the server and the app                                |
+| `NotificationType` (+2)   | `PROJECT_TEAM_INVITE`, `PROJECT_TEAM_JOINED`            | `ALTER TYPE ... ADD VALUE`                                                     |
 
 Constants: `PROJECT_TEAM_MAX = 20` (members + `PENDING` invites per project; an expired invite still counts
 until it is revoked or replaced, so a resend never changes the count),
@@ -70,30 +70,37 @@ applicant still stamps it seen, as the owner's own read does. The read lists (`G
 `GET /v1/invitations/roles` leave them out. Once the owner's account or company is deleted, members get
 the stranger's 404 and the project leaves their lists.
 
-| action (`ProjectAction`) | endpoints | OWNER | EDITOR | REVIEWER | VIEWER |
-|---|---|:-:|:-:|:-:|:-:|
-| `PROJECT_VIEW` | `GET /v1/projects/me`, `GET /v1/projects/me/stats` (rows for every project I can open), `GET /v1/projects/:id`, `GET /v1/projects/:id/stats` | Y | Y | Y | Y |
-| `APPLICATIONS_MARK_SEEN` | `POST /v1/projects/:id/applications/seen`; opening `GET /v1/applications/:id` stamps "seen" too | Y | Y | Y | Y |
-| `PROJECT_EDIT` | `PATCH /v1/projects/:id`, `POST /v1/projects/:id/cover-url`, `POST /v1/projects/:id/reopen-applications` | Y | Y | – | – |
-| `PROJECT_SUBMIT` | `POST /v1/projects/:id/submit` | Y | Y | – | – |
-| `PROJECT_CLOSE` | `POST /v1/projects/:id/close` | Y | – | – | – |
-| `PROJECT_DELETE` | `DELETE /v1/projects/:id` | Y | – | – | – |
-| `ROLE_EDIT` | `POST /v1/projects/:id/roles`, `PATCH /v1/roles/:id`, `DELETE /v1/roles/:id`, `POST /v1/roles/:id/close`, `POST /v1/roles/:id/reopen` | Y | Y | – | – |
-| `APPLICANT_VIEW` | `GET /v1/projects/:id/applications`, `GET /v1/applications/:id` | Y | Y | Y | Y |
-| `APPLICANT_SHORTLIST` | `POST /v1/applications/:id/shortlist` | Y | Y | Y | – |
-| `APPLICANT_DECIDE` | `POST /v1/applications/:id/unshortlist`, `POST /v1/applications/:id/reject`, `POST /v1/applications/reject` (bulk) | Y | Y | – | – |
-| `NOTE_VIEW` | `GET /v1/applications/:id/notes` (team notes, plus the reader's own notes from before teams) | Y | Y | Y | Y |
-| `NOTE_WRITE` | `POST /v1/applications/:id/notes`, `DELETE .../notes/:noteId` on **own** notes | Y | Y | Y | – |
-| `NOTE_DELETE_ANY` | `DELETE .../notes/:noteId` on **anyone's** note the owner can see | Y | – | – | – |
-| `BOOKING_VIEW` | `GET /v1/bookings` (rows of every project I can open), `GET /v1/bookings/:id` | Y | Y | Y | Y |
-| `OFFER_SEND` | `POST /v1/applications/:id/book` | Y | Y | – | – |
-| `BOOKING_MANAGE` | `POST /v1/bookings/:id/cancel`, `POST /v1/bookings/:id/complete`; the talent's allergies on `GET /v1/bookings/:id` (ACCEPTED only, as today, and not when the talent blocked the reader's own producer profile) | Y | Y | – | – |
-| `TALENT_INVITE` | `POST /v1/invitations` (a role of this project), `GET /v1/invitations/sent`, `GET /v1/invitations/roles` (roles of projects where I may invite) | Y | Y | – | – |
-| `CLIENT_LINK_MANAGE` | `GET` / `POST /v1/projects/:id/client-links`, `GET` / `PATCH /v1/client-links/:id` | Y | Y | – | – |
-| `MESSAGE` | `GET /v1/threads/:id`, `GET /v1/threads/:id/messages`, `POST /v1/threads/:id/messages`, `POST /v1/threads/:id/read` on the project's threads | Y | Y | – | – |
-| `TEAM_VIEW` | `GET /v1/projects/:id/team` | Y | Y | Y | Y |
-| `TEAM_MANAGE` | invite, resend, revoke, change a permission, remove a member | Y | – | – | – |
-| `TEAM_LEAVE` | `DELETE /v1/projects/:id/team/members/me` | – | Y | Y | Y |
+| action (`ProjectAction`) | endpoints                                                                                                                                                                                                       | OWNER | EDITOR | REVIEWER | VIEWER |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | :---: | :----: | :------: | :----: |
+| `PROJECT_VIEW`           | `GET /v1/projects/me`, `GET /v1/projects/me/stats` (rows for every project I can open), `GET /v1/projects/:id`, `GET /v1/projects/:id/stats`                                                                    |   Y   |   Y    |    Y     |   Y    |
+| `APPLICATIONS_MARK_SEEN` | `POST /v1/projects/:id/applications/seen`; opening `GET /v1/applications/:id` stamps "seen" too                                                                                                                 |   Y   |   Y    |    Y     |   Y    |
+| `PROJECT_EDIT`           | `PATCH /v1/projects/:id`, `POST /v1/projects/:id/cover-url`, `POST /v1/projects/:id/reopen-applications`                                                                                                        |   Y   |   Y    |    –     |   –    |
+| `PROJECT_SUBMIT`         | `POST /v1/projects/:id/submit` (a draft the owner archived: owner only, see below)                                                                                                                              |   Y   |   Y    |    –     |   –    |
+| `PROJECT_CLOSE`          | `POST /v1/projects/:id/close` (finish), `POST /v1/projects/:id/archive`                                                                                                                                         |   Y   |   –    |    –     |   –    |
+| `PROJECT_DELETE`         | `DELETE /v1/projects/:id`                                                                                                                                                                                       |   Y   |   –    |    –     |   –    |
+| `ROLE_EDIT`              | `POST /v1/projects/:id/roles`, `PATCH /v1/roles/:id`, `DELETE /v1/roles/:id`, `POST /v1/roles/:id/close`, `POST /v1/roles/:id/reopen`                                                                           |   Y   |   Y    |    –     |   –    |
+| `APPLICANT_VIEW`         | `GET /v1/projects/:id/applications`, `GET /v1/applications/:id`                                                                                                                                                 |   Y   |   Y    |    Y     |   Y    |
+| `APPLICANT_SHORTLIST`    | `POST /v1/applications/:id/shortlist`                                                                                                                                                                           |   Y   |   Y    |    Y     |   –    |
+| `APPLICANT_DECIDE`       | `POST /v1/applications/:id/unshortlist`, `POST /v1/applications/:id/reject`, `POST /v1/applications/reject` (bulk)                                                                                              |   Y   |   Y    |    –     |   –    |
+| `NOTE_VIEW`              | `GET /v1/applications/:id/notes` (team notes, plus the reader's own notes from before teams)                                                                                                                    |   Y   |   Y    |    Y     |   Y    |
+| `NOTE_WRITE`             | `POST /v1/applications/:id/notes`, `DELETE .../notes/:noteId` on **own** notes                                                                                                                                  |   Y   |   Y    |    Y     |   –    |
+| `NOTE_DELETE_ANY`        | `DELETE .../notes/:noteId` on **anyone's** note the owner can see                                                                                                                                               |   Y   |   –    |    –     |   –    |
+| `BOOKING_VIEW`           | `GET /v1/bookings` (rows of every project I can open), `GET /v1/bookings/:id`                                                                                                                                   |   Y   |   Y    |    Y     |   Y    |
+| `OFFER_SEND`             | `POST /v1/applications/:id/book`                                                                                                                                                                                |   Y   |   Y    |    –     |   –    |
+| `BOOKING_MANAGE`         | `POST /v1/bookings/:id/cancel`, `POST /v1/bookings/:id/complete`; the talent's allergies on `GET /v1/bookings/:id` (ACCEPTED only, as today, and not when the talent blocked the reader's own producer profile) |   Y   |   Y    |    –     |   –    |
+| `TALENT_INVITE`          | `POST /v1/invitations` (a role of this project), `GET /v1/invitations/sent`, `GET /v1/invitations/roles` (roles of projects where I may invite)                                                                 |   Y   |   Y    |    –     |   –    |
+| `CLIENT_LINK_MANAGE`     | `GET` / `POST /v1/projects/:id/client-links`, `GET` / `PATCH /v1/client-links/:id`                                                                                                                              |   Y   |   Y    |    –     |   –    |
+| `MESSAGE`                | `GET /v1/threads/:id`, `GET /v1/threads/:id/messages`, `POST /v1/threads/:id/messages`, `POST /v1/threads/:id/read` on the project's threads                                                                    |   Y   |   Y    |    –     |   –    |
+| `TEAM_VIEW`              | `GET /v1/projects/:id/team`                                                                                                                                                                                     |   Y   |   Y    |    Y     |   Y    |
+| `TEAM_MANAGE`            | invite, resend, revoke, change a permission, remove a member                                                                                                                                                    |   Y   |   –    |    –     |   –    |
+| `TEAM_LEAVE`             | `DELETE /v1/projects/:id/team/members/me`                                                                                                                                                                       |   –   |   Y    |    Y     |   Y    |
+
+Archived drafts (with B3b, decided 2026-12-22): finishing and archiving are the owner's (`PROJECT_CLOSE`), and so is
+bringing an archived draft back. An editor's `POST /v1/projects/:id/submit` on a draft the owner archived
+answers **403 `PROJECT_PERMISSION_DENIED`** (`params: { permission: "EDITOR", action: "PROJECT_SUBMIT" }`)
+and changes nothing; an editor still submits drafts that were never archived, and may still edit an
+archived draft. If the owner archives while an editor's submit is in flight, the submit answers 409
+`PROJECT_INVALID_TRANSITION`.
 
 Owner only and unchanged (no member path at all, 404 for members as for strangers): rating a talent
 (`/v1/bookings/:id/rating(s)`: booking participants only), plan / billing, account and producer
@@ -104,6 +111,7 @@ member's **own** account rules (search lock, visibility, blocks). The applicant 
 (`ApplicationView`: talent preview, attached media, notes) is project-scoped and works for every member.
 
 Blocks:
+
 - A talent's block of the **project's** producer applies as today, to the owner and every member alike:
   the application, booking and thread stay readable and turn read-only (changes answer
   `403 APPLICATION_CLOSED` / `403 BOOKING_CLOSED`, a message `409 THREAD_CLOSED`).
@@ -153,14 +161,16 @@ and `DECLINED` invites, newest first, at most 50.
 
 ```jsonc
 {
-  "id": "ck_invite", "projectId": "ck_project", "email": "new@example.com",
+  "id": "ck_invite",
+  "projectId": "ck_project",
+  "email": "new@example.com",
   "permission": "REVIEWER",
-  "status": "PENDING",                     // PENDING | ACCEPTED | DECLINED | REVOKED | EXPIRED
+  "status": "PENDING", // PENDING | ACCEPTED | DECLINED | REVOKED | EXPIRED
   "expiresAt": "2027-01-04T10:00:00.000Z",
   "lastSentAt": "2026-12-21T10:00:00.000Z",
   "sendCount": 1,
   "respondedAt": null,
-  "createdAt": "2026-12-21T10:00:00.000Z"
+  "createdAt": "2026-12-21T10:00:00.000Z",
 }
 ```
 
@@ -200,6 +210,7 @@ and lower-cased, max 254).
 A `PENDING` invite (live or expired): new `expiresAt` (14 days from now), `sendCount + 1`, email (and
 bell row) sent again under the same rules as a new invite (title after moderation, the per-address cap,
 403 `PROJECT_INVITE_EMAIL_UNVERIFIED` for an unproven owner).
+
 - `409 PROJECT_INVITE_NOT_PENDING` (`params.status`) for ACCEPTED, DECLINED or REVOKED.
 - `429 PROJECT_INVITE_SEND_LIMIT` `{ reason: "COOLDOWN", retryAfterSeconds }` within 10 minutes of the
   last send; `{ reason: "MAX_SENDS", max: 5 }` once it was sent 5 times.
@@ -231,15 +242,19 @@ Pending, unexpired invites to the caller's email, newest first:
 
 ```jsonc
 {
-  "emailVerified": true,   // false: items is [] until the address is verified
+  "emailVerified": true, // false: items is [] until the address is verified
   "items": [
     {
-      "id": "ck_invite", "projectId": "ck_project", "projectTitle": "Summer campaign",
-      "ownerName": "Studio One", "ownerLogoUrl": null,
+      "id": "ck_invite",
+      "projectId": "ck_project",
+      "projectTitle": "Summer campaign",
+      "ownerName": "Studio One",
+      "ownerLogoUrl": null,
       "permission": "EDITOR",
-      "invitedAt": "2026-12-21T10:00:00.000Z", "expiresAt": "2027-01-04T10:00:00.000Z"
-    }
-  ]
+      "invitedAt": "2026-12-21T10:00:00.000Z",
+      "expiresAt": "2027-01-04T10:00:00.000Z",
+    },
+  ],
 }
 ```
 
@@ -299,6 +314,9 @@ notification.
   company (as for the owner); the bubble's `fromDisplayName` is the sender's company name.
 - Read state stays the owner's: a member's `POST /threads/:id/read` writes nothing, and the member's
   thread view reports `unreadCount: 0`.
+- Pins (B2) are the owner's inbox state too (decided 2026-12-22): a member's `POST` / `DELETE
+/v1/threads/:id/pin` answers 200 and writes nothing, and the member's thread view shows no pin. The
+  app hides Pin for members.
 - Unread is decided by the writer's side, not by "not me": a teammate's message is never unread for the
   owner. The app-icon badge (`GET /v1/notifications/me/unread-count`, push badges) and the Messages tab
   (`GET /v1/threads/me` `totalUnreadCount`) use the same rule, so they agree.
@@ -322,16 +340,16 @@ notification.
 
 ## 8. Errors (new codes)
 
-| code | status | params | when |
-|---|---|---|---|
-| `PROJECT_PERMISSION_DENIED` | 403 | `permission`, `action` | a member's permission does not allow the action |
-| `PROJECT_TEAM_FULL` | 409 | `max` | members + pending invites would pass 20 |
-| `PROJECT_INVITE_EXISTS` | 409 | `inviteId` (absent only in a lost insert race) | a live pending invite already exists for the email |
-| `PROJECT_MEMBER_EXISTS` | 409 | `permission` | the email / caller already has access |
-| `PROJECT_INVITE_NOT_PENDING` | 409 | `status` | resend / revoke / accept / decline on a non-pending (or expired, for accept/decline) invite |
-| `PROJECT_INVITE_SEND_LIMIT` | 429 | `reason` (`DAILY`, `COOLDOWN`, `MAX_SENDS`), `max?`, `retryAfterSeconds?` | invite email volume caps |
-| `PROJECT_OWNER_UNAVAILABLE` | 403 | `action` | the owner is suspended or hidden by moderation; members may only read and leave |
-| `PROJECT_INVITE_EMAIL_UNVERIFIED` | 403 | – | the owner has not proven their own sign-in email, so cannot invite or resend |
+| code                              | status | params                                                                    | when                                                                                        |
+| --------------------------------- | ------ | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `PROJECT_PERMISSION_DENIED`       | 403    | `permission`, `action`                                                    | a member's permission does not allow the action                                             |
+| `PROJECT_TEAM_FULL`               | 409    | `max`                                                                     | members + pending invites would pass 20                                                     |
+| `PROJECT_INVITE_EXISTS`           | 409    | `inviteId` (absent only in a lost insert race)                            | a live pending invite already exists for the email                                          |
+| `PROJECT_MEMBER_EXISTS`           | 409    | `permission`                                                              | the email / caller already has access                                                       |
+| `PROJECT_INVITE_NOT_PENDING`      | 409    | `status`                                                                  | resend / revoke / accept / decline on a non-pending (or expired, for accept/decline) invite |
+| `PROJECT_INVITE_SEND_LIMIT`       | 429    | `reason` (`DAILY`, `COOLDOWN`, `MAX_SENDS`), `max?`, `retryAfterSeconds?` | invite email volume caps                                                                    |
+| `PROJECT_OWNER_UNAVAILABLE`       | 403    | `action`                                                                  | the owner is suspended or hidden by moderation; members may only read and leave             |
+| `PROJECT_INVITE_EMAIL_UNVERIFIED` | 403    | –                                                                         | the owner has not proven their own sign-in email, so cannot invite or resend                |
 
 ## 9. What the old app build sees
 
@@ -349,3 +367,17 @@ notification.
 Closing an account (`DELETE /v1/me`) removes its memberships, the memberships of its projects, and
 revokes the pending invites of its projects, in the same transaction as the rest of the closure. The
 client links it made on other producers' projects are turned off in the same transaction.
+
+## 11. With the other UX steps
+
+Rules that exist once B6 is merged with the earlier steps (all tested on the merged code):
+
+- B3b finish and archive: owner only (`PROJECT_CLOSE`); re-publishing an archived draft: owner only
+  (section 3).
+- B2 pins: the owner's state; a member's pin or unpin is a no-op (section 6).
+- B3a client links a member makes: an applicant shows only where the talent is listed for both the
+  project's producer and the link's creator; a block of either hides them; "verified producers only"
+  needs both verified.
+- B3a invites a member sends: the talent must be listed for both the member and the project's producer.
+- B5 ticks on an offer a member makes: recorded for the member, who ticked.
+- B3b `producerPhone` on the talent's booking views: always the project owner's phone.

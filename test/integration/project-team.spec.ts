@@ -932,6 +932,76 @@ describe("integration — project team (UX phase B6)", () => {
     });
   });
 
+  // Decided 2026-12-22 (B6 with B3b): bringing back an archived draft is the
+  // owner's call; an editor still submits drafts that were never archived.
+  describe("archived drafts", () => {
+    const submit = (who: Person, projectId: string) =>
+      http()
+        .post(`/v1/projects/${projectId}/submit`)
+        .set("Authorization", bearer(who.token))
+        .send({});
+
+    it("refuses an editor's re-publish of an archived draft; the owner brings it back", async () => {
+      const w = await world();
+      const archived = await http()
+        .post(`/v1/projects/${w.projectId}/archive`)
+        .set("Authorization", bearer(w.owner.token))
+        .expect(200);
+      expect(archived.body).toMatchObject({
+        status: "DRAFT",
+        archivedAt: expect.any(String),
+      });
+
+      // Editors may archive nothing and bring back nothing.
+      const archive = await http()
+        .post(`/v1/projects/${w.projectId}/archive`)
+        .set("Authorization", bearer(w.editor.token))
+        .expect(403);
+      expect(archive.body.code).toBe("PROJECT_PERMISSION_DENIED");
+      const denied = await submit(w.editor, w.projectId).expect(403);
+      expect(denied.body).toMatchObject({
+        code: "PROJECT_PERMISSION_DENIED",
+        params: { permission: "EDITOR", action: "PROJECT_SUBMIT" },
+      });
+      const row = await prisma.project.findUniqueOrThrow({
+        where: { id: w.projectId },
+      });
+      expect(row.status).toBe("DRAFT");
+      expect(row.archivedAt).not.toBeNull();
+
+      // The editor may still edit the archived draft.
+      await http()
+        .patch(`/v1/projects/${w.projectId}`)
+        .set("Authorization", bearer(w.editor.token))
+        .send({ title: "Team Project, second cut" })
+        .expect(200);
+
+      const back = await submit(w.owner, w.projectId).expect(201);
+      expect(back.body).toMatchObject({
+        status: "PENDING_REVIEW",
+        archivedAt: null,
+      });
+    });
+
+    it("lets an editor submit a draft that was never archived", async () => {
+      const owner = await producer("owner");
+      const editor = await producer("editor");
+      const projectId = await draftProject(owner, "Never archived");
+      await http()
+        .post(`/v1/projects/${projectId}/roles`)
+        .set("Authorization", bearer(owner.token))
+        .send(ROLE_BODY)
+        .expect(201);
+      await addMember(projectId, editor, "EDITOR");
+
+      const res = await submit(editor, projectId).expect(201);
+      expect(res.body).toMatchObject({
+        status: "PENDING_REVIEW",
+        archivedAt: null,
+      });
+    });
+  });
+
   // ===========================================================================
   // 2. The permission matrix
   // ===========================================================================

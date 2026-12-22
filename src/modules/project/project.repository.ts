@@ -178,16 +178,23 @@ export class ProjectRepository {
    * screen's tick (UX phase B5). Guarded on DRAFT: of two concurrent submits
    * exactly one moves the project and stores its tick; the other gets null
    * (the service's usual 409). A project deleted since the service read it
-   * is a 404 (NotFoundError), as it was before the guard.
+   * is a 404 (NotFoundError), as it was before the guard. `unarchivedOnly`
+   * (a team member's submit, UX phase B6) also guards on archivedAt null.
    */
   async submit(
     id: string,
     data: Prisma.ProjectUncheckedUpdateManyInput,
     consents: ConsentWrite,
+    opts: { unarchivedOnly?: boolean } = {},
   ): Promise<ProjectWithRoles | null> {
     return this.prisma.$transaction(async (tx) => {
       const { count } = await tx.project.updateMany({
-        where: { id, deletedAt: null, status: "DRAFT" },
+        where: {
+          id,
+          deletedAt: null,
+          status: "DRAFT",
+          ...(opts.unarchivedOnly ? { archivedAt: null } : {}),
+        },
         data,
       });
       const fresh = await tx.project.findFirst({

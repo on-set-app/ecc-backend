@@ -81,6 +81,7 @@ import {
   assertDeadlineForSubmit,
   assertDeadlineIfSet,
 } from "./apply-deadline.rules";
+import { ProjectPermissionDeniedError } from "../project-team/project-team.errors";
 import { isArchivedDraft, isClosable } from "./project-lifecycle.rules";
 import {
   toProjectView,
@@ -680,11 +681,21 @@ export class ProjectService {
     projectId: string,
     input: SubmitProjectInput,
   ): Promise<ProjectView> {
-    const { project } = await this.expectProjectAccess(
+    const { project, permission } = await this.expectProjectAccess(
       userId,
       projectId,
       ProjectActions.PROJECT_SUBMIT,
     );
+    // UX phase B6 with B3b (decided 2026-12-22): bringing back a project the
+    // owner archived is the owner's call, like archiving it. An editor may
+    // submit a draft that was never archived; an archived one is a 403.
+    const isOwner = permission === "OWNER";
+    if (!isOwner && isArchivedDraft(project)) {
+      throw new ProjectPermissionDeniedError(
+        permission,
+        ProjectActions.PROJECT_SUBMIT,
+      );
+    }
     const producer = await this.producers.findByUserId(userId);
     if (!producer) {
       throw new ProducerProfileRequiredError(
@@ -748,6 +759,9 @@ export class ProjectService {
         archivedAt: null,
       },
       consentWrite(userId, input.consents),
+      // A member's write also requires the row still unarchived, so an
+      // archive that lands after the check above still wins (409).
+      { unarchivedOnly: !isOwner },
     );
     if (!updated) {
       throw new ProjectInvalidTransitionError(
