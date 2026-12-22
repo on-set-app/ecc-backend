@@ -241,6 +241,8 @@ describe("integration — email + password, Apple and Google sign-in (round 4)",
       email?: string | null;
       emailVerified?: boolean;
       tokenRawNonce?: string;
+      /** A nonce put in the token as is, like Google Sign-In for iOS's own. */
+      tokenNonce?: string;
       issuer?: string;
       /** Workspace domain; by default the email's own (null: none). */
       hd?: string | null;
@@ -256,6 +258,7 @@ describe("integration — email + password, Apple and Google sign-in (round 4)",
       email: args.email,
       emailVerified: args.emailVerified ?? (args.email ? true : undefined),
       rawNonce: args.tokenRawNonce,
+      nonce: args.tokenNonce,
       issuer: args.issuer,
       hd,
     });
@@ -1544,7 +1547,7 @@ describe("integration — email + password, Apple and Google sign-in (round 4)",
       expect(after.passwordHash).toBe(before.passwordHash);
     });
 
-    it("accepts a hashed nonce and is all or nothing about it", async () => {
+    it("accepts a hashed nonce, and checks it strictly when the app sends rawNonce", async () => {
       const subject = nextSub("google");
       await google(
         { subject, email },
@@ -1556,16 +1559,30 @@ describe("integration — email + password, Apple and Google sign-in (round 4)",
       );
       expect(ok.status).toBe(200);
 
-      const tokenOnly = await google({ subject, tokenRawNonce: "n-1" });
       const rawOnly = await google({ subject }, { rawNonce: "n-1" });
       const mismatch = await google(
         { subject, tokenRawNonce: "n-1" },
         { rawNonce: "n-2" },
       );
-      for (const res of [tokenOnly, rawOnly, mismatch]) {
+      for (const res of [rawOnly, mismatch]) {
         expect(res.status).toBe(401);
         expect(res.body.params.reason).toBe("NONCE_MISMATCH");
       }
+    });
+
+    it("signs in with a token carrying Google Sign-In for iOS's own nonce when the app sends no rawNonce (build 21.1)", async () => {
+      const subject = nextSub("google");
+      const created = await google(
+        { subject, email, tokenNonce: "Zq3v_x7cRkT2pL9wYbN4sA" },
+        { intent: "signup", role: "TALENT", consent: CONSENT },
+      );
+      expect(created.status).toBe(200);
+      const again = await google({
+        subject,
+        tokenNonce: "Kp8_dW2mHq5rT1xVz7nB0c",
+      });
+      expect(again.status).toBe(200);
+      expect(again.body.user.id).toBe(created.body.user.id);
     });
 
     it("accepts both spellings of Google's issuer", async () => {
