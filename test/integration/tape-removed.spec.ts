@@ -7,7 +7,6 @@ import { z } from "zod";
 import { PrismaService } from "../../src/infra/prisma/prisma.service";
 import { RedisService } from "../../src/infra/redis/redis.service";
 import { TokenService } from "../../src/modules/auth/tokens/token.service";
-import { prismaTapeKeySource } from "../../src/ops/purge-tape-objects";
 import { createTestApp, type TestApp } from "../helpers/test-app";
 
 // =============================================================================
@@ -27,9 +26,8 @@ import { createTestApp, type TestApp } from "../helpers/test-app";
 //   3. 20261218120000_remove_self_tape dropped the TapeRequest table, its
 //      status enum, Application.hasTape, ClientLink.includeTapes and the four
 //      TAPE_* notification types, and nothing in this build reads them.
-//   4. The deploy-time purge job's queries run against Postgres: the table
-//      keys while a TapeRequest table exists, "gone" after the drop, and the
-//      media-asset guard.
+//      The deploy-time purge job that emptied R2 first is gone too (its
+//      deploy step went out in #62; the objects were purged from 2026-12-19).
 // =============================================================================
 
 const PHONES = {
@@ -339,90 +337,15 @@ describe("integration — self-tape removed (simplification)", () => {
     });
 
     it("is not read or written anywhere in src, the seed or scripts", () => {
-      // The purge job is the one place that still names the table: it reads
-      // the keys from it on the deploy that drops it.
-      const allowed = new Set([
-        "src/ops/purge-tape-objects.ts",
-        "src/ops/purge-tape-objects.spec.ts",
-      ]);
       const offenders = ["src", "prisma/seed", "scripts"]
         .flatMap((dir) => tsFilesUnder(join(REPO_ROOT, dir)))
         .map((file) => file.slice(REPO_ROOT.length + 1))
-        .filter((file) => !allowed.has(file))
         .filter((file) =>
           /tape_?request|TAPE_(REQUESTED|SUBMITTED|DECLINED|CANCELLED)|tapeModule|TAPE_RETENTION/i.test(
             readFileSync(join(REPO_ROOT, file), "utf8"),
           ),
         );
       expect(offenders).toEqual([]);
-    });
-  });
-
-  describe("the purge job's queries", () => {
-    it("answer 'gone' once the table is dropped", async () => {
-      expect(await prismaTapeKeySource(prisma).tableExists()).toBe(false);
-    });
-
-    it("page the keys out of a TapeRequest table while one exists", async () => {
-      // A stand-in with the columns the job reads, inside a transaction that
-      // is rolled back, so the real schema never sees it.
-      const rollback = new Error("rollback");
-      const seen: unknown[] = [];
-      await expect(
-        prisma.$transaction(async (tx) => {
-          await tx.$executeRaw`
-            CREATE TABLE "TapeRequest" (
-              "id" text PRIMARY KEY, "videoKey" text, "thumbKey" text)`;
-          await tx.$executeRaw`
-            INSERT INTO "TapeRequest" VALUES
-              ('r1', 'talent/t1/tape/a.mp4', 'talent/t1/thumb/a.jpg'),
-              ('r2', NULL, NULL),
-              ('r3', 'talent/t2/tape/b.mp4', NULL)`;
-          const source = prismaTapeKeySource(tx);
-          seen.push(await source.tableExists());
-          seen.push(await source.keysPage("", 1));
-          seen.push(await source.keysPage("r1", 10));
-          throw rollback;
-        }),
-      ).rejects.toBe(rollback);
-
-      expect(seen).toEqual([
-        true,
-        [
-          {
-            id: "r1",
-            videoKey: "talent/t1/tape/a.mp4",
-            thumbKey: "talent/t1/thumb/a.jpg",
-          },
-        ],
-        [{ id: "r3", videoKey: "talent/t2/tape/b.mp4", thumbKey: null }],
-      ]);
-      expect(await prismaTapeKeySource(prisma).tableExists()).toBe(false);
-    });
-
-    it("keep a key a media asset still points at", async () => {
-      const w = await seed();
-      await prisma.mediaAsset.create({
-        data: {
-          talentId: w.talentId,
-          kind: "IMAGE",
-          url: `https://media.test/talent/${w.talentId}/image/a.jpg`,
-          thumbUrl: `https://media.test/talent/${w.talentId}/thumb/p.jpg`,
-        },
-      });
-
-      const kept = await prismaTapeKeySource(prisma).referencedKeys([
-        `talent/${w.talentId}/thumb/p.jpg`,
-        `talent/${w.talentId}/image/a.jpg`,
-        `talent/${w.talentId}/tape/v.mp4`,
-      ]);
-
-      expect([...kept].sort()).toEqual(
-        [
-          `talent/${w.talentId}/image/a.jpg`,
-          `talent/${w.talentId}/thumb/p.jpg`,
-        ].sort(),
-      );
     });
   });
 });
