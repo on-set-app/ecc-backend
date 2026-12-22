@@ -482,6 +482,38 @@ describe("integration — guardian-managed minors (UX B7)", () => {
         .expect(200);
     });
 
+    // B7 review, nits (b) and (d): pinned as they are, switch off.
+    it("shareable and the admin read: an approved legacy minor as before; a guardian-managed child nowhere", async () => {
+      const producer = await makeProducer();
+      const admin = await makeUser("ADMIN");
+      const guardian = await seedGuardian("APPROVED");
+      const legacy = await makeTalent({
+        isMinor: true,
+        dob: new Date(bornYearsAgo(15)),
+        guardianConsentStatus: "APPROVED",
+        visibility: "PUBLIC",
+      });
+
+      const asProducer = await http(offServer)
+        .get(`/v1/talents/${legacy.talentId}`)
+        .set(auth(producer.token))
+        .expect(200);
+      expect(asProducer.body.shareable).toBe(true);
+      expect(asProducer.body).not.toHaveProperty("guardianManaged");
+      const asAdmin = await http(offServer)
+        .get(`/v1/talents/${legacy.talentId}`)
+        .set(auth(admin.token))
+        .expect(200);
+      expect(asAdmin.body.shareable).toBe(true);
+      await http(offServer).get(`/v1/talents/${legacy.talentId}`).expect(200);
+
+      for (const token of [producer.token, admin.token, undefined]) {
+        const req = http(offServer).get(`/v1/talents/${guardian.childId}`);
+        const res = await (token ? req.set(auth(token)) : req).expect(404);
+        expect(res.body).not.toHaveProperty("shareable");
+      }
+    });
+
     it("a child cannot apply; the role and the answers are today's", async () => {
       const producer = await makeProducer();
       const guardian = await seedGuardian("APPROVED");
@@ -1365,6 +1397,20 @@ describe("integration — guardian-managed minors (UX B7)", () => {
         .send({ ageMin: 12 })
         .expect(400);
       expect(offPatch.body.params).toEqual(created.body.params);
+    });
+
+    // Nit (b): an admin's GET /v1/talents/:id of a guardian-managed profile
+    // is 404, as anonymous; the admin's view of a child is the
+    // verification queue.
+    it("the admin read of a guardian-managed child is 404", async () => {
+      const admin = await makeUser("ADMIN");
+      const guardian = await seedGuardian("APPROVED");
+      for (const path of [
+        `/v1/talents/${guardian.childId}`,
+        `/v1/public/talents/${guardian.childId}`,
+      ]) {
+        await http(onServer).get(path).set(auth(admin.token)).expect(404);
+      }
     });
 
     // Finding 2: a KID row whose ages break the KID rule (no ages, an adult

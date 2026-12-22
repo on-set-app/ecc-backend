@@ -137,7 +137,12 @@ unchanged.
   `guardianManaged: true`; never the guardian's name.
 - Applicant preview (`talent` on a producer's application rows): `guardianManaged: true`.
 - Thread counterparty on the producer's side: `guardianManaged: true`, `guardianName`.
-- Admin verification queue: `profile.guardianManaged: true`, `profile.guardianName`.
+- Admin verification queue: `profile.guardianManaged: true`, `profile.guardianName`. This is the
+  admin's only view of a child: an admin's `GET /v1/talents/:id` (or `/v1/public/talents/:id`) of a
+  guardian-managed profile is `404`, switch on or off, like the anonymous read (the admin read opens
+  only what the anonymous read opens). No admin screen in this repo reads it.
+- `idVerifiedAt` and `verifiedAt` on a guardian-managed profile are the **guardian's** ID check (the
+  account holder's), not the child's. See "The child's `idVerifiedAt`" below.
 
 ### Roles: `POST /v1/projects/:id/roles`, `PATCH /v1/roles/:id`
 
@@ -226,6 +231,44 @@ on, B7's rules apply on top of theirs; where the two met, the safer reading was 
   user carries `plan`, `planChangedAt` and, switch on, `guardian`.
 - **Messages (B2).** Threads stay on the guardian's account; B2's pins, replies and filters work
   as for any talent.
+
+## The child's `idVerifiedAt` (B7 review)
+
+The guardian's approved ID stamps `idVerifiedAt` on the one profile the account holds, the child's.
+That is kept on purpose:
+
+- It is the only record on our side of the guardian's own check: a guardian account has no profile
+  of its own, so moving it elsewhere would need a new column (a migration).
+- Consent follows it exactly (manual approval, a live Didit result), the Didit "already verified"
+  guard reads it, and the manual-rejection rule (`keepIfVerified`) relies on it.
+- Its effects: the trust ladder's ID slot ("Verified 4/4") and the applicant row's `verifiedAt`, and
+  the trust-first applicant sort (verified group first). Only children with approved consent reach
+  a KID role, and approved consent goes with the stamp, so every child on a KID role sorts in the
+  verified group; a child whose guardian's approval is withdrawn loses both at once. Adults and
+  children never share a role, so the stamp never ranks a child above an adult.
+- The app should label it as the guardian's ID on a guardian-managed profile (`guardianManaged`).
+
+## Didit and the guardian's age (B7 review)
+
+A live Didit approval approves the guardian's consent with no check that the ID holder is an adult.
+We have no date of birth to check: the decision we fetch (`GET /v3/session/{id}/decision/`) is
+parsed down to `session_id`, `workflow_id`, `vendor_data`, `status`, `session_url` and
+`expires_at` (`didit.client.ts`), unknown keys are dropped, provider bodies are never logged, and
+`DiditVerification` stores no document data. So nothing was added. To refuse an under-18 holder we
+need one of:
+
+1. **The document's date of birth in the decision** of our workflow (an ID-verification block with
+   the holder's date of birth, or an age), confirmed against a real decision from our live workflow
+   (field name, format, and whether it is always present on `Approved`). Then `reconcile` would,
+   for an account holding a guardian-managed profile, record an `Approved` decision whose holder is
+   under 18 as `REJECTED` with a reason ("The ID holder must be 18 or over to act as a guardian"),
+   leave consent and `idVerifiedAt` unset, and queue it for an admin.
+2. **A minimum-age rule in the Didit workflow itself**, so an under-18 document comes back
+   `Declined`: no code change (it maps to `REJECTED` today), but it applies to every talent check
+   on that workflow, or needs a separate workflow for guardian accounts.
+
+The manual review path is unchanged: an admin approving a guardian's `NATIONAL_ID` / `PASSPORT`
+sees the document.
 
 ## Switch turned off with data in place
 
