@@ -238,9 +238,9 @@ export const ErrorCodes = {
   // UX phase B5: a tick kind that is unknown, or not one this endpoint takes
   // (400, params.field names the item).
   CONSENT_KIND_NOT_ALLOWED: "CONSENT_KIND_NOT_ALLOWED",
-  // UX phase B8: a tick the action cannot go without is missing (400,
-  // params.field = "consents"). Today only a GENERAL report's
-  // REPORT_GOOD_FAITH; no shipped build sends a GENERAL report.
+  // A tick the action cannot go without is missing (400, params.field names
+  // the list). UX phase B8: a GENERAL report's REPORT_GOOD_FAITH; UX phase B7:
+  // guardian setup's GUARDIAN_CONSENT. No shipped build sends either request.
   CONSENT_REQUIRED: "CONSENT_REQUIRED",
 
   // Verification
@@ -424,14 +424,13 @@ export const ErrorCodes = {
   //                              profile is made by guardian setup
   //   GUARDIAN_CHILD_AGE_INVALID 400 the child's dob is not under 18, or is in
   //                              the future (params.field = "dob")
-  //   CONSENT_REQUIRED           400 a required tick is missing (params.field,
-  //                              params.kind)
+  //   CONSENT_REQUIRED           400 a required tick is missing (defined with
+  //                              the B5 consent codes above; shared with B8)
   //   ROLE_KID_AGE_RANGE         400 a role for guardian-managed minors needs an
   //                              upper age and ages under 18 (params.field)
   GUARDIAN_ACCOUNT_REQUIRED: "GUARDIAN_ACCOUNT_REQUIRED",
   GUARDIAN_SETUP_REQUIRED: "GUARDIAN_SETUP_REQUIRED",
   GUARDIAN_CHILD_AGE_INVALID: "GUARDIAN_CHILD_AGE_INVALID",
-  CONSENT_REQUIRED: "CONSENT_REQUIRED",
   ROLE_KID_AGE_RANGE: "ROLE_KID_AGE_RANGE",
 } as const;
 
