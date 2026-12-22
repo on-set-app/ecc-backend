@@ -1,6 +1,10 @@
 import { Injectable } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
-import type { ProducerProfile, ProjectStatus } from "@prisma/client";
+import type {
+  ProducerProfile,
+  ProjectStatus,
+  RoleAgeGroup,
+} from "@prisma/client";
 import { ulid } from "ulid";
 
 import {
@@ -8,7 +12,6 @@ import {
   CreateProjectCoverUrlInput,
   PROJECT_COVER_KEY_SEGMENT,
   ProjectCoverUrlView,
-  AddRoleInput,
   CLOSE_BLOCKERS_NAMED_MAX,
   CreateProjectInput,
   LIVE_APPLICATION_STATUSES,
@@ -21,7 +24,6 @@ import {
   ReopenApplicationsInput,
   RoleView,
   UpdateProjectInput,
-  UpdateRoleInput,
   type SubmitProjectInput,
   type RoleSkillsUpdatedPayload,
   type ProjectDatesChangedPayload,
@@ -33,6 +35,8 @@ import {
   hasShootEnded,
   isAdultAgeRangeValid,
   isProjectCityValid,
+  KID_ROLE_AGE_MAX,
+  kidRoleAgeIssue,
   normalizeShootDays,
   ProjectActions,
   type ProjectAction,
@@ -47,6 +51,7 @@ import {
 } from "../../common/errors/app-error";
 import {
   MediaUploadMissingError,
+  ProducerNotVerifiedError,
   ProducerProfileRequiredError,
   ProjectCityInvalidError,
   ProjectCoverKeyInvalidError,
@@ -60,6 +65,7 @@ import {
   ProjectRequiresRoleError,
   ProjectRoleDeadlinePassedError,
   RoleAgeBelowAdultError,
+  RoleKidAgeRangeError,
   RoleNotClosableError,
   RoleNotDeletableError,
   RoleNotEditableError,
@@ -67,6 +73,8 @@ import {
 } from "../../common/errors/domain-errors";
 import { R2Service } from "../../infra/media/r2.service";
 import { consentWrite } from "../consent/consent-write";
+import { GuardianMinors } from "../guardian/guardian-minors";
+import { producerVerifiedNow } from "../guardian/minor-reach";
 import { ProducerRepository } from "../producer/producer.repository";
 import {
   permissionOf,
@@ -98,6 +106,7 @@ import {
   type LiveBookingBlocker,
 } from "./project.repository";
 import { roleCriteriaChanged, roleCriteriaColumns } from "./role-criteria";
+import type { AddRoleWrite, UpdateRoleWrite } from "./role-body.pipe";
 import { RoleRepository, type RoleWithProject } from "./role.repository";
 import { emitSettled } from "../../common/events/emit-settled";
 
@@ -141,6 +150,8 @@ export class ProjectService {
     private readonly projectTypes: ProjectTypeTaxonomyService,
     // UX phase B6: the owner or a team member whose permission allows it.
     private readonly access: ProjectAccessService,
+    // UX phase B7: roles for guardian-managed minors.
+    private readonly guardianMinors: GuardianMinors,
   ) {}
 
   /**
@@ -713,8 +724,15 @@ export class ProjectService {
       );
     }
     // A draft saved before the no-minor-roles decision can still hold one.
-    if (project.roles.some((r) => !isAdultAgeRangeValid(r))) {
-      throw new RoleAgeBelowAdultError(ROLE_AGE_BELOW_ADULT_MESSAGE);
+    // UX phase B7: with the switch on, a role for guardian-managed minors
+    // follows its own rule instead (and needs a verified owner).
+    for (const role of project.roles) this.assertRoleAges(role);
+    for (const role of project.roles) {
+      await this.assertKidRoleOwner(
+        role,
+        project.producerId,
+        async () => producer,
+      );
     }
     // ON-SET Phase 8 (D2): shoot dates required at SUBMIT, not at create.
     // The T-2 reminder, the shoot-day notification, the hub's next shoot and
@@ -1234,9 +1252,9 @@ export class ProjectService {
   async addRole(
     userId: string,
     projectId: string,
-    input: AddRoleInput,
+    input: AddRoleWrite,
   ): Promise<RoleView> {
-    const { project } = await this.expectProjectAccess(
+    const { project, producer } = await this.expectProjectAccess(
       userId,
       projectId,
       ProjectActions.ROLE_EDIT,
@@ -1256,6 +1274,21 @@ export class ProjectService {
         "The project's deadline has passed",
         "The deadline for this project has passed. Move the deadline to add roles.",
         { applyDeadline: project.applyDeadline.toISOString() },
+      );
+    }
+    // UX phase B7: the schema checked an adult role's ages; a role for
+    // guardian-managed minors (switch on) is checked here.
+    if (input.ageGroup === "KID") {
+      const kidRole = {
+        ageGroup: input.ageGroup,
+        ageMin: input.ageMin ?? null,
+        ageMax: input.ageMax ?? null,
+      };
+      this.assertRoleAges(kidRole);
+      await this.assertKidRoleOwner(
+        kidRole,
+        project.producerId,
+        async () => producer,
       );
     }
     // QA 2026-11-02: a new role on a live call is new public content, so the
@@ -1282,8 +1315,8 @@ export class ProjectService {
         categories: [input.category],
         requiredSkills: input.requiredSkills,
         preferredSkills: input.preferredSkills,
-        // Only ADULT is writable; the schema rejects KID until kid accounts
-        // ship. Undefined stays NULL — "the producer did not say".
+        // ADULT, or (UX phase B7, switch on) KID. Undefined stays NULL —
+        // "the producer did not say".
         ageGroup: input.ageGroup ?? null,
         dialects: input.dialects,
         payStatus: input.payStatus,
@@ -1303,7 +1336,7 @@ export class ProjectService {
   async updateRole(
     userId: string,
     roleId: string,
-    input: UpdateRoleInput,
+    input: UpdateRoleWrite,
   ): Promise<RoleView> {
     // RoleWithProject is the role row with the parent project joined on
     // `.project` — fields are flat, not nested under `role`.
@@ -1320,6 +1353,15 @@ export class ProjectService {
       );
     }
     this.assertMergedRoleInvariants(role, input);
+    // UX phase B7: any edit of a role for guardian-managed minors (as it
+    // will be) needs a verified owner.
+    await this.assertKidRoleOwner(
+      {
+        ageGroup: input.ageGroup === undefined ? role.ageGroup : input.ageGroup,
+      },
+      role.project.producerId,
+      () => this.producers.findByUserId(userId),
+    );
     const patch = this.toRolePatchData(input);
     const updated =
       isLive &&
@@ -1353,7 +1395,7 @@ export class ProjectService {
    */
   private roleTermsChanged(
     role: RoleWithProject,
-    input: UpdateRoleInput,
+    input: UpdateRoleWrite,
   ): boolean {
     const differs = <T>(next: T | undefined, prev: T): boolean =>
       next !== undefined && next !== prev;
@@ -1454,16 +1496,86 @@ export class ProjectService {
       );
     }
     // A legacy role closed for targeting minors stays closed until its
-    // range is fixed (decision 2026-11-02: no minor roles).
-    if (!isAdultAgeRangeValid(role)) {
-      throw new RoleAgeBelowAdultError(ROLE_AGE_BELOW_ADULT_MESSAGE);
-    }
+    // range is fixed (decision 2026-11-02: no minor roles). UX phase B7: a
+    // role for guardian-managed minors follows its own rule (switch on).
+    this.assertRoleAges(role);
+    await this.assertKidRoleOwner(role, project.producerId, () =>
+      this.producers.findByUserId(userId),
+    );
     return toRoleView(await this.roles.reopen(role.id, now));
   }
 
   // ===========================================================================
   // Role helpers
   // ===========================================================================
+
+  /**
+   * The age rule a role must meet to be stored, published or reopened, on
+   * its ages as they will be. Decision 2026-11-02: every role targets 18+.
+   * UX phase B7, switch on: a role for guardian-managed minors instead needs
+   * an upper age and both bounds under 18.
+   */
+  private assertRoleAges(role: {
+    readonly ageGroup: RoleAgeGroup | null;
+    readonly ageMin: number | null;
+    readonly ageMax: number | null;
+  }): void {
+    if (!this.isKidRoleNow(role)) {
+      if (!isAdultAgeRangeValid(role)) {
+        // Switch on, a role body's ages are checked here rather than by its
+        // schema, so the answer names the field as the schema's would.
+        throw new RoleAgeBelowAdultError(
+          ROLE_AGE_BELOW_ADULT_MESSAGE,
+          undefined,
+          this.guardianMinors.isOn() ? { field: "ageMin" } : undefined,
+        );
+      }
+      return;
+    }
+    const field = kidRoleAgeIssue(role);
+    if (field !== null) {
+      throw new RoleKidAgeRangeError(
+        `A role for guardian-managed minors needs an upper age, and ages up to ${KID_ROLE_AGE_MAX}`,
+        undefined,
+        { field },
+      );
+    }
+  }
+
+  /**
+   * UX phase B7: a role for guardian-managed minors is created, edited,
+   * submitted and reopened only on a project whose owner's producer
+   * verification is approved now. With UX phase B6 a team member acts for
+   * the project's producer, so the owner's badge is the one read (B7
+   * decision 6), never the member's own. `caller` (the acting producer) and
+   * the owner are read only for such a role.
+   */
+  private async assertKidRoleOwner(
+    role: { readonly ageGroup: RoleAgeGroup | null },
+    projectProducerId: string,
+    caller: () => Promise<ProducerProfile | null>,
+  ): Promise<void> {
+    if (!this.isKidRoleNow(role)) return;
+    const acting = await caller();
+    const isOwner = acting !== null && acting.id === projectProducerId;
+    const owner = isOwner
+      ? acting
+      : await this.producers.findById(projectProducerId);
+    if (!owner || !producerVerifiedNow(owner)) {
+      throw new ProducerNotVerifiedError(
+        isOwner
+          ? "Verify your account to cast guardian-managed minors"
+          : "The project owner's account must be verified to cast guardian-managed minors",
+      );
+    }
+  }
+
+  /** UX phase B7: a role for guardian-managed minors, with the switch on. */
+  private isKidRoleNow(role: {
+    readonly ageGroup: RoleAgeGroup | null;
+  }): boolean {
+    return this.guardianMinors.isOn() && role.ageGroup === "KID";
+  }
 
   /**
    * Loads a role + parent project and asserts the actor may edit the
@@ -1496,7 +1608,7 @@ export class ProjectService {
    * the Zod schema — null clears, undefined leaves alone.
    */
   private toRolePatchData(
-    input: UpdateRoleInput,
+    input: UpdateRoleWrite,
   ): Parameters<RoleRepository["update"]>[1] {
     const data: Parameters<RoleRepository["update"]>[1] = {};
     if (input.title !== undefined)
@@ -1533,7 +1645,7 @@ export class ProjectService {
   /** min <= max for one look range across (DB ⊕ patch); null sides are open. */
   private assertMergedRange(
     role: RoleWithProject,
-    input: UpdateRoleInput,
+    input: UpdateRoleWrite,
     minKey: "heightMinCm" | "weightMinKg",
     maxKey: "heightMaxCm" | "weightMaxKg",
   ): void {
@@ -1559,7 +1671,7 @@ export class ProjectService {
    */
   private assertMergedRoleInvariants(
     role: RoleWithProject,
-    input: UpdateRoleInput,
+    input: UpdateRoleWrite,
   ): void {
     // Both branches resolve to `Int | null` (never undefined): DB columns
     // are non-undefined by Prisma's type, and the patch-side null/value
@@ -1580,10 +1692,13 @@ export class ProjectService {
     this.assertMergedRange(role, input, "heightMinCm", "heightMaxCm");
     this.assertMergedRange(role, input, "weightMinKg", "weightMaxKg");
     // An under-18 bound can arrive in a patch that does not repeat the other
-    // bound; the merged range is what must target 18+ (no minor roles).
-    if (!isAdultAgeRangeValid({ ageMin: mergedAgeMin, ageMax: mergedAgeMax })) {
-      throw new RoleAgeBelowAdultError(ROLE_AGE_BELOW_ADULT_MESSAGE);
-    }
+    // bound; the merged range is what must meet the age rule (UX phase B7:
+    // for the group the role will have).
+    this.assertRoleAges({
+      ageGroup: input.ageGroup === undefined ? role.ageGroup : input.ageGroup,
+      ageMin: mergedAgeMin,
+      ageMax: mergedAgeMax,
+    });
     const mergedPayStatus =
       input.payStatus === undefined ? role.payStatus : input.payStatus;
     const mergedPayAmount =

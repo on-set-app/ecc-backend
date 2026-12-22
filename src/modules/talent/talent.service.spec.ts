@@ -19,6 +19,7 @@ import type { ProducerRepository } from "../producer/producer.repository";
 
 import { SkillPickValidator } from "../skill-taxonomy/skill-picks";
 import type { SkillTaxonomyService } from "../skill-taxonomy/skill-taxonomy.service";
+import { GuardianMinors } from "../guardian/guardian-minors";
 
 import { TalentService } from "./talent.service";
 import type { TalentRepository } from "./talent.repository";
@@ -159,6 +160,7 @@ function baseProfile(overrides: Partial<TalentProfile> = {}): TalentProfile {
     guardianPhone: null,
     guardianConsentUrl: null,
     guardianConsentStatus: null,
+    guardianSetupAt: null,
     stageName: null,
     slug: null,
     weightKg: null,
@@ -218,6 +220,7 @@ describe("TalentService", () => {
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
       seedSkillPicks(),
+      GuardianMinors.fixed(false),
     );
     const created = await svc.createForUser("u1", {
       displayName: "Omar",
@@ -246,6 +249,7 @@ describe("TalentService", () => {
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
       seedSkillPicks(),
+      GuardianMinors.fixed(false),
     );
     // Canonical taxonomy values: 'جيتار' takes a PRO level; 'طبخ' is
     // unleveled (Practical group).
@@ -291,6 +295,7 @@ describe("TalentService", () => {
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
       seedSkillPicks(),
+      GuardianMinors.fixed(false),
     );
     await svc.updateOwn("u1", {
       skillsDetailed: [{ skill: "بيانو", level: "هوبي" }],
@@ -309,6 +314,7 @@ describe("TalentService", () => {
         makeProducerStub() as unknown as ProducerRepository,
         makeEventsStub(),
         seedSkillPicks(),
+        GuardianMinors.fixed(false),
       );
 
     it("refuses an unknown skill or an off-scale level before writing", async () => {
@@ -393,6 +399,7 @@ describe("TalentService", () => {
         new SkillPickValidator({
           index: async () => licensed,
         } as unknown as SkillTaxonomyService),
+        GuardianMinors.fixed(false),
       );
       const repo = (svc as unknown as { repo: RepoMock }).repo;
       repo.findByUserId.mockResolvedValue(
@@ -449,6 +456,7 @@ describe("TalentService", () => {
       makeProducerStub() as unknown as ProducerRepository,
       events as unknown as import("@nestjs/event-emitter").EventEmitter2,
       seedSkillPicks(),
+      GuardianMinors.fixed(false),
     );
     await svc.updateOwn("u1", { skills: ["بيانو"] });
 
@@ -473,6 +481,7 @@ describe("TalentService", () => {
       makeProducerStub() as unknown as ProducerRepository,
       events as unknown as import("@nestjs/event-emitter").EventEmitter2,
       seedSkillPicks(),
+      GuardianMinors.fixed(false),
     );
     await svc.updateOwn("u1", { bio: "مجرد تحديث نبذة" });
 
@@ -487,6 +496,7 @@ describe("TalentService", () => {
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
       seedSkillPicks(),
+      GuardianMinors.fixed(false),
     );
     await svc.updateOwn("u1", {
       bio: "Actor since 2015. Call 01011122233 or me@mail.com",
@@ -509,6 +519,7 @@ describe("TalentService", () => {
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
       seedSkillPicks(),
+      GuardianMinors.fixed(false),
     );
     await expect(
       svc.createForUser("u1", {
@@ -542,6 +553,7 @@ describe("TalentService", () => {
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
       seedSkillPicks(),
+      GuardianMinors.fixed(false),
     );
     const updated = await svc.updateOwn("u1", {
       displayName: "New Name",
@@ -564,6 +576,7 @@ describe("TalentService", () => {
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
       seedSkillPicks(),
+      GuardianMinors.fixed(false),
     );
     await expect(svc.updateOwn("u1", { bio: "x" })).rejects.toBeInstanceOf(
       NotFoundError,
@@ -583,6 +596,7 @@ describe("TalentService", () => {
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
       seedSkillPicks(),
+      GuardianMinors.fixed(false),
     );
     const view = await svc.getPublicView("t1");
     expect(view.age).toBeNull();
@@ -599,6 +613,7 @@ describe("TalentService", () => {
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
       seedSkillPicks(),
+      GuardianMinors.fixed(false),
     );
     const view = await svc.getPublicView("t1");
     expect(view.city).toBeNull();
@@ -612,6 +627,7 @@ describe("TalentService", () => {
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
       seedSkillPicks(),
+      GuardianMinors.fixed(false),
     );
     await expect(
       svc.getPublicView("t1", { userId: "otherUser", role: "TALENT" }),
@@ -638,6 +654,7 @@ describe("TalentService", () => {
         makeProducerStub() as unknown as ProducerRepository,
         makeEventsStub(),
         seedSkillPicks(),
+        GuardianMinors.fixed(false),
       );
       await expect(
         svc.getPublicView("t1", { userId: "otherUser", role: "TALENT" }),
@@ -669,6 +686,7 @@ describe("TalentService", () => {
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
       seedSkillPicks(),
+      GuardianMinors.fixed(false),
     );
 
     const stranger = await svc.getPublicView("t1", {
@@ -704,6 +722,7 @@ describe("TalentService", () => {
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
       seedSkillPicks(),
+      GuardianMinors.fixed(false),
     );
     const view = await svc.getPublicView("t1", {
       userId: "u1",
@@ -724,6 +743,7 @@ describe("TalentService — Phase 4 comp-card", () => {
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
       seedSkillPicks(),
+      GuardianMinors.fixed(false),
     );
   }
 
@@ -898,6 +918,7 @@ describe("TalentService.updateOwn — one-time prompts", () => {
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
       seedSkillPicks(),
+      GuardianMinors.fixed(false),
     );
     await svc.updateOwn("u1", input);
     expect(repo.update).toHaveBeenCalledTimes(1);
@@ -968,6 +989,7 @@ describe("TalentService — external credits", () => {
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
       seedSkillPicks(),
+      GuardianMinors.fixed(false),
     );
   }
 
@@ -1067,6 +1089,7 @@ describe("TalentService.search", () => {
       producers as unknown as ProducerRepository,
       makeEventsStub(),
       seedSkillPicks(),
+      GuardianMinors.fixed(false),
     );
 
     await expect(
@@ -1090,6 +1113,7 @@ describe("TalentService.search", () => {
       producers as unknown as ProducerRepository,
       makeEventsStub(),
       seedSkillPicks(),
+      GuardianMinors.fixed(false),
     );
 
     await expect(
@@ -1136,6 +1160,7 @@ describe("TalentService.search", () => {
       producers as unknown as ProducerRepository,
       makeEventsStub(),
       seedSkillPicks(),
+      GuardianMinors.fixed(false),
     );
 
     const result = await svc.search("u1", { limit: 20 } as never);
@@ -1158,6 +1183,7 @@ describe("TalentService.search", () => {
       makeProducerStub(true) as unknown as ProducerRepository,
       makeEventsStub(),
       seedSkillPicks(),
+      GuardianMinors.fixed(false),
     );
 
     await svc.search("u1", { limit: 20, q: "nour" } as never);
@@ -1176,6 +1202,7 @@ describe("TalentService.search", () => {
       producers as unknown as ProducerRepository,
       makeEventsStub(),
       seedSkillPicks(),
+      GuardianMinors.fixed(false),
     );
 
     const result = await svc.search("u1", { limit: 20 } as never);
@@ -1202,6 +1229,7 @@ describe("TalentService.search", () => {
       producers as unknown as ProducerRepository,
       makeEventsStub(),
       seedSkillPicks(),
+      GuardianMinors.fixed(false),
     );
 
     await svc.search("u1", { ageMin: 25, ageMax: 35, limit: 20 } as never);
@@ -1238,6 +1266,7 @@ describe("TalentService.search", () => {
       producers as unknown as ProducerRepository,
       makeEventsStub(),
       seedSkillPicks(),
+      GuardianMinors.fixed(false),
     );
 
     await svc.search("u1", { openToTravel: true, limit: 20 } as never);
@@ -1263,6 +1292,7 @@ describe("TalentService.search", () => {
       producers as unknown as ProducerRepository,
       makeEventsStub(),
       seedSkillPicks(),
+      GuardianMinors.fixed(false),
     );
 
     await svc.search("u1", { limit: 20 } as never);
@@ -1309,6 +1339,7 @@ describe("TalentService.search", () => {
       producers as unknown as ProducerRepository,
       makeEventsStub(),
       seedSkillPicks(),
+      GuardianMinors.fixed(false),
     );
 
     const result = await svc.search("u1", { limit: 20 } as never);
@@ -1351,6 +1382,7 @@ describe("TalentService.getPublicView — producer gating", () => {
       producer as unknown as ProducerRepository,
       makeEventsStub(),
       seedSkillPicks(),
+      GuardianMinors.fixed(false),
     );
   }
   const PRODUCER_VIEWER = { userId: "u-prod", role: "PRODUCER" as const };
@@ -1729,6 +1761,7 @@ describe("TalentService.getPublicView — audiences (QA 2026-11-02)", () => {
       } as unknown as ProducerRepository,
       makeEventsStub(),
       seedSkillPicks(),
+      GuardianMinors.fixed(false),
     );
   }
   function profile() {
@@ -1845,6 +1878,7 @@ describe("TalentService.getPublicView — saved flag (B5)", () => {
       } as unknown as ProducerRepository,
       makeEventsStub(),
       seedSkillPicks(),
+      GuardianMinors.fixed(false),
     );
   }
 
@@ -1965,6 +1999,7 @@ describe("TalentService — redaction of public text (QA 2026-11-02)", () => {
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
       seedSkillPicks(),
+      GuardianMinors.fixed(false),
     );
   }
 
@@ -2028,6 +2063,7 @@ describe("TalentService.listBlockedProducers", () => {
       makeProducerStub() as unknown as ProducerRepository,
       makeEventsStub(),
       seedSkillPicks(),
+      GuardianMinors.fixed(false),
     );
   }
 

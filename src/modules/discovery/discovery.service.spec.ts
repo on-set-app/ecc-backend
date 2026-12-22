@@ -2,6 +2,8 @@ import type { Project, Role } from "@prisma/client";
 
 import { MATCH_TIER_STRONG } from "@shared";
 
+import { GuardianMinors } from "../guardian/guardian-minors";
+
 import { DiscoveryService, toMatchInput } from "./discovery.service";
 import type {
   DiscoverableRoleRow,
@@ -137,7 +139,7 @@ function makeRow(
 function makeService(
   talentProfile: { id: string; userId: string } | null = null,
   // B4: READINESS_MATCH_CAP, off by default as in production.
-  opts: { readinessMatchCap?: boolean } = {},
+  opts: { readinessMatchCap?: boolean; guardianMinors?: boolean } = {},
 ) {
   const repo = makeRepo();
   const talents = makeTalents(talentProfile);
@@ -150,6 +152,7 @@ function makeService(
     talents as unknown as ConstructorParameters<typeof DiscoveryService>[1],
     events as unknown as ConstructorParameters<typeof DiscoveryService>[2],
     config as unknown as ConstructorParameters<typeof DiscoveryService>[3],
+    GuardianMinors.fixed(opts.guardianMinors === true),
   );
   return { svc, repo, talents, events };
 }
@@ -767,6 +770,48 @@ describe("DiscoveryService — saved drafts", () => {
   });
 });
 
+describe("UX phase B7: which roles a reader sees", () => {
+  const cases = [
+    { switchOn: false, isMinor: true, audience: "ALL" },
+    { switchOn: false, isMinor: false, audience: "ALL" },
+    { switchOn: true, isMinor: true, audience: "KID_ONLY" },
+    { switchOn: true, isMinor: false, audience: "NO_KID" },
+  ] as const;
+
+  it.each(cases)(
+    "switch on=$switchOn, minor=$isMinor: role detail and save read $audience",
+    async ({ switchOn, isMinor, audience }) => {
+      const { svc, repo } = makeService(makeProfile({ isMinor }), {
+        guardianMinors: switchOn,
+      });
+      repo.findOpenById.mockResolvedValue(null);
+
+      await expect(svc.getOpenRole("u1", "r1")).rejects.toThrow(/not found/i);
+      await expect(svc.saveRole("u1", "r1")).rejects.toThrow(/not found/i);
+
+      expect(repo.findOpenById).toHaveBeenNthCalledWith(1, "r1", audience);
+      expect(repo.findOpenById).toHaveBeenNthCalledWith(2, "r1", audience);
+    },
+  );
+
+  it("saved-search alerts read adults' roles: ALL with the switch off, NO_KID with it on", async () => {
+    for (const [switchOn, audience] of [
+      [false, "ALL"],
+      [true, "NO_KID"],
+    ] as const) {
+      const { svc, repo } = makeService(null, { guardianMinors: switchOn });
+      const countWentLive = jest.fn().mockResolvedValue(0);
+      Object.assign(repo, { countWentLive });
+      await svc.countNewRolesForSearch(
+        {},
+        { blockedProducerIds: [] },
+        { after: new Date(0), until: new Date() },
+      );
+      expect(countWentLive.mock.calls[0][0]).toMatchObject({ audience });
+    }
+  });
+});
+
 describe("DiscoveryService.sweepSavedRoleDeadlines", () => {
   const due = [
     {
@@ -881,6 +926,7 @@ describe("DiscoveryService — saved-search alert reads", () => {
         projectTypeKey: undefined,
         projectTypeGroup: undefined,
         excludeProducerIds: ["p9"],
+        audience: "ALL",
       },
       window,
     );

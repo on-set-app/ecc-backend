@@ -24,6 +24,7 @@ import {
 import { fakeProjectAccess } from "../../../test/helpers/project-access";
 import { ProjectPermissionDeniedError } from "../project-team/project-team.errors";
 import type { ProducerRepository } from "../producer/producer.repository";
+import { GuardianMinors } from "../guardian/guardian-minors";
 
 import { ProjectService } from "./project.service";
 import type { ProjectWithRoles } from "./project.mapper";
@@ -144,6 +145,7 @@ function makeRoleRow(overrides: Partial<Role> = {}): Role {
 
 function makeService(
   profile: Partial<ProducerProfile> | null = { id: "p1", userId: "u1" },
+  guardianMinors = false,
 ) {
   const repo = makeRepo();
   const roleRepo = makeRoleRepo();
@@ -183,6 +185,7 @@ function makeService(
     r2 as unknown as ConstructorParameters<typeof ProjectService>[4],
     projectTypes as unknown as ConstructorParameters<typeof ProjectService>[5],
     access,
+    GuardianMinors.fixed(guardianMinors),
   );
   return { svc, repo, roleRepo, producers, r2, team };
 }
@@ -2191,6 +2194,208 @@ describe("ProjectService.reopenRole", () => {
       status: 400,
     });
     expect(roleRepo.reopen).not.toHaveBeenCalled();
+  });
+});
+
+describe("UX phase B7: roles for guardian-managed minors", () => {
+  const VERIFIED = {
+    id: "p1",
+    userId: "u1",
+    verified: true,
+    verificationExpiresAt: null,
+  };
+  const KID_ROLE = {
+    ...validAddRoleInput,
+    ageGroup: "KID" as const,
+    ageMin: 8,
+    ageMax: 12,
+  };
+
+  it("switch on: a verified owner adds a KID role", async () => {
+    const { svc, repo, roleRepo } = makeService(VERIFIED, true);
+    repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
+    roleRepo.create.mockResolvedValue(makeRoleRow());
+
+    await svc.addRole("u1", "pr1", KID_ROLE);
+
+    expect(roleRepo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ ageGroup: "KID", ageMin: 8, ageMax: 12 }),
+      {},
+    );
+  });
+
+  it.each([
+    ["no upper age", { ageMax: undefined }, "ageMax"],
+    ["an upper age of 18", { ageMax: 18 }, "ageMax"],
+  ] as const)(
+    "switch on: a KID role with %s is ROLE_KID_AGE_RANGE",
+    async (_label, patch, field) => {
+      const { svc, repo, roleRepo } = makeService(VERIFIED, true);
+      repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
+
+      await expect(
+        svc.addRole("u1", "pr1", { ...KID_ROLE, ...patch }),
+      ).rejects.toMatchObject({
+        code: "ROLE_KID_AGE_RANGE",
+        status: 400,
+        params: { field },
+      });
+      expect(roleRepo.create).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["unverified", { verified: false }],
+    ["past its expiry", { verificationExpiresAt: new Date("2026-01-01") }],
+  ])(
+    "switch on: a producer %s cannot add a KID role",
+    async (_label, patch) => {
+      const { svc, repo, roleRepo } = makeService(
+        { ...VERIFIED, ...patch },
+        true,
+      );
+      repo.findById.mockResolvedValue(withRoles(makeProjectRow()));
+
+      await expect(svc.addRole("u1", "pr1", KID_ROLE)).rejects.toMatchObject({
+        code: "PRODUCER_NOT_VERIFIED",
+        status: 403,
+      });
+      expect(roleRepo.create).not.toHaveBeenCalled();
+    },
+  );
+
+  it("switch on: turning a role into a KID role checks its stored ages", async () => {
+    const { svc, roleRepo } = makeService(VERIFIED, true);
+    roleRepo.findByIdWithProject.mockResolvedValue({
+      ...makeRoleRow({ ageMin: 25, ageMax: 35 }),
+      project: makeProjectRow(),
+    });
+
+    await expect(
+      svc.updateRole("u1", "r1", { ageGroup: "KID" }),
+    ).rejects.toMatchObject({
+      code: "ROLE_KID_AGE_RANGE",
+      params: { field: "ageMax" },
+    });
+
+    roleRepo.update.mockResolvedValue(makeRoleRow());
+    await svc.updateRole("u1", "r1", {
+      ageGroup: "KID",
+      ageMin: 8,
+      ageMax: 12,
+    });
+    expect(roleRepo.update).toHaveBeenCalledWith(
+      "r1",
+      expect.objectContaining({ ageGroup: "KID", ageMin: 8, ageMax: 12 }),
+    );
+  });
+
+  it("switch on: an unverified owner cannot edit a KID role", async () => {
+    const { svc, roleRepo } = makeService(
+      { ...VERIFIED, verified: false },
+      true,
+    );
+    roleRepo.findByIdWithProject.mockResolvedValue({
+      ...makeRoleRow({ ageGroup: "KID", ageMin: 8, ageMax: 12 }),
+      project: makeProjectRow(),
+    });
+
+    await expect(
+      svc.updateRole("u1", "r1", { title: "New title" }),
+    ).rejects.toMatchObject({ code: "PRODUCER_NOT_VERIFIED" });
+    expect(roleRepo.update).not.toHaveBeenCalled();
+  });
+
+  it("switch on: an under-18 age on a role for adults names its field", async () => {
+    const { svc, roleRepo } = makeService(VERIFIED, true);
+    roleRepo.findByIdWithProject.mockResolvedValue({
+      ...makeRoleRow(),
+      project: makeProjectRow(),
+    });
+
+    await expect(
+      svc.updateRole("u1", "r1", { ageMin: 12 }),
+    ).rejects.toMatchObject({
+      code: "ROLE_AGE_BELOW_ADULT",
+      params: { field: "ageMin" },
+    });
+  });
+
+  it("reopening a closed KID role: refused as before with the switch off, allowed on", async () => {
+    const closedKid = {
+      ...makeRoleRow({
+        closedAt: new Date("2026-11-01T10:00:00Z"),
+        ageGroup: "KID",
+        ageMin: 8,
+        ageMax: 12,
+      }),
+      project: makeProjectRow({ status: "PUBLISHED" }),
+    };
+
+    const off = makeService(VERIFIED, false);
+    off.roleRepo.findByIdWithProject.mockResolvedValue(closedKid);
+    await expect(off.svc.reopenRole("u1", "r1")).rejects.toMatchObject({
+      code: "ROLE_AGE_BELOW_ADULT",
+    });
+
+    const on = makeService(VERIFIED, true);
+    on.roleRepo.findByIdWithProject.mockResolvedValue(closedKid);
+    on.roleRepo.reopen.mockResolvedValue(makeRoleRow({ closedAt: null }));
+    await on.svc.reopenRole("u1", "r1");
+    expect(on.roleRepo.reopen).toHaveBeenCalled();
+  });
+
+  // UX phase B6: a team member acts for the project's producer, so a role
+  // for guardian-managed minors needs the owner's badge, not the member's.
+  describe("a team member (UX phase B6)", () => {
+    const LIVE = { verified: true, verificationExpiresAt: null };
+    const NONE = { verified: false, verificationExpiresAt: null };
+    function asEditor(
+      member: Partial<ProducerProfile>,
+      owner: Partial<ProducerProfile>,
+    ) {
+      const made = makeService({ id: "p1", userId: "u1", ...member }, true);
+      made.team.members["pr1:u1"] = "EDITOR";
+      const project = makeProjectRow({ producerId: "p2" });
+      made.repo.findById.mockResolvedValue(withRoles(project));
+      made.roleRepo.findByIdWithProject.mockResolvedValue({
+        ...makeRoleRow({ ageGroup: "KID", ageMin: 8, ageMax: 12 }),
+        project,
+      });
+      made.producers.findById.mockResolvedValue({
+        id: "p2",
+        userId: "u2",
+        ...owner,
+      });
+      return made;
+    }
+
+    it("adds and edits a KID role on a verified owner's project, unverified themselves", async () => {
+      const { svc, roleRepo, producers } = asEditor(NONE, LIVE);
+      roleRepo.create.mockResolvedValue(makeRoleRow());
+      roleRepo.update.mockResolvedValue(makeRoleRow());
+
+      await svc.addRole("u1", "pr1", KID_ROLE);
+      await svc.updateRole("u1", "r1", { title: "New title" });
+
+      expect(producers.findById).toHaveBeenCalledWith("p2");
+      expect(roleRepo.create).toHaveBeenCalled();
+      expect(roleRepo.update).toHaveBeenCalled();
+    });
+
+    it("is refused while the owner is not verified, verified themselves", async () => {
+      const { svc, roleRepo } = asEditor(LIVE, NONE);
+
+      await expect(svc.addRole("u1", "pr1", KID_ROLE)).rejects.toMatchObject({
+        code: "PRODUCER_NOT_VERIFIED",
+        status: 403,
+      });
+      await expect(
+        svc.updateRole("u1", "r1", { title: "New title" }),
+      ).rejects.toMatchObject({ code: "PRODUCER_NOT_VERIFIED" });
+      expect(roleRepo.create).not.toHaveBeenCalled();
+      expect(roleRepo.update).not.toHaveBeenCalled();
+    });
   });
 });
 

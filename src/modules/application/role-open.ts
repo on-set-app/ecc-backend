@@ -9,7 +9,7 @@ import type { RoleForApply } from "./application.repository";
 /** The fields the open-role rule reads (RoleForApply minus its payload). */
 export type RoleOpenFields = Pick<
   RoleForApply,
-  "closedAt" | "ageMin" | "ageMax" | "project"
+  "closedAt" | "ageMin" | "ageMax" | "ageGroup" | "project"
 >;
 
 /**
@@ -20,7 +20,9 @@ export type RoleOpenFields = Pick<
  *   SHOOT_ENDED        the shoot has ended
  *   OWNER_UNAVAILABLE  the producer or its account is deleted, hidden or
  *                      suspended
- *   AGE_RANGE_NOT_ADULT a legacy role whose age range goes below 18
+ *   AGE_RANGE_NOT_ADULT a legacy role whose age range goes below 18 (UX phase
+ *                      B7: unless the switch is on and the role is for
+ *                      guardian-managed minors)
  */
 export type RoleNotOpenReason =
   | "PROJECT_NOT_LIVE"
@@ -38,6 +40,7 @@ export type RoleNotOpenReason =
 export function roleNotOpenReason(
   role: RoleOpenFields,
   now: Date,
+  opts: { readonly guardianMinors: boolean },
 ): RoleNotOpenReason | null {
   const { project } = role;
   // A project hidden by moderation reads as not open, like the feed.
@@ -75,7 +78,13 @@ export function roleNotOpenReason(
   // Decision 2026-11-02: no minor roles. A legacy role whose range goes
   // below 18 stays closed to applications until the close-minor-roles
   // script (or the owner) closes it.
-  if (!isAdultAgeRangeValid({ ageMin: role.ageMin, ageMax: role.ageMax })) {
+  // UX phase B7: with the switch on, a role for guardian-managed minors is
+  // the one kind allowed under 18 (who may apply is the apply rule's call).
+  const kidRole = opts.guardianMinors && role.ageGroup === "KID";
+  if (
+    !kidRole &&
+    !isAdultAgeRangeValid({ ageMin: role.ageMin, ageMax: role.ageMax })
+  ) {
     return "AGE_RANGE_NOT_ADULT";
   }
   return null;

@@ -412,6 +412,23 @@ export const ErrorCodes = {
   PROJECT_TYPE_DUPLICATE: "PROJECT_TYPE_DUPLICATE",
   PROJECT_TYPE_STALE_ORDER: "PROJECT_TYPE_STALE_ORDER",
   PROJECT_TYPE_INVALID: "PROJECT_TYPE_INVALID",
+
+  // UX phase B7: guardian-managed minors (docs/ux-phase/B7-guardian-minors.md).
+  //   GUARDIAN_ACCOUNT_REQUIRED  403 guardian setup by an account that is not a
+  //                              guardian account
+  //   GUARDIAN_SETUP_REQUIRED    409 POST /talents/me by a guardian account: its
+  //                              profile is made by guardian setup
+  //   GUARDIAN_CHILD_AGE_INVALID 400 the child's dob is not under 18, or is in
+  //                              the future (params.field = "dob")
+  //   CONSENT_REQUIRED           400 a required tick is missing (params.field,
+  //                              params.kind)
+  //   ROLE_KID_AGE_RANGE         400 a role for guardian-managed minors needs an
+  //                              upper age and ages under 18 (params.field)
+  GUARDIAN_ACCOUNT_REQUIRED: "GUARDIAN_ACCOUNT_REQUIRED",
+  GUARDIAN_SETUP_REQUIRED: "GUARDIAN_SETUP_REQUIRED",
+  GUARDIAN_CHILD_AGE_INVALID: "GUARDIAN_CHILD_AGE_INVALID",
+  CONSENT_REQUIRED: "CONSENT_REQUIRED",
+  ROLE_KID_AGE_RANGE: "ROLE_KID_AGE_RANGE",
 } as const;
 
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];

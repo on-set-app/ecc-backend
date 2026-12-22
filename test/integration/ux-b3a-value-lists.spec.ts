@@ -824,6 +824,7 @@ describe("integration — value lists (UX phase B3a)", () => {
             50,
             producer.producerId,
             verified,
+            false,
           )
         )
           .map((m) => m.talentId)

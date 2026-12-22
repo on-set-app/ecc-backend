@@ -367,6 +367,12 @@ export const AdminVerificationProfile = z.object({
   accountTypeKey: z.string().nullable(),
   contactName: z.string().nullable(),
   jobTitle: z.string().nullable(),
+  // UX phase B7, talents only: true when the profile is a child's managed by
+  // the account holder, so the ID under review is the guardian's (approving
+  // it approves the guardian consent) and dob above is the child's. ABSENT
+  // otherwise. guardianName: the name the guardian gave at setup.
+  guardianManaged: z.literal(true).optional(),
+  guardianName: z.string().optional(),
 });
 export type AdminVerificationProfile = z.infer<typeof AdminVerificationProfile>;
 

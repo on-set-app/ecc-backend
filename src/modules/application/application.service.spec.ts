@@ -18,6 +18,7 @@ import { fakeProjectAccess } from "../../../test/helpers/project-access";
 import type { ProducerRepository } from "../producer/producer.repository";
 import { ProjectPermissionDeniedError } from "../project-team/project-team.errors";
 import type { TalentRepository } from "../talent/talent.repository";
+import { GuardianMinors } from "../guardian/guardian-minors";
 
 import {
   APPLY_REFUSED_PRODUCER_BLOCKED,
@@ -249,6 +250,7 @@ function makeService(
     events as unknown as import("@nestjs/event-emitter").EventEmitter2,
     notes as unknown as ApplicationNoteRepository,
     access,
+    GuardianMinors.fixed(false),
   );
   return { svc, repo, talents, producers, events, notes, team };
 }

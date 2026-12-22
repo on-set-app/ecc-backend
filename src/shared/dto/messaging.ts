@@ -136,6 +136,10 @@ export const ThreadParticipantPreview = z.object({
   // the producer. The talent's thread Block menu posts it to
   // /v1/talents/me/block.
   profileId: z.string(),
+  // UX phase B7: on the producer's side of a guardian-managed child's
+  // thread — the producer is writing to the child's guardian.
+  guardianManaged: z.literal(true).optional(),
+  guardianName: z.string().optional(),
 });
 export type ThreadParticipantPreview = z.infer<typeof ThreadParticipantPreview>;
 

@@ -14,6 +14,7 @@ import type { ApplicationRepository } from "../application/application.repositor
 import type { ProducerRepository } from "../producer/producer.repository";
 import type { TalentRepository } from "../talent/talent.repository";
 import type { TalentService } from "../talent/talent.service";
+import { GuardianMinors } from "../guardian/guardian-minors";
 
 import type {
   InvitationRepository,
@@ -101,6 +102,8 @@ function makeService(
     members?: Record<string, "EDITOR" | "REVIEWER" | "VIEWER">;
     // UX phase B6: the member projects' owners (memberProjects reads them).
     projects?: Record<string, { producerId: string; userId: string }>;
+    // UX phase B7: the GUARDIAN_MINORS switch (off unless a test says).
+    guardianMinors?: boolean;
   } = {},
 ) {
   const repo = {
@@ -151,6 +154,7 @@ function makeService(
       members: overrides.members,
       projects: overrides.projects,
     }).access,
+    GuardianMinors.fixed(overrides.guardianMinors ?? false),
   );
   return {
     service,
@@ -855,6 +859,81 @@ describe("InvitationService — VERIFIED_PRODUCERS talent and a team member", ()
     expect(repo.create).not.toHaveBeenCalled();
 
     talentViews.assertProducerMayViewById.mockResolvedValue(talent);
+    repo.listOpenRoleCandidates.mockResolvedValue([role]);
+    const sheet = await service.listInviteRoles("u-prod", { talentId: "t1" });
+    expect(sheet).toMatchObject({ canInvite: true, items: [] });
+  });
+});
+
+// =============================================================================
+// UX phase B7 + B6 (switch on) — a team member inviting a guardian-managed
+// child to a role for minors: the child must be reachable for the member (a
+// producer verified now, as in search) and for the project's producer, in
+// whose name the invitation goes.
+// =============================================================================
+describe("InvitationService — a guardian-managed child and a team member", () => {
+  const LIVE = { verified: true, verificationExpiresAt: null };
+  const NONE = { verified: false, verificationExpiresAt: null };
+  const child = {
+    ...TALENT,
+    isMinor: true,
+    guardianConsentStatus: "APPROVED",
+    guardianSetupAt: new Date("2026-12-21T10:00:00Z"),
+    dob: new Date("2016-01-01T00:00:00Z"),
+  } as typeof TALENT;
+  const kidRole = (ownerVerification: Record<string, unknown>) => ({
+    ...OPEN_ROLE,
+    ageGroup: "KID",
+    ageMin: 8,
+    ageMax: 12,
+    project: {
+      ...OPEN_ROLE.project,
+      producerId: "p-owner",
+      producer: { ...OPEN_ROLE.project.producer, ...ownerVerification },
+    },
+  });
+  const asEditor = (
+    memberVerification: Record<string, unknown>,
+    role: ReturnType<typeof kidRole>,
+  ) => {
+    const deps = makeService({
+      role,
+      talent: child,
+      members: { "proj1:u-prod": "EDITOR" },
+      guardianMinors: true,
+    });
+    deps.producers.findByUserId.mockResolvedValue({
+      ...PRODUCER,
+      ...memberVerification,
+    });
+    return deps;
+  };
+
+  it("invites when the member and the owner are both verified", async () => {
+    const { service, repo } = asEditor(LIVE, kidRole(LIVE));
+    await service.invite("u-prod", INPUT);
+    expect(repo.create).toHaveBeenCalledWith(
+      expect.objectContaining({ producerId: "p-owner" }),
+    );
+  });
+
+  it("404s an unverified member, even on a verified owner's role", async () => {
+    const { service, repo } = asEditor(NONE, kidRole(LIVE));
+    await expect(service.invite("u-prod", INPUT)).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    expect(repo.create).not.toHaveBeenCalled();
+  });
+
+  it("404s while the owner is not verified, and leaves the role off the sheet", async () => {
+    const role = kidRole(NONE);
+    const { service, repo, talentViews } = asEditor(LIVE, role);
+    await expect(service.invite("u-prod", INPUT)).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    expect(repo.create).not.toHaveBeenCalled();
+
+    talentViews.assertProducerMayViewById.mockResolvedValue(child);
     repo.listOpenRoleCandidates.mockResolvedValue([role]);
     const sheet = await service.listInviteRoles("u-prod", { talentId: "t1" });
     expect(sheet).toMatchObject({ canInvite: true, items: [] });

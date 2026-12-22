@@ -43,6 +43,8 @@ import { ConsentModule } from "./modules/consent/consent.module";
 // UX phase B4: plans (FREE / PRO), no payment.
 import { PlanModule } from "./modules/plan/plan.module";
 import { CronModule } from "./modules/cron/cron.module";
+// UX phase B7: the GUARDIAN_MINORS switch and GET /v1/public/features.
+import { GuardianModule } from "./modules/guardian/guardian.module";
 import { HubModule } from "./modules/hub/hub.module";
 import { ScheduleModule as OnsetScheduleModule } from "./modules/schedule/schedule.module";
 import { DiscoveryModule } from "./modules/discovery/discovery.module";
@@ -128,6 +130,8 @@ import { VerificationModule } from "./modules/verification/verification.module";
     ConsentModule,
     // UX phase B4: GET and PUT /v1/me/plan.
     PlanModule,
+    // UX phase B7: guardian-managed minors (global switch).
+    GuardianModule,
     HealthModule,
     CronModule,
   ],

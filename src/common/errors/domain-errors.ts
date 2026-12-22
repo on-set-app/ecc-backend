@@ -989,3 +989,25 @@ export class AuthBusyError extends AppError {
   readonly code = ErrorCodes.AUTH_BUSY;
   readonly status = 503;
 }
+
+// =============================================================================
+// UX phase B7: guardian-managed minors (docs/ux-phase/B7-guardian-minors.md)
+// =============================================================================
+
+/** Guardian setup by an account that is not a guardian account. */
+export class GuardianAccountRequiredError extends AppError {
+  readonly code = ErrorCodes.GUARDIAN_ACCOUNT_REQUIRED;
+  readonly status = 403;
+}
+
+/** POST /v1/talents/me by a guardian account: guardian setup makes its profile. */
+export class GuardianSetupRequiredError extends AppError {
+  readonly code = ErrorCodes.GUARDIAN_SETUP_REQUIRED;
+  readonly status = 409;
+}
+
+/** A role for guardian-managed minors outside its age rule; params.field. */
+export class RoleKidAgeRangeError extends AppError {
+  readonly code = ErrorCodes.ROLE_KID_AGE_RANGE;
+  readonly status = 400;
+}

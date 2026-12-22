@@ -11,7 +11,6 @@ import {
 } from "@nestjs/common";
 
 import {
-  AddRoleInput as AddRoleInputSchema,
   CreateProjectCoverUrlInput as CreateProjectCoverUrlInputSchema,
   CreateProjectInput as CreateProjectInputSchema,
   ListMyProjectsQuery as ListMyProjectsQuerySchema,
@@ -19,7 +18,6 @@ import {
   ReopenApplicationsInput as ReopenApplicationsInputSchema,
   SubmitProjectInput as SubmitProjectInputSchema,
   UpdateProjectInput as UpdateProjectInputSchema,
-  type AddRoleInput,
   type CreateProjectCoverUrlInput,
   type CreateProjectInput,
   type ListMyProjectsQuery,
@@ -43,6 +41,7 @@ import { Roles } from "../../common/decorators/roles.decorator";
 import { ZodValidationPipe } from "../../common/pipes/zod-validation.pipe";
 
 import { ProjectService } from "./project.service";
+import { AddRoleBodyPipe, type AddRoleWrite } from "./role-body.pipe";
 
 // =============================================================================
 // Producer-side project endpoints. Sprint 1 surface only — submit / close /
@@ -148,7 +147,8 @@ export class ProjectController {
   async addRole(
     @CurrentUser() user: AuthUser,
     @Param("projectId") projectId: string,
-    @Body(new ZodValidationPipe(AddRoleInputSchema)) body: AddRoleInput,
+    // UX phase B7: ageGroup KID with the switch on (role-body.pipe.ts).
+    @Body(AddRoleBodyPipe) body: AddRoleWrite,
   ): Promise<RoleView> {
     return this.projects.addRole(user.userId, projectId, body);
   }
