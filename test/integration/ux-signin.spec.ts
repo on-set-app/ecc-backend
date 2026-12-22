@@ -22,7 +22,7 @@ import {
   CODE_GUESS_FAILURES_PER_HOUR,
   RATE_LIMIT_SCOPES,
 } from "../../src/modules/auth/otp/otp.constants";
-import { ReferralFixtures } from "../helpers/referral";
+import { ReferralFixtures, TALENT_PROFILE_BODY } from "../helpers/referral";
 import { createTestApp, type TestApp } from "../helpers/test-app";
 
 // =============================================================================
@@ -653,6 +653,162 @@ describe("integration — UX phase B1 sign-in", () => {
           })
         ).usesCount,
       ).toBe(1);
+    });
+
+    describe("a talent typed earlier without a code (PR #54 follow-up)", () => {
+      const login = () =>
+        post("/v1/auth/password/login", { email, password: PASSWORD }).expect(
+          200,
+        );
+      const refresh = (refreshToken: string) =>
+        post("/v1/auth/refresh", { refreshToken });
+      const createProfile = (bearer: string) =>
+        post("/v1/talents/me", TALENT_PROFILE_BODY, bearer);
+
+      /** Typed TALENT with the switch off, then the switch turned on with a start before that. */
+      async function typedTalentWithoutSeat(): Promise<{
+        id: string;
+        bearer: string;
+      }> {
+        const { id, accessToken } = await signUp();
+        const typed = await chooseType(accessToken, { type: "TALENT" }).expect(
+          200,
+        );
+        await fx.setSwitch({
+          talentReferralRequired: true,
+          talentReferralRequiredSince: new Date(
+            Date.now() - 24 * 3600_000,
+          ).toISOString(),
+        });
+        return { id, bearer: typed.body.accessToken };
+      }
+
+      it("redeems a code through POST /v1/auth/account-type, after which the profile can be made", async () => {
+        const { id, bearer } = await typedTalentWithoutSeat();
+        const blocked = await createProfile(bearer);
+        expect(blocked.body.code).toBe("REFERRAL_CODE_REQUIRED");
+
+        // Without a code: answered as before, nothing written.
+        await chooseType(bearer, { type: "TALENT" }).expect(200);
+        expect(
+          await prisma.referralRedemption.count({ where: { userId: id } }),
+        ).toBe(0);
+
+        // A bad code gets a first-time choice's refusal and writes nothing.
+        const bad = await chooseType(bearer, {
+          type: "TALENT",
+          referralCode: `NOPE${process.pid}X${++codeSeq}`,
+        }).expect(400);
+        expect(bad.body.code).toBe("REFERRAL_CODE_INVALID");
+        expect(
+          await prisma.referralRedemption.count({ where: { userId: id } }),
+        ).toBe(0);
+
+        const owner = await fx.talent("Inviter Late");
+        const code = await fx.personalCode(
+          owner.id,
+          `UXSI${process.pid}L${++codeSeq}`,
+        );
+        const redeemed = await chooseType(bearer, {
+          type: "TALENT",
+          referralCode: code.code,
+        }).expect(200);
+        expect(redeemed.body.user).toMatchObject({
+          role: "TALENT",
+          roleConfirmed: true,
+        });
+        expect(
+          await prisma.referralRedemption.findUniqueOrThrow({
+            where: { userId: id },
+          }),
+        ).toMatchObject({ codeId: code.id, inviterUserId: owner.id });
+
+        // The same call again takes no second seat; a new code is not used.
+        const secondOwner = await fx.talent("Inviter Other");
+        const other = await fx.personalCode(
+          secondOwner.id,
+          `UXSI${process.pid}M${++codeSeq}`,
+        );
+        await chooseType(redeemed.body.accessToken, {
+          type: "TALENT",
+          referralCode: other.code,
+        }).expect(200);
+        expect(
+          await prisma.referralRedemption.count({ where: { userId: id } }),
+        ).toBe(1);
+        for (const [codeId, uses] of [
+          [code.id, 1],
+          [other.id, 0],
+        ] as const) {
+          expect(
+            (
+              await prisma.referralCode.findUniqueOrThrow({
+                where: { id: codeId },
+              })
+            ).usesCount,
+          ).toBe(uses);
+        }
+
+        await createProfile(redeemed.body.accessToken).expect(201);
+        // Once the profile exists, a code is ignored (as POST /auth/role).
+        await chooseType(redeemed.body.accessToken, {
+          type: "TALENT",
+          referralCode: other.code,
+        }).expect(200);
+        expect(
+          (
+            await prisma.referralCode.findUniqueOrThrow({
+              where: { id: other.id },
+            })
+          ).usesCount,
+        ).toBe(0);
+      });
+
+      it("takes one seat for two parallel calls with a code", async () => {
+        const { id, bearer } = await typedTalentWithoutSeat();
+        const owner = await fx.talent("Inviter Twice");
+        const code = await fx.personalCode(
+          owner.id,
+          `UXSI${process.pid}P${++codeSeq}`,
+        );
+        const results = await Promise.all([
+          chooseType(bearer, { type: "TALENT", referralCode: code.code }),
+          chooseType(bearer, { type: "TALENT", referralCode: code.code }),
+        ]);
+        expect(results.map((r) => r.status)).toEqual([200, 200]);
+        expect(
+          await prisma.referralRedemption.count({ where: { userId: id } }),
+        ).toBe(1);
+        expect(
+          (
+            await prisma.referralCode.findUniqueOrThrow({
+              where: { id: code.id },
+            })
+          ).usesCount,
+        ).toBe(1);
+      });
+
+      it("signs other devices out only when something is written", async () => {
+        const { bearer } = await typedTalentWithoutSeat();
+        const otherDevice = await login();
+
+        // A repeat that writes nothing: the other device keeps its session.
+        await chooseType(bearer, { type: "TALENT" }).expect(200);
+        const kept = await refresh(otherDevice.body.refreshToken).expect(200);
+
+        // Taking the seat writes: other refresh tokens end.
+        const owner = await fx.talent("Inviter Sessions");
+        const code = await fx.personalCode(
+          owner.id,
+          `UXSI${process.pid}S${++codeSeq}`,
+        );
+        await chooseType(bearer, {
+          type: "TALENT",
+          referralCode: code.code,
+        }).expect(200);
+        const ended = await refresh(kept.body.refreshToken);
+        expect(ended.status).toBe(401);
+      });
     });
 
     it("takes no code for a producer, even with the switch on", async () => {
