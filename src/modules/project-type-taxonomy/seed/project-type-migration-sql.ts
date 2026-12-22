@@ -114,6 +114,8 @@ export function buildProjectTypeSeedSql(seed: ProjectTypeTaxonomyView): string {
 /**
  * project_type_legacy_key(type): the key an old value stands for
  * (LEGACY_PROJECT_TYPE_MAP). The backfill and the sync trigger read it.
+ * A fixed search_path (20261222200000_supabase_lockdown): an import that
+ * replaces the function keeps it.
  */
 export function buildLegacyProjectTypeKeySql(
   map: Readonly<Record<ProjectType, string>>,
@@ -122,7 +124,7 @@ export function buildLegacyProjectTypeKeySql(
     .map(([legacy, key]) => `    WHEN ${str(legacy)} THEN ${str(key)}`)
     .join("\n");
   return `CREATE OR REPLACE FUNCTION "project_type_legacy_key"(legacy "ProjectType")
-RETURNS TEXT LANGUAGE sql IMMUTABLE AS $fn$
+RETURNS TEXT LANGUAGE sql IMMUTABLE SET search_path = public AS $fn$
   SELECT CASE legacy::text
 ${cases}
   END
@@ -242,7 +244,7 @@ END $$;`;
 const SYNC_TRIGGER = `-- Keep Project.type = the key's legacyType for every writer (see header).
 -- Prisma does not model functions or triggers: invisible to schema drift.
 CREATE OR REPLACE FUNCTION "project_type_key_sync"()
-RETURNS trigger LANGUAGE plpgsql AS $fn$
+RETURNS trigger LANGUAGE plpgsql SET search_path = public AS $fn$
 DECLARE
   key_legacy "ProjectType";
 BEGIN

@@ -197,6 +197,23 @@ in production (main f09b6bd, 2026-12-17) no longer reads it.
    (`formatters.level: (label) => ({ severity: label.toUpperCase() })`), and call
    `Sentry.close(2000)` on shutdown (Cloud Run sends SIGTERM with 10 s grace).
 
+## Supabase: the database only
+
+The API uses the Supabase project as plain Postgres, connected as the role that owns every
+table. Nothing of ours uses Supabase's Data API (REST, GraphQL), its anon or publishable key,
+Auth, Storage or Realtime. Since migration `20261222200000_supabase_lockdown`:
+
+- every table in `public` has row level security on, with no policies, so only the owner
+  reads or writes it;
+- the Data API's `anon` and `authenticated` roles have no rights in `public`, now or on what
+  the owner creates there later;
+- a new model's migration must turn row level security on for its table
+  (`ALTER TABLE "NewModel" ENABLE ROW LEVEL SECURITY;`), or
+  `test/integration/database-lockdown.spec.ts` fails in CI.
+
+The Data API can also be turned off in the Supabase dashboard (Project Settings → Data API);
+nothing here needs it.
+
 ## BullMQ and Redis
 
 **BullMQ: drop it.** It is in `package.json` but nothing in `src` creates a queue, worker
