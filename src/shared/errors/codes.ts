@@ -208,6 +208,9 @@ export const ErrorCodes = {
 
   // Consent / legal (ON-SET Phase 3)
   CONSENT_VERSION_UNKNOWN: "CONSENT_VERSION_UNKNOWN",
+  // UX phase B5: a tick kind that is unknown, or not one this endpoint takes
+  // (400, params.field names the item).
+  CONSENT_KIND_NOT_ALLOWED: "CONSENT_KIND_NOT_ALLOWED",
 
   // Verification
   VERIFICATION_PENDING_EXISTS: "VERIFICATION_PENDING_EXISTS",

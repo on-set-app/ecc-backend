@@ -543,9 +543,42 @@ describe("ApplicationService.apply", () => {
         note: "I am perfect for this",
         selectedMediaIds: ["m1"],
       }),
+      { userId: "u-talent", items: [] },
     );
     expect(view.status).toBe("SUBMITTED");
     expect(view.note).toBe("I am perfect for this");
+  });
+
+  // UX phase B5: the apply screen's ticks go to the same write as the row.
+  it("hands the apply ticks to the application write", async () => {
+    const { svc, repo, talents } = makeService();
+    talents.findByUserId.mockResolvedValue({
+      id: "t1",
+      userId: "u-talent",
+      visibility: "PUBLIC",
+      mediaAssets: [],
+    });
+    repo.findByRoleAndTalent.mockResolvedValue(null);
+    repo.findRoleForApply.mockResolvedValue({
+      id: "r1",
+      closedAt: null,
+      project: { ...LIVE_PROJECT },
+    });
+    repo.create.mockResolvedValue(makeEmbed());
+    const consents = [
+      { kind: "APPLY_AVAILABLE_FOR_DATES", version: "2026-12-21" },
+      { kind: "APPLY_SHARE_PROFILE", version: "2026-12-21" },
+    ] as const;
+
+    await svc.apply("u-talent", "r1", {
+      selectedMediaIds: [],
+      consents: [...consents],
+    });
+
+    expect(repo.create).toHaveBeenCalledWith(expect.anything(), {
+      userId: "u-talent",
+      items: consents,
+    });
   });
 
   it("redacts contact details from the note before it is stored (Q1.3, QA T-19/P-29)", async () => {
@@ -573,6 +606,7 @@ describe("ApplicationService.apply", () => {
       expect.objectContaining({
         note: "WhatsApp me on [hidden] or [hidden], insta [hidden]",
       }),
+      { userId: "u-talent", items: [] },
     );
   });
 
@@ -1214,6 +1248,7 @@ describe("ApplicationService.apply — skill scoring", () => {
 
     expect(repo.create).toHaveBeenCalledWith(
       expect.objectContaining({ requiredSkillHits: 1, preferredSkillHits: 1 }),
+      { userId: "u-talent", items: [] },
     );
   });
 
@@ -1231,6 +1266,7 @@ describe("ApplicationService.apply — skill scoring", () => {
     ).resolves.toBeDefined();
     expect(repo.create).toHaveBeenCalledWith(
       expect.objectContaining({ requiredSkillHits: 0, preferredSkillHits: 0 }),
+      { userId: "u-talent", items: [] },
     );
   });
 
@@ -1243,6 +1279,7 @@ describe("ApplicationService.apply — skill scoring", () => {
 
     expect(repo.create).toHaveBeenCalledWith(
       expect.objectContaining({ requiredSkillHits: 0, preferredSkillHits: 0 }),
+      { userId: "u-talent", items: [] },
     );
   });
 
@@ -1257,6 +1294,7 @@ describe("ApplicationService.apply — skill scoring", () => {
     ).resolves.toBeDefined();
     expect(repo.create).toHaveBeenCalledWith(
       expect.objectContaining({ requiredSkillHits: 0, preferredSkillHits: 0 }),
+      { userId: "u-talent", items: [] },
     );
   });
 });

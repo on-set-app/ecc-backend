@@ -10,6 +10,10 @@ import type {
 import { shootEndCutoff } from "@shared";
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
+import {
+  recordActionConsents,
+  type ConsentWrite,
+} from "../consent/consent-write";
 import { lockTalentRow, syncReadyTabs } from "../talent/helpers/readiness";
 
 import { cancelBookingInTx } from "./booking-cancel";
@@ -212,23 +216,33 @@ export class BookingRepository {
    * Returns null when the application is no longer SHORTLISTED; throws
    * BOOKING_CLOSED when the talent has blocked the producer (checked under
    * the lock, so an offer racing a block lands before it or is refused).
+   *
+   * UX phase B5: the send-offer screen's tick is stored in the same
+   * transaction, against the new booking; a refused or failed issue stores
+   * nothing.
    */
   async issueInTransaction(
     applicationId: string,
     data: Prisma.BookingCreateWithoutApplicationInput,
     pair: BookingPair,
+    consents: ConsentWrite,
   ): Promise<BookingWithEmbeds | null> {
     return this.prisma.$transaction(async (tx) => {
       const status = await this.lockApplication(tx, applicationId);
       await assertBookingOpen(tx, pair);
       if (status !== "SHORTLISTED") return null;
-      return tx.booking.create({
+      const created = await tx.booking.create({
         data: {
           ...data,
           application: { connect: { id: applicationId } },
         },
         include: this.fullInclude,
       });
+      await recordActionConsents(tx, consents, {
+        type: "BOOKING",
+        id: created.id,
+      });
+      return created;
     });
   }
 

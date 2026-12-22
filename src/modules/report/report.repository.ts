@@ -4,6 +4,10 @@ import type { Prisma, Report, ReportStatus } from "@prisma/client";
 import type { AdminReportSubject } from "@shared";
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
+import {
+  recordActionConsents,
+  type ConsentWrite,
+} from "../consent/consent-write";
 import { CONTACT_REDACTION_MARKER } from "../moderation/moderation.constants";
 
 import type { ReportListFilter } from "./report.types";
@@ -83,8 +87,35 @@ export class ReportRepository {
     });
   }
 
-  create(data: Prisma.ReportUncheckedCreateInput): Promise<Report> {
-    return this.prisma.report.create({ data });
+  /**
+   * Create a report, after the auto-priority bump of the subject's other
+   * open reports when `bumpSubject` says so. UX phase B5: with ticks, the
+   * bump, the report and the ticks are one transaction, so a failed tick
+   * write undoes all three. Without ticks (old builds) it is the plain
+   * bump-then-create it always was.
+   */
+  async create(
+    data: Prisma.ReportUncheckedCreateInput,
+    consents: ConsentWrite,
+    bumpSubject: boolean,
+  ): Promise<Report> {
+    if (consents.items.length === 0) {
+      if (bumpSubject) {
+        await this.bumpPriorityForSubject(data.subjectType, data.subjectId);
+      }
+      return this.prisma.report.create({ data });
+    }
+    return this.prisma.$transaction(async (tx) => {
+      if (bumpSubject) {
+        await bumpPriority(tx, data.subjectType, data.subjectId);
+      }
+      const created = await tx.report.create({ data });
+      await recordActionConsents(tx, consents, {
+        type: "REPORT",
+        id: created.id,
+      });
+      return created;
+    });
   }
 
   /** Used by auto-priority bump: when a 3rd OPEN report lands, the existing
@@ -94,15 +125,7 @@ export class ReportRepository {
     subjectType: Report["subjectType"],
     subjectId: string,
   ): Promise<{ count: number }> {
-    return this.prisma.report.updateMany({
-      where: {
-        subjectType,
-        subjectId,
-        status: "OPEN",
-        priority: "NORMAL",
-      },
-      data: { priority: "HIGH" },
-    });
+    return bumpPriority(this.prisma, subjectType, subjectId);
   }
 
   update(id: string, data: Prisma.ReportUpdateInput): Promise<Report> {
@@ -296,6 +319,23 @@ export const MISSING_SUBJECT: AdminReportSubject = {
   projectId: null,
   hiddenAt: null,
 };
+
+/** The auto-priority bump, on the pool or inside a transaction. */
+function bumpPriority(
+  db: Pick<Prisma.TransactionClient, "report">,
+  subjectType: Report["subjectType"],
+  subjectId: string,
+): Promise<{ count: number }> {
+  return db.report.updateMany({
+    where: {
+      subjectType,
+      subjectId,
+      status: "OPEN",
+      priority: "NORMAL",
+    },
+    data: { priority: "HIGH" },
+  });
+}
 
 function excerpt(text: string | null | undefined): string | null {
   if (!text) return null;

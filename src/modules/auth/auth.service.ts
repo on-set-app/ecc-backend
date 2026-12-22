@@ -14,7 +14,7 @@ import type {
   TokenPair,
   UserRole,
 } from "@shared";
-import { isKnownConsentVersion, SIGNUP_AGE_CONFIRMATION_DOC } from "@shared";
+import { isKnownConsentDocVersion, SIGNUP_AGE_CONFIRMATION_DOC } from "@shared";
 
 import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import { rateLimitIpKey } from "../../common/net/rate-limit-ip-key";
@@ -736,7 +736,7 @@ export class AuthService {
 
   private assertKnownConsentVersions(consent: SignupConsentInput): void {
     for (const { doc, version } of signupConsents(consent)) {
-      if (!isKnownConsentVersion(doc, version)) {
+      if (!isKnownConsentDocVersion(doc, version)) {
         throw new ConsentVersionUnknownError(
           "Unknown legal document version",
           `Version ${version} is not an accepted ${doc} version.`,

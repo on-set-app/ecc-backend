@@ -31,6 +31,8 @@ export * from "./name";
 export * from "./verification";
 export * from "./project";
 export * from "./common";
+// UX phase B5: stored tick boxes.
+export * from "./consent";
 export * from "./admin-metrics";
 // UX phase B3a.
 export * from "./skill-level-criteria";
