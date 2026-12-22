@@ -2,6 +2,8 @@ import type { EventEmitter2 } from "@nestjs/event-emitter";
 
 import { Events } from "@shared";
 
+import { GuardianMinors } from "../guardian/guardian-minors";
+
 import type { DiscoveryRepository } from "./discovery.repository";
 import { RoleMatchListener } from "./role-match.listener";
 
@@ -45,9 +47,13 @@ function makeListener(
     roles?: typeof ROLES;
     matches?: Match[];
     alreadyAlerted?: Array<{ roleId: string; talentId: string }>;
+    producer?: Record<string, unknown> | null;
   } = {},
 ) {
   const repo = {
+    findProducerVerification: jest
+      .fn()
+      .mockResolvedValue(opts.producer === undefined ? null : opts.producer),
     listOpenRolesForProject: jest.fn().mockResolvedValue(opts.roles ?? ROLES),
     findMatchingTalentUsers: jest.fn().mockResolvedValue(opts.matches ?? []),
     findRoleMatchAlerts: jest.fn().mockResolvedValue(opts.alreadyAlerted ?? []),
@@ -57,6 +63,7 @@ function makeListener(
   const listener = new RoleMatchListener(
     repo as unknown as DiscoveryRepository,
     events as unknown as EventEmitter2,
+    GuardianMinors.fixed(false),
   );
   return { listener, repo, events };
 }
@@ -121,6 +128,28 @@ describe("RoleMatchListener", () => {
     expect(events.emitAsync).toHaveBeenCalledTimes(1);
   });
 
+  // UX phase B3a: genders are compared on the list shipped builds know, so
+  // a role and a talent both stored OTHER (rows from before the new values)
+  // still meet, and so does a talent who has since picked a new value.
+  it.each([
+    ["OTHER", true],
+    ["NON_BINARY", true],
+    ["PREFER_NOT_TO_SAY", true],
+    ["MALE", false],
+  ])(
+    "alerts a %s talent to a role stored OTHER: %s",
+    async (gender, alerted) => {
+      const { listener, events } = makeListener({
+        roles: [{ ...ROLES[0], gender: "OTHER" }],
+        matches: [
+          { userId: "u1", talentId: "t1", gender, categories: ["ACTOR"] },
+        ],
+      });
+      await listener.onProjectApproved(PAYLOAD);
+      expect(events.emitAsync).toHaveBeenCalledTimes(alerted ? 1 : 0);
+    },
+  );
+
   it("does not re-alert on re-approval, and records what it sent", async () => {
     const matches = [
       { userId: "u2", talentId: "t2", gender: "MALE", categories: ["ACTOR"] },
@@ -172,6 +201,8 @@ describe("RoleMatchListener", () => {
       ],
       expect.any(Number),
       "p1",
+      false,
+      false,
     );
   });
 
@@ -184,6 +215,8 @@ describe("RoleMatchListener", () => {
       ["FITNESS_MODEL", "MODEL"],
       expect.any(Number),
       "p1",
+      false,
+      false,
     );
   });
 
@@ -222,6 +255,32 @@ describe("RoleMatchListener", () => {
       expect.objectContaining({ recipientUserId: "u-legacy" }),
     );
   });
+
+  // UX phase B3a: VERIFIED_PRODUCERS talent hears only of a producer whose
+  // verification is live.
+  it.each([
+    ["live", { verified: true, verificationExpiresAt: null }, true],
+    [
+      "lapsed",
+      { verified: true, verificationExpiresAt: new Date("2020-01-01") },
+      false,
+    ],
+    ["never given", { verified: false, verificationExpiresAt: null }, false],
+  ])(
+    "tells the matcher whether the producer's verification is %s",
+    async (_, producer, verified) => {
+      const { listener, repo } = makeListener({ producer });
+      await listener.onProjectApproved(PAYLOAD);
+      expect(repo.findProducerVerification).toHaveBeenCalledWith("p1");
+      expect(repo.findMatchingTalentUsers).toHaveBeenCalledWith(
+        expect.any(Array),
+        expect.any(Number),
+        "p1",
+        verified,
+        false,
+      );
+    },
+  );
 
   it("no-ops when the project has no open roles", async () => {
     const { listener, repo, events } = makeListener({ roles: [] });

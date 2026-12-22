@@ -145,8 +145,13 @@ build's sweep is no longer needed. `tofu apply` deletes it either way.
 
 ### Next release
 
-Remove the four constant fields, `includeTapes` on client-link create, the
-purge step in `deploy.yml`, `src/ops/purge-tape-objects.ts` with its spec,
+The purge step is out of `deploy.yml` (2026-12-22): every deploy since the
+drop on 2026-12-19 ran it and found the table gone, and a failed run (R2 or
+the database, not the release) was stopping deploys before their migration.
+The script stays and can still be run by hand (`--dry-run` first).
+
+Still to remove: the four constant fields, `includeTapes` on client-link
+create, `src/ops/purge-tape-objects.ts` with its spec,
 the `data:purge-tape-objects` script, and the constant checks in
 `test/integration/tape-removed.spec.ts`. Delete the `purge-tape-objects` Cloud
 Run job.

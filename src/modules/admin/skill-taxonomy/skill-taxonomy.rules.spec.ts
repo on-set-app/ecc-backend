@@ -106,8 +106,36 @@ describe("isSameChildSet", () => {
 
 describe("allowedLevels", () => {
   it("lists the stored (Arabic) levels of a scale, none for no scale", () => {
-    expect(allowedLevels("LANG")).toEqual(["مبتدئ", "متوسط", "بطلاقة"]);
-    expect(allowedLevels("PRO")).toEqual(["هوبي", "متقدم", "احترافي"]);
+    expect(allowedLevels("LANG")).toEqual([
+      "مبتدئ",
+      "متوسط",
+      "بطلاقة",
+      "لغة أم",
+    ]);
     expect(allowedLevels(null)).toEqual([]);
+  });
+
+  // UX phase B3a: a level that left the ladder stays valid on its scale, so
+  // a section's scale change never strips it from a pick on the same scale.
+  it("keeps a scale's legacy levels allowed, after its rungs", () => {
+    expect(allowedLevels("PRO")).toEqual([
+      "خبرة بسيطة",
+      "خبرة متوسطة",
+      "متقدم",
+      "هوبي",
+      "احترافي",
+    ]);
+    expect(allowedLevels("LICENCE")).toEqual([
+      "من غير رخصة",
+      "رخصة منتهية",
+      "معايا رخصة",
+      "بتعلم",
+      "محترف",
+    ]);
+    expect(allowedLevels("STUNT")).toEqual([
+      "من غير تأهيل",
+      "تحت التدريب",
+      "معتمد",
+    ]);
   });
 });

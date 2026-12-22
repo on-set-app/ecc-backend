@@ -2,10 +2,10 @@ import type { ExternalCredit, MediaAsset, TalentProfile } from "@prisma/client";
 
 import type {
   AvailabilityStatus,
+  AvailabilityStatusInput,
   BlockedProducerView,
   Dialect,
   ExternalCreditView,
-  Gender,
   MediaAssetView,
   RecentBrandView,
   TalentPublicView,
@@ -13,7 +13,10 @@ import type {
   TalentSearchRow,
 } from "@shared";
 import {
+  addCalendarDays,
   computeReadiness,
+  genderIdentityOf,
+  genderOf,
   isRecentBrandMonth,
   normalizeTalentCategories,
   RecentBrandEntry,
@@ -24,6 +27,7 @@ import {
   TrainingEntry,
 } from "@shared";
 
+import { isGuardianManaged } from "../guardian/minor-reach";
 import { toMediaAssetView } from "../media/media.mapper";
 
 import { ageBucketOf, ageFromDob } from "./helpers/age";
@@ -86,6 +90,8 @@ const SHARED_KEYS = [
   "heightCm",
   // Every audience: a casting attribute, not a health field.
   "gender",
+  // UX phase B3a: the new gender list, with gender.
+  "genderIdentity",
   "governorate",
   "city",
   "age",
@@ -117,6 +123,9 @@ const SHARED_KEYS = [
   "isUnionMember",
   "hasPassport",
   "travelReadiness",
+  // UX phase B3a: shared like travelReadiness and clothingSize.
+  "travelGovernorates",
+  "build",
   "lookChanges",
   // Talent profile phase (B1). recentBrands is not here: everyone but the
   // owner gets the filtered list (recentBrandsForOthers); chest / waist /
@@ -127,6 +136,12 @@ const SHARED_KEYS = [
   "notOpenTo",
   "availabilityStatus",
   "busyUntil",
+  // UX phase B3a: with availabilityStatus.
+  "availableFrom",
+  // UX phase B3b: the voice sample goes wherever the gallery goes; the top
+  // size goes wherever clothingSize goes.
+  "voiceSample",
+  "topSize",
 ] as const satisfies readonly (keyof TalentPublicView)[];
 
 /**
@@ -194,24 +209,54 @@ function recentBrandsForOthers(
   }));
 }
 
+/** The effective availability a view carries (UX phase B3a). */
+export interface EffectiveAvailability {
+  availabilityStatus: AvailabilityStatus;
+  availableFrom: string | null;
+  /** Kept for old builds: the day before availableFrom, or null. */
+  busyUntil: string | null;
+}
+
 /**
- * Talent profile phase (B1): the availability as of `now`. A BUSY whose last
- * day (a Cairo calendar day) has passed reads OPEN, and busyUntil is set only
- * while BUSY.
+ * The availability as of `now` (Cairo calendar days), on the new list (no
+ * shipped build reads this key). UX phase B3a: a stored old value reads as
+ * the mapping table maps it (BUSY through D: NOT_AVAILABLE from D + 1, or
+ * OPEN once D has passed; NOT_LOOKING: NOT_AVAILABLE, no date). An
+ * availableFrom day that has come reads OPEN with no date, as does a day
+ * next to any other status.
  */
-function effectiveAvailability(
-  status: AvailabilityStatus | null | undefined,
+export function effectiveAvailability(
+  status: AvailabilityStatusInput | null | undefined,
   busyUntil: Date | null | undefined,
+  availableFrom: Date | null | undefined,
   now: Date,
-): { availabilityStatus: AvailabilityStatus; busyUntil: string | null } {
+): EffectiveAvailability {
+  const today = toPlatformDay(now);
+  const open: EffectiveAvailability = {
+    availabilityStatus: "OPEN",
+    availableFrom: null,
+    busyUntil: null,
+  };
+  const until = (from: string | null): EffectiveAvailability => ({
+    availabilityStatus: "NOT_AVAILABLE",
+    availableFrom: from,
+    busyUntil: from === null ? null : addCalendarDays(from, -1),
+  });
   if (status === "BUSY") {
     const day = busyUntil ? busyUntil.toISOString().slice(0, 10) : null;
-    if (day !== null && day >= toPlatformDay(now)) {
-      return { availabilityStatus: "BUSY", busyUntil: day };
-    }
-    return { availabilityStatus: "OPEN", busyUntil: null };
+    return day !== null && day >= today ? until(addCalendarDays(day, 1)) : open;
   }
-  return { availabilityStatus: status ?? "OPEN", busyUntil: null };
+  if (status === "NOT_LOOKING") return until(null);
+  if (status === "LIMITED" || status === "NOT_AVAILABLE") {
+    const day = availableFrom ? availableFrom.toISOString().slice(0, 10) : null;
+    if (day !== null && day <= today) return open;
+    return {
+      availabilityStatus: status,
+      availableFrom: day,
+      busyUntil: day === null ? null : addCalendarDays(day, -1),
+    };
+  }
+  return open;
 }
 
 function pickShared(
@@ -234,7 +279,7 @@ export function toTalentPublicView(
     revealContact?: boolean;
     /**
      * CASTING only: verified producers and admins see weight, and (B1)
-     * chest / waist / hips.
+     * chest / waist / hips, and (UX phase B3b) inseam and shoulders.
      */
     revealWeight?: boolean;
     /** The clock for availability and the recent-brands window (tests). */
@@ -252,18 +297,32 @@ export function toTalentPublicView(
     : (opts.audience ?? "CASTING");
   const now = opts.now ?? new Date();
   const owner = toOwnerView(talent, opts.verified ?? false, now);
+  // UX phase B7: a guardian-managed profile says so to its owner and to
+  // casting audiences; only the owner sees the guardian's name and state.
+  const guardianManaged = isGuardianManaged(talent);
   if (audience === "OWNER") {
-    if (opts.creditCount === undefined) return owner;
+    const ownerGuardian = guardianManaged
+      ? {
+          guardianManaged: true as const,
+          guardianName: talent.guardianName ?? "",
+          ...(talent.guardianConsentStatus !== null && {
+            guardianConsentStatus: talent.guardianConsentStatus,
+          }),
+        }
+      : {};
+    if (opts.creditCount === undefined) return { ...owner, ...ownerGuardian };
     return {
       ...owner,
       readiness: computeReadiness(
         readinessInputOf(talent, talent.mediaAssets ?? [], opts.creditCount),
       ),
+      ...ownerGuardian,
     };
   }
   const casting = audience === "CASTING";
   const revealBody = casting && opts.revealWeight === true;
   return {
+    ...(casting && guardianManaged && { guardianManaged: true as const }),
     ...ownerOnlyEmpty(),
     socialLinks:
       casting && opts.revealContact === true ? owner.socialLinks : [],
@@ -271,6 +330,9 @@ export function toTalentPublicView(
     chestCm: revealBody ? (owner.chestCm ?? null) : null,
     waistCm: revealBody ? (owner.waistCm ?? null) : null,
     hipsCm: revealBody ? (owner.hipsCm ?? null) : null,
+    // UX phase B3b: the chest / waist / hips rule.
+    inseamCm: revealBody ? (owner.inseamCm ?? null) : null,
+    shouldersCm: revealBody ? (owner.shouldersCm ?? null) : null,
     recentBrands: recentBrandsForOthers(owner.recentBrands ?? []),
     // B4: producers and admins see ready-per-tab from the stored readiness
     // (a ranking signal, so not on the PUBLIC view).
@@ -295,9 +357,9 @@ function toOwnerView(
   const city = talent.locationPrecision === "GOVERNORATE" ? null : talent.city;
 
   // Public gallery: IMAGE + VIDEO in talent-controlled order. Explicit
-  // field mapping (never spread the Prisma row). The kind filter keeps any
-  // row of the retired AUDIO kind out even if one escaped the round-3
-  // soft-delete.
+  // field mapping (never spread the Prisma row). The kind filter keeps the
+  // AUDIO voice sample (UX phase B3b) out: builds that know only IMAGE and
+  // VIDEO read this list.
   const media: MediaAssetView[] = assets
     .filter((m) => m.kind === "IMAGE" || m.kind === "VIDEO")
     .sort(
@@ -306,6 +368,14 @@ function toOwnerView(
         a.createdAt.getTime() - b.createdAt.getTime(),
     )
     .map(toMediaAssetView);
+
+  // UX phase B3b: the voice sample, never part of the gallery above. A
+  // partial unique index keeps one live one; the newest wins anyway. A live
+  // AUDIO row with a dialect is a retired sample (production round 3), never
+  // the voice sample.
+  const voice = assets
+    .filter((m) => m.kind === "AUDIO" && m.dialect === null)
+    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
 
   // socialLinks is a jsonb column — validate on read so a malformed
   // historical row degrades to an empty icon row instead of a 500.
@@ -349,7 +419,10 @@ function toOwnerView(
     languages: talent.languages,
     dialects: talent.dialects as Dialect[],
     heightCm: talent.heightCm ?? null,
-    gender: talent.gender as Gender,
+    // UX phase B3a: `gender` keeps the list shipped builds know (they send
+    // it back on save); the new list is genderIdentity.
+    gender: genderOf(talent.gender),
+    genderIdentity: genderIdentityOf(talent.gender),
     governorate: talent.governorate,
     city,
     age,
@@ -392,7 +465,11 @@ function toOwnerView(
     hasBraces: talent.hasBraces ?? null,
     isUnionMember: talent.isUnionMember ?? null,
     hasPassport: talent.hasPassport ?? null,
+    // UX phase B3a: as stored (shipped builds know INTERNATIONAL).
     travelReadiness: talent.travelReadiness ?? null,
+    // UX phase B3a.
+    travelGovernorates: [...(talent.travelGovernorates ?? [])],
+    build: talent.build ?? null,
     lookChanges: talent.lookChanges,
     bloodType: talent.bloodType ?? null,
     allergies: talent.allergies ?? null,
@@ -415,12 +492,23 @@ function toOwnerView(
     chestCm: talent.chestCm ?? null,
     waistCm: talent.waistCm ?? null,
     hipsCm: talent.hipsCm ?? null,
-    ...effectiveAvailability(talent.availabilityStatus, talent.busyUntil, now),
+    // UX phase B3b.
+    inseamCm: talent.inseamCm ?? null,
+    shouldersCm: talent.shouldersCm ?? null,
+    topSize: talent.topSize ?? null,
+    voiceSample: voice ? toMediaAssetView(voice) : null,
+    ...effectiveAvailability(
+      talent.availabilityStatus,
+      talent.busyUntil,
+      talent.availableFrom,
+      now,
+    ),
     // Talent profile phase (B4): owner only (not in SHARED_KEYS).
     sectionsSavedAt: parseSectionsSavedAt(talent.sectionsSavedAt),
     hiddenAt: talent.hiddenAt?.toISOString() ?? null,
     hiddenReason: talent.hiddenReason ?? null,
     blockedProducerIds: [...talent.blockedProducers],
+    // UX phase B3a: as stored (shipped builds know APPLICATIONS_ONLY).
     visibility: talent.visibility,
     hideAge: talent.hideAge,
     ageAlwaysHidden: talent.isMinor,
@@ -489,6 +577,8 @@ export function toTalentSearchRow(
     reel: toSearchReel(assets),
     // Talent profile phase (B4): from the stored readiness.
     tabReady: tabReadyOf(categories, talent.readyTabs),
+    // UX phase B7
+    ...(isGuardianManaged(talent) && { guardianManaged: true as const }),
   };
 }
 

@@ -2,7 +2,9 @@ import { Injectable } from "@nestjs/common";
 import type { Prisma, ProducerProfile } from "@prisma/client";
 
 import {
+  DEFAULT_COUNTRY_CODE,
   producerAccountGroupMeta,
+  ProducerHttpsLink,
   PRODUCER_LOGO_KEY_SEGMENT,
   PRODUCER_PLAN_FEATURE_KEYS,
   type CreateProducerLogoUrlInput,
@@ -19,7 +21,7 @@ import {
 import { ulid } from "ulid";
 
 import { redactContactDetails } from "../../common/anti-leakage/anti-leakage";
-import { NotFoundError } from "../../common/errors/app-error";
+import { NotFoundError, ValidationError } from "../../common/errors/app-error";
 import {
   ProducerLogoKeyInvalidError,
   ProducerProfileExistsError,
@@ -34,6 +36,11 @@ import {
   accountTypeKeyOf,
   planProducerAccount,
 } from "./producer-account.rules";
+import {
+  assertLinkKeepsPhoneHidden,
+  assertPortfolioKeepsPhoneHidden,
+  producerPlaceFields,
+} from "./producer-profile.rules";
 import { toProducerPublicView } from "./producer.mapper";
 import { ProducerRepository } from "./producer.repository";
 
@@ -80,6 +87,34 @@ function contactFields(
   return data;
 }
 
+/**
+ * UX phase B3b: the website a PATCH writes. A value equal to the stored one
+ * is left as it is: older builds send the stored website back on every save,
+ * and it may predate the https rule (or its length limit). Any other value
+ * is held to ProducerHttpsLink, a 400 at `website` as the pipe would give,
+ * and must not give out a phone number (producer-profile.rules).
+ */
+function websiteField(
+  website: string | null | undefined,
+  current: string | null,
+): Pick<Prisma.ProducerProfileUpdateInput, "website"> {
+  if (website === undefined) return {};
+  if (website === null) return { website: null };
+  if (website.trim() === current?.trim()) return {};
+  const parsed = ProducerHttpsLink.safeParse(website);
+  if (parsed.success) {
+    assertLinkKeepsPhoneHidden(parsed.data, ["website"]);
+    return { website: parsed.data };
+  }
+  const issues = parsed.error.issues.map((issue) => ({
+    ...issue,
+    path: ["website", ...issue.path],
+  }));
+  throw new ValidationError("Request validation failed", issues[0]?.message, {
+    issues,
+  });
+}
+
 // Base shape for the public profile screen — bare view enriched with the
 // fields that aren't on ProducerPublicView (city, memberSince). The
 // productions[] + productionsTotal are added by the public controller.
@@ -102,6 +137,13 @@ export class ProducerService {
     userId: string,
     input: CreateProducerProfileInput,
   ): Promise<ProducerProfile> {
+    // UX phase B3b: the rules the pipe cannot check (producer-profile.rules),
+    // first, as the pipe's would be.
+    const place = producerPlaceFields(input, null);
+    if (input.website !== undefined) {
+      assertLinkKeepsPhoneHidden(input.website, ["website"]);
+    }
+    assertPortfolioKeepsPhoneHidden(input.portfolioLinks);
     const existing = await this.repo.findByUserId(userId);
     if (existing) {
       throw new ProducerProfileExistsError(
@@ -121,8 +163,8 @@ export class ProducerService {
       user: { connect: { id: userId } },
       companyName: redactContactDetails(input.companyName),
       companyType: producerAccountGroupMeta(account.group).value,
-      city: input.city,
-      governorate: input.governorate,
+      city: place.city ?? input.city,
+      governorate: place.governorate ?? input.governorate,
       website: input.website,
       foundedYear: input.foundedYear ?? null,
       entityType: account.entityType,
@@ -135,6 +177,11 @@ export class ProducerService {
       about: aboutText(input.about),
       ...(input.socialLinks !== undefined && {
         socialLinks: input.socialLinks,
+      }),
+      // UX phase B3b.
+      country: input.country ?? DEFAULT_COUNTRY_CODE,
+      ...(input.portfolioLinks !== undefined && {
+        portfolioLinks: input.portfolioLinks,
       }),
     });
   }
@@ -157,6 +204,10 @@ export class ProducerService {
       ? account.entityType
       : current.entityType;
     const entityTypeChanged = entityType !== current.entityType;
+    const website = websiteField(input.website, current.website);
+    // UX phase B3b.
+    const place = producerPlaceFields(input, current);
+    assertPortfolioKeepsPhoneHidden(input.portfolioLinks);
     const updated = await this.repo.update(current.id, {
       ...(entityTypeChanged && { entityType }),
       // An approval the previous build granted carries no type yet: it was
@@ -180,11 +231,9 @@ export class ProducerService {
         input.accountGroup !== undefined) && {
         companyType: producerAccountGroupMeta(account.group).value,
       }),
-      ...(input.city !== undefined && { city: input.city }),
-      ...(input.governorate !== undefined && {
-        governorate: input.governorate,
-      }),
-      ...(input.website !== undefined && { website: input.website }),
+      // UX phase B3b: as the country has them (producerPlaceFields).
+      ...place,
+      ...website,
       ...(input.foundedYear !== undefined && {
         foundedYear: input.foundedYear,
       }),
@@ -198,6 +247,11 @@ export class ProducerService {
       ...(input.about !== undefined && { about: aboutText(input.about) }),
       ...(input.socialLinks !== undefined && {
         socialLinks: input.socialLinks,
+      }),
+      // UX phase B3b. A null list clears it.
+      ...(input.country !== undefined && { country: input.country }),
+      ...(input.portfolioLinks !== undefined && {
+        portfolioLinks: input.portfolioLinks ?? [],
       }),
     });
     if (!entityTypeChanged) return updated;
@@ -287,7 +341,10 @@ export class ProducerService {
    */
   async getOwnPublicView(userId: string): Promise<ProducerOwnView> {
     const profile = await this.getOwn(userId);
-    const trust = await this.repo.findTrustFacts(profile);
+    const [trust, phone] = await Promise.all([
+      this.repo.findTrustFacts(profile),
+      this.repo.findAccountPhone(userId),
+    ]);
     return {
       ...toProducerPublicView(profile, trust),
       city: profile.city,
@@ -296,13 +353,16 @@ export class ProducerService {
       // Round 4 set 3: the owner's eyes only.
       contactName: profile.contactName ?? null,
       jobTitle: profile.jobTitle ?? null,
+      // UX phase B3b: read-only here; PUT /v1/me/phone writes it.
+      phone,
     };
   }
 
   async getPublicView(id: string): Promise<ProducerPublicView> {
     const profile = await this.repo.findById(id);
     // QA 2026-11-02: a profile hidden by moderation reads as missing.
-    if (!profile || profile.hiddenAt)
+    // UX phase B3b: so does a soft-deleted one, as on the public profile.
+    if (!profile || profile.deletedAt || profile.hiddenAt)
       throw new NotFoundError("Producer profile not found");
     const trust = await this.repo.findTrustFacts(profile);
     return toProducerPublicView(profile, trust);

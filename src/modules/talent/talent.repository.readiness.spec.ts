@@ -16,6 +16,8 @@ const FILTER: TalentSearchFilter = {
   category: "ACTOR",
   limit: 2,
   requestingProducerId: "p1",
+  producerVerified: false,
+  minors: { switchOn: false, verifiedProducer: false },
 };
 
 function makeDelegate() {

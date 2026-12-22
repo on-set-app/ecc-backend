@@ -58,6 +58,7 @@ import {
 } from "./verification.mapper";
 import { VerificationRepository } from "./verification.repository";
 import { emitSettled } from "../../common/events/emit-settled";
+import { followGuardianVerificationInTx } from "../guardian/guardian-consent";
 import {
   announceSeatEarned,
   qualifyReferralInTx,
@@ -441,6 +442,9 @@ export class VerificationService {
               where: { userId: v.userId, deletedAt: null },
               data: { idVerifiedAt: now },
             });
+            // UX phase B7: a guardian's approved ID approves the consent of
+            // the child profile the account holds.
+            await followGuardianVerificationInTx(tx, v.userId, "APPROVED");
             // Talent referral program (contract §6): a verified talent
             // qualifies their redemption, in this same transaction.
             const seatEarned =
@@ -523,6 +527,13 @@ export class VerificationService {
         tx,
       );
       if (!won) throw alreadyDecided();
+      // UX phase B7: a guardian without an approved ID has no approved
+      // consent for the child profile.
+      if (filedAs === "TALENT") {
+        await followGuardianVerificationInTx(tx, v.userId, "REJECTED", {
+          keepIfVerified: true,
+        });
+      }
       return tx.verification.findUniqueOrThrow({
         where: { id: verificationId },
       });

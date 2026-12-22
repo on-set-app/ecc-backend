@@ -1,8 +1,12 @@
 import { Injectable } from "@nestjs/common";
 import {
   Prisma,
+  type BodyBuild,
+  type ClothingSize,
   type ExternalCredit,
+  type EyeColor,
   type Gender,
+  type HairColor,
   type TalentProfile,
 } from "@prisma/client";
 
@@ -10,6 +14,7 @@ import {
   ApplicationStatuses,
   BookingStatuses,
   matchingCategories,
+  talentGendersFound,
   type BookingStatus,
   type ProfileTab,
   type ReadinessSectionKey,
@@ -19,13 +24,20 @@ import {
 
 import { PrismaService } from "../../infra/prisma/prisma.service";
 import { talentHasNotBlocked } from "../booking/booking-closed";
+import {
+  recordActionConsents,
+  type ConsentWrite,
+} from "../consent/consent-write";
+import { minorReachableWhere, type MinorViewer } from "../guardian/minor-reach";
 import { adultCutoff } from "../project/minor-roles-cleanup";
+import { lockUserForRoleWrite } from "../referral/referral-redemption.service";
 
 import {
   countReadinessCredits,
   sectionStamps,
   syncReadyTabs,
 } from "./helpers/readiness";
+import { listedVisibilities } from "./helpers/visibility";
 import type { BlockedProducerRow } from "./talent.mapper";
 
 /** A booking the talent said yes to — the point contact details unlock. */
@@ -95,6 +107,35 @@ export interface TalentSearchFilter {
   // ready (or not) for `tab` — resumed strictly after `after` in the usual
   // (lastActiveAt desc, id desc) order. Replaces cursorId when set.
   readonly readiness?: ReadinessGroup;
+  // UX phase B3a: the producer is verified right now, so VERIFIED_PRODUCERS
+  // talent is listed too (helpers/visibility.ts).
+  readonly producerVerified: boolean;
+  // UX phase B3a: exact look filters.
+  readonly eyeColor?: EyeColor;
+  readonly hairColor?: HairColor;
+  readonly build?: BodyBuild;
+  readonly clothingSize?: ClothingSize;
+  // UX phase B3a: one entry per level filter: the stored levels that meet it
+  // (skillLevelsAtLeast). A talent matches an entry with a pick at any of
+  // them; every entry must match.
+  readonly skillLevels?: readonly (readonly string[])[];
+  // UX phase B7: the minor rule for this producer (minor-reach.ts).
+  readonly minors: MinorViewer;
+}
+
+/**
+ * UX phase B3a: the level filters as where clauses. Stored level values are
+ * unique across scales, so a level alone names its scale; containment on
+ * the skillsDetailed jsonb (`@>`) finds a pick holding it.
+ */
+function skillLevelsWhere(
+  skillLevels: readonly (readonly string[])[] | undefined,
+): Prisma.TalentProfileWhereInput[] {
+  return (skillLevels ?? []).map((levels) => ({
+    OR: levels.map((level) => ({
+      skillsDetailed: { array_contains: [{ level }] },
+    })),
+  }));
 }
 
 /**
@@ -201,6 +242,10 @@ export function ageRangeWhere(
 export interface OpeningProducer {
   readonly id: string;
   readonly canSearchTalent: boolean;
+  /** UX phase B3a: verified right now (helpers/visibility.ts). */
+  readonly verified: boolean;
+  // UX phase B7: the minor rule for this producer (minor-reach.ts).
+  readonly minors: MinorViewer;
 }
 
 /**
@@ -210,11 +255,12 @@ export interface OpeningProducer {
  * step (test/integration/saved-talent.spec.ts checks them against each
  * other):
  *   1. not soft-deleted;
- *   2. no moderation hide, no minor without approved guardian consent, no
- *      block of this producer;
- *   3. PUBLIC, or an accepted (or completed) booking with this producer, or
- *      an application to one of its roles the talent has not withdrawn
- *      (hasAcceptedBookingWithProducer, hasLiveApplicationToProducer);
+ *   2. no moderation hide, no minor this producer may not reach
+ *      (minorReachableWhere, UX phase B7), no block of this producer;
+ *   3. listed for this producer (PUBLIC; UX phase B3a: VERIFIED_PRODUCERS for
+ *      a verified one), or an accepted (or completed) booking with this
+ *      producer, or an application to one of its roles the talent has not
+ *      withdrawn (hasAcceptedBookingWithProducer, hasLiveApplicationToProducer);
  *   4. the search lock: a producer who has not unlocked talent search sees
  *      only talent who applied to them (hasApplicationToProducer).
  */
@@ -229,10 +275,10 @@ export function openableByProducer(
     hiddenAt: null,
     NOT: { blockedProducers: { has: producer.id } },
     AND: [
-      { OR: [{ isMinor: false }, { guardianConsentStatus: "APPROVED" }] },
+      minorReachableWhere(producer.minors),
       {
         OR: [
-          { visibility: "PUBLIC" },
+          { visibility: { in: listedVisibilities(producer.verified) } },
           {
             bookings: {
               some: {
@@ -369,6 +415,41 @@ export class TalentRepository {
         data: { slug: `${slugBase}-${created.id.slice(-6)}` },
         include: PROFILE_INCLUDE,
       });
+    });
+  }
+
+  /**
+   * UX phase B7: guardian setup's write, under the account's row lock so two
+   * parallel setups cannot both create. Returns the profile the account
+   * already has, untouched (`created: false`), or the child profile made
+   * here with its guardian consent tick (context: the profile). No share
+   * slug: a child profile is never read by one.
+   */
+  createGuardianManaged(
+    userId: string,
+    data: Omit<Prisma.TalentProfileCreateInput, "user">,
+    consents: ConsentWrite,
+  ): Promise<{ profile: TalentProfile; created: boolean }> {
+    return this.prisma.$transaction(async (tx) => {
+      await lockUserForRoleWrite(tx, userId);
+      const existing = await tx.talentProfile.findUnique({
+        where: { userId },
+        include: PROFILE_INCLUDE,
+      });
+      if (existing) return { profile: existing, created: false };
+      const created = await tx.talentProfile.create({
+        data: { ...data, user: { connect: { id: userId } } },
+      });
+      await syncReadyTabs(tx, created.id);
+      await recordActionConsents(tx, consents, {
+        type: "TALENT_PROFILE",
+        id: created.id,
+      });
+      const profile = await tx.talentProfile.findUniqueOrThrow({
+        where: { id: created.id },
+        include: PROFILE_INCLUDE,
+      });
+      return { profile, created: true };
     });
   }
 
@@ -510,8 +591,9 @@ export class TalentRepository {
    * Producer-facing search. Filters on hard facets (category / gender /
    * governorate) and enforces four visibility rules:
    *   1. visibility = PUBLIC                — APPLICATIONS_ONLY + HIDDEN excluded
+   *      (UX phase B3a: or VERIFIED_PRODUCERS, for a verified producer)
    *   2. talent has not blocked this producer
-   *   3. minors are hidden unless guardianConsentStatus = APPROVED
+   *   3. minors only as minorReachableWhere allows (UX phase B7)
    *   4. soft-deleted profiles excluded
    *
    * Sort: createdAt DESC + id DESC for deterministic tie-breaking, which
@@ -533,18 +615,17 @@ export class TalentRepository {
       // Tightened from `not HIDDEN` to strict PUBLIC — APPLICATIONS_ONLY
       // talents are visible to producers they've already engaged with via
       // an application, not to the open producer-search directory.
-      visibility: "PUBLIC",
+      // UX phase B3a: plus VERIFIED_PRODUCERS for a verified producer.
+      visibility: { in: listedVisibilities(filter.producerVerified) },
       // Reciprocal block: talent put this producer on their block list.
       NOT: { blockedProducers: { has: filter.requestingProducerId } },
-      // Safety: minors only surface when their guardian consent is on file
-      // and approved. Adults are unaffected.
-      OR: [
-        { isMinor: false },
-        { AND: [{ isMinor: true }, { guardianConsentStatus: "APPROVED" }] },
-      ],
-      // Name search and the age range sit under AND so their ORs never
-      // collide with the minor-consent OR above.
+      // Name search, the age range and the minor rule sit under AND so
+      // their ORs never collide. Minors only surface as minorReachableWhere
+      // allows (approved guardian consent; UX phase B7: guardian-managed
+      // ones to producers verified now, with the switch on). Adults are
+      // unaffected.
       AND: [
+        minorReachableWhere(filter.minors),
         ...(filter.nameQuery
           ? [
               {
@@ -566,17 +647,27 @@ export class TalentRepository {
             ]
           : []),
         ...ageRangeWhere(filter.ageRange),
+        // UX phase B3a.
+        ...skillLevelsWhere(filter.skillLevels),
       ],
       // Round 4 set 3 (§1.2): MODEL finds every modeling kind, and a kind
       // also finds talents still on MODEL.
       ...(filter.category
         ? { categories: { hasSome: matchingCategories([filter.category]) } }
         : {}),
-      ...(filter.gender ? { gender: filter.gender } : {}),
+      // UX phase B3a: either list (talentGendersFound).
+      ...(filter.gender
+        ? { gender: { in: talentGendersFound(filter.gender) } }
+        : {}),
       ...(filter.governorate ? { governorate: filter.governorate } : {}),
       ...(filter.openToTravel !== undefined
         ? { openToTravel: filter.openToTravel }
         : {}),
+      // UX phase B3a: look filters.
+      ...(filter.eyeColor ? { eyeColor: filter.eyeColor } : {}),
+      ...(filter.hairColor ? { hairColor: filter.hairColor } : {}),
+      ...(filter.build ? { build: filter.build } : {}),
+      ...(filter.clothingSize ? { clothingSize: filter.clothingSize } : {}),
     };
     // Talent profile phase (B4): the ready-first order reads one readiness
     // group at a time (TalentService.search), keyset-resumed in the usual

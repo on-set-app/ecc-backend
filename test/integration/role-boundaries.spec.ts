@@ -23,7 +23,8 @@ import { createTestApp, type TestApp } from "../helpers/test-app";
 const ADMIN_PHONE = "+201077700001";
 const TALENT_PHONE = "+201077700002";
 const PRODUCER_PHONE = "+201077700003";
-const PHONES = [ADMIN_PHONE, TALENT_PHONE, PRODUCER_PHONE];
+const TYPELESS_PHONE = "+201077700004";
+const PHONES = [ADMIN_PHONE, TALENT_PHONE, PRODUCER_PHONE, TYPELESS_PHONE];
 
 type HttpVerb =
   | "get"
@@ -50,6 +51,7 @@ describe("integration — role boundaries (wrong-role token → 403 on every rou
   let adminToken: string;
   let talentToken: string;
   let producerToken: string;
+  let typelessToken: string;
 
   async function mint(
     phone: string,
@@ -80,6 +82,28 @@ describe("integration — role boundaries (wrong-role token → 403 on every rou
     return failures;
   }
 
+  /** Routes that answer `token` with anything but 403 `code`. */
+  async function expectAllRefusedWith(
+    token: string,
+    code: string,
+    targets: readonly RouteInfo[],
+  ): Promise<string[]> {
+    const failures: string[] = [];
+    for (const route of targets) {
+      const verb = route.method.toLowerCase() as HttpVerb;
+      const res = await request(ctx.app.getHttpServer())
+        [verb](concretePath(route))
+        .set("Authorization", `Bearer ${token}`)
+        .send({});
+      if (res.status !== 403 || res.body.code !== code) {
+        failures.push(
+          `${describeRoute(route)} → ${res.status} ${res.body.code ?? ""}`,
+        );
+      }
+    }
+    return failures;
+  }
+
   beforeAll(async () => {
     ctx = await createTestApp();
     prisma = ctx.app.get(PrismaService);
@@ -93,6 +117,13 @@ describe("integration — role boundaries (wrong-role token → 403 on every rou
     adminToken = await mint(ADMIN_PHONE, "ADMIN");
     talentToken = await mint(TALENT_PHONE, "TALENT");
     producerToken = await mint(PRODUCER_PHONE, "PRODUCER");
+    // UX phase B1: an account with no type yet (no confirmation, no profile).
+    const typeless = await prisma.user.create({
+      data: { phone: TYPELESS_PHONE, role: "TALENT", locale: "en" },
+    });
+    typelessToken = (
+      await tokens.issuePair({ userId: typeless.id, role: "TALENT" })
+    ).accessToken;
   });
 
   afterAll(async () => {
@@ -134,6 +165,24 @@ describe("integration — role boundaries (wrong-role token → 403 on every rou
     expect(talentOnly.length).toBeGreaterThan(10);
     expect(await expectAllForbidden(talentToken, producerOnly)).toEqual([]);
     expect(await expectAllForbidden(producerToken, talentOnly)).toEqual([]);
+  });
+
+  it("UX phase B1: an account with no type yet is asked for it on every talent or producer route", async () => {
+    const typed = new Set(["TALENT", "PRODUCER"]);
+    const targets = routes.filter(
+      (r) =>
+        !r.isPublic &&
+        ((r.scope !== undefined && typed.has(r.scope)) ||
+          (r.roles ?? []).some((role) => typed.has(role))),
+    );
+    expect(targets.length).toBeGreaterThan(80);
+    expect(
+      await expectAllRefusedWith(
+        typelessToken,
+        "ACCOUNT_TYPE_REQUIRED",
+        targets,
+      ),
+    ).toEqual([]);
   });
 
   it("DELETE /v1/me with an admin token leaves the admin account intact (F-01)", async () => {

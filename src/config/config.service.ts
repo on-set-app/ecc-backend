@@ -8,9 +8,8 @@ import {
   type ClientLinkConfig,
   type CronConfig,
   defaultClientLinkBaseUrl,
+  type GuardianMinorsConfig,
   parseEnv,
-  PASSWORD_RESET_URL_BASE_DEFAULT,
-  type PasswordResetConfig,
   type ProxyConfig,
   type ReadinessConfig,
   r2EndpointFor,
@@ -97,15 +96,14 @@ export class AppConfigService {
     );
   }
 
-  get passwordReset(): PasswordResetConfig {
-    return (
-      this.config.passwordReset ?? { urlBase: PASSWORD_RESET_URL_BASE_DEFAULT }
-    );
-  }
-
   /** B4: READINESS_MATCH_CAP; off unless set to "on". */
   get readiness(): ReadinessConfig {
     return this.config.readiness ?? { matchCap: false };
+  }
+
+  /** UX phase B7: GUARDIAN_MINORS; off unless set to "on". */
+  get guardianMinors(): GuardianMinorsConfig {
+    return this.config.guardianMinors ?? { enabled: false };
   }
 
   get auth(): AppConfig["auth"] {

@@ -64,3 +64,88 @@ describe("ReportRepository.listForAdminWithReporter", () => {
     );
   });
 });
+
+// =============================================================================
+// UX phase B5: create. With a tick, the priority bump, the report and the
+// tick are one transaction; without one (old builds) it is the plain
+// bump-then-create of before, with no transaction.
+// =============================================================================
+
+function makeWriteRepo() {
+  const calls: string[] = [];
+  const client = (where: string) => ({
+    report: {
+      updateMany: jest.fn(async () => {
+        calls.push(`${where}:bump`);
+        return { count: 2 };
+      }),
+      create: jest.fn(async () => {
+        calls.push(`${where}:create`);
+        return { id: "r1" };
+      }),
+    },
+    user: {
+      findUniqueOrThrow: jest.fn(async () => ({ locale: "ar" })),
+    },
+    userConsent: {
+      createMany: jest.fn(async () => {
+        calls.push(`${where}:tick`);
+        return { count: 1 };
+      }),
+    },
+  });
+  const tx = client("tx");
+  const prisma = {
+    ...client("pool"),
+    $transaction: jest.fn(async (run: (t: typeof tx) => Promise<unknown>) =>
+      run(tx),
+    ),
+  };
+  return {
+    repo: new ReportRepository(prisma as unknown as PrismaService),
+    prisma,
+    calls,
+  };
+}
+
+const REPORT_DATA = {
+  reporterId: "u1",
+  subjectType: "PROJECT" as const,
+  subjectId: "p1",
+  reason: "SPAM" as const,
+};
+
+describe("ReportRepository.create", () => {
+  it.each([
+    [true, ["pool:bump", "pool:create"]],
+    [false, ["pool:create"]],
+  ])(
+    "without a tick (bump %s): the plain writes, no transaction",
+    async (bump, expected) => {
+      const { repo, prisma, calls } = makeWriteRepo();
+      await repo.create(REPORT_DATA, { userId: "u1", items: [] }, bump);
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+      expect(calls).toEqual(expected);
+    },
+  );
+
+  it.each([
+    [true, ["tx:bump", "tx:create", "tx:tick"]],
+    [false, ["tx:create", "tx:tick"]],
+  ])(
+    "with a tick (bump %s): bump, report and tick in one transaction",
+    async (bump, expected) => {
+      const { repo, prisma, calls } = makeWriteRepo();
+      await repo.create(
+        REPORT_DATA,
+        {
+          userId: "u1",
+          items: [{ kind: "REPORT_GOOD_FAITH", version: "2026-12-21" }],
+        },
+        bump,
+      );
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+      expect(calls).toEqual(expected);
+    },
+  );
+});

@@ -6,12 +6,14 @@ import {
   type ProjectTypeTaxonomyView,
 } from "@shared";
 
+import { fakeProjectAccess } from "../../../test/helpers/project-access";
 import type { ProducerRepository } from "../producer/producer.repository";
 import type {
   ProjectTypeGroupTreeRow,
   ProjectTypeTaxonomyRepository,
 } from "../project-type-taxonomy/project-type-taxonomy.repository";
 import { ProjectTypeTaxonomyService } from "../project-type-taxonomy/project-type-taxonomy.service";
+import { GuardianMinors } from "../guardian/guardian-minors";
 
 import type { ProjectWithRoles } from "./project.mapper";
 import type { ProjectRepository } from "./project.repository";
@@ -120,6 +122,7 @@ function project(overrides: Partial<Project> = {}): ProjectWithRoles {
     rejectionReason: null,
     rolesFrozen: false,
     closedAt: null,
+    archivedAt: null,
     firstPublishedAt: null,
     submittedAt: null,
     hiddenAt: null,
@@ -164,6 +167,8 @@ function setup(current: ProjectWithRoles = project()) {
     new ProjectTypeTaxonomyService(
       taxonomyRepo as unknown as ProjectTypeTaxonomyRepository,
     ),
+    fakeProjectAccess().access,
+    GuardianMinors.fixed(false),
   );
   return { svc, repo };
 }

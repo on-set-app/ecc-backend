@@ -41,6 +41,15 @@ const ENTRY_APPLICATION_SELECT = {
   talent: { select: PUBLIC_TALENT_SELECT },
 } satisfies Prisma.ApplicationSelect;
 
+// UX phase B3a: the fields isApprovalLive reads, for the visibility rule.
+const PRODUCER_VERIFICATION_SELECT = {
+  entityType: true,
+  verified: true,
+  verifiedAt: true,
+  verificationExpiresAt: true,
+  verifiedEntityType: true,
+} satisfies Prisma.ProducerProfileSelect;
+
 const OWNER_STATE_SELECT = {
   id: true,
   title: true,
@@ -53,13 +62,27 @@ const OWNER_STATE_SELECT = {
       deletedAt: true,
       hiddenAt: true,
       user: { select: { deletedAt: true, suspendedAt: true } },
+      // UX phase B3a.
+      ...PRODUCER_VERIFICATION_SELECT,
     },
   },
 } satisfies Prisma.ProjectSelect;
 
+// UX phase B6: the link creator's own producer profile, whose blocks hide
+// talents from the link too (linkProducerIds), with its verification (UX
+// phase B3a, entryAudience).
+const CREATOR_SELECT = {
+  select: {
+    producerProfile: {
+      select: { id: true, ...PRODUCER_VERIFICATION_SELECT },
+    },
+  },
+} satisfies Prisma.UserDefaultArgs;
+
 const PAGE_SELECT = {
   id: true,
   ownerUserId: true,
+  owner: CREATOR_SELECT,
   includePhotos: true,
   includeNotes: true,
   pin: true,
@@ -90,7 +113,14 @@ export type ClientLinkPageRow = Prisma.ClientLinkGetPayload<{
 const VIEW_INCLUDE = {
   role: { select: { title: true } },
   _count: { select: { entries: true } },
-  project: { select: { producerId: true } },
+  // UX phase B3a: with the producer's verification (entryAudience).
+  project: {
+    select: {
+      producerId: true,
+      producer: { select: PRODUCER_VERIFICATION_SELECT },
+    },
+  },
+  owner: CREATOR_SELECT,
   entries: {
     orderBy: { position: "asc" },
     select: { application: { select: ENTRY_APPLICATION_SELECT } },
@@ -108,7 +138,6 @@ const PRIMARY_PHOTO_SELECT = {
 
 const DETAIL_INCLUDE = {
   ...VIEW_INCLUDE,
-  project: { select: { producerId: true } },
   entries: {
     orderBy: { position: "asc" },
     select: {
@@ -201,12 +230,11 @@ export class ClientLinkRepository {
 
   // --- Producer side --------------------------------------------------------
 
-  findOwnedProject(
-    projectId: string,
-    userId: string,
-  ): Promise<OwnedProject | null> {
+  // UX phase B6: access (owner or team member) is ProjectAccessService's,
+  // checked by the service before or after these reads.
+  findProject(projectId: string): Promise<OwnedProject | null> {
     return this.prisma.project.findFirst({
-      where: { id: projectId, deletedAt: null, producer: { userId } },
+      where: { id: projectId, deletedAt: null },
       select: {
         id: true,
         producerId: true,
@@ -226,13 +254,28 @@ export class ClientLinkRepository {
     });
   }
 
+  /** UX phase B6: the caller's own producer profile id, if any. */
+  async findProducerIdOf(userId: string): Promise<string | null> {
+    const producer = await this.prisma.producerProfile.findUnique({
+      where: { userId },
+      select: { id: true },
+    });
+    return producer?.id ?? null;
+  }
+
   findApplicationsOnRole(
     roleId: string,
     applicationIds: readonly string[],
-  ): Promise<{ id: string; status: string }[]> {
+  ): Promise<
+    { id: string; status: string; talent: { blockedProducers: string[] } }[]
+  > {
     return this.prisma.application.findMany({
       where: { roleId, id: { in: [...applicationIds] } },
-      select: { id: true, status: true },
+      select: {
+        id: true,
+        status: true,
+        talent: { select: { blockedProducers: true } },
+      },
     });
   }
 
@@ -278,28 +321,18 @@ export class ClientLinkRepository {
     });
   }
 
-  findOwned(
+  findLink(
     linkId: string,
-    userId: string,
   ): Promise<(ClientLinkViewRow & { projectId: string }) | null> {
     return this.prisma.clientLink.findFirst({
-      where: {
-        id: linkId,
-        project: { deletedAt: null, producer: { userId } },
-      },
+      where: { id: linkId, project: { deletedAt: null } },
       include: VIEW_INCLUDE,
     });
   }
 
-  findOwnedDetail(
-    linkId: string,
-    userId: string,
-  ): Promise<ClientLinkDetailRow | null> {
+  findDetail(linkId: string): Promise<ClientLinkDetailRow | null> {
     return this.prisma.clientLink.findFirst({
-      where: {
-        id: linkId,
-        project: { deletedAt: null, producer: { userId } },
-      },
+      where: { id: linkId, project: { deletedAt: null } },
       include: DETAIL_INCLUDE,
     });
   }

@@ -1,8 +1,9 @@
 import { Injectable } from "@nestjs/common";
 
 import { EventEmitter2 } from "@nestjs/event-emitter";
+import type { ConsentDoc } from "@prisma/client";
 
-import { Events, isKnownLegalVersion, type ConsentDoc } from "@shared";
+import { Events, isKnownConsentDocVersion, type SessionUser } from "@shared";
 
 import { NotFoundError } from "../../common/errors/app-error";
 import {
@@ -11,6 +12,9 @@ import {
 } from "../../common/errors/domain-errors";
 import { PrincipalStatusService } from "../../infra/principal/principal-status.service";
 import { PrismaService } from "../../infra/prisma/prisma.service";
+
+import { readTypePending, toTokenUser } from "../auth/session-user";
+import { GuardianMinors } from "../guardian/guardian-minors";
 
 import { closeAccountActivity } from "./account-closure";
 import { emitSettled } from "../../common/events/emit-settled";
@@ -26,6 +30,8 @@ export class UsersService {
     private readonly prisma: PrismaService,
     private readonly principals: PrincipalStatusService,
     private readonly events: EventEmitter2,
+    // UX phase B7: the `guardian` flag of the session user.
+    private readonly guardianMinors: GuardianMinors,
   ) {}
 
   /**
@@ -40,7 +46,7 @@ export class UsersService {
     locale: "en" | "ar",
   ): Promise<void> {
     for (const { doc, version } of docs) {
-      if (!isKnownLegalVersion(version)) {
+      if (!isKnownConsentDocVersion(doc, version)) {
         throw new ConsentVersionUnknownError(
           "Unknown legal document version",
           `Version ${version} is not an accepted ${doc} version.`,
@@ -50,6 +56,22 @@ export class UsersService {
     await this.prisma.userConsent.createMany({
       data: docs.map(({ doc, version }) => ({ userId, doc, version, locale })),
     });
+  }
+
+  /**
+   * UX phase B1: GET /v1/me — the account as every token answer describes
+   * it (TokenPair.user), read now: a type or a verification set a moment
+   * ago shows here before the next refresh.
+   */
+  async me(userId: string): Promise<SessionUser> {
+    const user = await this.prisma.user.findUniqueOrThrow({
+      where: { id: userId },
+    });
+    return toTokenUser(
+      user,
+      await readTypePending(this.prisma, userId),
+      this.guardianMinors.isOn(),
+    );
   }
 
   /**
