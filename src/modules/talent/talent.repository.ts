@@ -1,24 +1,17 @@
 import { Injectable } from "@nestjs/common";
 import {
   Prisma,
-  type BodyBuild,
-  type ClothingSize,
   type ExternalCredit,
-  type EyeColor,
-  type Gender,
-  type HairColor,
   type TalentProfile,
 } from "@prisma/client";
 
 import {
   ApplicationStatuses,
   BookingStatuses,
-  matchingCategories,
-  talentGendersFound,
+  TALENT_COUNT_CAP,
   type BookingStatus,
-  type ProfileTab,
   type ReadinessSectionKey,
-  type TalentCategory,
+  type TalentCountFilter,
   type TalentPrompt,
 } from "@shared";
 
@@ -29,7 +22,6 @@ import {
   type ConsentWrite,
 } from "../consent/consent-write";
 import { minorReachableWhere, type MinorViewer } from "../guardian/minor-reach";
-import { adultCutoff } from "../project/minor-roles-cleanup";
 import { lockUserForRoleWrite } from "../referral/referral-redemption.service";
 
 import {
@@ -38,7 +30,20 @@ import {
   syncReadyTabs,
 } from "./helpers/readiness";
 import { listedVisibilities } from "./helpers/visibility";
-import type { BlockedProducerRow } from "./talent.mapper";
+import {
+  afterSql,
+  exactOnBlankableSql,
+  exactSql,
+  looseSql,
+  orderBySql,
+  orderKeys,
+  searchConditions,
+  withoutSql,
+  type OrderPosition,
+  type SearchOrder,
+  type TalentSearchCriteria,
+} from "./search/search-sql";
+import type { BlockedProducerRow, TalentWithMedia } from "./talent.mapper";
 
 /** A booking the talent said yes to — the point contact details unlock. */
 const CONTACT_REVEAL_BOOKING_STATUSES: readonly BookingStatus[] = [
@@ -84,62 +89,8 @@ const BLOCKED_PRODUCER_SELECT = {
   verified: true,
 } as const satisfies Prisma.ProducerProfileSelect;
 
-export interface TalentSearchAgeRange {
-  readonly min?: number;
-  readonly max?: number;
-}
-
-export interface TalentSearchFilter {
-  readonly category?: TalentCategory;
-  readonly gender?: Gender;
-  readonly governorate?: string;
-  // Inclusive age range in years, either end open. See ageRangeWhere.
-  readonly ageRange?: TalentSearchAgeRange;
-  readonly openToTravel?: boolean;
-  // Case-insensitive substring of the display name or stage name.
-  readonly nameQuery?: string;
-  readonly cursorId?: string;
-  readonly limit: number;
-  // Producer issuing the search. Used to honor talent's blocked-producer
-  // list — talent who has blocked this producer is excluded.
-  readonly requestingProducerId: string;
-  // Talent profile phase (B4): one group of the ready-first order — talent
-  // ready (or not) for `tab` — resumed strictly after `after` in the usual
-  // (lastActiveAt desc, id desc) order. Replaces cursorId when set.
-  readonly readiness?: ReadinessGroup;
-  // UX phase B3a: the producer is verified right now, so VERIFIED_PRODUCERS
-  // talent is listed too (helpers/visibility.ts).
-  readonly producerVerified: boolean;
-  // UX phase B3a: exact look filters.
-  readonly eyeColor?: EyeColor;
-  readonly hairColor?: HairColor;
-  readonly build?: BodyBuild;
-  readonly clothingSize?: ClothingSize;
-  // UX phase B3a: one entry per level filter: the stored levels that meet it
-  // (skillLevelsAtLeast). A talent matches an entry with a pick at any of
-  // them; every entry must match.
-  readonly skillLevels?: readonly (readonly string[])[];
-  // UX phase B7: the minor rule for this producer (minor-reach.ts).
-  readonly minors: MinorViewer;
-}
-
 /**
- * UX phase B3a: the level filters as where clauses. Stored level values are
- * unique across scales, so a level alone names its scale; containment on
- * the skillsDetailed jsonb (`@>`) finds a pick holding it.
- */
-function skillLevelsWhere(
-  skillLevels: readonly (readonly string[])[] | undefined,
-): Prisma.TalentProfileWhereInput[] {
-  return (skillLevels ?? []).map((levels) => ({
-    OR: levels.map((level) => ({
-      skillsDetailed: { array_contains: [{ level }] },
-    })),
-  }));
-}
-
-/**
- * B4: limits of the ready-first search's snapshot transaction, the values
+ * B4: limits of the search's snapshot transaction, the values
  * the block (talent-block.repository) and bulk-transition
  * (application.repository) transactions use. Prisma's defaults (2s to get a
  * connection, 5s to run) would turn a busy pool into a 500 where a plain
@@ -148,11 +99,19 @@ function skillLevelsWhere(
 const SEARCH_SNAPSHOT_TIMEOUT_MS = 15_000;
 const SEARCH_SNAPSHOT_MAX_WAIT_MS = 5_000;
 
-/** B4: a readiness group of the ready-first talent search. */
-export interface ReadinessGroup {
-  readonly tab: ProfileTab;
-  readonly ready: boolean;
-  readonly after?: { readonly lastActiveAt: Date; readonly id: string };
+/** Talent search phase: one row of a search page. */
+export interface TalentSearchHit {
+  readonly talent: TalentWithMedia;
+  /** False on a maybe row. */
+  readonly exact: boolean;
+  /** Where the row sits in the page's order (the next cursor's bound). */
+  readonly position: OrderPosition;
+}
+
+/** Talent search phase: a filter dropped for a zero count's suggestions. */
+export interface DroppedFilter {
+  readonly filter: TalentCountFilter;
+  readonly value?: string;
 }
 
 /** Options of TalentRepository.update. */
@@ -160,82 +119,6 @@ export interface TalentUpdateOptions {
   /** B4: sections the write carries, stamped in sectionsSavedAt at `at`. */
   readonly stampSections?: readonly ReadinessSectionKey[];
   readonly at?: Date;
-}
-
-/**
- * The search's age range (B3), as at most one condition. Who matches, and on
- * what:
- *
- *   1. an adult with a playing age: the playing age overlaps the range
- *      (bounds inclusive, an open end dropped), whatever hideAge says;
- *   2. a minor: dob, as before, whatever hideAge says (casting children
- *      needs it; a minor's playing age is never honoured);
- *   3. an adult with no playing age and hideAge off: dob, as before;
- *   4. an adult with no playing age and hideAge on: never. Matching them on
- *      dob would let repeated searches (ageMin = ageMax = N) pin down the
- *      age they hide. A search without an age range still lists them.
- *
- * "Adult" holds by the flag AND the dob: a minor is `isMinor` or a dob after
- * adultCutoff, the shape minorTalentWhere uses, so either one saying minor
- * is enough. "No playing age" is either column null: the schema keeps them
- * both-or-neither, and a half-set row is treated as none, as in roleAgeFits.
- * The first branch below is group 1, the second groups 2 and 3; nobody is in
- * both.
- *
- * Age → dob bounds (year resolution is fine here; off-by-a-day on the
- * boundary is an accepted UX trade for not introducing a clock-skew
- * surface). dobMin = oldest allowed dob (= now - ageMax years), dobMax
- * = youngest allowed dob (= now - ageMin years). Naming follows date
- * semantics, not age semantics, to keep the query readable.
- */
-export function ageRangeWhere(
-  range: TalentSearchAgeRange | undefined,
-  now: Date = new Date(),
-): Prisma.TalentProfileWhereInput[] {
-  const min = range?.min;
-  const max = range?.max;
-  if (min === undefined && max === undefined) return [];
-  const dobMin =
-    max !== undefined
-      ? new Date(now.getFullYear() - max - 1, now.getMonth(), now.getDate())
-      : undefined;
-  const dobMax =
-    min !== undefined
-      ? new Date(now.getFullYear() - min, now.getMonth(), now.getDate())
-      : undefined;
-  const cutoff = adultCutoff(now);
-  return [
-    {
-      OR: [
-        {
-          isMinor: false,
-          dob: { lte: cutoff },
-          playingAgeMin: {
-            not: null,
-            ...(max !== undefined ? { lte: max } : {}),
-          },
-          playingAgeMax: {
-            not: null,
-            ...(min !== undefined ? { gte: min } : {}),
-          },
-        },
-        {
-          OR: [
-            { isMinor: true },
-            { dob: { gt: cutoff } },
-            {
-              hideAge: false,
-              OR: [{ playingAgeMin: null }, { playingAgeMax: null }],
-            },
-          ],
-          dob: {
-            ...(dobMin ? { gte: dobMin } : {}),
-            ...(dobMax ? { lte: dobMax } : {}),
-          },
-        },
-      ],
-    },
-  ];
 }
 
 /** The producer a saved-talent list is read for. */
@@ -516,29 +399,6 @@ export class TalentRepository {
     });
   }
 
-  /**
-   * B4: run `read` on one snapshot (REPEATABLE READ, read only), so a
-   * ready-first page that spans both groups reads them at the same moment.
-   * `search` inside runs on the transaction's client.
-   */
-  searchSnapshot<T>(
-    read: (
-      search: (filter: TalentSearchFilter) => Promise<TalentProfile[]>,
-    ) => Promise<T>,
-  ): Promise<T> {
-    return this.prisma.$transaction(
-      async (tx) => {
-        await tx.$executeRaw`SET TRANSACTION READ ONLY`;
-        return read((filter) => this.search(filter, tx));
-      },
-      {
-        isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
-        timeout: SEARCH_SNAPSHOT_TIMEOUT_MS,
-        maxWait: SEARCH_SNAPSHOT_MAX_WAIT_MS,
-      },
-    );
-  }
-
   /** B4: external plus On-Set credits, for the owner's live readiness. */
   async countReadinessCredits(talentId: string): Promise<number> {
     return (await countReadinessCredits(this.prisma, talentId)) ?? 0;
@@ -588,101 +448,141 @@ export class TalentRepository {
   }
 
   /**
-   * Producer-facing search. Filters on hard facets (category / gender /
-   * governorate) and enforces four visibility rules:
-   *   1. visibility = PUBLIC                — APPLICATIONS_ONLY + HIDDEN excluded
-   *      (UX phase B3a: or VERIFIED_PRODUCERS, for a verified producer)
-   *   2. talent has not blocked this producer
-   *   3. minors only as minorReachableWhere allows (UX phase B7)
-   *   4. soft-deleted profiles excluded
-   *
-   * Sort: createdAt DESC + id DESC for deterministic tie-breaking, which
-   * lets cursor pagination resume from the last seen id without duplicate
-   * or skipped rows when timestamps collide. Phase 2 of the talent-search
-   * sprint switches the primary sort key to lastActiveAt.
-   *
-   * Returns one extra row beyond `limit` so the caller can derive a stable
-   * `nextCursor` without a count query.
+   * Talent search phase: up to `limit + 1` rows of the producer search from
+   * just after `after` (or from the start), in `order`
+   * (search/search-sql.ts). The ids and their order come from one SQL query;
+   * the rows are then read with their search include. Both reads run on one
+   * snapshot (REPEATABLE READ, read only), so every row is as the order saw
+   * it. The extra row tells the caller there is a next page.
    */
-  search(
-    filter: TalentSearchFilter,
-    db: Prisma.TransactionClient = this.prisma,
-  ): Promise<TalentProfile[]> {
-    const where: Prisma.TalentProfileWhereInput = {
-      deletedAt: null,
-      // QA 2026-11-02: a profile hidden by moderation is out of the directory.
-      hiddenAt: null,
-      // Tightened from `not HIDDEN` to strict PUBLIC — APPLICATIONS_ONLY
-      // talents are visible to producers they've already engaged with via
-      // an application, not to the open producer-search directory.
-      // UX phase B3a: plus VERIFIED_PRODUCERS for a verified producer.
-      visibility: { in: listedVisibilities(filter.producerVerified) },
-      // Reciprocal block: talent put this producer on their block list.
-      NOT: { blockedProducers: { has: filter.requestingProducerId } },
-      // Name search, the age range and the minor rule sit under AND so
-      // their ORs never collide. Minors only surface as minorReachableWhere
-      // allows (approved guardian consent; UX phase B7: guardian-managed
-      // ones to producers verified now, with the switch on). Adults are
-      // unaffected.
-      AND: [
-        minorReachableWhere(filter.minors),
-        ...(filter.nameQuery
-          ? [
-              {
-                OR: [
-                  {
-                    displayName: {
-                      contains: filter.nameQuery,
-                      mode: "insensitive" as const,
-                    },
-                  },
-                  {
-                    stageName: {
-                      contains: filter.nameQuery,
-                      mode: "insensitive" as const,
-                    },
-                  },
-                ],
-              },
-            ]
-          : []),
-        ...ageRangeWhere(filter.ageRange),
-        // UX phase B3a.
-        ...skillLevelsWhere(filter.skillLevels),
-      ],
-      // Round 4 set 3 (§1.2): MODEL finds every modeling kind, and a kind
-      // also finds talents still on MODEL.
-      ...(filter.category
-        ? { categories: { hasSome: matchingCategories([filter.category]) } }
-        : {}),
-      // UX phase B3a: either list (talentGendersFound).
-      ...(filter.gender
-        ? { gender: { in: talentGendersFound(filter.gender) } }
-        : {}),
-      ...(filter.governorate ? { governorate: filter.governorate } : {}),
-      ...(filter.openToTravel !== undefined
-        ? { openToTravel: filter.openToTravel }
-        : {}),
-      // UX phase B3a: look filters.
-      ...(filter.eyeColor ? { eyeColor: filter.eyeColor } : {}),
-      ...(filter.hairColor ? { hairColor: filter.hairColor } : {}),
-      ...(filter.build ? { build: filter.build } : {}),
-      ...(filter.clothingSize ? { clothingSize: filter.clothingSize } : {}),
-    };
-    // Talent profile phase (B4): the ready-first order reads one readiness
-    // group at a time (TalentService.search), keyset-resumed in the usual
-    // order. ANDed on, so the facets above stay exactly as they are.
-    const group = readinessGroupWhere(filter.readiness);
-    return db.talentProfile.findMany({
-      where: group ? { AND: [where, group] } : where,
-      take: filter.limit + 1, // +1 to detect "has more"
-      ...(filter.cursorId ? { cursor: { id: filter.cursorId }, skip: 1 } : {}),
-      // Recency-of-activity beats chronological for casting — dormant
-      // profiles waste producer time. id DESC tie-break keeps cursor
-      // pagination stable when many talents share the same lastActiveAt.
-      orderBy: [{ lastActiveAt: "desc" }, { id: "desc" }],
-      include: TALENT_SEARCH_ROW_INCLUDE,
-    });
+  searchPage(
+    criteria: TalentSearchCriteria,
+    order: SearchOrder,
+    after: OrderPosition | undefined,
+    limit: number,
+    now: Date = new Date(),
+  ): Promise<TalentSearchHit[]> {
+    const conditions = searchConditions(criteria, now);
+    const keys = orderKeys(order, conditions);
+    const where = order.maybe ? looseSql(conditions) : exactSql(conditions);
+    const bound = after
+      ? Prisma.sql` AND ${afterSql(keys, after)}`
+      : Prisma.empty;
+    const columns = keys.map(
+      (key, i) => Prisma.sql`${key.sql} AS ${Prisma.raw(`"k${i}"`)}`,
+    );
+    return this.prisma.$transaction(
+      async (tx) => {
+        await tx.$executeRaw`SET TRANSACTION READ ONLY`;
+        const rows = await tx.$queryRaw<Record<string, unknown>[]>(Prisma.sql`
+          SELECT ${Prisma.join(columns, ", ")},
+                 ${exactOnBlankableSql(conditions)} AS "exact"
+          FROM "TalentProfile" t
+          WHERE ${where}${bound}
+          ORDER BY ${orderBySql(keys)}
+          LIMIT ${limit + 1}`);
+        if (rows.length === 0) return [];
+        const idKey = `k${keys.length - 1}`;
+        const talents = await tx.talentProfile.findMany({
+          where: { id: { in: rows.map((row) => row[idKey] as string) } },
+          include: TALENT_SEARCH_ROW_INCLUDE,
+        });
+        const byId = new Map(talents.map((talent) => [talent.id, talent]));
+        return rows.flatMap((row) => {
+          const talent = byId.get(row[idKey] as string);
+          if (!talent) return [];
+          return [
+            {
+              talent,
+              exact: row.exact === true,
+              position: keys.map(
+                (_, i) => row[`k${i}`] as number | string | Date,
+              ),
+            },
+          ];
+        });
+      },
+      {
+        isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+        timeout: SEARCH_SNAPSHOT_TIMEOUT_MS,
+        maxWait: SEARCH_SNAPSHOT_MAX_WAIT_MS,
+      },
+    );
+  }
+
+  /**
+   * Talent search phase: where the profile `id` sits in `order`, for a
+   * cursor minted before the order carried its own position (a plain `{id}`
+   * cursor). Null when the profile is gone.
+   */
+  async searchPosition(
+    criteria: TalentSearchCriteria,
+    order: SearchOrder,
+    id: string,
+    now: Date = new Date(),
+  ): Promise<OrderPosition | null> {
+    const keys = orderKeys(order, searchConditions(criteria, now));
+    const rows = await this.prisma.$queryRaw<Record<string, unknown>[]>(
+      Prisma.sql`
+        SELECT ${Prisma.join(
+          keys.map(
+            (key, i) => Prisma.sql`${key.sql} AS ${Prisma.raw(`"k${i}"`)}`,
+          ),
+          ", ",
+        )}
+        FROM "TalentProfile" t
+        WHERE t."id" = ${id}`,
+    );
+    if (rows.length === 0) return null;
+    return keys.map((_, i) => rows[0][`k${i}`] as number | string | Date);
+  }
+
+  /**
+   * Talent search phase: the live count. Exact matches and maybe
+   * people, each counted up to TALENT_COUNT_CAP (the count stops reading
+   * there), in one round trip.
+   */
+  async countMatches(
+    criteria: TalentSearchCriteria,
+    now: Date = new Date(),
+  ): Promise<{ exact: number; maybe: number }> {
+    const conditions = searchConditions(criteria, now);
+    const blankable = conditions.some((c) => c.blank);
+    const maybe = blankable
+      ? Prisma.sql`(SELECT count(*)::int FROM (SELECT 1 FROM "TalentProfile" t WHERE ${looseSql(conditions)} AND NOT ${exactOnBlankableSql(conditions)} LIMIT ${TALENT_COUNT_CAP}) m)`
+      : Prisma.sql`0`;
+    const [row] = await this.prisma.$queryRaw<
+      { exact: number; maybe: number }[]
+    >(
+      Prisma.sql`
+        SELECT
+          (SELECT count(*)::int FROM (SELECT 1 FROM "TalentProfile" t WHERE ${exactSql(conditions)} LIMIT ${TALENT_COUNT_CAP}) e) AS "exact",
+          ${maybe} AS "maybe"`,
+    );
+    return { exact: row.exact, maybe: row.maybe };
+  }
+
+  /**
+   * Talent search phase: the exact count with each of `drops` left out, one
+   * at a time, in their order, each at most TALENT_COUNT_CAP. One round trip;
+   * each count is a subquery of its own, so it uses the indexes its filters
+   * allow and stops reading at the cap.
+   */
+  async countWithout(
+    criteria: TalentSearchCriteria,
+    drops: readonly DroppedFilter[],
+    now: Date = new Date(),
+  ): Promise<number[]> {
+    if (drops.length === 0) return [];
+    const conditions = searchConditions(criteria, now);
+    const counts = drops.map(
+      (drop, i) =>
+        Prisma.sql`(SELECT count(*)::int FROM (SELECT 1 FROM "TalentProfile" t WHERE ${withoutSql(conditions, drop)} LIMIT ${TALENT_COUNT_CAP}) d) AS ${Prisma.raw(`"c${i}"`)}`,
+    );
+    const [row] = await this.prisma.$queryRaw<Record<string, number>[]>(
+      Prisma.sql`SELECT ${Prisma.join(counts, ", ")}`,
+    );
+    return drops.map((_, i) => row[`c${i}`] ?? 0);
   }
 
   /**
@@ -708,27 +608,4 @@ export class TalentRepository {
         AND NOT (${prompt} = ANY(COALESCE("dismissedPrompts", ARRAY[]::text[])))`;
     return true;
   }
-}
-
-/** B4: the WHERE of one readiness group, keyset bound included. */
-function readinessGroupWhere(
-  group: ReadinessGroup | undefined,
-): Prisma.TalentProfileWhereInput | null {
-  if (!group) return null;
-  const has: Prisma.TalentProfileWhereInput = {
-    readyTabs: { has: group.tab },
-  };
-  const conditions: Prisma.TalentProfileWhereInput[] = [
-    group.ready ? has : { NOT: has },
-  ];
-  if (group.after) {
-    const { lastActiveAt, id } = group.after;
-    conditions.push({
-      OR: [
-        { lastActiveAt: { lt: lastActiveAt } },
-        { lastActiveAt, id: { lt: id } },
-      ],
-    });
-  }
-  return { AND: conditions };
 }

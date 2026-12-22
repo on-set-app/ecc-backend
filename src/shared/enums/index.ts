@@ -1466,6 +1466,56 @@ export const BodyBuildValues = [
 ] as const;
 export type BodyBuild = (typeof BodyBuildValues)[number];
 
+// Talent search phase: the producer talent search's sorts. Left out, the
+// search keeps the order it always had (ready first for a picked type, then
+// last active).
+export const TalentSearchSortValues = ["BEST_FIT", "RECENT"] as const;
+export type TalentSearchSort = (typeof TalentSearchSortValues)[number];
+
+// Talent search phase: the blank details a maybe row is let in
+// on (TalentSearchRow.missing).
+export const TalentSearchMissingValues = [
+  "HEIGHT",
+  "BUILD",
+  "HAIR_COLOR",
+  "FREE_FROM",
+] as const;
+export type TalentSearchMissing = (typeof TalentSearchMissingValues)[number];
+
+// Talent search phase: the languages the search's language filter takes,
+// as the app stores them in TalentProfile.languages (the English name).
+export const TalentSearchLanguageValues = [
+  "Arabic",
+  "English",
+  "French",
+  "German",
+  "Italian",
+  "Spanish",
+  "Turkish",
+  "Russian",
+  "Chinese",
+] as const;
+export type TalentSearchLanguage = (typeof TalentSearchLanguageValues)[number];
+
+// Talent search phase: the filters a zero count can suggest dropping
+// (TalentCountResult.without). "age" is ageMin with ageMax, "height"
+// heightMin with heightMax; skills, languages and dialects drop one value.
+export const TalentCountFilterValues = [
+  "governorate",
+  "category",
+  "gender",
+  "age",
+  "skills",
+  "languages",
+  "dialects",
+  "height",
+  "build",
+  "hairColor",
+  "freeFrom",
+  "hasReel",
+] as const;
+export type TalentCountFilter = (typeof TalentCountFilterValues)[number];
+
 export const EyewearValues = ["GLASSES", "LENSES", "NONE"] as const;
 export type Eyewear = (typeof EyewearValues)[number];
 

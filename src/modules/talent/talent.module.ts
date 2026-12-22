@@ -34,8 +34,10 @@ import { TalentService } from "./talent.service";
     ProjectTypeTaxonomyModule,
   ],
   controllers: [
-    TalentController,
+    // Talent search phase: first, so GET /v1/talents/count is the count and
+    // not TalentController's GET /v1/talents/:id.
     TalentSearchController,
+    TalentController,
     TalentPromptsController,
     TalentBlockAdminController,
     SavedTalentController,

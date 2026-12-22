@@ -7,6 +7,8 @@ import type {
   CreateTalentProfileInput,
   ExternalCreditInput,
   ExternalCreditView,
+  TalentCountQuery,
+  TalentCountResult,
   TalentPublicView,
   TalentSearchQuery,
   TalentSearchResult,
@@ -15,7 +17,6 @@ import type {
 } from "@shared";
 import {
   BLOCKED_PRODUCERS_LIST_MAX,
-  CATEGORY_TAB,
   keepStoredExtra,
   coerceProfileVisibility,
   EXTERNAL_CREDITS_MAX,
@@ -24,6 +25,7 @@ import {
   SKILL_LEVEL_CRITERIA,
   SkillLevelCriterionValues,
   skillLevelsAtLeast,
+  TALENT_COUNT_SUGGESTIONS_MAX,
   type ProfileUpdatedPayload,
   type ReadinessSectionKey,
 } from "@shared";
@@ -59,8 +61,15 @@ import { sectionStamps } from "./helpers/readiness";
 import {
   decodeTalentSearchCursor,
   encodeTalentSearchCursor,
-  type ReadyFirstPosition,
 } from "./helpers/search-cursor";
+import { missingDetails, searchOrderOf } from "./search/search-plan";
+import {
+  droppableFilters,
+  orderKeys,
+  searchConditions,
+  type OrderPosition,
+  type TalentSearchCriteria,
+} from "./search/search-sql";
 import { slugBaseFromDisplayName } from "./helpers/slug";
 import {
   toBlockedProducerView,
@@ -69,7 +78,7 @@ import {
   toTalentSearchRow,
   type TalentWithMedia,
 } from "./talent.mapper";
-import { TalentRepository, type TalentSearchFilter } from "./talent.repository";
+import { TalentRepository } from "./talent.repository";
 import { ProjectTypeTaxonomyService } from "../project-type-taxonomy/project-type-taxonomy.service";
 import { emitSettled } from "../../common/events/emit-settled";
 
@@ -892,14 +901,88 @@ export class TalentService {
    * talent directory. The flag is flipped atomically when ProjectService
    * approves the producer's first project.
    *
-   * Returns a cursor-paginated list of public views. The repo returns
-   * `limit + 1` rows so we can compute `nextCursor` without a count query;
-   * if fewer than `limit + 1` rows came back, we're at the end.
+   * Talent search phase: the filters, the order and the maybe
+   * rows are SQL (search/search-sql.ts); a request without the new keys
+   * finds the same people in the same order as before. The repo returns
+   * `limit + 1` rows so `nextCursor` needs no count query.
    */
   async search(
     userId: string,
     query: TalentSearchQuery,
   ): Promise<TalentSearchResult> {
+    const producer = await this.searchingProducer(userId);
+    const criteria = this.searchCriteria(producer, query);
+    const order = searchOrderOf(query);
+    // The keys' kinds and count depend on the order alone.
+    const keys = orderKeys(order, []);
+    const start = decodeTalentSearchCursor(query.cursor, order, keys);
+    let after: OrderPosition | undefined;
+    if (start.kind === "AFTER") {
+      after = start.after;
+    } else if (start.kind === "AFTER_ID") {
+      const position = await this.repo.searchPosition(
+        criteria,
+        order,
+        start.id,
+      );
+      // A pre-phase `{id}` cursor on a profile that is gone: Prisma's
+      // cursor read nothing then, and neither does this.
+      if (!position) return { items: [], nextCursor: null };
+      after = position;
+    }
+    const hits = await this.repo.searchPage(
+      criteria,
+      order,
+      after,
+      query.limit,
+    );
+    const hasMore = hits.length > query.limit;
+    const page = hasMore ? hits.slice(0, query.limit) : hits;
+    const nextCursor =
+      hasMore && page.length > 0
+        ? encodeTalentSearchCursor(order, keys, page[page.length - 1].position)
+        : null;
+    return {
+      items: page.map((hit) => {
+        const row = toTalentSearchRow(hit.talent);
+        if (hit.exact) return row;
+        const missing = missingDetails(hit.talent, criteria);
+        return missing.length > 0 ? { ...row, missing } : row;
+      }),
+      nextCursor,
+    };
+  }
+
+  /**
+   * Talent search phase: the live count behind the filter sheet, with the
+   * search's own access checks. Exact matches and maybe rows,
+   * each up to TALENT_COUNT_CAP. With `suggest`, a search that finds no one
+   * at all also names up to three filters to drop: each with the exact
+   * count it would give, biggest first (ties in TalentCountFilter order),
+   * never one that would still give 0.
+   */
+  async count(
+    userId: string,
+    query: TalentCountQuery,
+  ): Promise<TalentCountResult> {
+    const producer = await this.searchingProducer(userId);
+    const criteria = this.searchCriteria(producer, query);
+    const now = new Date();
+    const { exact, maybe } = await this.repo.countMatches(criteria, now);
+    if (!query.suggest || exact > 0 || maybe > 0) return { exact, maybe };
+    const drops = droppableFilters(searchConditions(criteria, now));
+    const counts = await this.repo.countWithout(criteria, drops, now);
+    const without = drops
+      .map((drop, i) => ({ ...drop, count: counts[i] }))
+      .filter((suggestion) => suggestion.count > 0)
+      // Array.prototype.sort is stable: ties keep the list's order.
+      .sort((a, b) => b.count - a.count)
+      .slice(0, TALENT_COUNT_SUGGESTIONS_MAX);
+    return { exact, maybe, without };
+  }
+
+  /** The producer behind a search or count, past the search gate. */
+  private async searchingProducer(userId: string) {
     const producer = await this.producers.findByUserId(userId);
     if (!producer) {
       throw new ProducerProfileRequiredError(
@@ -911,28 +994,42 @@ export class TalentService {
         "Publish your first project to unlock talent search",
       );
     }
-    // Talent profile phase (B4): a category that opens a profile tab lists
-    // talent ready for that tab first, then the rest, each part in the usual
-    // order. Any other search keeps the usual order and cursor.
-    const readyTab = query.category ? CATEGORY_TAB[query.category] : undefined;
-    const position = decodeTalentSearchCursor(query.cursor, readyTab);
-    const filter: TalentSearchFilter = {
-      category: query.category,
-      gender: query.gender,
-      governorate: query.governorate,
-      // B3: the repository matches it on dob, or on an adult's playing age.
-      ageRange: { min: query.ageMin, max: query.ageMax },
-      openToTravel: query.openToTravel,
-      nameQuery: query.q,
-      cursorId: position.kind === "PLAIN" ? position.cursorId : undefined,
-      limit: query.limit,
+    return producer;
+  }
+
+  /** A search's or count's filters, and the rules for this producer. */
+  private searchCriteria(
+    producer: NonNullable<
+      Awaited<ReturnType<ProducerRepository["findByUserId"]>>
+    >,
+    query: Omit<TalentCountQuery, "suggest">,
+  ): TalentSearchCriteria {
+    return {
       requestingProducerId: producer.id,
-      // UX phase B3a: visibility for a verified producer, look and level
-      // filters.
+      // UX phase B3a: visibility for a verified producer.
       producerVerified: isVerifiedProducer(producer),
+      // UX phase B7: the minor rule for this producer.
+      minors: {
+        switchOn: this.guardianMinors.isOn(),
+        verifiedProducer: producerVerifiedNow(producer),
+      },
+      nameQuery: query.q,
+      categories: query.category,
+      gender: query.gender,
+      governorates: query.governorate,
+      // B3: matched on dob, or on an adult's playing age.
+      ageRange: { min: query.ageMin, max: query.ageMax },
+      skills: query.skills,
+      languages: query.languages,
+      dialects: query.dialects,
+      height: { min: query.heightMin, max: query.heightMax },
+      builds: query.build,
+      hairColors: query.hairColor,
+      freeFrom: query.freeFrom,
+      hasReel: query.hasReel,
+      openToTravel: query.openToTravel,
+      // UX phase B3a: look and level filters.
       eyeColor: query.eyeColor,
-      hairColor: query.hairColor,
-      build: query.build,
       clothingSize: query.clothingSize,
       skillLevels: SkillLevelCriterionValues.flatMap((criterion) => {
         const min = query[criterion];
@@ -940,64 +1037,6 @@ export class TalentService {
           ? []
           : [skillLevelsAtLeast(SKILL_LEVEL_CRITERIA[criterion], min)];
       }),
-      // UX phase B7: the minor rule for this producer.
-      minors: {
-        switchOn: this.guardianMinors.isOn(),
-        verifiedProducer: producerVerifiedNow(producer),
-      },
     };
-    const rows =
-      position.kind === "PLAIN"
-        ? await this.repo.search(filter)
-        : await this.searchReadyFirst(filter, position);
-    const hasMore = rows.length > query.limit;
-    const items = (
-      hasMore ? rows.slice(0, query.limit) : rows
-    ) as TalentWithMedia[];
-    const nextCursor =
-      hasMore && items.length > 0
-        ? encodeTalentSearchCursor(items[items.length - 1], readyTab)
-        : null;
-    return {
-      items: items.map((t) => toTalentSearchRow(t)),
-      nextCursor,
-    };
-  }
-
-  /**
-   * B4: up to `limit + 1` rows of the ready-first order from `position`. A
-   * page that starts in the ready group and runs out of it is filled from
-   * the top of the not-ready group, so pages stay full across the boundary.
-   * Such a page reads both groups on one snapshot; the two group filters are
-   * complements, so no row is in both. A page that starts in the not-ready
-   * group is one read, already one snapshot. Across pages a talent whose
-   * readiness changes mid-scroll can repeat or be missed, like any keyset
-   * feed whose sort key changes: clients dedupe rows by id.
-   */
-  private searchReadyFirst(
-    filter: TalentSearchFilter,
-    position: ReadyFirstPosition,
-  ): Promise<TalentProfile[]> {
-    const { tab, ready, after } = position;
-    if (!ready) {
-      return this.repo.search({
-        ...filter,
-        readiness: { tab, ready: false, after },
-      });
-    }
-    return this.repo.searchSnapshot(async (search) => {
-      const rows = await search({
-        ...filter,
-        readiness: { tab, ready: true, after },
-      });
-      if (rows.length > filter.limit) return rows;
-      const rest = await search({
-        ...filter,
-        // take = limit + 1: exactly the rows this page still needs.
-        limit: filter.limit - rows.length,
-        readiness: { tab, ready: false },
-      });
-      return [...rows, ...rest];
-    });
   }
 }
