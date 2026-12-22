@@ -432,7 +432,11 @@ export const MODELING_TALENT_CATEGORIES = [
 export type ModelingTalentCategory =
   (typeof MODELING_TALENT_CATEGORIES)[number];
 
-/** The nine types a new picker offers, in picker order: every value but MODEL. */
+/**
+ * The nine types a picker in builds up to 21.1 offers, in picker order: every
+ * value but MODEL. Pickers that follow the new design offer the five
+ * (DESIGN_TALENT_TYPES, below).
+ */
 export const PICKABLE_TALENT_CATEGORIES = [
   "ACTOR",
   "COMMERCIAL_TALENT",
@@ -449,6 +453,85 @@ export const PICKABLE_TALENT_CATEGORIES = [
 >[];
 export type PickableTalentCategory =
   (typeof PICKABLE_TALENT_CATEGORIES)[number];
+
+// --- The design's five talent types (decision 2026-12-22) ---------------------
+// The new design offers five types. The stored values are not rewritten: a
+// stored value is folded into one of the five wherever it is read, matched
+// or filtered (shared/matching/categories-match.ts):
+//   - the four modeling kinds and MODEL read as MODEL, the kind kept as a
+//     detail (modelingKindsOf);
+//   - EXTRA reads as ACTOR, on talents and on roles. It is never offered
+//     again; a talent's stored EXTRA is kept while they keep Actor
+//     (keepStoredExtra), so the old answer can come back.
+// Builds that know the nine still send and read them: every one is still
+// accepted and returned as stored.
+
+/** The five types the new pickers offer, in picker order. */
+export const DESIGN_TALENT_TYPES = [
+  "ACTOR",
+  "COMMERCIAL_TALENT",
+  "MODEL",
+  "CONTENT_CREATOR",
+  "VOICE_OVER",
+] as const satisfies readonly TalentCategory[];
+export type DesignTalentType = (typeof DESIGN_TALENT_TYPES)[number];
+
+/** Which of the five each stored value reads as. */
+export const DESIGN_TALENT_TYPE_OF = {
+  ACTOR: "ACTOR",
+  COMMERCIAL_TALENT: "COMMERCIAL_TALENT",
+  FASHION_MODEL: "MODEL",
+  BEAUTY_MODEL: "MODEL",
+  FITNESS_MODEL: "MODEL",
+  PARTS_MODEL: "MODEL",
+  CONTENT_CREATOR: "CONTENT_CREATOR",
+  VOICE_OVER: "VOICE_OVER",
+  EXTRA: "ACTOR",
+  MODEL: "MODEL",
+} as const satisfies Record<TalentCategory, DesignTalentType>;
+
+/**
+ * The five-type reading of a stored value. Undefined for a value outside
+ * the canonical list (a legacy value a row might still hold).
+ */
+export function designTalentTypeOf(
+  category: string,
+): DesignTalentType | undefined {
+  return (DESIGN_TALENT_TYPE_OF as Record<string, DesignTalentType>)[category];
+}
+
+/** The five-type reading of stored values: deduped, in picker order. */
+export function designTalentTypes(
+  categories: readonly string[],
+): DesignTalentType[] {
+  const held = new Set(categories.map(designTalentTypeOf));
+  return DESIGN_TALENT_TYPES.filter((type) => held.has(type));
+}
+
+/** The modeling kinds held: the detail shown with Model, in picker order. */
+export function modelingKindsOf(
+  categories: readonly string[],
+): ModelingTalentCategory[] {
+  return MODELING_TALENT_CATEGORIES.filter((kind) => categories.includes(kind));
+}
+
+/**
+ * A talent's categories write, keeping a stored EXTRA the writer could not
+ * see: a build that shows the five sends ACTOR back for a talent stored as
+ * EXTRA, and the old answer stays (unseen) as long as Actor does. A write
+ * without ACTOR drops it with Actor. A write that names EXTRA (a build that
+ * knows the nine) is stored as sent.
+ */
+export function keepStoredExtra(
+  stored: readonly string[],
+  next: readonly TalentCategory[],
+): TalentCategory[] {
+  return stored.includes("EXTRA") &&
+    next.includes("ACTOR") &&
+    !next.includes("EXTRA")
+    ? [...next, "EXTRA"]
+    : [...next];
+}
 
 // Retired categories. Locked mapping (user decision 2026-08-02):
 // DANCER/SINGER → COMMERCIAL_TALENT, PRESENTER/PROMOTER → CONTENT_CREATOR;

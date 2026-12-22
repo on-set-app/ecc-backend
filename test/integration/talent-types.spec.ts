@@ -228,6 +228,33 @@ describe("integration — talent types → 9 (round 4 set 3)", () => {
     expect(row.categories).toEqual(res.body.categories);
   });
 
+  // The five types (decision 2026-12-22): a build that shows the five sends
+  // ACTOR back for a talent stored as EXTRA, and the old answer stays.
+  it("keeps a stored EXTRA while the talent keeps Actor, and drops it with Actor", async () => {
+    const talent = await makeTalent({ categories: ["EXTRA"] });
+    const kept = await as(talent)
+      .patch(ME, { categories: ["ACTOR"] })
+      .expect(200);
+    expect(kept.body.categories).toEqual(["ACTOR", "EXTRA"]);
+
+    const dropped = await as(talent)
+      .patch(ME, { categories: ["MODEL"] })
+      .expect(200);
+    expect(dropped.body.categories).toEqual(["MODEL"]);
+    const row = await prisma.talentProfile.findUniqueOrThrow({
+      where: { id: talent.talentId },
+    });
+    expect(row.categories).toEqual(["MODEL"]);
+  });
+
+  it("still takes the nine from a build that knows them, EXTRA and MODEL included", async () => {
+    const talent = await makeTalent();
+    const res = await as(talent)
+      .patch(ME, { categories: ["EXTRA", "MODEL", "FITNESS_MODEL"] })
+      .expect(200);
+    expect(res.body.categories).toEqual(["EXTRA", "MODEL", "FITNESS_MODEL"]);
+  });
+
   // ===========================================================================
   // One-time prompts (§1.3)
   // ===========================================================================
@@ -399,8 +426,10 @@ describe("integration — talent types → 9 (round 4 set 3)", () => {
   // Matching (§1.2)
   // ===========================================================================
 
-  describe("the modeling family when matching", () => {
-    it("filters the discover feed with MODEL meaning any modeling type", async () => {
+  // The five types (decision 2026-12-22): every modeling value reads as
+  // Model, and EXTRA as ACTOR, on both sides.
+  describe("the five types when matching", () => {
+    it("filters the discover feed by the five-type reading", async () => {
       const talent = await makeTalent({ categories: ["ACTOR"] });
       const producer = await makeProducer();
       const { roleIds } = await makeProject(producer, [
@@ -408,6 +437,7 @@ describe("integration — talent types → 9 (round 4 set 3)", () => {
         "FASHION_MODEL",
         "BEAUTY_MODEL",
         "ACTOR",
+        "EXTRA",
         "VOICE_OVER",
       ]);
       const feed = async (category: string) => {
@@ -421,17 +451,17 @@ describe("integration — talent types → 9 (round 4 set 3)", () => {
       const ids = (...cats: RoleCategory[]) =>
         cats.map((c) => roleIds.get(c)!).sort();
 
-      expect(await feed("MODEL")).toEqual(
-        ids("MODEL", "FASHION_MODEL", "BEAUTY_MODEL"),
-      );
-      expect(await feed("FASHION_MODEL")).toEqual(
-        ids("FASHION_MODEL", "MODEL"),
-      );
+      const models = ids("MODEL", "FASHION_MODEL", "BEAUTY_MODEL");
+      expect(await feed("MODEL")).toEqual(models);
+      // A kind filter (older builds) reads as Model too.
+      expect(await feed("FASHION_MODEL")).toEqual(models);
+      expect(await feed("PARTS_MODEL")).toEqual(models);
+      expect(await feed("ACTOR")).toEqual(ids("ACTOR", "EXTRA"));
+      expect(await feed("EXTRA")).toEqual(ids("ACTOR", "EXTRA"));
       expect(await feed("VOICE_OVER")).toEqual(ids("VOICE_OVER"));
-      expect(await feed("PARTS_MODEL")).toEqual(ids("MODEL"));
     });
 
-    it("searches talent with MODEL meaning any modeling type", async () => {
+    it("searches talent by the five-type reading", async () => {
       const producer = await makeProducer();
       const legacy = await makeTalent({ categories: ["MODEL"] });
       const fashion = await makeTalent({ categories: ["FASHION_MODEL"] });
@@ -439,6 +469,7 @@ describe("integration — talent types → 9 (round 4 set 3)", () => {
         categories: ["BEAUTY_MODEL", "ACTOR"],
       });
       const actor = await makeTalent({ categories: ["ACTOR"] });
+      const extra = await makeTalent({ categories: ["EXTRA"] });
       const voice = await makeTalent({ categories: ["VOICE_OVER"] });
       const search = async (category: string) => {
         const res = await as(producer)
@@ -451,9 +482,12 @@ describe("integration — talent types → 9 (round 4 set 3)", () => {
       const ids = (...actors: TalentActor[]) =>
         actors.map((a) => a.talentId).sort();
 
-      expect(await search("MODEL")).toEqual(ids(legacy, fashion, beauty));
-      expect(await search("BEAUTY_MODEL")).toEqual(ids(beauty, legacy));
-      expect(await search("ACTOR")).toEqual(ids(beauty, actor));
+      const models = ids(legacy, fashion, beauty);
+      expect(await search("MODEL")).toEqual(models);
+      expect(await search("BEAUTY_MODEL")).toEqual(models);
+      const actors = ids(beauty, actor, extra);
+      expect(await search("ACTOR")).toEqual(actors);
+      expect(await search("EXTRA")).toEqual(actors);
       expect(await search("VOICE_OVER")).toEqual(ids(voice));
     });
 
@@ -470,10 +504,16 @@ describe("integration — talent types → 9 (round 4 set 3)", () => {
         ["BEAUTY_MODEL"],
         "PENDING_REVIEW",
       );
+      const extraOnly = await makeProject(
+        producer,
+        ["EXTRA"],
+        "PENDING_REVIEW",
+      );
 
       const moderation = ctx.app.get(ProjectModerationService);
       await moderation.approve(anyKind.projectId, admin);
       await moderation.approve(beautyOnly.projectId, admin);
+      await moderation.approve(extraOnly.projectId, admin);
 
       const alerted = async (talent: TalentActor) =>
         (
@@ -482,17 +522,19 @@ describe("integration — talent types → 9 (round 4 set 3)", () => {
             orderBy: { createdAt: "asc" },
           })
         ).map((n) => n.subjectId);
-      // The notification's subject is the role it deep-links to. MODEL role
-      // → every modeling kind; BEAUTY role → beauty and talents on MODEL.
+      // The notification's subject is the role it deep-links to. Every
+      // modeling role reaches every modeling talent; the Extra role reaches
+      // the Actor talent.
       const modelRole = anyKind.roleIds.get("MODEL");
       const beautyRole = beautyOnly.roleIds.get("BEAUTY_MODEL");
-      expect(await alerted(fashion)).toEqual([modelRole]);
-      expect(await alerted(parts)).toEqual([modelRole]);
+      const extraRole = extraOnly.roleIds.get("EXTRA");
+      expect(await alerted(fashion)).toEqual([modelRole, beautyRole]);
+      expect(await alerted(parts)).toEqual([modelRole, beautyRole]);
       expect(await alerted(legacy)).toEqual([modelRole, beautyRole]);
-      expect(await alerted(actor)).toEqual([]);
+      expect(await alerted(actor)).toEqual([extraRole]);
     });
 
-    it("counts a MODEL role for a saved search on one kind", async () => {
+    it("counts every modeling role for a saved search on one kind", async () => {
       const talent = await makeTalent({ categories: ["ACTOR"] });
       const producer = await makeProducer();
       const admin = await makeAdmin();
@@ -522,7 +564,8 @@ describe("integration — talent types → 9 (round 4 set 3)", () => {
       const row = await prisma.savedSearch.findUniqueOrThrow({
         where: { id: search.id },
       });
-      expect(row.newMatchCount).toBe(2);
+      // MODEL, FITNESS_MODEL and PARTS_MODEL all read as Model.
+      expect(row.newMatchCount).toBe(3);
     });
   });
 });

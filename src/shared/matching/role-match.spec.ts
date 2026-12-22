@@ -212,7 +212,11 @@ describe("scoreRoleForTalent — facets", () => {
       );
     expect(score("MODEL", "BEAUTY_MODEL")).toBe(100);
     expect(score("FITNESS_MODEL", "MODEL")).toBe(100);
-    expect(score("FASHION_MODEL", "PARTS_MODEL")).toBe(26);
+    // The five types: every kind reads as Model, and EXTRA as ACTOR.
+    expect(score("FASHION_MODEL", "PARTS_MODEL")).toBe(100);
+    expect(score("EXTRA", "ACTOR")).toBe(100);
+    expect(score("ACTOR", "EXTRA")).toBe(100);
+    expect(score("EXTRA", "CONTENT_CREATOR")).toBe(26);
   });
 });
 

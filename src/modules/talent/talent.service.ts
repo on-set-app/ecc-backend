@@ -16,6 +16,7 @@ import type {
 import {
   BLOCKED_PRODUCERS_LIST_MAX,
   CATEGORY_TAB,
+  keepStoredExtra,
   coerceProfileVisibility,
   EXTERNAL_CREDITS_MAX,
   Events,
@@ -257,6 +258,13 @@ export class TalentService {
     const current = await this.repo.findByUserId(userId);
     if (!current) throw new NotFoundError("Talent profile not found");
 
+    // The five types (decision 2026-12-22): a stored EXTRA the writer could
+    // not see stays while the talent keeps Actor.
+    const categories =
+      input.categories !== undefined
+        ? keepStoredExtra(current.categories, input.categories)
+        : undefined;
+
     // Talent profile phase (B1): same exact re-check as createForUser.
     assertProfileDates(input);
     // UX phase B3a: refused before any other work when it cannot be stored.
@@ -289,7 +297,7 @@ export class TalentService {
       ...(input.bio !== undefined && {
         bio: redactContactDetails(input.bio) ?? null,
       }),
-      ...(input.categories !== undefined && { categories: input.categories }),
+      ...(categories !== undefined && { categories }),
       ...(skills !== undefined && { skills }),
       ...(input.languages !== undefined && { languages: input.languages }),
       ...(input.dialects !== undefined && { dialects: input.dialects }),
@@ -340,8 +348,8 @@ export class TalentService {
     // prompt records it as handled in the same write, so it never comes back
     // (helpers/pending-prompts.ts).
     const answeredPrompts =
-      input.categories !== undefined
-        ? answeredTalentPrompts(current, input.categories)
+      categories !== undefined
+        ? answeredTalentPrompts(current, categories)
         : [];
 
     const data: Prisma.TalentProfileUpdateInput = {
@@ -349,7 +357,7 @@ export class TalentService {
         displayName: redactContactDetails(input.displayName),
       }),
       ...(input.bio !== undefined && { bio: redactContactDetails(input.bio) }),
-      ...(input.categories !== undefined && { categories: input.categories }),
+      ...(categories !== undefined && { categories }),
       ...(answeredPrompts.length > 0 && {
         dismissedPrompts: { push: answeredPrompts },
       }),

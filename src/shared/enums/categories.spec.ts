@@ -8,9 +8,14 @@ import {
 import {
   ANY_MODELING_CATEGORY,
   coerceTalentCategory,
+  DESIGN_TALENT_TYPES,
+  designTalentTypeOf,
+  designTalentTypes,
+  keepStoredExtra,
   LEGACY_TALENT_CATEGORY_MAP,
   LegacyTalentCategoryValues,
   MODELING_TALENT_CATEGORIES,
+  modelingKindsOf,
   normalizeTalentCategories,
   PICKABLE_TALENT_CATEGORIES,
   TalentCategoryInputValues,
@@ -180,5 +185,74 @@ describe("Talent categories", () => {
 describe("Talent prompts", () => {
   it("names the two one-time prompts", () => {
     expect(TalentPromptValues).toEqual(["MODELING_KIND", "VOICE_ACTING_BACK"]);
+  });
+});
+
+// The five types (decision 2026-12-22).
+describe("the design's five talent types", () => {
+  it("offers five, in picker order", () => {
+    expect(DESIGN_TALENT_TYPES).toEqual([
+      "ACTOR",
+      "COMMERCIAL_TALENT",
+      "MODEL",
+      "CONTENT_CREATOR",
+      "VOICE_OVER",
+    ]);
+  });
+
+  it("reads every stored value as one of the five", () => {
+    for (const value of TalentCategoryValues) {
+      expect(DESIGN_TALENT_TYPES).toContain(designTalentTypeOf(value));
+    }
+    expect(designTalentTypeOf("EXTRA")).toBe("ACTOR");
+    for (const kind of MODELING_TALENT_CATEGORIES) {
+      expect(designTalentTypeOf(kind)).toBe("MODEL");
+    }
+    expect(designTalentTypeOf("DANCER")).toBeUndefined();
+  });
+
+  it("folds a stored list: deduped, in picker order", () => {
+    expect(
+      designTalentTypes([
+        "VOICE_OVER",
+        "EXTRA",
+        "BEAUTY_MODEL",
+        "ACTOR",
+        "PARTS_MODEL",
+      ]),
+    ).toEqual(["ACTOR", "MODEL", "VOICE_OVER"]);
+    expect(designTalentTypes(["MODEL"])).toEqual(["MODEL"]);
+    expect(designTalentTypes([])).toEqual([]);
+  });
+
+  it("keeps the modeling kinds as the detail, in picker order", () => {
+    expect(
+      modelingKindsOf(["PARTS_MODEL", "ACTOR", "FASHION_MODEL", "MODEL"]),
+    ).toEqual(["FASHION_MODEL", "PARTS_MODEL"]);
+    expect(modelingKindsOf(["MODEL"])).toEqual([]);
+  });
+
+  describe("keepStoredExtra", () => {
+    it("keeps a stored Extra while the write keeps Actor", () => {
+      expect(keepStoredExtra(["EXTRA"], ["ACTOR"])).toEqual(["ACTOR", "EXTRA"]);
+      expect(keepStoredExtra(["ACTOR", "EXTRA"], ["ACTOR", "MODEL"])).toEqual([
+        "ACTOR",
+        "MODEL",
+        "EXTRA",
+      ]);
+    });
+
+    it("drops it with Actor", () => {
+      expect(keepStoredExtra(["ACTOR", "EXTRA"], ["MODEL"])).toEqual(["MODEL"]);
+    });
+
+    it("stores a write that names Extra as sent, and adds nothing when none is stored", () => {
+      expect(keepStoredExtra(["ACTOR"], ["EXTRA"])).toEqual(["EXTRA"]);
+      expect(keepStoredExtra(["EXTRA"], ["EXTRA", "ACTOR"])).toEqual([
+        "EXTRA",
+        "ACTOR",
+      ]);
+      expect(keepStoredExtra(["ACTOR"], ["ACTOR"])).toEqual(["ACTOR"]);
+    });
   });
 });

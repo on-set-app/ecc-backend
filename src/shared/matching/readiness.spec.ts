@@ -330,9 +330,13 @@ describe("roleMatchedTabs / notReadyForRole", () => {
     // A MODEL role reaches every modeling kind, and a kind reaches MODEL.
     expect(roleMatchedTabs(["MODEL"], ["BEAUTY_MODEL"])).toEqual(["MODELING"]);
     expect(roleMatchedTabs(["FASHION_MODEL"], ["MODEL"])).toEqual(["MODELING"]);
-    // Two different kinds never match; nor do ACTOR and EXTRA.
-    expect(roleMatchedTabs(["FASHION_MODEL"], ["BEAUTY_MODEL"])).toEqual([]);
-    expect(roleMatchedTabs(["EXTRA"], ["ACTOR"])).toEqual([]);
+    // The five types: two different kinds both read as Model, and EXTRA
+    // reads as ACTOR.
+    expect(roleMatchedTabs(["FASHION_MODEL"], ["BEAUTY_MODEL"])).toEqual([
+      "MODELING",
+    ]);
+    expect(roleMatchedTabs(["EXTRA"], ["ACTOR"])).toEqual(["ACTING"]);
+    expect(roleMatchedTabs(["ACTOR"], ["EXTRA"])).toEqual(["ACTING"]);
     // A category without a tab reaches nothing.
     expect(roleMatchedTabs(["CONTENT_CREATOR"], ["CONTENT_CREATOR"])).toEqual(
       [],

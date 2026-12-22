@@ -1,18 +1,22 @@
 // =============================================================================
 // UX phase B4 — plans (FREE / PRO), no payment, end to end against Postgres.
 //   GET /v1/me/plan          the account's plan
-//   PUT /v1/me/plan          set it; idempotent; history + B5 tick on a change
+//   PUT /v1/me/plan          FREE only (PRO is 403 PLAN_PRO_STORE_ONLY since
+//                            2026-12-22); idempotent; history + B5 tick on a change
+//   PlanRepository.change    the locked write; PRO is set through it here, the
+//                            way a confirmed store purchase will set it later
 //   TokenPair.user.plan      on every mobile token answer (old readers ignore)
 // =============================================================================
 import request from "supertest";
 import type { Server } from "node:http";
 
 import type { Prisma } from "@prisma/client";
-import { LEGAL_DOC_VERSIONS } from "@shared";
+import { LEGAL_DOC_VERSIONS, type ActionConsent } from "@shared";
 
 import { PrismaService } from "../../src/infra/prisma/prisma.service";
 import { RedisService } from "../../src/infra/redis/redis.service";
 import { TokenService } from "../../src/modules/auth/tokens/token.service";
+import { PlanRepository } from "../../src/modules/plan/plan.repository";
 import { createTestApp, type TestApp } from "../helpers/test-app";
 
 interface Party {
@@ -23,11 +27,15 @@ interface Party {
 
 const V = "2026-12-21";
 const CONFIRM = [{ kind: "PLAN_CONFIRMATION", version: V }];
+const CONFIRM_ITEMS: ActionConsent[] = [
+  { kind: "PLAN_CONFIRMATION", version: V },
+];
 
 describe("integration — plans (UX B4)", () => {
   let ctx: TestApp;
   let prisma: PrismaService;
   let tokens: TokenService;
+  let plans: PlanRepository;
   let server: Server;
   let phoneSeq = 0;
 
@@ -35,6 +43,7 @@ describe("integration — plans (UX B4)", () => {
     ctx = await createTestApp();
     prisma = ctx.app.get(PrismaService);
     tokens = ctx.app.get(TokenService);
+    plans = ctx.app.get(PlanRepository);
     server = ctx.app.getHttpServer() as Server;
   });
 
@@ -88,6 +97,13 @@ describe("integration — plans (UX B4)", () => {
       .set(auth(token))
       .send(body as object);
 
+  /** PRO the way a confirmed store purchase will set it: the locked write. */
+  async function makePro(userId: string): Promise<string> {
+    const row = await plans.change(userId, "PRO", { userId, items: [] });
+    expect(row?.plan).toBe("PRO");
+    return row!.planChangedAt!.toISOString();
+  }
+
   const history = (userId: string) =>
     prisma.planChange.findMany({
       where: { userId },
@@ -103,23 +119,42 @@ describe("integration — plans (UX B4)", () => {
       expect(res.body).toEqual({ plan: "FREE", planChangedAt: null });
     });
 
-    it("moves FREE → PRO with history and the confirmation tick", async () => {
+    it("refuses PRO (403 PLAN_PRO_STORE_ONLY), with or without the tick, and writes nothing", async () => {
       const user = await makeUser(role);
+      for (const body of [
+        { plan: "PRO", consents: CONFIRM },
+        { plan: "PRO" },
+      ]) {
+        const res = await putPlan(user.token, body).expect(403);
+        expect(res.body.code).toBe("PLAN_PRO_STORE_ONLY");
+      }
+      expect((await getPlan(user.token).expect(200)).body).toEqual({
+        plan: "FREE",
+        planChangedAt: null,
+      });
+      expect(await history(user.userId)).toHaveLength(0);
+      expect(await ticks(user.userId)).toHaveLength(0);
+    });
+
+    it("lets a PRO account go back to FREE with history and the confirmation tick", async () => {
+      const user = await makeUser(role);
+      await makePro(user.userId);
       const before = Date.now();
-      const res = await putPlan(user.token, {
-        plan: "PRO",
+      const down = await putPlan(user.token, {
+        plan: "FREE",
         consents: CONFIRM,
       }).expect(200);
-      expect(res.body.plan).toBe("PRO");
-      const changedAt = new Date(res.body.planChangedAt as string).getTime();
+      expect(down.body.plan).toBe("FREE");
+      const changedAt = new Date(down.body.planChangedAt as string).getTime();
       expect(changedAt).toBeGreaterThanOrEqual(before - 1000);
-
-      expect((await getPlan(user.token).expect(200)).body).toEqual(res.body);
+      expect((await getPlan(user.token).expect(200)).body).toEqual(down.body);
 
       const rows = await history(user.userId);
-      expect(rows).toHaveLength(1);
-      expect(rows[0]).toMatchObject({ fromPlan: "FREE", toPlan: "PRO" });
-      expect(rows[0].createdAt.toISOString()).toBe(res.body.planChangedAt);
+      expect(rows.map((r) => [r.fromPlan, r.toPlan])).toEqual([
+        ["FREE", "PRO"],
+        ["PRO", "FREE"],
+      ]);
+      expect(rows[1].createdAt.toISOString()).toBe(down.body.planChangedAt);
 
       const stored = await ticks(user.userId);
       expect(stored).toHaveLength(1);
@@ -128,7 +163,7 @@ describe("integration — plans (UX B4)", () => {
         version: V,
         locale: "ar",
         contextType: "PLAN_CHANGE",
-        contextId: rows[0].id,
+        contextId: rows[1].id,
       });
 
       // The owner's consent list shows it with its context.
@@ -139,54 +174,40 @@ describe("integration — plans (UX B4)", () => {
       expect(listed.body.items).toEqual([
         expect.objectContaining({
           kind: "PLAN_CONFIRMATION",
-          context: { type: "PLAN_CHANGE", id: rows[0].id },
+          context: { type: "PLAN_CHANGE", id: rows[1].id },
         }),
       ]);
     });
-
-    it("downgrades PRO → FREE, and the history chains", async () => {
-      const user = await makeUser(role);
-      await putPlan(user.token, { plan: "PRO", consents: CONFIRM }).expect(200);
-      const down = await putPlan(user.token, {
-        plan: "FREE",
-        consents: CONFIRM,
-      }).expect(200);
-      expect(down.body.plan).toBe("FREE");
-      expect(down.body.planChangedAt).not.toBeNull();
-      const rows = await history(user.userId);
-      expect(rows.map((r) => [r.fromPlan, r.toPlan])).toEqual([
-        ["FREE", "PRO"],
-        ["PRO", "FREE"],
-      ]);
-      expect(await ticks(user.userId)).toHaveLength(2);
-    });
   });
 
-  it("is idempotent: the same plan again changes nothing and stores nothing", async () => {
-    const user = await makeUser("TALENT");
-    const first = await putPlan(user.token, {
-      plan: "PRO",
+  it("is idempotent: FREE on a FREE account changes nothing and stores nothing", async () => {
+    const user = await makeUser("PRODUCER");
+    const free = await putPlan(user.token, {
+      plan: "FREE",
       consents: CONFIRM,
     }).expect(200);
-    const again = await putPlan(user.token, {
-      plan: "PRO",
-      consents: CONFIRM,
-    }).expect(200);
-    expect(again.body).toEqual(first.body);
-    expect(await history(user.userId)).toHaveLength(1);
-    expect(await ticks(user.userId)).toHaveLength(1);
-
-    // FREE on a FREE account: nothing at all.
-    const other = await makeUser("PRODUCER");
-    const free = await putPlan(other.token, { plan: "FREE" }).expect(200);
     expect(free.body).toEqual({ plan: "FREE", planChangedAt: null });
-    expect(await history(other.userId)).toHaveLength(0);
+    expect(await history(user.userId)).toHaveLength(0);
+    expect(await ticks(user.userId)).toHaveLength(0);
+  });
+
+  it("refuses PRO to an account that is already PRO too, and keeps its plan", async () => {
+    const user = await makeUser("TALENT");
+    const changedAt = await makePro(user.userId);
+    const res = await putPlan(user.token, { plan: "PRO" }).expect(403);
+    expect(res.body.code).toBe("PLAN_PRO_STORE_ONLY");
+    expect((await getPlan(user.token).expect(200)).body).toEqual({
+      plan: "PRO",
+      planChangedAt: changedAt,
+    });
+    expect(await history(user.userId)).toHaveLength(1);
   });
 
   it("changes the plan without a tick (the tick is optional)", async () => {
     const user = await makeUser("PRODUCER");
-    await putPlan(user.token, { plan: "PRO" }).expect(200);
-    expect(await history(user.userId)).toHaveLength(1);
+    await makePro(user.userId);
+    await putPlan(user.token, { plan: "FREE" }).expect(200);
+    expect(await history(user.userId)).toHaveLength(2);
     expect(await ticks(user.userId)).toHaveLength(0);
   });
 
@@ -266,6 +287,7 @@ describe("integration — plans (UX B4)", () => {
 
     it("rolls the change back when the tick cannot be stored", async () => {
       const user = await makeUser("PRODUCER");
+      const changedAt = await makePro(user.userId);
       await prisma.$executeRawUnsafe(`
         CREATE OR REPLACE FUNCTION ux_b4_refuse_consent() RETURNS trigger
         LANGUAGE plpgsql AS $$
@@ -274,7 +296,7 @@ describe("integration — plans (UX B4)", () => {
         CREATE TRIGGER ux_b4_refuse_consent BEFORE INSERT ON "UserConsent"
         FOR EACH ROW EXECUTE FUNCTION ux_b4_refuse_consent()`);
       try {
-        await putPlan(user.token, { plan: "PRO", consents: CONFIRM }).expect(
+        await putPlan(user.token, { plan: "FREE", consents: CONFIRM }).expect(
           500,
         );
       } finally {
@@ -284,35 +306,43 @@ describe("integration — plans (UX B4)", () => {
         await prisma.$executeRawUnsafe("DROP FUNCTION ux_b4_refuse_consent()");
       }
       expect((await getPlan(user.token).expect(200)).body).toEqual({
-        plan: "FREE",
-        planChangedAt: null,
+        plan: "PRO",
+        planChangedAt: changedAt,
       });
-      expect(await history(user.userId)).toHaveLength(0);
+      expect(await history(user.userId)).toHaveLength(1);
     });
   });
 
   describe("races", () => {
-    it("concurrent upgrades: one change, one tick", async () => {
+    it("concurrent downgrades: one change, one tick", async () => {
       const user = await makeUser("TALENT");
+      await makePro(user.userId);
       const results = await Promise.all(
         Array.from({ length: 4 }, () =>
-          putPlan(user.token, { plan: "PRO", consents: CONFIRM }),
+          putPlan(user.token, { plan: "FREE", consents: CONFIRM }),
         ),
       );
       expect(results.map((r) => r.status)).toEqual([200, 200, 200, 200]);
       const times = new Set(results.map((r) => r.body.planChangedAt));
       expect(times.size).toBe(1);
-      expect(await history(user.userId)).toHaveLength(1);
+      expect(await history(user.userId)).toHaveLength(2);
       expect(await ticks(user.userId)).toHaveLength(1);
     });
 
+    // Ups and downs together go through the locked write itself, as a store
+    // purchase and the app's FREE would meet.
     it("concurrent ups and downs: every change recorded once, in a chain", async () => {
       const user = await makeUser("PRODUCER");
-      const plans = ["PRO", "FREE", "PRO", "FREE", "PRO", "PRO", "FREE"];
+      const sequence = ["PRO", "FREE", "PRO", "FREE", "PRO", "PRO", "FREE"];
       const results = await Promise.all(
-        plans.map((plan) => putPlan(user.token, { plan, consents: CONFIRM })),
+        sequence.map((plan) =>
+          plans.change(user.userId, plan as "FREE" | "PRO", {
+            userId: user.userId,
+            items: CONFIRM_ITEMS,
+          }),
+        ),
       );
-      expect(results.every((r) => r.status === 200)).toBe(true);
+      expect(results.every((r) => r !== null)).toBe(true);
 
       const rows = await history(user.userId);
       expect(rows.length).toBeGreaterThan(0);
@@ -355,16 +385,14 @@ describe("integration — plans (UX B4)", () => {
         planChangedAt: null,
       });
 
-      const changed = await putPlan(first.body.accessToken as string, {
-        plan: "PRO",
-      }).expect(200);
+      const changedAt = await makePro(user.userId);
       const second = await request(server)
         .post("/v1/auth/refresh")
         .send({ refreshToken: first.body.refreshToken })
         .expect(200);
       expect(second.body.user).toMatchObject({
         plan: "PRO",
-        planChangedAt: changed.body.planChangedAt,
+        planChangedAt: changedAt,
       });
     });
 
@@ -417,11 +445,8 @@ describe("integration — plans (UX B4)", () => {
             governorate: "Cairo",
           },
         });
-        const changed = await putPlan(signup.body.accessToken as string, {
-          plan: "PRO",
-          consents: CONFIRM,
-        }).expect(200);
-        return { email, changedAt: changed.body.planChangedAt as string };
+        const changedAt = await makePro(signup.body.user.id as string);
+        return { email, changedAt };
       }
 
       it("password sign-in answers the plan", async () => {
@@ -482,7 +507,7 @@ describe("integration — plans (UX B4)", () => {
 
     it("drops the history with the account (cascade)", async () => {
       const user = await makeUser("PRODUCER");
-      await putPlan(user.token, { plan: "PRO" }).expect(200);
+      await makePro(user.userId);
       await prisma.user.delete({ where: { id: user.userId } });
       expect(await history(user.userId)).toHaveLength(0);
     });

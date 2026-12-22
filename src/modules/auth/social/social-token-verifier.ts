@@ -57,13 +57,16 @@ export type SocialTokenProblem = "EXPIRED" | "NONCE_MISMATCH" | "INVALID";
 // non-empty `sub`, then the nonce:
 //   * Apple — required: the token's `nonce` must be the SHA-256 (lowercase
 //     hex) of the `rawNonce` the app sends.
-//   * Google — optional, but all or nothing: when the app sends `rawNonce` or
-//     the token carries a `nonce`, both must be present and the token's must
-//     be the SHA-256 (lowercase hex) of rawNonce. Google copies whatever the
-//     app passed as the nonce into the token verbatim, so the app passes the
-//     hash, as for Apple. Only the hash proves anything: the token is
-//     readable, so a server that also accepted `nonce === rawNonce` would let
-//     anyone holding a token replay it.
+//   * Google — checked when the app sends `rawNonce`: the token must then
+//     carry a `nonce` that is the SHA-256 (lowercase hex) of rawNonce. Google
+//     copies whatever the app passed as the nonce into the token verbatim, so
+//     the app passes the hash, as for Apple. Only the hash proves anything:
+//     the token is readable, so a server that also accepted
+//     `nonce === rawNonce` would let anyone holding a token replay it.
+//     Without `rawNonce`, a `nonce` in the token is not checked: Google
+//     Sign-In for iOS puts a random nonce of its own in every token when the
+//     app gives none (GoogleSignIn 10 via AppAuth), and the app never sees
+//     it, so refusing it refused every iPhone sign-in (2026-12-22).
 // With a provider's client ids unset, nothing is verified and the endpoint
 // answers 503 AUTH_PROVIDER_NOT_CONFIGURED. Tokens are never logged.
 // =============================================================================
@@ -119,13 +122,10 @@ export class SocialTokenVerifier {
       issuer: [...GOOGLE_ISSUERS],
       audience: [...audience],
     });
-    if (rawNonce !== undefined || payload.nonce !== undefined) {
+    // Only a nonce the app vouches for is checked; see the header.
+    if (rawNonce !== undefined) {
       const nonce = typeof payload.nonce === "string" ? payload.nonce : null;
-      if (
-        rawNonce === undefined ||
-        nonce === null ||
-        !sameText(nonce, sha256Hex(rawNonce))
-      ) {
+      if (nonce === null || !sameText(nonce, sha256Hex(rawNonce))) {
         throw invalidToken("NONCE_MISMATCH");
       }
     }

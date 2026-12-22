@@ -422,7 +422,64 @@ describe("SocialTokenVerifier.verifyGoogle", () => {
     await expect(verifier.verifyGoogle(token, "abc")).resolves.toBeTruthy();
   });
 
-  it("is all or nothing on the nonce", async () => {
+  it("accepts a token carrying Google Sign-In for iOS's own nonce when the app sends no rawNonce", async () => {
+    const { verifier } = setup();
+    // GoogleSignIn 10 (AppAuth) adds a random nonce the app never sees.
+    const token = await googleToken(googleKey, {
+      subject: "g-1",
+      email: "Mona@Gmail.com",
+      emailVerified: true,
+      nonce: "Zq3v_x7cRkT2pL9wYbN4sA",
+    });
+    await expect(verifier.verifyGoogle(token, undefined)).resolves.toEqual({
+      provider: "GOOGLE",
+      subject: "g-1",
+      email: "mona@gmail.com",
+      emailVerified: true,
+      isPrivateRelay: false,
+    });
+  });
+
+  it("keeps every other check when the app sends no rawNonce", async () => {
+    const { verifier } = setup();
+    const nonce = "Zq3v_x7cRkT2pL9wYbN4sA";
+    const wrongAudience = await googleToken(googleKey, {
+      subject: "g-1",
+      nonce,
+      audience: "someone-else.apps.googleusercontent.com",
+    });
+    const wrongIssuer = await googleToken(googleKey, {
+      subject: "g-1",
+      nonce,
+      issuer: "https://appleid.apple.com",
+    });
+    const expired = await googleToken(googleKey, {
+      subject: "g-1",
+      nonce,
+      issuedAt: Math.floor(Date.now() / 1000) - 7200,
+      expiresAt: Math.floor(Date.now() / 1000) - 3600,
+    });
+    // Signed by a key Google does not publish, under Google's key id.
+    const forged = await googleToken(appleKey, {
+      subject: "g-1",
+      nonce,
+      kid: "google-1",
+    });
+    expect(
+      await reasonOf(verifier.verifyGoogle(wrongAudience, undefined)),
+    ).toBe("INVALID");
+    expect(await reasonOf(verifier.verifyGoogle(wrongIssuer, undefined))).toBe(
+      "INVALID",
+    );
+    expect(await reasonOf(verifier.verifyGoogle(expired, undefined))).toBe(
+      "EXPIRED",
+    );
+    expect(await reasonOf(verifier.verifyGoogle(forged, undefined))).toBe(
+      "INVALID",
+    );
+  });
+
+  it("checks the nonce strictly when the app sends rawNonce", async () => {
     const { verifier } = setup();
     const withNonce = await googleToken(googleKey, {
       subject: "g-1",
@@ -433,10 +490,6 @@ describe("SocialTokenVerifier.verifyGoogle", () => {
       subject: "g-1",
       nonce: "abc",
     });
-    // A token with a nonce but no rawNonce from the app.
-    expect(await reasonOf(verifier.verifyGoogle(withNonce, undefined))).toBe(
-      "NONCE_MISMATCH",
-    );
     // rawNonce from the app but no nonce in the token.
     expect(await reasonOf(verifier.verifyGoogle(without, "abc"))).toBe(
       "NONCE_MISMATCH",
