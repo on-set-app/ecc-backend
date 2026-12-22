@@ -1,3 +1,6 @@
+import { spawnSync } from "node:child_process";
+import { join } from "node:path";
+
 import type { PrismaClient } from "@prisma/client";
 
 import { closeMinorRoles } from "../../src/modules/project/minor-roles-cleanup";
@@ -339,5 +342,69 @@ describe("integration — close minor roles", () => {
       });
       expect(offer.status).toBe("ISSUED");
     });
+  });
+  // B7 review: the script itself. GUARDIAN_MINORS must be set to "on" or
+  // "off"; unset or empty exits non-zero before the database is touched.
+  describe("scripts/close-minor-roles.ts and GUARDIAN_MINORS", () => {
+    const ROOT = join(__dirname, "../..");
+    // A database nothing listens on: reaching it fails the run with exit 1.
+    const NOWHERE = "postgresql://nobody:nobody@127.0.0.1:1/nowhere";
+
+    function run(switchValue: string | undefined, databaseUrl: string) {
+      const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        DATABASE_URL: databaseUrl,
+      };
+      delete env.GUARDIAN_MINORS;
+      if (switchValue !== undefined) env.GUARDIAN_MINORS = switchValue;
+      const result = spawnSync(
+        join(ROOT, "node_modules/.bin/tsx"),
+        ["scripts/close-minor-roles.ts", "--dry-run"],
+        { cwd: ROOT, env, encoding: "utf8", timeout: 50_000 },
+      );
+      return { status: result.status, out: result.stdout + result.stderr };
+    }
+
+    it.each([
+      ["unset", undefined],
+      ["empty", ""],
+    ])(
+      "%s: exits 2 with the message, before any database access",
+      (_label, value) => {
+        const { status, out } = run(value, NOWHERE);
+        expect(status).toBe(2);
+        expect(out).toContain(
+          '[close-minor-roles] GUARDIAN_MINORS is not set. Set it to "on" or "off"',
+        );
+        expect(out).not.toContain("failed");
+      },
+    );
+
+    it("an unknown value exits 2 the same way", () => {
+      const { status, out } = run("yes", NOWHERE);
+      expect(status).toBe(2);
+      expect(out).toContain('GUARDIAN_MINORS must be "on" or "off"');
+    });
+
+    it("set: it goes on to the database (exit 1 where there is none)", () => {
+      const { status, out } = run("off", NOWHERE);
+      expect(status).toBe(1);
+      expect(out).toContain("[close-minor-roles] failed:");
+    });
+
+    it.each(["on", "off"])(
+      "%s: a dry run reports and writes nothing",
+      async (value) => {
+        const w = await world();
+        const { status, out } = run(value, process.env.DATABASE_URL!);
+        expect(status).toBe(0);
+        expect(out).toContain("DRY RUN");
+        expect(out).toContain(`GUARDIAN_MINORS ${value}`);
+        expect(out).toContain("would close roles: 3");
+        expect(await prisma.role.count({ where: { closedAt: null } })).toBe(
+          Object.keys(w.roles).length,
+        );
+      },
+    );
   });
 });

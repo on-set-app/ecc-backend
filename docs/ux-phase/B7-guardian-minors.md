@@ -16,7 +16,8 @@ every route answers exactly as before for every caller; the only new route is
 | `on` | on |
 | anything else | the app refuses to boot |
 
-Read on every request. `scripts/close-minor-roles.ts` reads it by the same rule.
+Read on every request. `scripts/close-minor-roles.ts` is stricter: it needs the variable set to
+`on` or `off` explicitly (below).
 
 ## Model
 
@@ -231,7 +232,12 @@ does for every legacy minor role.
 
 ## Close-minor-roles script
 
-`pnpm data:close-minor-roles [--dry-run]` reads `GUARDIAN_MINORS`. Off: as before. On: KID roles stay
+`GUARDIAN_MINORS=on|off pnpm data:close-minor-roles [--dry-run]`. The script needs
+`GUARDIAN_MINORS` set explicitly, to the value the app runs with: unset, empty or blank exits `2`
+with `GUARDIAN_MINORS is not set. Set it to "on" or "off" ...`, and any other value exits `2` with
+`GUARDIAN_MINORS must be "on" or "off"`, both before the database is opened (B7 review: the two runs
+close different roles, so a host without the variable must not get the off run by default).
+`--dry-run` prints the report and writes nothing, as before. Off: as before. On: KID roles stay
 open, and a guardian-managed child's applications, offers and bookings on KID roles are left
 alone; under-18 ranges on other roles, legacy KID roles (closed as the switch-off run closes them,
 with a child's activity on them) and every other minor's activity wind down as before.

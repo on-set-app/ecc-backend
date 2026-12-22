@@ -6,6 +6,7 @@ import {
   LIVE_APPLICATION_STATUSES,
 } from "@shared";
 
+import { GuardianMinorsSwitch } from "../../config/env.schema";
 import { roleAudienceWhere } from "../guardian/minor-reach";
 
 // =============================================================================
@@ -40,6 +41,34 @@ import { roleAudienceWhere } from "../guardian/minor-reach";
 // mixed range) is closed as the switch-off run closes it, and a child's
 // activity on it winds down.
 // =============================================================================
+
+/** The script's GUARDIAN_MINORS is unset, empty or not "on"/"off". */
+export class GuardianMinorsNotSetError extends Error {}
+
+/**
+ * B7 review: the switch as scripts/close-minor-roles.ts reads it. Unlike the
+ * app, where unset means off, the script needs it set explicitly to "on" or
+ * "off": the two runs close different roles, and a run on a host whose
+ * environment lacks the variable must not silently take the off run.
+ */
+export function scriptGuardianMinors(raw: string | undefined): boolean {
+  if (raw === undefined || raw.trim() === "") {
+    throw new GuardianMinorsNotSetError(
+      'GUARDIAN_MINORS is not set. Set it to "on" or "off", as the app ' +
+        "runs, before running this script (the two close different roles), " +
+        "e.g. GUARDIAN_MINORS=off pnpm data:close-minor-roles --dry-run. " +
+        "Nothing was read or written.",
+    );
+  }
+  const parsed = GuardianMinorsSwitch.safeParse(raw);
+  if (!parsed.success) {
+    throw new GuardianMinorsNotSetError(
+      `GUARDIAN_MINORS must be "on" or "off" (got ${JSON.stringify(raw)}). ` +
+        "Nothing was read or written.",
+    );
+  }
+  return parsed.data === "on";
+}
 
 export interface MinorRolesReport {
   readonly dryRun: boolean;
