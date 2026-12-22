@@ -190,6 +190,16 @@ unchanged.
 - Off: an offer to a guardian-managed profile → `403 BOOKING_NOT_ALLOWED`
   `params.reason: "ROLE_FOR_ADULTS"`. Everything else as today.
 
+### Accepting an offer: `POST /v1/bookings/:id/accept`
+
+- On (Mario's pick, 2026-12-22): an offer on a KID role is accepted only while the project's owner
+  is verified now. If the owner's badge lapsed or was removed after the offer was made →
+  `403 BOOKING_NOT_ALLOWED` `params.reason: "OWNER_NOT_VERIFIED"` (`OFFER_OWNER_NOT_VERIFIED` in
+  `src/shared/dto/guardian.ts`), and the booking stays `ISSUED`. The guardian can still decline
+  it, and can accept it once the owner re-verifies. The owner's badge is the one read, also when a
+  team member made the offer (B6).
+- On, any other role, and Off: as today, with no extra read.
+
 ### Invitations: `POST /v1/invitations`, `GET /v1/invitations/roles`
 
 - On: a minor only to a KID role, an adult only to any other role → `403 INVITATION_NOT_ALLOWED`

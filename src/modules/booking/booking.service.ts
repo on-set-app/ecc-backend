@@ -15,6 +15,7 @@ import {
   type ListBookingsForProducerQuery,
   type ListBookingsForTalentQuery,
   hasShootEnded,
+  OFFER_OWNER_NOT_VERIFIED,
   toPlatformDay,
   ProjectActions,
   projectPermissionAllows,
@@ -486,6 +487,7 @@ export class BookingService {
         `Can only accept ISSUED bookings (current: ${booking.status.toLowerCase()})`,
       );
     }
+    await this.assertKidRoleOwnerStillVerified(booking);
     // QA 2026-11-02: accept used to write the booking by id alone, so a
     // withdrawn or rejected application could still flip to BOOKED and N
     // offers on one role could all be accepted past its headcount. The
@@ -803,6 +805,33 @@ export class BookingService {
         "This role is for adult talent",
         undefined,
         { reason: "ROLE_FOR_ADULTS" },
+      );
+    }
+  }
+
+  /**
+   * UX phase B7, Mario's pick (2026-12-22): switch on, an offer on a KID role
+   * is accepted only while the project's owner is still verified now. An
+   * offer made before the owner's badge lapsed (or was removed) is refused
+   * with 403 BOOKING_NOT_ALLOWED, params.reason OWNER_NOT_VERIFIED; the
+   * guardian can still decline it, and it is accepted once the owner
+   * re-verifies. The owner's badge is the one read (B6: a team member may
+   * have made the offer). Switch off, or any other role: no extra read.
+   */
+  private async assertKidRoleOwnerStillVerified(
+    booking: BookingWithEmbeds,
+  ): Promise<void> {
+    if (!this.guardianMinors.isOn() || !isKidRole(booking.role)) return;
+    const ownerId = booking.role.project.producerId;
+    const owner =
+      booking.producer.id === ownerId
+        ? booking.producer
+        : await this.producers.findById(ownerId);
+    if (!owner || !producerVerifiedNow(owner)) {
+      throw new BookingNotAllowedError(
+        "This offer can't be accepted right now",
+        "The project owner's verification has to be renewed before this offer can be accepted. You can still decline it.",
+        { reason: OFFER_OWNER_NOT_VERIFIED },
       );
     }
   }

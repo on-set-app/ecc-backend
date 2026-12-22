@@ -969,6 +969,143 @@ describe("BookingService.accept", () => {
   });
 });
 
+describe("UX phase B7: accepting an offer on a KID role (Mario's pick)", () => {
+  const KID = makeRole({ ageGroup: "KID", ageMin: 8, ageMax: 12 });
+  const LAPSED = {
+    verified: true,
+    verificationExpiresAt: new Date(Date.now() - 60_000),
+  };
+  const REMOVED = { verified: false, verificationExpiresAt: null };
+
+  function acceptWith(opts: {
+    guardianMinors: boolean;
+    role?: ReturnType<typeof makeRole>;
+    /** The badge on the booking's producer, the project owner (p1). */
+    badge?: Partial<ProducerProfile>;
+    /** Who made the offer, when not the owner (B6 team member). */
+    offeredBy?: Partial<ProducerProfile>;
+    /** The owner's profile as the producer repository reads it. */
+    owner?: Partial<ProducerProfile> | null;
+  }) {
+    const bookings = makeBookingRepo();
+    const producer = opts.offeredBy
+      ? makeProducer(opts.offeredBy)
+      : makeProducer(opts.badge ?? {});
+    bookings.findById.mockResolvedValueOnce(
+      makeBookingRow({
+        status: "ISSUED",
+        role: opts.role ?? KID,
+        producer,
+        producerId: producer.id,
+      }),
+    );
+    bookings.acceptInTransaction.mockResolvedValueOnce({
+      kind: "OK",
+      booking: makeBookingRow({ status: "ACCEPTED", acceptedAt: new Date() }),
+    });
+    const producers = makeProducerRepo(
+      opts.owner === undefined
+        ? ({ id: "p1", userId: "u-prod" } as ProducerProfile)
+        : opts.owner === null
+          ? null
+          : makeProducer(opts.owner),
+    );
+    const { service } = makeService({
+      bookings,
+      producers,
+      guardianMinors: opts.guardianMinors,
+    });
+    return { service, bookings, producers };
+  }
+
+  it.each([
+    ["lapsed", LAPSED],
+    ["removed", REMOVED],
+  ])(
+    "switch on: an owner whose badge was %s after the offer gets 403 OWNER_NOT_VERIFIED",
+    async (_label, badge) => {
+      const { service, bookings } = acceptWith({ guardianMinors: true, badge });
+      const error = await service.accept("u-talent", "b1").catch((e) => e);
+      expect(error).toMatchObject({
+        code: "BOOKING_NOT_ALLOWED",
+        status: 403,
+        params: { reason: "OWNER_NOT_VERIFIED" },
+      });
+      expect(bookings.acceptInTransaction).not.toHaveBeenCalled();
+    },
+  );
+
+  it("switch on: an owner verified now lets the offer be accepted, with no extra read", async () => {
+    const { service, bookings, producers } = acceptWith({
+      guardianMinors: true,
+    });
+    await expect(service.accept("u-talent", "b1")).resolves.toMatchObject({
+      status: "ACCEPTED",
+    });
+    expect(bookings.acceptInTransaction).toHaveBeenCalled();
+    // The booking's producer is the owner: its badge is not read again. The
+    // one read is the accepted event's recipient lookup.
+    expect(producers.findById).toHaveBeenCalledTimes(1);
+  });
+
+  it("switch on: a team member's offer reads the owner's badge (B6)", async () => {
+    const lapsedOwner = acceptWith({
+      guardianMinors: true,
+      offeredBy: { id: "p-member", userId: "u-member" },
+      owner: { id: "p1", ...LAPSED },
+    });
+    await expect(
+      lapsedOwner.service.accept("u-talent", "b1"),
+    ).rejects.toMatchObject({ params: { reason: "OWNER_NOT_VERIFIED" } });
+    expect(lapsedOwner.producers.findById).toHaveBeenCalledWith("p1");
+
+    const liveOwner = acceptWith({
+      guardianMinors: true,
+      offeredBy: { id: "p-member", userId: "u-member" },
+      owner: { id: "p1" },
+    });
+    await expect(
+      liveOwner.service.accept("u-talent", "b1"),
+    ).resolves.toMatchObject({ status: "ACCEPTED" });
+  });
+
+  it("switch on: an owner that cannot be read fails closed", async () => {
+    const { service, bookings } = acceptWith({
+      guardianMinors: true,
+      offeredBy: { id: "p-member", userId: "u-member" },
+      owner: null,
+    });
+    await expect(service.accept("u-talent", "b1")).rejects.toMatchObject({
+      params: { reason: "OWNER_NOT_VERIFIED" },
+    });
+    expect(bookings.acceptInTransaction).not.toHaveBeenCalled();
+  });
+
+  it("switch on: an adult role is accepted whatever the owner's badge", async () => {
+    const { service } = acceptWith({
+      guardianMinors: true,
+      role: makeRole({ ageGroup: "ADULT" }),
+      badge: LAPSED,
+    });
+    await expect(service.accept("u-talent", "b1")).resolves.toMatchObject({
+      status: "ACCEPTED",
+    });
+  });
+
+  it("switch off: an offer already made is accepted as before", async () => {
+    const { service, producers } = acceptWith({
+      guardianMinors: false,
+      offeredBy: { id: "p-member", userId: "u-member" },
+      owner: { id: "p1", ...LAPSED },
+    });
+    await expect(service.accept("u-talent", "b1")).resolves.toMatchObject({
+      status: "ACCEPTED",
+    });
+    // Only the accepted event's recipient lookup; no owner badge read.
+    expect(producers.findById).toHaveBeenCalledTimes(1);
+  });
+});
+
 // =============================================================================
 // decline()
 // =============================================================================

@@ -91,6 +91,14 @@ export type AgeGroupRefusalReason =
   (typeof AgeGroupRefusalReasonValues)[number];
 
 /**
+ * `params.reason` on BOOKING_NOT_ALLOWED (403) when, with the switch on, a
+ * talent accepts an offer on a KID role and the project's owner is no longer
+ * verified (the badge lapsed or was removed after the offer was made).
+ * Declining the offer is never refused.
+ */
+export const OFFER_OWNER_NOT_VERIFIED = "OWNER_NOT_VERIFIED" as const;
+
+/**
  * Roles for guardian-managed minors (ageGroup KID, switch on): an upper age is
  * required and both bounds are under 18. Every other role keeps the adult
  * rule (ROLE_AGE_BELOW_ADULT).

@@ -848,6 +848,32 @@ describe("integration — guardian-managed minors (UX B7)", () => {
         .set(auth(producer.token))
         .send({})
         .expect(201);
+      // Mario's pick (2026-12-22): the owner's badge lapses after the offer
+      // was made; the guardian cannot accept it until the owner re-verifies.
+      await prisma.producerProfile.update({
+        where: { id: producer.producerId },
+        data: { verificationExpiresAt: new Date(Date.now() - DAY) },
+      });
+      const refused = await http(onServer)
+        .post(`/v1/bookings/${offer.body.id}/accept`)
+        .set(auth(guardianToken))
+        .send({})
+        .expect(403);
+      expect(refused.body).toMatchObject({
+        code: "BOOKING_NOT_ALLOWED",
+        params: { reason: "OWNER_NOT_VERIFIED" },
+      });
+      expect(
+        (
+          await prisma.booking.findUniqueOrThrow({
+            where: { id: offer.body.id },
+          })
+        ).status,
+      ).toBe("ISSUED");
+      await prisma.producerProfile.update({
+        where: { id: producer.producerId },
+        data: { verificationExpiresAt: new Date(Date.now() + 300 * DAY) },
+      });
       await http(onServer)
         .post(`/v1/bookings/${offer.body.id}/accept`)
         .set(auth(guardianToken))
