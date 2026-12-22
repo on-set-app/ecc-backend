@@ -75,7 +75,7 @@ function make(
       .fn()
       .mockResolvedValue(relation.applied ?? false),
     isSavedByProducer: jest.fn().mockResolvedValue(false),
-    search: jest.fn().mockResolvedValue([]),
+    searchPage: jest.fn().mockResolvedValue([]),
   };
   const producers = {
     findByUserId: jest.fn().mockResolvedValue({
@@ -164,9 +164,9 @@ describe("TalentService.search — UX phase B3a filters", () => {
     async (_, verification, producerVerified) => {
       const { svc, repo } = make("PUBLIC", verification);
       await svc.search("u-prod", TalentSearchQuery.parse({}));
-      expect(repo.search).toHaveBeenCalledWith(
-        expect.objectContaining({ producerVerified }),
-      );
+      expect(repo.searchPage.mock.calls[0][0]).toMatchObject({
+        producerVerified,
+      });
     },
   );
 
@@ -184,16 +184,15 @@ describe("TalentService.search — UX phase B3a filters", () => {
         gender: "OTHER",
       }),
     );
-    expect(repo.search).toHaveBeenCalledWith(
-      expect.objectContaining({
-        eyeColor: "BLACK",
-        hairColor: "BALD",
-        build: "SLIM",
-        clothingSize: "S",
-        gender: "OTHER",
-        skillLevels: [],
-      }),
-    );
+    // Talent search phase: hairColor and build are lists (any of them).
+    expect(repo.searchPage.mock.calls[0][0]).toMatchObject({
+      eyeColor: "BLACK",
+      hairColors: ["BALD"],
+      builds: ["SLIM"],
+      clothingSize: "S",
+      gender: "OTHER",
+      skillLevels: [],
+    });
   });
 
   it("passes each level filter as the stored levels that meet it, legacy included", async () => {
@@ -206,7 +205,7 @@ describe("TalentService.search — UX phase B3a filters", () => {
         licenceLevel: "معايا رخصة",
       }),
     );
-    expect(repo.search.mock.calls[0][0].skillLevels).toEqual([
+    expect(repo.searchPage.mock.calls[0][0].skillLevels).toEqual([
       ["بطلاقة", "لغة أم"],
       ["خبرة متوسطة", "متقدم", "احترافي"],
       ["معايا رخصة", "محترف"],

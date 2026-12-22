@@ -1,6 +1,6 @@
 import type { PrismaService } from "../../infra/prisma/prisma.service";
 
-import { DiscoveryRepository } from "./discovery.repository";
+import { DiscoveryRepository, roleFitsWhere } from "./discovery.repository";
 
 // =============================================================================
 // The feed hides ended shoots between hourly sweeps. "Ended" is the end of
@@ -189,5 +189,107 @@ describe("DiscoveryRepository — listOpen category WHERE", () => {
     expect(prisma.role.findMany.mock.calls[0][0].where).not.toHaveProperty(
       "categories",
     );
+  });
+});
+
+// =============================================================================
+// Talent search phase: the feed takes several types and governorates (any of
+// them), and fitsMe drops the roles that clash with the talent.
+// =============================================================================
+
+describe("DiscoveryRepository — several types and governorates", () => {
+  async function whereFor(facets: Record<string, unknown>) {
+    const prisma = { role: { findMany: jest.fn().mockResolvedValue([]) } };
+    const repo = new DiscoveryRepository(prisma as unknown as PrismaService);
+    await repo.listOpen({ ...facets, limit: 10 } as never);
+    return prisma.role.findMany.mock.calls[0][0].where;
+  }
+
+  it("finds a role of any type asked for, each widened as before", async () => {
+    expect(
+      (await whereFor({ category: ["ACTOR", "VOICE_OVER"] })).categories,
+    ).toEqual({ hasSome: ["ACTOR", "EXTRA", "VOICE_OVER"] });
+  });
+
+  it("finds a role in any governorate asked for, one kept an exact match", async () => {
+    expect(
+      (await whereFor({ governorate: ["Cairo", "Giza"] })).project,
+    ).toMatchObject({ governorate: { in: ["Cairo", "Giza"] } });
+    expect((await whereFor({ governorate: ["Cairo"] })).project).toMatchObject({
+      governorate: "Cairo",
+    });
+    // A saved search stores one value; it reads the same.
+    expect((await whereFor({ governorate: "Cairo" })).project).toMatchObject({
+      governorate: "Cairo",
+    });
+  });
+
+  it("adds no fit condition without a talent to compare with", async () => {
+    const where = await whereFor({});
+    expect(where.AND).toHaveLength(1);
+  });
+});
+
+describe("roleFitsWhere (fitsMe)", () => {
+  const TALENT = {
+    gender: "FEMALE" as const,
+    age: 30,
+    playingAgeMin: null,
+    playingAgeMax: null,
+    heightCm: null,
+    weightKg: null,
+  };
+
+  it("keeps roles open to anyone and roles for the talent's gender", () => {
+    expect(roleFitsWhere(TALENT)[0]).toEqual({
+      OR: [{ gender: null }, { gender: { in: ["FEMALE"] } }],
+    });
+    // OTHER finds the roles for NON_BINARY too (roleGendersFound).
+    expect(
+      (
+        roleFitsWhere({ ...TALENT, gender: "OTHER" })[0] as {
+          OR: [unknown, { gender: { in: string[] } }];
+        }
+      ).OR[1].gender.in,
+    ).toEqual(expect.arrayContaining(["OTHER", "NON_BINARY"]));
+  });
+
+  it("compares the real age with the role's range, a blank end open", () => {
+    expect(roleFitsWhere(TALENT).slice(1)).toEqual([
+      { OR: [{ ageMin: null }, { ageMin: { lte: 30 } }] },
+      { OR: [{ ageMax: null }, { ageMax: { gte: 30 } }] },
+    ]);
+  });
+
+  it("uses the playing range instead when the talent gives one", () => {
+    expect(
+      roleFitsWhere({ ...TALENT, playingAgeMin: 22, playingAgeMax: 28 }).slice(
+        1,
+      ),
+    ).toEqual([
+      { OR: [{ ageMin: null }, { ageMin: { lte: 28 } }] },
+      { OR: [{ ageMax: null }, { ageMax: { gte: 22 } }] },
+    ]);
+  });
+
+  it("adds height and weight only when the talent gave them", () => {
+    expect(roleFitsWhere({ ...TALENT, age: null })).toHaveLength(1);
+    expect(
+      roleFitsWhere({ ...TALENT, age: null, heightCm: 170, weightKg: 60 }),
+    ).toEqual([
+      expect.anything(),
+      { OR: [{ heightMinCm: null }, { heightMinCm: { lte: 170 } }] },
+      { OR: [{ heightMaxCm: null }, { heightMaxCm: { gte: 170 } }] },
+      { OR: [{ weightMinKg: null }, { weightMinKg: { lte: 60 } }] },
+      { OR: [{ weightMaxKg: null }, { weightMaxKg: { gte: 60 } }] },
+    ]);
+  });
+
+  it("goes into the feed's WHERE beside the audience rule", async () => {
+    const prisma = { role: { findMany: jest.fn().mockResolvedValue([]) } };
+    const repo = new DiscoveryRepository(prisma as unknown as PrismaService);
+    await repo.listOpen({ fitsTalent: TALENT, limit: 10 });
+    const where = prisma.role.findMany.mock.calls[0][0].where;
+    expect(where.AND.slice(1)).toEqual(roleFitsWhere(TALENT));
   });
 });

@@ -37,6 +37,10 @@ import {
   TalentPromptValues,
   TalentSpecializationValues,
   StoredGenderValues,
+  TalentCountFilterValues,
+  TalentSearchLanguageValues,
+  TalentSearchMissingValues,
+  TalentSearchSortValues,
   TravelReadinessInputValues,
   VerificationStatusValues,
   WorkScheduleValues,
@@ -51,6 +55,7 @@ import { TRUST_LADDER_MAX } from "../constants/trust";
 import { FEAR_CHIPS, LOOK_CHANGE_CHIPS } from "../taxonomy/attributes";
 import { isCountryCode } from "../taxonomy/countries";
 import { NOT_OPEN_TO_CHIPS } from "../taxonomy/profile";
+import { toPlatformDay } from "../scheduling/platform-day";
 import {
   BLOCK_NOTE_MAX,
   BLOCK_REASON_NEEDING_NOTE,
@@ -1059,51 +1064,227 @@ export type BlockedProducerList = z.infer<typeof BlockedProducerList>;
 /** Longest name query the talent search accepts. */
 export const TALENT_SEARCH_QUERY_MAX = 60;
 
-export const TalentSearchQuery = z
-  .object({
-    category: TalentCategoryField.optional(),
-    // UX phase B3a: either list (talentGendersFound: OTHER finds everyone
-    // the `gender` key shows as OTHER; PREFER_NOT_TO_SAY also finds OTHER).
-    gender: z.enum(StoredGenderValues).optional(),
-    governorate: z.enum(EgyptGovernorates).optional(),
-    // Inclusive age range (years). The repo converts these to dob bounds
-    // server-side using the current date. Both optional; either / both /
-    // neither are valid. Min/max bound mirrors the talent intake form.
-    ageMin: z.coerce.number().int().min(13).max(99).optional(),
-    ageMax: z.coerce.number().int().min(13).max(99).optional(),
-    // True = restrict to talents whose openToTravel flag is set. Absent
-    // means no restriction (both willing-to-travel and not are returned).
-    openToTravel: z.coerce.boolean().optional(),
-    // Name search: matches the display name or the stage name, any case,
-    // anywhere in the name. Trimmed; blank is treated as absent.
-    q: z
-      .string()
-      .trim()
-      .max(TALENT_SEARCH_QUERY_MAX)
-      .optional()
-      .transform((v) => (v ? v : undefined)),
-    cursor: z.string().optional(),
-    limit: z.coerce.number().int().min(1).max(50).default(20),
-    // UX phase B3a: look filters (exact; a talent with no value does not
-    // match) and level filters (a rung of the scale; matches a talent with a
-    // pick on that scale at that rung or higher).
-    eyeColor: z.enum(EyeColorValues).optional(),
-    hairColor: z.enum(HairColorValues).optional(),
-    build: z.enum(BodyBuildValues).optional(),
-    clothingSize: z.enum(ClothingSizeValues).optional(),
-    languageLevel: SkillLevelCriteriaFields.languageLevel.optional(),
-    experienceLevel: SkillLevelCriteriaFields.experienceLevel.optional(),
-    professionalLevel: SkillLevelCriteriaFields.professionalLevel.optional(),
-    licenceLevel: SkillLevelCriteriaFields.licenceLevel.optional(),
-    stuntLevel: SkillLevelCriteriaFields.stuntLevel.optional(),
-    accentLevel: SkillLevelCriteriaFields.accentLevel.optional(),
-  })
-  .refine(
-    (q) =>
-      q.ageMin === undefined || q.ageMax === undefined || q.ageMin <= q.ageMax,
-    { message: "ageMin must be ≤ ageMax", path: ["ageMin"] },
+// -----------------------------------------------------------------------------
+// Talent search phase: the 11 filters. Every key below is optional, and a
+// request without the new keys answers as before, so shipped builds keep
+// working. Keys marked repeatable may be sent several times (`?k=a&k=b`, or
+// `?k[]=a&k[]=b`); one value works as it always did. Filters combine with AND.
+// -----------------------------------------------------------------------------
+
+/** Most skills a search asks for. */
+export const TALENT_SEARCH_SKILLS_MAX = 10;
+/** The height filter's bounds, whole cm. */
+export const TALENT_SEARCH_HEIGHT_MIN_CM = 100;
+export const TALENT_SEARCH_HEIGHT_MAX_CM = 230;
+/** The live count's ceiling: the app shows it as "99+". */
+export const TALENT_COUNT_CAP = 100;
+/** Most "drop this filter" suggestions a zero count carries. */
+export const TALENT_COUNT_SUGGESTIONS_MAX = 3;
+
+/**
+ * A repeatable query key as a list: one value (`?k=a`) or several. Past 20
+ * repeats the query parser hands over an object keyed "0", "1", …, read back
+ * here in order. Anything else is left for the schema to refuse.
+ */
+export function queryList(value: unknown): unknown {
+  if (value === undefined || Array.isArray(value)) return value;
+  if (typeof value === "string") return [value];
+  if (value !== null && typeof value === "object") {
+    const entries = Object.entries(value);
+    if (entries.length > 0 && entries.every(([key]) => /^\d+$/.test(key))) {
+      return entries
+        .sort(([a], [b]) => Number(a) - Number(b))
+        .map(([, item]) => item);
+    }
+  }
+  return value;
+}
+
+/** A repeatable key: 1 to `max` values, each once. */
+export function repeatableQuery<T extends z.ZodTypeAny>(item: T, max: number) {
+  return z.preprocess(
+    queryList,
+    z
+      .array(item)
+      .min(1)
+      .max(max)
+      .transform((values): z.output<T>[] => [...new Set(values)])
+      .optional(),
   );
+}
+
+/** A switch sent only as `true`; anything else is refused. */
+export const QueryTrue = z.enum(["true"]).transform((): true => true);
+
+/** `freeFrom`: a Cairo calendar day, today or later. */
+export const SearchFreeFromField = z
+  .string()
+  .refine(isCalendarDay, "freeFrom must be a calendar day, YYYY-MM-DD")
+  .refine(
+    // One issue per bad value: a non-date already failed above.
+    (day) => !isCalendarDay(day) || day >= toPlatformDay(new Date()),
+    "freeFrom must be today or later (Cairo)",
+  );
+
+/**
+ * The search's filters, shared by the search and the count. Exported for
+ * `.extend`; parse with TalentSearchQuery or TalentCountQuery, which add the
+ * range checks.
+ */
+export const TalentSearchFilterFields = z.object({
+  // Repeatable (talent search phase): any of them. Legacy values are
+  // accepted; MODEL still finds every modeling kind.
+  category: repeatableQuery(TalentCategoryField, TalentCategoryValues.length),
+  // UX phase B3a: either list (talentGendersFound: OTHER finds everyone
+  // the `gender` key shows as OTHER; PREFER_NOT_TO_SAY also finds OTHER).
+  gender: z.enum(StoredGenderValues).optional(),
+  // Repeatable (talent search phase): any of them. A talent who shows only
+  // their governorate (locationPrecision GOVERNORATE) is found by it as
+  // anyone else; their city stays null on every row, maybe rows included.
+  governorate: repeatableQuery(
+    z.enum(EgyptGovernorates),
+    EgyptGovernorates.length,
+  ),
+  // Inclusive age range (years). The repo converts these to dob bounds
+  // server-side using the current date. Both optional; either / both /
+  // neither are valid. Min/max bound mirrors the talent intake form.
+  ageMin: z.coerce.number().int().min(13).max(99).optional(),
+  ageMax: z.coerce.number().int().min(13).max(99).optional(),
+  // True = restrict to talents whose openToTravel flag is set. Absent
+  // means no restriction (both willing-to-travel and not are returned).
+  openToTravel: z.coerce.boolean().optional(),
+  // Name search: matches the display name or the stage name, any case,
+  // anywhere in the name. Trimmed; blank is treated as absent. Talent
+  // search phase: Arabic spelling variants count as one letter (alef forms,
+  // alef maksura and yeh, teh marbuta and heh), as in message search. It
+  // never reads the city, shown or hidden, so a hidden city can't be probed.
+  q: z
+    .string()
+    .trim()
+    .max(TALENT_SEARCH_QUERY_MAX)
+    .optional()
+    .transform((v) => (v ? v : undefined)),
+  // UX phase B3a: look filters (exact; a talent with no value does not
+  // match) and level filters (a rung of the scale; matches a talent with a
+  // pick on that scale at that rung or higher). Talent search phase: build
+  // and hairColor are repeatable, any of them.
+  eyeColor: z.enum(EyeColorValues).optional(),
+  hairColor: repeatableQuery(z.enum(HairColorValues), HairColorValues.length),
+  build: repeatableQuery(z.enum(BodyBuildValues), BodyBuildValues.length),
+  clothingSize: z.enum(ClothingSizeValues).optional(),
+  languageLevel: SkillLevelCriteriaFields.languageLevel.optional(),
+  experienceLevel: SkillLevelCriteriaFields.experienceLevel.optional(),
+  professionalLevel: SkillLevelCriteriaFields.professionalLevel.optional(),
+  licenceLevel: SkillLevelCriteriaFields.licenceLevel.optional(),
+  stuntLevel: SkillLevelCriteriaFields.stuntLevel.optional(),
+  accentLevel: SkillLevelCriteriaFields.accentLevel.optional(),
+  // --- Talent search phase: new filters ---------------------------------
+  // Stored skill values (TalentProfile.skills): must have all. An unknown
+  // value finds no one, with no error.
+  skills: repeatableQuery(
+    z.string().trim().min(1).max(TALENT_SKILL_MAX_LENGTH),
+    TALENT_SEARCH_SKILLS_MAX,
+  ),
+  // Must have all. A language matches the profile's languages list (the
+  // name in any case, or its two-letter code) or a pick of that language's
+  // skill (Arabic has none).
+  languages: repeatableQuery(
+    z.enum(TalentSearchLanguageValues),
+    TalentSearchLanguageValues.length,
+  ),
+  // Stored dialect values: must have all.
+  dialects: repeatableQuery(z.enum(DialectValues), DialectValues.length),
+  // Whole cm, both ends included; either may be left out.
+  heightMin: z.coerce
+    .number()
+    .int()
+    .min(TALENT_SEARCH_HEIGHT_MIN_CM)
+    .max(TALENT_SEARCH_HEIGHT_MAX_CM)
+    .optional(),
+  heightMax: z.coerce
+    .number()
+    .int()
+    .min(TALENT_SEARCH_HEIGHT_MIN_CM)
+    .max(TALENT_SEARCH_HEIGHT_MAX_CM)
+    .optional(),
+  // Free on that day, going by the profile's availability (not bookings):
+  // open, or limited / not available with a date on or before it.
+  freeFrom: SearchFreeFromField.optional(),
+  // Only `true`: has a live showreel (TalentSearchRow.reel non-null).
+  hasReel: QueryTrue.optional(),
+});
+
+/** ageMin ≤ ageMax and heightMin ≤ heightMax, when both are sent. */
+export function refineSearchRanges(
+  q: {
+    ageMin?: number;
+    ageMax?: number;
+    heightMin?: number;
+    heightMax?: number;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  if (q.ageMin !== undefined && q.ageMax !== undefined && q.ageMin > q.ageMax) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "ageMin must be ≤ ageMax",
+      path: ["ageMin"],
+    });
+  }
+  if (
+    q.heightMin !== undefined &&
+    q.heightMax !== undefined &&
+    q.heightMin > q.heightMax
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "heightMin must be ≤ heightMax",
+      path: ["heightMin"],
+    });
+  }
+}
+
+export const TalentSearchQuery = TalentSearchFilterFields.extend({
+  cursor: z.string().optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+  // Talent search phase. Left out: the order the search always had.
+  sort: z.enum(TalentSearchSortValues).optional(),
+  // Talent search phase: also list the maybe rows (a blank
+  // height, build, hair color or free-from date) after every exact match.
+  // Their rows carry `missing`.
+  includeMaybe: QueryTrue.optional(),
+}).superRefine(refineSearchRanges);
 export type TalentSearchQuery = z.infer<typeof TalentSearchQuery>;
+
+/** GET /v1/talents/count: the search's filters, no paging or order. */
+export const TalentCountQuery = TalentSearchFilterFields.extend({
+  // Only `true`: when both counts are 0, name up to three filters to drop.
+  suggest: QueryTrue.optional(),
+}).superRefine(refineSearchRanges);
+export type TalentCountQuery = z.infer<typeof TalentCountQuery>;
+
+/** One "drop this filter" suggestion of a zero count. */
+export const TalentCountSuggestion = z.object({
+  filter: z.enum(TalentCountFilterValues),
+  // Set for skills, languages and dialects: the one value to drop. Absent:
+  // the whole filter (both ends of a range) is dropped.
+  value: z.string().optional(),
+  // Exact matches without it, at most TALENT_COUNT_CAP.
+  count: z.number().int().min(1).max(TALENT_COUNT_CAP),
+});
+export type TalentCountSuggestion = z.infer<typeof TalentCountSuggestion>;
+
+export const TalentCountResult = z.object({
+  // Each counted up to TALENT_COUNT_CAP (100, shown as "99+").
+  exact: z.number().int().min(0).max(TALENT_COUNT_CAP),
+  maybe: z.number().int().min(0).max(TALENT_COUNT_CAP),
+  // Only with suggest=true and both counts 0; biggest first, never a 0.
+  without: z
+    .array(TalentCountSuggestion)
+    .max(TALENT_COUNT_SUGGESTIONS_MAX)
+    .optional(),
+});
+export type TalentCountResult = z.infer<typeof TalentCountResult>;
 
 // Round 4 set 3: showreel summary on a talent search row.
 export const TalentSearchReel = z.object({
@@ -1143,6 +1324,9 @@ export const TalentSearchRow = z.object({
   tabReady: TabReadyView.optional(),
   // UX phase B7: true on a guardian-managed child profile; ABSENT otherwise.
   guardianManaged: z.literal(true).optional(),
+  // Talent search phase: on a maybe row only (includeMaybe), the
+  // filtered details this talent left blank. Exact matches have no key.
+  missing: z.array(z.enum(TalentSearchMissingValues)).min(1).optional(),
 });
 export type TalentSearchRow = z.infer<typeof TalentSearchRow>;
 

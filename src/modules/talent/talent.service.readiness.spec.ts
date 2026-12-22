@@ -2,11 +2,14 @@ import type { EventEmitter2 } from "@nestjs/event-emitter";
 
 import {
   CreateTalentProfileInput,
+  TalentCountQuery,
+  TalentCountResult,
   TalentSearchQuery,
   UpdateTalentProfileInput,
 } from "@shared";
 
 import { ValidationError } from "../../common/errors/app-error";
+import { ProducerNotApprovedForSearchError } from "../../common/errors/domain-errors";
 import { encodeCursor } from "../../common/pagination/cursor";
 import type { ProducerRepository } from "../producer/producer.repository";
 import type { SkillPickValidator } from "../skill-taxonomy/skill-picks";
@@ -18,8 +21,8 @@ import type { TalentRepository } from "./talent.repository";
 
 // =============================================================================
 // Talent profile phase (B4) — the service side of readiness: which writes
-// stamp sectionsSavedAt, the owner view's credit count, and the ready-first
-// producer search (two group reads, one page).
+// stamp sectionsSavedAt and the owner view's credit count. Talent search
+// phase: the producer search's order, cursors, "maybe" rows and count.
 // =============================================================================
 
 const NOW = new Date("2026-12-19T10:00:00.000Z");
@@ -55,10 +58,10 @@ function make(current: Record<string, unknown> | null = { id: "t1" }) {
         _opts?: { stampSections?: readonly string[] },
       ) => ({ id: "t1", ...data }),
     ),
-    search: jest.fn(),
-    // B4: a page that can span both groups reads on one snapshot; here it
-    // hands the same search mock to the reads.
-    searchSnapshot: jest.fn(),
+    searchPage: jest.fn(),
+    searchPosition: jest.fn(),
+    countMatches: jest.fn(),
+    countWithout: jest.fn(),
     countReadinessCredits: jest.fn().mockResolvedValue(2),
   };
   const producers = {
@@ -66,10 +69,6 @@ function make(current: Record<string, unknown> | null = { id: "t1" }) {
       .fn()
       .mockResolvedValue({ id: "p1", userId: "u1", canSearchTalent: true }),
   };
-  repo.searchSnapshot.mockImplementation(
-    (read: (search: typeof repo.search) => Promise<unknown>) =>
-      read(repo.search),
-  );
   const svc = new TalentService(
     repo as unknown as TalentRepository,
     producers as unknown as ProducerRepository,
@@ -78,7 +77,7 @@ function make(current: Record<string, unknown> | null = { id: "t1" }) {
     GuardianMinors.fixed(false),
     { settable: jest.fn() } as unknown as ProjectTypeTaxonomyService,
   );
-  return { svc, repo };
+  return { svc, repo, producers };
 }
 
 const CREATE_BASE = {
@@ -223,16 +222,10 @@ describe("TalentService.ownerView (B4)", () => {
   });
 });
 
-describe("TalentService.search — ready first (B4)", () => {
+describe("TalentService.search — order, cursors and maybe rows", () => {
   /** cuid-shaped ids: a cursor's id must look like one. */
   const cid = (name: string) => name.padEnd(24, "0");
-  const ID = {
-    r1: cid("r1"),
-    r2: cid("r2"),
-    r3: cid("r3"),
-    n1: cid("n1"),
-    n2: cid("n2"),
-  };
+  const ID = { a: cid("a"), b: cid("b"), c: cid("c") };
   const row = (id: string, readyTabs: string[], minutesAgo: number) => ({
     id,
     userId: `u-${id}`,
@@ -246,7 +239,11 @@ describe("TalentService.search — ready first (B4)", () => {
     dialects: [],
     skills: [],
     bio: null,
-    heightCm: null,
+    heightCm: null as number | null,
+    build: null as string | null,
+    hairColor: null as string | null,
+    availabilityStatus: "OPEN",
+    availableFrom: null as Date | null,
     isMinor: false,
     blockedProducers: [],
     hideAge: false,
@@ -258,127 +255,154 @@ describe("TalentService.search — ready first (B4)", () => {
     openToTravel: false,
     readyTabs,
   });
-
+  type Row = ReturnType<typeof row>;
+  const hit = (talent: Row, position: unknown[], exact = true) => ({
+    talent,
+    exact,
+    position,
+  });
   const query = (extra: Record<string, unknown>) =>
     TalentSearchQuery.parse({ limit: 2, ...extra });
+  const payload = (cursor: string | null) =>
+    JSON.parse(Buffer.from(cursor ?? "", "base64url").toString("utf8"));
 
-  it("keeps the usual single read and {id} cursor without a category", async () => {
+  it("keeps the order the search always had without a type or sort", async () => {
     const { svc, repo } = make();
-    repo.search.mockResolvedValue([
-      row("a", [], 1),
-      row("b", [], 2),
-      row("c", [], 3),
-    ]);
-    const page = await svc.search("u1", query({}));
-    expect(repo.search).toHaveBeenCalledTimes(1);
-    expect(repo.search.mock.calls[0][0]).not.toHaveProperty("readiness");
-    expect(page.nextCursor).toBe(encodeCursor({ id: "b" }));
-    expect(page.items.map((i) => i.tabReady)).toEqual([
-      { ACTING: false },
-      { ACTING: false },
-    ]);
+    repo.searchPage.mockResolvedValue([]);
+    await svc.search("u1", query({}));
+    expect(repo.searchPage).toHaveBeenCalledWith(
+      expect.anything(),
+      { sort: "DEFAULT", maybe: false, readyTabs: null },
+      undefined,
+      2,
+    );
   });
 
-  it("keeps the usual order for a category that opens no tab", async () => {
+  it("puts talent ready for a picked type's tab first, any of several types", async () => {
     const { svc, repo } = make();
-    repo.search.mockResolvedValue([]);
+    repo.searchPage.mockResolvedValue([]);
+    await svc.search("u1", query({ category: "ACTOR" }));
     await svc.search("u1", query({ category: "CONTENT_CREATOR" }));
-    expect(repo.search).toHaveBeenCalledTimes(1);
-    expect(repo.search.mock.calls[0][0]).not.toHaveProperty("readiness");
+    await svc.search("u1", query({ category: ["ACTOR", "MODEL", "EXTRA"] }));
+    expect(repo.searchPage.mock.calls.map((call) => call[1])).toEqual([
+      { sort: "DEFAULT", maybe: false, readyTabs: ["ACTING"] },
+      // A type that opens no tab: the plain order.
+      { sort: "DEFAULT", maybe: false, readyTabs: null },
+      { sort: "DEFAULT", maybe: false, readyTabs: ["ACTING", "MODELING"] },
+    ]);
   });
 
-  it("reads the ready group, then fills the page from the not-ready group", async () => {
+  it("reads BEST_FIT, RECENT and includeMaybe into the order", async () => {
     const { svc, repo } = make();
-    repo.search
-      .mockResolvedValueOnce([row(ID.r1, ["ACTING"], 5)])
-      .mockResolvedValueOnce([row(ID.n1, [], 1), row(ID.n2, [], 2)]);
+    repo.searchPage.mockResolvedValue([]);
+    await svc.search("u1", query({ sort: "BEST_FIT" }));
+    await svc.search("u1", query({ sort: "BEST_FIT", category: "ACTOR" }));
+    await svc.search("u1", query({ sort: "RECENT", category: "ACTOR" }));
+    await svc.search("u1", query({ includeMaybe: "true" }));
+    expect(repo.searchPage.mock.calls.map((call) => call[1])).toEqual([
+      { sort: "BEST_FIT", maybe: false, readyTabs: "ANY" },
+      { sort: "BEST_FIT", maybe: false, readyTabs: ["ACTING"] },
+      { sort: "RECENT", maybe: false, readyTabs: null },
+      { sort: "DEFAULT", maybe: true, readyTabs: null },
+    ]);
+  });
+
+  it("returns limit rows and a cursor that resumes after the last one", async () => {
+    const { svc, repo } = make();
+    const at = (m: number) => new Date(NOW.getTime() - m * 60_000);
+    repo.searchPage.mockResolvedValueOnce([
+      hit(row(ID.a, ["ACTING"], 1), [0, at(1), ID.a]),
+      hit(row(ID.b, [], 2), [1, at(2), ID.b]),
+      hit(row(ID.c, [], 3), [1, at(3), ID.c]),
+    ]);
     const page = await svc.search("u1", query({ category: "ACTOR" }));
-    expect(repo.search.mock.calls[0][0]).toMatchObject({
-      limit: 2,
-      cursorId: undefined,
-      readiness: { tab: "ACTING", ready: true, after: undefined },
-    });
-    expect(repo.search.mock.calls[1][0]).toMatchObject({
-      limit: 1,
-      readiness: { tab: "ACTING", ready: false },
-    });
-    expect(page.items.map((i) => i.id)).toEqual([ID.r1, ID.n1]);
+    expect(page.items.map((i) => i.id)).toEqual([ID.a, ID.b]);
     expect(page.items.map((i) => i.tabReady)).toEqual([
       { ACTING: true },
       { ACTING: false },
     ]);
-    const next = JSON.parse(
-      Buffer.from(page.nextCursor ?? "", "base64url").toString("utf8"),
+    expect(payload(page.nextCursor)).toEqual({
+      id: ID.b,
+      o: "D.0.ACTING",
+      k: [1, at(2).toISOString(), ID.b],
+    });
+
+    repo.searchPage.mockResolvedValueOnce([]);
+    await svc.search(
+      "u1",
+      query({ category: "ACTOR", cursor: page.nextCursor }),
     );
-    expect(next).toEqual({
-      id: ID.n1,
-      sortValue: new Date(NOW.getTime() - 60_000).toISOString(),
-      readyTab: "ACTING",
-      ready: false,
-    });
+    expect(repo.searchPage.mock.calls[1][2]).toEqual([1, at(2), ID.b]);
   });
 
-  it("reads both groups on one snapshot when the page starts in the ready group", async () => {
+  it("has no next cursor on the last page", async () => {
     const { svc, repo } = make();
-    repo.search
-      .mockResolvedValueOnce([row(ID.r1, ["ACTING"], 5)])
-      .mockResolvedValueOnce([row(ID.n1, [], 1), row(ID.n2, [], 2)]);
-    await svc.search("u1", query({ category: "ACTOR" }));
-    expect(repo.searchSnapshot).toHaveBeenCalledTimes(1);
-    expect(repo.search).toHaveBeenCalledTimes(2);
-  });
-
-  it("makes one plain read, no snapshot, for a page that starts in the not-ready group", async () => {
-    const { svc, repo } = make();
-    repo.search.mockResolvedValueOnce([row(ID.n1, [], 1), row(ID.n2, [], 2)]);
-    const cursor = encodeCursor({
-      id: ID.r1,
-      sortValue: new Date(NOW.getTime() - 5 * 60_000).toISOString(),
-      readyTab: "ACTING",
-      ready: false,
-    } as never);
-    const page = await svc.search("u1", query({ category: "ACTOR", cursor }));
-    expect(repo.searchSnapshot).not.toHaveBeenCalled();
-    expect(repo.search).toHaveBeenCalledTimes(1);
-    expect(repo.search.mock.calls[0][0]).toMatchObject({
-      readiness: { tab: "ACTING", ready: false },
-    });
-    expect(page.items.map((i) => i.id)).toEqual([ID.n1, ID.n2]);
-  });
-
-  it("does not read the not-ready group while the ready group fills the page", async () => {
-    const { svc, repo } = make();
-    repo.search.mockResolvedValueOnce([
-      row(ID.r1, ["ACTING"], 1),
-      row(ID.r2, ["ACTING"], 2),
-      row(ID.r3, ["ACTING"], 3),
+    repo.searchPage.mockResolvedValue([
+      hit(row(ID.a, [], 1), [new Date(NOW.getTime() - 60_000), ID.a]),
     ]);
-    const page = await svc.search("u1", query({ category: "ACTOR" }));
-    expect(repo.search).toHaveBeenCalledTimes(1);
-    expect(page.items.map((i) => i.id)).toEqual([ID.r1, ID.r2]);
+    const page = await svc.search("u1", query({}));
+    expect(page.items).toHaveLength(1);
+    expect(page.nextCursor).toBeNull();
   });
 
-  it("resumes inside the not-ready group from its cursor", async () => {
+  it("answers 400 to a cursor of another order, before any read", async () => {
     const { svc, repo } = make();
-    repo.search.mockResolvedValueOnce([row(ID.n2, [], 2)]);
+    repo.searchPage.mockResolvedValueOnce([
+      hit(row(ID.a, [], 1), [new Date(NOW.getTime() - 60_000), ID.a]),
+      hit(row(ID.b, [], 2), [new Date(NOW.getTime() - 120_000), ID.b]),
+      hit(row(ID.c, [], 3), [new Date(NOW.getTime() - 180_000), ID.c]),
+    ]);
+    const { nextCursor } = await svc.search("u1", query({}));
+    repo.searchPage.mockClear();
+    for (const extra of [
+      { sort: "RECENT" },
+      { includeMaybe: "true" },
+      { category: "ACTOR" },
+    ]) {
+      await expect(
+        svc.search("u1", query({ ...extra, cursor: nextCursor })),
+      ).rejects.toBeInstanceOf(ValidationError);
+    }
+    expect(repo.searchPage).not.toHaveBeenCalled();
+  });
+
+  it("resumes a pre-phase {id} cursor after that row's place", async () => {
+    const { svc, repo } = make();
+    const at = new Date(NOW.getTime() - 60_000);
+    repo.searchPosition.mockResolvedValue([at, ID.a]);
+    repo.searchPage.mockResolvedValue([]);
+    await svc.search("u1", query({ cursor: encodeCursor({ id: ID.a }) }));
+    expect(repo.searchPosition).toHaveBeenCalledWith(
+      expect.objectContaining({ requestingProducerId: "p1" }),
+      { sort: "DEFAULT", maybe: false, readyTabs: null },
+      ID.a,
+    );
+    expect(repo.searchPage.mock.calls[0][2]).toEqual([at, ID.a]);
+  });
+
+  it("returns an empty last page for a pre-phase {id} cursor on a row that is gone", async () => {
+    const { svc, repo } = make();
+    repo.searchPosition.mockResolvedValue(null);
+    const page = await svc.search(
+      "u1",
+      query({ cursor: encodeCursor({ id: ID.a }) }),
+    );
+    expect(page).toEqual({ items: [], nextCursor: null });
+    expect(repo.searchPage).not.toHaveBeenCalled();
+  });
+
+  it("resumes a B4 ready-first cursor where it left off", async () => {
+    const { svc, repo } = make();
+    repo.searchPage.mockResolvedValue([]);
     const at = new Date(NOW.getTime() - 60_000);
     const cursor = encodeCursor({
-      id: ID.n1,
+      id: ID.a,
       sortValue: at.toISOString(),
       readyTab: "ACTING",
       ready: false,
     } as never);
-    const page = await svc.search("u1", query({ category: "ACTOR", cursor }));
-    expect(repo.search).toHaveBeenCalledTimes(1);
-    expect(repo.search.mock.calls[0][0]).toMatchObject({
-      cursorId: undefined,
-      readiness: {
-        tab: "ACTING",
-        ready: false,
-        after: { lastActiveAt: at, id: ID.n1 },
-      },
-    });
-    expect(page.nextCursor).toBeNull();
+    await svc.search("u1", query({ category: "ACTOR", cursor }));
+    expect(repo.searchPage.mock.calls[0][2]).toEqual([1, at, ID.a]);
   });
 
   it("answers 400 to a pre-B4 cursor under a tab category", async () => {
@@ -386,9 +410,119 @@ describe("TalentService.search — ready first (B4)", () => {
     await expect(
       svc.search(
         "u1",
-        query({ category: "ACTOR", cursor: encodeCursor({ id: ID.n1 }) }),
+        query({ category: "ACTOR", cursor: encodeCursor({ id: ID.a }) }),
       ),
     ).rejects.toBeInstanceOf(ValidationError);
-    expect(repo.search).not.toHaveBeenCalled();
+    expect(repo.searchPage).not.toHaveBeenCalled();
+    expect(repo.searchPosition).not.toHaveBeenCalled();
+  });
+
+  it("names what a maybe row left blank, and nothing on an exact row", async () => {
+    const { svc, repo } = make();
+    const t = new Date(NOW.getTime() - 60_000);
+    repo.searchPage.mockResolvedValue([
+      hit({ ...row(ID.a, [], 1), heightCm: 170, build: "SLIM" }, [0, t, ID.a]),
+      hit(row(ID.b, [], 1), [1, t, ID.b], false),
+      hit(
+        {
+          ...row(ID.c, [], 1),
+          heightCm: 175,
+          availabilityStatus: "LIMITED",
+        },
+        [1, t, ID.c],
+        false,
+      ),
+    ]);
+    const page = await svc.search(
+      "u1",
+      TalentSearchQuery.parse({
+        limit: 5,
+        includeMaybe: "true",
+        heightMin: "160",
+        build: "SLIM",
+        freeFrom: "2026-12-25",
+      }),
+    );
+    expect(page.items.map((i) => i.missing)).toEqual([
+      undefined,
+      ["HEIGHT", "BUILD"],
+      ["BUILD", "FREE_FROM"],
+    ]);
+  });
+});
+
+describe("TalentService.count", () => {
+  it("counts behind the search gate", async () => {
+    const { svc, repo, producers } = make();
+    producers.findByUserId.mockResolvedValueOnce({
+      id: "p1",
+      userId: "u1",
+      canSearchTalent: false,
+    });
+    await expect(
+      svc.count("u1", TalentCountQuery.parse({})),
+    ).rejects.toBeInstanceOf(ProducerNotApprovedForSearchError);
+    expect(repo.countMatches).not.toHaveBeenCalled();
+  });
+
+  it("returns the two counts without suggestions when anyone is found", async () => {
+    const { svc, repo } = make();
+    repo.countMatches.mockResolvedValue({ exact: 0, maybe: 4 });
+    const result = await svc.count(
+      "u1",
+      TalentCountQuery.parse({ suggest: "true", heightMin: "180" }),
+    );
+    expect(result).toEqual({ exact: 0, maybe: 4 });
+    expect(repo.countWithout).not.toHaveBeenCalled();
+  });
+
+  it("returns no suggestions unless asked", async () => {
+    const { svc, repo } = make();
+    repo.countMatches.mockResolvedValue({ exact: 0, maybe: 0 });
+    const result = await svc.count(
+      "u1",
+      TalentCountQuery.parse({ governorate: "Aswan" }),
+    );
+    expect(result).toEqual({ exact: 0, maybe: 0 });
+    expect(repo.countWithout).not.toHaveBeenCalled();
+  });
+
+  it("suggests up to three filters to drop, biggest first, never a 0", async () => {
+    const { svc, repo } = make();
+    repo.countMatches.mockResolvedValue({ exact: 0, maybe: 0 });
+    // One count per droppable filter, in TalentCountFilter order:
+    // governorate, gender, skills ×2, languages, hasReel.
+    repo.countWithout.mockResolvedValue([3, 0, 7, 3, 12, 1]);
+    const result = await svc.count(
+      "u1",
+      TalentCountQuery.parse({
+        suggest: "true",
+        governorate: "Aswan",
+        gender: "FEMALE",
+        skills: ["Fencing", "Juggling"],
+        languages: "Italian",
+        hasReel: "true",
+      }),
+    );
+    const drops = repo.countWithout.mock.calls[0][1];
+    expect(drops).toEqual([
+      { filter: "governorate", value: undefined },
+      { filter: "gender", value: undefined },
+      { filter: "skills", value: "Fencing" },
+      { filter: "skills", value: "Juggling" },
+      { filter: "languages", value: "Italian" },
+      { filter: "hasReel", value: undefined },
+    ]);
+    expect(result).toEqual({
+      exact: 0,
+      maybe: 0,
+      without: [
+        { filter: "languages", value: "Italian", count: 12 },
+        { filter: "skills", value: "Fencing", count: 7 },
+        // A tie keeps the list's order: governorate before Juggling.
+        { filter: "governorate", value: undefined, count: 3 },
+      ],
+    });
+    expect(TalentCountResult.parse(result)).toBeTruthy();
   });
 });
