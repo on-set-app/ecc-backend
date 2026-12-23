@@ -347,6 +347,9 @@ export class MessagingService {
     );
     if (member) return this.threadViewFor(userId, thread, side, member);
     await this.repo.markRead(threadId, side);
+    // The chat's bell rows go read with it, so the notifications list
+    // doesn't keep showing messages the reader has seen.
+    await this.markChatNotificationsRead(userId, threadId);
     const readerProfileId =
       side === "TALENT" ? thread.talentId : thread.producerId;
     // Round 4 C1: reading the thread also lowers the reader's app-icon
@@ -354,6 +357,7 @@ export class MessagingService {
     await this.cache.invalidate(
       cacheKeys.threadUnread(side, readerProfileId),
       cacheKeys.appBadge(userId),
+      cacheKeys.notificationUnread(userId),
     );
     // Re-read so the unread count + lastReadAt-derived state are fresh.
     return this.freshThreadView(userId, threadId, side);
@@ -368,11 +372,33 @@ export class MessagingService {
   async markAllRead(userId: string): Promise<MarkAllThreadsReadResult> {
     const { side, profileId } = await this.resolveSide(userId);
     const count = await this.repo.markAllRead(side, profileId);
+    await this.markChatNotificationsRead(userId, null);
     await this.cache.invalidate(
       cacheKeys.threadUnread(side, profileId),
       cacheKeys.appBadge(userId),
+      cacheKeys.notificationUnread(userId),
     );
     return { count };
+  }
+
+  /**
+   * The reader's own MESSAGE_RECEIVED bell rows for the thread (or all
+   * threads) go read with the chat. Best effort: the chat is already marked
+   * read, so a failure here is logged and the rows stay unread, as before.
+   */
+  private async markChatNotificationsRead(
+    userId: string,
+    threadId: string | null,
+  ): Promise<void> {
+    try {
+      await this.repo.markChatNotificationsRead(userId, threadId);
+    } catch (err) {
+      this.logger.warn(
+        `Chat bell rows not marked read for user ${userId}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
   }
 
   /**

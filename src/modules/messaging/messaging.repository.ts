@@ -6,7 +6,12 @@ import {
   type Thread,
 } from "@prisma/client";
 
-import { ConversationStatuses, type ConversationStatus } from "@shared";
+import {
+  ConversationStatuses,
+  NotificationSubjectTypes,
+  NotificationTypes,
+  type ConversationStatus,
+} from "@shared";
 
 import { escapeLikePattern } from "../../infra/prisma/like-pattern";
 import { PrismaService } from "../../infra/prisma/prisma.service";
@@ -510,6 +515,30 @@ export class MessagingRepository {
           ? { talentLastReadAt: new Date() }
           : { producerLastReadAt: new Date() },
     });
+  }
+
+  /**
+   * The reader's own unread chat bell rows (MESSAGE_RECEIVED), for one
+   * thread or, with `threadId` null, for every thread, marked read with
+   * the chat. Only `userId`'s rows; answers how many changed. Served by the
+   * (userId, readAt) index: it reads only the user's unread rows.
+   */
+  async markChatNotificationsRead(
+    userId: string,
+    threadId: string | null,
+    now = new Date(),
+  ): Promise<number> {
+    const { count } = await this.prisma.notification.updateMany({
+      where: {
+        userId,
+        readAt: null,
+        type: NotificationTypes.MessageReceived,
+        subjectType: NotificationSubjectTypes.Thread,
+        ...(threadId !== null && { subjectId: threadId }),
+      },
+      data: { readAt: now },
+    });
+    return count;
   }
 
   /**

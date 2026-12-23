@@ -30,7 +30,7 @@ function make() {
   const notifications = {
     record: jest.fn(async (row: { userId: string }) => {
       order.push(`record:${row.userId}`);
-      return {};
+      return { id: `notif-${row.userId}` };
     }),
   };
   const push = {
@@ -236,7 +236,7 @@ describe("NotificationSender.send", () => {
     const order: string[] = [];
     notifications.record.mockImplementationOnce(async () => {
       order.push("record");
-      return {};
+      return { id: "notif-u1" };
     });
     push.fanOut.mockImplementationOnce(async () => {
       order.push("push");
@@ -246,5 +246,34 @@ describe("NotificationSender.send", () => {
     await sender.send(datesChanged("u1"));
 
     expect(order).toEqual(["record", "push"]);
+  });
+
+  it("puts the stored row's id in the push, so a tap can mark it read", async () => {
+    const { sender, push } = make();
+
+    await sender.send(datesChanged("u1"));
+
+    expect(push.fanOut).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recipientUserId: "u1",
+        notificationId: "notif-u1",
+      }),
+    );
+  });
+});
+
+describe("NotificationSender push ids", () => {
+  it("gives each push in a batch its own row's id", async () => {
+    const { sender, push } = make();
+
+    await sender.sendMany([datesChanged("u1"), datesChanged("u2")]);
+
+    const [payloads] = push.fanOutMany.mock.calls[0] as [
+      { recipientUserId: string; notificationId?: string }[],
+    ];
+    expect(payloads.map((p) => [p.recipientUserId, p.notificationId])).toEqual([
+      ["u1", "notif-u1"],
+      ["u2", "notif-u2"],
+    ]);
   });
 });

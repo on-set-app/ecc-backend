@@ -307,9 +307,31 @@ describe("push badge", () => {
         actionRoute: "/threads/th1",
         subjectId: "th1",
         subjectType: "thread",
+        notificationId: null,
         priority: "STANDARD",
       },
     });
+  });
+
+  it("carries the bell row's id as data.notificationId, over any extra key", async () => {
+    const repo = makeRepo();
+    repo.listLiveForUsers.mockResolvedValue([makeToken()]);
+    const { service } = makeService({ repo, badges: makeBadges({ u1: 1 }) });
+
+    await service.fanOut({
+      recipientUserId: "u1",
+      title: "T",
+      body: "B",
+      actionRoute: "/threads/th1",
+      subjectId: "th1",
+      subjectType: "thread",
+      notificationId: "notif-1",
+      data: { notificationId: "spoofed" },
+    });
+
+    expect(sentMessages[0].data).toEqual(
+      expect.objectContaining({ notificationId: "notif-1" }),
+    );
   });
 
   it("still delivers, without a badge, when the count fails", async () => {

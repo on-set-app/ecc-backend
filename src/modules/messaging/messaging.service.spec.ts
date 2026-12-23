@@ -82,6 +82,7 @@ function makeRepo() {
     appendUserMessageInTransaction: jest.fn(),
     appendSystemMessageInTransaction: jest.fn(),
     markRead: jest.fn(),
+    markChatNotificationsRead: jest.fn().mockResolvedValue(0),
     closeThread: jest.fn(),
     setConversationStatus: jest.fn(),
     reopenThread: jest.fn(),
@@ -693,6 +694,32 @@ describe("MessagingService.markRead", () => {
     await service.markRead("u-prod", "th1");
     expect(repo.markRead).toHaveBeenCalledWith("th1", "PRODUCER");
   });
+
+  it("marks the reader's own chat bell rows for that thread read", async () => {
+    const repo = makeRepo();
+    repo.findById
+      .mockResolvedValueOnce(makeThreadRow())
+      .mockResolvedValueOnce(makeThreadRow({ talentLastReadAt: new Date() }));
+    const { service } = makeService({ repo });
+    await service.markRead("u-talent", "th1");
+    expect(repo.markChatNotificationsRead).toHaveBeenCalledTimes(1);
+    expect(repo.markChatNotificationsRead).toHaveBeenCalledWith(
+      "u-talent",
+      "th1",
+    );
+  });
+
+  it("still reads the thread when the bell rows can't be marked", async () => {
+    const repo = makeRepo();
+    repo.findById
+      .mockResolvedValueOnce(makeThreadRow())
+      .mockResolvedValueOnce(makeThreadRow({ talentLastReadAt: new Date() }));
+    repo.markChatNotificationsRead.mockRejectedValueOnce(new Error("db down"));
+    const { service, cache } = makeService({ repo });
+    await expect(service.markRead("u-talent", "th1")).resolves.toBeDefined();
+    expect(repo.markRead).toHaveBeenCalledWith("th1", "TALENT");
+    expect(cache.invalidate).toHaveBeenCalled();
+  });
 });
 
 // Round 4 C1: the app-icon badge counts unread threads, so the two moments a
@@ -708,6 +735,7 @@ describe("MessagingService app-icon badge invalidation", () => {
     expect(cache.invalidate).toHaveBeenCalledWith(
       "unread:threads:TALENT:t1",
       "unread:badge:u-talent",
+      "unread:notif:u-talent",
     );
   });
 
@@ -1555,7 +1583,26 @@ describe("MessagingService.markAllRead (UX phase B2)", () => {
     expect(cache.invalidate).toHaveBeenCalledWith(
       "unread:threads:PRODUCER:p1",
       "unread:badge:u-prod",
+      "unread:notif:u-prod",
     );
+  });
+
+  it("marks the caller's own chat bell rows read, for every thread", async () => {
+    const repo = makeRepo();
+    repo.markAllRead.mockResolvedValue(0);
+    const { service } = makeService({ repo });
+    await service.markAllRead("u-prod");
+    expect(repo.markChatNotificationsRead).toHaveBeenCalledTimes(1);
+    expect(repo.markChatNotificationsRead).toHaveBeenCalledWith("u-prod", null);
+  });
+
+  it("still answers when the bell rows can't be marked", async () => {
+    const repo = makeRepo();
+    repo.markAllRead.mockResolvedValue(2);
+    repo.markChatNotificationsRead.mockRejectedValueOnce(new Error("db down"));
+    const { service, cache } = makeService({ repo });
+    await expect(service.markAllRead("u-prod")).resolves.toEqual({ count: 2 });
+    expect(cache.invalidate).toHaveBeenCalled();
   });
 
   it("refuses an account with no profile", async () => {
@@ -1643,6 +1690,7 @@ describe("MessagingService — project team (UX phase B6)", () => {
     const view = await service.markRead("u-member", "th1");
 
     expect(repo.markRead).not.toHaveBeenCalled();
+    expect(repo.markChatNotificationsRead).not.toHaveBeenCalled();
     expect(view.unreadCount).toBe(0);
   });
 
