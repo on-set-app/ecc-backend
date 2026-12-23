@@ -21,10 +21,12 @@ import {
 } from "@shared";
 
 import {
+  ConflictError,
   ForbiddenError,
   NotFoundError,
   ValidationError,
 } from "../../common/errors/app-error";
+import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import {
   MessageOnlyContactError,
   ReplyTargetInvalidError,
@@ -45,10 +47,14 @@ import {
 } from "../project-team/project-access.service";
 import { TalentRepository } from "../talent/talent.repository";
 
-import { sanitizeMessageBody } from "../../common/anti-leakage/anti-leakage";
+import {
+  sanitizeMessageBody,
+  type SanitizationResult,
+} from "../../common/anti-leakage/anti-leakage";
 import {
   isBlocked,
   toMessageView,
+  type MessageWithFromUser,
   toThreadView,
   type MessageViewer,
   type ThreadWithApplicationStatus,
@@ -202,7 +208,7 @@ export class MessagingService {
     });
     const hasMore = rows.length > query.limit;
     const items = (hasMore ? rows.slice(0, query.limit) : rows).map((m) =>
-      toMessageView(m, viewer),
+      toMessageView(m, viewer, userId),
     );
     const nextCursor =
       hasMore && items.length > 0
@@ -222,6 +228,19 @@ export class MessagingService {
     input: SendMessageInput,
   ): Promise<SendMessageResult> {
     const { thread, side } = await this.expectViewerSide(userId, threadId);
+    // A retried send (same clientMessageId from this sender) answers with the
+    // message it already stored, before the guards below: the message was
+    // sent, even if the thread closed since.
+    const clientMessageId = input.clientMessageId ?? null;
+    if (clientMessageId !== null) {
+      const replay = await this.replayOf(
+        userId,
+        threadId,
+        clientMessageId,
+        input.body,
+      );
+      if (replay) return replay;
+    }
     // A block silences the thread in both directions. Checked before the
     // closed guard so the talent learns WHY they cannot write. The producer
     // gets the answer any closed thread gives (round 4 simplification 02:
@@ -286,14 +305,30 @@ export class MessagingService {
     const toId =
       side === "TALENT" ? thread.producer.user.id : thread.talent.user.id;
 
-    const message = await this.repo.appendUserMessageInTransaction({
-      threadId,
-      fromId,
-      toId,
-      body,
-      flagged,
-      replyToId,
-    });
+    let message: MessageWithFromUser;
+    try {
+      message = await this.repo.appendUserMessageInTransaction({
+        threadId,
+        fromId,
+        toId,
+        body,
+        flagged,
+        replyToId,
+        clientMessageId,
+      });
+    } catch (err) {
+      // Two copies of the same send raced: the other one stored it first.
+      if (clientMessageId !== null && isUniqueViolation(err)) {
+        const replay = await this.replayOf(
+          userId,
+          threadId,
+          clientMessageId,
+          input.body,
+        );
+        if (replay) return replay;
+      }
+      throw err;
+    }
     await this.invalidateThreadUnread(thread.talentId, thread.producerId);
     // Round 4 C1: the thread may have just turned unread for the recipient,
     // which is part of their app-icon badge.
@@ -324,14 +359,41 @@ export class MessagingService {
     }
 
     return {
-      message: toMessageView(message, null),
-      sanitization:
-        sanitization && sanitization.detected.length > 0
-          ? {
-              detected: [...sanitization.detected],
-              blocked: sanitization.blocked,
-            }
-          : null,
+      message: toMessageView(message, null, userId),
+      sanitization: sanitizationReport(sanitization),
+    };
+  }
+
+  /**
+   * The answer to a retried send: the sender's message stored under this
+   * clientMessageId, or null when there is none. Writes nothing and emits
+   * nothing, so a retry never notifies twice. The sanitization report is
+   * worked out again from the retry's body (the same text) when the stored
+   * copy was flagged. The id used for another thread is a 409.
+   */
+  private async replayOf(
+    userId: string,
+    threadId: string,
+    clientMessageId: string,
+    body: string,
+  ): Promise<SendMessageResult | null> {
+    const existing = await this.repo.findByClientMessageId(
+      userId,
+      clientMessageId,
+    );
+    if (!existing) return null;
+    if (existing.threadId !== threadId) {
+      throw new ConflictError(
+        "This clientMessageId was already used for a message in another thread.",
+        undefined,
+        { reason: "CLIENT_MESSAGE_ID_REUSED" },
+      );
+    }
+    return {
+      message: toMessageView(existing, null, userId),
+      sanitization: existing.flagged
+        ? sanitizationReport(sanitizeMessageBody(body))
+        : null,
     };
   }
 
@@ -852,6 +914,15 @@ export class MessagingService {
 // ---------------------------------------------------------------------------
 // Module-private helpers
 // ---------------------------------------------------------------------------
+
+/** The sender's footnote data: what was hidden, or null for a clean body. */
+function sanitizationReport(
+  sanitization: SanitizationResult | null,
+): SendMessageResult["sanitization"] {
+  return sanitization && sanitization.detected.length > 0
+    ? { detected: [...sanitization.detected], blocked: sanitization.blocked }
+    : null;
+}
 
 function previewOf(body: string): string {
   if (body.length <= BODY_PREVIEW_MAX) return body;

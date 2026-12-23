@@ -10,7 +10,10 @@ import type {
 
 import type { ListThreadsQuery } from "@shared";
 
+import { Prisma } from "@prisma/client";
+
 import {
+  ConflictError,
   ForbiddenError,
   NotFoundError,
   ValidationError,
@@ -71,6 +74,7 @@ function makeRepo() {
     listForUser: jest.fn(),
     findListPosition: jest.fn(),
     findMessageInThread: jest.fn(),
+    findByClientMessageId: jest.fn().mockResolvedValue(null),
     markAllRead: jest.fn(),
     pin: jest.fn(),
     unpin: jest.fn(),
@@ -267,6 +271,7 @@ function makeMessageRow(overrides: Partial<Message> = {}): MessageWithFromUser {
     systemEventType: null,
     bookingId: null,
     replyToId: null,
+    clientMessageId: null,
     createdAt: new Date(),
     replyTo: null,
     from: {
@@ -497,6 +502,160 @@ describe("MessagingService.getThread", () => {
 // =============================================================================
 // sendMessage — the meaningful behaviors
 // =============================================================================
+
+// A retried send: the app's clientMessageId finds the copy already stored.
+describe("MessagingService.sendMessage with a clientMessageId", () => {
+  const CID = "6f1c2a7e-0b4d-4f1e-9a51-3c2d1e0f9a88";
+
+  it("stores the id with the message and hands it back to the sender", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValueOnce(makeThreadRow());
+    repo.appendUserMessageInTransaction.mockResolvedValueOnce(
+      makeMessageRow({ clientMessageId: CID }),
+    );
+    const { service } = makeService({ repo });
+    const result = await service.sendMessage("u-talent", "th1", {
+      body: "hello",
+      clientMessageId: CID,
+    });
+    expect(repo.findByClientMessageId).toHaveBeenCalledWith("u-talent", CID);
+    expect(repo.appendUserMessageInTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({ clientMessageId: CID }),
+    );
+    expect(result.message.clientMessageId).toBe(CID);
+  });
+
+  it("answers a retry with the stored copy, writing and notifying nothing", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValueOnce(makeThreadRow());
+    repo.findByClientMessageId.mockResolvedValueOnce(
+      makeMessageRow({ id: "m-first", clientMessageId: CID }),
+    );
+    const events = { emitAsync: jest.fn() };
+    const { service, cache } = makeService({ repo, events });
+    const result = await service.sendMessage("u-talent", "th1", {
+      body: "hello",
+      clientMessageId: CID,
+    });
+    expect(result.message.id).toBe("m-first");
+    expect(result.message.clientMessageId).toBe(CID);
+    expect(result.sanitization).toBeNull();
+    expect(repo.appendUserMessageInTransaction).not.toHaveBeenCalled();
+    expect(events.emitAsync).not.toHaveBeenCalled();
+    expect(cache.invalidate).not.toHaveBeenCalled();
+  });
+
+  it("answers a retry even when the thread closed after the first send", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValueOnce(
+      makeThreadRow({ closedAt: new Date() }),
+    );
+    repo.findByClientMessageId.mockResolvedValueOnce(
+      makeMessageRow({ id: "m-first", clientMessageId: CID }),
+    );
+    const { service } = makeService({ repo });
+    await expect(
+      service.sendMessage("u-talent", "th1", {
+        body: "hello",
+        clientMessageId: CID,
+      }),
+    ).resolves.toMatchObject({ message: { id: "m-first" } });
+  });
+
+  it("gives a flagged retry its sanitization report again", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValueOnce(makeThreadRow());
+    repo.findByClientMessageId.mockResolvedValueOnce(
+      makeMessageRow({
+        body: "Call me at [hidden]",
+        flagged: true,
+        clientMessageId: CID,
+      }),
+    );
+    const { service } = makeService({ repo });
+    const result = await service.sendMessage("u-talent", "th1", {
+      body: "Call me at +201012345678",
+      clientMessageId: CID,
+    });
+    expect(result.sanitization?.detected).toContain("PHONE");
+  });
+
+  it("refuses the same id for another thread (409)", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValueOnce(makeThreadRow());
+    repo.findByClientMessageId.mockResolvedValueOnce(
+      makeMessageRow({ threadId: "th-other", clientMessageId: CID }),
+    );
+    const { service } = makeService({ repo });
+    const err = await service
+      .sendMessage("u-talent", "th1", { body: "hello", clientMessageId: CID })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ConflictError);
+    expect((err as ConflictError).params).toEqual({
+      reason: "CLIENT_MESSAGE_ID_REUSED",
+    });
+    expect(repo.appendUserMessageInTransaction).not.toHaveBeenCalled();
+  });
+
+  it("answers the loser of a race with the winner's copy, notifying once", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValueOnce(makeThreadRow());
+    repo.findByClientMessageId
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(
+        makeMessageRow({ id: "m-winner", clientMessageId: CID }),
+      );
+    repo.appendUserMessageInTransaction.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
+        code: "P2002",
+        clientVersion: "test",
+      }),
+    );
+    const events = { emitAsync: jest.fn() };
+    const { service } = makeService({ repo, events });
+    const result = await service.sendMessage("u-talent", "th1", {
+      body: "hello",
+      clientMessageId: CID,
+    });
+    expect(result.message.id).toBe("m-winner");
+    expect(events.emitAsync).not.toHaveBeenCalled();
+  });
+
+  it("still fails a unique violation on a send without an id", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValueOnce(makeThreadRow());
+    repo.appendUserMessageInTransaction.mockRejectedValueOnce(
+      new Prisma.PrismaClientKnownRequestError("Unique constraint failed", {
+        code: "P2002",
+        clientVersion: "test",
+      }),
+    );
+    const { service } = makeService({ repo });
+    await expect(
+      service.sendMessage("u-talent", "th1", { body: "hello" }),
+    ).rejects.toBeInstanceOf(Prisma.PrismaClientKnownRequestError);
+    expect(repo.findByClientMessageId).not.toHaveBeenCalled();
+  });
+
+  it("shows the id on the reader's own messages only", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValueOnce(makeThreadRow());
+    repo.listMessages.mockResolvedValueOnce([
+      makeMessageRow({ id: "mine", fromId: "u-talent", clientMessageId: CID }),
+      makeMessageRow({
+        id: "theirs",
+        fromId: "u-prod",
+        clientMessageId: "other-app-id-123",
+      }),
+    ]);
+    const { service } = makeService({ repo });
+    const page = await service.listMessages("u-talent", "th1", { limit: 20 });
+    expect(page.items.map((m) => [m.id, m.clientMessageId])).toEqual([
+      ["mine", CID],
+      ["theirs", null],
+    ]);
+  });
+});
 
 describe("MessagingService.sendMessage", () => {
   it("throws ThreadClosedError when the thread is closed", async () => {

@@ -1768,6 +1768,10 @@ model Message {
   replyToId       String?
   replyTo         Message?    @relation("replyTo", fields: [replyToId], references: [id], onDelete: SetNull)
   replies         Message[]   @relation("replyTo")
+  // The sender app's own id for a USER message (`clientMessageId` on the
+  // API), so a retried send returns the stored message instead of a second
+  // one. Unique per sender; NULL for SYSTEM lines and older clients.
+  clientMessageId String?
   createdAt       DateTime    @default(now())
   // UX phase B2: inbox ?q= over message text uses a trigram GIN index on
   // the Arabic-folded body, an expression index Prisma cannot declare:
@@ -1779,6 +1783,9 @@ model Message {
   // UX phase B2: the FK's ON DELETE SET NULL lookup (a thread cascade
   // deletes many messages at once).
   @@index([replyToId])
+  // A sender's retry finds its first copy. NULLs never collide in Postgres,
+  // so rows without a client id are unaffected.
+  @@unique([fromId, clientMessageId])
 }
 
 // --- Verification --------------------------------------------------------
