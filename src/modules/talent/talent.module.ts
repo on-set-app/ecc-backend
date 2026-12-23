@@ -1,4 +1,5 @@
 import { Module } from "@nestjs/common";
+import { APP_INTERCEPTOR } from "@nestjs/core";
 
 import { PrismaModule } from "../../infra/prisma/prisma.module";
 import { ProducerModule } from "../producer/producer.module";
@@ -6,6 +7,8 @@ import { ProjectTypeTaxonomyModule } from "../project-type-taxonomy/project-type
 import { ReferralModule } from "../referral/referral.module";
 import { SkillTaxonomyModule } from "../skill-taxonomy/skill-taxonomy.module";
 
+import { TalentActivityInterceptor } from "./activity/talent-activity.interceptor";
+import { TalentActivityService } from "./activity/talent-activity.service";
 import { TalentBlockAdminController } from "./block/talent-block-admin.controller";
 import { TalentBlockAdminService } from "./block/talent-block-admin.service";
 import { TalentBlockRepository } from "./block/talent-block.repository";
@@ -53,6 +56,9 @@ import { TalentService } from "./talent.service";
     SavedTalentRepository,
     // UX phase B7
     GuardianSetupService,
+    // lastActiveAt: every signed-in talent request marks them active.
+    TalentActivityService,
+    { provide: APP_INTERCEPTOR, useClass: TalentActivityInterceptor },
   ],
   exports: [TalentService, TalentRepository],
 })
