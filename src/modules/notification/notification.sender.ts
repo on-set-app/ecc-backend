@@ -150,7 +150,7 @@ export class NotificationSender {
     // row and the push. Deriving it twice would let the bell row claim a
     // tier the delivery did not honour.
     const priority = classifyPriority(args.type);
-    await this.notifications.record({
+    const row = await this.notifications.record({
       userId: args.recipientUserId,
       type: args.type,
       priority,
@@ -170,6 +170,8 @@ export class NotificationSender {
       actionRoute: args.actionRoute,
       subjectType: args.subjectType,
       subjectId: args.subjectId,
+      // The app marks this bell row read when the push is tapped.
+      notificationId: row.id,
       ...(args.data ? { data: args.data } : {}),
     };
   }

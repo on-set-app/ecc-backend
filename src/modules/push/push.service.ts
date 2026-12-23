@@ -63,6 +63,12 @@ export interface PushPayload {
   readonly subjectId?: string;
   readonly subjectType?: string;
   /**
+   * The bell row this push stands for (Notification.id). A tapped push lets
+   * the app mark that row read (POST /v1/notifications/:id/read). Absent
+   * for a push with no bell row; older builds ignore it.
+   */
+  readonly notificationId?: string;
+  /**
    * ON-SET Phase 8 delivery tier. Decides the Android channel and the iOS
    * sound. Optional so older call sites keep compiling, and absent means
    * STANDARD — the tier that pushes but does not shout.
@@ -220,6 +226,7 @@ export class PushService {
         actionRoute: payload.actionRoute ?? null,
         subjectId: payload.subjectId ?? null,
         subjectType: payload.subjectType ?? null,
+        notificationId: payload.notificationId ?? null,
         // Carried so a tapped push can style consistently with the bell
         // row it corresponds to.
         priority,

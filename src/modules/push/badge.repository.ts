@@ -19,12 +19,12 @@ import { PrismaService } from "../../infra/prisma/prisma.service";
 // One event counts once.
 //
 // Chat counts by thread. Every chat message also writes a MESSAGE_RECEIVED
-// bell row, but people read chat in the Messages tab, and opening a thread
-// moves only the thread's read mark — it never marks those bell rows read.
-// Counting the rows would double count every message, leave the icon up
-// after the chat was read, and count one per message instead of one per
-// conversation. So those rows are skipped here (they still count in the
-// bell's own `unreadCount`, which is unchanged).
+// bell row, and people read chat in the Messages tab. Counting the rows
+// would double count every message and count one per message instead of
+// one per conversation. So those rows are skipped here (they still count
+// in the bell's own `unreadCount`). Reading a thread, or marking all chats
+// read, also marks the reader's MESSAGE_RECEIVED rows for it read, so the
+// bell list agrees with the chat (MessagingService.markRead / markAllRead).
 //
 // Everything else counts by bell row. Shortlist and booking events write a
 // bell row AND a SYSTEM line in the thread. The bell row

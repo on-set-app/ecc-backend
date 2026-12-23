@@ -50,7 +50,7 @@ function makePrisma() {
 
 function makeNotifications() {
   return {
-    record: jest.fn().mockResolvedValue(undefined),
+    record: jest.fn().mockResolvedValue({ id: "notif-1" }),
   };
 }
 

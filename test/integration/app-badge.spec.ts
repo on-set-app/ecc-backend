@@ -394,10 +394,10 @@ describe("integration — app-icon badge (round 4 C1)", () => {
 
     await readThread(w.producer.token, w.threadA);
 
-    // The MESSAGE_RECEIVED row is still unread in the bell, but the user has
-    // seen the chat: it no longer counts toward the icon.
+    // The chat is read, and so is its MESSAGE_RECEIVED row in the bell; the
+    // other bell row still counts.
     expect(await unreadCount(w.producer.token)).toEqual({
-      unreadCount: 2,
+      unreadCount: 1,
       badge: 1,
     });
   });
@@ -741,5 +741,143 @@ describe("integration — app-icon badge (round 4 C1)", () => {
     expect(
       sent.filter((m) => m.to === TOKENS.talentA).map((m) => m.badge),
     ).toEqual([1]);
+  });
+
+  // ===========================================================================
+  // A chat or a push that was opened shows as read in the bell list
+  // ===========================================================================
+
+  /** The user's MESSAGE_RECEIVED rows, by thread, with whether each is read. */
+  async function chatRows(userId: string) {
+    const rows = await prisma.notification.findMany({
+      where: { userId, type: "MESSAGE_RECEIVED" },
+      select: { subjectId: true, readAt: true },
+      orderBy: { createdAt: "asc" },
+    });
+    return rows.map((r) => [r.subjectId, r.readAt !== null]);
+  }
+
+  it("reading a chat marks the reader's own rows for that chat read, and nothing else", async () => {
+    const w = await seed();
+    await bellRow(w.producer.userId, w.applicationB);
+    await sendMessage(w.talentA.token, w.threadA, "Hello, are we on for May?");
+    await sendMessage(w.talentA.token, w.threadA, "I can bring my wardrobe");
+    await sendMessage(w.talentB.token, w.threadB, "Is the part still open?");
+    await sendMessage(w.producer.token, w.threadA, "Yes, see you then");
+    expect(await unreadCount(w.producer.token)).toEqual({
+      unreadCount: 4,
+      badge: 3,
+    });
+
+    await readThread(w.producer.token, w.threadA);
+
+    expect(await chatRows(w.producer.userId)).toEqual([
+      [w.threadA, true],
+      [w.threadA, true],
+      [w.threadB, false],
+    ]);
+    // Talent A's row for the producer's reply is theirs: untouched.
+    expect(await chatRows(w.talentA.userId)).toEqual([[w.threadA, false]]);
+    // The other bell row stays unread. The count is fresh at once.
+    expect(
+      await prisma.notification.count({
+        where: { userId: w.producer.userId, readAt: null },
+      }),
+    ).toBe(2);
+    expect(await unreadCount(w.producer.token)).toEqual({
+      unreadCount: 2,
+      badge: 2,
+    });
+  });
+
+  it("marking all chats read marks every chat row of the caller read, only those", async () => {
+    const w = await seed();
+    await bellRow(w.producer.userId, w.applicationB);
+    await sendMessage(w.talentA.token, w.threadA, "Hello, are we on for May?");
+    await sendMessage(w.talentB.token, w.threadB, "Is the part still open?");
+    await sendMessage(w.producer.token, w.threadA, "Yes, see you then");
+    expect((await unreadCount(w.producer.token)).unreadCount).toBe(3);
+
+    await request(server())
+      .post("/v1/threads/mark-all-read")
+      .set("Authorization", `Bearer ${w.producer.token}`)
+      .send({})
+      .expect(200);
+
+    expect(await chatRows(w.producer.userId)).toEqual([
+      [w.threadA, true],
+      [w.threadB, true],
+    ]);
+    expect(await chatRows(w.talentA.userId)).toEqual([[w.threadA, false]]);
+    expect(await unreadCount(w.producer.token)).toEqual({
+      unreadCount: 1,
+      badge: 1,
+    });
+  });
+
+  it("a push carries its bell row's id, and marking that id read clears the row", async () => {
+    const w = await seed();
+    await registerDevice(w.producer, TOKENS.producer);
+    const sent = capturePushes();
+
+    await sendMessage(w.talentA.token, w.threadA, "Hello, are we on for May?");
+
+    const row = await prisma.notification.findFirstOrThrow({
+      where: { userId: w.producer.userId, type: "MESSAGE_RECEIVED" },
+    });
+    expect(sent).toHaveLength(1);
+    expect(sent[0].data).toEqual(
+      expect.objectContaining({
+        notificationId: row.id,
+        actionRoute: `/threads/${w.threadA}`,
+      }),
+    );
+
+    // The tap: the app marks that row read with the existing endpoint.
+    const res = await request(server())
+      .post(`/v1/notifications/${row.id}/read`)
+      .set("Authorization", `Bearer ${w.producer.token}`)
+      .expect(200);
+    expect(res.body.readAt).not.toBeNull();
+    expect((await unreadCount(w.producer.token)).unreadCount).toBe(0);
+  });
+
+  it("gives every push of a batch its own recipient's row id", async () => {
+    const w = await seed();
+    await registerDevice(w.talentA, TOKENS.talentA);
+    await registerDevice(w.talentB, TOKENS.talentB);
+    const sent = capturePushes();
+
+    const payload: ProjectDatesChangedPayload = {
+      projectId: w.projectId,
+      projectTitle: "Cairo Nights",
+      producerCompanyName: "Mizan Studios",
+      shootStart: "2027-05-01T00:00:00.000Z",
+      shootEnd: "2027-05-10T00:00:00.000Z",
+      recipients: [
+        { userId: w.talentA.userId, applicationId: w.applicationA },
+        { userId: w.talentB.userId, applicationId: w.applicationB },
+      ],
+    };
+    await emitSettled(
+      ctx.app.get(EventEmitter2),
+      Events.ProjectDatesChanged,
+      payload,
+    );
+
+    const rows = await prisma.notification.findMany({
+      where: { type: "PROJECT_DATES_CHANGED" },
+      select: { id: true, userId: true },
+    });
+    const rowFor = new Map(rows.map((r) => [r.userId, r.id]));
+    const idByToken = new Map(
+      sent.map((m) => [
+        m.to,
+        (m.data as { notificationId?: string })?.notificationId,
+      ]),
+    );
+    expect(idByToken.get(TOKENS.talentA)).toBe(rowFor.get(w.talentA.userId));
+    expect(idByToken.get(TOKENS.talentB)).toBe(rowFor.get(w.talentB.userId));
+    expect(rowFor.get(w.talentA.userId)).not.toBe(rowFor.get(w.talentB.userId));
   });
 });

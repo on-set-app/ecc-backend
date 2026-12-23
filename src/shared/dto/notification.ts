@@ -84,12 +84,15 @@ export const UnreadCountResult = z.object({
    *           other person
    *
    * One event counts once. Chat counts by thread: each chat message also
-   * writes a MESSAGE_RECEIVED bell row, but reading the thread never marks
-   * those rows read, so counting them would double count and keep the icon
-   * up after the chat was read. Every other event counts by its bell row:
-   * the SYSTEM lines that shortlist and booking events also write in the
-   * thread never count (they stay unread in the Messages tab, whose
-   * counts are separate). See BadgeRepository for the exact rules.
+   * writes a MESSAGE_RECEIVED bell row, so counting those rows would count
+   * every message twice and one per message instead of one per
+   * conversation. (Reading the thread, or marking all chats read, also
+   * marks the reader's MESSAGE_RECEIVED rows for it read; a push carries
+   * its bell row's id as `data.notificationId`.) Every other event counts
+   * by its bell row: the SYSTEM lines that shortlist and booking events
+   * also write in the thread never count (they stay unread in the Messages
+   * tab, whose counts are separate). See BadgeRepository for the exact
+   * rules.
    */
   badge: z.number().int().min(0),
 });
