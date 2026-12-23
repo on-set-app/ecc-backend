@@ -67,6 +67,8 @@ export interface CreateUserMessageData {
   readonly flagged: boolean;
   /** UX phase B2: a USER message of the same thread (checked by the service). */
   readonly replyToId?: string;
+  /** The sender app's id for this message; unique per sender. */
+  readonly clientMessageId?: string | null;
 }
 
 export interface CreateSystemMessageData {
@@ -413,6 +415,17 @@ export class MessagingRepository {
     });
   }
 
+  /** A sender's message by the app's own id for it (a retried send). */
+  findByClientMessageId(
+    fromId: string,
+    clientMessageId: string,
+  ): Promise<MessageWithFromUser | null> {
+    return this.prisma.message.findUnique({
+      where: { fromId_clientMessageId: { fromId, clientMessageId } },
+      include: this.messageFromInclude,
+    });
+  }
+
   // ---------------------------------------------------------------------------
   // Writes
   // ---------------------------------------------------------------------------
@@ -460,6 +473,9 @@ export class MessagingRepository {
           flagged: data.flagged,
           ...(data.replyToId
             ? { replyTo: { connect: { id: data.replyToId } } }
+            : {}),
+          ...(data.clientMessageId
+            ? { clientMessageId: data.clientMessageId }
             : {}),
         },
         include: this.messageFromInclude,

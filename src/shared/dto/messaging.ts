@@ -36,6 +36,19 @@ export const SendMessageInput = z.object({
   // Absent or null = not a reply. A message of another thread, an unknown
   // id or a SYSTEM line is 400 REPLY_TARGET_INVALID (params.reason).
   replyToMessageId: z.string().trim().min(1).max(64).nullable().optional(),
+  // Optional: the app's own id for this message, made when its bubble
+  // appears (a UUID fits). A retry with the same id by the same sender
+  // returns the message already stored (and sends no second notification)
+  // instead of creating another. Reused for a different thread → 409
+  // CONFLICT, params.reason CLIENT_MESSAGE_ID_REUSED. 8–64 characters:
+  // letters, digits, "-" and "_".
+  clientMessageId: z
+    .string()
+    .trim()
+    .min(8)
+    .max(64)
+    .regex(/^[A-Za-z0-9_-]+$/)
+    .nullish(),
 });
 export type SendMessageInput = z.infer<typeof SendMessageInput>;
 
@@ -297,6 +310,11 @@ export const MessageView = z.object({
   // reply (or its target row is gone). Optional for older clients; always
   // sent.
   replyTo: MessageQuote.nullable().optional(),
+  // The `clientMessageId` the sender sent with this message, on the
+  // sender's own messages only (lets the app match its bubble to the stored
+  // copy); null on everyone else's and when none was sent. Optional for
+  // older clients; always sent.
+  clientMessageId: z.string().nullable().optional(),
 });
 export type MessageView = z.infer<typeof MessageView>;
 

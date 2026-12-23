@@ -92,3 +92,42 @@ describe("MessageView (UX phase B2)", () => {
     expect(MessageView.safeParse({ ...old, replyTo: null }).success).toBe(true);
   });
 });
+
+describe("SendMessageInput clientMessageId", () => {
+  it("is optional and takes null", () => {
+    expect(SendMessageInput.parse({ body: "hi" }).clientMessageId).toBe(
+      undefined,
+    );
+    expect(
+      SendMessageInput.parse({ body: "hi", clientMessageId: null })
+        .clientMessageId,
+    ).toBeNull();
+  });
+
+  it("takes a UUID and other 8–64 character ids of letters, digits, - and _", () => {
+    for (const id of [
+      "6f1c2a7e-0b4d-4f1e-9a51-3c2d1e0f9a88",
+      "abcd_1234",
+      "a".repeat(64),
+    ]) {
+      expect(
+        SendMessageInput.parse({ body: "hi", clientMessageId: id })
+          .clientMessageId,
+      ).toBe(id);
+    }
+  });
+
+  it("refuses ids that are too short, too long or have other characters", () => {
+    for (const id of [
+      "short",
+      "a".repeat(65),
+      "has space 123",
+      "émoji-1234",
+      "",
+    ]) {
+      expect(
+        SendMessageInput.safeParse({ body: "hi", clientMessageId: id }).success,
+      ).toBe(false);
+    }
+  });
+});

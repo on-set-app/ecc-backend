@@ -327,6 +327,8 @@ export function toThreadView(
 export function toMessageView(
   message: MessageWithFromUser,
   viewer: MessageViewer | null = null,
+  /** The reading user: their own messages carry their clientMessageId. */
+  readerUserId: string | null = null,
 ): MessageView {
   return {
     id: message.id,
@@ -342,6 +344,10 @@ export function toMessageView(
     bookingId: message.bookingId ?? null,
     createdAt: message.createdAt.toISOString(),
     replyTo: message.replyTo ? toMessageQuote(message.replyTo, viewer) : null,
+    clientMessageId:
+      readerUserId !== null && message.fromId === readerUserId
+        ? (message.clientMessageId ?? null)
+        : null,
   };
 }
 
