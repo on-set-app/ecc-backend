@@ -126,6 +126,18 @@ const APPLICATION_EMBEDS = {
 } satisfies Prisma.ApplicationInclude;
 
 /**
+ * The application's current booking, for `activeBookingId`: the latest one
+ * that is not DECLINED (a declined offer is decoupled; the producer may issue
+ * a new one). One probe per row on Booking(applicationId).
+ */
+const ACTIVE_BOOKING = {
+  where: { status: { not: "DECLINED" } },
+  orderBy: { issuedAt: "desc" },
+  take: 1,
+  select: { id: true },
+} satisfies Prisma.Application$bookingsArgs;
+
+/**
  * Interactive-transaction budget for a bulk transition. The work is a fixed
  * four statements, but Prisma's 5 s default is tight on a remote database
  * under lock contention; waiting longer for a connection than this is
@@ -207,11 +219,7 @@ export class ApplicationRepository {
       where: { id },
       include: {
         ...APPLICATION_EMBEDS,
-        bookings: {
-          where: { status: { not: "DECLINED" } },
-          orderBy: { issuedAt: "desc" },
-          take: 1,
-        },
+        bookings: ACTIVE_BOOKING,
       },
     });
   }
@@ -519,11 +527,7 @@ export class ApplicationRepository {
       where: { id: { in: [...ids] } },
       include: {
         ...APPLICATION_EMBEDS,
-        bookings: {
-          where: { status: { not: "DECLINED" } },
-          orderBy: { issuedAt: "desc" },
-          take: 1,
-        },
+        bookings: ACTIVE_BOOKING,
       },
     });
   }
@@ -555,6 +559,9 @@ export class ApplicationRepository {
    * Talent-side: own applications, newest first. Cursor pagination via
    * the compound index (talentId, status, createdAt). Returns +1 row so
    * the service can derive a stable nextCursor without a count query.
+   * Carries the current booking: the app has no talent-side
+   * GET /applications/:id, so its application screen opens the offer or
+   * booking from this list's `activeBookingId`.
    */
   listForTalent(
     talentId: string,
@@ -566,7 +573,7 @@ export class ApplicationRepository {
       take: limit + 1,
       ...(cursorId ? { cursor: { id: cursorId }, skip: 1 } : {}),
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      include: APPLICATION_EMBEDS,
+      include: { ...APPLICATION_EMBEDS, bookings: ACTIVE_BOOKING },
     });
   }
 
