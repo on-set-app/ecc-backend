@@ -876,8 +876,10 @@ export const TalentProfileFields = z.object({
     .min(1)
     .max(TALENT_CATEGORIES_INPUT_MAX)
     .transform((values) => normalizeTalentCategories(values)),
-  heightCm: z.number().int().min(100).max(230).optional(),
-  weightKg: z.number().int().min(30).max(200).optional(),
+  // null clears the value (a profile edit that empties the field); leaving
+  // the key out keeps the stored value, as before.
+  heightCm: z.number().int().min(100).max(230).nullish(),
+  weightKg: z.number().int().min(30).max(200).nullish(),
   languages: LanguageList.default([]),
   dialects: z.array(z.enum(DialectValues)).default([]),
   skills: SkillList.default([]),
