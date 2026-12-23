@@ -708,6 +708,66 @@ describe("integration — QA lifecycle slice", () => {
       .expect(201);
   });
 
+  it("the talent's own list carries the current booking, as the single read does", async () => {
+    const w = await seed();
+    await shortlist(w);
+    const auth = (t: string) => `Bearer ${t}`;
+    // The app's application screen opens the offer or booking from this list
+    // (there is no talent-side GET /applications/:id).
+    const listed = async () => {
+      const res = await request(server())
+        .get("/v1/applications/me")
+        .set("Authorization", auth(w.talentToken))
+        .expect(200);
+      const row = res.body.items.find(
+        (a: { id: string }) => a.id === w.applicationId,
+      );
+      expect(row).toBeDefined();
+      return row.activeBookingId as string | null;
+    };
+    const book = async () => {
+      const res = await request(server())
+        .post(`/v1/applications/${w.applicationId}/book`)
+        .set("Authorization", auth(w.producerToken))
+        .send({});
+      expect(res.status).toBeLessThan(300);
+      return res.body.id as string;
+    };
+
+    expect(await listed()).toBeNull();
+
+    const first = await book();
+    expect(await listed()).toBe(first);
+
+    // A declined offer is decoupled: no current booking until a new one.
+    await request(server())
+      .post(`/v1/bookings/${first}/decline`)
+      .set("Authorization", auth(w.talentToken))
+      .send({})
+      .expect((res) => {
+        if (res.status >= 300) throw new Error(`decline ${res.status}`);
+      });
+    expect(await listed()).toBeNull();
+
+    const second = await book();
+    expect(await listed()).toBe(second);
+    await request(server())
+      .post(`/v1/bookings/${second}/accept`)
+      .set("Authorization", auth(w.talentToken))
+      .expect((res) => {
+        if (res.status >= 300) throw new Error(`accept ${res.status}`);
+      });
+    expect(await listed()).toBe(second);
+
+    // After the shoot: still there, so the talent can answer "paid on time"
+    // and review from the application.
+    await prisma.booking.update({
+      where: { id: second },
+      data: { status: "COMPLETED", completedAt: new Date() },
+    });
+    expect(await listed()).toBe(second);
+  });
+
   it("converges on the booking state when the events arrive out of order", async () => {
     const w = await seed();
     const threadId = await shortlist(w);

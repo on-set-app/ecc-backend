@@ -32,10 +32,11 @@ import { toMediaAssetView } from "../media/media.mapper";
 export type ApplicationWithEmbeds = Application & {
   role: Role & { project: Project };
   talent: TalentProfile & { mediaAssets: MediaAsset[] };
-  // Sprint 5: Optional. The repository's findById path includes the
-  // latest non-DECLINED booking so the wire view can expose
-  // `activeBookingId`. List paths intentionally omit it (cost) — those
-  // surfaces don't need to deep-link from a row to a single booking.
+  // Sprint 5: Optional. The repository's single reads and the talent's own
+  // list include the latest non-DECLINED booking so the wire view can
+  // expose `activeBookingId` (the app's application screen reads it from
+  // GET /applications/me). The producer's lists omit it (cost) and report
+  // null.
   bookings?: Pick<Booking, "id">[];
   // Present on every read that uses APPLICATION_EMBEDS; absent on bare
   // write responses, which then report no thread.
