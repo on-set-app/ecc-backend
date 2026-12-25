@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import {
   ApplicationStatusValues,
+  BookingStatusValues,
   GenderIdentityValues,
   ShootModeValues,
 } from "../enums";
@@ -157,6 +158,12 @@ export const ApplicationView = z.object({
   // booking" to view the contract paper trail. CANCELLED also stays
   // visible until a new booking is issued.
   activeBookingId: z.string().nullable(),
+  // The status of that same booking, null exactly when activeBookingId is
+  // null. A CANCELLED or COMPLETED booking still sets activeBookingId (see
+  // above), so this is how a client tells a live offer (ISSUED) or booking
+  // (ACCEPTED) from one that is over. Who cancelled is not said here: the
+  // talent's booking read carries the reason, the producer's never does.
+  activeBookingStatus: z.enum(BookingStatusValues).nullable(),
   /**
    * @deprecated Self-tape removed (simplification); always false; field
    * removed next release. Builds already on phones still read it.

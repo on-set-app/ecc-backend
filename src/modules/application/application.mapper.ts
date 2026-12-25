@@ -36,8 +36,8 @@ export type ApplicationWithEmbeds = Application & {
   // list include the latest non-DECLINED booking so the wire view can
   // expose `activeBookingId` (the app's application screen reads it from
   // GET /applications/me). The producer's lists omit it (cost) and report
-  // null.
-  bookings?: Pick<Booking, "id">[];
+  // null. Its status becomes `activeBookingStatus`.
+  bookings?: Pick<Booking, "id" | "status">[];
   // Present on every read that uses APPLICATION_EMBEDS; absent on bare
   // write responses, which then report no thread.
   thread?: { id: string } | null;
@@ -165,8 +165,8 @@ export function toApplicationView(
     updatedAt: app.updatedAt.toISOString(),
     talent: embed === "producer" ? toTalentPreview(app.talent) : null,
     role: embed === "talent" ? toRolePreview(app.role) : null,
-    activeBookingId:
-      app.bookings && app.bookings.length > 0 ? app.bookings[0].id : null,
+    activeBookingId: app.bookings?.[0]?.id ?? null,
+    activeBookingStatus: app.bookings?.[0]?.status ?? null,
     // Self-tape removed: a constant for builds that still read it.
     hasTape: false,
     skillMatch: embed === "producer" ? toSkillMatch(app, app.role) : null,

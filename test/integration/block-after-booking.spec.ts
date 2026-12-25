@@ -33,6 +33,8 @@ import { createTestApp, type TestApp } from "../helpers/test-app";
 //     the cancelled bookings;
 //   - the talent cannot apply to a producer they blocked;
 //   - cancelledByViewer says who cancelled, from each side;
+//   - the application view gives its current booking's status, so the
+//     booking of an application the block withdrew reads CANCELLED;
 //   - an accept racing the block ends one consistent way or the other;
 //   - the migration's backfill marks only what the data proves.
 // =============================================================================
@@ -876,6 +878,118 @@ describe("integration — blocking after a booking (round 4 simplification 02)",
         .cancelReasonCode;
     expect(await codeOf(cancelled.booking.id)).toBe("PRODUCER");
     expect(await codeOf(withdrawn.booking.id)).toBe("TALENT");
+  });
+
+  it("gives each application's current booking status: an offer out, accepted, cancelled by the producer, cancelled by a block, none", async () => {
+    const talent = await seed.talent();
+    const kept = await seed.producer("Mizan Studios");
+    const blocked = await seed.producer("Delta Films");
+    const offer = await booked(
+      talent,
+      kept,
+      "Nile Ad",
+      "ISSUED",
+      upcomingShoot(),
+    );
+    const accepted = await booked(
+      talent,
+      kept,
+      "Red Sea",
+      "ACCEPTED",
+      upcomingShoot(),
+    );
+    const calledOff = await booked(
+      talent,
+      kept,
+      "Cairo Nights",
+      "ACCEPTED",
+      upcomingShoot(),
+    );
+    const waitingRole = await seed.project(
+      kept.profileId,
+      "Siwa Story",
+      upcomingShoot(),
+    );
+    const waiting = await seed.apply(
+      waitingRole.roleId,
+      talent.profileId,
+      "SUBMITTED",
+    );
+    const lost = await booked(
+      talent,
+      blocked,
+      "Alex Summer",
+      "ACCEPTED",
+      upcomingShoot(),
+    );
+
+    await http()
+      .post(`/v1/bookings/${calledOff.booking.id}/cancel`)
+      .set("Authorization", bearer(kept))
+      .send({})
+      .expect(200);
+    await block(talent, blocked).expect(200);
+
+    const mine = await http()
+      .get("/v1/applications/me")
+      .set("Authorization", bearer(talent))
+      .expect(200);
+    const row = (id: string) => {
+      const found = mine.body.items.find((a: { id: string }) => a.id === id);
+      expect(found).toBeDefined();
+      return {
+        status: found.status,
+        activeBookingId: found.activeBookingId,
+        activeBookingStatus: found.activeBookingStatus,
+      };
+    };
+    expect(row(offer.app.id)).toEqual({
+      status: "SHORTLISTED",
+      activeBookingId: offer.booking.id,
+      activeBookingStatus: "ISSUED",
+    });
+    expect(row(accepted.app.id)).toEqual({
+      status: "BOOKED",
+      activeBookingId: accepted.booking.id,
+      activeBookingStatus: "ACCEPTED",
+    });
+    expect(row(calledOff.app.id)).toEqual({
+      status: "SHORTLISTED",
+      activeBookingId: calledOff.booking.id,
+      activeBookingStatus: "CANCELLED",
+    });
+    // Withdrawn by the block with its booking cancelled: activeBookingId
+    // alone made this read as a live offer.
+    expect(row(lost.app.id)).toEqual({
+      status: "WITHDRAWN",
+      activeBookingId: lost.booking.id,
+      activeBookingStatus: "CANCELLED",
+    });
+    expect(row(waiting.id)).toEqual({
+      status: "SUBMITTED",
+      activeBookingId: null,
+      activeBookingStatus: null,
+    });
+
+    // The producer's single read carries the same status, and still nothing
+    // that says why.
+    const producerRead = async (producer: BlockParty, id: string) =>
+      (
+        await http()
+          .get(`/v1/applications/${id}`)
+          .set("Authorization", bearer(producer))
+          .expect(200)
+      ).body;
+    expect(await producerRead(kept, calledOff.app.id)).toMatchObject({
+      activeBookingId: calledOff.booking.id,
+      activeBookingStatus: "CANCELLED",
+    });
+    const theirs = await producerRead(blocked, lost.app.id);
+    expect(theirs).toMatchObject({
+      activeBookingId: lost.booking.id,
+      activeBookingStatus: "CANCELLED",
+    });
+    expect(JSON.stringify(theirs)).not.toMatch(BLOCK_WORDS);
   });
 
   // ===========================================================================
