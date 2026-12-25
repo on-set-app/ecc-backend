@@ -134,7 +134,7 @@ const ACTIVE_BOOKING = {
   where: { status: { not: "DECLINED" } },
   orderBy: { issuedAt: "desc" },
   take: 1,
-  select: { id: true },
+  select: { id: true, status: true },
 } satisfies Prisma.Application$bookingsArgs;
 
 /**
@@ -209,7 +209,8 @@ export class ApplicationRepository {
    * profile (for the producer-side preview). One query, no N+1 surprises.
    *
    * Sprint 5: also pulls the latest non-DECLINED booking so the mapper can
-   * surface `activeBookingId` to the wire view. Limit 1, ordered by
+   * surface `activeBookingId` (and its `activeBookingStatus`) to the wire
+   * view. Limit 1, ordered by
    * issuedAt desc — DECLINED bookings are filtered because the talent
    * declined that specific offer; producer can issue a new one and the
    * application's "current booking" should point to that new offer.

@@ -708,7 +708,7 @@ describe("integration — QA lifecycle slice", () => {
       .expect(201);
   });
 
-  it("the talent's own list carries the current booking, as the single read does", async () => {
+  it("the talent's own list carries the current booking and its status, as the single read does", async () => {
     const w = await seed();
     await shortlist(w);
     const auth = (t: string) => `Bearer ${t}`;
@@ -723,7 +723,10 @@ describe("integration — QA lifecycle slice", () => {
         (a: { id: string }) => a.id === w.applicationId,
       );
       expect(row).toBeDefined();
-      return row.activeBookingId as string | null;
+      return { id: row.activeBookingId, status: row.activeBookingStatus } as {
+        id: string | null;
+        status: string | null;
+      };
     };
     const book = async () => {
       const res = await request(server())
@@ -734,10 +737,10 @@ describe("integration — QA lifecycle slice", () => {
       return res.body.id as string;
     };
 
-    expect(await listed()).toBeNull();
+    expect(await listed()).toEqual({ id: null, status: null });
 
     const first = await book();
-    expect(await listed()).toBe(first);
+    expect(await listed()).toEqual({ id: first, status: "ISSUED" });
 
     // A declined offer is decoupled: no current booking until a new one.
     await request(server())
@@ -747,17 +750,17 @@ describe("integration — QA lifecycle slice", () => {
       .expect((res) => {
         if (res.status >= 300) throw new Error(`decline ${res.status}`);
       });
-    expect(await listed()).toBeNull();
+    expect(await listed()).toEqual({ id: null, status: null });
 
     const second = await book();
-    expect(await listed()).toBe(second);
+    expect(await listed()).toEqual({ id: second, status: "ISSUED" });
     await request(server())
       .post(`/v1/bookings/${second}/accept`)
       .set("Authorization", auth(w.talentToken))
       .expect((res) => {
         if (res.status >= 300) throw new Error(`accept ${res.status}`);
       });
-    expect(await listed()).toBe(second);
+    expect(await listed()).toEqual({ id: second, status: "ACCEPTED" });
 
     // After the shoot: still there, so the talent can answer "paid on time"
     // and review from the application.
@@ -765,7 +768,7 @@ describe("integration — QA lifecycle slice", () => {
       where: { id: second },
       data: { status: "COMPLETED", completedAt: new Date() },
     });
-    expect(await listed()).toBe(second);
+    expect(await listed()).toEqual({ id: second, status: "COMPLETED" });
   });
 
   it("converges on the booking state when the events arrive out of order", async () => {
