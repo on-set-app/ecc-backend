@@ -234,35 +234,7 @@ export class MessagingRepository {
    */
   async listForUser(filter: ListThreadsForUserFilter): Promise<ListedThread[]> {
     const cols = SIDE_COLUMNS[filter.side];
-    const conditions: Prisma.Sql[] = [
-      Prisma.sql`th.${cols.owner} = ${filter.profileId}`,
-      ...visibleToSide(filter.side),
-    ];
-    // ARCHIVED threads are, by invariant, always closed — applying the
-    // default open-only filter alongside status=ARCHIVED would return an
-    // always-empty page. The explicit status filter subsumes the
-    // open/closed distinction, so the closedAt narrowing only applies to
-    // the non-archived statuses.
-    if (
-      filter.state !== "all" &&
-      filter.status !== ConversationStatuses.Archived
-    ) {
-      conditions.push(Prisma.sql`th."closedAt" IS NULL`);
-    }
-    if (filter.status) {
-      conditions.push(
-        Prisma.sql`th."conversationStatus" = ${filter.status}::"ConversationStatus"`,
-      );
-    }
-    if (filter.pinned) {
-      conditions.push(Prisma.sql`th.${cols.pinnedAt} IS NOT NULL`);
-    }
-    if (filter.unread) {
-      conditions.push(
-        hasUnreadMessage(filter.side, Prisma.sql`th.${cols.readAt}`),
-      );
-    }
-    if (filter.q) conditions.push(matchesSearch(filter.side, filter.q));
+    const conditions = threadListConditions(filter);
     if (filter.after) conditions.push(afterPosition(cols, filter.after));
 
     const page = await this.prisma.$queryRaw<
@@ -317,6 +289,29 @@ export class MessagingRepository {
       lastMessageAt: row.lastMessageAt,
       pinnedAt: side === "TALENT" ? row.talentPinnedAt : row.producerPinnedAt,
     };
+  }
+
+  /**
+   * Update 5: how many threads the inbox's `unread=true` list holds — the
+   * default (open) state, no search — counted in one statement with the
+   * same conditions listForUser builds, so the Messages tab number and the
+   * list can never disagree. Message(threadId, createdAt) serves the EXISTS
+   * per thread, as for the list.
+   */
+  async countUnreadThreads(side: Side, profileId: string): Promise<number> {
+    const conditions = threadListConditions({
+      side,
+      profileId,
+      unread: true,
+    });
+    const rows = await this.prisma.$queryRaw<Array<{ count: number }>>(
+      Prisma.sql`
+        SELECT COUNT(*)::int AS "count"
+        FROM "Thread" th
+        WHERE ${Prisma.join(conditions, " AND ")}
+      `,
+    );
+    return Number(rows[0]?.count ?? 0);
   }
 
   /**
@@ -1037,6 +1032,47 @@ const SIDE_COLUMNS: Record<
 const HIDDEN_FROM_TALENT = "REJECTED" satisfies ApplicationStatus;
 
 /** Conditions on thread `th` for it to show on `side` (UX phase B2). */
+/**
+ * The inbox's WHERE, minus paging: the viewer's own threads, those their
+ * side may see, then the state, status, pinned, unread and search filters.
+ * listForUser pages it; countUnreadThreads (Update 5) counts it.
+ */
+function threadListConditions(
+  filter: Omit<ListThreadsForUserFilter, "after" | "limit">,
+): Prisma.Sql[] {
+  const cols = SIDE_COLUMNS[filter.side];
+  const conditions: Prisma.Sql[] = [
+    Prisma.sql`th.${cols.owner} = ${filter.profileId}`,
+    ...visibleToSide(filter.side),
+  ];
+  // ARCHIVED threads are, by invariant, always closed — applying the
+  // default open-only filter alongside status=ARCHIVED would return an
+  // always-empty page. The explicit status filter subsumes the
+  // open/closed distinction, so the closedAt narrowing only applies to
+  // the non-archived statuses.
+  if (
+    filter.state !== "all" &&
+    filter.status !== ConversationStatuses.Archived
+  ) {
+    conditions.push(Prisma.sql`th."closedAt" IS NULL`);
+  }
+  if (filter.status) {
+    conditions.push(
+      Prisma.sql`th."conversationStatus" = ${filter.status}::"ConversationStatus"`,
+    );
+  }
+  if (filter.pinned) {
+    conditions.push(Prisma.sql`th.${cols.pinnedAt} IS NOT NULL`);
+  }
+  if (filter.unread) {
+    conditions.push(
+      hasUnreadMessage(filter.side, Prisma.sql`th.${cols.readAt}`),
+    );
+  }
+  if (filter.q) conditions.push(matchesSearch(filter.side, filter.q));
+  return conditions;
+}
+
 function visibleToSide(side: Side): Prisma.Sql[] {
   if (side !== "TALENT") return [];
   return [

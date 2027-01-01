@@ -117,6 +117,17 @@ const BODY_PREVIEW_MAX = 80;
 
 export type ViewerSide = "TALENT" | "PRODUCER";
 
+/**
+ * Both cached inbox figures for one side (unread messages, and Update 5's
+ * chats with something unread), so every write drops them together.
+ */
+function inboxCountKeys(side: ViewerSide, profileId: string): string[] {
+  return [
+    cacheKeys.threadUnread(side, profileId),
+    cacheKeys.threadUnreadChats(side, profileId),
+  ];
+}
+
 @Injectable()
 export class MessagingService {
   private readonly logger = new Logger(MessagingService.name);
@@ -501,7 +512,7 @@ export class MessagingService {
     // Round 4 C1: reading the thread also lowers the reader's app-icon
     // badge, which counts unread threads; the app refetches it right after.
     await this.cache.invalidate(
-      cacheKeys.threadUnread(side, readerProfileId),
+      ...inboxCountKeys(side, readerProfileId),
       cacheKeys.appBadge(userId),
       cacheKeys.notificationUnread(userId),
     );
@@ -520,7 +531,7 @@ export class MessagingService {
     const count = await this.repo.markAllRead(side, profileId);
     await this.markChatNotificationsRead(userId, null);
     await this.cache.invalidate(
-      cacheKeys.threadUnread(side, profileId),
+      ...inboxCountKeys(side, profileId),
       cacheKeys.appBadge(userId),
       cacheKeys.notificationUnread(userId),
     );
@@ -571,6 +582,22 @@ export class MessagingService {
     const { side, profileId } = await this.resolveSide(userId);
     const totalUnreadCount = await this.cachedUnreadCount(side, profileId);
     return { totalUnreadCount };
+  }
+
+  /**
+   * Update 5: the Messages tab number, chats with at least one unread
+   * message, for one side's profile (the caller resolves it). It is the
+   * inbox's `unread=true` list, counted (MessagingRepository.
+   * countUnreadThreads shares its conditions), so the number always matches
+   * what that list shows. Cache-aside like `unreadCount`, and dropped with
+   * it on every append, read and open/close.
+   */
+  unreadChatCount(side: ViewerSide, profileId: string): Promise<number> {
+    return this.cache.getOrSet(
+      cacheKeys.threadUnreadChats(side, profileId),
+      UNREAD_CACHE_TTL_SECONDS,
+      () => this.repo.countUnreadThreads(side, profileId),
+    );
   }
 
   // ===========================================================================
@@ -890,8 +917,8 @@ export class MessagingService {
     producerId: string,
   ): Promise<void> {
     return this.cache.invalidate(
-      cacheKeys.threadUnread("TALENT", talentId),
-      cacheKeys.threadUnread("PRODUCER", producerId),
+      ...inboxCountKeys("TALENT", talentId),
+      ...inboxCountKeys("PRODUCER", producerId),
     );
   }
 
@@ -923,8 +950,8 @@ export class MessagingService {
       );
     }
     await this.cache.invalidate(
-      cacheKeys.threadUnread("TALENT", talentId),
-      cacheKeys.threadUnread("PRODUCER", producerId),
+      ...inboxCountKeys("TALENT", talentId),
+      ...inboxCountKeys("PRODUCER", producerId),
       ...badgeKeys,
     );
   }

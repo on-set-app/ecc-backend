@@ -30,6 +30,7 @@ function makeProfile(
     verified: true,
     firstProjectApprovedAt: now,
     canSearchTalent: true,
+    applicantsSeenAt: null,
     ratingAvg: null,
     ratingCount: 0,
     paidOnTimeCount: 0,

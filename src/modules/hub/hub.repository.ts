@@ -238,9 +238,11 @@ export class HubRepository {
 /**
  * A talent's pending invitations that are still actionable: PENDING, on a
  * role that is not closed, in a project that is not deleted. Shared by the
- * capped list and its count so the two never disagree.
+ * capped list and its count so the two never disagree, and (Update 5) by
+ * the Roles tab number, which counts the same invitations created after the
+ * talent last opened the list.
  */
-function pendingInvitationsWhere(
+export function pendingInvitationsWhere(
   talentId: string,
 ): Prisma.InvitationWhereInput {
   return {
