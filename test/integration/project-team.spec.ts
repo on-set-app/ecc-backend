@@ -2336,7 +2336,7 @@ describe("integration — project team (UX phase B6)", () => {
   // 5. Account closure
   // ===========================================================================
 
-  it("closing an account leaves its teams alone for the restore week; the erase ends its memberships, teams, pending invites and a member's client links", async () => {
+  it("closing an account leaves its teams alone for the 30-day window; the erase ends its memberships, teams, pending invites and a member's client links", async () => {
     const w = await world();
     await invite(w.owner, w.projectId, "pending@example.com").expect(201);
     const second = await liveProject(w.editor, w.adminToken, "Editor Project");
@@ -2351,7 +2351,7 @@ describe("integration — project team (UX phase B6)", () => {
       })
       .expect(201);
 
-    // Update 5: the three close their accounts. For the restore week the
+    // Update 5: the three close their accounts. For the 30-day window the
     // teams, invites and links stay as they are (a sign-in brings the
     // account back to them).
     for (const who of [w.viewer, w.owner, w.editor]) {
@@ -2376,8 +2376,8 @@ describe("integration — project team (UX phase B6)", () => {
       ).disabledAt,
     ).toBeNull();
 
-    // Past the week, the erase (switch on) ends them.
-    const gone = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+    // Past the 30 days, the erase (switch on) ends them.
+    const gone = new Date(Date.now() - 31 * 24 * 60 * 60 * 1000);
     await prisma.user.updateMany({
       where: { id: { in: [w.viewer.userId, w.owner.userId, w.editor.userId] } },
       data: { deletedAt: gone },
