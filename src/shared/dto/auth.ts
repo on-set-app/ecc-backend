@@ -161,9 +161,15 @@ export const TokenPair = z.object({
   // The app decides the name step from user.fullName, not from this.
   isNewAccount: z.boolean().optional(),
   // Update 5: true when this sign-in brought back an account deleted within
-  // the last ACCOUNT_RESTORE_WINDOW_DAYS (everything it had comes back as it
-  // was), so the app can say so. Absent otherwise.
+  // the last ACCOUNT_RESTORE_WINDOW_DAYS, so the app can say so. Absent
+  // otherwise.
   accountRestored: z.literal(true).optional(),
+  // Update 5 (30-day window): true, next to accountRestored, when the
+  // account came back after the day-7 release (ACCOUNT_HOLD_RELEASE_DAYS):
+  // the account, profile, photos, projects and conversations are back, but
+  // the offers it had were cancelled and its open applications withdrawn,
+  // and those stay that way. Absent on a full restore.
+  accountRestoredPartly: z.literal(true).optional(),
 });
 export type TokenPair = z.infer<typeof TokenPair>;
 
@@ -420,12 +426,26 @@ export type UpdateMeInput = z.infer<typeof UpdateMeInput>;
 // =============================================================================
 // Update 5: deleting an account (GET/POST /v1/me/deletion,
 // POST /v1/me/deletion/code). The owner confirms first; the account is then
-// held for ACCOUNT_RESTORE_WINDOW_DAYS, during which signing in again brings
-// everything back, and the erase job removes it afterwards.
+// held:
+//   day 0   the account is locked and its activity put on hold;
+//   day 7   (ACCOUNT_HOLD_RELEASE_DAYS) the hold on its open offers and
+//           applications is released: offers cancelled, applications
+//           withdrawn, the other side told;
+//   day 30  (ACCOUNT_RESTORE_WINDOW_DAYS) the window closes and the erase job
+//           removes the account.
+// Signing in (or resetting the password) before day 30 brings it back: all
+// of it before day 7, all but the released offers and applications after.
 // =============================================================================
 
 /** Days a deleted account can be brought back by signing in. */
-export const ACCOUNT_RESTORE_WINDOW_DAYS = 7;
+export const ACCOUNT_RESTORE_WINDOW_DAYS = 30;
+
+/**
+ * Days after a deletion when its held offers and applications are released
+ * (cancelled and withdrawn), so the other side is not kept waiting for the
+ * whole window.
+ */
+export const ACCOUNT_HOLD_RELEASE_DAYS = 7;
 
 export const AccountDeletionMethodValues = [
   "PASSWORD",
@@ -472,8 +492,13 @@ export type DeleteAccountInput = z.infer<typeof DeleteAccountInput>;
 
 export const DeleteAccountResult = z.object({
   deletedAt: z.string().datetime(),
-  // deletedAt + ACCOUNT_RESTORE_WINDOW_DAYS: signing in before then brings
-  // the account back.
+  // deletedAt + ACCOUNT_RESTORE_WINDOW_DAYS (30): signing in before then
+  // brings the account back.
   restorableUntil: z.string().datetime(),
+  // deletedAt + ACCOUNT_HOLD_RELEASE_DAYS (7): from then on its open offers
+  // are cancelled and its open applications withdrawn, and a restore no
+  // longer brings those back. Optional for clients that parse an older
+  // server.
+  releaseAt: z.string().datetime().optional(),
 });
 export type DeleteAccountResult = z.infer<typeof DeleteAccountResult>;

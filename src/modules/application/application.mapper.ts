@@ -31,7 +31,11 @@ import { toMediaAssetView } from "../media/media.mapper";
 
 export type ApplicationWithEmbeds = Application & {
   role: Role & { project: Project };
-  talent: TalentProfile & { mediaAssets: MediaAsset[] };
+  talent: TalentProfile & {
+    mediaAssets: MediaAsset[];
+    // Update 5: on every read through APPLICATION_EMBEDS.
+    user?: { erasedAt: Date | null } | null;
+  };
   // Sprint 5: Optional. The repository's single reads and the talent's own
   // list include the latest non-DECLINED booking so the wire view can
   // expose `activeBookingId` (the app's application screen reads it from
@@ -80,8 +84,31 @@ function pickPrimaryPhoto(media: MediaAsset[]): string | null {
 }
 
 export function toTalentPreview(
-  talent: TalentProfile & { mediaAssets: MediaAsset[] },
+  talent: TalentProfile & {
+    mediaAssets: MediaAsset[];
+    user?: { erasedAt: Date | null } | null;
+  },
 ): ApplicationTalentPreview {
+  // Update 5: an erased account's tombstone has no name or photo left, and
+  // its required columns hold placeholders (an epoch birth date, the first
+  // gender) that must not read as facts. Its kept applications (the
+  // withdrawals the producer was told about) read as a deleted account.
+  if (talent.user?.erasedAt) {
+    return {
+      id: talent.id,
+      displayName: "",
+      primaryPhotoUrl: null,
+      city: "",
+      governorate: "",
+      ageYears: null,
+      gender: null,
+      categories: [],
+      highlightSkills: [],
+      isMinor: false,
+      verifiedAt: null,
+      accountDeleted: true,
+    };
+  }
   return {
     id: talent.id,
     displayName: talent.displayName,
@@ -103,6 +130,9 @@ export function toTalentPreview(
     verifiedAt: talent.idVerifiedAt ? talent.idVerifiedAt.toISOString() : null,
     // UX phase B7
     ...(isGuardianManaged(talent) && { guardianManaged: true as const }),
+    // Update 5: deleted, not yet erased (the 30-day window): the name and
+    // photo still show, with the flag.
+    ...(talent.deletedAt !== null && { accountDeleted: true as const }),
   };
 }
 
@@ -169,7 +199,11 @@ export function toApplicationView(
     activeBookingStatus: app.bookings?.[0]?.status ?? null,
     // Self-tape removed: a constant for builds that still read it.
     hasTape: false,
-    skillMatch: embed === "producer" ? toSkillMatch(app, app.role) : null,
+    // Update 5: an erased talent's kept application has no skill counts.
+    skillMatch:
+      embed === "producer" && !app.talent.user?.erasedAt
+        ? toSkillMatch(app, app.role)
+        : null,
     selectedMedia: extras.selectedMedia
       ? orderBySelection(app.selectedMediaIds, extras.selectedMedia).map(
           toMediaAssetView,

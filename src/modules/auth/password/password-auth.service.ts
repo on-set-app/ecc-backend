@@ -206,18 +206,19 @@ export class PasswordAuthService {
     await notAFailure();
     // Decision H: a deleted account is locked; only the password's owner
     // learns that, as only the code's owner does on the code door. Update
-    // 5: within the week after the deletion the password restores it.
-    const accountRestored = user.deletedAt !== null;
-    const signedIn = accountRestored
-      ? await this.auth.restoreOrLock(user, accountLocked)
-      : user;
+    // 5: within the 30 days after the deletion the password restores it.
+    const restored =
+      user.deletedAt !== null
+        ? await this.auth.restoreOrLock(user, accountLocked)
+        : null;
+    const signedIn = restored?.user ?? user;
 
     try {
       // At the version read with the hash: if a reset (or the takeover
       // guard) committed since, this password is no longer the account's.
       return await this.auth.issueSession(signedIn, ctx, false, {
         sessionVersion: user.sessionVersion,
-        accountRestored,
+        restored,
       });
     } catch (err) {
       if (err instanceof SessionVersionChangedError) {
@@ -355,7 +356,7 @@ export class PasswordAuthService {
     if (!user || !checked.ok) throw await refuse();
     const { codeHash } = checked;
 
-    // Update 5: within the week after a deletion the reset goes ahead and
+    // Update 5: within the 30 days after a deletion the reset goes ahead and
     // restores the account; past it the code is used up and the lock named.
     const accountRestored = user.deletedAt !== null;
     if (accountRestored && !isRestorable(user, new Date())) {
@@ -394,11 +395,12 @@ export class PasswordAuthService {
     });
     if (!updated) throw await refuse();
 
-    const signedIn = accountRestored
+    const restored = accountRestored
       ? await this.auth.restoreOrLock(updated, accountLocked)
-      : updated;
+      : null;
+    const signedIn = restored?.user ?? updated;
     await this.tokens.revokeAllSessionsForUser(updated.id);
-    return this.auth.issueSession(signedIn, ctx, false, { accountRestored });
+    return this.auth.issueSession(signedIn, ctx, false, { restored });
   }
 
   /** A link emailed before codes replaced links: answers exactly as before. */
@@ -429,7 +431,7 @@ export class PasswordAuthService {
 
     // Decision H, as the code door: the link proves the mailbox, is used up,
     // and the locked account is named; nothing on it changes. Update 5:
-    // within the week after the deletion the reset restores it instead.
+    // within the 30 days after the deletion the reset restores it instead.
     const accountRestored = row.user.deletedAt !== null;
     if (accountRestored && !isRestorable(row.user, now)) {
       await this.prisma.passwordResetToken.updateMany({
@@ -458,11 +460,12 @@ export class PasswordAuthService {
     });
     if (!user) throw resetTokenInvalid();
 
-    const signedIn = accountRestored
+    const restored = accountRestored
       ? await this.auth.restoreOrLock(user, accountLocked)
-      : user;
+      : null;
+    const signedIn = restored?.user ?? user;
     await this.tokens.revokeAllSessionsForUser(user.id);
-    return this.auth.issueSession(signedIn, ctx, false, { accountRestored });
+    return this.auth.issueSession(signedIn, ctx, false, { restored });
   }
 
   /**

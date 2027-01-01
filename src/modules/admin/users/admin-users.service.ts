@@ -400,9 +400,10 @@ export class AdminUsersService {
     if (user.erasedAt) {
       throw new ConflictError("Account was erased");
     }
-    // Update 5: the same full restore as signing in within the week (the
-    // account, its profiles and everything put on hold at that instant),
-    // at any time before the erase.
+    // Update 5: the same restore as signing in within the 30 days (the
+    // account, its profiles and everything still on hold from that instant;
+    // after the day-7 release the released offers and applications stay
+    // ended), at any time before the erase.
     if (!(await this.restorer.restoreByAdmin(userId))) {
       throw new ConflictError("Account is not deleted");
     }

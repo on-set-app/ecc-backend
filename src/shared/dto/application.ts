@@ -89,6 +89,12 @@ export const ApplicationTalentPreview = z.object({
   verifiedAt: z.string().datetime().nullable(),
   // UX phase B7: present (true) only on a guardian-managed child's profile.
   guardianManaged: z.literal(true).optional(),
+  // Update 5: present (true) when the talent deleted their account. Within
+  // the 30-day window the name and photo still show; once the account is
+  // erased, the only applications left are the withdrawals the producer was
+  // told about, and they come with displayName "", no photo, no details and
+  // no skill match: show them as a deleted account.
+  accountDeleted: z.literal(true).optional(),
 });
 export type ApplicationTalentPreview = z.infer<typeof ApplicationTalentPreview>;
 

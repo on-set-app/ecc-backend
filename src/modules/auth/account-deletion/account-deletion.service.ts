@@ -18,7 +18,7 @@ import {
 } from "../../../common/errors/domain-errors";
 import { rateLimitIpKey } from "../../../common/net/rate-limit-ip-key";
 import { PrismaService } from "../../../infra/prisma/prisma.service";
-import { restorableUntil } from "../../users/account-hold";
+import { releaseAt, restorableUntil } from "../../users/account-hold";
 import { UsersService } from "../../users/users.service";
 import {
   AccountCodeService,
@@ -57,7 +57,7 @@ type Account = User & {
 //          verification code).
 //   POST /v1/me/deletion       → the proof, then the lock and the hold
 //          (UsersService.softDeleteAccount); 200 { deletedAt,
-//          restorableUntil }.
+//          restorableUntil (+30 days), releaseAt (+7 days) }.
 //
 // A wrong proof is 401 REAUTH_FAILED and counts against the account's
 // failure budget exactly as a wrong password counts against a sign-in: the
@@ -164,6 +164,7 @@ export class AccountDeletionService {
     return {
       deletedAt: deletedAt.toISOString(),
       restorableUntil: restorableUntil(deletedAt).toISOString(),
+      releaseAt: releaseAt(deletedAt).toISOString(),
     };
   }
 
