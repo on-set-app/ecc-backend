@@ -34,14 +34,14 @@ describe("AccountErasureService.eraseDueAccounts", () => {
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 
-  it("looks only for accounts deleted more than a week ago, never erased, never admins, oldest first", async () => {
+  it("looks only for accounts deleted more than 30 days ago, never erased, never admins, oldest first", async () => {
     const { service, prisma } = build(true);
     const now = new Date("2027-01-10T12:00:00.000Z");
     expect(await service.eraseDueAccounts(now, 5)).toBe(0);
     expect(prisma.user.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
-          deletedAt: { not: null, lte: new Date("2027-01-03T12:00:00.000Z") },
+          deletedAt: { not: null, lte: new Date("2026-12-11T12:00:00.000Z") },
           erasedAt: null,
           role: { not: "ADMIN" },
         }),
@@ -65,6 +65,7 @@ describe("scrubbed (tombstone columns)", () => {
       "suspendedAt",
       "deletedAt",
       "erasedAt",
+      "holdReleasedAt",
       "createdAt",
       "referredByUserId",
     ]) {

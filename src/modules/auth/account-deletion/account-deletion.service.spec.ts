@@ -129,7 +129,7 @@ describe("AccountDeletionService", () => {
   });
 
   describe("confirm", () => {
-    it("PASSWORD: the right one deletes and gives back the slot; the result names the week", async () => {
+    it("PASSWORD: the right one deletes and gives back the slot; the result names the 30-day window and the day-7 release", async () => {
       const { service, users, hasher } = build();
       const res = await service.confirm("u1", {
         method: "PASSWORD",
@@ -141,7 +141,8 @@ describe("AccountDeletionService", () => {
       });
       expect(res).toEqual({
         deletedAt: "2027-01-01T10:00:00.000Z",
-        restorableUntil: "2027-01-08T10:00:00.000Z",
+        restorableUntil: "2027-01-31T10:00:00.000Z",
+        releaseAt: "2027-01-08T10:00:00.000Z",
       });
       expect(consume).toHaveBeenCalledWith(
         expect.anything(),

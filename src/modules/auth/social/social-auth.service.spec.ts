@@ -136,7 +136,7 @@ describe("SocialAuthService — linking never changes the account", () => {
 
     expect(prisma.user.update).not.toHaveBeenCalled();
     expect(auth.issueSession).toHaveBeenCalledWith(user, {}, false, {
-      accountRestored: false,
+      restored: null,
     });
   });
 
@@ -282,7 +282,7 @@ describe("SocialAuthService — linking never changes the account", () => {
       data: expect.objectContaining({ emailVerified: true }),
     });
     expect(auth.issueSession).toHaveBeenCalledWith(user, {}, false, {
-      accountRestored: false,
+      restored: null,
     });
   });
 

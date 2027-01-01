@@ -132,7 +132,7 @@ export function toTalentPreview(
     ...(isGuardianManaged(talent) && { guardianManaged: true as const }),
     // Update 5: deleted, not yet erased (the 30-day window): the name and
     // photo still show, with the flag.
-    ...(talent.deletedAt !== null && { accountDeleted: true as const }),
+    ...(talent.deletedAt ? { accountDeleted: true as const } : {}),
   };
 }
 

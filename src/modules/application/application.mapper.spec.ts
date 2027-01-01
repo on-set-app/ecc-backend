@@ -148,3 +148,46 @@ describe("applicant age on the producer's application views", () => {
     expect(producerView.talent?.ageYears).toBe(31);
   });
 });
+
+describe("a deleted talent on the producer's application views (Update 5)", () => {
+  it("flags a talent inside the 30-day window and still shows the name", () => {
+    const preview = toTalentPreview({
+      ...talent({ deletedAt: new Date("2027-01-02T00:00:00Z") }),
+      user: { erasedAt: null },
+    });
+    expect(preview.accountDeleted).toBe(true);
+    expect(preview.displayName).toBe(talent().displayName);
+  });
+
+  it("reads an erased talent as a deleted account: no name, photo, age, gender or skill match", () => {
+    const erased = {
+      ...talent({
+        deletedAt: new Date("2027-01-02T00:00:00Z"),
+        displayName: "",
+        dob: new Date(0),
+        idVerifiedAt: new Date("2026-06-01T00:00:00Z"),
+      }),
+      user: { erasedAt: new Date("2027-02-01T12:20:00Z") },
+    };
+    const view = toApplicationView(application(erased), "producer");
+    expect(view.talent).toEqual({
+      id: erased.id,
+      displayName: "",
+      primaryPhotoUrl: null,
+      city: "",
+      governorate: "",
+      ageYears: null,
+      gender: null,
+      categories: [],
+      highlightSkills: [],
+      isMinor: false,
+      verifiedAt: null,
+      accountDeleted: true,
+    });
+    expect(view.skillMatch).toBeNull();
+  });
+
+  it("leaves a live talent without the flag", () => {
+    expect(toTalentPreview(talent()).accountDeleted).toBeUndefined();
+  });
+});
