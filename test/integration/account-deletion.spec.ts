@@ -1491,6 +1491,25 @@ describe("integration — account deletion with a one-week hold (Update 5)", () 
           body: "Call time is 7",
         },
       });
+      // #84's copies kept for reports: an earlier version of an edited
+      // message, and the text of one the producer deleted themselves.
+      await prisma.messageEdit.create({
+        data: { messageId: pToTalent.id, body: "Producer first words" },
+      });
+      const deletedAt = new Date(Date.now() - 60_000);
+      const pDeleted = await prisma.message.create({
+        data: {
+          threadId: w.threadId,
+          fromId: P.userId,
+          toId: w.talent.userId,
+          body: "",
+          deletedAt,
+          deletedBody: "Words taken back",
+        },
+      });
+      await prisma.messageEdit.create({
+        data: { messageId: pKept.id, body: "Call time is 6" },
+      });
       const draft = await prisma.project.create({
         data: {
           producerId: P.profileId,
@@ -1536,6 +1555,32 @@ describe("integration — account deletion with a one-week hold (Update 5)", () 
       expect(byId.get(pToTalent.id)).toBe("");
       expect(byId.get(talentToP.id)).toBe("Talent words");
       expect(byId.get(pKept.id)).toBe("Call time is 7");
+
+      // Outside kept conversations their messages read as deleted, and the
+      // report copies (earlier versions, deleted text) are gone; in the
+      // kept conversation they stay as evidence.
+      const blanked = await prisma.message.findUniqueOrThrow({
+        where: { id: pToTalent.id },
+      });
+      expect(blanked.deletedAt).not.toBeNull();
+      expect(blanked.deletedBody).toBeNull();
+      const takenBack = await prisma.message.findUniqueOrThrow({
+        where: { id: pDeleted.id },
+      });
+      expect([takenBack.body, takenBack.deletedBody]).toEqual(["", null]);
+      expect(takenBack.deletedAt?.getTime()).toBe(deletedAt.getTime());
+      expect(
+        await prisma.messageEdit.count({
+          where: { messageId: { in: [pToTalent.id, pDeleted.id] } },
+        }),
+      ).toBe(0);
+      expect(
+        await prisma.messageEdit.count({ where: { messageId: pKept.id } }),
+      ).toBe(1);
+      const talentsOwn = await prisma.message.findUniqueOrThrow({
+        where: { id: talentToP.id },
+      });
+      expect(talentsOwn.deletedAt).toBeNull();
 
       // The published project stays (closed): other people's records hang
       // on it. The draft goes.

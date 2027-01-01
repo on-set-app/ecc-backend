@@ -312,13 +312,23 @@ export async function eraseAccountData(
       select: { id: true },
     })
   ).map((t) => t.id);
+  // A blanked message reads as deleted to the other person (the chat's
+  // "This message was deleted" line, #84), and the copies #84 keeps for
+  // reports go with it: the deleted text and every earlier version. In a
+  // kept conversation all of that stays as evidence.
+  const blanked: Prisma.MessageWhereInput = {
+    fromId: userId,
+    kind: "USER",
+    threadId: { notIn: keptThreadIds },
+  };
+  await tx.messageEdit.deleteMany({ where: { message: blanked } });
   await tx.message.updateMany({
-    where: {
-      fromId: userId,
-      kind: "USER",
-      threadId: { notIn: keptThreadIds },
-    },
-    data: { body: "" },
+    where: { ...blanked, deletedAt: null },
+    data: { deletedAt: now },
+  });
+  await tx.message.updateMany({
+    where: blanked,
+    data: { body: "", deletedBody: null },
   });
 
   // --- Sign-in, devices, the bell ------------------------------------------
