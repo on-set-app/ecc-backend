@@ -131,7 +131,9 @@ const APPLICATION_EMBEDS = {
  * a new one). One probe per row on Booking(applicationId).
  */
 const ACTIVE_BOOKING = {
-  where: { status: { not: "DECLINED" } },
+  // Update 5: an offer on hold (its producer deleted their account this
+  // week) is nobody's current booking until it comes back.
+  where: { status: { not: "DECLINED" }, heldAt: null },
   orderBy: { issuedAt: "desc" },
   take: 1,
   select: { id: true, status: true },
@@ -594,6 +596,9 @@ export class ApplicationRepository {
       // roleId from another project must match nothing, not silently
       // widen the query to someone else's applicants.
       role: { projectId: filter.projectId },
+      // Update 5: an application on hold (its talent deleted their account
+      // this week) is not listed until it comes back.
+      heldAt: null,
       ...(filter.roleId ? { roleId: filter.roleId } : {}),
       ...(filter.statuses.length > 0
         ? { status: { in: [...filter.statuses] } }

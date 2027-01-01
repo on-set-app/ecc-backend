@@ -13,6 +13,7 @@ const APPROVED_AT = new Date("2026-10-01T10:00:00Z");
 
 function role(overrides: Partial<Role> = {}): Role {
   return {
+    heldAt: null,
     id: "r1",
     projectId: "p1",
     title: "Lead",
@@ -55,6 +56,8 @@ function project(
   roles: Role[] = [role()],
 ): ProjectWithRoles {
   return {
+    heldAt: null,
+    heldFromStatus: null,
     id: "p1",
     producerId: "pp1",
     title: "Cairo Nights",

@@ -99,6 +99,8 @@ function rowsFrom(view: ProjectTypeTaxonomyView): ProjectTypeGroupTreeRow[] {
 
 function project(overrides: Partial<Project> = {}): ProjectWithRoles {
   return {
+    heldAt: null,
+    heldFromStatus: null,
     id: "pr1",
     producerId: "p1",
     title: "Cairo Nights",

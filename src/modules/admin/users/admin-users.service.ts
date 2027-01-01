@@ -27,6 +27,7 @@ import { normalizeEgyptPhone } from "../../auth/otp/phone";
 import { toMediaAssetView } from "../../media/media.mapper";
 import { toProjectView } from "../../project/project.mapper";
 import { toReportView } from "../../report/report.mapper";
+import { AccountRestoreService } from "../../users/account-restore.service";
 import { ProducerVerificationService } from "../../verification/producer-verification.service";
 import { toReviewerVerificationView } from "../../verification/verification.mapper";
 
@@ -54,6 +55,7 @@ export class AdminUsersService {
     private readonly prisma: PrismaService,
     private readonly principals: PrincipalStatusService,
     private readonly producerVerification: ProducerVerificationService,
+    private readonly restorer: AccountRestoreService,
   ) {}
 
   /** Everyone newest-first; `q` narrows, `role`/`hidden` filter. Offset-paged. */
@@ -394,25 +396,16 @@ export class AdminUsersService {
     if (!user.deletedAt) {
       throw new ConflictError("Account is not deleted");
     }
-    const lockedAt = user.deletedAt;
-    const [{ count }] = await this.prisma.$transaction([
-      this.prisma.user.updateMany({
-        where: { id: userId, deletedAt: lockedAt },
-        data: { deletedAt: null },
-      }),
-      this.prisma.talentProfile.updateMany({
-        where: { userId, deletedAt: lockedAt },
-        data: { deletedAt: null, visibility: "PUBLIC" },
-      }),
-      this.prisma.producerProfile.updateMany({
-        where: { userId, deletedAt: lockedAt },
-        data: { deletedAt: null },
-      }),
-    ]);
-    if (count === 0) {
+    // Update 5: an erased account is a tombstone; nothing to bring back.
+    if (user.erasedAt) {
+      throw new ConflictError("Account was erased");
+    }
+    // Update 5: the same full restore as signing in within the week (the
+    // account, its profiles and everything put on hold at that instant),
+    // at any time before the erase.
+    if (!(await this.restorer.restoreByAdmin(userId))) {
       throw new ConflictError("Account is not deleted");
     }
-    await this.principals.invalidate(userId);
     return this.toSummary(await this.findOrThrow(userId));
   }
 

@@ -109,6 +109,7 @@ function makeService(
     updateMemberPermission: jest.fn().mockResolvedValue(member()),
     removeMember: jest.fn().mockResolvedValue(true),
     takeInviteEmailSlot: jest.fn().mockResolvedValue(true),
+    isHeldAccountEmail: jest.fn().mockResolvedValue(false),
   };
   const projects = {
     getOne: jest.fn().mockResolvedValue({ id: "p1", myPermission: "EDITOR" }),
@@ -302,6 +303,16 @@ describe("ProjectTeamService.createInvite", () => {
       "new@example.com",
       NOW,
     );
+    expect(email.sendProjectInvite).not.toHaveBeenCalled();
+  });
+
+  it("sends no email to an account deleted this week, answering the same (Update 5)", async () => {
+    const { svc, repo, email } = makeService();
+    repo.isHeldAccountEmail.mockResolvedValue(true);
+    await expect(
+      svc.createInvite("u-owner", "p1", input),
+    ).resolves.toMatchObject({ id: "inv1", status: "PENDING" });
+    expect(repo.takeInviteEmailSlot).not.toHaveBeenCalled();
     expect(email.sendProjectInvite).not.toHaveBeenCalled();
   });
 

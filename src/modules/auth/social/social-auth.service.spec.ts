@@ -72,6 +72,10 @@ function makeDeps(verified: VerifiedIdentity) {
   const auth = {
     issueSession: jest.fn().mockResolvedValue(PAIR),
     createAccount: jest.fn(async () => makeUser()),
+    // Update 5: past the restore week by default (ACCOUNT_LOCKED).
+    restoreOrLock: jest.fn(async (_user: unknown, locked: () => Error) => {
+      throw locked();
+    }),
   };
   const tokens = { revokeAllSessionsForUser: jest.fn() };
   const verifier = {
@@ -131,7 +135,9 @@ describe("SocialAuthService — linking never changes the account", () => {
     });
 
     expect(prisma.user.update).not.toHaveBeenCalled();
-    expect(auth.issueSession).toHaveBeenCalledWith(user, {}, false);
+    expect(auth.issueSession).toHaveBeenCalledWith(user, {}, false, {
+      accountRestored: false,
+    });
   });
 
   it("Apple's first-time name fills a null fullName, and only that", async () => {
@@ -275,7 +281,9 @@ describe("SocialAuthService — linking never changes the account", () => {
       where: { id: "ai-1" },
       data: expect.objectContaining({ emailVerified: true }),
     });
-    expect(auth.issueSession).toHaveBeenCalledWith(user, {}, false);
+    expect(auth.issueSession).toHaveBeenCalledWith(user, {}, false, {
+      accountRestored: false,
+    });
   });
 
   it("never finds or links an admin", async () => {

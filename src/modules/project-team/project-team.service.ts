@@ -263,11 +263,20 @@ export class ProjectTeamService {
     now: Date,
   ): Promise<void> {
     const { invite } = sent;
-    const [account, slot] = await Promise.all([
+    const [account, held] = await Promise.all([
       this.repo.findAccountByEmail(invite.email),
-      this.repo.takeInviteEmailSlot(invite.email, now),
+      this.repo.isHeldAccountEmail(invite.email),
     ]);
-    if (!slot) {
+    // Update 5: an account deleted this week gets no email; the invite
+    // stands and is there if it is restored.
+    const slot = held
+      ? false
+      : await this.repo.takeInviteEmailSlot(invite.email, now);
+    if (held) {
+      this.logger.log(
+        `Project invite email to ${redactEmail(invite.email)} skipped: account deleted`,
+      );
+    } else if (!slot) {
       this.logger.log(
         `Project invite email to ${redactEmail(invite.email)} skipped: daily cap for the address`,
       );

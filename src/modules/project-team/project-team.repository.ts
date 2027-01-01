@@ -173,6 +173,18 @@ export class ProjectTeamRepository {
   }
 
   /**
+   * Update 5: the address is an account deleted this week (not yet
+   * erased), which gets no email until it is restored.
+   */
+  async isHeldAccountEmail(email: string): Promise<boolean> {
+    const row = await this.prisma.user.findFirst({
+      where: { email, deletedAt: { not: null }, erasedAt: null },
+      select: { id: true },
+    });
+    return row !== null;
+  }
+
+  /**
    * Create an invite under every rule that counts rows (409 member exists,
    * 409 invite exists, 409 team full, 429 daily). An expired PENDING invite
    * for the same email is marked EXPIRED and replaced.

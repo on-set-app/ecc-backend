@@ -8,6 +8,7 @@ import {
   type ClientLinkConfig,
   type CronConfig,
   defaultClientLinkBaseUrl,
+  type AccountDeletionConfig,
   type GuardianMinorsConfig,
   parseEnv,
   type ProxyConfig,
@@ -103,6 +104,19 @@ export class AppConfigService {
   /** B4: READINESS_MATCH_CAP; off unless set to "on". */
   get readiness(): ReadinessConfig {
     return this.config.readiness ?? { matchCap: false };
+  }
+
+  /**
+   * Update 5: ACCOUNT_DELETE_REQUIRE_REAUTH and ACCOUNT_ERASURE_ENABLED;
+   * each off unless set to "on".
+   */
+  get accountDeletion(): AccountDeletionConfig {
+    return (
+      this.config.accountDeletion ?? {
+        requireReauth: false,
+        erasureEnabled: false,
+      }
+    );
   }
 
   /** UX phase B7: GUARDIAN_MINORS; off unless set to "on". */

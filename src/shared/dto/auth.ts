@@ -160,6 +160,10 @@ export const TokenPair = z.object({
   // /auth/apple and /auth/google. Absent on /auth/role and /auth/refresh.
   // The app decides the name step from user.fullName, not from this.
   isNewAccount: z.boolean().optional(),
+  // Update 5: true when this sign-in brought back an account deleted within
+  // the last ACCOUNT_RESTORE_WINDOW_DAYS (everything it had comes back as it
+  // was), so the app can say so. Absent otherwise.
+  accountRestored: z.literal(true).optional(),
 });
 export type TokenPair = z.infer<typeof TokenPair>;
 
@@ -412,3 +416,64 @@ export const UpdateMeInput = z.object({
   fullName: SafeNameField(2, 120),
 });
 export type UpdateMeInput = z.infer<typeof UpdateMeInput>;
+
+// =============================================================================
+// Update 5: deleting an account (GET/POST /v1/me/deletion,
+// POST /v1/me/deletion/code). The owner confirms first; the account is then
+// held for ACCOUNT_RESTORE_WINDOW_DAYS, during which signing in again brings
+// everything back, and the erase job removes it afterwards.
+// =============================================================================
+
+/** Days a deleted account can be brought back by signing in. */
+export const ACCOUNT_RESTORE_WINDOW_DAYS = 7;
+
+export const AccountDeletionMethodValues = [
+  "PASSWORD",
+  "APPLE",
+  "GOOGLE",
+  "EMAIL_CODE",
+] as const;
+export type AccountDeletionMethod =
+  (typeof AccountDeletionMethodValues)[number];
+
+/**
+ * GET /v1/me/deletion — how this account can confirm: PASSWORD when it has
+ * a password, APPLE / GOOGLE for each one linked, and EMAIL_CODE only for an
+ * account with none of those. Always in this order.
+ */
+export const AccountDeletionMethodsResult = z.object({
+  methods: z.array(z.enum(AccountDeletionMethodValues)),
+});
+export type AccountDeletionMethodsResult = z.infer<
+  typeof AccountDeletionMethodsResult
+>;
+
+/** POST /v1/me/deletion — the confirmation, by one of the methods above. */
+export const DeleteAccountInput = z.discriminatedUnion("method", [
+  z.object({ method: z.literal("PASSWORD"), password: PasswordField }),
+  // The same token and nonce as POST /auth/apple; it must be this account's
+  // Apple ID. rawNonce is required, as there.
+  z.object({
+    method: z.literal("APPLE"),
+    identityToken: z.string().min(1).max(SOCIAL_TOKEN_MAX_LENGTH),
+    rawNonce: z.string().min(1).max(RAW_NONCE_MAX_LENGTH),
+  }),
+  // The same token as POST /auth/google; it must be this account's Google
+  // account.
+  z.object({
+    method: z.literal("GOOGLE"),
+    idToken: z.string().min(1).max(SOCIAL_TOKEN_MAX_LENGTH),
+    rawNonce: z.string().min(1).max(RAW_NONCE_MAX_LENGTH).optional(),
+  }),
+  // The code POST /v1/me/deletion/code emailed.
+  z.object({ method: z.literal("EMAIL_CODE"), code: OtpCode }),
+]);
+export type DeleteAccountInput = z.infer<typeof DeleteAccountInput>;
+
+export const DeleteAccountResult = z.object({
+  deletedAt: z.string().datetime(),
+  // deletedAt + ACCOUNT_RESTORE_WINDOW_DAYS: signing in before then brings
+  // the account back.
+  restorableUntil: z.string().datetime(),
+});
+export type DeleteAccountResult = z.infer<typeof DeleteAccountResult>;

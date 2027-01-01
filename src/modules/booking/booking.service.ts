@@ -39,6 +39,7 @@ import {
   BookingNotAllowedError,
   BookingRoleFullError,
   MinorConsentRequiredError,
+  OnHoldError,
   RoleNotOpenError,
 } from "../../common/errors/domain-errors";
 import { isUniqueViolation } from "../../common/errors/prisma-errors";
@@ -197,6 +198,8 @@ export class BookingService {
     if (app.talent.blockedProducers.includes(projectProducerId)) {
       throw new BookingClosedError();
     }
+    // Update 5: the talent deleted their account this week.
+    if (app.heldAt) throw new OnHoldError();
 
     // Source application must be SHORTLISTED. SUBMITTED → must shortlist
     // first (forces deliberate review). REJECTED/WITHDRAWN/BOOKED are
@@ -460,6 +463,8 @@ export class BookingService {
       bookingId,
       ProjectActions.BOOKING_VIEW,
     );
+    // Update 5: not shown while on hold, as it is not listed.
+    if (booking.heldAt) throw new NotFoundError("Booking not found");
     return toBookingView(booking, "full", {
       viewer: "producer",
       talentAllergies: projectPermissionAllows(
@@ -701,6 +706,8 @@ export class BookingService {
     bookingId: string,
   ): Promise<BookingView> {
     const booking = await this.expectTalentOwnership(userId, bookingId);
+    // Update 5: not shown while on hold, as it is not listed.
+    if (booking.heldAt) throw new NotFoundError("Booking not found");
     const phones = await this.producerPhonesFor([booking]);
     return toBookingView(booking, "full", {
       viewer: "talent",
@@ -777,8 +784,13 @@ export class BookingService {
   // Helpers
   // ===========================================================================
 
-  /** 403 BOOKING_CLOSED while the talent has blocked the producer. */
+  /**
+   * 403 BOOKING_CLOSED while the talent has blocked the producer; Update 5:
+   * 409 ON_HOLD while the offer is on hold (one side deleted their account
+   * this week).
+   */
   private assertOpen(booking: BookingWithEmbeds): void {
+    if (booking.heldAt) throw new OnHoldError();
     if (isBookingClosed(booking)) throw new BookingClosedError();
   }
 

@@ -97,13 +97,18 @@ export class TabBadgesRepository {
    * (its reply-by day is informational; accept still works after it), so
    * every ISSUED offer counts until it is answered or cancelled. While the
    * talent has blocked the producer the offer is closed to every action
-   * (booking-closed.ts), so it does not count.
+   * (booking-closed.ts), so it does not count. Nor does an offer on hold
+   * for a deleted account (heldAt).
    */
   countToday(talent: BadgeTalent): Promise<number> {
     return this.prisma.booking.count({
       where: {
         talentId: talent.id,
         status: "ISSUED",
+        // Update 5 account deletion: an offer on hold (either party's
+        // account is in its week) is closed to every action, so it does not
+        // count; a restore brings it back.
+        heldAt: null,
         ...(talent.blockedProducers.length > 0
           ? { producerId: { notIn: [...talent.blockedProducers] } }
           : {}),
@@ -139,6 +144,10 @@ export class TabBadgesRepository {
       where: {
         status: ApplicationStatuses.SUBMITTED,
         producerSeenAt: null,
+        // Update 5 account deletion: an application on hold (the talent's
+        // account is in its week) is off the applicant list, so it does not
+        // count; a restore brings it back.
+        heldAt: null,
         ...(producer.applicantsSeenAt
           ? { createdAt: { gt: producer.applicantsSeenAt } }
           : {}),

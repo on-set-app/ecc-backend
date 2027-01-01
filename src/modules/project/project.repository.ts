@@ -224,6 +224,8 @@ export class ProjectRepository {
       where: {
         role: { projectId },
         status: { in: [...LIVE_APPLICATION_STATUSES] },
+        // Update 5: a talent whose account is deleted hears nothing.
+        heldAt: null,
       },
       select: { id: true, talent: { select: { userId: true } } },
     });
@@ -504,6 +506,8 @@ export class ProjectRepository {
         by: ["roleId", "status"],
         where: {
           roleId: { in: roleIds },
+          // Update 5: on hold (the talent deleted their account this week).
+          heldAt: null,
           // Round 4 simplification 02: a booking with a talent who has
           // blocked the producer does not count as booked while the block
           // lasts (the application itself stays BOOKED and readable).
@@ -520,6 +524,7 @@ export class ProjectRepository {
           roleId: { in: roleIds },
           producerSeenAt: null,
           status: { in: live },
+          heldAt: null,
         },
         _count: { _all: true },
       }),

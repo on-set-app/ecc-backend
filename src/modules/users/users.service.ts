@@ -1,9 +1,8 @@
 import { Injectable } from "@nestjs/common";
 
-import { EventEmitter2 } from "@nestjs/event-emitter";
-import type { ConsentDoc } from "@prisma/client";
+import type { ConsentDoc, Prisma, ProfileVisibility } from "@prisma/client";
 
-import { Events, isKnownConsentDocVersion, type SessionUser } from "@shared";
+import { isKnownConsentDocVersion, type SessionUser } from "@shared";
 
 import { NotFoundError } from "../../common/errors/app-error";
 import {
@@ -17,8 +16,13 @@ import { AppleRevocationService } from "../auth/apple/apple-revocation.service";
 import { readTypePending, toTokenUser } from "../auth/session-user";
 import { GuardianMinors } from "../guardian/guardian-minors";
 
-import { closeAccountActivity } from "./account-closure";
-import { emitSettled } from "../../common/events/emit-settled";
+import { holdAccountActivity } from "./account-hold";
+
+const PROFILE_VISIBILITIES: readonly ProfileVisibility[] = [
+  "PUBLIC",
+  "APPLICATIONS_ONLY",
+  "HIDDEN",
+];
 
 export interface ConsentDocAcceptance {
   readonly doc: ConsentDoc;
@@ -30,7 +34,6 @@ export class UsersService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly principals: PrincipalStatusService,
-    private readonly events: EventEmitter2,
     // UX phase B7: the `guardian` flag of the session user.
     private readonly guardianMinors: GuardianMinors,
     // Sign in with Apple disconnect on account deletion.
@@ -106,15 +109,27 @@ export class UsersService {
   /**
    * Decision H (2026-09-15): "delete my account" LOCKS the account. Profiles
    * are hidden, sessions revoked and every guard refuses the user from the
-   * next request on; an admin can restore it, and the erasure job (D4)
-   * removes it for good after the retention window.
+   * next request on.
    *
-   * QA 2026-11-02: the lock now also winds down what the account was part
-   * of (see account-closure.ts) in the same transaction, and a SUSPENDED
-   * account cannot delete itself — deleting would hide the suspension from
-   * the admin user page, so the app points the user to support instead.
+   * Update 5: the account is then HELD for ACCOUNT_RESTORE_WINDOW_DAYS. What
+   * it was part of is put on hold in the same transaction (account-hold.ts),
+   * not wound down: signing in again within the window (or an admin
+   * restore) brings it all back as it was, and the erase job winds it down
+   * and removes the account after. The caller has already confirmed it is
+   * the owner (POST /v1/me/deletion) or is the older app's unconfirmed
+   * DELETE /v1/me.
+   *
+   * QA 2026-11-02: a SUSPENDED account cannot delete itself — deleting would
+   * hide the suspension from the admin user page, so the app points the
+   * user to support instead.
    */
-  async softDeleteAccount(userId: string): Promise<void> {
+  async softDeleteAccount(
+    userId: string,
+    opts: {
+      /** Runs in the lock's transaction (a confirmation code is used up). */
+      readonly inTx?: (tx: Prisma.TransactionClient) => Promise<void>;
+    } = {},
+  ): Promise<{ deletedAt: Date }> {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       include: {
@@ -123,24 +138,30 @@ export class UsersService {
       },
     });
     if (!user || user.deletedAt) throw new NotFoundError("User not found");
-    if (user.suspendedAt) {
-      throw new AccountSuspendedError(
-        "Account suspended",
-        "A suspended account cannot be deleted. Contact support.",
-      );
-    }
+    this.assertMayDelete(user);
 
     const now = new Date();
 
-    const events = await this.prisma.$transaction(async (tx) => {
-      await tx.user.update({
-        where: { id: userId },
+    await this.prisma.$transaction(async (tx) => {
+      // Keyed on deletedAt NULL: of two racing deletes one locks.
+      const { count } = await tx.user.updateMany({
+        where: { id: userId, deletedAt: null },
         data: { deletedAt: now },
       });
-      await tx.talentProfile.updateMany({
-        where: { userId, deletedAt: null },
-        data: { deletedAt: now, visibility: "HIDDEN" },
-      });
+      if (count === 0) throw new NotFoundError("User not found");
+      if (opts.inTx) await opts.inTx(tx);
+      // The talent's own visibility is kept for the restore; HIDDEN for the
+      // hold. One statement per value: each row keeps its own.
+      for (const visibility of PROFILE_VISIBILITIES) {
+        await tx.talentProfile.updateMany({
+          where: { userId, deletedAt: null, visibility },
+          data: {
+            deletedAt: now,
+            visibility: "HIDDEN",
+            heldFromVisibility: visibility,
+          },
+        });
+      }
       await tx.producerProfile.updateMany({
         where: { userId, deletedAt: null },
         data: { deletedAt: now },
@@ -149,25 +170,33 @@ export class UsersService {
         where: { userId, revokedAt: null },
         data: { revokedAt: now },
       });
-      return closeAccountActivity(tx, {
-        userId,
-        talentId: user.talentProfile?.id ?? null,
-        producerId: user.producerProfile?.id ?? null,
+      await holdAccountActivity(
+        tx,
+        {
+          userId,
+          talentId: user.talentProfile?.id ?? null,
+          producerId: user.producerProfile?.id ?? null,
+        },
         now,
-      });
+      );
     });
     await this.principals.invalidate(userId);
 
-    // After commit, through the ordinary paths: the notification listener
-    // tells the other side, and the messaging listener narrates.
-    for (const payload of events.bookingsCancelled) {
-      await emitSettled(this.events, Events.BookingCancelled, payload);
-    }
-    for (const payload of events.applicationsWithdrawn) {
-      await emitSettled(this.events, Events.ApplicationWithdrawn, payload);
-    }
     // Apple requires revoking the user's Apple tokens on deletion. After the
     // commit and best-effort: skipped without the key, never fails this.
+    // Signing in with Apple again within the window still works (and
+    // restores the account): the Apple ID's subject does not change.
     await this.appleTokens.revokeForUser(userId);
+    return { deletedAt: now };
+  }
+
+  /** A suspended account may not delete itself (see softDeleteAccount). */
+  assertMayDelete(user: { readonly suspendedAt: Date | null }): void {
+    if (user.suspendedAt) {
+      throw new AccountSuspendedError(
+        "Account suspended",
+        "A suspended account cannot be deleted. Contact support.",
+      );
+    }
   }
 }

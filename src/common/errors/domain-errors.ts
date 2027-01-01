@@ -1,6 +1,6 @@
 import { ErrorCodes, type ReplyTargetRefusalReason } from "@shared";
 
-import { AppError } from "./app-error";
+import { AppError, type ErrorParams } from "./app-error";
 
 export class OtpInvalidError extends AppError {
   readonly code = ErrorCodes.OTP_INVALID;
@@ -71,6 +71,57 @@ export class SuspensionInvalidTransitionError extends AppError {
 export class AccountLockedError extends AppError {
   readonly code = ErrorCodes.ACCOUNT_LOCKED;
   readonly status = 403;
+}
+
+/** Update 5: the confirmation for "delete my account" was wrong. */
+export class ReauthFailedError extends AppError {
+  readonly code = ErrorCodes.REAUTH_FAILED;
+  readonly status = 401;
+
+  /**
+   * `params.reason` (EMAIL_CODE only): EXPIRED or TOO_MANY_ATTEMPTS when
+   * the app should ask for a new code; absent for a wrong proof.
+   */
+  constructor(params: ErrorParams = {}) {
+    super(
+      "Confirmation failed",
+      "That didn't confirm it's you. Check it and try again.",
+      params,
+    );
+  }
+}
+
+/** Update 5: a confirmation method this account does not have. */
+export class ReauthMethodUnavailableError extends AppError {
+  readonly code = ErrorCodes.REAUTH_METHOD_UNAVAILABLE;
+  readonly status = 400;
+}
+
+/** Update 5: DELETE /v1/me without a confirmation, once that is required. */
+export class ReauthRequiredError extends AppError {
+  readonly code = ErrorCodes.REAUTH_REQUIRED;
+  readonly status = 403;
+
+  constructor() {
+    super(
+      "Confirmation required",
+      "Update the app to delete your account: it now asks you to confirm.",
+    );
+  }
+}
+
+/**
+ * Update 5: an application or offer on hold while the other person's
+ * account deletion can still be undone. Nothing on it can change until the
+ * account is restored or erased.
+ */
+export class OnHoldError extends AppError {
+  readonly code = ErrorCodes.ON_HOLD;
+  readonly status = 409;
+
+  constructor() {
+    super("On hold", "This is on hold and can't be changed right now.");
+  }
 }
 
 export class AdminLoginLockedError extends AppError {

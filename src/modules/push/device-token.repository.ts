@@ -61,7 +61,8 @@ export class DeviceTokenRepository {
       where: {
         userId: { in: [...userIds] },
         revokedAt: null,
-        user: { pushEnabled: true },
+        // Update 5: nor for an account deleted this week (or erased).
+        user: { pushEnabled: true, deletedAt: null },
       },
     });
   }
