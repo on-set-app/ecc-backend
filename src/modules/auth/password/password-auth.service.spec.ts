@@ -67,7 +67,13 @@ function makeDeps() {
     hash: jest.fn().mockResolvedValue("scrypt$new"),
     verifyOrDummy: jest.fn().mockResolvedValue(false),
   };
-  const auth = { issueSession: jest.fn().mockResolvedValue(PAIR) };
+  const auth = {
+    issueSession: jest.fn().mockResolvedValue(PAIR),
+    // Update 5: past the restore week by default (ACCOUNT_LOCKED).
+    restoreOrLock: jest.fn(async (_user: unknown, locked: () => Error) => {
+      throw locked();
+    }),
+  };
   const tokens = {
     revokeAllSessionsForUser: jest.fn().mockResolvedValue(undefined),
   };
@@ -233,7 +239,7 @@ describe("PasswordAuthService.login — the failure budget and the session versi
       expect.objectContaining({ id: "user-1" }),
       {},
       false,
-      { sessionVersion: 4 },
+      { sessionVersion: 4, accountRestored: false },
     );
   });
 
@@ -481,6 +487,7 @@ describe("PasswordAuthService.reset — UX phase B1, by code", () => {
       expect.objectContaining({ id: "user-1" }),
       {},
       false,
+      { accountRestored: false },
     );
   });
 

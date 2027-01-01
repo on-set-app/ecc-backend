@@ -42,6 +42,8 @@ import {
   type RedemptionPlan,
 } from "../referral/referral-redemption.service";
 import { GuardianMinors } from "../guardian/guardian-minors";
+import { isRestorable } from "../users/account-hold";
+import { AccountRestoreService } from "../users/account-restore.service";
 import { UsersService } from "../users/users.service";
 
 import { consumeAuthRateLimit } from "./auth-rate-limit";
@@ -127,6 +129,8 @@ export class AuthService {
     private readonly referrals: ReferralRedemptionService,
     // UX phase B7: opens the GUARDIAN account type.
     private readonly guardianMinors: GuardianMinors,
+    // Update 5: a sign-in within the week after a deletion restores it.
+    private readonly restorer: AccountRestoreService,
   ) {}
 
   /**
@@ -162,9 +166,9 @@ export class AuthService {
 
     const user = await this.prisma.user.findUnique({
       where: { email: input.email },
-      select: FINISHED_ACCOUNT_SELECT,
+      select: { ...FINISHED_ACCOUNT_SELECT, erasedAt: true },
     });
-    return { exists: accountExists(user) };
+    return { exists: accountExists(user) || isRestorableAccount(user, now) };
   }
 
   async requestOtp(
@@ -177,12 +181,15 @@ export class AuthService {
     // email/status), "create your account" otherwise.
     const existing = await this.prisma.user.findUnique({
       where: { email: input.email },
-      select: { locale: true, ...FINISHED_ACCOUNT_SELECT },
+      select: { locale: true, erasedAt: true, ...FINISHED_ACCOUNT_SELECT },
     });
     await this.otp.request(input.email, {
       locale: toLoginLocale(existing?.locale ?? input.locale),
       ip: ctx.ip,
-      purpose: accountExists(existing) ? "SIGN_IN" : "SIGN_UP",
+      purpose:
+        accountExists(existing) || isRestorableAccount(existing, new Date())
+          ? "SIGN_IN"
+          : "SIGN_UP",
     });
   }
 
@@ -209,21 +216,31 @@ export class AuthService {
 
     await this.otp.consume(email, codeHash);
 
-    const { user, created } = existing
-      ? { user: existing, created: false }
+    const found = existing
+      ? { user: existing as User, created: false }
       : await this.createUserWithConsent(
           email,
           input.signup as NonNullable<OtpVerifyInput["signup"]>,
         );
+    const { created } = found;
+    let { user } = found;
 
     // Decision H: a deleted account is locked, not gone. The code is consumed
     // first so the door never reveals account state to someone without the
-    // mailbox in hand.
+    // mailbox in hand. Update 5: within the week after the deletion the
+    // code restores it instead (a signup block sent with it is ignored:
+    // the account comes back as it was).
+    let accountRestored = false;
     if (user.deletedAt) {
-      throw new AccountLockedError(
-        "Account locked",
-        "This account was deleted and is locked. Contact support to restore it.",
-      );
+      const restored = await this.restorer.restoreOnSignIn(user);
+      if (!restored) {
+        throw new AccountLockedError(
+          "Account locked",
+          "This account was deleted and is locked. Contact support to restore it.",
+        );
+      }
+      user = restored;
+      accountRestored = true;
     }
 
     if (user.role === "ADMIN") {
@@ -236,7 +253,7 @@ export class AuthService {
       user.emailVerifiedAt === null ? await this.proveEmail(user) : user;
 
     const signedIn =
-      input.signup && !created
+      input.signup && !created && !accountRestored
         ? await this.applySignup(verified, input.signup)
         : verified;
 
@@ -250,7 +267,22 @@ export class AuthService {
     return {
       ...tokenPair(pair, signedIn, this.guardianMinors.isOn()),
       isNewAccount: created,
+      ...(accountRestored ? { accountRestored: true as const } : {}),
     };
+  }
+
+  /**
+   * Update 5, for the password and Apple/Google doors: a sign-in that found
+   * `user` deleted. Within the week: the restored row (the door signs it
+   * in, with accountRestored). Past it: ACCOUNT_LOCKED, as before.
+   */
+  async restoreOrLock<U extends User>(
+    user: U,
+    locked: () => Error,
+  ): Promise<U> {
+    const restored = await this.restorer.restoreOnSignIn(user);
+    if (!restored) throw locked();
+    return restored;
   }
 
   async setRole(
@@ -632,7 +664,7 @@ export class AuthService {
     user: User,
     ctx: AuthContext,
     isNewAccount: boolean,
-    opts: { sessionVersion?: number } = {},
+    opts: { sessionVersion?: number; accountRestored?: boolean } = {},
   ): Promise<TokenPair> {
     const pair = await this.tokens.issuePair({
       userId: user.id,
@@ -644,6 +676,8 @@ export class AuthService {
     return {
       ...tokenPair(pair, user, this.guardianMinors.isOn()),
       isNewAccount,
+      // Update 5: this sign-in brought a deleted account back.
+      ...(opts.accountRestored ? { accountRestored: true as const } : {}),
     };
   }
 
@@ -901,4 +935,28 @@ function signupConsentRows(
     ...row,
     locale: consent.locale,
   }));
+}
+
+/**
+ * Update 5: a deleted account still inside its restore week counts as an
+ * account for email/status and the code email's copy, so the app takes the
+ * sign-in path, whose code restores it. Only one that was finished before
+ * (its profile went down with it).
+ */
+function isRestorableAccount(
+  user: (FinishedAccountCandidate & { readonly erasedAt: Date | null }) | null,
+  now: Date,
+): boolean {
+  if (!user || !isRestorable(user, now)) return false;
+  const profile =
+    user.role === "TALENT"
+      ? user.talentProfile
+      : user.role === "PRODUCER"
+        ? user.producerProfile
+        : null;
+  return (
+    profile !== null &&
+    profile !== undefined &&
+    profile.deletedAt?.getTime() === user.deletedAt?.getTime()
+  );
 }

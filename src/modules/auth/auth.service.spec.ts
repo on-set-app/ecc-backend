@@ -16,6 +16,7 @@ import type { PrismaService } from "../../infra/prisma/prisma.service";
 import type { ReferralRedemptionService } from "../referral/referral-redemption.service";
 import type { UsersService } from "../users/users.service";
 import { GuardianMinors } from "../guardian/guardian-minors";
+import type { AccountRestoreService } from "../users/account-restore.service";
 
 import { AuthService } from "./auth.service";
 import type { OtpService } from "./otp/otp.service";
@@ -60,6 +61,16 @@ function makeUser(overrides: Record<string, unknown> = {}) {
     producerProfile: null,
     ...overrides,
   };
+}
+
+/** Update 5: a talent who deleted their account an hour ago. */
+function restorableTalent() {
+  const deletedAt = new Date(Date.now() - 60 * 60 * 1000);
+  return makeUser({
+    deletedAt,
+    erasedAt: null,
+    talentProfile: { deletedAt },
+  });
 }
 
 /** A row from a sign-up that stopped before the profile (no live profile). */
@@ -119,6 +130,7 @@ function makeDeps(guardianMinors = false) {
     rotate: jest.fn(),
   };
   const users = { recordConsent: jest.fn().mockResolvedValue(undefined) };
+  const restorer = { restoreOnSignIn: jest.fn().mockResolvedValue(null) };
   const service = new AuthService(
     prisma as unknown as PrismaService,
     otp as unknown as OtpService,
@@ -127,8 +139,9 @@ function makeDeps(guardianMinors = false) {
     config as unknown as AppConfigService,
     referrals as unknown as ReferralRedemptionService,
     GuardianMinors.fixed(guardianMinors),
+    restorer as unknown as AccountRestoreService,
   );
-  return { prisma, otp, tokens, users, referrals, service };
+  return { prisma, otp, tokens, users, referrals, restorer, service };
 }
 
 const SIGNUP = {
@@ -193,6 +206,8 @@ describe("AuthService.requestOtp", () => {
       makeUser({ deletedAt: new Date("2026-09-15T10:00:00Z") }),
       "SIGN_UP",
     ],
+    // Update 5: its code restores it, so it gets the sign-in copy.
+    ["an account deleted within the week", restorableTalent(), "SIGN_IN"],
   ])("sends %s the %s copy", async (_label, user, purpose) => {
     const { service, otp, prisma } = makeDeps();
     prisma.user.findUnique.mockResolvedValue(user);
@@ -207,6 +222,7 @@ describe("AuthService.requestOtp", () => {
       where: { email: EMAIL },
       select: {
         locale: true,
+        erasedAt: true,
         role: true,
         deletedAt: true,
         talentProfile: { select: { deletedAt: true } },
@@ -246,6 +262,13 @@ describe("AuthService.emailStatus", () => {
       makeUser({ deletedAt: new Date("2026-09-15T10:00:00Z") }),
       false,
     ],
+    // Update 5: signing in within the week restores it.
+    ["an account deleted within the week", restorableTalent(), true],
+    [
+      "an erased account",
+      { ...restorableTalent(), erasedAt: new Date() },
+      false,
+    ],
   ])(
     "answers %s with exists: %s and nothing else",
     async (_l, user, exists) => {
@@ -265,6 +288,7 @@ describe("AuthService.emailStatus", () => {
           deletedAt: true,
           talentProfile: { select: { deletedAt: true } },
           producerProfile: { select: { deletedAt: true } },
+          erasedAt: true,
         },
       });
       expect(otp.request).not.toHaveBeenCalled();
@@ -780,6 +804,25 @@ describe("AuthService.verifyOtp — signup on an existing account (A1)", () => {
 
     expect(otp.consume).toHaveBeenCalledTimes(1);
     expect(otp.release).not.toHaveBeenCalled();
+  });
+
+  it("restores an account deleted within the week and ignores the signup block (Update 5)", async () => {
+    const { service, prisma, otp, restorer, users } = makeDeps();
+    const deleted = restorableTalent();
+    prisma.user.findUnique.mockResolvedValue(deleted);
+    restorer.restoreOnSignIn.mockResolvedValue({ ...deleted, deletedAt: null });
+
+    const pair = await service.verifyOtp({
+      email: EMAIL,
+      code: "000000",
+      signup: SIGNUP,
+    });
+
+    expect(otp.consume).toHaveBeenCalledTimes(1);
+    expect(restorer.restoreOnSignIn).toHaveBeenCalledWith(deleted);
+    expect(users.recordConsent).not.toHaveBeenCalled();
+    expect(pair.accountRestored).toBe(true);
+    expect(pair.isNewAccount).toBe(false);
   });
 });
 

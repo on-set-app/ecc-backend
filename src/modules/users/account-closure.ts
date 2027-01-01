@@ -28,6 +28,10 @@ import type { Prisma } from "@prisma/client";
 //
 // Nothing here is undone by an admin restore: the account comes back, the
 // cancelled offers and withdrawn applications stay as history.
+//
+// Update 5: deletion no longer runs this. It puts the same rows ON HOLD for
+// the restore week (account-hold.ts), and this wind-down runs at the erase
+// (account-erasure.service.ts), once the account can no longer come back.
 // =============================================================================
 
 export interface ClosureEvents {

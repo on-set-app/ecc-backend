@@ -11,6 +11,11 @@ import { createTestApp, type TestApp } from "../helpers/test-app";
 // can restore it, the erasure job (D4) removes it later.
 // Before Q1.2 a deleted talent kept writing until the access token expired
 // and simply logged back in through the OTP door with the profile intact.
+//
+// Update 5: signing in within the week restores the account on purpose (the
+// door says so with accountRestored); past the week the door is locked and
+// only an admin can bring it back. The full matrix is in
+// account-deletion.spec.ts.
 // =============================================================================
 
 const EMAIL = "account-lock@example.test";
@@ -141,15 +146,25 @@ describe("integration — account lock (delete → refused → restore → back)
       .expect(403);
     expect(refresh.body.code).toBe("ACCOUNT_LOCKED");
 
-    // The OTP door names the lock instead of minting a fresh session.
-    const locked = await otpLogin();
-    expect(locked.status).toBe(403);
-    expect(locked.body.code).toBe("ACCOUNT_LOCKED");
-
     const user = await prisma.user.findUniqueOrThrow({
       where: { phone: NORMALIZED },
     });
     expect(user.deletedAt).not.toBeNull();
+
+    // Past the restore week the OTP door names the lock instead of minting a
+    // fresh session.
+    const eightDaysAgo = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { deletedAt: eightDaysAgo },
+    });
+    await prisma.talentProfile.update({
+      where: { userId: user.id },
+      data: { deletedAt: eightDaysAgo },
+    });
+    const locked = await otpLogin();
+    expect(locked.status).toBe(403);
+    expect(locked.body.code).toBe("ACCOUNT_LOCKED");
 
     // Support restores it from the back office...
     const adminToken = await mintAdmin();
@@ -175,6 +190,32 @@ describe("integration — account lock (delete → refused → restore → back)
     expect(backIn.status).toBe(200);
     const back = backIn.body as TokenPair;
     expect(back.user.id).toBe(user.id);
+    expect(back.accountRestored).toBeUndefined();
+    await request(server())
+      .get("/v1/notifications/me/unread-count")
+      .set("Authorization", `Bearer ${back.accessToken}`)
+      .expect(200);
+  });
+
+  it("within the week the email-code door restores the account and says so", async () => {
+    const login = await otpLogin();
+    const pair = login.body as TokenPair;
+    await request(server())
+      .delete("/v1/me")
+      .set("Authorization", `Bearer ${pair.accessToken}`)
+      .expect(204);
+
+    const backIn = await otpLogin();
+    expect(backIn.status).toBe(200);
+    const back = backIn.body as TokenPair;
+    expect(back.user.id).toBe(pair.user.id);
+    expect(back.accountRestored).toBe(true);
+    const user = await prisma.user.findUniqueOrThrow({
+      where: { id: pair.user.id },
+      include: { talentProfile: true },
+    });
+    expect(user.deletedAt).toBeNull();
+    expect(user.talentProfile?.deletedAt).toBeNull();
     await request(server())
       .get("/v1/notifications/me/unread-count")
       .set("Authorization", `Bearer ${back.accessToken}`)

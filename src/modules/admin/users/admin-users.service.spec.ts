@@ -2,6 +2,7 @@ import { ConflictError, NotFoundError } from "../../../common/errors/app-error";
 import { SuspensionInvalidTransitionError } from "../../../common/errors/domain-errors";
 import type { PrincipalStatusService } from "../../../infra/principal/principal-status.service";
 import type { PrismaService } from "../../../infra/prisma/prisma.service";
+import type { AccountRestoreService } from "../../users/account-restore.service";
 import type { ProducerVerificationService } from "../../verification/producer-verification.service";
 
 import { AdminUserDetail } from "@shared";
@@ -152,14 +153,17 @@ function makeService(prisma = makePrisma()) {
   const producerVerification = {
     summaryForProducer: jest.fn().mockResolvedValue(PENDING_SUMMARY),
   };
+  const restorer = { restoreByAdmin: jest.fn().mockResolvedValue(true) };
   return {
     prisma,
     principals,
     producerVerification,
+    restorer,
     service: new AdminUsersService(
       prisma as unknown as PrismaService,
       principals as unknown as PrincipalStatusService,
       producerVerification as unknown as ProducerVerificationService,
+      restorer as unknown as AccountRestoreService,
     ),
   };
 }
@@ -602,63 +606,51 @@ describe("AdminUsersService.suspend / unsuspend", () => {
 describe("AdminUsersService.restore (decision H — undo a self-delete)", () => {
   const LOCKED_AT = new Date("2026-09-15T10:00:00Z");
 
-  function makeRestorePrisma(deletedAt: Date | null) {
-    const prisma = makePrisma() as ReturnType<typeof makePrisma> & {
-      talentProfile: { updateMany: jest.Mock };
-      producerProfile: { updateMany: jest.Mock };
-      $transaction: jest.Mock;
-    };
+  function deletedPrisma(row: Record<string, unknown>) {
+    const prisma = makePrisma();
     prisma.user.findUnique
-      .mockResolvedValueOnce(userRow({ deletedAt }))
+      .mockResolvedValueOnce(userRow(row))
       .mockResolvedValue(userRow({ deletedAt: null }));
-    prisma.talentProfile.updateMany = jest.fn().mockResolvedValue({ count: 1 });
-    prisma.producerProfile.updateMany = jest
-      .fn()
-      .mockResolvedValue({ count: 0 });
-    prisma.$transaction = jest
-      .fn()
-      .mockResolvedValue([{ count: 1 }, { count: 1 }, { count: 0 }]);
     return prisma;
   }
 
-  it("clears deletedAt on the user and only the profiles locked at the same instant", async () => {
-    const prisma = makeRestorePrisma(LOCKED_AT);
-    const { principals, service } = makeService(prisma);
+  // Update 5: the full restore (account, profiles, the hold) is
+  // AccountRestoreService's, shared with the sign-in doors.
+  it("runs the full restore and answers the restored summary", async () => {
+    const { restorer, service } = makeService(
+      deletedPrisma({ deletedAt: LOCKED_AT, erasedAt: null }),
+    );
 
     const summary = await service.restore("u1");
 
-    expect(prisma.user.updateMany).toHaveBeenCalledWith({
-      where: { id: "u1", deletedAt: LOCKED_AT },
-      data: { deletedAt: null },
-    });
-    // QA 2026-11-02: self-delete forced visibility HIDDEN; restore resets it.
-    expect(prisma.talentProfile.updateMany).toHaveBeenCalledWith({
-      where: { userId: "u1", deletedAt: LOCKED_AT },
-      data: { deletedAt: null, visibility: "PUBLIC" },
-    });
-    expect(prisma.producerProfile.updateMany).toHaveBeenCalledWith({
-      where: { userId: "u1", deletedAt: LOCKED_AT },
-      data: { deletedAt: null },
-    });
-    expect(principals.invalidate).toHaveBeenCalledWith("u1");
+    expect(restorer.restoreByAdmin).toHaveBeenCalledWith("u1");
     expect(summary.deletedAt).toBeNull();
   });
 
   it("refuses with 409 when the account is not deleted", async () => {
-    const prisma = makeRestorePrisma(null);
-    const { service } = makeService(prisma);
+    const { restorer, service } = makeService(
+      deletedPrisma({ deletedAt: null }),
+    );
     await expect(service.restore("u1")).rejects.toBeInstanceOf(ConflictError);
-    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(restorer.restoreByAdmin).not.toHaveBeenCalled();
+  });
+
+  it("refuses with 409 when the account was erased (Update 5)", async () => {
+    const { restorer, service } = makeService(
+      deletedPrisma({ deletedAt: LOCKED_AT, erasedAt: new Date() }),
+    );
+    await expect(service.restore("u1")).rejects.toMatchObject({
+      status: 409,
+      title: "Account was erased",
+    });
+    expect(restorer.restoreByAdmin).not.toHaveBeenCalled();
   });
 
   it("refuses with 409 when someone else restored it first (conditional write lost)", async () => {
-    const prisma = makeRestorePrisma(LOCKED_AT);
-    prisma.$transaction.mockResolvedValue([
-      { count: 0 },
-      { count: 0 },
-      { count: 0 },
-    ]);
-    const { service } = makeService(prisma);
+    const { restorer, service } = makeService(
+      deletedPrisma({ deletedAt: LOCKED_AT, erasedAt: null }),
+    );
+    restorer.restoreByAdmin.mockResolvedValue(false);
     await expect(service.restore("u1")).rejects.toBeInstanceOf(ConflictError);
   });
 });

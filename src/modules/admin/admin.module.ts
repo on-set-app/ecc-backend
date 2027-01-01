@@ -5,6 +5,7 @@ import { RedisModule } from "../../infra/redis/redis.module";
 import { AuthModule } from "../auth/auth.module";
 import { ReferralModule } from "../referral/referral.module";
 import { SkillTaxonomyModule } from "../skill-taxonomy/skill-taxonomy.module";
+import { UsersModule } from "../users/users.module";
 import { VerificationModule } from "../verification/verification.module";
 
 import { AdminAuditController } from "./audit/admin-audit.controller";
@@ -52,6 +53,8 @@ import { SkillTaxonomyWriteRepository } from "./skill-taxonomy/skill-taxonomy-wr
     AdminProducerAccountTypeModule,
     // Round 4 set 3: the producer's verification summary on user detail.
     VerificationModule,
+    // Update 5: the full account restore (AccountRestoreService).
+    UsersModule,
   ],
   controllers: [
     AdminAuthController,

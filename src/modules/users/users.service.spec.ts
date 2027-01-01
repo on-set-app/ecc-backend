@@ -1,5 +1,3 @@
-import type { EventEmitter2 } from "@nestjs/event-emitter";
-
 import { LEGAL_DOC_VERSIONS } from "@shared";
 
 import { NotFoundError } from "../../common/errors/app-error";
@@ -15,7 +13,7 @@ import { GuardianMinors } from "../guardian/guardian-minors";
 import { UsersService } from "./users.service";
 
 type PrismaMock = {
-  user: { findUnique: jest.Mock; update: jest.Mock };
+  user: { findUnique: jest.Mock; update: jest.Mock; updateMany: jest.Mock };
   userConsent: { createMany: jest.Mock };
   talentProfile: { updateMany: jest.Mock };
   producerProfile: { updateMany: jest.Mock };
@@ -31,12 +29,15 @@ type PrismaMock = {
 
 const principals = { invalidate: jest.fn().mockResolvedValue(undefined) };
 const PRINCIPALS = principals as unknown as PrincipalStatusService;
-const EVENTS = { emitAsync: jest.fn() } as unknown as EventEmitter2;
 const APPLE = { revokeForUser: jest.fn() };
 
 function makePrisma(): PrismaMock {
   const prisma: PrismaMock = {
-    user: { findUnique: jest.fn(), update: jest.fn() },
+    user: {
+      findUnique: jest.fn(),
+      update: jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
     userConsent: { createMany: jest.fn().mockResolvedValue({ count: 0 }) },
     talentProfile: { updateMany: jest.fn() },
     producerProfile: { updateMany: jest.fn() },
@@ -71,7 +72,6 @@ describe("UsersService.recordConsent", () => {
     const svc = new UsersService(
       prisma as unknown as PrismaService,
       PRINCIPALS,
-      EVENTS,
       GuardianMinors.fixed(false),
       APPLE as unknown as AppleRevocationService,
     );
@@ -108,7 +108,6 @@ describe("UsersService.recordConsent", () => {
     const svc = new UsersService(
       prisma as unknown as PrismaService,
       PRINCIPALS,
-      EVENTS,
       GuardianMinors.fixed(false),
       APPLE as unknown as AppleRevocationService,
     );
@@ -129,7 +128,7 @@ describe("UsersService.recordConsent", () => {
 });
 
 describe("UsersService.softDeleteAccount", () => {
-  it("soft-deletes user, profiles, and revokes refresh tokens in a single transaction", async () => {
+  it("locks the user, hides the profiles, revokes sessions and puts activity on hold in one transaction", async () => {
     const prisma = makePrisma();
     prisma.user.findUnique.mockResolvedValue({
       id: "u1",
@@ -142,28 +141,76 @@ describe("UsersService.softDeleteAccount", () => {
     const svc = new UsersService(
       prisma as unknown as PrismaService,
       PRINCIPALS,
-      EVENTS,
       GuardianMinors.fixed(false),
       APPLE as unknown as AppleRevocationService,
     );
-    await svc.softDeleteAccount("u1");
+    const { deletedAt } = await svc.softDeleteAccount("u1");
 
-    expect(prisma.user.update).toHaveBeenCalledTimes(1);
-    expect(prisma.talentProfile.updateMany).toHaveBeenCalledTimes(1);
+    expect(prisma.user.updateMany).toHaveBeenCalledWith({
+      where: { id: "u1", deletedAt: null },
+      data: { deletedAt },
+    });
+    // One statement per visibility, each remembering its own.
+    expect(prisma.talentProfile.updateMany).toHaveBeenCalledTimes(3);
+    for (const [visibility] of [
+      ["PUBLIC"],
+      ["APPLICATIONS_ONLY"],
+      ["HIDDEN"],
+    ]) {
+      expect(prisma.talentProfile.updateMany).toHaveBeenCalledWith({
+        where: { userId: "u1", deletedAt: null, visibility },
+        data: {
+          deletedAt,
+          visibility: "HIDDEN",
+          heldFromVisibility: visibility,
+        },
+      });
+    }
     expect(prisma.producerProfile.updateMany).toHaveBeenCalledTimes(1);
     expect(prisma.refreshToken.updateMany).toHaveBeenCalledTimes(1);
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    // The hold, stamped with the lock's instant (nothing withdrawn).
+    expect(prisma.booking.updateMany).toHaveBeenCalledWith({
+      where: { status: "ISSUED", heldAt: null, OR: [{ talentId: "t1" }] },
+      data: { heldAt: deletedAt },
+    });
+    expect(prisma.application.updateMany).toHaveBeenCalledWith({
+      where: {
+        talentId: "t1",
+        status: { in: ["SUBMITTED", "SHORTLISTED"] },
+        heldAt: null,
+      },
+      data: { heldAt: deletedAt },
+    });
     // The lock must bite on the next request, not when the token expires.
     expect(principals.invalidate).toHaveBeenCalledWith("u1");
-
-    const talentCall = prisma.talentProfile.updateMany.mock.calls[0][0];
-    expect(talentCall.data).toMatchObject({ visibility: "HIDDEN" });
-    expect(talentCall.where).toMatchObject({ userId: "u1", deletedAt: null });
     // Sign in with Apple disconnect, after the commit.
     expect(APPLE.revokeForUser).toHaveBeenCalledWith("u1");
     expect(APPLE.revokeForUser.mock.invocationCallOrder[0]).toBeGreaterThan(
       prisma.$transaction.mock.invocationCallOrder[0],
     );
+  });
+
+  it("answers NotFound when a racing delete locked it first", async () => {
+    const prisma = makePrisma();
+    prisma.user.findUnique.mockResolvedValue({
+      id: "u1",
+      deletedAt: null,
+      suspendedAt: null,
+      talentProfile: null,
+      producerProfile: null,
+    });
+    prisma.user.updateMany.mockResolvedValue({ count: 0 });
+    const svc = new UsersService(
+      prisma as unknown as PrismaService,
+      PRINCIPALS,
+      GuardianMinors.fixed(false),
+      APPLE as unknown as AppleRevocationService,
+    );
+    await expect(svc.softDeleteAccount("u1")).rejects.toBeInstanceOf(
+      NotFoundError,
+    );
+    expect(prisma.talentProfile.updateMany).not.toHaveBeenCalled();
   });
 
   it("revokes nothing for an account it does not delete", async () => {
@@ -173,7 +220,6 @@ describe("UsersService.softDeleteAccount", () => {
     const svc = new UsersService(
       prisma as unknown as PrismaService,
       PRINCIPALS,
-      EVENTS,
       GuardianMinors.fixed(false),
       APPLE as unknown as AppleRevocationService,
     );
@@ -189,7 +235,6 @@ describe("UsersService.softDeleteAccount", () => {
     const svc = new UsersService(
       prisma as unknown as PrismaService,
       PRINCIPALS,
-      EVENTS,
       GuardianMinors.fixed(false),
       APPLE as unknown as AppleRevocationService,
     );
@@ -207,7 +252,6 @@ describe("UsersService.softDeleteAccount", () => {
     const svc = new UsersService(
       prisma as unknown as PrismaService,
       PRINCIPALS,
-      EVENTS,
       GuardianMinors.fixed(false),
       APPLE as unknown as AppleRevocationService,
     );
@@ -228,7 +272,6 @@ describe("UsersService.softDeleteAccount — suspension (QA 2026-11-02)", () => 
     const svc = new UsersService(
       prisma as unknown as PrismaService,
       PRINCIPALS,
-      EVENTS,
       GuardianMinors.fixed(false),
       APPLE as unknown as AppleRevocationService,
     );
@@ -245,7 +288,6 @@ describe("UsersService.setFullName", () => {
     const svc = new UsersService(
       prisma as unknown as PrismaService,
       PRINCIPALS,
-      EVENTS,
       GuardianMinors.fixed(false),
       APPLE as unknown as AppleRevocationService,
     );

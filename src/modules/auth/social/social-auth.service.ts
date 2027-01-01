@@ -159,7 +159,12 @@ export class SocialAuthService {
     });
     if (linked && linked.user.role === "ADMIN") throw this.noAccount(input);
     if (linked) {
-      if (linked.user.deletedAt) throw accountLocked();
+      // Update 5: within the week after a deletion this restores it; past
+      // it, ACCOUNT_LOCKED as before.
+      const accountRestored = linked.user.deletedAt !== null;
+      const owner = accountRestored
+        ? await this.auth.restoreOrLock(linked.user, accountLocked)
+        : linked.user;
       await this.prisma.authIdentity.update({
         where: { id: linked.id },
         data: {
@@ -171,8 +176,8 @@ export class SocialAuthService {
           isPrivateRelay: identity.isPrivateRelay,
         },
       });
-      const user = await this.fillName(linked.user, fullName);
-      return this.auth.issueSession(user, ctx, false);
+      const user = await this.fillName(owner, fullName);
+      return this.auth.issueSession(user, ctx, false, { accountRestored });
     }
 
     // 2. Past here only an email the provider vouches for counts.
@@ -183,9 +188,12 @@ export class SocialAuthService {
       where: { email: identity.email },
     });
     if (byEmail && byEmail.role !== "ADMIN") {
-      if (byEmail.deletedAt) throw accountLocked();
-      const user = await this.link(byEmail, identity, fullName, now);
-      return this.auth.issueSession(user, ctx, false);
+      const accountRestored = byEmail.deletedAt !== null;
+      const owner = accountRestored
+        ? await this.auth.restoreOrLock(byEmail, accountLocked)
+        : byEmail;
+      const user = await this.link(owner, identity, fullName, now);
+      return this.auth.issueSession(user, ctx, false, { accountRestored });
     }
 
     // 4. Nobody to sign in to.

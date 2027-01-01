@@ -6,7 +6,8 @@ import { arabicMinutes, type RenderedEmail } from "./login-code.template";
 
 // =============================================================================
 // UX phase B1: the 6-digit code emailed to an existing account, in Arabic
-// (first) and English — a password reset, or the proof of its address.
+// (first) and English — a password reset, the proof of its address, or
+// (Update 5) the confirmation before deleting it.
 // -----------------------------------------------------------------------------
 // Same layout and voice as the login-code email (login-code.template.ts):
 // the code in the subject, Egyptian colloquial Arabic, gender-neutral, the
@@ -34,6 +35,30 @@ interface Copy {
 
 function copyFor(input: AccountCodeTemplateInput): Copy {
   const { code, purpose, locale, expiresInMinutes: minutes } = input;
+  // Update 5: the confirmation asked before deleting an account that has no
+  // password and no Apple/Google sign-in.
+  if (purpose === "ACCOUNT_DELETION") {
+    return locale === "ar"
+      ? {
+          subject: `كود تأكيد مسح الحساب على ON-SET: ${code}`,
+          intro: "وصلنا طلب لمسح حسابك على ON-SET. لو انت اللي طلبت، ده الكود:",
+          expiry: `الكود بيشتغل مرة واحدة، وصلاحيته بتخلص بعد ${arabicMinutes(minutes)}.`,
+          update: null,
+          ignore:
+            "لو ماطلبتش مسح الحساب، ماتدخلش الكود في أي مكان، وحسابك هيفضل زي ما هو.",
+          neverAsk: "فريق ON-SET عمره ما هيطلب منك الكود ده.",
+        }
+      : {
+          subject: `Your ON-SET account deletion code: ${code}`,
+          intro:
+            "We got a request to delete your ON-SET account. If it was you, your code:",
+          expiry: `It works once and expires in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`,
+          update: null,
+          ignore:
+            "If you didn't ask to delete your account, don't enter this code anywhere. Your account stays as it is.",
+          neverAsk: "The ON-SET team will never ask you for this code.",
+        };
+  }
   const reset = purpose === "PASSWORD_RESET";
   if (locale === "ar") {
     return {

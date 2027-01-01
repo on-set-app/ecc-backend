@@ -230,6 +230,20 @@ const EnvObject = z.object({
   // (default) keeps today's rule that every account and role is for adults.
   GUARDIAN_MINORS: GuardianMinorsSwitch,
 
+  // Update 5: account deletion. ACCOUNT_DELETE_REQUIRE_REAUTH "on" makes the
+  // old unconfirmed DELETE /v1/me answer 403 REAUTH_REQUIRED (turn it on once
+  // app versions without the confirmation are gone). ACCOUNT_ERASURE_ENABLED
+  // "on" lets the erase job remove accounts deleted more than
+  // ACCOUNT_RESTORE_WINDOW_DAYS ago. Both "off" by default.
+  ACCOUNT_DELETE_REQUIRE_REAUTH: z.preprocess(
+    (v) => (v === "" ? undefined : v),
+    z.enum(["on", "off"]).default("off"),
+  ),
+  ACCOUNT_ERASURE_ENABLED: z.preprocess(
+    (v) => (v === "" ? undefined : v),
+    z.enum(["on", "off"]).default("off"),
+  ),
+
   CORS_ALLOWED_ORIGINS: z
     .string()
     .default("")
@@ -398,6 +412,14 @@ export interface ReadinessConfig {
   readonly matchCap: boolean;
 }
 
+/** Update 5: ACCOUNT_DELETE_REQUIRE_REAUTH and ACCOUNT_ERASURE_ENABLED. */
+export interface AccountDeletionConfig {
+  /** The old unconfirmed DELETE /v1/me is refused. */
+  readonly requireReauth: boolean;
+  /** The erase job removes accounts past the restore window. */
+  readonly erasureEnabled: boolean;
+}
+
 /** UX phase B7: GUARDIAN_MINORS. */
 export interface GuardianMinorsConfig {
   /** Guardian accounts, their child profiles and roles for minors. */
@@ -437,6 +459,8 @@ export interface AppConfig {
   readonly readiness?: ReadinessConfig;
   /** UX phase B7. Optional for the same reason as `readiness`. */
   readonly guardianMinors?: GuardianMinorsConfig;
+  /** Update 5. Optional for the same reason as `readiness`. */
+  readonly accountDeletion?: AccountDeletionConfig;
   readonly auth: {
     readonly accessSecret: string;
     readonly refreshSecret: string;
@@ -532,6 +556,10 @@ export function buildAppConfig(env: Env): AppConfig {
     },
     readiness: { matchCap: env.READINESS_MATCH_CAP === "on" },
     guardianMinors: { enabled: env.GUARDIAN_MINORS === "on" },
+    accountDeletion: {
+      requireReauth: env.ACCOUNT_DELETE_REQUIRE_REAUTH === "on",
+      erasureEnabled: env.ACCOUNT_ERASURE_ENABLED === "on",
+    },
     auth: {
       accessSecret: env.JWT_ACCESS_SECRET,
       refreshSecret: env.JWT_REFRESH_SECRET,

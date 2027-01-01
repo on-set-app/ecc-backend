@@ -78,6 +78,8 @@ function makeProducer(
 function makeProject(overrides: Partial<Project> = {}): Project {
   const now = new Date("2026-04-01T00:00:00Z");
   return {
+    heldAt: null,
+    heldFromStatus: null,
     hiddenAt: null,
     hiddenReason: null,
     hiddenBy: null,
@@ -118,6 +120,7 @@ function makeProject(overrides: Partial<Project> = {}): Project {
 function makeRole(overrides: Partial<Role> = {}): Role {
   const now = new Date("2026-04-01T00:00:00Z");
   return {
+    heldAt: null,
     id: "role1",
     projectId: "proj1",
     title: "Lead Detective",
@@ -161,6 +164,7 @@ function makeCreditRow(overrides: Partial<Booking> = {}): CreditRow {
   const project = makeProject();
   const role = makeRole();
   const booking: Booking = {
+    heldAt: null,
     id: "b1",
     applicationId: "app1",
     roleId: "role1",

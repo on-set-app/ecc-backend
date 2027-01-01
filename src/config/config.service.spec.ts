@@ -368,6 +368,46 @@ describe("ON-SET 2 security config (client links)", () => {
     });
   });
 
+  describe("Update 5: account deletion switches", () => {
+    it("are both off by default, and when empty", () => {
+      expect(
+        AppConfigService.fromProcessEnv(validEnv()).accountDeletion,
+      ).toEqual({ requireReauth: false, erasureEnabled: false });
+      expect(
+        AppConfigService.fromProcessEnv({
+          ...validEnv(),
+          ACCOUNT_DELETE_REQUIRE_REAUTH: "",
+          ACCOUNT_ERASURE_ENABLED: "",
+        }).accountDeletion,
+      ).toEqual({ requireReauth: false, erasureEnabled: false });
+    });
+
+    it("read on and off, each on its own", () => {
+      expect(
+        AppConfigService.fromProcessEnv({
+          ...validEnv(),
+          ACCOUNT_DELETE_REQUIRE_REAUTH: "on",
+        }).accountDeletion,
+      ).toEqual({ requireReauth: true, erasureEnabled: false });
+      expect(
+        AppConfigService.fromProcessEnv({
+          ...validEnv(),
+          ACCOUNT_ERASURE_ENABLED: "on",
+          ACCOUNT_DELETE_REQUIRE_REAUTH: "off",
+        }).accountDeletion,
+      ).toEqual({ requireReauth: false, erasureEnabled: true });
+    });
+
+    it("refuse anything else, naming the variable", () => {
+      expect(() =>
+        AppConfigService.fromProcessEnv({
+          ...validEnv(),
+          ACCOUNT_ERASURE_ENABLED: "true",
+        }),
+      ).toThrow(/ACCOUNT_ERASURE_ENABLED/);
+    });
+  });
+
   describe("round 4: Apple/Google client ids", () => {
     it("defaults to no client ids", () => {
       const svc = AppConfigService.fromProcessEnv(validEnv());

@@ -42,6 +42,7 @@ import {
   ApplicationInvalidTransitionError,
   ApplicationNotAllowedError,
   MinorConsentRequiredError,
+  OnHoldError,
   RoleNotOpenError,
 } from "../../common/errors/domain-errors";
 import { isUniqueViolation } from "../../common/errors/prisma-errors";
@@ -481,6 +482,8 @@ export class ApplicationService {
       applicationId,
       ProjectActions.APPLICANT_VIEW,
     );
+    // Update 5: not shown while on hold, as it is not listed.
+    if (found.heldAt) throw new NotFoundError("Application not found");
     // Opening the applicant counts as seeing it, the same as the applicant
     // list does (ProjectService.markApplicationsSeen). The talent reads
     // this as "Seen". UX phase B6: any team member's open counts (the stamp
@@ -510,11 +513,13 @@ export class ApplicationService {
     applicationId: string,
     action: ProjectAction,
   ): Promise<ProjectPermission> {
-    const { permission } = await this.expectProducerAccess(
+    const { app, permission } = await this.expectProducerAccess(
       userId,
       applicationId,
       action,
     );
+    // Update 5: its notes are not shown while it is on hold either.
+    if (app.heldAt) throw new NotFoundError("Application not found");
     return permission;
   }
 
@@ -658,9 +663,12 @@ export class ApplicationService {
     // An application whose talent has blocked the project's producer is
     // closed: SKIPPED, like one already out of the running, never a failed
     // batch (round 4 simplification 02).
+    // Update 5: one on hold is SKIPPED the same way.
     const rejectable = ids.filter((id) => {
       const app = byId.get(id) as ApplicationWithEmbeds;
-      return LEAVABLE.includes(app.status) && !isClosedToProducer(app);
+      return (
+        LEAVABLE.includes(app.status) && !isClosedToProducer(app) && !app.heldAt
+      );
     });
     const moved =
       rejectable.length > 0
@@ -1025,5 +1033,8 @@ function isClosedToProducer(app: ApplicationWithEmbeds): boolean {
 }
 
 function assertOpenToProducer(app: ApplicationWithEmbeds): void {
+  // Update 5: its talent deleted their account this week; nothing changes
+  // on it until they are back or it is wound down at the erase.
+  if (app.heldAt) throw new OnHoldError();
   if (isClosedToProducer(app)) throw new ApplicationClosedError();
 }

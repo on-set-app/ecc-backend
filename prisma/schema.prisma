@@ -646,6 +646,11 @@ model User {
   createdAt                 DateTime      @default(now())
   updatedAt                 DateTime      @updatedAt
   deletedAt                 DateTime?
+  // Update 5: set once the erase job has removed the account's personal
+  // data (the row stays as an anonymised tombstone for the records the
+  // privacy text keeps). A deleted account can be restored until
+  // deletedAt + ACCOUNT_RESTORE_WINDOW_DAYS, never once erased.
+  erasedAt                  DateTime?
 
   // The talent's PERSONAL referral code (at most one: ownerUserId is unique).
   personalReferralCode ReferralCode?        @relation("ReferralCodeOwner")
@@ -824,6 +829,8 @@ model PasswordResetToken {
 enum AccountCodePurpose {
   PASSWORD_RESET
   EMAIL_VERIFICATION
+  // Update 5: confirms "delete my account" for an email-code-only account.
+  ACCOUNT_DELETION
 }
 
 model AccountCode {
@@ -996,6 +1003,10 @@ model TalentProfile {
   lastActiveAt DateTime     @default(now())
 
   visibility        ProfileVisibility     @default(PUBLIC)
+  // Update 5: a self-delete forces visibility HIDDEN for the hold; this is
+  // the value a restore puts back (NULL on accounts deleted before it
+  // existed, which come back PUBLIC as the admin restore always did).
+  heldFromVisibility ProfileVisibility?
   hideAge           Boolean               @default(false)
   locationPrecision LocationPrecision     @default(CITY)
   blockedProducers  String[]              @default([])
@@ -1301,6 +1312,11 @@ model Project {
   // work ended, not by when the project was drafted — and CLOSED rows that
   // predate this column read as NULL rather than as "closed at the epoch".
   closedAt         DateTime?
+  // Update 5: the producer deleted their account and this live project was
+  // closed for the hold (closedAt = heldAt = User.deletedAt). heldFromStatus
+  // is the status a restore puts back.
+  heldAt           DateTime?
+  heldFromStatus   ProjectStatus?
   // UX phase B3b: when the producer archived this project (took it off
   // discovery, back to the drafts). Read only while status = DRAFT; submit,
   // close and account closure clear it.
@@ -1492,6 +1508,9 @@ model Role {
   payAmountEgp      Int?
   description       String
   closedAt          DateTime?
+  // Update 5: closed with its project for the producer's account-deletion
+  // hold (closedAt = heldAt = User.deletedAt); a restore reopens it.
+  heldAt            DateTime?
   // ON-SET Phase 7: set by the apply-deadline cron alongside closedAt, and
   // by nothing else. It is the marker that makes reopen safe — a role the
   // producer closes deliberately (Phase 9) gets closedAt with this left
@@ -1552,6 +1571,11 @@ model Application {
   // than a per-user read model because a producer team is 1:1 with a user
   // until team management ships (Phase 10) — cheap to migrate away from.
   producerSeenAt        DateTime?
+  // Update 5: the talent deleted their account and this open application is
+  // on hold (the same instant as User.deletedAt). Hidden from the producer
+  // and closed to every change until a restore clears it or the erase job
+  // withdraws it.
+  heldAt                DateTime?
 
   bookings          Booking[]
   // Sprint 6: 0..1 thread per application. Auto-created when the
@@ -1697,6 +1721,11 @@ model Thread {
   // SYSTEM messages still land (so post-close booking events can still
   // narrate). Closed threads remain readable indefinitely for paper trail.
   closedAt           DateTime?
+  // Update 5: closed for a party's account-deletion hold (closedAt = heldAt
+  // = User.deletedAt). heldFromStatus is the conversationStatus a restore
+  // puts back.
+  heldAt             DateTime?
+  heldFromStatus     ConversationStatus?
   // ON-SET Phase 2: denormalized inbox state, maintained ONLY by
   // MessagingListener on booking/application transitions (see
   // shared/enums ConversationStatus for semantics). Read paths must
@@ -1908,6 +1937,11 @@ model Booking {
   acceptedAt         DateTime?
   declinedAt         DateTime?
   cancelledAt        DateTime?
+  // Update 5: an ISSUED offer whose talent or producer deleted their account
+  // (the same instant as User.deletedAt). Hidden from the other side and
+  // closed to every change until a restore clears it or the erase job
+  // cancels it.
+  heldAt             DateTime?
   completedAt        DateTime?
 
   // ON-SET Phase 6 — talent's answer to "were you paid on time?".

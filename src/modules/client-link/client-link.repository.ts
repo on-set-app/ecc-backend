@@ -270,7 +270,8 @@ export class ClientLinkRepository {
     { id: string; status: string; talent: { blockedProducers: string[] } }[]
   > {
     return this.prisma.application.findMany({
-      where: { roleId, id: { in: [...applicationIds] } },
+      // Update 5: an application on hold cannot be put on a client link.
+      where: { roleId, id: { in: [...applicationIds] }, heldAt: null },
       select: {
         id: true,
         status: true,

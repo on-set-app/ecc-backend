@@ -30,10 +30,12 @@ import {
   type ProjectPermission,
 } from "@shared";
 
+import { AppConfigService } from "../../src/config/config.service";
 import { PrismaService } from "../../src/infra/prisma/prisma.service";
 import { RedisService } from "../../src/infra/redis/redis.service";
 import { TokenService } from "../../src/modules/auth/tokens/token.service";
 import { BadgeRepository } from "../../src/modules/push/badge.repository";
+import { AccountErasureService } from "../../src/modules/users/account-erasure.service";
 import { createTestApp, type TestApp } from "../helpers/test-app";
 
 interface Person {
@@ -2334,7 +2336,7 @@ describe("integration — project team (UX phase B6)", () => {
   // 5. Account closure
   // ===========================================================================
 
-  it("closing an account ends its memberships, its teams, its pending invites and a member's client links", async () => {
+  it("closing an account leaves its teams alone for the restore week; the erase ends its memberships, teams, pending invites and a member's client links", async () => {
     const w = await world();
     await invite(w.owner, w.projectId, "pending@example.com").expect(201);
     const second = await liveProject(w.editor, w.adminToken, "Editor Project");
@@ -2349,46 +2351,73 @@ describe("integration — project team (UX phase B6)", () => {
       })
       .expect(201);
 
-    // A member closes their account: their membership goes.
-    await http()
-      .delete("/v1/me")
-      .set("Authorization", bearer(w.viewer.token))
-      .expect(204);
+    // Update 5: the three close their accounts. For the restore week the
+    // teams, invites and links stay as they are (a sign-in brings the
+    // account back to them).
+    for (const who of [w.viewer, w.owner, w.editor]) {
+      await http()
+        .delete("/v1/me")
+        .set("Authorization", bearer(who.token))
+        .expect(204);
+    }
     expect(
       await prisma.projectMember.count({ where: { userId: w.viewer.userId } }),
-    ).toBe(0);
-
-    // An owner closes theirs: the team and the pending invites go.
-    await http()
-      .delete("/v1/me")
-      .set("Authorization", bearer(w.owner.token))
-      .expect(204);
-    expect(
-      await prisma.projectMember.count({ where: { projectId: w.projectId } }),
-    ).toBe(0);
+    ).toBe(1);
     expect(
       await prisma.projectInvite.findFirstOrThrow({
         where: { projectId: w.projectId },
       }),
-    ).toMatchObject({ status: "REVOKED" });
-    // Other teams are untouched.
-    expect(
-      await prisma.projectMember.count({
-        where: { projectId: second.projectId },
-      }),
-    ).toBe(1);
-
-    // A member who made a client link closes their account: it goes off.
-    await http()
-      .delete("/v1/me")
-      .set("Authorization", bearer(w.editor.token))
-      .expect(204);
+    ).toMatchObject({ status: "PENDING" });
     expect(
       (
         await prisma.clientLink.findUniqueOrThrow({
           where: { id: memberLink.body.id as string },
         })
       ).disabledAt,
-    ).not.toBeNull();
+    ).toBeNull();
+
+    // Past the week, the erase (switch on) ends them.
+    const gone = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+    await prisma.user.updateMany({
+      where: { id: { in: [w.viewer.userId, w.owner.userId, w.editor.userId] } },
+      data: { deletedAt: gone },
+    });
+    const config = ctx.app.get(AppConfigService);
+    const erasure = jest
+      .spyOn(config, "accountDeletion", "get")
+      .mockReturnValue({ requireReauth: false, erasureEnabled: true });
+    try {
+      await ctx.app.get(AccountErasureService).eraseDueAccounts(new Date());
+    } finally {
+      erasure.mockRestore();
+    }
+    for (const who of [w.viewer, w.owner, w.editor]) {
+      expect(
+        (await prisma.user.findUniqueOrThrow({ where: { id: who.userId } }))
+          .erasedAt,
+      ).not.toBeNull();
+    }
+    expect(
+      await prisma.projectMember.count({ where: { userId: w.viewer.userId } }),
+    ).toBe(0);
+    expect(
+      await prisma.projectMember.count({ where: { projectId: w.projectId } }),
+    ).toBe(0);
+    expect(
+      await prisma.projectInvite.count({ where: { projectId: w.projectId } }),
+    ).toBe(0);
+    expect(
+      await prisma.clientLink.count({
+        where: { id: memberLink.body.id as string },
+      }),
+    ).toBe(0);
+    // The reviewer's own account is untouched.
+    expect(
+      (
+        await prisma.user.findUniqueOrThrow({
+          where: { id: w.reviewer.userId },
+        })
+      ).deletedAt,
+    ).toBeNull();
   });
 });

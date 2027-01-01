@@ -145,6 +145,8 @@ function makeProducerRepo(
 
 function makeProject(): Project {
   return {
+    heldAt: null,
+    heldFromStatus: null,
     hiddenAt: null,
     hiddenReason: null,
     hiddenBy: null,
@@ -183,6 +185,7 @@ function makeProject(): Project {
 
 function makeRole(): Role & { project: Project } {
   return {
+    heldAt: null,
     id: "r1",
     projectId: "proj1",
     title: "Lead actor",
@@ -224,6 +227,8 @@ function makeThreadRow(
   overrides: Partial<Thread> = {},
 ): ThreadWithApplicationStatus & { _count: { messages: number } } {
   return {
+    heldAt: null,
+    heldFromStatus: null,
     id: "th1",
     applicationId: "a1",
     talentId: "t1",

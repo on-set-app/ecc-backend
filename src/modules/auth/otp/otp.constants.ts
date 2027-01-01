@@ -43,4 +43,10 @@ export const RATE_LIMIT_SCOPES = {
   VERIFY_SEND_USER_DAY: "email-verify-send:user-day",
   CODE_GUESS_HOUR: "code-guess:email",
   CODE_GUESS_DAY: "code-guess:email-day",
+  // Update 5: confirming an account deletion. REAUTH_USER counts failed
+  // confirmations only, as LOGIN_EMAIL does; the code sends are counted as
+  // the verification sends are.
+  REAUTH_USER: "account-delete-reauth:user",
+  DELETE_SEND_USER: "account-delete-send:user",
+  DELETE_SEND_IP: "account-delete-send:ip",
 } as const satisfies Record<string, string>;

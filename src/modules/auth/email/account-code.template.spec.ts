@@ -56,4 +56,27 @@ describe("renderAccountCodeEmail", () => {
     expect(ar.subject).toBe("كود تأكيد الإيميل على ON-SET: 777001");
     expect(ar.text).not.toContain("تحديث ON-SET");
   });
+
+  it("renders the account deletion email in both languages (Update 5)", () => {
+    const en = renderAccountCodeEmail({
+      code: "530912",
+      purpose: "ACCOUNT_DELETION",
+      locale: "en",
+      expiresInMinutes: 15,
+    });
+    const ar = renderAccountCodeEmail({
+      code: "530912",
+      purpose: "ACCOUNT_DELETION",
+      locale: "ar",
+      expiresInMinutes: 15,
+    });
+
+    expect(en.subject).toBe("Your ON-SET account deletion code: 530912");
+    expect(en.text).toContain("delete your ON-SET account");
+    expect(en.text).toContain("don't enter this code");
+    expect(en.text).not.toContain("update ON-SET");
+    expect(ar.subject).toBe("كود تأكيد مسح الحساب على ON-SET: 530912");
+    expect(ar.html).toContain('dir="rtl"');
+    expect(ar.html).toContain('dir="ltr">530912<');
+  });
 });

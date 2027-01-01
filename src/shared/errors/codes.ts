@@ -366,6 +366,19 @@ export const ErrorCodes = {
   // are rejected and the OTP door returns this until an admin restores it or
   // the erasure job removes it.
   ACCOUNT_LOCKED: "ACCOUNT_LOCKED",
+  // Update 5: "delete my account" asks the owner to confirm first (password,
+  // Apple, Google or an emailed code). REAUTH_FAILED: the confirmation was
+  // wrong (a wrong password or code, another Apple/Google account, a token
+  // that does not verify). REAUTH_METHOD_UNAVAILABLE: a method this account
+  // does not have (GET /v1/me/deletion lists the ones it has).
+  // REAUTH_REQUIRED: the old unconfirmed DELETE /v1/me once the server
+  // switch ACCOUNT_DELETE_REQUIRE_REAUTH is on.
+  REAUTH_FAILED: "REAUTH_FAILED",
+  REAUTH_METHOD_UNAVAILABLE: "REAUTH_METHOD_UNAVAILABLE",
+  REAUTH_REQUIRED: "REAUTH_REQUIRED",
+  // Update 5: the application or offer is on hold while the other person's
+  // account deletion can still be undone; nothing on it can change.
+  ON_HOLD: "ON_HOLD",
   // Q1.10 (QA A-03): per-email lockout is visible to the operator — after the
   // threshold only, so it is not an enumeration oracle.
   ADMIN_LOGIN_LOCKED: "ADMIN_LOGIN_LOCKED",

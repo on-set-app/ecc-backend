@@ -10,6 +10,8 @@ import { UsersModule } from "../users/users.module";
 import { AccountCodeService } from "./account-code/account-code.service";
 import { EmailVerificationService } from "./account-code/email-verification.service";
 import { AuthRateLimitSweepCron } from "./auth-rate-limit-sweep.cron";
+import { AccountDeletionController } from "./account-deletion/account-deletion.controller";
+import { AccountDeletionService } from "./account-deletion/account-deletion.service";
 import { AppleModule } from "./apple/apple.module";
 import { AuthController } from "./auth.controller";
 import { AuthService } from "./auth.service";
@@ -36,9 +38,11 @@ import { TokenService } from "./tokens/token.service";
     // Sign in with Apple disconnect (SocialAuthService keeps the token).
     AppleModule,
   ],
-  controllers: [AuthController],
+  controllers: [AuthController, AccountDeletionController],
   providers: [
     AuthService,
+    // Update 5: deleting an account with a confirmation.
+    AccountDeletionService,
     AuthRateLimitSweepCron,
     OtpService,
     TokenService,

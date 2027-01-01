@@ -17,7 +17,9 @@ import {
   type AuthUser,
 } from "../../common/decorators/current-user.decorator";
 import { RoleScope } from "../../common/decorators/role-scope.decorator";
+import { ReauthRequiredError } from "../../common/errors/domain-errors";
 import { ZodValidationPipe } from "../../common/pipes/zod-validation.pipe";
+import { AppConfigService } from "../../config/config.service";
 import {
   AuditService,
   type AuditRequestContext,
@@ -40,6 +42,7 @@ export class UsersController {
   constructor(
     private readonly users: UsersService,
     private readonly audit: AuditService,
+    private readonly config: AppConfigService,
   ) {}
 
   // UX phase B1: the signed-in account, as TokenPair.user describes it.
@@ -48,12 +51,18 @@ export class UsersController {
     return this.users.me(user.userId);
   }
 
+  // The older app's "delete my account", without a confirmation: the same
+  // lock and one-week hold as POST /v1/me/deletion. Update 5: refused with
+  // 403 REAUTH_REQUIRED once ACCOUNT_DELETE_REQUIRE_REAUTH is on.
   @Delete()
   @HttpCode(204)
   async deleteOwnAccount(
     @CurrentUser() user: AuthUser,
     @AuditCtx() ctx: AuditRequestContext,
   ): Promise<void> {
+    if (this.config.accountDeletion.requireReauth) {
+      throw new ReauthRequiredError();
+    }
     await this.users.softDeleteAccount(user.userId);
     // Q1.9 (QA F-23): locking an account is a moderation-grade event.
     await this.audit.log(

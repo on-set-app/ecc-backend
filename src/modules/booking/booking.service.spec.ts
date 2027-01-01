@@ -112,6 +112,8 @@ function makeProducerRepo(
 
 function makeProject(overrides: Partial<Project> = {}): Project {
   return {
+    heldAt: null,
+    heldFromStatus: null,
     hiddenAt: null,
     hiddenReason: null,
     hiddenBy: null,
@@ -151,6 +153,7 @@ function makeProject(overrides: Partial<Project> = {}): Project {
 
 function makeRole(overrides: Partial<Role> = {}): Role & { project: Project } {
   return {
+    heldAt: null,
     id: "r1",
     projectId: "proj1",
     title: "Lead actor",
@@ -248,6 +251,7 @@ function makeTalent(overrides: Partial<TalentProfile> = {}): TalentProfile & {
     completeness: 80,
     lastActiveAt: new Date(),
     visibility: "PUBLIC",
+    heldFromVisibility: null,
     hideAge: false,
     locationPrecision: "CITY",
     blockedProducers: [],
@@ -351,6 +355,7 @@ function makeBookingRow(
   overrides: Partial<BookingWithEmbeds> = {},
 ): BookingWithEmbeds {
   return {
+    heldAt: null,
     id: "b1",
     applicationId: "a1",
     roleId: "r1",

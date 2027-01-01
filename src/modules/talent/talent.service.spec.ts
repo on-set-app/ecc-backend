@@ -174,6 +174,7 @@ function baseProfile(overrides: Partial<TalentProfile> = {}): TalentProfile {
     completeness: 0,
     lastActiveAt: now,
     visibility: "PUBLIC",
+    heldFromVisibility: null,
     hideAge: false,
     locationPrecision: "CITY",
     blockedProducers: [],

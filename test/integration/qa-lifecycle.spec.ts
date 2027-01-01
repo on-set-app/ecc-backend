@@ -12,7 +12,7 @@ import { createTestApp, type TestApp } from "../helpers/test-app";
 //   - SYSTEM lines render for the viewer (side + locale); the actor's own
 //     line never counts as unread for them; unread respects the read mark.
 //   - Blocks stop messaging in both directions.
-//   - Account deletion cascades (producer and talent) and its refresh code.
+//   - Account deletion holds (producer and talent) and its refresh code.
 // Rows are seeded straight through Prisma; the flows under test go through
 // HTTP so guards, listeners and the raw unread query all run for real.
 // =============================================================================
@@ -533,28 +533,37 @@ describe("integration — QA lifecycle slice", () => {
     return booking.id;
   }
 
-  it("deleting a producer closes their calls, cancels offers and flags confirmed bookings", async () => {
+  // Update 5: deleting puts the account's open work on hold for the restore
+  // week instead of winding it down; the wind-down (and its notices) runs at
+  // the erase. account-deletion.spec.ts covers restore and erase.
+  it("deleting a producer holds their calls and offers and flags confirmed bookings, without telling anyone yet", async () => {
     const w = await seed();
     const threadId = await shortlist(w);
     const issuedId = await issuedBooking(w);
     const acceptedId = await secondTalentWithAcceptedBooking(w);
+    await prisma.notification.deleteMany();
 
     await request(server())
       .delete("/v1/me")
       .set("Authorization", `Bearer ${w.producerToken}`)
       .expect(204);
+    const { deletedAt } = await prisma.user.findUniqueOrThrow({
+      where: { id: w.producerUserId },
+    });
 
     const project = await prisma.project.findUniqueOrThrow({
       where: { id: w.projectId },
       include: { roles: true },
     });
     expect(project.status).toBe("CLOSED");
+    expect(project.heldFromStatus).toBe("PUBLISHED");
     expect(project.roles.every((r) => r.closedAt !== null)).toBe(true);
 
     const issued = await prisma.booking.findUniqueOrThrow({
       where: { id: issuedId },
     });
-    expect(issued.status).toBe("CANCELLED");
+    expect(issued.status).toBe("ISSUED");
+    expect(issued.heldAt).toEqual(deletedAt);
 
     const accepted = await prisma.booking.findUniqueOrThrow({
       where: { id: acceptedId },
@@ -571,49 +580,51 @@ describe("integration — QA lifecycle slice", () => {
       where: { id: threadId },
     });
     expect(thread.conversationStatus).toBe("ARCHIVED");
+    expect(thread.heldFromStatus).not.toBeNull();
 
-    // The talent is told through the ordinary booking.cancelled path.
-    const notice = await eventually(
-      () =>
-        prisma.notification.findFirst({
-          where: { userId: w.talentUserId, type: "BOOKING_CANCELLED" },
-        }),
-      (n) => n !== null,
-    );
-    expect(notice).not.toBeNull();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(
+      await prisma.notification.count({
+        where: { userId: w.talentUserId, type: "BOOKING_CANCELLED" },
+      }),
+    ).toBe(0);
   });
 
-  it("deleting a talent withdraws applications, cancels offers and closes threads", async () => {
+  it("deleting a talent holds applications and offers and closes threads, without telling anyone yet", async () => {
     const w = await seed();
     await shortlist(w);
     const issuedId = await issuedBooking(w);
+    await prisma.notification.deleteMany();
 
     await request(server())
       .delete("/v1/me")
       .set("Authorization", `Bearer ${w.talentToken}`)
       .expect(204);
+    const { deletedAt } = await prisma.user.findUniqueOrThrow({
+      where: { id: w.talentUserId },
+    });
 
     const app = await prisma.application.findUniqueOrThrow({
       where: { id: w.applicationId },
     });
-    expect(app.status).toBe("WITHDRAWN");
+    expect(app.status).toBe("SHORTLISTED");
+    expect(app.heldAt).toEqual(deletedAt);
     const issued = await prisma.booking.findUniqueOrThrow({
       where: { id: issuedId },
     });
-    expect(issued.status).toBe("CANCELLED");
+    expect(issued.status).toBe("ISSUED");
+    expect(issued.heldAt).toEqual(deletedAt);
     const open = await prisma.thread.count({
       where: { talentId: w.talentId, closedAt: null },
     });
     expect(open).toBe(0);
 
-    const notice = await eventually(
-      () =>
-        prisma.notification.findFirst({
-          where: { userId: w.producerUserId, type: "APPLICATION_WITHDRAWN" },
-        }),
-      (n) => n !== null,
-    );
-    expect(notice).not.toBeNull();
+    await new Promise((r) => setTimeout(r, 300));
+    expect(
+      await prisma.notification.count({
+        where: { userId: w.producerUserId, type: "APPLICATION_WITHDRAWN" },
+      }),
+    ).toBe(0);
   });
 
   it("a suspended account cannot delete itself", async () => {

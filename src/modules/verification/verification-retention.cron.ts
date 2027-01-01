@@ -8,6 +8,8 @@ import {
   CronLockService,
 } from "../../infra/cron/cron-lock.service";
 
+import { AccountErasureService } from "../users/account-erasure.service";
+
 import { VerificationService } from "./verification.service";
 
 /** Hourly, offset off the hour so it never collides with the daily sweeps. */
@@ -28,6 +30,13 @@ export const VERIFICATION_RETENTION_CRON = "20 * * * *";
 // This is also the trade the user accepted when choosing delete-on-decision:
 // once the object is gone, a disputed rejection cannot be re-reviewed against
 // the original. It makes the rejection reason load-bearing.
+//
+// Update 5: the same run then erases accounts whose restore week has passed
+// (account-erasure.service.ts), behind ACCOUNT_ERASURE_ENABLED (off by
+// default). It rides on this job because a job of its own would need a new
+// Cloud Scheduler entry (CRON_JOB_NAMES must match infra/modules/gcp/
+// scheduler.tf); an hour's delay after the week is immaterial. The erase
+// runs after the documents sweep and never fails it.
 // =============================================================================
 
 @Injectable()
@@ -37,6 +46,7 @@ export class VerificationRetentionCron implements CronJobSource {
   constructor(
     private readonly verifications: VerificationService,
     private readonly locks: CronLockService,
+    private readonly erasure: AccountErasureService,
   ) {}
 
   private readonly job: CronJob = {
@@ -62,6 +72,11 @@ export class VerificationRetentionCron implements CronJobSource {
     const swept = await this.verifications.sweepDecidedDocuments();
     if (swept > 0) {
       this.log.log(`Destroyed the stored document of ${swept} verification(s)`);
+    }
+    // Each account is erased on its own and logs its own failure.
+    const erased = await this.erasure.eraseDueAccounts();
+    if (erased > 0) {
+      this.log.log(`Erased ${erased} account(s) past their restore week`);
     }
   }
 }

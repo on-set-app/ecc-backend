@@ -28,6 +28,7 @@ import {
 import { isUniqueViolation } from "../../../common/errors/prisma-errors";
 import { rateLimitIpKey } from "../../../common/net/rate-limit-ip-key";
 import { PrismaService } from "../../../infra/prisma/prisma.service";
+import { isRestorable } from "../../users/account-hold";
 import { AccountCodeService } from "../account-code/account-code.service";
 import { consumeAuthRateLimit, refundAuthRateLimit } from "../auth-rate-limit";
 import {
@@ -204,14 +205,19 @@ export class PasswordAuthService {
     if (!user || !matches) throw invalidCredentials();
     await notAFailure();
     // Decision H: a deleted account is locked; only the password's owner
-    // learns that, as only the code's owner does on the code door.
-    if (user.deletedAt) throw accountLocked();
+    // learns that, as only the code's owner does on the code door. Update
+    // 5: within the week after the deletion the password restores it.
+    const accountRestored = user.deletedAt !== null;
+    const signedIn = accountRestored
+      ? await this.auth.restoreOrLock(user, accountLocked)
+      : user;
 
     try {
       // At the version read with the hash: if a reset (or the takeover
       // guard) committed since, this password is no longer the account's.
-      return await this.auth.issueSession(user, ctx, false, {
+      return await this.auth.issueSession(signedIn, ctx, false, {
         sessionVersion: user.sessionVersion,
+        accountRestored,
       });
     } catch (err) {
       if (err instanceof SessionVersionChangedError) {
@@ -349,7 +355,10 @@ export class PasswordAuthService {
     if (!user || !checked.ok) throw await refuse();
     const { codeHash } = checked;
 
-    if (user.deletedAt) {
+    // Update 5: within the week after a deletion the reset goes ahead and
+    // restores the account; past it the code is used up and the lock named.
+    const accountRestored = user.deletedAt !== null;
+    if (accountRestored && !isRestorable(user, new Date())) {
       await this.prisma.$transaction((tx) =>
         this.codes.consume(tx, user.id, "PASSWORD_RESET", codeHash),
       );
@@ -385,8 +394,11 @@ export class PasswordAuthService {
     });
     if (!updated) throw await refuse();
 
+    const signedIn = accountRestored
+      ? await this.auth.restoreOrLock(updated, accountLocked)
+      : updated;
     await this.tokens.revokeAllSessionsForUser(updated.id);
-    return this.auth.issueSession(updated, ctx, false);
+    return this.auth.issueSession(signedIn, ctx, false, { accountRestored });
   }
 
   /** A link emailed before codes replaced links: answers exactly as before. */
@@ -416,8 +428,10 @@ export class PasswordAuthService {
     assertStrongPassword(input.password);
 
     // Decision H, as the code door: the link proves the mailbox, is used up,
-    // and the locked account is named; nothing on it changes.
-    if (row.user.deletedAt) {
+    // and the locked account is named; nothing on it changes. Update 5:
+    // within the week after the deletion the reset restores it instead.
+    const accountRestored = row.user.deletedAt !== null;
+    if (accountRestored && !isRestorable(row.user, now)) {
       await this.prisma.passwordResetToken.updateMany({
         where: { id: row.id, usedAt: null },
         data: { usedAt: now },
@@ -444,8 +458,11 @@ export class PasswordAuthService {
     });
     if (!user) throw resetTokenInvalid();
 
+    const signedIn = accountRestored
+      ? await this.auth.restoreOrLock(user, accountLocked)
+      : user;
     await this.tokens.revokeAllSessionsForUser(user.id);
-    return this.auth.issueSession(user, ctx, false);
+    return this.auth.issueSession(signedIn, ctx, false, { accountRestored });
   }
 
   /**

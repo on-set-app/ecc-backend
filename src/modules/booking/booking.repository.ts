@@ -59,6 +59,8 @@ export interface ListForActorFilter {
 export interface ApplicationForBookingPreflight {
   readonly id: string;
   readonly status: Application["status"];
+  /** Update 5: on hold while its talent's account is deleted. */
+  readonly heldAt: Date | null;
   readonly roleId: string;
   readonly talentId: string;
   /**
@@ -118,6 +120,7 @@ export class BookingRepository {
       select: {
         id: true,
         status: true,
+        heldAt: true,
         roleId: true,
         talentId: true,
         talent: {
@@ -211,6 +214,9 @@ export class BookingRepository {
     return this.prisma.booking.findMany({
       where: {
         talentId,
+        // Update 5: an offer on hold (its producer deleted their account
+        // this week) is not listed until it comes back.
+        heldAt: null,
         ...(filter.statuses.length > 0
           ? { status: { in: [...filter.statuses] } }
           : {}),
@@ -233,6 +239,8 @@ export class BookingRepository {
         AND: [
           scope,
           {
+            // Update 5: nor is one whose talent deleted their account.
+            heldAt: null,
             ...(filter.statuses.length > 0
               ? { status: { in: [...filter.statuses] } }
               : {}),

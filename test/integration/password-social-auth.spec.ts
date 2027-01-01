@@ -76,6 +76,13 @@ class ClockedJwksCache extends JwksCache {
   }
 }
 
+/**
+ * Update 5: a deletion under a week old is restored by signing in; the
+ * locked cases below use one past the week.
+ */
+const pastRestoreWeek = (): Date =>
+  new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+
 describe("integration — email + password, Apple and Google sign-in (round 4)", () => {
   let ctx: TestApp;
   let prisma: PrismaService;
@@ -660,7 +667,7 @@ describe("integration — email + password, Apple and Google sign-in (round 4)",
       await signup().expect(200);
       await prisma.user.update({
         where: { email },
-        data: { deletedAt: new Date() },
+        data: { deletedAt: pastRestoreWeek() },
       });
       expect((await login().expect(403)).body.code).toBe("ACCOUNT_LOCKED");
       expect((await login(email, "wrong password")).body.code).toBe(
@@ -932,7 +939,7 @@ describe("integration — email + password, Apple and Google sign-in (round 4)",
       const code = await codeFor();
       await prisma.user.update({
         where: { email },
-        data: { deletedAt: new Date() },
+        data: { deletedAt: pastRestoreWeek() },
       });
       expect((await reset(code, "a new password").expect(403)).body.code).toBe(
         "ACCOUNT_LOCKED",
@@ -1331,7 +1338,7 @@ describe("integration — email + password, Apple and Google sign-in (round 4)",
     });
 
     it("answers ACCOUNT_LOCKED for a deleted account, by email or by identity, and links nothing", async () => {
-      await emailCodeAccount({ deletedAt: new Date() });
+      await emailCodeAccount({ deletedAt: pastRestoreWeek() });
       const byEmail = await apple({ subject: nextSub("apple"), email });
       expect(byEmail.status).toBe(403);
       expect(byEmail.body.code).toBe("ACCOUNT_LOCKED");
@@ -1343,7 +1350,7 @@ describe("integration — email + password, Apple and Google sign-in (round 4)",
         data: {
           email: linkedEmail,
           role: "TALENT",
-          deletedAt: new Date(),
+          deletedAt: pastRestoreWeek(),
           authIdentities: { create: { provider: "APPLE", subject } },
         },
       });
