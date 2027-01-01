@@ -1,6 +1,12 @@
-import { MESSAGE_QUOTE_EXCERPT_MAX } from "@shared";
+import {
+  MESSAGE_EDIT_WINDOW_MINUTES,
+  MESSAGE_QUOTE_EXCERPT_MAX,
+} from "@shared";
 
 import {
+  editableSentAfter,
+  editableUntilFor,
+  editWindowEnd,
   messageBodyFor,
   pinnedAtFor,
   quoteExcerpt,
@@ -113,6 +119,20 @@ describe("toMessageQuote", () => {
       fromId: "u-prod",
       fromSide: "PRODUCER",
       excerpt: "Are you free on the 12th?",
+      deleted: false,
+    });
+  });
+
+  // Update 5
+  it("quotes a deleted target as the deleted line in the reader's language, never its text", () => {
+    const deletedTarget = { ...target, body: "", deletedAt: new Date() };
+    expect(toMessageQuote(deletedTarget, TALENT_EN)).toMatchObject({
+      excerpt: "This message was deleted",
+      deleted: true,
+    });
+    expect(toMessageQuote(deletedTarget, PRODUCER_AR)).toMatchObject({
+      excerpt: "تم حذف هذه الرسالة",
+      deleted: true,
     });
   });
 
@@ -236,5 +256,177 @@ describe("toMessageView fromSide", () => {
     expect(
       toMessageView(message("SYSTEM", "PRODUCER")).fromProducerId,
     ).toBeNull();
+  });
+});
+
+// =============================================================================
+// Update 5: edited and deleted messages, and the edit window.
+// =============================================================================
+
+describe("toMessageView, edited and deleted (Update 5)", () => {
+  const sentAt = new Date("2026-12-30T10:00:00.000Z");
+
+  function own(overrides: Partial<MessageWithFromUser> = {}) {
+    return {
+      id: "m1",
+      threadId: "t1",
+      kind: "USER",
+      body: "Call me tomorrow",
+      fromId: "u-talent",
+      flagged: true,
+      systemEventType: null,
+      systemParams: null,
+      bookingId: null,
+      clientMessageId: "client-1",
+      createdAt: sentAt,
+      editedAt: null,
+      deletedAt: null,
+      deletedBody: null,
+      replyTo: {
+        id: "m0",
+        kind: "USER",
+        body: "When can you talk?",
+        fromId: "u-prod",
+        systemEventType: null,
+        systemParams: null,
+        from: { role: "PRODUCER" },
+        deletedAt: null,
+      },
+      from: {
+        role: "TALENT",
+        talentProfile: { displayName: "Sara" },
+        producerProfile: null,
+      },
+      ...overrides,
+    } as unknown as MessageWithFromUser;
+  }
+
+  it("shows a deleted message as the deleted line in the reader's language, with no flag, no quote and no text", () => {
+    const deleted = own({
+      body: "",
+      deletedAt: new Date("2026-12-30T10:20:00.000Z"),
+    });
+    const en = toMessageView(deleted, TALENT_EN, "u-prod", sentAt);
+    expect(en).toMatchObject({
+      body: "This message was deleted",
+      flagged: false,
+      replyTo: null,
+      deletedAt: "2026-12-30T10:20:00.000Z",
+      editableUntil: null,
+    });
+    const ar = toMessageView(deleted, PRODUCER_AR, "u-prod", sentAt);
+    expect(ar.body).toBe("تم حذف هذه الرسالة");
+    // No viewer (a send's answer): English.
+    expect(toMessageView(deleted).body).toBe("This message was deleted");
+    expect(JSON.stringify(en)).not.toContain("Call me tomorrow");
+  });
+
+  it("never shows a deleted message's text, even if a row still had it in body", () => {
+    const stale = own({ deletedAt: new Date() });
+    expect(toMessageView(stale, TALENT_EN).body).toBe(
+      "This message was deleted",
+    );
+  });
+
+  it("carries editedAt, and the new text as the body", () => {
+    const edited = own({
+      body: "Call me on Sunday",
+      editedAt: new Date("2026-12-30T10:05:00.000Z"),
+    });
+    expect(toMessageView(edited, TALENT_EN, "u-talent", sentAt)).toMatchObject({
+      body: "Call me on Sunday",
+      editedAt: "2026-12-30T10:05:00.000Z",
+      deletedAt: null,
+    });
+  });
+
+  it("gives editableUntil on the reader's own message while the window is open", () => {
+    const end = new Date(
+      sentAt.getTime() + MESSAGE_EDIT_WINDOW_MINUTES * 60_000,
+    );
+    const justBefore = new Date(end.getTime() - 1);
+    expect(
+      toMessageView(own(), TALENT_EN, "u-talent", justBefore).editableUntil,
+    ).toBe(end.toISOString());
+    // At the end of the window, and after, it is closed.
+    expect(
+      toMessageView(own(), TALENT_EN, "u-talent", end).editableUntil,
+    ).toBeNull();
+    // Someone else's message: never.
+    expect(
+      toMessageView(own(), TALENT_EN, "u-prod", justBefore).editableUntil,
+    ).toBeNull();
+  });
+
+  it("gives no editableUntil on a SYSTEM line, a deleted message or a moderated one", () => {
+    const now = sentAt;
+    expect(
+      editableUntilFor(
+        { kind: "SYSTEM", fromId: "u-talent", body: "x", createdAt: sentAt },
+        "u-talent",
+        now,
+      ),
+    ).toBeNull();
+    expect(
+      editableUntilFor(
+        {
+          kind: "USER",
+          fromId: "u-talent",
+          body: "",
+          createdAt: sentAt,
+          deletedAt: new Date(),
+        },
+        "u-talent",
+        now,
+      ),
+    ).toBeNull();
+    expect(
+      editableUntilFor(
+        {
+          kind: "USER",
+          fromId: "u-talent",
+          body: "[hidden]",
+          createdAt: sentAt,
+        },
+        "u-talent",
+        now,
+      ),
+    ).toBeNull();
+  });
+
+  it("agrees with the window's start: a message sent right after editableSentAfter(now) is editable", () => {
+    const now = new Date("2026-12-30T12:00:00.000Z");
+    const start = editableSentAfter(now);
+    expect(editWindowEnd(start).getTime()).toBe(now.getTime());
+    const inside = new Date(start.getTime() + 1);
+    expect(
+      editableUntilFor(
+        { kind: "USER", fromId: "u1", body: "hi", createdAt: inside },
+        "u1",
+        now,
+      ),
+    ).not.toBeNull();
+    expect(
+      editableUntilFor(
+        { kind: "USER", fromId: "u1", body: "hi", createdAt: start },
+        "u1",
+        now,
+      ),
+    ).toBeNull();
+  });
+
+  it("previews a deleted last message as the deleted line (messageBodyFor)", () => {
+    expect(
+      messageBodyFor(
+        {
+          kind: "USER",
+          body: "",
+          systemEventType: null,
+          systemParams: null,
+          deletedAt: new Date(),
+        },
+        PRODUCER_AR,
+      ),
+    ).toBe("تم حذف هذه الرسالة");
   });
 });

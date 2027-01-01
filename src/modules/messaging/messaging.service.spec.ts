@@ -19,6 +19,10 @@ import {
   ValidationError,
 } from "../../common/errors/app-error";
 import {
+  MessageDeletedError,
+  MessageEditWindowClosedError,
+  MessageNotFoundError,
+  MessageNotYoursError,
   MessageOnlyContactError,
   ReplyTargetInvalidError,
   ThreadBlockedError,
@@ -75,6 +79,10 @@ function makeRepo() {
     findListPosition: jest.fn(),
     findMessageInThread: jest.fn(),
     findByClientMessageId: jest.fn().mockResolvedValue(null),
+    findMessageForChange: jest.fn(),
+    findMessageView: jest.fn(),
+    editOwnMessage: jest.fn(),
+    deleteOwnMessage: jest.fn().mockResolvedValue(true),
     markAllRead: jest.fn(),
     pin: jest.fn(),
     unpin: jest.fn(),
@@ -277,6 +285,9 @@ function makeMessageRow(overrides: Partial<Message> = {}): MessageWithFromUser {
     bookingId: null,
     replyToId: null,
     clientMessageId: null,
+    editedAt: null,
+    deletedAt: null,
+    deletedBody: null,
     createdAt: new Date(),
     replyTo: null,
     from: {
@@ -1687,6 +1698,7 @@ describe("MessagingService.sendMessage reply (UX phase B2)", () => {
       fromId: "u-prod",
       fromSide: "PRODUCER",
       excerpt: "Are you free?",
+      deleted: false,
     });
   });
 });
@@ -1970,5 +1982,334 @@ describe("ThreadView last sender (bookings and messages phase)", () => {
         null,
       ]);
     }
+  });
+});
+
+// =============================================================================
+// Update 5: edit and delete your own message
+// =============================================================================
+
+describe("MessagingService.editMessage (Update 5)", () => {
+  const MINUTE = 60_000;
+
+  /** The target as repo.findMessageForChange returns it. */
+  function target(
+    overrides: Partial<{
+      kind: "USER" | "SYSTEM";
+      fromId: string | null;
+      body: string;
+      createdAt: Date;
+      deletedAt: Date | null;
+    }> = {},
+  ) {
+    return {
+      id: "m1",
+      kind: "USER" as const,
+      fromId: "u-talent",
+      body: "hello",
+      createdAt: new Date(Date.now() - 2 * MINUTE),
+      deletedAt: null,
+      ...overrides,
+    };
+  }
+
+  function setUp(thread: ThreadWithApplicationStatus = makeThreadRow()) {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(thread);
+    const made = makeService({ repo });
+    return { ...made, repo };
+  }
+
+  it("answers 404 for a message that is not in this thread", async () => {
+    const { service, repo } = setUp();
+    repo.findMessageForChange.mockResolvedValueOnce(null);
+    await expect(
+      service.editMessage("u-talent", "th1", "m-x", { body: "hi" }),
+    ).rejects.toThrow(MessageNotFoundError);
+  });
+
+  it("refuses someone else's message and a SYSTEM line (403)", async () => {
+    const { service, repo } = setUp();
+    repo.findMessageForChange.mockResolvedValueOnce(
+      target({ fromId: "u-prod" }),
+    );
+    await expect(
+      service.editMessage("u-talent", "th1", "m1", { body: "hi" }),
+    ).rejects.toThrow(MessageNotYoursError);
+    repo.findMessageForChange.mockResolvedValueOnce(
+      target({ kind: "SYSTEM", fromId: null }),
+    );
+    await expect(
+      service.editMessage("u-talent", "th1", "m1", { body: "hi" }),
+    ).rejects.toThrow(MessageNotYoursError);
+    expect(repo.editOwnMessage).not.toHaveBeenCalled();
+  });
+
+  it("refuses a deleted message (409 MESSAGE_DELETED)", async () => {
+    const { service, repo } = setUp();
+    repo.findMessageForChange.mockResolvedValueOnce(
+      target({ body: "", deletedAt: new Date() }),
+    );
+    await expect(
+      service.editMessage("u-talent", "th1", "m1", { body: "hi" }),
+    ).rejects.toThrow(MessageDeletedError);
+  });
+
+  it("refuses after 15 minutes, saying when the window closed", async () => {
+    const { service, repo } = setUp();
+    const createdAt = new Date(Date.now() - 16 * MINUTE);
+    repo.findMessageForChange.mockResolvedValueOnce(target({ createdAt }));
+    const err = await service
+      .editMessage("u-talent", "th1", "m1", { body: "hi" })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(MessageEditWindowClosedError);
+    expect((err as MessageEditWindowClosedError).params).toEqual({
+      editableUntil: new Date(createdAt.getTime() + 15 * MINUTE).toISOString(),
+      reason: "EXPIRED",
+    });
+  });
+
+  it("never lets a moderated message be edited back", async () => {
+    const { service, repo } = setUp();
+    repo.findMessageForChange.mockResolvedValueOnce(
+      target({ body: "[hidden]" }),
+    );
+    const err = await service
+      .editMessage("u-talent", "th1", "m1", { body: "the original" })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(MessageEditWindowClosedError);
+    expect((err as MessageEditWindowClosedError).params).toMatchObject({
+      reason: "MODERATED",
+    });
+  });
+
+  it("refuses in a closed chat as a send does", async () => {
+    const { service, repo } = setUp(makeThreadRow({ closedAt: new Date() }));
+    repo.findMessageForChange.mockResolvedValueOnce(target());
+    await expect(
+      service.editMessage("u-talent", "th1", "m1", { body: "hi" }),
+    ).rejects.toThrow(ThreadClosedError);
+  });
+
+  it("refuses in a blocked chat: THREAD_BLOCKED to the talent, THREAD_CLOSED to the producer", async () => {
+    const blocked = () => blockedThread();
+    const talentSide = setUp(blocked());
+    talentSide.repo.findMessageForChange.mockResolvedValueOnce(target());
+    await expect(
+      talentSide.service.editMessage("u-talent", "th1", "m1", { body: "hi" }),
+    ).rejects.toThrow(ThreadBlockedError);
+
+    const producerSide = setUp(blocked());
+    producerSide.repo.findMessageForChange.mockResolvedValueOnce(
+      target({ fromId: "u-prod" }),
+    );
+    await expect(
+      producerSide.service.editMessage("u-prod", "th1", "m1", { body: "hi" }),
+    ).rejects.toThrow(ThreadClosedError);
+  });
+
+  it("masks contact details and flags, as a send does, inside the window", async () => {
+    const { service, repo } = setUp();
+    repo.findMessageForChange.mockResolvedValueOnce(target());
+    repo.editOwnMessage.mockResolvedValueOnce(
+      makeMessageRow({
+        body: "Call me at [hidden]",
+        flagged: true,
+        editedAt: new Date(),
+      }),
+    );
+    const before = Date.now();
+    const view = await service.editMessage("u-talent", "th1", "m1", {
+      body: "Call me at 01012345678",
+    });
+    const call = repo.editOwnMessage.mock.calls[0][0];
+    expect(call).toMatchObject({
+      threadId: "th1",
+      messageId: "m1",
+      fromId: "u-talent",
+      body: "Call me at [hidden]",
+      flagged: true,
+    });
+    // The window is enforced again on the row: sent within the last 15 min.
+    expect(call.now.getTime() - call.sentAfter.getTime()).toBe(15 * MINUTE);
+    expect(call.now.getTime()).toBeGreaterThanOrEqual(before);
+    expect(view).toMatchObject({ body: "Call me at [hidden]", flagged: true });
+    expect(view.editedAt).not.toBeNull();
+  });
+
+  it("writes nothing for the same text again", async () => {
+    const { service, repo } = setUp();
+    repo.findMessageForChange.mockResolvedValueOnce(target({ body: "hello" }));
+    repo.findMessageView.mockResolvedValueOnce(makeMessageRow());
+    const view = await service.editMessage("u-talent", "th1", "m1", {
+      body: "hello",
+    });
+    expect(repo.editOwnMessage).not.toHaveBeenCalled();
+    expect(view.body).toBe("hello");
+  });
+
+  it("answers MESSAGE_DELETED when a delete won the race", async () => {
+    const { service, repo } = setUp();
+    repo.findMessageForChange
+      .mockResolvedValueOnce(target())
+      .mockResolvedValueOnce(target({ body: "", deletedAt: new Date() }));
+    repo.editOwnMessage.mockResolvedValueOnce(null);
+    await expect(
+      service.editMessage("u-talent", "th1", "m1", { body: "changed" }),
+    ).rejects.toThrow(MessageDeletedError);
+  });
+
+  it("sends no push and changes no unread count", async () => {
+    const { service, repo, events, cache } = setUp();
+    repo.findMessageForChange.mockResolvedValueOnce(target());
+    repo.editOwnMessage.mockResolvedValueOnce(
+      makeMessageRow({ body: "changed", editedAt: new Date() }),
+    );
+    await service.editMessage("u-talent", "th1", "m1", { body: "changed" });
+    expect(events.emitAsync).not.toHaveBeenCalled();
+    expect(cache.invalidate).not.toHaveBeenCalled();
+  });
+});
+
+describe("MessagingService.deleteMessage (Update 5)", () => {
+  function setUp(thread: ThreadWithApplicationStatus = makeThreadRow()) {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(thread);
+    const made = makeService({ repo });
+    return { ...made, repo };
+  }
+
+  const own = {
+    id: "m1",
+    kind: "USER" as const,
+    fromId: "u-talent",
+    body: "hello",
+    createdAt: new Date("2026-01-01T10:00:00.000Z"),
+    deletedAt: null,
+  };
+
+  it("deletes the sender's own message, with no time limit, and answers the deleted view in their language", async () => {
+    const { service, repo } = setUp();
+    repo.findUserLocale.mockResolvedValue("ar");
+    repo.findMessageForChange.mockResolvedValueOnce(own);
+    repo.findMessageView.mockResolvedValueOnce(
+      makeMessageRow({ body: "", deletedAt: new Date() }),
+    );
+    const view = await service.deleteMessage("u-talent", "th1", "m1");
+    expect(repo.deleteOwnMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        threadId: "th1",
+        messageId: "m1",
+        fromId: "u-talent",
+      }),
+    );
+    expect(view).toMatchObject({
+      body: "تم حذف هذه الرسالة",
+      flagged: false,
+      replyTo: null,
+    });
+    expect(view.deletedAt).not.toBeNull();
+  });
+
+  it("answers a repeat with the same view, writing nothing", async () => {
+    const { service, repo } = setUp();
+    repo.findMessageForChange.mockResolvedValueOnce({
+      ...own,
+      body: "",
+      deletedAt: new Date(),
+    });
+    repo.findMessageView.mockResolvedValueOnce(
+      makeMessageRow({ body: "", deletedAt: new Date() }),
+    );
+    const view = await service.deleteMessage("u-talent", "th1", "m1");
+    expect(repo.deleteOwnMessage).not.toHaveBeenCalled();
+    expect(view.body).toBe("This message was deleted");
+  });
+
+  it("refuses someone else's message and a SYSTEM line", async () => {
+    const { service, repo } = setUp();
+    repo.findMessageForChange.mockResolvedValueOnce({
+      ...own,
+      fromId: "u-prod",
+    });
+    await expect(
+      service.deleteMessage("u-talent", "th1", "m1"),
+    ).rejects.toThrow(MessageNotYoursError);
+    repo.findMessageForChange.mockResolvedValueOnce({
+      ...own,
+      kind: "SYSTEM",
+      fromId: null,
+    });
+    await expect(
+      service.deleteMessage("u-talent", "th1", "m1"),
+    ).rejects.toThrow(MessageNotYoursError);
+    expect(repo.deleteOwnMessage).not.toHaveBeenCalled();
+  });
+
+  it("answers 404 for a message that is not in this thread", async () => {
+    const { service, repo } = setUp();
+    repo.findMessageForChange.mockResolvedValueOnce(null);
+    await expect(
+      service.deleteMessage("u-talent", "th1", "m1"),
+    ).rejects.toThrow(MessageNotFoundError);
+  });
+
+  it("works in a closed chat", async () => {
+    const { service, repo } = setUp(makeThreadRow({ closedAt: new Date() }));
+    repo.findMessageForChange.mockResolvedValueOnce(own);
+    repo.findMessageView.mockResolvedValueOnce(
+      makeMessageRow({ body: "", deletedAt: new Date() }),
+    );
+    await expect(
+      service.deleteMessage("u-talent", "th1", "m1"),
+    ).resolves.toMatchObject({ body: "This message was deleted" });
+  });
+
+  it("works in a blocked chat, on both sides", async () => {
+    const talentSide = setUp(blockedThread());
+    talentSide.repo.findMessageForChange.mockResolvedValueOnce(own);
+    talentSide.repo.findMessageView.mockResolvedValueOnce(
+      makeMessageRow({ body: "", deletedAt: new Date() }),
+    );
+    await expect(
+      talentSide.service.deleteMessage("u-talent", "th1", "m1"),
+    ).resolves.toMatchObject({ body: "This message was deleted" });
+
+    const producerSide = setUp(blockedThread());
+    producerSide.repo.findMessageForChange.mockResolvedValueOnce({
+      ...own,
+      fromId: "u-prod",
+    });
+    producerSide.repo.findMessageView.mockResolvedValueOnce(
+      makeMessageRow({ fromId: "u-prod", body: "", deletedAt: new Date() }),
+    );
+    await expect(
+      producerSide.service.deleteMessage("u-prod", "th1", "m1"),
+    ).resolves.toMatchObject({ body: "This message was deleted" });
+    expect(producerSide.repo.deleteOwnMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ fromId: "u-prod" }),
+    );
+  });
+});
+
+describe("MessagingService.listMessages changedSince (Update 5)", () => {
+  it("passes the time to the repository, and lists as before without it", async () => {
+    const repo = makeRepo();
+    repo.findById.mockResolvedValue(makeThreadRow());
+    repo.listMessages.mockResolvedValue([]);
+    const { service } = makeService({ repo });
+    await service.listMessages("u-talent", "th1", {
+      limit: 50,
+      changedSince: "2026-12-30T10:00:00.000Z",
+    });
+    expect(repo.listMessages).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        changedSince: new Date("2026-12-30T10:00:00.000Z"),
+      }),
+    );
+    await service.listMessages("u-talent", "th1", { limit: 50 });
+    expect(repo.listMessages).toHaveBeenLastCalledWith(
+      expect.objectContaining({ changedSince: undefined }),
+    );
   });
 });

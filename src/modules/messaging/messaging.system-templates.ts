@@ -290,6 +290,16 @@ export function toSystemTokens(raw: unknown): SystemTokens | null {
   return tokens;
 }
 
+/**
+ * Update 5: what a deleted message reads as, for both sides, in the reader's
+ * language. Older apps show it as the bubble's text; newer ones show their
+ * own label when MessageView.deletedAt is set.
+ */
+export const DELETED_MESSAGE_BODY: Readonly<Record<SupportedLocale, string>> = {
+  en: "This message was deleted",
+  ar: "تم حذف هذه الرسالة",
+};
+
 export function coerceLocale(raw: string | null | undefined): SupportedLocale {
   if (raw === "ar" || raw === "en") return raw;
   return "en";

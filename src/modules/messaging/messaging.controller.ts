@@ -5,23 +5,27 @@ import {
   Get,
   HttpCode,
   Param,
+  Patch,
   Post,
   Query,
 } from "@nestjs/common";
 
 import {
+  EditMessageInput as EditMessageInputSchema,
   ListMessagesQuery as ListMessagesQuerySchema,
   ListThreadsQuery as ListThreadsQuerySchema,
   MarkAllThreadsReadInput as MarkAllThreadsReadInputSchema,
   MarkThreadReadInput as MarkThreadReadInputSchema,
   PinThreadInput as PinThreadInputSchema,
   SendMessageInput as SendMessageInputSchema,
+  type EditMessageInput,
   type ListMessagesQuery,
   type ListThreadsQuery,
   type MarkAllThreadsReadInput,
   type MarkAllThreadsReadResult,
   type MarkThreadReadInput,
   type MessageListResult,
+  type MessageView,
   type PinThreadInput,
   type SendMessageInput,
   type SendMessageResult,
@@ -54,8 +58,10 @@ import { MessagingService } from "./messaging.service";
 //   GET    /v1/threads/me/unread-count   — badge fast-path
 //   POST   /v1/threads/mark-all-read     — mark all caller's threads read
 //   GET    /v1/threads/:id               — single thread (header view)
-//   GET    /v1/threads/:id/messages      — paginated messages
+//   GET    /v1/threads/:id/messages      — paginated messages (?changedSince=)
 //   POST   /v1/threads/:id/messages      — append a USER message (or reply)
+//   PATCH  /v1/threads/:id/messages/:messageId — edit your own (15 min)
+//   DELETE /v1/threads/:id/messages/:messageId — delete your own
 //   POST   /v1/threads/:id/read          — mark caller's side read
 //   POST   /v1/threads/:id/pin           — pin for the caller's side
 //   DELETE /v1/threads/:id/pin           — unpin for the caller's side
@@ -119,6 +125,29 @@ export class MessagingController {
     body: SendMessageInput,
   ): Promise<SendMessageResult> {
     return this.messaging.sendMessage(user.userId, id, body);
+  }
+
+  // Update 5: the sender edits their own message (see EditMessageInput).
+  @Patch("threads/:id/messages/:messageId")
+  async editMessage(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+    @Param("messageId") messageId: string,
+    @Body(new ZodValidationPipe(EditMessageInputSchema))
+    body: EditMessageInput,
+  ): Promise<MessageView> {
+    return this.messaging.editMessage(user.userId, id, messageId, body);
+  }
+
+  // Update 5: the sender deletes their own message; answers its view.
+  @Delete("threads/:id/messages/:messageId")
+  @HttpCode(200)
+  async deleteMessage(
+    @CurrentUser() user: AuthUser,
+    @Param("id") id: string,
+    @Param("messageId") messageId: string,
+  ): Promise<MessageView> {
+    return this.messaging.deleteMessage(user.userId, id, messageId);
   }
 
   @Post("threads/:id/read")
