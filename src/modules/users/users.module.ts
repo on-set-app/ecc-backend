@@ -4,6 +4,7 @@ import { PrismaModule } from "../../infra/prisma/prisma.module";
 import { AppleModule } from "../auth/apple/apple.module";
 
 import { AccountErasureService } from "./account-erasure.service";
+import { AccountReleaseService } from "./account-release.service";
 import { AccountRestoreService } from "./account-restore.service";
 import { UserPhoneController } from "./user-phone.controller";
 import { UserPhoneService } from "./user-phone.service";
@@ -18,7 +19,13 @@ import { UsersService } from "./users.service";
     UserPhoneService,
     AccountRestoreService,
     AccountErasureService,
+    AccountReleaseService,
   ],
-  exports: [UsersService, AccountRestoreService, AccountErasureService],
+  exports: [
+    UsersService,
+    AccountRestoreService,
+    AccountErasureService,
+    AccountReleaseService,
+  ],
 })
 export class UsersModule {}

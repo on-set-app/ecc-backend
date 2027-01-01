@@ -12,8 +12,8 @@ import { createTestApp, type TestApp } from "../helpers/test-app";
 // Before Q1.2 a deleted talent kept writing until the access token expired
 // and simply logged back in through the OTP door with the profile intact.
 //
-// Update 5: signing in within the week restores the account on purpose (the
-// door says so with accountRestored); past the week the door is locked and
+// Update 5: signing in within 30 days restores the account on purpose (the
+// door says so with accountRestored); past them the door is locked and
 // only an admin can bring it back. The full matrix is in
 // account-deletion.spec.ts.
 // =============================================================================
@@ -151,16 +151,16 @@ describe("integration — account lock (delete → refused → restore → back)
     });
     expect(user.deletedAt).not.toBeNull();
 
-    // Past the restore week the OTP door names the lock instead of minting a
-    // fresh session.
-    const eightDaysAgo = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+    // Past the 30-day restore window the OTP door names the lock instead of
+    // minting a fresh session.
+    const pastWindow = new Date(Date.now() - 31 * 24 * 60 * 60 * 1000);
     await prisma.user.update({
       where: { id: user.id },
-      data: { deletedAt: eightDaysAgo },
+      data: { deletedAt: pastWindow },
     });
     await prisma.talentProfile.update({
       where: { userId: user.id },
-      data: { deletedAt: eightDaysAgo },
+      data: { deletedAt: pastWindow },
     });
     const locked = await otpLogin();
     expect(locked.status).toBe(403);
@@ -197,7 +197,7 @@ describe("integration — account lock (delete → refused → restore → back)
       .expect(200);
   });
 
-  it("within the week the email-code door restores the account and says so", async () => {
+  it("within 30 days the email-code door restores the account and says so", async () => {
     const login = await otpLogin();
     const pair = login.body as TokenPair;
     await request(server())

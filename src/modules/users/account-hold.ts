@@ -1,9 +1,27 @@
-import { ACCOUNT_RESTORE_WINDOW_DAYS, BookingAttentionReasons } from "@shared";
+import {
+  ACCOUNT_HOLD_RELEASE_DAYS,
+  ACCOUNT_RESTORE_WINDOW_DAYS,
+  BookingAttentionReasons,
+} from "@shared";
 
-import type { ConversationStatus, Prisma, ProjectStatus } from "@prisma/client";
+import type {
+  ApplicationStatus,
+  BookingStatus,
+  ConversationStatus,
+  Prisma,
+  ProjectStatus,
+} from "@prisma/client";
+
+import { deriveConversation } from "../messaging/messaging.conversation";
+
+import {
+  cancelIssuedOffers,
+  withdrawOpenApplications,
+  type ClosureEvents,
+} from "./account-closure";
 
 // =============================================================================
-// Update 5: the week between "delete my account" and the erase.
+// Update 5: the 30 days between "delete my account" and the erase.
 // -----------------------------------------------------------------------------
 // Deleting an account no longer winds down what it was part of (that moved
 // to the erase job, account-erasure.service.ts). It puts it ON HOLD instead,
@@ -27,8 +45,15 @@ import type { ConversationStatus, Prisma, ProjectStatus } from "@prisma/client";
 // locked, and the erase handles them.
 //
 // Nothing here emits an event: the other side is told nothing at hold time
-// (a restore would otherwise have to un-tell them). The erase tells them
-// through the ordinary withdrawal and cancellation paths.
+// (a restore would otherwise have to un-tell them).
+//
+// The 30-day window (ACCOUNT_RESTORE_WINDOW_DAYS) has one step in the
+// middle. At day 7 (ACCOUNT_HOLD_RELEASE_DAYS) releaseHeldActivity ends the
+// held offers and applications — only the rows stamped with this deletion's
+// instant — through the same code the erase uses (account-closure.ts), so
+// the other side is told through the ordinary withdrawal and cancellation
+// paths and is not kept waiting a month. Everything else stays on hold until
+// a restore or the erase.
 // =============================================================================
 
 export interface AccountParties {
@@ -53,6 +78,11 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** When a deletion at `deletedAt` stops being restorable by signing in. */
 export function restorableUntil(deletedAt: Date): Date {
   return new Date(deletedAt.getTime() + ACCOUNT_RESTORE_WINDOW_DAYS * DAY_MS);
+}
+
+/** When the day-7 release ends a deletion's held offers and applications. */
+export function releaseAt(deletedAt: Date): Date {
+  return new Date(deletedAt.getTime() + ACCOUNT_HOLD_RELEASE_DAYS * DAY_MS);
 }
 
 /** A deleted, not yet erased account whose window is still open at `now`. */
@@ -169,6 +199,32 @@ export async function holdAccountActivity(
 }
 
 /**
+ * Day 7: end the offers and applications the deletion at `lockedAt` put on
+ * hold — only the rows stamped with that very instant. ISSUED offers are
+ * cancelled, SUBMITTED / SHORTLISTED applications withdrawn, and their hold
+ * marker cleared, through the erase's own wind-down steps. Returns the
+ * events to emit after commit: the producer hears of a withdrawal, the
+ * talent of a cancelled offer only when the producer is the one who left.
+ * Runs inside the caller's transaction.
+ */
+export async function releaseHeldActivity(
+  tx: Prisma.TransactionClient,
+  parties: AccountParties,
+  lockedAt: Date,
+  now: Date,
+): Promise<ClosureEvents> {
+  const bookingsCancelled = await cancelIssuedOffers(tx, parties, now, {
+    heldAt: lockedAt,
+  });
+  const applicationsWithdrawn = parties.talentId
+    ? await withdrawOpenApplications(tx, parties.talentId, {
+        heldAt: lockedAt,
+      })
+    : [];
+  return { bookingsCancelled, applicationsWithdrawn };
+}
+
+/**
  * Undo holdAccountActivity for the deletion at `lockedAt`: only the rows
  * stamped with that very instant come back. Runs inside the caller's
  * transaction.
@@ -177,11 +233,19 @@ export async function holdAccountActivity(
  * block closes their conversations; the hold must not reopen one). An offer
  * or a thread whose other party is deleted too stays held, re-stamped with
  * that party's deletion instant.
+ *
+ * After the day-7 release (`releasedAt`, the account's holdReleasedAt), the
+ * offers it cancelled and the applications it withdrew are no longer held
+ * and stay as they are. A held thread whose application or offer the
+ * release ended is left as the ordinary withdrawal or cancellation leaves a
+ * thread (deriveConversation): closed after a withdrawal, open and PENDING
+ * after an offer cancelled before it was accepted.
  */
 export async function releaseAccountHold(
   tx: Prisma.TransactionClient,
   parties: AccountParties,
   lockedAt: Date,
+  releasedAt: Date | null = null,
 ): Promise<void> {
   const party = partyWhere(parties);
   if (party.length === 0) return;
@@ -232,22 +296,52 @@ export async function releaseAccountHold(
         },
       },
       producer: { select: { user: { select: { deletedAt: true } } } },
+      application: {
+        select: {
+          status: true,
+          // The latest offer, in the order the conversation derives from
+          // (MessagingRepository.syncConversation).
+          bookings: {
+            orderBy: [{ issuedAt: "desc" }, { id: "desc" }],
+            take: 1,
+            select: { status: true, acceptedAt: true, cancelledAt: true },
+          },
+        },
+      },
     },
   });
   for (const thread of threads) {
+    const ended = releasedAt
+      ? endedByRelease(thread.application, releasedAt)
+      : null;
     const other =
       thread.talentId === parties.talentId
         ? thread.producer.user.deletedAt
         : thread.talent.user.deletedAt;
+    const blocked = thread.talent.blockedProducers.includes(thread.producerId);
+    if (ended && !ended.open) {
+      // Withdrawn by the release: closed, as a withdrawal leaves it.
+      await tx.thread.updateMany({
+        where: { id: thread.id, heldAt: lockedAt },
+        data: {
+          heldAt: null,
+          heldFromStatus: null,
+          conversationStatus: ended.status,
+        },
+      });
+      continue;
+    }
     if (other) {
       // The other party is deleted too: still closed, now held for them.
       await tx.thread.updateMany({
         where: { id: thread.id, heldAt: lockedAt },
-        data: { heldAt: other },
+        data: {
+          heldAt: other,
+          ...(ended ? { heldFromStatus: ended.status } : {}),
+        },
       });
       continue;
     }
-    const blocked = thread.talent.blockedProducers.includes(thread.producerId);
     await tx.thread.updateMany({
       where: { id: thread.id, heldAt: lockedAt },
       data: blocked
@@ -256,7 +350,8 @@ export async function releaseAccountHold(
             closedAt: null,
             heldAt: null,
             heldFromStatus: null,
-            conversationStatus: thread.heldFromStatus ?? "PENDING",
+            conversationStatus:
+              ended?.status ?? thread.heldFromStatus ?? "PENDING",
           },
     });
   }
@@ -292,6 +387,31 @@ export async function releaseAccountHold(
       data: { heldAt: null },
     });
   }
+}
+
+/**
+ * The conversation an ordinary withdrawal or cancellation would have left,
+ * when the day-7 release at `releasedAt` ended this thread's application
+ * (WITHDRAWN: only the release withdraws an application on hold) or its
+ * latest offer (cancelled at that instant); null when it ended neither.
+ */
+function endedByRelease(
+  application: {
+    readonly status: ApplicationStatus;
+    readonly bookings: readonly {
+      readonly status: BookingStatus;
+      readonly acceptedAt: Date | null;
+      readonly cancelledAt: Date | null;
+    }[];
+  },
+  releasedAt: Date,
+): { readonly status: ConversationStatus; readonly open: boolean } | null {
+  const latest = application.bookings[0] ?? null;
+  const offerEnded =
+    latest?.status === "CANCELLED" &&
+    latest.cancelledAt?.getTime() === releasedAt.getTime();
+  if (application.status !== "WITHDRAWN" && !offerEnded) return null;
+  return deriveConversation(application.status, latest);
 }
 
 /**

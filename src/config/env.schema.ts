@@ -234,7 +234,8 @@ const EnvObject = z.object({
   // old unconfirmed DELETE /v1/me answer 403 REAUTH_REQUIRED (turn it on once
   // app versions without the confirmation are gone). ACCOUNT_ERASURE_ENABLED
   // "on" lets the erase job remove accounts deleted more than
-  // ACCOUNT_RESTORE_WINDOW_DAYS ago. Both "off" by default.
+  // ACCOUNT_RESTORE_WINDOW_DAYS (30) ago. Both "off" by default. The day-7
+  // release of held offers and applications is not behind either switch.
   ACCOUNT_DELETE_REQUIRE_REAUTH: z.preprocess(
     (v) => (v === "" ? undefined : v),
     z.enum(["on", "off"]).default("off"),

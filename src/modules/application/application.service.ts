@@ -1033,8 +1033,9 @@ function isClosedToProducer(app: ApplicationWithEmbeds): boolean {
 }
 
 function assertOpenToProducer(app: ApplicationWithEmbeds): void {
-  // Update 5: its talent deleted their account this week; nothing changes
-  // on it until they are back or it is wound down at the erase.
+  // Update 5: its talent deleted their account less than 7 days ago;
+  // nothing changes on it until they are back or the day-7 release
+  // withdraws it.
   if (app.heldAt) throw new OnHoldError();
   if (isClosedToProducer(app)) throw new ApplicationClosedError();
 }

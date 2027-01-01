@@ -77,11 +77,11 @@ class ClockedJwksCache extends JwksCache {
 }
 
 /**
- * Update 5: a deletion under a week old is restored by signing in; the
- * locked cases below use one past the week.
+ * Update 5: a deletion under 30 days old is restored by signing in; the
+ * locked cases below use one past the window.
  */
 const pastRestoreWeek = (): Date =>
-  new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
+  new Date(Date.now() - 31 * 24 * 60 * 60 * 1000);
 
 describe("integration — email + password, Apple and Google sign-in (round 4)", () => {
   let ctx: TestApp;

@@ -5,6 +5,8 @@ import {
   holdAccountActivity,
   isRestorable,
   releaseAccountHold,
+  releaseAt,
+  releaseHeldActivity,
   restorableUntil,
 } from "./account-hold";
 
@@ -34,21 +36,28 @@ const asTx = (tx: Tx) => tx as unknown as Prisma.TransactionClient;
 const NOW = new Date("2027-01-01T12:00:00Z");
 
 describe("restore window", () => {
-  it("is seven days from the deletion", () => {
-    expect(restorableUntil(NOW).toISOString()).toBe("2027-01-08T12:00:00.000Z");
+  it("is thirty days from the deletion, with the release at day seven", () => {
+    expect(restorableUntil(NOW).toISOString()).toBe("2027-01-31T12:00:00.000Z");
+    expect(releaseAt(NOW).toISOString()).toBe("2027-01-08T12:00:00.000Z");
   });
 
   it.each([
     ["deleted a minute ago", new Date(NOW.getTime() - 60_000), null, true],
     [
-      "deleted a minute short of the week",
-      new Date(NOW.getTime() - 7 * 86_400_000 + 60_000),
+      "deleted ten days ago (past the release)",
+      new Date(NOW.getTime() - 10 * 86_400_000),
       null,
       true,
     ],
     [
-      "deleted exactly a week ago",
-      new Date(NOW.getTime() - 7 * 86_400_000),
+      "deleted a minute short of 30 days",
+      new Date(NOW.getTime() - 30 * 86_400_000 + 60_000),
+      null,
+      true,
+    ],
+    [
+      "deleted exactly 30 days ago",
+      new Date(NOW.getTime() - 30 * 86_400_000),
       null,
       false,
     ],
@@ -315,6 +324,233 @@ describe("releaseAccountHold", () => {
     expect(tx.role.updateMany).toHaveBeenCalledWith({
       where: { heldAt: NOW, project: { producerId: "pr1" } },
       data: { closedAt: null, heldAt: null },
+    });
+  });
+});
+
+describe("releaseHeldActivity (day 7)", () => {
+  const LOCKED = new Date("2026-12-25T12:00:00Z");
+
+  it("ends only the offers and applications stamped with this deletion, and tells the producer of each withdrawal", async () => {
+    const tx = makeTx();
+    tx.application.findMany.mockResolvedValue([
+      {
+        id: "a1",
+        talentId: "t1",
+        talent: { displayName: "Mona", userId: "u1" },
+        role: {
+          id: "r1",
+          title: "Lead",
+          project: {
+            title: "Film",
+            producer: { id: "pr1", companyName: "Studio", userId: "u9" },
+          },
+        },
+      },
+    ]);
+    tx.booking.findMany.mockResolvedValue([
+      {
+        id: "b1",
+        applicationId: "a2",
+        roleId: "r1",
+        talentId: "t1",
+        producerId: "pr1",
+        talent: { displayName: "Mona", userId: "u1" },
+        producer: { companyName: "Studio", userId: "u9" },
+        role: { title: "Lead", project: { title: "Film" } },
+      },
+    ]);
+
+    const events = await releaseHeldActivity(
+      asTx(tx),
+      { userId: "u1", talentId: "t1", producerId: null },
+      LOCKED,
+      NOW,
+    );
+
+    expect(tx.booking.findMany.mock.calls[0][0].where).toEqual({
+      heldAt: LOCKED,
+      status: "ISSUED",
+      OR: [{ talentId: "t1" }],
+    });
+    expect(tx.booking.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["b1"] }, status: "ISSUED" },
+      data: {
+        status: "CANCELLED",
+        cancelledAt: NOW,
+        cancelReasonCode: "SYSTEM",
+        heldAt: null,
+      },
+    });
+    expect(tx.application.findMany.mock.calls[0][0].where).toEqual({
+      heldAt: LOCKED,
+      talentId: "t1",
+      status: { in: ["SUBMITTED", "SHORTLISTED"] },
+    });
+    expect(tx.application.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: { in: ["a1"] },
+        status: { in: ["SUBMITTED", "SHORTLISTED"] },
+      },
+      data: { status: "WITHDRAWN", heldAt: null },
+    });
+    // A talent who left: the producer hears of the withdrawal only.
+    expect(events.bookingsCancelled).toEqual([]);
+    expect(events.applicationsWithdrawn).toEqual([
+      expect.objectContaining({
+        applicationId: "a1",
+        recipientUserId: "u9",
+      }),
+    ]);
+    // Nothing else is touched at day 7.
+    for (const model of ["thread", "project", "role", "bookingAttention"]) {
+      for (const fn of ["updateMany", "deleteMany", "createMany"]) {
+        expect(tx[model][fn]).not.toHaveBeenCalled();
+      }
+    }
+  });
+
+  it("tells the talent of a cancelled offer when the producer is the one who left", async () => {
+    const tx = makeTx();
+    tx.booking.findMany.mockResolvedValue([
+      {
+        id: "b1",
+        applicationId: "a2",
+        roleId: "r1",
+        talentId: "t7",
+        producerId: "pr1",
+        talent: { displayName: "Mona", userId: "u7" },
+        producer: { companyName: "Studio", userId: "u1" },
+        role: { title: "Lead", project: { title: "Film" } },
+      },
+    ]);
+
+    const events = await releaseHeldActivity(
+      asTx(tx),
+      { userId: "u1", talentId: null, producerId: "pr1" },
+      LOCKED,
+      NOW,
+    );
+
+    expect(events.bookingsCancelled).toEqual([
+      expect.objectContaining({ bookingId: "b1", recipientUserId: "u7" }),
+    ]);
+    expect(events.applicationsWithdrawn).toEqual([]);
+    expect(tx.application.findMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("releaseAccountHold after the day-7 release", () => {
+  const RELEASED = new Date("2027-01-08T12:20:00Z");
+  const thread = (
+    id: string,
+    application: {
+      status: string;
+      bookings: {
+        status: string;
+        acceptedAt: Date | null;
+        cancelledAt: Date | null;
+      }[];
+    },
+  ) => ({
+    id,
+    talentId: "t1",
+    producerId: "pr9",
+    heldFromStatus: "PENDING",
+    talent: { blockedProducers: [], user: { deletedAt: NOW } },
+    producer: { user: { deletedAt: null } },
+    application,
+  });
+
+  it("leaves a withdrawn application's thread closed, an ended offer's thread open and PENDING, and reopens the rest", async () => {
+    const tx = makeTx();
+    tx.thread.findMany.mockResolvedValue([
+      thread("th-withdrawn", { status: "WITHDRAWN", bookings: [] }),
+      thread("th-offer", {
+        status: "SHORTLISTED",
+        bookings: [
+          { status: "CANCELLED", acceptedAt: null, cancelledAt: RELEASED },
+        ],
+      }),
+      {
+        ...thread("th-booked", {
+          status: "BOOKED",
+          bookings: [
+            { status: "ACCEPTED", acceptedAt: NOW, cancelledAt: null },
+          ],
+        }),
+        heldFromStatus: "CONFIRMED",
+      },
+    ]);
+
+    await releaseAccountHold(
+      asTx(tx),
+      { userId: "u1", talentId: "t1", producerId: null },
+      NOW,
+      RELEASED,
+    );
+
+    expect(tx.thread.updateMany).toHaveBeenCalledWith({
+      where: { id: "th-withdrawn", heldAt: NOW },
+      data: {
+        heldAt: null,
+        heldFromStatus: null,
+        conversationStatus: "ARCHIVED",
+      },
+    });
+    expect(tx.thread.updateMany).toHaveBeenCalledWith({
+      where: { id: "th-offer", heldAt: NOW },
+      data: {
+        closedAt: null,
+        heldAt: null,
+        heldFromStatus: null,
+        conversationStatus: "PENDING",
+      },
+    });
+    expect(tx.thread.updateMany).toHaveBeenCalledWith({
+      where: { id: "th-booked", heldAt: NOW },
+      data: {
+        closedAt: null,
+        heldAt: null,
+        heldFromStatus: null,
+        conversationStatus: "CONFIRMED",
+      },
+    });
+  });
+
+  it("does not treat an offer cancelled at another moment as ended by the release", async () => {
+    const tx = makeTx();
+    tx.thread.findMany.mockResolvedValue([
+      {
+        ...thread("th1", {
+          status: "SHORTLISTED",
+          bookings: [
+            {
+              status: "CANCELLED",
+              acceptedAt: null,
+              cancelledAt: new Date("2026-12-20T00:00:00Z"),
+            },
+          ],
+        }),
+        heldFromStatus: "PENDING",
+      },
+    ]);
+
+    await releaseAccountHold(
+      asTx(tx),
+      { userId: "u1", talentId: "t1", producerId: null },
+      NOW,
+      RELEASED,
+    );
+
+    expect(tx.thread.updateMany).toHaveBeenCalledWith({
+      where: { id: "th1", heldAt: NOW },
+      data: {
+        closedAt: null,
+        heldAt: null,
+        heldFromStatus: null,
+        conversationStatus: "PENDING",
+      },
     });
   });
 });

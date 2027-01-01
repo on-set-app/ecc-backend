@@ -649,8 +649,13 @@ model User {
   // Update 5: set once the erase job has removed the account's personal
   // data (the row stays as an anonymised tombstone for the records the
   // privacy text keeps). A deleted account can be restored until
-  // deletedAt + ACCOUNT_RESTORE_WINDOW_DAYS, never once erased.
+  // deletedAt + ACCOUNT_RESTORE_WINDOW_DAYS (30 days), never once erased.
   erasedAt                  DateTime?
+  // Update 5 (30-day window): set by the day-7 release
+  // (deletedAt + ACCOUNT_HOLD_RELEASE_DAYS), which cancels the offers and
+  // withdraws the applications this deletion put on hold. A restore after it
+  // is partial (TokenPair.accountRestoredPartly) and clears it.
+  holdReleasedAt            DateTime?
 
   // The talent's PERSONAL referral code (at most one: ownerUserId is unique).
   personalReferralCode ReferralCode?        @relation("ReferralCodeOwner")

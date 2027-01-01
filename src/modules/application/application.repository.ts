@@ -121,6 +121,9 @@ const APPLICATION_EMBEDS = {
         where: { deletedAt: null, isPrimary: true, kind: "IMAGE" },
         take: 1,
       },
+      // Update 5: an erased account's application reads as a deleted
+      // account (toTalentPreview).
+      user: { select: { erasedAt: true } },
     },
   },
 } satisfies Prisma.ApplicationInclude;
@@ -131,8 +134,8 @@ const APPLICATION_EMBEDS = {
  * a new one). One probe per row on Booking(applicationId).
  */
 const ACTIVE_BOOKING = {
-  // Update 5: an offer on hold (its producer deleted their account this
-  // week) is nobody's current booking until it comes back.
+  // Update 5: an offer on hold (its producer deleted their account less
+  // than 7 days ago) is nobody's current booking until it comes back.
   where: { status: { not: "DECLINED" }, heldAt: null },
   orderBy: { issuedAt: "desc" },
   take: 1,
@@ -597,7 +600,7 @@ export class ApplicationRepository {
       // widen the query to someone else's applicants.
       role: { projectId: filter.projectId },
       // Update 5: an application on hold (its talent deleted their account
-      // this week) is not listed until it comes back.
+      // less than 7 days ago) is not listed until it comes back.
       heldAt: null,
       ...(filter.roleId ? { roleId: filter.roleId } : {}),
       ...(filter.statuses.length > 0

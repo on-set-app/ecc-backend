@@ -806,11 +806,14 @@ describe("AuthService.verifyOtp — signup on an existing account (A1)", () => {
     expect(otp.release).not.toHaveBeenCalled();
   });
 
-  it("restores an account deleted within the week and ignores the signup block (Update 5)", async () => {
+  it("restores an account deleted within the window and ignores the signup block (Update 5)", async () => {
     const { service, prisma, otp, restorer, users } = makeDeps();
     const deleted = restorableTalent();
     prisma.user.findUnique.mockResolvedValue(deleted);
-    restorer.restoreOnSignIn.mockResolvedValue({ ...deleted, deletedAt: null });
+    restorer.restoreOnSignIn.mockResolvedValue({
+      user: { ...deleted, deletedAt: null },
+      partly: false,
+    });
 
     const pair = await service.verifyOtp({
       email: EMAIL,
@@ -822,7 +825,23 @@ describe("AuthService.verifyOtp — signup on an existing account (A1)", () => {
     expect(restorer.restoreOnSignIn).toHaveBeenCalledWith(deleted);
     expect(users.recordConsent).not.toHaveBeenCalled();
     expect(pair.accountRestored).toBe(true);
+    expect(pair.accountRestoredPartly).toBeUndefined();
     expect(pair.isNewAccount).toBe(false);
+  });
+
+  it("says so when the restore came after the day-7 release (accountRestoredPartly)", async () => {
+    const { service, prisma, restorer } = makeDeps();
+    const deleted = restorableTalent();
+    prisma.user.findUnique.mockResolvedValue(deleted);
+    restorer.restoreOnSignIn.mockResolvedValue({
+      user: { ...deleted, deletedAt: null },
+      partly: true,
+    });
+
+    const pair = await service.verifyOtp({ email: EMAIL, code: "000000" });
+
+    expect(pair.accountRestored).toBe(true);
+    expect(pair.accountRestoredPartly).toBe(true);
   });
 });
 

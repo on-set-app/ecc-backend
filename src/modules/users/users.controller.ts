@@ -52,8 +52,9 @@ export class UsersController {
   }
 
   // The older app's "delete my account", without a confirmation: the same
-  // lock and one-week hold as POST /v1/me/deletion. Update 5: refused with
-  // 403 REAUTH_REQUIRED once ACCOUNT_DELETE_REQUIRE_REAUTH is on.
+  // lock and 30-day hold as POST /v1/me/deletion (204, no body). Update 5:
+  // refused with 403 REAUTH_REQUIRED once ACCOUNT_DELETE_REQUIRE_REAUTH is
+  // on.
   @Delete()
   @HttpCode(204)
   async deleteOwnAccount(

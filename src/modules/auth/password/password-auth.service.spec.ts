@@ -239,7 +239,7 @@ describe("PasswordAuthService.login — the failure budget and the session versi
       expect.objectContaining({ id: "user-1" }),
       {},
       false,
-      { sessionVersion: 4, accountRestored: false },
+      { sessionVersion: 4, restored: null },
     );
   });
 
@@ -487,7 +487,7 @@ describe("PasswordAuthService.reset — UX phase B1, by code", () => {
       expect.objectContaining({ id: "user-1" }),
       {},
       false,
-      { accountRestored: false },
+      { restored: null },
     );
   });
 

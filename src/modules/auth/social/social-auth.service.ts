@@ -159,12 +159,13 @@ export class SocialAuthService {
     });
     if (linked && linked.user.role === "ADMIN") throw this.noAccount(input);
     if (linked) {
-      // Update 5: within the week after a deletion this restores it; past
-      // it, ACCOUNT_LOCKED as before.
-      const accountRestored = linked.user.deletedAt !== null;
-      const owner = accountRestored
-        ? await this.auth.restoreOrLock(linked.user, accountLocked)
-        : linked.user;
+      // Update 5: within the 30 days after a deletion this restores it;
+      // past it, ACCOUNT_LOCKED as before.
+      const restored =
+        linked.user.deletedAt !== null
+          ? await this.auth.restoreOrLock(linked.user, accountLocked)
+          : null;
+      const owner = restored?.user ?? linked.user;
       await this.prisma.authIdentity.update({
         where: { id: linked.id },
         data: {
@@ -177,7 +178,7 @@ export class SocialAuthService {
         },
       });
       const user = await this.fillName(owner, fullName);
-      return this.auth.issueSession(user, ctx, false, { accountRestored });
+      return this.auth.issueSession(user, ctx, false, { restored });
     }
 
     // 2. Past here only an email the provider vouches for counts.
@@ -188,12 +189,13 @@ export class SocialAuthService {
       where: { email: identity.email },
     });
     if (byEmail && byEmail.role !== "ADMIN") {
-      const accountRestored = byEmail.deletedAt !== null;
-      const owner = accountRestored
-        ? await this.auth.restoreOrLock(byEmail, accountLocked)
-        : byEmail;
+      const restored =
+        byEmail.deletedAt !== null
+          ? await this.auth.restoreOrLock(byEmail, accountLocked)
+          : null;
+      const owner = restored?.user ?? byEmail;
       const user = await this.link(owner, identity, fullName, now);
-      return this.auth.issueSession(user, ctx, false, { accountRestored });
+      return this.auth.issueSession(user, ctx, false, { restored });
     }
 
     // 4. Nobody to sign in to.

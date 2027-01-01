@@ -533,9 +533,10 @@ describe("integration — QA lifecycle slice", () => {
     return booking.id;
   }
 
-  // Update 5: deleting puts the account's open work on hold for the restore
-  // week instead of winding it down; the wind-down (and its notices) runs at
-  // the erase. account-deletion.spec.ts covers restore and erase.
+  // Update 5: deleting puts the account's open work on hold instead of
+  // winding it down; its offers and applications are released at day 7 and
+  // the rest of the wind-down runs at the erase (day 30).
+  // account-deletion.spec.ts covers the release, restore and erase.
   it("deleting a producer holds their calls and offers and flags confirmed bookings, without telling anyone yet", async () => {
     const w = await seed();
     const threadId = await shortlist(w);

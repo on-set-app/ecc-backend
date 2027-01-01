@@ -29,9 +29,13 @@ import type { Prisma } from "@prisma/client";
 // Nothing here is undone by an admin restore: the account comes back, the
 // cancelled offers and withdrawn applications stay as history.
 //
-// Update 5: deletion no longer runs this. It puts the same rows ON HOLD for
-// the restore week (account-hold.ts), and this wind-down runs at the erase
-// (account-erasure.service.ts), once the account can no longer come back.
+// Update 5: deletion no longer runs this. It puts the same rows ON HOLD
+// (account-hold.ts). At day 7 the release (account-release.service.ts) ends
+// the held offers and applications through cancelIssuedOffers and
+// withdrawOpenApplications below, and this whole wind-down runs at the erase
+// (account-erasure.service.ts, day 30), once the account can no longer come
+// back: by then the offers and applications are already ended, so it tells
+// nobody twice.
 // =============================================================================
 
 export interface ClosureEvents {
@@ -66,21 +70,11 @@ export async function closeAccountActivity(
   }
 
   // --- Offers: cancel what is still open -----------------------------------
-  const issued = await tx.booking.findMany({
-    where: { status: "ISSUED", OR: party },
-    include: BOOKING_CONTEXT,
-  });
-  if (issued.length > 0) {
-    await tx.booking.updateMany({
-      where: { id: { in: issued.map((b) => b.id) }, status: "ISSUED" },
-      // Neither side's own cancel: reads as such to both (cancelledByViewer).
-      data: {
-        status: "CANCELLED",
-        cancelledAt: now,
-        cancelReasonCode: "SYSTEM",
-      },
-    });
-  }
+  const bookingsCancelled = await cancelIssuedOffers(
+    tx,
+    { talentId, producerId },
+    now,
+  );
 
   // --- Confirmed days: flag, never cancel silently -------------------------
   const accepted = await tx.booking.findMany({
@@ -154,74 +148,124 @@ export async function closeAccountActivity(
   }
 
   // --- Talent: withdraw what is still in play ------------------------------
-  let withdrawn: ApplicationStatusChangedPayload[] = [];
-  if (talentId) {
-    const open = await tx.application.findMany({
-      where: { talentId, status: { in: [...OPEN_APPLICATION_STATUSES] } },
-      include: {
-        talent: { select: { displayName: true, userId: true } },
-        role: {
-          select: {
-            id: true,
-            title: true,
-            project: {
-              select: {
-                title: true,
-                producer: {
-                  select: { id: true, companyName: true, userId: true },
-                },
+  const withdrawn = talentId
+    ? await withdrawOpenApplications(tx, talentId)
+    : [];
+
+  return { bookingsCancelled, applicationsWithdrawn: withdrawn };
+}
+
+/**
+ * Cancel the ISSUED offers of either party that match `where` (all of them
+ * by default). Returns the BookingCancelled payloads to emit after commit:
+ * the talent hears about a cancelled offer only when the PRODUCER left — a
+ * talent who deleted their own account needs no notice, and the producer
+ * learns through the withdrawal.
+ */
+export async function cancelIssuedOffers(
+  tx: Prisma.TransactionClient,
+  parties: {
+    readonly talentId: string | null;
+    readonly producerId: string | null;
+  },
+  now: Date,
+  where: Prisma.BookingWhereInput = {},
+): Promise<BookingEventPayload[]> {
+  const { talentId, producerId } = parties;
+  const party: Prisma.BookingWhereInput[] = [];
+  if (talentId) party.push({ talentId });
+  if (producerId) party.push({ producerId });
+  if (party.length === 0) return [];
+  const issued = await tx.booking.findMany({
+    where: { ...where, status: "ISSUED", OR: party },
+    include: BOOKING_CONTEXT,
+  });
+  if (issued.length === 0) return [];
+  await tx.booking.updateMany({
+    where: { id: { in: issued.map((b) => b.id) }, status: "ISSUED" },
+    // Neither side's own cancel: reads as such to both (cancelledByViewer).
+    // Update 5: an offer on hold is ended too, so the marker goes.
+    data: {
+      status: "CANCELLED",
+      cancelledAt: now,
+      cancelReasonCode: "SYSTEM",
+      heldAt: null,
+    },
+  });
+  if (!producerId) return [];
+  return issued
+    .filter((b) => b.producerId === producerId)
+    .map((b) => ({
+      bookingId: b.id,
+      applicationId: b.applicationId,
+      roleId: b.roleId,
+      talentId: b.talentId,
+      producerId: b.producerId,
+      recipientUserId: b.talent.userId,
+      roleTitle: b.role.title,
+      projectTitle: b.role.project.title,
+      producerCompanyName: b.producer.companyName,
+      talentDisplayName: b.talent.displayName,
+    }));
+}
+
+/**
+ * Withdraw the talent's SUBMITTED / SHORTLISTED applications that match
+ * `where` (all of them by default). Returns the ApplicationWithdrawn
+ * payloads to emit after commit (the producer is told).
+ */
+export async function withdrawOpenApplications(
+  tx: Prisma.TransactionClient,
+  talentId: string,
+  where: Prisma.ApplicationWhereInput = {},
+): Promise<ApplicationStatusChangedPayload[]> {
+  const open = await tx.application.findMany({
+    where: {
+      ...where,
+      talentId,
+      status: { in: [...OPEN_APPLICATION_STATUSES] },
+    },
+    include: {
+      talent: { select: { displayName: true, userId: true } },
+      role: {
+        select: {
+          id: true,
+          title: true,
+          project: {
+            select: {
+              title: true,
+              producer: {
+                select: { id: true, companyName: true, userId: true },
               },
             },
           },
         },
       },
-    });
-    if (open.length > 0) {
-      await tx.application.updateMany({
-        where: {
-          id: { in: open.map((a) => a.id) },
-          status: { in: [...OPEN_APPLICATION_STATUSES] },
-        },
-        data: { status: "WITHDRAWN" },
-      });
-    }
-    withdrawn = open.map((a) => {
-      const producer = a.role.project.producer;
-      return {
-        applicationId: a.id,
-        roleId: a.role.id,
-        talentId: a.talentId,
-        producerId: producer.id,
-        talentUserId: a.talent.userId,
-        producerUserId: producer.userId,
-        recipientUserId: producer.userId,
-        roleTitle: a.role.title,
-        projectTitle: a.role.project.title,
-        producerCompanyName: producer.companyName,
-        talentDisplayName: a.talent.displayName,
-      };
-    });
-  }
-
-  // The talent hears about a cancelled offer only when the PRODUCER left —
-  // a talent who deleted their own account needs no notice, and the
-  // producer already learns through the withdrawal.
-  const bookingsCancelled: BookingEventPayload[] = producerId
-    ? issued
-        .filter((b) => b.producerId === producerId)
-        .map((b) => ({
-          bookingId: b.id,
-          applicationId: b.applicationId,
-          roleId: b.roleId,
-          talentId: b.talentId,
-          producerId: b.producerId,
-          recipientUserId: b.talent.userId,
-          roleTitle: b.role.title,
-          projectTitle: b.role.project.title,
-          producerCompanyName: b.producer.companyName,
-          talentDisplayName: b.talent.displayName,
-        }))
-    : [];
-
-  return { bookingsCancelled, applicationsWithdrawn: withdrawn };
+    },
+  });
+  if (open.length === 0) return [];
+  await tx.application.updateMany({
+    where: {
+      id: { in: open.map((a) => a.id) },
+      status: { in: [...OPEN_APPLICATION_STATUSES] },
+    },
+    // Update 5: an application on hold is ended too, so the marker goes.
+    data: { status: "WITHDRAWN", heldAt: null },
+  });
+  return open.map((a) => {
+    const producer = a.role.project.producer;
+    return {
+      applicationId: a.id,
+      roleId: a.role.id,
+      talentId: a.talentId,
+      producerId: producer.id,
+      talentUserId: a.talent.userId,
+      producerUserId: producer.userId,
+      recipientUserId: producer.userId,
+      roleTitle: a.role.title,
+      projectTitle: a.role.project.title,
+      producerCompanyName: producer.companyName,
+      talentDisplayName: a.talent.displayName,
+    };
+  });
 }

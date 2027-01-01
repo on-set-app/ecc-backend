@@ -2,7 +2,12 @@ import { Injectable, Logger } from "@nestjs/common";
 import { EventEmitter2 } from "@nestjs/event-emitter";
 import { Prisma } from "@prisma/client";
 
-import { ACCOUNT_RESTORE_WINDOW_DAYS, Events } from "@shared";
+import {
+  ACCOUNT_RESTORE_WINDOW_DAYS,
+  Events,
+  NotificationSubjectTypes,
+  NotificationTypes,
+} from "@shared";
 
 import { emitSettled } from "../../common/events/emit-settled";
 import { AppConfigService } from "../../config/config.service";
@@ -13,7 +18,7 @@ import { closeAccountActivity, type ClosureEvents } from "./account-closure";
 import { clearAccountHold, type AccountParties } from "./account-hold";
 
 // =============================================================================
-// Update 5 — the erase, once an account's restore week has passed.
+// Update 5 — the erase, once an account's 30-day restore window has passed.
 // -----------------------------------------------------------------------------
 // Behind ACCOUNT_ERASURE_ENABLED (off by default: every call is a no-op).
 // Runs in the hourly verification-retention job (verification-retention
@@ -30,7 +35,9 @@ import { clearAccountHold, type AccountParties } from "./account-hold";
 //      flagged for an admin, conversations closed, team places left, team
 //      invites revoked, client links on other people's projects disabled.
 //      Its events go out after the commit, so the other side is told as
-//      before.
+//      before. The day-7 release (account-release.service.ts) has normally
+//      ended the offers and applications already, so this finds none of
+//      them and tells nobody twice.
 //   2. The erase: everything personal goes, except what the privacy policy
 //      keeps for legal, accounting and dispute reasons (the kept list is in
 //      the pull request and in KEPT below). The User row and the profiles
@@ -79,6 +86,7 @@ const KEPT_COLUMNS: Record<
     "updatedAt",
     "deletedAt",
     "erasedAt",
+    "holdReleasedAt",
   ],
   // Moderation state, blocks, the verification verdict and the aggregates
   // of the kept ratings.
@@ -146,8 +154,8 @@ export class AccountErasureService {
   ) {}
 
   /**
-   * Erase up to `limit` accounts deleted more than the restore week before
-   * `now`. 0 (and nothing read) while the switch is off.
+   * Erase up to `limit` accounts deleted more than the restore window (30
+   * days) before `now`. 0 (and nothing read) while the switch is off.
    */
   async eraseDueAccounts(
     now: Date = new Date(),
@@ -210,8 +218,17 @@ export class AccountErasureService {
         await clearAccountHold(tx, parties);
         const closure = await closeAccountActivity(tx, { ...parties, now });
 
-        // 2. The erase.
-        await eraseAccountData(tx, account, parties, now, files);
+        // 2. The erase. The applications step 1 just withdrew are kept
+        // (anonymised) like those the release withdrew: their notice is
+        // about to go out and must open.
+        await eraseAccountData(
+          tx,
+          account,
+          parties,
+          now,
+          files,
+          closure.applicationsWithdrawn.map((a) => a.applicationId),
+        );
         return closure;
       },
       { timeout: TX_TIMEOUT_MS, maxWait: 10_000 },
@@ -265,6 +282,7 @@ export async function eraseAccountData(
   parties: AccountParties,
   now: Date,
   files: string[],
+  withdrawnNow: readonly string[] = [],
 ): Promise<void> {
   const { userId, talentId, producerId } = parties;
 
@@ -295,14 +313,61 @@ export async function eraseAccountData(
   // --- Talent: applications nothing keeps ----------------------------------
   // With their conversation, offers that were never agreed, notes and
   // client-link places (all cascade from the application).
+  //
+  // Except a withdrawn application the producer was told about (the day-7
+  // release's withdrawals, an earlier withdrawal of the talent's own, and
+  // this erase's `withdrawnNow`): the "withdrew" notice opens it, so it
+  // stays as an anonymised row — id, role, the talent's tombstone, status
+  // and dates. Its cover note, attached media and skill counts are cleared,
+  // and what would have cascaded with it (conversation, offers, notes,
+  // client-link places) goes as it would have.
   if (talentId) {
-    await tx.application.deleteMany({
-      where: {
-        talentId,
-        bookings: { none: KEPT_BOOKING },
-        NOT: { thread: keptThreadWhere },
-      },
+    const unkept: Prisma.ApplicationWhereInput = {
+      talentId,
+      bookings: { none: KEPT_BOOKING },
+      NOT: { thread: keptThreadWhere },
+    };
+    const withdrawn = await tx.application.findMany({
+      where: { ...unkept, status: "WITHDRAWN" },
+      select: { id: true },
     });
+    const noticed = new Set(withdrawnNow);
+    if (withdrawn.length > 0) {
+      const notices = await tx.notification.findMany({
+        where: {
+          type: NotificationTypes.ApplicationWithdrawn,
+          subjectType: NotificationSubjectTypes.Application,
+          subjectId: { in: withdrawn.map((a) => a.id) },
+        },
+        select: { subjectId: true },
+      });
+      for (const n of notices) noticed.add(n.subjectId);
+    }
+    const keptWithdrawn = withdrawn
+      .map((a) => a.id)
+      .filter((id) => noticed.has(id));
+    await tx.application.deleteMany({
+      where: { ...unkept, id: { notIn: keptWithdrawn } },
+    });
+    if (keptWithdrawn.length > 0) {
+      const ofKept = { applicationId: { in: keptWithdrawn } };
+      await tx.thread.deleteMany({ where: ofKept });
+      await tx.booking.deleteMany({ where: ofKept });
+      await tx.applicationNote.deleteMany({ where: ofKept });
+      await tx.clientLinkEntry.deleteMany({ where: ofKept });
+      await tx.application.updateMany({
+        where: { id: { in: keptWithdrawn } },
+        data: {
+          note: null,
+          selectedMediaIds: [],
+          requiredSkillHits: 0,
+          preferredSkillHits: 0,
+          cancelledBookingCount: 0,
+          declinedBookingCount: 0,
+          heldAt: null,
+        },
+      });
+    }
   }
 
   // --- Their words elsewhere: blanked, except where kept ------------------
@@ -416,7 +481,7 @@ export async function eraseAccountData(
     }
   }
 
-  // --- Verification: the verdict stays, the documents go -------------------
+  // --- Verification: the verdict stays, the documents and numbers go -------
   const verifications = await tx.verification.findMany({
     where: { userId },
     select: { id: true, documentKey: true, backKey: true },
@@ -432,9 +497,19 @@ export async function eraseAccountData(
     },
     data: { documentDeletedAt: now },
   });
+  // The numbers too: the tax registration number a producer typed and the
+  // licence / registry number a reviewer entered. The kind, status, reviewer
+  // and dates stay.
   await tx.verification.updateMany({
     where: { userId },
-    data: { documentUrl: null, documentKey: null, backKey: null, note: null },
+    data: {
+      documentUrl: null,
+      documentKey: null,
+      backKey: null,
+      note: null,
+      referenceNumber: null,
+      taxIdNumber: null,
+    },
   });
   await tx.diditVerification.updateMany({
     where: { verification: { userId } },

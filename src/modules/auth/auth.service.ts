@@ -43,7 +43,11 @@ import {
 } from "../referral/referral-redemption.service";
 import { GuardianMinors } from "../guardian/guardian-minors";
 import { isRestorable } from "../users/account-hold";
-import { AccountRestoreService } from "../users/account-restore.service";
+import {
+  AccountRestoreService,
+  restoredFlags,
+  type RestoredAccount,
+} from "../users/account-restore.service";
 import { UsersService } from "../users/users.service";
 
 import { consumeAuthRateLimit } from "./auth-rate-limit";
@@ -129,7 +133,7 @@ export class AuthService {
     private readonly referrals: ReferralRedemptionService,
     // UX phase B7: opens the GUARDIAN account type.
     private readonly guardianMinors: GuardianMinors,
-    // Update 5: a sign-in within the week after a deletion restores it.
+    // Update 5: a sign-in within 30 days after a deletion restores it.
     private readonly restorer: AccountRestoreService,
   ) {}
 
@@ -227,21 +231,21 @@ export class AuthService {
 
     // Decision H: a deleted account is locked, not gone. The code is consumed
     // first so the door never reveals account state to someone without the
-    // mailbox in hand. Update 5: within the week after the deletion the
+    // mailbox in hand. Update 5: within the 30 days after the deletion the
     // code restores it instead (a signup block sent with it is ignored:
     // the account comes back as it was).
-    let accountRestored = false;
+    let restored: RestoredAccount<typeof user> | null = null;
     if (user.deletedAt) {
-      const restored = await this.restorer.restoreOnSignIn(user);
+      restored = await this.restorer.restoreOnSignIn(user);
       if (!restored) {
         throw new AccountLockedError(
           "Account locked",
           "This account was deleted and is locked. Contact support to restore it.",
         );
       }
-      user = restored;
-      accountRestored = true;
+      user = restored.user;
     }
+    const accountRestored = restored !== null;
 
     if (user.role === "ADMIN") {
       throw new AdminAuthRequiredError(
@@ -267,19 +271,20 @@ export class AuthService {
     return {
       ...tokenPair(pair, signedIn, this.guardianMinors.isOn()),
       isNewAccount: created,
-      ...(accountRestored ? { accountRestored: true as const } : {}),
+      ...restoredFlags(restored),
     };
   }
 
   /**
    * Update 5, for the password and Apple/Google doors: a sign-in that found
-   * `user` deleted. Within the week: the restored row (the door signs it
-   * in, with accountRestored). Past it: ACCOUNT_LOCKED, as before.
+   * `user` deleted. Within the 30 days: the restored row (the door signs it
+   * in, with accountRestored, and accountRestoredPartly after the day-7
+   * release). Past it: ACCOUNT_LOCKED, as before.
    */
   async restoreOrLock<U extends User>(
     user: U,
     locked: () => Error,
-  ): Promise<U> {
+  ): Promise<RestoredAccount<U>> {
     const restored = await this.restorer.restoreOnSignIn(user);
     if (!restored) throw locked();
     return restored;
@@ -664,7 +669,10 @@ export class AuthService {
     user: User,
     ctx: AuthContext,
     isNewAccount: boolean,
-    opts: { sessionVersion?: number; accountRestored?: boolean } = {},
+    opts: {
+      sessionVersion?: number;
+      restored?: { readonly partly: boolean } | null;
+    } = {},
   ): Promise<TokenPair> {
     const pair = await this.tokens.issuePair({
       userId: user.id,
@@ -677,7 +685,7 @@ export class AuthService {
       ...tokenPair(pair, user, this.guardianMinors.isOn()),
       isNewAccount,
       // Update 5: this sign-in brought a deleted account back.
-      ...(opts.accountRestored ? { accountRestored: true as const } : {}),
+      ...restoredFlags(opts.restored),
     };
   }
 
@@ -938,7 +946,7 @@ function signupConsentRows(
 }
 
 /**
- * Update 5: a deleted account still inside its restore week counts as an
+ * Update 5: a deleted account still inside its restore window counts as an
  * account for email/status and the code email's copy, so the app takes the
  * sign-in path, whose code restores it. Only one that was finished before
  * (its profile went down with it).
