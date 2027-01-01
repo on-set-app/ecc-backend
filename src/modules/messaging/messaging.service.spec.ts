@@ -2252,6 +2252,32 @@ describe("MessagingService.deleteMessage (Update 5)", () => {
       service.deleteMessage("u-talent", "th1", "m1"),
     ).resolves.toMatchObject({ body: "This message was deleted" });
   });
+
+  it("works in a blocked chat, on both sides", async () => {
+    const talentSide = setUp(blockedThread());
+    talentSide.repo.findMessageForChange.mockResolvedValueOnce(own);
+    talentSide.repo.findMessageView.mockResolvedValueOnce(
+      makeMessageRow({ body: "", deletedAt: new Date() }),
+    );
+    await expect(
+      talentSide.service.deleteMessage("u-talent", "th1", "m1"),
+    ).resolves.toMatchObject({ body: "This message was deleted" });
+
+    const producerSide = setUp(blockedThread());
+    producerSide.repo.findMessageForChange.mockResolvedValueOnce({
+      ...own,
+      fromId: "u-prod",
+    });
+    producerSide.repo.findMessageView.mockResolvedValueOnce(
+      makeMessageRow({ fromId: "u-prod", body: "", deletedAt: new Date() }),
+    );
+    await expect(
+      producerSide.service.deleteMessage("u-prod", "th1", "m1"),
+    ).resolves.toMatchObject({ body: "This message was deleted" });
+    expect(producerSide.repo.deleteOwnMessage).toHaveBeenCalledWith(
+      expect.objectContaining({ fromId: "u-prod" }),
+    );
+  });
 });
 
 describe("MessagingService.listMessages changedSince (Update 5)", () => {
