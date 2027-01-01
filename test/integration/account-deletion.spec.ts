@@ -45,6 +45,11 @@ interface Person {
   profileId: string;
 }
 
+/** Rows in the order of `ids` (createdAt can tie within one millisecond). */
+function byIds<T extends { id: string }>(rows: T[], ids: string[]): T[] {
+  return [...rows].sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+}
+
 interface World {
   producer: Person;
   talent: Person;
@@ -870,10 +875,12 @@ describe("integration — account deletion with a 30-day window (Update 5)", () 
 
   describe("coming back within the week", () => {
     async function expectEverythingBack(w: World, lockedAt: Date) {
-      const apps = await prisma.application.findMany({
-        where: { id: { in: [w.submittedId, w.shortlistedId] } },
-        orderBy: { createdAt: "asc" },
-      });
+      const apps = byIds(
+        await prisma.application.findMany({
+          where: { id: { in: [w.submittedId, w.shortlistedId] } },
+        }),
+        [w.submittedId, w.shortlistedId],
+      );
       expect(apps.map((a) => [a.status, a.heldAt])).toEqual([
         ["SUBMITTED", null],
         ["SHORTLISTED", null],
@@ -1188,10 +1195,12 @@ describe("integration — account deletion with a 30-day window (Update 5)", () 
 
       expect(await release.releaseDueHolds()).toBe(1);
 
-      const apps = await prisma.application.findMany({
-        where: { id: { in: [w.submittedId, w.shortlistedId, unstamped.id] } },
-        orderBy: { createdAt: "asc" },
-      });
+      const apps = byIds(
+        await prisma.application.findMany({
+          where: { id: { in: [w.submittedId, w.shortlistedId, unstamped.id] } },
+        }),
+        [w.submittedId, w.shortlistedId, unstamped.id],
+      );
       expect(apps.map((a) => [a.id, a.status, a.heldAt])).toEqual([
         [w.submittedId, "WITHDRAWN", null],
         [w.shortlistedId, "WITHDRAWN", null],
@@ -1270,10 +1279,12 @@ describe("integration — account deletion with a 30-day window (Update 5)", () 
         ),
       ).toBe(1);
       // The talent's own applications are theirs: untouched.
-      const apps = await prisma.application.findMany({
-        where: { id: { in: [w.submittedId, w.shortlistedId] } },
-        orderBy: { createdAt: "asc" },
-      });
+      const apps = byIds(
+        await prisma.application.findMany({
+          where: { id: { in: [w.submittedId, w.shortlistedId] } },
+        }),
+        [w.submittedId, w.shortlistedId],
+      );
       expect(apps.map((a) => a.status)).toEqual(["SUBMITTED", "SHORTLISTED"]);
       const project = await prisma.project.findUniqueOrThrow({
         where: { id: w.projectId },
@@ -1317,10 +1328,12 @@ describe("integration — account deletion with a 30-day window (Update 5)", () 
       }).expect(200);
       expect(back.body.accountRestored).toBe(true);
       expect(back.body.accountRestoredPartly).toBeUndefined();
-      const apps = await prisma.application.findMany({
-        where: { id: { in: [w.submittedId, w.shortlistedId] } },
-        orderBy: { createdAt: "asc" },
-      });
+      const apps = byIds(
+        await prisma.application.findMany({
+          where: { id: { in: [w.submittedId, w.shortlistedId] } },
+        }),
+        [w.submittedId, w.shortlistedId],
+      );
       expect(apps.map((a) => [a.status, a.heldAt])).toEqual([
         ["SUBMITTED", null],
         ["SHORTLISTED", null],
@@ -1738,10 +1751,13 @@ describe("integration — account deletion with a 30-day window (Update 5)", () 
 
       // Kept, anonymised: the withdrawals the producer was told about, so
       // the notice still opens. Their conversation and offer go, as before.
-      const keptApps = await prisma.application.findMany({
-        where: { id: { in: [w.submittedId, w.shortlistedId] } },
-        orderBy: { createdAt: "asc" },
-      });
+      // Both rows can share a createdAt, so order them by the expected ids.
+      const order = [w.submittedId, w.shortlistedId];
+      const keptApps = (
+        await prisma.application.findMany({
+          where: { id: { in: order } },
+        })
+      ).sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
       expect(
         keptApps.map((a) => [
           a.id,
