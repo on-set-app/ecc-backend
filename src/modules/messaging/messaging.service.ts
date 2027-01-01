@@ -7,11 +7,13 @@ import {
   MessageKinds,
   ProjectActions,
   type ConversationStatus,
+  type EditMessageInput,
   type ListMessagesQuery,
   type ListThreadsQuery,
   type MarkAllThreadsReadResult,
   type MessageCreatedPayload,
   type MessageListResult,
+  type MessageView,
   type SendMessageInput,
   type SendMessageResult,
   type ThreadDetailView,
@@ -28,6 +30,10 @@ import {
 } from "../../common/errors/app-error";
 import { isUniqueViolation } from "../../common/errors/prisma-errors";
 import {
+  MessageDeletedError,
+  MessageEditWindowClosedError,
+  MessageNotFoundError,
+  MessageNotYoursError,
   MessageOnlyContactError,
   ReplyTargetInvalidError,
   ThreadBlockedError,
@@ -52,7 +58,10 @@ import {
   type SanitizationResult,
 } from "../../common/anti-leakage/anti-leakage";
 import {
+  editableSentAfter,
+  editWindowEnd,
   isBlocked,
+  isModerated,
   toMessageView,
   type MessageWithFromUser,
   toThreadView,
@@ -62,7 +71,10 @@ import {
 } from "./messaging.mapper";
 import { deriveConversation } from "./messaging.conversation";
 import { coerceLocale } from "./messaging.system-templates";
-import { MessagingRepository } from "./messaging.repository";
+import {
+  MessagingRepository,
+  type MessageChangeTarget,
+} from "./messaging.repository";
 import {
   decodeThreadListCursor,
   encodeThreadListCursor,
@@ -205,10 +217,14 @@ export class MessagingService {
       threadId,
       cursorId,
       limit: query.limit,
+      changedSince: query.changedSince
+        ? new Date(query.changedSince)
+        : undefined,
     });
     const hasMore = rows.length > query.limit;
+    const now = new Date();
     const items = (hasMore ? rows.slice(0, query.limit) : rows).map((m) =>
-      toMessageView(m, viewer, userId),
+      toMessageView(m, viewer, userId, now),
     );
     const nextCursor =
       hasMore && items.length > 0
@@ -235,69 +251,22 @@ export class MessagingService {
     if (clientMessageId !== null) {
       const replay = await this.replayOf(
         userId,
+        side,
         threadId,
         clientMessageId,
         input.body,
       );
       if (replay) return replay;
     }
-    // A block silences the thread in both directions. Checked before the
-    // closed guard so the talent learns WHY they cannot write. The producer
-    // gets the answer any closed thread gives (round 4 simplification 02:
-    // the block is never revealed to them).
-    if (isBlocked(thread)) {
-      if (side === "PRODUCER") {
-        throw new ThreadClosedError(
-          "This thread is closed — no new messages can be sent.",
-        );
-      }
-      throw new ThreadBlockedError(
-        "Messaging is not available between these accounts.",
-      );
-    }
-    if (thread.closedAt !== null) {
-      throw new ThreadClosedError(
-        "This thread is closed — no new messages can be sent.",
-      );
-    }
+    assertWritable(thread, side);
     const replyToId = await this.replyTargetOf(
       threadId,
       input.replyToMessageId,
     );
-
-    // Redaction policy — conversationStatus is the single gate:
-    //   PENDING   → sanitize + flag: contact details stay
-    //               platform-mediated until a booking is accepted.
-    //   CONFIRMED → skip sanitization entirely: store the raw body,
-    //               never flag, return no sanitization report. The
-    //               accepted booking already revealed contact details
-    //               (see the contact.revealed SYSTEM message), so
-    //               masking here would only sabotage coordination.
-    //   ARCHIVED  → unreachable: archiving always sets closedAt, and
-    //               the closed-thread guard above rejects first.
-    // Cancel-after-accept archives the thread (read-only), so
-    // re-redaction is structurally impossible; a declined offer returns
-    // the thread to PENDING and redaction resumes on the next send.
-    const sanitization =
-      thread.conversationStatus === ConversationStatuses.Confirmed
-        ? null
-        : sanitizeMessageBody(input.body);
-    if (sanitization) {
-      // Edge case: the entire body was leakage. After sanitization the
-      // body is just placeholder(s); sending it would render as
-      // "[hidden]" alone with no actual content. Reject so the user
-      // gets a clear "type something else" signal instead of a
-      // mysterious empty bubble. (Skipped on CONFIRMED — the raw body
-      // already passed the schema's non-empty check.)
-      const residual = sanitization.body.replace(/\[hidden\]/g, "").trim();
-      if (residual.length === 0) {
-        throw new MessageOnlyContactError(
-          "Message has no content after removing contact details.",
-        );
-      }
-    }
-    const body = sanitization ? sanitization.body : input.body;
-    const flagged = sanitization ? sanitization.detected.length > 0 : false;
+    const { body, flagged, sanitization } = sanitizeForThread(
+      thread,
+      input.body,
+    );
 
     // Resolve the recipient userId: the OTHER side of the thread. A team
     // member writes on the PRODUCER side, so the talent receives it.
@@ -321,6 +290,7 @@ export class MessagingService {
       if (clientMessageId !== null && isUniqueViolation(err)) {
         const replay = await this.replayOf(
           userId,
+          side,
           threadId,
           clientMessageId,
           input.body,
@@ -359,7 +329,11 @@ export class MessagingService {
     }
 
     return {
-      message: toMessageView(message, null, userId),
+      message: toMessageView(
+        message,
+        await this.viewerForDeleted(userId, side, message),
+        userId,
+      ),
       sanitization: sanitizationReport(sanitization),
     };
   }
@@ -373,6 +347,7 @@ export class MessagingService {
    */
   private async replayOf(
     userId: string,
+    side: ViewerSide,
     threadId: string,
     clientMessageId: string,
     body: string,
@@ -390,11 +365,120 @@ export class MessagingService {
       );
     }
     return {
-      message: toMessageView(existing, null, userId),
+      message: toMessageView(
+        existing,
+        await this.viewerForDeleted(userId, side, existing),
+        userId,
+      ),
       sanitization: existing.flagged
         ? sanitizationReport(sanitizeMessageBody(body))
         : null,
     };
+  }
+
+  /**
+   * Update 5: the sender edits their own USER message within
+   * MESSAGE_EDIT_WINDOW_MINUTES of sending it. The new text follows the send
+   * rules (sanitized and flagged the same way), and a closed or blocked chat
+   * refuses it as a send would. The same text again writes nothing. The
+   * conditions are checked again on the locked row as it is written
+   * (repo.editOwnMessage), so a race with a delete or the window closing
+   * gets the right refusal. No push, no unread change.
+   */
+  async editMessage(
+    userId: string,
+    threadId: string,
+    messageId: string,
+    input: EditMessageInput,
+  ): Promise<MessageView> {
+    const { thread, side } = await this.expectViewerSide(userId, threadId);
+    const target = await this.repo.findMessageForChange(threadId, messageId);
+    if (!target) throw new MessageNotFoundError();
+    const now = new Date();
+    assertEditable(target, userId, now);
+    assertWritable(thread, side);
+    const { body, flagged } = sanitizeForThread(thread, input.body);
+    const viewer = await this.viewerFor(userId, side);
+    if (body === target.body) {
+      return this.messageViewOf(messageId, viewer, userId, now);
+    }
+    const updated = await this.repo.editOwnMessage({
+      threadId,
+      messageId,
+      fromId: userId,
+      body,
+      flagged,
+      now,
+      sentAfter: editableSentAfter(now),
+    });
+    if (!updated) {
+      // Something changed since the read above (a delete, a moderator's
+      // hide): answer for the message as it is now.
+      const current = await this.repo.findMessageForChange(threadId, messageId);
+      if (!current) throw new MessageNotFoundError();
+      assertEditable(current, userId, new Date());
+      throw new MessageEditWindowClosedError(
+        editWindowEnd(current.createdAt),
+        "EXPIRED",
+      );
+    }
+    return toMessageView(updated, viewer, userId, now);
+  }
+
+  /**
+   * Update 5: the sender deletes their own USER message, at any time and in
+   * a closed chat too. Both sides then read it as deleted; its text is kept
+   * for reports only (repo.deleteOwnMessage moves it out of `body`). A
+   * repeat answers the same view. No push, no unread change.
+   */
+  async deleteMessage(
+    userId: string,
+    threadId: string,
+    messageId: string,
+  ): Promise<MessageView> {
+    const { side } = await this.expectViewerSide(userId, threadId);
+    const target = await this.repo.findMessageForChange(threadId, messageId);
+    if (!target) throw new MessageNotFoundError();
+    assertOwnMessage(target, userId);
+    const now = new Date();
+    if (!target.deletedAt) {
+      // False only when a parallel delete won: the result is the same.
+      await this.repo.deleteOwnMessage({
+        threadId,
+        messageId,
+        fromId: userId,
+        now,
+      });
+    }
+    const viewer = await this.viewerFor(userId, side);
+    return this.messageViewOf(messageId, viewer, userId, now);
+  }
+
+  /**
+   * Update 5: a send's answer is read without a viewer (no locale lookup on
+   * the hot path), which is enough for the sender's own fresh text. Only a
+   * deleted message, or a reply to one, needs the reader's language for its
+   * "deleted" line: then the locale is looked up.
+   */
+  private async viewerForDeleted(
+    userId: string,
+    side: ViewerSide,
+    message: MessageWithFromUser,
+  ): Promise<MessageViewer | null> {
+    if (!message.deletedAt && !message.replyTo?.deletedAt) return null;
+    return this.viewerFor(userId, side);
+  }
+
+  /** Update 5: one message's wire view, read fresh. */
+  private async messageViewOf(
+    messageId: string,
+    viewer: MessageViewer,
+    userId: string,
+    now: Date,
+  ): Promise<MessageView> {
+    const message = await this.repo.findMessageView(messageId);
+    if (!message) throw new MessageNotFoundError();
+    return toMessageView(message, viewer, userId, now);
   }
 
   /**
@@ -914,6 +998,112 @@ export class MessagingService {
 // ---------------------------------------------------------------------------
 // Module-private helpers
 // ---------------------------------------------------------------------------
+
+/**
+ * Whether the viewer may write into the thread now (send, or Update 5's
+ * edit). A block silences the thread in both directions. Checked before the
+ * closed guard so the talent learns WHY they cannot write. The producer gets
+ * the answer any closed thread gives (round 4 simplification 02: the block
+ * is never revealed to them).
+ */
+function assertWritable(thread: ThreadWithEmbeds, side: ViewerSide): void {
+  if (isBlocked(thread)) {
+    if (side === "PRODUCER") {
+      throw new ThreadClosedError(
+        "This thread is closed — no new messages can be sent.",
+      );
+    }
+    throw new ThreadBlockedError(
+      "Messaging is not available between these accounts.",
+    );
+  }
+  if (thread.closedAt !== null) {
+    throw new ThreadClosedError(
+      "This thread is closed — no new messages can be sent.",
+    );
+  }
+}
+
+/**
+ * The text to store for a send (or Update 5's edit) in this thread, with its
+ * flag and the sender's sanitization report.
+ *
+ * Redaction policy — conversationStatus is the single gate:
+ *   PENDING   → sanitize + flag: contact details stay
+ *               platform-mediated until a booking is accepted.
+ *   CONFIRMED → skip sanitization entirely: store the raw body,
+ *               never flag, return no sanitization report. The
+ *               accepted booking already revealed contact details
+ *               (see the contact.revealed SYSTEM message), so
+ *               masking here would only sabotage coordination.
+ *   ARCHIVED  → unreachable: archiving always sets closedAt, and
+ *               the closed-thread guard (assertWritable) rejects first.
+ * Cancel-after-accept archives the thread (read-only), so
+ * re-redaction is structurally impossible; a declined offer returns
+ * the thread to PENDING and redaction resumes on the next send.
+ */
+function sanitizeForThread(
+  thread: ThreadWithEmbeds,
+  raw: string,
+): {
+  body: string;
+  flagged: boolean;
+  sanitization: SanitizationResult | null;
+} {
+  const sanitization =
+    thread.conversationStatus === ConversationStatuses.Confirmed
+      ? null
+      : sanitizeMessageBody(raw);
+  if (sanitization) {
+    // Edge case: the entire body was leakage. After sanitization the
+    // body is just placeholder(s); sending it would render as
+    // "[hidden]" alone with no actual content. Reject so the user
+    // gets a clear "type something else" signal instead of a
+    // mysterious empty bubble. (Skipped on CONFIRMED — the raw body
+    // already passed the schema's non-empty check.)
+    const residual = sanitization.body.replace(/\[hidden\]/g, "").trim();
+    if (residual.length === 0) {
+      throw new MessageOnlyContactError(
+        "Message has no content after removing contact details.",
+      );
+    }
+  }
+  return {
+    body: sanitization ? sanitization.body : raw,
+    flagged: sanitization ? sanitization.detected.length > 0 : false,
+    sanitization,
+  };
+}
+
+/**
+ * Update 5: only the sender can edit or delete, and only a USER message
+ * (a SYSTEM line has no sender to do it).
+ */
+function assertOwnMessage(target: MessageChangeTarget, userId: string): void {
+  if (target.kind !== MessageKinds.User || target.fromId !== userId) {
+    throw new MessageNotYoursError();
+  }
+}
+
+/**
+ * Update 5: the sender's own message, not deleted, not hidden by a
+ * moderator, and still inside its edit window at `now`.
+ */
+function assertEditable(
+  target: MessageChangeTarget,
+  userId: string,
+  now: Date,
+): void {
+  assertOwnMessage(target, userId);
+  if (target.deletedAt) throw new MessageDeletedError();
+  const end = editWindowEnd(target.createdAt);
+  if (isModerated(target)) {
+    throw new MessageEditWindowClosedError(end, "MODERATED");
+  }
+  if (end.getTime() <= now.getTime()) {
+    throw new MessageEditWindowClosedError(end, "EXPIRED");
+  }
+}
 
 /** The sender's footnote data: what was hidden, or null for a clean body. */
 function sanitizationReport(

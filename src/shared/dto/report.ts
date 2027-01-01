@@ -252,6 +252,24 @@ export const AdminReportSubject = z.object({
   /** Set for PROJECT subjects — "Open subject" goes to the project review page. */
   projectId: z.string().nullable(),
   hiddenAt: z.string().datetime().nullable(),
+  /**
+   * Update 5, on a MESSAGE subject only (absent on the others): what its
+   * sender did to it. `excerpt` above is the current text, or the deleted
+   * text once deleted, so the queue still shows what was reported. Admins
+   * only; neither side of the chat ever reads these texts.
+   */
+  message: z
+    .object({
+      editedAt: z.string().datetime().nullable(),
+      deletedAt: z.string().datetime().nullable(),
+      /** The text the message had when its sender deleted it. */
+      deletedText: z.string().nullable(),
+      /** The texts its edits replaced, oldest (the original) first. */
+      previousTexts: z.array(
+        z.object({ text: z.string(), replacedAt: z.string().datetime() }),
+      ),
+    })
+    .optional(),
 });
 export type AdminReportSubject = z.infer<typeof AdminReportSubject>;
 

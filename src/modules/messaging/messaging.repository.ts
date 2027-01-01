@@ -15,6 +15,7 @@ import {
 
 import { escapeLikePattern } from "../../infra/prisma/like-pattern";
 import { PrismaService } from "../../infra/prisma/prisma.service";
+import { CONTACT_REDACTION_MARKER } from "../moderation/moderation.constants";
 
 import type {
   DerivedConversation,
@@ -57,6 +58,30 @@ export interface ListMessagesFilter {
   readonly threadId: string;
   readonly cursorId?: string;
   readonly limit: number;
+  /** Update 5: only messages edited or deleted after this time. */
+  readonly changedSince?: Date;
+}
+
+/** Update 5: what an edit or delete checks about its target message. */
+export interface MessageChangeTarget {
+  readonly id: string;
+  readonly kind: MessageKind;
+  readonly fromId: string | null;
+  readonly body: string;
+  readonly createdAt: Date;
+  readonly deletedAt: Date | null;
+}
+
+/** Update 5: a sender's edit, applied only while every condition holds. */
+export interface EditOwnMessageData {
+  readonly threadId: string;
+  readonly messageId: string;
+  readonly fromId: string;
+  readonly body: string;
+  readonly flagged: boolean;
+  readonly now: Date;
+  /** Only a message sent after this time is still editable. */
+  readonly sentAfter: Date;
 }
 
 export interface CreateUserMessageData {
@@ -407,10 +432,50 @@ export class MessagingRepository {
    */
   listMessages(filter: ListMessagesFilter): Promise<MessageWithFromUser[]> {
     return this.prisma.message.findMany({
-      where: { threadId: filter.threadId },
+      where: {
+        threadId: filter.threadId,
+        // Update 5: an open chat refreshing the bubbles that changed. A
+        // thread's rows are few and found by (threadId, createdAt), so the
+        // two stamps need no index of their own.
+        ...(filter.changedSince && {
+          OR: [
+            { editedAt: { gt: filter.changedSince } },
+            { deletedAt: { gt: filter.changedSince } },
+          ],
+        }),
+      },
       take: filter.limit + 1,
       ...(filter.cursorId ? { cursor: { id: filter.cursorId }, skip: 1 } : {}),
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      include: this.messageFromInclude,
+    });
+  }
+
+  /**
+   * Update 5: a message of THIS thread, as much as an edit or delete checks.
+   * Another thread's message reads as absent, like an unknown id.
+   */
+  findMessageForChange(
+    threadId: string,
+    messageId: string,
+  ): Promise<MessageChangeTarget | null> {
+    return this.prisma.message.findFirst({
+      where: { id: messageId, threadId },
+      select: {
+        id: true,
+        kind: true,
+        fromId: true,
+        body: true,
+        createdAt: true,
+        deletedAt: true,
+      },
+    });
+  }
+
+  /** Update 5: one message with what its wire view needs. */
+  findMessageView(messageId: string): Promise<MessageWithFromUser | null> {
+    return this.prisma.message.findUnique({
+      where: { id: messageId },
       include: this.messageFromInclude,
     });
   }
@@ -520,6 +585,85 @@ export class MessagingRepository {
       });
       return message;
     });
+  }
+
+  /**
+   * Update 5: the sender's edit, in one transaction. The conditions are
+   * checked on the locked row itself (a USER message of this thread, by
+   * this sender, not deleted, not moderated, sent after `sentAfter`), so a
+   * racing delete, a second edit or the window closing in between cannot
+   * slip through; the text it replaces goes to MessageEdit (reports only).
+   * Returns the updated message, or null when a condition no longer held
+   * (the caller works out which).
+   */
+  async editOwnMessage(
+    data: EditOwnMessageData,
+  ): Promise<MessageWithFromUser | null> {
+    return this.prisma.$transaction(async (tx) => {
+      const rows = await tx.$queryRaw<Array<{ previousBody: string }>>(
+        Prisma.sql`
+          WITH prev AS (
+            SELECT "id", "body"
+            FROM "Message"
+            WHERE "id" = ${data.messageId}
+              AND "threadId" = ${data.threadId}
+              AND "fromId" = ${data.fromId}
+              AND "kind" = 'USER'
+              AND "deletedAt" IS NULL
+              AND "body" <> ${CONTACT_REDACTION_MARKER}
+              AND "createdAt" > ${utcParam(data.sentAfter)}
+            FOR UPDATE
+          )
+          UPDATE "Message" m
+          SET "body" = ${data.body},
+              "flagged" = ${data.flagged},
+              "editedAt" = ${utcParam(data.now)}
+          FROM prev
+          WHERE m."id" = prev."id"
+          RETURNING prev."body" AS "previousBody"
+        `,
+      );
+      const previous = rows[0];
+      if (!previous) return null;
+      await tx.messageEdit.create({
+        data: {
+          messageId: data.messageId,
+          body: previous.previousBody,
+          replacedAt: data.now,
+        },
+      });
+      return tx.message.findUniqueOrThrow({
+        where: { id: data.messageId },
+        include: this.messageFromInclude,
+      });
+    });
+  }
+
+  /**
+   * Update 5: the sender deletes their message, in one conditional write:
+   * the text moves to `deletedBody` (read by an admin's report view only)
+   * and `body` is left "", so nothing that reads `body` (the chat, the
+   * inbox preview, reply quotes, search) can return it. Answers whether
+   * this call deleted it (false: not theirs, or already deleted).
+   */
+  async deleteOwnMessage(args: {
+    readonly threadId: string;
+    readonly messageId: string;
+    readonly fromId: string;
+    readonly now: Date;
+  }): Promise<boolean> {
+    const count = await this.prisma.$executeRaw(Prisma.sql`
+      UPDATE "Message"
+      SET "deletedBody" = "body",
+          "body" = '',
+          "deletedAt" = ${utcParam(args.now)}
+      WHERE "id" = ${args.messageId}
+        AND "threadId" = ${args.threadId}
+        AND "fromId" = ${args.fromId}
+        AND "kind" = 'USER'
+        AND "deletedAt" IS NULL
+    `);
+    return count > 0;
   }
 
   /** Mark caller's side as read up to NOW. */
@@ -788,6 +932,8 @@ export class MessagingRepository {
           createdAt: true,
           systemEventType: true,
           systemParams: true,
+          // Update 5: a deleted last message previews as the "deleted" line.
+          deletedAt: true,
         },
       },
       // Unread counts are NOT embedded: they depend on the viewer's per-row
@@ -848,6 +994,8 @@ export class MessagingRepository {
         systemEventType: true,
         systemParams: true,
         from: { select: { role: true } },
+        // Update 5: a deleted target quotes the "deleted" line.
+        deletedAt: true,
       },
     },
   } as const;

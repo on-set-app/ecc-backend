@@ -764,6 +764,52 @@ export class ReplyTargetInvalidError extends AppError {
   }
 }
 
+/** Update 5: no such message in this thread (404, like an unknown id). */
+export class MessageNotFoundError extends AppError {
+  readonly code = ErrorCodes.MESSAGE_NOT_FOUND;
+  readonly status = 404;
+
+  constructor() {
+    super("Message not found", "This message is no longer available.");
+  }
+}
+
+/** Update 5: only the sender can edit or delete a message (403). */
+export class MessageNotYoursError extends AppError {
+  readonly code = ErrorCodes.MESSAGE_NOT_YOURS;
+  readonly status = 403;
+
+  constructor() {
+    super("Not your message", "You can only edit or delete messages you sent.");
+  }
+}
+
+/**
+ * Update 5: the edit window has closed (409). `editableUntil` is when it
+ * closed; MODERATED is a message a moderator hid, which is never editable.
+ */
+export class MessageEditWindowClosedError extends AppError {
+  readonly code = ErrorCodes.MESSAGE_EDIT_WINDOW_CLOSED;
+  readonly status = 409;
+
+  constructor(editableUntil: Date, reason: "EXPIRED" | "MODERATED") {
+    super("Edit window closed", "This message can no longer be edited.", {
+      editableUntil: editableUntil.toISOString(),
+      reason,
+    });
+  }
+}
+
+/** Update 5: a deleted message cannot be edited (409). */
+export class MessageDeletedError extends AppError {
+  readonly code = ErrorCodes.MESSAGE_DELETED;
+  readonly status = 409;
+
+  constructor() {
+    super("Message deleted", "This message was deleted.");
+  }
+}
+
 // =============================================================================
 // Review errors (Sprint 8)
 // =============================================================================

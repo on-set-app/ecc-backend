@@ -11,6 +11,7 @@ import type {
 } from "@prisma/client";
 
 import {
+  MESSAGE_EDIT_WINDOW_MINUTES,
   MESSAGE_QUOTE_EXCERPT_MAX,
   MessageKinds,
   type MessageQuote,
@@ -21,8 +22,10 @@ import {
 } from "@shared";
 
 import { isGuardianManaged } from "../guardian/minor-reach";
+import { CONTACT_REDACTION_MARKER } from "../moderation/moderation.constants";
 
 import {
+  DELETED_MESSAGE_BODY,
   renderSystemMessageBody,
   renderNeutralSystemMessageBody,
   toSystemTokens,
@@ -64,6 +67,7 @@ export type ThreadWithEmbeds = Thread & {
     | "createdAt"
     | "systemEventType"
     | "systemParams"
+    | "deletedAt"
   >[];
 };
 
@@ -79,7 +83,11 @@ export type ThreadWithApplicationStatus = ThreadWithEmbeds & {
 export type MessageQuoteSource = Pick<
   Message,
   "id" | "kind" | "body" | "fromId" | "systemEventType" | "systemParams"
-> & { from: { role: UserRole } | null };
+> & {
+  from: { role: UserRole } | null;
+  // Update 5: a deleted target quotes the "deleted" line, never its text.
+  deletedAt?: Date | null;
+};
 
 export type MessageWithFromUser = Message & {
   from:
@@ -219,12 +227,18 @@ export interface MessageViewer {
  * verbatim. SYSTEM lines carrying tokens are rendered for the viewer's side
  * and locale; SYSTEM rows without tokens get a neutral, side-agnostic line
  * (N-9) — the stored body was rendered for the recipient and names the
- * wrong actor for the other side.
+ * wrong actor for the other side. Update 5: a deleted message reads as the
+ * "deleted" line in the viewer's language (English with no viewer), never
+ * its text (which the delete moved out of `body` anyway).
  */
 export function messageBodyFor(
-  message: Pick<Message, "kind" | "body" | "systemEventType" | "systemParams">,
+  message: Pick<
+    Message,
+    "kind" | "body" | "systemEventType" | "systemParams"
+  > & { deletedAt?: Date | null },
   viewer: MessageViewer | null,
 ): string {
+  if (message.deletedAt) return DELETED_MESSAGE_BODY[viewer?.locale ?? "en"];
   if (message.kind !== "SYSTEM" || !viewer || !message.systemEventType) {
     return message.body;
   }
@@ -329,7 +343,12 @@ export function toMessageView(
   viewer: MessageViewer | null = null,
   /** The reading user: their own messages carry their clientMessageId. */
   readerUserId: string | null = null,
+  now: Date = new Date(),
 ): MessageView {
+  // Update 5: a deleted message shows neither its text (see messageBodyFor),
+  // nor the flag that text earned, nor what it replied to.
+  const deleted = message.deletedAt !== null && message.deletedAt !== undefined;
+  const editableUntil = editableUntilFor(message, readerUserId, now);
   return {
     id: message.id,
     threadId: message.threadId,
@@ -339,16 +358,66 @@ export function toMessageView(
     fromDisplayName: senderDisplayName(message.from),
     fromSide: senderSide(message),
     fromProducerId: senderProducerId(message),
-    flagged: message.flagged,
+    flagged: deleted ? false : message.flagged,
     systemEventType: message.systemEventType ?? null,
     bookingId: message.bookingId ?? null,
     createdAt: message.createdAt.toISOString(),
-    replyTo: message.replyTo ? toMessageQuote(message.replyTo, viewer) : null,
+    replyTo:
+      message.replyTo && !deleted
+        ? toMessageQuote(message.replyTo, viewer)
+        : null,
     clientMessageId:
       readerUserId !== null && message.fromId === readerUserId
         ? (message.clientMessageId ?? null)
         : null,
+    editedAt: message.editedAt?.toISOString() ?? null,
+    deletedAt: message.deletedAt?.toISOString() ?? null,
+    editableUntil: editableUntil?.toISOString() ?? null,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Edit window (Update 5)
+// ---------------------------------------------------------------------------
+
+/** When a message's edit window closes: sent time + the window. */
+export function editWindowEnd(createdAt: Date): Date {
+  return new Date(createdAt.getTime() + MESSAGE_EDIT_WINDOW_MINUTES * 60_000);
+}
+
+/**
+ * The earliest sent time still editable at `now`: a message sent after it is
+ * inside its window (the same rule as editWindowEnd(createdAt) > now).
+ */
+export function editableSentAfter(now: Date): Date {
+  return new Date(now.getTime() - MESSAGE_EDIT_WINDOW_MINUTES * 60_000);
+}
+
+/**
+ * A message a moderator hid (report "Hide the subject" redacts the body in
+ * place) is never editable: an edit would put the hidden text back.
+ */
+export function isModerated(message: Pick<Message, "body">): boolean {
+  return message.body === CONTACT_REDACTION_MARKER;
+}
+
+/**
+ * Until when `readerUserId` can still edit this message: their own USER
+ * message, not deleted and not moderated, while its window is open. Null
+ * otherwise (and for everyone else's messages).
+ */
+export function editableUntilFor(
+  message: Pick<Message, "kind" | "fromId" | "body" | "createdAt"> & {
+    deletedAt?: Date | null;
+  },
+  readerUserId: string | null,
+  now: Date,
+): Date | null {
+  if (readerUserId === null || message.fromId !== readerUserId) return null;
+  if (message.kind !== MessageKinds.User || message.deletedAt) return null;
+  if (isModerated(message)) return null;
+  const end = editWindowEnd(message.createdAt);
+  return end.getTime() > now.getTime() ? end : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -371,6 +440,7 @@ export function toMessageQuote(
     fromId: target.fromId ?? null,
     fromSide: role === "TALENT" || role === "PRODUCER" ? role : null,
     excerpt: quoteExcerpt(messageBodyFor(target, viewer)),
+    deleted: target.deletedAt !== null && target.deletedAt !== undefined,
   };
 }
 

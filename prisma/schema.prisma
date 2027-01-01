@@ -1773,6 +1773,16 @@ model Message {
   // one. Unique per sender; NULL for SYSTEM lines and older clients.
   clientMessageId String?
   createdAt       DateTime    @default(now())
+  // Update 5: when the sender last edited the text (PATCH, within
+  // MESSAGE_EDIT_WINDOW_MINUTES of createdAt); each replaced text is kept in
+  // MessageEdit, for reports only.
+  editedAt        DateTime?
+  // Update 5: when the sender deleted the message. The text then moves from
+  // `body` (left "") to `deletedBody`, which only an admin's report view
+  // reads, so no reader of `body` can return it.
+  deletedAt       DateTime?
+  deletedBody     String?
+  edits           MessageEdit[]
   // UX phase B2: inbox ?q= over message text uses a trigram GIN index on
   // the Arabic-folded body, an expression index Prisma cannot declare:
   // "Message_body_fold_trgm_idx", migration
@@ -1786,6 +1796,21 @@ model Message {
   // A sender's retry finds its first copy. NULLs never collide in Postgres,
   // so rows without a client id are unaffected.
   @@unique([fromId, clientMessageId])
+}
+
+// Update 5: a text a sender's edit replaced, oldest first. Read only by an
+// admin's report view (never by either side of the chat); goes with the
+// message.
+model MessageEdit {
+  id         String   @id @default(cuid())
+  messageId  String
+  message    Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  // The text as it stood before this edit.
+  body       String
+  // When the edit replaced it.
+  replacedAt DateTime @default(now())
+
+  @@index([messageId, replacedAt])
 }
 
 // --- Verification --------------------------------------------------------

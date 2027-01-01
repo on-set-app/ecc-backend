@@ -53,6 +53,36 @@ export const SendMessageInput = z.object({
 export type SendMessageInput = z.infer<typeof SendMessageInput>;
 
 /**
+ * Update 5: how long after sending the sender can still edit a message.
+ * Deleting has no time limit.
+ */
+export const MESSAGE_EDIT_WINDOW_MINUTES = 15;
+
+/**
+ * `PATCH /v1/threads/:id/messages/:messageId` — Update 5: the sender edits
+ * their own USER message, within MESSAGE_EDIT_WINDOW_MINUTES of sending it.
+ * The new text follows the send rules (trimmed, 1–2000 characters, contact
+ * details masked and `flagged` worked out again while no booking is
+ * accepted). Refusals: 404 MESSAGE_NOT_FOUND, 403 MESSAGE_NOT_YOURS, 409
+ * MESSAGE_EDIT_WINDOW_CLOSED, 409 MESSAGE_DELETED; a closed or blocked chat
+ * answers as a send does (THREAD_CLOSED / THREAD_BLOCKED). The same text
+ * again changes nothing. Answers the MessageView.
+ *
+ * `DELETE /v1/threads/:id/messages/:messageId` — the sender deletes their
+ * own USER message, at any time and in a closed chat too. Both sides then
+ * read it as deleted (MessageView.deletedAt); its text is kept for reports
+ * only and never returned to either side. A repeat answers the same view.
+ * Refusals: 404 MESSAGE_NOT_FOUND, 403 MESSAGE_NOT_YOURS.
+ *
+ * Neither sends a push or changes an unread count; the other side sees the
+ * change the next time the chat loads (or with `changedSince`).
+ */
+export const EditMessageInput = z.object({
+  body: SendMessageInput.shape.body,
+});
+export type EditMessageInput = z.infer<typeof EditMessageInput>;
+
+/**
  * `POST /v1/threads/:id/read` — mark the caller's side as caught up.
  * Sets talentLastReadAt or producerLastReadAt to NOW depending on
  * which side the actor is on.
@@ -126,6 +156,10 @@ export const ListMessagesQuery = z.object({
   // implicit: backwards in time.
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
+  // Update 5: only the messages edited or deleted after this time, in the
+  // same order and pages (newest first, `cursor` for the next page), so an
+  // open chat can refresh the bubbles that changed. Absent = every message.
+  changedSince: z.string().datetime({ offset: true }).optional(),
 });
 export type ListMessagesQuery = z.infer<typeof ListMessagesQuery>;
 
@@ -264,6 +298,10 @@ export const MessageQuote = z.object({
   fromId: z.string().nullable(),
   fromSide: z.enum(["TALENT", "PRODUCER"]).nullable(),
   excerpt: z.string(),
+  // Update 5: the replied-to message was deleted. The excerpt is then the
+  // "This message was deleted" line in the reader's language, never the
+  // original text. Optional for older clients; always sent.
+  deleted: z.boolean().optional(),
 });
 export type MessageQuote = z.infer<typeof MessageQuote>;
 
@@ -315,6 +353,19 @@ export const MessageView = z.object({
   // copy); null on everyone else's and when none was sent. Optional for
   // older clients; always sent.
   clientMessageId: z.string().nullable().optional(),
+  // Update 5: when the sender last edited the text; null if never. Optional
+  // for older clients; always sent.
+  editedAt: z.string().datetime().nullable().optional(),
+  // Update 5: when the sender deleted the message; null if not deleted. A
+  // deleted message has `body` = "This message was deleted" in the reader's
+  // language (what older apps show), `flagged` false and `replyTo` null; its
+  // text is never returned. Optional for older clients; always sent.
+  deletedAt: z.string().datetime().nullable().optional(),
+  // Update 5: on the reader's own USER message, until when they can still
+  // edit it (sent time + MESSAGE_EDIT_WINDOW_MINUTES); null once that has
+  // passed, when deleted, and on everyone else's messages. Optional for
+  // older clients; always sent.
+  editableUntil: z.string().datetime().nullable().optional(),
 });
 export type MessageView = z.infer<typeof MessageView>;
 
