@@ -723,6 +723,8 @@ describe("integration — messages inbox (UX phase B2)", () => {
         fromId: w.producer.userId,
         fromSide: "PRODUCER",
         excerpt: "Are you free on the 12th?",
+        // Update 5: whether the replied-to message was deleted.
+        deleted: false,
       });
 
       // Replying to one's own message is fine too.

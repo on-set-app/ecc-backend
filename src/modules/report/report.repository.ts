@@ -305,7 +305,19 @@ export class ReportRepository {
       }),
       this.prisma.message.findMany({
         where: { id: { in: ids("MESSAGE") } },
-        select: { id: true, fromId: true, body: true },
+        select: {
+          id: true,
+          fromId: true,
+          body: true,
+          // Update 5: the sender's edits and delete, for the admin only.
+          editedAt: true,
+          deletedAt: true,
+          deletedBody: true,
+          edits: {
+            orderBy: { replacedAt: "asc" },
+            select: { body: true, replacedAt: true },
+          },
+        },
       }),
     ]);
 
@@ -344,10 +356,21 @@ export class ReportRepository {
       out.set(subjectKey("MESSAGE", m.id), {
         exists: true,
         title: null,
-        excerpt: excerpt(m.body),
+        // Update 5: a deleted message's text left `body`; the admin still
+        // sees what was reported.
+        excerpt: excerpt(m.deletedAt ? m.deletedBody : m.body),
         ownerUserId: m.fromId,
         projectId: null,
         hiddenAt: null,
+        message: {
+          editedAt: m.editedAt?.toISOString() ?? null,
+          deletedAt: m.deletedAt?.toISOString() ?? null,
+          deletedText: m.deletedAt ? m.deletedBody : null,
+          previousTexts: m.edits.map((e) => ({
+            text: e.body,
+            replacedAt: e.replacedAt.toISOString(),
+          })),
+        },
       });
     }
     return out;

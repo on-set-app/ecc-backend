@@ -174,6 +174,19 @@ export const ErrorCodes = {
   // params.reason NOT_IN_THREAD (unknown id or another thread's message, one
   // answer for both) | SYSTEM_MESSAGE (ReplyTargetRefusalReasonValues).
   REPLY_TARGET_INVALID: "REPLY_TARGET_INVALID",
+  // Update 5 (edit and delete your own message):
+  //   404 MESSAGE_NOT_FOUND — no such message in this thread (another
+  //       thread's message gets the same answer).
+  //   403 MESSAGE_NOT_YOURS — someone else's message, or a SYSTEM line.
+  //   409 MESSAGE_EDIT_WINDOW_CLOSED — an edit more than
+  //       MESSAGE_EDIT_WINDOW_MINUTES after sending; params.editableUntil
+  //       (when it closed) and params.reason EXPIRED, or MODERATED for a
+  //       message a moderator has hidden (never editable).
+  //   409 MESSAGE_DELETED — an edit of a deleted message.
+  MESSAGE_NOT_FOUND: "MESSAGE_NOT_FOUND",
+  MESSAGE_NOT_YOURS: "MESSAGE_NOT_YOURS",
+  MESSAGE_EDIT_WINDOW_CLOSED: "MESSAGE_EDIT_WINDOW_CLOSED",
+  MESSAGE_DELETED: "MESSAGE_DELETED",
 
   // Reviews (Sprint 8)
   REVIEW_NOT_ELIGIBLE: "REVIEW_NOT_ELIGIBLE",
