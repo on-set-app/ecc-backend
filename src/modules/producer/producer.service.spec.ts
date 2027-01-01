@@ -74,6 +74,7 @@ function baseProfile(
     verified: false,
     firstProjectApprovedAt: null,
     canSearchTalent: false,
+    applicantsSeenAt: null,
     createdAt: now,
     updatedAt: now,
     deletedAt: null,

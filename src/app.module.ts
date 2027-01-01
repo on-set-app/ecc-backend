@@ -67,6 +67,7 @@ import { PublicModule } from "./modules/public/public.module";
 import { SavedSearchModule } from "./modules/saved-search/saved-search.module";
 import { SkillTaxonomyModule } from "./modules/skill-taxonomy/skill-taxonomy.module";
 import { SupportModule } from "./modules/support/support.module";
+import { TabBadgesModule } from "./modules/tab-badges/tab-badges.module";
 import { TalentModule } from "./modules/talent/talent.module";
 import { UsersModule } from "./modules/users/users.module";
 import { VerificationModule } from "./modules/verification/verification.module";
@@ -135,6 +136,8 @@ import { VerificationModule } from "./modules/verification/verification.module";
     GuardianModule,
     // UX phase B8: POST /v1/support and /v1/admin/support-requests.
     SupportModule,
+    // Update 5: GET /v1/me/badges and POST /v1/me/badges/seen.
+    TabBadgesModule,
     HealthModule,
     CronModule,
   ],

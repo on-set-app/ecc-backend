@@ -45,3 +45,5 @@ export * from "./support";
 export * from "./admin-metrics";
 // UX phase B3a.
 export * from "./skill-level-criteria";
+// Update 5: the numbers on the app's tabs.
+export * from "./badges";
