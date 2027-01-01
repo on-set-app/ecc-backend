@@ -63,6 +63,7 @@ function profile(overrides: Partial<ProducerProfile> = {}): ProducerProfile {
     verified: false,
     firstProjectApprovedAt: null,
     canSearchTalent: false,
+    applicantsSeenAt: null,
     entityType: "COMPANY",
     verifiedAt: null,
     verificationExpiresAt: null,

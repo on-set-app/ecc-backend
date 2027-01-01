@@ -37,4 +37,10 @@ export const cacheKeys = {
   appBadge: (userId: string): string => `unread:badge:${userId}`,
   threadUnread: (side: "TALENT" | "PRODUCER", profileId: string): string =>
     `unread:threads:${side}:${profileId}`,
+  /**
+   * Update 5: the Messages tab number (chats with something unread), next to
+   * `threadUnread` (unread messages). MessagingService drops both together.
+   */
+  threadUnreadChats: (side: "TALENT" | "PRODUCER", profileId: string): string =>
+    `unread:chats:${side}:${profileId}`,
 } as const;

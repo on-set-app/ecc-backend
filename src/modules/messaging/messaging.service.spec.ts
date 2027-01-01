@@ -898,6 +898,8 @@ describe("MessagingService app-icon badge invalidation", () => {
     await service.markRead("u-talent", "th1");
     expect(cache.invalidate).toHaveBeenCalledWith(
       "unread:threads:TALENT:t1",
+      // Update 5: the Messages tab number (chats) goes with it.
+      "unread:chats:TALENT:t1",
       "unread:badge:u-talent",
       "unread:notif:u-talent",
     );
@@ -940,6 +942,8 @@ describe("MessagingService app-icon badge invalidation on thread state", () => {
       expect.arrayContaining([
         "unread:threads:TALENT:t1",
         "unread:threads:PRODUCER:p1",
+        "unread:chats:TALENT:t1",
+        "unread:chats:PRODUCER:p1",
       ]),
     );
     expect(invalidated(cache)).not.toContain("unread:badge:u-talent");
@@ -1000,6 +1004,8 @@ describe("MessagingService app-icon badge invalidation on thread state", () => {
       expect.arrayContaining([
         "unread:threads:TALENT:t1",
         "unread:threads:PRODUCER:p1",
+        "unread:chats:TALENT:t1",
+        "unread:chats:PRODUCER:p1",
       ]),
     );
   });
@@ -1746,6 +1752,7 @@ describe("MessagingService.markAllRead (UX phase B2)", () => {
     expect(repo.markAllRead).toHaveBeenCalledWith("PRODUCER", "p1");
     expect(cache.invalidate).toHaveBeenCalledWith(
       "unread:threads:PRODUCER:p1",
+      "unread:chats:PRODUCER:p1",
       "unread:badge:u-prod",
       "unread:notif:u-prod",
     );

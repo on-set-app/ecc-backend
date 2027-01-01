@@ -1012,6 +1012,10 @@ model TalentProfile {
   blockedProducers  String[]              @default([])
   // Round 4 set 3: the reason and note behind each entry above (admin only).
   producerBlocks    TalentProducerBlock[]
+  // Update 5 tab counts: when this talent last opened the invitations list
+  // (POST /v1/me/badges/seen, tab "roles"). The Roles count is the pending
+  // invitations created after it; NULL = never opened, every one counts.
+  invitationsSeenAt DateTime?
   // Ordered array of { platform, url } objects validated by the shared
   // SocialLinksInput Zod schema at the write boundary and safeParse'd in
   // the mapper on read (bad historical rows degrade to []).
@@ -1132,6 +1136,11 @@ model ProducerProfile {
   verified               Boolean   @default(false)
   firstProjectApprovedAt DateTime?
   canSearchTalent        Boolean   @default(false)
+  // Update 5 tab counts: when this producer last cleared the Projects tab
+  // count as a whole (POST /v1/me/badges/seen, tab "projects", no roleId).
+  // Per user: a team member clearing it touches only their own count and
+  // never Application.producerSeenAt (the talent's "Seen"). NULL = never.
+  applicantsSeenAt       DateTime?
 
   // --- Round 4 set 2: business verification ------------------------------
   // Defaults to COMPANY; the migration moved companyType 'freelance' rows to

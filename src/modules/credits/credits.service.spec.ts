@@ -54,6 +54,7 @@ function makeProducer(
     verified: true,
     firstProjectApprovedAt: now,
     canSearchTalent: true,
+    applicantsSeenAt: null,
     ratingAvg: null,
     ratingCount: 0,
     // ON-SET Phase 6: paid-on-time attestation cache
