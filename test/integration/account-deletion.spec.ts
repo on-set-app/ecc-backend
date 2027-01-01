@@ -750,6 +750,48 @@ describe("integration — account deletion with a one-week hold (Update 5)", () 
       ).toBe(0);
     });
 
+    it("held rows leave the tab counts (GET /v1/me/badges) and come back with the restore", async () => {
+      const w = await seed();
+      const badges = async (p: Person) =>
+        (
+          await request(server())
+            .get("/v1/me/badges")
+            .set("Authorization", auth(p))
+            .expect(200)
+        ).body as { today: number | null; projects: number | null };
+
+      // Before: the producer counts the talent's SUBMITTED application, the
+      // talent counts the ISSUED offer.
+      const producerBefore = (await badges(w.producer)).projects as number;
+      const talentBefore = (await badges(w.talent)).today as number;
+      expect(producerBefore).toBeGreaterThanOrEqual(1);
+      expect(talentBefore).toBeGreaterThanOrEqual(1);
+
+      // The talent's week: their application is held, off the producer's count.
+      await confirm(w.talent, {
+        method: "PASSWORD",
+        password: PASSWORD,
+      }).expect(200);
+      expect((await badges(w.producer)).projects).toBe(producerBefore - 1);
+      await doorRequest("/v1/auth/password/login", {
+        email: w.talent.email,
+        password: PASSWORD,
+      }).expect(200);
+      expect((await badges(w.producer)).projects).toBe(producerBefore);
+
+      // The producer's week: the offer is held, off the talent's Today.
+      await confirm(w.producer, {
+        method: "PASSWORD",
+        password: PASSWORD,
+      }).expect(200);
+      expect((await badges(w.talent)).today).toBe(talentBefore - 1);
+      await doorRequest("/v1/auth/password/login", {
+        email: w.producer.email,
+        password: PASSWORD,
+      }).expect(200);
+      expect((await badges(w.talent)).today).toBe(talentBefore);
+    });
+
     it("a deleted producer's live call reads as closed, the offer is hidden and refused, the confirmed day is flagged; nobody is told and no push goes to the account", async () => {
       const w = await seed();
       await prisma.deviceToken.create({
